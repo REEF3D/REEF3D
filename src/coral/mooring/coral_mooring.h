@@ -110,7 +110,8 @@ namespace coral
         double mu_static = 1.0;            // static / kinetic friction (stick-slip)
         double ks = -1.0, cs = -1.0;       // shear stiffness [Pa/m] and damping [Pa s/m] of the stick (< 0: kb, cb)
         double rho = 1025.0;
-        double EI = 0.0;             // bending stiffness of the dynamic line [N m^2] (0: none, a cable or chain)
+        double EI = 0.0;             // bending stiffness of the dynamic line [N m^2] (0: none, a rope or chain)
+        double MBR = 0.0;            // smallest allowed bending radius [m] (0: not given): channel <line>_MBR
         // axial damping law of the dynamic line: false (default): T = max(0, EA e + BA de/dt) while a segment is
         // taut, a slack segment carries nothing (a chain or rope never pushes); true: T = max(0, EA e) + BA de/dt in
         // every segment, also slack and compressed ones (MoorDyn's and MoorDyn-F's law: the damping pushes)
@@ -216,6 +217,11 @@ namespace coral
         double mu_static = 1.0, ks = -1.0, cs = -1.0;     // seabed friction as for the lines (isotropic)
     };
 
+    // a bend stiffener at a clamped end of a line with bending (coral_mooring_cable.cpp): a cone of length L from the
+    // diameter D0 at the end to D1, of the modulus E, around the cable: EI(s) = EI + E pi/64 (D(s)^4 - d^4) over the
+    // arc length s < L from the end. Its weight in water and drag are left out (polyurethane nearly floats)
+    struct bend_stiffener {double L = 0.0, D0 = 0.0, D1 = 0.0, E = 0.0;};
+
     // failure of a line: at a time or when the tension of an end segment (with BA) reaches T; the end lets go
     // of its body or point and becomes a free end (a point without mass of its own)
     struct mooring_break
@@ -260,13 +266,25 @@ namespace coral
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
         void set_clamp(int k, int e, const model&, const Vec3 &d=Vec3::Zero());
+        // a bend stiffener at the clamped end e of line k (after set_clamp)
+        void set_bend_stiffener(int k, int e, const bend_stiffener&);
+        // bending continuous through the point where end ea of line ka and end eb of line kb meet (the sections of one
+        // cable; without it the lines are hinged there): the energy k (1 - cos phi) of the turning angle phi between
+        // their end segments, 1/k the bending flexibility of the two half segments
+        void set_bend_joint(int ka, int ea, int kb, int eb);
+        // the curvatures [1/m] of the converged line k at its nodes (0 .. N): the turning angle over the length it
+        // belongs to (a clamped end: against the clamp direction; a joint: from its moment; hinged ends 0)
+        std::vector<double> line_curvature(int k) const;
         void set_point_flat(int j) {points_[j].surf = points_[j].fbed = false;}
         // failure of line k (checked at each converged step; channel <line>_broken)
         void set_break(int k, const mooring_break &b) {lines_[k].brk = b; lines_[k].has_break = true;}
         // output of line k at its nodes (MoorDyn's line outputs): 'p' the node positions (channels <line>_n<i>_x, _y,
-        // _z, i = 0 .. N), 't' the segment tensions with the axial damping (<line>_T<j>, j = 0 .. N-1, from end a)
+        // _z, i = 0 .. N), 't' the segment tensions with the axial damping (<line>_T<j>, j = 0 .. N-1, from end a), 'c'
+        // the curvatures at the nodes (<line>_c<i>, line_curvature) and the largest one with its place (<line>_cmax,
+        // <line>_cs: the arc length from end a)
         void set_line_outputs(int k, const std::string &flags) {lines_[k].out_p = flags.find('p') != std::string::npos;
-                                                                 lines_[k].out_t = flags.find('t') != std::string::npos;}
+                                                                 lines_[k].out_t = flags.find('t') != std::string::npos;
+                                                                 lines_[k].out_c = flags.find('c') != std::string::npos;}
         bool line_broken(int k) const {return lines_[k].broken >= 0;}
         double line_break_time(int k) const {return lines_[k].t_broken;}
 
@@ -354,7 +372,7 @@ namespace coral
             double dt = 0.0;
             mooring_break brk;
             bool has_break = false;
-            bool out_p = false, out_t = false;     // node outputs: positions, segment tensions
+            bool out_p = false, out_t = false, out_c = false;     // node outputs: positions, segment tensions, curvatures
             int broken = -1;           // the end that let go, -1: intact
             double t_broken = std::numeric_limits<double>::quiet_NaN();
             std::vector<Vec3> Tc;      // converged segment tensions
@@ -366,7 +384,12 @@ namespace coral
             mutable Vec3 cd[2];                             // work: clamp directions (global) of the stage
             mutable Vec3 Mb[2] = {Vec3::Zero(), Vec3::Zero()};   // work: bending moments on the bodies
             mutable std::vector<Vec3> B;                    // work: bending forces
+            bend_stiffener bs[2];      // bend stiffeners at the ends (L 0: none)
+            std::vector<double> kn;    // bending springs [N m] of the nodes 0 .. N with a bend stiffener (empty: EI/l, 2 EI/l at the ends)
+            bool joint[2] = {false, false};                 // bending continuous through the point at the end
+            mutable Vec3 Jn[2] = {Vec3::Zero(), Vec3::Zero()}, Jp[2] = {Vec3::Zero(), Vec3::Zero()};     // work: the joint's force on the node next to the end and on the end
         };
+        struct bend_joint {int k[2], e[2]; double kj;};     // two line ends in one point, the bending spring [N m]
         struct point_t
         {
             std::string name;
@@ -432,6 +455,13 @@ namespace coral
         // keep the segment tensions and end forces of the converged state; throws if it is not finite
         void keep_converged();
         void update_dt();
+        // bending (coral_mooring_cable.cpp): EI at the arc length s from end a, the flexibility of the piece s0 .. s1,
+        // the springs of the nodes of a line with bend stiffeners, the springs of the joints, their forces
+        double line_EI(const line_t&, double s) const;
+        double bend_flexibility(const line_t&, double s0, double s1) const;
+        void update_bending(line_t&);
+        void update_joints();
+        void joint_forces(const state&) const;
         // explicit sub-step of a line (axial, seabed, damping, bending, friction)
         double line_dt(const line_t&) const;
         // the unstretched length of line k: segment length, BA of a damping ratio, sub-step
@@ -463,6 +493,8 @@ namespace coral
         std::vector<line_t> lines_;
         std::vector<point_t> points_;
         std::vector<attach_t> att_;
+        std::vector<bend_joint> joints_;
+        bool cable_started_ = false;   // the static shape of a cable of several sections was found once
         std::vector<int> free_;        // the nodes advanced by the scheme: inner nodes of the lines, then the points
 
         // converged state: all nodes at t_
@@ -489,6 +521,7 @@ namespace coral
         mutable int kmode_ = 0;        // 0: no waves, 1: exact, 2: linear between kin_[0] and kin_[1], 3: at rest (kin_[0] surface)
         mutable double kt0_ = 0.0, kt1_ = 0.0;
         mutable double creg_ = 0.0;    // static solve: compression stiffness of slack segments (fraction of EA)
+        mutable double bfac_ = 1.0;    // static solve: fraction of the bending stiffness (cables start as chains)
 
         // work arrays
         mutable std::vector<Vec3> w_[4];

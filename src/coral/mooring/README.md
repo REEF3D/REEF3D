@@ -7,6 +7,12 @@ Mooring lines and cables.
 * `coral_catenary.h/.cpp`: elastic catenary with a seabed portion and friction (fairlead forces from the fairlead position, profile, anchor forces)
 * lines of several sections (chain-wire-chain, lazy-wave buoyancy sections): junction points without mass (`mooring_junctions`: their start on the catenary of the whole line); a floating line's catenary is the catenary of its net buoyancy upside down
 * bending stiffness of cables and risers (`EI`: energy EI/l (1 - cos phi) at each inner node, clamped ends on bodies with their moment, pinned otherwise)
+* cables of several sections, bend stiffeners, curvature (`coral_mooring_cable.cpp`): the bending goes on through the
+  points where the sections of one line with `EI` meet (`set_bend_joint`: a spring of the two half segments' flexibility in
+  series; lines joined at a `point` of their own stay hinged); a conical bend stiffener at a clamped end
+  (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node); the curvatures at
+  the nodes (`outputs c`) and the largest one times the smallest allowed bending radius (`MBR`, channel `<line>_MBR`, over
+  1: too tight)
 * bathymetry (`coral_seabed.h/.cpp`: plane, grid of heights; or the resolved fluid's bed at the nodes)
 * line failure (`mooring_break`: at a time or a tension of an end segment; the end lets go of its body or point and moves free, checkpoints replay the failures)
 * the seabed of a line (`default_seabed`): at its ground end (the lower of two); lines between two bodies (shared lines, bridles) have none unless given
@@ -23,7 +29,9 @@ Mooring lines and cables.
   lines of a system together) from the start value `mooring_pretension_length` (elastic catenary, or the straight
   elastic line), before the static start; the quasi-static line takes the length of the elastic catenary. MoorDyn has
   no pretension (the length is set by hand)
-* `coral_mooring_static.cpp`: static equilibrium of the dynamic line's segments (`mooring_system::equilibrium`: damped Newton on the inner nodes, block-tridiagonal Jacobian by coloured finite differences), the start of every dynamic line (`no_static` in the input: from the catenary); for systems with points first the points on the catenaries of their lines (quasi-static), then Newton on the sparse Jacobian of all nodes and points, with dynamic relaxation (kinetic damping) before it if Newton does not converge
+* `coral_mooring_static.cpp`: static equilibrium of the dynamic line's segments (`mooring_system::equilibrium`: damped Newton on the inner nodes, block-tridiagonal Jacobian by coloured finite differences), the start of every dynamic line (`no_static` in the input: from the catenary); for systems with points first the points on the catenaries of their lines (quasi-static), then Newton on the sparse Jacobian of all nodes and points, with dynamic relaxation (kinetic damping) before it if Newton does not converge; cables of several sections (lazy wave: buoyancy modules) start as
+  chains on the catenaries of their sections, then the bending is raised in steps, by pseudo-transient continuation
+  (implicit steps of the overdamped motion, no node more than a quarter of a segment per step)
 
 ## Validation
 
@@ -32,7 +40,8 @@ moored floating body against MoorDyn v2.7.2 (MoorDyn-C, prescribed fairlead moti
 still water, currents and waves (CORAL's wave field at MoorDyn's nodes); against published results: the flexible
 jumper of Lowe and Langley (2006, top tension in motion and waves) and the chain of Azcona et al. (2017, measured
 static tension, the ratios of the dynamic peaks); `Regression/unit/coral_moordyn_test.cpp` checks CORAL against
-the stored MoorDyn time series and the published values. Known differences:
+the stored MoorDyn time series and the published values. `Regression/unit/coral_cable_test.cpp`: cantilevers of two sections and with a bend
+stiffener against beam theory, the static start of a lazy-wave power cable. Known differences:
 MoorDyn's seabed damping also pulls a node that rises from the seabed (CORAL's contact only pushes: snap loads of
 a chain lifting off differ a little), MoorDyn's points take their whole volume above the free surface (CORAL: the
 submerged part), MoorDyn's initial condition leaves the current out (CORAL's static start takes it), MoorDyn holds

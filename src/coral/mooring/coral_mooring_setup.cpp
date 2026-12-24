@@ -426,7 +426,12 @@ double mooring_system::line_dt(const line_t &L) const
     const double cmax = 2.0*p.BA/l_ + p.cb*p.d*l_;
     if(cmax > 0.0) dtc = std::min(dtc, 0.5*mn0/cmax);
     // bending: the zig-zag mode of the nodes, omega = 4 sqrt(EI/m)/l^2 (clamped ends: twice the end stiffness)
-    if(p.EI > 0.0 && p.mass > 0.0) dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass/(2.0*p.EI)));
+    if(p.EI > 0.0 && p.mass > 0.0)
+    {
+        double EIm = p.EI;
+        for(double k : L.kn) EIm = std::max(EIm, 0.5*k*l_);     // bend stiffeners (the end nodes: half a segment)
+        dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass/(2.0*EIm)));
+    }
     const double mua = p.mu_axial >= 0.0 ? p.mu_axial : p.mu;
     if((p.mu > 0.0 || mua > 0.0) && !(p.v_eps > 0.0))
     {
@@ -443,6 +448,8 @@ void mooring_system::set_length(int k, double Ln)
     L.l = Ln/L.N;
     if(L.zeta > 0.0)
         L.p.BA = L.zeta*L.l*std::sqrt(L.p.EA_secant()*L.p.mass);
+    update_bending(L);
+    update_joints();
     L.dt = line_dt(L);
     update_dt();
 }
@@ -826,6 +833,15 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
         if(L.out_t)
             for(int j=0; j<L.N; ++j)
                 c.push_back(L.name + "_T" + std::to_string(j));
+        if(L.p.MBR > 0.0)
+            c.push_back(L.name + "_MBR");
+        if(L.out_c)
+        {
+            c.push_back(L.name + "_cmax");
+            c.push_back(L.name + "_cs");
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_c" + std::to_string(i));
+        }
     }
     for(const point_t &P : points_)
         if(!P.free_end)
@@ -853,6 +869,19 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
         if(L.out_t)
             for(int j=0; j<L.N; ++j)
                 v.push_back(line_tension((int)k, j));
+        if(L.p.MBR > 0.0 || L.out_c)
+        {
+            const std::vector<double> c = line_curvature((int)k);
+            const size_t im = std::max_element(c.begin(), c.end()) - c.begin();
+            if(L.p.MBR > 0.0)
+                v.push_back(c[im]*L.p.MBR);
+            if(L.out_c)
+            {
+                v.push_back(c[im]);
+                v.push_back(L.l*im);
+                v.insert(v.end(), c.begin(), c.end());
+            }
+        }
     }
     for(const point_t &P : points_)
         if(!P.free_end)

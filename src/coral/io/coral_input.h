@@ -377,7 +377,7 @@ Architect: Hans Bihs
 //        e.g. the viscous drag of a heaving float that a potential-flow fluid (FNPF) leaves out;
 //        channels <name>_Fx .. _Mz, _P; coral/hydro/coral_body_drag.h)
 //   line_type <name> d <d> mass <m/L> (EA <EA> | EA_curve <file>) [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>]
-//        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [BA_slack]
+//        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [MBR <R>] [BA_slack]
 //        [Cl <Cl>] [cF <cF>] [dF <dF>] [viv_tau <t>]
 //        (properties of mooring lines for 'type' and 'section'; EA_curve: nonlinear elasticity of the dynamic line,
 //        a file of 'strain tension' per line (strains increasing from >= 0, '#' comments), linear in between and
@@ -390,8 +390,9 @@ Architect: Hans Bihs
 //        [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [BA_slack] [Cl <Cl>] [cF <cF>] [dF <dF>]
 //        [viv_tau <t>] (over those of the type)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
-//        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
-//        [EA_curve <file>] [current_profile <file>] [outputs <p|t|pt>] [pretension <T> [pretension_end <a|b>]]
+//        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
+//        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...]
+//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c>] [pretension <T> [pretension_end <a|b>]]
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -403,14 +404,20 @@ Architect: Hans Bihs
 //        (current_profile: a file of 'z ux uy uz' per line, z increasing, linear in z, the end values outside, added to
 //        'current' (MoorDyn's steady current profile); the lines of a mooring system take that of its first line;
 //        outputs: channels of the dynamic line at its nodes, p the node positions <name>_n<i>_x .. _z (i = 0 .. nseg,
-//        from end a), t the segment tensions with the axial damping <name>_T<j> (j = 0 .. nseg-1))
+//        from end a), t the segment tensions with the axial damping <name>_T<j> (j = 0 .. nseg-1), c the
+//        curvatures [1/m] at the nodes <name>_c<i>, the largest <name>_cmax and its place <name>_cs (arc length from a))
 //        (sections: a line of several properties in order from a to b, e.g. chain-wire-chain: lines <name>.1 ..
 //        <name>.n joined at points <name>.p1 .. (no mass or volume of their own), started on the catenary of the
 //        whole line; dynamic lines only; failure: the line lets go of its end at break_time or when the tension of an
 //        end segment reaches break_tension (break_end: that end only; default: b at the time, the end that reaches
 //        the tension), the end then moves free; channel <name>_broken; EI: bending stiffness of a cable or riser
 //        (dynamic lines), the ends pinned unless clamped to their body or the ground along a direction into the
-//        line (default: the start tangent), the body then takes the bending moment)
+//        line (default: the start tangent), the body then takes the bending moment;
+//        the bending goes on through the junctions of the sections of one line where both have EI (a cable with
+//        buoyancy modules; lines that meet at a 'point' are hinged there); bend_stiffener: a cone of the given length,
+//        diameters and modulus around the cable at a clamped end, EI + E pi/64 (D^4 - d^4), inside the first or last
+//        section (segments of a tenth of its length or so; its weight in water and drag are left out); MBR: the
+//        smallest allowed bending radius, channel <name>_MBR: the largest curvature times MBR, over 1: too tight)
 //        (seabed: default the z of the ground end, the lower one if both ends are on the ground; a line between
 //        two bodies (shared line, bridle) has no seabed unless given; the dynamic line takes the wave kinematics at
 //        its converged nodes at the start and end of a step, linear in between (exact_kinematics: at every

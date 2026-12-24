@@ -361,7 +361,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
     {
         std::vector<Vec3> &B = L.B;
         B.assign(N+1, Vec3::Zero());
-        const double k = p.EI/l_;
+        const double k = bfac_*p.EI/l_;
+        const bool var = !L.kn.empty();         // bend stiffeners: a spring per node
         for(int i=1; i<N; ++i)
         {
             const Vec3 a = R(i) - R(i-1), b = R(i+1) - R(i);
@@ -371,9 +372,10 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             const Vec3 ta = a/la, tb = b/lb;
             const double c = ta.dot(tb);
             const Vec3 dca = (tb - c*ta)/la, dcb = (ta - c*tb)/lb;
-            B[i-1] -= k*dca;
-            B[i] += k*(dca - dcb);
-            B[i+1] += k*dcb;
+            const double ki = var ? bfac_*L.kn[i] : k;
+            B[i-1] -= ki*dca;
+            B[i] += ki*(dca - dcb);
+            B[i+1] += ki*dcb;
         }
         for(int e=0; e<2; ++e)
         {
@@ -386,12 +388,19 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             if(la <= 0.0)
                 continue;
             const Vec3 ta = a/la, &d = L.cd[e];
-            const double c = d.dot(ta), k0 = 2.0*k;
+            const double c = d.dot(ta), k0 = var ? bfac_*L.kn[i0] : 2.0*k;
             const Vec3 dc = (d - c*ta)/la;
             B[i1] += k0*dc;
             B[i0] -= k0*dc;
             L.Mb[e] = k0*d.cross(ta);
         }
+        // the joints with the next sections (joint_forces)
+        for(int e=0; e<2; ++e)
+            if(L.joint[e])
+            {
+                B[e==0 ? 1 : N-1] += L.Jn[e];
+                B[e==0 ? 0 : N] += L.Jp[e];
+            }
     }
     const double mi = p.mass*l_;
     double an, at;
@@ -432,6 +441,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
 void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, double extra, bool upd) const
 {
     a.resize(r_.size());
+    if(!joints_.empty())
+        joint_forces(s);
     for(const line_t &L : lines_)
         line_accel(L, s, t, a, extra, upd);
     // free points: own weight, buoyancy, drag, added mass, seabed; the attached line ends

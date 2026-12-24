@@ -894,6 +894,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         p.mu_static = it.get("mu_static", p.mu_static); p.ks = it.get("ks", p.ks); p.cs = it.get("cs", p.cs);
         if(!(p.mu_static > 0.0)) it.fail("mu_static (static / kinetic friction) must be > 0");
         p.EI = it.get("EI", p.EI);
+        p.MBR = it.get("MBR", p.MBR);
+        if(p.MBR < 0.0) it.fail("MBR (smallest allowed bending radius) must be > 0");
         if(it.has("BA_slack")) p.BA_slack = true;
         p.Cl = it.get("Cl", p.Cl); p.cF = it.get("cF", p.cF); p.dF = it.get("dF", p.dF);
         p.viv_tau = it.get("viv_tau", p.viv_tau);
@@ -1062,6 +1064,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             catch(const std::exception &x) {it.fail(x.what());}
         }
     };
+    // bend stiffeners at the clamped ends: bend_stiffener_a <length> <D_root> <D_tip> <E>, bend_stiffener_b ...
+    auto stiffeners = [&](const item &it, mooring_system &sys, int ka, int kb)
+    {
+        for(int e=0; e<2; ++e)
+        {
+            const int i = it.find(e==0 ? "bend_stiffener_a" : "bend_stiffener_b");
+            if(i < 0)
+                continue;
+            bend_stiffener b;
+            b.L = it.num(i+1); b.D0 = it.num(i+2); b.D1 = it.num(i+3); b.E = it.num(i+4);
+            try {sys.set_bend_stiffener(e==0 ? ka : kb, e, b);}
+            catch(const std::exception &x) {it.fail(x.what());}
+        }
+    };
     // failure of a dynamic line: break_time <t>, break_tension <T>, break_end <a|b>
     auto line_break = [&](const item &it, bool &any)
     {
@@ -1094,13 +1110,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         try {sys.set_current_profile(z, u);}
         catch(const std::exception &x) {it.fail(x.what());}
     };
-    // outputs <flags>: node positions (p) and segment tensions (t) of the dynamic line
+    // outputs <flags>: node positions (p), segment tensions (t) and curvatures (c) of the dynamic line
     auto line_outputs = [&](const item &it, mooring_system &sys, int k0, int k1)
     {
         if(!it.has("outputs"))
             return;
         const std::string f = it.word("outputs");
-        if(f.find_first_not_of("pt") != std::string::npos) it.fail("outputs: the flags are p (node positions) and t (segment tensions)");
+        if(f.find_first_not_of("ptc") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions) and c (curvatures)");
         for(int k=k0; k<=k1; ++k) sys.set_line_outputs(k, f);
     };
     auto build_group = [&](moor_group &g)
@@ -1183,8 +1199,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     last = sys->add_line(m, it.word(1) + "." + std::to_string(q+1), ends[q], ends[q+1], sec[q].p, sec[q].nseg, zbed);
                     if(it.has("seabed")) sys->set_line_flat(last);
                     if(q==0) first = last;
+                    // the bending of a cable goes on through the junction
+                    if(q > 0 && sec[q-1].p.EI > 0.0 && sec[q].p.EI > 0.0)
+                    {
+                        sys->set_bend_joint(last-1, 1, last, 0);
+                        sys->set_messages(msg_out);
+                    }
                 }
                 clamps(it, *sys, first, last);
+                stiffeners(it, *sys, first, last);
                 line_outputs(it, *sys, first, last);
                 // a failure of the line: of the section at that end (the tension: at either end)
                 bool any = false;
@@ -1213,6 +1236,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 if(it.has("seabed")) sys->set_line_flat(q);
                 clamps(it, *sys, q, q);
+                stiffeners(it, *sys, q, q);
                 line_outputs(it, *sys, q, q);
                 bool any = false;
                 const mooring_break b = line_break(it, any);
@@ -2860,6 +2884,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if((bathy || fluid_bed) && !it.has("seabed"))
                     l->set_seabed(bathy, fluid_bed);
                 clamps(it, *l, 0, 0);
+                stiffeners(it, *l, 0, 0);
                 bool any = false;
                 const mooring_break b = line_break(it, any);
                 if(any) l->set_break(0, b);
