@@ -410,6 +410,144 @@ namespace nhflow_bodyflux
         gb[IJK] = (XL[IJK] + XR[Im1JK])/p->DXN[IP] + (p->j_dir==1 ? (YL[IJK] + YR[IJm1K])/p->DYN[JP] : 0.0);
     }
     
+    // NHF_SRC_WALLM (24 Dec 2026, nhflow_srchull.h): the slip velocity of the held wall cells in the mass balance.
+    // A pressure node n (bottom of cell k) takes the layers k (weight 1 - fac) and k-1 (fac). The slip part of a held cell
+    // counts at a node only if the other cell of the node in the same column is not held: at the keel, not inside the hull.
+    // The water level and the sigma velocity take the same sum: share(k) = weight at the lower node + weight at the upper node.
+    inline void wallmass_part(lexer *p, fdm_nhf *d, ghostcell *pgc, int wm)
+    {
+        using namespace nhflow_srchull;
+        int i,j,k;
+        const int marge = increment::marge;
+        
+        LOOP
+        if(held[IJK]>0.5 && (sw1[IJK]!=0.0 || sw2[IJK]!=0.0 || sr1[IJK]!=0.0 || sr2[IJK]!=0.0))
+        {
+            const bool lo = (k>0) && held[IJKm1]<0.5;
+            const bool hi = (k<p->knoz-1) && held[IJKp1]<0.5;
+            double share = 0.0;
+            
+            if(lo)
+            share += p->DZN[KP]/(p->DZN[KP]+p->DZN[KM1]);
+            
+            if(hi)
+            share += p->DZN[KP]/(p->DZN[KP1]+p->DZN[KP]);
+            
+            sm1[IJK] = sw1[IJK];
+            sm2[IJK] = sw2[IJK];
+            
+            if((wm&2)!=0 && lo && !hi && sb[IJK]>0.0)
+            {
+            sm1[IJK] = (1.0-sb[IJK])*sw1[IJK] + sb[IJK]*sh[IJK]/share*sr1[IJK];
+            sm2[IJK] = (1.0-sb[IJK])*sw2[IJK] + sb[IJK]*sh[IJK]/share*sr2[IJK];
+            }
+            
+            sl1[IJK] = sw1[IJK] - share*sm1[IJK];
+            sl2[IJK] = sw2[IJK] - share*sm2[IJK];
+        }
+        
+        pgc->start4V(p,sw1.data(),1);
+        pgc->start4V(p,sm1.data(),1);
+        pgc->start4V(p,sl1.data(),1);
+        
+        if(p->j_dir==1)
+        {
+        pgc->start4V(p,sw2.data(),1);
+        pgc->start4V(p,sm2.data(),1);
+        pgc->start4V(p,sl2.data(),1);
+        }
+    }
+    
+    // the right-hand side of the Poisson equation: the change of the horizontal divergence of the nodes, as nhflow_pjm_corr::rhs
+    // takes it, from the velocity of the cells to that without the slip part that does not count (adt = alpha dt)
+    inline void wallmass_rhs(lexer *p, fdm_nhf *d, double adt)
+    {
+        using namespace nhflow_srchull;
+        
+        if(wallm()==0 || sw1.empty())
+        return;
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        const std::vector<double> &hd = held;
+        
+        int n=0;
+        LOOP
+        {
+            if(p->wet[IJ]==1 && p->deep[IJ]==1 && p->flag7[FIJK]>0)
+            {
+                const bool bed = (k==0);
+                const double fac = p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]);
+                
+                // change of the velocity of the node in a column: q the cell k, m the cell k-1
+                auto dn = [&](const std::vector<double> &w, const std::vector<double> &c, int q, int m)
+                {
+                    if(bed)
+                    return (1.0-fac)*(c[q] - w[q]);
+                    
+                    return (1.0-fac)*((hd[m]>0.5 ? 0.0 : c[q]) - w[q]) + fac*((hd[q]>0.5 ? 0.0 : c[m]) - w[m]);
+                };
+                
+                auto dz = [&](const std::vector<double> &w, const std::vector<double> &c)
+                {
+                    if(bed)
+                    return c[IJK] - w[IJK];
+                    
+                    return ((hd[IJKm1]>0.5 ? 0.0 : c[IJK]) - w[IJK]) - ((hd[IJK]>0.5 ? 0.0 : c[IJKm1]) - w[IJKm1]);
+                };
+                
+                // a node between held cells only has no right-hand side (NHF_SRC_PHELD)
+                bool all = hd[IJK]>0.5 && hd[Im1JK]>0.5 && hd[Ip1JK]>0.5 && (p->j_dir==0 || (hd[IJm1K]>0.5 && hd[IJp1K]>0.5));
+                
+                if(all && !bed)
+                all = hd[IJKm1]>0.5 && hd[Im1JKm1]>0.5 && hd[Ip1JKm1]>0.5 && (p->j_dir==0 || (hd[IJm1Km1]>0.5 && hd[IJp1Km1]>0.5));
+                
+                if(!all)
+                {
+                    double div = (dn(sw1,sm1,Ip1JK,Ip1JKm1) - dn(sw1,sm1,Im1JK,Im1JKm1))/(p->DXP[IP] + p->DXP[IM1])
+                               + p->sigx[FIJK]*dz(sw1,sm1)/p->DZP[KM1];
+                    
+                    if(p->j_dir==1)
+                    div += (dn(sw2,sm2,IJp1K,IJp1Km1) - dn(sw2,sm2,IJm1K,IJm1Km1))/(p->DYP[JP] + p->DYP[JM1])
+                         + p->sigy[FIJK]*dz(sw2,sm2)/p->DZP[KM1];
+                    
+                    d->rhsvec.V[n] -= div/adt;
+                }
+            }
+        ++n;
+        }
+    }
+    
+    // the continuity flux of the layers (water level, sigma velocity) without the slip part that is no flux, with the weights
+    // of the two sides in the HLL flux
+    inline void wallmass_flux(lexer *p, fdm_nhf *d)
+    {
+        using namespace nhflow_srchull;
+        
+        if(wallm()==0 || sl1.empty())
+        return;
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        
+        auto wl = [](double sl, double sr) {return sl>=0.0 ? 1.0 : (sr<=0.0 ? 0.0 : sr/(sr-sl));};
+        
+        ULOOP
+        if(sl1[IJK]!=0.0 || sl1[Ip1JK]!=0.0)
+        {
+            const double w = wl(d->Ss[IJK],d->Sn[IJK]);
+            d->FEx[IJK] -= w*d->Ds(i,j)*sl1[IJK] + (1.0-w)*d->Dn(i,j)*sl1[Ip1JK];
+        }
+        
+        if(p->j_dir==1)
+        VLOOP
+        if(sl2[IJK]!=0.0 || sl2[IJp1K]!=0.0)
+        {
+            const double w = wl(d->Se[IJK],d->Sw[IJK]);
+            d->FEy[IJK] -= w*d->De(i,j)*sl2[IJK] + (1.0-w)*d->Dw(i,j)*sl2[IJp1K];
+        }
+    }
+    
     // NHF_SRC_WALL=5: the pressure nodes inside the hull (no open link; their rows of the Poisson matrix are
     // p = 0, nhflow_membrane_row) take the mean of their neighbours, three node layers deep. The closed
     // links let nothing of it act on the water; the loads of the hull, which take the pressure near the hull surface

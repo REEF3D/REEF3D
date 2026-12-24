@@ -375,6 +375,9 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     // source hull with the wall in the projection (NHF_SRC_WALL=5): the same terms with open fractions 0 or 1
     if(nhflow_bodyflux::proj(p,d))
     nhflow_bodyflux::rhs(p,d,U,V,W,nhflow_bodyflux::pux(d),nhflow_bodyflux::puy(d),d->FBWZ,alpha*p->dt,nhflow_bodyflux::rcon(p,d));
+
+    // NHF_SRC_WALLM: the slip velocity of the held wall cells in the mass balance (nhflow_bodyflux.h)
+    nhflow_bodyflux::wallmass_rhs(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm::upgrad(lexer*p, fdm_nhf *d, slice &WL)

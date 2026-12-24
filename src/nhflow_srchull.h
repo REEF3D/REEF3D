@@ -114,6 +114,20 @@ Author: Ahmet Soydan
 //                              With the right-hand side 0 the pressure of these nodes is the continuation of the pressure
 //                              around them, and the divergence of the targets no longer leaks to the water as a source.
 //                              (nhflow_pjm_corr::rhs, nhflow_pjm::rhs; flags nhflow_srchull::held)
+//      NHF_SRC_WALLM = bits    (24 Dec 2026, default 0) with NHF_SRC_WALL=4 and NHF_SRC_PHELD=1: the slip velocity of the held
+//                              wall cells in the mass balance. The target of a wall cell is F - (1 - chi) S, whose divergence
+//                              is the source q, plus the slip part E = (1 - chi) (u_p - u_b)_t of the flow outside. E is not
+//                              free of divergence (gap under a flat keel: V / gap), and the three places that use it did not
+//                              count it alike: the projection only at the nodes with a right-hand side (not NHF_SRC_PHELD),
+//                              the water level and the sigma velocity in every layer. The difference moved the level inside the
+//                              hull with the pressure under the keel and came out at the edge of the keel (2D box in heave, gap
+//                              0.2 T: level inside 3.4 / 4.8 / 8.5 % of the heave with 19 / 38 / 76 layers, radiated wave +6.3 /
+//                              +8.0 / +12.0 %; without E, NHF_SRC_WALL=2: 0.4 %, +2.6 %). The momentum keeps the slip.
+//                              1: E counts at the pressure nodes that touch water in their own column (the keel) and nowhere
+//                                 else, with the same weights in the projection, the water level and the sigma velocity
+//                              2: with 1: under a keel (|n_z| > 0.5) the held layer on the water carries (u_p - u_b)_t in the
+//                                 part of its height below the hull surface (-0.5 to 0.5) instead of E
+//                              (nhflow_bodyflux::wallmass_part, wallmass_rhs, wallmass_flux)
 //      NHF_SRC_WALL = 5        (4 Dec 2026, experiment) the slip wall of 4 inside the pressure projection: the held cells (core and
 //                              wall cells) take no pressure correction, their faces are closed in the Poisson matrix and carry
 //                              a prescribed velocity in the divergence (the body-flux terms of X 15 11, nhflow_bodyflux.h, with
@@ -234,6 +248,14 @@ namespace nhflow_srchull
     // A pressure node with held cells only around it gets no right-hand side in the projection (nhflow_pjm_corr::rhs, nhflow_pjm::rhs)
     extern std::vector<double> held;
     bool pheld();                       // NHF_SRC_PHELD=1
+
+    // NHF_SRC_WALLM: the horizontal slip part of the held wall cells (index IJK, with ghost cells; empty: not used).
+    // sw: the slip part E in the velocity of the cell, sm: what it counts at a pressure node of the mass balance,
+    // sl: the part of E that is no flux of the water level, E - (share of the live nodes of the cell) sm,
+    // sr: the slip velocity (u_p - u_b)_t, sh: height of the hull surface above the lower face of the cell / layer thickness
+    // (below -10: not under a keel), sb: weight of the keel part
+    extern std::vector<double> sw1, sw2, sm1, sm2, sl1, sl2, sr1, sr2, sh, sb;
+    int wallm();                        // NHF_SRC_WALLM (0 without NHF_SRC_WALL=4 and NHF_SRC_PHELD=1)
 
     // momentum budget of the hull representation (REEF3D_srchull.dat): x and z momentum that the level reset of the pierced
     // columns (X 13 1, nhflow_fsf_body) gave to the water in its last stage [kg m/s] of this rank, and alpha dt of that stage

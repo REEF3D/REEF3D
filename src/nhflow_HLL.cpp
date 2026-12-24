@@ -973,6 +973,9 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     if(nhflow_srchull::active() && nhflow_srchull::wallp()==0 && nhflow_bodyflux::gbw4() && d->FB!=nullptr)
     nhflow_bodyflux::giveback_w4(p,d,pgc);
     
+    // NHF_SRC_WALLM: the slip velocity of the held wall cells in the mass balance (nhflow_bodyflux.h)
+    nhflow_bodyflux::wallmass_flux(p,d);
+    
     LOOP
     WETDRY
     {

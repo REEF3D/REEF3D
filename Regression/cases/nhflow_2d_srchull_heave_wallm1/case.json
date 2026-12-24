@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the slip part of the held wall cells counted alike in the projection, the water level and the sigma velocity (NHF_SRC_WALLM=1).",
+ "env": {
+  "NHF_SRC_WALLM": "1"
+ },
+ "covers": [
+  "nhflow_bodyflux NHF_SRC_WALLM"
+ ],
+ "architect": "Ahmet Soydan"
+}

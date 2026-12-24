@@ -117,6 +117,14 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
         if(pheld && int(hd.size())!=nn)
         hd.assign(nn,0.0);
 
+        // NHF_SRC_WALLM: the slip part of the wall cells, collected below for the mass balance (nhflow_srchull.h)
+        static const int wallm = nhflow_srchull::wallm();
+
+        if(wallm>0)
+        for(std::vector<double> *a : {&nhflow_srchull::sw1,&nhflow_srchull::sw2,&nhflow_srchull::sm1,&nhflow_srchull::sm2,&nhflow_srchull::sl1,
+                                      &nhflow_srchull::sl2,&nhflow_srchull::sr1,&nhflow_srchull::sr2,&nhflow_srchull::sh,&nhflow_srchull::sb})
+        a->assign(nn,0.0);
+
         const double Us = nhflow_srchull::stream() - u_fb(0);
         const double fk = 1.0 + nhflow_srchull::k1();
         double Fx=0.0, Qp=0.0, Qn=0.0, Ffx=0.0, Ffz=0.0, Fqz=0.0;
@@ -1483,6 +1491,27 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                                 ++nws;
                                 wfull = true;
                                 
+                                // NHF_SRC_WALLM: the target without its slip part is (tx,ty,tz) = F - (1 - chi) S
+                                if(wallm>0)
+                                {
+                                    double ubx,uby,ubz;
+                                    target_velocity(p,false,ubx,uby,ubz);
+                                    
+                                    const double bn = ubx*nx + uby*ny + ubz*nz;
+                                    
+                                    nhflow_srchull::sw1[IJK] = U[IJK] + ax - tx;
+                                    nhflow_srchull::sw2[IJK] = (p->j_dir==1) ? V[IJK] + ay - ty : 0.0;
+                                    nhflow_srchull::sr1[IJK] = (up - pn*nx) - (ubx - bn*nx);
+                                    nhflow_srchull::sr2[IJK] = (p->j_dir==1) ? (vp - pn*ny) - (uby - bn*ny) : 0.0;
+                                    
+                                    // the hull surface under the centre of the cell, the outward normal of a keel points down
+                                    if(nz<-0.5)
+                                    {
+                                        nhflow_srchull::sb[IJK] = MIN((-nz-0.5)/0.366,1.0);
+                                        nhflow_srchull::sh[IJK] = MIN(MAX(0.5 - fbv/(-nz)/(p->DZN[KP]*WL(i,j)),-0.5),0.5);
+                                    }
+                                }
+                                
                                 // NHF_SRC_WALLU=4: the flow outside continued into the cell, u_e of the blend above without
                                 // the stream of the sources (normal part t - chi S = the hull)
                                 if(wproj)
@@ -1720,6 +1749,9 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
 
         if(pheld)
         pgc->start4V(p,hd.data(),1);
+
+        if(wallm>0)
+        nhflow_bodyflux::wallmass_part(p,d,pgc,wallm);
 
         // NHF_SRC_WALL=5: the faces of the held cells
         if(wproj)
