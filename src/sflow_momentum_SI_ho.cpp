@@ -64,7 +64,7 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     uy = MAX(uy,fabs(p->DYN[q+marge] - p->DYN[marge])/p->DYN[marge]);
 
     const bool one = p->geo_curv==0 && prun==nullptr && !patch && !amrgrid && !hydro_sflow::wetting(p)
-                     && p->X10!=2 && p->X10!=3;
+                     && p->X10!=2 && p->X10!=3 && p->A380==0;
 
     ho_ux = one && pgc->globalmax(ux)<1.0e-8;
     ho_uy = one && pgc->globalmax(uy)<1.0e-8 && p->j_dir==1;

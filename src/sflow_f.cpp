@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sflow_f.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"ghostcell.h"
 #include"6DOF.h"
 #include"iowave.h"
@@ -147,6 +148,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
             b->hydro->prepare(p,b,pgc);
         }
 
+        // ice floes (A 380): their state and footprints at t^n
+        if(b->ice!=nullptr)
+        b->ice->prestep(p,b,pgc);
+
         // momentum and free surface step
 		double temptime=pgc->timer();
 		pmom->start(p,b,pgc);
@@ -166,6 +171,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
         pmom->water_column(p,b);
         }
+
+        // ice floes: contact, breaking, output
+        if(b->ice!=nullptr)
+        b->ice->poststep(p,b,pgc);
 
         // turbulence
         pturb->start(p,b,pgc,pdiff,psolv,pflow);
@@ -208,6 +217,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
         // time step of the next step
         ptime->start(p,b,pgc);
+
+        if(b->ice!=nullptr)
+        b->ice->timestep(p,b,pgc);
 
         // two-layer landslide (W 150): at most W 159 slide sub-steps per water step
         if(b->slide!=nullptr && p->N48>0)

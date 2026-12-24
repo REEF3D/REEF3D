@@ -33,6 +33,7 @@ Author: Hans Bihs
 #endif
 #include"sflow_etimestep.h"
 #include"sflow_eta.h"
+#include"sflow_ice.h"
 #include"sflow_potential.h"
 #include"sflow_momentum.h"
 #include"sflow_vtp_fsf.h"
@@ -243,6 +244,15 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     p6dof->sflow_window(p,true);
 
     p6dof->initialize(p, b, pgc);
+
+    // ice floes (A 380): read, place at the equilibrium draft, depress eta under the footprints
+    if(p->A380>0)
+    {
+    sflow_ice::check(p,pgc);
+    b->ice = new sflow_ice(p,b,pgc);
+    b->ice->ini(p,b,pgc);
+    }
+
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     
     ini_wl(p,b,pgc);

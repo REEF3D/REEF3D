@@ -85,6 +85,8 @@ fdm2D::fdm2D(lexer *p)
             cmu(0.09),
             ks(p),spiral(p)
 {
+    pbhon = (p->X10==3 && p->X402==1) ? 1 : 0;
+
 
 	inverse=1.0/p->DXM;
 
