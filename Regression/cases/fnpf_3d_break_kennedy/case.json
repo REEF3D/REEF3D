@@ -1,9 +1,10 @@
 {
  "base": "fnpf_3d_break_crest",
  "ctrl_set": {
-  "A 350": "2"
+  "A 350": "2",
+  "A 365": "1.2"
  },
- "description": "fnpf_3d_break_crest with A 350 2 instead of A 350 4 (A 351 3, the default thresholds): breaking on the beach of the Ting & Kirby flume from step about 700 on. The CPU run of the two device cases. (A 350 3 in this flume is left out: with N 44 3e-14 instead of 1e-14 the CPU's own gauges move by 7e-4 m.)",
+ "description": "fnpf_3d_break_crest with A 350 2 instead of A 350 4 (A 351 3, the default thresholds) and A 365 1.2 (the base's 0.0025 hardly damps the breaking crest: slopes over 2, round-off across the flume grows by 7 1/s and the device twins left the CPU run): breaking on the beach of the Ting & Kirby flume from step about 700 on. The CPU run of the two device cases. (A 350 3 in this flume is left out: with N 44 3e-14 instead of 1e-14 the CPU's own gauges move by 7e-4 m.)",
  "tags": [
   "3d",
   "fnpf",
