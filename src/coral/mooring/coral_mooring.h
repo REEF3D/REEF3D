@@ -500,6 +500,7 @@ namespace coral
         struct line_work {std::vector<Vec3> T; Vec3 F[2]; Mat3 M[2]; Vec3 cd[2];};
         mutable state cs_;
         mutable stick_t cst_;
+        mutable viv_t cvt_;
         mutable std::vector<line_work> cw_;
         mutable double ct_ = -1.0e300;
         mutable std::vector<Vec3> cr_, cv_, cF_, cMb_;

@@ -696,6 +696,7 @@ void mooring_system::eval(const model &m, double t, VecX &f) const
         integrate(s, em, t_, t, 0.0, false, &f, &vf);
         cs_ = std::move(s);
         cst_ = std::move(f);
+        cvt_ = std::move(vf);
         cw_.resize(lines_.size());
         for(size_t k=0; k<lines_.size(); ++k)
         {
@@ -764,6 +765,7 @@ void mooring_system::commit(const model &m, double t, double)
     {
         s = std::move(cs_);
         st_ = std::move(cst_);
+        vv_ = std::move(cvt_);
         for(size_t k=0; k<lines_.size(); ++k)
         {
             const line_t &L = lines_[k];
