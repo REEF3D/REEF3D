@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_wetdry_island_hs_max",
+ "ctrl_set": {
+  "P 18": "1"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "maxima",
+  "lagoon",
+  "folders"
+ ],
+ "description": "sflow_2d_wetdry_island_hs_max with P 18 1: the maxima on a Cartesian grid in the store alone (needs patch LAGOON/0043).",
+ "covers": [
+  "sflow_print_max::store on a rectilinear grid"
+ ],
+ "files_present": [
+  "REEF3D_SFLOW.lagoon/amr/sflow_maxima/time/c/0"
+ ],
+ "no_empty_folders": true,
+ "architect": "Hans Bihs"
+}

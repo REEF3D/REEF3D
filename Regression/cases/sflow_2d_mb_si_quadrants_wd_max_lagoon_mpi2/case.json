@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_mb_si_quadrants_wd_max_mpi2",
+ "ctrl_set": {
+  "P 18": "2"
+ },
+ "same_as": "sflow_2d_mb_si_quadrants_wd_max_mpi2",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "maxima",
+  "lagoon"
+ ],
+ "description": "sflow_2d_mb_si_quadrants_wd_max_mpi2 (P 112 on four blocks, two ranks) with the maxima as .vtp and .vts files and in the LAGOON store (P 18 2): the set sflow_maxima, the cells of every grid with the maxima, the bed, the highest water surface (elevation) and covered (2 in the ring of block 0), the newest maxima alone (needs patch LAGOON/0043).",
+ "covers": [
+  "sflow_print_max::store, store_cell",
+  "sflow_amr::max_store",
+  "lagoon_amr with a role and the newest output alone"
+ ],
+ "files_present": [
+  "REEF3D_SFLOW_MAX/*.vtm",
+  "REEF3D_SFLOW.lagoon/amr/sflow_maxima/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

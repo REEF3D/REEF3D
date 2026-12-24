@@ -1,0 +1,28 @@
+{
+ "base": "sflow_2d_mb_amr_adaptive",
+ "np": 2,
+ "ctrl_set": {
+  "M 10": "2",
+  "P 10": "1",
+  "P 18": "2",
+  "P 181": "20"
+ },
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "amr",
+  "lagoon"
+ ],
+ "description": "sflow_2d_mb_amr_adaptive on 2 ranks with its free surface every 20 steps as structured grids (.vts) and in the LAGOON store (P 18 2): the four blocks and the patches of two moving levels as the AMR set sflow_amr of curvilinear grids (every node's x and y) with the cell field covered (1 under a patch, 2 in the ring of block 0), also in the .vts files; before patch LAGOON/0038 SFLOW wrote only the .vts files here.",
+ "covers": [
+  "sflow_amr::print_lagoon on a curvilinear grid (G 50 1 with blocks), cover0, cover",
+  "sflow_amr::write_vtr0, write_vtr: the covered array of the .vts files"
+ ],
+ "files_present": [
+  "REEF3D_SFLOW_AMR/*.vtm",
+  "REEF3D_SFLOW.lagoon/amr/sflow_amr/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}
