@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_hmatrix.h"
+#include"coral/hydro/coral_waves.h"
 #include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
@@ -45,10 +46,48 @@ namespace
     using cplx = std::complex<double>;
     const double f4 = -1.0/(4.0*M_PI);
 
-    // int dS/r of panel q and its gradient at x with the image about y = 0 of parity py (and about z = 0 of parity pz,
-    // 0: none; py 0: no image about y = 0 either): the image's field at x is the panel's at the mirrored point with the mirrored gradient
-    Vec3 images(const panel &q, const Vec3 &x, bool self, int py, int pz, double &s)
+    // the same between z = 0 and a sea bed at z = -h, both with their images (images() below, pz +1 or -1): the source's rows
+    // zeta + 2 m h and -zeta + 2 m h, signs 1 and pz (pz -1: times (-1)^m). Three of each row over the panel, the others from the
+    // centroid (bed_images). pz +1: s is of no use (the sum diverges by a constant), the gradient is
+    Vec3 images_channel(const panel &q, const Vec3 &x, bool self, int py, int pz, double h, double &s)
     {
+        s = 0.0;
+        Vec3 t = Vec3::Zero(), g;
+        double a;
+        for(int my = 1; my >= (py ? -1 : 1); my -= 2)
+        {
+            const Vec3 xm(x(0), my*x(1), x(2));
+            const double R = std::hypot(xm(0) - q.c(0), xm(1) - q.c(1));
+            for(int row = 0; row < 2; ++row)
+            {
+                // u = z -+ zeta - 2 m0 h within +-h; near z = 0 the two rows are each other's mirror images (m0 = 0)
+                const double sum = xm(2) + q.c(2);
+                const int m0 = row == 1 && sum < -h ? -1 : 0;
+                const double u = (row == 0 ? xm(2) - q.c(2) : sum) - 2.0*m0*h;
+                const double w0 = (my > 0 ? 1.0 : (double)py)*(row == 0 ? 1.0 : (double)pz)*(pz < 0 && m0 != 0 ? -1.0 : 1.0);
+                auto add = [&](double w, double v, const Vec3 &d) {s += w*v; t += w*Vec3(d(0), my*d(1), d(2));};
+                for(int m = -1; m <= 1; ++m)
+                {
+                    const double z = xm(2) - 2.0*(m0 + m)*h, w = pz < 0 && m != 0 ? -w0 : w0;
+                    rankine_panel(q, Vec3(xm(0), xm(1), row == 0 ? z : -z), self && my > 0 && row == 0 && m == 0, a, g);
+                    if(row == 1) g(2) = -g(2);
+                    add(w, a, g);
+                }
+                double sf, sr, su;
+                bed_images(R, u, h, pz < 0, sf, sr, su);
+                const double ir = R > 0.0 ? sr/R : 0.0;
+                add(w0*q.area, sf, Vec3(ir*(xm(0) - q.c(0)), ir*(xm(1) - q.c(1)), su));
+            }
+        }
+        return t;
+    }
+
+    // int dS/r of panel q and its gradient at x with the image about y = 0 of parity py (and about z = 0 of parity pz,
+    // 0: none; py 0: no image about y = 0 either): the image's field at x is the panel's at the mirrored point with the mirrored gradient.
+    // h > 0: over a sea bed at z = -h, dphi/dz = 0 there by the image about it (pz 0) or the images between the two planes
+    Vec3 images(const panel &q, const Vec3 &x, bool self, int py, int pz, double &s, double h)
+    {
+        if(h > 0.0 && pz) return images_channel(q, x, self, py, pz, h, s);
         double a;
         Vec3 g, t;
         rankine_panel(q, x, self, s, t);
@@ -65,6 +104,17 @@ namespace
             {
                 rankine_panel(q, Vec3(x(0), -x(1), -x(2)), false, a, g);
                 s += py*pz*a; t += py*pz*Vec3(g(0), -g(1), -g(2));
+            }
+        }
+        if(h > 0.0)
+        {
+            const double zb = -2.0*h - x(2);
+            rankine_panel(q, Vec3(x(0), x(1), zb), false, a, g);
+            s += a; t += Vec3(g(0), g(1), -g(2));
+            if(py)
+            {
+                rankine_panel(q, Vec3(x(0), -x(1), zb), false, a, g);
+                s += py*a; t += py*Vec3(g(0), -g(1), -g(2));
             }
         }
         return t;
@@ -308,6 +358,19 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     // the modes split by parity about y = 0: the reference point on the centre plane (pair: on ship A's, at y = +pair)
     if(!whole && std::fabs(o.ref(1) - (o.pair > 0.0 ? o.pair : 0.0)) > 1e-9*std::max(1.0, std::fabs(o.ref(1))))
         throw std::runtime_error("seakeeping (Rankine): the reference point must lie on the ship's centre plane (ref y = 0)");
+    if(o.depth > 0.0)
+    {
+        double zb = 0.0;
+        for(const panel &q : hull) for(int k = 0; k < q.nv; ++k) zb = std::min(zb, q.v[k](2));
+        if(!(zb > -o.depth)) throw std::runtime_error("seakeeping (Rankine): the hull reaches the sea bed (depth " + std::to_string(o.depth) + " m)");
+        if(o.steady_wave > 0.0 || o.steady_surface) throw std::runtime_error("seakeeping (Rankine): depth: not with steady_wave or steady_surface (Dawson's steady wave is of deep water)");
+        // the hull and its image about the bed are 2 (depth - draught) apart: panels of the bottom larger than that do not see it
+        double sb = 0.0;
+        for(const panel &q : hull) if(q.c(2) < 0.9*zb) sb = std::max(sb, q.size);
+        if(o.verbose && sb > 2.0*(o.depth + zb))
+            std::printf("seakeeping (Rankine): warning: the hull's bottom panels (up to %.3g m) are larger than twice the water under the keel "
+                        "(%.3g m): a finer hull mesh\n", sb, o.depth + zb);
+    }
     // the double-body flow per U = 1: dphi/dn = n_x (fade_potential: s(x) n_x)
     Eigen::MatrixXd A(nH, nH);
     Eigen::VectorXd b(nH);
@@ -317,7 +380,7 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         for(int j = 0; j < nH; ++j)
         {
             double s;
-            A(i, j) = f4*hull[i].n.dot(images(hull[j], hull[i].c, i == j, whole ? 0 : 1, 1, s));
+            A(i, j) = f4*hull[i].n.dot(images(hull[j], hull[i].c, i == j, whole ? 0 : 1, 1, s, o.depth));
         }
     }
     sdb = A.partialPivLu().solve(b);
@@ -538,7 +601,7 @@ Vec3 rankine_seakeeping::db_velocity(const Vec3 &x, int self) const
     Vec3 v(-1.0, 0.0, 0.0);
     double s;
     const std::vector<panel> &hr = hull0.empty() ? hull : hull0;
-    for(int j = 0; j < (int)hr.size(); ++j) v += f4*sdb(j)*images(hr[j], x, j == self, whole ? 0 : 1, 1, s);
+    for(int j = 0; j < (int)hr.size(); ++j) v += f4*sdb(j)*images(hr[j], x, j == self, whole ? 0 : 1, 1, s, o.depth);
     return v;
 }
 
@@ -691,7 +754,7 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
             for(int j = 0; j < nH; ++j)
             {
                 double sv;
-                const Vec3 gv = f4*images(hull[j], hull[i].c, i == j, p, -1, sv);
+                const Vec3 gv = f4*images(hull[j], hull[i].c, i == j, p, -1, sv, o.depth);
                 M(i, j) = hull[i].n.dot(gv);
                 S(i, j) = f4*sv;
                 if(o.direct_pressure) for(int k = 0; k < 3; ++k) G[k](i, j) = gv(k);
@@ -853,7 +916,7 @@ hydro_db rankine_seakeeping::database(const std::vector<std::vector<seakeeping_r
     db.resize(1, (int)r.size(), nh, ND - 6);
     db.rho = o.rho;
     db.g = o.g;
-    db.depth = -1.0;
+    db.depth = o.depth > 0.0 ? o.depth : -1.0;
     for(int j=0; j<nh; ++j) db.beta[j] = beta[j];
     const panel_hydrostatics hs = mesh.hydrostatics(0);
     const Vec3 &ref = o.ref;
@@ -1054,22 +1117,38 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     if(sw && std::fabs(U - o.steady_wave) > 1e-9*o.steady_wave)
         throw std::runtime_error("seakeeping (Rankine): steady_wave was solved at " + std::to_string(o.steady_wave) + " m/s, not at the speed " + std::to_string(U));
     // the radiation condition: the upwind difference (no waves ahead, tau > 1/4) or damping zones about the grid
-    const double we1 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cb, tau1 = U*we1/g;
+    // (wn: the wave number of a frequency at this depth)
+    const double hd = o.depth;
+    const bool fd = hd > 0.0;
+    auto wn = [&](double w) {return wave_field::wavenumber(w, hd, g);};
+    if(fd && U*U >= g*hd)
+        throw std::runtime_error("seakeeping (Rankine): depth: the speed must be below (g depth)^(1/2) = " + std::to_string(std::sqrt(g*hd)) + " m/s");
+    const double we1 = so.w0[0] - wn(so.w0[0])*U*cb, tau1 = U*we1/g;
     for(size_t j = 1; j < beta.size(); ++j)
-        if(std::fabs(so.w0[j] - so.w0[j]*so.w0[j]/g*U*cbv[j] - we1) > 1e-9*std::fabs(we1))
+        if(std::fabs(so.w0[j] - wn(so.w0[j])*U*cbv[j] - we1) > 1e-9*std::fabs(we1))
             throw std::runtime_error("seakeeping (Rankine): the headings solved together need the same encounter frequency");
     if(!(we1 > 0.0)) throw std::runtime_error("seakeeping (Rankine): the encounter frequency is not positive (following waves)");
-    const bool beach = o.radiation == 2 || (o.radiation == 0 && !(tau1 > std::max(0.25, o.damping_tau)));
-    if(!beach && !(tau1 > 0.25))
-        throw std::runtime_error("seakeeping (Rankine): the upwind radiation condition needs tau = U w_e/g > 1/4 (no waves ahead "
-                                 "of the ship); w0 = " + std::to_string(so.w0[0]) + " (radiation damping or auto)");
+    // (finite depth: the waves ahead end at a lower tau, encounter_waves)
+    const encounter_waves ew(U > 0.0 ? U : 1.0, we1, g, hd);
+    const double tau_c = fd && U > 0.0 ? U*ew.we_c/g : 0.25;
+    const bool beach = o.radiation == 2 || (o.radiation == 0 && !(tau1 > std::max(tau_c, o.damping_tau)));
+    if(!beach && !(tau1 > tau_c))
+        throw std::runtime_error("seakeeping (Rankine): the upwind radiation condition needs tau = U w_e/g > " + (fd ? std::to_string(tau_c) : std::string("1/4"))
+                                 + " (no waves ahead of the ship); w0 = " + std::to_string(so.w0[0]) + " (radiation damping or auto)");
     // the shortest wave to resolve (the k1-wave behind, k4 for tau < 1/4; those decaying within the draft left out with the
     // damping zones) and the longest (the zone's width)
     double tdraft = 0.0;
     for(const panel &h : hull) for(int k = 0; k < h.nv; ++k) tdraft = std::max(tdraft, -h.v[k](2));
-    const double K = we1*we1/g;
+    const double K = wn(we1);
     double kmax = K, kmin = K;
-    if(U > 0.0)
+    if(U > 0.0 && fd)
+    {
+        kmax = std::max(kmax, -ew.k1);
+        kmin = std::min(kmin, -ew.k2);
+        if(ew.low) kmin = std::min(kmin, ew.k3);
+        if(beach) kmax = std::max(K, std::min(kmax, o.beach_kd/std::max(tdraft, 1e-9)));
+    }
+    else if(U > 0.0)
     {
         const double K0 = g/(U*U), s1 = std::sqrt(1.0 + 4.0*tau1);
         const double k1 = 0.5*K0*(1.0 + 2.0*tau1 + s1), k2 = 0.5*K0*(1.0 + 2.0*tau1 - s1);
@@ -1117,10 +1196,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     }
     // upwind: the width at least fs_wave of the longest wave (the k2 wave): on a narrower grid the radiation of low
     // frequencies is wrong (single hull, L 2.5 m, Fn 0.3, we 3 rad/s: B33 151 on 0.6 L against 361 from 1.5 L on)
-    const double Wwave = beach ? 0.0 : o.fs_wave*2.0*M_PI/kmin;
+    // finite depth: up to three times as many, by 2 k h/sinh(2 k h) of the longest wave: the long waves of shallow water leave
+    // sideways faster and come back from a near edge (Wigley hull L 3 m, 1.085 m/s, depth 0.25 m, lambda/L 1.25: B33 406 on 0.48
+    // lengths, 454 on 0.8, 443 on 1.1; with damping zones 442)
+    const double kh2 = fd ? 2.0*kmin*hd : 0.0, shallow = fd ? 1.0 + 2.0*(kh2 < 40.0 ? kh2/std::sinh(kh2) : 0.0) : 1.0;
+    const double Wwave = beach ? 0.0 : shallow*o.fs_wave*2.0*M_PI/kmin;
     if(o.verbose && Wwave > o.fs_width*L)
         std::printf("seakeeping (Rankine): free-surface grid widened from %.3g L to %.3g L (fs_wave %.3g of the longest wave, %.4g m)\n",
-                    o.fs_width, Wwave/L, o.fs_wave, 2.0*M_PI/kmin);
+                    o.fs_width, Wwave/L, shallow*o.fs_wave, 2.0*M_PI/kmin);
     const double Wd = std::max(o.fs_width*L, Wwave) + bw, q = std::max(o.fs_growth, 1.0);
     const int ny = q > 1.0 + 1e-12 ? std::max(2, (int)std::ceil(std::log(1.0 + (q - 1.0)*Wd/dx)/std::log(q)))
                                    : std::max(2, (int)std::ceil(Wd/dx));
@@ -1417,10 +1500,13 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         for(const cbox &b : cbx)
             for(int k : b.k) if(cidx[k] < 0) {cidx[k] = (int)cpt.size(); cpt.push_back(k);}
         double k0m = 1e300;
-        for(double w : so.w0) k0m = std::min(k0m, w*w/g);
-        const double D = o.control_depth/std::min(kmin, k0m), gn[3] = {-std::sqrt(0.6), 0.0, std::sqrt(0.6)}, gw[3] = {5.0/9.0, 8.0/9.0, 5.0/9.0};
-        for(double a = 0.0, h = dx; a < D; a += h, h = a)
+        for(double w : so.w0) k0m = std::min(k0m, wn(w));
+        const double Dw = o.control_depth/std::min(kmin, k0m), D = fd ? std::min(Dw, hd) : Dw, gn[3] = {-std::sqrt(0.6), 0.0, std::sqrt(0.6)}, gw[3] = {5.0/9.0, 8.0/9.0, 5.0/9.0};
+        for(double a = 0.0, h = dx; a < (fd ? D*(1.0 - 1e-9) : D); a += h, h = a)
+        {
+            if(fd) h = std::min(h, D - a);         // down to the bed, no further
             for(int q = 0; q < 3; ++q) {cz.push_back(a + 0.5*h*(1.0 + gn[q])); cw.push_back(0.5*h*gw[q]);}
+        }
         if(o.verbose)
         {
             double dw = 0.0;
@@ -1680,7 +1766,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     for(double v : sbv) anti = anti || std::fabs(v) > 1.0e-9;
     anti = anti || pair;        // the pair: both parities always (ship A alone moving is their sum)
 
-    auto phiI = [&](double w0, const Vec3 &x) {const double k0 = w0*w0/g; return -I*g/w0*std::exp(k0*x(2))*std::exp(I*k0*(x(0)*cb + x(1)*sb));};
+    // the incident wave: cosh k0(z + h)/cosh(k0 h) in finite depth, akz its d/dz over its value
+    auto phiI = [&](double w0, const Vec3 &x)
+    {
+        const double k0 = wn(w0);
+        const cplx f = -I*g/w0*std::exp(k0*x(2))*std::exp(I*k0*(x(0)*cb + x(1)*sb));
+        return fd ? f*((1.0 + std::exp(-2.0*k0*(x(2) + hd)))/(1.0 + std::exp(-2.0*k0*hd))) : f;
+    };
+    auto akz = [&](double k0, double z) {return fd ? k0*std::tanh(k0*(z + hd)) : k0;};
 
     // near field: the steady flow at the hull centroids and at c + h n, c + 2 h n
     const bool near = o.near_field, direct = o.direct_pressure;
@@ -1703,7 +1796,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     {
         // the system for the one frequency (solve() recurses per frequency): the influence of the sources (hull, then free
         // surface) at the hull and free-surface points with the image of parity p, assembled into the complex matrix at once
-        const double weq = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cbv[0];
+        const double weq = so.w0[0] - wn(so.w0[0])*U*cbv[0];
         const bool iter = o.solver == 1;
         Eigen::MatrixXcd M;
         Eigen::MatrixXd Sh, Tl, Gx, Gy, Sf, Wx(nW, N);   // Sf: phi on the free surface (fs_phizz, dense)
@@ -1725,7 +1818,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             auto kern = [&](const Vec3 &x, int j, bool self, double *k)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, self, p, 0, s);
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, self, p, 0, s, o.depth);
                 k[0] = f4*s; k[1] = gv(0); k[2] = gv(1); k[3] = gv(2);
             };
             HH = std::make_unique<hmatrix>(tH, sc, ssz, 4, [&](int i, int j, double *k) {kern(hull[i].c, j, i == j, k);}, ho);
@@ -1744,7 +1837,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, a == j, p, 0, s);
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, a == j, p, 0, s, o.depth);
                 if(a < nH)
                 {
                     Sh(a, j) = f4*s;
@@ -1776,7 +1869,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                Wx(e, j) = f4*images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s)(0);
+                Wx(e, j) = f4*images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s, o.depth)(0);
             }
         // kochin_strip: phi, phi_x, phi_z at its points
         Eigen::MatrixXd Kf(nKP, N), Kx(nKP, N), Kz(nKP, N);
@@ -1784,7 +1877,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], fs[ks_pt[a]].c, nH + ks_pt[a] == j, p, 0, s);
+                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], fs[ks_pt[a]].c, nH + ks_pt[a] == j, p, 0, s, o.depth);
                 Kf(a, j) = f4*s; Kx(a, j) = gv(0); Kz(a, j) = gv(2);
             }
         if(o.verbose)
@@ -1999,14 +2092,14 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         // each heading, solved together
         Eigen::MatrixXcd rhsA = Eigen::MatrixXcd::Zero(N, nr + nw);
         {
-            const double we0 = so.w0[0] - so.w0[0]*so.w0[0]/g*U*cbv[0];
+            const double we0 = so.w0[0] - wn(so.w0[0])*U*cbv[0];
             for(int i = 0; i < nH; ++i)
                 for(int c = 0; c < nr; ++c) rhsA(i, c) = -I*we0*nj[i](modes[c]) + mj[i](modes[c]);
         }
         for(int iw = 0; iw < nw; ++iw)
         {
             cb = cbv[iw]; sb = sbv[iw];
-            const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+            const double w0 = so.w0[iw], k0 = wn(w0), we = w0 - k0*U*cb;
             const int cd = nr + iw;
             // diffraction: the part of parity p
             const Eigen::Vector3cd ak(I*k0*cb, I*k0*sb, k0);
@@ -2015,8 +2108,9 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             {
                 const Vec3 &c = hull[i].c, &n = hull[i].n;
                 const Vec3 cm(c(0), -c(1), c(2)), nm(n(0), -n(1), n(2));
-                const cplx r1 = -(ak(0)*n(0) + ak(1)*n(1) + ak(2)*n(2))*phiI(w0, c);
-                const cplx r2 = -(ak(0)*nm(0) + ak(1)*nm(1) + ak(2)*nm(2))*phiI(w0, cm);
+                const double az = akz(k0, c(2));
+                const cplx r1 = -(ak(0)*n(0) + ak(1)*n(1) + az*n(2))*phiI(w0, c);
+                const cplx r2 = -(ak(0)*nm(0) + ak(1)*nm(1) + az*nm(2))*phiI(w0, cm);
                 rhsA(i, cd) = hf*(r1 + double(p)*r2);
             }
             if(o.double_body)
@@ -2088,7 +2182,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     for(int j = 0; j < N; ++j)
                     {
                         double sv;
-                        const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv);
+                        const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv, o.depth);
                         for(int c = 0; c < nr + nw; ++c) gsum.col(c) += gv.cast<cplx>()*sigA(j, c);
                     }
                     goff[lv - 1][i] = gsum;
@@ -2109,7 +2203,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int j = 0; j < N; ++j)
                 {
                     double sv;
-                    const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, m == 0 && j == nH + k, p, 0, sv);
+                    const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, m == 0 && j == nH + k, p, 0, sv, o.depth);
                     is(j) = f4*sv;
                     for(int d = 0; d < 3; ++d) ig[d](j) = gv(d);
                 }
@@ -2134,7 +2228,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         for(int iw = 0; iw < nw; ++iw)
         {
             cb = cbv[iw]; sb = sbv[iw];
-            const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+            const double w0 = so.w0[iw], k0 = wn(w0), we = w0 - k0*U*cb;
             const Eigen::Vector3cd ak(I*k0*cb, I*k0*sb, k0);
             const Vec3 U0(-U, 0.0, 0.0);
             const Eigen::MatrixXcd rhs = sel(rhsA, iw), ph = sel(phA, iw);
@@ -2282,7 +2376,8 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     const Vec3 xm(x(0), -x(1), x(2));
                     const cplx a1 = phiI(w0, x), a2 = phiI(w0, xm);
                     f = hf*(a1 + double(p)*a2);
-                    gf = hf*(ak*a1 + double(p)*Eigen::Vector3cd(ak(0)*a2, -ak(1)*a2, ak(2)*a2));
+                    const Eigen::Vector3cd az(ak(0), ak(1), akz(k0, x(2)));
+                    gf = hf*(az*a1 + double(p)*Eigen::Vector3cd(az(0)*a2, -az(1)*a2, az(2)*a2));
                 };
                 Eigen::MatrixXcd q0(nH, nc), q1(nH, nc), q2(nH, nc);
                 for(int i = 0; i < nH; ++i)
@@ -2354,7 +2449,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     d.phi(a, nr) += 0.5*(a1 + double(p)*a2);
                     d.v[0](a, nr) += 0.5*ak(0)*(a1 + double(p)*a2);
                     d.v[1](a, nr) += 0.5*ak(1)*(a1 - double(p)*a2);
-                    d.v[2](a, nr) += 0.5*ak(2)*(a1 + double(p)*a2);
+                    d.v[2](a, nr) += 0.5*akz(k0, x(2))*(a1 + double(p)*a2);
                 }
                 cdt[iw].push_back(d);
             }
@@ -2367,7 +2462,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     {
         seakeeping_result &r = res[iw];
         cb = cbv[iw]; sb = sbv[iw];
-        const double w0 = so.w0[iw], k0 = w0*w0/g, we = w0 - k0*U*cb;
+        const double w0 = so.w0[iw], k0 = wn(w0), we = w0 - k0*U*cb;
         r.w0 = w0; r.we = we; r.k0 = k0;
         const Eigen::MatrixXcd &T = Tw[iw];
         r.A = T.real()/(we*we);
@@ -2452,6 +2547,18 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int k : ks_k) fuse.push_back(k);      // (their q is zero: not in the list yet)
             std::vector<cplx> Eh[2], Ehx[2], Ef[2], Efx[2];      // [0] at -n, [1] at +n
             for(int t = 0; t < 2; ++t) {Eh[t].resize(nH); Ehx[t].resize(nH); Ef[t].resize(nF); Efx[t].resize(nF);}
+            // finite depth: E = cosh kappa(z + h)/cosh(kappa h) exp(-i m x - i n y), (exp(kappa z) + exp(-kappa (z + 2h)))/(1 + exp(-2 kappa h)):
+            // the second exponential from the panels moved up by 2h; Eh, Ehx the integral of E, Ez, Ezx that of dE/dz. 1 at z = 0,
+            // the free-surface panels and the lines as in deep water
+            std::vector<cplx> Ez[2], Ezx[2];
+            std::vector<panel> hullU, hullUm;
+            if(fd)
+            {
+                for(int t = 0; t < 2; ++t) {Ez[t].resize(nH); Ezx[t].resize(nH);}
+                hullU = hullK; hullUm = hullm;
+                for(std::vector<panel> *v : {&hullU, &hullUm})
+                    for(panel &q : *v) {for(int k = 0; k < q.nv; ++k) q.v[k](2) += 2.0*hd; q.c(2) += 2.0*hd;}
+            }
             auto h2v = [&](double mm, double kap, double nn, double *out)
             {
                 const Eigen::Vector3cd ap(-I*mm, -I*nn, cplx(kap)), am(-I*mm, I*nn, cplx(kap));
@@ -2463,10 +2570,21 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
 #pragma omp parallel for schedule(static)
                     for(int i = 0; i < nH + nfu; ++i)
                     {
-                        if(i < nH) {Eh[t][i] = panel_exp_integral(hullK[i], a); Ehx[t][i] = panel_exp_integral(hullm[i], a);}
+                        if(i < nH && fd)
+                        {
+                            const Eigen::Vector3cd b(a(0), a(1), -a(2));
+                            const double c0 = 1.0/(1.0 + std::exp(-2.0*kap*hd));
+                            const bool bed = 2.0*kap*(hd - tdraft) < 40.0;
+                            const cplx e1 = c0*panel_exp_integral(hullK[i], a), e2 = bed ? c0*panel_exp_integral(hullU[i], b) : cplx(0.0);
+                            const cplx f1 = c0*panel_exp_integral(hullm[i], a), f2 = bed ? c0*panel_exp_integral(hullUm[i], b) : cplx(0.0);
+                            Eh[t][i] = e1 + e2; Ez[t][i] = kap*(e1 - e2);
+                            Ehx[t][i] = f1 + f2; Ezx[t][i] = kap*(f1 - f2);
+                        }
+                        else if(i < nH) {Eh[t][i] = panel_exp_integral(hullK[i], a); Ehx[t][i] = panel_exp_integral(hullm[i], a);}
                         else {const int k = fuse[i - nH]; Ef[t][k] = panel_exp_integral(fsK[k], a); Efx[t][k] = panel_exp_integral(fsm[k], a);}
                     }
                 }
+                const double kf = fd ? (we + mm*U)*(we + mm*U)/g : kap;       // dE/dz at z = 0
                 for(int fixed = 1; fixed >= 0; --fixed)
                 {
                     double sum = 0.0;
@@ -2481,6 +2599,13 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                             for(int i = 0; i < nH; ++i)
                             {
                                 const Vec3 &n = hull[i].n;
+                                if(fd)
+                                {
+                                    const cplx ax = a(0)*n(0) + a(1)*n(1), axm = a(0)*n(0) - a(1)*n(1);
+                                    H += (c.pn(i) - c.ph(i)*ax)*Eh[t][i] - c.ph(i)*n(2)*Ez[t][i]
+                                         + pp*((c.pn(i) - c.ph(i)*axm)*Ehx[t][i] - c.ph(i)*n(2)*Ezx[t][i]);
+                                    continue;
+                                }
                                 const cplx an = a(0)*n(0) + a(1)*n(1) + a(2)*n(2), anm = a(0)*n(0) - a(1)*n(1) + a(2)*n(2);
                                 H += (c.pn(i) - c.ph(i)*an)*Eh[t][i] + pp*(c.pn(i) - c.ph(i)*anm)*Ehx[t][i];
                             }
@@ -2508,7 +2633,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                                 const cplx pe = 0.5*(c.kf(ed.p1) + c.kf(ed.p2)), pxe = 0.5*(c.kx(ed.p1) + c.kx(ed.p2));
                                 Hw += (2.0*I*we*U*pe + I*mm*U*U*pe + U*U*pxe)*ed.w*(E + pp*Em);
                             }
-                            for(int a = 0; a < nKS; ++a) H -= (c.kz(a) - kap*c.kf(a))*(Ef[t][ks_k[a]] + pp*Efx[t][ks_k[a]]);
+                            for(int a = 0; a < nKS; ++a) H -= (c.kz(a) - kf*c.kf(a))*(Ef[t][ks_k[a]] + pp*Efx[t][ks_k[a]]);
                             H -= (Hf + Hw)/g;
                         }
                         sum += std::norm(H);
@@ -2520,7 +2645,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             double lw = 0.0;
             for(int e = 0; e < nW; ++e) lw += (wl_b[e] - wl_a[e]).norm()/std::max(nW, 1);
             const double kpm = so.m_panel > 0.0 && lw > 0.0 ? 2.0*M_PI/(so.m_panel*lw) : 0.0;
-            const std::vector<double> R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, 2, h2v, kpm);
+            const std::vector<double> R = maruo_integral(U, we, k0, cb, g, rho, lx1 - lx0, so.m_range, so.m_order, 2, h2v, kpm, hd);
             r.raw = R[0];
             r.raw_fixed = R[1];
         }

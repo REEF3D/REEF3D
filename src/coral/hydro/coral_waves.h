@@ -112,6 +112,12 @@ namespace coral
         static double spectrum(wave_spectrum, double w, double Hs, double Tp, double gamma);
         // dispersion relation w^2 = g k tanh(k d)
         static double wavenumber(double w, double depth, double g);
+        // the frequency w0 of the wave that meets a ship at the encounter frequency we = w0 - k(w0) Uc, Uc = U cos(heading) the
+        // ship's speed along the wave's direction; Uc > 0: the longest of the waves (the root that tends to we as Uc -> 0), NaN
+        // above the largest we of such waves (deep water: g/(4 Uc)) and with Uc >= (g depth)^(1/2)
+        static double own_frequency(double we, double Uc, double depth, double g);
+        // the group velocity dw/dk
+        static double group_velocity(double k, double depth, double g);
 
     private:
         double depth_, g_;

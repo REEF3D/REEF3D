@@ -71,6 +71,17 @@ namespace coral
     // normal derivative taken just outside on the side of n (Omega = 2 pi)
     void rankine_panel(const panel &q, const Vec3 &P, bool self, double &S, Vec3 &gS);
 
+    // a unit source between the plane z = 0 and the sea bed z = -h: its images lie at zeta + 2 m h and -zeta + 2 m h. For one of
+    // these two rows, u the height of the field point above its image m = 0 (|u| <= h or little more), R >= 0 the horizontal
+    // distance: the sum over |m| >= 2 of 1/r_m, r_m^2 = R^2 + (u - 2 m h)^2, and its derivatives with respect to R and u.
+    //   alternating false: all of one sign (dphi/dz = 0 on both planes: the double-body flow over a bed). The sum diverges by a
+    //                      constant, which is left out: only the derivatives mean anything
+    //   alternating true:  the signs (-1)^m (phi = 0 on z = 0: large frequencies)
+    // R <= 1.5 h: m = +-2, +-3 and the rest in solid harmonics of order 2, 4, 6; beyond by Poisson's sum,
+    // (1/h) [-ln R + 2 sum K0(n pi R/h) cos(n pi u/h)] and (2/h) sum over odd n of K0(n pi R/(2h)) cos(n pi u/(2h)), less the
+    // three nearest images. Within 3e-6 of the direct sums (in units of h)
+    void bed_images(double R, double u, double h, bool alternating, double &S, double &SR, double &Su);
+
     // L(X, Y) of the infinite-depth free-surface Green function and its derivatives (X >= 0, Y >= 0, not both 0):
     // from tables (X <= 60, Y < 30: spacing 0.05 for rho = (X^2 + Y^2)^(1/2) >= 1.5, 0.005 for 0.15 <= rho < 1.5; cubic
     // interpolation, built at the first call),

@@ -44,6 +44,7 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<cstdio>
 #include<fstream>
+#include<functional>
 #include<iostream>
 #include<string>
 #include<vector>
@@ -2907,6 +2908,237 @@ static void test_rankine_near_body()
     check(refused == 4, "  near_body refused with the uniform stream, a fade, near_fade and a pair");
 }
 
+// finite depth of the forward-speed (Rankine) solver: the images between z = 0 and the bed, the waves of a ship's encounter
+// frequency, the far-field integral's deep limit
+static void test_rankine_depth_waves()
+{
+    const double g = 9.81, h = 0.7;
+    double e[2] = {0.0, 0.0};
+    for(int alt = 0; alt < 2; ++alt)
+        for(double X : {0.0, 0.4, 1.0, 1.49, 1.51, 2.5, 6.0})
+            for(double v : {-1.0, -0.35, 0.0, 0.8})
+            {
+                const double R = X*h, u = v*h;
+                double S = 0.0, SR = 0.0, Su = 0.0, s, sr, su;
+                const int M = 20000;
+                for(int m = M; m >= 2; --m)
+                    for(int sg = -1; sg <= 1; sg += 2)
+                    {
+                        const double d = u - 2.0*sg*m*h, r2 = R*R + d*d, r = std::sqrt(r2), q = (alt && m % 2 ? -1.0 : 1.0)*(alt && m == M ? 0.5 : 1.0);
+                        S += q/r; SR -= q*R/(r2*r); Su -= q*d/(r2*r);
+                    }
+                bed_images(R, u, h, alt == 1, s, sr, su);
+                e[alt] = std::max({e[alt], std::fabs(sr - SR)*h*h, std::fabs(su - Su)*h*h, alt ? std::fabs(s - S)*h : 0.0});
+            }
+    check(e[0] < 5e-6 && e[1] < 5e-6, fmt("the images of a source between z = 0 and the bed against direct sums: %.1e (dphi/dz = 0 on z = 0), %.1e (phi = 0 there)", e[0], e[1]));
+
+    // the roots, the largest encounter frequency of the waves ahead, the wave's own frequency
+    double er = 0.0, eo = 0.0, ed = 0.0;
+    bool lows = true;
+    for(double d : {0.25, 0.4, 1.0})
+        for(double U : {0.3, 0.8, 1.4})
+            for(double we : {0.8, 2.0, 5.0})
+            {
+                const encounter_waves w(U, we, g, d);
+                for(double m : {w.k1, w.k2, w.low ? w.k3 : w.k2, w.low ? w.k4 : w.k2})
+                    er = std::max(er, std::fabs((we + m*U)*(we + m*U)/(g*std::fabs(m)*std::tanh(std::fabs(m)*d)) - 1.0));
+                lows = lows && w.low == (we < w.we_c) && w.we_c <= 0.25*g/U*(1.0 + 1e-12);
+                for(double c : {-U, -0.5*U, 0.5*U, U})
+                {
+                    const double w0 = wave_field::own_frequency(we, c, d, g);
+                    if(!std::isnan(w0)) eo = std::max(eo, std::fabs(w0 - wave_field::wavenumber(w0, d, g)*c - we)/we);
+                    else lows = lows && c > 0.0;
+                }
+            }
+    for(double c : {-1.0, 0.4})
+        ed = std::max(ed, std::fabs(wave_field::own_frequency(4.0, c, 50.0, g)/wave_field::own_frequency(4.0, c, -1.0, g) - 1.0));
+    check(er < 1e-12 && eo < 1e-12 && ed < 1e-12 && lows,
+          fmt("waves at the encounter frequency, depths 0.25 - 1 m: the roots satisfy g k tanh kh = (we + m U)^2 (%.0e), own_frequency (%.0e; 50 m: deep, %.0e)", er, eo, ed));
+    const encounter_waves c(1.6, 0.8, g, 0.25);
+    check(!c.low && c.we_c == 0.0 && std::isnan(wave_field::own_frequency(0.8, 1.6, 0.25, g)), "  no waves ahead above U = (g h)^(1/2)");
+
+    // Maruo's integral of a smooth |H|^2
+    auto f = [](double m, double k, double, double *v) {v[0] = std::exp(-0.3*k)*(1.0 + m*m)/(1.0 + k*k);};
+    double el = 0.0;
+    for(double U : {0.0, 0.5, 1.1})
+        for(double we : {3.0, 5.0})
+        {
+            const double a = maruo_integral(U, we, 1.0, -1.0, g, 1000.0, 3.0, 30.0, 8, 1, f)[0], b = maruo_integral(U, we, 1.0, -1.0, g, 1000.0, 3.0, 30.0, 8, 1, f, 0.0, 60.0)[0];
+            el = std::max(el, std::fabs(b/a - 1.0));
+        }
+    check(el < 1e-6, fmt("the far-field integral in 60 m depth = deep water: %.1e", el));
+}
+
+// the zero-speed solver with its finite-depth Green function against the Rankine solver at U = 0
+static void test_rankine_depth_zero_speed()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0, h = 0.25;
+    panel_mesh m;
+    m.append(panel_mesh::wigley(L, 0.3, 0.1875, 20, 4, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double k = 2.0*M_PI/(1.0*L), w0 = std::sqrt(g*k*std::tanh(k*h));
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.depth = h; ro.beach_width = 1.0; ro.verbose = false; ro.fs_growth = 1.08;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = rho*m.hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 4};
+    so.w0 = {w0};
+    rankine_seakeeping rs(m, ro);
+    const seakeeping_result r = rs.solve(so)[0];
+    panel_options po;
+    po.rho = rho; po.g = g; po.depth = h; po.w = {w0}; po.beta = {M_PI}; po.verbose = false; po.drift = 1;
+    panel_solver ps(m, po);
+    const hydro_db d = ps.solve();
+    const auto rel = [](double a, double b) {return a/b - 1.0;};
+    char t[400];
+    std::snprintf(t, sizeof(t), "Rankine in 0.25 m depth (draught 0.1875 m), U 0, lambda/L 1, against the Green function: A33 %.1f / %.1f, B33 %.1f / %.1f, "
+                  "B55 %.1f / %.1f, |X1| %.1f / %.1f, |X3| %.0f / %.0f, |X5| %.0f / %.0f", r.A(2,2), d.A[0](2,2), r.B(2,2), d.B[0](2,2), r.B(4,4), d.B[0](4,4),
+                  std::abs(r.X(0)), std::abs(d.X[0][0](0)), std::abs(r.X(2)), std::abs(d.X[0][0](2)), std::abs(r.X(4)), std::abs(d.X[0][0](4)));
+    check(std::fabs(rel(r.A(2,2), d.A[0](2,2))) < 0.12 && std::fabs(rel(r.B(2,2), d.B[0](2,2))) < 0.02 && std::fabs(rel(r.B(4,4), d.B[0](4,4))) < 0.06
+          && std::fabs(rel(std::abs(r.X(0)), std::abs(d.X[0][0](0)))) < 0.02 && std::fabs(rel(std::abs(r.X(2)), std::abs(d.X[0][0](2)))) < 0.03
+          && std::fabs(rel(std::abs(r.X(4)), std::abs(d.X[0][0](4)))) < 0.02, t);
+    std::snprintf(t, sizeof(t), "  held, the added resistance: far %.1f, near %.1f, the Green function's far %.1f", r.raw_fixed, r.raw_near_fixed, -d.D[0][0](0));
+    check(std::fabs(rel(r.raw_fixed, -d.D[0][0](0))) < 0.1 && std::fabs(rel(r.raw_near_fixed, -d.D[0][0](0))) < 0.12, t);
+    const auto inf = rs.infinite_frequency(0.0);
+    double ei = 0.0;
+    for(int q : {0, 2, 4}) ei = std::max(ei, std::fabs(rel(inf.A(q, q), d.Ainf(q, q))));
+    check(ei < 2e-3, fmt("  the limit of large frequency: surge, heave and pitch within %.1e", ei));
+}
+
+static void test_rankine_depth_speed()
+{
+    const double L = 3.0, g = 9.81, rho = 1000.0, U = 1.085, h = 0.25;
+    panel_mesh m;
+    m.append(panel_mesh::wigley(L, 0.3, 0.1875, 20, 4, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = rho*m.hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 4};
+    so.U = U;
+    const double k = 2.0*M_PI/(1.25*L);
+    auto w0 = [&](double d) {return std::sqrt(g*k*(d > 0.0 ? std::tanh(k*d) : 1.0));};
+    auto opt = [&](double d)
+    {
+        rankine_options ro;
+        ro.rho = rho; ro.g = g; ro.depth = d; ro.fs_per_wave = 6; ro.verbose = false; ro.fs_growth = 1.1;
+        return ro;
+    };
+    char t[400];
+    // the steady flow: no flow through the bed and z = 0, faster under the keel than in deep water
+    rankine_seakeeping sh(m, opt(h)), dp(m, opt(-1.0));
+    double wz = 0.0;
+    for(double x : {-1.2, 0.3, 1.45, 2.4})
+        for(double y : {0.02, 0.4, 1.7})
+            for(double z : {0.0, -h}) if(z < 0.0 || y > 0.3) wz = std::max(wz, std::fabs(sh.steady_velocity(Vec3(x, y, z))(2)));
+    const double vk = -sh.steady_velocity(Vec3(0.0, 0.0, -0.22))(0), vd = -dp.steady_velocity(Vec3(0.0, 0.0, -0.22))(0);
+    std::snprintf(t, sizeof(t), "steady flow over the bed: w at most %.1e U on the bed and z = 0; under the keel amidships %.3f U (deep water %.3f)", wz, vk, vd);
+    check(wz < 1e-5 && vk > vd + 0.02, t);
+    // deep water is the limit
+    so.w0 = {w0(-1.0)};
+    const seakeeping_result a = dp.solve(so)[0];
+    so.w0 = {w0(6.0)};
+    rankine_seakeeping d6(m, opt(6.0));
+    const seakeeping_result b = d6.solve(so)[0];
+    std::snprintf(t, sizeof(t), "Rankine at speed in 6 m depth and in deep water: B33 %.1f / %.1f, pitch %.4f / %.4f, far %.0f / %.0f, near %.0f / %.0f", b.B(2,2), a.B(2,2),
+                  std::abs(b.xi(4)), std::abs(a.xi(4)), b.raw, a.raw, b.raw_near, a.raw_near);
+    check(std::fabs(b.B(2,2)/a.B(2,2) - 1.0) < 0.01 && std::abs(b.xi(4) - a.xi(4)) < 0.01*std::abs(a.xi(4)) && std::fabs(b.raw/a.raw - 1.0) < 0.02 && std::fabs(b.raw_near/a.raw_near - 1.0) < 0.02, t);
+    // shallow: the upwind condition on the grid widened for the depth against damping zones; three ways to the added resistance
+    so.w0 = {w0(h)};
+    rankine_options oc = opt(h), oz = opt(h);
+    oc.control = 0.2; oz.radiation = 2;
+    rankine_seakeeping up(m, oc), dz(m, oz);
+    const seakeeping_result u = up.solve(so)[0], z = dz.solve(so)[0];
+    std::snprintf(t, sizeof(t), "Rankine at 1.085 m/s in 0.25 m depth: upwind / damping zones A33 %.1f / %.1f, B33 %.1f / %.1f, B55 %.1f / %.1f, pitch %.4f / %.4f (deep %.4f)", u.A(2,2),
+                  z.A(2,2), u.B(2,2), z.B(2,2), u.B(4,4), z.B(4,4), std::abs(u.xi(4)), std::abs(z.xi(4)), std::abs(a.xi(4)));
+    check(std::fabs(u.B(2,2)/z.B(2,2) - 1.0) < 0.02 && std::fabs(u.A(2,2)/z.A(2,2) - 1.0) < 0.06 && std::fabs(u.B(4,4)/z.B(4,4) - 1.0) < 0.05
+          && std::fabs(std::abs(u.xi(4))/std::abs(z.xi(4)) - 1.0) < 0.02, t);
+    std::snprintf(t, sizeof(t), "  added resistance: far %.0f, near %.0f, control surface %.0f; held %.0f, %.0f, %.0f", u.raw, u.raw_near, u.raw_ctrl, u.raw_fixed, u.raw_near_fixed, u.raw_ctrl_fixed);
+    check(std::fabs(u.raw_near/u.raw_ctrl - 1.0) < 0.15 && std::fabs(u.raw/u.raw_near - 1.0) < 0.3, t);
+}
+
+static void test_rankine_depth_forms()
+{
+    // the other forms of the solver over a bed: H-matrix, ships without symmetry, the pair; the database; what is refused
+    const double L = 3.0, g = 9.81, rho = 1000.0, h = 0.3;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 12, 3, 0.2);
+    auto ship = [&](double d) {panel_mesh m; m.append(w, 0, 1.0, 0.0, Vec3(0.0, d, 0.0)); return m;};
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.depth = h; ro.fs_per_wave = 5; ro.fs_dx_max = 0.09; ro.verbose = false; ro.fs_growth = 1.2; ro.fs_wave = 0.2; ro.near_field = true;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = rho*ship(0.0).hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 3, 4};
+    so.U = 0.9;
+    so.beta = 150.0*M_PI/180.0;
+    const double k = 2.0*M_PI/(1.2*L);
+    so.w0 = {std::sqrt(g*k*std::tanh(k*h))};
+    char t[300];
+    const auto dif = [](const seakeeping_result &a, const seakeeping_result &b)
+    {
+        return std::max({(a.xi - b.xi).cwiseAbs().maxCoeff()/b.xi.cwiseAbs().maxCoeff(), (a.B - b.B).cwiseAbs().maxCoeff()/b.B.cwiseAbs().maxCoeff(), std::fabs(a.raw/b.raw - 1.0), std::fabs(a.raw_near/b.raw_near - 1.0)});
+    };
+    rankine_seakeeping x(ship(0.0), ro);
+    const seakeeping_result a = x.solve(so)[0];
+    rankine_options ri = ro, rw = ro, rp = ro;
+    ri.solver = 1; ri.gmres_tol = 1e-9; ri.aca_eps = 1e-7;
+    rankine_seakeeping y(ship(0.0), ri);
+    const double e1 = dif(y.solve(so)[0], a);
+    rw.ships.push_back({Vec3::Zero(), so.cog, 0.0, so.inertia});
+    rankine_seakeeping z(ship(0.0), rw);
+    const double e2 = dif(z.solve(so)[0], a);
+    std::snprintf(t, sizeof(t), "Rankine over a bed, 150 deg: H-matrix and GMRES = dense LU (%.1e), without the symmetry about y = 0 the same (%.1e)", e1, e2);
+    check(e1 < 1e-4 && e2 < 2e-3, t);              // (deep water: 4e-4, the mirrored warped panels)
+    rp.pair = 0.35; rp.ref = Vec3(0.0, 0.35, 0.0);
+    seakeeping_options sp = so;
+    sp.cog(1) += 0.35;
+    rankine_seakeeping p(ship(0.35), rp);
+    const seakeeping_result c = p.solve(sp)[0];
+    rw.ships.clear();
+    panel_mesh two = ship(0.35);
+    two.append(w, 1, 1.0, 0.0, Vec3(0.0, -0.35, 0.0));
+    rw.ships.push_back({Vec3(0.0, 0.35, 0.0), Vec3(0.0, 0.35, -0.04), 0.0, so.inertia});
+    rw.ships.push_back({Vec3(0.0, -0.35, 0.0), Vec3(0.0, -0.35, -0.04), 0.0, so.inertia});
+    rankine_seakeeping q(two, rw);
+    const seakeeping_result d = q.solve(so)[0];
+    const double e3 = std::max((c.xi - d.xi).cwiseAbs().maxCoeff()/d.xi.cwiseAbs().maxCoeff(), std::fabs(c.raw/d.raw - 1.0));
+    std::snprintf(t, sizeof(t), "  two ships 0.7 m apart, pair and ships: %.1e", e3);
+    check(e3 < 2e-3, t);
+    // the database: its depth, the wave of an encounter frequency at it
+    const hydro_db db = x.database({a}, so);
+    const double wo = db.omega0(a.we, so.beta), wd = wave_field::own_frequency(a.we, so.U*std::cos(so.beta), -1.0, g);
+    std::snprintf(t, sizeof(t), "  the database: depth %.2f m, w0 %.4f of we %.4f (solved at %.4f; deep water %.4f)", db.depth, wo, a.we, so.w0[0], wd);
+    check(db.depth == h && std::fabs(wo/so.w0[0] - 1.0) < 1e-12 && std::fabs(wd/wo - 1.0) > 0.1, t);
+    int refused = 0;
+    auto expect = [&](const std::function<void()> &f, const char *word) {try {f();} catch(const std::exception &e) {if(std::string(e.what()).find(word) != std::string::npos) ++refused;}};
+    expect([&]() {rankine_options r = ro; r.depth = 0.18; rankine_seakeeping s(ship(0.0), r);}, "sea bed");
+    expect([&]() {rankine_options r = ro; r.steady_wave = 0.9; rankine_seakeeping s(ship(0.0), r);}, "steady_wave");
+    expect([&]() {seakeeping_options s = so; s.U = 1.75; x.solve(s);}, "below (g depth)");
+    check(refused == 3, "  refused: a hull reaching the bed, steady_wave, a speed above (g h)^(1/2)");
+    // the keyword: the wave frequency of a wavelength at the depth, the depth in the table and in the database
+    const std::string head = "rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 12 3 a2 0.2 speeds 0.9 wavelengths 1.2 1.2 1 cog 0 0 -0.04 "
+                             "gyration 0.3 0.75 0.75 free 3 5 fs_per_wave 5 fs_dx_max 0.09 fs_growth 1.2 fs_wave 0.2 quiet save coral_rankine_depth_test.dat ";
+    std::string msg;
+    try {coral_case kc; kc.read_string(head + "method rankine depth 0.3 database coral_rankine_depth_test.db\n", ".");} catch(const std::exception &ex) {msg = ex.what();}
+    double v[4] = {0.0, 0.0, 0.0, 0.0}, dbd = 0.0;
+    bool said = false;
+    {
+        std::ifstream f("coral_rankine_depth_test.dat");
+        std::string l;
+        while(std::getline(f, l))
+            if(!l.empty() && l[0] == '#') said = said || l.find("depth 0.3 m") != std::string::npos;
+            else {std::istringstream is(l); is>>v[0]>>v[1]>>v[2]>>v[3];}
+        std::ifstream b("coral_rankine_depth_test.db");
+        while(b>>l) if(l == "depth") {b>>dbd; break;}
+    }
+    std::remove("coral_rankine_depth_test.dat");
+    std::remove("coral_rankine_depth_test.db");
+    expect([&]() {coral_case kc; kc.read_string(head + "method encounter depth 0.3\n", ".");}, "method rankine");
+    expect([&]() {coral_case kc; kc.read_string(head + "method rankine depth 0\n", ".");}, "positive");
+    std::snprintf(t, sizeof(t), "  keyword depth 0.3: w0 %.4f (%.4f), we %.4f, the table says so (%d), the database %.2f m; refused with method encounter and as 0%s%s", v[2], so.w0[0], v[3],
+                  (int)said, dbd, msg.empty() ? "" : ": ", msg.c_str());
+    check(msg.empty() && said && dbd == 0.3 && std::fabs(v[2]/so.w0[0] - 1.0) < 1e-3 && std::fabs(v[3] - (v[2] + 0.9*wave_field::wavenumber(v[2], 0.3, g)) ) < 1e-3 && refused == 5, t);
+}
+
 static void test_ships_roll_damping()
 {
     // viscous roll damping of two ships (roll_b44, roll_b44_b, solve_motions): each at the amplitude of its own roll, the
@@ -4140,6 +4372,10 @@ int main()
     test_rankine_ships_offset();
     test_rankine_near_roll();
     test_rankine_near_body();
+    test_rankine_depth_waves();
+    test_rankine_depth_zero_speed();
+    test_rankine_depth_speed();
+    test_rankine_depth_forms();
     test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();

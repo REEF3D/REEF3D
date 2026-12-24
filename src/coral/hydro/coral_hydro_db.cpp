@@ -185,10 +185,7 @@ std::complex<double> hydro_db::ref_phase(int b, double om, double hd) const
 double hydro_db::omega0(double we, double hd) const
 {
     if(!has_speed()) return we;
-    // c w0^2 + w0 - we = 0, c = -U cos(heading)/g; the root continuous at c = 0
-    const double c = -speed*std::cos(hd)/g, disc = 1.0 + 4.0*c*we;
-    if(disc < 0.0) return std::nan("");
-    return 2.0*we/(1.0 + std::sqrt(disc));
+    return wave_field::own_frequency(we, speed*std::cos(hd), depth, g);
 }
 
 VecXc hydro_db::excitation(double om, double hd) const

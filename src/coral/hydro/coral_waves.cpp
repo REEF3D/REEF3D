@@ -52,6 +52,51 @@ double wave_field::wavenumber(double w, double d, double g)
     return k;
 }
 
+double wave_field::group_velocity(double k, double d, double g)
+{
+    if(d <= 0.0 || k*d > 20.0) return 0.5*std::sqrt(g/k);
+    const double kd = k*d;
+    return 0.5*std::sqrt(g*std::tanh(kd)/k)*(1.0 + 2.0*kd/std::sinh(2.0*kd));
+}
+
+double wave_field::own_frequency(double we, double Uc, double d, double g)
+{
+    if(Uc == 0.0) return we;
+    const double c = -Uc/g, disc = 1.0 + 4.0*c*we;
+    if(d <= 0.0)
+    {
+        // c w0^2 + w0 - we = 0, the root continuous at c = 0
+        if(disc < 0.0) return std::nan("");
+        return 2.0*we/(1.0 + std::sqrt(disc));
+    }
+    // w(k) - k Uc = we in k, between a root's bounds; w(k) = (g k tanh kd)^(1/2) is never above the deep water's
+    auto w = [&](double k) {return std::sqrt(g*k*std::tanh(k*d));};
+    double lo, hi;
+    if(Uc < 0.0)
+    {
+        const double wd = 2.0*we/(1.0 + std::sqrt(disc));
+        lo = wd*wd/g;                      // deep: w larger, k smaller
+        hi = we/(-Uc);                     // w = 0
+    }
+    else
+    {
+        if(disc < 0.0 || Uc*Uc >= g*d) return std::nan("");
+        // up to the wave whose group velocity is Uc (deep: k = g/(4 Uc^2); at any depth less than 1.21 times the deep one's at k)
+        double a = 0.0, b = g/(Uc*Uc);
+        for(int i = 0; i < 200 && b - a > 1.0e-15*b; ++i) {const double m = 0.5*(a + b); (group_velocity(m, d, g) > Uc ? a : b) = m;}
+        hi = 0.5*(a + b);
+        if(w(hi) - hi*Uc < we) return std::nan("");
+        lo = 0.0;
+    }
+    for(int i = 0; i < 200 && hi - lo > 1.0e-16*hi; ++i)
+    {
+        const double m = 0.5*(lo + hi);
+        if(m <= lo || m >= hi) break;
+        (w(m) - m*Uc < we ? lo : hi) = m;
+    }
+    return w(0.5*(lo + hi));
+}
+
 void wave_field::add_component(double a, double w, double beta, double phase)
 {
     wave_component c;

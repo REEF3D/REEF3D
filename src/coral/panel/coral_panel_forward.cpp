@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include"coral/hydro/coral_waves.h"
 #include<algorithm>
 #include<cmath>
 #include<complex>
@@ -56,8 +57,48 @@ namespace
     }
 }
 
+encounter_waves::encounter_waves(double U, double we, double g, double h)
+{
+    const double K0 = g/(U*U), tau = U*we/g, s1 = std::sqrt(1.0 + 4.0*tau);
+    k1 = -0.5*K0*(1.0 + 2.0*tau + s1); k2 = -0.5*K0*(1.0 + 2.0*tau - s1);
+    low = tau < 0.25;
+    we_c = 0.25*g/U;
+    if(low)
+    {
+        const double s3 = std::sqrt(1.0 - 4.0*tau);
+        k3 = 0.5*K0*(1.0 - 2.0*tau - s3); k4 = 0.5*K0*(1.0 - 2.0*tau + s3);
+    }
+    if(!(h > 0.0)) return;
+    // finite depth: w(k) = (g k tanh kh)^(1/2) is nowhere above the deep water's, so the deep roots bound these
+    auto w = [&](double k) {return std::sqrt(g*k*std::tanh(k*h));};
+    auto root = [](double lo, double hi, const std::function<double(double)> &f)      // f rises through zero in [lo, hi]
+    {
+        for(int i = 0; i < 200; ++i)
+        {
+            const double m = 0.5*(lo + hi);
+            if(m <= lo || m >= hi) break;
+            (f(m) < 0.0 ? lo : hi) = m;
+        }
+        return 0.5*(lo + hi);
+    };
+    const double d4 = k4;
+    k1 = -root(we/U, -k1*(1.0 + 1e-12), [&](double k) {return U*k - we - w(k);});
+    k2 = -root(-k2*(1.0 - 1e-12), we/U, [&](double k) {return U*k - we + w(k);});
+    k3 = k4 = 0.0;
+    low = false;
+    we_c = 0.0;
+    if(U*U >= g*h) return;
+    // the wave of the group velocity U (deep: g/(4 U^2); in finite depth at most 1.21 times the deep group velocity at k)
+    const double kc = root(0.0, K0, [&](double k) {return k > 0.0 ? U - wave_field::group_velocity(k, h, g) : -1.0;});
+    we_c = w(kc) - U*kc;
+    low = we < we_c;
+    if(!low) return;
+    k3 = root(0.0, kc, [&](double k) {return w(k) - U*k - we;});
+    k4 = root(kc, d4*(1.0 + 1e-12), [&](double k) {return we - w(k) + U*k;});
+}
+
 std::vector<double> maruo_integral(double U, double we, double k0, double cb, double g, double rho, double Lx, double m_range,
-                                   int order, int nout, const std::function<void(double, double, double, double *)> &h2v, double kap_max)
+                                   int order, int nout, const std::function<void(double, double, double, double *)> &h2v, double kap_max, double h)
 {
     // the integrands of all nout integrals at one m at once, added with the weight w times the common factor
     std::vector<double> R(nout, 0.0), hv(nout);
@@ -71,6 +112,60 @@ std::vector<double> maruo_integral(double U, double we, double k0, double cb, do
     gauss_legendre(order, gx, gw);
     auto kappa = [&](double mm) {const double v = we + mm*U; return v*v/g;};
     auto nof = [](double mm, double kap) {return std::sqrt(std::max(0.0, kap*kap - mm*mm));};
+    if(h > 0.0)
+    {
+        // finite depth: the same ranges between the roots of this depth, n = (kappa^2 - m^2)^(1/2) itself in place of its factors
+        auto wave_number = [&](double mm) {return wave_field::wavenumber(std::fabs(we + mm*U), h, g);};
+        auto weight = [&](double mm, double k)            // kappa (m - k0 cos beta)/T'
+        {
+            const double t = std::tanh(k*h);
+            return k*(mm - k0*cb)/(t + k*h*(1.0 - t*t));
+        };
+        // [a, b], both ends zeros of n: m = c - d cos psi, dm = d sin psi dpsi
+        auto closed = [&](double a, double b)
+        {
+            const double c = 0.5*(a + b), d = 0.5*(b - a);
+            const int ns = std::max(4, (int)std::ceil(2.0*d*Lx/M_PI) + 4);
+            for(int s = 0; s < ns; ++s)
+                for(int q = 0; q < order; ++q)
+                {
+                    const double psi = M_PI*(s + 0.5*(gx[q] + 1.0))/ns, wq = 0.5*gw[q]*M_PI/ns;
+                    const double mm = c - d*std::cos(psi), kap = wave_number(mm), nn = nof(mm, kap);
+                    if(nn > 0.0) add(R, wq*d*std::sin(psi)/nn*weight(mm, kap), mm, kap, nn);
+                }
+        };
+        // from the zero e of n in the direction dir: m = e + dir t^2, dm = 2 t dt
+        auto open = [&](double e, int dir, double f)
+        {
+            double sp = m_range*std::max(g/(U*U), k0);
+            if(kap_max > 0.0)
+            {
+                const double wm = std::sqrt(g*kap_max*std::tanh(kap_max*h));
+                sp = std::min(sp, std::max(0.0, dir > 0 ? (wm - we)/U - e : e + (wm + we)/U));
+            }
+            if(!(sp > 0.0)) return;
+            const double tmax = std::sqrt(sp);
+            const int ns = (int)std::ceil(2.0*sp*Lx/M_PI) + 8;
+            for(int s = 0; s < ns; ++s)
+                for(int q = 0; q < order; ++q)
+                {
+                    const double t = tmax*(s + 0.5*(gx[q] + 1.0))/ns, wq = 0.5*gw[q]*tmax/ns;
+                    const double mm = e + dir*t*t, kap = wave_number(mm), nn = nof(mm, kap);
+                    if(nn > 0.0) add(R, f*wq*2.0*t/nn*weight(mm, kap), mm, kap, nn);
+                }
+        };
+        if(U <= 0.0)
+        {
+            const double K = wave_number(0.0);
+            closed(-K, K);
+            return scaled(R);
+        }
+        const encounter_waves ew(U, we, g, h);
+        open(ew.k1, -1, -1.0);
+        if(ew.low) {closed(ew.k2, ew.k3); open(ew.k4, 1, 1.0);}
+        else open(ew.k2, 1, 1.0);
+        return scaled(R);
+    }
     if(U <= 0.0)
     {
         // [-K, K], m = -K cos psi: dm/n = d psi

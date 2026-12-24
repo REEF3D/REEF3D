@@ -337,7 +337,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
-  rankine: [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
+  rankine: [depth <h>] [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [near_body] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [no_fs_phizz] [fs_cross]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
@@ -364,7 +364,8 @@ resonance, the peaks 20 - 30 % high and at shorter waves (heave Fn 0.3: 1.68 at 
 shifted to shorter waves with the motion peaks. 16 wave lengths, 3 speeds, 2 x 1700 panels: 3 min.
 
 Not yet: following waves (w_e <= 0), finite depth, several bodies; the time-domain use of the forward-speed
-coefficients. The Rankine method below has the double-body m-terms and the forward-speed free-surface condition.
+coefficients. The Rankine method below has the double-body m-terms and the forward-speed free-surface condition, and
+finite depth (`depth <h>`).
 
 ### Rankine panel method (`method rankine`)
 
@@ -859,7 +860,7 @@ field with the uniform stream, for a run about the double-body flow a second sol
 (the motions' A, B, X about the double-body flow, the added resistance about the uniform stream: KCS, validation 13,
 where the double-body far field is 35 - 80 sigma on 60 x 12 panels and 2000 - 3600 on 100 x 16 against 2 - 11 measured). Several headings (`encounter <we_min> <we_max> <n> headings <deg> ...`): one grid of
 encounter frequencies for all, each heading solved at w0(we) = 2 we/(1 + sqrt(1 - 4 U cos(beta) we/g)) (deep water; a
-following heading only where tau < 1/4 has its root), a heading and its mirror 360 - heading solved once (sway, roll
+following heading only where tau < 1/4 has its root; with `depth` the root of w0 - k0(w0) U cos(beta) = we), a heading and its mirror 360 - heading solved once (sway, roll
 and yaw change sign), the radiation of the first heading (it depends on we only). The headings are solved together
 (`solve_headings`): per encounter frequency one free-surface grid and one system (the grid, the matrix and the modes'
 right-hand sides depend on we alone), the diffraction of every heading one more column, one LU (or one H-matrix,
@@ -1260,6 +1261,80 @@ a row, so the cost is small (we 3: 79 x 15 becomes 79 x 31). Beside the wall (`p
 speed computed before coral 200 on the default grid change accordingly (KCS, Fn 0.26, lambda/L 2: the longest wave
 2.0 L, so 0.8 L instead of 0.6 L: heave 0.993 -> 1.005, 1.011 on 3 L; the paper's runs have `fs_width 1.0` and do not
 change, validation/13_kcs `task18_fs_wave/`).
+
+### Finite depth (`depth <h>`; coral 231)
+
+`seakeeping ... method rankine depth <h>` puts the ship over a flat sea bed. Without the keyword nothing changes: eleven
+deep-water inputs (upwind and damping, Fn 0 - 0.25, headings 135 - 180 deg, dense and iterative, `pair`, `ship2`, `steady_wave`,
+`neumann_kelvin`, `control`, a database of two headings, `method encounter`) give the files of coral 230 byte for byte.
+
+- Every source has its image about the bed. The steady double body has the images of both z = 0 and the bed: the three
+  nearest over the panels, the rest by `bed_images` (within 3e-6/h^2 of direct sums, 20 ns). The same with alternating
+  signs for A_inf.
+- Incident wave cosh k0(z + h)/cosh k0 h, w0^2 = g k0 tanh k0 h (`wavelengths`, `encounter`, `omega0` of the database).
+- Maruo's integral in finite depth: kappa(m) from g kappa tanh(kappa h) = (w_e + m U)^2,
+  R = rho/(8 pi) [-int_-inf^k1 + int_k2^k3 + int_k4^inf] sum_(+-) |H|^2 kappa (m - k0 cos beta)/(sqrt(kappa^2 - m^2) T') dm,
+  T' = tanh(kappa h) + kappa h/cosh^2(kappa h), H with cosh kappa(z + h)/cosh kappa h for exp(kappa z). Waves ahead of the
+  ship below w_e,c, which is less than g/(4 U) and zero at U = (g h)^(1/2).
+- The grid's width `fs_wave` counts up to three times in shallow water (times 1 + 2 (2 k h)/sinh(2 k h) of the longest
+  wave). Wigley hull below at 1.085 m/s, 20 x 4, `neumann_kelvin`, B33 [kg/s] / B55 [kg m^2/s]:
+
+  | depth, lambda/L | 0.45 of the longest wave | 0.8 | 1.1 (2.2 L) | damping zones | default |
+  |---|---|---|---|---|---|
+  | 0.25 m, 1.25 | 406 / 173 (0.48) | 454 / 114 | 443 / 117 (1.4 L) | 442 / 118 | 443 / 117 |
+  | 0.25 m, 2.0 | 324 / 11 (0.4) | 461 / 139 (0.7) | 446 / 123 | 446 / 121 | 443 / 119 |
+  | 0.4 m, 2.0 | 303 / -1 (0.4) | 281 / 118 (0.7) | 348 / 88 | 352 / 95 | 345 / 91 |
+
+- Use the database with `waves depth <h>`; the `hydro` keyword prints a note where the two differ, `seakeeping` one where
+  `waves depth` is given and `depth` is not. `excitation fluid` needs a `sample_depth` above the bed (default -1 m).
+
+Measured on the modified Wigley hull (L 3 m, B 0.3 m, T 0.1875 m, a2 0.2; validation/38_finite_depth).
+
+*At zero speed* against the zero-speed solver and its finite-depth Green function (24 x 5 panels, head waves), Rankine / Green:
+
+| h [m], lambda/L | A33 [kg] | B33 [kg/s] | B55 [kg m^2/s] | X1 [N/m] | X3 [N/m] | X5 [N] | held drift, far [N/m^2] |
+|---|---|---|---|---|---|---|---|
+| 0.25, 0.8 | 40.2 / 37.3 | 471 / 472 | 172 / 177 | 148 / 152 | 476 / 490 | 1541 / 1560 | 197 / 212 |
+| 0.25, 1.0 | 51.2 / 47.5 | 504 / 505 | 157 / 162 | 390 / 391 | 1494 / 1511 | 2224 / 2231 | 199 / 211 |
+| 0.25, 1.5 | 105.2 / 100.1 | 498 / 508 | 93 / 98 | 602 / 602 | 3432 / 3450 | 2574 / 2572 | 165 / 175 |
+| 0.25, 3.0 | 256.3 / 255.6 | 348 / 359 | 20.3 / 21.1 | 479 / 480 | 5198 / 5195 | 1837 / 1843 | 125 / 131 |
+| 0.4, 1.5 | 74.7 / 72.2 | 387 / 394 | 72 / 75 | 579 / 578 | 3233 / 3247 | 2417 / 2415 | 165 / 176 |
+
+A_inf: heave 74.63 / 74.65 at 0.25 m, 61.37 / 61.38 at 0.4 m. A33 is 3 - 5 kg high in shallow water (3.7 -> 3.0 with free-surface
+panels of 0.02 L instead of 0.03 L); B55 and the drift are off by as much in deep water. `control` is 6 - 54 % off at zero speed,
+in deep water too: use far or near there.
+
+*At speed* there is no second solver, so: two radiation conditions, three ways to the added resistance, refinement and the
+deep-water limit. U 1.085 m/s (Fn 0.2), lambda/L 1.25, heave and pitch free; added resistance per a^2 [N/m^2]:
+
+| | hull, per wave | A33 | B33 | A55 | B55 | pitch L [rad] | far | near | control 0.12 |
+|---|---|---|---|---|---|---|---|---|---|
+| deep, double body | 40 x 8, 12 | 39.4 | 292 | 15.4 | 80 | 6.47 | 1138 | 1173 | 1169 |
+| 0.25 m, double body | 20 x 4, 6 | 40.3 | 441 | 17.6 | 132 | 4.42 | 693 | 556 | 509 |
+| | 30 x 6, 9 | 39.2 | 436 | 17.5 | 130 | 4.47 | 633 | 572 | 514 |
+| | 40 x 8, 12 | 38.6 | 433 | 17.4 | 129 | 4.49 | 607 | 569 | 510 |
+| 0.25 m, `neumann_kelvin` | 40 x 8, 12 | 40.0 | 436 | 17.9 | 115 | 4.56 | 535 | 477 | 388 |
+
+- The depth (h/T 1.33, Fn_h 0.69) raises the heave damping by half, lowers pitch by 30 % and halves the added resistance.
+- Motions change by at most 1.5 % with refinement. The added resistance is less certain: far and near 7 % apart on the
+  fine grid, the control surface 10 % below them; it depends on the surface's distance (485, 547, 511 at 0.06,
+  0.2, 0.28 on 30 x 6). In deep water the three are within 3 %.
+- Upwind and damping zones (20 x 4): A33 40.3 / 39.8, B33 441 / 440, B55 132 / 133, pitch 1.475 / 1.476 rad/m.
+- Depth 6 m against deep water: B33 298.5 / 297.6, pitch 2.097 / 2.091, far 1324 / 1318, near 1120 / 1114.
+- *Time domain* (database at 0.3 m, 40 encounter frequencies, regular head waves; frequency domain / wave components /
+  `excitation fluid` with sample_depth -0.1), heave [m/m] and pitch [rad/m]:
+
+  | w0 [rad/s] | heave | pitch | mean drift [N], a 0.01 m (frequency / time domain) |
+  |---|---|---|---|
+  | 2.6 | 0.703 / 0.702 / 0.697 | 1.420 / 1.421 / 1.422 | 0.0503 / 0.0504 |
+  | 3.4 | 0.465 / 0.465 / 0.469 | 1.895 / 1.899 / 1.896 | 0.1815 / 0.1821 |
+  | 4.0 | 0.356 / 0.357 / 0.353 | 2.253 / 2.240 / 2.238 | 0.4657 / 0.4584 |
+  | 4.8 | 0.179 / 0.174 / 0.176 | 0.678 / 0.667 / 0.663 | 0.1493 / 0.1532 |
+
+Limits: not compared with an experiment yet. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
+earlier (nothing checked above Fn_h 0.69). Refused with `steady_wave` and `steady_surface`, whose steady wave is of deep water;
+sinkage and trim (squat) are not included: give the hull at its running position. `resistance` (Dawson, Michell) and
+`method encounter` remain deep water. A warning where the hull's bottom panels are longer than twice the gap to the bed.
 
 ### The near field with roll and yaw free (2026-12-24; coral 227)
 

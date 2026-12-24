@@ -605,6 +605,95 @@ void rankine_panel(const panel &q, const Vec3 &P, bool self, double &S, Vec3 &gS
     gS -= Om*q.n;
 }
 
+namespace
+{
+    // K0 and K1 on [1, 45] from a table (cubic interpolation of exp(x) K, spacing 0.02)
+    struct k01_table
+    {
+        static constexpr double x0 = 1.0, x1 = 45.0, dx = 0.02;
+        std::vector<double> k0, k1;
+        k01_table()
+        {
+            const int n = (int)std::lround((x1 - x0)/dx) + 4;
+            k0.resize(n); k1.resize(n);
+            for(int i = 0; i < n; ++i)
+            {
+                const double x = x0 + (i - 1)*dx;
+                k0[i] = std::exp(x)*bessel_k0(x);
+                k1[i] = std::exp(x)*bessel_k1(x);
+            }
+        }
+        void eval(double x, double &a, double &b) const
+        {
+            if(x >= x1) {a = b = 0.0; return;}
+            const double s = (x - x0)/dx;
+            const int i = (int)s;
+            const double t = s - i;
+            const double w[4] = {-t*(t - 1.0)*(t - 2.0)/6.0, (t + 1.0)*(t - 1.0)*(t - 2.0)/2.0, -(t + 1.0)*t*(t - 2.0)/2.0, (t + 1.0)*t*(t - 1.0)/6.0};
+            a = b = 0.0;
+            for(int k = 0; k < 4; ++k) {a += w[k]*k0[i + k]; b += w[k]*k1[i + k];}
+            const double e = std::exp(-x);
+            a *= e; b *= e;
+        }
+    };
+    // sum over m >= 4 of 1/m^p and of (-1)^m/m^p
+    double tail_sum(int p, bool alternating)
+    {
+        double s = 0.0;
+        if(alternating)
+        {
+            // (the mean of two partial sums)
+            for(int m = 200001; m >= 4; --m) s += (m % 2 ? -1.0 : 1.0)*(m == 200001 ? 0.5 : 1.0)/std::pow((double)m, p);
+            return s;
+        }
+        const int M = 2000;
+        for(int m = M; m >= 4; --m) s += 1.0/std::pow((double)m, p);
+        return s + 1.0/((p - 1)*std::pow(M + 0.5, p - 1));
+    }
+}
+
+void bed_images(double R, double u, double h, bool alternating, double &S, double &SR, double &Su)
+{
+    static const k01_table K;
+    static const double c[2][4] = {{0.0, tail_sum(3, false), tail_sum(5, false), tail_sum(7, false)},
+                                   {tail_sum(1, true), tail_sum(3, true), tail_sum(5, true), tail_sum(7, true)}};
+    // in units of h
+    const double X = R/h, v = u/h, X2 = X*X, v2 = v*v;
+    double s = 0.0, sr = 0.0, sv = 0.0;
+    auto point = [&](int m, double w)
+    {
+        const double d = v - 2.0*m, r2 = X2 + d*d, r = 1.0/std::sqrt(r2), r3 = w*r/r2;
+        s += w*r; sr -= X*r3; sv -= d*r3;
+    };
+    if(X <= 1.5)
+    {
+        for(int m = 2; m <= 3; ++m) {const double w = alternating && m == 3 ? -1.0 : 1.0; point(m, w); point(-m, w);}
+        const double *a = c[alternating];
+        // 2 sum a_l r^l P_l/2^(l + 1)
+        const double b0 = a[0], b2 = a[1]/4.0, b4 = a[2]/16.0, b6 = a[3]/64.0;
+        s += b0 + b2*(v2 - 0.5*X2) + b4*(v2*v2 - 3.0*v2*X2 + 0.375*X2*X2)
+             + b6*(v2*v2*v2 - 7.5*v2*v2*X2 + 5.625*v2*X2*X2 - 0.3125*X2*X2*X2);
+        sr += X*(-b2 + b4*(-6.0*v2 + 1.5*X2) + b6*(-15.0*v2*v2 + 22.5*v2*X2 - 1.875*X2*X2));
+        sv += v*(2.0*b2 + b4*(4.0*v2 - 6.0*X2) + b6*(6.0*v2*v2 - 30.0*v2*X2 + 11.25*X2*X2));
+    }
+    else
+    {
+        if(!alternating) {s -= std::log(X); sr -= 1.0/X;}
+        const double p = alternating ? 0.5*M_PI : M_PI;
+        for(int n = 1; n*p*X < 24.0; n += alternating ? 2 : 1)
+        {
+            double k0, k1;
+            K.eval(n*p*X, k0, k1);
+            const double cs = std::cos(n*p*v), sn = std::sin(n*p*v);
+            s += 2.0*k0*cs; sr -= 2.0*n*p*k1*cs; sv -= 2.0*n*p*k0*sn;
+        }
+        point(0, -1.0);
+        point(1, alternating ? 1.0 : -1.0);
+        point(-1, alternating ? 1.0 : -1.0);
+    }
+    S = s/h; SR = sr/(h*h); Su = sv/(h*h);
+}
+
 
 double bessel_k0(double x)
 {

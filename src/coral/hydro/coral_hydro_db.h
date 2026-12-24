@@ -88,8 +88,8 @@ namespace coral
         // ref_phase(w1, b1) ref_phase(w2, b2) (sum)
         std::complex<double> ref_phase(int b, double omega, double heading) const;
         // the wave's own frequency of the encounter frequency we at heading [rad] (we itself without speed): we = w0 - k(w0)
-        // U cos(heading), deep water; for cos(heading) > 0 the root below the critical w0 = g/(2 U cos) (tau < 1/4), NaN
-        // above its encounter frequency g/(4 U cos)
+        // U cos(heading) at the database's depth (wave_field::own_frequency); for cos(heading) > 0 the longest of the waves, NaN
+        // above their largest encounter frequency (deep water: g/(4 U cos), tau = 1/4)
         double omega0(double we, double heading) const;
         VecX drift(double omega, double heading) const;         // zero without drift coefficients
         // the difference-frequency QTF at (w1, w2), heading [rad]: F(t) = Re sum_ij A_i conj(A_j) T(w_i, w_j)

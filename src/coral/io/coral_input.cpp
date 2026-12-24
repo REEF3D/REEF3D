@@ -1697,6 +1697,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(std::fabs(at(2)) > 0.0) it.fail("at: the database moves horizontally only (z = 0)");
                 *db = db->placed(at, rz);
             }
+            // the database of another depth than the waves': said, not refused (deep-water databases in deep enough water)
+            if(it.has("file") && waves)
+            {
+                const double hd = db->depth > 0.0 ? db->depth : 0.0, hw = waves->depth() > 0.0 ? waves->depth() : 0.0;
+                if(std::fabs(hd - hw) > 0.01*std::max(hd, hw))
+                    std::printf("hydro: note: the database is of depth %.4g m, the waves of %.4g m (0: deep water)\n", hd, hw);
+            }
             if(db->nbody() != (int)map.size())
                 it.fail("the database has " + std::to_string(db->nbody()) + " bodies, 'bodies' lists " + std::to_string(map.size()));
             for(int i=it.find("volume"); i>=0; i=it.find("volume", i+1))
@@ -3800,6 +3807,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 po.verbose = !it.has("quiet");
                 seakeeping_options so;
                 so.beta = it.get("heading", 180.0)*M_PI/180.0;
+                // depth <h>: a flat sea bed (method rankine); deep water without it, also with 'waves depth' (said so)
+                const double depth = it.get("depth", -1.0);
+                if(it.has("depth") && !(depth > 0.0)) it.fail("depth <h>: positive (deep water: leave it out)");
+                if(it.has("depth") && !(it.has("method") && it.word("method")=="rankine")) it.fail("depth <h>: method rankine");
+                if(!it.has("depth") && (waves ? waves->depth() : wdepth) > 0.0)
+                    std::printf("seakeeping %s: note: deep water; 'depth <h>' for the depth of the waves (%.4g m)\n", name.c_str(), waves ? waves->depth() : wdepth);
                 std::vector<double> w0;
                 if(it.has("wavelengths"))
                 {
@@ -3810,7 +3823,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     for(int i=0; i<n; ++i)
                     {
                         const double lam = (n == 1 ? l0 : l0 + (l1 - l0)*i/(n - 1))*L;
-                        w0.push_back(std::sqrt(ro.g*2.0*M_PI/lam));
+                        w0.push_back(std::sqrt(ro.g*2.0*M_PI/lam*(depth > 0.0 ? std::tanh(2.0*M_PI/lam*depth) : 1.0)));
                     }
                 }
                 else if(it.has("frequencies"))
@@ -3916,6 +3929,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.rho = ro.rho;
                 rk.g = ro.g;
                 rk.ref = ref0;
+                rk.depth = depth;
                 rk.verbose = po.verbose;
                 rk.fs_up = it.get("fs_up", rk.fs_up);
                 rk.fs_down = it.get("fs_down", rk.fs_down);
@@ -4257,10 +4271,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     };
                     FILE *f = std::fopen(fn.c_str(), "w");
                     if(!f) it.fail("cannot write " + fn);
-                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, reference point %.6g %.6g %.6g; per unit wave "
+                    char dtext[48] = "";
+                    if(depth > 0.0) std::snprintf(dtext, sizeof(dtext), "depth %.6g m, ", depth);
+                    std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, %sreference point %.6g %.6g %.6g; per unit wave "
                                  "amplitude, exp(-i we t), phase against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "
                                  "Raw_near parts: waterline %s rotation%s%s%s\n", L, so.beta*180.0/M_PI, ro.rho,
+                                 dtext,
                                  rk.ref(0), rk.ref(1), rk.ref(2),
                                  rk.near_body ? "quadratic d.(alpha x W) (near_body: in the ship's axes)" : "grad-phi^2 motion-through-grad-p1", it.has("pair") ? " (pair: the columns before are ship A's, at y = +d) |xi1| arg_xi1 .. |xi6| arg_xi6 of ship B, Raw_near Raw_near_fixed of ship B, A39 B39 (heave force on ship A by the heave of ship B)"
                                  : it.has("ship2") ? " (ship2: the columns before are the first ship's, Raw the far field of both; L the first ship's) |xi1| arg_xi1 .. |xi6| arg_xi6 of the second ship, Raw_near Raw_near_fixed of the second ship, A39 B39 (heave force on the first ship by the heave of the second)"
@@ -4300,15 +4317,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                     if(solved[q] == (int)q && std::fabs(std::fmod(hb[q] + hb[j], 2.0*M_PI)) < 1e-9) {solved[j] = (int)q; break;}
                                 if(solved[j] >= 0) continue;
                                 solved[j] = (int)j;
-                                const double c = -U*std::cos(hb[j])/ro.g;
                                 std::vector<double> wj;
                                 for(double we : w0)
                                 {
-                                    const double disc = 1.0 + 4.0*c*we;
-                                    if(disc < 0.0)
+                                    const double w = wave_field::own_frequency(we, U*std::cos(hb[j]), depth, ro.g);
+                                    if(!(w > 0.0))
                                         it.fail("encounter: no wave of heading " + std::to_string(hb[j]*180.0/M_PI) + " deg meets the ship at we "
-                                                + std::to_string(we) + " (following seas beyond tau = 1/4)");
-                                    wj.push_back(2.0*we/(1.0 + std::sqrt(disc)));
+                                                + std::to_string(we) + (depth > 0.0 ? " (following seas, this depth)" : " (following seas beyond tau = 1/4)"));
+                                    wj.push_back(w);
                                 }
                                 js.push_back(j);
                                 bs.push_back(hb[j]);

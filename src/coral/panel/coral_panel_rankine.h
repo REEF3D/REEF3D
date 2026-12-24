@@ -23,7 +23,8 @@ Architect: Hans Bihs
 #ifndef CORAL_PANEL_RANKINE_H_
 #define CORAL_PANEL_RANKINE_H_
 
-// A ship advancing at the speed U in regular deep-water waves by a Rankine panel method in the frequency domain:
+// A ship advancing at the speed U in regular waves, in deep water or over a flat sea bed (rankine_options::depth), by a Rankine
+// panel method in the frequency domain:
 // Rankine sources on the hull and on a free-surface grid (Dawson's, coral_panel_resistance.h), the unsteady potential
 // linearised about the double-body flow W = grad Phi:
 //   free surface z = 0:  -w^2 phi - 2 i w W . grad phi + W . grad (W . grad phi) + g phi_z = forcing (exp(-i w t), w the
@@ -107,6 +108,13 @@ namespace coral
         double rho = 1025.0;
         double g = 9.81;
         Vec3 ref = Vec3::Zero();           // the reference point of the modes
+        // the water depth (<= 0: deep), a flat sea bed at z = -depth: every source with its image about the bed, the double-body
+        // flow, its m-terms and the limit of large frequency with the images between the bed and z = 0, the incident wave
+        // cosh k0(z + h)/cosh k0 h with w0^2 = g k0 tanh k0 h, the wave systems of that depth for the grid and the radiation condition
+        // (no waves ahead above encounter_waves::we_c), the far field by maruo_integral's finite-depth form, the control surface
+        // down to the bed. Speeds below (g depth)^(1/2); the steady flow is the double body's (no steady wave, sinkage or trim):
+        // for depth Froude numbers well below 1. Not with steady_wave, steady_surface
+        double depth = -1.0;
         double fs_up = 0.3;                // free-surface grid ahead of the bow [L]
         double fs_down = 1.0;              // behind the stern [L]
         double fs_width = 0.6;             // from the centre plane [L]
@@ -365,6 +373,8 @@ namespace coral
             x.clear(); nx.clear(); wn.clear();
             for(int i = 0; i < nH; ++i) {x.push_back(hull[i].c(0)); nx.push_back(hull[i].n(0)); wn.push_back(db_v[i].dot(hull[i].n));}
         }
+        // the steady flow per U = 1 at a point of the water (the double body's, faded as the options say; without the steady wave)
+        Vec3 steady_velocity(const Vec3 &x) const {return base_flow(db_velocity(x, -1), x(0));}
     private:
         // one encounter frequency: so.w0[j] the wave frequency of heading beta[j] (one result per heading)
         std::vector<std::vector<seakeeping_result>> near_fade_solve(const seakeeping_options &so, const std::vector<double> &beta,

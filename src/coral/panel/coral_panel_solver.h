@@ -274,6 +274,17 @@ namespace coral
     // divided by rho g (per unit wave amplitude)
     void write_hull_pressure(const std::string &file, const seakeeping_result &r, double rho, double g);
 
+    // the waves exp(i m x) of a ship at the speed U (along +x) and the encounter frequency we that travel along x, water of the
+    // depth h (<= 0: deep): the roots of (we + m U)^2 = g |m| tanh(|m| h), k1 < k2 < 0 and, below the encounter frequency
+    // we_c only, 0 < k3 < k4: the waves ahead of the ship. we_c = max over k of (g k tanh kh)^(1/2) - U k: g/(4 U) (tau = 1/4) in
+    // deep water, less in finite depth, 0 from U = (g h)^(1/2) on. U > 0
+    struct encounter_waves
+    {
+        encounter_waves(double U, double we, double g, double h);
+        double k1, k2, k3 = 0.0, k4 = 0.0, we_c;
+        bool low;
+    };
+
     // Maruo's added resistance (Kashiwagi's form) from h2(m, kappa, n) = |H(m, n)|^2 + |H(m, -n)|^2, the Kochin function of the
     // sources' kind (H = int sigma exp(kappa z - i m x - i n y) dS, CORAL's sigma); the open ranges to m_range max(g/U^2, k0)
     double maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx, double m_range,
@@ -281,8 +292,14 @@ namespace coral
     // nout integrals on the same points of m at once: h2v(m, kappa, n, v) writes the nout integrands (each a sum of |H|^2)
     std::vector<double> maruo_integral(double U, double we, double k0, double cos_beta, double g, double rho, double Lx,
                                        double m_range, int order, int nout,
-                                       const std::function<void(double, double, double, double *)> &h2v, double kap_max = 0.0);
+                                       const std::function<void(double, double, double, double *)> &h2v, double kap_max = 0.0,
+                                       double depth = -1.0);
     // (kap_max > 0: the open ranges no further than kappa = kap_max)
+    // depth h > 0: kappa(m) is the wave number of g kappa tanh(kappa h) = (we + m U)^2, H = int sigma cosh kappa(z + h)/cosh(kappa h)
+    // exp(-i m x - i n y) dS, and the integrand has the factor 1/T'(kappa), T = kappa tanh(kappa h) (deep water: 1): the potential of
+    // the waves that leave is H/(T(kappa) - (we + m U)^2/g) in wave-number space, its residue k/(n T') and the depth integral of
+    // cosh^2/cosh^2(kappa h) = T'/(2 kappa); m - k0 cos(beta) as in deep water (wave action: the incident wave gives up as much as
+    // leaves, with the momentum k0 cos(beta) per unit)
 
     class panel_solver
     {
