@@ -43,6 +43,8 @@ Architect: Hans Bihs
 // drilling rotations held by 1 % of their stiffness: for covers and nets of cloth or foil, whose bending is so soft that the
 // drilling freedoms of the optimal triangle, coupled to it at second order, dominate the Newton iterations. Poor in in-plane
 // bending; compression is carried as tension (no wrinkling model).
+// Pretension T0: the triangles are strained by T0/(Cm (1 + nu)) in all directions in the configuration of the set-up, so that
+// a membrane held at its edge starts with the uniform tension T0 (a sheet with a free edge contracts).
 
 #ifndef CORAL_SHELL_H_
 #define CORAL_SHELL_H_
@@ -63,6 +65,7 @@ namespace coral
         double t = 0.0;         // thickness [m] (stresses, position of the underside)
         double m = 0.0;         // mass per area [kg/m^2]
         bool fabric = false;    // membrane of constant strain, the drilling rotations only held (see above)
+        double T0 = 0.0;        // pretension: uniform tension in all directions in the undeformed shell [N/m]
 
         static shell_section isotropic(double E, double nu, double t, double rho);
     };

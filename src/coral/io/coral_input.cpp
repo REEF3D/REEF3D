@@ -634,6 +634,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(sp.section.Cm > 0.0) || !(sp.section.D > 0.0) || !(sp.section.m > 0.0) || sp.section.nu < 0.0 || sp.section.nu >= 0.5)
                     it.fail("stiffnesses and mass > 0, 0 <= nu < 0.5 needed");
                 sp.section.fabric = it.has("fabric");
+                sp.section.T0 = it.get("pretension", 0.0);
+                if(!(std::fabs(sp.section.T0) < 0.2*sp.section.Cm)) it.fail("pretension [N/m]: small against the membrane stiffness");
                 sp.beta = it.get("beta", 0.0);
                 for(int i=it.find("clamp"); i>=0; i=it.find("clamp", i+1))
                     sp.clamp.push_back(box(i+1));

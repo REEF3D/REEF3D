@@ -498,13 +498,14 @@ Architect: Hans Bihs
 //        (added to a body, e.g. a node; with at: rigidly attached at that global point)
 //   shell <name> plate <x0 y0 z0> size <Lx> <Ly> cells <nx> <ny> | cylinder <xc yc> radius <R> z <z0> <z1> cells <nc> <nz>
 //        [bottom <nr> [tip <z>]] | mesh <file> [scale <s>] [rotz <deg>] [at <x y z>]
-//        (E <E> nu <nu> t <t> rho <rho> | Cm <Cm> D <D> mass <m> [nu <nu>] [t <t>]) [fabric] [beta <b>]
+//        (E <E> nu <nu> t <t> rho <rho> | Cm <Cm> D <D> mass <m> [nu <nu>] [t <t>]) [fabric] [pretension <T0>] [beta <b>]
 //        [clamp <x0 x1 y0 y1 z0 z1>] [support <x|y|z|xy|xz|yz|xyz> <box>] [attach <body> <box>] [node <name> <x y z>]
 //        [sensor <name> <x y z>]
 //        (thin shell or plate, coral_shell.h: a horizontal plate, a vertical cylinder, open or closed below by a flat or
 //        conical bottom of nr rings, or a mesh file (.obj lines v and f with 3 or 4 nodes, .stl); the material, or the
 //        membrane stiffness Cm = E t/(1 - nu^2) [N/m], the bending stiffness D [N m] and the mass per area; fabric: a
-//        constant-strain membrane for cloth and foil; beta:
+//        constant-strain membrane for cloth and foil; pretension: a uniform tension T0 [N/m] in the set-up, e.g. of a
+//        membrane in a ring; beta:
 //        stiffness-proportional damping [s]; clamp: the nodes in the box are held on the ground, support: their
 //        displacements only, attach: they belong to a rigid body; a bound '*' of a box is open; node: the node nearest
 //        to the point gets the name, as a body for mooring lines, springs and forces (the others are <shell>:<i>); clamp,
