@@ -51,7 +51,8 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
   vertical cylinder about each body (radius `drift_control` times the body's largest horizontal radius, default 1.2,
   closed by a disk below the body or by the sea bed), surge, sway and the yaw moment about the reference point, per
   body. The field there is smooth and the result does not depend on the radius; for one body it equals the momentum
-  flux of the far field. The cylinder of a body must not reach another body. `all`: far, near and control (stored).
+  flux of the far field. The cylinder of a body must not reach another body or cut a damped patch (`fs_damping`).
+  `all`: far, near and control (stored).
 
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
@@ -130,10 +131,15 @@ better throughout (three meshes, w 0.7 - 4).
 The far field (stored in surge and sway for one body) is what the body and the patch take together: with the cylinder
 above, w 2.0, eps 0.1, the near field on the body is 1390.8 and the patch's own share 441.0 (eps K phi times the slope of
 the surface); between the two barges the patch takes less than 0.3 %. The body alone: `drift_method near`. The control
-surface gives the body alone if the patch lies outside of it (R 1.2 m: 1290.9), both if it encloses the patch, and a value
-in between without a meaning if it cuts the patch (R 2 m: 1459.5; `gap_lid` refuses the control surface). Unit test:
-the far field against the control surface about body and patch 5e-5 (held, free, depth 3 m; headings 0 and 0.6 rad),
-energy left over 1.4 % of the scattered on the coarse mesh; the code before fails both (0.40 and 0.63).
+surface gives the body alone if the patch lies outside of it (R 1.2 m: 1290.9) and both if it encloses the patch. Through
+the patch it gave a value in between without a meaning (R 2 m: 1459.5 without a word); since coral 223 this is refused with
+eps > 0, for the cylinder of each body, and the message names the `drift_control` factors that leave the patch outside or
+enclose it (here below 1.3 and above 2.97) and `drift_method near`; `gap_lid` refuses the control surface altogether. The
+patch no longer counts as body 1 in the check that the cylinder of a body reaches no other body. Of 21 inputs run with the
+program before and after, only the one with the cylinder through the patch changes. Unit test: the far field against the
+control surface about body and patch 5e-5 (held, free, depth 3 m; headings 0 and 0.6 rad), energy left over 1.4 % of the
+scattered on the coarse mesh (the code before coral 222 fails both, 0.40 and 0.63); refused through the patch, also where
+the cylinder enters a cell between two corners, and for the second of two bodies; not refused outside, about it or with eps 0.
 
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves

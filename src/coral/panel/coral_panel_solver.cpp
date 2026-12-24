@@ -1138,12 +1138,40 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             const bool bed = fd && zb <= -h;
             if(bed) zb = -h;
             for(const panel &q : m.p)
-                if(q.body != b)
+                if(q.body != b && !q.damp)
                     for(int e = 0; e < q.nv; ++e)
                         if(std::hypot(q.v[e](0) - cx, q.v[e](1) - cy) < R && q.v[e](2) > zb)
                             throw std::runtime_error("coral::panel_solver: the control surface of body " + std::to_string(b + 1)
                                 + " (radius " + std::to_string(R) + " m) reaches body " + std::to_string(q.body + 1)
                                 + "; a smaller drift_control factor, or drift_method near");
+            // a damped patch takes momentum: outside of the cylinder the force is the body's, inside the body's and the patch's;
+            // a cylinder through it would give the body's and a part of the patch's
+            if(o.fs_damping > 0.0)
+            {
+                bool cut = false;
+                double d0 = 1e300, d1 = 0.0;       // the patches' nearest and farthest distance from the axis
+                for(const panel &q : m.p)
+                {
+                    if(!q.damp) continue;
+                    double r0 = 1e300, r1 = 0.0;
+                    for(int e = 0; e < q.nv; ++e)
+                    {
+                        // the nearest point of the edge: the cylinder may bulge into a cell between its corners
+                        const double ax = q.v[e](0) - cx, ay = q.v[e](1) - cy;
+                        const double ex = q.v[(e + 1) % q.nv](0) - cx - ax, ey = q.v[(e + 1) % q.nv](1) - cy - ay;
+                        const double t = std::min(1.0, std::max(0.0, -(ax*ex + ay*ey)/std::max(ex*ex + ey*ey, 1e-300)));
+                        r0 = std::min(r0, std::hypot(ax + t*ex, ay + t*ey));
+                        r1 = std::max(r1, std::hypot(ax, ay));
+                    }
+                    cut = cut || (r0 < R*(1.0 - 1e-9) && r1 > R*(1.0 + 1e-9));
+                    d0 = std::min(d0, r0); d1 = std::max(d1, r1);
+                }
+                if(cut)
+                    throw std::runtime_error("coral::panel_solver: the control surface of body " + std::to_string(b + 1)
+                        + " (radius " + std::to_string(R) + " m) cuts the damped patch of the free surface (fs_damping); "
+                        + (d0 > rmax ? "drift_control below " + std::to_string(d0/rmax) + " (the body alone), " : std::string())
+                        + "drift_control above " + std::to_string(d1/rmax) + " (body and patch together), or drift_method near");
+            }
             // the points: wall (theta, z), disk (theta, r), waterline (theta); weights include the surface element
             const double ds = std::min(0.5*mg, lam/8.0);
             const int nt = std::max(32, 4*(int)std::ceil(2.0*pi*R/ds/4.0));

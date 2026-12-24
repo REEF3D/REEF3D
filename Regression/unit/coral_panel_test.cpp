@@ -3448,6 +3448,32 @@ static void test_fs_damping_drift()
     check(eb < 0.03, fmt("eps 0.1: incident = scattered + absorbed by the patch within %.1e of the scattered energy", eb));
     check(ec < 1e-3 && less > 1.05,
           fmt("eps 0.1: far field against the control surface about body and patch %.1e; at least %.2f of the undamped drift", ec, less));
+    // a control surface through the patch: refused with damping (the body's force and a part of the patch's), not without
+    o.drift = 1; o.depth = -1.0; o.w = {2.0}; o.beta = {0.0};
+    auto refused = [&o](const panel_mesh &m, double eps, double R)
+    {
+        panel_options q = o; q.fs_damping = eps; q.drift_control = R;
+        panel_solver s(m, q);
+        try {s.solve();}
+        catch(const std::exception &e) {return std::string(e.what()).find("cuts the damped patch") != std::string::npos ? 1 : -1;}
+        return 0;
+    };
+    panel_mesh mb = m0;
+    mb.add_damping(1.3, 1.8, -0.2, 0.3, 0.5);          // one cell, its nearest point (1.3 m) between two corners (1.315 and 1.334 m)
+    const int in = refused(m1, 0.1, 3.4), out = refused(m1, 0.1, 1.2), cut = refused(m1, 0.1, 2.0), cut0 = refused(m1, 0.0, 2.0);
+    const int bulge = refused(mb, 0.1, 1.31), clear = refused(mb, 0.1, 1.29);
+    check(cut == 1 && bulge == 1 && in == 0 && out == 0 && clear == 0 && cut0 == 0,
+          "control surface through the damped patch refused (also between the corners of a cell); outside of it, about it or with eps = 0 not");
+    // two bodies: the patch (kept with the panels of body 1) cut by the cylinder of body 2, and outside of both
+    panel_mesh m2;
+    const panel_mesh cy = panel_mesh::cylinder(1.0, 1.0, 16, 4, 3, true);
+    m2.append(cy, 0, 1.0, 0.0, Vec3(-4.0, 0.0, 0.0));
+    m2.append(cy, 1, 1.0, 0.0, Vec3(4.0, 0.0, 0.0));
+    o.ref = {Vec3(-4.0, 0.0, 0.0), Vec3(4.0, 0.0, 0.0)};
+    o.drift_method = 3;
+    m2.add_damping(1.5, 2.5, -0.5, 0.5, 0.25);
+    const int c2 = refused(m2, 0.1, 2.0), n2 = refused(m2, 0.1, 1.2), z2 = refused(m2, 0.0, 2.0);
+    check(c2 == 1 && n2 == 0 && z2 == 0, "two bodies: refused if the cylinder of body 2 cuts the patch");
 }
 
 // The steady wave of Dawson's method in the Rankine base flow (rankine_options::steady_wave), Wigley III: Dawson's wave
