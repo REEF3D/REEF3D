@@ -28,6 +28,7 @@ Architect: Hans Bihs
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)
 //   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton]
+//        rho_inf: spectral radius of the time integration at high frequencies (default 0.8, with nets or ropes 0.4)
 //   output dt <h> [file <name>] [only <prefix> ...] [model_time]   (only: the columns whose names start with one of the
 //        prefixes; a prefix with * or ? is a pattern for the whole name instead, e.g. only *_tension b*_z: many bodies)
 //        With excitation fluid the bodies follow the fluid by a lag; when all hydro loads with it share one lag and no
@@ -556,7 +557,7 @@ Architect: Hans Bihs
 //        and the dynamic mooring lines take the velocity, acceleration and free surface of the resolved
 //        fluid, sampled at their points once per fluid step and interpolated in time with this order
 //        (default 2); the waves of coral.txt act outside the fluid domain and before the first sample)
-//   fluid_coupling [order <0|1|2>] [no_predictor] [origin <x y z>] [record <file>]
+//   fluid_coupling [order <0|1|2>] [no_predictor] [origin <x y z>] [record <file>] [no_net_reaction]
 //        (fluid loads in time over a CORAL step: polynomial of this order through the last loads of the
 //        fluid, default 2; predictor (default): the load of the next fluid stage, computed at a predicted
 //        pose, enters the CORAL step, which then interpolates; see coral/hydro/coral_fluid_load.h);
@@ -693,6 +694,7 @@ Architect: Hans Bihs
 //        model; with tune from CORAL's BEM at U_float, 1.25 U_rated by default, else float_A and float_B given;
 //        float_gain 1); channels <name>_wf (rpm), _T, _pitch (deg), _region, floating: _wplat (rpm), _vnac (m/s);
 //        coral/control/coral_turbine_controller.h)
+//   nets, collars, frame moorings, closed cages, longlines, biofouling, ...: coral_input_farm.h
 //   static [thrust]                              static equilibrium before the time integration; a rotor turning at
 //                                                its rpm is held by its drivetrain (a brake, no generator torque) and
 //                                                keeps its speed: without its aerodynamic loads (the structure settled
@@ -723,6 +725,7 @@ namespace coral
     class fluid_load;
     class sampled_kinematics;
     class member_fluid_load;
+    class net_system;
     class sheet_fluid;
     class shell;
 
@@ -755,6 +758,9 @@ namespace coral
         void read(const std::string &file);
         // the same from a string (tests)
         void read_string(const std::string &text, const std::string &dir=".");
+        // the lines of a file or a text as words: comments off, continued lines joined, with their line numbers
+        static std::vector<std::pair<int, std::vector<std::string>>> split_file(const std::string &file);
+        static std::vector<std::pair<int, std::vector<std::string>>> split(const std::string &text);
 
         model m;
         run_settings run;
@@ -797,6 +803,9 @@ namespace coral
         std::string fluid_record;                           // fluid_coupling record <file>
         int fluid_order = 2;
         bool fluid_predictor = true;
+        std::vector<net_system*> nets;                      // nets, ropes, cloths (coral_input_farm.h; owned by the model)
+        std::vector<std::pair<net_system*,int>> fish_nets;  // fish <net>: the pens that carry the schools of REEF3D (system, part)
+        bool net_reaction = true;                           // fluid_coupling ... no_net_reaction: the fluid does not feel the nets
 
     private:
         std::map<std::string, rotor_spec> rotor_specs_;

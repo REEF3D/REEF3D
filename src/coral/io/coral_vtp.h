@@ -21,7 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: VTK PolyData (ASCII .vtp) of the structure for ParaView: beam elements and mooring
 // lines as lines, the bodies as vertices (cell data "kind": 0 body, 1 beam element, 2 mooring line,
-// 3 superelement element between recovered nodes).
+// 3 superelement element between recovered nodes, 5 bar of a net, 6 rope), shells as polygons (4) and the fabric of closed
+// cages and skirts as triangles (7); "tension": of the ropes and per twine of the nets [N], the larger principal force of the fabric [N/m].
 
 #ifndef CORAL_VTP_H_
 #define CORAL_VTP_H_

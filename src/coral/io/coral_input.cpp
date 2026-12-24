@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/io/coral_input.h"
+#include"coral/io/coral_input_item.h"
+#include"coral/io/coral_input_farm.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
@@ -71,6 +73,7 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/aero/coral_wake.h"
+#include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
 #include"coral/hydro/coral_hull_calm.h"
 #include"coral/structure/coral_beam.h"
@@ -97,80 +100,30 @@ namespace coral
 
 namespace
 {
-    // one input line: keyword, then words and key-value pairs
-    struct item
+    std::string read_text(const std::string &file)
     {
-        int line = 0;
-        std::vector<std::string> t;
-        int first = 1;      // first word searched for keys: 2 after the name of a named item (a name may be a key)
-
-        [[noreturn]] void fail(const std::string &msg) const
-        {
-            throw std::runtime_error("CORAL input, line " + std::to_string(line) + " (" + t[0] + "): " + msg);
-        }
-        int find(const std::string &key, int from=-1) const
-        {
-            for(int i=(from < 0 ? first : from); i<(int)t.size(); ++i)
-                if(t[i]==key)
-                    return i;
-            return -1;
-        }
-        bool has(const std::string &key) const {return find(key) >= 0;}
-        double num(int i) const
-        {
-            if(i >= (int)t.size()) fail("value missing at the end of the line");
-            try {size_t n; const double v = std::stod(t[i], &n); if(n != t[i].size()) throw 0; return v;}
-            catch(...) {fail("'" + t[i] + "' is not a number");}
-        }
-        double get(const std::string &key, double def) const
-        {
-            const int i = find(key);
-            return i < 0 ? def : num(i+1);
-        }
-        double need(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return num(i+1);
-        }
-        Vec3 vec(int i) const {return Vec3(num(i), num(i+1), num(i+2));}
-        Vec3 vec(const std::string &key, const Vec3 &def) const
-        {
-            const int i = find(key);
-            return i < 0 ? def : vec(i+1);
-        }
-        Vec3 need_vec(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return vec(i+1);
-        }
-        std::string word(int i) const
-        {
-            if(i >= (int)t.size()) fail("word missing at the end of the line");
-            return t[i];
-        }
-        std::string word(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return word(i+1);
-        }
-    };
+        std::ifstream in(file);
+        if(!in)
+            throw std::runtime_error("CORAL input: cannot open " + file);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    }
 }
 
 void coral_case::read(const std::string &file)
 {
-    std::ifstream in(file);
-    if(!in)
-        throw std::runtime_error("CORAL input: cannot open " + file);
-    std::stringstream ss;
-    ss << in.rdbuf();
+    const std::string text = read_text(file);
     const size_t slash = file.find_last_of('/');
-    read_string(ss.str(), slash==std::string::npos ? "." : file.substr(0, slash));
+    read_string(text, slash==std::string::npos ? "." : file.substr(0, slash));
 }
 
-void coral_case::read_string(const std::string &text, const std::string &dir)
+std::vector<std::pair<int, std::vector<std::string>>> coral_case::split_file(const std::string &file)
+{
+    return split(read_text(file));
+}
+
+std::vector<std::pair<int, std::vector<std::string>>> coral_case::split(const std::string &text)
 {
     std::vector<std::pair<int, std::vector<std::string>>> lines;
     std::istringstream in(text);
@@ -194,11 +147,19 @@ void coral_case::read_string(const std::string &text, const std::string &dir)
         if(!t.empty()) lines.push_back({start, t});
         acc.clear();
     }
-    parse(lines, dir);
+    return lines;
 }
 
-void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>>> &lines, const std::string &dir)
+void coral_case::read_string(const std::string &text, const std::string &dir)
 {
+    parse(split(text), dir);
+}
+
+void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>>> &input, const std::string &dir)
+{
+    // collars, frame moorings, longlines, ... written out in the general keywords (coral_input_farm.h)
+    const input_lines lines = expand_farm(input);
+    using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
@@ -209,7 +170,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         items.push_back(item{l.first, l.second});
         const std::string w0 = l.second.empty() ? std::string() : l.second[0];
-        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm")
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || farm_named().count(w0))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -230,6 +191,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<std::pair<mooring_system*, double>> settles;
     std::map<std::string, beam_section> sections;
     bool gravity_on = true;
+    bool rho_inf_given = false;
     bool tol_given = false;
     int fluid_kin_order = -1;            // fluid_kinematics: order of the time polynomial, -1: not used
     double wdepth = -1.0, wramp = 0.0;
@@ -268,6 +230,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.t_end = it.need("end");
             run.t_start = it.get("start", 0.0);
             run.ti.rho_inf = it.get("rho_inf", run.ti.rho_inf);
+            rho_inf_given = it.has("rho_inf");
             run.ti.tol = it.get("tol", run.ti.tol);
             tol_given = it.has("tol");
             run.ti.full_newton = it.has("full_newton");
@@ -4076,6 +4039,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fluid_order = (int)it.get("order", (double)fluid_order);
             if(fluid_order < 0 || fluid_order > 2) it.fail("order must be 0, 1 or 2");
             if(it.has("no_predictor")) fluid_predictor = false;
+            if(it.has("no_net_reaction")) net_reaction = false;
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
@@ -4083,8 +4047,25 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
-                && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall")
+                && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall" && !farm_keywords().count(k))
             it.fail("unknown keyword");
+    }
+    // nets, ropes, collars and what belongs to them
+    {
+        farm_context fc;
+        fc.stations = &stations;
+        fc.kin = kin;
+        fc.bathymetry = bathy;
+        fc.fluid_bed = fluid_bed;
+        fc.rho = rho;
+        fc.g = m.gravity.norm();
+        fc.dir = dir;
+        fc.msg = msg_out;
+        build_farm(*this, items, fc);
+        // nets and ropes: their light nodes on stiff twines vibrate far above what the time step resolves, and the
+        // geometry couples these vibrations to the motion of the net. With the default damping of the time integration
+        // they grow at large time steps, with 0.4 they die out; what the step resolves keeps second order
+        if(!nets.empty() && !rho_inf_given) run.ti.rho_inf = 0.4;
     }
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they
     // need: the bodies of different hulls move with the waves of the same time
@@ -4202,6 +4183,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             b.v = pose_R*b.v;
             b.vd = pose_R*b.vd;
         }
+    if(pose_on)
+        for(const net_system *s : nets) s->displace(m, pose_p, pose_R, pose_d);
     for(const auto &st : settles)
         st.first->settle(m, st.second);
 }
