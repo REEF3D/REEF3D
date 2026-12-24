@@ -121,6 +121,8 @@ namespace coral
         void residual_initial(model&, double t0, const VecX &c, const VecX &u, VecX &r, bool fd_only=false);
         void build_jacobian(model&, double t1, double h, const VecX &u, const VecX &r, bool initial, const VecX &c);
 
+        void weights(const model&, double t);
+
         timeint_settings set_;
         double am_, af_, gam_, beta_;
         double scale_ = 1.0;           // multiplier scaling (typical mass)
@@ -129,14 +131,16 @@ namespace coral
         std::vector<Mat3> Rn_;
         VecX cqn_;                     // generalized coordinates at t_n
         VecX nun_, dnun_, an_, lam_;
-        std::vector<Eigen::Triplet<double>> T_;
+        std::vector<Eigen::Triplet<double>> T_, Tfd_;      // the Jacobian; its finite differences alone (models with nets)
+        bool fd_ok_ = false;
+        double fd_h_ = 0.0;
         linear_solver lu_;
         bool jac_ok_ = false;
         double jac_h_ = 0.0;
 
         VecX u_;                       // the solution of solve() (accelerations, multipliers)
         bool warm_ = false;            // the next solve() starts from u_
-        VecX f_, in_, g_;
+        VecX f_, in_, g_, wr_;
         MatX G_;
         std::string fail_;
     };

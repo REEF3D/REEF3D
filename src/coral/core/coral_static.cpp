@@ -143,41 +143,57 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
     return false;
 }
 
-// pseudo-transient continuation, for models that both Newton iterations cannot start (contacts just touching, slack lines and
-// ropes at their unstretched length: the stiffness jumps at the start itself): implicit steps of a motion with inertia but no
-// speed, (K + s M) d = -r, the shift s falling with the residual (switched evolution relaxation), so that the first steps are
-// small and the last ones nearly Newton's. The small shift left also settles what no load holds (the yaw of a hook on its
-// wire), where Newton's matrix is singular. True when the residual has fallen by 1e-8
-static bool continuation(model &m, double t, const static_settings &s, double scale, VecX &mu, static_result &res)
+// pseudo-transient continuation, for models that both Newton iterations cannot start: steps (K + sigma D) dq = F with D the
+// masses of the degrees of freedom, sigma falling with the residual. It creeps downhill where the stiffness is singular or
+// jumps (hanging nets, ropes and chains whose start shape carries nothing, contacts just touching, slings at their
+// unstretched length), then Newton's method takes over; what no load holds (the yaw of a hook on its wire), where Newton's
+// matrix is singular, is settled when the residual has fallen by 1e-8
+static bool relax(model &m, double t, const static_settings &s, double scale, VecX &mu, static_result &res)
 {
-    const int n = m.ndof(), nc = m.ncon(), N = n + nc, nb = m.nbody();
+    const int n = m.ndof(), nc = m.ncon(), nb = m.nbody(), N = n + nc;
+    VecX D = VecX::Zero(n);
+    for(int i=0; i<nb; ++i)
+        for(int k=0; k<3; ++k)
+        {
+            D(6*i + k) = m.body(i).mass;
+            D(6*i + 3 + k) = m.body(i).inertia(k, k);
+        }
+    for(const auto &q : m.point_masses)
+        for(int k=0; k<3; ++k)
+        {
+            D(6*q.body + k) += q.mass;
+            D(6*q.body + 3 + k) += q.J(k, k) + q.mass*(q.s.squaredNorm() - q.s(k)*q.s(k));
+        }
+    std::vector<triplet> Tm;
+    m.tangents(t, 0.0, 0.0, -1.0, Tm);
+    for(const auto &q : Tm) if(q.row()==q.col()) D(q.row()) += std::max(0.0, q.value());
+    for(int i=0; i<n; ++i) if(!(D(i) > 0.0)) D(i) = 1.0;
+    // a residual in the units of an acceleration: comparable for light and heavy parts
+    auto norm = [&](const VecX &r)
+    {
+        double a = 0.0;
+        for(int i=0; i<n; ++i) a = std::max(a, std::fabs(r(i))/D(i));
+        if(nc) a = std::max(a, r.tail(nc).cwiseAbs().maxCoeff()/scale);
+        return a;
+    };
+    const bool tang = m.has_tangents(), slack = m.changing_stiffness();
+    const VecX zero = VecX::Zero(n);
     VecX r, f, g;
     MatX G;
     std::vector<triplet> T;
     linear_solver lu;
     lu.dense_max = s.dense_max;
-    const bool tang = m.has_tangents();
-    const VecX zero = VecX::Zero(n);
-    VecX M = VecX::Constant(n, 1.0);
-    for(int i=0; i<nb; ++i)
-        for(int k=0; k<3; ++k)
-        {
-            const rigid_body &b = m.bodies[i];
-            M(6*i + k) = std::max(b.mass, 1.0e-6*scale);
-            M(6*i + 3 + k) = std::max(b.inertia(k,k), 1.0e-6*scale);
-        }
-    config c = save(m);
     residual(m, t, scale, mu, r, f, g, G);
-    auto size = [&](const VecX &q) {return (q.head(n).array()/M.array().sqrt()).matrix().norm() + (nc ? q.tail(nc).norm()/std::sqrt(scale) : 0.0);};
-    const double r0 = size(r);
-    double rn = r0, shift = 100.0;                 // [1/s^2]
-    if(!(r0 > 0.0)) return true;
-    for(int it=0; it<20*s.max_iter; ++it)
+    double e = norm(r), sigma = 100.0;
+    const double e0 = std::max(e, 1.0e-30);
+    int next = 20;
+    for(int it=0; it<s.max_relax; ++it)
     {
+        config c = save(m);
         T.clear();
         VecX dq = zero;
         fd_jacobian(m, T, r,
-            [&](int col, double e) {dq(col) = e;},
+            [&](int col, double h) {dq(col) = h;},
             [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, tang);},
             [&](int col) {return s.fd_eps*(col < 6*nb ? ((col%6) < 3 ? std::max(1.0, std::fabs(c.x[col/6](col%6))) : 1.0)
                                                       : std::max(1.0, std::fabs(c.cq(col - 6*nb))));},
@@ -190,33 +206,70 @@ static bool continuation(model &m, double t, const static_settings &s, double sc
             for(int i=0; i<n; ++i)
                 if(G(j, i) != 0.0)
                     T.emplace_back(i, n + j, scale*G(j, i));
-        for(int i=0; i<n; ++i)
-            T.emplace_back(i, i, shift*M(i));
-        lu.compute(N, T);
-        const VecX d = -lu.solve(r);
-        if(!d.allFinite())
+        const size_t nt = T.size();
+        double en = 0.0;
+        VecX r1;
+        bool ok = false;
+        for(int k=0; k<12 && !ok; ++k)
+        {
+            T.resize(nt);
+            for(int i=0; i<n; ++i) T.emplace_back(i, i, sigma*D(i));
+            lu.compute(N, T);
+            const VecX d = -lu.solve(r);
+            if(d.allFinite() && m.increment_norm(d.head(n)) < 1.0e3)
+            {
+                set(m, c, d.head(n), 1.0);
+                const VecX mu1 = mu + d.tail(nc);
+                residual(m, t, scale, mu1, r1, f, g, G);
+                en = norm(r1);
+                if(std::isfinite(en) && en < 20.0*e)
+                {
+                    mu = mu1;
+                    ok = true;
+                    break;
+                }
+            }
+            set(m, c, zero, 1.0);
+            sigma *= 8.0;
+        }
+        if(!ok)
             return false;
-        set(m, c, d.head(n), 1.0);
-        mu += d.tail(nc);
         for(auto &b : m.bodies) b.R = orthonormalize(b.R);
-        c = save(m);
-        residual(m, t, scale, mu, r, f, g, G);
         ++res.iterations;
-        const double r1 = size(r);
-        if(!std::isfinite(r1) || r1 > 1.0e6*r0)
-            return false;
-        if(r1 <= 1.0e-8*r0)
+        sigma = std::clamp(sigma*std::clamp(en/std::max(e, 1.0e-300), 0.3, 2.0), 1.0e-9, 1.0e8);
+        r = r1;
+        e = en;
+        // a net or fabric without stiffness of its own (not taut) creeps on: at rest when nothing would move faster than
+        // s.tol_relax
+        if(e < (slack ? s.tol_relax : 1.0e-8*e0))
             return true;
-        shift = std::min(std::max(shift*std::min(std::max(r1/rn, 0.3), 2.0), 1.0e-6), 1.0e4);
-        rn = r1;
+        // Newton from here once the residual has come down, else every now and then
+        if(it >= next || e < 1.0e-6*e0)
+        {
+            next = it + 40;
+            const config here = save(m);
+            VecX mu1 = mu;
+            if(newton(m, t, s, false, scale, mu1, res))
+            {
+                mu = mu1;
+                return true;
+            }
+            set(m, here, zero, 1.0);
+            residual(m, t, scale, mu, r, f, g, G);
+        }
     }
     return false;
 }
 
-static_result static_solve(model &m, double t, const static_settings &s)
+static static_result solve(model &m, double t, const static_settings &s)
 {
     static_result res;
     const int n = m.ndof(), nc = m.ncon();
+    if(n + nc == 0)
+    {
+        res.converged = true;
+        return res;
+    }
     // the rates of a turning rotor, given back after the solve (and kept throughout with keep_rates_during)
     std::vector<std::pair<Vec3,Vec3>> kept;
     for(int b : s.keep_rates)
@@ -255,7 +308,7 @@ static_result static_solve(model &m, double t, const static_settings &s)
         const VecX mu1 = mu;
         set(m, c0, VecX::Zero(n), 1.0);
         mu.setZero();
-        res.converged = continuation(m, t, s, scale, mu, res);
+        res.converged = relax(m, t, s, scale, mu, res);
         if(!res.converged)
         {
             set(m, c1, VecX::Zero(n), 1.0);
@@ -269,6 +322,21 @@ static_result static_solve(model &m, double t, const static_settings &s)
     m.static_end(t);
     give_back();
     return res;
+}
+
+static_result static_solve(model &m, double t, const static_settings &s)
+{
+    static_result r = solve(m, t, s);
+    for(int k=0; k<8 && r.converged; ++k)
+    {
+        bool again = false;
+        for(const auto &l : m.load_list) again = l->static_refresh(m, t) || again;
+        if(!again) break;
+        const int n = r.iterations;
+        r = solve(m, t, s);
+        r.iterations += n;
+    }
+    return r;
 }
 
 }

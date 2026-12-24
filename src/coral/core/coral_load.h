@@ -90,6 +90,9 @@ namespace coral
         // own that follows the bodies (dynamic mooring lines) puts that state into its own equilibrium for every
         // configuration it is evaluated at, instead of keeping it (a frozen line is a stiff spring)
         virtual void static_mode(const model&, double /*t*/, bool /*on*/) {}
+        // after a static solution: what the load holds fixed during it (the wakes between nets) at the new configuration;
+        // true if that has changed, then the solution is repeated
+        virtual bool static_refresh(const model&, double) {return false;}
 
         // bodies whose state changes the forces of the load on each other
         virtual coupling_kind coupling() const {return coupling_kind::global;}
@@ -100,6 +103,10 @@ namespace coral
         virtual bool has_tangent() const {return false;}
         virtual void tangent(const model&, double /*t*/, double /*cK*/, double /*cC*/, double /*cM*/,
                              std::vector<triplet>&) const {}
+
+        // the stiffness changes much from step to step (ropes and twines that go slack and taut): the time integrator then
+        // starts every step with a new Jacobian instead of the one of the last step
+        virtual bool changing_stiffness() const {return false;}
 
         // thin shells: the solvers try a damped Newton after a full one that failed. newton_mode(true) before the Newton
         // iterations of a step or of the static equilibrium, false after them: tangent() may then depend on the state of
