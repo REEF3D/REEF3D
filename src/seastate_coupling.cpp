@@ -34,6 +34,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"met_forcing.h"
+#include"seastate_ice.h"
 #include<algorithm>
 #include<iomanip>
 #include<mpi.h>
@@ -361,6 +362,14 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         {
         Fw(i,j) = -(ddx(p,Sxx,i,j) + ddy(p,Sxy,i,j));
         Gw(i,j) = -(ddx(p,Sxy,i,j) + ddy(p,Syy,i,j));
+
+            // ice floes (A 380): the momentum the waves lose to the ice goes to the floes, not to the water
+            // (vortex force: the ice is not in the source terms of pnet)
+            if(pwave->ice()!=nullptr)
+            {
+            Fw(i,j) -= pwave->ice()->c(i,j)*pwave->ice()->tx(i,j)/p->W1;
+            Gw(i,j) -= pwave->ice()->c(i,j)*pwave->ice()->ty(i,j)/p->W1;
+            }
         }
         else
         {

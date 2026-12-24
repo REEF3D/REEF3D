@@ -950,6 +950,9 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     wU = o.wU;
     wD = o.wD;
     vN = o.vN;
+    icC = o.icC;
+    icH = o.icH;
+    icD = o.icD;
     second = o.second;
     ranged = o.ranged;
     ri0 = o.ri0; ri1 = o.ri1; rj0 = o.rj0; rj1 = o.rj1;
@@ -1350,6 +1353,9 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
 
     if(vN!=nullptr)
     src->set_vegetation((*vN)(ic,jc));
+
+    if(icC!=nullptr)
+    src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
 
     // the maximum energy would scale the spectrum: evaluated by the solve of the cell
     if(src->cap_needed(N,d))
@@ -2315,6 +2321,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
     // vegetation field: the stems of the cell
     if(src!=nullptr && vN!=nullptr)
     src->set_vegetation((*vN)(ic,jc));
+
+    // ice floes: the ice of the cell
+    if(src!=nullptr && icC!=nullptr)
+    src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
 
     // directions solved per frequency: the whole quadrant, or (spectral sparsity, A 795) the window
     // of the bins that can hold energy

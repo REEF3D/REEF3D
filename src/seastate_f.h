@@ -47,6 +47,8 @@ class seastate_fas2;
 class seastate_bathy;
 class slice4;
 class seastate_obstacle;
+class seastate_ice;
+class ice_waves;
 class regression_dump;
 class reefrun_ckpt;
 class reefckpt;
@@ -201,6 +203,10 @@ public:
 
     fdm_seastate *e;
 
+    // ice floes of the host model (A 380 with A 750 1): their ice in the source terms, the wave momentum for them
+    void ice_attach(ice_waves*);
+    ice_waves* ice() const {return pice;}
+
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
 
@@ -335,6 +341,10 @@ private:
     slice4 *dfS = nullptr, *dfT = nullptr, *dfK = nullptr, *dfC = nullptr;
     int dfsmooth = -1;                      // smoothing steps of the diffraction parameter (A 719)
     seastate_obstacle *pobs = nullptr;
+
+    // ice floes (A 380): the floes of a stand-alone run, the exchange with the spectra
+    seastate_ice *pfloes = nullptr;
+    ice_waves *pice = nullptr;
 
     // Phase 6b: diffraction with mesh refinement (smoothed energy of level 0 for the patches, the mean
     // wavelength and the smallest level-0 cell), vegetation field (A 756 1)

@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"sflow_ice.h"
+#include"seastate_ice.h"
 #include"patchBC_codes.h"
 #include"seastate_sflow.h"
 #include"seastate_remote.h"
@@ -83,6 +85,15 @@ void seastate_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     ini_wave(p,pgc,"SFLOW");
 
+    // ice floes (A 380): their ice in the spectra, the momentum of the waves on them
+    if(b->ice!=nullptr && p->A770!=1)
+    {
+    b->ice->attach_waves(p,pwave);
+    pwave->ice_attach(b->ice->waves());
+    b->ice->wave_fields(p);
+    b->ice->waves()->update(p);
+    }
+
     forces(p,pgc,b->U,b->V);
 
     if(p->P10>0)
@@ -109,6 +120,9 @@ void seastate_sflow::start(lexer *p, fdm2D *b, ghostcell *pgc)
     return;
 
     environment(p,b->eta,b->WL,b->U,b->V);
+
+    if(b->ice!=nullptr)
+    b->ice->wave_fields(p);
 
     wave_step(p,pgc,dt);
 

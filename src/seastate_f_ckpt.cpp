@@ -44,6 +44,7 @@ Architect: Hans Bihs
 //
 //  Not covered: the surfbeat model (A 770 1), runs coupled to a host model (A 750).
 
+#include"seastate_ice.h"
 #include"seastate_f.h"
 #include"reef3d_mpmd.h"
 #include"fdm_seastate.h"
@@ -96,8 +97,34 @@ reefrun_ckpt& seastate_f::ckpt(lexer *p, ghostcell *pgc)
     reefrun_ckpt::hooks h;
 
     h.unsupported = [this,p](){ return ckpt_unsupported(p); };
-    h.write = [this,p](reefckpt &ck){ ckpt_write(p,ck); };
-    h.read = [this,p,pgc](reefckpt &ck, string &msg){ return ckpt_read(p,pgc,ck,msg); };
+    h.write = [this,p](reefckpt &ck)
+    {
+        ckpt_write(p,ck);
+
+        // ice floes (A 380): global, rank 0's state
+        if(pfloes!=nullptr)
+        {
+            vector<double> is;
+            pfloes->ckpt_state(is);
+            ck.blob("ice",is);
+        }
+    };
+    h.read = [this,p,pgc](reefckpt &ck, string &msg)
+    {
+        if(!ckpt_read(p,pgc,ck,msg))
+        return false;
+
+        if(pfloes!=nullptr)
+        {
+            if(!ck.has("ice") || !pfloes->ckpt_restore(p,ck.get_blob("ice")))
+            {
+            msg = "the checkpoint has no ice floe state that fits this run (A 380)";
+            return false;
+            }
+            pfloes->restored(p);
+        }
+        return true;
+    };
 
     // the outputs of the patches (the VTP of level 0 counts with p->printcount)
     h.printer_state = [this](vector<double> &v){ v.push_back(pamr!=nullptr ? double(pamr->print_count()) : 0.0); };
@@ -106,6 +133,8 @@ reefrun_ckpt& seastate_f::ckpt(lexer *p, ghostcell *pgc)
     h.flush = [this]()
     {
         integral.flush();
+        if(pfloes!=nullptr)
+        pfloes->flush_outputs();
         convlog.flush();
         if(pamr!=nullptr)
         pamr->flush_logs();

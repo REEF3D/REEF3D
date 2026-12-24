@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"nhflow_ice.h"
+#include"seastate_ice.h"
 #include"seastate_nhflow.h"
 #include"seastate_remote.h"
 #include"seastate_f.h"
@@ -97,6 +99,15 @@ void seastate_nhflow::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     ini_wave(p,pgc,"NHFLOW");
+
+    // ice floes (A 380): their ice in the spectra, the momentum of the waves on them
+    if(d->ice!=nullptr && p->A770!=1)
+    {
+    d->ice->attach_waves(p,pwave);
+    pwave->ice_attach(d->ice->waves());
+    d->ice->wave_fields(p);
+    d->ice->waves()->update(p);
+    }
 
     // surfbeat: the x- edge is open, its ghost cells are set here
     if(surfbeat())
@@ -219,6 +230,9 @@ void seastate_nhflow::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     average(p,d);
 
     environment(p,d->eta,d->WL,Ub,Vb);
+
+    if(d->ice!=nullptr)
+    d->ice->wave_fields(p);
 
     wave_step(p,pgc,dt);
 
