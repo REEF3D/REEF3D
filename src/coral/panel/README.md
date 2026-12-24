@@ -1261,6 +1261,28 @@ speed computed before coral 200 on the default grid change accordingly (KCS, Fn 
 2.0 L, so 0.8 L instead of 0.6 L: heave 0.993 -> 1.005, 1.011 on 3 L; the paper's runs have `fs_width 1.0` and do not
 change, validation/13_kcs `task18_fs_wave/`).
 
+### The near field with roll and yaw free (2026-12-24; coral 227)
+
+The rotation of the first-order force, mean (alpha x F1)_x, takes F1 = m a_G. The code took F1 - alpha x (0, 0, rho g V) up to
+coral 226: this leaves -rho g V mean(xi4 xi6) in the force along x, which the second-order rotation of the hull in its hydrostatic
+pressure cancels (R + R^T = alpha alpha^T - |alpha|^2 at second order; the zero-speed solver has that term). Zero in head
+waves and with roll or yaw held: every KCS, KVLCC2 and Wigley result of the validation folders has `free 3 5` or `3 4 5`, none
+changes. With all modes free, Wigley hull 3 x 0.3 x 0.1875 m (40 x 8 panels but where given), cog -0.08 m, heading 150 deg, Raw [N/m^2]:
+
+| case | roll [rad/m] | far | near before | near now |
+|---|---|---|---|---|
+| U 0, lambda/L 1, kxx 0.12 m (30 x 6) | 2.8 | 103.5 | 69.1 | 94.4 |
+| kxx 0.14 m | 9.2 | 153.8 | -76.5 | 126.4 |
+| kxx 0.15 m | 27.9 | 440.9 | -1154.3 | 351.1 |
+| kxx 0.16 m | 5.5 | 99.3 | 54.0 | 96.3 |
+| Fn 0.2, lambda/L 1.25, kxx 0.10 m (fs_phizz) | 4.6 | 873.7 | 377.9 | 675.7 |
+| kxx 0.12 m | 9.9 | 796.6 | 43.3 | 718.4 |
+| kxx 0.20 m | 0.56 | 681.1 | 603.8 | 592.9 |
+
+The rest at the resonance (kxx 0.15 m: 0.80 of the far field; 0.81 on 40 x 8 and on 56 x 10) is the near field's own: the zero-speed
+solver's near field is 0.77 (40 x 8) and 0.79 (56 x 12) of its far field at its resonance (kxx 0.14 m). Unit test
+`test_rankine_near_roll` (one ship, `ships`, `pair`): the old term fails it (-1947 against the far field's 700).
+
 ### The added resistance a third way: the control surface (`control <c>`; coral 197)
 
 `control <c>` adds the mean force from the momentum through a vertical surface about the ship, c L from the waterline

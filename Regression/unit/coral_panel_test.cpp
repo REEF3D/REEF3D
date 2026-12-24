@@ -2816,6 +2816,44 @@ static void test_rankine_ships()
     }
 }
 
+static void test_rankine_near_roll()
+{
+    // the near field with roll and yaw free near the roll resonance (coral 227): before, -rho g V mean(xi4 xi6) was left in
+    // the rotation of the first-order force. At U = 0 against the far field; one ship, two ships, and pair
+    const double L = 3.0, g = 9.81, rho = 1000.0;
+    const panel_mesh w = panel_mesh::wigley(L, 0.3, 0.1875, 20, 4, 0.2);
+    auto ship = [&](const panel_mesh &h, double d) {panel_mesh m; m.append(h, 0, 1.0, 0.0, Vec3(0.0, d, 0.0)); return m;};
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.fs_per_wave = 6; ro.beach_width = 0.6; ro.verbose = false;
+    seakeeping_options so;
+    const double V = ship(w, 0.0).hydrostatics(0).volume;
+    so.cog = Vec3(0.0, 0.0, -0.08);
+    so.inertia = rho*V*Vec3(0.15*0.15, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {0, 1, 2, 3, 4, 5};
+    so.w0 = {std::sqrt(g*2.0*M_PI/L)};
+    so.beta = 150.0*M_PI/180.0;
+    so.m_range = 5.0;
+    const auto t46 = [&](const seakeeping_result &r) {return 0.5*rho*g*V*std::real(r.xi(3)*std::conj(r.xi(5)));};
+    char t[300];
+    rankine_seakeeping x(ship(w, 0.0), ro);
+    const seakeeping_result a = x.solve(so)[0];
+    std::snprintf(t, sizeof(t), "Rankine near field with roll and yaw free, U 0, heading 150 deg: roll %.1f rad/m, near %.1f against far %.1f (held %.1f, %.1f); rho g V mean(xi4 xi6) %.0f",
+                  std::abs(a.xi(3)), a.raw_near, a.raw, a.raw_near_fixed, a.raw_fixed, t46(a));
+    check(std::abs(a.xi(3)) > 5.0 && std::fabs(t46(a)) > 2.0*a.raw && std::fabs(a.raw_near/a.raw - 1.0) < 0.3, t);
+    // the same without the symmetry about y = 0 (ships), and two of them 0.6 m apart (pair): both near fields against the far
+    rankine_options rw = ro, rp = ro;
+    rw.ships.push_back({Vec3::Zero(), so.cog, 0.0, so.inertia});
+    rankine_seakeeping z(ship(w, 0.0), rw);
+    const seakeeping_result c = z.solve(so)[0];
+    rp.pair = 0.3; rp.ref = Vec3(0.0, 0.3, 0.0);
+    seakeeping_options sp = so;
+    sp.cog(1) += 0.3;
+    rankine_seakeeping y(ship(w, 0.3), rp);
+    const seakeeping_result b = y.solve(sp)[0];
+    std::snprintf(t, sizeof(t), "  as ships: near %.1f; pair, two of them 0.6 m apart: near %.1f + %.1f, far of both %.1f", c.raw_near, b.raw_near, b.raw_near_b, b.raw);
+    check(std::fabs(c.raw_near/a.raw_near - 1.0) < 1e-6 && std::fabs((b.raw_near + b.raw_near_b)/b.raw - 1.0) < 0.35, t);
+}
+
 static void test_ships_roll_damping()
 {
     // viscous roll damping of two ships (roll_b44, roll_b44_b, solve_motions): each at the amplitude of its own roll, the
@@ -3972,6 +4010,7 @@ int main()
     test_rankine_pair();
     test_rankine_ships();
     test_rankine_ships_offset();
+    test_rankine_near_roll();
     test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();

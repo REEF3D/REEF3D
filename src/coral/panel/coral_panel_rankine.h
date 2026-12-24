@@ -65,8 +65,8 @@ Architect: Hans Bihs
 //                 + mean (alpha x m a_G)_x                               (the rotation of the first-order force)
 //             R = -F; p1 = -rho (-i w + W . grad) phi, zeta_r = p1/(rho g) - delta_z at the waterline (extrapolated
 //             from the centroid with grad p1), delta = xi + alpha x x, phi the total (incident, diffraction, radiation),
-//             F1p = X + T xi - C xi - alpha x (0, 0, rho g V) the first-order pressure force (with the restraints'
-//             reaction on held modes). grad phi on the hull: the influence's tangential part, the normal one of the body
+//             m a_G = X + T xi - C xi the first-order force (with the restraints' reaction on held modes); the second-order
+//             rotation of the hull in its hydrostatic pressure and -alpha x (alpha x (0, 0, rho g V)) cancel along x. grad phi on the hull: the influence's tangential part, the normal one of the body
 //             condition. grad (W . grad phi): tangential by least squares over the neighbouring panels (across y = 0 by
 //             parity), normal by the one-sided difference from the points c + h n, c + 2 h n (h = size/4, as the
 //             m-terms). Left out: the steady flow's part of the relative elevation (-delta . grad |W|^2/(2 g): it grows

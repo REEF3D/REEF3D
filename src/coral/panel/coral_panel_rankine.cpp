@@ -1561,8 +1561,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     // restoring, mass
     // (generalized modes: the structure's modal mass, stiffness Ks and damping Bs)
     MatX C = MatX::Zero(ND, ND), Mm = MatX::Zero(ND, ND), Ks = MatX::Zero(ND, ND), Bs = MatX::Zero(ND, ND);
-    double mass = so.mass, Vol = 0.0;
-    std::vector<double> Volb(nsh, 0.0);     // ships: the displaced volume of each
+    double mass = so.mass;
     if(whole)
         for(int b = 0; b < nsh; ++b)
         {
@@ -1582,7 +1581,6 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             Cb(3,4) = Cb(4,3) = -rg*sxy;
             Cb(3,5) = -rg*V*(hs.cob(0) - r(0));
             Cb(4,5) = -rg*V*(hs.cob(1) - r(1));
-            Volb[b] = V;
             const Vec3 rc = sp.cog - r;
             Mat3 rx; rx << 0, -rc(2), rc(1), rc(2), 0, -rc(0), -rc(1), rc(0), 0;
             Mb.block<3,3>(0, 0) = mb*Mat3::Identity();
@@ -1611,7 +1609,6 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         C(3,5) = -rg*V*(hs.cob(0) - r(0));
         C(4,5) = -rg*V*(hs.cob(1) - r(1));
         if(!(mass > 0.0)) mass = rho*V;
-        Vol = V;
         const Vec3 rc = so.cog - r;
         Mat3 rx; rx << 0, -rc(2), rc(1), rc(2), 0, -rc(0), -rc(1), rc(0), 0;
         Mm.block<3,3>(0, 0) = mass*Mat3::Identity();
@@ -2636,7 +2633,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         {
                             const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
                             const Eigen::Vector3cd a = r.xi.segment<3>(6*b + 3);
-                            const Eigen::Vector3cd F1p = Eigen::Vector3cd(Fh.segment<3>(6*b)) - ccross(a, Eigen::Vector3cd(0.0, 0.0, rho*g*Volb[b]));
+                            const Eigen::Vector3cd F1p = Fh.segment<3>(6*b);
                             rot = 0.5*std::real(a(1)*std::conj(F1p(2)) - a(2)*std::conj(F1p(1)));
                         }
                         const Eigen::Vector4d pw(-sW[b](0), -sW[b](1), -sW[b](2), -(sW[b](3) + rot));
@@ -2656,7 +2653,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                         for(int b = 0; b < 2; ++b)
                         {
                             const Eigen::Vector3cd a = (b ? xB : xA).tail<3>();
-                            const Eigen::Vector3cd F1p = (b ? FB : FA).head<3>() - ccross(a, Eigen::Vector3cd(0.0, 0.0, rho*g*Vol));
+                            const Eigen::Vector3cd F1p = (b ? FB : FA).head<3>();
                             rot[b] = 0.5*std::real(a(1)*std::conj(F1p(2)) - a(2)*std::conj(F1p(1)));
                         }
                     }
@@ -2667,10 +2664,12 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 }
                 if(!fixed)
                 {
-                    // the first-order fluid force (pressure and buoyancy; the restraints' reaction on held modes) less the
-                    // rotated buoyancy: F1p = X + T xi - C xi - alpha x (0, 0, rho g V)
+                    // the first-order fluid force (pressure and buoyancy; the restraints' reaction on held modes),
+                    // F1 = X + T xi - C xi. Not less the rotated buoyancy: -alpha x (0, 0, rho g V) in it belongs to the
+                    // second-order rotation of the hull in its hydrostatic pressure, and the two cancel along x (left in it
+                    // before coral 227, -rho g V mean(xi4 xi6) too much with roll and yaw free)
                     const Eigen::VectorXcd Fh = r.X + T*r.xi - C.cast<cplx>()*r.xi;
-                    const Eigen::Vector3cd F1p = Fh.head<3>() - ccross(al, Eigen::Vector3cd(0.0, 0.0, rho*g*Vol));
+                    const Eigen::Vector3cd F1p = Fh.head<3>();
                     Frot += 0.5*std::real(al(1)*std::conj(F1p(2)) - al(2)*std::conj(F1p(1)));
                 }
                 const double Rn = -(Fwl + Fv2 + Fdp + Frot);
