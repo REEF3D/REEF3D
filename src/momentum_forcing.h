@@ -37,7 +37,7 @@ class vrans;
 class mooring;
 class fsi;
 class coral_rodtree_link;
-class fem_coupling;
+class coral_fem_link;
 class dem;
 class sediment;
 
@@ -73,6 +73,6 @@ private:
     coral_rodtree_link *prodtree;
 
     // FEM solid structures (Z 30), created on first use
-    fem_coupling *pfem;
+    coral_fem_link *pfem;
 };
 #endif

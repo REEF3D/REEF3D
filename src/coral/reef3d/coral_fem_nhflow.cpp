@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -50,9 +50,9 @@ Architect: Hans Bihs
 // the free surface: a structure that stands dry closes its columns over the full
 // height, water cannot flow over it (overtopping needs CFD; a warning is given).
 
-typedef fem_solid::Vec3 Vec3;
+typedef coral::fem_solid::Vec3 Vec3;
 
-double fem_coupling::nhf_column(lexer *p, double *f, int ic, int jc, double z, bool faces) const
+double coral_fem_link::nhf_column(lexer *p, double *f, int ic, int jc, double z, bool faces) const
 {
     // linear interpolation in one sigma column at the height z: cell centres,
     // or the sigma levels (faces); the heights are rebuilt from bed + sigma WL
@@ -79,7 +79,7 @@ double fem_coupling::nhf_column(lexer *p, double *f, int ic, int jc, double z, b
     return val(nk-1);
 }
 
-double fem_coupling::nhf_ipol(lexer *p, double *f, double x, double y, double z, bool faces) const
+double coral_fem_link::nhf_ipol(lexer *p, double *f, double x, double y, double z, bool faces) const
 {
     // bilinear between the four columns around (x,y)
     const int i0 = p->posf_i(x);
@@ -95,24 +95,24 @@ double fem_coupling::nhf_ipol(lexer *p, double *f, double x, double y, double z,
          + wa*(1.0-wb)*nhf_column(p,f,i0,j0+1,z,faces) + (1.0-wa)*(1.0-wb)*nhf_column(p,f,i0+1,j0+1,z,faces);
 }
 
-double fem_coupling::nhf_bedlevel(lexer *p, double x, double y) const
+double coral_fem_link::nhf_bedlevel(lexer *p, double x, double y) const
 {
     return p->ccslipol4(nhf->bed,x,y);
 }
 
-double fem_coupling::nhf_surface(lexer *p, double x, double y) const
+double coral_fem_link::nhf_surface(lexer *p, double x, double y) const
 {
     return p->ccslipol4(nhf->bed,x,y) + p->ccslipol4(*WLn,x,y);
 }
 
-bool fem_coupling::nhf_wet_column(lexer *p, double x, double y) const
+bool coral_fem_link::nhf_wet_column(lexer *p, double x, double y) const
 {
     const int i = std::max(0,std::min(p->posc_i(x),p->knox-1));
     const int j = (p->j_dir==1) ? std::max(0,std::min(p->posc_j(y),p->knoy-1)) : 0;
     return p->wet[IJ]!=0 && (*WLn)(i,j)>1.0e-10;
 }
 
-double fem_coupling::nhf_level(lexer *p, const Vec3& x) const
+double coral_fem_link::nhf_level(lexer *p, const Vec3& x) const
 {
     // signed distance to the bed and the immersed solids of the grid
     double lv = x(2) - nhf_bedlevel(p,x(0),x(1));
@@ -121,7 +121,7 @@ double fem_coupling::nhf_level(lexer *p, const Vec3& x) const
     return lv;
 }
 
-double fem_coupling::added_mass_factor(int k) const
+double coral_fem_link::added_mass_factor(int k) const
 {
     if(fs.coupling().added_mass>=0.0)
     return fs.coupling().added_mass;
@@ -134,7 +134,7 @@ double fem_coupling::added_mass_factor(int k) const
     return std::max(2.0, std::min(5.0, 30.0*fs.rigid(k).M/ma));
 }
 
-void fem_coupling::nhf_limit_rigid(lexer *p, bool apply)
+void coral_fem_link::nhf_limit_rigid(lexer *p, bool apply)
 {
     // Rigid bodies in the water: the fluid loads of a step may not drive a body
     // relative to the surrounding water faster than its terminal speed, unless it
@@ -187,7 +187,7 @@ void fem_coupling::nhf_limit_rigid(lexer *p, bool apply)
     }
 }
 
-void fem_coupling::nhf_filter_pressure()
+void coral_fem_link::nhf_filter_pressure()
 {
     // The non-hydrostatic pressure next to the forced surface jumps from step to
     // step where a body fills most of a shallow water column (the forcing of the
@@ -225,7 +225,7 @@ void fem_coupling::nhf_filter_pressure()
     }
 }
 
-bool fem_coupling::nhf_in_solid(lexer *p, const Vec3& x) const
+bool coral_fem_link::nhf_in_solid(lexer *p, const Vec3& x) const
 {
     // in the bed, a solid of the grid or a cell marked solid (p->DF < 0: the
     // structures of this coupling): no pressure probe there
@@ -241,7 +241,7 @@ bool fem_coupling::nhf_in_solid(lexer *p, const Vec3& x) const
     return p->DF[IJK]<0;
 }
 
-double fem_coupling::nhf_hv(lexer *p, int ic, int jc, double z) const
+double coral_fem_link::nhf_hv(lexer *p, int ic, int jc, double z) const
 {
     // vertical kernel width: the layer thickness at z, at least the smallest
     // horizontal cell (the spacing of the Lagrangian points)
@@ -257,7 +257,7 @@ double fem_coupling::nhf_hv(lexer *p, int ic, int jc, double z) const
     return std::max(dxmin, p->DZN[kc+marge]*wl);
 }
 
-double fem_coupling::nhf_kernel_ipol(lexer *p, double *f, const Vec3& x) const
+double coral_fem_link::nhf_kernel_ipol(lexer *p, double *f, const Vec3& x) const
 {
     // kernel interpolation of a cell-centred field (owner rank, the stencil
     // reaches 2 ghost cells), wet columns only
@@ -292,7 +292,7 @@ double fem_coupling::nhf_kernel_ipol(lexer *p, double *f, const Vec3& x) const
     return ws>0.0 ? s/ws : 0.0;
 }
 
-void fem_coupling::nhf_spread(lexer *p, const Vec3& xp, const Vec3& du, double A, const Vec3* n)
+void coral_fem_link::nhf_spread(lexer *p, const Vec3& xp, const Vec3& du, double A, const Vec3* n)
 {
     // velocity increment du at the point, spread onto the own cells (ghost cells
     // are exchanged by nhflow_forcing): with a normal n, A is the point area and
@@ -362,7 +362,7 @@ void fem_coupling::nhf_spread(lexer *p, const Vec3& xp, const Vec3& du, double A
     }
 }
 
-void fem_coupling::nhf_apply_forcing(lexer *p, double *UH, double *VH, double *WH)
+void coral_fem_link::nhf_apply_forcing(lexer *p, double *UH, double *VH, double *WH)
 {
     // The kernel weights of a cell add up to the volume of the forcing layer over
     // the water volume of the cell. In a thin column (the front of a surge on the
@@ -394,7 +394,7 @@ void fem_coupling::nhf_apply_forcing(lexer *p, double *UH, double *VH, double *W
     }
 }
 
-void fem_coupling::nhf_probe_pressure(lexer *p, const Vec3& xp, const Vec3& n, double *b)
+void coral_fem_link::nhf_probe_pressure(lexer *p, const Vec3& xp, const Vec3& n, double *b)
 {
     // pressure probe outside the surface point (owner rank of the probe):
     // b[4] pressure, b[5] count, b[6] water at the probe; the offset is
@@ -469,7 +469,7 @@ void fem_coupling::nhf_probe_pressure(lexer *p, const Vec3& xp, const Vec3& n, d
     }
 }
 
-void fem_coupling::nhf_probe_beside(lexer *p, const Vec3& xp, Vec3 q, double *b)
+void coral_fem_link::nhf_probe_beside(lexer *p, const Vec3& xp, Vec3 q, double *b)
 {
     // pressure beside a rigid body at the height of xp: b[0] pressure, b[1] count, b[2] water
     if(p->j_dir==0)
@@ -494,7 +494,7 @@ void fem_coupling::nhf_probe_beside(lexer *p, const Vec3& xp, Vec3 q, double *b)
     b[2] = xp(2)<=eta ? 1.0 : 0.0;
 }
 
-void fem_coupling::nhf_sample_bed(lexer *p, ghostcell *pgc)
+void coral_fem_link::nhf_sample_bed(lexer *p, ghostcell *pgc)
 {
     // signed distance to the bed and the solids of the grid and its gradient at
     // the nodes of free bodies and debris near the bed; owner rank, one reduction
@@ -544,7 +544,7 @@ void fem_coupling::nhf_sample_bed(lexer *p, ghostcell *pgc)
     }
 }
 
-void fem_coupling::nhf_mark_solid(lexer *p, ghostcell *pgc, bool dfreset)
+void coral_fem_link::nhf_mark_solid(lexer *p, ghostcell *pgc, bool dfreset)
 {
     // The kernel forcing alone does not stop the flow through a wall in NHFLOW:
     // the Riemann fluxes between the columns carry water into and through it.
@@ -579,7 +579,7 @@ void fem_coupling::nhf_mark_solid(lexer *p, ghostcell *pgc, bool dfreset)
 
     for(int e=0; e<fs.nelem(); ++e)
     {
-        const fem_solid::element& el = fs.elem(e);
+        const coral::fem_solid::element& el = fs.elem(e);
         if(!el.alive || el.rigid || fs.rigid_of_node(el.n[0])>=0)
         continue;
 
@@ -668,7 +668,7 @@ void fem_coupling::nhf_mark_solid(lexer *p, ghostcell *pgc, bool dfreset)
     }
 }
 
-void fem_coupling::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
+void coral_fem_link::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
                                 double *UH, double *VH, double *WH, slice &WL, bool solid, bool dfreset, bool finalize)
 {
     starttime = pgc->timer();

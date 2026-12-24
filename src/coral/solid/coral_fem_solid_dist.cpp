@@ -20,9 +20,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<cstring>
 #include<algorithm>
+
+namespace coral
+{
 
 // Distribution of the solid over the ranks (MPI ranks of the flow solver). Every rank keeps
 // the whole solid; the deformable elements are split into contiguous blocks, one per rank
@@ -197,4 +200,6 @@ void fem_solid::dist_failures(std::vector<int>& failed)
     std::sort(all.begin(),all.end());
     all.erase(std::unique(all.begin(),all.end()),all.end());
     failed.swap(all);
+}
+
 }

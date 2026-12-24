@@ -12,10 +12,11 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.normpath(os.path.join(here, '..', '..', 'src', 'coral'))
 
 PHYSICS = ['core', 'structure', 'linear', 'wind', 'aero', 'control', 'hydro', 'panel',
-           'mooring', 'pto', 'soil', 'ice', 'aqua']
+           'mooring', 'pto', 'soil', 'ice', 'aqua', 'solid']
 ALLOWED = {
     'core':      ['core'],
     'structure': ['core'],
+    'solid':     ['core'],
     'wind':      ['core'],
     'control':   ['core'],
     'hydro':     ['core'],

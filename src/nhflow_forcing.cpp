@@ -29,7 +29,7 @@ Author: Hans Bihs
 #include"6DOF.h"
 #include"vrans.h"
 #include"coral/reef3d/coral_rodtree_link.h"
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
 #include"nhflow_hullbody.h"
 
@@ -56,7 +56,7 @@ nhflow_forcing::nhflow_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_ge
     
     pfem = nullptr;
     if(p->Z30>0)
-    pfem = new fem_coupling(p,pgc);
+    pfem = new coral_fem_link(p,pgc);
     
     if(p->F50==1)
 	gcval_eta = 51;

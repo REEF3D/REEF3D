@@ -1,10 +1,11 @@
 // Standalone verification of the REEF3D FEM solid solver (no MPI, no REEF3D).
 // Architect: Hans Bihs
 // Build:  g++ -O2 -std=c++20 -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY -I../../src
-//         fem_test.cpp ../../src/fem_solid*.cpp -o fem_test          (add -fopenmp for the threads test)
-// Run:    ./fem_test [test]      tests: cantilever freq rotation j2 crackband drop collapse snap patch
-//                                presets settle snapbeam damping rigid walls impact rebar tie rc adaptive threads ranks (default: all)
-#include"fem_solid.h"
+//         coral_fem_test.cpp ../../src/coral/solid/*.cpp -o coral_fem_test          (add -fopenmp for the threads test)
+// Run:    ./coral_fem_test [test]      tests: cantilever freq rotation j2 crackband drop collapse snap patch
+//                                presets settle snapbeam damping rigid walls impact rebar tie rc adaptive threads ranks (default: all;
+//                                quick: without cantilever freq crackband collapse damping tie rc adaptive threads, which take minutes)
+#include"coral/solid/coral_fem_solid.h"
 #include<iostream>
 #include<sstream>
 #include<cmath>
@@ -13,6 +14,8 @@
 #include<cstdio>
 #include<cstring>
 
+using coral::fem_solid;
+using coral::fem_comm;
 typedef fem_solid::Vec3 Vec3;
 static int nfail = 0;
 static void check(bool ok,const std::string& what)
@@ -961,26 +964,26 @@ int main(int argc,char** argv)
     std::string w = argc>1 ? argv[1] : "all";
     if(w=="all"||w=="cantilever") test_cantilever();
     if(w=="all"||w=="freq") test_freq();
-    if(w=="all"||w=="rotation") test_rotation();
-    if(w=="all"||w=="j2") test_j2();
+    if(w=="all"||w=="quick"||w=="rotation") test_rotation();
+    if(w=="all"||w=="quick"||w=="j2") test_j2();
     if(w=="all"||w=="crackband") test_crackband();
-    if(w=="all"||w=="drop") test_drop();
+    if(w=="all"||w=="quick"||w=="drop") test_drop();
     if(w=="all"||w=="collapse") test_collapse();
-    if(w=="all"||w=="snap") test_snap();
-    if(w=="all"||w=="patch") test_patch();
-    if(w=="all"||w=="presets") test_presets();
-    if(w=="all"||w=="settle") test_settle_check();
-    if(w=="all"||w=="snapbeam") test_snapped_cantilever();
+    if(w=="all"||w=="quick"||w=="snap") test_snap();
+    if(w=="all"||w=="quick"||w=="patch") test_patch();
+    if(w=="all"||w=="quick"||w=="presets") test_presets();
+    if(w=="all"||w=="quick"||w=="settle") test_settle_check();
+    if(w=="all"||w=="quick"||w=="snapbeam") test_snapped_cantilever();
     if(w=="all"||w=="damping") test_damping();
-    if(w=="all"||w=="rigid") test_rigid();
-    if(w=="all"||w=="walls") test_walls();
-    if(w=="all"||w=="impact") test_impact();
-    if(w=="all"||w=="rebar") test_rebar_input();
+    if(w=="all"||w=="quick"||w=="rigid") test_rigid();
+    if(w=="all"||w=="quick"||w=="walls") test_walls();
+    if(w=="all"||w=="quick"||w=="impact") test_impact();
+    if(w=="all"||w=="quick"||w=="rebar") test_rebar_input();
     if(w=="all"||w=="tie") test_rebar_tension();
     if(w=="all"||w=="rc") test_rc_column();
     if(w=="all"||w=="adaptive") test_adaptive();
     if(w=="all"||w=="threads") test_threads();
-    if(w=="all"||w=="ranks") test_ranks();
-    std::cout<<(nfail ? "FAILED: " : "all tests passed")<<(nfail? std::to_string(nfail):"")<<std::endl;
+    if(w=="all"||w=="quick"||w=="ranks") test_ranks();
+    std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail? std::to_string(nfail):"")<<std::endl;
     return nfail ? 1 : 0;
 }

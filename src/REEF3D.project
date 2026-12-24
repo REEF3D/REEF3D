@@ -1039,6 +1039,7 @@
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
+          <File Name="coral/solid/coral_fem_solid.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice">
           <File Name="coral/ice/README.md"/>
@@ -1065,6 +1066,7 @@
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
           <File Name="coral/reef3d/coral_cages.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
+          <File Name="coral/reef3d/coral_fem_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_rodtree_link.h"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
@@ -1141,10 +1143,6 @@
         <File Name="multiphase.h"/>
         <File Name="multiphase_v.h"/>
         <File Name="multiphase_f.h"/>
-      </VirtualDirectory>
-      <VirtualDirectory Name="FEM">
-        <File Name="fem_solid.h"/>
-        <File Name="fem_coupling.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="FSI">
       </VirtualDirectory>
@@ -2852,6 +2850,14 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/coral_soil.cpp"/>
+          <File Name="coral/solid/coral_fem_solid.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_contact.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_dist.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_element.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_mesh.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_print.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_read.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_tools.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice"/>
         <VirtualDirectory Name="IO">
@@ -2870,6 +2876,10 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_cages.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
+          <File Name="coral/reef3d/coral_fem_cfd.cpp"/>
+          <File Name="coral/reef3d/coral_fem_link.cpp"/>
+          <File Name="coral/reef3d/coral_fem_nhflow.cpp"/>
+          <File Name="coral/reef3d/coral_fem_strong.cpp"/>
           <File Name="coral/reef3d/coral_reef3d.cpp"/>
           <File Name="coral/reef3d/coral_rodtree_cfd.cpp"/>
           <File Name="coral/reef3d/coral_rodtree_link.cpp"/>
@@ -3044,26 +3054,6 @@
         <File Name="multiphase_io.cpp"/>
         <File Name="multiphase_ini.cpp"/>
         <File Name="multiphase_f.cpp"/>
-      </VirtualDirectory>
-      <VirtualDirectory Name="FEM">
-        <VirtualDirectory Name="Coupling NHFLOW">
-          <File Name="fem_coupling_nhflow.cpp"/>
-        </VirtualDirectory>
-        <VirtualDirectory Name="Solid">
-          <File Name="fem_solid.cpp"/>
-          <File Name="fem_solid_read.cpp"/>
-          <File Name="fem_solid_mesh.cpp"/>
-          <File Name="fem_solid_element.cpp"/>
-          <File Name="fem_solid_contact.cpp"/>
-          <File Name="fem_solid_print.cpp"/>
-          <File Name="fem_solid_tools.cpp"/>
-          <File Name="fem_solid_dist.cpp"/>
-        </VirtualDirectory>
-        <VirtualDirectory Name="Coupling CFD">
-          <File Name="fem_coupling.cpp"/>
-          <File Name="fem_coupling_cfd.cpp"/>
-          <File Name="fem_coupling_strong.cpp"/>
-        </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="FSI">
       </VirtualDirectory>

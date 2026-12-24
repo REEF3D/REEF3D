@@ -31,7 +31,7 @@ Author: Hans Bihs
 #include"turbulence.h"
 #include"fsi_interface.h"
 #include"coral/reef3d/coral_rodtree_link.h"
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
 #include"sediment.h"
 
@@ -94,7 +94,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         if(p->Z30>0)
         {
             if(pfem==nullptr)
-            pfem = new fem_coupling(p,pgc);
+            pfem = new coral_fem_link(p,pgc);
 
             pfem->start_cfd(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         }

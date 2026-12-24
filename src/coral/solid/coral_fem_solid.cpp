@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #ifdef _OPENMP
 #include<omp.h>
 #endif
@@ -31,6 +31,9 @@ Architect: Hans Bihs
 #include<stdexcept>
 #include<algorithm>
 #include<sstream>
+
+namespace coral
+{
 
 fem_solid::fem_solid()
 {
@@ -1125,4 +1128,6 @@ void fem_solid::update_time_steps()
     if(kmax>0.0)
     dtcrit_rig = 3.14159265358979*std::sqrt(Mmin/kmax)/20.0;
     dtcrit = std::min(dtcrit_el,dtcrit_rig);
+}
+
 }

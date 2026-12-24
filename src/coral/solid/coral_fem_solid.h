@@ -20,8 +20,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef FEM_SOLID_H_
-#define FEM_SOLID_H_
+#ifndef CORAL_FEM_SOLID_H_
+#define CORAL_FEM_SOLID_H_
 
 // Explicit Total-Lagrangian finite element solver for solids
 // (elastic deformation, stresses, material failure and collapse).
@@ -46,7 +46,7 @@ Architect: Hans Bihs
 //    subcycles inside a given (fluid) time step
 //
 // The class has no REEF3D or MPI dependencies (Eigen only). The coupling
-// to the flow solver is in fem_coupling.
+// to the flow solver is in coral/reef3d/coral_fem_link.
 
 #include<vector>
 #include<string>
@@ -64,6 +64,9 @@ Architect: Hans Bihs
 #else
 #define FEM_OMP(...)
 #endif
+
+namespace coral
+{
 
 // communicator of the distributed solid (MPI ranks in the coupling, threads in the unit test):
 // all ranks hold the whole solid; the elements are computed and the nodes moved by their owners
@@ -177,7 +180,7 @@ public:
         int node;
     };
 
-    // coupling options (read from the same input file, used by fem_coupling)
+    // coupling options (read from the same input file, used by coral_fem_link)
     struct coupling_options
     {
         double pressure_offset = 1.5;   // pressure probe distance from the surface [fluid cells]
@@ -643,5 +646,7 @@ private:
     void dist_exchange_elements();              // integration points and element data, at the end of a fluid step
     void dist_failures(std::vector<int>& failed);   // elements failed in the substep on any rank
 };
+
+}
 
 #endif

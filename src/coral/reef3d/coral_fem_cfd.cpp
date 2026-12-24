@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -32,9 +32,9 @@ Architect: Hans Bihs
 #include<fstream>
 #include<iomanip>
 
-typedef fem_solid::Vec3 Vec3;
+typedef coral::fem_solid::Vec3 Vec3;
 
-void fem_coupling::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
+void coral_fem_link::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
                              field &u, field &v, field &w, field &fx, field &fy, field &fz, bool finalize)
 {
     starttime = pgc->timer();
@@ -247,7 +247,7 @@ void fem_coupling::start_cfd(lexer *p, fdm *a, ghostcell *pgc, double alpha,
     }
 }
 
-void fem_coupling::rigid_boxes()
+void coral_fem_link::rigid_boxes()
 {
     rb_lo.assign(fs.n_rigid(),Vec3::Constant(1.0e300));
     rb_hi.assign(fs.n_rigid(),Vec3::Constant(-1.0e300));
@@ -259,13 +259,13 @@ void fem_coupling::rigid_boxes()
     }
 }
 
-bool fem_coupling::on_bed(int q, const Vec3& nf, double zmin) const
+bool coral_fem_link::on_bed(int q, const Vec3& nf, double zmin) const
 {
     // rigid bodies on the bed: the water in a gap of less than two cells under a
     // face that looks at the bed (or the bottom of the domain) is not forced to
     // move with the body, so that it drains and the body can ground (forced, it
     // is carried with the body and holds it up)
-    const fem_solid::face& fc = fs.surface()[pts[q].face];
+    const coral::fem_solid::face& fc = fs.surface()[pts[q].face];
     if(fs.rigid_of_node(fc.n[0])<0)
     return false;
     const lpoint& L = pts[q];
@@ -297,7 +297,7 @@ bool fem_coupling::on_bed(int q, const Vec3& nf, double zmin) const
     return phi < 2.0*dxmin && nf.dot(nb/nbn) < -0.5;
 }
 
-void fem_coupling::finish_step(lexer *p, ghostcell *pgc, double alpha)
+void coral_fem_link::finish_step(lexer *p, ghostcell *pgc, double alpha)
 {
     fs.set_coupling_alpha(alpha);
 
@@ -352,7 +352,7 @@ void fem_coupling::finish_step(lexer *p, ghostcell *pgc, double alpha)
             }
 
             const lpoint& L = pts[q];
-            const fem_solid::face& fc = fs.surface()[L.face];
+            const coral::fem_solid::face& fc = fs.surface()[L.face];
             if(fs.is_rigid_node(fc.n[0]))
             continue;
             const double wgt[4] = {(1.0-L.s)*(1.0-L.t), L.s*(1.0-L.t), L.s*L.t, (1.0-L.s)*L.t};
@@ -383,7 +383,7 @@ void fem_coupling::finish_step(lexer *p, ghostcell *pgc, double alpha)
             const Vec3 F = -pr*A*n;
 
             const lpoint& L = pts[q];
-            const fem_solid::face& fc = fs.surface()[L.face];
+            const coral::fem_solid::face& fc = fs.surface()[L.face];
             const double wgt[4] = {(1.0-L.s)*(1.0-L.t), L.s*(1.0-L.t), L.s*L.t, (1.0-L.s)*L.t};
             for(int k=0; k<4; ++k)
             fprb[fc.n[k]] += wgt[k]*F;
@@ -502,7 +502,7 @@ void fem_coupling::finish_step(lexer *p, ghostcell *pgc, double alpha)
     step_output(p,pgc);
 }
 
-void fem_coupling::step_output(lexer *p, ghostcell *pgc)
+void coral_fem_link::step_output(lexer *p, ghostcell *pgc)
 {
     (void)pgc;
     // log
@@ -519,7 +519,7 @@ void fem_coupling::step_output(lexer *p, ghostcell *pgc)
         // rigid bodies: trajectory and contact force
         for(int k=0; k<std::min(fs.n_rigid(),50); ++k)
         {
-            const fem_solid::rigid_body& rb = fs.rigid(k);
+            const coral::fem_solid::rigid_body& rb = fs.rigid(k);
             std::ofstream rf((outdir+"/REEF3D_FEM_rigid_"+std::to_string(k+1)+".dat").c_str(),nstep==0 ? std::ios::out : std::ios::app);
             if(nstep==0)
             rf<<"# rigid body "<<k+1<<": mass "<<rb.M<<" kg, volume "<<rb.Vol<<" m3"<<(p->j_dir==0 ? " (2D: of the FEM slice)" : "")
@@ -528,7 +528,7 @@ void fem_coupling::step_output(lexer *p, ghostcell *pgc)
               <<" "<<rb.w(0)<<" "<<rb.w(1)<<" "<<rb.w(2)<<" "<<rb.fcstep<<"\n";
         }
 
-        for(const fem_solid::monitor& mo : fs.monitors())
+        for(const coral::fem_solid::monitor& mo : fs.monitors())
         {
             std::ofstream ts((outdir+"/REEF3D_FEM_monitor_"+mo.name+".dat").c_str(),std::ios::app);
             const Vec3 dx = fs.pos(mo.node)-fs.ref_pos(mo.node);
@@ -545,7 +545,7 @@ void fem_coupling::step_output(lexer *p, ghostcell *pgc)
     print(p);
 }
 
-double fem_coupling::interpolate_kernel(lexer *p, field &f, double xs, double ys, double zs, int comp, field *ro, double *rho)
+double coral_fem_link::interpolate_kernel(lexer *p, field &f, double xs, double ys, double zs, int comp, field *ro, double *rho)
 {
     // owner rank only: the point lies in this subdomain, the 5-point stencil
     // reaches 2 ghost cells
@@ -597,7 +597,7 @@ double fem_coupling::interpolate_kernel(lexer *p, field &f, double xs, double ys
     return ws>0.0 ? s/ws : 0.0;
 }
 
-void fem_coupling::spread(lexer *p, field &fx, field &fy, field &fz, const Vec3& xp, const Vec3& f, double A, const Vec3* n)
+void coral_fem_link::spread(lexer *p, field &fx, field &fy, field &fz, const Vec3& xp, const Vec3& f, double A, const Vec3* n)
 {
     // every rank spreads onto its own cells only (ghost cells are exchanged
     // afterwards). With a normal n, A is the point area and the volume is
@@ -661,7 +661,7 @@ void fem_coupling::spread(lexer *p, field &fx, field &fy, field &fz, const Vec3&
     }
 }
 
-bool fem_coupling::probe_fallback(int q, const Vec3& xp, Vec3& fb) const
+bool coral_fem_link::probe_fallback(int q, const Vec3& xp, Vec3& fb) const
 {
     // point on a rigid body: the same height, horizontally just outside the
     // bounding box of the body, on the side of the point
@@ -688,7 +688,7 @@ bool fem_coupling::probe_fallback(int q, const Vec3& xp, Vec3& fb) const
     return true;
 }
 
-void fem_coupling::probe_beside(lexer *p, fdm *a, const Vec3& xp, Vec3 q, double *b)
+void coral_fem_link::probe_beside(lexer *p, fdm *a, const Vec3& xp, Vec3 q, double *b)
 {
     // pressure at q (owner rank), taken to the height of xp hydrostatically:
     // b[0] pressure, b[1] count, b[2] water
@@ -713,7 +713,7 @@ void fem_coupling::probe_beside(lexer *p, fdm *a, const Vec3& xp, Vec3 q, double
     b[2] = phi>=0.0 ? 1.0 : 0.0;
 }
 
-void fem_coupling::probe_pressure(lexer *p, fdm *a, const Vec3& xp, const Vec3& n, double *b, bool hydrostatic)
+void coral_fem_link::probe_pressure(lexer *p, fdm *a, const Vec3& xp, const Vec3& n, double *b, bool hydrostatic)
 {
     // pressure probe outside the surface point (owner rank of the probe):
     // b[4] pressure, b[5] count, b[6] water at the probe
@@ -802,7 +802,7 @@ void fem_coupling::probe_pressure(lexer *p, fdm *a, const Vec3& xp, const Vec3& 
     }
 }
 
-void fem_coupling::pressure_loads(lexer *p, ghostcell *pgc, std::vector<Vec3>& F, bool hydrostatic)
+void coral_fem_link::pressure_loads(lexer *p, ghostcell *pgc, std::vector<Vec3>& F, bool hydrostatic)
 {
     // nodal loads -p n dA of the current pressure field, or of the hydrostatic
     // pressure below the still water level (as I 12 1, all ranks)
@@ -831,14 +831,14 @@ void fem_coupling::pressure_loads(lexer *p, ghostcell *pgc, std::vector<Vec3>& F
         point_state(q,xp,vp,n,A);
         const Vec3 f = -(bq[4]/bq[5])*A*n;
         const lpoint& L = pts[q];
-        const fem_solid::face& fc = fs.surface()[L.face];
+        const coral::fem_solid::face& fc = fs.surface()[L.face];
         const double wgt[4] = {(1.0-L.s)*(1.0-L.t), L.s*(1.0-L.t), L.s*L.t, (1.0-L.s)*L.t};
         for(int k=0; k<4; ++k)
         F[fc.n[k]] += wgt[k]*f;
     }
 }
 
-void fem_coupling::sample_bed(lexer *p, fdm *a, ghostcell *pgc)
+void coral_fem_link::sample_bed(lexer *p, fdm *a, ghostcell *pgc)
 {
     // signed distance to the bed and to the solids of the fluid grid (the
     // smaller of topo and solid) and its gradient, at the nodes of free bodies

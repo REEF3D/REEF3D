@@ -20,13 +20,16 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<cmath>
 #include<sstream>
 #include<ostream>
 #include<iomanip>
 #include<stdexcept>
 #include<algorithm>
+
+namespace coral
+{
 
 // ----------------------------------------------------------------------
 // material presets (mean values, Eurocode-type)
@@ -960,4 +963,6 @@ void fem_solid::rigid_velocity(std::vector<Vec3>& vr) const
         continue;
         vr[i] = P[b]/M[b] + W[b].cross(x[i]-C[b]);
     }
+}
+
 }

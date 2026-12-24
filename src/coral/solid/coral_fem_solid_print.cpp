@@ -20,11 +20,14 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<fstream>
 #include<ostream>
 #include<iomanip>
 #include<stdexcept>
+
+namespace coral
+{
 
 void fem_solid::write_vtu(const std::string& filename) const
 {
@@ -173,4 +176,6 @@ void fem_solid::info(std::ostream& os) const
     int nfix = 0;
     for(unsigned char f : fixed) if(f) ++nfix;
     os<<"FEM: "<<nfix<<" supported nodes, mass "<<[&]{double s=0; for(double q:m) s+=q; return s;}()<<" kg\n";
+}
+
 }

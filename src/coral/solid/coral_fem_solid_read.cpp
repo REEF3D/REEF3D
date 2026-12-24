@@ -20,13 +20,16 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<sstream>
 #include<istream>
 #include<stdexcept>
 #include<cstdlib>
 #include<vector>
 #include<algorithm>
+
+namespace coral
+{
 
 // fem.dat: one keyword per line, '#' starts a comment, SI units.
 // See FEM.md (FEM documentation) for the full list.
@@ -504,4 +507,6 @@ void fem_solid::read(std::istream& is)
         else
         fail("unknown keyword '"+kw+"'");
     }
+}
+
 }

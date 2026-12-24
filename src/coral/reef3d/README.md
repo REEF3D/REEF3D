@@ -53,6 +53,9 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   `coral_rodtree_cfd.cpp`: the rods of `structure/coral_rodtree` thinner than the cells: velocities sampled at points along the
   elements, their reaction spread with the 4-point kernel, the drag point-implicit on the side of the fluid; one structural step
   per fluid step; with the mesh refinement of CFD (G 1); output in `REEF3D_RodTree`. Without `coral.txt`
+* solids (`Z 30 1`, `Z 31`, `fem.dat`; CFD and NHFLOW): `coral_fem_link.h/.cpp`, `coral_fem_cfd.cpp`, `coral_fem_nhflow.cpp`,
+  `coral_fem_strong.cpp`: the finite elements of `solid/` in the flow: direct forcing at the surface, pressure loads, debris,
+  light floating bodies iterated with the fluid step (NHFLOW). Without `coral.txt`; not in the checkpoints
 * resolved kinematics (`fluid_kinematics`, FNPF, NHFLOW, SFLOW and CFD: staggered velocities, the surface from the level set in the column): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
   sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.

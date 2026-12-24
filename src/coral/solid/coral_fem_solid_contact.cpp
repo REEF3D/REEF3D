@@ -20,13 +20,16 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #ifdef _OPENMP
 #include<omp.h>
 #endif
 #include<cmath>
 #include<cstdint>
 #include<algorithm>
+
+namespace coral
+{
 
 // Penalty contact. The normal stiffness is scaled with the nodal mass and the
 // element frequency (c_p/h)^2, i.e. it is of the order of the element stiffness
@@ -545,4 +548,6 @@ void fem_solid::rigid_contact_forces()
         q0 = q1;
     }
     rset.swap(rnew);
+}
+
 }

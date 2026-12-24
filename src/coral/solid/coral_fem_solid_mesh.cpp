@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<cmath>
 #include<cstdint>
 #include<cstring>
@@ -29,6 +29,9 @@ Architect: Hans Bihs
 #include<stdexcept>
 #include<algorithm>
 #include<array>
+
+namespace coral
+{
 
 namespace
 {
@@ -671,4 +674,6 @@ void fem_solid::snap_surface()
         if(nbad==0)
         break;
     }
+}
+
 }

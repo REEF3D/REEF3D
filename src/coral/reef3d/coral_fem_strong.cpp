@@ -21,7 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -32,7 +32,7 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<iostream>
 
-typedef fem_solid::Vec3 Vec3;
+typedef coral::fem_solid::Vec3 Vec3;
 
 // Strong coupling of rigid bodies with NHFLOW (coupling option 'strong on').
 //
@@ -54,7 +54,7 @@ typedef fem_solid::Vec3 Vec3;
 // 'strong test' repeats every step once with unchanged inputs: the results must be those of
 // 'strong off' (check that the saved state is complete).
 
-void fem_coupling::sc_fluid(lexer *p, fdm_nhf *d, bool save)
+void coral_fem_link::sc_fluid(lexer *p, fdm_nhf *d, bool save)
 {
     const size_t n3 = size_t(p->imax)*p->jmax*(p->kmax+2);
     const size_t n2 = size_t(p->imax)*p->jmax;
@@ -101,7 +101,7 @@ void fem_coupling::sc_fluid(lexer *p, fdm_nhf *d, bool save)
     cpi(I[ni+5],p->flagslice4,n2);
 }
 
-void fem_coupling::sc_save()
+void coral_fem_link::sc_save()
 {
     sc->fs = fs;
     sc->pts = pts;
@@ -114,7 +114,7 @@ void fem_coupling::sc_save()
     sc->printtime = printtime; sc->printcount = printcount; sc->nstep = nstep;
 }
 
-void fem_coupling::sc_restore()
+void coral_fem_link::sc_restore()
 {
     fs = sc->fs;
     pts = sc->pts;
@@ -127,7 +127,7 @@ void fem_coupling::sc_restore()
     printtime = sc->printtime; printcount = sc->printcount; nstep = sc->nstep;
 }
 
-void fem_coupling::nhf_step_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_fem_link::nhf_step_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     (void)pgc;
     sc_on = false;
@@ -167,7 +167,7 @@ void fem_coupling::nhf_step_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
-bool fem_coupling::nhf_step_redo(lexer *p, fdm_nhf *d, ghostcell *pgc)
+bool coral_fem_link::nhf_step_redo(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     if(!sc_on)
     return false;
@@ -189,7 +189,7 @@ bool fem_coupling::nhf_step_redo(lexer *p, fdm_nhf *d, ghostcell *pgc)
         for(int k=0; k<nr; ++k)
         if(sc_wet[k])
         {
-            const fem_solid::rigid_body& rb = fs.rigid(k);
+            const coral::fem_solid::rigid_body& rb = fs.rigid(k);
             const double rg = rb.M>0.0 ? std::sqrt(std::max(0.0,rb.I0.trace())/(2.0*rb.M)) : 0.0;
             const Vec3 rV = rb.V - (sc_pass==1 ? sc_V0[k] : sc_Vin[k]);
             const Vec3 rw = rb.w - (sc_pass==1 ? sc_w0[k] : sc_win[k]);
@@ -246,7 +246,7 @@ bool fem_coupling::nhf_step_redo(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int k=0; k<nr; ++k)
     if(sc_wet[k])
     {
-        const fem_solid::rigid_body& rb = fs.rigid(k);
+        const coral::fem_solid::rigid_body& rb = fs.rigid(k);
         const Vec3 Vm = 0.5*(sc_V0[k] + sc_Vin[k]), wm = 0.5*(sc_w0[k] + sc_win[k]);
         for(int i : rb.nodes)
         {

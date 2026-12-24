@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"fdm.h"
@@ -39,7 +39,7 @@ Architect: Hans Bihs
 #include<omp.h>
 #endif
 
-fem_coupling::fem_coupling(lexer *p, ghostcell *pgc) : surf_version(-1), dxmin(0.0), rho_w(1000.0), initialised(false), force_scale(1.0), nstep(0), printtime(0.0), printcount(0), starttime(0.0)
+coral_fem_link::coral_fem_link(lexer *p, ghostcell *pgc) : surf_version(-1), dxmin(0.0), rho_w(1000.0), initialised(false), force_scale(1.0), nstep(0), printtime(0.0), printcount(0), starttime(0.0)
 {
     // rank 0 reads fem.dat, everybody parses the broadcast content
     std::string content;
@@ -91,7 +91,7 @@ fem_coupling::fem_coupling(lexer *p, ghostcell *pgc) : surf_version(-1), dxmin(0
 
     try
     {
-        fs.set_gravity(fem_solid::Vec3(p->W20,p->W21,p->W22));
+        fs.set_gravity(coral::fem_solid::Vec3(p->W20,p->W21,p->W22));
         if(p->j_dir==0)
         fs.set_plane_strain(true);
 
@@ -133,7 +133,7 @@ fem_coupling::fem_coupling(lexer *p, ghostcell *pgc) : surf_version(-1), dxmin(0
     fs.use_threads(nthr);
 
     // distribution of the solid over the ranks (fem.dat 'distribute', default auto)
-    struct comm_mpi : public fem_comm
+    struct comm_mpi : public coral::fem_comm
     {
         MPI_Comm c; int n, r;
         explicit comm_mpi(MPI_Comm cc) : c(cc) {MPI_Comm_size(c,&n); MPI_Comm_rank(c,&r);}
@@ -160,7 +160,7 @@ fem_coupling::fem_coupling(lexer *p, ghostcell *pgc) : surf_version(-1), dxmin(0
     }
 }
 
-void fem_coupling::first_call(lexer *p, ghostcell *pgc)
+void coral_fem_link::first_call(lexer *p, ghostcell *pgc)
 {
     fdm *a = cfd;
 
@@ -170,16 +170,16 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
     // the boundaries of the fluid domain are walls for free bodies and debris
     if(fs.coupling().walls)
     {
-        fs.add_contact_plane(fem_solid::Vec3(1,0,0), p->global_xmin);
-        fs.add_contact_plane(fem_solid::Vec3(-1,0,0),-p->global_xmax);
+        fs.add_contact_plane(coral::fem_solid::Vec3(1,0,0), p->global_xmin);
+        fs.add_contact_plane(coral::fem_solid::Vec3(-1,0,0),-p->global_xmax);
         // the floor of the domain only below a ground plane: both at the same height
         // were two springs, twice the stiffness and the crushing force of debris
         if(!fs.ground() || fs.ground_level() < p->global_zmin - 1.0e-9)
-        fs.add_contact_plane(fem_solid::Vec3(0,0,1), p->global_zmin);
+        fs.add_contact_plane(coral::fem_solid::Vec3(0,0,1), p->global_zmin);
         if(p->j_dir==1)
         {
-            fs.add_contact_plane(fem_solid::Vec3(0,1,0), p->global_ymin);
-            fs.add_contact_plane(fem_solid::Vec3(0,-1,0),-p->global_ymax);
+            fs.add_contact_plane(coral::fem_solid::Vec3(0,1,0), p->global_ymin);
+            fs.add_contact_plane(coral::fem_solid::Vec3(0,-1,0),-p->global_ymax);
         }
     }
 
@@ -188,7 +188,7 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
         std::vector<double> lv(fs.nnode(),1.0e30);
         for(int i=0; i<fs.nnode(); ++i)
         {
-            fem_solid::Vec3 x = fs.ref_pos(i);
+            coral::fem_solid::Vec3 x = fs.ref_pos(i);
             if(p->j_dir==0) x(1) = p->YP[marge];
             if(nhflow)
             {
@@ -218,14 +218,14 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
     // check mode: report and stop
     if(fs.coupling().check)
     {
-        fem_solid::check_info ci = fs.check();
+        coral::fem_solid::check_info ci = fs.check();
         for(const std::string& w : warn) ci.warnings.push_back(w);
 
         // wetted surface at the start
         double wet = 0.0;
-        for(const fem_solid::face& f : fs.surface())
+        for(const coral::fem_solid::face& f : fs.surface())
         {
-            fem_solid::Vec3 c = 0.25*(fs.pos(f.n[0])+fs.pos(f.n[1])+fs.pos(f.n[2])+fs.pos(f.n[3]));
+            coral::fem_solid::Vec3 c = 0.25*(fs.pos(f.n[0])+fs.pos(f.n[1])+fs.pos(f.n[2])+fs.pos(f.n[3]));
             if(p->j_dir==0) c(1) = p->YP[marge];
             if(nhflow)
             {
@@ -267,12 +267,12 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
     // fluid (a structure standing in still water starts in equilibrium)
     if(fs.coupling().settle && (fs.has_supports() || fs.ground()))
     {
-        std::vector<fem_solid::Vec3> F0;
+        std::vector<coral::fem_solid::Vec3> F0;
         // initial pressure field, or hydrostatic below the initial free
         // surface if the flow solver starts without one (I 12 0; NHFLOW: the
         // hydrostatic part is always taken from the free surface)
         pressure_loads(p,pgc,F0,p->I12<1);
-        fem_solid::Vec3 Ft = fem_solid::Vec3::Zero();
+        coral::fem_solid::Vec3 Ft = coral::fem_solid::Vec3::Zero();
         fs.clear_loads();
         for(int i=0; i<fs.nnode(); ++i)
         {
@@ -282,7 +282,7 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
 
         double res = 0.0;
         const bool ok = fs.settle(200000,1.0e-4,&res,!fs.ground(),true);
-        const fem_solid::Vec3 R = fs.support_force();
+        const coral::fem_solid::Vec3 R = fs.support_force();
         fs.update_utilisation();
         const double u0 = fs.max_utilisation();
         fs.clear_loads();
@@ -313,10 +313,10 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
         std::ofstream lg((outdir+"/REEF3D_FEM_log.dat").c_str());
         lg<<"# time  substeps  intact_elements  eroded  debris  F_fluid_x F_fluid_y F_fluid_z  F_support_x F_support_y F_support_z  max_vonMises  max_displacement  kinetic_energy  dissipated_energy  (SI units, support force = force of the structure on its supports"<<(p->j_dir==0 ? ", 2D: forces of the FEM slice" : "")<<")\n";
 
-        for(const fem_solid::monitor& mo : fs.monitors())
+        for(const coral::fem_solid::monitor& mo : fs.monitors())
         {
             std::ofstream ts((outdir+"/REEF3D_FEM_monitor_"+mo.name+".dat").c_str());
-            const fem_solid::Vec3& X = fs.ref_pos(mo.node);
+            const coral::fem_solid::Vec3& X = fs.ref_pos(mo.node);
             ts<<"# node at "<<X(0)<<" "<<X(1)<<" "<<X(2)<<"\n# time  dx dy dz  vx vy vz\n";
         }
     }
@@ -324,7 +324,7 @@ void fem_coupling::first_call(lexer *p, ghostcell *pgc)
     print(p);
 }
 
-void fem_coupling::warnings(lexer *p, std::vector<std::string>& w)
+void coral_fem_link::warnings(lexer *p, std::vector<std::string>& w)
 {
     std::ostringstream os;
 
@@ -351,7 +351,7 @@ void fem_coupling::warnings(lexer *p, std::vector<std::string>& w)
         w.push_back(os.str());
     }
 
-    fem_solid::Vec3 lo = fem_solid::Vec3::Constant(1.0e300), hi = fem_solid::Vec3::Constant(-1.0e300);
+    coral::fem_solid::Vec3 lo = coral::fem_solid::Vec3::Constant(1.0e300), hi = coral::fem_solid::Vec3::Constant(-1.0e300);
     for(int i=0; i<fs.nnode(); ++i)
     {
         lo = lo.cwiseMin(fs.ref_pos(i));
@@ -366,12 +366,12 @@ void fem_coupling::warnings(lexer *p, std::vector<std::string>& w)
     w.push_back("the structure has no supports ('fix base', 'fix bed' or a fix box) and no ground: it will fall or drift");
 }
 
-void fem_coupling::update_summary(lexer *p, bool write)
+void coral_fem_link::update_summary(lexer *p, bool write)
 {
     const double t = fs.time();
-    const fem_solid::Vec3 R = fs.support_force();
-    const fem_solid::Vec3 M = fs.support_moment();
-    const fem_solid::Vec3 F = fs.total_load();
+    const coral::fem_solid::Vec3 R = fs.support_force();
+    const coral::fem_solid::Vec3 M = fs.support_moment();
+    const coral::fem_solid::Vec3 F = fs.total_load();
 
     const double shear = std::sqrt(R(0)*R(0)+R(1)*R(1))*force_scale;
     const double moment = std::sqrt(M(0)*M(0)+M(1)*M(1))*force_scale;
@@ -453,7 +453,7 @@ void fem_coupling::update_summary(lexer *p, bool write)
     write_summary(p);
 }
 
-void fem_coupling::write_summary(lexer *p)
+void coral_fem_link::write_summary(lexer *p)
 {
     const double ef = fs.eroded_mass_fraction();
     const double ff = fs.fragment_mass_fraction();
@@ -514,7 +514,7 @@ void fem_coupling::write_summary(lexer *p)
         const int nmax = std::min(fs.n_rigid(),50);
         for(int k=0; k<nmax; ++k)
         {
-            const fem_solid::rigid_body& rb = fs.rigid(k);
+            const coral::fem_solid::rigid_body& rb = fs.rigid(k);
             f<<"  "<<std::setw(4)<<k+1<<"  "<<std::setw(10)<<rb.M*force_scale<<"  "<<std::setw(7)<<rb.M/std::max(rb.Vol,1.0e-30)
              <<"   ("<<std::setw(7)<<rb.c0(0)<<" "<<std::setw(7)<<rb.c0(1)<<" "<<std::setw(7)<<rb.c0(2)<<")"
              <<"   ("<<std::setw(7)<<rb.c(0)<<" "<<std::setw(7)<<rb.c(1)<<" "<<std::setw(7)<<rb.c(2)<<")"
@@ -527,7 +527,7 @@ void fem_coupling::write_summary(lexer *p)
         const char* src[4] = {"given", "axial bar E A / L", "rigid_contact_speed (set 'stiffness')", "fragment: bar E A / L, crushing at the strength"};
         for(int k=0; k<nmax; ++k)
         {
-            const fem_solid::rigid_body& rb = fs.rigid(k);
+            const coral::fem_solid::rigid_body& rb = fs.rigid(k);
             f<<"  "<<std::setw(4)<<k+1<<"  "<<std::setw(22)<<rb.k*force_scale<<"  "<<std::setw(26)<<1000.0*3.14159265358979*std::sqrt(rb.M/rb.k)
              <<"  "<<std::setw(30)<<std::sqrt(rb.k*rb.M)*force_scale/1000.0<<"  "<<std::setw(13);
             if(rb.Fcap>0.0) f<<rb.Fcap*force_scale/1000.0; else f<<"-";
@@ -551,13 +551,13 @@ void fem_coupling::write_summary(lexer *p)
      <<(sc_unconv>0 ? ", "+std::to_string(sc_unconv)+" not converged within strong_maxit" : std::string())<<"\n";
 }
 
-fem_coupling::~fem_coupling()
+coral_fem_link::~coral_fem_link()
 {
     delete sc;
     delete dcomm;
 }
 
-void fem_coupling::ini_points(lexer *p, ghostcell *pgc)
+void coral_fem_link::ini_points(lexer *p, ghostcell *pgc)
 {
     // Lagrangian points: every surface face is split into n1 x n2 points with
     // a spacing below the smallest fluid cell. In 2D (j_dir 0) the faces
@@ -565,16 +565,16 @@ void fem_coupling::ini_points(lexer *p, ghostcell *pgc)
     (void)pgc;
     pts.clear();
 
-    const std::vector<fem_solid::face>& F = fs.surface();
+    const std::vector<coral::fem_solid::face>& F = fs.surface();
     const int npf = fs.coupling().points_per_face;
 
     for(int f=0; f<(int)F.size(); ++f)
     {
-        const fem_solid::Vec3& x0 = fs.ref_pos(F[f].n[0]);
-        const fem_solid::Vec3& x1 = fs.ref_pos(F[f].n[1]);
-        const fem_solid::Vec3& x3 = fs.ref_pos(F[f].n[3]);
+        const coral::fem_solid::Vec3& x0 = fs.ref_pos(F[f].n[0]);
+        const coral::fem_solid::Vec3& x1 = fs.ref_pos(F[f].n[1]);
+        const coral::fem_solid::Vec3& x3 = fs.ref_pos(F[f].n[3]);
 
-        const fem_solid::Vec3 nrm = (fs.ref_pos(F[f].n[2])-x0).cross(x3-x1);
+        const coral::fem_solid::Vec3 nrm = (fs.ref_pos(F[f].n[2])-x0).cross(x3-x1);
         if(p->j_dir==0 && std::fabs(nrm(1))>0.5*nrm.norm())
         continue;
 
@@ -584,7 +584,7 @@ void fem_coupling::ini_points(lexer *p, ghostcell *pgc)
         // 2D: one point across the out-of-plane direction
         if(p->j_dir==0)
         {
-            const fem_solid::Vec3 e1 = x1-x0, e2 = x3-x0;
+            const coral::fem_solid::Vec3 e1 = x1-x0, e2 = x3-x0;
             if(std::fabs(e1(1))>0.5*e1.norm()) n1 = 1;
             if(std::fabs(e2(1))>0.5*e2.norm()) n2 = 1;
         }
@@ -605,13 +605,13 @@ void fem_coupling::ini_points(lexer *p, ghostcell *pgc)
     pnh_bar.clear();     // NHFLOW pressure filter: new points
 
     buf.assign(14*(pts.size()+fs.debris().size()) + 2*size_t(fs.nnode()),0.0);
-    fdeb.assign(fs.debris().size(),fem_solid::Vec3::Zero());
+    fdeb.assign(fs.debris().size(),coral::fem_solid::Vec3::Zero());
 }
 
-void fem_coupling::point_state(int q, fem_solid::Vec3& xp, fem_solid::Vec3& vp, fem_solid::Vec3& n, double& A) const
+void coral_fem_link::point_state(int q, coral::fem_solid::Vec3& xp, coral::fem_solid::Vec3& vp, coral::fem_solid::Vec3& n, double& A) const
 {
     const lpoint& L = pts[q];
-    const fem_solid::face& F = fs.surface()[L.face];
+    const coral::fem_solid::face& F = fs.surface()[L.face];
 
     // node order n0 -> n1 -> n2 -> n3 around the face, s along n0-n1, t along n0-n3
     const double w[4] = {(1.0-L.s)*(1.0-L.t), L.s*(1.0-L.t), L.s*L.t, (1.0-L.s)*L.t};
@@ -624,13 +624,13 @@ void fem_coupling::point_state(int q, fem_solid::Vec3& xp, fem_solid::Vec3& vp, 
         vp += w[a]*fs.vel_mean(F.n[a]);
     }
 
-    const fem_solid::Vec3 c = (fs.pos(F.n[2])-fs.pos(F.n[0])).cross(fs.pos(F.n[3])-fs.pos(F.n[1]));
+    const coral::fem_solid::Vec3 c = (fs.pos(F.n[2])-fs.pos(F.n[0])).cross(fs.pos(F.n[3])-fs.pos(F.n[1]));
     const double cn = c.norm();
-    n = cn>0.0 ? fem_solid::Vec3(c/cn) : fem_solid::Vec3::Zero();
+    n = cn>0.0 ? coral::fem_solid::Vec3(c/cn) : coral::fem_solid::Vec3::Zero();
     A = 0.5*cn*L.frac;
 }
 
-double fem_coupling::kernel(double r) const
+double coral_fem_link::kernel(double r) const
 {
     // 3-point kernel of Roma et al. (1999), as in the FSI strips
     r = std::fabs(r);
@@ -641,7 +641,7 @@ double fem_coupling::kernel(double r) const
     return 0.0;
 }
 
-void fem_coupling::print(lexer *p)
+void coral_fem_link::print(lexer *p)
 {
     if(p->mpirank!=0)
     return;

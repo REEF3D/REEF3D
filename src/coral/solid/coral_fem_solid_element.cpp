@@ -20,9 +20,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fem_solid.h"
+#include"coral/solid/coral_fem_solid.h"
 #include<cmath>
 #include<algorithm>
+
+namespace coral
+{
 
 // natural coordinates of the hex8 nodes (VTK order)
 static const double xin[8] = {-1, 1, 1,-1,-1, 1, 1,-1};
@@ -585,4 +588,6 @@ void fem_solid::build_gather()
     }
     std::fill(fint.begin(),fint.end(),Vec3::Zero());
     act_dirty = false;
+}
+
 }
