@@ -1331,7 +1331,27 @@ deep-water limit. U 1.085 m/s (Fn 0.2), lambda/L 1.25, heave and pitch free; add
   | 4.0 | 0.356 / 0.357 / 0.353 | 2.253 / 2.240 / 2.238 | 0.4657 / 0.4584 |
   | 4.8 | 0.179 / 0.174 / 0.176 | 0.678 / 0.667 / 0.663 | 0.1493 / 0.1532 |
 
-Limits: not compared with an experiment yet. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
+*Against model tests* (DTC container ship 1:89.11, Lpp 3.984 m, T 0.163 m, head waves of lambda/L 0.55, heave and pitch free, 7 m wide
+tank; Gourlay et al. 2019, 5th MASHCON; validation/38_finite_depth/dtc). Amplitude at the aft / forward perpendicular per wave amplitude and
+phase [deg] ahead of the wave at the centre of gravity:
+
+| | measured | CORAL | other codes |
+|---|---|---|---|
+| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 54 / 0.526, 177 | WAMIT 0.245, 59 / 0.513, 176 |
+| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.354, 52 / 0.454, 160 | WAMIT 0.349, 59 / 0.439, 158 |
+| U 0.872 m/s, h/T 2.0 | 0.282, 22 / 0.342, 133 | 0.281, 12 / 0.345, 118 | FATIMA 0.277, 355 / 0.427, 111 |
+| U 0.327 m/s, h/T 2.0 | not published | 0.259, 45 / 0.517, 149 | FATIMA 0.280, 50 / 0.534, 148 |
+| U 0.327 m/s, h/T 1.2 | not published | 0.309, 36 / 0.315, 136 | FATIMA 0.352, 37 / 0.293, 135 |
+
+At 0.872 m/s the hull is given at its measured mean sinkage (7 mm); at the rest position the aft amplitude is 0.234. With the tank's walls (a row
+of ships 7 m apart in the zero-speed solver) U 0 becomes 0.311, 42 / 0.543, 180 and 0.338, 34 / 0.493, 173. Added resistance at
+0.872 m/s, h/T 2.0, sigma at lambda/L 0.55 / 0.65 / 0.75 / 0.95 / 1.05: measured 2.3 / 3.0 / 4.6 / 4.4 / 3.4 (Mei et al. 2019, scatter up to a factor of
+two above 0.9), far field with `kochin_strip m_panel 2` 2.1 / 3.0 / 4.2 / 5.9 / 4.2 on
+8 panels per wave, 2.0 / - / 4.3 / 3.7 on 12, near field 3.2 / 5.2 / 7.5 / 10.0 / 7.8. The near
+field of this hull is as high in deep water (10.4 against 4.8 in the far field and 4.9 - 6.0 measured at lambda/L 0.95 - 1.0): not from
+the depth, the cause is open. At h/T 1.2 the measured 11 - 18 are two to six times the computed; the waves there are 20 mm high.
+
+Limits: one hull and one wave length compared for the motions in shallow water. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
 earlier (nothing checked above Fn_h 0.69). Refused with `steady_wave` and `steady_surface`, whose steady wave is of deep water;
 sinkage and trim (squat) are not included: give the hull at its running position. `resistance` (Dawson, Michell) and
 `method encounter` remain deep water. A warning where the hull's bottom panels are longer than twice the gap to the bed.
