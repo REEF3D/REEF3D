@@ -172,7 +172,8 @@ namespace coral
         // with the dense solver only): the linear free-surface condition with a damping term, phi_tt + eps w phi_t
         // + g phi_z = 0 there (Chen 2005's epsilon), against the undamped resonance of the water between two bodies.
         // The patch's sources just below z = 0 take water in proportion to the pressure: sigma = -i eps K phi (K = w^2/g,
-        // exp(-i w t)), which is that condition in the limit of the patch at z = 0. 0: no damping (sigma = 0 there)
+        // exp(-i w t)), which is that condition in the limit of the patch at z = 0. 0: no damping (sigma = 0 there).
+        // The far-field drift is then the momentum the bodies and the patch take together
         double fs_damping = 0.0;
         // free-surface elevation at these points (z = 0), per frequency in panel_solver::probe_eta
         std::vector<Vec3> probes;
@@ -328,7 +329,7 @@ namespace coral
         std::vector<int> gap;              // the panels of the damping lid
         std::vector<int> gap_mid;          // those nearest to its centroid
         std::vector<double> gap_R;         // and the distance of the wave part's own influence (the mean of ln R over the panel)
-        bool absorbs = false;              // a lid with eps > 0
+        bool absorbs = false;              // a damping lid or patch with eps > 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x (6 nbody + M) generalised normals (M generalized modes: u_j . n)

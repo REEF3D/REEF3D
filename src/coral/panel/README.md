@@ -107,6 +107,34 @@ second mode (measured 1.4 - 1.65 near w 6.8) stays at 3.0 with that eps (3.9 wit
 modes. The peaks of the paper's CFD for wave heights 0.01, 0.02, 0.04 m (4.44, 3.25, 2.27) need eps 0.0115, 0.024,
 0.044: eps goes with the wave height (a quadratic loss), so one value holds for one sea state.
 
+Mean drift with `fs_damping` (2026-12-24, coral 222). The patch absorbs energy, incident = scattered + absorbed, so the
+far field must take the interaction term itself, not minus the scattered energy; until coral 221 it did so with `gap_lid`
+only and came out too low with `fs_damping`. Vertical cylinder R 1 m, draft 1 m, held, patch 1.5 x 2 m in its lee
+(x 1.3 - 2.8 m, cells 0.1 m), deep water, surge drift in N/m^2 per unit amplitude squared; the control surface (radius
+3.4 m) encloses cylinder and patch and does not use the energy:
+
+| w, eps | far field before | now | control surface | `gap_lid`, same rectangle | energy left over / scattered: before, now, `gap_lid` |
+|---|---|---|---|---|---|
+| 2.0, 0.02 | 1062.6 | 1163.2 | 1163.2 | 1164.4 | -0.150, 0.009, 0.009 |
+| 2.0, 0.1 | 1222.3 | 1728.5 | 1728.5 | 1734.1 | -0.644, 0.008, 0.008 |
+| 2.0, 0.3 | 1641.0 | 3013.2 | 3013.2 | 3027.3 | -1.221, 0.006, 0.006 |
+| 3.0, 0.1 | 5247.9 | 6049.6 | 6049.5 | 6057.3 | -0.201, 0.007, 0.007 |
+| 4.0, 0.1 | 5774.5 | 6738.0 | 6738.1 | 6760.0 | -0.158, 0.008, 0.008 |
+
+Two barges 40 x 10 x 3 m, gap 2 m damped, beam waves, both hulls together (far field, N/m^2): eps 0.02 at w 1.4 150 888
+before, 162 927 now, 163 038 with `gap_lid`; eps 0.1 at w 1.2 146 938, 151 760, 151 786; at w 0.8 (away from the
+resonance) 79 873, 80 221, 80 222 with eps 0.02. Without damping (no patch, eps 0) and with `gap_lid` nothing changed.
+Taking minus the scattered and absorbed energy instead of the interaction term differs by less than 1.4 % and is not
+better throughout (three meshes, w 0.7 - 4).
+
+The far field (stored in surge and sway for one body) is what the body and the patch take together: with the cylinder
+above, w 2.0, eps 0.1, the near field on the body is 1390.8 and the patch's own share 441.0 (eps K phi times the slope of
+the surface); between the two barges the patch takes less than 0.3 %. The body alone: `drift_method near`. The control
+surface gives the body alone if the patch lies outside of it (R 1.2 m: 1290.9), both if it encloses the patch, and a value
+in between without a meaning if it cuts the patch (R 2 m: 1459.5; `gap_lid` refuses the control surface). Unit test:
+the far field against the control surface about body and patch 5e-5 (held, free, depth 3 m; headings 0 and 0.6 rad),
+energy left over 1.4 % of the scattered on the coarse mesh; the code before fails both (0.40 and 0.63).
+
 `interaction` (several bodies that are translated copies of body 1, not rotated, references translated with them):
 the isolated body is solved once per frequency and the bodies are coupled through cylindrical partial waves
 (Kagemoto & Yue 1986): the diffraction of each incident partial wave and the radiation of each mode give the body's
@@ -1436,7 +1464,7 @@ nl_tol 4e-4); R 6 - 12 N (band 26 N). Pitch in following waves λ/L 1.25 / 1.5 /
 - Mean drift: a bottom-mounted cylinder in finite depth converges to the exact solution (far and near field, about 3 %
   with 64 sides); the free OC4 semi against WAMIT (validation 41); the IEA 15 MW VolturnUS-S (validation 42); the control
   surface against far and near field and for two bodies (validation 43). Without
-  external damping the far field takes the interaction term as minus the scattered energy (exact for a body that absorbs
+  external damping and damped water the far field takes the interaction term as minus the scattered energy (exact for a body that absorbs
   nothing), which keeps it accurate in long waves where the drift is a small difference of the two.
 - Cost per frequency for N panels: N^2/2 Green function evaluations and an LU of N x N complex. The wave part of the
   Green function comes from tables (infinite depth: about 0.2 us, 1e-6; finite depth: the remainder of the

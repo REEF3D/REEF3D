@@ -3408,6 +3408,48 @@ static void test_fs_damping()
     check(std::abs(ss.probe_eta[0](0, 6) - ei) < 5e-4, fmt("elevation far from a small sphere against the incident wave %.1e", std::abs(ss.probe_eta[0](0, 6) - ei)));
 }
 
+// the mean drift with a damped patch in the lee of one body (held, free, finite depth): the far field counts what the patch
+// absorbs (incident = scattered + absorbed) and gives the momentum the control surface about the body and the patch gives;
+// with eps = 0 the far field without a patch
+static void test_fs_damping_drift()
+{
+    std::cout<<"mean drift with a damped patch of the free surface"<<std::endl;
+    panel_mesh m0 = panel_mesh::cylinder(1.0, 1.0, 24, 6, 4, true);
+    m0.add_lid();
+    panel_mesh m1 = m0;
+    const int nd = m1.add_damping(1.3, 2.8, -1.0, 1.0, 0.25);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.beta = {0.0, 0.6};
+    o.mass = {1000.0*m0.hydrostatics(0).volume}; o.cog = {Vec3(0.0, 0.0, -0.7)}; o.inertia = {Mat3::Identity()*800.0};
+    o.drift_method = 4; o.drift_control = 3.4;
+    double eb = 0.0, ec = 0.0, less = 1e300;
+    for(int c = 0; c < 3; ++c)
+    {
+        o.drift = c == 1 ? 2 : 1;
+        o.depth = c == 2 ? 3.0 : -1.0;
+        o.w = {c == 1 ? 3.0 : 2.0};        // free at 2 rad/s it follows the wave and scatters nearly nothing (energy per scattered energy)
+        o.fs_damping = 0.0;
+        panel_solver a(m0, o), b(m1, o);
+        a.solve();
+        b.solve();
+        const double f0 = a.drift_far(0,0);
+        if(c == 0)
+            check(nd == 48 && (b.drift_far - a.drift_far).cwiseAbs().maxCoeff() < 1e-9*f0,
+                  fmt("eps = 0: the far field without the patch (%.1e; %.1f N/m^2)", (b.drift_far - a.drift_far).cwiseAbs().maxCoeff()/f0, f0));
+        o.fs_damping = 0.1;
+        panel_solver s(m1, o);
+        s.solve();
+        for(int j = 0; j < 2; ++j)
+        {
+            eb = std::max(eb, std::fabs(s.energy_balance[j]));
+            ec = std::max(ec, std::hypot(s.drift_far(0,j) - s.drift_ctrl(0,j), s.drift_far(1,j) - s.drift_ctrl(1,j))/s.drift_far(0,0));
+        }
+        less = std::min(less, s.drift_far(0,0)/f0);
+    }
+    check(eb < 0.03, fmt("eps 0.1: incident = scattered + absorbed by the patch within %.1e of the scattered energy", eb));
+    check(ec < 1e-3 && less > 1.05,
+          fmt("eps 0.1: far field against the control surface about body and patch %.1e; at least %.2f of the undamped drift", ec, less));
+}
+
 // The steady wave of Dawson's method in the Rankine base flow (rankine_options::steady_wave), Wigley III: Dawson's wave
 // velocity is tangent to the hull and the same from the sources and at the centroids; on the free surface the
 // interpolation returns the centroid values, nothing upstream and a continuous field; in the seakeeping it changes the
@@ -3858,6 +3900,7 @@ int main()
     test_wamit_12d();
     test_drift_control();
     test_fs_damping();
+    test_fs_damping_drift();
     test_rankine_pair();
     test_rankine_ships();
     test_rankine_ships_offset();

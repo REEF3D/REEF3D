@@ -87,7 +87,8 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if((o.c_ext.size() && (o.c_ext.rows() != 6*nb || o.c_ext.cols() != 6*nb)) || (o.b_ext.size() && (o.b_ext.rows() != 6*nb || o.b_ext.cols() != 6*nb)))
         throw std::runtime_error("coral::panel_solver: c_ext and b_ext must be 6 nbody x 6 nbody");
 
-    // the damping lid
+    // the damping patch and the damping lid
+    absorbs = o.fs_damping > 0.0;
     gap_R.assign(N, 0.0);
     for(int i = 0; i < N; ++i)
     {
@@ -931,15 +932,20 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             const double cb = std::cos(o.beta[j]), sb = std::sin(o.beta[j]);
             const double cross = 2.0*std::sqrt(2.0*pi/kk)*(kochin(cb, sb)*std::exp(I*0.25*pi)).real();
             const double fac = 0.5*o.rho*o.g*Cgr/cph;
-            // without external damping no energy is absorbed: the interaction term equals minus the scattered energy
-            // exactly; using that is more accurate where the drift is a small difference of the two (long waves)
+            // without external damping and damped water no energy is absorbed: the interaction term equals minus the scattered
+            // energy exactly; using that is more accurate where the drift is a small difference of the two (long waves)
             const double cr = o.b_ext.size() || absorbs ? cross : -s2;
             drift_far(0, j) = -fac*(cr*cb + sx);
             drift_far(1, j) = -fac*(cr*sb + sy);
-            // what the damping lid absorbs, in the units of s2
+            // what the damping lid and the damping patch absorb, in the units of s2: both take the volume flux eps K phi per
+            // unit area (phi the total potential on the panel, continuous across it)
             double lost = 0.0;
-            for(int i : gap)
-                lost += K*omega*m.p[i].gap*m.p[i].area*std::norm(phiI(i, j) + ps(i, j))/(o.g*Cgr);
+            for(int i = 0; i < N; ++i)
+            {
+                const double eps = m.p[i].damp ? o.fs_damping : m.p[i].gap;    // gap < 0: no lid
+                if(eps > 0.0)
+                    lost += K*omega*eps*m.p[i].area*std::norm(phiI(i, j) + ps(i, j))/(o.g*Cgr);
+            }
             energy_balance[j] = s2 > 0.0 ? (cross + s2 + lost)/s2 : 0.0;
         }
     }
