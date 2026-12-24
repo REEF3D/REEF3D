@@ -24,7 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
-#include"mooring.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include"fish_forcing.h"
 #include<sys/stat.h>
 
@@ -245,7 +245,7 @@ void sixdof_void::ckpt_state(lexer *p, std::vector<double> &v)
         v.insert(v.end(),s.begin(),s.end());
     };
     v.push_back(double(pmooring.size()));
-    for(mooring *m : pmooring)
+    for(coral_sixdof_mooring *m : pmooring)
     {
         std::vector<double> s;
         m->ckpt_state(s);
@@ -272,7 +272,7 @@ bool sixdof_void::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doubl
     double version=0.0, nm=0.0;
     if(!get(version) || int(version)!=1 || !get(printtime) || !get(nm) || size_t(nm)!=pmooring.size())
     return false;
-    for(mooring *m : pmooring)
+    for(coral_sixdof_mooring *m : pmooring)
     {
         std::vector<double> s;
         if(!part(s))

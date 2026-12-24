@@ -56,7 +56,7 @@ class fdm_nhf;
 class fdm_fnpf;
 class ghostcell;
 class reinidisc;
-class mooring;
+class coral_sixdof_mooring;
 class net_interface;
 class sixdof_motionext;
 class sixdof_deform;
@@ -361,7 +361,7 @@ protected:
 
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
-	vector<mooring*> pmooring;
+	vector<coral_sixdof_mooring*> pmooring;
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
     
     // Net Forces

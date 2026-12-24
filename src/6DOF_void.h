@@ -33,7 +33,7 @@ class lexer;
 class fdm;
 class fdm_nhf;
 class ghostcell;
-class mooring;
+class coral_sixdof_mooring;
 class net_interface;
 class fish_forcing;
 
@@ -87,7 +87,7 @@ private:
 
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
-	vector<mooring*> pmooring;
+	vector<coral_sixdof_mooring*> pmooring;
     
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
 	vector<double> Xne, Yne, Zne, Kne, Mne, Nne;    

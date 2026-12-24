@@ -38,7 +38,7 @@ coral_sixdof_mooring::coral_sixdof_mooring(int number) : line(number) {}
 
 coral_sixdof_mooring::~coral_sixdof_mooring() = default;
 
-void coral_sixdof_mooring::create(lexer *p, ghostcell *pgc, std::vector<mooring*> &v)
+void coral_sixdof_mooring::create(lexer *p, ghostcell *pgc, std::vector<coral_sixdof_mooring*> &v)
 {
     if(p->X310 == 0)
         return;

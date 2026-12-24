@@ -33,31 +33,34 @@ Architect: Hans Bihs
 #ifndef CORAL_SIXDOF_MOORING_H_
 #define CORAL_SIXDOF_MOORING_H_
 
-#include"mooring.h"
 #include<Eigen/Dense>
 #include<fstream>
 #include<memory>
 #include<vector>
+
+class lexer;
+class ghostcell;
 
 namespace coral
 {
     class hung_system;
 }
 
-class coral_sixdof_mooring : public mooring
+class coral_sixdof_mooring
 {
 public:
     explicit coral_sixdof_mooring(int line);
     ~coral_sixdof_mooring();
 
     // all lines of the case, set up; adds them to v
-    static void create(lexer*, ghostcell*, std::vector<mooring*> &v);
+    static void create(lexer*, ghostcell*, std::vector<coral_sixdof_mooring*> &v);
 
-    void start(lexer*, ghostcell*) override;
-    void initialize(lexer*, ghostcell*) override;
-    void mooringForces(double&, double&, double&) override;
-    void ckpt_state(std::vector<double>&) const override;
-    void ckpt_restore(const std::vector<double>&, size_t&) override;
+    void start(lexer*, ghostcell*);
+    void initialize(lexer*, ghostcell*);
+    void mooringForces(double&, double&, double&);           // of the line on the body, at the fairlead
+    // checkpoints (P 48, I 45): the state of the line, whether it is broken, the print time
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(const std::vector<double>&, size_t&);
 
 private:
     void solve(lexer*, double dt);

@@ -98,7 +98,6 @@ Author: Hans Bihs
 //    a lower resistance (1e3) and compression 0.001 (the iterated coupling does not converge for wrinkling fabric).
 //    Shapes: box, cylinder, cylcone (cylinder on a cone; the cone is the floor, sloped floor in the static pressure).
 
-#include"net.h"
 #include"increment.h"
 #include"vtp3D.h"
 #include<vector>
@@ -185,23 +184,13 @@ struct membrane_param
     vector<array<double,5> > moor;          // mooring springs: anchor x y z, stiffness [N/m], pretension [N]
 };
 
-class net_membrane final : public net, public increment, private vtp3D
+class net_membrane final : public increment, private vtp3D
 {
 public:
     net_membrane(int, const membrane_param&);
     virtual ~net_membrane();
 
-    // net interface (the membrane runs through the membrane_* calls of net_interface)
-    void start_cfd(lexer*, fdm*, ghostcell*, double, Eigen::Matrix3d&, bool) override final {};
-    void start_nhflow(lexer*, fdm_nhf*, ghostcell*, double, Eigen::Matrix3d&, bool) override final {};
-    void initialize_cfd(lexer*, fdm*, ghostcell*) override final {};
-    void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*) override final;
-    void netForces(lexer*, double&, double&, double&, double&, double&, double&) override final;
-
-    const EigenMat& getLagrangePoints() override final {return empty_;}
-    const EigenMat& getLagrangeForces() override final {return empty_;}
-    const EigenMat& getCollarVel() override final {return empty_;}
-    const EigenMat& getCollarPoints() override final {return empty_;}
+    void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*);
 
     // NHFLOW coupling, called per RK stage: kinematics, mobility (builds the cell map), forcing, reaction
     void kinematics_nhflow(lexer*, fdm_nhf*, ghostcell*);
@@ -304,7 +293,6 @@ private:
 
     int nMem;
     membrane_param prm;
-    EigenMat empty_;
 
     // triangulation
     vector<Eigen::Vector3d> x_, xdot_;

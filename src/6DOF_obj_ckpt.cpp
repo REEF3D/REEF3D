@@ -30,7 +30,7 @@ Author: Hans Bihs
 
 #include"6DOF_obj.h"
 #include"6DOF_motionext.h"
-#include"mooring.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include"net_interface.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -82,7 +82,7 @@ void sixdof_obj::ckpt_state(lexer *p, std::vector<double> &v)
     part([&](std::vector<double> &s){ if(pmotion!=nullptr) pmotion->ckpt_state(s); });
 
     v.push_back(double(pmooring.size()));
-    for(mooring *m : pmooring)
+    for(coral_sixdof_mooring *m : pmooring)
     part([&](std::vector<double> &s){ m->ckpt_state(s); });
 
     v.push_back(double(pload.size()));

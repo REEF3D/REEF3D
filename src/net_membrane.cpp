@@ -1222,12 +1222,6 @@ void net_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL
     }
 }
 
-void net_membrane::netForces(lexer *p, double &Xne, double &Yne, double &Zne, double &Kne, double &Mne, double &Nne)
-{
-    // load of the membrane on the floating body, moment about the centre of gravity
-    body_load(p,Eigen::Vector3d(p->xg,p->yg,p->zg),Rb_,Xne,Yne,Zne,Kne,Mne,Nne);
-}
-
 void net_membrane::kinematics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // node positions and velocities for this stage: with a floating body the rigid membrane moves with it

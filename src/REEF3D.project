@@ -1328,11 +1328,7 @@
         <File Name="6DOF_cfd.h"/>
         <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
-        <VirtualDirectory Name="Mooring">
-          <File Name="mooring.h"/>
-        </VirtualDirectory>
         <VirtualDirectory Name="Net">
-          <File Name="net.h"/>
           <File Name="fish_forcing.h"/>
           <File Name="fish_cage.h"/>
         </VirtualDirectory>
