@@ -64,6 +64,17 @@ namespace
         return d > 1.0e-14 ? Vec3(c/d) : Vec3(Vec3::Zero());
     }
 
+    // the velocity at p of an endless straight vortex of unit circulation along a to b
+    Vec3 bound_2d(const Vec3 &p, const Vec3 &a, const Vec3 &b)
+    {
+        const Vec3 l = b - a;
+        const double L = l.norm();
+        if(L <= 0.0) return Vec3::Zero();
+        const Vec3 c = (l/L).cross(p - a);
+        const double h2 = c.squaredNorm();
+        return h2 > 1.0e-18*L*L ? Vec3(c/(2.0*M_PI*h2)) : Vec3(Vec3::Zero());
+    }
+
     // 1 up to a0 deg of incidence, 0 from a1 on
     double fade(double a, double a0, double a1)
     {
@@ -351,10 +362,10 @@ void lifting_system::solve(const model &m, double t, result &r) const
             e.omega = e.rotor ? u[k] : 0.0;
             e.xc = -chord_dir(s, b.R, e.rotor ? 0.0 : u[k] + s.tw[j]);
             e.yc = sp.cross(e.xc);
-            e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
             // the filament runs from the upper to the lower node (vorticity against s: lift along s x V)
             const int hi = s.sgn > 0.0 ? j + 1 : j, lo = s.sgn > 0.0 ? j : j + 1;
             e.a = nd[hi]; e.b = nd[lo]; e.ua = ul[hi]; e.ub = ul[lo];
+            e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
             e.f = e.wa = e.wb = 1.0;
             if(plane_ != image_plane::none)
             {
@@ -400,17 +411,18 @@ void lifting_system::solve(const model &m, double t, result &r) const
     if(Vmax < 1.0e-6)
         return;
 
-    // influence: A at the quarter-chord points (all horseshoes), C where alpha is taken (own surface: the quarter-chord
-    // point, others: the three-quarter chord point), without the own surface for coefficients of the whole surface
+    // influence: A at the quarter-chord points (all horseshoes), C where alpha is taken (half a chord behind the
+    // quarter-chord line: Weissinger, Pistolesi; a rotor's own: its axis), without the own surface for coefficients of
+    // the whole surface
     std::vector<Vec3> A(N*N, Vec3::Zero()), C(N*N, Vec3::Zero());
     const double im = plane_==image_plane::none ? 0.0 : (plane_==image_plane::wall ? 1.0 : -1.0);
-    auto w = [&](const Vec3 &p, const elem &e, double core, double cb) -> Vec3
+    auto w = [&](const Vec3 &p, const elem &e, double core, double cb, double ci) -> Vec3
     {
         Vec3 v = horseshoe_velocity(p, e.a, e.b, e.ua, e.ub, core, cb, e.wa, e.wb);
         if(im != 0.0)
         {
             // (a heeled surface meets its image at an angle: the image's bound part with its core for the own surface too)
-            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp_ - p.z()), e.a, e.b, e.ua, e.ub, core, e.rb, e.wa, e.wb);
+            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp_ - p.z()), e.a, e.b, e.ua, e.ub, core, ci, e.wa, e.wb);
             v += im*Vec3(q.x(), q.y(), -q.z());
         }
         return v;
@@ -421,8 +433,19 @@ void lifting_system::solve(const model &m, double t, result &r) const
             if(E[j].f <= 0.0) continue;
             const bool own = E[i].is==E[j].is;
             if(own && E[i].whole) continue;
-            A[i*N+j] = w(E[i].P, E[j], own ? 0.0 : E[j].rc, own ? 0.0 : E[j].rb);
-            C[i*N+j] = own ? A[i*N+j] : w(E[i].Q, E[j], E[j].rc, E[j].rb);
+            A[i*N+j] = w(E[i].P, E[j], own ? 0.0 : E[j].rc, own ? 0.0 : E[j].rb, E[j].rb);
+            if(!own) C[i*N+j] = w(E[i].Q, E[j], E[j].rc, E[j].rb, E[j].rb);
+            else if(E[i].rotor) C[i*N+j] = A[i*N+j];
+            else
+            {
+                // half a chord behind the line along the own wake, between the element's two legs also with sweep: beside
+                // them, or on the turned chord, short elements would lose their hold. The section's own bound vortex as
+                // an endless line is in its polar already
+                const Vec3 u = 0.5*(E[i].ua + E[i].ub);
+                const Vec3 p = E[i].P + 0.5*E[i].c/std::max((u - u.dot(E[i].s)*E[i].s).norm(), 0.5)*u;
+                C[i*N+j] = w(p, E[j], 0.0, 0.0, 0.0);
+                if(i==j) C[i*N+j] -= bound_2d(p, E[i].a, E[i].b);
+            }
         }
 
     std::vector<double> dGdV(N), dGda(N), dGdb(N), Vn(N);
@@ -468,11 +491,13 @@ void lifting_system::solve(const model &m, double t, result &r) const
         for(int i=0; i<N; ++i)
         {
             const elem &e = E[i];
-            const Vec3 V = flow(g, C, i);
-            const double q = std::max(V.norm(), 1.0e-9);
+            // the speed at the quarter-chord line, the angle of attack half a chord behind it (its velocities induced by
+            // the own legs are twice as large: with the speed from there too, a short element could hold itself)
+            const Vec3 Va = flow(g, A, i), V = flow(g, C, i);
+            const double q = std::max(Va.norm(), 1.0e-9), qc = std::max(V.norm(), 1.0e-9);
             Vn[i] = q;
-            eV[i] = V/q;
-            eL[i] = e.s.cross(eV[i]);
+            eV[i] = Va/q;
+            eL[i] = e.s.cross(V)/(qc*qc);        // d alpha = eL.dV
             const double h = 0.5*e.c*e.f;
             dGdb[i] = 0.0;
             if(e.rotor)
@@ -493,7 +518,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
                 const double cl = held(a), cla = flat ? 0.0 : (held(a + da) - held(a - da))/(2.0*da);
                 Gs[i] = h*q*cl;
                 dGdV[i] = h*cl;
-                dGda[i] = h*cla;                 // d alpha = eL.dV/q
+                dGda[i] = h*q*cla;
                 r.alpha[i] = a;
             }
         }
@@ -556,13 +581,12 @@ void lifting_system::solve(const model &m, double t, result &r) const
     {
         for(int i=0; i<N; ++i)
         {
-            const Vec3 d = dGdV[i]*eV[i] + dGda[i]*eL[i];
-            for(int k=0; k<N; ++k) J(i, k) = -d.dot(C[i*N+k]);
+            for(int k=0; k<N; ++k) J(i, k) = -dGdV[i]*eV[i].dot(A[i*N+k]) - dGda[i]*eL[i].dot(C[i*N+k]);
             J(i, i) += 1.0 + shift;
             if(dGdb[i] != 0.0)
                 for(int j=0; j<N; ++j)
                 {
-                    const double q = dGdb[i]*W[i*N+j]/Vn[j];
+                    const double q = dGdb[i]*W[i*N+j];
                     if(q == 0.0) continue;
                     for(int k=0; k<N; ++k) J(i, k) -= q*eL[j].dot(C[j*N+k]);
                 }

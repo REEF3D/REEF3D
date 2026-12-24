@@ -34,9 +34,12 @@ Architect: Hans Bihs
 //   V = V_inf - v_body + the velocities induced by all horseshoes
 // solved by Newton's method for all elements at once (from the last step's circulation; at the start from the
 // attached flow, cl held at its largest value; where Newton jumps or fails, by an implicit relaxation from the same
-// start). The surface's own legs are taken at the quarter-chord line, the horseshoes of the other surfaces for alpha
-// at the three-quarter chord point (the curvature of their flow over the chord: Pistolesi), and for the direction of
-// the force at the quarter-chord line (Kutta-Joukowski, so that the interaction itself makes no drag). At other
+// start). alpha is that of the flow at the three-quarter chord point (Pistolesi), with the induced velocities of all
+// surfaces; of the own ones the endless straight vortex is taken off, which the section's polar holds already. So the
+// lift of short surfaces (keels, rudders) is that of a lifting surface (Weissinger; within 2 % of a vortex lattice at
+// an aspect ratio of 2, where the classical lifting line is 20 - 27 % too high), and slender ones keep that of the
+// lifting line. The speed and the direction of the force are taken at the quarter-chord line (Kutta-Joukowski, so
+// that the interaction itself makes no drag). At other
 // surfaces the bound vortex has a core of 0.1 chord and the legs one of the longest element of their surface (at
 // least 0.1 chord): the sheet behind a sail stays smooth where it passes another one. Force per length: rho Gamma s x
 // V + 1/2 rho c cd |V| V.

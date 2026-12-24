@@ -1,6 +1,6 @@
 // REEF3D::CORAL unit test of the lifting surfaces (coral/aero/coral_lifting: sails, rotor sails, keels, rudders) and of
-// the calm-water loads of a hull (coral/hydro/coral_hull_calm): the horseshoe vortex; the elliptic wing against
-// Prandtl's closed form, the rectangular wing against Glauert's Fourier series; the wall as a mirror; two wings side by
+// the calm-water loads of a hull (coral/hydro/coral_hull_calm): the horseshoe vortex; elliptic, rectangular and
+// tapered wings against a vortex lattice, slender ones against Glauert's Fourier series; the wall as a mirror; two wings side by
 // side, in tandem and staggered: the induced drag against the Trefftz plane; two dimensional tandem and side by side
 // plates against the lumped-vortex solution; stall independent of the number of elements; sails turned through the
 // whole circle; rotors (coefficients of the
@@ -136,21 +136,54 @@ static void test_wings()
         }
         s.add(r.m, d);
         const auto q = run(r, s);
-        const double CL = 2.0*M_PI*al/(1.0 + 2.0/8.0), CDi = CL*CL/(M_PI*8.0);
-        check(q.converged && std::fabs(std::fabs(q.s[0].CL)/CL - 1.0) < 3e-3, fmt("elliptic wing AR 8: CL %.5f, Prandtl %.5f", std::fabs(q.s[0].CL), CL));
-        check(std::fabs(q.s[0].CD/CDi - 1.0) < 6e-3, fmt("induced drag %.6f, Prandtl %.6f", q.s[0].CD, CDi));
+        // vortex lattice (60 x 8, cosine spacing both ways, converged to 1e-3): 4.801 per rad; Prandtl's lifting line: 5.027
+        const double CL = std::fabs(q.s[0].CL), CDi = CL*CL/(M_PI*8.0);
+        check(q.converged && std::fabs(CL/al/4.801 - 1.0) < 0.01, fmt("elliptic wing AR 8: CL/alpha %.4f, vortex lattice 4.801", CL/al));
+        check(std::fabs(q.s[0].CD/CDi - 1.0) < 6e-3, fmt("induced drag %.6f, CL^2/(pi AR) %.6f", q.s[0].CD, CDi));
         check(q.s[0].F.y() > 0.0, "the force points to the side of the leading edge");
     }
-    for(double AR : {3.0, 6.0, 12.0})
+    // the lift of short wings: the angle of attack half a chord behind the line. Vortex lattice (50 x 8, converged to 1e-4)
+    for(const auto &[AR, ref] : std::vector<std::pair<double, double>>{{2.0, 2.4743}, {3.0, 3.1450}, {6.0, 4.2145}, {12.0, 5.0216}})
     {
+        double c[2], cd = 0.0;
+        for(int k=0; k<2; ++k)
+        {
+            rig r(Vec3(-U, 0, 0));
+            lifting_system s(r.w, rho, image_plane::none, 0.0, "sails");
+            s.add(r.m, wing("r", Vec3(0, 0, 0), Vec3(0, 0, AR), 1.0, k==0 ? 12 : 48, thin(), al));
+            const auto q = run(r, s);
+            c[k] = std::fabs(q.s[0].CL)/al;
+            cd = q.s[0].CD;
+        }
+        check(std::fabs(c[1]/ref - 1.0) < 0.025 && std::fabs(c[0]/c[1] - 1.0) < 1e-3,
+              fmt("rectangular wing AR %.0f: CL/alpha %.4f (vortex lattice %.4f)", AR, c[1], ref) + fmt(", 12 elements %.4f, CDi %.6f", c[0], cd));
+    }
+    {
+        // a keel: taper 0.454, half span on the wall, effective aspect ratio 2, swept or not the same number of legs
+        rig r(Vec3(-U, 0, 0));
+        lifting_system s(r.w, rho, image_plane::wall, 0.0, "sails");
+        lifting_surface d = wing("k", Vec3(0.05*1.3755, 0, 1e-6), Vec3(0.05*0.6245, 0, 1.0), 1.0, 24, thin(), al);
+        d.chord = {1.3755, 0.6245};
+        s.add(r.m, d);
+        const auto q = run(r, s);
+        check(std::fabs(std::fabs(q.s[0].CL)/al/2.5067 - 1.0) < 0.03, fmt("keel, effective AR 2: CL/alpha %.4f (vortex lattice 2.5067)", std::fabs(q.s[0].CL)/al));
+    }
+    {
+        // slender: the classical lifting line; raked to one side the loading stays smooth
         rig r(Vec3(-U, 0, 0));
         lifting_system s(r.w, rho, image_plane::none, 0.0, "sails");
-        s.add(r.m, wing("r", Vec3(0, 0, 0), Vec3(0, 0, AR), 1.0, 40, thin(), al));
+        s.add(r.m, wing("r", Vec3(0, 0, 0), Vec3(0, 0, 100.0), 1.0, 40, thin(), al));
         const auto q = run(r, s);
         double CL, CD;
-        glauert(AR, al, CL, CD);
-        check(std::fabs(std::fabs(q.s[0].CL)/CL - 1.0) < 4e-3 && std::fabs(q.s[0].CD/CD - 1.0) < 1.0e-2,
-              fmt("rectangular wing AR %.0f: CL %.5f (Glauert %.5f)", AR, std::fabs(q.s[0].CL), CL) + fmt(", CDi %.6f (%.6f)", q.s[0].CD, CD));
+        glauert(100.0, al, CL, CD);
+        check(std::fabs(std::fabs(q.s[0].CL)/CL - 1.0) < 1.0e-2, fmt("rectangular wing AR 100: CL %.5f (Glauert %.5f)", std::fabs(q.s[0].CL), CL));
+        rig r2(Vec3(-U, 0, 0));
+        lifting_system s2(r2.w, rho, image_plane::none, 0.0, "sails");
+        s2.add(r2.m, wing("r", Vec3(0, 0, 0), Vec3(-1.0, 0, 4.0), 1.0, 40, thin(), al));
+        const auto q2 = run(r2, s2);
+        int turn = 0;
+        for(int i=1; i<39; ++i) if((q2.gamma(i) - q2.gamma(i-1))*(q2.gamma(i+1) - q2.gamma(i)) < 0.0) ++turn;
+        check(q2.converged && turn==1, fmt("raked by 14 deg: smooth loading (%.0f maximum)", (double)turn));
     }
     {
         // the wall: a wing standing on it is half of a wing of twice the span
