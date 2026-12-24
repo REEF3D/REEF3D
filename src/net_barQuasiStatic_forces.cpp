@@ -135,7 +135,7 @@ void net_barQuasiStatic::screenForceCoeff
     // the drag coefficient of a circular twine as in net_barDyn and net_sheet (Martin, Kamath and
     // Bihs 2020): the fit of the cylinder data above Re 32, below it the Stokes-range formula. The
     // polynomial was overwritten here with 1.1 + 4/sqrt(Re), which gave C_D 10-26 % higher (d 1.35 to
-    // 2.5 mm, U 0.1 to 1 m/s; net panel V&V, OF1 in current)
+    // 2.5 mm, U 0.1 to 1 m/s; net panel V&V)
     double cd_circ = min(1.45 + 8.55*pow(Re, -0.9), 7.0);
     if (Re > 32)
     {

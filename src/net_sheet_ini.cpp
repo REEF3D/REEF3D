@@ -36,10 +36,8 @@ void net_sheet::ini(lexer *p, ghostcell *pgc)
 
 /*---------------------------------------*/
 
-// Havfarm 2
-
-// OceanFarm 1
-    if (p->mpirank==0) cout<<"OceanFarm 1 sheets"<<endl;
+// rigid net sheets: cylinder, cone, bulkheads
+    if (p->mpirank==0) cout<<"net sheets"<<endl;
     // Top cylinder
     double xm = p->X322_x0[nNet];
     double ym = p->X322_y0[nNet];

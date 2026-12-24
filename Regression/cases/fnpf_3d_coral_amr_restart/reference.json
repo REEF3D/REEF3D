@@ -332,5 +332,5 @@
  ],
  "blessed_from": "/home/claude/reg/hd/REEF3D",
  "date": "2026-11-11",
- "note": "OF1 patch 0005 on hans_dev 3cd7e1f: X 185 4 keeps the remeshed surface within X 179 cells of the STL"
+ "note": "Cage CFD patch 0005 on hans_dev 3cd7e1f: X 185 4 keeps the remeshed surface within X 179 cells of the STL"
 }
