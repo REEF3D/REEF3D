@@ -44,7 +44,7 @@ namespace
     }
 }
 
-rodtree::rodtree() : g(0.0,0.0,-9.81), rhof(1000.0), t(0.0), integrator(0), substeps(1), nsub_last(1), reaction_mode(0), mode(0), linsolver(1), qs_it_last(0), hsub_prev(0.0), ncontact_last(0), pattern_ready(false), tree_built(false), tree_ok(false)
+rodtree::rodtree() : g(0.0,0.0,-9.81), rhof(1000.0), t(0.0), integrator(0), substeps(1), nsub_last(1), reaction_mode(0), mode(0), linsolver(1), qs_it_last(0), hsub_prev(0.0), ncontact_last(0), pattern_ready(false), tree_built(false), tree_ok(false), blocks(false)
 {
 }
 
@@ -845,8 +845,7 @@ void rodtree::step_implicit(double h)
     }
     Ku.setZero();
 
-    trip.clear();
-    trip.reserve(ne*18 + jt.size()*288);
+    begin_system();
 
     // mass and drag blocks
     Mat3 Cd;
@@ -866,15 +865,12 @@ void rodtree::step_implicit(double h)
             SL << 0.0,-Lw(2),Lw(1), Lw(2),0.0,-Lw(0), -Lw(1),Lw(0),0.0;
             Iw += h*(Sw*Iw - SL);                // M - h d(-w x Iw)/dw
         }
-        for(int r=0; r<3; ++r)
-        for(int c=0; c<3; ++c)
-        {
-            trip.emplace_back(6*e+r,6*e+c,Mt(r,c));
-            trip.emplace_back(6*e+3+r,6*e+3+c,Iw(r,c));
-        }
+        Mat6 M = Mat6::Zero();
+        M.block<3,3>(0,0) = Mt;
+        M.block<3,3>(3,3) = Iw;
+        add_block(e,e,M);
     }
 
-    // joint Jacobians by central differences
     joint_jacobian(-h*h, -h, &Ku, &u);
 
     Eigen::VectorXd du = h*(rhs + h*Ku);
@@ -894,77 +890,104 @@ void rodtree::step_implicit(double h)
 }
 
 // ---------------------------------------------------------------------------
-// joint Jacobians (central differences): adds cx*dF/dx and cv*dF/dv to the
-// triplet list; optionally Ku += dF/dx * u
+// joint Jacobians
 // ---------------------------------------------------------------------------
 
-void rodtree::joint_jacobian(double cx, double cv, Eigen::VectorXd* Ku, const Eigen::VectorXd* u)
+namespace
 {
-    const Vec3 z = Vec3::Zero();
-    const Quat qi = Quat::Identity();
-    for(const joint& j : jt)
+    Eigen::Matrix3d cross(const Eigen::Vector3d& a)
     {
-        const int nb = (j.a>=0) ? 2 : 1;
-        int body[2] = {j.b, j.a};
-
-        for(int sb=0; sb<nb; ++sb)
-        {
-            const int s = body[sb];
-            const double epsx = 1.0e-6*std::max(el[s].l,1.0e-6);
-            const double epsr = 1.0e-6;
-            const double epsv = 1.0e-6;
-
-            for(int kind=0; kind<(cv!=0.0 ? 2 : 1); ++kind)      // 0: position, 1: velocity
-            for(int k=0; k<6; ++k)
-            {
-                Eigen::Matrix<double,12,1> col_d;
-                double eps = kind==0 ? (k<3 ? epsx : epsr) : epsv;
-                Eigen::Matrix<double,12,1> fp, fm;
-
-                for(int sign=-1; sign<=1; sign+=2)
-                {
-                    Vec3 c[2], v[2], w[2]; Quat q[2];
-                    for(int bb=0; bb<nb; ++bb)
-                    {
-                        const element& E = el[body[bb]];
-                        c[bb]=E.c; q[bb]=E.q; v[bb]=E.v; w[bb]=E.w;
-                    }
-                    Vec3 d = Vec3::Zero(); d(k%3) = sign*eps;
-                    if(kind==0) {if(k<3) c[sb] += d; else q[sb] = expq(d)*q[sb];}
-                    else        {if(k<3) v[sb] += d; else w[sb] += d;}
-
-                    Vec3 Fa,Ta,Fb,Tb;
-                    if(nb==2)
-                    joint_force(j,c[1],q[1],v[1],w[1],c[0],q[0],v[0],w[0],Fa,Ta,Fb,Tb);
-                    else
-                    joint_force(j,z,qi,z,z,c[0],q[0],v[0],w[0],Fa,Ta,Fb,Tb);
-
-                    Eigen::Matrix<double,12,1>& f = sign<0 ? fm : fp;
-                    f.segment<3>(0)=Fb; f.segment<3>(3)=Tb; f.segment<3>(6)=Fa; f.segment<3>(9)=Ta;
-                }
-                col_d = (fp-fm)/(2.0*eps);
-
-                const int colidx = 6*s + k;
-                for(int rb=0; rb<nb; ++rb)
-                {
-                    const int r = body[rb];
-                    for(int i=0; i<6; ++i)
-                    {
-                        double dfd = col_d(6*rb+i);
-                        if(dfd==0.0) continue;
-                        if(kind==0)
-                        {
-                            trip.emplace_back(6*r+i,colidx,cx*dfd);
-                            if(Ku) (*Ku)(6*r+i) += dfd*(*u)(colidx);
-                        }
-                        else
-                        trip.emplace_back(6*r+i,colidx,cv*dfd);
-                    }
-                }
-            }
-        }
+        Eigen::Matrix3d S;
+        S << 0.0,-a(2),a(1), a(2),0.0,-a(0), -a(1),a(0),0.0;
+        return S;
     }
 
+    // log(exp(eps) exp(th)) = th + J eps
+    Eigen::Matrix3d dlog(const Eigen::Vector3d& th)
+    {
+        const double a = th.norm();
+        const double c = a<1.0e-3 ? 1.0/12.0 + a*a/720.0 : (1.0 - 0.5*a/std::tan(0.5*a))/(a*a);
+        const Eigen::Matrix3d S = cross(th);
+        return Eigen::Matrix3d::Identity() - 0.5*S + c*S*S;
+    }
+}
+
+void rodtree::joint_derivatives(const joint& j, Mat12& Kx, Mat12& Kv) const
+{
+    const Mat3 I = Mat3::Identity();
+    const element& B = el[j.b];
+    const element* A = j.a>=0 ? &el[j.a] : nullptr;
+    Kx.setZero();
+    Kv.setZero();
+
+    // the state of joint_force
+    const Mat3 Ra = A ? A->q.toRotationMatrix() : I;
+    const Vec3 ra = A ? Vec3(Ra*j.pa) : Vec3::Zero();
+    const Vec3 rb = B.q*j.pb;
+    const Vec3 wa = A ? A->w : Vec3::Zero();
+    const Vec3 xa = A ? Vec3(A->c + ra) : j.pa;
+    const Vec3 va = A ? Vec3(A->v + wa.cross(ra)) : Vec3::Zero();
+    const Vec3 Fb = -j.k*(B.c + rb - xa + j.beta*(B.v + B.w.cross(rb) - va));
+    const Mat3 Xa = cross(ra), Xb = cross(rb);
+
+    // force: gap and its rate
+    Eigen::Matrix<double,3,12> Fx, Fv;
+    Fx.block<3,3>(0,0) = -j.k*I;
+    Fx.block<3,3>(0,3) = j.k*(Xb + j.beta*cross(B.w)*Xb);
+    Fx.block<3,3>(0,6) = j.k*I;
+    Fx.block<3,3>(0,9) = -j.k*(Xa + j.beta*cross(wa)*Xa);
+    const double kd = j.k*j.beta;
+    Fv.block<3,3>(0,0) = -kd*I;
+    Fv.block<3,3>(0,3) = kd*Xb;
+    Fv.block<3,3>(0,6) = kd*I;
+    Fv.block<3,3>(0,9) = -kd*Xa;
+
+    // torque of the rotation springs, Tw = -Ra K (th + beta wrel)
+    const Quat qrel = (A ? A->q.conjugate() : Quat::Identity())*B.q;
+    const Vec3 th = logq(qrel*j.qrel0.conjugate());
+    const Vec3 tp = j.qrel0*Vec3(0,0,1);
+    const Mat3 K = j.kb*(I - tp*tp.transpose()) + j.kt*tp*tp.transpose();
+    const Vec3 dw = B.w - wa;
+    const Vec3 Tw = -Ra*(K*(th + j.beta*(Ra.transpose()*dw)));
+    const Mat3 RK = Ra*K, C = RK*dlog(th)*Ra.transpose(), D = j.beta*RK*Ra.transpose();
+    const Mat3 Ca = C - D*cross(dw) - cross(Tw);
+
+    Kx.block<3,12>(0,0) = Fx;
+    Kv.block<3,12>(0,0) = Fv;
+    Kx.block<3,12>(3,0) = Xb*Fx;
+    Kv.block<3,12>(3,0) = Xb*Fv;
+    Kx.block<3,3>(3,3) += cross(Fb)*Xb - C;
+    Kx.block<3,3>(3,9) += Ca;
+    Kv.block<3,3>(3,3) -= D;
+    Kv.block<3,3>(3,9) += D;
+    if(!A) return;
+    Kx.block<3,12>(6,0) = -Fx;
+    Kv.block<3,12>(6,0) = -Fv;
+    Kx.block<3,12>(9,0) = -Xa*Fx;
+    Kv.block<3,12>(9,0) = -Xa*Fv;
+    Kx.block<3,3>(9,3) += C;
+    Kx.block<3,3>(9,9) -= cross(Fb)*Xa + Ca;
+    Kv.block<3,3>(9,3) += D;
+    Kv.block<3,3>(9,9) -= D;
+}
+
+// adds cx dF/dx + cv dF/dv of all joints to the system; optionally Ku += dF/dx u
+void rodtree::joint_jacobian(double cx, double cv, Eigen::VectorXd* Ku, const Eigen::VectorXd* u)
+{
+    Mat12 Kx, Kv;
+    for(const joint& j : jt)
+    {
+        joint_derivatives(j,Kx,Kv);
+        const Mat12 M = cx*Kx + cv*Kv;
+        const int nb = (j.a>=0) ? 2 : 1;
+        const int body[2] = {j.b, j.a};
+        for(int r=0; r<nb; ++r)
+        for(int c=0; c<nb; ++c)
+        {
+            add_block(body[r],body[c],M.block<6,6>(6*r,6*c));
+            if(Ku) Ku->segment<6>(6*body[r]) += Kx.block<6,6>(6*r,6*c)*u->segment<6>(6*body[c]);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,27 +1030,36 @@ bool rodtree::tree_topology()
     return tree_ok;
 }
 
-bool rodtree::tree_solve(Eigen::VectorXd& b)
+void rodtree::begin_system()
 {
-    // block Gaussian elimination on the element tree: every element couples only
-    // to its parent and children, so eliminating leaves first creates no fill-in
-    if(!tree_built) build_tree();
-    if(!tree_ok) return false;
-
+    blocks = linsolver==1 && tree_topology();
+    trip.clear();
+    if(!blocks) return;
     const int ne = nelem();
     Dm.assign(ne,Mat6::Zero());
     Up.assign(ne,Mat6::Zero());     // row e, column parent(e)
     Lp.assign(ne,Mat6::Zero());     // row parent(e), column e
+}
 
-    for(const Eigen::Triplet<double>& t : trip)
+void rodtree::add_block(int row, int col, const Mat6& M)
+{
+    if(!blocks)
     {
-        const int er = t.row()/6, ec = t.col()/6, ir = t.row()%6, ic = t.col()%6;
-        if(er==ec) Dm[er](ir,ic) += t.value();
-        else if(parent[er]==ec) Up[er](ir,ic) += t.value();
-        else if(parent[ec]==er) Lp[ec](ir,ic) += t.value();
-        else return false;
+        for(int r=0; r<6; ++r)
+        for(int c=0; c<6; ++c)
+        if(M(r,c)!=0.0)
+        trip.emplace_back(6*row+r,6*col+c,M(r,c));
     }
+    else if(row==col) Dm[row] += M;
+    else if(parent[row]==col) Up[row] += M;
+    else Lp[col] += M;              // the joints only connect parent and child
+}
 
+void rodtree::tree_solve(Eigen::VectorXd& b)
+{
+    // block Gaussian elimination on the element tree: every element couples only
+    // to its parent and children, so eliminating leaves first creates no fill-in
+    const int ne = nelem();
     luD.resize(ne);
 
     for(int e : order)
@@ -1052,15 +1084,16 @@ bool rodtree::tree_solve(Eigen::VectorXd& b)
     for(int e=0; e<ne; ++e)
     if(!b.segment<6>(6*e).allFinite())
     throw std::runtime_error("rodtree: tree block elimination failed (singular block)");
-
-    return true;
 }
 
 void rodtree::solve_system(int N, Eigen::VectorXd& b, bool reuse_pattern)
 {
-    // system from the triplet list, solution overwrites b
-    if(linsolver==1 && tree_solve(b))
-    return;
+    // solution overwrites b
+    if(blocks)
+    {
+        tree_solve(b);
+        return;
+    }
 
     Eigen::SparseMatrix<double> A(N,N);
     A.setFromTriplets(trip.begin(),trip.end());
@@ -1112,8 +1145,7 @@ void rodtree::step_quasistatic()
             r.segment<3>(6*e+3) = T[e];
         }
 
-        trip.clear();
-        trip.reserve(jt.size()*144 + ne*9);
+        begin_system();
         joint_jacobian(-1.0, 0.0, nullptr, nullptr);
 
         // orientation dependence of the fluid loads (drag direction, buoyancy is
@@ -1125,18 +1157,17 @@ void rodtree::step_quasistatic()
             const Quat q0 = E.q;
             const double eps = 1.0e-6;
             Mat3 Cd;
+            Mat6 M = Mat6::Zero();
             for(int k=0; k<3; ++k)
             {
                 Vec3 fp, fm, tq, d = Vec3::Zero();
                 d(k) = eps;
                 E.q = expq(d)*q0;  external_loads(e,fp,tq,Cd);
                 E.q = expq(-d)*q0; external_loads(e,fm,tq,Cd);
-                const Vec3 col_d = (fp - fm)/(2.0*eps);
-                for(int i=0; i<3; ++i)
-                if(col_d(i)!=0.0)
-                trip.emplace_back(6*e+i,6*e+3+k,-col_d(i));
+                M.block<3,1>(0,3+k) = -(fp - fm)/(2.0*eps);
             }
             E.q = q0;
+            add_block(e,e,M);
         }
 
         solve_system(N, r, false);           // du = K^-1 F

@@ -49,8 +49,8 @@ Architect: Hans Bihs
 // element mass matrix, buoyancy, gravity.  All fluid terms scale with the
 // submerged fraction chi supplied by the coupling.
 //
-// Time integration: linearly implicit Euler on the full tree (joint Jacobians
-// by central finite differences, drag linearised analytically) or symplectic
+// Time integration: linearly implicit Euler on the full tree (Jacobians of the
+// joints and of the drag analytic) or symplectic
 // Euler with automatic sub-cycling.  Linear solver: block elimination on the
 // tree (6x6 blocks, leaves first, no fill-in, O(n); the tree analogue of a
 // banded solve) or general sparse LU.
@@ -233,8 +233,15 @@ private:
     std::vector<Mat6> Dm, Up, Lp;
     std::vector<Eigen::PartialPivLU<Mat6> > luD;
     void build_tree();
-    bool tree_solve(Eigen::VectorXd& b);
+    // the system of 6x6 blocks: straight into the blocks of the tree, or triplets for the sparse solver
+    typedef Eigen::Matrix<double,12,12> Mat12;
+    bool blocks;
+    void begin_system();
+    void add_block(int row, int col, const Mat6& M);
+    void tree_solve(Eigen::VectorXd& b);
     void solve_system(int N, Eigen::VectorXd& b, bool reuse_pattern);
+    // dF/dx and dF/dv of a joint: rows (Fb, Tb, Fa, Ta), columns (cb, thb, ca, tha), rotations from the left
+    void joint_derivatives(const joint&, Mat12& Kx, Mat12& Kv) const;
     void joint_jacobian(double cx, double cv, Eigen::VectorXd* Ku, const Eigen::VectorXd* u);
     void step_quasistatic();
     void state_rigid();
