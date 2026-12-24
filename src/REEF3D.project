@@ -941,6 +941,7 @@
         <VirtualDirectory Name="Linear">
           <File Name="coral/linear/README.md"/>
           <File Name="coral/linear/coral_modes.h"/>
+          <File Name="coral/loadcase/coral_ns9415.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/README.md"/>
@@ -1007,6 +1008,9 @@
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
           <File Name="coral/panel/coral_panel_solver.h"/>
+          <File Name="coral/post/coral_extremes.h"/>
+          <File Name="coral/post/coral_fatigue.h"/>
+          <File Name="coral/post/coral_results.h"/>
           <File Name="coral/panel/coral_panel_quay.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
@@ -2765,6 +2769,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Linear">
           <File Name="coral/linear/coral_modes.cpp"/>
+          <File Name="coral/loadcase/coral_ns9415.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/coral_wind.cpp"/>
@@ -2831,6 +2836,9 @@
           <File Name="coral/panel/coral_panel_forward.cpp"/>
           <File Name="coral/panel/coral_panel_second.cpp"/>
           <File Name="coral/panel/coral_panel_solver.cpp"/>
+          <File Name="coral/post/coral_extremes.cpp"/>
+          <File Name="coral/post/coral_fatigue.cpp"/>
+          <File Name="coral/post/coral_results.cpp"/>
           <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
