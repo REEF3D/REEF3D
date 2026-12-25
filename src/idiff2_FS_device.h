@@ -155,6 +155,11 @@ public:
     cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
     long held_at(int c) const {return dev->view_base() + hoff[c];}
     long mask_gen() const {return maskgen;}   // counts the changes of the loops (their cells, lists and bytes)
+    // The direct forcing of solids and a bed that do not move, on the held velocities (cfk_force): u -= w u in the
+    // cells l of the three components (solid_forcing_cells, gen the state of the lists), and their ghost
+    // cells again. The largest force goes to p->fbmax (and a->maxF, G, H in the first steps) with flush().
+    // false: nothing done (the ghost cells are those of the host, or there is no room)
+    bool force(lexer*, fdm*, const std::vector<int>* const l[3], const double* const w[3], long gen);
     void held_ghost(lexer*, int c);
     void held_read(int c);
     void held_done();
@@ -253,6 +258,12 @@ private:
     bool ghosts(lexer*, ghostcell*, int c);
     void ghost_launch(lexer*, int c, int set, long off);
     bool sweeps_queued(lexer*, ghostcell*, int c, cfd_device *ldev, cfd_host_par &H, long db, long &oi, int &sweeps, std::string &err, bool &devfail);
+
+    // the direct forcing: n the cells, b their numbers in the bytes, t the weights and, capf after them, w u
+    ghost_place fm[3];
+    long capf[3] = {0,0,0}, fgen = -1, nbyte = 0;
+    fdm *fforced = nullptr;                        // the largest force of the held velocities is still on the device
+    void force_max();
 
     // the wall law
     ghost_place wm[3];

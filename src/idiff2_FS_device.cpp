@@ -374,6 +374,29 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
             }
         }
 
+        // the direct forcing of solids and the bed: the cells within their band (Hsolidface: X 41)
+        if(p->mpi_size==1 && (p->solidread>0 || p->toporead>0))
+        {
+            long nf = 0;
+
+            LOOP
+            {
+            const double band = -(p->X41+2.0)*MAX3(p->DXN[IP],p->DYN[JP],p->DZN[KP]);
+
+            if((p->solidread>0 && a->solid(i,j,k)<-band) || (p->toporead>0 && a->topo(i,j,k)<-band))
+            ++nf;
+            }
+
+            for(int d=0; d<3; ++d)
+            {
+            capf[d] = nf + 64;
+            fm[d].b = nb; nb += 4*capf[d];
+            fm[d].t = o;  o += 2*capf[d];
+            }
+        }
+
+        nbyte = nb;
+
         if(p->mpi_size==1)
         {
         oRS = o;
@@ -850,9 +873,112 @@ bool idiff2_FS_device::flush()
         mrest = true;
     }
 
+    force_max();
     held_done();
 
     return all;
+}
+
+bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3], const double* const w[3], long gen)
+{
+    if(dev==nullptr || failed || !device_ghosts())
+    return false;
+
+    if(fgen!=gen)
+    {
+        fgen = -1;
+
+        for(int c=0; c<3; ++c)
+        if(long(l[c]->size())>capf[c])
+        {
+            static bool said = false;
+            if(!said && p->mpirank==0)
+            cout<<"N 60 "<<p->N60<<": the direct forcing of the solids stays on the host (more cells than the band of the level sets has)"<<endl;
+            said = true;
+
+            return false;
+        }
+
+        std::vector<double> v;
+
+        for(int c=0; c<3; ++c)
+        {
+            const std::vector<int> &q = *l[c];
+            fm[c].n = long(q.size());
+
+            v.resize(q.size());
+            for(size_t m=0; m<q.size(); ++m)
+            v[m] = w[c][q[m]];
+
+            // (the numbers first: sending waits for the kernels in the queue)
+            if(fm[c].n>0)
+            dev->put(fm[c].t,v.data(),fm[c].n);
+
+            unsigned char *b = dev->bytes() + fm[c].b;
+            for(size_t m=0; m<q.size(); ++m)
+            for(int r=0; r<4; ++r)
+            b[4*m+r] = (unsigned char)((q[m]>>(8*r))&255);
+        }
+
+        fgen = gen;
+
+        static bool said = false;
+        if(!said && p->mpirank==0)
+        cout<<"N 60 "<<p->N60<<": the direct forcing of the solids on the device, "<<fm[0].n<<" + "<<fm[1].n<<" + "<<fm[2].n<<" cells"<<endl;
+        said = true;
+    }
+
+    const long db = dev->view_base();
+
+    for(int c=0; c<3; ++c)
+    if(fm[c].n>0)
+    {
+        cfd_host_par H;
+        H.pi=PI;
+        H.ni=int(fm[c].n);
+        H.aU=int(db+hoff[c]);
+        H.aX0=int(db+fm[c].t);
+        H.aYO=int(db+fm[c].t+capf[c]);
+        H.bM=int(dev->view_bytes()+fm[c].b);
+
+        dev->root()->launch(CFK_force,H);
+
+        ghost_launch(p,c,0,hoff[c]);
+    }
+
+    fforced = a;
+
+    return true;
+}
+
+// the largest force |w u|/dt of force() for the time step, as momentum_forcing_start takes it on the host
+void idiff2_FS_device::force_max()
+{
+    if(fforced==nullptr)
+    return;
+
+    std::vector<double> r;
+    double *mx[3] = {&fforced->maxF, &fforced->maxG, &fforced->maxH};
+
+    for(int c=0; c<3; ++c)
+    if(fm[c].n>0)
+    {
+        r.resize(size_t(fm[c].n));
+        dev->get(fm[c].t+capf[c],r.data(),fm[c].n);
+
+        double m = 0.0;
+        for(const double x : r)
+        m = MAX(m,fabs(x));
+
+        m /= hp->dt;
+
+        if(hp->count<10)
+        *mx[c] = MAX(m,*mx[c]);
+
+        hp->fbmax = MAX(m,hp->fbmax);
+    }
+
+    fforced = nullptr;
 }
 
 void idiff2_FS_device::flush_held()
@@ -1147,7 +1273,7 @@ bool idiff2_FS_device::ghosts(lexer *p, ghostcell *pgc, int c)
 
     if(!on || capg[c]<=0 || dev==nullptr || dev->root()==dev || !cfd_device::nowait()
        || dev->view_base()+oRS+long(PLAN)*p->knox*p->knoy>=long(INT_MAX)
-       || dev->view_bytes()+wm[2].b+6*capw[2]>=long(INT_MAX))
+       || dev->view_bytes()+nbyte>=long(INT_MAX))
     return false;
 
     const int cnt = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);

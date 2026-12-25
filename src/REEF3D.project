@@ -259,6 +259,7 @@
           <File Name="pjm_corr.h"/>
           <File Name="pjm_corr_device.h"/>
           <File Name="solid_closed.h"/>
+          <File Name="solid_forcing_cells.h"/>
           <File Name="forcing_share.h"/>
           <File Name="solid_aperture.h"/>
           <VirtualDirectory Name="Reference">

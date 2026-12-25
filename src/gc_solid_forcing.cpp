@@ -24,6 +24,7 @@ Authors: Hans Bihs, Tobias Martin, Ahmet Soydan
 #include"lexer.h"
 #include"fdm.h"
 #include"forcing_share.h"
+#include"solid_forcing_cells.h"
 #include<vector>
 #include<cstring>
 #include<cstdlib>
@@ -39,6 +40,7 @@ struct solid_forcing_keep
     const fdm *owner = nullptr;
     std::vector<double> solid, topo, h1, h2, h3, h4, h5, w1, w2, w3;
     std::vector<int> l1, l2, l3;
+    long gen = 0;           // counts the changes of l1 .. l3, w1 .. w3
 
     solid_forcing_keep()
     {
@@ -50,21 +52,40 @@ struct solid_forcing_keep
 solid_forcing_keep sfc;
 }
 
-// The call that would follow adds no force, writes no field and reads no velocity: the level sets of
-// the solids and the bed and the Heaviside fields are those of the last call (as tested there), and no
-// cell has a weight of the forcing (no solid and no bed in the grid)
-bool ghostcell::solid_forcing_idle(lexer *p, fdm *a)
+namespace
 {
-    const long ncell = long(p->imax)*p->jmax*p->kmax;
+// the call that would follow writes no field: the level sets of the solids and the bed and the Heaviside
+// fields are those of the last call (as tested there)
+bool solid_forcing_kept(const lexer *p, const fdm *a, long ncell)
+{
     const size_t nb = size_t(ncell)*sizeof(double);
-    const bool cache = sfc.on && p->G1==0 && p->amr_patch==0 && (do_comms || p->mpi_size==1);
 
-    return cache && sfc.valid && sfc.fin && sfc.owner==a && long(sfc.solid.size())==ncell
-        && sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty()
+    return sfc.on && p->G1==0 && p->amr_patch==0 && sfc.valid && sfc.fin && sfc.owner==a && long(sfc.solid.size())==ncell
         && memcmp(sfc.solid.data(),a->solid.V,nb)==0 && memcmp(sfc.topo.data(),a->topo.V,nb)==0
         && memcmp(sfc.h1.data(),a->fbh1.V,nb)==0 && memcmp(sfc.h2.data(),a->fbh2.V,nb)==0
         && memcmp(sfc.h3.data(),a->fbh3.V,nb)==0 && memcmp(sfc.h4.data(),a->fbh4.V,nb)==0
         && memcmp(sfc.h5.data(),a->fbh5.V,nb)==0;
+}
+}
+
+// The call that would follow adds no force, writes no field and reads no velocity: no cell has a weight of
+// the forcing (no solid and no bed in the grid)
+bool ghostcell::solid_forcing_idle(lexer *p, fdm *a)
+{
+    return (do_comms || p->mpi_size==1) && sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty()
+        && solid_forcing_kept(p,a,long(p->imax)*p->jmax*p->kmax);
+}
+
+bool solid_forcing_cells(lexer *p, fdm *a, const std::vector<int>* (&l)[3], const double* (&w)[3], long &gen)
+{
+    if(p->mpi_size>1 || (sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty())
+       || !solid_forcing_kept(p,a,long(p->imax)*p->jmax*p->kmax))
+    return false;
+
+    l[0] = &sfc.l1; l[1] = &sfc.l2; l[2] = &sfc.l3;
+    w[0] = sfc.w1.data(); w[1] = sfc.w2.data(); w[2] = sfc.w3.data();
+    gen = sfc.gen;
+    return true;
 }
 
 void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field &vvel, field& wvel,
@@ -485,6 +506,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
 
         sfc.owner = a;
         sfc.valid = true;
+        ++sfc.gen;
     }
 
     start1(p,a->fbh1,10);

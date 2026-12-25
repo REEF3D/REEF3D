@@ -129,6 +129,8 @@ Architect: Hans Bihs
 //                 stride, the bits of the ghost cells to set and the weights of the type (16 numbers from aX0)
 //    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |u| u/den with u at aU
 //                 and den = u+^2 times the size of the cell from the type (one number from aX0)
+//    cfk_force    one cell of a list (four bytes per cell at bM): the direct forcing of a solid that does not move,
+//                 r = w u and u -= r in the field aU with the weights from aX0; r into the list aYO
 //    cfk_rsum     one column: the sum of aOUT over its cells into the slice aF (the residual of a sweep)
 //
 //  The spacings come from the host in double, one array of differences of the
@@ -1392,6 +1394,16 @@ CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     F[P.aYO + q] = F[P.aYO + q] - P.dtu*(((u<0 ? -u : u)*u)/den);
 }
 
+CFK_INL void cfk_force(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int o = P.bM + 4*g;
+    const int q = P.aU + B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
+    const sfr r = F[P.aX0 + g]*F[q];
+
+    F[P.aYO + g] = r;
+    F[q] = F[q] - r;
+}
+
 CFK_INL void cfk_rsum(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int j = g%P.knoy;
@@ -1410,7 +1422,7 @@ CFK_INL void cfk_rsum(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax) X(gface) X(gwall) X(rsum)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(rsum)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1488,7 +1500,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     if(kernel==CFK_gslope || kernel==CFK_grho || kernel==CFK_grslope)
     return long(H.ni)*H.nj*H.nk;
 
-    if(kernel==CFK_gface || kernel==CFK_gwall)
+    if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force)
     return long(H.ni);
 
     if(kernel==CFK_rsum)
@@ -1517,6 +1529,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_vrelax: for(long g=g0;g<g1;++g) cfk_vrelax(P,int(g),F,B); break;                \
     case CFK_gface:  for(long g=g0;g<g1;++g) cfk_gface(P,int(g),F,B); break;                 \
     case CFK_gwall:  for(long g=g0;g<g1;++g) cfk_gwall(P,int(g),F,B); break;                 \
+    case CFK_force:  for(long g=g0;g<g1;++g) cfk_force(P,int(g),F,B); break;                 \
     case CFK_rsum:   for(long g=g0;g<g1;++g) cfk_rsum(P,int(g),F,B); break;                  \
     default: break;                                                                          \
     }                                                                                        \

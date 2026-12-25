@@ -708,9 +708,13 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 
     if(hd!=nullptr)
     {
-        quiet_pre = quiet(p,a,pgc,p6dof,pfsi) ? 1 : 0;
+        // solids and a bed that do not move force the velocities where they are (idiff2_FS_device::force;
+        // REEF3D_CFD_DEVICE_FORCING=0: on the host, and nothing is held)
+        static const bool fon = [](){const char *e=getenv("REEF3D_CFD_DEVICE_FORCING"); return !(e!=nullptr && e[0]=='0');}();
 
-        if(quiet_pre!=1)
+        quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
+
+        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
         hd = nullptr;
     }
 

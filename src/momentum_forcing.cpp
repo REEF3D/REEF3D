@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include<algorithm>
 #include"6DOF.h"
 #include"idiff2_FS_device.h"
+#include"solid_forcing_cells.h"
 #include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -51,14 +52,31 @@ momentum_forcing::~momentum_forcing()
     delete pfem;
 }
 
-bool momentum_forcing::quiet(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+// no body, mooring, net or fish (momentum_sink), no structure, rod tree or FEM solid, no DEM and no particle sediment
+static bool forcing_no_bodies(lexer *p, sixdof *p6dof, dem *pdem, bool sed)
 {
     static const bool on = [](){const char *e=getenv("REEF3D_FORCING_QUIET"); return !(e!=nullptr && e[0]=='0');}();
 
     return on && dynamic_cast<sixdof_void*>(p6dof)!=nullptr && p->X310==0 && p->X320==0 && p->X340==0
         && p->Z10==0 && p->Z20==0 && p->Z30==0 && !momentum_sink::any()
-        && (pdem==nullptr || dynamic_cast<dem_void*>(pdem)!=nullptr) && psed==nullptr && !amr_psed
-        && pgc->solid_forcing_idle(p,a);
+        && (pdem==nullptr || dynamic_cast<dem_void*>(pdem)!=nullptr) && !sed;
+}
+
+bool momentum_forcing::quiet(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+{
+    return forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed) && pgc->solid_forcing_idle(p,a);
+}
+
+int momentum_forcing::forcing_state(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+{
+    if(!forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed))
+    return FORCES;
+
+    // (each of the two compares the fields only where its lists are empty or not)
+    if(solid_forcing_cells(p,a,scell,sweight,sgen))
+    return STATIC;
+
+    return pgc->solid_forcing_idle(p,a) ? QUIET : FORCES;
 }
 
 void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, sixdof* p6dof, fsi* pfsi,
@@ -83,10 +101,24 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
          
         // nothing forces (REEF3D_FORCING_QUIET=0: the loops as before): the forces stay 0, the
         // velocities are not touched
-        const bool idle = (quiet_pre>=0) ? (quiet_pre==1) : quiet(p,a,pgc,p6dof,pfsi);
+        const bool idle = (quiet_pre>=0) ? (quiet_pre==QUIET) : quiet(p,a,pgc,p6dof,pfsi);
+
+        // solids and a bed that do not move, and the velocities on the device: forced there. Where the device
+        // cannot, the velocities come to the host first
+        bool fdev = false;
+
+        if(quiet_pre==STATIC)
+        if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+        {
+        fdev = hd->force(p,a,scell,sweight,sgen);
+
+        if(!fdev)
+        hd->flush();
+        }
+
         quiet_pre = -1;
 
-        if(!idle)
+        if(!idle && !fdev)
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
         lap(1);
         
@@ -119,7 +151,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         }
         lap(2);
  
-        if(!idle)
+        if(!idle && !fdev)
         {
         ULOOP
         {
@@ -183,6 +215,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     // sets the ghost cells of the stage velocities before the forcing, so the outflow/wall ghost
     // cells inside solids and the bed would keep the unforced values for the projection
     // (D 22 2 with topo: unstable at the outflow); refresh them from the forced interior
+    // (forced on the device: idiff2_FS_device::force has set them there)
     // Nothing forced and the flags as before, velocities the diffusion holds on the device: it set these ghost
     // cells last, from the values that are still there
     // (new flags: the host sets them, from the velocities of the host)
@@ -191,7 +224,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     if(hd->device_ghosts())
     hd->flush();
 
-    if(!idle || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
+    if((!idle && !fdev) || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
     {
     pgc->start1(p,u,gcval_u);
     pgc->start2(p,v,gcval_v);
