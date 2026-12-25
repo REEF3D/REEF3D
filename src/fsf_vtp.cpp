@@ -26,15 +26,10 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"ioflow.h"
-#include<sys/stat.h>
-#include<sys/types.h>
+#include"lagoon_store.h"
 
 fsf_vtp::fsf_vtp(lexer* p, fdm *a, ghostcell *pgc):vertice(p),nodeflag(p),eta(p),interfac(1.6),zero(0.0)
 {
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_CFD_FSF",0777);
-	
 	fsfprintcount=0;
 
     if(p->F80==4)
@@ -53,7 +48,11 @@ void fsf_vtp::start(lexer *p, fdm *a, ghostcell *pgc)
 	triangulation(p,a,pgc,ls);
 	reconstruct(p,a,ls);
 	
-	print(p,a);
+    const int num = p->P15==2 ? p->count : fsfprintcount;
+
+    // P 18: in the LAGOON store; P 18 1: instead of the .vtp files
+    if(!(store(p,a,pgc,num) && p->P18==1))
+	print(p,a,num);
 	++fsfprintcount;
 	
 	finalize(p,a);
