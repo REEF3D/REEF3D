@@ -137,6 +137,7 @@ public:
     void update_sflow(lexer*,fdm2D*,ghostcell*,ioflow*) override final;
     void sediment_algorithm_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, slice&, slice&);
     void prep_sflow(lexer*, fdm2D*, ghostcell*,slice&,slice&);
+    void froude(lexer*,fdm_nhf*,fdm2D*);
     void fill_PQ_sflow(lexer*,fdm2D*,ghostcell*,slice&,slice&);
     void active_sflow(lexer*, fdm2D*, ghostcell*);
     void active_ini_sflow(lexer*, fdm2D*, ghostcell*);

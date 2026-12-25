@@ -68,6 +68,10 @@ double& sediment_exner::amr_field(sediment_fdm *s, int n, int ii, int jj)
     return qsn(ii,jj);
     if(n==7)
     return qbn(ii,jj);
+    if(n==8)
+    return fr1(ii,jj);
+    if(n==9)
+    return fr2(ii,jj);
     return s->qb(ii,jj);
 }
 
@@ -182,12 +186,12 @@ void sediment_exner::amr_flux(lexer *p, ghostcell *pgc, sediment_fdm *s, slice &
     // the faces of the cells of the grid: i-faces i = -1 .. knox-1, j-faces j = -1 .. knoy-1
     for(int ii=-1; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
-    Fx(ii,jj) = flux(1,ii,jj,ii+1,jj,sign_i(ii,jj)) + bend_flux(p,s,1,ii,jj);
+    Fx(ii,jj) = flux(1,ii,jj,ii+1,jj,sign_i(ii,jj)) + bend_flux(p,s,1,ii,jj) + fast_flux(p,s,1,ii,jj);
 
     if(p->j_dir==1)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=-1; jj<p->knoy; ++jj)
-    Fy(ii,jj) = flux(2,ii,jj,ii,jj+1,sign_j(ii,jj)) + bend_flux(p,s,2,ii,jj);
+    Fy(ii,jj) = flux(2,ii,jj,ii,jj+1,sign_j(ii,jj)) + bend_flux(p,s,2,ii,jj) + fast_flux(p,s,2,ii,jj);
 }
 
 double sediment_exner::amr_vz(lexer *p, ghostcell *pgc, sediment_fdm *s, slice &Fx, slice &Fy, slice *mask)

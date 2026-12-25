@@ -84,6 +84,7 @@ public:
     slice4 dryd;    // NHFLOW: suspended sediment volume per area of columns that fell dry, deposited at the next bed update
     
     slice4 waterlevel;
+    slice4 frx,fry;     // Froude number of the depth-averaged flow, vector (U,V)/sqrt(g h) (SFLOW, NHFLOW; CFD 0)
     slice4 guard;
     slice4 MOB,tau_i;
     slice4 tau_x,tau_y;   // signed components of tau_eff (output only, NHFLOW)

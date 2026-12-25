@@ -47,24 +47,38 @@ Author: Hans Bihs
 // the two grids of a face compute the same flux
 void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
+    // the cells whose bed is held and the Froude number of the flow (fast_flux)
+    if(p->S86>0 || p->S32==1)
+    {
+        SLICEBASELOOP
+        bg(i,j) = fr1(i,j) = fr2(i,j) = 0.0;
+
+        SLICELOOP4
+        {
+        bg(i,j) = (s->guard(i,j)>0.0) ? 1.0 : 0.0;
+        fr1(i,j) = s->frx(i,j);
+        fr2(i,j) = s->fry(i,j);
+        }
+
+        pgc->gcsl_start4(p,bg,1);
+        pgc->gcsl_start4(p,fr1,1);
+        pgc->gcsl_start4(p,fr2,1);
+    }
+
     if(p->S86>0)
     {
         // the bed of the slope flux and the cells whose bed is held (the inflow guard S 78): the cells around
         // a grid of the mesh refinement take them from their source (their flow bed can lag behind after a
         // regrid, their own guard does not apply)
         SLICEBASELOOP
-        bK(i,j) = bz(i,j) = bg(i,j) = 0.0;
+        bK(i,j) = bz(i,j) = 0.0;
 
         SLICELOOP4
-        {
         bz(i,j) = s->bedzh(i,j);
-        bg(i,j) = (s->guard(i,j)>0.0) ? 1.0 : 0.0;
-        }
 
         bend_K(p,pgc,s);
 
         pgc->gcsl_start4(p,bz,1);
-        pgc->gcsl_start4(p,bg,1);
     }
 
     if(p->S95>0)
@@ -283,14 +297,61 @@ double sediment_exner::bend_flux(lexer *p, sediment_fdm *s, int dir, int ii, int
     return -0.5*(bK(ii,jj) + bK(ia,ja))*(bz(ia,ja) - bz(ii,jj))/dn;
 }
 
-// the divergence of the slope fluxes of cell (ii,jj)
-double sediment_exner::bend_div(lexer *p, sediment_fdm *s, int ii, int jj)
+// Supercritical flow and the upwind fluxes (S 32 1). A bed wave runs with c = S35/(1-n) dqb/dz: over a hump
+// subcritical flow accelerates and the bed runs downstream, supercritical flow decelerates and the bed runs
+// upstream (antidunes). S 32 1 takes the bed load of a face from the cell the flow comes from, which is the
+// downwind side of the bed where the flow is supercritical: the scheme amplifies there, a hump of 4 mm on a bed
+// slope of 3 % (Froude number 1.5, S 85 0) became waves of +-40 mm with the length of a few cells. Where the
+// Froude number of the flow normal to the face is above 1 in both cells, the face takes the bed load of the
+// downstream cell:
+//     F = F_upwind + w (|q_R| - |q_L|),  q the bed load of a cell normal to the face, w = 0 at Fr <= 1, 1 at 1.1
+// The flux of a face is one value for its two cells: conservative. Not where one of the cells has no bed load (dry,
+// at rest, on the rigid bed: a cell gives only what its own bed load carries), not at a held bed (S 78) and not at
+// the edges of the domain. The central and WENO fluxes (S 32 2, 4) need no change.
+double sediment_exner::fast_flux(lexer *p, sediment_fdm *s, int dir, int ii, int jj)
 {
-    if(p->S86==0)
+    if(p->S32!=1)
     return 0.0;
 
-    const double fx2 = bend_flux(p,s,1,ii,jj), fx1 = bend_flux(p,s,1,ii-1,jj);
-    const double fy2 = bend_flux(p,s,2,ii,jj), fy1 = bend_flux(p,s,2,ii,jj-1);
+    const int ia = ii + (dir==1?1:0);
+    const int ja = jj + (dir==2?1:0);
+
+    if(dir==2 && !(p->j_dir==1 && p->gknoy>1))
+    return 0.0;
+
+    const double qL = s->qb(ii,jj), qR = s->qb(ia,ja);
+
+    if(qL<=0.0 || qR<=0.0)
+    return 0.0;
+
+    double nx = (dir==1) ? 1.0 : 0.0, ny = (dir==2) ? 1.0 : 0.0, len;
+
+    if(p->geo_curv==1)
+    sediment_curv::normal(p,dir,ii,jj,nx,ny,len);
+
+    const double fL = fr1(ii,jj)*nx + fr2(ii,jj)*ny;
+    const double fR = fr1(ia,ja)*nx + fr2(ia,ja)*ny;
+
+    if(fL*fR<=0.0 || MIN(fabs(fL),fabs(fR))<=1.0)
+    return 0.0;
+
+    if(!bend_open(p,ii,jj) || !bend_open(p,ia,ja) || bg(ii,jj)<0.5 || bg(ia,ja)<0.5)
+    return 0.0;
+
+    const double w = MIN(10.0*(MIN(fabs(fL),fabs(fR))-1.0),1.0);
+
+    return w*(qR*fabs(fR)/sqrt(fr1(ia,ja)*fr1(ia,ja) + fr2(ia,ja)*fr2(ia,ja))
+            - qL*fabs(fL)/sqrt(fr1(ii,jj)*fr1(ii,jj) + fr2(ii,jj)*fr2(ii,jj)));
+}
+
+// the divergence of the slope fluxes and the fluxes of supercritical flow of cell (ii,jj)
+double sediment_exner::bend_div(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    if(p->S86==0 && p->S32!=1)
+    return 0.0;
+
+    const double fx2 = bend_flux(p,s,1,ii,jj) + fast_flux(p,s,1,ii,jj), fx1 = bend_flux(p,s,1,ii-1,jj) + fast_flux(p,s,1,ii-1,jj);
+    const double fy2 = bend_flux(p,s,2,ii,jj) + fast_flux(p,s,2,ii,jj), fy1 = bend_flux(p,s,2,ii,jj-1) + fast_flux(p,s,2,ii,jj-1);
 
     if(p->geo_curv==1)
     {

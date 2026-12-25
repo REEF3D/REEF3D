@@ -68,12 +68,13 @@ public:
     // the cell fields of the Exner step that the cells around the grids take from their sources: qb, and
     // the bend fields qb/f(theta) (S 86), tan(delta) (S 95), the bed of the slope flux and its open flag
     // (P7) and the lagged fields the upwind relaxation of a grid starts from at its edges: the spiral-flow
-    // intensity (S 95 2), the suspended load (S 64) and (P8a) the non-equilibrium bed load (S 33)
-    static const int amr_nfield = 8;
+    // intensity (S 95 2), the suspended load (S 64) and (P8a) the non-equilibrium bed load (S 33), and the Froude
+    // number of the flow (fast_flux)
+    static const int amr_nfield = 10;
     double& amr_field(sediment_fdm*, int n, int ii, int jj);
     // S 98: the intensity of the spiral flow (S 95 1: h |U| K_c, S 95 2: the lagged one), m/s
     double spiral_I(lexer*, int, int);
-    slice4& bend_slice(int n) { return (n==1) ? bK : (n==2 ? btd : (n==3 ? bz : (n==4 ? bg : (n==5 ? Isp : (n==6 ? qsn : qbn))))); }
+    slice4& bend_slice(int n) { return (n==1) ? bK : (n==2 ? btd : (n==3 ? bz : (n==4 ? bg : (n==5 ? Isp : (n==6 ? qsn : (n==7 ? qbn : (n==8 ? fr1 : fr2))))))); }
     void amr_flux(lexer*, ghostcell*, sediment_fdm*, slice&, slice&);
     double amr_vz(lexer*, ghostcell*, sediment_fdm*, slice&, slice&, slice*);
     double amr_vzmax(lexer*, sediment_fdm*, slice*);
@@ -113,6 +114,9 @@ private:
     void bend_prep(lexer*,ghostcell*,sediment_fdm*);
     double bend_flux(lexer*,sediment_fdm*,int,int,int);
     double bend_div(lexer*,sediment_fdm*,int,int);
+    // supercritical flow (S 32 1): the upwind side of the bed is the downstream cell (sediment_exner_bend.cpp)
+    double fast_flux(lexer*,sediment_fdm*,int,int,int);
+    slice4 fr1,fr2;
     bool bend_open(lexer*,int,int);
     double bend_td(lexer*,int,int,int);
     static double bend_turn(double un, double ut, double mag, double td);
