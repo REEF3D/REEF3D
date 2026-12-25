@@ -2723,6 +2723,7 @@
           <File Name="fnpf_device_theta.cpp"/>
           <File Name="fnpf_device_metal.cpp"/>
           <File Name="fnpf_rk.cpp"/>
+        <File Name="fnpf_rk_lid.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FDM">
           <File Name="fnpf_prof.cpp"/>

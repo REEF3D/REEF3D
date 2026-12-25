@@ -105,6 +105,8 @@ public:
     // lidt: the time of the stage in the step, 0 .. 1 (fnpf_rk::stage_tendency)
     double *lidp = nullptr, *lidq = nullptr;
     double lidt = 0.0;
+    // the covered part of each column, with ghost cells (fnpf_rk::lid_short)
+    slice4 *lidw = nullptr;
     
     // the 3D velocities for an output (volume, regression dump) when they are not stored: made from
     // Fi as the last velocity update made them (vel_state 0 none: zero, 1 velcalc_sig, 2 velcalc_sig
