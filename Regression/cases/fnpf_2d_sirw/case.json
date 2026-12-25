@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_dirichlet_awa",
+ "ctrl_set": {
+  "B 98": "8",
+  "B 99": "8"
+ },
+ "steps": 600,
+ "description": "FNPF SIRW absorption at the wavemaker and the beach (B 98 8, B 99 8): the reflected and the outgoing wave from two gauges each in the tank. The CPU run of the device case.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "awa"
+ ],
+ "covers": [
+  "arc_sirw in FNPF: dirichlet_wavegen_fnpf, active_beach_fnpf"
+ ],
+ "architect": "Hans Bihs"
+}

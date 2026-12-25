@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "B 98": "4",
+  "B 99": "3"
+ },
+ "steps": 400,
+ "description": "the floating box of fnpf_2d_6dof_box between the inflow face with active absorption (B 98 4) and the active beach (B 99 3) instead of the relaxation zones: a wave tank. The CPU run of the device case.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "awa"
+ ],
+ "covers": [
+  "resolved bodies (X 10) with the faces of B 98 4 and B 99 3: Uin 0 in the psi solves"
+ ],
+ "architect": "Hans Bihs"
+}

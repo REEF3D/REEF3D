@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_moored_box_faces_n60_2",
+ "env": {
+  "REEF3D_FNPF_DEVICE_STEPFILL": "0"
+ },
+ "same_as": "fnpf_3d_moored_box_faces_n60_2",
+ "same_as_rtol": 0.0,
+ "description": "fnpf_3d_moored_box_faces_n60_2 without the fields of every step for the regression dump (REEF3D_FNPF_DEVICE_STEPFILL=0): the host keeps the state of the body in its band only; the same final state and outputs, bit for bit.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "device",
+  "awa"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): the band of the body with the faces of B 98 4 and B 99 3"
+ ],
+ "architect": "Hans Bihs"
+}

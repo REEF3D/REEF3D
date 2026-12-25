@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_moored_box_faces",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_moored_box_faces",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_3d_moored_box_faces on the reference device in single precision with the state in double-float (N 60 2): the solves on the device, the faces and the body on the host (patch FNPF_device/0047).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "awa",
+  "device"
+ ],
+ "covers": [
+  "FNPF device (N 60 2): resolved bodies with the inflow face and the active beach"
+ ],
+ "architect": "Hans Bihs"
+}

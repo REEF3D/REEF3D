@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_sirw",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_2d_sirw",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_sirw on the reference device in single precision with the state in double-float (N 60 2): the active beach at x+ (the gauges of SIRW, B 98 8 and B 99 8), its velocity on the host in every stage, its rows and ghost nodes on the device (patch FNPF_device/0046).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "waves",
+  "awa"
+ ],
+ "covers": [
+  "FNPF device: the active beach, the gauges of SIRW, B 98 8 and B 99 8"
+ ],
+ "architect": "Hans Bihs"
+}
