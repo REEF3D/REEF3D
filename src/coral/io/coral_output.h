@@ -62,6 +62,7 @@ namespace coral
 
     // the names of all columns after t (bodies, then the loads' channels) and whether a name is selected by only
     void column_names(const model&, std::vector<std::string>&);
+    void column_values(const model&, double t, std::vector<double>&);       // the values of column_names, appended
     bool column_selected(const std::string &name, const std::vector<std::string> &only);
 
     class channel_statistics

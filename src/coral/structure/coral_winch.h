@@ -98,6 +98,8 @@ namespace coral
         double tension(const model&, double t) const;
         bool broken() const {return broken_;}
         double compensated() const {return xc_;}        // wire paid out by the compensator
+        // a hoisting speed set while the model runs (> 0 shortens the wire), on top of the schedule
+        void set_live_speed(double v) {live_ = v;}
 
     private:
         double stiffness(double Lu) const;
@@ -115,6 +117,7 @@ namespace coral
         double s_ = 0.0, rate_ = 0.0, t_ = 0.0, vf_ = 0.0;      // s and its rate at the last step's end t_; filtered velocity
         double xc_ = 0.0, rc_ = 0.0;                            // the compensator's wire and its rate (stroke, centre)
         std::deque<std::pair<double,double>> past_;             // time and filtered velocity (delay)
+        double live_ = 0.0;
         bool filter_on_ = false;
         bool static_ = false;
         bool broken_ = false;

@@ -28,6 +28,8 @@ Architect: Hans Bihs
 //                                            (fluid_coupling record), output in this folder
 //   CORAL <site file> ns9415 <folder> [evaluate]     the load cases of a fish farm after NS 9415
 //                                            (loadcase/coral_ns9415.h): written to the folder, evaluated after their runs
+//   CORAL <input file> fmu <name.fmu>        the case as an FMU for co-simulation, FMI 2.0 (io/coral_fmu_export.h)
+//   CORAL <input file> live <measurements|->  the model beside measurements, unknowns estimated (io/coral_live.h)
 //   CORAL <results> post <channel> [from <t>] [m <m>] [n_eq <n>] [blocks <n>] [curve <name> <size>]
 //                                            extremes and fatigue of the channels (a name with * and ?) of a run
 //   CORAL <table> fatigue <share> [<table> <share> ...]     the fatigue life of cables over several sea states: the tables
@@ -44,6 +46,8 @@ Architect: Hans Bihs
 #include"coral/linear/coral_modes.h"
 #include"coral/io/coral_modes_out.h"
 #include"coral/io/coral_coupling.h"
+#include"coral/io/coral_fmu_export.h"
+#include"coral/io/coral_live.h"
 #include"coral/loadcase/coral_ns9415.h"
 #include"coral/post/coral_extremes.h"
 #include"coral/post/coral_fatigue.h"
@@ -83,6 +87,23 @@ int main(int argc, char **argv)
             const ns9415 lc(file);
             if(argc > 4 && std::string(argv[4]) == "evaluate") lc.evaluate(argv[3], std::cout);
             else lc.generate(argv[3], std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "fmu")
+        {
+            write_fmu(file, argv[3], argv[0], std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "live")
+        {
+            const std::string f = argv[3];
+            std::ifstream s;
+            if(f != "-")
+            {
+                s.open(f);
+                if(!s) throw std::runtime_error("live: cannot open " + f);
+            }
+            run_live(file, f == "-" ? std::cin : s, "", std::cout);
             return 0;
         }
         if(argc > 3 && std::string(argv[2]) == "fatigue")

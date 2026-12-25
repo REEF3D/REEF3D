@@ -52,8 +52,8 @@ void net_system::haul(double t, double dt)
     for(size_t k=0; k<part_.size(); ++k)
     {
         const part_t &q = part_[k];
-        if(q.haul.empty()) continue;
-        double d = 0.0;
+        if(q.haul.empty() && q.haul_live == 0.0) continue;
+        double d = q.haul_live*dt;
         for(const auto &h : q.haul) d += h.v*std::max(0.0, std::min(t + dt, h.t1) - std::max(t, h.t0));
         if(d == 0.0) continue;
         const double L = rope_length((int)k);

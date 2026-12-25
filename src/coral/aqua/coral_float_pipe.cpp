@@ -88,7 +88,8 @@ const float_pipe::water_t &float_pipe::water(double t) const
         std::vector<double> pr(n);
         waves_->sample(this, 0, xc_.data(), (int)n, t, w.u.data(), w.a.data(), pr.data(), w.eta.data());
     }
-    for(Vec3 &u : w.u) u += r*current_;
+    const Vec3 uc = r*current_ + (live_ ? *live_ : Vec3(Vec3::Zero()));
+    for(Vec3 &u : w.u) u += uc;
     if(wind_)
     {
         w.w.resize(n);

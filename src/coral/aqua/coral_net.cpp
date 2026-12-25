@@ -97,6 +97,7 @@ Vec3 net_system::current_at(double z, double t) const
     }
     if(ramp_ > 0.0 && t < ramp_)
         u *= 0.5*(1.0 - std::cos(M_PI*std::max(t, 0.0)/ramp_));
+    if(live_) u += *live_;
     return u;
 }
 
@@ -391,6 +392,7 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
         screen_props s = nprop_[p.prop].screen;
         s.Sn = Sn_[k];
         s.d = df_[k];
+        s.Cd_scale *= part_[p.part].drag;
         const bool air = wind_ && f < 1.0;
         if(f <= 0.0 && !air && !K && !C)
         {

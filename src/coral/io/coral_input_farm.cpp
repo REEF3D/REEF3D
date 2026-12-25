@@ -30,9 +30,11 @@ Architect: Hans Bihs
 #include"coral/aqua/coral_net_shield.h"
 #include"coral/aqua/coral_pen_ship.h"
 #include"coral/aqua/coral_rov.h"
+#include"coral/core/coral_inputs.h"
 #include"coral/core/coral_model.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/structure/coral_pipe_check.h"
+#include"coral/structure/coral_winch.h"
 #include<algorithm>
 #include<cmath>
 #include<fstream>
@@ -47,7 +49,7 @@ const std::set<std::string> &farm_keywords()
 {
     static const std::set<std::string> k = {"current", "water", "net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang",
         "node_weight", "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds", "fish",
-        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov"};
+        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov", "input", "estimate", "measure", "live", "follow"};
     return k;
 }
 
@@ -55,7 +57,7 @@ const std::set<std::string> &farm_named()
 {
     static const std::set<std::string> k = {"net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang", "node_weight",
         "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds",
-        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov"};
+        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov", "input", "estimate", "measure", "follow"};
     return k;
 }
 
@@ -231,6 +233,31 @@ namespace
         return rows;
     }
 
+    // the wind of the farm times a factor that is set while the model runs
+    class live_wind : public wind_inflow
+    {
+    public:
+        explicit live_wind(std::shared_ptr<const wind_inflow> w) : w_(std::move(w)) {}
+        Vec3 velocity(const Vec3 &p, double t) const override {return f*w_->velocity(p, t);}
+        double hub_speed(double t) const override {return f*w_->hub_speed(t);}
+        double f = 1.0;
+    private:
+        std::shared_ptr<const wind_inflow> w_;
+    };
+
+    // the current of the inputs: the sum of their directions times their values
+    struct live_flow
+    {
+        std::shared_ptr<Vec3> u = std::make_shared<Vec3>(Vec3::Zero());
+        std::vector<std::pair<Vec3, double>> part;
+        void set(size_t k, double v)
+        {
+            part[k].second = v;
+            u->setZero();
+            for(const auto &p : part) *u += p.second*p.first;
+        }
+    };
+
     // a net system under construction and what it is called
     struct system_t {std::unique_ptr<net_system> s; std::string name; bool wake = true; double recovery = 0.0; bool nets = false;};
     struct part_t {int sys = -1; int part = -1; int node0 = 0; net_mesh mesh;};           // net, bag
@@ -238,9 +265,24 @@ namespace
     struct ring_t {std::vector<int> body; std::vector<Vec3> x; std::vector<double> D;};
 }
 
-void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_context &ctx)
+void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_context &ctx0)
 {
     model &m = c.m;
+    farm_context ctx = ctx0;
+    auto flow = std::make_shared<live_flow>();
+    std::shared_ptr<live_wind> gale;
+    bool live_current = false;
+    for(const item &it : items)
+        if(it.t[0]=="input")
+        {
+            live_current = live_current || it.word(2)=="current";
+            if(it.word(2)=="wind" && !gale)
+            {
+                if(!ctx.wind) it.fail("input " + it.word(1) + " wind: the wind of the input file (wind ...) is what it scales");
+                gale = std::make_shared<live_wind>(ctx.wind);
+                ctx.wind = gale;
+            }
+        }
     const auto ropes = rope_types_of(items);
     const auto nets = net_types_of(items);
     const auto cloths = cloth_types_of(items);
@@ -329,6 +371,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         auto f = std::make_unique<float_pipe>(m, el, p, ctx.kin, ctx.rho, ctx.g, u, it.word(1));
         f->set_current_ramp(ramp);
         if(ctx.wind) f->set_wind(ctx.wind, ctx.rho_air);
+        if(live_current) f->set_live_current(flow->u);
         m.add_load(std::move(f));
     }
 
@@ -346,6 +389,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         if(!cz.empty()) s.s->set_current_profile(cz, cu);
         s.s->set_current_ramp(ramp);
         if(ctx.wind) s.s->set_wind(ctx.wind, ctx.rho_air);
+        if(live_current) s.s->set_live_current(flow->u);
         if(ctx.bathymetry || ctx.fluid_bed) s.s->set_seabed(ctx.bathymetry, ctx.fluid_bed);
         sys.push_back(std::move(s));
         system_of[name] = (int)sys.size() - 1;
@@ -841,7 +885,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         for(net_system *s : c.nets) if(s->name() == sys[q->second.sys].name) return s;
         it.fail("unknown net '" + n + "'");
     };
-    auto free_flow = [cur, cz, cu, ramp](double z, double t) -> Vec3
+    auto free_flow = [cur, cz, cu, ramp, flow](double z, double t) -> Vec3
     {
         Vec3 u = cur;
         if(!cz.empty())
@@ -852,8 +896,9 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
             else {const double s = (z - cz[k-1])/(cz[k] - cz[k-1]); u += (1.0 - s)*cu[k-1] + s*cu[k];}
         }
         if(ramp > 0.0 && t < ramp) u *= 0.5*(1.0 - std::cos(M_PI*std::max(t, 0.0)/ramp));
-        return u;
+        return u + *flow->u;
     };
+    std::map<std::string, rov*> rovs;
     for(const item &it : items)
     {
         try
@@ -958,10 +1003,134 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                     q.start = std::atan2(x(1) - o(1), x(0) - o(0));
                     v->set_inspection(q);
                 }
+                rovs[it.word(1)] = v.get();
                 m.add_load(std::move(v));
             }
         }
         catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
+    }
+    for(const item &it : items)
+    {
+        if(it.t[0] != "input") continue;
+        live_input q;
+        q.name = it.word(1);
+        for(const live_input &o : c.inputs) if(o.name == q.name) it.fail("input '" + q.name + "' is defined twice");
+        const std::string &k = it.word(2);
+        double start = 0.0;
+        if(k=="current")
+        {
+            flow->part.push_back({it.vec(3), 0.0});
+            const size_t i = flow->part.size() - 1;
+            q.unit = "m/s";
+            q.what = "current along the given direction, added to the one of the input file";
+            q.apply = [flow, i](double v) {flow->set(i, v);};
+        }
+        else if(k=="wind")
+        {
+            start = 1.0;
+            q.unit = "1";
+            q.what = "factor on the wind of the input file";
+            q.apply = [gale](double v) {gale->f = v;};
+        }
+        else if(k=="force")
+        {
+            const int b = m.find_body(it.word(3));
+            if(b < 0) it.fail("unknown body '" + it.word(3) + "'");
+            const Vec3 d = it.vec(7);
+            if(!(d.norm() > 0.0)) it.fail("the direction of the force must not be zero");
+            live_force *f = static_cast<live_force*>(&m.add_load(std::make_unique<live_force>(m, b, it.vec(4), d.normalized(), q.name)));
+            q.unit = "N";
+            q.what = "force on " + it.word(3);
+            q.apply = [f](double v) {f->set(v);};
+        }
+        else if(k=="haul")
+        {
+            const std::string n = it.word(3);
+            q.unit = "m/s";
+            q.what = "speed at which " + n + " is hauled in";
+            for(const auto &l : m.load_list)
+                if(l->name() == n)
+                    if(winch *w = dynamic_cast<winch*>(l.get())) q.apply = [w](double v) {w->set_live_speed(v);};
+            for(net_system *s : c.nets)
+                for(int i=0; i<s->nparts(); ++i)
+                    if(s->part_name(i) == n && s->part_kind(i) == net_system::kind::rope)
+                    {
+                        s->haul_rope(i, 0.0, 0.0, 1.0);
+                        q.apply = [s, i](double v) {s->set_haul_speed(i, v);};
+                    }
+            if(!q.apply) it.fail("no winch or rope '" + n + "'");
+        }
+        else if(k=="drag")
+        {
+            int part;
+            net_system *s = net_of(it, it.word(3), part);
+            start = 1.0;
+            q.unit = "1";
+            q.what = "factor on the drag and lift of the net " + it.word(3);
+            q.apply = [s, part](double v) {s->set_drag_factor(part, v);};
+        }
+        else if(k=="rov")
+        {
+            const auto r = rovs.find(it.word(3));
+            if(r == rovs.end()) it.fail("unknown rov '" + it.word(3) + "'");
+            rov *v = r->second;
+            const std::string a = it.word(4);
+            const int i = a=="x" ? 0 : a=="y" ? 1 : a=="z" ? 2 : a=="heading" ? 3 : -1;
+            if(i < 0) it.fail("x, y, z or heading");
+            start = v->wanted_start(i);
+            q.unit = i < 3 ? "m" : "deg";
+            q.what = "wanted " + a + " of " + it.word(3);
+            q.apply = [v, i](double y) {v->set_wanted(i, i < 3 ? y : y*M_PI/180.0);};
+        }
+        else
+            it.fail("input " + q.name + ": current, wind, force, haul, drag or rov");
+        q.set(it.get("start", start));
+        c.inputs.push_back(q);
+    }
+    // of a run beside measurements
+    for(const item &it : items)
+    {
+        if(it.t[0]=="estimate")
+        {
+            live_settings::unknown u;
+            u.input = it.word(1);
+            u.sigma = it.need("sigma");
+            u.has_start = it.has("start");
+            u.start = it.get("start", 0.0);
+            u.drift = it.get("drift", 0.0);
+            u.min = it.get("min", u.min);
+            u.max = it.get("max", u.max);
+            u.step = it.get("step", 0.0);
+            if(!(u.sigma > 0.0)) it.fail("sigma must be > 0");
+            c.live.x.push_back(u);
+        }
+        else if(it.t[0]=="measure")
+        {
+            live_settings::sensor y;
+            y.channel = it.word(1);
+            y.sigma = it.need("sigma");
+            y.column = (int)it.get("column", 0);
+            y.factor = it.get("factor", 1.0);
+            y.offset = it.get("offset", 0.0);
+            if(!(y.sigma > 0.0)) it.fail("sigma must be > 0");
+            c.live.y.push_back(y);
+        }
+        else if(it.t[0]=="follow")
+        {
+            live_settings::feed u;
+            u.input = it.word(1);
+            u.column = (int)it.need("column");
+            u.factor = it.get("factor", 1.0);
+            u.offset = it.get("offset", 0.0);
+            if(u.column < 1) it.fail("column: 1 is the first after the time");
+            c.live.u.push_back(u);
+        }
+        else if(it.t[0]=="live")
+        {
+            c.live.window = it.get("window", c.live.window);
+            c.live.settle = it.get("settle", c.live.settle);
+            if(!(c.live.window > 0.0) || c.live.settle < 0.0) it.fail("window > 0 and settle >= 0");
+        }
     }
 }
 

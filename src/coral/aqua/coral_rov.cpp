@@ -47,6 +47,12 @@ rov::rov(const model &m, int body, const rov_props &p, std::shared_ptr<const wav
     set_ = {xc_(0), xc_(1), xc_(2), psi_last_};
 }
 
+void rov::set_wanted(int k, double v)
+{
+    set_[k] = v;
+    given_[k] = true;
+}
+
 double rov::heading(const model &m) const
 {
     const Vec3 e = m.body(b_).R.col(0);
@@ -155,6 +161,8 @@ void rov::wanted(const model &, double t, Vec3 &p, double &psi) const
             psi = a.heading + s*wrap(b.heading - a.heading);
         }
     }
+    for(int k=0; k<3; ++k) if(given_[k]) p(k) = set_[k];
+    if(given_[3]) psi = set_[3];
 }
 
 void rov::eval(const model &m, double t, VecX &f) const
@@ -320,7 +328,7 @@ void rov::channel_values(const model &m, double t, std::vector<double> &v) const
 void rov::save_state(std::vector<double> &v) const
 {
     state_out o{v};
-    for(int k=0; k<4; ++k) {o.d(th_[k]); o.d(I_[k]); o.d(set_[k]);}
+    for(int k=0; k<4; ++k) {o.d(th_[k]); o.d(I_[k]); o.d(set_[k]); o.b(given_[k]);}
     for(int k=0; k<3; ++k) {o.d(xc_(k)); o.d(last_(k));}
     o.d(psi_last_);
     o.d(inside_);
@@ -329,7 +337,7 @@ void rov::save_state(std::vector<double> &v) const
 bool rov::load_state(const std::vector<double> &v, size_t &k)
 {
     state_in in{v, k};
-    for(int q=0; q<4; ++q) {in.d(th_[q]); in.d(I_[q]); in.d(set_[q]);}
+    for(int q=0; q<4; ++q) {in.d(th_[q]); in.d(I_[q]); in.d(set_[q]); bool g = given_[q]; in.b(g); given_[q] = g;}
     for(int q=0; q<3; ++q) {in.d(xc_(q)); in.d(last_(q));}
     in.d(psi_last_);
     in.d(inside_);

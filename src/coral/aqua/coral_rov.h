@@ -73,6 +73,9 @@ namespace coral
             const std::string &name);
         void set_way(const std::vector<waypoint> &w) {way_ = w;}
         void set_inspection(const inspection &i) {in_ = i;}
+        // the wanted position and heading set from outside: 0..2 x y z, 3 heading [rad]; off the way from the first call on
+        void set_wanted(int k, double v);
+        double wanted_start(int k) const {return k < 3 ? set_[k] : set_[k]*180.0/M_PI;}
 
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::diagonal;}
@@ -103,7 +106,8 @@ namespace coral
         std::vector<waypoint> way_;
         inspection in_;
         std::array<double,4> th_{0.0, 0.0, 0.0, 0.0}, I_{0.0, 0.0, 0.0, 0.0};
-        std::array<double,4> set_{0.0, 0.0, 0.0, 0.0};      // where it stays without a way
+        std::array<double,4> set_{0.0, 0.0, 0.0, 0.0};
+        std::array<bool,4> given_{false, false, false, false};
         Vec3 xc_ = Vec3::Zero(), last_ = Vec3::Zero();
         double psi_last_ = 0.0;
         bool static_ = false;

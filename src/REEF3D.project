@@ -912,6 +912,7 @@
           <File Name="coral/core/coral_fdjac.h"/>
           <File Name="coral/core/coral_force.h"/>
           <File Name="coral/core/coral_gravity.h"/>
+          <File Name="coral/core/coral_inputs.h"/>
           <File Name="coral/core/coral_interface_qn.h"/>
           <File Name="coral/core/coral_linsolve.h"/>
           <File Name="coral/core/coral_load.h"/>
@@ -1068,12 +1069,15 @@
           <File Name="coral/io/README.md"/>
           <File Name="coral/io/coral_coupling.h"/>
           <File Name="coral/io/coral_cable_fatigue.h"/>
+          <File Name="coral/io/coral_fmu_export.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
           <File Name="coral/io/coral_input_heli.h"/>
           <File Name="coral/io/coral_input_item.h"/>
+          <File Name="coral/io/coral_live.h"/>
           <File Name="coral/io/coral_modes_out.h"/>
           <File Name="coral/io/coral_output.h"/>
+          <File Name="coral/io/coral_runner.h"/>
           <File Name="coral/io/coral_shape.h"/>
           <File Name="coral/io/coral_vtp.h"/>
         </VirtualDirectory>
@@ -2938,12 +2942,15 @@
         <VirtualDirectory Name="IO">
           <File Name="coral/io/coral_coupling.cpp"/>
           <File Name="coral/io/coral_cable_fatigue.cpp"/>
+          <File Name="coral/io/coral_fmu_export.cpp"/>
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
           <File Name="coral/io/coral_input_heli.cpp"/>
+          <File Name="coral/io/coral_live.cpp"/>
           <File Name="coral/io/coral_modes_out.cpp"/>
           <File Name="coral/io/coral_output.cpp"/>
+          <File Name="coral/io/coral_runner.cpp"/>
           <File Name="coral/io/coral_shape.cpp"/>
           <File Name="coral/io/coral_vtp.cpp"/>
         </VirtualDirectory>

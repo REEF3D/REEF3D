@@ -238,7 +238,7 @@ void winch::set_rate(const model &m, double t, double dt)
         else if(on)
             rate_ += w_.ahc*vf_;
     }
-    rate_ = std::min(std::max(rate_, -w_.v_max), w_.v_max);
+    rate_ = std::min(std::max(rate_, -w_.v_max), w_.v_max) - live_;
 }
 
 void winch::initialize(const model &m, double t0)

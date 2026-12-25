@@ -167,12 +167,18 @@ namespace coral
         void carry_along(model&) const override;
         // a rope hauled in (v > 0) or paid out from t0 to t1 [m/s], down to the length L_min; several intervals add up
         void haul_rope(int part, double v, double t0, double t1, double L_min=0.1);
+        // the same with a speed that is set while the model runs
+        void set_haul_speed(int part, double v) {part_[part].haul_live = v;}
         // fish of the mass M [kg] in the closed net part k: packed at the density rho_lim [kg/m^3] of the water in the net,
         // above it they push the net under water outwards with the pressure K (rho/rho_lim - 1) [Pa]
         void set_crowd(int part, double M, double rho_lim, double K);
         double crowd_density(const model&, int part) const;
         // the water in the pen: the volume between a closed net part and the free surface
         double water_volume(const model&, int part) const;
+        // a factor on the drag and lift of a net part (marine growth that is estimated from measurements)
+        void set_drag_factor(int part, double f) {part_[part].drag = f;}
+        // a current that may change while the model runs, added to the current without its ramp
+        void set_live_current(std::shared_ptr<const Vec3> u) {live_ = std::move(u);}
         // the inner nodes of a rope with slack start on its catenary in still water, on the seabed if its lower end is there
         void drape(int part);
         // a bar of its own (no intermediate nodes); returns the bar's index
@@ -342,7 +348,7 @@ namespace coral
             double t_fail = std::numeric_limits<double>::infinity();     // the part parts at its end b
             struct haul_t {double v, t0, t1;};
             std::vector<haul_t> haul;
-            double L_min = 0.1;
+            double haul_live = 0.0, L_min = 0.1, drag = 1.0;
             double fish = 0.0, packed = 0.0, K = 0.0, p = 0.0;           // crowd: mass, density, modulus, present pressure
             bool closed = false;
             double sign = 1.0;
@@ -442,6 +448,7 @@ namespace coral
         std::vector<double> cz_;
         std::vector<Vec3> cu_;
         double ramp_ = 0.0;
+        std::shared_ptr<const Vec3> live_;
         std::shared_ptr<const seabed_surface> bed_;
         bool fluid_bed_ = false;
         double bed_k_ = 1.0e5;         // stiffness of the seabed [Pa/m]

@@ -816,6 +816,7 @@ Architect: Hans Bihs
 #ifndef CORAL_INPUT_H_
 #define CORAL_INPUT_H_
 
+#include"coral/core/coral_inputs.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_static.h"
@@ -824,6 +825,7 @@ Architect: Hans Bihs
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_wake.h"
 #include"coral/io/coral_cable_fatigue.h"
+#include"coral/io/coral_live.h"
 #include<iostream>
 #include<limits>
 #include<map>
@@ -921,6 +923,8 @@ namespace coral
         int fluid_order = 2;
         bool fluid_predictor = true;
         std::vector<net_system*> nets;                      // nets, ropes, cloths (coral_input_farm.h; owned by the model)
+        std::vector<live_input> inputs;                     // input: values that may be set while the model runs
+        live_settings live;                                 // estimate, measure, live (coral_live.h)
         std::vector<net_system*> sail_nets;                 // the cloth of sails (coral/sail; owned by the model)
         std::vector<std::pair<net_system*,int>> fish_nets;  // fish <net>: the pens that carry the schools of REEF3D (system, part)
         // bag or skirt ... wall: fabric that is a wall of the resolved water. resolved_walls: set before reading by a fluid

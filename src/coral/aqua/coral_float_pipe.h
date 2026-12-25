@@ -80,6 +80,8 @@ namespace coral
         void set_current_ramp(double t) {ramp_ = t;}
         void set_wind(std::shared_ptr<const wind_inflow> w, double rho_air) {wind_ = std::move(w); rho_a_ = rho_air;}
         Vec3 wind_force(const model&, double t) const;
+        // a current that may change while the model runs, added without the ramp
+        void set_live_current(std::shared_ptr<const Vec3> u) {live_ = std::move(u);}
 
     private:
         struct elem_t {int a, b; Vec3 sa, sb; double D;};
@@ -100,6 +102,7 @@ namespace coral
         std::shared_ptr<const wind_inflow> wind_;
         double rho_, g_, ramp_ = 0.0, rho_a_ = 1.225;
         Vec3 current_;
+        std::shared_ptr<const Vec3> live_;
         std::vector<Vec3> xc_;
         long gen_ = 0;
         mutable water_t w_;

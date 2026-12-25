@@ -19,6 +19,7 @@ Core of CORAL: the data types and the multibody machinery every other folder bui
   of the elimination (the pens of a farm) on several threads, the residual checked; where it is not small the sparse LU takes over
 * `coral_parallel.h/.cpp`: the threads of the standalone program (`time .. threads`), 1 inside REEF3D; the work is cut into the
   same pieces for any number of threads
+* `coral_inputs.h`: values that may be set while a model runs (`live_input`), the inputs of an FMU and the unknowns of an estimation
 * `coral_interface_qn.h/.cpp`: interface quasi-Newton (IQN-ILS) for a partitioned fixed point whose residual is measured apart from its unknowns; columns of the last steps kept and scaled with the step
 * `coral_timeint.h/.cpp`: Lie group generalized-α on R3 x SO(3) with index-3 constraints and Lagrange multipliers, Newton with the analytic tangents of the loads that have one plus a coloured finite-difference Jacobian of the rest (modified Newton: the Jacobian is kept while Newton converges fast); the generalized coordinates with the same scheme on R^n; the step in two parts (`solve`, then `accept` or `retry`) for a coupling that repeats it; for models with thin shells (`load::damped_newton`) a third attempt with Deuflhard's damped Newton, and the Jacobian kept while the step changes by less than 5 %
 * `coral_gravity.h/.cpp`: gravity on all bodies and point masses

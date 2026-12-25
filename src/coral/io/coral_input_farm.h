@@ -128,6 +128,16 @@ Architect: Hans Bihs
 //        [added_inertia <x y z>] [lag <s>] [wn <1/s>] [zeta <z>] [ff <f>] (way <t> <x y z> <heading> ... |
 //        inspect <net> [distance <m>] [depths <z1> <z2> <step>] [speed <m/s>] [from <t>] [outside])
 //        a vehicle (aqua/coral_rov.h); its tether: a rope with an end '<b> <x y z>'
+//
+// Values that may be set while the model runs, the inputs of an FMU (io/coral_fmu_export.h) and the unknowns of io/coral_live.h:
+//   input <name> current <ux uy uz>                a current along the vector [m/s], added to 'current'
+//   input <name> wind                              a factor on the wind of pipes, nets and ropes (1)
+//   input <name> force <body> <x y z> <dx dy dz>   a force along the direction at a point of a body [N]
+//   input <name> haul <rope or winch>              hauled in at this speed [m/s]
+//   input <name> drag <net>                        a factor on the drag and lift of a net (1)
+//   input <name> rov <rov> x|y|z|heading           the wanted position [m], heading [deg]
+//        each with [start <v>]
+//   estimate .., measure .., follow .., live ..    io/coral_live.h
 
 #ifndef CORAL_INPUT_FARM_H_
 #define CORAL_INPUT_FARM_H_
