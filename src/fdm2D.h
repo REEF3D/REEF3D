@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"matrix2D.h"
 #include"looping.h"
 #include<iostream>
+#include<memory>
 
 class lexer;
 class seastate_sflow;
@@ -114,6 +115,7 @@ public:
 	slice4 hp;
     slice4 test;
     slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0), of the ice floes (A 380)
+    std::unique_ptr<slice4> lid;    // X 402 2: the stiffness of the hull on the water, a depth [m] (sixdof_sflow::sflow_hull_rigid); empty: none
     int pbhon = 0;  // 1: pbh in the hydrostatic flux (X 10 3 with X 402 1, A 380)
     slice4 Hs,fs;
     slice1 fx;

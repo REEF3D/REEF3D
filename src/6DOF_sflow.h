@@ -124,6 +124,14 @@ private:
 public:
     // friction between hull and water (A 218 1): 6DOF_sflow_friction.cpp
     void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    // the hull rigid on the water (X 402 2): 6DOF_sflow_rigid.cpp
+    void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
+    bool rigid() const {return rigid_on && !mid && !win;}
+    bool rigid_on = false;
+    static double rigid_k(double, double);                                      // the stiffness, draft and depth below it
+    void rigid_plane(lexer*, fdm2D*, ghostcell*, slice&, int, double*);         // the position of one hull
+    void rigid_head(lexer*, fdm2D*, slice&);
+    std::function<slice&()> rigid_press;    // mesh refinement: the pressure of level 0 with the mean of the patches
     int hull_of(lexer*, double, double);    // the hull of a point
     // ... the stress over the density on the water of a cell of one grid (this one or a refined patch), pr the ship
     // pressure of the grid; false: no hull on the cell
@@ -135,6 +143,7 @@ private:
     void hull_sum(lexer*, ghostcell*);                      // ... press as their sum, the level set, the largest speed
     void hull_boxes(lexer*);
     std::vector<sflow_hull_box> hbox;
+    std::vector<double> rigid_c;    // X 402 2: the planes of the hulls, 3 per ship
 
     void ext_connect(lexer*, ghostcell*);
     bool ext_drives(int) const;

@@ -330,6 +330,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->ice!=nullptr)
     b->ice->stage(p,b,pgc,UHs,VHs);
 
+    // ship waves (X 10 3) with X 402 2: the rigid hull at the stage input
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
     reconstruct(p,b,pgc,WLs,UHs,VHs,WHs);
     
     // FSF flux

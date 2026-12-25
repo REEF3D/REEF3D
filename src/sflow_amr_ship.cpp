@@ -118,6 +118,12 @@ void sflow_amr_ship::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
     f(i,j) += comp==0 ? tx : ty;
 }
 
+void sflow_amr_ship::sflow_hull_rigid(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(ship6!=nullptr && ship6->rigid())
+    ship6->rigid_head(p,b,press);
+}
+
 // X 10 3: pressure of the moving body, as sixdof_sflow::isource2D/jsource2D
 void sflow_amr_ship::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -474,7 +480,7 @@ void sflow_amr::ship_pbh(sflow_amr_patch &c)
 
     for(int ii=i0; ii<i1; ++ii)
     for(int jj=j0; jj<j1; ++jj)
-    bp->pbh(ii,jj) = (p0->X402==1) ? s->press(ii,jj)/rg : 0.0;
+    bp->pbh(ii,jj) = (p0->X402>=1) ? s->press(ii,jj)/rg : 0.0;
 }
 
 // curvilinear grid (G 50): ship_fields with the physical cell centres of the patch (XC2D, YC2D): the draft from
@@ -756,6 +762,69 @@ void sflow_amr::ship_patches(bool withpress)
     tm[8] += MPI_Wtime()-t0;
 }
 
+// the mean of the ship pressure of the patches (press_r) on the coarser grids and level 0 (shp0)
+void sflow_amr::ship_press_up(lexer *p, ghostcell *pgc)
+{
+    for(int l=maxlev; l>=1; --l)
+    block_up(l,1,7030+l,
+             [&](reefamr_patch *q, int id, int k, double *v)
+             {
+                 sflow_amr_patch &c = *SP(q);
+                 lexer *pp = c.pp;
+                 const int nby = c.ny>>sy;
+                 const int i0 = EXT+2*(k/nby), j0 = EY+ychild(k%nby);
+                 double sp=0.0, sa=0.0;
+                 for(int a=0; a<2; ++a)
+                 for(int d=0; d<=sy; ++d)
+                 {
+                 const double A = (pp->geo_curv==1) ? pp->AREA2D[(i0+a-pp->imin)*pp->jmax + (j0+d-pp->jmin)] : 1.0;
+                 sp += A*c.pship->press_r(i0+a,j0+d);
+                 sa += A;
+                 }
+                 v[0] = sp/sa;
+             },
+             [&](const reefamr_block &B, int key, const double *v)
+             {
+                 if(B.g<0)
+                 (*shp0)(B.ic,B.jc) = v[0];
+
+                 else
+                 SP(P[B.g])->pship->press_r(B.ic,B.jc) = v[0];
+             });
+
+    pgc->gcsl_start4(p,*shp0,50);
+}
+
+// X 402 2: the position of the rigid hull (sixdof_sflow::rigid_plane) needs draft and water level of the same cells: the
+// pressure of level 0 with the mean of the patches, whose water level it has
+slice& sflow_amr::ship_rigid_press(lexer *p, ghostcell *pgc)
+{
+    slice &f0 = ship6->press_level0();
+
+    if(patches_total==0 || maxlev<1)
+    return f0;
+
+    if(shp0==nullptr)
+    shp0 = new slice4(p);
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    (*shp0)(ii,jj) = f0(ii,jj);
+
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+    }
+
+    ship_press_up(p,pgc);
+
+    return *shp0;
+}
+
 // X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):
 // in the covered cells the mean of the patches, as their water level (restrict_level). The level is that of the hull on
 // the patch cells; with the pressure of the hull on the level-0 cells the difference at the outline was taken for a
@@ -830,34 +899,7 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
         s->nowj = SP(q)->J0;
     }
 
-    for(int l=maxlev; l>=1; --l)
-    block_up(l,1,7030+l,
-             [&](reefamr_patch *q, int id, int k, double *v)
-             {
-                 sflow_amr_patch &c = *SP(q);
-                 lexer *pp = c.pp;
-                 const int nby = c.ny>>sy;
-                 const int i0 = EXT+2*(k/nby), j0 = EY+ychild(k%nby);
-                 double sp=0.0, sa=0.0;
-                 for(int a=0; a<2; ++a)
-                 for(int d=0; d<=sy; ++d)
-                 {
-                 const double A = (pp->geo_curv==1) ? pp->AREA2D[(i0+a-pp->imin)*pp->jmax + (j0+d-pp->jmin)] : 1.0;
-                 sp += A*c.pship->press_r(i0+a,j0+d);
-                 sa += A;
-                 }
-                 v[0] = sp/sa;
-             },
-             [&](const reefamr_block &B, int key, const double *v)
-             {
-                 if(B.g<0)
-                 (*shp0)(B.ic,B.jc) = v[0];
-
-                 else
-                 SP(P[B.g])->pship->press_r(B.ic,B.jc) = v[0];
-             });
-
-    pgc->gcsl_start4(p,*shp0,50);
+    ship_press_up(p,pgc);
 
     ship6->loads_press(shp0);
 

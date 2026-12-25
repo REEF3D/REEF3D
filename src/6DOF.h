@@ -119,6 +119,8 @@ public:
     // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step
     virtual void sflow_step_end(lexer*, fdm2D*, ghostcell*) {}
     // ... with friction (A 218 1): the shear stress of the hull on the water below it into b->F (comp 0), b->G (1)
+    // ... X 402 2: the hull rigid on the water, before the fluxes of a stage
+    virtual void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) {}
     virtual void sflow_hull_friction(lexer*, fdm2D*, int) {}
     // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
     // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none

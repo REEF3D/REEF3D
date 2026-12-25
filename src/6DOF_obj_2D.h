@@ -89,6 +89,10 @@ public:
     slice& own_press() {return press;}
     sflow_hull_box hull_box(lexer*);
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
+    bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
+    // X 402 2: the plane of the rigid hull (sixdof_sflow::rigid_plane)
+    bool rig = false;
+    double rigc[3] = {0.0,0.0,0.0};
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
     void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, sixdof_sflow*);
     void squat_sum(const sflow_hull_part&, double*, double&, sixdof_sflow*);
@@ -151,7 +155,6 @@ protected:
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
     std::vector<sflow_hull_box> boxes;
-    bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
     std::ofstream printsquat;
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells

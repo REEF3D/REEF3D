@@ -54,6 +54,12 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
         exit(1);
     }
     
+    // X 402 2: the hull rigid on the water (6DOF_sflow_rigid.cpp)
+    rigid_on = p->X10==3 && p->X402==2 && (p->X400==2 || p->X400==10) && p->A226!=1 && p->geo_mb==0 && (p->G1==0 || p->G7==0);
+
+    if(p->X10==3 && p->X402==2 && !rigid_on && p->mpirank==0)
+    cout<<"6DOF SFLOW: X 402 2 (rigid hull) only with the explicit step, on one block, without G 7 1, with X 400 2 or 10: as X 402 1"<<endl;
+
     for (int nb = 0; nb < number6DOF; nb++)
     fb_obj.push_back(new sixdof_obj_2D(p,pgc,nb));
 }
@@ -73,7 +79,7 @@ void sixdof_sflow::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, sli
     {
     start_shipwave(p,pgc,iter,fsglobal,P,Q,fx,fy,eta,finalize);
     
-    // well-balanced pressure patch (X 402 1): the pressure head enters the HLL hydrostatic flux
+    // well-balanced pressure patch (X 402 1, 2): the pressure head enters the HLL hydrostatic flux
     if(finalize==1)
     pressure_head(p,b,pgc);
     }
@@ -347,11 +353,11 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     for(i=i0; i<i1; ++i)
     for(j=j0; j<j1; ++j)
     PSLICECHECK4
-    b->pbh(i,j) = p->X402==1 ? press(i,j)/rg : 0.0;
+    b->pbh(i,j) = p->X402>=1 ? press(i,j)/rg : 0.0;
     }
 
     else
-    if(p->X402==1)
+    if(p->X402>=1)
     {
     SLICELOOP4
     b->pbh(i,j) = press(i,j)/rg;

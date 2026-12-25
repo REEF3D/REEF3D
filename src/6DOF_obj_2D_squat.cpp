@@ -67,6 +67,13 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     hull_boxes(p);
 
     for(int nb=0; nb<number6DOF; ++nb)
+    if(rigid())
+    {
+    fb_obj[nb]->rig = true;
+    rigid_plane(p,b,pgc,pload!=nullptr ? *pload : press_loads(p),nb,fb_obj[nb]->rigc);
+    }
+
+    for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p)),p->A218==1 ? this : nullptr);
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
@@ -206,9 +213,27 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         gy = (zN - zS)/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
         }
 
-        const double fz = rg*d*dA;
-        const double fx = -fz*gx;
-        const double fy = -fz*gy;
+        // X 402 2: the pressure of the rigid hull on the water beside that of its weight; at the slope of the hull it
+        // does not cancel
+        double e = 0.0, dx = 0.0, dy = 0.0;
+
+        if(rig)
+        {
+        e = sixdof_sflow::rigid_k(d,b->eta(i,j) + b->depth(i,j))*(z0 - rigc[0] - rigc[1]*rx - rigc[2]*ry);
+
+            if(p->geo_curv==1)
+            p->geo_grad(i,j,dr(i+1,j),dr(i-1,j),dr(i,j+1),dr(i,j-1),dx,dy);
+
+            else
+            {
+            dx = (dr(i+1,j) - dr(i-1,j))/(p->DXP[IP] + p->DXP[IM1]);
+            dy = (dr(i,j+1) - dr(i,j-1))/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
+            }
+        }
+
+        const double fz = rg*(d+e)*dA;
+        const double fx = -fz*gx + rg*e*dx*dA;
+        const double fy = -fz*gy + rg*e*dy*dA;
         const double rz = b->eta(i,j) + p->wd - c_(2);
 
         s[0] += fx;

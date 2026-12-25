@@ -172,6 +172,9 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
         ship6 = dynamic_cast<sixdof_sflow*>(pp6dof);
         if(ship6!=nullptr)
         shipmode = p->X10;
+
+        if(shipmode==3)
+        ship6->rigid_press = [this,p,pgc]() -> slice& {return ship_rigid_press(p,pgc);};
     }
 
     // turbulence k-epsilon / k-omega (A 260 1/2): every patch has its own model (sflow_amr_turb.cpp); Cartesian grids
@@ -879,7 +882,7 @@ void sflow_amr::ship_ini_level(ghostcell *pgc, int l)
         {
             i=ii; j=jj;
             const double H = volume ? 1.0 : c.pship->Hsolid(pp,b->fs);
-            const double eta = (p0->X402==1) ? b->pbh(ii,jj) : -H*c.pship->draft(ii,jj);
+            const double eta = (p0->X402>=1) ? b->pbh(ii,jj) : -H*c.pship->draft(ii,jj);
             const double h = MAX(eta + b->depth(ii,jj),p0->A244);
 
             // the velocity stays
@@ -1757,13 +1760,13 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
         if(shipmode==3 && p->X207==0)
         {
             zone_setup(p0);
-            ship_fields(*c,p->X402==1);
+            ship_fields(*c,p->X402>=1);
             for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
             for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
             {
                 i=ii; j=jj;
                 const double H = sixdof_obj::volume_draft(p) ? 1.0 : c->pship->Hsolid(pp,pb->fs);
-                pb->eta(ii,jj) = (p->X402==1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
+                pb->eta(ii,jj) = (p->X402>=1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
                 pb->WL(ii,jj) = MAX(pb->eta(ii,jj) + pb->depth(ii,jj),0.0);
             }
         }
@@ -2960,6 +2963,10 @@ void sflow_amr::stage_begin_run(lexer *p, fdm2D *b, ghostcell *pgc, int s)
 
     if(maxlev<1 || patches_total==0)
     return;
+
+    // ship waves with X 402 2: the position of the rigid hull at the stage input, for the patches
+    if(shipmode==3)
+    ship6->sflow_hull_rigid(p,b,pgc);
 
     // G 7 1: level 0 alone, its coarse face fluxes go into the flux registers (hll_hook)
     if(sub==1)

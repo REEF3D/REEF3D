@@ -66,7 +66,7 @@ private:
     void aij_W(lexer*, fdm2D*);
     void aij_E(lexer*, fdm2D*);
 
-    void HLL(lexer*, fdm2D*, slice&, slice&, slice&, slice&, slice&, slice&);
+    void HLL(lexer*, fdm2D*, slice&, slice&, slice&, slice&, slice&, slice&, slice *hl=nullptr);
     void flux_HLL(lexer*, fdm2D*, int, slice&, slice&);
     void HLLC_x(lexer*, fdm2D*, slice&, slice&, slice&);
     void HLLC_y(lexer*, fdm2D*, slice&, slice&, slice&);

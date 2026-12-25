@@ -84,7 +84,8 @@ void sflow_etimestep::start(lexer *p, fdm2D* b, ghostcell* pgc)
     SLICELOOP4
     WETDRY
     {
-    c = sqrt(g*MAX(b->WL(i,j),wd_criterion));
+    // (X 402 2: the faster long waves under a rigid hull)
+    c = sqrt(g*(MAX(b->WL(i,j),wd_criterion) + (b->lid!=nullptr ? (*b->lid)(i,j) : 0.0)));
     
     if(p->geo_curv==1)
     sigma = sflow_curv::sigma(p,b,i,j,c);
@@ -121,11 +122,12 @@ void sflow_etimestep::start(lexer *p, fdm2D* b, ghostcell* pgc)
         WETDRY
         {
         hh = MAX(b->WL(i,j),wd_criterion);
+        const double hl = hh + (b->lid!=nullptr ? (*b->lid)(i,j) : 0.0);
         if(p->geo_curv==1)
-        dtd = MIN(dtd, 1.2/(sflow_curv::inv2(p,i,j)*sqrt(g*B*hh*hh*hh)));
+        dtd = MIN(dtd, 1.2/(sflow_curv::inv2(p,i,j)*sqrt(g*B*hh*hh*hl)));
         
         else
-        dtd = MIN(dtd, 1.2/((1.0/(p->DXN[IP]*p->DXN[IP]) + p->y_dir/(p->DYN[JP]*p->DYN[JP]))*sqrt(g*B*hh*hh*hh)));
+        dtd = MIN(dtd, 1.2/((1.0/(p->DXN[IP]*p->DXN[IP]) + p->y_dir/(p->DYN[JP]*p->DYN[JP]))*sqrt(g*B*hh*hh*hl)));
         }
         
     dtd = pgc->globalmin(dtd);
