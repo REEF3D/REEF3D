@@ -28,7 +28,9 @@ Architect: Hans Bihs
 //               the spot below their limits for a time without a break (a pilot waits for the lull; he does not know the future)
 //   2 descent   at the sink speed
 //   3 deck      the wheels carry 5 % of the weight: the collective goes down to flat pitch within 'dump' seconds, the cyclic and the
-//               tail rotor to neutral (with blades the trim goes with the collective); from here on only the wheels hold the helicopter (and a winch, structure/coral_winch.h)
+//               tail rotor to neutral (with blades the trim goes with the collective),
+//               or, with 'level', the stick goes on: it holds the shaft along the deck's normal (2.5 rad/s, up to 0.14 rad, a hand with a
+//               lag of 0.2 s) until the collective is down and all wheels have carried 80 % of the weight for a second; from here on only the wheels hold the helicopter (and a winch, structure/coral_winch.h)
 // The pilot flies on the mean deck, not on its heave: the height counts from the height of the spot through a low-pass of
 //   10 s, the position and the heading from the spot and the deck through critically damped filters of 0.5 rad/s.
 // Loops: height by the collective (w_z), position by the attitude (w_h, tilt up to 0.15 rad), attitude by the tilt of the
@@ -57,6 +59,7 @@ namespace coral
         double roll = -1.0, pitch = -1.0, speed = -1.0, quiet = 0.0;    // limits [rad, m/s], < 0: none; time [s]
         double flat = 0.0, dump = 1.0;                      // collective on the deck [rad]
         double w_z = 0.9, w_h = 0.6;                        // [rad/s]
+        bool level = false;                                 // on the deck: hold the fuselage level with it until the wheels carry
     };
 
     class deck_pilot : public load
@@ -103,6 +106,7 @@ namespace coral
         double psi_ = 0.0, psid_ = 0.0;
         double trim_f_ = 0.0, trim_l_ = 0.0;        // rotor with blades: the tilt against its steady moments
         double t_bad_ = -1.0e30, t_touch_ = -1.0, v_touch_ = 0.0, N_max_ = 0.0, t_rest_ = -1.0;
+        double lev_f_ = 0.0, lev_l_ = 0.0, t_carry_ = 0.0;      // the stick with 'level'; since when the wheels carry
         bool told_ = false;
     };
 }

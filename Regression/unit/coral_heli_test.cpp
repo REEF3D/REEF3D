@@ -10,6 +10,7 @@
 //   blades: force and moment on a hub in any motion against the change of the momentum of the blades (no air); hover against the disc; the tilt
 //   that the pilot asks for and its hub moment; an upwash that differs over the disc; the sideways flapping of a rotor in a wind tunnel (Harris
 //   1972: 3.4 deg at an advance ratio of 0.08, 0.4 deg with a uniform inflow); step size; landing and restart
+//   the pilot's stick on a deck that rolls: to neutral or level with the deck; restart
 //   landing: the pilot on a heaving deck; the ship carries the weight before, during and after the touch-down; restart
 // Build and run (from Regression/unit): ./coral_tests.sh, or this file against the CORAL objects
 // Architect: Hans Bihs
@@ -658,6 +659,53 @@ static void test_blades()
     check(throws(body + "heli_rotor r body heli hub 0 0 10 R 8.18 blades 4 chord 0.527 rpm 258 flap_hinge 0.3 flap_inertia 2000 hub_k 1e5\n").find("leave it out") != std::string::npos, "hub_k beside flap_hinge is refused");
 }
 
+// a landing with one wheel first: the deck leans to starboard and goes on leaning; the stick follows the deck or goes to neutral
+static void test_level()
+{
+    std::cout<<"on a deck that rolls"<<std::endl;
+    double lean[2], off[2], e = 0.0;
+    std::vector<double> save;
+    Vec3 x1 = Vec3::Zero();
+    for(int l=0; l<2; ++l)
+    {
+        std::string s = landing(1.0, 9.0, std::string("hover 5 sink 1.8 go 15 flat_pitch 0") + (l ? " level 1" : ""));
+        const std::string h = "joint h prismatic ground ship point 0 0 -5 axis 0 0 1\ndrive hv joint h sine 1 9 k 1e9 c 1e8\n";
+        const size_t i = s.find(h);
+        if(i == std::string::npos) {check(false, "the case"); return;}
+        s.replace(i, h.size(), "joint h revolute ground ship point 0 0 -5 axis 1 0 0\ndrive hv joint h sine 0.14 8 k 1e12 c 1e11 rotational\n");
+        const size_t a = s.find("hub_k"), b = s.find(' ', a + 6);
+        s.replace(a, b - a, "flap_hinge 0.381 flap_inertia 2050 flap_moment 386 blade_mass 116");
+        coral_case c;
+        read(c, s);
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        deck_pilot &p = part<deck_pilot>(c, "p");
+        lean[l] = off[l] = 0.0;
+        const bool ok = run(c, ti, 0.0, 28.0, [&](double tt)
+        {
+            if(l && std::fabs(tt - 18.5) < 1e-6) {c.m.save_state(save); ti.save_state(save);}
+            if(p.touch_time() < 0.0) return;
+            // the shaft against the deck's normal
+            lean[l] = std::max(lean[l], std::acos(std::min(1.0, c.m.body(1).R.col(2).dot(c.m.body(0).R.col(2)))));
+            if(!(part<contact_load>(c, "tl").normal_force(c.m) > 0.0) || !(part<contact_load>(c, "tr").normal_force(c.m) > 0.0)) off[l] += c.run.dt;
+        });
+        check(ok && p.phase() == 3, fmt(l ? "stick follows the deck: largest angle to it %.1f deg, a main wheel off the deck for %.2f s; on the deck at %.2f s" :
+                                            "stick to neutral: largest angle to the deck %.1f deg, a main wheel off the deck for %.2f s; on the deck at %.2f s", lean[l]*180.0/M_PI, off[l], p.touch_time()));
+        if(!l) continue;
+        x1 = c.m.body(1).x;
+        coral_case d;
+        read(d, s);
+        timeint tj(d.run.ti);
+        tj.initialize(d.m, 0.0);
+        size_t k = 0;
+        bool ok2 = d.m.load_state(save, k) && tj.load_state(d.m, save, k);
+        for(int q=3700; ok2 && q<5600; ++q) ok2 = tj.step(d.m, q*d.run.dt, d.run.dt);
+        e = ok2 ? (d.m.body(1).x - x1).norm() : 1.0;
+    }
+    check(lean[1] < lean[0] && off[1] < off[0], "the stick that follows keeps it closer to the deck");
+    check(e == 0.0, fmt("restart: difference at the end %.1e m", e));
+}
+
 static void test_quiet()
 {
     std::cout<<"waiting for a quiet deck"<<std::endl;
@@ -700,6 +748,7 @@ int main()
     test_blades();
     test_landing();
     test_landing(true);
+    test_level();
     test_quiet();
     test_input();
     std::cout<<(nfail==0 ? "all passed" : "FAILED")<<std::endl;

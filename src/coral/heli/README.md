@@ -17,7 +17,8 @@ body of the resolved water (`fluid_body`, FNPF, NHFLOW or CFD): what the helicop
 * `coral_oleo.h/.cpp`: `oleo`, an oleo-pneumatic strut (polytropic gas, orifice, snubber, seal friction, stops). The tyre is a
   `contact` (`structure/`), the axle a body on a prismatic joint
 * `coral_deck_pilot.h/.cpp`: `deck_pilot`: approach, hover over the spot, waiting for a quiet deck, descent, collective down when the wheels
-  carry load; flies on the mean deck, not on its heave
+  carry load; flies on the mean deck, not on its heave; with `level 1` he goes on holding the fuselage level with the deck by the stick until the
+  wheels carry the weight (recommended on a deck that rolls: with the stick to neutral a helicopter can roll over)
 
 Keywords: `io/coral_input_heli.h`. Unit test `Regression/unit/coral_heli_test.cpp`, regression case `fnpf_3d_coral_deck_landing`, `.._wake` and `.._blades`, validation 80.
 

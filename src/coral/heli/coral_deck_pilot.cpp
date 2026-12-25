@@ -183,6 +183,23 @@ void deck_pilot::commit(const model &m, double t, double dt)
             c.fwd = w*trim_f_;
             c.left = w*trim_l_;
         }
+        if(p_.level)
+        {
+            // the shaft along the deck's normal, turning with the deck; the inertia is that about the wheels
+            if(N < 0.8*mg || std::any_of(wheels_.begin(), wheels_.end(), [&](const contact_load *q) {return !(q->normal_force(m) > 0.0);})) t_carry_ = t;
+            const heli_rotor_settings &s = rotor_->settings();
+            const Vec3 k = b.R*ax_, n = d.R*dn_, fg = b.R*fw_, lg = k.cross(fg), kd = (b.omega_global() - d.omega_global()).cross(k);
+            const Vec3 fb = b.R.transpose()*fg, lb = b.R.transpose()*lg, r = b.x - b.point(sf_);
+            const double wa = 2.5, stiff = std::max(rotor_->state(m, t).T, 0.0)*rotor_->hub_height() + s.hub_k;
+            const double I = b.mass*r.squaredNorm();
+            const Vec3 al = wa*wa*(n - k) - 1.6*wa*kd;
+            const bool on = t - t_carry_ < 1.0 || c.theta > p_.flat;
+            const double e = 1.0 - std::exp(-dt/0.2);
+            lev_f_ += e*((on ? std::clamp((lb.dot(b.inertia*lb) + I)*al.dot(fg)/stiff, -0.14, 0.14) : 0.0) - lev_f_);
+            lev_l_ += e*((on ? std::clamp((fb.dot(b.inertia*fb) + I)*al.dot(lg)/stiff, -0.14, 0.14) : 0.0) - lev_l_);
+            c.fwd = std::clamp(c.fwd + lev_f_, -0.14, 0.14);
+            c.left = std::clamp(c.left + lev_l_, -0.14, 0.14);
+        }
         if(!told_)
         {
             if(std::fabs(hd) > 0.05 || N < 0.7*mg) t_rest_ = t;
@@ -281,6 +298,7 @@ void deck_pilot::save_state(std::vector<double> &v) const
     for(const Vec3 *q : {&off0_, &xr_, &ur_, &ih_}) for(int i=0; i<3; ++i) o.d((*q)(i));
     o.b(told_);
     if(rotor_->blades()) {o.d(trim_f_); o.d(trim_l_);}
+    if(p_.level) {o.d(lev_f_); o.d(lev_l_); o.d(t_carry_);}
 }
 
 bool deck_pilot::load_state(const std::vector<double> &v, size_t &k)
@@ -291,6 +309,7 @@ bool deck_pilot::load_state(const std::vector<double> &v, size_t &k)
     for(Vec3 *q : {&off0_, &xr_, &ur_, &ih_}) for(int i=0; i<3; ++i) in.d((*q)(i));
     in.b(told_);
     if(rotor_->blades()) {in.d(trim_f_); in.d(trim_l_);}
+    if(p_.level) {in.d(lev_f_); in.d(lev_l_); in.d(t_carry_);}
     k = in.k;
     return in.ok;
 }

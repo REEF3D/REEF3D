@@ -170,6 +170,7 @@ namespace
         }
         p.flat = it.get("flat_pitch", 0.0)*deg;
         p.dump = it.get("dump", p.dump);
+        p.level = it.get("level", 0.0) != 0.0;
         p.w_z = it.get("w_z", p.w_z);
         p.w_h = it.get("w_h", p.w_h);
         m.add_load(std::make_unique<deck_pilot>(m, *r, w, p, it.word(1)));

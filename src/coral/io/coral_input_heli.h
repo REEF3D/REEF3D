@@ -48,10 +48,11 @@ Architect: Hans Bihs
 //        (oleo-pneumatic strut: preload F0, height of the gas column (its volume over the pneumatic area), orifice C s'^2; the
 //        axle b on a prismatic joint of the fuselage a; channels <name>_s _F; coral/heli/coral_oleo.h)
 //   deck_pilot <name> rotor <rotor> foot <x y z> spot <x y z> wheels <contact 1> [<contact 2> ..] [hover <5>] [sink <1>]
-//        [approach <t0> <T>] [go <t>] [quiet <roll deg> <pitch deg> <speed m/s> <time s>] [flat_pitch <deg>] [dump <s>]
+//        [approach <t0> <T>] [go <t>] [quiet <roll deg> <pitch deg> <speed m/s> <time s>] [flat_pitch <deg>] [dump <s>] [level <1>]
 //        [w_z <0.9>] [w_h <0.6>]
 //        (flies the helicopter to above the spot, waits there until go and until the deck has been quiet for a time, sinks at
-//        sink m/s and lowers the collective when the wheels carry load; foot: the point of the helicopter that lands on the
+//        sink m/s and lowers the collective when the wheels carry load; level 1: he holds the fuselage level with the deck by the
+//        stick until the wheels carry the weight, else he takes the stick to neutral at the first contact; foot: the point of the helicopter that lands on the
 //        spot; the rotor (with a deck) and the contacts come before it in the file; channels <name>_phase (0 approach, 1 hover,
 //        2 descent, 3 on the deck) _height _closing (foot to the deck) _ahead _port (foot from the spot) _wheels (their load)
 //        _deck_roll _deck_pitch [deg] _deck_speed _quiet (seconds); coral/heli/coral_deck_pilot.h)
