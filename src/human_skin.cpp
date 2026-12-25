@@ -280,6 +280,16 @@ void human_skin::bind(size_t first, const std::vector<int> &seg)
             if(P.w[k]<0.02) P.w[k] = 0.0;
             sum += P.w[k];
         }
+        // knees and elbows: the share of the lower segment goes over a band across the joint
+        for(int i=0; i<3; ++i) for(int k=0; k<3; ++k)
+        {
+            const int U = P.s[i], L = P.s[k];
+            const bool knee = (U==HB::THIGH_R && L==HB::SHANK_R) || (U==HB::THIGH_L && L==HB::SHANK_L);
+            if(i==k || !(knee || (U==HB::UARM_R && L==HB::FARM_R) || (U==HB::UARM_L && L==HB::FARM_L))) continue;
+            const double z = (R0[L].transpose()*(P.x-x0[L]))(2), e = knee ? 0.042 : 0.030, w = P.w[i]+P.w[k];
+            P.w[k] = w*ramp(0.5-0.5*z/e);
+            P.w[i] = w-P.w[k];
+        }
         for(int k=0; k<3; ++k)
         {
             P.w[k] /= sum;
@@ -342,8 +352,8 @@ void human_skin::legs(int type, double d)
         const double r = w ? 0.98 : 1.0;
         cone(S,T,vec(0.0,0.0,-0.020),vec(0.004,0.0,-0.120),0.053*r,0.046*r,1.0,0.94,k==0 ? 0.030 : 0.012);
         cone(S,T,vec(0.004,0.0,-0.120),vec(0.002,0.0,-0.245),0.046*r,0.0350*r,1.0,0.95,0.020);
-        cone(S,N,vec(0.002,0.0,0.0),vec(-0.007,0.0,-0.075),0.0345*r,0.0355*r,1.0,0.95,0.015);
-        cone(S,N,vec(-0.007,0.0,-0.075),vec(-0.001,0.0,-0.215),0.0355*r,0.0275*r,1.0,0.95,0.015);
+        cone(S,N,vec(0.002,0.0,0.0),vec(-0.004,0.0,-0.085),0.0345*r,0.0345*r,1.0,0.95,0.015);
+        cone(S,N,vec(-0.004,0.0,-0.085),vec(-0.001,0.0,-0.215),0.0345*r,0.0275*r,1.0,0.95,0.015);
         cone(S,N,vec(-0.001,0.0,-0.215),vec(0.002,0.0,-0.236),0.0275*r,0.0285*r,1.05,0.95,0.010);
     }
     mesh(S);

@@ -1132,6 +1132,7 @@
         <VirtualDirectory Name="Human">
           <File Name="human_body.h"/>
           <File Name="human_motor.h"/>
+          <File Name="human_gait.h"/>
           <File Name="human_map.h"/>
           <File Name="human_brain.h"/>
           <File Name="human_skin.h"/>
@@ -3063,6 +3064,7 @@
           <File Name="human_body.cpp"/>
           <File Name="human_motor.cpp"/>
           <File Name="human_run.cpp"/>
+          <File Name="human_gait.cpp"/>
           <File Name="human_map.cpp"/>
           <File Name="human_brain.cpp"/>
           <File Name="human_coupling.cpp"/>

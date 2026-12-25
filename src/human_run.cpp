@@ -104,7 +104,7 @@ void human_motor::run(double h)
         {
             vcmd_ = std::min(vc,1.3*sl)*fx;
             set_mode(WALK);
-            vint_ = 0.0;
+            vint_ = 0.0; offn_ = 3.0;
             zref_ = C(2);
             start_step(1-stance_);
             balance(h);

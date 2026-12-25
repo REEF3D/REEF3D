@@ -48,6 +48,7 @@ Architect: Hans Bihs
 //  Swimming: breaststroke with the head up, the thrust is that of the hands, arms, legs and feet on the water.
 
 #include"human_body.h"
+#include"human_gait.h"
 #include<functional>
 
 class human_motor
@@ -108,6 +109,8 @@ public:
     // the careful one, of short steps: where the water takes the weight or pushes
     gait W = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 22.07, 0.03118, 0.6827,
               0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
+    // the measured walk (human_gait)
+    gait P = {0.475, 0.126, 0.047, 1.807, 0.2, 0.02, 0.1032, 0.986, 0.8286, 979.1, 261.7, 1612, 9656, 224.3, 0.002, 0.8337, 22.71, 0.02054, 1.247, 0.7104, 0.6098, 0.1474, 1.654, 0.5951, 0.1429, 0.08383, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 0.8, 2, 1.969, 0.7206};
     gait G;                                         // the one walked now, between them
     double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
@@ -151,6 +154,22 @@ public:
             dz = 5.288, fmax = 3.2, kt = 1656, dt = 175.9, tmax = 165.7, sw = 0, c0 = 0.1446, c1 = 0.8276, wide = 0.07218,
             clear = 0.1704, fold = 0.6382, lean = 0.1563, arm = 0.6, rate = 1.231, alat = 1.751, acc = 0.8004, dec = 1.023, ki = 0.123, xi = 0.1899, xa = 0.1636, xb = 0.1569;} R;
     double phase() const {return sph_;}
+    // the measured walk (human_gait), its control found by CMA-ES for the measured angles, cadence and time on the ground, a
+    // steady body, and few falls on random walks with turns, slopes, pushes and stops:
+    //  Ncf: gone when the careful gait is so much [0 to 1] beyond its least part; Nv0, Nv1: from this speed on, over this band
+    //  [m/s]; Nso, Nsd: gone for a while [s] when the balance is off its course by this [m]
+    //  Ntt, Nds: the time of the step and of the double support against the measured ones; Npc, Npe, Nct, Nt0, Nt1: the centre of
+    //  pressure from the heel to the ball [half soles], forced to where the foot touches as it tilts [rad]; Nph: where the
+    //  standing leg is in its cycle, by the place of the hip
+    //  Nhh, Nzd, Naz: the height of the hip as measured, lower [legs], its acceleration known in advance; Nkz, Ndz: its control;
+    //  Nka, Nkk: stiffness of ankle and knee of the legs that carry [Nm], Nbe, Nbk: of the leg behind, more; Nsk: of the pelvis
+    //  that sinks towards the landing; Nyw, Nli: turning and tilting of the pelvis; Nsh, Nel: swing of shoulder and elbow [rad]
+    //  Nsw: the way of the swinging foot as measured; Nge, Nzm, Ncl, Nld: its timing, its height, the clearance and the landing
+    //  [m]; Nto: the toes outwards [rad]
+    //  Nbr: slowing down [m/s2]; in a turn: Nts, Ntm the speed kept, Nro [rad/s] and Nal [m/s2] the rate, Nle [rad] the heading
+    //  ahead of the pelvis, Nzt [m] and Nza [rad] the moment about the vertical (as tz and Tza)
+    double Ncf = 0.549, Ntt = 0.9689, Nds = 1.103, Npc = 0.07636, Npe = 0.9379, Nzd = -0.004472, Naz = 1.091, Nsk = 0.7772, Nyw = 0.3984, Nli = -0.3898, Nka = 668.6, Nkk = 228.3, Nbe = 1.15,
+           Nsh = 0.24, Nel = 0.16, Ncl = 0.007742, Nv0 = 0.35, Nv1 = 0.35, Nsw = 1.0, Nhh = 1.0, Nso = 0.45, Nto = 0.12, Nge = 0.9642, Nzm = -0.003181, Nbk = 1.071, Nph = 0.922, Nt0 = -0.02243, Nt1 = 0.06417, Nld = 0.008765, Nct = 1.0, Nkz = 5613, Ndz = 598.5, Nbr = 0.6058, Nts = 0.4805, Ntm = 0.4939, Nro = 1.81, Nal = 1.58, Nle = 0.2755, Nzt = 0.02817, Nza = 0.09121, Nsd = 2.0, Nw0 = 0.03, Nw1 = 0.09, Ng0 = 0.05, Ng1 = 0.09;
 
 private:
     human_body *b = nullptr;
@@ -185,7 +204,7 @@ private:
     // feet
     int stance_ = 0;                                // the foot that carries (0 right, 1 left)
     bool step_ = false;                             // a step is under way
-    double ts_ = 0.0, T_ = 0.56;
+    double ts_ = 0.0, T_ = 0.56, Tst_ = 0.56;
     vec from_, to_;
     double tacc_[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
     vec2 tgf_ = vec2::Zero(), vcmd_ = vec2::Zero();  // the foot target, the velocity followed
@@ -201,6 +220,12 @@ private:
     double trip_ = 0.0;                             // the foot has touched the ground on its way
     double br_ = 0.0; bool place_ = false;
     double vavg_ = 0.0, vint_ = 0.0;                // the speed over the last step, the correction of the step for it
+    human_gait gt;                                  // the measured walk at the speed now
+    double nat_ = 0.0, natv_ = 0.0;                 // its share; the part that depends on the speed
+    double level_ = 1.0;                            // on level ground, in shallow water at most
+    double offn_ = 0.0;                             // pushed: without it for a while
+    double yw_ = 0.0, phs_ = 0.0;                   // the turn of the pelvis; where in the cycle the standing leg is
+    double own_[3] = {1.0,1.0,0.0};                 // the person's own way: swing of the arms, of the elbows, the toes outwards [rad]
     double cf_ = 0.0;                               // how careful the person walks now
     double tshift_ = 0.0;                           // time of the weight shift before the first step
     double sph_ = 0.0;                              // phase of the stroke, or the stage of getting up
