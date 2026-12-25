@@ -470,12 +470,50 @@ static void test_rotor()
     }
 }
 
+// a cylinder (the same lift at every angle): no dynamic stall, the static coefficients through a pitching motion,
+// as AeroDyn; before, the slope fell back to 2 pi and the NREL 5 MW's root cylinders took cl up to 2.8
+static void test_cylinder()
+{
+    std::cout<<"dynamic stall on a cylinder"<<std::endl;
+    airfoil af;
+    af.tables.emplace_back();
+    polar_table &p = af.tables.back();
+    for(int i=-180; i<=180; i+=5)
+    {
+        p.alpha.push_back(i*deg); p.cl.push_back(0.0); p.cd.push_back(0.5); p.cm.push_back(0.0);
+    }
+    double e = 0.0;
+    bool off = true;
+    for(int model : {1, 2})
+    {
+        dynamic_stall_settings ds;
+        ds.model = model;
+        const stall_polar sp(af, 0.0, ds);
+        off = off && sp.off;
+        stall_input in;
+        in.U = 20.0; in.chord = 3.5;
+        in.alpha = 35.0*deg;
+        stall_state x = stall_steady(sp, model, in), y;
+        for(int k=1; k<=400; ++k)
+        {
+            const double t = 0.01*k;
+            in.alpha = (35.0 + 10.0*std::sin(2.0*t))*deg;
+            in.omega = 20.0*std::cos(2.0*t)*deg;
+            const airfoil_coef c = stall_step(sp, model, x, in, 0.01, y);
+            x = y;
+            e = std::max(e, std::fabs(c.cl) + std::fabs(c.cd - 0.5) + std::fabs(c.cm));
+        }
+    }
+    check(off && e < 1e-12, fmt("Oye and HGM off, cl 0 and cd 0.5 through the motion (%.1e)", e));
+}
+
 int main()
 {
     test_lag();
     test_inflow();
     test_polar();
     test_stall();
+    test_cylinder();
     test_rotor();
     std::cout<<(nfail==0 ? "all passed" : std::to_string(nfail) + " failed")<<std::endl;
     return nfail==0 ? 0 : 1;
