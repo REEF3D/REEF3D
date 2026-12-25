@@ -1,0 +1,27 @@
+{
+ "same_as": "sflow_2d_ships_cross_si",
+ "base": "sflow_2d_ships_meeting",
+ "np": 4,
+ "steps": 40,
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "ctrl_add": [
+  "X 402 3"
+ ],
+ "description": "sflow_2d_ships_cross_si on four ranks.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "mpi"
+ ],
+ "covers": [
+  "sums of the hull planes over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

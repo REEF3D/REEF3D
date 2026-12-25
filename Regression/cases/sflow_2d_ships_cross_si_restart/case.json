@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_ships_cross_si_ckpt",
+ "same_as": "sflow_2d_ships_cross_si_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_ships_cross_si_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_add": [
+  "I 45 15"
+ ],
+ "description": "the restart of sflow_2d_ships_cross_si_ckpt from step 15 (I 45 15) with its outputs copied in: the same outputs, the fields to round-off (as X 402 1).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_cross::restore"
+ ],
+ "architect": "Hans Bihs"
+}

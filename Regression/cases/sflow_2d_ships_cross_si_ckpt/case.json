@@ -1,0 +1,27 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 30,
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "ctrl_add": [
+  "X 402 3",
+  "P 48 15",
+  "P 49 0"
+ ],
+ "description": "sflow_2d_ships_cross_si with a checkpoint every 15 steps, all kept: the uninterrupted run of sflow_2d_ships_cross_si_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_cross::state"
+ ],
+ "architect": "Hans Bihs"
+}

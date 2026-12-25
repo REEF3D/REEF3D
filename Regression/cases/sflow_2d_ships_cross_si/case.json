@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 40,
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "ctrl_add": [
+  "X 402 3"
+ ],
+ "description": "sflow_2d_ships_cross with the semi-implicit step (A 210 12): the pressure head of the rigid hulls in the eta system, a second solve with their new positions, the cross flow after the step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships"
+ ],
+ "covers": [
+  "sixdof_sflow::rigid_SI, sflow_hull_plane, sflow_hull_plane_new",
+  "sflow_momentum_SI::hull_level, hull_cross"
+ ],
+ "architect": "Hans Bihs"
+}
