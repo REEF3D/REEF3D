@@ -483,6 +483,11 @@ private:
     void ship_patches(bool);
     void ship_ini_level(ghostcell*, int);
     slice4 *shp0 = nullptr;         // the pressure of level 0 with the mean of the patches, for the loads
+    // multi-block: the grids with the cells of the hull (sflow_hull_part), eta + draft of the native grid and of the
+    // blocks with the cells around them, the solid heaviside of the hull on the blocks
+    slice4 *shz0 = nullptr;
+    vector<vector<double>> shzb, shhb;
+    void ship_parts(ghostcell*, bool);
     double fs0_at(sflow_amr_patch&, int, int);
     // G 40 with the body: a placed patch may lie on another rank than the level-0 cells below it.  The
     // level-0 level set of the bodies around the patches of this rank, with the level-0 cell centres,

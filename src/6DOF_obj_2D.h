@@ -28,6 +28,22 @@ Authors: Hans Bihs, Tobias Martin
 #include<fstream>
 #include<vector>
 
+//  The cells of one grid for the loads on the hull (ship waves, X 10 3; 6DOF_obj_2D_squat.cpp): a cell belongs to one part
+//  only. A single grid: its cells. Multi-block (sflow_amr::ship_parts): the native grid without its ring (hide), which
+//  repeats cells of the blocks, and the own cells of the blocks 1.. of the rank, each block with its own grid.
+
+struct sflow_hull_part
+{
+    lexer *p;
+    fdm2D *b;
+    slice *press;
+    int i0, i1, j0, j1;                 // i0 <= i < i1, j0 <= j < j1
+    const char *hide = nullptr;          // 1: the cell of another part
+    const double *H = nullptr;          // the solid heaviside of the hull; none: from the level set of the body
+    const double *zeta = nullptr;       // eta + draft with the cells around the part, znone: dry or no cell; none: from eta
+    static constexpr double znone = 1.0e20;
+};
+
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
 //  patch of the hull (ship waves, X 400) for SFLOW and the NHFLOW ship-wave mode (X 10 3).
 
@@ -49,9 +65,10 @@ public:
     void solve_eqmotion_oneway_sflow(lexer*,ghostcell*,int,bool);
     slice& amr_fs() {return fs;}
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
-    void squat_sflow(lexer*, fdm2D*, ghostcell*, slice&);
+    void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&);
+    void squat_sum(const sflow_hull_part&, double*, double&);
     // ... mass and inertia of the displaced water, uniform over the draft, and the horizontal loads (6DOF_sflow_external.cpp)
-    void external_displacement(lexer*, ghostcell*, slice&, double&, Eigen::Matrix3d&);
+    void external_displacement(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, double&, Eigen::Matrix3d&);
     void external_horizontal_load(double, lexer*, Eigen::Matrix<double,6,1>&) const;
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix

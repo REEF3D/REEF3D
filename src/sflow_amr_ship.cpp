@@ -737,6 +737,7 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
     if(p->count%p->X19!=0 && p->Z40==0)
     {
     ship6->loads_press(nullptr);
+    ship_parts(pgc,false);
     return;
     }
 
@@ -795,6 +796,119 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
     pgc->gcsl_start4(p,*shp0,50);
 
     ship6->loads_press(shp0);
+
+    ship_parts(pgc,true);
+}
+
+// multi-block: the cells of the hull are those of all blocks. The native grid without its ring, the cells of which are
+// those of the neighbour blocks, and the own cells of the blocks 1.. of this rank. Before the first step the pressure
+// alone (the mass of the ship for the external dynamics); level: eta + draft too, in the cells around a block that of the
+// neighbour block, for the gradients
+void sflow_amr::ship_parts(ghostcell *pgc, bool level)
+{
+    if(nblk==0 || shipmode!=3)
+    return;
+
+    const double none = sflow_hull_part::znone;
+    const double rg = p0->W1*fabs(p0->W22);
+    vector<sflow_hull_part> &G = ship6->loads_parts();
+    G.clear();
+
+    auto cell = [](lexer *q, int ii, int jj) {return (ii-q->imin)*q->jmax + (jj-q->jmin);};
+
+    sflow_hull_part g;
+    g.p = p0;
+    g.b = b0;
+    g.press = level ? static_cast<slice*>(shp0) : &ship6->press_level0();
+    g.i0 = g.j0 = 0;
+    g.i1 = p0->knox;
+    g.j1 = p0->knoy;
+    g.hide = nring.data();
+    G.push_back(g);
+
+    for(int n : lev[0])
+    {
+        sflow_amr_patch &c = *SP(n);
+        g.p = c.pp;
+        g.b = c.b;
+        g.press = level ? &c.pship->press_r : &c.pship->press;
+        g.i0 = EXT;
+        g.i1 = EXT+c.nx;
+        g.j0 = EY;
+        g.j1 = EY+c.ny;
+        g.hide = nullptr;
+        G.push_back(g);
+    }
+
+    if(!level)
+    return;
+
+    // eta + draft in the own cells
+    if(shz0==nullptr)
+    shz0 = new slice4(p0);
+
+    shzb.resize(G.size()-1);
+    shhb.resize(G.size()-1);
+    vector<double*> Z(1,shz0->V);
+    vector<int> part(P.size(),-1);
+
+    for(size_t m=1; m<G.size(); ++m)
+    {
+        shzb[m-1].resize((size_t)G[m].p->imax*G[m].p->jmax);
+        shhb[m-1].assign((size_t)G[m].p->imax*G[m].p->jmax,0.0);
+        Z.push_back(shzb[m-1].data());
+        part[lev[0][m-1]] = int(m);
+    }
+
+    for(size_t m=0; m<G.size(); ++m)
+    {
+        sflow_hull_part &q = G[m];
+        lexer *pp = q.p;
+        const long N = (long)pp->imax*pp->jmax;
+
+        for(long k=0; k<N; ++k)
+        Z[m][k] = none;
+
+        for(i=q.i0; i<q.i1; ++i)
+        for(j=q.j0; j<q.j1; ++j)
+        {
+            const int k = cell(pp,i,j);
+
+            if(m>0)
+            shhb[m-1][k] = SP(lev[0][m-1])->pship->Hsolid(pp,q.b->fs);
+
+            if(pp->flagslice4[k]>0 && pp->wet[k]==1)
+            Z[m][k] = q.b->eta(i,j) - (*q.press)(i,j)/rg;
+        }
+
+        q.zeta = Z[m];
+        q.H = m>0 ? shhb[m-1].data() : nullptr;
+    }
+
+    // ... and in the cells around the blocks, the ring and the halo of the native grid
+    fill_run0(1,7050,
+              [&](const reefamr_fill &f, double *v)
+              {
+                  if(f.kind==0)
+                  v[0] = Z[f.g<0 ? 0 : part[f.g]][cell(f.g<0 ? p0 : P[f.g]->pp,f.si,f.sj)];
+
+                  else
+                  v[0] = none;
+              },
+              [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+              {
+                  Z[part[id]][cell(q->pp,f.di,f.dj)] = w[0];
+              },
+              [&](const reefamr_fill &f, const double *w)
+              {
+                  Z[0][cell(p0,f.di,f.dj)] = w[0];
+              });
+
+    if(p0->mpi_size>1)
+    {
+        pgc->gcslparax(p0,*shz0,4);
+        pgc->gcslparacox(p0,*shz0,10);
+    }
 }
 
 // G 7 1: the level-0 body now (the triangles, the level set, u, c)

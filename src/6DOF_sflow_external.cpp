@@ -85,7 +85,7 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
         Eigen::Matrix3d R, I, Id;
 
         fb_obj[nb]->external_properties(m,cg,R,I);
-        fb_obj[nb]->external_displacement(p,pgc,press,m,Id);
+        fb_obj[nb]->external_displacement(p,pgc,hull_parts(p,nullptr,press),m,Id);
 
         if(p->X22==1)
         {
@@ -163,23 +163,33 @@ void sixdof_sflow::ext_loads(lexer *p)
     }
 }
 
-void sixdof_obj_2D::external_displacement(lexer *p, ghostcell *pgc, slice &press, double &m, Eigen::Matrix3d &I)
+void sixdof_obj_2D::external_displacement(lexer *p0, ghostcell *pgc, const std::vector<sflow_hull_part> &parts, double &m,
+                                          Eigen::Matrix3d &I)
 {
     double s[5] = {0.0,0.0,0.0,0.0,0.0};
 
-    SLICELOOP4
+    for(const sflow_hull_part &g : parts)
     {
-        const double d = -press(i,j)/(p->W1*fabs(p->W22));
-        const double dm = p->W1*d*p->cellarea(i,j);
-        const double rx = p->pos_x() - c_(0);
-        const double ry = p->pos_y() - c_(1);
-        const double rz = p->wd - 0.5*d - c_(2);
+    lexer *p = g.p;
+    slice &press = *g.press;
+
+    for(i=g.i0; i<g.i1; ++i)
+    for(j=g.j0; j<g.j1; ++j)
+    PSLICECHECK4
+    if(g.hide==nullptr || g.hide[IJ]!=1)
+    {
+        const double d = -press(i,j)/(p0->W1*fabs(p0->W22));
+        const double dm = p0->W1*d*p->cellarea(i,j);
+        const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);
+        const double ry = (p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) - c_(1);
+        const double rz = p0->wd - 0.5*d - c_(2);
 
         s[0] += dm;
         s[1] += dm*(ry*ry + rz*rz + d*d/12.0);
         s[2] += dm*(rx*rx + rz*rz + d*d/12.0);
         s[3] += dm*(rx*rx + ry*ry);
         s[4] -= dm*rx*ry;
+    }
     }
 
     for(int q=0; q<5; ++q)

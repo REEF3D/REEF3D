@@ -262,6 +262,7 @@ sflow_amr::~sflow_amr()
     delete nhr0;
     delete sfs0;
     delete shp0;
+    delete shz0;
 }
 
 // --------------------------------------------------------------------- grids
@@ -1774,6 +1775,9 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
 
         ini_patch_finish(p,*c);
     }
+
+    // X 10 3: the cells of the hull on the blocks
+    ship_parts(pgc,false);
 }
 
 // the cells around the blocks and the ring of level 0, from the stage input of their holders

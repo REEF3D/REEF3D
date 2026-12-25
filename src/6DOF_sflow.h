@@ -92,9 +92,13 @@ public:
     slice& press_level0() {return press;}
     // ... the ship pressure for the loads (sflow_amr::ship_loads); nullptr: that of level 0
     void loads_press(slice *f) {pload = f;}
+    // ... multi-block grids: the grids with the cells of the hull (sflow_amr::ship_parts); empty: level 0
+    std::vector<sflow_hull_part>& loads_parts() {return hparts;}
 
 private:
     slice *pload = nullptr;
+    std::vector<sflow_hull_part> hparts;
+    std::vector<sflow_hull_part> hull_parts(lexer*, fdm2D*, slice&);
 	
     // hires gradient
     double starttime;
