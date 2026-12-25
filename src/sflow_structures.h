@@ -82,7 +82,7 @@ structure, from its keyword and name to "end":
   end
   pump NAME
       from x y | to x y
-      capacity q                [m3/s]
+      capacity q | file.dat     [m3/s], or a file with lines "t q" (a turbine that stops)
       start z | stop z          levels at the intake
   end
 
@@ -157,7 +157,7 @@ private:
         double t0 = 0.0, width = 0.0, bottom = 0.0, top0 = 0.0;
         // gate
         double sill = 0.0, a = 0.0, ztop = 1.0e20, cc = 0.61, clear = -1.0;
-        series open;
+        series open;                            // opening of a gate, capacity of a pump
         bool control = false;
         double cx = 0.0, cy = 0.0, zl = 0.0, zh = 0.0, rate = 0.0, amin = 0.0, amax = 1.0e20;
         // bridge

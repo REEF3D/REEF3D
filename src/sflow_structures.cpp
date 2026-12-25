@@ -210,6 +210,9 @@ void sflow_structures::read(lexer *p, fdm2D *b, ghostcell *pgc)
             if(t==GATE && s->open.t.empty())
             bad(s->name+" has no opening");
 
+            if(t==PUMP && s->open.t.empty())
+            bad(s->name+" has no capacity");
+
             if(t==BRIDGE && s->low>1.0e19)
             bad(s->name+" has no deck");
 
@@ -246,10 +249,10 @@ void sflow_structures::read(lexer *p, fdm2D *b, ghostcell *pgc)
         else if(key=="prescribed" && t==WEIR) {s->B = num(0); s->T = max(num(1),1.0e-6);}
         else if(key=="erosion" && t==WEIR) {s->erosion = true; s->B = num(0); s->T = max(num(1),1.0e-6); s->uc = max(num(2),1.0e-3);}
         else if(key=="sill" && t==GATE) s->sill = num(0);
-        else if(key=="opening" && t==GATE)
+        else if((key=="opening" && t==GATE) || (key=="capacity" && t==PUMP))
         {
             if(w.empty())
-            bad("opening a or a file");
+            bad(key+" needs a value or a file");
 
             if(w[0].find_first_not_of("0123456789.+-eE")==string::npos)
             {
@@ -299,7 +302,6 @@ void sflow_structures::read(lexer *p, fdm2D *b, ghostcell *pgc)
         else if(key=="manning" && t==CULVERT) s->pipe.n = num(0);
         else if(key=="entrance" && t==CULVERT) s->pipe.ke = num(0);
         else if(key=="flap" && t==CULVERT) s->pipe.flap = true;
-        else if(key=="capacity" && t==PUMP) s->cap = num(0);
         else if(key=="start" && t==PUMP) s->zon = num(0);
         else if(key=="stop" && t==PUMP) s->zoff = num(0);
         else bad("unknown keyword '"+key+"' for "+s->name);
@@ -481,6 +483,7 @@ void sflow_structures::begin(lexer *p, fdm2D *b, ghostcell *pgc, double t)
 
         if(s.type==PUMP)
         {
+            s.cap = max(s.open.at(t+dt),0.0);
             const double z = level(p,pgc,b->eta,s.r1,s.i1,s.j1);
 
             if(z>=s.zon)
