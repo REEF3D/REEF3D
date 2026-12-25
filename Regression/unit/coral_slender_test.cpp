@@ -253,12 +253,62 @@ static void test_keyword()
     check(err, "an unknown model is an error");
 }
 
+// the buoyancy as the pressure on the wall and the end faces (wall_pressure) against rho g A per length (Archimedes), and
+// no load below the seabed: a pile in the soil has no buoyancy with the wall pressure; a member with its ends in the
+// water has the same resultant either way
+static void test_wall_pressure()
+{
+    std::cout<<"buoyancy: the pressure on the wall and the end faces, the seabed"<<std::endl;
+    const double A = 0.25*M_PI*36.0, rg = 1025.0*9.81, T = 9.0;
+    auto make = [&](coral_case &c, const std::string &geo, const std::string &opt)
+    {
+        c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 20\nwaves regular H 2 T 9\n"
+                      "section pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\n"
+                      "member mp " + geo + " section pile\n"
+                      "morison wave member mp Cd 0 Ca 1.0 n 4 " + opt + "\n");
+    };
+    double e_soil = 0.0, e_arch = 0.0, e_free = 0.0, e_incl = 0.0;
+    coral_case ws, as, wf, af, wi, ai;
+    make(ws, "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground", "wall_pressure");
+    make(as, "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground", "");
+    make(wf, "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground", "wall_pressure");
+    make(af, "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground", "");
+    make(wi, "p1 -8 0 -12 p2 8 0 -6 n 16 orient 0 0 1 end1 ground end2 ground", "wall_pressure");
+    make(ai, "p1 -8 0 -12 p2 8 0 -6 n 16 orient 0 0 1 end1 ground end2 ground", "");
+    member_morison *mws = find_member(ws.m), *mas = find_member(as.m), *mwf = find_member(wf.m), *maf = find_member(af.m),
+                   *mwi = find_member(wi.m), *mai = find_member(ai.m);
+    for(int i=0; i<24; ++i)
+    {
+        const double t = 10.0 + T*i/24.0, eta = ws.waves->elevation(0.0, 0.0, t);
+        Vec3 F, M, F2, M2;
+        // in the soil from -30 m: Cd 0, Ca 1 inertia only horizontal; vertically no buoyancy with the wall pressure
+        mws->total(ws.m, t, F, M);
+        e_soil = std::max(e_soil, std::fabs(F(2))/(rg*A*20.0));
+        // Archimedes: only the 20 m above the seabed (to the surface's strip), not the 10 m in the soil
+        mas->total(as.m, t, F2, M2);
+        e_arch = std::max(e_arch, std::fabs(F2(2) - rg*A*(20.0 + eta))/(rg*A*20.0));
+        // a column with its foot in the water: the hydrostatic pressure on its foot, rho g A 10 m (Archimedes with the
+        // wet length: rho g A (10 m + eta))
+        mwf->total(wf.m, t, F, M);
+        maf->total(af.m, t, F2, M2);
+        e_free = std::max(e_free, std::fabs(F(2) - rg*A*10.0)/(rg*A*10.0) + std::fabs(F2(2) - rg*A*(10.0 + eta))/(rg*A*10.0));
+        mwi->total(wi.m, t, F, M);
+        mai->total(ai.m, t, F2, M2);
+        e_incl = std::max(e_incl, (F - F2).norm()/(rg*A*17.1));
+    }
+    check(e_soil < 1e-12, fmt("a pile in the soil, wall pressure: no buoyancy (|Fz| %.1e of rho g A h)", e_soil));
+    check(e_arch < 0.02, fmt("the same, Archimedes: rho g A (h + eta) of the part above the seabed only (%.1e)", e_arch));
+    check(e_free < 0.02 && e_incl < 1e-9, fmt("ends in the water: a column rho g A (-z) on its foot (%.1e); a submerged member the "
+                                              "resultant of Archimedes (%.1e)", e_free, e_incl));
+}
+
 int main()
 {
     test_gradients();
     test_deep_water();
     test_sampled();
     test_keyword();
+    test_wall_pressure();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
