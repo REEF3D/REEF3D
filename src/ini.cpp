@@ -1317,6 +1317,7 @@ void control::ini_default()
     R107=0;             // int HYDRO catchment model: write the state REEF3D_HYDRO/hydro_state.dat at the end
     R108=0;             // int HYDRO catchment model: start from hydro_state.dat (hot start)
     R110=0;             // int HYDRO catchment model: reservoirs from hydro_reservoir.dat
+    R120=0;             // int HYDRO sewer network coupled with SFLOW: hydro_sewer.inp, hydro_sewer_inlets.dat
     R109=0.0;           // double HYDRO coupled (R 100 2, R 108 1): SFLOW time of the river start state [s], 0 none
     Q10=0;              // int particle sediment model (S 10>0): 0 Eulerian bedload/exner, 1 CPM explicit Euler, 2 CPM RK2
     Q11=1;              // int particle movement model: 1 plain (empirical threshold), 2 MP-PIC

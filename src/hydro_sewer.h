@@ -60,6 +60,10 @@ Free fall at the end of a pipe above the water of its node (drop manhole,
           depth. A steep pipe takes from its node at most the critical discharge
           of the energy head there (inlet control, with velocity_head)
 Not in it: trapped air, water hammer (the time step filters it), pumps
+Surface:  gullies and manholes to a two-dimensional surface model (OPENING): the
+          smaller of the weir over the rim, Q = 2/3 cw width (2g)^0.5 h^1.5
+          (drowned: Villemonte), and the orifice, Q = cd area (2g dh)^0.5, in both
+          directions; coefficients: Rubinato et al. (2017), J. Hydrol. 552, 421-432
 Overload: a node whose head passes its ground level spills: without a pond
           area the water leaves the network (Vspill), with one it stands on it
 
@@ -79,7 +83,7 @@ public:
         double at(double tt) const;
     };
 
-    enum node_type {JUNCTION,STORAGE,OUTFALL};
+    enum node_type {JUNCTION,STORAGE,OUTFALL,SURFACE};
     enum stage_type {FREE,NORMAL,FIXED,SERIES};
 
     struct node
@@ -89,7 +93,7 @@ public:
         double x = 0.0, y = 0.0;
         double z = 0.0;                         // invert [m]
         double ground = 1.0e10;                 // level at which it spills [m]
-        double A = 1.167;                       // plan area of the shaft [m2]
+        double A = 1.167;                       // plan area of the shaft, SURFACE: of its cells [m2]
         double pond = 0.0;                      // plan area above the ground, 0: the water above it is lost [m2]
         double h0 = 0.0;                        // initial depth [m]
         std::vector<double> sh, sa;             // storage: depth [m], area [m2]
@@ -107,7 +111,7 @@ public:
         double etamax = -1.0e10;
     };
 
-    enum link_type {PIPE,WEIR,ORIFICE};
+    enum link_type {PIPE,WEIR,ORIFICE,OPENING};
 
     struct link
     {
@@ -120,6 +124,11 @@ public:
         double ka = 0.0, kb = 0.0, kavg = 0.0;  // losses K u^2/2g at the entrance, the exit and along the pipe
         bool gate = false;                      // no flow from b to a
         double cd = 0.0, width = 0.0;           // weir: Q = cd width h^1.5 (SI), orifice: discharge coefficient
+                                                // OPENING (a gully or a manhole between a SURFACE node a and a junction b), za its
+                                                // rim: cd of the orifice, width the length of the rim [m]
+        double area = 0.0, cw = 0.0;            // OPENING: open area [m2], weir coefficient
+        double lid = 0.0;                       // OPENING: head that lifts the closed lid [m], 0 open. A lifted lid stays off
+        bool shut = false;                      // OPENING: the lid is on
 
         double Q = 0.0, u = 0.0;                // at the middle of a pipe
         double Qmax = 0.0;
@@ -140,13 +149,26 @@ public:
     bool read_inp(const std::string &file, std::string &error, std::vector<std::string> &notes);
     bool ini(std::string &error);
     void set_level(double level);               // water at rest at this level
+
+    // the surface: a SURFACE node stands for cells of a surface grid with plan area A and bed z, open to the pipes
+    // through OPENING links and through pipes that end there (outfalls). Its water is part of the implicit system of
+    // the step, so that neither the surface nor a manhole can be overdrawn. Before a step the surface model sets
+    // the node, after the step it takes the change of the volume
+    void set_surface(int node, double A, double z, double volume);
+    double surface_volume(int node) const {return V[cell[node]];}
+
+    // state for checkpoints
+    void get_state(std::vector<double> &s) const;
+    bool set_state(const std::vector<double> &s);
+
     void step(double dt);
 
     // state and budget [m3]
     double t = 0.0;
-    double volume() const;
+    double volume() const;                      // in the pipes and nodes, without the surface
+    double Vsurf = 0.0;                         // from the surface into the network, net
     double Vin = 0.0, Vout = 0.0, Vspill = 0.0, V0 = 0.0;
-    double error() const {return volume() - V0 - Vin + Vout + Vspill;}
+    double error() const {return volume() - V0 - Vin - Vsurf + Vout + Vspill;}
 
     double pipe_depth(int l, double s) const;   // depth at s = 0..1 along a pipe
     int unknowns() const {return n;}
@@ -182,6 +204,8 @@ private:
     bool substep(double dt, bool last);
     void coefficients(face &f, double dt);
     void coefficients_structure(face &f);
+    void coefficients_opening(face &f);
+    bool surface(int i) const {return i>=0 && nid[i]>=0 && nodes[nid[i]].type==SURFACE;}
     void volume_parts(int i, double e, double &V1, double &W1, double &V2, double &W2) const;
     double volume_at(int i, double e) const;
     bool newton(bool nest);

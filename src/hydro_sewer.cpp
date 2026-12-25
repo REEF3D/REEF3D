@@ -92,6 +92,9 @@ bool hydro_sewer::ini(std::string &error)
         node &nd = nodes[k];
         cell[k] = unknown(k,nd.z);
 
+        if(nd.type==SURFACE)
+        continue;
+
         if(nd.ground<=nd.z)
         {
             error = "node '" + nd.id + "': the ground level is not above the invert";
@@ -169,7 +172,9 @@ bool hydro_sewer::ini(std::string &error)
             return false;
         }
 
-        if((a>=0 && lk.za<nodes[lk.a].z-1.0e-6) || (b>=0 && lk.zb<nodes[lk.b].z-1.0e-6))
+        const bool sa = nodes[lk.a].type==SURFACE, sb = nodes[lk.b].type==SURFACE;
+
+        if((a>=0 && !sa && lk.za<nodes[lk.a].z-1.0e-6) || (b>=0 && !sb && lk.zb<nodes[lk.b].z-1.0e-6))
         {
             error = "pipe '" + lk.id + "': its end is below the invert of the node";
             return false;
@@ -180,10 +185,10 @@ bool hydro_sewer::ini(std::string &error)
         int prev = a;
         double zprev = lk.za;
 
-        if(a>=0)
+        if(a>=0 && !sa)
         parts[a].push_back({(int)l,0.5*ds,lk.za});
 
-        if(b>=0)
+        if(b>=0 && !sb)
         parts[b].push_back({(int)l,0.5*ds,lk.zb});
 
         for(int m=0;m<M;++m)
@@ -198,7 +203,7 @@ bool hydro_sewer::ini(std::string &error)
 
                 // water between two nodes that hold it
                 const double ea = a>=0 ? ini_eta[a] : -1.0e10, eb = b>=0 ? ini_eta[b] : -1.0e10;
-                ini_eta.push_back(ea>lk.za && eb>lk.zb ? std::max(z,ea+(eb-ea)*(m+1)/M) : z);
+                ini_eta.push_back(!sa && !sb && ea>lk.za && eb>lk.zb ? std::max(z,ea+(eb-ea)*(m+1)/M) : z);
             }
 
             f.a = prev;
@@ -250,7 +255,7 @@ bool hydro_sewer::ini(std::string &error)
         nodes[k].Vspill = 0.0;
     }
 
-    Vin = Vout = Vspill = 0.0;
+    Vin = Vout = Vspill = Vsurf = 0.0;
     V0 = volume();
     return true;
 }
@@ -269,17 +274,104 @@ void hydro_sewer::set_level(double level)
     for(face &f : faces)
     f.u = f.Q = 0.0;
 
-    V0 = volume() - Vin + Vout + Vspill;
+    V0 = volume() - Vin - Vsurf + Vout + Vspill;
 }
 
 double hydro_sewer::volume() const
 {
     double s = 0.0;
 
-    for(double v : V)
-    s += v;
+    for(int i=0;i<n;++i)
+    if(!surface(i))
+    s += V[i];
 
     return s;
+}
+
+void hydro_sewer::set_surface(int k, double A, double z, double vol)
+{
+    const int i = cell[k];
+
+    nodes[k].A = A;
+    nodes[k].z = z;
+    bed[i] = z;
+    V[i] = std::max(vol,0.0);
+    eta[i] = nodes[k].eta = z + V[i]/A;
+}
+
+void hydro_sewer::get_state(std::vector<double> &s) const
+{
+    s = {t,Vin,Vout,Vspill,V0,Vsurf,(double)n,(double)faces.size(),(double)nodes.size(),(double)links.size()};
+    s.insert(s.end(),eta.begin(),eta.end());
+    s.insert(s.end(),V.begin(),V.end());
+
+    for(const face &f : faces)
+    {
+        s.push_back(f.u);
+        s.push_back(f.Q);
+    }
+
+    for(const node &nd : nodes)
+    {
+        s.push_back(nd.Vspill);
+        s.push_back(nd.etamax);
+        s.push_back(nd.qin);
+    }
+
+    for(const link &lk : links)
+    {
+        s.push_back(lk.shut ? 1.0 : 0.0);
+        s.push_back(lk.Q);
+        s.push_back(lk.u);
+        s.push_back(lk.Qmax);
+    }
+}
+
+bool hydro_sewer::set_state(const std::vector<double> &s)
+{
+    if(s.size()!=10+2*(size_t)n+2*faces.size()+3*nodes.size()+4*links.size() || s[6]!=n || s[7]!=(double)faces.size()
+    || s[8]!=(double)nodes.size() || s[9]!=(double)links.size())
+    return false;
+
+    t = s[0];
+    Vin = s[1];
+    Vout = s[2];
+    Vspill = s[3];
+    V0 = s[4];
+    Vsurf = s[5];
+    size_t m = 10;
+
+    for(double &e : eta)
+    e = s[m++];
+
+    for(double &v : V)
+    v = s[m++];
+
+    for(face &f : faces)
+    {
+        f.u = s[m++];
+        f.Q = s[m++];
+    }
+
+    for(size_t k=0;k<nodes.size();++k)
+    {
+        node &nd = nodes[k];
+        nd.Vspill = s[m++];
+        nd.etamax = s[m++];
+        nd.qin = s[m++];
+
+        if(cell[k]>=0)
+        nd.eta = eta[cell[k]];
+    }
+
+    for(link &lk : links)
+    {
+        lk.shut = s[m++]>0.5;
+        lk.Q = s[m++];
+        lk.u = s[m++];
+        lk.Qmax = s[m++];
+    }
+    return true;
 }
 
 double hydro_sewer::pipe_depth(int l, double s) const
@@ -314,7 +406,7 @@ void hydro_sewer::volume_parts(int i, double e, double &V1, double &W1, double &
     const node &nd = nodes[nid[i]];
     const double h = e-nd.z;
 
-    if(nd.type==JUNCTION)
+    if(nd.type==JUNCTION || nd.type==SURFACE)
     {
         V1 += nd.A*h;
         W1 += nd.A;
@@ -343,7 +435,7 @@ void hydro_sewer::volume_parts(int i, double e, double &V1, double &W1, double &
         W2 += down;
     }
 
-    if(e>nd.ground)
+    if(e>nd.ground && nd.type!=SURFACE)
     {
         const double a = nd.pond>0.0 ? nd.pond : aspill;
         V1 += a*(e-nd.ground);
@@ -452,6 +544,59 @@ void hydro_sewer::coefficients_structure(face &f)
     }
 }
 
+// gully or manhole: the smaller of the weir over the rim and the orifice, a is the surface
+void hydro_sewer::coefficients_opening(face &f)
+{
+    link &lk = links[f.l];
+    double up = head(f.a), low = head(f.b);
+
+    f.th = 1.0;
+    f.A = f.qo = f.c0 = f.ca = f.cb = 0.0;
+
+    // a closed lid holds until the pressure under it lifts it
+    if(lk.shut && low-std::max(up,lk.za)>lk.lid)
+    lk.shut = false;
+
+    if(lk.shut || lk.area<=0.0)
+    return;
+
+    const bool back = low>up;
+
+    if(back)
+    std::swap(up,low);
+
+    const double h = up-lk.za;
+
+    if(h<=dry)
+    return;
+
+    const bool drowned = low>lk.za;
+    const double base = drowned ? low : lk.za, dh = std::max(up-base,0.02*h);
+    double qw = 2.0/3.0*lk.cw*lk.width*std::sqrt(2.0*g*h)*h;
+
+    if(drowned)
+    qw *= std::pow(std::max(1.0-std::pow((low-lk.za)/h,1.5),0.03),0.385);
+
+    // Q = K (up - base)
+    const double K = std::min(qw,lk.cd*lk.area*std::sqrt(2.0*g*dh))/dh;
+
+    if(drowned)
+    f.ca = f.cb = K;
+
+    else
+    if(!back)
+    {
+        f.ca = K;
+        f.c0 = -K*base;
+    }
+
+    else
+    {
+        f.cb = K;
+        f.c0 = K*base;
+    }
+}
+
 // pipe: Q = c0 + ca eta_a - cb eta_b from the momentum at the face
 void hydro_sewer::coefficients(face &f, double dt)
 {
@@ -476,7 +621,8 @@ void hydro_sewer::coefficients(face &f, double dt)
     const bool rnode = s>0 ? f.nb : f.na;
     const int d = s>0 ? f.a : f.b, rc = s>0 ? f.b : f.a;
     const int fp = s>0 ? f.fa : f.fb;           // the face behind the donor
-    const double h = ed-sill;
+    // a pipe that ends at the surface takes in at most the depth of the water there
+    const double h = surface(d) ? std::min(ed-sill,ed-bed[d]) : ed-sill;
 
     if(h<=dry)
     {
@@ -773,8 +919,19 @@ bool hydro_sewer::substep(double dt, bool last)
     }
 
     for(const face &f : faces)
-    if(links[f.l].type==PIPE)
     {
+        if(links[f.l].type!=PIPE)
+        {
+            // no momentum along the pipes from a weir, an orifice or the surface
+            if(f.Q>0.0)
+            qmom[links[f.l].b] += f.Q;
+
+            else
+            qmom[links[f.l].a] -= f.Q;
+
+            continue;
+        }
+
         if(f.nb && f.Q>0.0)
         {
             mom[links[f.l].b] += f.Q*f.u;
@@ -792,6 +949,10 @@ bool hydro_sewer::substep(double dt, bool last)
     {
         if(links[f.l].type==PIPE)
         coefficients(f,dt);
+
+        else
+        if(links[f.l].type==OPENING)
+        coefficients_opening(f);
 
         else
         coefficients_structure(f);
@@ -903,7 +1064,7 @@ bool hydro_sewer::substep(double dt, bool last)
 
     // discharges, volumes from the discharges: the mass is conserved whatever the residual of the iteration
     for(size_t k=0;k<nodes.size();++k)
-    if(cell[k]>=0)
+    if(cell[k]>=0 && nodes[k].type!=SURFACE)
     {
         V[cell[k]] += dt*q[k];
         Vin += dt*q[k];
@@ -917,6 +1078,13 @@ bool hydro_sewer::substep(double dt, bool last)
 
         f.u = f.A>0.0 ? qn[k]/f.A : 0.0;
         f.Q = Q;
+
+        // from and to the surface
+        if(surface(f.a) && !surface(f.b))
+        Vsurf += dt*Q;
+
+        if(surface(f.b) && !surface(f.a))
+        Vsurf -= dt*Q;
 
         if(f.a>=0)
         V[f.a] -= dt*Q;
@@ -950,7 +1118,7 @@ bool hydro_sewer::substep(double dt, bool last)
         nd.etamax = std::max(nd.etamax,eta[i]);
 
         // water above the ground of a node without a pond leaves the network
-        if(nd.pond<=0.0 && eta[i]>nd.ground)
+        if(nd.type!=SURFACE && nd.pond<=0.0 && eta[i]>nd.ground)
         {
             const double s = std::max(V[i]-volume_at(i,nd.ground),0.0);
             V[i] -= s;

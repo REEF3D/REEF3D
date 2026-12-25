@@ -35,6 +35,7 @@ Architect: Hans Bihs
 class fdm2D;
 class ghostcell;
 class slice;
+class hydro_sflow_sewer;
 
 /*--------------------------------------------------------------------
 REEF3D::HYDRO, milestone M1: rain-on-grid, point sources, open-water
@@ -122,6 +123,11 @@ C of the catchment (runoff of the cells under the grid, discharge of the
 flow paths that enter it) are added to S; they count as sources in the
 budget (Vcpl: their part). Rain R 10 on top of it would count twice.
 
+Sewer network (R 120 1, hydro_sflow_sewer.h): gullies, manholes and outfalls
+exchange water with a pipe network after the losses of the step. What goes
+down counts as abstraction, what comes up as sources; the change of the
+cells is part of L (negative: water added). Level 0 only.
+
 Output (with any HYDRO key): REEF3D_SFLOW_VTP_FSF rain [mm/h], rain_depth
 [mm] (cumulative), infiltration [mm] (cumulative).
 
@@ -134,10 +140,10 @@ class hydro_sflow : public increment
 public:
     // level 0 (lv0 nullptr) or another grid with the inputs of level 0
     hydro_sflow(lexer*, fdm2D*, ghostcell*, const hydro_sflow *lv0=nullptr);
-    virtual ~hydro_sflow() = default;
+    virtual ~hydro_sflow();
 
-    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2);}
-    static bool wetting(lexer *p) {return p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2);}
+    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2 || p->R120>0);}
+    static bool wetting(lexer *p) {return p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0);}
 
     // level 0: the inputs (collective), its grid, the storage at the start, the budget file
     void ini(lexer*, fdm2D*, ghostcell*);
@@ -185,6 +191,7 @@ public:
     slice4 Bq;      // R 100 2: outflow over the open boundary faces of a cell since the last exchange [m3] (semi-implicit)
     slice4 Fp;      // R 100 2: (1 - sealed) F at the last exchange [m]
     bool cpl = false;
+    hydro_sflow_sewer *sewer = nullptr;     // R 120 1, level 0
     double qcpl = 0.0, Vcpl = 0.0;  // R 100 2: its global rate [m3/s] (part of the sources) and cumulative volume [m3]
 
     // budget, cumulative volumes [m3] since the start (the same on all ranks)

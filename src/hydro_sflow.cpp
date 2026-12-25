@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -53,6 +54,11 @@ hydro_sflow::hydro_sflow(lexer *p, fdm2D *b, ghostcell *pgc, const hydro_sflow *
     Bq(i,j) = 0.0;
     Fp(i,j) = 0.0;
     }
+}
+
+hydro_sflow::~hydro_sflow()
+{
+    delete sewer;
 }
 
 void hydro_sflow::stop(lexer *p, ghostcell *pgc, const string &msg) const
@@ -355,6 +361,16 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(p->mpirank==0 && p->S10>0)
         cout<<"!!! HYDRO: with sediment (S 10) the roughness follows the sediment, not R 50"<<endl;
+    }
+
+    // sewer network (R 120)
+    if(p->R120<0 || p->R120>1)
+    stop(p,pgc,"R 120 must be 0 or 1");
+
+    if(p->R120==1)
+    {
+    sewer = new hydro_sflow_sewer;
+    sewer->ini(p,b,pgc);
     }
 
     Vstore0 = Vstore = grid_storage(p,b,[](int,int){return true;});
@@ -687,13 +703,24 @@ void hydro_sflow::sinks(lexer *p, fdm2D *b, ghostcell *pgc)
     auto all = [](int,int){return true;};
     double v[3] = {0.0,0.0,0.0};
 
+    double up = 0.0, down = 0.0;
+
     grid_sinks(p,b,p->dt,all,v);
+
+    if(sewer!=nullptr)
+    sewer->step(p,b,pgc,L,up,down);
+
+    Vsrc += up;
+    Vabs += down;
     step_volumes(p,pgc,v[0],v[1],v[2],grid_storage(p,b,all));
 }
 
 void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const bool due = (p->R90<=0.0 || p->simtime>=tnext-1.0e-9*MAX(1.0,fabs(tnext)));
+
+    if(sewer!=nullptr)
+    sewer->output(p,due);
 
     if(!due && !(p->count%p->P12==0))
     return;

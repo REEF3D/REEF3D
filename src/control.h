@@ -585,6 +585,7 @@ public:
     int R33,R35;            // HYDRO: infiltration and sealed fraction from rasters
     double R34;             // HYDRO: sealed fraction
     int R100,R106,R107,R108,R110;    // HYDRO catchment model
+    int R120;                        // HYDRO sewer network
     double R101,R102,R103,R104,R105,R109;
     int *R40_ID,*R41_ID;
     double *R40_x,*R40_y,*R40_Q;

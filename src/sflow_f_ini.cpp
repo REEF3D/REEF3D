@@ -273,6 +273,13 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // REEF3D::HYDRO (R 10 - R 50): the level-0 object with the inputs of all grids (the patches and blocks: sflow_amr_hydro.cpp)
     if(hydro_sflow::active(p))
     {
+        if(p->R120>0 && pamr!=nullptr)
+        {
+            if(p->mpirank==0)
+            cout<<"!!! HYDRO: the sewer network (R 120 1) with mesh refinement or multi-block grids is not available yet !!!"<<endl;
+            pgc->final(true);
+        }
+
     b->hydro = new hydro_sflow(p,b,pgc);
     b->hydro->ini(p,b,pgc);
     }
