@@ -163,8 +163,10 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->B98>4,"a wave generation other than the relaxation zone (B 98 2) and the inflow face (B 98 3, 4)");
     no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
     no((p->B98==3 || p->B98==4) && c->Uin==nullptr,"the inflow face without Uin");
-    no(p->B99>2,"a beach other than the relaxation zone (B 99 1, 2)");
-    no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4),"resolved bodies (X 10) with the inflow face (B 98 3, 4) and the solve on the device");
+    no(p->B99>2 && p->B99!=3 && p->B99!=4 && p->B99!=5 && p->B99!=7,"a beach other than the relaxation zone (B 99 1, 2) and the active beach (B 99 3 to 8)");
+    no(p->B99>2 && p->A329!=1,"the second-order condition at the active beach (A 329 2)");
+    no(p->B99>2 && c->Uin==nullptr,"the active beach without Uin");
+    no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4 || p->B99>2),"resolved bodies (X 10) with the inflow face (B 98 3, 4) or the active beach (B 99 3 to 8) and the solve on the device");
     no(p->X10>0 && p->N60!=3 && p->A343==2,"resolved bodies (X 10) with dynamic wetting and drying (A 343 2) and the solve on the device");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
     no(p->Z30>0,"FEM structures (Z 30)");
@@ -759,7 +761,7 @@ void fnpf_device::inflow_host(lexer *p, int Eo, int Fo)
 
     inflow_zsn(p);
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -777,9 +779,50 @@ void fnpf_device::inflow_host(lexer *p, int Eo, int Fo)
         set(FA_UIO,long(k)*NS+q,val(FA_UIN,long(k)*NS+q));
     }
 
+    // B 99 3 to 8: the columns of the active beach (iowave::active_beach_fnpf). Uin of this stage for the bed ghost
+    // nodes too: it writes the ghost nodes of Fi before bedbc_sig reads them
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        for(int m=-1; m<=3; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        e.V[q] = vald(Eo,q);
+        f.V[q] = vald(Fo,q);
+        }
+    }
+
+    // B 98 8, B 99 8 (SIRW): the gauges in the tank
+    if(pfl->fnpf_edge_gauges())
+    ILOOP
+    JLOOP
+    e.V[IJ] = vald(Eo,IJ);
+
     pfl->inflow_fnpf(p,cc,pgcc,cc->Fi,cc->Uin,f,e);
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        for(int m=1; m<=3; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        setd(Fo,q,f.V[q]);
+        }
+
+        const long q = IJ;
+        for(k=0; k<=nz; ++k)
+        {
+        const double u = p->flag7[FIJK]>0 ? cc->Uin[FIp1JK] : 0.0;
+        set(FA_UIN,long(k)*NS+q,u);
+        set(FA_UIO,long(k)*NS+q,u);
+        }
+    }
+
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -807,10 +850,13 @@ void fnpf_device::inflow_zsn(lexer *p)
     int i,j,k;
     const int marge = p->marge;
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    const int nin = p->B98>2 ? p->gcslin_count : 0;
+    const int nout = p->B99>2 ? p->gcslout_count : 0;
+
+    for(int n=0; n<nin+nout; ++n)
     {
-        i = p->gcslin[n][0];
-        j = p->gcslin[n][1];
+        i = n<nin ? p->gcslin[n][0] : p->gcslout[n-nin][0];
+        j = n<nin ? p->gcslin[n][1] : p->gcslout[n-nin][1];
 
         const double wl = val(FA_WL,IJ), bd = cc->bed(i,j);
 
@@ -1576,7 +1622,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WDK] = wd ? 7 : 0;
     len[FA_WCN] = dyn ? nx : 0;
     len[FA_PA] = p->A350==5 ? NS : 0;
-    inflow = (p->B98==3 || p->B98==4);
+    inflow = (p->B98==3 || p->B98==4 || p->B99>2);
     len[FA_UIN] = len[FA_UIO] = inflow ? NS*long(nz+1) : 0;
     len[FA_MSB] = inflow ? NS : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
@@ -1944,7 +1990,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
     // B 98 3, 4: the columns of the inflow face (ghostcell::fivec: bc 1 at i-1 next to a wall)
     if(inflow)
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -1953,6 +1999,19 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
         if((B[offB[FB_WALL]+q]&1)!=0 && c->bc(i-1,j)==1)
         B[offB[FB_WALL]+q] |= 16;
+    }
+
+    // B 99 3 to 8: the columns of the active beach (bc 2 at i+1 next to a wall)
+    if(inflow)
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        const long q = IJ;
+
+        if((B[offB[FB_WALL]+q]&2)!=0 && c->bc(i+1,j)==2)
+        B[offB[FB_WALL]+q] |= 32;
     }
 
     // the static coastline (A 343 1, fnpf_fsfbc_wd): the bytes of the cells (fnk_wdb), the factors of the coastline

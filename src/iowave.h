@@ -178,6 +178,7 @@ public:
     // FNPF
     void wavegen_precalc_fnpf(lexer*,fdm_fnpf*,ghostcell*) override final;
     void inflow_fnpf(lexer*,fdm_fnpf*,ghostcell*,double*,double*,slice&,slice&) override final;
+    bool fnpf_edge_gauges() const override final {return sirw_in.on || sirw_out.on;}
     void fnpf_precalc_relax(lexer*,ghostcell*);
     void fnpf_precalc_relax_ini(lexer*,ghostcell*);
     void fnpf_precalc_dirichlet(lexer*,ghostcell*);

@@ -54,6 +54,10 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     {
         std::string why = pamr!=nullptr ? std::string("mesh refinement (G 1)") : fnpf_device::unsupported(p,c);
 
+        // B 98 6 (runs as B 98 4 with its zone), B 99 6 (as B 99 3 with its zone)
+        if(why.empty() && pflow->relax_lowpass())
+        why = "the combined generation and beach (B 98 6, B 99 6: their zones relax towards a low-passed state)";
+
         if(!why.empty())
         {
         if(p->mpirank==0)
@@ -798,7 +802,8 @@ void fnpf_RK3::device_summary(lexer *p)
     cout<<"FNPF device: breaking (A 350 "<<p->A350<<(p->A350>=4 ? ", the crest tracking on the host" : (p->A350>=2 ? ", the model on the host" : ""))<<(p->A352>=1 && p->A352<=3 ? ", the filter of A 352 on the host" : "")<<"), "<<pdev->damp_fields()<<" damped fields, "<<setprecision(4)<<pdev->damp_sweeps()<<" sweeps per field"<<endl;
 
     if(pdev->has_inflow())
-    cout<<"FNPF device: the wave generation at the inflow face (B 98 "<<p->B98<<") on the host, "<<setprecision(4)
+    cout<<"FNPF device: the faces ("<<(p->B98>2 ? "inflow B 98 "+to_string(p->B98) : string(""))<<(p->B98>2 && p->B99>2 ? ", " : "")
+        <<(p->B99>2 ? "active beach B 99 "+to_string(p->B99) : string(""))<<") on the host, "<<setprecision(4)
         <<1000.0*pdev->inflow_time()/n<<" ms per step"<<endl;
 
     if(pdev->dynamic_coast())

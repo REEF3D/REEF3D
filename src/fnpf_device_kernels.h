@@ -925,6 +925,10 @@ FNK_INL void fnk_col(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     if(P.a[17]>=0 && (wall&16)!=0)
     F[P.a[17]+q] = ms;
 
+    //  B 99 3, 4, 5, 7: the north coupling at the active beach
+    if(P.a[17]>=0 && (wall&32)!=0)
+    F[P.a[17]+q] = mn;
+
     //  a wall: the coupling goes to the diagonal
     if((wall&1)!=0) ms = 0.0f;
     if((wall&2)!=0) mn = 0.0f;
@@ -979,7 +983,7 @@ FNK_INL void fnk_bedg(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     const device sfr *X = fnk_l0(P,F,B,0);
     const int wall = B[P.a[8]+q];
 
-    const fnk_df fn = fnk_ld(X,fnk_rq(P,fnk_in(wall,i),j,0));
+    fnk_df fn = fnk_ld(X,fnk_rq(P,fnk_in(wall,i),j,0));
     fnk_df fs = fnk_ld(X,fnk_rq(P,fnk_is(wall,i),j,0));
     const fnk_df fw = fnk_ld(X,fnk_rq(P,i,fnk_jw(wall,j),0));
     const fnk_df fe = fnk_ld(X,fnk_rq(P,i,fnk_je(wall,j),0));
@@ -988,6 +992,11 @@ FNK_INL void fnk_bedg(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     //  ghost nodes are those of the last start7V when bedbc_sig runs)
     if(P.a[10]>=0 && (wall&16)!=0)
     fs = fnk_df_sub(fs,fnk_dfv(F[P.a[10]+q]*F[P.a[6]+(i+2)*FNK_TW+36],0.0f));
+
+    //  B 99 3, 4, 5, 7: the ghost column of the active beach is Fi + Uin dx with Uin of this stage
+    //  (iowave::active_beach_fnpf writes the ghost nodes)
+    if(P.a[10]>=0 && (wall&32)!=0)
+    fn = fnk_df_add(fn,fnk_dfv(F[P.a[10]+q]*F[P.a[6]+(i+4)*FNK_TW+36],0.0f));
 
     const sfr bx = F[P.a[1]+q], by = F[P.a[2]+q];
     const device sfr *zb = F + P.a[9];
@@ -1090,6 +1099,20 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
 
             rv += 2.0f*sx*dxm*(U[(k+1)*P.ns+q] - um)/(dxc*dzc);
             rv += ms*U[k*P.ns+q]*dxm;
+        }
+
+        //  B 99 3, 4, 5, 7: the active beach (fnpf_laplace_cds2::start, B 99 > 2, A 329 1): the cross-derivative in x
+        //  is that of Uin (0 at the node below the bed, as on the CPU), and - mn Uin dx with the north coupling
+        if(P.a[13]>=0 && (wall&32)!=0)
+        {
+            const device sfr *U = F + P.a[13];
+            const sfr dxp = F[P.a[9]+(i+3)*FNK_TW+36];
+            const sfr mn = k==0 ? F[P.a[14]+q] : -1.0f/(dxp*F[P.a[9]+(i+3)*FNK_TW+37]);
+            const sfr um = k>0 ? U[(k-1)*P.ns+q] : 0.0f;
+
+            rv = 2.0f*sx*(U[(k+1)*P.ns+q] - um)/dzc
+               + 2.0f*sy*fnk_val(dy)/(dyc*dzc)*P.ydir
+               - mn*U[k*P.ns+q]*F[P.a[9]+(i+4)*FNK_TW+36];
         }
 
         fnk_df b = fnk_dfv(rv,0.0f);
@@ -1283,6 +1306,10 @@ FNK_INL void fnk_vels(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 
     //  B 98 3, 4: the ghost column of the inflow is Fi - Uin dx (ghostcell::fivec)
     if(P.a[11]>=0 && (wall&16)!=0)
+    u += F[P.a[11]+P.knoz*P.ns+q]*F[P.a[7]+(i+2)*FNK_TW+36]/F[P.a[7]+(i+3)*FNK_TW+38];
+
+    //  B 99 3, 4, 5, 7: Fi + Uin dx at the active beach (ghostcell::fivec takes the same dx as at the inflow)
+    if(P.a[11]>=0 && (wall&32)!=0)
     u += F[P.a[11]+P.knoz*P.ns+q]*F[P.a[7]+(i+2)*FNK_TW+36]/F[P.a[7]+(i+3)*FNK_TW+38];
 
     sfr v = fnk_dif(fnk_ld(fs,fnk_s(P,i,fnk_jw(wall,j))),fnk_ld(fs,fnk_s(P,i,fnk_je(wall,j))))/F[P.a[8]+(j+3)*FNK_TW+38]

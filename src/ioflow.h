@@ -134,6 +134,8 @@ public:
     virtual void wavegen_precalc_fnpf(lexer*,fdm_fnpf*,ghostcell*)=0;
     virtual void ini_fnpf(lexer*,fdm_fnpf*,ghostcell*)=0;
     virtual void inflow_fnpf(lexer*,fdm_fnpf*,ghostcell*,double*,double*,slice&,slice&)=0;
+    //  ... reads eta away from the faces too (the gauges of B 98 8, B 99 8)
+    virtual bool fnpf_edge_gauges() const {return false;}
     
     
     // nhflow
