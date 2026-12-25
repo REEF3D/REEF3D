@@ -55,10 +55,10 @@ double sediment_exner::susp_ED(lexer* p, ghostcell *pgc, sediment_fdm *s)
     if(p->S62==1 && sediment_fdm::started(p) && p->A10==5 && (p->S10==1 || p->S10==12))
     val = (-s->wsx(i,j))*(s->cb(i,j) - s->cbn(i,j)); 
     
-    // NHFLOW, several flow steps since the last bed update (S 44 > 1, S 42 2, 3): the mean exchange rate of the
-    // water column over these steps (nhflow_suspended_IM1::bed_rate); the bed takes it also where the column is
-    // dry now (the exchange happened while it was wet)
-    if(p->S62==1 && sediment_fdm::started(p) && p->A10==5 && (p->S10==1 || p->S10==12) && s->edrate!=nullptr)
+    // NHFLOW, several flow steps since the last bed update (S 44 > 1, S 42 2, 3), and CFD: the mean exchange rate of the
+    // water column over these steps (nhflow_suspended_IM1::bed_rate, suspended_IM1::bed_rate); the bed takes it also where
+    // the column is dry now (the exchange happened while it was wet)
+    if(p->S62==1 && sediment_fdm::started(p) && (p->A10==6 || (p->A10==5 && (p->S10==1 || p->S10==12))) && s->edrate!=nullptr)
     {
     val = (*s->edrate)(i,j);
     

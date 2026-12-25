@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"field4.h"
+#include"slice4.h"
 
 using namespace std;
 
@@ -39,6 +40,8 @@ public:
 	virtual ~suspended_IM1();
 	void start(fdm*, lexer*, convection*, diffusion*, solver*, ghostcell*, ioflow*, sediment_fdm*) override final;
 	void ctimesave(lexer*, fdm*) override final;
+    void bed_rate(lexer*, ghostcell*, sediment_fdm*) override final;
+    void bed_done(lexer*, sediment_fdm*) override final;
     
     void suspsource(lexer*,fdm*,field&,sediment_fdm*);
     void bcsusp_start(lexer*,fdm*,ghostcell*,sediment_fdm*,field&);
@@ -64,6 +67,13 @@ private:
     field1 uvel;
     field2 vvel;
     
+    // exchange with the bed since the last bed update: ED = sum ws (cbe - c_1) dt [m], its mean rate RT,
+    // acc[0] the flow time (checkpoints: raw entry of the grid)
+    void exchange_sum(lexer*,fdm*,sediment_fdm*);
+    slice4 ED,RT;
+    double acc[1];
+    unsigned long long ckid;
+
     int count;
 
 };

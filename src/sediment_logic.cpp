@@ -381,9 +381,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     if(p->S120>0)
     psusp2D = new sediment_susp2D(p);
     
-    // suspended load (SFLOW S 120, NHFLOW S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
+    // suspended load (SFLOW S 120, NHFLOW and CFD S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
     // last bed update
-    if((p->S120>0 || (p->A10==5 && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
+    if((p->S120>0 || ((p->A10==5 || p->A10==6) && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
     cout<<"NOTE suspended load: the bed takes S 35 dtsed/T of the suspended exchange of the flow time T since the last bed update; "
         <<"bed and suspended load conserve the sediment with S 15 4 or S 15 3, S 42 1, S 44 1 (and S 17 1, S 35 1)"<<endl;
 }
