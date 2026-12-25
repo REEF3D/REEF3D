@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_ship_rigid",
+ "np": 2,
+ "same_as": "sflow_2d_ship_rigid",
+ "same_as_rtol": 1e-09,
+ "description": "sflow_2d_ship_rigid on 2 ranks: the position of the hull is a sum over the ranks, the same within 1e-9.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_sflow::rigid_plane"
+ ],
+ "architect": "Hans Bihs"
+}

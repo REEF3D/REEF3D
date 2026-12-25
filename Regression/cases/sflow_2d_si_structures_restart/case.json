@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_si_structures_ckpt",
+ "np": 1,
+ "steps": 300,
+ "same_as": "sflow_2d_si_structures_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_structures_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "160"
+ },
+ "description": "the restart of sflow_2d_si_structures_ckpt at step 160 (I 45 160); regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_structures::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

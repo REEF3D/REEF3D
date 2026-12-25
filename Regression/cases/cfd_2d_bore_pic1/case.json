@@ -1,0 +1,16 @@
+{
+ "description": "a bore of 0.2 m into 0.05 m of water on a flat bed, F 81 1: the momentum of the particles at the front, kept on the faces in the air, along the bottom and in the columns (PICFSF patch 0021)",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_flip: column_momentum, the velocity of the particles on the faces next to the water",
+  "pic_f_extend: wall_ghost"
+ ],
+ "architect": "Hans Bihs"
+}

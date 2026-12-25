@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si_structures",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "description": "sflow_2d_si_structures with the one-step predictor (A 210 11).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures"
+ ],
+ "covers": [
+  "advection_bcg over a structure, src_cell next to it"
+ ],
+ "architect": "Hans Bihs"
+}
