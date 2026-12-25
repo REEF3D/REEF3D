@@ -348,11 +348,16 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         // one or several groups of members, each with the diameter that follows it
         for(int i=it.find("members"); i>=0; i=it.find("members", i+1))
         {
-            const int n = (int)it.num(i+2), id = it.find("D", i);
+            const int n = (int)it.num(i+2), id = it.find("D", i), next = it.find("members", i+1);
+            int ib = it.find("beside", i);
+            if(next >= 0 && ib > next) ib = -1;
             for(int k=0; k<n; ++k)
             {
                 const auto q = ctx.stations->find(it.word(i+1) + std::to_string(k));
                 if(q == ctx.stations->end()) it.fail("unknown member '" + it.word(i+1) + std::to_string(k) + "'");
+                const auto s = ib >= 0 ? ctx.stations->find(it.word(ib+1) + std::to_string(k)) : ctx.stations->end();
+                if(ib >= 0 && (s == ctx.stations->end() || s->second.size() != q->second.size()))
+                    it.fail("beside: no member '" + it.word(ib+1) + std::to_string(k) + "' with as many elements");
                 for(size_t j=1; j<q->second.size(); ++j)
                 {
                     float_pipe::element e;
@@ -362,6 +367,14 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                     e.pa = m.body(e.a).x;
                     e.pb = m.body(e.b).x;
                     if(id >= 0) e.D = it.num(id+1);
+                    if(ib >= 0)
+                    {
+                        e.na = s->second[j-1];
+                        e.nb = s->second[j];
+                        if(e.na < 0 || e.nb < 0) it.fail("a pipe that ends on the ground");
+                        e.qa = m.body(e.na).x;
+                        e.qb = m.body(e.nb).x;
+                    }
                     el.push_back(e);
                 }
             }

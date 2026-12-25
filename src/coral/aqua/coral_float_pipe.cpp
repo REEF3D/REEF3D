@@ -44,10 +44,16 @@ float_pipe::float_pipe(const model &m, const std::vector<element> &el, const flo
         q.sa = e.a >= 0 ? m.body(e.a).to_body(e.pa) : e.pa;
         q.sb = e.b >= 0 ? m.body(e.b).to_body(e.pb) : e.pb;
         q.D = e.D > 0.0 ? e.D : p_.D;
+        q.na = e.na;
+        q.nb = e.nb;
+        q.ta = e.na >= 0 ? m.body(e.na).to_body(e.qa) : e.qa;
+        q.tb = e.nb >= 0 ? m.body(e.nb).to_body(e.qb) : e.qb;
+        if(e.na >= 0 && e.nb >= 0) beside_.resize(el.size()*p_.n);
         if(!(q.D > 0.0) || !((e.pb - e.pa).norm() > 0.0)) throw std::runtime_error("pipe " + name + ": diameter and length of its elements > 0");
         el_.push_back(q);
     }
     positions(m, xc_);
+    neighbours(m);
 }
 
 void float_pipe::coupled_bodies(std::vector<int> &b) const
@@ -67,6 +73,78 @@ void float_pipe::positions(const model &m, std::vector<Vec3> &x) const
         {
             const double s = (i + 0.5)/p_.n;
             x.push_back((1.0 - s)*pa + s*pb);
+        }
+    }
+}
+
+double float_pipe::lee(double x)
+{
+    // up to 3 diameters: the drag of the pair over that of two single pipes, 0.29 in a current and 0.37 in waves with
+    // current (validation 108, 2 diameters); beyond, the wake of the front pipe closes before the other one
+    static const double X[] = {1.0, 2.0, 3.0, 5.0, 10.0}, K[] = {-0.4, -0.4, -0.4, 0.3, 0.6};
+    if(x <= X[0]) return K[0];
+    for(int i=1; i<5; ++i)
+        if(x <= X[i]) return K[i-1] + (K[i] - K[i-1])*(x - X[i-1])/(X[i] - X[i-1]);
+    return 1.0 - (1.0 - K[4])*std::sqrt(X[4]/x);
+}
+
+void float_pipe::neighbours(const model &m)
+{
+    if(beside_.empty()) return;
+    size_t k = 0;
+    for(const elem_t &e : el_)
+    {
+        if(e.na < 0 || e.nb < 0) {k += p_.n; continue;}
+        const Vec3 pa = m.body(e.a).point(e.sa), pb = m.body(e.b).point(e.sb), qa = m.body(e.na).point(e.ta), qb = m.body(e.nb).point(e.tb);
+        const Vec3 ax = (pb - pa).normalized();
+        for(int i=0; i<p_.n; ++i, ++k)
+        {
+            const double s = (i + 0.5)/p_.n;
+            Vec3 d = (1.0 - s)*(qa - pa) + s*(qb - pb);
+            d -= ax.dot(d)*ax;
+            const double r = d.norm();
+            beside_[k].s = r;
+            beside_[k].d = r > 0.0 ? Vec3(d/r) : Vec3(Vec3::Zero());
+        }
+    }
+}
+
+namespace
+{
+    // way of the water, in distances between the pipes: the shelter begins, is complete
+    constexpr double way1 = 1.2, way2 = 1.9;
+    double share(double w)
+    {
+        const double x = std::clamp((w - way1)/(way2 - way1), 0.0, 1.0);
+        return x*x*(3.0 - 2.0*x);
+    }
+}
+
+void float_pipe::way(const model &m, double t, double dt)
+{
+    if(beside_.empty()) return;
+    const water_t &w = water(t);
+    size_t k = 0;
+    for(const elem_t &e : el_)
+    {
+        const rigid_body &ba = m.body(e.a), &bb = m.body(e.b);
+        const Vec3 va = ba.point_velocity(e.sa), vb = bb.point_velocity(e.sb), ax = (bb.point(e.sb) - ba.point(e.sa)).normalized();
+        for(int i=0; i<p_.n; ++i, ++k)
+        {
+            beside_t &q = beside_[k];
+            if(!(q.s > 0.0)) continue;
+            const double s = (i + 0.5)/p_.n;
+            Vec3 u = w.u[k];
+            if(dt >= 0.0) u -= (1.0 - s)*va + s*vb;
+            u -= ax.dot(u)*ax;
+            const double un = u.norm(), ud = u.dot(q.d);
+            if(!(un > 1.0e-9)) {if(dt < 0.0) q.l = 0.0; continue;}
+            // the share of the flow that stays within the wake of the front pipe on its way to the other one
+            const double sb = std::min(1.0, e.D/q.s), c0 = std::sqrt(1.0 - sb*sb);
+            const double in = std::clamp((std::fabs(ud)/un - c0)/(1.0 - c0 + 1.0e-12), 0.0, 1.0);
+            const double lm = way2*q.s;
+            if(dt < 0.0) {q.l = std::copysign(in*lm, ud); continue;}
+            q.l = std::clamp(q.l + ud*dt, -lm, lm)*std::exp(-(1.0 - in)*un*dt/q.s);
         }
     }
 }
@@ -109,14 +187,19 @@ void float_pipe::kinematics_points(const model&, const void *source, std::vector
     if(waves_ && waves_.get()==source) pts.insert(pts.end(), xc_.begin(), xc_.end());
 }
 
-Vec3 float_pipe::strip_force(double D, const strip_t &q, double eta, const Vec3 &uw, const Vec3 &aw, Vec3 *Kz, Mat3 *C, Mat3 *M) const
+Vec3 float_pipe::strip_force(double D, const strip_t &q, double eta, const Vec3 &uw, const Vec3 &aw, const beside_t *nb, Vec3 *Kz, Mat3 *C, Mat3 *M) const
 {
     const double R = 0.5*D, x = std::clamp((eta - q.p(2))/R, -1.0, 1.0);
     const double A = R*R*(std::acos(-x) + x*std::sqrt(std::max(0.0, 1.0 - x*x))), s = 0.5*(1.0 + x);
     const Mat3 P = Mat3::Identity() - q.e*q.e.transpose();
     const Vec3 u = uw - q.u, un = P*u, ut = u - un;
     const double an = un.norm(), at = ut.norm();
-    const Vec3 Fd = 0.5*rho_*D*(p_.Cd*an*un + M_PI*p_.Cdt*at*ut);
+    // in the wake of the pipe beside it: the drag along the line between them
+    Mat3 S = Mat3::Identity();
+    if(nb && nb->s > 0.0 && un.dot(nb->d) < 0.0 && nb->l < 0.0)
+        S -= (1.0 - lee(nb->s/D))*share(-nb->l/nb->s)*nb->d*nb->d.transpose();
+    const Vec3 us = S*un;
+    const Vec3 Fd = 0.5*rho_*D*(p_.Cd*an*us + M_PI*p_.Cdt*at*ut);
     const Vec3 Fi = rho_*P*((1.0 + p_.Ca)*aw - p_.Ca*q.a) + rho_*g_*Vec3::UnitZ();
     if(Kz)
     {
@@ -126,8 +209,8 @@ Vec3 float_pipe::strip_force(double D, const strip_t &q, double eta, const Vec3 
     }
     if(C)
     {
-        Mat3 G = p_.Cd*an*P + M_PI*p_.Cdt*at*(Mat3::Identity() - P);
-        if(an > 1.0e-12) G += p_.Cd*un*un.transpose()/an;
+        Mat3 G = p_.Cd*an*S*P + M_PI*p_.Cdt*at*(Mat3::Identity() - P);
+        if(an > 1.0e-12) G += p_.Cd*us*un.transpose()/an;
         if(at > 1.0e-12) G += M_PI*p_.Cdt*ut*ut.transpose()/at;
         *C = -q.L*0.5*rho_*D*s*G;
     }
@@ -170,7 +253,7 @@ void float_pipe::strips(const model &m, double t, Sink sink, bool derivatives) c
             q.L = L/p_.n;
             Vec3 Kz;
             Mat3 C, M;
-            Vec3 F = strip_force(e.D, q, w.eta[k], w.u[k], w.a[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr,
+            Vec3 F = strip_force(e.D, q, w.eta[k], w.u[k], w.a[k], beside_.empty() ? nullptr : &beside_[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr,
                                  derivatives ? &M : nullptr);
             if(wind_) F += strip_wind(e.D, q, w.eta[k], w.w[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr);
             sink(e, s, q, pa, pb, F, Kz, C, M, w.eta[k]);
@@ -225,15 +308,27 @@ void float_pipe::tangent(const model &m, double t, double cK, double cC, double 
     }, true);
 }
 
-void float_pipe::initialize(const model &m, double)
+void float_pipe::initialize(const model &m, double t)
 {
     positions(m, xc_);
+    neighbours(m);
     ++gen_;
+    way(m, t, -1.0);
 }
 
-void float_pipe::commit(const model &m, double, double)
+void float_pipe::static_mode(const model &m, double t, bool on)
 {
+    // at rest in a steady current: the wakes are there
+    if(!on || beside_.empty()) return;
+    neighbours(m);
+    way(m, t, -1.0);
+}
+
+void float_pipe::commit(const model &m, double t, double dt)
+{
+    way(m, t, dt);
     positions(m, xc_);
+    neighbours(m);
     ++gen_;
 }
 
@@ -284,6 +379,7 @@ void float_pipe::save_state(std::vector<double> &v) const
 {
     state_out o{v};
     o.list(xc_, [&](const Vec3 &x) {for(int k=0; k<3; ++k) o.d(x(k));});
+    if(!beside_.empty()) o.list(beside_, [&](const beside_t &q) {for(int k=0; k<3; ++k) o.d(q.d(k)); o.d(q.s); o.d(q.l);});
 }
 
 bool float_pipe::load_state(const std::vector<double> &v, size_t &k)
@@ -291,9 +387,11 @@ bool float_pipe::load_state(const std::vector<double> &v, size_t &k)
     state_in in{v, k};
     const size_t n = xc_.size();
     in.list(xc_, [&](Vec3 &x) {for(int q=0; q<3; ++q) in.d(x(q));});
+    const size_t nb = beside_.size();
+    if(nb) in.list(beside_, [&](beside_t &q) {for(int i=0; i<3; ++i) in.d(q.d(i)); in.d(q.s); in.d(q.l);});
     k = in.k;
     ++gen_;
-    return in.ok && xc_.size()==n;
+    return in.ok && xc_.size()==n && beside_.size()==nb;
 }
 
 }

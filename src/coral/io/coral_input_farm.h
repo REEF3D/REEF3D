@@ -28,10 +28,11 @@ Architect: Hans Bihs
 //
 //   collar <name> center <x y z> (R <R> | box <Lx> <Ly>) n <segments> pipe <D> <t> [pipes <1|2>] [spacing <s>] [E <E>]
 //        [rho <rho>] [extra <kg/m>] [brackets <nb>] [bracket <D> <t>] [handrail <height> <D> <t>] [Cd <c>] [Cdt <c>]
-//        [Ca <c>] [beta <s>]
+//        [Ca <c>] [beta <s>] [no_shelter]
 //        floating collar: one or two concentric flexible pipes (HDPE: E 8e8 Pa, 953 kg/m^3; R or Lx, Ly: the axis of
 //        the inner one, spacing s to the outer) of n beam elements each, partly submerged (float_pipe); nb brackets
-//        join them (n a multiple of nb), posts carry the handrail; extra: walkway and fittings per length of pipe
+//        join them (n a multiple of nb), of two pipes the one in the lee is in the wake of the other (no_shelter: not),
+//        posts carry the handrail; extra: walkway and fittings per length of pipe
 //        With a wind (the wind lines of coral_input.h) the pipes above the water, brackets, posts and handrail take its drag,
 //        and the nets and ropes above the water as well (channels .._wind_Fx, .._wind_Fy)
 //   jump_net <name> type <net type> collar <collar> [n <nz>]        the net between the pipe and the handrail of a collar
@@ -106,8 +107,9 @@ Architect: Hans Bihs
 //        forces fish_forces.dat, X 340 1; their oxygen fish_oxygen.dat, C 30) move and deform with it. Fish with a brain
 //        (X 193) see all nets of the farm
 //   ballast <name> body <b> at <x y z> mass <kg> t0 <t> t1 <t>     water taken in (< 0: given off) between t0 and t1
-//   float_pipe <name> members <prefix> <n> D <D> [members <prefix> <n> D <D> ..] [Cd] [Cdt] [Ca] [Cda] [strips <n>]
-//        loads of the water, and of the wind (Cda) on the part above it, on the pipes <prefix><k>
+//   float_pipe <name> members <prefix> <n> D <D> [beside <prefix>] [members <prefix> <n> D <D> ..] [Cd] [Cdt] [Ca] [Cda] [strips <n>]
+//        loads of the water, and of the wind (Cda) on the part above it, on the pipes <prefix><k>; beside: the pipes in
+//        whose wake they come (same number of members and elements), given on both sides
 //   pipe_ring <name> members <prefix> <n>          the ring of the members <prefix>0 .. <prefix>(n-1) as a name for nodes
 //   pipe_check <name> members <prefix> <n> [members ..] D <D> t <t> E <E>     channels <name>_stress [Pa], <name>_buckling: the
 //        largest stress of the pipes and their bending moment over that of their collapse (structure/coral_pipe_check.h);

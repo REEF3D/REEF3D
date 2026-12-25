@@ -28,6 +28,14 @@ Architect: Hans Bihs
 //   drag                1/2 rho D s (Cd |u_n| u_n + pi Cdt |u_t| u_t),  s = (1 + x)/2 between 0 and 1
 // The slope of A (the width of the waterline) is the hydrostatic stiffness of the collar: the load has an analytic
 // tangent. Water at the strips' converged positions at the time of the evaluation, as for the nets.
+// Two pipes beside each other (element::na, nb: the element of the other pipe), at the distance s, D their diameter: across
+// the flow the pipe in the lee is in the wake of the other one. Its drag along the line d between them is lee(s/D) times that
+// of a single pipe, lee < 0 up to three diameters: it is drawn towards the front one. The wake needs way to form and turns
+// with the flow, so that a strip keeps the way l of the water along d since the last turn, -s2 .. s2:
+//   dl/dt = u_d while the flow is within the wake (its angle to d below asin(D/s)), share of the shelter g(-l), 0 up to
+//   s1 = 1.2 s and 1 from s2 = 1.9 s on
+//   drag = 1/2 rho D s Cd |u_n| (u_n - (1 - k) u_d d),  k = 1 - (1 - lee) g  if u_d comes from the other pipe, else 1
+// lee and the way: two pipes half in the water, resolved with REEF3D::CFD (validation 108). l is kept over a time step.
 // Wind (set_wind) on the share 1 - s above the water: drag 1/2 rho_a D (1 - s) Cd_a |u_n| u_n, for the pipes of a collar as
 // for its handrail and posts, which are such pipes in the air as long as no crest reaches them.
 
@@ -55,8 +63,9 @@ namespace coral
     class float_pipe : public load
     {
     public:
-        struct element {int a = -1, b = -1; Vec3 pa, pb; double D = -1.0;};     // bodies and global points of the ends (at
-                                                                                // creation), D < 0: that of the props
+        // bodies and global points of the ends (at creation), D < 0: that of the props; na, nb, qa, qb: the same of the
+        // element of the pipe beside it, na < 0: none
+        struct element {int a = -1, b = -1; Vec3 pa, pb; double D = -1.0; int na = -1, nb = -1; Vec3 qa, qb;};
         float_pipe(const model&, const std::vector<element>&, const float_pipe_props&, std::shared_ptr<const wave_kinematics>,
                    double rho, double g, const Vec3 &current, const std::string &name);
 
@@ -69,6 +78,7 @@ namespace coral
         void eval(const model&, double t, VecX &f) const override;
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
         void commit(const model&, double t, double dt) override;
+        void static_mode(const model&, double t, bool on) override;
         void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
@@ -80,17 +90,22 @@ namespace coral
         void set_current_ramp(double t) {ramp_ = t;}
         void set_wind(std::shared_ptr<const wind_inflow> w, double rho_air) {wind_ = std::move(w); rho_a_ = rho_air;}
         Vec3 wind_force(const model&, double t) const;
+        // drag of a pipe in the lee of one at the distance s, over that of a single pipe (in the line between them)
+        static double lee(double s_over_D);
         // a current that may change while the model runs, added without the ramp
         void set_live_current(std::shared_ptr<const Vec3> u) {live_ = std::move(u);}
 
     private:
-        struct elem_t {int a, b; Vec3 sa, sb; double D;};
+        struct elem_t {int a, b; Vec3 sa, sb; double D; int na, nb; Vec3 ta, tb;};
+        struct beside_t {Vec3 d = Vec3::Zero(); double s = 0.0, l = 0.0;};      // to the other pipe (unit vector), distance, way
         struct strip_t {Vec3 p, u, a, e; double L;};          // centre, velocity, acceleration, axis, length
         struct water_t {double t = std::numeric_limits<double>::quiet_NaN(); long gen = -1; std::vector<Vec3> u, a, w; std::vector<double> eta;};
         void positions(const model&, std::vector<Vec3>&) const;
+        void neighbours(const model&);                         // d and s of beside_
+        void way(const model&, double t, double dt);           // the way of the water after dt, dt < 0: as if it had flowed for long
         const water_t &water(double t) const;
         // force on a strip; K: with its height, C: with its velocity, M: with its acceleration
-        Vec3 strip_force(double D, const strip_t&, double eta, const Vec3 &uw, const Vec3 &aw, Vec3 *Kz, Mat3 *C, Mat3 *M) const;
+        Vec3 strip_force(double D, const strip_t&, double eta, const Vec3 &uw, const Vec3 &aw, const beside_t*, Vec3 *Kz, Mat3 *C, Mat3 *M) const;
         // of the wind on it, added to Kz and C
         Vec3 strip_wind(double D, const strip_t&, double eta, const Vec3 &ua, Vec3 *Kz, Mat3 *C) const;
         template<class Sink> void strips(const model&, double t, Sink sink, bool derivatives) const;
@@ -104,6 +119,7 @@ namespace coral
         Vec3 current_;
         std::shared_ptr<const Vec3> live_;
         std::vector<Vec3> xc_;
+        std::vector<beside_t> beside_;                         // per strip, empty: no pipe beside another one
         long gen_ = 0;
         mutable water_t w_;
     };

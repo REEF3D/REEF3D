@@ -122,13 +122,16 @@ namespace
             x1 = ring_nodes(it, c, n, s);
             ring_members(out, it.line, name + ".q", x1, name + ".pipe", beta);
         }
-        auto water = [&](const std::string &ln, const std::string &pre)
+        const bool shelter = pipes==2 && !it.has("no_shelter");
+        auto water = [&](const std::string &ln, const std::string &pre, const std::string &other)
         {
             writer w(out, it.line);
-            w<<"float_pipe"<<ln<<"members"<<pre<<n<<"D"<<D<<"Cd"<<it.get("Cd", 1.0)<<"Cdt"<<it.get("Cdt", 0.02)<<"Ca"<<it.get("Ca", 1.0);
+            w<<"float_pipe"<<ln<<"members"<<pre<<n<<"D"<<D;
+            if(shelter) w<<"beside"<<other;
+            w<<"Cd"<<it.get("Cd", 1.0)<<"Cdt"<<it.get("Cdt", 0.02)<<"Ca"<<it.get("Ca", 1.0);
         };
-        water(pipes==2 ? name + "_inner" : name, name + ".p");
-        if(pipes==2) water(name + "_outer", name + ".q");
+        water(pipes==2 ? name + "_inner" : name, name + ".p", name + ".q");
+        if(pipes==2) water(name + "_outer", name + ".q", name + ".p");
         writer(out, it.line)<<"pipe_ring"<<name<<"members"<<name + ".p"<<n;
         if(pipes==2) writer(out, it.line)<<"pipe_ring"<<name + ".outer"<<"members"<<name + ".q"<<n;
         {
