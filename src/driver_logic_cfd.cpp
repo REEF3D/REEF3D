@@ -728,6 +728,11 @@ void driver::logic_cfd()
     if(p->X49>0 && p->X10>0 && p->X197<=0.0 && p->X198==0)
     p->X197 = 1.0;
 
+    // so with the free surface from the particles (F 81 1, 2) and SSP-RK3 (N 40 3, control_parse): a box of density
+    // 500 in heave ran away at a small time step (N 47 0.025) without it
+    if((p->F81==1 || p->F81==2) && p->N40==3 && p->X10>0 && p->X197<=0.0 && p->X198==0)
+    p->X197 = 1.0;
+
     // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD
     // module has the body X 10 1, a prescribed motion with X 11 2 (X 210, X 211 or the motion file X 240). Any other
     // X 10 left p6dof unset and the run stopped with a segmentation fault in driver_ini_cfd

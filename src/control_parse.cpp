@@ -138,8 +138,11 @@ void control::parse(lexer* p)
     I13=1;
 
     // floating bodies: low-storage RK3; with the CFD mesh refinement (G 1 > 0, SSP stages only)
-    // the SSP-RK3 of the input (the bodies have its stage weights)
-    if((N40==3 || N40==23 ) && X10>0 && G1==0)
+    // the SSP-RK3 of the input (the bodies have its stage weights). So with the free surface from the particles
+    // (F 81 1, 2): they move in the stages of SSP-RK3 (F 76 1), and their convection is a source of its
+    // stages (pic_f::stage_convection). With the low-storage scheme they moved once per step, which damps
+    // the waves, and the pressure at the end of the step had no part of their convection
+    if((N40==3 || N40==23 ) && X10>0 && G1==0 && !((F81==1 || F81==2) && N40==3))
     N40=4;
     else if(N40==13 && X10>0)
     N40=44;
