@@ -54,6 +54,7 @@ Author: Hans Bihs
 #include"sediment.h"
 #include"hydro_sflow.h"
 #include"hydro_sflow_sewer.h"
+#include"sflow_structures.h"
 #include"slide2D.h"
 #include"sflow_device.h"
 #include"hydro_couple.h"
@@ -186,6 +187,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             ck.blob("ice",is);
         }
 
+        // hydraulic structures (A 238 1): the same on all ranks
+        if(b->struc!=nullptr)
+        {
+            vector<double> ss;
+            b->struc->ckpt_state(ss);
+            ck.blob("structures",ss);
+        }
+
         // the state of the boundary conditions (local to the rank)
         vector<double> io;
         pflow->ckpt_state(p,io);
@@ -301,6 +310,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             return false;
         }
 
+        // hydraulic structures (A 238 1)
+        if(b->struc!=nullptr)
+        if(!ck.has("structures") || !b->struc->ckpt_restore(ck.get_blob("structures")))
+        {
+            msg = "the checkpoint has no structures that fit this run (A 238, structures.dat)";
+            return false;
+        }
+
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
@@ -328,6 +345,8 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         pprint->flush_outputs();
         if(b->ice!=nullptr)
         b->ice->flush_outputs();
+        if(b->struc!=nullptr)
+        b->struc->flush();
         if(pamr!=nullptr)
         pamr->flush_outputs();
         if(pcpl!=nullptr)

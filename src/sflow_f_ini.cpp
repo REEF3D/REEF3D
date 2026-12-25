@@ -43,6 +43,7 @@ Author: Hans Bihs
 #include"hydro_sflow.h"
 #include"hydro_couple.h"
 #include"slide2D.h"
+#include"sflow_structures.h"
 #include"reefrun_ckpt.h"
 
 void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -296,6 +297,10 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     pcpl = new hydro_couple(p,b,pgc);
     pcpl->ini(p,b,pgc,{{p,b}});
     }
+
+    // hydraulic structures (A 238 1): before a restart reads their state
+    if(sflow_structures::on(p))
+    b->struc = new sflow_structures(p,b,pgc);
 
     //sediment ini
     psed->ini_sflow(p,b,pgc);

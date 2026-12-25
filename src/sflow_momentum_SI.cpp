@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include"met_forcing.h"
 #include"seastate_sflow.h"
 #include"hydro_sflow.h"
+#include"sflow_structures.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"reefckpt.h"
@@ -343,6 +344,22 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     wd_cells = nh_wd_dry;
     }
 
+    // hydraulic structures (A 238 1): eta_iterate
+    else
+    if(b->struc!=nullptr)
+    {
+    eta_iterate(p,b,pgc);
+
+        for(rpass=1; rpass<rheo_passes(p); ++rpass)
+        {
+        si_assemble(p,b,pgc);
+        si_rhs(p,b,pgc);
+        eta_iterate(p,b,pgc);
+        }
+
+    rpass = 0;
+    }
+
     else
     {
     wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
@@ -361,6 +378,43 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
 
     si_end_faces(p,b,pgc);
     si_end_cells(p,b,pgc);
+}
+
+void sflow_momentum_SI::eta_iterate(lexer *p, fdm2D* b, ghostcell* pgc)
+{
+    // the eta system with hydraulic structures: these enter linearised around the levels of the last iterate
+    // (sflow_structures::add), the system is solved again until their discharges agree with the new levels
+    slice4 &bd = tUH, &rw = tVH;    // the diagonal and the right-hand side without the structures
+
+    SLICELOOP4
+    {
+    bd(i,j) = bdiag(i,j);
+    rw(i,j) = rhsW(i,j);
+    }
+
+    // the first iterate: the levels of t^n
+    exchange4(p,pgc,etaI);
+    wd_iter = 0;
+
+    for(int it=1; it<=sflow_structures::ITMAX; ++it)
+    {
+        if(it>1)
+        SLICELOOP4
+        {
+        bdiag(i,j) = bd(i,j);
+        rhsW(i,j) = rw(i,j);
+        }
+
+    b->struc->add(p,pgc,etaI,ax,ay,bdiag,rhsW);
+    exchange1(p,pgc,ax);
+    exchange2(p,pgc,ay);
+
+    wd_iter += psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+    b->struc->iterations = it;
+
+        if(b->struc->converged(p,pgc,etaI))
+        break;
+    }
 }
 
 void sflow_momentum_SI::ship_begin(lexer *p, fdm2D* b, ghostcell* pgc, bool move)
@@ -465,6 +519,13 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     exchange4(p,pgc,WL0);
     }
 
+    // hydraulic structures (A 238 1): gates and breaches of the step, the faces they close
+    if(b->struc!=nullptr)
+    {
+    exchange4(p,pgc,b->eta);
+    b->struc->begin(p,b,pgc,p->simtime);
+    }
+
     // 1. face depths and implicit bed friction
     face_depth(p,b,pgc);
 
@@ -506,6 +567,10 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     }
 
     friction(p,b);
+
+    // hydraulic structures: the pier loss of the open bridges
+    if(b->struc!=nullptr)
+    b->struc->friction(p,b,qx,qy,Hx,Hy,alx,aly,alc);
 
     // 2. open boundaries (the first step also sets their face discharges)
     bc_setup(p,b,pgc);
@@ -802,7 +867,7 @@ void sflow_momentum_SI::stage_accel(lexer *p, fdm2D *b, ghostcell *pgc)
     // TELEMAC-2D, HEC-RAS 2D benchmark). Each change alone halved it. An advecting discharge with the explicit
     // acceleration (the mean of the stage momenta) was unstable at the start of a channel with a 1 m drop to the
     // outflow level (RK3, dt 20 s)
-    src_setup(p,pgc);
+    src_setup(p,pgc,b->struc);
 
     SLICELOOP4
     {
@@ -988,6 +1053,9 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         Hy(i,j) = 0.0;
         }
     }
+
+    if(b->struc!=nullptr)
+    b->struc->close_faces(p,Hx,Hy);
 
     exchange1(p,pgc,Hx);
     exchange2(p,pgc,Hy);
@@ -1970,7 +2038,7 @@ double sflow_momentum_SI::wall(lexer *p, int ii, int jj, int side)
     return (int(bcS(ii,jj)) & bit) ? 0.0 : 1.0;
 }
 
-void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc)
+void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc, sflow_structures *bs)
 {
     // the cells the slopes may use: wet fluid cells (MPI: from the neighbouring ranks, flagslice4 marks only the first
     // ghost column of a rank boundary)
@@ -1982,6 +2050,7 @@ void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc)
     }
 
     exchange4(p,pgc,bcA);
+    pstruc = bs;
 
     // the open sides of the cells (wall)
     wall_sides(p);
@@ -1995,6 +2064,20 @@ void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc)
     exchange4(p,pgc,dNx);
     exchange4(p,pgc,dNy);
     }
+}
+
+bool sflow_momentum_SI::src_ok(int a, int c, int sd)
+{
+    // the neighbour (a,c) of a cell on its side sd (1 x-, 2 x+, 3 y-, 4 y+): not behind a hydraulic structure (A 238 1)
+    if(pstruc!=nullptr)
+    {
+    const int ac = sd==1 ? a+1 : (sd==2 ? a-1 : a), cc = sd==3 ? c+1 : (sd==4 ? c-1 : c);
+
+        if(pstruc->side(ac,cc,sd))
+        return false;
+    }
+
+    return bcA(a,c)>0.5;
 }
 
 bool sflow_momentum_SI::src_ok(int a, int c)
@@ -2025,14 +2108,14 @@ double sflow_momentum_SI::src_nlev(lexer *p, int a, int c, int sd)
     const int ao = sd==1 ? a+1 : (sd==2 ? a-1 : a), co = sd==3 ? c+1 : (sd==4 ? c-1 : c);
     const int so = sd==1 ? 2 : (sd==2 ? 1 : (sd==3 ? 4 : 3));
 
-    if(src_ok(an,cn))
+    if(src_ok(an,cn,sd))
     return src_lev(an,cn);
 
     if(wall(p,a,c,sd)>0.5)
     return src_lev(a,c);
 
-    if(src_ok(ao,co) || wall(p,a,c,so)>0.5)
-    return 2.0*src_lev(a,c) - (src_ok(ao,co) ? src_lev(ao,co) : src_lev(a,c));
+    if(src_ok(ao,co,so) || wall(p,a,c,so)>0.5)
+    return 2.0*src_lev(a,c) - (src_ok(ao,co,so) ? src_lev(ao,co) : src_lev(a,c));
 
     return src_lev(a,c);
 }
@@ -2056,7 +2139,7 @@ double sflow_momentum_SI::src_cell(lexer *p, int dir, int a, int c)
 
     if(dir==1)
     {
-    const bool oe = src_ok(a+1,c), ow = src_ok(a-1,c), me = oe || w2>0.5, mw = ow || w1>0.5;
+    const bool oe = src_ok(a+1,c,2), ow = src_ok(a-1,c,1), me = oe || w2>0.5, mw = ow || w1>0.5;
     const double le = oe ? src_lev(a+1,c) : src_lev(a,c), lw = ow ? src_lev(a-1,c) : src_lev(a,c);
     if(me && mw) return s - g*(le - lw)/(p->DXP[a-1+marge] + p->DXP[a+marge]);
     if(oe) return s - g*(le - src_lev(a,c))/p->DXP[a+marge];
@@ -2064,7 +2147,7 @@ double sflow_momentum_SI::src_cell(lexer *p, int dir, int a, int c)
     return s;
     }
 
-    const bool on = src_ok(a,c+1), os = src_ok(a,c-1), mn = on || w2>0.5, ms = os || w1>0.5;
+    const bool on = src_ok(a,c+1,4), os = src_ok(a,c-1,3), mn = on || w2>0.5, ms = os || w1>0.5;
     const double ln = on ? src_lev(a,c+1) : src_lev(a,c), ls = os ? src_lev(a,c-1) : src_lev(a,c);
     if(mn && ms) return s - g*(ln - ls)/(p->DYP[c-1+marge] + p->DYP[c+marge]);
     if(on) return s - g*(ln - src_lev(a,c))/p->DYP[c+marge];
@@ -2092,7 +2175,7 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     const bool cv = (p->geo_curv==1);
 
     // the cells the slopes may use, the open sides of the cells, eta^n of the neighbouring ranks (src_setup)
-    src_setup(p,pgc);
+    src_setup(p,pgc,b->struc);
 
     auto ok = [&](int a, int c) { return src_ok(a,c); };
 
@@ -2142,6 +2225,15 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     fxU(i,j) = 0.0;
     fxV(i,j) = 0.0;
 
+        // over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+        if(b->struc!=nullptr && b->struc->side(i,j,2))
+        {
+        const int iu = qa(i,j)>=0.0 ? i : i+1;
+        fxU(i,j) = qa(i,j)*b->U(iu,j);
+        fxV(i,j) = qa(i,j)*b->V(iu,j);
+        }
+
+        else
         if(Hx(i,j)>0.0)
         {
         const double t = qa(i,j);
@@ -2191,6 +2283,14 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     fyU(i,j) = 0.0;
     fyV(i,j) = 0.0;
 
+        if(b->struc!=nullptr && b->struc->side(i,j,4))
+        {
+        const int ju = qb(i,j)>=0.0 ? j : j+1;
+        fyU(i,j) = qb(i,j)*b->U(i,ju);
+        fyV(i,j) = qb(i,j)*b->V(i,ju);
+        }
+
+        else
         if(Hy(i,j)>0.0)
         {
         const double t = qb(i,j);
@@ -2608,6 +2708,11 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     starttime=pgc->timer();
 
+    // hydraulic structures (A 238 1): their faces are closed in face_update; the discharges as sources of the cells here,
+    // on the faces after the step (below) for the advection of the next one
+    if(b->struc!=nullptr)
+    b->struc->sources(p);
+
     // WL from the divergence of the face discharges: the volume is conserved exactly,
     // independent of the tolerance of the eta solve; with the wetting and drying iteration
     // WL >= 0 up to round-off
@@ -2621,10 +2726,22 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
     if(b->hydro!=nullptr)
     w += p->dt*hsrc(i,j);
 
+    // hydraulic structures (A 238 1): the discharges of the solve
+    if(b->struc!=nullptr)
+    w += p->dt*b->struc->source(i,j);
+
     b->WL(i,j) = MAX(w, 0.0);
     b->eta(i,j) = b->WL(i,j) - b->depth(i,j);
     }
     
+    if(b->struc!=nullptr)
+    {
+    b->struc->faces(p,qx,qy);
+    exchange1(p,pgc,qx);
+    exchange2(p,pgc,qy);
+    b->struc->log(p,pgc,b->eta,qx,qy,p->simtime+p->dt);
+    }
+
     // depth-averaged suspended load (S 120 > 0): the face discharges of this continuity step,
     // theta q + (1-theta) q^n, the mass flux of the suspended load (as FEacc of the explicit scheme)
     if(b->FEacc_x!=nullptr && p->geo_curv==0)

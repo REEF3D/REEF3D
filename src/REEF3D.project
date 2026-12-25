@@ -572,6 +572,8 @@
             <File Name="sflow_fixtimestep.h"/>
             <File Name="sflow_etimestep.h"/>
             <File Name="sflow_timestep_SI.h"/>
+            <File Name="sflow_structure_laws.h"/>
+            <File Name="sflow_structures.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.h"/>
@@ -2357,6 +2359,7 @@
             <File Name="sflow_fixtimestep.cpp"/>
             <File Name="sflow_etimestep.cpp"/>
             <File Name="sflow_timestep_SI.cpp"/>
+            <File Name="sflow_structures.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.cpp"/>

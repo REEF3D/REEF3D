@@ -34,6 +34,7 @@ Author: Hans Bihs
 
 class si_eta2D;
 class sflow_amr;
+class sflow_structures;
 struct sflow_si_nh_lu;
 
 using namespace std;
@@ -205,6 +206,9 @@ private:
     };
 
     void face_depth(lexer*, fdm2D*, ghostcell*);
+    // hydraulic structures (A 238 1, sflow_structures.h)
+    void eta_iterate(lexer*, fdm2D*, ghostcell*);
+    sflow_structures *pstruc = nullptr;   // of src_setup
     bool dry_source(lexer*, fdm2D*, int, int);
     void face_weights(lexer*, fdm2D*, int, int, int, double&, double&);    // REEF3D::HYDRO: the cell weights of the face predictor
     void friction(lexer*, fdm2D*);
@@ -313,8 +317,9 @@ private:
     // the source term of the BCG face values (A 210 11) and of the stage acceleration (A 210 12/13) at t^n:
     // src_setup (the cells the slopes may use, bcA; the open sides, wall_sides; eta^n and the non-hydrostatic increment
     // of the neighbouring ranks), then src_cell
-    void src_setup(lexer*, ghostcell*);
+    void src_setup(lexer*, ghostcell*, sflow_structures*);
     bool src_ok(int, int);
+    bool src_ok(int, int, int side);
     double src_lev(int, int);
     double src_nh(lexer*, int, int, int);
     double src_nlev(lexer*, int, int, int);

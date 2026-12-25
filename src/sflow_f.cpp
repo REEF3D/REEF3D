@@ -53,6 +53,7 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
+#include"sflow_structures.h"
 #include"nhflow_rankprof.h"
 #include"coral/reef3d/coral_reef3d.h"
 
@@ -272,6 +273,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
 	// the maxima of the run (P 112, P 115)
 	pprint->finish(p,b,pgc);
+
+	// the logs of the hydraulic structures (A 238 1)
+	if(b->struc!=nullptr)
+	b->struc->flush();
 
 	// a checkpoint at the end of the run (P 48): it can be continued with a later end (I 45 1)
 	ckpt(p,b,pgc).finish();

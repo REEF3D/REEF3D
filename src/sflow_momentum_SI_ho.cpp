@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"hydro_sflow.h"
+#include"sflow_structures.h"
 #include<cmath>
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -114,6 +115,10 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->j_dir==1)
     f = f && MAX(jump(i,j-1),jump(i,j+1)) < 0.1*h;
+
+    // not next to a hydraulic structure (A 238 1)
+    if(b->struc!=nullptr)
+    f = f && !b->struc->side(i,j,1) && !b->struc->side(i,j,2) && !b->struc->side(i,j,3) && !b->struc->side(i,j,4);
 
     hoC(i,j) = f ? 1.0 : 0.0;
     }
