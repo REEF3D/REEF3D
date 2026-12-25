@@ -354,6 +354,21 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
         }
     }
 
+    // X 411 2: the draft as the volume of the hulls on the patch cells, as on level 0 (the level set above needs the
+    // draft at the centres)
+    const bool volume = sixdof_obj::volume_draft(p0);
+    if(volume)
+    {
+        for(int ii=i0; ii<i1; ++ii)
+        for(int jj=j0; jj<j1; ++jj)
+        s->draft(ii,jj) = 0.0;
+
+        for(int nb=0; nb<ship6->objects(); ++nb)
+        {
+            ship6->object(nb)->hull_volume(pp,p0->wd,i0,i1,j0,j1,int(ztri[nb].size()),ztri[nb].data(),s->draft);
+        }
+    }
+
     if(!withpress)
     return;
 
@@ -412,7 +427,8 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
                 if(fbval>-0.6*(1.0/2.0)*(pp->DXN[IP] + pp->DYN[JP]))
                 etaval = ipol(bp->eta,xc,yc);
             }
-            pr = -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
+            pr = volume ? -fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+H*etaval)*ramp
+                        : -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
         }
 
         s->press(ii,jj) = pr;

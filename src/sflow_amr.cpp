@@ -1707,7 +1707,7 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
             {
                 i=ii; j=jj;
-                const double H = c->pship->Hsolid(pp,pb->fs);
+                const double H = sixdof_obj::volume_draft(p) ? 1.0 : c->pship->Hsolid(pp,pb->fs);
                 pb->eta(ii,jj) = (p->X402==1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
                 pb->WL(ii,jj) = MAX(pb->eta(ii,jj) + pb->depth(ii,jj),0.0);
             }

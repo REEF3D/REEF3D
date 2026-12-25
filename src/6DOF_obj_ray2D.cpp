@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"fieldint.h"
+#include<array>
 #include<cstdlib>
 #include<thread>
 
@@ -107,11 +108,250 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 	wgcsl(p,pgc,fs);
     wgcsl(p,pgc,draft);
 
-    rbb = false;
-
     // X 411 1: the draft continued outside the hull outline over the smoothing width of the patch
     if(p->X411==1)
     draft_extension(p,pgc);
+
+    // X 411 2: the draft as the displaced volume of the hull on the cells
+    if(volume_draft(p))
+    draft_volume(p,pgc);
+
+    rbb = false;
+}
+
+bool sixdof_obj::volume_draft(lexer *p)
+{
+    // X 411 2: ship waves (X 10 3) with the STL hull (X 400 10) on a Cartesian grid; else the draft at the cell centre
+    return p->X411==2 && p->X10==3 && p->X400==10 && p->j_dir==1 && p->geo_curv!=1;
+}
+
+void sixdof_obj_2D::draft_volume(lexer *p, ghostcell *pgc)
+{
+    for(i=wi0; i<wi1; ++i)
+    for(j=wj0; j<wj1; ++j)
+    draft(i,j) = 0.0;
+
+    hull_volume(p,p->wd,wi0,wi1,wj0,wj1,rbb ? int(rlz.size()) : tricount,rbb ? rlz.data() : nullptr,draft);
+
+    wgcsl(p,pgc,draft);
+}
+
+void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1, int num, const int *list,
+                             slice &d)
+{
+    // X 411 2: the draft of a cell is the volume of the hull below the still water level on it, divided by the cell area,
+    // instead of the draft at the cell centre times the smoothed step at the outline. The cells [a0,a1) x [b0,b1) of the
+    // grid p (level 0 or a refinement patch) get the volume of the triangles added to d; list: the triangles below the
+    // still water level, or nullptr for all.
+    //
+    // A hull sampled at the cell centres changes its volume and shape with its position between the grid lines. A moving
+    // ship then sends out a wave with each grid line it passes: the frequency is U/dx, the wave length (c-U) dx/U ahead
+    // and (c+U) dx/U astern, long waves on the grid for a slow ship. Here each element of the hull surface gives its
+    // share of the volume to the 3 x 3 cells around it with the quadratic B-spline weights. Their sum is one, so the
+    // displacement does not depend on the position, and the draft of a cell is a smooth function of time (C1).
+    if(a1<=a0 || b1<=b0 || num<=0)
+    return;
+
+    double **tx = tri_x, **ty = tri_y, **tz = tri_z;
+
+    // the lower face of cell q is N[q]; beyond the cells the widths of the first and last cell go on
+    const double *XN = p->XN + marge, *YN = p->YN + marge;
+
+    auto cell = [](const double *N, int q0, int q1, double x, int &q, double &s)
+    {
+        if(x<N[q0])
+        {
+        const double f = (x-N[q0])/(N[q0+1]-N[q0]);
+        const double r = floor(MAX(f,-9.0));
+        q = q0 + int(r);
+        s = f - r - 0.5;
+        return;
+        }
+
+        if(x>=N[q1])
+        {
+        const double f = (x-N[q1])/(N[q1]-N[q1-1]);
+        const double r = floor(MIN(f,9.0));
+        q = q1 + int(r);
+        s = f - r - 0.5;
+        return;
+        }
+
+        q = MAX(MIN(q,q1-1),q0);
+        while(x<N[q])
+        --q;
+        while(x>=N[q+1])
+        ++q;
+        s = (x-N[q])/(N[q+1]-N[q]) - 0.5;
+    };
+
+    struct pt {double x,y,d;};
+
+    // the triangles that reach the cells: one cell outside them is far enough for the weights
+    const double xs = XN[a0] - (XN[a0+1]-XN[a0]), xe = XN[a1] + (XN[a1]-XN[a1-1]);
+    const double ys = YN[b0] - (YN[b0+1]-YN[b0]), ye = YN[b1] + (YN[b1]-YN[b1-1]);
+
+    // the part of a triangle below the still water level, with the draft d at its corners
+    auto wet = [&](int n, pt *g)
+    {
+        pt q[3];
+        int m=0;
+
+        for(int k=0; k<3; ++k)
+        q[k] = {tx[n][k], ty[n][k], wl-tz[n][k]};
+
+        if(q[0].d<=0.0 && q[1].d<=0.0 && q[2].d<=0.0)
+        return 0;
+
+        for(int k=0; k<3; ++k)
+        {
+            const pt &A=q[k], &B=q[(k+1)%3];
+
+            if(A.d>=0.0)
+            g[m++] = A;
+
+            if((A.d>0.0 && B.d<0.0) || (A.d<0.0 && B.d>0.0))
+            {
+            const double f = A.d/(A.d-B.d);
+            g[m++] = {A.x+f*(B.x-A.x), A.y+f*(B.y-A.y), 0.0};
+            }
+        }
+        return m;
+    };
+
+    // projected area with the sign of the surface: outward normal down positive
+    auto area = [](const pt &A, const pt &B, const pt &C)
+    {
+        return -0.5*((B.x-A.x)*(C.y-A.y) - (C.x-A.x)*(B.y-A.y));
+    };
+
+    // the sign of the volume, once: -1 for a surface with the normals inward
+    pt g[4];
+
+    if(volume_sign==0.0)
+    {
+        double sum=0.0;
+
+        for(int n=0; n<tricount; ++n)
+        {
+            const int ng = wet(n,g);
+
+            for(int k=1; k+1<ng; ++k)
+            sum += area(g[0],g[k],g[k+1])*(g[0].d+g[k].d+g[k+1].d)/3.0;
+        }
+
+        if(sum==0.0)
+        return;
+
+        volume_sign = sum<0.0 ? -1.0 : 1.0;
+    }
+
+    // one over the widths of the cells
+    std::vector<double> rx(a1-a0), ry(b1-b0);
+    for(int q=a0; q<a1; ++q)
+    rx[q-a0] = 1.0/(XN[q+1]-XN[q]);
+    for(int q=b0; q<b1; ++q)
+    ry[q-b0] = volume_sign/(YN[q+1]-YN[q]);
+
+    // volume v at (x,y)
+    int ic=a0, jc=b0;
+    double s,t;
+
+    auto put = [&](double x, double y, double v)
+    {
+        cell(XN,a0,a1,x,ic,s);
+        cell(YN,b0,b1,y,jc,t);
+
+        const double wx[3] = {0.5*(0.5-s)*(0.5-s), 0.75-s*s, 0.5*(0.5+s)*(0.5+s)};
+        const double wy[3] = {0.5*(0.5-t)*(0.5-t), 0.75-t*t, 0.5*(0.5+t)*(0.5+t)};
+
+        const int k0 = MAX(a0-ic+1,0), k1 = MIN(a1-ic+1,3);
+        const int m0 = MAX(b0-jc+1,0), m1 = MIN(b1-jc+1,3);
+
+        for(int a=k0; a<k1; ++a)
+        {
+        const int ii = ic+a-1;
+        const double vx = v*wx[a]*rx[ii-a0];
+
+        double *const D = &d.V[(ii-p->imin)*p->jmax + jc-1-p->jmin];
+
+        for(int c=m0; c<m1; ++c)
+        D[c] += vx*wy[c]*ry[jc+c-1-b0];
+        }
+    };
+
+    auto out = [&](const pt &A, const pt &B, const pt &C)
+    {
+        return MAX3(A.x,B.x,C.x)<xs || MIN3(A.x,B.x,C.x)>xe || MAX3(A.y,B.y,C.y)<ys || MIN3(A.y,B.y,C.y)>ye;
+    };
+
+    std::vector<std::array<pt,3>> stack;
+
+    for(int m=0; m<num; ++m)
+    {
+        const int n = list!=nullptr ? list[m] : m;
+
+        if(MAX3(tx[n][0],tx[n][1],tx[n][2])<xs || MIN3(tx[n][0],tx[n][1],tx[n][2])>xe
+        || MAX3(ty[n][0],ty[n][1],ty[n][2])<ys || MIN3(ty[n][0],ty[n][1],ty[n][2])>ye)
+        continue;
+
+        const int ng = wet(n,g);
+
+        for(int k=1; k+1<ng; ++k)
+        stack.push_back({g[0],g[k],g[k+1]});
+
+        while(!stack.empty())
+        {
+            const std::array<pt,3> T = stack.back();
+            stack.pop_back();
+
+            const double ar = area(T[0],T[1],T[2]);
+
+            if(ar==0.0 || out(T[0],T[1],T[2]))
+            continue;
+
+            // the size of the cells at the element
+            cell(XN,a0,a1,T[0].x,ic,s);
+            cell(YN,b0,b1,T[0].y,jc,t);
+            const int ix = MAX(MIN(ic,a1-1),a0), jy = MAX(MIN(jc,b1-1),b0);
+            const double ex = rx[ix-a0], ey = fabs(ry[jy-b0]);
+
+            // the longest edge in cells
+            double lm=-1.0;
+            int e=0;
+
+            for(int k=0; k<3; ++k)
+            {
+            const pt &A=T[k], &B=T[(k+1)%3];
+            const double l = MAX(fabs(B.x-A.x)*ex,fabs(B.y-A.y)*ey);
+            if(l>lm)
+            {
+            lm = l;
+            e = k;
+            }
+            }
+
+            if(lm>0.5)
+            {
+            const pt &A=T[e], &B=T[(e+1)%3], &C=T[(e+2)%3];
+            const pt M = {0.5*(A.x+B.x), 0.5*(A.y+B.y), 0.5*(A.d+B.d)};
+            stack.push_back({A,M,C});
+            stack.push_back({M,B,C});
+            continue;
+            }
+
+            // quadrature: three points inside; the centroid for a small element
+            if(lm>0.15)
+            for(int k=0; k<3; ++k)
+            {
+            const pt &A=T[k], &B=T[(k+1)%3], &C=T[(k+2)%3];
+            put((4.0*A.x+B.x+C.x)/6.0, (4.0*A.y+B.y+C.y)/6.0, ar*(4.0*A.d+B.d+C.d)/18.0);
+            }
+
+            else
+            put((T[0].x+T[1].x+T[2].x)/3.0, (T[0].y+T[1].y+T[2].y)/3.0, ar*(T[0].d+T[1].d+T[2].d)/3.0);
+        }
+    }
 }
 
 void sixdof_obj_2D::draft_extension(lexer *p, ghostcell *pgc)

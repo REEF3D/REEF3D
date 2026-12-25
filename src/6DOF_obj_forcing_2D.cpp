@@ -63,6 +63,7 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     // Calculate pressure field for stl geometry based on draft
     double H,etaval,fbval;
     double dfdx,dfdy,dnorm,nx,xc,yc;
+    const bool volume = volume_draft(p);
 
 	WSLICELOOP4
     {
@@ -108,6 +109,11 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
         etaval = p->ccslipol4(eta,xc,yc);
         }
         
+        // X 411 2: the draft of the cell has the outline in it
+        if(volume)
+        press(i,j) = -fabs(p->W22)*p->W1*(draft(i,j)+H*etaval)*ramp_draft(p);
+
+        else
         press(i,j) = -H*fabs(p->W22)*p->W1*(draft(i,j)+etaval)*ramp_draft(p);
     }
     
