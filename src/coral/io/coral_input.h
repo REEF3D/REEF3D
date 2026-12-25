@@ -331,7 +331,10 @@ Architect: Hans Bihs
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
-//        (constant load; until: released at that time, e.g. a free decay from the equilibrium under the load with static)
+//        [file <t Fx Fy Fz Mx My Mz table> [scale <s>]]
+//        (constant load; until: released at that time, e.g. a free decay from the equilibrium under the load with static;
+//        file: plus a force and moment in time (global, at the point moving with the body, linear in time, zero outside
+//        the table), e.g. another code's wave excitation replayed on the body)
 //   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...) [strips <n>] [span <x0> <x1>]
 //        [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending ... modal <name>]
 //        (viscous roll damping M = -(B1 p + B2 |p| p) about the body's x axis, p the roll velocity [N m s, N m s^2];

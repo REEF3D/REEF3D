@@ -2974,6 +2974,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             auto pf = std::make_unique<point_force>(m, b, it.vec("point", m.body(b).x), it.vec("F", Vec3::Zero()),
                                                     it.vec("M", Vec3::Zero()), it.get("ramp", 0.0), it.word(1));
             pf->until = it.get("until", pf->until);
+            if(it.has("file"))
+            {
+                // F and M in time: 't Fx Fy Fz Mx My Mz' (global), zero outside the table
+                std::vector<double> tt;
+                std::vector<Vec3> Ft, Mt;
+                for(const auto &r : read_table(it, it.word("file"), 7))
+                {
+                    if(!tt.empty() && r[0] <= tt.back()) it.fail(it.word("file") + ": the times must increase");
+                    tt.push_back(r[0]);
+                    Ft.emplace_back(r[1], r[2], r[3]);
+                    Mt.emplace_back(r[4], r[5], r[6]);
+                }
+                pf->set_table(tt, Ft, Mt, it.get("scale", 1.0));
+            }
             m.add_load(std::move(pf));
         }
         else if(k=="morison" && it.has("member"))
