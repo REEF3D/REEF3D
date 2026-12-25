@@ -795,7 +795,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
         iters += it;
         {
-        const double r0 = kmg->start_residual();
+        const double r0 = kmg->krylov_start();
         if(first)
         gr0 = r0;
         kworst = std::max(kworst,((gr0>0.0 && r0<gr0) ? rel*r0/gr0 : rel)/ktol);

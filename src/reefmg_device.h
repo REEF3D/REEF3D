@@ -232,9 +232,9 @@ public:
     //  N 44 of the host's solves).  0: tol alone (the default)
     void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
     //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
-    //  the start is (0: off); start_residual: that of the start of the last krylov_gpu (after its wait)
+    //  the start is (0: off); krylov_start: that of the start of the last krylov_gpu (after its wait)
     void set_target(float target){ktarget=target;}
-    double start_residual();
+    double krylov_start();
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of

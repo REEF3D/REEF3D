@@ -455,7 +455,7 @@ bool reefmg_device::gated()
 
 //  krylov() with the scalars and the stop on the device (see reefmg_device.h): x in RMG_U, s and r in RMG_KR,
 //  the shadow residual RMG_F
-double reefmg_device::start_residual()
+double reefmg_device::krylov_start()
 {
     if(desc.empty() || !desc[0].kry)
     return 0.0;

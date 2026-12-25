@@ -1305,7 +1305,7 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         srmg->set_floor(0.0f);
         srmg->set_target(0.0f);
         sdbatch[kb] = srmg->batch();
-        const double r0 = srmg->start_residual();
+        const double r0 = srmg->krylov_start();
         if(first)
         sgr0 = r0;
 
