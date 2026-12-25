@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/core/coral_linsolve.h"
+#include"coral/core/coral_block_lu.h"
 #include<Eigen/SparseLU>
 #include<limits>
 
@@ -33,6 +34,9 @@ struct linear_solver::impl
     Eigen::SparseMatrix<double> A;
     Eigen::SparseLU<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> lu;
     bool pattern = false;
+    block_lu block;
+    bool by_blocks = false;            // the present factorization
+    int N = 0;
 };
 
 linear_solver::linear_solver() : p_(new impl) {}
@@ -50,6 +54,18 @@ bool linear_solver::compute(int N, const std::vector<Eigen::Triplet<double>> &T)
         ok_ = true;
         return true;
     }
+    p_->N = N;
+    p_->by_blocks = blocks && p_->block.compute(N, T);
+    if(p_->by_blocks)
+    {
+        ok_ = true;
+        return true;
+    }
+    return factorize(N, T);
+}
+
+bool linear_solver::factorize(int N, const std::vector<Eigen::Triplet<double>> &T) const
+{
     Eigen::SparseMatrix<double> A(N, N);
     A.setFromTriplets(T.begin(), T.end());
     A.makeCompressed();
@@ -72,6 +88,16 @@ VecX linear_solver::solve(const VecX &b) const
 {
     if(!sparse_)
         return p_->dense.solve(b);
+    if(p_->by_blocks)
+    {
+        VecX x;
+        if(p_->block.solve(b, x))
+            return x;
+        std::vector<Eigen::Triplet<double>> T;
+        p_->block.matrix(T);
+        p_->by_blocks = false;
+        factorize(p_->N, T);
+    }
     if(!ok_)
         return VecX::Constant(b.size(), std::numeric_limits<double>::quiet_NaN());    // singular: callers see a failed step
     return p_->lu.solve(b);

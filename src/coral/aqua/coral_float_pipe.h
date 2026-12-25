@@ -60,6 +60,7 @@ namespace coral
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int>&) const override;
         bool has_tangent() const override {return true;}
+        int threading() const override {return 2;}
         void initialize(const model&, double t0) override;
         void eval(const model&, double t, VecX &f) const override;
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;

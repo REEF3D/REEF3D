@@ -40,7 +40,13 @@ on these elements through adapters in `reef3d/`.
 
 Input: `io/coral_input_farm.h` (keywords `net`, `rope`, `collar`, `sinker_tube`, `mooring_grid`, `skirt`, `bag`, `fouling`,
 `longline`, `seaweed`, `barge`, ...). Coupling with the resolved fluid: `reef3d/coral_farm_link`. Load cases:
-`loadcase/coral_ns9415`. Tests: `Regression/unit/coral_net_test.cpp`, `coral_farm_test.cpp`.
+`loadcase/coral_ns9415`. Tests: `Regression/unit/coral_net_test.cpp`, `coral_farm_test.cpp`,
+`coral_operations_test.cpp`.
+
+## Speed
+
+`net_blocks` collects the 3 x 3 blocks of the tangents once per state, the water is asked for all points of a net at once, and
+different nets run on different threads (`core/coral_parallel.h`; the results do not depend on their number).
 
 ## Limits
 

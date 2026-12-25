@@ -206,7 +206,7 @@ coral: $(CORAL_APP)
 
 $(CORAL_APP): $(CORAL_OBJECTS)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS) -pthread
 
 ifeq ($(CONFIG),coral)
 -include $(CORAL_OBJECTS:.o=.d)

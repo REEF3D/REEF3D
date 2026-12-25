@@ -27,7 +27,8 @@ Architect: Hans Bihs
 //
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)
-//   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton]
+//   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton] [threads <n>]
+//        threads: of the standalone CORAL for the nets of a farm (default: up to 8; the results do not depend on them)
 //        rho_inf: spectral radius of the time integration at high frequencies (default 0.8, with nets or ropes 0.4)
 //   output dt <h> [file <name>] [only <prefix> ...] [model_time]   (only: the columns whose names start with one of the
 //        prefixes; a prefix with * or ? is a pattern for the whole name instead, e.g. only *_tension b*_z: many bodies)
@@ -842,6 +843,7 @@ namespace coral
 
     struct run_settings
     {
+        int threads = 0;                  // of the standalone program (0: chosen by itself)
         double t_start = 0.0;
         double t_end = 10.0;
         double dt = 0.01;

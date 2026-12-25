@@ -135,7 +135,7 @@ namespace coral
         std::vector<Mat3> Rn_;
         VecX cqn_;                     // generalized coordinates at t_n
         VecX nun_, dnun_, an_, lam_;
-        std::vector<Eigen::Triplet<double>> T_, Tfd_;      // the Jacobian; its finite differences alone (models with nets)
+        std::vector<Eigen::Triplet<double>> T_, Tfd_, K_;  // the Jacobian; its finite differences alone (models with nets), its stiffness
         bool fd_ok_ = false;
         double fd_h_ = 0.0;
         linear_solver lu_;

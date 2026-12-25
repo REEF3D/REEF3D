@@ -228,6 +228,8 @@ namespace coral
         void coupled_coordinates(std::vector<int>&) const override;
         bool has_tangent() const override {return true;}
         bool changing_stiffness() const override {return true;}
+        int threading() const override {return walls_.empty() ? 2 : 0;}
+        bool search_first() const override {return cloth_.empty();}
         void initialize(const model&, double t0) override;
         void eval(const model&, double t, VecX &f) const override;
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
@@ -350,6 +352,12 @@ namespace coral
         void panel_points(int k, const std::vector<Vec3> &x, std::vector<Vec3> &p) const;
         double tension(const bar_t&, double q, double *dT) const;
         // forces F_ of all nodes; with K, C, M (nullptr: not wanted) their derivatives; with inertia or without
+        // the stiffness, damping and mass of the last tangent() and the state they belong to: the time integration asks for the
+        // parts of one state in two calls
+        mutable std::shared_ptr<net_blocks> blocks_[3];
+        mutable std::vector<Vec3> xt_, vt_, at_, Ft_;
+        mutable double tt_ = std::numeric_limits<double>::quiet_NaN();
+        mutable long gt_ = -1;
         void assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M, bool inertia, bool react=false) const;
         void bar_forces(net_blocks *K, net_blocks *C) const;
         void panel_forces(const water_t&, net_blocks *K, net_blocks *C, bool react) const;

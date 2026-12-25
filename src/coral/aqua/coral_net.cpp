@@ -142,20 +142,23 @@ const net_system::water_t &net_system::water(double t) const
         return w;
     w.gen = gen_;
     w.t = t;
-    int q = 0;                         // index of the point for a sampled source, in the order of kinematics_points
+    // all points at once, in the order of kinematics_points
+    std::vector<Vec3> all;
+    for(int k=0; k<(int)panel_.size(); ++k) panel_points(k, xc_, all);
+    for(int b : rope_) all.push_back(0.5*(xc_[bar_[b].a] + xc_[bar_[b].b]));
+    for(const cloth_t &c : cloth_) all.push_back((xc_[c.n[0]] + xc_[c.n[1]] + xc_[c.n[2]])/3.0);
+    for(int i : own_) all.push_back(xc_[i]);
+    std::vector<Vec3> wu(all.size(), Vec3::Zero()), wa(all.size(), Vec3::Zero());
+    std::vector<double> wp(all.size(), 0.0), we(all.size(), 0.0);
+    if(waves_) waves_->sample(this, 0, all.data(), (int)all.size(), t, wu.data(), wa.data(), wp.data(), we.data());
+    int q = 0;                         // the next point
     double pr = 0.0;                   // dynamic pressure over rho at the point last asked for
-    auto at = [&](const Vec3 &p, Vec3 &u, Vec3 &a, double &eta)
+    auto at = [&](Vec3 &u, Vec3 &a, double &eta)
     {
-        pr = 0.0;
-        u.setZero();
-        a.setZero();
-        eta = 0.0;
-        if(waves_)
-        {
-            eta = waves_->elevation_at(this, q, p, t);
-            waves_->kinematics_at(this, q, p, t, u, a, pr);
-        }
-        ++q;
+        u = wu[q];
+        a = wa[q];
+        eta = we[q];
+        pr = wp[q++];
     };
     const size_t np = panel_.size();
     w.up.resize(np); w.ap.resize(np); w.ep.resize(np);
@@ -168,7 +171,7 @@ const net_system::water_t &net_system::water(double t) const
         double es = 0.0, e;
         for(const Vec3 &p : pts)
         {
-            at(p, uu, aa, e);
+            at(uu, aa, e);
             us += uu;
             as += aa;
             es += e;
@@ -184,7 +187,7 @@ const net_system::water_t &net_system::water(double t) const
     for(size_t k=0; k<rope_.size(); ++k)
     {
         const Vec3 p = 0.5*(xc_[bar_[rope_[k]].a] + xc_[bar_[rope_[k]].b]);
-        at(p, w.ur[k], w.ar[k], w.er[k]);
+        at(w.ur[k], w.ar[k], w.er[k]);
         w.ur[k] += current_at(p(2), t);
     }
     w.uc.resize(cloth_.size()); w.ac.resize(cloth_.size()); w.ec.resize(cloth_.size());
@@ -192,7 +195,7 @@ const net_system::water_t &net_system::water(double t) const
     for(size_t k=0; k<cloth_.size(); ++k)
     {
         const Vec3 p = (xc_[cloth_[k].n[0]] + xc_[cloth_[k].n[1]] + xc_[cloth_[k].n[2]])/3.0;
-        at(p, w.uc[k], w.ac[k], w.ec[k]);
+        at(w.uc[k], w.ac[k], w.ec[k]);
         // outside pressure: the dynamic pressure of the waves on the hydrostatic one below z = 0; a source without one: the
         // hydrostatic pressure under the free surface
         w.pc[k] = pr != 0.0 ? pr/g_ : w.ec[k];
@@ -201,7 +204,7 @@ const net_system::water_t &net_system::water(double t) const
     w.un.resize(own_.size()); w.an.resize(own_.size()); w.en.resize(own_.size());
     for(size_t k=0; k<own_.size(); ++k)
     {
-        at(xc_[own_[k]], w.un[k], w.an[k], w.en[k]);
+        at(w.un[k], w.an[k], w.en[k]);
         w.un[k] += current_at(xc_[own_[k]](2), t);
     }
     // the free surface and the fluid's acceleration at the nodes: the mean of the panels, ropes and cloths beside them
@@ -420,12 +423,19 @@ void net_system::rope_forces(const water_t &w, net_blocks *K, net_blocks *C, boo
         F_[b.b] += 0.5*F;
         if(react) react_[panel_.size() + r] += F;
         if(!K && !C) continue;
-        Mat3 Fu, Fd;
-        const double hu = 1.0e-5*std::max(u.norm(), 1.0e-3), hd = 1.0e-5*std::max(d.norm(), 1.0e-6);
-        for(int k=0; k<3; ++k)
+        Mat3 Fu = Mat3::Zero(), Fd = Mat3::Zero();
+        const double L = d.norm();
+        if(L > 1.0e-12)
         {
-            Fu.col(k) = (drag(u + hu*Vec3::Unit(k), d) - drag(u - hu*Vec3::Unit(k), d))/(2.0*hu);
-            Fd.col(k) = (drag(u, d + hd*Vec3::Unit(k)) - drag(u, d - hd*Vec3::Unit(k)))/(2.0*hd);
+            const Vec3 e = d/L, un = u - u.dot(e)*e;
+            const double s = u.dot(e), n = un.norm(), q = 0.5*rho_*b.D*L*f, ct = M_PI*b.Cdt;
+            const Mat3 P = Mat3::Identity() - e*e.transpose();
+            Mat3 N = n*Mat3::Identity();
+            if(n > 1.0e-12) N += un*un.transpose()/n;
+            Fu = q*(b.Cdn*N*P + 2.0*ct*std::fabs(s)*e*e.transpose());
+            Fd = F*e.transpose()/L
+               + (q/L)*(ct*(2.0*std::fabs(s)*e*u.transpose() + s*std::fabs(s)*Mat3::Identity())
+                        - b.Cdn*N*(e*u.transpose() + s*Mat3::Identity()))*P;
         }
         for(int i : {b.a, b.b})
         {
@@ -508,14 +518,31 @@ void net_system::eval(const model &m, double t, VecX &f) const
 void net_system::tangent(const model &m, double t, double cK, double cC, double cM, std::vector<triplet> &T) const
 {
     state(m);
-    net_blocks K, C, M;
+    for(auto &b : blocks_) if(!b) b = std::make_shared<net_blocks>();
+    net_blocks &K = *blocks_[0], &C = *blocks_[1], &M = *blocks_[2];
     const bool k = cK != 0.0, c = cC != 0.0, a = cM != 0.0;
-    assemble(t, k ? &K : nullptr, c ? &C : nullptr, a ? &M : nullptr, true);
-    if(!bags_.empty())
+    const bool cloth = !bags_.empty() || !cloth_.empty();      // (their tangents depend on the iterations before)
+    if(cloth || !(tt_ == t && gt_ == gen_ && xt_ == x_ && vt_ == v_ && at_ == a_))
     {
-        fcoord_.assign(m.ncoord(), 0.0);
-        bag_forces(water(t), m, k ? &K : nullptr, c ? &C : nullptr, a ? &M : nullptr);
+        K.begin();
+        C.begin();
+        M.begin();
+        net_blocks *q[3] = {k || !cloth ? &K : nullptr, c || !cloth ? &C : nullptr, a || !cloth ? &M : nullptr};
+        assemble(t, q[0], q[1], q[2], true);
+        if(!bags_.empty())
+        {
+            fcoord_.assign(m.ncoord(), 0.0);
+            bag_forces(water(t), m, q[0], q[1], q[2]);
+        }
+        tt_ = t;
+        gt_ = gen_;
+        xt_ = x_;
+        vt_ = v_;
+        at_ = a_;
+        Ft_ = F_;
     }
+    else
+        F_ = Ft_;
     // a node on a body: x = X + R s, dx = dX - R [s] dtheta (body frame); a force F there: F, s x R^T F
     std::vector<Mat3> B(node_.size());
     for(size_t i=0; i<node_.size(); ++i)
@@ -600,6 +627,8 @@ void net_system::commit(const model &m, double t, double dt)
     state(m);
     xc_ = x_;
     ++gen_;
+    // the pairs of nodes are collected anew in every step (contacts come and go), so that a restarted run finds the same ones
+    for(auto &b : blocks_) b.reset();
     if(!touch_.empty() || Fc_max_ > 0.0) contact_results(dt);
     find_contacts();
     if(two_way_)

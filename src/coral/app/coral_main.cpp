@@ -34,6 +34,7 @@ Architect: Hans Bihs
 //                                            of cable_fatigue with the share of the time of each
 
 #include"coral/core/coral_version.h"
+#include"coral/core/coral_parallel.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_farm.h"
@@ -57,6 +58,7 @@ Architect: Hans Bihs
 #include<memory>
 #include<iostream>
 #include<string>
+#include<thread>
 
 int main(int argc, char **argv)
 {
@@ -177,6 +179,11 @@ int main(int argc, char **argv)
         if(c.fluid)
             std::printf("fluid_body: no resolved fluid in the standalone run, the fluid loads are zero\n");
         const run_settings &r = c.run;
+        // threads: one for every net system with its own work, at most 8 of the cores
+        int own = 0;
+        for(const auto &l : c.m.load_list) own += l->threading() == 2 ? 1 : 0;
+        set_threads(r.threads > 0 ? r.threads : std::min({own, 8, (int)std::thread::hardware_concurrency()}));
+        if(threads() > 1) std::printf("threads: %d\n", threads());
         const auto w0 = std::chrono::steady_clock::now();
         if(r.static_ini)
         {

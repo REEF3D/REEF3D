@@ -15,6 +15,10 @@ Core of CORAL: the data types and the multibody machinery every other folder bui
 * `coral_points.h/.cpp`: material points of the structure (`point_set`: position, velocity, acceleration, forces back to the generalized coordinates) for distributed loads; `body_points` for points on bodies and frame nodes
 * `coral_force.h/.cpp`: constant point force and moment on a body (optional ramp)
 * `coral_linsolve.h/.cpp`: the Newton systems as triplets: dense LU up to 400 unknowns, sparse LU (COLAMD) above, symbolic analysis kept while the pattern stays
+* `coral_block_lu.h/.cpp`: LU of 3 x 3 blocks for models with nets (their unknowns come in threes): minimum degree order, subtrees
+  of the elimination (the pens of a farm) on several threads, the residual checked; where it is not small the sparse LU takes over
+* `coral_parallel.h/.cpp`: the threads of the standalone program (`time .. threads`), 1 inside REEF3D; the work is cut into the
+  same pieces for any number of threads
 * `coral_interface_qn.h/.cpp`: interface quasi-Newton (IQN-ILS) for a partitioned fixed point whose residual is measured apart from its unknowns; columns of the last steps kept and scaled with the step
 * `coral_timeint.h/.cpp`: Lie group generalized-α on R3 x SO(3) with index-3 constraints and Lagrange multipliers, Newton with the analytic tangents of the loads that have one plus a coloured finite-difference Jacobian of the rest (modified Newton: the Jacobian is kept while Newton converges fast); the generalized coordinates with the same scheme on R^n; the step in two parts (`solve`, then `accept` or `retry`) for a coupling that repeats it; for models with thin shells (`load::damped_newton`) a third attempt with Deuflhard's damped Newton, and the Jacobian kept while the step changes by less than 5 %
 * `coral_gravity.h/.cpp`: gravity on all bodies and point masses

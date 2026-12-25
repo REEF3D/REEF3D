@@ -77,6 +77,7 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
     std::vector<triplet> T;
     linear_solver lu;
     lu.dense_max = s.dense_max;
+    lu.blocks = nc == 0 && m.changing_stiffness();
     config c = save(m);
     const bool tang = m.has_tangents();
     const VecX zero = VecX::Zero(n);
@@ -197,6 +198,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
     std::vector<triplet> T;
     linear_solver lu;
     lu.dense_max = s.dense_max;
+    lu.blocks = nc == 0 && slack;
     residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
     double e = norm(r), sigma = 100.0;
     const double e0 = std::max(e, 1.0e-30);

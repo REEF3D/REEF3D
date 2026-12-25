@@ -867,6 +867,8 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     if(!in.ok || xc_.size() != nn || bar_.size() != nb || bags_.size() != ng || Sn_.size() != panel_.size())
         return false;
     lump();
+    for(auto &b : blocks_) b.reset();
+    tt_ = std::numeric_limits<double>::quiet_NaN();
     return true;
 }
 

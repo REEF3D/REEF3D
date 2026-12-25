@@ -22,7 +22,9 @@ Architect: Hans Bihs
 
 #include"coral/hydro/coral_waves.h"
 #include<algorithm>
+#include<bit>
 #include<cmath>
+#include<cstdint>
 #include<random>
 #include<stdexcept>
 #include<vector>
@@ -61,6 +63,18 @@ void wave_field::add_component(double a, double w, double beta, double phase)
     c.beta = beta;
     c.phase = phase;
     comp_.push_back(c);
+    s_.kx.push_back(c.k*std::cos(beta));
+    s_.ky.push_back(c.k*std::sin(beta));
+    s_.cb.push_back(std::cos(beta));
+    s_.sb.push_back(std::sin(beta));
+    s_.aw.push_back(a*w);
+    s_.aww.push_back(a*w*w);
+    s_.ga.push_back(g_*a);
+    s_.a.push_back(a);
+    s_.w.push_back(w);
+    s_.ph.push_back(phase);
+    s_.k.push_back(c.k);
+    s_.q.push_back(depth_ <= 0.0 || c.k*depth_ > 20.0 ? 0.0 : std::exp(-2.0*c.k*depth_));
 }
 
 void wave_field::add_regular(double H, double T, double beta, double phase)
@@ -188,6 +202,84 @@ void wave_field::kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &
     u *= r;
     du *= r;
     p_rho *= r;
+}
+
+// the sums over the components, written so that the compiler vectorizes them: sine, cosine and exponential as polynomials
+// (relative error below 1e-14)
+void wave_field::sample(const void*, int, const Vec3 *p, int n, double t, Vec3 *u, Vec3 *du, double *p_rho, double *eta) const
+{
+    constexpr double big = 6755399441055744.0;                       // 1.5 * 2^52: x + big - big rounds x
+    constexpr double i2pi = 0.15915494309189535, p1 = 6.283185307179586, p2 = 2.4492935982947064e-16;
+    constexpr double il2 = 1.4426950408889634, l1 = 0.6931471805599453, l2 = 2.3190468138462996e-17;
+    const int m = (int)comp_.size();
+    const double r = ramp(t);
+    std::vector<double> th0(m);
+    for(int j=0; j<m; ++j) th0[j] = s_.w[j]*t + s_.ph[j];
+    for(int i=0; i<n; ++i)
+    {
+        const double x = p[i](0), y = p[i](1), z = std::min(p[i](2), 0.0);
+        const double *__restrict kx = s_.kx.data(), *__restrict ky = s_.ky.data(), *__restrict aw = s_.aw.data(), *__restrict aww = s_.aww.data();
+        const double *__restrict ga = s_.ga.data(), *__restrict am = s_.a.data(), *__restrict kk = s_.k.data(), *__restrict qq = s_.q.data();
+        const double *__restrict cb = s_.cb.data(), *__restrict sb = s_.sb.data(), *__restrict t0 = th0.data();
+        constexpr int nb = 32;
+        double S[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        for(int j0=0; j0<m; j0+=nb)
+        {
+            const int k = std::min(nb, m - j0);
+            double sn[nb], cs[nb], e[nb];
+            for(int j=0; j<k; ++j)
+            {
+                const double a = t0[j0+j] - kx[j0+j]*x - ky[j0+j]*y;
+                const double f = (a*i2pi + big) - big;
+                const double h = 0.25*((a - f*p1) - f*p2), g = h*h;              // a quarter of the angle, |h| <= pi/4
+                double s = h*(1.0 + g*(-1.0/6 + g*(1.0/120 + g*(-1.0/5040 + g*(1.0/362880 + g*(-1.0/39916800 + g*(1.0/6227020800.0
+                           - g/1307674368000.0)))))));
+                double c = 1.0 + g*(-0.5 + g*(1.0/24 + g*(-1.0/720 + g*(1.0/40320 + g*(-1.0/3628800 + g*(1.0/479001600.0
+                           - g/87178291200.0))))));
+                for(int q=0; q<2; ++q)
+                {
+                    const double s2 = 2.0*s*c;
+                    c = 1.0 - 2.0*s*s;
+                    s = s2;
+                }
+                sn[j] = s;
+                cs[j] = c;
+            }
+            for(int j=0; j<k; ++j)
+            {
+                const double a = std::max(kk[j0+j]*z, -690.0), b = a*il2 + big, f = b - big;
+                const double h = (a - f*l1) - f*l2;                              // |h| <= ln(2)/2
+                const double v = 1.0 + h*(1.0 + h*(0.5 + h*(1.0/6 + h*(1.0/24 + h*(1.0/120 + h*(1.0/720 + h*(1.0/5040 + h*(1.0/40320
+                               + h*(1.0/362880 + h*(1.0/3628800 + h*(1.0/39916800 + h/479001600.0)))))))))));
+                e[j] = v*std::bit_cast<double>((std::bit_cast<std::uint64_t>(b) + 1023u) << 52);
+            }
+            double q0 = 0.0, q1 = 0.0, q2 = 0.0, q3 = 0.0, q4 = 0.0, q5 = 0.0, q6 = 0.0, q7 = 0.0;
+            double A[8][nb];
+            for(int j=0; j<k; ++j)
+            {
+                const double q = qq[j0+j], b = q/e[j], d = 1.0/(1.0 - q), fh = (e[j] + b)*d, fv = (e[j] - b)*d, fp = (e[j] + b)/(1.0 + q);
+                const double uh = aw[j0+j]*fh*cs[j], ah = -aww[j0+j]*fh*sn[j];
+                A[0][j] = uh*cb[j0+j];
+                A[1][j] = uh*sb[j0+j];
+                A[2][j] = -aw[j0+j]*fv*sn[j];
+                A[3][j] = ah*cb[j0+j];
+                A[4][j] = ah*sb[j0+j];
+                A[5][j] = -aww[j0+j]*fv*cs[j];
+                A[6][j] = ga[j0+j]*fp*cs[j];
+                A[7][j] = am[j0+j]*cs[j];
+            }
+            for(int j=0; j<k; ++j)
+            {
+                q0 += A[0][j]; q1 += A[1][j]; q2 += A[2][j]; q3 += A[3][j];
+                q4 += A[4][j]; q5 += A[5][j]; q6 += A[6][j]; q7 += A[7][j];
+            }
+            S[0] += q0; S[1] += q1; S[2] += q2; S[3] += q3; S[4] += q4; S[5] += q5; S[6] += q6; S[7] += q7;
+        }
+        u[i] = r*Vec3(S[0], S[1], S[2]);
+        du[i] = r*Vec3(S[3], S[4], S[5]);
+        p_rho[i] = r*S[6];
+        eta[i] = r*S[7];
+    }
 }
 
 void wave_field::gradients(const Vec3 &p, double t, Mat3 &G, Vec3 &slope) const

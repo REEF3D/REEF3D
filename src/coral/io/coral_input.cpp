@@ -273,6 +273,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.ti.tol = it.get("tol", run.ti.tol);
             tol_given = it.has("tol");
             run.ti.full_newton = it.has("full_newton");
+            run.threads = (int)it.get("threads", 0.0);
         }
         else if(k=="output")
         {

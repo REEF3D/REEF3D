@@ -83,16 +83,12 @@ const float_pipe::water_t &float_pipe::water(double t) const
     w.a.assign(n, Vec3::Zero());
     w.eta.assign(n, 0.0);
     const double r = ramp_ > 0.0 && t < ramp_ ? 0.5*(1.0 - std::cos(M_PI*std::max(t, 0.0)/ramp_)) : 1.0;
-    for(size_t k=0; k<n; ++k)
+    if(waves_)
     {
-        if(waves_)
-        {
-            double pr;
-            w.eta[k] = waves_->elevation_at(this, (int)k, xc_[k], t);
-            waves_->kinematics_at(this, (int)k, xc_[k], t, w.u[k], w.a[k], pr);
-        }
-        w.u[k] += r*current_;
+        std::vector<double> pr(n);
+        waves_->sample(this, 0, xc_.data(), (int)n, t, w.u.data(), w.a.data(), pr.data(), w.eta.data());
     }
+    for(Vec3 &u : w.u) u += r*current_;
     return w;
 }
 
@@ -168,6 +164,9 @@ void float_pipe::eval(const model &m, double t, VecX &f) const
 
 void float_pipe::tangent(const model &m, double t, double cK, double cC, double cM, std::vector<triplet> &T) const
 {
+    // the strips of an element together
+    Eigen::Matrix<double,12,12> S = Eigen::Matrix<double,12,12>::Zero();
+    int k = 0;
     strips(m, t, [&](const elem_t &e, double s, const strip_t&, const Vec3&, const Vec3&, const Vec3 &F, const Vec3 &Kz, const Mat3 &C, const Mat3 &M, double)
     {
         Mat3 A = cC*C + cM*M;
@@ -178,10 +177,6 @@ void float_pipe::tangent(const model &m, double t, double cK, double cC, double 
         // a point of a body: dp = dX - R [s] dtheta
         Mat3 B[2];
         for(int i=0; i<2; ++i) B[i] = b[i] >= 0 ? Mat3(-m.body(b[i]).R*skew(*sv[i])) : Mat3(Mat3::Zero());
-        auto put = [&](int r, int c, const Mat3 &X)
-        {
-            for(int q=0; q<3; ++q) for(int p=0; p<3; ++p) T.emplace_back(r + p, c + q, X(p, q));
-        };
         for(int i=0; i<2; ++i)
         {
             if(b[i] < 0) continue;
@@ -189,13 +184,19 @@ void float_pipe::tangent(const model &m, double t, double cK, double cC, double 
             {
                 if(b[j] < 0) continue;
                 const Mat3 X = w[i]*w[j]*A;
-                put(6*b[i], 6*b[j], X);
-                put(6*b[i], 6*b[j] + 3, X*B[j]);
-                put(6*b[i] + 3, 6*b[j], B[i].transpose()*X);
-                put(6*b[i] + 3, 6*b[j] + 3, B[i].transpose()*X*B[j]);
+                S.block<3,3>(6*i, 6*j) += X;
+                S.block<3,3>(6*i, 6*j + 3) += X*B[j];
+                S.block<3,3>(6*i + 3, 6*j) += B[i].transpose()*X;
+                S.block<3,3>(6*i + 3, 6*j + 3) += B[i].transpose()*X*B[j];
             }
-            if(cK != 0.0) put(6*b[i] + 3, 6*b[i] + 3, cK*w[i]*skew(*sv[i])*skew(m.body(b[i]).R.transpose()*F));
+            if(cK != 0.0) S.block<3,3>(6*i + 3, 6*i + 3) += cK*w[i]*skew(*sv[i])*skew(m.body(b[i]).R.transpose()*F);
         }
+        if(++k < p_.n) return;
+        for(int j=0; j<12; ++j)
+            for(int i=0; i<12; ++i)
+                if(b[i/6] >= 0 && b[j/6] >= 0) T.emplace_back(6*b[i/6] + i%6, 6*b[j/6] + j%6, S(i, j));
+        S.setZero();
+        k = 0;
     }, true);
 }
 

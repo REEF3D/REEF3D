@@ -905,6 +905,7 @@
         <VirtualDirectory Name="Core">
           <File Name="coral/core/README.md"/>
           <File Name="coral/core/coral_anchor.h"/>
+          <File Name="coral/core/coral_block_lu.h"/>
           <File Name="coral/core/coral_body.h"/>
           <File Name="coral/core/coral_constraint.h"/>
           <File Name="coral/core/coral_cycles.h"/>
@@ -915,6 +916,7 @@
           <File Name="coral/core/coral_linsolve.h"/>
           <File Name="coral/core/coral_load.h"/>
           <File Name="coral/core/coral_model.h"/>
+          <File Name="coral/core/coral_parallel.h"/>
           <File Name="coral/core/coral_points.h"/>
           <File Name="coral/core/coral_rotation.h"/>
           <File Name="coral/core/coral_static.h"/>
@@ -2769,6 +2771,7 @@
       </VirtualDirectory>
       <VirtualDirectory Name="CORAL">
         <VirtualDirectory Name="Core">
+          <File Name="coral/core/coral_block_lu.cpp"/>
           <File Name="coral/core/coral_constraint.cpp"/>
           <File Name="coral/core/coral_cycles.cpp"/>
         <File Name="fnpf_ice_hull.cpp"/>
@@ -2777,6 +2780,7 @@
           <File Name="coral/core/coral_interface_qn.cpp"/>
           <File Name="coral/core/coral_linsolve.cpp"/>
           <File Name="coral/core/coral_model.cpp"/>
+          <File Name="coral/core/coral_parallel.cpp"/>
           <File Name="coral/core/coral_points.cpp"/>
           <File Name="coral/core/coral_rotation.cpp"/>
           <File Name="coral/core/coral_static.cpp"/>
