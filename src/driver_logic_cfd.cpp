@@ -776,6 +776,20 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
+// F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them
+// waves lost 30 % of their height over 20 wavelengths, and still water moved at the patch edges
+    {
+    const bool on = (p->F41==1 && p->F30>0);
+    if(p->F66<0.0)
+    p->F66 = on ? 0.05 : 0.0;
+    if(p->F67<0)
+    p->F67 = on ? 2 : 0;
+    if(p->G18<0)
+    p->G18 = on ? 1 : 0;
+    if(p->G19<0)
+    p->G19 = on ? 1 : 0;
+    }
+
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
     if(p->F41!=0)
     {
@@ -809,7 +823,7 @@ void driver::logic_cfd()
         }
 
         if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface"<<endl;
+        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<")"<<endl;
         if(p->mpirank==0 && p->F41==2)
         cout<<"F 41 2: single-phase level set, the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
     }
