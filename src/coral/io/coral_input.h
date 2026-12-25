@@ -739,7 +739,8 @@ Architect: Hans Bihs
 //        blade file at R_hub + BlSpn from the hub centre, airfoils in the order of its BlAFID; the blade mass from
 //        ElastoDyn's blade file (BMassDen); precone positive with the tips downwind; generator torque on the high-speed
 //        shaft (N m, rad/s; rpm_sync of the high-speed shaft), shaft torsion k [N m/rad], c [N m s/rad] on the
-//        low-speed shaft with the generator on a body of its own; quasi-steady blade element momentum with
+//        low-speed shaft with the generator on a body of its own (gen_inertia: N^2 J_hss on the low-speed side, its
+//        gyroscopic moment that of J_hss turning N times faster); quasi-steady blade element momentum with
 //        Prandtl's tip and hub loss, Buhl's correction and the skewed wake; tower potential flow;
 //        dynamic_inflow: Øye's filter of the induced velocities (tau1 from the mean induction and the hub wind, or
 //        di_tau1; k 0.6, or di_k; channel <name>_tau1); dynamic_stall: Øye's (T_f0 6) or the Beddoes-Leishman model of
