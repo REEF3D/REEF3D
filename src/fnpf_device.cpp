@@ -135,7 +135,14 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     auto no = [&](bool cnd, const char *what){ if(cnd) w.push_back(what); };
 
     no(p->M10>1,"more than one rank (M 10)");
-    no(p->A310!=3,"a time scheme other than RK3 (A 310 3)");
+    no(p->A310!=3 && p->A310!=5,"a time scheme other than RK3 and theta-Robin (A 310 3, 5)");
+    no(p->A310==5 && p->N60!=3,"A 310 5 with N 60 1, 2 (the Robin rows are on the host: N 60 3)");
+    no(p->A310==5 && p->X10>0,"A 310 5 with resolved bodies (X 10)");
+    no(p->A310==5 && p->A343>0,"A 310 5 with wetting and drying (A 343)");
+    no(p->A310==5 && (p->B98>2 || p->B99>2),"A 310 5 with the wave generation or absorption at the faces (B 98 3, 4, B 99 3 to 7)");
+    no(p->A310==5 && p->A306==2,"A 310 5 with the direct solver (A 306 2)");
+    no(p->A310==5 && (p->A308>0.0 || p->A379_1!=0.0),"A 310 5 with A 308 or A 379");
+    no(p->A310==5 && p->A350>1,"A 310 5 with a breaking model other than A 350 1");
     no(p->A311!=4 && p->A311!=5,"a free-surface discretisation other than WENO5 (A 311 4, 5)");
     no(p->A312==3,"the fourth-order second derivatives of eta (A 312 3)");
     no(p->A314!=2,"the linear free-surface conditions (A 314 1)");
@@ -501,7 +508,9 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     H.cdt = p->A354;
     H.svb = balpha*p->dt;
     H.g = 9.81;
+    H.svw[0] = th_gamma;
     run(FNK_brk1,H);
+    H.svw[0] = 0.0;
 
     ghosts(FA_KX,FI_GZ,ngz);
     ghosts(FA_KY,FI_GZ,ngz);
@@ -1452,6 +1461,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
     std::vector<int> gz, g1;
     brk = (p->A350>=1 && p->A350<=5);
+    th = (p->A310==5);
     hbrk = (p->A350>=2 && p->A350<=5);
 
     if(brk && (!probe(p,pgc,50,gz,err) || !probe(p,pgc,1,g1,err)))
@@ -1538,7 +1548,11 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WT] = wv!=nullptr ? 2L*wv->M : 0;
     len[FA_WCS] = len[FA_WSS] = wv!=nullptr ? ngw*wv->M : 0;
     len[FA_WK] = 2*ngw;
-    len[FA_EN] = len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
+    len[FA_EN] = (brk || th) ? 2*NS : 0;
+    len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
+    for(int m=FA_TWN; m<=FA_TRE; ++m)
+    len[m] = th ? NS : 0;
+    len[FA_TTE] = len[FA_TR0] = len[FA_TRS] = th ? 2*NS : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;

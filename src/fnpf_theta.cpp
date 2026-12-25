@@ -169,6 +169,7 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
 
 fnpf_theta::~fnpf_theta()
 {
+    device_free();
 }
 
 // A 406 n (default 3, 0 off): a step whose Laplace solves fail (diverged, NaN, the iteration limit N 46), whose
@@ -178,6 +179,10 @@ fnpf_theta::~fnpf_theta()
 // eta, Fifsf, Fi and the viscosity); the crest tracking of A 350 4 is not repeated (once per time step).
 void fnpf_theta::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, convection *pconvec, ioflow *pflow, reini *preini)
 {
+    // N 60: the step with the free surface on a device (fnpf_theta_device.cpp); false: this step on the CPU
+    if(p->N60>0 && !dev_off && device_step(p,c,pgc,psolv,pflow))
+    return;
+
     const bool can_retry = p->A406>0 && pamr==nullptr && p->X10==0 && p->A343==0;
     
     // after a rejected step: grow by at most 2 per step (Adams-Bashforth 2 with variable steps)

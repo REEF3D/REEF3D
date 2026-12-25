@@ -122,6 +122,11 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
                 FA_PV,                          // ... the velocity of the body for that value (fnk_psid, double-float),
                 FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
+                FA_TWN, FA_TNE, FA_TNF,         // A 310 5 (fnpf_theta, fnk_th): w^n, Ne, Nf of the step,
+                FA_TNEO, FA_TNFO, FA_TEKO, FA_TFKO, // ... Ne, Nf, ek, fk of the step before,
+                FA_TNEM, FA_TNFM, FA_TNEP, FA_TNFP, // ... N at t^n+1/2 of this pass and of the pass before,
+                FA_TRE,                         // ... the factor of the zones of eta (f -> R f + T),
+                FA_TTE, FA_TR0, FA_TRS,         // ... their source T, R0 and Rs of the Robin rows (double-float)
                 FA_N};
 
 //  arrays of bytes
@@ -215,6 +220,19 @@ public:
     bool solve_x(lexer*,bool coarsen);
     //  Fz of the stage values from the solved Fi (queued)
     void fz(int s);
+
+    // A 310 5 (fnpf_theta::device_step, fnpf_device_theta.cpp): the parts of the theta-Robin step
+    bool theta() const {return th;}
+    void th_damp(lexer*);
+    void th_tend(int E);
+    void th_predict(lexer*,double ab0,double ab1,double TL,double BL);
+    void th_eta(lexer*,int out,double TL);
+    void th_disc(int E,int F);
+    void th_corr(lexer*,int E);
+    void th_rs(lexer*,double TL);
+    void th_end(lexer*);
+    void th_break(lexer*);
+    void th_grid(lexer*,int E,int F);
     //  the surface velocities at the end of the step (queued)
     void velocities(lexer*);
 
@@ -231,6 +249,7 @@ public:
     //  a slice of the device (every entry, the ghost cells too) to the host and back; df: the state in double-float
     void slice_to_host(int a,bool df,slice &f) const;
     void slice_to_device(int a,bool df,const slice &f);
+    double slice_value(int a,bool df,long q) const {return df ? vald(a,q) : val(a,q);}
 
     //  X 10 with the solve on the device (N 60 1, 2): the bodies (fnpf_6DOF) stay on the host with its state over
     //  the whole grid; a column with a body node or a body face is an irregular column of level 0 whose rows and
@@ -322,6 +341,8 @@ public:
     const std::string& failure() const {return fail;}
 
 private:
+    bool th=false;               // A 310 5
+    double th_gamma=0.0;         // ... gamma of the breaking by eta > gamma h during th_break
     void run(int kernel,fnk_host_par &H);
     void columns(fnk_host_par &H);
     //  an array of level 0 in the parameters of a launch

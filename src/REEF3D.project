@@ -2688,10 +2688,12 @@
         </VirtualDirectory>
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.cpp"/>
+          <File Name="fnpf_theta_device.cpp"/>
           <File Name="fnpf_RK4.cpp"/>
           <File Name="fnpf_RK3.cpp"/>
           <File Name="fnpf_RK3_device.cpp"/>
           <File Name="fnpf_device.cpp"/>
+          <File Name="fnpf_device_theta.cpp"/>
           <File Name="fnpf_device_metal.cpp"/>
           <File Name="fnpf_rk.cpp"/>
         </VirtualDirectory>

@@ -1495,6 +1495,91 @@ FNK_INL void fnk_wd2(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     F[P.a[10]+q] = fnk_val(fnk_df_add(fnk_ld(e,q),dep));
 }
 
+//  ------------------------------------------------------ A 310 5 (theta-Robin, fnpf_theta::step)
+//  The sums of the slices of the step, the columns of the launch; sv the part:
+//  1  after the tendencies at t^n: a: [0] ek, [1] fk, [2] Fz, [3] eta, [4] Fifsf (double-float); out: [5] wn, [6] Ne,
+//     [7] Nf, [10] nEm, [11] nFm, [12] R0, [13] Rs, [14] erk1, [15] frk1 (12 .. 15 double-float), [18] en (double-
+//     float); in, out: [8] Neo, [9] Nfo (in), [16] eko, [17] fko (in, then ek, fk). svw0, svw1: the weights of
+//     Adams-Bashforth 2, ca: - g dt, svw2: - g (TL - BL) dt^2, svw3: - g TL dt^2, cdt: dt
+//  2  eta of the solution: a: [0] en (double-float), [1] wnew, [2] wn, [3] nEm; out: [4] (double-float);
+//     svw2: TL, cdt: dt
+//  3  f -> R f + T of the zones: a: [0] f (double-float, in and out), [1] R, [2] T (double-float)
+//  4  N of the corrector state: a: [0] K of kfsfbc, [1] of dfsfbc, [2] wnew, [3] erk2 (double-float), [4] Ne, [5] Nf;
+//     in, out: [6] nEm, [7] nFm; out: [8], [9] nEm, nFm of the pass before
+//  6  Rs: a: [0] R0 (double-float), [1] nEm, [2] nFm; out: [3] (double-float); svw3: - g TL dt^2, cdt: dt
+//  7  copies: a: [0] to [1], [2] to [3]
+FNK_INL void fnk_th(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
+
+    if(P.sv==1)
+    {
+        const sfr ek = F[P.a[0]+q];
+        const sfr fk = F[P.a[1]+q];
+        const sfr fz = F[P.a[2]+q];
+        const fnk_df eta = fnk_ld(F+P.a[3],q);
+        const fnk_df ff = fnk_ld(F+P.a[4],q);
+        const sfr ne = ek - fz;
+        const sfr nf = fk + P.g*fnk_val(eta);
+        const sfr nem = P.svw0*ne + P.svw1*F[P.a[8]+q];
+        const sfr nfm = P.svw0*nf + P.svw1*F[P.a[9]+q];
+
+        fnk_df r0 = fnk_df_add(ff,fnk_df_mul(fnk_dfv(P.ca,0.0f),eta));
+        r0 = fnk_df_add(r0,fnk_two_prod(P.svw2,fz));
+
+        fnk_df rs = fnk_df_add(r0,fnk_two_prod(P.svw3,nem));
+        rs = fnk_df_add(rs,fnk_two_prod(P.cdt,nfm));
+
+        fnk_st(F+P.a[12],q,r0);
+        fnk_st(F+P.a[13],q,rs);
+        fnk_st(F+P.a[14],q,fnk_df_add(eta,fnk_two_prod(P.cdt,P.svw0*ek + P.svw1*F[P.a[16]+q])));
+        fnk_st(F+P.a[15],q,fnk_df_add(ff,fnk_two_prod(P.cdt,P.svw0*fk + P.svw1*F[P.a[17]+q])));
+        fnk_st(F+P.a[18],q,eta);
+
+        F[P.a[5]+q] = fz;
+        F[P.a[6]+q] = ne;
+        F[P.a[7]+q] = nf;
+        F[P.a[10]+q] = nem;
+        F[P.a[11]+q] = nfm;
+        F[P.a[16]+q] = ek;
+        F[P.a[17]+q] = fk;
+    }
+
+    if(P.sv==2)
+    {
+        const sfr w = P.svw2*F[P.a[1]+q] + (1.0f-P.svw2)*F[P.a[2]+q] + F[P.a[3]+q];
+
+        fnk_st(F+P.a[4],q,fnk_df_add(fnk_ld(F+P.a[0],q),fnk_two_prod(P.cdt,w)));
+    }
+
+    if(P.sv==3)
+    fnk_st(F+P.a[0],q,fnk_df_add(fnk_df_mul(fnk_dfv(F[P.a[1]+q],0.0f),fnk_ld(F+P.a[0],q)),fnk_ld(F+P.a[2],q)));
+
+    if(P.sv==4)
+    {
+        const sfr nem = F[P.a[6]+q];
+        const sfr nfm = F[P.a[7]+q];
+
+        F[P.a[8]+q] = nem;
+        F[P.a[9]+q] = nfm;
+        F[P.a[6]+q] = 0.5f*(F[P.a[4]+q] + F[P.a[0]+q] - F[P.a[2]+q]);
+        F[P.a[7]+q] = 0.5f*(F[P.a[5]+q] + F[P.a[1]+q] + P.g*fnk_val(fnk_ld(F+P.a[3],q)));
+    }
+
+    if(P.sv==6)
+    {
+        fnk_df rs = fnk_df_add(fnk_ld(F+P.a[0],q),fnk_two_prod(P.svw3,F[P.a[1]+q]));
+
+        fnk_st(F+P.a[3],q,fnk_df_add(rs,fnk_two_prod(P.cdt,F[P.a[2]+q])));
+    }
+
+    if(P.sv==7)
+    {
+        F[P.a[1]+q] = F[P.a[0]+q];
+        F[P.a[3]+q] = F[P.a[2]+q];
+    }
+}
+
 //  ------------------------------------------------------ breaking (A 350 1)
 //  fnpf_breaking::breaking_baquet_wd and fnpf_fsfbc::damping. The flags are kept as numbers (0, 1, 2, 10, 20).
 
@@ -1552,6 +1637,16 @@ FNK_INL void fnk_brk1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
         const sfr et = fnk_dif(fnk_ld(F+P.a[0],q),fnk_ld(F+P.a[1],q))/P.svb;
 
         if(et>P.cdt*fnk_sqrt(P.g*F[P.a[2]+q]))
+        bd = 2.0f;
+    }
+
+    //  A 310 5 (svw0 = gamma > 0): the surface above gamma times the still-water depth (fnfp_breaking_baquet_wd)
+    if(P.svw0>0.0f && (P.a[8]&2)!=0 && (fnk_wdb(P,B,q)&1)!=0)
+    {
+        const sfr eta = fnk_val(fnk_ld(F+P.a[0],q));
+        const sfr h = F[P.a[2]+q] - eta;
+
+        if(h>0.0f && eta>P.svw0*h)
         bd = 2.0f;
     }
 
@@ -1925,7 +2020,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
-    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1)
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -1998,6 +2093,7 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_wd2:     for(long g=g0;g<g1;++g) fnk_wd2(P,int(g),F,B,I); break; \
     case FNK_dryx:    for(long g=g0;g<g1;++g) fnk_dryx(P,int(g),F,B,I); break; \
     case FNK_psid:    for(long g=g0;g<g1;++g) fnk_psid(P,int(g),F,B,I); break; \
+    case FNK_th:      for(long g=g0;g<g1;++g) fnk_th(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

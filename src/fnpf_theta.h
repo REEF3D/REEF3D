@@ -123,6 +123,8 @@ using namespace std;
 // coastline, A 406 n: a failed step is repeated with half the step, at most n times (default 3, 0 off).
 // ---------------------------------------------------------------------------
 
+class fnpf_device;
+
 class fnpf_theta final : public fnpf_ini, public fnpf_sigma
 {
 public:
@@ -227,6 +229,12 @@ private:
     slice4 kE1,kF1;               // tendencies of eta and Fifsf of the first corrector state (the body loads at t^n+1)
     slice4 cR,cT;                 // the coastline relaxation as f -> cR f + cT (relax_affine)
     fnpf_amr *pamr=nullptr;       // mesh refinement (G 1): the patches (fnpf_amr_theta.cpp)
+
+    // N 60: the step with the free surface on a device (fnpf_theta_device.cpp)
+    fnpf_device *pdev=nullptr;
+    bool dev_off=false;           // the case stays on the CPU step
+    bool device_step(lexer*, fdm_fnpf*, ghostcell*, solver*, ioflow*);
+    void device_free();
     
     double solvetime;
 };
