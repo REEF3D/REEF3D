@@ -840,6 +840,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         std::string e;
         rmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
 
+        if(rmg!=nullptr)
+        rmg->use_buffer(be->bytes_buffer(),rmgoff);
+
         if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
         {
         delete rmg;
@@ -867,8 +870,6 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
         }
 
-        if(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr)
-        qshare = be->share_queue();
         }
     }
 
@@ -881,6 +882,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         std::string e;
         srmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
+
+        if(srmg!=nullptr)
+        srmg->use_buffer(be->bytes_buffer(),srmgoff);
 
         if(srmg!=nullptr && !srmg->build(sdesc,0,0,true,B+srmgoff,e))
         {
@@ -931,6 +935,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         }
         }
     }
+
+    // one queue for the step and the solves, where every REEFMG device of this grid binds the buffer of B itself
+    if(one_queue() && (rmg!=nullptr || srmg!=nullptr) && (rmg==nullptr || rmg->one_buffer()) && (srmg==nullptr || srmg->one_buffer()))
+    qshare = be->share_queue();
 
     // the lists
     for(int g=0; g<NG_N; ++g)
@@ -2376,6 +2384,18 @@ void nhflow_device::ghosts(const int *g, const int *a, int m)
     }
 
     send();
+}
+
+bool nhflow_device::one_queue()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr && atoi(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE"))!=0;
+    return on;
+}
+
+bool nhflow_device::early()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_EARLY")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_EARLY"))!=0;
+    return on;
 }
 
 // before a solve on the REEFMG device: with one queue for both the launches so far are committed and the solve follows

@@ -1209,6 +1209,10 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
             }
             else
             grids([&](int n){ dev[n]->si_stage_rhs(lx[n],s); });
+
+            // the launches so far start while the host queues the next ones
+            if(nhflow_device::early())
+            be->flush();
         }
 
         // the cell predictor around the grids, then the face coefficients and the eta system of every grid

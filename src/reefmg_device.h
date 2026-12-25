@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <functional>
 
 namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp; struct rmg_tile;}
 
@@ -235,6 +236,27 @@ public:
     //  the start is (0: off); krylov_start: that of the start of the last krylov_gpu (after its wait)
     void set_target(float target){ktarget=target;}
     double krylov_start();
+    //  the scalars "done" and |r| of krylov_gpu in the memory of level 0: a kernel of the caller queued behind the
+    //  solve reads there whether it has stopped (done not 0) and with a finite residual
+    const float* krylov_done();
+    const float* krylov_norm();
+    //  krylov_gpu calls f with its iterations on their way, before it waits for the stop: launches of the caller that
+    //  follow the solve, gated by krylov_done (it is called again if more iterations follow). Only with one queue and
+    //  one buffer for both (use_buffer). An empty f: none
+    void set_after(const std::function<void()> &f){kafter=f;}
+
+    //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
+    //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
+    //  of its own around the same memory (build without this) the launches of the caller and of the solve are not
+    //  ordered, whatever the order of their commits (validation 52 of NHFLOW, 18_wave_passes of FNPF)
+    void use_buffer(void *b,long off){extbuf=b; extoff=off;}
+    //  build() has bound the buffer of use_buffer (the reference device: the memory itself, always)
+    virtual bool one_buffer() const {return true;}
+
+    //  what is queued so far starts (flush); mark: its number, wait_mark: the device has done everything up to it (true
+    //  at once where nothing is left to wait for)
+    virtual long mark(){flush(); return 0;}
+    virtual void wait_mark(long){}
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
@@ -468,6 +490,12 @@ protected:
     long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
     int vflush=1;               // see flush()
+    //  krylov_gpu: the next iteration queued while the last one runs, if the residual of the one before and its mean
+    //  reduction say that the last one does not reach the stop (REEFMG_DEVICE_KAHEAD=0: a wait first)
+    int kahead=1;
+    std::function<void()> kafter;   // see set_after
+    void *extbuf=nullptr;       // see use_buffer
+    long extoff=0;
     int dfbatch=2;              // outer_df_gpu: the same
     double r0rel=0.0;           // see outer_start_residual()
     int lastapp=0;              // see applications()

@@ -175,6 +175,7 @@ private:
     long klay0 = 0;                         // the bytes of level 0, in B at kB0 (0: not in B)
     long kB0 = 0;
     bool kinb = false;                      // level 0 is in B
+    bool kshare = false;                    // one queue and one buffer for the step and the solve (nhflow_device::one_queue)
     std::string kbmsg;
 
     //  the eta system of all level-0 grids on the GPU alone (gsolve, single precision without patches): the rows of the own

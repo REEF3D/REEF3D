@@ -783,6 +783,10 @@ void nhflow_device::si_pass(lexer *p, int pass)
     si_stage_vel(p,pass,s);
     phase(3);
     si_stage_rhs(p,s);
+
+    // the launches so far start while the host queues the next ones
+    if(early())
+    be->flush();
     }
 
     phase(5);
@@ -1270,6 +1274,49 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
     // the first pass starts from an all wet pattern: the first solve and without the pattern of the solve before, or if that was
     bool wetstart = !(ps->wd_warm && sgsolves>0) || sgallwet;
 
+    const long pw = offF[NA_SGW], pw0 = pw + NS, pp = pw + 2*NS, pc = pp + 2*(NS/256+2);
+
+    // eta += the correction of the solve; go 1: queued behind the solve, it runs only if the solve has stopped (nhf_kgo)
+    auto gate = [&](nhf_host_par &K, int go)
+    {
+        K.ti[1] = go;
+        K.a[19] = go==1 ? int((const char*)srmg->krylov_done() - (const char*)B) : 0;
+        K.a[20] = go==1 ? int((const char*)srmg->krylov_norm() - (const char*)B) : 0;
+    };
+
+    auto update = [&](int go)
+    {
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]);
+        a[3] = int(offI[NI_SGE] + 4*NS);
+        a[4] = boff(RMG_U);
+        gate(K,go);
+        run(NHK_kupd,K);
+    };
+
+    // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the counts
+    auto pattern = [&](int go)
+    {
+        const int nps = int((sgn+255)/256);
+        nhf_host_par K = *H0;
+        K.n = int(sgn);
+        int *a = K.a;
+        a[0] = int(offI[NI_SGE]); a[2] = int(pw); a[3] = int(offI[NI_SGE] + 4*NS); a[11] = int(pw0);
+        a[12] = int(offI[NI_SGE] + 4*NS + 8); a[13] = int(offI[NI_SGE] + 8*NS + 8);
+        a[14] = int(pp); a[15] = 256; a[16] = int(sgn); a[17] = int(pc); a[18] = nps;
+        gate(K,go);
+        run(NHK_kwd,K);
+        run(NHK_kseed,K);
+        for(int sw=0; sw<8; ++sw)
+        run(NHK_kreach,K);
+        K.n = nps;
+        run(NHK_kcnt,K);
+        K.n = 1;
+        run(NHK_ksum,K);
+    };
+
     for(int pass=0; pass<itmax; ++pass)
     {
         {
@@ -1288,8 +1335,7 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         run(NHK_krows,K);
         }
 
-        be->sync(err);
-        ++nsync;
+        before_solve();
 
         srmg->coarsen(srmglev);
         const int kb = pass>0 ? 2 : ((sipass>0 && si->eta_warm) ? 1 : 0);
@@ -1301,7 +1347,14 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         const bool first = pass==0 && (sipass==0 || !si->eta_warm);
         srmg->set_floor(sgfloor ? float(p->N44) : 0.0f,RMG_KT);
         srmg->set_target(first || !si->eta_warm ? 0.0f : float(stol*sgr0));
+        // one queue: the update and the wet pattern on their way behind the iterations, one wait for all (not where the host
+        // decides after the solve that the pattern stays all wet: si_allwet reads eta before the update)
+        const bool behind = qshare && itmax>1 && !wetstart;
+        if(behind)
+        srmg->set_after([&](){ update(1); pattern(1); be->flush(); });
         const int it = srmg->krylov_gpu(srmglev,spre,spost,0,16,1,stol,200,rel);
+        srmg->set_after(nullptr);
+        const bool sent = behind && *srmg->krylov_done()!=0.0f;
         srmg->set_floor(0.0f);
         srmg->set_target(0.0f);
         sdbatch[kb] = srmg->batch();
@@ -1328,15 +1381,8 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         const bool quick = itmax>1 && wetstart && !wdhost && si_allwet(boff(RMG_U));
         wetstart = false;
 
-        {
-        nhf_host_par K = *H0;
-        K.n = int(sgn);
-        int *a = K.a;
-        a[0] = int(offI[NI_SGE]);
-        a[3] = int(offI[NI_SGE] + 4*NS);
-        a[4] = boff(RMG_U);
-        run(NHK_kupd,K);
-        }
+        if(!sent)
+        update(0);
 
         ++passes;
         ++sgpasses;
@@ -1353,26 +1399,10 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         return true;
         }
 
-        // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
-        // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
-        const long pw = offF[NA_SGW], pw0 = pw + NS, pp = pw + 2*NS, pc = pp + 2*(NS/256+2);
-        {
-            const int nps = int((sgn+255)/256);
-            nhf_host_par K = *H0;
-            K.n = int(sgn);
-            int *a = K.a;
-            a[0] = int(offI[NI_SGE]); a[2] = int(pw); a[3] = int(offI[NI_SGE] + 4*NS); a[11] = int(pw0);
-            a[12] = int(offI[NI_SGE] + 4*NS + 8); a[13] = int(offI[NI_SGE] + 8*NS + 8);
-            a[14] = int(pp); a[15] = 256; a[16] = int(sgn); a[17] = int(pc); a[18] = nps;
-            run(NHK_kwd,K);
-            run(NHK_kseed,K);
-            for(int sw=0; sw<8; ++sw)
-            run(NHK_kreach,K);
-            K.n = nps;
-            run(NHK_kcnt,K);
-            K.n = 1;
-            run(NHK_ksum,K);
-        }
+        // the new wet pattern on the device, its counts; the host waits for the counts and settles the dry islands itself where
+        // a dry row was not reached
+        if(!sent)
+        pattern(0);
         be->sync(err);
         ++nsync;
 
