@@ -1107,6 +1107,7 @@
           <File Name="human_motor.h"/>
           <File Name="human_map.h"/>
           <File Name="human_brain.h"/>
+          <File Name="human_coupling.h"/>
         </VirtualDirectory>
         <File Name="dem_void.h"/>
         <File Name="dem_header.h"/>
@@ -3006,6 +3007,9 @@
           <File Name="human_motor.cpp"/>
           <File Name="human_map.cpp"/>
           <File Name="human_brain.cpp"/>
+          <File Name="human_coupling.cpp"/>
+          <File Name="human_coupling_nhflow.cpp"/>
+          <File Name="human_print.cpp"/>
         </VirtualDirectory>
         <File Name="pic_gfm.cpp"/>
         <File Name="cfd_singlephase.cpp"/>

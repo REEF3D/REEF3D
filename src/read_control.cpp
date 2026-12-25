@@ -5295,6 +5295,9 @@ void control::read_control(lexer* p)
                 case  40: control>>Z40;
                          clear(c,numint);
                          break;
+                case  50: control>>Z50;
+                         clear(c,numint);
+                         break;
                 }
                 break;
         }

@@ -32,6 +32,7 @@ Author: Hans Bihs
 #include"coral/reef3d/coral_rodtree_link.h"
 #include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"nhflow_hullbody.h"
 
 nhflow_forcing::nhflow_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_geometry(p,d,pgc), fe(p)
@@ -103,7 +104,7 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     // nothing to force (no solids, floating bodies, DLM, 6DOF, moorings or nets): the remaining
     // halo updates of eta, WL, bed, U, V, W, UH, VH, WH would all be redundant
     // (bed only changes with sediment transport, hence the S10 guard)
-    if(forcing_flag==0 && solid_flag==0 && dlm_flag==0 && p->X10==0 && p->S10==0 && p->X310==0 && p->X320==0 && p->X330==0 && prodtree==nullptr && pfem==nullptr && d->wall==nullptr)
+    if(forcing_flag==0 && solid_flag==0 && dlm_flag==0 && p->X10==0 && p->S10==0 && p->X310==0 && p->X320==0 && p->X330==0 && prodtree==nullptr && pfem==nullptr && d->wall==nullptr && phuman==nullptr)
     return;
 
     starttime=pgc->timer();
@@ -254,6 +255,10 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     if(prodtree!=nullptr)
     prodtree->start_nhflow(p,d,pgc,alpha,UH,VH,WH,WL,finalize);
     
+    // people in the flood: their force on the water
+    if(phuman!=nullptr)
+    phuman->forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+
     // FEM solid structures: surface direct forcing, fluid loads, advance solid (final stage)
     if(pfem!=nullptr)
     pfem->start_nhflow(p,d,pgc,alpha,UH,VH,WH,WL,solid_flag==1,forcing_flag==1,finalize);

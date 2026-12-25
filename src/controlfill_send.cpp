@@ -4077,6 +4077,8 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = Z40;
     ii++;
+    ictrl[ii] = Z50;
+    ii++;
 
 
 // --------------------------

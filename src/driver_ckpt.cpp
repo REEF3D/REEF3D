@@ -63,6 +63,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"cfd_ckpt.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"sediment.h"
 #include"cfd_amr.h"
 #include"sound_cfd.h"
@@ -221,6 +222,14 @@ reefrun_ckpt& driver::ckpt()
         // underwater sound (W 60)
         if(psound!=nullptr)
         psound->ckpt_write(ck);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        {
+            vector<double> hs;
+            phuman->ckpt_state(p,pgc,hs);
+            ck.blob("human",hs);
+        }
 
         // the state of the boundary conditions (local to the rank)
         vector<double> io;
@@ -403,6 +412,16 @@ reefrun_ckpt& driver::ckpt()
             if(!ck.has("dem") || !pdem->ckpt_restore(p,ck.get_blob("dem"),dr,ck.same_decomposition()))
             {
                 msg = "the checkpoint has no DEM state that fits this run (E 10)";
+                return false;
+            }
+        }
+
+        // people in the flood (Z 50): applied at their first step
+        if(phuman!=nullptr)
+        {
+            if(!ck.has("human") || !phuman->ckpt_restore(p,pgc,ck.get_blob("human")))
+            {
+                msg = "the checkpoint has no persons that fit this run (Z 50, human.dat)";
                 return false;
             }
         }

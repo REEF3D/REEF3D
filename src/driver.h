@@ -55,6 +55,7 @@ class heat;
 class benchmark;
 class sixdof;
 class dem;
+class human_coupling;
 class fsi;
 class vrans;
 class expdata;
@@ -230,6 +231,7 @@ public:
     vrans_nhflow *pnhfvrans;
     sixdof *p6dof;
     dem *pdem;
+    human_coupling *phuman = nullptr;
     pic *ppic = nullptr;   // PIC particles of the CFD free surface flow (F 81)
     turbulence *pturbcfd;
 

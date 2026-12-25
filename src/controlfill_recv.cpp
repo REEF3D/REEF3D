@@ -4068,6 +4068,8 @@ void control::ctrlrecv()
     dd++;
     Z40 = ictrl[ii];
     ii++;
+    Z50 = ictrl[ii];
+    ii++;
 
     // --------------------------
 

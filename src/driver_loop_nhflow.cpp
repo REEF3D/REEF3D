@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -116,6 +117,10 @@ void driver::loop_nhflow()
 
         // DEM
         pdem->start_nhflow(p,d,pgc);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        phuman->start_nhflow(p,d,pgc);
         
         // ice floes (A 380): their state and footprints at t^n
         if(d->ice!=nullptr)

@@ -1,0 +1,446 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"human_coupling.h"
+#include"lexer.h"
+#include"ghostcell.h"
+#include<mpi.h>
+#include<cmath>
+#include<random>
+#include<fstream>
+#include<sstream>
+#include<iostream>
+#include<iomanip>
+#include<algorithm>
+#include"output_folder.h"
+#include"reefckpt.h"
+
+//  human.dat, one keyword per line, "#" starts a comment:
+//
+//   person <name> x y heading [options]        a person at x, y, looking along heading [deg]
+//   group <name> n x1 x2 y1 y2 [options]       n persons at random places in the box, heights and masses of a population
+//      options: height <m>  mass <kg>  female | male  speed <m/s>  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
+//               strength <1 = trained adult>  density <1000 kg/m3>
+//               task evacuate | stand | free | walk <deg>
+//   refuge x y r                               a place to reach
+//   warning t                                  everybody starts at t (else a reaction time after seeing water)
+//   friction mu                                soles on the ground (0.5)
+//   drag cd ct                                 (1.1 0.012)
+//   print dt                                   the bodies as VTP every dt (0.1 s; 0: off)
+//   log dt                                     the logs every dt (0.05 s)
+//   reaction 0 | 1                             the force of the people on the water (1)
+//   seed n                                     for the groups
+
+human_coupling::human_coupling(lexer *p, ghostcell *pgc)
+{
+    rho = p->W1;
+    grav = std::fabs(p->W22);
+    oneway = p->A510>=11;       // the semi-implicit step has no stages with a forcing: the water acts on the people only
+    read(p,pgc);
+}
+
+human_coupling::~human_coupling()
+{
+}
+
+double human_coupling::kernel(double r) const
+{
+    r = std::fabs(r);
+    return r<2.0 ? 0.25*(1.0 + std::cos(0.5*PI*r)) : 0.0;
+}
+
+void human_coupling::read(lexer *p, ghostcell *pgc)
+{
+    std::string content;
+    int len = 0;
+
+    if(p->mpirank==0)
+    {
+        std::ifstream f("human.dat");
+        if(!f) len = -1;
+        else
+        {
+            std::stringstream ss;
+            ss<<f.rdbuf();
+            content = ss.str();
+            len = int(content.size());
+        }
+    }
+    MPI_Bcast(&len,1,MPI_INT,0,pgc->mpi_comm);
+
+    auto stop = [&](const std::string &s)
+    {
+        if(p->mpirank==0)
+        std::cout<<"\n!!! Z 50: "<<s<<" !!!\n"<<std::endl;
+        pgc->final();
+        exit(1);
+    };
+
+    // the ground map and the positions are those of a Cartesian grid (stretched is fine)
+    if(p->geo_curv==1 || p->geo_mb>0) stop("people need a Cartesian grid of one block (no G 50 curvilinear or multi-block grid)");
+    if(len<0) stop("human.dat not found in the case directory");
+    content.resize(len);
+    if(len>0) MPI_Bcast(&content[0],len,MPI_CHAR,0,pgc->mpi_comm);
+
+    struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 1.4, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 1.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE;};
+    struct entry {std::string name; double x, y, head; options o;};
+    std::vector<entry> E;
+    double twarn = 1.0e20;
+    unsigned seed = 1;
+    std::mt19937 rng(seed);
+
+    std::istringstream in(content);
+    std::string line;
+    int nl = 0;
+    while(std::getline(in,line))
+    {
+        ++nl;
+        const size_t h = line.find('#');
+        if(h!=std::string::npos) line.resize(h);
+        std::istringstream ss(line);
+        std::string key;
+        if(!(ss>>key)) continue;
+
+        auto bad = [&]() {stop("human.dat, line " + std::to_string(nl) + ": " + line);};
+
+        auto opts = [&](options &o)
+        {
+            std::string k;
+            while(ss>>k)
+            {
+                if(k=="female") o.female = 1;
+                else if(k=="male") o.female = 0;
+                else if(k=="task")
+                {
+                    std::string t; ss>>t;
+                    if(t=="evacuate") o.task = human_brain::EVACUATE;
+                    else if(t=="stand") o.task = human_brain::STAND;
+                    else if(t=="free") o.task = human_brain::FREE;
+                    else if(t=="walk") {o.task = human_brain::WALK; if(!(ss>>o.wdir)) bad();}
+                    else bad();
+                }
+                else
+                {
+                    double v;
+                    if(!(ss>>v)) bad();
+                    if(k=="height") o.H = v; else if(k=="mass") o.M = v; else if(k=="speed") o.speed = v;
+                    else if(k=="react") o.react = v; else if(k=="hv") o.hv = v; else if(k=="power") o.power = v;
+                    else if(k=="sight") o.sight = v; else if(k=="strength") o.strength = v; else if(k=="density") o.dens = v;
+                    else bad();
+                }
+            }
+        };
+
+        if(key=="person")
+        {
+            entry e;
+            if(!(ss>>e.name>>e.x>>e.y>>e.head)) bad();
+            opts(e.o);
+            E.push_back(e);
+        }
+        else if(key=="group")
+        {
+            std::string name; int n; double b[4];
+            if(!(ss>>name>>n>>b[0]>>b[1]>>b[2]>>b[3])) bad();
+            options o;
+            opts(o);
+            // (own transforms of the generator: the same people with every compiler)
+            auto uni = [&]() {return (double(rng())+0.5)/4294967296.0;};
+            auto gauss = [&]() {const double a = uni(), c = uni(); return std::sqrt(-2.0*std::log(a))*std::cos(2.0*PI*c);};
+            for(int i=0; i<n; ++i)
+            {
+                entry e;
+                e.name = name + std::to_string(i+1);
+                e.o = o;
+                bool free = false;
+                for(int tr=0; tr<200 && !free; ++tr)
+                {
+                    e.x = b[0]+uni()*(b[1]-b[0]);
+                    e.y = b[2]+uni()*(b[3]-b[2]);
+                    free = true;
+                    for(const entry &q : E) if(std::hypot(q.x-e.x,q.y-e.y)<0.8) free = false;
+                }
+                e.head = 360.0*uni();
+                const int f = o.female>=0 ? o.female : (uni()<0.5 ? 1 : 0);
+                e.o.female = f;
+                const double ra = std::max(-2.0,std::min(2.0,gauss())), rb = std::max(-2.0,std::min(2.0,gauss())), rc = std::max(-2.0,std::min(2.0,gauss()));
+                if(o.H<=0.0) e.o.H = f ? 1.66+0.065*ra : 1.80+0.070*ra;
+                if(o.M<=0.0) e.o.M = (24.5+3.0*rb)*e.o.H*e.o.H;
+                e.o.speed = o.speed*(1.0+0.10*rc);
+                e.o.react = o.react*(0.6+0.8*uni());
+                E.push_back(e);
+            }
+        }
+        else if(key=="refuge")
+        {
+            human_brain::refuge r;
+            if(!(ss>>r.x>>r.y>>r.r)) bad();
+            refuges.push_back(r);
+        }
+        else if(key=="warning") {if(!(ss>>twarn)) bad();}
+        else if(key=="friction") {if(!(ss>>mu)) bad();}
+        else if(key=="drag") {if(!(ss>>cd>>ct)) bad();}
+        else if(key=="print") {if(!(ss>>dtprint)) bad();}
+        else if(key=="log") {if(!(ss>>dtlog)) bad();}
+        else if(key=="reaction") {int r; if(!(ss>>r)) bad(); reaction = r!=0;}
+        else if(key=="seed") {if(!(ss>>seed)) bad(); rng.seed(seed);}
+        else bad();
+    }
+
+    if(E.empty()) stop("no person in human.dat");
+
+    for(size_t n=0; n<E.size(); ++n)
+    {
+        entry &e = E[n];
+        options &o = e.o;
+        if(o.female<0) o.female = 0;
+        if(o.H<=0.0) o.H = o.female ? 1.66 : 1.80;
+        if(o.M<=0.0) o.M = 24.5*o.H*o.H;
+        std::unique_ptr<person> q(new person);
+        q->name = e.name;
+        q->x = e.x; q->y = e.y; q->heading = e.head*PI/180.0;
+        q->owner = int(n)%p->mpi_size;
+        q->body.setup(o.H,o.M,o.female==1,o.dens,rho,grav,cd,ct);
+        for(human_body::joint &j : q->body.jnt) {j.tmax_p *= o.strength; j.tmax_n *= o.strength;}
+        q->body.mu = mu;
+        q->brain.task = o.task;
+        q->brain.speed = o.speed;
+        q->brain.react = o.react;
+        q->brain.warned = twarn;
+        q->brain.sight = o.sight;
+        // what a person keeps up against the water while wading: from the speeds of 188 people in 0.35, 0.6 and 0.9 m of water
+        // (Acta Polytechnica, CTU, article 11596; men 1.05, 1.00, 0.84 m/s, women 0.91, 0.80, 0.68 m/s): 0.5 rho Cd A v^3 is
+        // 60-90 W for the men and 35-42 W for the women at all three depths
+        q->brain.Pmax = (o.power>0.0 ? o.power : (o.female==1 ? 40.0 : 75.0))*o.strength;
+        q->brain.hvmax = o.hv>0.0 ? o.hv : 0.0045*o.H*o.M;
+        q->brain.wdir = o.wdir*PI/180.0;
+        q->brain.refuges = refuges;
+        q->hvmax = 0.0;
+        P.push_back(std::move(q));
+    }
+    ne = int(P[0]->body.elem.size());
+    for(auto &q : P) q->du.assign(2*ne,0.0);
+
+    es.assign(NS*ne*P.size(),0.0);
+    sm.assign(4*ne*P.size(),0.0);
+    rg.assign(NR*P.size(),0.0);
+}
+
+void human_coupling::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    read_map(p,d,pgc,true);
+
+    for(auto &q : P)
+    {
+        q->body.place(q->x,p->j_dir==0 ? 0.5*(p->global_ymin+p->global_ymax) : q->y,map.ground(q->x,q->y),q->heading);
+        // where the water is deeper than the person is tall: afloat, the head out
+        const double deep = map.depth(map.at(q->x,q->y));
+        if(deep>0.86*q->body.H)
+        {
+            q->body.pos(2) += deep-0.86*q->body.H;
+            q->body.kinematics();
+        }
+        const human_map *g = &map;
+        q->motor.setup(&q->body,[g](double x, double y) {return g->ground(x,y);});
+        q->motor.place(q->heading);
+        q->brain.setup(&q->body,&q->motor,&map);
+        q->last = q->body.com;
+    }
+
+    const bool again = !restored.empty();
+    ckpt_apply(p);
+
+    if(p->mpirank==0)
+    {
+        output_folder(outdir);
+        if(!again)
+        std::cout<<"Z 50: "<<P.size()<<(P.size()==1 ? " person, " : " persons, ")<<ne<<" elements each, "<<refuges.size()<<" refuge(s), ground map "
+                 <<map.nx<<" x "<<map.ny<<(oneway ? ", one-way (A 510 11-13)" : "")<<std::endl;
+
+        // a restart (I 45): the files of the checkpoint continue (cut back to it)
+        std::ofstream ev;
+        if(reefckpt_open(ev,(outdir + "/REEF3D-Human-events.dat").c_str(),again ? 1 : 0))
+        ev<<"# time [s] \t person \t event \t x [m] \t y [m] \t depth [m] \t velocity [m/s] \t depth x velocity [m2/s]"<<std::endl;
+
+        for(auto &q : P)
+        {
+            std::ofstream f;
+            if(!reefckpt_open(f,(outdir + "/REEF3D-Human-" + q->name + ".dat").c_str(),again ? 1 : 0)) continue;
+            f<<"# "<<q->name<<": height "<<q->body.H<<" m, mass "<<q->body.M<<" kg"<<std::endl;
+            f<<"# time  x y z(com)  vx vy vz  heading[deg]  mode(0 stand 1 walk 2 fall 3 down 4 getup 5 swim)  act(0 waiting 1 standing 2 going 3 bracing 4 swimming 5 down 6 arrived 7 gone)"
+             <<"  depth u v  Fx Fy Fz(water, without buoyancy)[N]  buoyancy[N]  load_right load_left load_body[N]  margin[m]  lean[m]  power[W]  airway_under_water[s]  reserve  falls  steps"<<std::endl;
+        }
+    }
+    started = true;
+}
+
+void human_coupling::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!started) ini(p,d,pgc);
+    else if(p->simtime>=tmap) read_map(p,d,pgc,false);
+    if(p->simtime>=tmap) tmap = p->simtime + 0.1;
+
+    share(pgc);
+    sample(p,d,pgc);
+    advance(p,pgc);
+    share(pgc);
+    events(p,pgc);
+    print_log(p,pgc);
+    print_surface(p,pgc);
+}
+
+void human_coupling::share(ghostcell *pgc)
+{
+    // the positions and the forces of the elements, from the rank of each person
+    int rank;
+    MPI_Comm_rank(pgc->mpi_comm,&rank);
+    std::fill(es.begin(),es.end(),0.0);
+    for(size_t n=0; n<P.size(); ++n)
+    if(P[n]->owner==rank)
+    for(int e=0; e<ne; ++e)
+    {
+        const human_body::element &E = P[n]->body.elem[e];
+        double *b = &es[NS*(n*ne+e)];
+        for(int c=0; c<3; ++c) b[c] = E.xw(c);
+        for(int c=0; c<3; ++c) b[3+c] = P[n]->alive ? E.I(c) : 0.0;
+        b[6] = P[n]->alive ? E.slope : 0.0;
+        b[7] = P[n]->alive ? E.chi : 0.0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,es.data(),int(es.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// the bodies over the time step, on their ranks
+// -----------------------------------------------------------------------------------------------------------------
+void human_coupling::advance(lexer *p, ghostcell *pgc)
+{
+    const double dt = p->dt;
+    const int ns = std::max(1,int(std::ceil(dt/dts-1.0e-9)));
+    const double h = dt/ns;
+    // the width of the force on the water: a Gaussian as wide as the 4-point kernel
+    const double hc = p->j_dir==1 ? std::sqrt(hmin*std::max(hmin,p->DYM)) : hmin;
+    const double eps = 1.03*hc;
+
+    for(size_t n=0; n<P.size(); ++n)
+    {
+        person &q = *P[n];
+        human_body &b = q.body;
+        if(q.owner!=p->mpirank || !q.alive) continue;
+
+        // the level of the water around the person: a plane through the ring
+        const double *r = &rg[NR*n];
+        const double xc = es[NS*n*ne], yc = es[NS*n*ne+1];
+        double z0 = -1.0e20, sx = 0.0, sy = 0.0;
+        const bool wet = r[0]>0.5;
+        if(wet)
+        {
+            const double m = r[0];
+            const double ex = r[2]/m, ey = r[3]/m, zm = r[1]/m;
+            const double sxx = r[4]/m-ex*ex, sxy = r[5]/m-ex*ey, syy = r[6]/m-ey*ey, szx = r[7]/m-zm*ex, szy = r[8]/m-zm*ey;
+            const double det = sxx*syy-sxy*sxy;
+            if(p->j_dir==1 && m>5.5 && det>1.0e-3*sxx*syy+1.0e-12) {sx = (szx*syy-szy*sxy)/det; sy = (szy*sxx-szx*sxy)/det;}
+            else if(p->j_dir==0 && m>1.5 && sxx>1.0e-9) sx = szx/sxx;
+            sx = std::max(-0.6,std::min(0.6,sx)); sy = std::max(-0.6,std::min(0.6,sy));
+            z0 = zm - sx*ex - sy*ey;
+        }
+
+        // the own disturbance: the force per height at the level of the element, of the elements close to it
+        const double hz = 0.15;
+        for(int e=0; e<ne; ++e)
+        {
+            human_body::element &E = b.elem[e];
+            const double *s = &sm[4*(n*ne+e)];
+            E.w.wet = false;
+            if(s[3]<0.5 && !wet) continue;
+
+            double fx = 0.0, fy = 0.0;
+            for(int o=0; o<ne; ++o)
+            {
+                const human_body::element &O = b.elem[o];
+                const double dz = std::fabs(O.xw(2)-E.xw(2));
+                if(dz>=2.0*hz) continue;
+                const double rr = (O.xw.head<2>()-E.xw.head<2>()).squaredNorm();
+                const double w = kernel(dz/hz)/hz*std::exp(-rr/(2.0*eps*eps));
+                fx += w*O.I(0); fy += w*O.I(1);
+            }
+            Eigen::Vector2d u(s[3]>0.5 ? s[0]/s[3] : 0.0,s[3]>0.5 ? s[1]/s[3] : 0.0);
+            const double U = std::max(0.15,(u-E.vw.head<2>()).norm());
+            const double c = reaction && !oneway ? 1.0/(4.0*std::sqrt(PI)*rho*eps*U) : 0.0;
+            Eigen::Vector2d dq(c*fx,c*fy);
+            const double lim = 0.8*U;
+            if(dq.norm()>lim) dq *= lim/dq.norm();
+            const double f = dt/(eps/U+dt);
+            q.du[2*e] += f*(dq(0)-q.du[2*e]);
+            q.du[2*e+1] += f*(dq(1)-q.du[2*e+1]);
+
+            E.w.u = human_body::vec(u(0)+q.du[2*e],p->j_dir==1 ? u(1)+q.du[2*e+1] : 0.0,s[3]>0.5 ? s[2]/s[3] : 0.0);
+            if(wet)
+            {
+                E.w.wet = true;
+                E.w.zs = z0 + sx*(E.xw(0)-xc) + sy*(E.xw(1)-yc);
+                E.w.sx = sx; E.w.sy = sy;
+            }
+        }
+
+        // the others, where the elements of their pelvis were at the start of the step
+        q.brain.others.clear();
+        for(size_t o=0; o<P.size(); ++o)
+        if(o!=n && (es[NS*o*ne]-xc)*(es[NS*o*ne]-xc)+(es[NS*o*ne+1]-yc)*(es[NS*o*ne+1]-yc)<4.0)
+        q.brain.others.push_back(Eigen::Vector2d(es[NS*o*ne],es[NS*o*ne+1]));
+
+        b.clear_impulse();
+        for(int it=0; it<ns; ++it)
+        {
+            const double t = p->simtime + it*h;
+            for(human_body::contact &c : b.cp) map.contact(c.xw,c.g);
+            q.brain.decide(t,h,q.motor);
+
+            // the air
+            const bool under = [&]()
+            {
+                for(const human_body::element &E : b.elem)
+                if(E.seg==human_body::HEAD && E.w.wet) return b.airway()(2)<E.w.zs;
+                return false;
+            }();
+            if(under) {q.under += h; q.undersum += h; q.reserve = std::max(0.0,q.reserve-h/60.0);}
+            else {q.under = 0.0; q.reserve = std::min(1.0,q.reserve+h/10.0);}
+            q.undermax = std::max(q.undermax,q.under);
+            // without air for a minute: unconscious
+            b.strength = q.reserve>0.0 ? (b.strength<0.5 ? 0.02 : 1.0) : 0.02;
+
+            q.motor.control(h);
+            b.step(h);
+        }
+        q.hvmax = std::max(q.hvmax,q.brain.hv());
+        q.way += (b.com-q.last).head<2>().norm();
+        q.last = b.com;
+
+        for(human_body::element &E : b.elem)
+        {
+            E.I /= dt;
+            E.slope = E.chi>0.0 ? rho*cd*2.0*E.a*E.l*(E.w.u-E.vw).norm() : 0.0;
+        }
+
+        if(!std::isfinite(b.com.sum()) || !map.inside(b.com(0),b.com(1)))
+        q.alive = false;
+    }
+}

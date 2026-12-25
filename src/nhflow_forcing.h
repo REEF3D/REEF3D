@@ -35,6 +35,7 @@ class sixdof;
 class mooring;
 class fsi;
 class dem;
+class human_coupling;
 class coral_rodtree_link;
 class coral_fem_link;
 class nhflow_pressure;
@@ -73,6 +74,9 @@ public:
 
     // DEM coupling, set by the NHFLOW driver
     dem *pdem = nullptr;
+
+    // people in the flood (Z 50), set by the NHFLOW driver
+    human_coupling *phuman = nullptr;
     
     // DLM
     void dlm_forcing(lexer*, fdm_nhf*, ghostcell*, double, double*, double*, double*, slice&);
