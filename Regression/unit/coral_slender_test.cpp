@@ -379,19 +379,23 @@ static void test_end_pressure()
 {
     std::cout<<"wall pressure: the waves' dynamic pressure on the end faces"<<std::endl;
     const double A = 0.25*M_PI*36.0;
-    auto make = [&](coral_case &c, const std::string &opt)
+    auto make = [&](coral_case &c, const std::string &opt, const std::string &top="10")
     {
         c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 20\nwaves regular H 2 T 9\n"
                       "section pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\n"
-                      "member mp p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground section pile\n"
+                      "member mp p1 0 0 -10 p2 0 0 " + top + " n 20 orient 1 0 0 end2 ground section pile\n"
                       "morison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure " + opt + "\n");
     };
-    coral_case c1, c0, ch;
+    coral_case c1, c0, ch, s1, s0;
     make(c1, "");
     make(c0, "Cp_end 0");
     make(ch, "Cp_end 0.5");
+    // the loads stop a hair under the still water level (a pile going on above): no face there, only the foot's
+    make(s1, "", "-1e-6");
+    make(s0, "Cp_end 0", "-1e-6");
     member_morison *m1 = find_member(c1.m), *m0 = find_member(c0.m), *mh = find_member(ch.m);
-    double e = 0.0, eh = 0.0, amp = 0.0;
+    member_morison *ms1 = find_member(s1.m), *ms0 = find_member(s0.m);
+    double e = 0.0, eh = 0.0, es = 0.0, amp = 0.0;
     for(int i=0; i<24; ++i)
     {
         const double t = 10.0 + 9.0*i/24.0;
@@ -399,14 +403,18 @@ static void test_end_pressure()
         double prho = 0.0;
         c1.waves->kinematics(Vec3(0.0, 0.0, -10.0), t, u, du, prho);
         m1->total(c1.m, t, F1, M1); m0->total(c0.m, t, F0, M0); mh->total(ch.m, t, Fh, Mh);
+        Vec3 Fs1, Fs0;
+        ms1->total(s1.m, t, Fs1, M1); ms0->total(s0.m, t, Fs0, M0);
         const double dp = 1025.0*A*prho;
         amp = std::max(amp, std::fabs(dp));
         e = std::max(e, std::fabs(F1(2) - F0(2) - dp));
         eh = std::max(eh, std::fabs(Fh(2) - F0(2) - 0.5*dp));
+        es = std::max(es, std::fabs(Fs1(2) - Fs0(2) - dp));
     }
     check(amp > 0.02*1025.0*9.81*A*10.0 && e < 1e-9*amp && eh < 1e-9*amp,
           fmt("foot at -10 m: rho A p_dyn up to %.0f kN on top of the hydrostatic %.0f kN (%.1e); Cp_end 0.5 half (%.1e)",
               amp/1e3, 1025.0*9.81*A*10.0/1e3, e/amp, eh/amp));
+    check(es < 1e-9*amp, fmt("loads ending at the still water level: no face there, the foot's alone (%.1e)", es/amp));
 }
 
 int main()
