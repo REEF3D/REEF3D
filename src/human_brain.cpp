@@ -464,6 +464,8 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     if(!sw && (tdeep_>2.5 || (afloat && hm_>(going ? 0.58 : 0.66)*b->H))) sw = true;
     if(sw && (h_<0.42*b->H || (!going && hm_<0.58*b->H) || (hm_<0.54*b->H && hvm<1.1*hvmax))) sw = false;
     mot.swim = sw;
+    // afloat, the feet lost, and the water no longer too fast: up again (what was decided while down does not hold any more)
+    if(mode==human_motor::FLOAT && !sw && hvm<1.1*hvmax) mot.rise = true;
 
     if(sw)
     {
