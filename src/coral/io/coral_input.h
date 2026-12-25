@@ -295,6 +295,18 @@ Architect: Hans Bihs
 //        wire_weight: the wire's own mass, and its weight in water (default in air), for long wires (then channel
 //        <name>_tension_tip, _tension is that at the load);
 //        break_time: a quick release; channels <name>_length, _wire (unstretched, out), _tension; coral/structure/coral_winch.h)
+//   lifted <name> body <b> at <x y z> (box <Lx> <Ly> <H> | cylinder <D> height <H>) [volume <m^3>] [perforation <p>]
+//        [Cs <5>] [Cd_z <2.5>] [Cd_pierce <1>] [Cd_x <2>] [Cd_y <2>] [k33 <1>] [k11 <1>] [added_mass <file>] [columns <nx> <ny>]
+//        [chamber (open | holes <m^2>) [area <m^2>] [vent <m^2>] [Cd_vent <0.62>] [Cd_holes <0.62>] [cushion <0.02>]]
+//        (an object on a crane's hook through the surface of the water: buoyancy, added mass that grows with the submergence,
+//        slamming, drag, in CORAL's waves or the fluid's (fluid_kinematics) along it. at: the centre of its bottom; a box along
+//        the body's axes, or a cylinder along its z; volume: of its material (default all of it); perforation: open share of its plan
+//        area, 0 to 0.5; Cs: slamming coefficient at the first contact; Cd_pierce: drag while it pierces the surface; k33, k11:
+//        factors on the added mass; added_mass: a table of the submergence of the bottom [m] and the vertical added mass [kg];
+//        chamber: water and air inside, a suction anchor open at the bottom or a hull with holes, the vents of its lid (area; 0:
+//        closed), cushion: the air that stays under the lid, per height. Several parts on one body: several lines.
+//        channels <name>_Fx _Fy _Fz _h (mean submergence of the bottom) _buoyancy _slam _drag, chamber: _lid (its force on the
+//        body) _level (water inside) _pressure (of the air); coral/hydro/coral_lifted_object.h)
 //   transfer <name> from <body|ground> [<x y z>] to <body|ground> [<x y z>] (mass <m> [start <t>] duration <T> | file <t m table>)
 //        (mass moved in time between points of two bodies, weight and inertia: cargo from ship to ship, ballast; ground: from or
 //        to outside, no point; channel <name>_mass; coral/structure/coral_mass_transfer.h)

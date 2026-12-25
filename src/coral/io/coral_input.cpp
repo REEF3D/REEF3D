@@ -39,6 +39,7 @@ Architect: Hans Bihs
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_hydro_load.h"
+#include"coral/hydro/coral_lifted_object.h"
 #include"coral/hydro/coral_float_point.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
@@ -186,7 +187,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow"};
@@ -2352,6 +2353,43 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
             const Vec3 pa = it.vec(ia+2), pb = it.vec(ib+2);
             try {m.add_load(std::make_unique<winch>(m, a, pa, b, pb, w, it.word(1)));}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="lifted")
+        {
+            // an object on the hook through the surface of the water (hydro/coral_lifted_object.h)
+            lifted_settings c;
+            const int b = body_of(it, it.word("body"));
+            if(it.has("cylinder")) {c.cylinder = true; c.Lx = c.Ly = it.need("cylinder"); c.H = it.need("height"); c.nx = 4; c.ny = 3;}
+            else {const Vec3 d = it.need_vec("box"); c.Lx = d(0); c.Ly = d(1); c.H = d(2);}
+            c.volume = it.get("volume", -1.0);
+            c.perforation = it.get("perforation", 0.0);
+            c.Cs = it.get("Cs", c.Cs);
+            c.Cd_z = it.get("Cd_z", c.Cd_z);
+            c.Cd_pierce = it.get("Cd_pierce", c.Cd_pierce);
+            c.Cd_x = it.get("Cd_x", c.Cd_x);
+            c.Cd_y = it.get("Cd_y", c.cylinder ? c.Cd_x : c.Cd_y);
+            c.k33 = it.get("k33", 1.0);
+            c.k11 = it.get("k11", 1.0);
+            if(it.has("added_mass"))
+                for(const auto &r : read_table(it, it.word("added_mass"), 2)) {c.th.push_back(r[0]); c.tA.push_back(r[1]);}
+            const int in = it.find("columns");
+            if(in >= 0) {c.nx = (int)it.num(in+1); c.ny = (int)it.num(in+2);}
+            const int ic = it.find("chamber");
+            if(ic >= 0)
+            {
+                c.chamber = true;
+                if(it.word(ic+1)=="open") c.A_bottom = -1.0;
+                else if(it.word(ic+1)=="holes") c.A_bottom = it.num(ic+2);
+                else it.fail("chamber open | holes <area>");
+                c.A_vent = it.get("vent", 0.0);
+                c.Cd_vent = it.get("Cd_vent", c.Cd_vent);
+                c.Cd_bottom = it.get("Cd_holes", c.Cd_bottom);
+                c.cushion = it.get("cushion", c.cushion);
+                c.A_chamber = it.get("area", -1.0);
+            }
+            else if(it.has("vent")) it.fail("vent: only with a chamber");
+            try {m.add_load(std::make_unique<lifted_object>(m, b, it.need_vec("at"), c, kin, rho, std::fabs(m.gravity(2)), it.word(1)));}
             catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(k=="transfer")

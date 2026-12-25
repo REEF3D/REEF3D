@@ -23,6 +23,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_sheet_flow.h/.cpp`: linear potential flow under a thin sheet on the still water surface: the operator S from the surface potential of the facets to their vertical velocity (|k| tanh |k|h; doublet panels in closed form, images of the bed; 3D and 2D); its inverse is the added mass at infinite frequency (strip rho pi a^2/2, disc 4/3 rho a^3)
 * `coral_sheet_fluid.h/.cpp`: the water under shells that float on it (`fluid_sheet`; floating solar, mats, very large floating structures): with FNPF coupled two ways and strongly, else hydrostatic pressure and added mass. The interface pressure acts on the fluid with the weights of CORAL's generalized-alpha scheme and the added mass is implicit in CORAL's equations of motion; the fluid step is repeated until water and shell are at the same height. No growth for structural masses from 0 to 100 times the added mass, any stiffness (mode analysis; unit test `coral_sheet_test`: 1e-3 .. 10 times the added mass, D over eight decades, at most 2.7 passes per step on average)
 * `coral_member_morison.h/.cpp`: Morison loads distributed along flexible members (frame nodes or superelement nodes through `point_set`), relative motion, current, buoyancy of the submerged strips, wet part of the strip cut by the surface; the slender-body models for steep waves and ringing (`model`: the particle acceleration, the axial divergence, Rainey's point force at the surface, Kristiansen and Faltinsen's scattering force at z = 0), the gradients of a sampled fluid from a stencil of points around each strip and waterline point
+* `coral_lifted_object.h/.cpp`: an object on a crane's hook through the surface (`lifted`): columns with buoyancy, added mass that grows with the submergence, slamming, drag; a chamber with vents (suction anchor: trapped air, impact on the lid, water plug, drainage); in CORAL's waves or the fluid's
 * `coral_member_slam.h/.cpp`: slamming of breaking waves on a flexible member (`slam`): the line force rho R V^2 Cs(V t/R) over the curling part of the crest (lambda eta_b below the crest eta_b), Cs of Wienke and Oumeraci, Goda / von Karman, Campbell and Weynberg (DNV) or a custom fitted coefficient; one impact per crest, triggered by the resolved fluid's breaking flag at the member, the kinematic criterion |u_h|/c or given times; impact velocity from the crest velocity
 * `coral_sampled_kinematics.h/.cpp`: wave kinematics sampled by a resolved fluid (`fluid_kinematics`): the loads that use it (Morison on bodies and members, dynamic mooring lines) name their points (`load::kinematics_points`: strip centres, line nodes), the fluid fills velocity and elevation (and its breaking flag) at these points once per fluid time level, CORAL interpolates in time (Lagrange through the last 2 or 3 levels; the acceleration is the time derivative of the same polynomial); points outside the fluid domain and the times before the first sample use the `wave_field` of the input; the points collected with the time of the sample (points moving in time); a point that has just entered the fluid domain interpolates over its levels inside only
 * `coral_strip_hydro.h/.cpp`: strip theory for column-and-pontoon floaters on a rigid body (`strip_member`): nonlinear hydrostatics (buoyancy of the wet part of each strip at the instantaneous position and wave elevation), Morison normal to each member (Froude-Krylov plus diffraction with Cm, added mass Ca, drag on the relative velocity), the end faces (dynamic pressure, added mass Ca_end rho D^3/6, axial drag Cd_end, e.g. heave plates); `drag_only` keeps the drag of the members and end faces only, beside a potential-flow model (as HydroDyn's PropPot); the wave kinematics at the undisplaced strips cached per time like HydroDyn's, or exact at the displaced ones; force, moment and submerged volume as channels
@@ -243,6 +244,31 @@ Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
 
 Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
 of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
+
+## Lifts through the surface (`lifted`)
+
+```
+body load mass 220000 inertia .. cog 0 0 8.5
+winch hoist a ship 0 27 45 b hook 0 27 21 EA 8e8 k_a 3e7 T0 2.2e6 c 1e5 hoist -0.5 from 60 until 115 ramp 3
+lifted s body load at 0 27 6 box 12 9 5 volume 28 perforation 0.2
+lifted a body anchor at 0 27 6 cylinder 6 height 8 volume 12.1 chamber open vent 0.85
+```
+
+The formulas are in `coral_lifted_object.h`. One part is a box or a cylinder; a structure of several parts takes several lines. The waves are
+CORAL's or, with `fluid_kinematics`, those of FNPF or NHFLOW beside the vessel: her shelter, her reflections and her own waves are then in them;
+the object does not act back on the fluid. The wire and the compensator are the `winch` (`structure/coral_winch.h`). A complex shape: its
+added mass against the submergence as a table (`added_mass <file>`).
+
+Measured (unit test `coral_lift_test`; validation 93_crane_operations):
+
+| check | result |
+|---|---|
+| added mass of boxes, bottom 0.02 to 3 m deep, against the potential flow with phi = 0 on the surface | within 10 % |
+| momentum of a falling box at the impact; impulse of an entry at constant speed | 0.1 % |
+| natural period on the wire, with the wire's mass against the wave equation of the wire | 0.1 % |
+| chamber: floating on trapped air, air through the vents, natural period with the water plug, drainage | 0.2, 1, 1.4, 0.1 % |
+
+What is left out: waves made by the object, the seabed's effect on the added mass, large tilts.
 not change the wetted surface); linear waves stretched, not a nonlinear wave theory; no water on deck.
 
 ## Excitation of bodies as long as the waves (`excitation fluid line`)
