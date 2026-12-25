@@ -1,0 +1,17 @@
+{
+ "description": "NHFLOW closed basin, dam break over 0.5 mm of sand on a rigid bed (S 134 1), bed load and suspended load, RK2 sediment (S 10 12): the bed is never below the solid. Before: 0.5 mm (1 mm on bare rock).",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 250,
+ "tags": [
+  "3d",
+  "nhflow",
+  "sediment",
+  "suspended",
+  "closed",
+  "mpi"
+ ],
+ "covers": [
+  "sediment_RK2: no_pickup, rigid_bed"
+ ]
+}
