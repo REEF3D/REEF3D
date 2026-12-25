@@ -102,11 +102,15 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
         pdev->slice_to_device(FA_TFKO,false,fko);
 
         cout<<"FNPF on a device (N 60 "<<p->N60<<"), A 310 5: "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
-            <<" MB; the free surface of the step on the device, the Robin problem of every pass on the host"<<endl;
+            <<" MB; the free surface of the step on the device, the Robin problem of every pass "
+            <<(pdev->host_solve() ? "on the host" : "on the device ("+pdev->solve_info()+")")<<endl;
     }
 
     const double dt = p->dt;
     int i,j;
+
+    // N 60 1, 2: the Robin problem of every pass on the device (fnpf_device::th_robin); N 60 3: on the host
+    const bool dsolve = !pdev->host_solve();
 
     step_fail = false;
     fail_why = 0;
@@ -171,17 +175,39 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     pgc->gcsl_start4(p,c->Ex,1);
     pgc->gcsl_start4(p,c->Ey,1);
 
+    // pass 0: the zones of Fifsf as an affine map (the Robin rows)
+    relax_affine(p,c,pgc,pflow,1,relR,relT);
+
+    // the tolerance of the solves of the passes: A 307 of the start residual when corrector passes follow
+    const double rtol = (ctol>0.0 && npass>0) ? -ctol : p->N44;
+
+    if(dsolve)
+    {
+    pdev->slice_to_device(FA_TRF,false,relR);
+    pdev->slice_to_device(FA_TTF,true,relT);
+    pdev->slice_to_device(FA_TRS,true,Rs);
+
+    const double t0 = pgc->timer();
+    const double chg = pdev->th_robin(p,0,FA_E1,FA_F1,beta,rtol);
+    solvetime += pgc->timer() - t0;
+    cycsum0 += pdev->last_iterations();
+
+    if(chg<0.0)
+    step_fail = true;
+    }
+
+    else
+    {
     sigma_update(p,c,pgc,pf,erk1);
     fsfbc_sig(p,c,pgc,frk1,c->Fi);
     bedbc_sig(p,c,pgc,c->Fi,pf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
 
-    // pass 0
-    relax_affine(p,c,pgc,pflow,1,relR,relT);
     robin_solve_mg(p,c,pgc,psolv,frk1,Rs,fnew,0);
 
     pdev->slice_to_device(FA_F2,true,fnew);
     pdev->slice_to_device(FA_FZ,false,wnew);
+    }
 
     // the corrector passes
     for(int q=0; q<npass; ++q)
@@ -199,6 +225,7 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     pgc->gcsl_start4(p,c->Ex,1);
     pgc->gcsl_start4(p,c->Ey,1);
 
+    if(!dsolve)
     SLICELOOP4
     c->Fz(i,j) = wnew(i,j);
 
@@ -240,6 +267,25 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     }
 
     pdev->th_rs(p,theta);
+
+    double chg = 0.0;
+
+    if(dsolve)
+    {
+    const double t0 = pgc->timer();
+    chg = pdev->th_robin(p,1,FA_E2,FA_F2,beta,rtol);
+    solvetime += pgc->timer() - t0;
+    cycsumc += pdev->last_iterations();
+
+    if(chg<0.0)
+    {
+    step_fail = true;
+    break;
+    }
+    }
+
+    else
+    {
     pdev->sync();
     pdev->slice_to_host(FA_TRS,true,Rs);
     pgc->gcsl_start4(p,Rs,gcval_fifsf);
@@ -249,11 +295,13 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     bedbc_sig(p,c,pgc,c->Fi,pf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
 
-    const double chg = robin_solve_mg(p,c,pgc,psolv,fnew,Rs,fnew,1);
-    ++passsum;
+    chg = robin_solve_mg(p,c,pgc,psolv,fnew,Rs,fnew,1);
 
     pdev->slice_to_device(FA_F2,true,fnew);
     pdev->slice_to_device(FA_FZ,false,wnew);
+    }
+
+    ++passsum;
 
     if(passtol>0.0 && chg<=passtol)
     break;
@@ -320,9 +368,13 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     pgc->gcsl_start4(p,c->Ey,1);
 
     sigma_update(p,c,pgc,pf,c->eta);
+
+    if(!dsolve)
+    {
     fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
     bedbc_sig(p,c,pgc,c->Fi,pf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
+    }
 
     // the consistency solve after an edit of the surface
     {
@@ -339,15 +391,36 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     if(emax>1.0e-12*MAX(escale,1.0e-20))
     {
+    if(dsolve)
+    {
+    if(!pdev->th_dirichlet(p))
+    step_fail = true;
+    }
+
+    else
+    {
     plap->start(p,c,pgc,psolv,pf,c->Fi,c->Fifsf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
     solve_check(p);
+    }
+
     ++editsum;
     }
     }
 
-    // w^n+1 on the device from Fi of the host, the velocities on the host
+    // w^n+1 on the device; the velocities on the host (N 60 1, 2: from Fi of the device)
+    if(dsolve)
+    {
+    pdev->sync();
+    pdev->x_to_host(p,c->Fi);
+    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
+    bedbc_sig(p,c,pgc,c->Fi,pf);
+    pgc->start7V(p,c->Fi,c->bc,gcval);
+    }
+
+    else
     pdev->push_fi(p,c);
+
     pdev->fz(2);
     pdev->sync();
     pf->fsfwvel(p,c,pgc,c->eta,c->Fifsf);

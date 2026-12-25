@@ -136,7 +136,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
 
     no(p->M10>1,"more than one rank (M 10)");
     no(p->A310!=3 && p->A310!=5,"a time scheme other than RK3 and theta-Robin (A 310 3, 5)");
-    no(p->A310==5 && p->N60!=3,"A 310 5 with N 60 1, 2 (the Robin rows are on the host: N 60 3)");
+    no(p->A310==5 && p->knoz<4,"A 310 5 with fewer than 4 layers");
     no(p->A310==5 && p->X10>0,"A 310 5 with resolved bodies (X 10)");
     no(p->A310==5 && p->A343>0,"A 310 5 with wetting and drying (A 343)");
     no(p->A310==5 && (p->B98>2 || p->B99>2),"A 310 5 with the wave generation or absorption at the faces (B 98 3, 4, B 99 3 to 7)");
@@ -1553,6 +1553,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     for(int m=FA_TWN; m<=FA_TRE; ++m)
     len[m] = th ? NS : 0;
     len[FA_TTE] = len[FA_TR0] = len[FA_TRS] = th ? 2*NS : 0;
+    len[FA_TRF] = th ? NS : 0;
+    len[FA_TTF] = len[FA_TGA] = len[FA_TBD] = len[FA_TCH] = th ? 2*NS : 0;
+    len[FA_TXO] = (th && l0b) ? long(nz)*NS : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
@@ -2673,6 +2676,7 @@ void fnpf_device::stage(lexer *p, int s)
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
     a[13] = inflow ? int(offF[FA_UIN]) : -1; a[14] = inflow ? int(offF[FA_MSB]) : -1;
     a[15] = a430 ? int(offF[FA_BS]) : -1;
+    a[16] = -1;
     H.svc = bs_ref;
     run(FNK_rhs,H);
 
@@ -2901,7 +2905,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     if(!sync())
     return false;
 
-    const double tol = (a430 && st_cur>=0) ? stage_tolerance(p) : p->N44;
+    const double tol = th_tol!=0.0 ? th_tol : ((a430 && st_cur>=0) ? stage_tolerance(p) : p->N44);
 
     if(coarsen)
     rmg->coarsen(rmglev);
@@ -2963,6 +2967,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
 
     ++solves;
     iters += it;
+    last_it = it;
     worst = MAX(worst,rel);
 
     // per stage: the start residual |r0| / |b| (its logarithm summed: the geometric mean) and the V-cycles
@@ -3374,7 +3379,7 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
-    a[13] = -1; a[14] = -1; a[15] = -1;
+    a[13] = -1; a[14] = -1; a[15] = -1; a[16] = -1;
     run(FNK_rhs,H);
 
     if(!sync())

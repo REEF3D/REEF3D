@@ -220,3 +220,119 @@ void fnpf_device::th_grid(lexer *p, int E, int F)
     a[17] = -1;
     run(FNK_col,H);
 }
+
+// The Robin problem of a pass on the device (fnpf_theta::robin_solve_mg; N 60 1, 2). fsfdisc of the slices E, F is
+// done: the sigma metrics and the column data of the grid of E (fnk_col), the ghost nodes below the bed, the Robin
+// rows (fnk_rob: the planes 16 .. 19 of the column data, A/D, B/D), the right-hand side with Fifsf = F in the cross
+// terms and B/D at the surface, the solve from the Fi there is (pass 0 with the coarse levels made anew, the
+// corrector passes with those of pass 0), then Fs -> FA_F2 and w -> FA_FZ (fnk_unp).
+// Returns the change of Fi and Fs of the pass relative to their size; < 0: the solve failed.
+double fnpf_device::th_robin(lexer *p, int pass, int E, int F, double beta, double tol)
+{
+    if(rmg==nullptr)
+    return -1.0;
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    a[0] = int(offF[FA_WL]); a[1] = int(offF[FA_EX]); a[2] = int(offF[FA_EY]); a[3] = int(offF[FA_EXX]); a[4] = int(offF[FA_EYY]);
+    a[5] = int(offF[FA_BX]); a[6] = int(offF[FA_BY]); a[7] = int(offF[FA_BXX]); a[8] = int(offF[FA_BYY]);
+    a[9] = int(offF[FA_SGZ]); a[10] = int(offF[FA_CS]);
+    a[11] = l0(RMG_MC,FA_MC); a[12] = l0(RMG_MCL,FA_MC);
+    a[13] = int(offF[FA_TX]); a[14] = int(offF[FA_TY]); a[15] = int(offB[FB_WALL]); a[16] = int(offF[FA_ZB]);
+    a[17] = -1;
+    run(FNK_col,H);
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[FA_BX]); a[2] = int(offF[FA_BY]); a[3] = int(offF[FA_SGZ]);
+    a[4] = int(offF[FA_CS]); a[5] = int(offF[FA_BG]); a[6] = int(offF[FA_TX]); a[7] = int(offF[FA_TY]);
+    a[8] = int(offB[FB_WALL]); a[9] = int(offF[FA_ZB]); a[10] = -1;
+    run(FNK_bedg,H);
+
+    // Fi before the passes of the step, for the change of pass 0
+    if(pass==0)
+    {
+    H.sv = 1;
+    a[0] = l0(RMG_DX,FA_X); a[8] = int(offF[FA_TXO]);
+    run(FNK_unp,H);
+    H.sv = 0;
+    }
+
+    {
+    const double g = fabs(p->W22);
+
+    H.cdt = g*beta*p->dt*p->dt;
+    a[0] = int(offF[FA_TRF]); a[1] = int(offF[FA_TTF]); a[2] = int(offF[FA_TRS]); a[3] = int(offF[FA_SGZ]); a[4] = int(offF[FA_SZW]);
+    a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
+    a[9] = int(offF[FA_TGA]); a[10] = int(offF[FA_TBD]);
+    run(FNK_rob,H);
+    }
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[F]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
+    a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
+    a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
+    a[13] = -1; a[14] = -1; a[15] = -1;
+    a[16] = int(offF[FA_TBD]);
+    H.svc = bs_ref;
+    run(FNK_rhs,H);
+
+    th_tol = tol;
+    st_cur = -1;
+    const bool good = solve_x(p,pass==0);
+    th_tol = 0.0;
+
+    if(!good)
+    return -1.0;
+
+    {
+    fnk_host_par U = *H0;
+    columns(U);
+    int *b = U.a;
+
+    b[0] = l0(RMG_DX,FA_X); b[1] = int(offF[FA_TGA]); b[2] = int(offF[FA_TBD]); b[3] = int(offF[FA_SGZ]); b[4] = int(offF[FA_SZW]);
+    b[5] = int(offF[FA_F2]); b[6] = int(offF[FA_FZ]); b[7] = int(offF[FA_TCH]); b[8] = int(offF[FA_TXO]); b[9] = int(offF[F]);
+    run(FNK_unp,U);
+    }
+
+    ghost(FA_F2,FI_GF);
+
+    if(!sync())
+    return -1.0;
+
+    double dm=0.0, xm=0.0;
+
+    for(long q=0; q<NS; ++q)
+    {
+    dm = MAX(dm,val(FA_TCH,2*q));
+    xm = MAX(xm,val(FA_TCH,2*q+1));
+    }
+
+    return dm/MAX(xm,1.0e-20);
+}
+
+// The consistency solve after an edit of the surface (breaking, filters): Dirichlet with Fifsf of FA_F0 on the grid
+// of th_grid (its column data: no Robin rows), to N 44
+bool fnpf_device::th_dirichlet(lexer *p)
+{
+    if(rmg==nullptr)
+    return false;
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[FA_BX]); a[2] = int(offF[FA_BY]); a[3] = int(offF[FA_SGZ]);
+    a[4] = int(offF[FA_CS]); a[5] = int(offF[FA_BG]); a[6] = int(offF[FA_TX]); a[7] = int(offF[FA_TY]);
+    a[8] = int(offB[FB_WALL]); a[9] = int(offF[FA_ZB]); a[10] = -1;
+    run(FNK_bedg,H);
+
+    a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_F0]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
+    a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
+    a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
+    a[13] = -1; a[14] = -1; a[15] = -1; a[16] = -1;
+    H.svc = bs_ref;
+    run(FNK_rhs,H);
+
+    st_cur = -1;
+    return solve_x(p,true);
+}

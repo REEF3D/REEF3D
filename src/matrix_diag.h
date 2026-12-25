@@ -74,7 +74,7 @@ public:
     {
         //  per column (i*ny + j, local i and j); p0 .. t0: the bed row k = 0 (read here and not from the
         //  stored rows: one element per column of each of the 7 row arrays would load a cache line of each)
-        enum {mn,ms,mw,me,hxy,g,d,e,a,b,p0,n0,s0,w0,e0,t0,NC};
+        enum {mn,ms,mw,me,hxy,g,d,e,a,b,p0,n0,s0,w0,e0,t0,r1,r2,r3,r4,NC};   // r1 .. r4: the Robin top row on a device (0 here)
         bool on = false;
         int nz = 0, ny = 0;                     // rows per column, columns per i
         std::vector<double> col;                // NC per column

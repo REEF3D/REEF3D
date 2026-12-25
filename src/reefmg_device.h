@@ -78,7 +78,7 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
 //  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
 //  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
 //  reefmg_device_kernels.h
-const int RMG_MCN=16;
+const int RMG_MCN=20;   // 16 .. 19: the Robin top row of FNPF A 310 5 (rmg_mf_row), 0 without
 
 //  N 27 on level 0 (rmg_level_desc::mf): 1 the regular columns are smoothed from their column data
 //  (rmg_smooth_mf) and not factored, their rows are still uploaded and read by the restriction, the

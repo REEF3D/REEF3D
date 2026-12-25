@@ -127,6 +127,9 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_TNEM, FA_TNFM, FA_TNEP, FA_TNFP, // ... N at t^n+1/2 of this pass and of the pass before,
                 FA_TRE,                         // ... the factor of the zones of eta (f -> R f + T),
                 FA_TTE, FA_TR0, FA_TRS,         // ... their source T, R0 and Rs of the Robin rows (double-float)
+                FA_TRF, FA_TTF,                 // ... the zones of Fifsf in the Robin rows: factor, source (double-float),
+                FA_TGA, FA_TBD,                 // ... A/D and B/D of the Robin rows (double-float, fnk_rob),
+                FA_TCH, FA_TXO,                 // ... the change of a pass per column (2), Fi of the pass before (a float per cell)
                 FA_N};
 
 //  arrays of bytes
@@ -233,6 +236,13 @@ public:
     void th_end(lexer*);
     void th_break(lexer*);
     void th_grid(lexer*,int E,int F);
+    // ... the Robin problem of a pass on the device (N 60 1, 2): the sigma grid of E, the rows, the right-hand side
+    // with Fifsf = F, the solve (tol < 0: relative to the start residual) and Fs, w from it; the change of the pass
+    // relative to the size, < 0: the solve failed. beta: that of the Fifsf update
+    double th_robin(lexer*,int pass,int E,int F,double beta,double tol);
+    // ... the consistency solve (Dirichlet with Fifsf of F0, the grid of th_grid)
+    bool th_dirichlet(lexer*);
+    int last_iterations() const {return last_it;}
     //  the surface velocities at the end of the step (queued)
     void velocities(lexer*);
 
@@ -343,6 +353,8 @@ public:
 private:
     bool th=false;               // A 310 5
     double th_gamma=0.0;         // ... gamma of the breaking by eta > gamma h during th_break
+    double th_tol=0.0;           // ... the tolerance of the solve of a pass (solve_x), 0: that of the stage solves
+    int last_it=0;               // the iterations of the last solve
     void run(int kernel,fnk_host_par &H);
     void columns(fnk_host_par &H);
     //  an array of level 0 in the parameters of a launch

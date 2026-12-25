@@ -947,10 +947,17 @@ FNK_INL void fnk_col(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     mc[14*sk+qc] = me;
     mc[15*sk+qc] = mt;
 
+    //  the Robin top row of A 310 5 (planes 16 .. 19, fnk_rob after this kernel): none
+    for(int m=16; m<20; ++m)
+    mc[m*sk+qc] = 0.0f;
+
     if(P.l0b!=0)
     {
     device sfr *mcl = fnk_l0(P,F,B,12);
     mcl[10*sk+qc] = -sp.l;
+
+    for(int m=16; m<20; ++m)
+    mcl[m*sk+qc] = 0.0f;
     }
     else
     mc[10*sk+qc] = -(sp.h + sp.l);
@@ -1012,6 +1019,7 @@ FNK_INL fnk_df fnk_node(const fnk_par P, const device sfr *X, const device sfr *
 //  a: [0] Fi (level 0), [2] Fifsf (double-float slice), [3] the bed ghost increments (fnk_bedg), [4] the metrics of
 //  the columns, [5] RMG_MC, [6] RMG_MCL, [7] RMG_ML, [8] RMG_MLL of level 0, [9] the table of x, [10] of y, [11] the
 //  walls (bytes), [12] per layer ZN and DZN + DZN below; out: [1] the right-hand side (level 0, double-float)
+//  A 310 5: [16] >= 0 B/D of the Robin rows (double-float slice, fnk_rob), else -1
 //  A 430 (fnpf_laplace_cds2: the tolerance of the solve relative to the right-hand side without the mean fm of the
 //  surface potential, bm = b + mt fm in the top rows): [15] > 0, six numbers per column for the sums of the host,
 //  made with a constant cref near fm (svch, svcl) so that they do not cancel: the sum of b^2, the sum of e^2 with
@@ -1126,7 +1134,8 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
             const fnk_df s2A = fnk_df_muls(s2,dA);
             const fnk_df sC = fnk_df_muls(sxx,dC);
 
-            b = fnk_df_add(b,fnk_df_mul(fnk_df_add(s2A,sC),fnk_ld(fs,q)));
+            //  A 310 5 (a[16] >= 0): the Robin row eliminated, B/D in place of Fifsf (fnk_rob)
+            b = fnk_df_add(b,fnk_df_mul(fnk_df_add(s2A,sC),P.a[16]>=0 ? fnk_ld(F+P.a[16],q) : fnk_ld(fs,q)));
 
             //  the row without the constant cref of the potential: b - (s2A + sC) cref
             const fnk_df mt = fnk_df_add(s2A,sC);
@@ -1580,6 +1589,159 @@ FNK_INL void fnk_th(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, dev
     }
 }
 
+//  a / b in double-float (one correction of the quotient of the leading parts)
+FNK_INL fnk_df fnk_df_div(const fnk_df a, const fnk_df b)
+{
+    const sfr q1 = a.h/b.h;
+    const fnk_df r = fnk_df_sub(a,fnk_df_mul(fnk_dfv(q1,0.0f),b));
+    const sfr q2 = fnk_val(r)/b.h;
+
+    return fnk_quick_two_sum(q1,q2);
+}
+
+//  The Robin rows of a pass (fnpf_theta::robin_build_mg), after fnk_col of the sigma grid of the pass: the row of
+//  the surface node, Fs + A dFi/dz = B with A = relR g beta dt^2 sigz and B = relR R + relT, is eliminated into the
+//  top Laplace row of the column: with D = 1 + A w0 and the coupling mt of the top row to the surface node
+//  (- (s2 A + sxx C) of rmg_df_cellrow), the planes 16 .. 19 of the column data get - mt (A/D) w_m, m = 1 .. 4, the
+//  right-hand side takes - mt B/D (fnk_rhs, a[16]).
+//  a: [0] relR, [1] relT (double-float), [2] R (double-float), [3] sigz, [4] the weights of the stencil (the free
+//  surface first), [5] RMG_MC, [6] RMG_MCL, [7] RMG_ML, [8] RMG_MLL of level 0; out: [9] A/D, [10] B/D (double-float
+//  slices), the planes 16 .. 19 of [5], [6]. cdt: g beta dt^2
+FNK_INL void fnk_rob(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const int nz = P.knoz;
+    const int k = nz-1;
+    device sfr *mc = fnk_l0(P,F,B,5);
+    const device sfr *ml = fnk_l0(P,F,B,7);
+    const int qc = fnk_rq(P,i,j,0);
+    const int sk = P.sk;
+
+    fnk_st(F+P.a[9],q,fnk_dfv(0.0f,0.0f));
+    fnk_st(F+P.a[10],q,fnk_dfv(0.0f,0.0f));
+
+    if((fnk_wdb(P,B,q)&1)==0 || nz<2)
+    return;
+
+    fnk_df cg, cd, ce, ca, cb, ds, dA, dC;
+
+    if(P.l0b!=0)
+    {
+    const device sfr *mcl = fnk_l0(P,F,B,6);
+    const device sfr *mll = fnk_l0(P,F,B,8);
+    cg = fnk_dfv(mc[5*sk+qc],mcl[5*sk+qc]);
+    cd = fnk_dfv(mc[6*sk+qc],mcl[6*sk+qc]);
+    ce = fnk_dfv(mc[7*sk+qc],mcl[7*sk+qc]);
+    ca = fnk_dfv(mc[8*sk+qc],mcl[8*sk+qc]);
+    cb = fnk_dfv(mc[9*sk+qc],mcl[9*sk+qc]);
+    ds = fnk_dfv(ml[k],mll[k]);
+    dA = fnk_dfv(ml[nz+k],mll[nz+k]);
+    dC = fnk_dfv(ml[3*nz+k],mll[3*nz+k]);
+    }
+    else
+    {
+    cg = fnk_dfv(mc[5*sk+qc],0.0f);
+    cd = fnk_dfv(mc[6*sk+qc],0.0f);
+    ce = fnk_dfv(mc[7*sk+qc],0.0f);
+    ca = fnk_dfv(mc[8*sk+qc],0.0f);
+    cb = fnk_dfv(mc[9*sk+qc],0.0f);
+    ds = fnk_dfv(ml[k],0.0f);
+    dA = fnk_dfv(ml[nz+k],0.0f);
+    dC = fnk_dfv(ml[3*nz+k],0.0f);
+    }
+
+    const fnk_df s2 = fnk_df_adds(cg,fnk_df_muls(ds,fnk_df_adds(cd,fnk_df_muls(ds,ce))));
+    const fnk_df sxx = fnk_df_adds(ca,fnk_df_muls(ds,cb));
+    //  s2 A + sxx C = - mt
+    const fnk_df mtn = fnk_df_add(fnk_df_muls(s2,dA),fnk_df_muls(sxx,dC));
+
+    const sfr relR = F[P.a[0]+q];
+    const sfr A = relR*P.cdt*F[P.a[3]+q];
+    const fnk_df D = fnk_df_add(fnk_dfv(1.0f,0.0f),fnk_two_prod(A,F[P.a[4]]));
+    const fnk_df AD = fnk_df_div(fnk_dfv(A,0.0f),D);
+    const fnk_df BD = fnk_df_div(fnk_df_add(fnk_df_mul(fnk_dfv(relR,0.0f),fnk_ld(F+P.a[2],q)),fnk_ld(F+P.a[1],q)),D);
+
+    fnk_st(F+P.a[9],q,AD);
+    fnk_st(F+P.a[10],q,BD);
+
+    const fnk_df ma = fnk_df_mul(mtn,AD);
+
+    for(int m=1; m<=4; ++m)
+    {
+        fnk_df v = fnk_dfv(0.0f,0.0f);
+
+        if(m<P.npt && nz-m>=0)
+        v = fnk_df_mul(ma,fnk_dfv(F[P.a[4]+m],0.0f));
+
+        if(P.l0b!=0)
+        {
+        device sfr *mcl = fnk_l0(P,F,B,6);
+        mc[(15+m)*sk+qc] = v.h;
+        mcl[(15+m)*sk+qc] = v.l;
+        }
+        else
+        mc[(15+m)*sk+qc] = v.h + v.l;
+    }
+}
+
+//  After the solve of a pass (fnpf_theta::robin_solve_mg): Fs = B/D - (A/D) sum_m>=1 w_m Fi(N-m) and
+//  w = sigz (w0 Fs + sum), and the change of the pass: the largest |Fs - Fs of the start|, |Fi - Fi before| and the
+//  largest |Fs|, |Fi| of the column.
+//  a: [0] Fi (level 0), [1] A/D, [2] B/D (double-float slices), [3] sigz, [4] the weights, [9] Fs of the start of the
+//  pass (double-float slice, may be [5]); out: [5] Fs (double-float slice), [6] w, [7] two numbers per column: the
+//  change and the size; in, out: [8] Fi of the pass before (a float per cell, layer by layer).
+//  sv 1: only [8] = Fi (before pass 0)
+FNK_INL void fnk_unp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+    const int nz = P.knoz;
+    const device sfr *X = fnk_l0(P,F,B,0);
+
+    if(P.sv==1)
+    {
+        for(int k=0; k<nz; ++k)
+        F[P.a[8]+k*P.ns+q] = fnk_val(fnk_ld(X,fnk_rq(P,i,j,k)));
+
+        return;
+    }
+
+    const fnk_df f0 = fnk_ld(F+P.a[9],q);
+    fnk_df fs = f0;
+    sfr w = 0.0f;
+
+    if((fnk_wdb(P,B,q)&1)!=0 && nz>=2)
+    {
+        fnk_df sm = fnk_dfv(0.0f,0.0f);
+
+        for(int m=1; m<P.npt; ++m)
+        if(nz-m>=0)
+        sm = fnk_df_add(sm,fnk_df_mul(fnk_dfv(F[P.a[4]+m],0.0f),fnk_ld(X,fnk_rq(P,i,j,nz-m))));
+
+        fs = fnk_df_sub(fnk_ld(F+P.a[2],q),fnk_df_mul(fnk_ld(F+P.a[1],q),sm));
+        w = F[P.a[3]+q]*fnk_val(fnk_df_add(fnk_df_mul(fnk_dfv(F[P.a[4]],0.0f),fs),sm));
+    }
+
+    sfr dm = fnk_abs(fnk_dif(fs,f0));
+    sfr xm = fnk_abs(fnk_val(fs));
+
+    for(int k=0; k<nz; ++k)
+    {
+        const sfr xv = fnk_val(fnk_ld(X,fnk_rq(P,i,j,k)));
+        const sfr d = fnk_abs(xv - F[P.a[8]+k*P.ns+q]);
+
+        dm = d>dm ? d : dm;
+        xm = fnk_abs(xv)>xm ? fnk_abs(xv) : xm;
+        F[P.a[8]+k*P.ns+q] = xv;
+    }
+
+    fnk_st(F+P.a[5],q,fs);
+    F[P.a[6]+q] = w;
+    F[P.a[7]+2*q] = dm;
+    F[P.a[7]+2*q+1] = xm;
+}
+
 //  ------------------------------------------------------ breaking (A 350 1)
 //  fnpf_breaking::breaking_baquet_wd and fnpf_fsfbc::damping. The flags are kept as numbers (0, 1, 2, 10, 20).
 
@@ -2020,7 +2182,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
-    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2)
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2) X(rob,2) X(unp,2)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -2094,6 +2256,8 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_dryx:    for(long g=g0;g<g1;++g) fnk_dryx(P,int(g),F,B,I); break; \
     case FNK_psid:    for(long g=g0;g<g1;++g) fnk_psid(P,int(g),F,B,I); break; \
     case FNK_th:      for(long g=g0;g<g1;++g) fnk_th(P,int(g),F,B,I); break; \
+    case FNK_rob:     for(long g=g0;g<g1;++g) fnk_rob(P,int(g),F,B,I); break; \
+    case FNK_unp:     for(long g=g0;g<g1;++g) fnk_unp(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }
