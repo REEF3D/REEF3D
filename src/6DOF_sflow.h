@@ -117,6 +117,12 @@ private:
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
 
     // external dynamics of the ship (REEF3D::CORAL, Z 40, fluid_body): 6DOF_sflow_external.cpp
+    // several ships (X 20, X 10 3)
+    void hull_forcing(int, lexer*, ghostcell*, slice&);     // the pressure of one hull, in press or (several) its own slice
+    void hull_sum(lexer*, ghostcell*);                      // ... press as their sum, the level set, the largest speed
+    void hull_boxes(lexer*);
+    std::vector<sflow_hull_box> hbox;
+
     void ext_connect(lexer*, ghostcell*);
     bool ext_drives(int) const;
     void ext_stage(lexer*, int);

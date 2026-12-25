@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_amr_ship.h"
+#include"6DOF_sflow.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -153,7 +154,6 @@ void sflow_amr_ship::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 // =====================================================================================
 
 #include"sflow_amr.h"
-#include"6DOF_sflow.h"
 #include"6DOF_obj.h"
 #include<algorithm>
 #include<mpi.h>
@@ -400,11 +400,20 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
         double pr = 0.0;
 
         if(p0->X400==2)
+        for(int nb=0; nb<ship6->objects(); ++nb)
         {
-            double Ls = p0->X110_xe[0] - p0->X110_xs[0];
-            double Bs = p0->X110_ye[0] - p0->X110_ys[0];
+            // several ships (X 20): one box each
+            if(ship6->objects()>1)
+            {
+            xpos = pp->XP[IP] - ship6->object(nb)->amr_c(0);
+            ypos = pp->YP[JP] - ship6->object(nb)->amr_c(1);
+            }
+
+            const int nq = nb<p0->X110 ? nb : 0;
+            double Ls = p0->X110_xe[nq] - p0->X110_xs[nq];
+            double Bs = p0->X110_ye[nq] - p0->X110_ys[nq];
             if(xpos<=Ls/2.0 && xpos>=-Ls/2.0 && ypos<=Bs/2.0 && ypos>=-Bs/2.0)
-            pr = -H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
+            pr -= H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
                    *exp(-p0->X401_a*pow(ypos/Bs,2.0))*ramp;
         }
 
@@ -652,11 +661,20 @@ void sflow_amr::ship_fields_curv(sflow_amr_patch &c, bool withpress)
         double pr = 0.0;
 
         if(p0->X400==2)
+        for(int nb=0; nb<ship6->objects(); ++nb)
         {
-            double Ls = p0->X110_xe[0] - p0->X110_xs[0];
-            double Bs = p0->X110_ye[0] - p0->X110_ys[0];
+            // several ships (X 20): one box each
+            if(ship6->objects()>1)
+            {
+            xpos = pp->XC2D[q(ii,jj)] - ship6->object(nb)->amr_c(0);
+            ypos = pp->YC2D[q(ii,jj)] - ship6->object(nb)->amr_c(1);
+            }
+
+            const int nq = nb<p0->X110 ? nb : 0;
+            double Ls = p0->X110_xe[nq] - p0->X110_xs[nq];
+            double Bs = p0->X110_ye[nq] - p0->X110_ys[nq];
             if(xpos<=Ls/2.0 && xpos>=-Ls/2.0 && ypos<=Bs/2.0 && ypos>=-Bs/2.0)
-            pr = -H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
+            pr -= H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
                    *exp(-p0->X401_a*pow(ypos/Bs,2.0))*ramp;
         }
 

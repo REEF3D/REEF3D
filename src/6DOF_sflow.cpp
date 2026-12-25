@@ -32,7 +32,27 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p)
     if(p->mpirank==0)
     cout<<"6DOF startup ..."<<endl;
     
-    number6DOF = 1;
+    // ship waves (X 10 3): several ships (X 20), the hulls from floating.stl, floating-1.stl, ..., or one box X 110 each
+    // (X 400 2); prescribed motions from 6DOF_motion.dat, 6DOF_motion-1.dat, ... (X 240), the DOF of single ships with X 111
+    number6DOF = p->X10==3 ? MAX(p->X20,1) : 1;
+
+    if(p->X20>1 && (p->X10!=3 || p->X400==3))
+    {
+        if(p->mpirank==0)
+        cout<<"6DOF SFLOW: X 20 "<<p->X20<<" - several bodies only as ship waves (X 10 3) with a hull (X 400 2 or 10)"<<endl;
+
+        pgc->final();
+        exit(1);
+    }
+
+    if(number6DOF>1 && p->X400==2 && p->X110!=number6DOF)
+    {
+        if(p->mpirank==0)
+        cout<<"6DOF SFLOW: X 400 2 with X 20 "<<p->X20<<" needs one box X 110 for each ship"<<endl;
+
+        pgc->final();
+        exit(1);
+    }
     
     for (int nb = 0; nb < number6DOF; nb++)
     fb_obj.push_back(new sixdof_obj_2D(p,pgc,nb));
@@ -156,14 +176,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         fb_obj[nb]->update_fbvel(p,pgc);
         
         // Update forcing terms
-        if(p->X400==2)
-        fb_obj[nb]->updateForcing_box(p,pgc,press);
-        
-        if(p->X400==3)
-        fb_obj[nb]->updateForcing_oned(p,pgc,press);
-        
-        if(p->X400==10)
-        fb_obj[nb]->updateForcing_stl(p,pgc,press,eta);
+        hull_forcing(nb,p,pgc,eta);
         
             // Print
             if(p->X50==1)
@@ -174,6 +187,73 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
             
             fb_obj[nb]->print_parameter(p,pgc);
     }
+
+    if(finalize==1 && number6DOF>1)
+    {
+        hull_sum(p,pgc);
+
+        // the level set of the nearest hull
+        SLICELOOP4
+        {
+        double v = 1.0e20;
+        for(int nb=0; nb<number6DOF; ++nb)
+        v = MIN(v,fb_obj[nb]->amr_fs()(i,j));
+        fsglobal(i,j) = v;
+        }
+
+        pgc->gcsl_start4(p,fsglobal,50);
+
+        // the time step (sflow_timestep_SI, sflow_amr): the largest speed of the ships
+        double um=0.0, vm=0.0;
+        for(int nb=0; nb<number6DOF; ++nb)
+        {
+        um = MAX(um,fabs(fb_obj[nb]->amr_u(0)));
+        vm = MAX(vm,fabs(fb_obj[nb]->amr_u(1)));
+        }
+        p->ufbi = p->ufbmax = um;
+        p->vfbi = p->vfbmax = vm;
+    }
+}
+
+// the pressure of one hull; several ships: in the slice of the hull, hull_sum adds them up
+void sixdof_sflow::hull_forcing(int nb, lexer *p, ghostcell *pgc, slice &eta)
+{
+    slice &f = number6DOF>1 ? fb_obj[nb]->own_press() : press;
+
+    if(p->X400==2)
+    fb_obj[nb]->updateForcing_box(p,pgc,f);
+
+    if(p->X400==3)
+    fb_obj[nb]->updateForcing_oned(p,pgc,f);
+
+    if(p->X400==10)
+    fb_obj[nb]->updateForcing_stl(p,pgc,f,eta);
+}
+
+void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
+{
+    SLICELOOP4
+    {
+    double v = 0.0;
+    for(int nb=0; nb<number6DOF; ++nb)
+    v += fb_obj[nb]->own_press()(i,j);
+    press(i,j) = v;
+    }
+
+    pgc->gcsl_start4(p,press,50);
+}
+
+void sixdof_sflow::hull_boxes(lexer *p)
+{
+    if(number6DOF==1)
+    return;
+
+    hbox.clear();
+    for(int nb=0; nb<number6DOF; ++nb)
+    hbox.push_back(fb_obj[nb]->hull_box(p));
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->set_boxes(hbox);
 }
 
 // checkpoints (P 48, I 45)
@@ -237,16 +317,10 @@ void sixdof_obj_2D::ckpt_2D_fields(const char *pre, const std::function<void(con
 void sixdof_sflow::update_press(lexer *p, ghostcell *pgc, slice &eta)
 {
     for (int nb=0; nb<number6DOF;++nb)
-    {
-        if(p->X400==2)
-        fb_obj[nb]->updateForcing_box(p,pgc,press);
-        
-        if(p->X400==3)
-        fb_obj[nb]->updateForcing_oned(p,pgc,press);
-        
-        if(p->X400==10)
-        fb_obj[nb]->updateForcing_stl(p,pgc,press,eta);
-    }
+    hull_forcing(nb,p,pgc,eta);
+
+    if(number6DOF>1)
+    hull_sum(p,pgc);
 }
 
 void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)

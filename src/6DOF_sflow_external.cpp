@@ -62,6 +62,8 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
     if(!any)
     return;
 
+    hull_boxes(p);
+
     string why;
 
     if(win)
@@ -178,6 +180,9 @@ void sixdof_obj_2D::external_displacement(lexer *p0, ghostcell *pgc, const std::
     PSLICECHECK4
     if(g.hide==nullptr || g.hide[IJ]!=1)
     {
+        if(!boxes.empty() && !own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]))
+        continue;
+
         const double d = -press(i,j)/(p0->W1*fabs(p0->W22));
         const double dm = p0->W1*d*p->cellarea(i,j);
         const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);

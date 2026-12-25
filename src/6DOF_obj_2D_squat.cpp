@@ -45,6 +45,9 @@ Architect: Hans Bihs
 // Multi-block grids: the sums go over the cells of all blocks (sflow_hull_part, sflow_amr::ship_parts), the gradients at
 // the edge of a block with the level of the neighbour block.
 //
+// Several ships (X 20): the pressure is that of all hulls; a cell counts for the ship whose rectangle (sflow_hull_box) is
+// the nearest.
+//
 // Squat: the pressure carries the weight of the ship, whatever the shape of the surface below it. The rigid hull floats
 // where its hydrostatic force and moments are those of zeta, rho g int (zeta - z_hull) (1, x, y) dA = 0 over the
 // waterplane: z_hull = s + a x + b y, the least-squares plane of zeta, x forward and y to port from the centre of
@@ -54,6 +57,8 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     if(p->X10!=3 || (p->X400!=2 && p->X400!=10))
     return;
+
+    hull_boxes(p);
 
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press));
@@ -77,6 +82,50 @@ std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice 
     g.j1 = p->knoy;
 
     return std::vector<sflow_hull_part>(1,g);
+}
+
+// the rectangle around the triangles below the still water level, in the axes of the body
+sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
+{
+    sflow_hull_box b;
+    const double hx = R_(0,0), hy = R_(1,0);
+    const double hn = sqrt(hx*hx + hy*hy);
+
+    b.cx = c_(0);
+    b.cy = c_(1);
+    b.cs = hn>1.0e-10 ? hx/hn : 1.0;
+    b.sn = hn>1.0e-10 ? hy/hn : 0.0;
+    b.x0 = b.y0 = 1.0e20;
+    b.x1 = b.y1 = -1.0e20;
+
+    for(int n=0; n<tricount; ++n)
+    if(MIN3(tri_z[n][0],tri_z[n][1],tri_z[n][2])<p->wd)
+    for(int q=0; q<3; ++q)
+    {
+        const double rx = tri_x[n][q]-b.cx, ry = tri_y[n][q]-b.cy;
+        const double a = b.cs*rx + b.sn*ry, e = -b.sn*rx + b.cs*ry;
+        b.x0 = MIN(b.x0,a);
+        b.x1 = MAX(b.x1,a);
+        b.y0 = MIN(b.y0,e);
+        b.y1 = MAX(b.y1,e);
+    }
+
+    return b;
+}
+
+bool sixdof_obj_2D::own_cell(double x, double y) const
+{
+    const double d = boxes[n6DOF].distance(x,y);
+
+    for(int nb=0; nb<int(boxes.size()); ++nb)
+    if(nb!=n6DOF)
+    {
+        const double e = boxes[nb].distance(x,y);
+        if(e<d || (e==d && nb<n6DOF))
+        return false;
+    }
+
+    return true;
 }
 
 // the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; the least depth
@@ -117,6 +166,9 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin)
         const double H = g.H!=nullptr ? g.H[IJ] : Hsolidface_2D(p,0,0);
 
         if(d<=0.0 && H<=0.0)
+        continue;
+
+        if(!boxes.empty() && !own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]))
         continue;
 
         const double dA = p->cellarea(i,j);

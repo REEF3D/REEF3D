@@ -27,6 +27,8 @@ Authors: Hans Bihs, Tobias Martin
 #include<functional>
 #include<fstream>
 #include<vector>
+#include<cmath>
+#include<algorithm>
 
 //  The cells of one grid for the loads on the hull (ship waves, X 10 3; 6DOF_obj_2D_squat.cpp): a cell belongs to one part
 //  only. A single grid: its cells. Multi-block (sflow_amr::ship_parts): the native grid without its ring (hide), which
@@ -42,6 +44,23 @@ struct sflow_hull_part
     const double *H = nullptr;          // the solid heaviside of the hull; none: from the level set of the body
     const double *zeta = nullptr;       // eta + draft with the cells around the part, znone: dry or no cell; none: from eta
     static constexpr double znone = 1.0e20;
+};
+
+//  The rectangle around the submerged part of a hull in the axes of the body. Several ships (X 20): a cell belongs to the
+//  hull with the nearest rectangle, so the loads go to that ship only (6DOF_obj_2D_squat.cpp).
+
+struct sflow_hull_box
+{
+    double cx, cy, cs, sn;              // centre of gravity, heading
+    double x0, x1, y0, y1;
+
+    double distance(double x, double y) const
+    {
+        const double rx = x-cx, ry = y-cy;
+        const double a = cs*rx + sn*ry, b = -sn*rx + cs*ry;
+        const double da = std::max(x0-a,a-x1), db = std::max(y0-b,b-y1);
+        return da>0.0 && db>0.0 ? std::sqrt(da*da + db*db) : std::max(da,db);
+    }
 };
 
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
@@ -64,6 +83,10 @@ public:
     void solve_eqmotion_sflow(lexer*,ghostcell*,int,bool);
     void solve_eqmotion_oneway_sflow(lexer*,ghostcell*,int,bool);
     slice& amr_fs() {return fs;}
+    // several ships (X 20): the pressure of this hull alone; the rectangles of all hulls, this one is number n6DOF
+    slice& own_press() {return press;}
+    sflow_hull_box hull_box(lexer*);
+    void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
     void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&);
     void squat_sum(const sflow_hull_part&, double*, double&);
@@ -125,6 +148,8 @@ protected:
     bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    std::vector<sflow_hull_box> boxes;
+    bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
     std::ofstream printsquat;
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells
