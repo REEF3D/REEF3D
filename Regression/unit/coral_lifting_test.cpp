@@ -345,7 +345,7 @@ static void test_deep_stall()
     d.name = "j"; d.root.x() = d.tip.x() = 3.2; d.chord = {3.6, 0.5};
     s.add(r.m, d);
     s.initialize(r.m, 0.0);
-    double cmax = 0.0, c90 = 0.0;
+    double cmax = 0.0, c90 = 0.0, c90b = 0.0;
     bool ok = true;
     for(int i=1; i<=1200; ++i)
     {
@@ -355,7 +355,7 @@ static void test_deep_stall()
         s.commit(r.m, t, 0.05);
         ok = ok && q.converged;
         cmax = std::max({cmax, std::fabs(q.s[0].CL), std::fabs(q.s[1].CL)});
-        if(i==300) c90 = q.s[0].CD;
+        if(i==300) {c90 = q.s[1].CD; c90b = q.s[0].CD;}
     }
     check(ok && s.failed()==0 && cmax < 1.8, fmt("two sails turned through 360 deg in 60 s: converged, largest |CL| %.3f", cmax));
     // no false solutions: a short root element on a long chord can hold itself across the flow by its own legs. Over many
@@ -379,6 +379,7 @@ static void test_deep_stall()
             }
     check(ok && top < 1.4 && G < 1.3, fmt("232 set-ups of two sails: largest CL %.3f (section 1.4), largest circulation %.3f of V c cl_max/2", top, G));
     check(std::fabs(c90 - 1.81) < 0.1, fmt("across the wind: CD %.3f (the plate's 1.81)", c90));
+    check(c90b > 0.2*c90 && c90b < 0.5*c90, fmt("the sail in its wake, less than a chord behind: CD %.3f", c90b));
 }
 
 static void test_rotor()
@@ -423,6 +424,59 @@ static void test_rotor()
         cd[k] = -c.s[1].F.y()/qS;
     }
     check(std::fabs(cd[0]/cd[1] - 1.0) < 0.01 && cd[1] > 1.3*1.4, fmt("in line 3 D behind another one: drag coefficient %.3f and %.3f with 12 and 48 elements (alone 1.4)", cd[0], cd[1]));
+
+    // the viscous wake of a rotor that does not turn (cd 0.6, no lift): thin plates without loads across it feel the lost
+    // momentum, int a (1 - a) dy = cd D/2; at spin ratio 2 nothing is left
+    lifting_section o;
+    o.rotor = true; o.whole = true; o.k = {0, 1}; o.kl = {0, 0}; o.kd = {0, 0}; o.kp = {0, 0};
+    for(double k : {0.0, 2.0})
+        for(double x : {5.0, 15.0})
+        {
+            double mom = 0.0, a0 = 0.0;
+            for(int j=-60; j<=60; ++j)
+            {
+                rig r3(Vec3(0, -U, 0));
+                lifting_system p(r3.w, rho, image_plane::wall, 0.0, "sails");
+                lifting_surface e = wing("f", Vec3(0, 0, 0), Vec3(0, 0, 60), D, 8, s, 0.0);
+                e.control.value = k*U/(0.5*D);
+                if(k==0.0) {e.section.kl = {0, 0, 0, 0, 0}; e.section.kd = {0.6, 0.6, 0.6, 0.6, 0.6};}
+                else e.section.kd = {0.6, 0.5, 6.0*6.0/(0.83*M_PI*2.0*15.0), 2.8, 4.0};
+                p.add(r3.m, e);
+                lifting_surface t = wing("t", Vec3(0.1*j*D, -x*D, 14.9), Vec3(0.1*j*D, -x*D, 15.1), 1e-3, 1, o, 0.0);
+                p.add(r3.m, t);
+                p.initialize(r3.m, 0.0);
+                lifting_system::result q3;
+                p.solve(r3.m, 0.0, q3, true);
+                const double a = q3.slow[8].norm()/U;
+                a0 = std::max(a0, a);
+                mom += a*(1.0 - a)*0.1*D;
+            }
+            if(k==0.0) check(std::fabs(mom/(0.3*D) - 1.0) < 0.02, fmt("wake %.0f D behind: lost momentum %.4f of cd D/2, largest deficit %.3f", x, mom/(0.3*D), a0));
+            else check(a0 < 1e-9, fmt("spin ratio 2, %.0f D behind: deficit %.1e", x, a0));
+        }
+    // a rotor straight in the wake of a stopped one; restart
+    {
+        rig r4(Vec3(0, -U, 0));
+        lifting_system p(r4.w, rho, image_plane::wall, 0.0, "sails"), z(r4.w, rho, image_plane::wall, 0.0, "sails");
+        lifting_surface e = d;
+        e.control.kind = lifting_control::fixed; e.control.value = 0.0;
+        lifting_surface g = e;
+        g.name = "g"; g.root.y() -= 7.5*D; g.tip.y() -= 7.5*D;
+        for(auto *q5 : {&p, &z}) {q5->add(r4.m, e); q5->add(r4.m, g);}
+        p.initialize(r4.m, 0.0);
+        z.initialize(r4.m, 0.0);
+        lifting_system::result a5, b5;
+        p.solve(r4.m, 0.0, a5);
+        check(a5.s[1].CD < 0.75*a5.s[0].CD && a5.s[1].CD > 0.3*a5.s[0].CD, fmt("stopped rotors in line, 7.5 D: drag coefficient %.3f and %.3f", a5.s[0].CD, a5.s[1].CD));
+        p.set_control(0, -5.0); p.set_control(1, -5.0);
+        std::vector<double> st;
+        size_t k5 = 0;
+        for(int i=0; i<5; ++i) p.commit(r4.m, 0.1*i, 0.1);
+        p.save_state(st);
+        const bool ok = z.load_state(st, k5) && k5==st.size();
+        p.solve(r4.m, 0.4, a5); z.solve(r4.m, 0.4, b5);
+        check(ok && (a5.s[1].F - b5.s[1].F).norm()==0.0, fmt("restart: %.0f values, the same loads", (double)st.size()));
+    }
 }
 
 static void test_controls()

@@ -74,8 +74,16 @@ Architect: Hans Bihs
 // the lag of the circulation: the incidence of the undisturbed flow acts with Jones' functions of finite wings. The angle of
 // attack holds the turning of the body, r c/(2 V). For wings in heave within 5 % and 4 deg of an unsteady vortex lattice at
 // aspect ratios of 2 and 6 and omega c/(2 V) up to 0.4. The turning rate of the controls is left out of the added mass,
-// as is the added mass of rotors. Left out are the viscous wake of one surface on another, the hull's or superstructure's effect on the wind, and the
+// as is the added mass of rotors. Left out are the hull's or superstructure's effect on the wind, and the
 // aeroelastic shape of soft sails (their section polars belong to a trimmed shape).
+// Viscous wakes: the drag of an element without its induced drag leaves a wake that slows the flow at the elements of the
+// other surfaces behind it. Momentum thickness theta = c cd |V|^2/(2 U^2); with the coefficients of a whole surface cd less
+// cl^2/(0.83 pi AR), with which a rotor leaves no wake from a spin ratio of 2 on, as measured (Bordogna, thesis TU Delft
+// 2020, fig. 5.9). Profile across: a Gaussian, its half width that of plane turbulent wakes, 0.30 sqrt(theta x)
+// (Sreenivasan & Narasimha 1982), from a quarter of the element's width across the flow on, its depth from the momentum;
+// along the span spread by the same Gaussian; the mean over the width of the element in it. It leaves the rear of a rotor, the trailing
+// edge of a sail (stalled: the middle of the chord), along the undisturbed flow, moved sideways by the velocities of all
+// horseshoes. A steady wake that follows the loads with the time of its way, taken from the last converged step.
 // The medium is a wind_inflow: CORAL's wind for sails; for foils a current and the orbital velocity of the waves at the
 // elements (CORAL's waves, or the resolved fluid of REEF3D sampled there); later the resolved air of REEF3D.
 
@@ -183,11 +191,13 @@ namespace coral
             std::vector<double> drop;                        // loss of lift behind stall
             std::vector<double> wake;                        // vortex strength over the section's circulation
             std::vector<double> inc, lag;                    // incidence of the undisturbed flow, its lagging part
+            std::vector<Vec3> slow;                          // 'wakes': what the wakes of the other surfaces take off the flow
+            std::vector<double> delay;                       // and the time of their way
             int iterations = 0;
             double residual = 0.0;                           // largest |residual| / largest |Gamma|
             bool converged = true;
         };
-        void solve(const model&, double t, result&) const;
+        void solve(const model&, double t, result&, bool wakes=false) const;
 
         double control(int i) const {return u_[i];}
         void set_control(int i, double u) {u_[i] = u;}
@@ -224,6 +234,7 @@ namespace coral
         VecX gam_;                               // committed circulation: the start of the iteration
         std::vector<double> drop_, wake_;        // committed loss of lift behind stall and part of the lifting wake
         std::vector<double> inc_, lag_;          // committed incidence of the undisturbed flow and its lagging part
+        std::vector<Vec3> def_;                  // what the viscous wakes of the other surfaces take off the flow
         bool static_ = false;
         double tc_ = 0.0;                        // time of the committed state
         bool started_ = false;                   // after initialize; before it steady

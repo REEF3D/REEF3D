@@ -327,6 +327,7 @@ void lifting_system::add(const model &m, const lifting_surface &d)
     wake_.assign(n_, 1.0);
     inc_.assign(n_, 0.0);
     lag_.assign(n_, 0.0);
+    def_.assign(n_, Vec3::Zero());
 }
 
 void lifting_system::coupled_bodies(std::vector<int> &b) const
@@ -392,7 +393,7 @@ double lifting_system::target(const model &m, const surf &s, int i, double t, do
     return u;
 }
 
-void lifting_system::solve(const model &m, double t, result &r) const
+void lifting_system::solve(const model &m, double t, result &r, bool wakes) const
 {
     const int N = n_, S = (int)sf_.size();
     r.s.assign(S, surface_result());
@@ -404,6 +405,8 @@ void lifting_system::solve(const model &m, double t, result &r) const
     r.wake.assign(N, 1.0);
     r.inc.assign(N, 0.0);
     r.lag.assign(N, 0.0);
+    r.slow.assign(N, Vec3::Zero());
+    r.delay.assign(N, 0.0);
     r.gamma = VecX::Zero(N);
     r.iterations = 0;
     r.residual = 0.0;
@@ -505,7 +508,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
                     e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
                 }
             }
-            e.V0 = rel(b.to_body(e.P)) + uw[j];
+            e.V0 = rel(b.to_body(e.P)) + uw[j] + def_[s.i0 + j];      // def_: in the wakes of the others
             // at the three-quarter chord point: with the body's rotation about the span (the lift of a surface in a turn)
             e.V0Q = e.V0 - b.omega_global().cross(e.Q - e.P);
             Vmax = std::max(Vmax, e.V0.norm());
@@ -906,6 +909,83 @@ void lifting_system::solve(const model &m, double t, result &r) const
         const Vec3 xc = -chord_dir(sf_[k], m.body(sf_[k].d.body).R, e.rotor ? 0.0 : u[k]);
         sr.alpha = std::atan2(Un.dot(e.s.cross(xc)), Un.dot(xc));
     }
+    if(!wakes) return;
+
+    // the viscous wakes: what each element takes off the flow at the elements of the other surfaces (see the header)
+    if(S < 2) return;
+    const double spi = std::sqrt(M_PI), grow = 0.30*0.30/(2.0*std::log(2.0));
+    static const double gx[5] = {0.0469100770, 0.2307653449, 0.5, 0.7692346551, 0.9530899230};
+    static const double gw[5] = {0.1184634425, 0.2393143352, 0.2844444444, 0.2393143352, 0.1184634425};
+    std::vector<double> ws(N, 0.0);
+    for(int j=0; j<N; ++j)
+    {
+        const elem &e = E[j];
+        const Vec3 vd = e.V0 - e.V0.dot(e.s)*e.s;
+        const double Us = vd.norm();
+        Vec3 us = e.ua + e.ub;
+        Vec3 sz = e.s - e.s.dot(us)/us.squaredNorm()*us;
+        if(e.f <= 0.0 || Us < 1.0e-6 || sz.norm() < 1.0e-6) continue;
+        us.normalize();
+        sz.normalize();
+        const Vec3 n = sz.cross(us);
+        // the momentum thickness: from the drag of the element less its induced drag (coefficients of the whole: that of an
+        // elliptic wing over 0.83, with which a rotor leaves no wake from a spin ratio of 2 on, as measured)
+        const airfoil_coef cf = e.sec->coef(r.drop[j] != 0.0 || r.wake[j] < 1.0 ? am[j] : r.alpha[j], Vn[j]*e.c/e.nu);
+        const double cd = e.whole ? cf.cd - cf.cl*cf.cl/(0.83*M_PI*AR[e.is]) : cf.cd;
+        const double theta = 0.5*e.c*std::max(cd, 0.0)*Vn[j]*Vn[j]/(Us*Us);
+        if(theta < 1.0e-6*e.c) continue;
+        const double h = e.rotor ? e.c : e.c*std::max(0.1, std::fabs(e.yc.dot(vd))/Us);      // its width across the flow
+        const double s0 = std::max(0.25*h, 2.0*theta/spi);
+        const Vec3 p0 = e.rotor ? Vec3(e.P + 0.5*e.c*us) : Vec3(e.P + (0.25 + 0.5*r.wake[j])*e.c*e.xc);
+        const double za = (e.a - p0).dot(sz), zb = (e.b - p0).dot(sz), z1 = std::min(za, zb), z2 = std::max(za, zb);
+        for(int k=0; k<S; ++k)
+        {
+            if(k==e.is) continue;
+            const surf &sf = sf_[k];
+            double xm = 0.0, ym = 1.0e30;
+            for(int i=sf.i0; i<sf.i0+sf.d.n; ++i)
+            {
+                const Vec3 q = E[i].P - p0;
+                xm = std::max(xm, q.dot(us));
+                ym = std::min(ym, std::fabs(q.dot(n)));
+            }
+            if(xm <= 0.0 || ym > 4.0*std::sqrt(s0*s0 + grow*theta*xm) + xm) continue;
+            // its centre line moves sideways with the velocities of all horseshoes
+            const double xc = std::max((m.body(sf.d.body).point(sf.centre) - p0).dot(us), 0.0);
+            Vec3 dev = Vec3::Zero();
+            for(int q=0; q<5; ++q)
+            {
+                const Vec3 p = p0 + gx[q]*xc*us;
+                Vec3 v = Vec3::Zero();
+                for(int l=0; l<N; ++l)
+                    if(E[l].f > 0.0) v += G(l)*w(p, E[l], E[l].rc, E[l].rb, E[l].rb);
+                dev += gw[q]*xc/Us*(v - v.dot(us)*us);
+            }
+            for(int i=sf.i0; i<sf.i0+sf.d.n; ++i)
+            {
+                const Vec3 q0 = E[i].P - p0;
+                const double x = q0.dot(us);
+                if(x <= 0.0) continue;
+                const double sg = std::sqrt(s0*s0 + grow*theta*x), y = (q0 - dev).dot(n);
+                // the largest deficit from the momentum, int a (1 - a) dy = theta; its mean over the width of the element
+                double a = 0.5*(std::sqrt(2.0) - std::sqrt(std::max(2.0 - 4.0*theta/(sg*spi), 0.0)));
+                if(x < h) a *= x*x*(3.0*h - 2.0*x)/(h*h*h);
+                const double c = 1.0/(std::sqrt(2.0)*sg);
+                const double b = 0.5*E[i].c*(E[i].rotor ? 1.0 : std::max(0.1, std::fabs(E[i].xc.dot(n))));
+                a *= 0.5*spi*(std::erf(c*(y + b)) - std::erf(c*(y - b)))/(2.0*c*b);
+                auto part = [&](double z) {return 0.5*(std::erf(c*(z2 - z)) - std::erf(c*(z1 - z)));};
+                double g = part((q0 - dev).dot(sz));
+                if(plane_ != image_plane::none)
+                    g += part((Vec3(E[i].P.x(), E[i].P.y(), 2.0*zp_ - E[i].P.z()) - p0 - dev).dot(sz));
+                const double v = a*g*Us;
+                r.slow[i] -= v*us;
+                r.delay[i] += v*x/Us;
+                ws[i] += v;
+            }
+        }
+    }
+    for(int i=0; i<N; ++i)
+        if(ws[i] > 0.0) r.delay[i] /= ws[i];
 }
 
 void lifting_system::eval(const model &m, double t, VecX &f) const
@@ -928,8 +1008,18 @@ void lifting_system::initialize(const model &m, double t0)
     started_ = false;
     for(size_t i=0; i<sf_.size(); ++i)
         u_[i] = target(m, sf_[i], (int)i, t0, -1.0);
+    // the wakes of the others: steady, from the loads that they leave
     result r;
-    solve(m, t0, r);
+    std::fill(def_.begin(), def_.end(), Vec3::Zero());
+    for(int it=0; it<20; ++it)
+    {
+        solve(m, t0, r, true);
+        double d = 0.0, v = 0.0;
+        for(int i=0; i<n_; ++i) d = std::max(d, (r.slow[i] - def_[i]).norm());
+        for(const surface_result &q : r.s) v = std::max(v, q.U.norm());
+        if(d <= 1.0e-6*v) break;
+        def_ = r.slow;
+    }
     gam_ = r.gamma;
     drop_ = r.drop;
     wake_ = r.wake;
@@ -948,7 +1038,10 @@ void lifting_system::static_mode(const model &m, double t, bool on)
 void lifting_system::commit(const model &m, double t, double dt)
 {
     result r;
-    solve(m, t, r);
+    solve(m, t, r, true);
+    // the wakes of the others follow with the time of their way
+    for(int i=0; i<n_; ++i)
+        def_[i] += (r.delay[i] > 0.0 ? 1.0 - std::exp(-std::max(dt, 0.0)/r.delay[i]) : 1.0)*(r.slow[i] - def_[i]);
     gam_ = r.gamma;
     drop_ = r.drop;
     wake_ = r.wake;
@@ -1033,12 +1126,13 @@ void lifting_system::save_state(std::vector<double> &s) const
     s.insert(s.end(), wake_.begin(), wake_.end());
     s.insert(s.end(), inc_.begin(), inc_.end());
     s.insert(s.end(), lag_.begin(), lag_.end());
+    for(const Vec3 &d : def_) s.insert(s.end(), d.data(), d.data() + 3);
     s.push_back(tc_);
 }
 
 bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
 {
-    if(k + 2*sf_.size() + 5*n_ + 1 > s.size()) return false;
+    if(k + 2*sf_.size() + 8*n_ + 1 > s.size()) return false;
     for(double &x : u_) x = s[k++];
     for(double &x : integ_) x = s[k++];
     for(int i=0; i<n_; ++i) gam_(i) = s[k++];
@@ -1046,6 +1140,8 @@ bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
     for(double &x : wake_) x = s[k++];
     for(double &x : inc_) x = s[k++];
     for(double &x : lag_) x = s[k++];
+    for(Vec3 &d : def_)
+        for(int c=0; c<3; ++c) d(c) = s[k++];
     tc_ = s[k++];
     started_ = true;
     return true;
