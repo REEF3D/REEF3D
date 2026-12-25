@@ -90,6 +90,7 @@ public:
     void w_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void p_relax(lexer*,fdm*,ghostcell*,field&) override final;
     bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) override final;   // iowave_relax_device.cpp
+    bool vel_relax_start_device(lexer*,fdm*,ghostcell*) override final;   // iowave_relax_device.cpp
 	void phi_relax(lexer*,ghostcell*,field&) override final;
     void vof_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void turb_relax(lexer*,fdm*,ghostcell*,field&) override final;
@@ -450,6 +451,11 @@ private:
     std::vector<int> zc_i, zc_j;
     bool zc_built=false;
     struct iowave_relax_dev *rdv=nullptr;   // the relaxation of held velocities on the device (iowave_relax_device.cpp)
+    bool velpre_valid=true;                 // uval, vval, wval hold the wave theory of this step (false: the device has it)
+    void wavegen_precalc_relax_vel(lexer*,ghostcell*);
+    bool relax_dev_open(lexer*);
+    bool relax_dev_wave(lexer*,ghostcell*);
+    void relax_dev_launch(lexer*,int,long,long);
     void zonecol_build(lexer*);
     void cfd_genzone_build(lexer*,ghostcell*);
     

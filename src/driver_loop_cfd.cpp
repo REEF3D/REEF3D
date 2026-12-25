@@ -180,9 +180,13 @@ void driver::loop_cfd(fdm* a)
         pcfdamr->cpm_step(p,a,pgc);
         
         cfd_step_clock::lap(cfd_step_clock::TRANSPORT);
+        // N 60: the cells of the zones relaxed on the device where the flow has that (iowave_relax_device.cpp)
+        if(!pflow->vel_relax_start_device(p,a,pgc))
+        {
         pflow->u_relax(p,a,pgc,a->u);
         pflow->v_relax(p,a,pgc,a->v);
         pflow->w_relax(p,a,pgc,a->w);
+        }
         cfd_step_clock::lap(cfd_step_clock::RELAX);
         pfsf->update(p,a,pgc,a->phi);
         cfd_step_clock::lap(cfd_step_clock::FLUID);

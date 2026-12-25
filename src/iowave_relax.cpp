@@ -29,6 +29,9 @@ void iowave::u_relax(lexer *p, fdm *a, ghostcell *pgc, field& uvel)
 {
     starttime=pgc->timer();
     
+    if(!velpre_valid)
+    wavegen_precalc_relax_vel(p,pgc);
+    
     count=0;
     
     if(!zc_built) zonecol_build(p);
@@ -106,6 +109,9 @@ void iowave::v_relax(lexer *p, fdm *a, ghostcell *pgc, field& vvel)
 {
     starttime=pgc->timer();
     
+    if(!velpre_valid)
+    wavegen_precalc_relax_vel(p,pgc);
+    
     count=0;
     if(!zc_built) zonecol_build(p);
     ZVLOOP
@@ -172,6 +178,9 @@ void iowave::v_relax(lexer *p, fdm *a, ghostcell *pgc, field& vvel)
 void iowave::w_relax(lexer *p, fdm *a, ghostcell *pgc, field& wvel)
 {
     starttime=pgc->timer();
+    
+    if(!velpre_valid)
+    wavegen_precalc_relax_vel(p,pgc);
     
     count=0;
     if(!zc_built) zonecol_build(p);

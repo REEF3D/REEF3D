@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //      (N 60 3), which gives the numbers of the CPU code.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, cfk_u8,
-//  structs, no long, no double, no library calls but cfk_sqrt and cfk_sin
+//  structs, no long, no double, no library calls but cfk_sqrt, cfk_sin, cfk_cos and cfk_exp
 //  (defined per backend), no preprocessor directives, no comments.  A constant that is not exact in single
 //  precision comes in the parameters, so that the double device has the
 //  CPU's numbers.
@@ -115,6 +115,13 @@ Architect: Hans Bihs
 //                 columns (slices), aF the velocity of the wave theory in the cells of the generation zone,
 //                 aPHI the level set; q0 psi, q1 epsi of the smoothed step, q2 the ramp, q3 W 50 (pgr 1:
 //                 the air of the generation zone of u), q4 Ui (first 1: B 97 1, the beach relaxes u to it)
+//                 dapp bit 0: the velocity of the wave theory is not read at aF, the kernel evaluates it as
+//                 harmonics (wave_harm, as nhk_wtarget of NHFLOW; iowave::wavegen_precalc_relax): aX0 its 24
+//                 constants (0 k, 1 wD, 2 phimean, 3 cos, 4 sin of the direction, 5 pi, 6 2 pi, 7 harmonics,
+//                 8-12 E, 13-17 A, 18-22 1/(1 + exp(-2 n k d)), 23 d), aXI k x of the point of the component
+//                 in the column in [0, 2 pi) (slice), aYO eta of the wave in the columns (slice), aZP z of
+//                 the point by k + mg, ak the phase - omega t + phase0 in [0, 2 pi), dapp bit 1: inside
+//                 the time window of the wave
 //
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
@@ -133,10 +140,14 @@ Architect: Hans Bihs
     namespace cfk32 { typedef float sfr; typedef unsigned char cfk_u8;       \
                       CFK_INL sfr cfk_sqrt(sfr x){return std::sqrt(x);}      \
                       CFK_INL sfr cfk_sin(sfr x){return std::sin(x);}        \
+                      CFK_INL sfr cfk_cos(sfr x){return std::cos(x);}        \
+                      CFK_INL sfr cfk_exp(sfr x){return std::exp(x);}        \
                       __VA_ARGS__ }                                          \
     namespace cfk64 { typedef double sfr; typedef unsigned char cfk_u8;      \
                       CFK_INL sfr cfk_sqrt(sfr x){return std::sqrt(x);}      \
                       CFK_INL sfr cfk_sin(sfr x){return std::sin(x);}        \
+                      CFK_INL sfr cfk_cos(sfr x){return std::cos(x);}        \
+                      CFK_INL sfr cfk_exp(sfr x){return std::exp(x);}        \
                       __VA_ARGS__ }
 
 #define device
@@ -1238,8 +1249,89 @@ CFK_INL void cfk_vrelax(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     if((m&1)==1)
     {
     const sfr rw = F[P.aPG + ij];
+    sfr tg = 0;
 
-    u = (1-rw)*P.q2*F[P.aF + q]*H + rw*H*u + (1-H)*u;
+    if((P.dapp&1)==0)
+    tg = F[P.aF + q];
+
+    if((P.dapp&1)==1)
+    {
+    sfr e = F[P.aYO + ij];
+
+    if(P.ipol==1)
+    e = P.hlf*(e + F[P.aYO + ij + P.jmax]);
+
+    if(P.ipol==2)
+    e = P.hlf*(e + F[P.aYO + ij + 1]);
+
+    const sfr zl = F[P.aZP + k + P.mg];
+    const sfr fs = e + F[P.aX0 + 2];
+    sfr zc = e;
+
+    if(zl<=fs)
+    zc = zl - F[P.aX0 + 2];
+
+    if(zl<=fs+P.q1)
+    {
+    if(zc<-F[P.aX0 + 1])
+    zc = -F[P.aX0 + 1];
+
+    sfr th = F[P.aXI + ij] + P.ak;
+
+    if(th>F[P.aX0 + 5])
+    th = th - F[P.aX0 + 6];
+    if(th>F[P.aX0 + 5])
+    th = th - F[P.aX0 + 6];
+
+    const sfr c1 = cfk_cos(th);
+    const sfr s1 = cfk_sin(th);
+    const sfr kh = F[P.aX0]*(F[P.aX0 + 23] + zc);
+    const sfr e1 = cfk_exp(F[P.aX0]*zc);
+    const sfr m1 = cfk_exp(-(kh+kh));
+
+    sfr cn = c1;
+    sfr sn = s1;
+    sfr cm = 1;
+    sfr sm = 0;
+    sfr en = e1;
+    sfr mn = m1;
+    sfr uh = 0;
+    sfr ww = 0;
+    const int nh = int(F[P.aX0 + 7] + P.hlf);
+
+    for(int n=0; n<nh; ++n)
+    {
+    uh = uh + F[P.aX0 + 13 + n]*((en*(1+mn))*F[P.aX0 + 18 + n])*cn;
+    ww = ww + F[P.aX0 + 13 + n]*((en*(1-mn))*F[P.aX0 + 18 + n])*sn;
+
+    const sfr cx = (c1+c1)*cn - cm;
+    const sfr sx = (c1+c1)*sn - sm;
+    cm = cn;
+    sm = sn;
+    cn = cx;
+    sn = sx;
+    en = en*e1;
+    mn = mn*m1;
+    }
+
+    if((P.dapp&2)==0)
+    {
+    uh = 0;
+    ww = 0;
+    }
+
+    if(P.ipol==1)
+    tg = F[P.aX0 + 3]*uh + P.q4;
+
+    if(P.ipol==2)
+    tg = F[P.aX0 + 4]*uh;
+
+    if(P.ipol==3)
+    tg = ww;
+    }
+    }
+
+    u = (1-rw)*P.q2*tg*H + rw*H*u + (1-H)*u;
 
     if(P.pgr==1)
     u = u + ((1-rw)*P.q2*P.q3*(1-H) + rw*(1-H)*P.q3);
