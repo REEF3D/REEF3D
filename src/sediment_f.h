@@ -127,6 +127,9 @@ public:
     void active_ini_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void active_solid_nhflow(lexer*);
     void no_pickup(lexer*);
+    // no sediment out of the rigid bed (old: the bed before the sediment step)
+    void rigid_bed(lexer*, ghostcell*, slice &old);
+    void rigid_ini(lexer*, ghostcell*);
     
     // SFLOW interface
     void start_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, slice&, slice&) override;

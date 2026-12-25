@@ -91,6 +91,9 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     p->sedtime+=p->dtsed;
     }
     
+    // no sediment from below the grid
+    rigid_bed(p,pgc,a->bed);
+
     // relax  *******
 	prelax->start(p,pgc,s);
     

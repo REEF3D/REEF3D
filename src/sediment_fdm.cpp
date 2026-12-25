@@ -66,3 +66,14 @@ bool sediment_fdm::started(lexer *p)
     
     return p->count>p->S43;
 }
+
+double sediment_fdm::rigid_level(lexer *p, int ii, int jj)
+{
+    if(p->A10==6)
+    return p->global_zmin;
+
+    if(p->solidbed==nullptr || (p->A10!=2 && !(p->A10==5 && p->S134==1 && p->A580!=1)))
+    return -1.0e10;
+
+    return p->solidbed[(ii-p->imin)*p->jmax + (jj-p->jmin)];
+}

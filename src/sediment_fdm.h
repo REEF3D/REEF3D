@@ -44,6 +44,13 @@ public:
     
     // the sediment transport has started (S 41: S 43 flow steps, S 45 seconds or S 47 wave periods): the bed takes
     // the exchange with the suspended load from here on (sediment_exner::susp_ED, nhflow_suspended_IM1::exchange_sum)
+    // the bed is at the rigid surface (solids, S 134) when it is less than this above it [m] (round-off)
+    static constexpr double rigid_tol = 1.0e-9;
+
+    // the rigid surface below the sediment of the column: the solids of the grid (SFLOW, NHFLOW with S 134 1), the bottom
+    // of the grid (CFD); -1.0e10: none
+    static double rigid_level(lexer*, int, int);
+
     static bool started(lexer*);
     
     slice1 P;

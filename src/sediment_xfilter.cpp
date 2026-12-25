@@ -33,13 +33,28 @@ sediment_xfilter::sediment_xfilter(lexer *p) : own(p), m(p), h(p), dh(p), a(p), 
 }
 
 // the bed of the cell may change in both directions: not held (S 78 inflow guard, S 76 fixed-bed zones), inside the
-// window S 71 - S 72 of the Exner step, and erodible (not S 74). The filter carried bed change into these cells: the held
-// bed moved, the no-erosion zones were eroded.
+// window S 71 - S 72 of the Exner step, erodible (not S 74, not at the surface of a rigid bed), and with a layer of
+// sediment on a rigid bed that is thicker than the bed change of about three steps (vz of the cell and its neighbours; the
+// filter would take sediment out of cells that are running empty). The filter carried bed change into all these cells: the
+// held bed moved, the no-erosion zones and the solids were eroded.  vz: before the filter
 bool sediment_xfilter::free_bed(lexer *p, sediment_fdm *s, int ii, int jj)
 {
     const double x = (p->geo_curv==1) ? p->XC2D[(ii-p->imin)*p->jmax + (jj-p->jmin)] : p->XP[ii+marge];
 
-    return s->guard(ii,jj)>0.0 && s->active(ii,jj)>0 && x>=p->S71 && x<=p->S72;
+    if(s->guard(ii,jj)<=0.0 || s->active(ii,jj)<=0 || x<p->S71 || x>p->S72)
+    return false;
+
+    const double level = sediment_fdm::rigid_level(p,ii,jj);
+
+    if(level<-1.0e9)
+    return true;
+
+    double vm = 0.0;
+    for(int a=-1; a<=1; ++a)
+    for(int b=-1; b<=1; ++b)
+    vm = MAX(vm,fabs(s->vz(ii+a,jj+b)));
+
+    return s->bedzh(ii,jj)-level > 3.0*p->dtsed*vm;
 }
 
 void sediment_xfilter::mask(lexer *p, sediment_fdm *s, slice *amr)

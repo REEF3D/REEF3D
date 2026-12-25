@@ -101,6 +101,9 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     
     // thin water (S 131, S 132)
     thin_water(p,pgc,1);
+
+    // S 134 1: no pick-up where the bed is at the solid surface
+    no_pickup(p);
 	
     // relax *******
 	prelax->start(p,pgc,s);
@@ -121,6 +124,9 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     
@@ -202,6 +208,9 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     

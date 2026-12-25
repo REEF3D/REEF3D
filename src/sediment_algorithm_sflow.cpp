@@ -93,6 +93,9 @@ void sediment_f::sediment_algorithm_sflow(lexer *p, fdm2D *b, ghostcell *pgc, io
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // no sediment out of the solids
+    rigid_bed(p,pgc,b->topobed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     
