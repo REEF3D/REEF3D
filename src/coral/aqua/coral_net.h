@@ -59,6 +59,7 @@ Architect: Hans Bihs
 #include"coral/aqua/coral_net_mesh.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_seabed.h"
+#include"coral/wind/coral_wind.h"
 #include<functional>
 #include<limits>
 #include<memory>
@@ -191,6 +192,10 @@ namespace coral
         void set_contact(const contact_props &c) {contact_ = c;}
         void set_fouling(int part, std::shared_ptr<const biofouling>);
         void set_shield(std::shared_ptr<net_shield>);
+        // the wind on panels and ropes above the water (jump nets, bird nets), with the laws of the water at the density and
+        // viscosity of air
+        void set_wind(std::shared_ptr<const wind_inflow> w, double rho_air) {wind_ = std::move(w); rho_a_ = rho_air;}
+        Vec3 wind_force(const model&, double t) const;
 
         // the enclosed water of a closed cage: cloth part k, the water level inside at the start (relative to the
         // free surface outside); filling: the water volume over the volume of the bag below that level
@@ -343,6 +348,7 @@ namespace coral
             std::vector<double> eta;                        // per node: free surface and fluid acceleration
             std::vector<Vec3> acc;
             std::vector<double> bed;                        // seabed under each node (-1e30: none)
+            std::vector<Vec3> wp, wr;                       // wind at the panels and rope bars (empty: none)
         };
         // a contact found at the last converged state: node i (or the point s on bar b) against the segment or panel
         struct touch_t {int type; int i, j; double s; double w[4]; Vec3 n; double r;};
@@ -386,6 +392,9 @@ namespace coral
         std::string name_;
         std::shared_ptr<const wave_kinematics> waves_;
         double rho_, g_;
+        std::shared_ptr<const wind_inflow> wind_;
+        double rho_a_ = 1.225;
+        mutable Vec3 Fw_ = Vec3::Zero();                                     // force of the wind at the last assembly
         std::vector<node_t> node_;
         std::vector<panel_t> panel_;
         std::vector<bar_t> bar_;

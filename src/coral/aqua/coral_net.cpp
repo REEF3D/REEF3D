@@ -207,6 +207,24 @@ const net_system::water_t &net_system::water(double t) const
         at(w.un[k], w.an[k], w.en[k]);
         w.un[k] += current_at(xc_[own_[k]](2), t);
     }
+    if(wind_)
+    {
+        w.wp.resize(np);
+        for(size_t k=0; k<np; ++k)
+        {
+            Vec3 c = Vec3::Zero();
+            for(int i=0; i<panel_[k].np; ++i) c += xc_[panel_[k].n[i]]/panel_[k].np;
+            c(2) = std::max(c(2) - w.ep[k], 0.05);         // the height over the water
+            w.wp[k] = wind_->velocity(c, t);
+        }
+        w.wr.resize(rope_.size());
+        for(size_t k=0; k<rope_.size(); ++k)
+        {
+            Vec3 c = 0.5*(xc_[bar_[rope_[k]].a] + xc_[bar_[rope_[k]].b]);
+            c(2) = std::max(c(2) - w.er[k], 0.05);
+            w.wr[k] = wind_->velocity(c, t);
+        }
+    }
     // the free surface and the fluid's acceleration at the nodes: the mean of the panels, ropes and cloths beside them
     w.eta.assign(node_.size(), 0.0);
     w.acc.assign(node_.size(), Vec3::Zero());
@@ -373,19 +391,33 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
         screen_props s = nprop_[p.prop].screen;
         s.Sn = Sn_[k];
         s.d = df_[k];
-        if(f <= 0.0 && !K && !C)
+        const bool air = wind_ && f < 1.0;
+        if(f <= 0.0 && !air && !K && !C)
         {
             cd_[k] = 0.0;
             continue;
         }
         Mat3 Fu, Fa;
-        const Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, u, two_way_, Fu, Fa)
-                                   : screen_force(s, rho_, nu, a, p.A0, u, two_way_, &cd_[k]));
-        for(int i=0; i<p.np; ++i) F_[n[i]] += wq*F;
+        Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, u, two_way_, Fu, Fa)
+                             : screen_force(s, rho_, nu, a, p.A0, u, two_way_, &cd_[k]));
+        if(f <= 0.0 && !K && !C) cd_[k] = 0.0;
         if(react) react_[k] += F;
+        if(K || C) {Fu *= f; Fa *= f;}
+        if(air)
+        {
+            // the part above the water in the wind (kinematic viscosity of air 1.48e-5 m^2/s)
+            const Vec3 ua = u - w.up[k] + w.wp[k];
+            Mat3 Gu, Ga;
+            const Vec3 A = (1.0 - f)*((K || C) ? screen_force(s, rho_a_, 1.48e-5, a, p.A0, ua, false, Gu, Ga)
+                                               : screen_force(s, rho_a_, 1.48e-5, a, p.A0, ua, false));
+            F += A;
+            Fw_ += A;
+            if(K || C) {Fu += (1.0 - f)*Gu; Fa += (1.0 - f)*Ga;}
+        }
+        for(int i=0; i<p.np; ++i) F_[n[i]] += wq*F;
         if(K)
         {
-            const Mat3 A13 = 0.5*f*Fa*skew(d13), A02 = 0.5*f*Fa*skew(d02);
+            const Mat3 A13 = 0.5*Fa*skew(d13), A02 = 0.5*Fa*skew(d02);
             for(int i=0; i<p.np; ++i)
             {
                 K->add(n[i], n[0], wq*A13);
@@ -397,7 +429,7 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
         if(C)
             for(int i=0; i<p.np; ++i)
                 for(int j=0; j<p.np; ++j)
-                    C->add(n[i], n[j], -wt[i]*wt[j]*f*Fu);
+                    C->add(n[i], n[j], -wt[i]*wt[j]*Fu);
     }
 }
 
@@ -407,9 +439,24 @@ void net_system::rope_forces(const water_t &w, net_blocks *K, net_blocks *C, boo
     {
         const bar_t &b = bar_[rope_[r]];
         const Vec3 d = x_[b.b] - x_[b.a];
-        const Vec3 u = w.ur[r] - 0.5*(v_[b.a] + v_[b.b]);
+        const Vec3 vb = 0.5*(v_[b.a] + v_[b.b]);
+        const Vec3 u = w.ur[r] - vb;
         const double z = 0.5*(x_[b.a](2) + x_[b.b](2));
         const double f = wet(w.er[r], z, std::max(0.5*std::fabs(d(2)), 0.5*b.D + 1.0e-3));
+        // the part above the water in the wind
+        if(wind_ && f < 1.0 && d.norm() > 1.0e-12)
+        {
+            const Vec3 e = d.normalized(), ua = w.wr[r] - vb, un = ua - ua.dot(e)*e;
+            const double k = 0.5*rho_a_*b.D*d.norm()*(1.0 - f)*b.Cdn, n = un.norm();
+            const Vec3 A = (k*n)*un;
+            Fw_ += A;
+            for(int i : {b.a, b.b}) F_[i] += 0.5*A;
+            if(C && n > 1.0e-12)
+            {
+                const Mat3 G = -0.25*k*(n*(Mat3::Identity() - e*e.transpose()) + un*un.transpose()/n);
+                for(int i : {b.a, b.b}) {C->add(i, b.a, G); C->add(i, b.b, G);}
+            }
+        }
         // the drag on the length d in the relative velocity u: normal and tangential
         auto drag = [&](const Vec3 &uu, const Vec3 &dd)
         {
@@ -483,6 +530,7 @@ void net_system::assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M,
 {
     const water_t &w = water(t);
     F_.assign(node_.size(), Vec3::Zero());
+    Fw_.setZero();
     if(react) react_.assign(panel_.size() + rope_.size() + cloth_.size() + own_.size(), Vec3::Zero());
     if(!(M && !K && !C))
     {

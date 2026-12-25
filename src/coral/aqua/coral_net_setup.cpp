@@ -644,6 +644,13 @@ double net_system::part_max_tension(const model &m, int k) const
     return T;
 }
 
+Vec3 net_system::wind_force(const model &m, double t) const
+{
+    state(m);
+    assemble(t, nullptr, nullptr, nullptr, false);
+    return Fw_;
+}
+
 Vec3 net_system::part_force(const model &m, double t, int k) const
 {
     state(m);
@@ -735,6 +742,7 @@ void net_system::channel_names(std::vector<std::string> &c) const
         c.push_back(part_[b.part].name + "_level");
         c.push_back(part_[b.part].name + "_Vwater");
     }
+    if(wind_) for(const char *d : {"_wind_Fx", "_wind_Fy"}) c.push_back(name_ + d);
 }
 
 void net_system::channel_values(const model &m, double t, std::vector<double> &c) const
@@ -742,6 +750,7 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
     state(m);
     assemble(t, nullptr, nullptr, nullptr, false, true);
     const std::vector<Vec3> R = react_;
+    const Vec3 Fw = Fw_;
     for(size_t k=0; k<part_.size(); ++k)
     {
         const part_t &q = part_[k];
@@ -803,6 +812,7 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
         c.push_back(b.z0 + m.cq(b.c));
         c.push_back(b.Vw);
     }
+    if(wind_) {c.push_back(Fw(0)); c.push_back(Fw(1));}
 }
 
 // ---- restart

@@ -96,7 +96,7 @@ namespace
             writer(out, line)<<"member"<<idx(prefix, k)<<"p1"<<x[k]<<"p2"<<x[(k+1)%n]<<"n"<<1<<"section"<<sec<<"beta"<<beta;
     }
 
-    void collar(input_lines &out, const item &it, bool sinker)
+    void collar(input_lines &out, const item &it, bool sinker, bool wind)
     {
         const std::string name = it.word(1);
         const Vec3 c = it.need_vec("center");
@@ -131,6 +131,12 @@ namespace
         if(pipes==2) water(name + "_outer", name + ".q");
         writer(out, it.line)<<"pipe_ring"<<name<<"members"<<name + ".p"<<n;
         if(pipes==2) writer(out, it.line)<<"pipe_ring"<<name + ".outer"<<"members"<<name + ".q"<<n;
+        {
+            writer w(out, it.line);
+            w<<"pipe_check"<<name + "_pipe"<<"members"<<name + ".p"<<n;
+            if(pipes==2) w<<"members"<<name + ".q"<<n;
+            w<<"D"<<D<<"t"<<t<<"E"<<E;
+        }
 
         const int nb = (int)it.get("brackets", pipes==2 ? n/2 : 0), ih = it.find("handrail");
         if(nb == 0)
@@ -146,8 +152,21 @@ namespace
         if(pipes==2)
             for(int k=0; k<nb; ++k)
                 writer(out, it.line)<<"member"<<idx(name + ".b", k)<<"p1"<<x0[k*q]<<"p2"<<x1[k*q]<<"n"<<1<<"section"<<name + ".bracket"<<"beta"<<beta;
+        // the parts above the water with the drag of the wind (and of the crests that reach them)
+        auto top = [&](bool rail)
+        {
+            if(!wind || (!rail && pipes==1)) return;
+            writer w(out, it.line);
+            w<<"float_pipe"<<name + "_top";
+            if(rail) w<<"members"<<name + ".r"<<nb<<"D"<<it.num(ih+2)<<"members"<<name + ".s"<<nb<<"D"<<bD;
+            if(rail && pipes==2) w<<"members"<<name + ".t"<<nb<<"D"<<bD;
+            if(pipes==2) w<<"members"<<name + ".b"<<nb<<"D"<<bD;
+        };
         if(ih < 0)
+        {
+            top(false);
             return;
+        }
         // the handrail over the inner pipe (or the only one) on posts, braced from the outer pipe
         const double h = it.num(ih+1);
         section(out, it.line, name + ".rail", it.num(ih+2), it.num(ih+3), E, rho, 0.0);
@@ -161,6 +180,51 @@ namespace
                 writer(out, it.line)<<"member"<<idx(name + ".t", k)<<"p1"<<x1[k*q]<<"p2"<<xr[k]<<"n"<<1<<"section"<<name + ".bracket"<<"beta"<<beta;
         }
         writer(out, it.line)<<"pipe_ring"<<name + ".rail"<<"members"<<name + ".r"<<nb;
+        top(true);
+    }
+
+    // the handrail of the collar a net hangs on: its nodes and its height over the pipes
+    int rail_of(const item &it, const std::map<std::string, item> &collars, const item **c, double *h)
+    {
+        const auto q = collars.find(it.word("collar"));
+        if(q == collars.end()) it.fail("unknown collar '" + it.word("collar") + "'");
+        *c = &q->second;
+        const int ih = (*c)->find("handrail");
+        if(ih < 0) it.fail("the collar '" + it.word("collar") + "' has no handrail");
+        if(!(*c)->has("R")) it.fail("a circular collar is needed");
+        *h = (*c)->num(ih+1);
+        const int n = (int)(*c)->need("n");
+        return (int)(*c)->get("brackets", (int)(*c)->get("pipes", 2)==2 ? n/2 : 0);
+    }
+
+    void jump_net(input_lines &out, const item &it, const std::map<std::string, item> &collars)
+    {
+        const item *c;
+        double h;
+        const int nb = rail_of(it, collars, &c, &h);
+        const Vec3 x = c->need_vec("center");
+        const std::string n = it.word(1);
+        writer(out, it.line)<<"net"<<n<<"type"<<it.word("type")<<"circular"<<x(0)<<x(1)<<"R"<<c->need("R")<<"top"<<x(2) + h<<"depth"<<h<<"n"<<nb
+                            <<(int)it.get("n", 1)<<"attach"<<c->word(1) + ".rail"<<"no_wake";
+        writer(out, it.line)<<"tie"<<n<<"ring"<<c->word(1);
+    }
+
+    void bird_net(input_lines &out, const item &it, const std::map<std::string, item> &collars, bool wind)
+    {
+        const item *c;
+        double h;
+        const int nb = rail_of(it, collars, &c, &h), k = (int)it.get("segments", 12), ip = it.find("pipe");
+        const Vec3 x = c->need_vec("center");
+        const std::string n = it.word(1);
+        const double R = it.need("R"), H = it.need("height"), D = ip >= 0 ? it.num(ip+1) : 0.2, t = ip >= 0 ? it.num(ip+2) : 0.012;
+        if(!(R < c->need("R"))) it.fail("R: smaller than the radius of the collar");
+        item s = it;
+        s.t = {"collar", n + ".stand", "center", num(x(0)), num(x(1)), num(x(2)), "R", num(R), "n", num(k), "pipe", num(D), num(t), "pipes", "1", "brackets",
+               num(k/2), "bracket", num(0.5*D), num(0.5*t), "handrail", num(H), num(0.5*D), num(0.5*t)};
+        collar(out, s, false, wind);
+        writer(out, it.line)<<"net"<<n<<"type"<<it.word("type")<<"circular"<<x(0)<<x(1)<<"R"<<c->need("R")<<"R_bottom"<<R<<"top"<<x(2) + h<<"depth"<<h - H
+                            <<"n"<<nb<<(int)it.get("n", 4)<<"attach"<<c->word(1) + ".rail"<<"no_wake";
+        writer(out, it.line)<<"tie"<<n<<"ring"<<n + ".stand.rail";
     }
 
     struct line_weight {double w = 0.0, EA = 0.0;};      // mass per length less the displaced water
@@ -437,7 +501,7 @@ namespace
 
 input_lines expand_farm(const input_lines &in)
 {
-    static const std::set<std::string> macros = {"collar", "sinker_tube", "mooring_grid", "barge", "longline", "seaweed"};
+    static const std::set<std::string> macros = {"collar", "sinker_tube", "jump_net", "bird_net", "mooring_grid", "barge", "longline", "seaweed"};
     bool any = false;
     for(const auto &l : in) any = any || (!l.second.empty() && macros.count(l.second[0]));
     if(!any)
@@ -447,6 +511,8 @@ input_lines expand_farm(const input_lines &in)
     item current;
     std::map<std::string, line_weight> types;
     double rho = 1025.0;
+    bool wind = false;
+    for(const auto &l : in) wind = wind || l.second[0]=="wind";
     for(const auto &l : in) if(l.second[0]=="rho") rho = item{l.first, l.second}.num(1);
     for(const auto &l : in)
     {
@@ -461,8 +527,10 @@ input_lines expand_farm(const input_lines &in)
         item it{l.first, l.second};
         it.first = 2;
         const std::string &k = it.t[0];
-        if(k=="collar") collar(out, it, false);
-        else if(k=="sinker_tube") collar(out, it, true);
+        if(k=="collar") collar(out, it, false, wind);
+        else if(k=="sinker_tube") collar(out, it, true, false);
+        else if(k=="jump_net") jump_net(out, it, collars);
+        else if(k=="bird_net") bird_net(out, it, collars, wind);
         else if(k=="mooring_grid") mooring_grid(out, it, collars, types, current.t.empty() ? nullptr : &current);
         else if(k=="barge") barge(out, it, rho);
         else if(k=="longline") longline(out, it);

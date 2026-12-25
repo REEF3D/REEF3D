@@ -89,6 +89,17 @@ const float_pipe::water_t &float_pipe::water(double t) const
         waves_->sample(this, 0, xc_.data(), (int)n, t, w.u.data(), w.a.data(), pr.data(), w.eta.data());
     }
     for(Vec3 &u : w.u) u += r*current_;
+    if(wind_)
+    {
+        w.w.resize(n);
+        for(size_t i=0; i<n; ++i)
+        {
+            // at the height over the water, for a pipe that floats that of the middle of its dry part
+            Vec3 p = xc_[i];
+            p(2) = std::max(p(2) - w.eta[i], 0.0) + 0.25*el_[i/p_.n].D;
+            w.w[i] = wind_->velocity(p, t);
+        }
+    }
     return w;
 }
 
@@ -123,6 +134,18 @@ Vec3 float_pipe::strip_force(double D, const strip_t &q, double eta, const Vec3 
     return q.L*(A*Fi + s*Fd);
 }
 
+Vec3 float_pipe::strip_wind(double D, const strip_t &q, double eta, const Vec3 &ua, Vec3 *Kz, Mat3 *C) const
+{
+    const double R = 0.5*D, x = std::clamp((eta - q.p(2))/R, -1.0, 1.0), s = 0.5*(1.0 - x);
+    if(s <= 0.0) return Vec3::Zero();
+    const Mat3 P = Mat3::Identity() - q.e*q.e.transpose();
+    const Vec3 un = P*(ua - q.u);
+    const double an = un.norm(), k = 0.5*rho_a_*D*q.L*p_.Cda;
+    if(Kz && std::fabs(x) < 1.0) *Kz += (0.5/R*k*an)*un;
+    if(C && an > 1.0e-12) *C -= k*s*(an*P + un*un.transpose()/an);
+    return (k*s*an)*un;
+}
+
 template<class Sink>
 void float_pipe::strips(const model &m, double t, Sink sink, bool derivatives) const
 {
@@ -146,8 +169,9 @@ void float_pipe::strips(const model &m, double t, Sink sink, bool derivatives) c
             q.L = L/p_.n;
             Vec3 Kz;
             Mat3 C, M;
-            const Vec3 F = strip_force(e.D, q, w.eta[k], w.u[k], w.a[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr,
-                                       derivatives ? &M : nullptr);
+            Vec3 F = strip_force(e.D, q, w.eta[k], w.u[k], w.a[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr,
+                                 derivatives ? &M : nullptr);
+            if(wind_) F += strip_wind(e.D, q, w.eta[k], w.w[k], derivatives ? &Kz : nullptr, derivatives ? &C : nullptr);
             sink(e, s, q, pa, pb, F, Kz, C, M, w.eta[k]);
         }
     }
@@ -227,9 +251,23 @@ Vec3 float_pipe::total(const model &m, double t, double *submerged) const
     return S;
 }
 
+Vec3 float_pipe::wind_force(const model &m, double t) const
+{
+    Vec3 S = Vec3::Zero();
+    if(!wind_) return S;
+    const water_t &w = water(t);
+    size_t k = 0;
+    strips(m, t, [&](const elem_t &e, double, const strip_t &q, const Vec3&, const Vec3&, const Vec3&, const Vec3&, const Mat3&, const Mat3&, double eta)
+    {
+        S += strip_wind(e.D, q, eta, w.w[k++], nullptr, nullptr);
+    }, false);
+    return S;
+}
+
 void float_pipe::channel_names(std::vector<std::string> &c) const
 {
     for(const char *s : {"_Fx", "_Fy", "_Fz", "_submerged"}) c.push_back(name_ + s);
+    if(wind_) for(const char *s : {"_wind_Fx", "_wind_Fy"}) c.push_back(name_ + s);
 }
 
 void float_pipe::channel_values(const model &m, double t, std::vector<double> &v) const
@@ -238,6 +276,7 @@ void float_pipe::channel_values(const model &m, double t, std::vector<double> &v
     const Vec3 F = total(m, t, &s);
     for(int i=0; i<3; ++i) v.push_back(F(i));
     v.push_back(s);
+    if(wind_) {const Vec3 A = wind_force(m, t); v.push_back(A(0)); v.push_back(A(1));}
 }
 
 void float_pipe::save_state(std::vector<double> &v) const

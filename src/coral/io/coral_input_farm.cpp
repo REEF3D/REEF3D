@@ -28,6 +28,8 @@ Architect: Hans Bihs
 #include"coral/aqua/coral_net.h"
 #include"coral/aqua/coral_net_shield.h"
 #include"coral/core/coral_model.h"
+#include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_pipe_check.h"
 #include<algorithm>
 #include<cmath>
 #include<fstream>
@@ -41,14 +43,16 @@ namespace coral
 const std::set<std::string> &farm_keywords()
 {
     static const std::set<std::string> k = {"current", "water", "net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang",
-        "node_weight", "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds", "fish"};
+        "node_weight", "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds", "fish",
+        "pipe_check"};
     return k;
 }
 
 const std::set<std::string> &farm_named()
 {
     static const std::set<std::string> k = {"net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang", "node_weight",
-        "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds"};
+        "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds",
+        "pipe_check"};
     return k;
 }
 
@@ -287,35 +291,41 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
     for(const item &it : items)
     {
         if(it.t[0] != "float_pipe") continue;
-        const int i = it.find("members");
-        if(i < 0) it.fail("'members <prefix> <n>' is required");
-        const int n = (int)it.num(i+2);
+        if(it.find("members") < 0) it.fail("'members <prefix> <n>' is required");
         float_pipe_props p;
         p.D = it.need("D");
         p.Cd = it.get("Cd", p.Cd);
         p.Cdt = it.get("Cdt", p.Cdt);
         p.Ca = it.get("Ca", p.Ca);
         p.n = (int)it.get("strips", p.n);
+        p.Cda = it.get("Cda", p.Cda);
         std::vector<float_pipe::element> el;
-        for(int k=0; k<n; ++k)
+        // one or several groups of members, each with the diameter that follows it
+        for(int i=it.find("members"); i>=0; i=it.find("members", i+1))
         {
-            const auto q = ctx.stations->find(it.word(i+1) + std::to_string(k));
-            if(q == ctx.stations->end()) it.fail("unknown member '" + it.word(i+1) + std::to_string(k) + "'");
-            for(size_t j=1; j<q->second.size(); ++j)
+            const int n = (int)it.num(i+2), id = it.find("D", i);
+            for(int k=0; k<n; ++k)
             {
-                float_pipe::element e;
-                e.a = q->second[j-1];
-                e.b = q->second[j];
-                if(e.a < 0 || e.b < 0) it.fail("a pipe that ends on the ground");
-                e.pa = m.body(e.a).x;
-                e.pb = m.body(e.b).x;
-                el.push_back(e);
+                const auto q = ctx.stations->find(it.word(i+1) + std::to_string(k));
+                if(q == ctx.stations->end()) it.fail("unknown member '" + it.word(i+1) + std::to_string(k) + "'");
+                for(size_t j=1; j<q->second.size(); ++j)
+                {
+                    float_pipe::element e;
+                    e.a = q->second[j-1];
+                    e.b = q->second[j];
+                    if(e.a < 0 || e.b < 0) it.fail("a pipe that ends on the ground");
+                    e.pa = m.body(e.a).x;
+                    e.pb = m.body(e.b).x;
+                    if(id >= 0) e.D = it.num(id+1);
+                    el.push_back(e);
+                }
             }
         }
         Vec3 u = cur;
         if(!cz.empty()) u += cu.back();
         auto f = std::make_unique<float_pipe>(m, el, p, ctx.kin, ctx.rho, ctx.g, u, it.word(1));
         f->set_current_ramp(ramp);
+        if(ctx.wind) f->set_wind(ctx.wind, ctx.rho_air);
         m.add_load(std::move(f));
     }
 
@@ -332,6 +342,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         s.s->set_current(cur);
         if(!cz.empty()) s.s->set_current_profile(cz, cu);
         s.s->set_current_ramp(ramp);
+        if(ctx.wind) s.s->set_wind(ctx.wind, ctx.rho_air);
         if(ctx.bathymetry || ctx.fluid_bed) s.s->set_seabed(ctx.bathymetry, ctx.fluid_bed);
         sys.push_back(std::move(s));
         system_of[name] = (int)sys.size() - 1;
@@ -799,6 +810,30 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         }
         c.nets.push_back(s.s.get());
         m.add_load(std::move(s.s));
+    }
+
+    // the stresses of the pipes
+    for(const item &it : items)
+    {
+        try
+        {
+            if(it.t[0]=="pipe_check")
+            {
+                std::vector<const beam_element*> e;
+                for(int i=it.find("members"); i>=0; i=it.find("members", i+1))
+                    for(int k=0; k<(int)it.num(i+2); ++k)
+                    {
+                        const std::string n = it.word(i+1) + std::to_string(k) + ".e";
+                        const size_t before = e.size();
+                        for(const auto &l : m.load_list)
+                            if(l->name().rfind(n, 0) == 0)
+                                if(const beam_element *b = dynamic_cast<const beam_element*>(l.get())) e.push_back(b);
+                        if(e.size() == before) it.fail("no beam element '" + n + "<k>'");
+                    }
+                m.add_load(std::make_unique<pipe_check>(e, it.need("D"), it.need("t"), it.need("E"), it.word(1)));
+            }
+        }
+        catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
     }
 }
 

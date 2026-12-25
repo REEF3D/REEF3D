@@ -945,6 +945,7 @@
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
+          <File Name="coral/structure/coral_pipe_check.h"/>
           <File Name="coral/structure/coral_pitch_actuator.h"/>
           <File Name="coral/structure/coral_rodtree.h"/>
         </VirtualDirectory>

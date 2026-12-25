@@ -29,7 +29,7 @@ Architect: Hans Bihs
 | `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
 | `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
 | `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
-| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling |
+| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |
@@ -58,7 +58,7 @@ A folder includes only from itself and the folders below it:
 | `structure`, `solid`, `wind`, `control`, `hydro` | `core` |
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
-| `aqua` | `core`, `structure`, `hydro`, `mooring` |
+| `aqua` | `core`, `structure`, `hydro`, `mooring`, `wind` |
 | `heli` | `core`, `structure`, `wind` |
 | `sail` | `core`, `structure`, `wind`, `aero`, `hydro`, `mooring`, `aqua` |
 | `aero` | `core`, `structure`, `wind` |

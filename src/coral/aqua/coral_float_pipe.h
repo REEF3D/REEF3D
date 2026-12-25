@@ -28,12 +28,15 @@ Architect: Hans Bihs
 //   drag                1/2 rho D s (Cd |u_n| u_n + pi Cdt |u_t| u_t),  s = (1 + x)/2 between 0 and 1
 // The slope of A (the width of the waterline) is the hydrostatic stiffness of the collar: the load has an analytic
 // tangent. Water at the strips' converged positions at the time of the evaluation, as for the nets.
+// Wind (set_wind) on the share 1 - s above the water: drag 1/2 rho_a D (1 - s) Cd_a |u_n| u_n, for the pipes of a collar as
+// for its handrail and posts, which are such pipes in the air as long as no crest reaches them.
 
 #ifndef CORAL_FLOAT_PIPE_H_
 #define CORAL_FLOAT_PIPE_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/hydro/coral_waves.h"
+#include"coral/wind/coral_wind.h"
 #include<limits>
 #include<memory>
 #include<string>
@@ -45,6 +48,7 @@ namespace coral
     {
         double D = 0.5;
         double Cd = 1.0, Cdt = 0.02, Ca = 1.0;
+        double Cda = 1.0;            // drag in the wind
         int n = 2;                   // strips per element
     };
 
@@ -74,22 +78,27 @@ namespace coral
         // total force, and the submerged share of the volume of the pipes
         Vec3 total(const model&, double t, double *submerged=nullptr) const;
         void set_current_ramp(double t) {ramp_ = t;}
+        void set_wind(std::shared_ptr<const wind_inflow> w, double rho_air) {wind_ = std::move(w); rho_a_ = rho_air;}
+        Vec3 wind_force(const model&, double t) const;
 
     private:
         struct elem_t {int a, b; Vec3 sa, sb; double D;};
         struct strip_t {Vec3 p, u, a, e; double L;};          // centre, velocity, acceleration, axis, length
-        struct water_t {double t = std::numeric_limits<double>::quiet_NaN(); long gen = -1; std::vector<Vec3> u, a; std::vector<double> eta;};
+        struct water_t {double t = std::numeric_limits<double>::quiet_NaN(); long gen = -1; std::vector<Vec3> u, a, w; std::vector<double> eta;};
         void positions(const model&, std::vector<Vec3>&) const;
         const water_t &water(double t) const;
         // force on a strip; K: with its height, C: with its velocity, M: with its acceleration
         Vec3 strip_force(double D, const strip_t&, double eta, const Vec3 &uw, const Vec3 &aw, Vec3 *Kz, Mat3 *C, Mat3 *M) const;
+        // of the wind on it, added to Kz and C
+        Vec3 strip_wind(double D, const strip_t&, double eta, const Vec3 &ua, Vec3 *Kz, Mat3 *C) const;
         template<class Sink> void strips(const model&, double t, Sink sink, bool derivatives) const;
 
         std::string name_;
         std::vector<elem_t> el_;
         float_pipe_props p_;
         std::shared_ptr<const wave_kinematics> waves_;
-        double rho_, g_, ramp_ = 0.0;
+        std::shared_ptr<const wind_inflow> wind_;
+        double rho_, g_, ramp_ = 0.0, rho_a_ = 1.225;
         Vec3 current_;
         std::vector<Vec3> xc_;
         long gen_ = 0;

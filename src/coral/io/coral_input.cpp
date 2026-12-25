@@ -4491,6 +4491,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         fc.bathymetry = bathy;
         fc.fluid_bed = fluid_bed;
         fc.rho = rho;
+        fc.wind = wind;
+        fc.rho_air = rho_air;
         fc.g = m.gravity.norm();
         fc.dir = dir;
         fc.msg = msg_out;

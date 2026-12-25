@@ -32,6 +32,12 @@ Architect: Hans Bihs
 //        floating collar: one or two concentric flexible pipes (HDPE: E 8e8 Pa, 953 kg/m^3; R or Lx, Ly: the axis of
 //        the inner one, spacing s to the outer) of n beam elements each, partly submerged (float_pipe); nb brackets
 //        join them (n a multiple of nb), posts carry the handrail; extra: walkway and fittings per length of pipe
+//        With a wind (the wind lines of coral_input.h) the pipes above the water, brackets, posts and handrail take its drag,
+//        and the nets and ropes above the water as well (channels .._wind_Fx, .._wind_Fy)
+//   jump_net <name> type <net type> collar <collar> [n <nz>]        the net between the pipe and the handrail of a collar
+//   bird_net <name> type <net type> collar <collar> R <R> height <h> [n <nr>] [segments <k>] [pipe <D> <t>]
+//        the net over the pen: from the handrail of the collar up to the ring of radius R on a floating stand in its middle,
+//        at the height h above the pipes of the collar (stand: a collar <name>.stand of one pipe with k segments, 12)
 //   sinker_tube <name> center <x y z> (R <R> | box <Lx> <Ly>) n <segments> pipe <D> <t> [E] [rho] [extra <kg/m>] [dry]
 //        [Cd] [Cdt] [Ca] [beta]                    bottom ring, flooded unless dry; extra: chain or wire inside
 //   mooring_grid <name> cages <nx> <ny> center <x y> spacing <S> [spacing_y <S>] frame_depth <d> seabed <z>
@@ -64,7 +70,8 @@ Architect: Hans Bihs
 //   net <name> type <net type> <shape> [attach <ring> | attach body <b> | attach ground |
 //        attach frame <member prefix> [tol <r>]] [in <system>]
 //        [rigid] [no_wake] [wake_recovery <L>]
-//        shape: circular <x y> R <R> [R_bottom <R>] top <z> depth <h> [cone <h> <nr>] n <nc> <nz>
+//        shape: circular <x y> R <R> [R_bottom <R>] top <z> depth <h> [cone <h> <nr>] n <nc> <nz>   (depth <= 0: open, rising
+//               inwards)
 //             | box <x y> <Lx> <Ly> top <z> depth <h> n <nx> <ny> <nz> [open]
 //             | sheet <x y z> <e1x e1y e1z> <e2x e2y e2z> n <n1> <n2>     (corner, width and depth vectors; hung at e1)
 //        attach: the top row to the nearest nodes of a collar, a body, the ground (default); frame: every edge node within
@@ -99,8 +106,12 @@ Architect: Hans Bihs
 //        forces fish_forces.dat, X 340 1; their oxygen fish_oxygen.dat, C 30) move and deform with it. Fish with a brain
 //        (X 193) see all nets of the farm
 //   ballast <name> body <b> at <x y z> mass <kg> t0 <t> t1 <t>     water taken in (< 0: given off) between t0 and t1
-//   float_pipe <name> members <prefix> <n> [D <D>] [Cd] [Cdt] [Ca] [strips <n>]     water loads of pipes <prefix><k>
+//   float_pipe <name> members <prefix> <n> D <D> [members <prefix> <n> D <D> ..] [Cd] [Cdt] [Ca] [Cda] [strips <n>]
+//        loads of the water, and of the wind (Cda) on the part above it, on the pipes <prefix><k>
 //   pipe_ring <name> members <prefix> <n>          the ring of the members <prefix>0 .. <prefix>(n-1) as a name for nodes
+//   pipe_check <name> members <prefix> <n> [members ..] D <D> t <t> E <E>     channels <name>_stress [Pa], <name>_buckling: the
+//        largest stress of the pipes and their bending moment over that of their collapse (structure/coral_pipe_check.h);
+//        a collar writes <collar>_pipe for its pipes
 
 #ifndef CORAL_INPUT_FARM_H_
 #define CORAL_INPUT_FARM_H_
@@ -108,6 +119,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input_item.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_seabed.h"
+#include"coral/wind/coral_wind.h"
 #include<map>
 #include<memory>
 #include<ostream>
@@ -135,6 +147,8 @@ namespace coral
         std::shared_ptr<const wave_kinematics> kin;
         std::shared_ptr<const seabed_surface> bathymetry;
         bool fluid_bed = false;
+        std::shared_ptr<const wind_inflow> wind;                         // on pipes, nets and ropes above the water
+        double rho_air = 1.225;
         double rho = 1025.0, g = 9.81;
         std::string dir = ".";
         std::ostream *msg = nullptr;
