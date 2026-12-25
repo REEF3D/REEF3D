@@ -137,6 +137,15 @@ double hull_slam::mass(size_t k, double h) const
     return h > 0.0 ? table(sec_[k].z, ma_[k], h) : 0.0;
 }
 
+double hull_slam::mean_draught(size_t k, double h) const
+{
+    // the area in the water over its breadth
+    double c, dc;
+    h = std::min(h, sec_[k].z.back());
+    sec_[k].breadth(h, c, dc);
+    return c > 0.0 ? table(sec_[k].z, S_[k], h)/(2.0*c) : 0.0;
+}
+
 void hull_slam::exchange(const std::vector<double> &c, std::vector<double> &f) const
 {
     const size_t n = f.size();
@@ -319,8 +328,9 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
     const rigid_body &b = m.body(b_);
     const size_t n = sec_.size();
     std::vector<double> f(n, 0.0), g(n, 0.0), c(n, 0.0);     // the sections': of the water they are in, of the database, half breadth
-    std::vector<double> h(n, 0.0), V(n, 0.0), dV(n, 0.0);
+    std::vector<double> h(n, 0.0), V(n, 0.0), dV(n, 0.0), ur(n, 0.0), dw(n, 0.0);
     const double U = set_.speed, d = set_.dt;
+    const Vec3 ax = b.R.col(0);
     for(size_t k=0; k<n; ++k)
     {
         const Vec3 p = b.point(s_[k]);
@@ -336,19 +346,32 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
             eta = w_->elevation(xw, p(1), t);
             deta = (w_->elevation(xw + U*d, p(1), t + d) - w_->elevation(xw - U*d, p(1), t - d))/(2.0*d);
             dV[k] += (w_->elevation(xw + U*d2_, p(1), t + d2_) - 2.0*eta + w_->elevation(xw - U*d2_, p(1), t - d2_))/(d2_*d2_);
+            // the water's velocity at the surface, and its acceleration at the mean draught of the section as it is in
+            // the water (the depth below the surface) over that at rest
+            Vec3 u, du, u0, du0;
+            double pr;
+            w_->kinematics(Vec3(xw, p(1), -mean_draught(k, eta - zk)), t, u, du, pr);
+            w_->kinematics(Vec3(xw, p(1), -mean_draught(k, -sec_[k].zk)), t, u0, du0, pr);
+            dw[k] = du(2) - du0(2);
+            w_->kinematics(Vec3(xw, p(1), 0.0), t, u, du, pr);
+            ur[k] = u.dot(ax);
         }
+        ur[k] -= (Vec3(U, 0.0, 0.0) + b.point_velocity(s_[k])).dot(ax);      // along the hull, against it
         h[k] = eta - zk;
         V[k] = deta - wk;
     }
+    // V on the slab of water that runs along the hull, D/Dt = d/dt + ur d/dx: the trim of the hull against the water
+    std::vector<double> s;
+    slope(h, s);
+    for(size_t k=0; k<n; ++k) V[k] += ur[k]*(sec_[next(k) ? k + 1 : k].x >= sec_[k > 0 && next(k-1) ? k - 1 : k].x ? s[k] : -s[k]);
     if(hh) *hh = h;
     if(VV) *VV = V;
     if(AA) *AA = dV;
-    std::vector<double> z(n), z0, z1, s;
+    std::vector<double> z(n), z0, z1;
     if(!(set_.pileup > 0.0))
     {
         // the height of the water on the sections and, by its rate, the force
         std::vector<double> a(n);
-        slope(h, s);
         level(h, V, z);
         for(size_t k=0; k<n; ++k) a[k] = h[k] - d2_*V[k];
         level(a, V, z0);
@@ -382,7 +405,7 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
         // the database's that is not there is taken off, below it the pull that sections in CFD show
         const double r = (h[k] < -sec_[k].zk ? 1.0 : pull_)*set_.rho*dV[k];
         f[k] += r*mass(k, h[k]);
-        g[k] = r*m0_[k];
+        g[k] = r*m0_[k] - set_.rho*m0_[k]*dw[k];             // and the waves' acceleration where the section is
         sec_[k].breadth(z[k], c[k], dc);
     }
     if(set_.exchange) {exchange(c, f); exchange(cr_, g);}
@@ -398,7 +421,7 @@ void hull_slam::eval(const model &m, double t, VecX &f) const
     {
         if(q[k] == 0.0) continue;
         const double F = q[k]*sec_[k].dx;
-        m.add_force(f, b_, b.point(s_[k]), Vec3(0.0, 0.0, F));
+        m.add_force(f, b_, b.point(s_[k]), F*b.R.col(2));          // across the hull, turning with it
         for(int j=0; j<nm_; ++j) f(m.coord_dof(c0_ + j)) += F*uz_[j][k];
     }
 }
@@ -421,8 +444,8 @@ void hull_slam::channel_values(const model &m, double t, std::vector<double> &v)
     {
         if(q[k] == 0.0) continue;
         const double F = q[k]*sec_[k].dx;
-        Fz += F;
-        My += -(b.point(s_[k])(0) - b.x(0))*F;      // about the centre of gravity, (r x F)_y
+        Fz += F*b.R(2,2);
+        My += (b.point(s_[k]) - b.x).cross(F*b.R.col(2))(1);     // about the centre of gravity
         fmax = std::max(fmax, q[k]);
         if(q[k] > 0.0) ++n;
         for(int j=0; j<nm_; ++j) Q(j) += F*uz_[j][k];

@@ -401,7 +401,8 @@ Architect: Hans Bihs
 //        added mass rho pi/2 c^2 of what the water has reached while it enters, with the half breadth c at the height above
 //        the keel and the water piled up beside the section (from its shape) and ahead of the front, the weight of that
 //        water, and the added mass at the keel's submergence h over that at the draught times dV/dt (0.7 of it below the
-//        draught: a pull in deceleration), the sections' forces exchanged along the wetted hull (3-D flow); pileup <p>:
+//        draught: a pull in deceleration), the velocity on the water that runs along the hull and the waves' acceleration
+//        at the draught that the section has, the sections' forces exchanged along the wetted hull (3-D flow); pileup <p>:
 //        the plain theory with c(p h) and nothing else piled up, 1 von Karman, wagner: pi/2 (three times too high on a
 //        flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
 //        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n

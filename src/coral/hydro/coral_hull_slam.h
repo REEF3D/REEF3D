@@ -22,9 +22,14 @@ Architect: Hans Bihs
 // REEF3D::CORAL: slamming of a ship's hull by the momentum theory of the sections (von Karman 1929, Wagner 1932): the part
 // of the vertical force on a section that its changing immersion gives beyond the linear radiation and the Froude-Krylov
 // pressure, per length
-//   f(x, t) = K d(rho pi/2 c(z)^2)/dt V [V > 0: entering] + rho g (S(z) - S(h)) + r (m(h) - m(h0)) dV/dt,
-// h the submergence of the section's keel below the incident wave elevation, V = D eta/Dt - w the relative velocity (the
-// elevation's rate following the ship at speed U, the section's vertical velocity), c the half breadth of the section at a
+//   f(x, t) = K d(rho pi/2 c(z)^2)/dt V [V > 0: entering] + rho g (S(z) - S(h)) + r (m(h) - m(h0)) dV/dt + m(h0) (a(h) - a(h0)),
+// h the submergence of the section's keel below the incident wave elevation, V the relative velocity, on the slab of water
+// that runs along the hull at u, the water's velocity less the ship's: V = dh/dt + u dh/dx, dh/dx the trim of the hull
+// against the water. At the crest of a wave of H/lambda = 0.1 the water runs aft at a third of the wave's speed, under a
+// stern that is lifted: it is met there far slower than by dh/dt alone. A wedge that planes with the trim tau at U is one
+// that falls at U sin(tau) cos(tau) (von Karman 1929). In small waves without speed the difference vanishes.
+// a(h) is the waves' vertical acceleration at the mean draught (area over breadth) of the section as it is in the water,
+// a(h0) as it is at rest, which the database's diffraction holds. c is the half breadth of the section at a
 // height above its keel (the widest so far: a bulb counts with its breadth), S the area of the section below a height,
 // z >= h the height of the water on the section, piled up:
 //   - beside the section, by its shape: h = 2/pi int_0^pi/2 b(c sin a) da, b(y) the height of the bottom at the half
@@ -61,7 +66,8 @@ Architect: Hans Bihs
 // late, 0.91), bow 0.88 and 1.00 (1.09 and 1.33: the flare went on pushing with the water at the deck edge).
 // With a given pile-up factor p (1: von Karman, pi/2: Wagner's for a wedge) c is c(p h), K = 1 and nothing else is piled
 // up: for a wedge of deadrise beta, f = rho pi p^2 h V^2/tan^2 beta.
-// The force acts upward at the keel point of each section on the body; with generalized modes (set_modes) also on the
+// The force acts at the keel point of each section across the hull: upward, and turning with it, so that it has no moment
+// about the hull's axis when the ship rolls. With generalized modes (set_modes) it acts also on the
 // modal coordinates, Q_j = sum f dx u_jz(x): the excitation of whipping; the sections' height and velocity then include
 // the modes' deflection.
 
@@ -131,6 +137,7 @@ namespace coral
         std::vector<std::vector<double>> ma_;  // the added mass over rho at the heights of the section
         std::vector<double> m0_;               // and at its draught in still water (the hull at the body's initial position)
         double mass(size_t k, double h) const; // ma_ at the height h
+        double mean_draught(size_t k, double h) const;   // the area over the breadth, immersed to h
         std::vector<double> cr_;               // the half breadth at the water line at rest
         void exchange(const std::vector<double> &c, std::vector<double> &f) const;   // along the wetted sections (c > 0)
         double xl_ = 0.85, xg_ = 1.35;         // its length over the half breadth, and the loss at the ends (theory, above)

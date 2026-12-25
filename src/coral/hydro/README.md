@@ -184,8 +184,8 @@ response is 31 % larger than without.
 `hull_slam` (`coral_hull_slam.h`): per section of the hull (cut from the mesh: `stations` along x, `levels` heights) the
 rate of change of the added mass as it enters the water, with the water piled up on it,
 
-    f = K d(rho pi/2 c(z)^2)/dt V  (V > 0)  +  rho g (S(z) - S(h))  +  r (m(h) - m(h0)) dV/dt,
-    h = eta - z_keel,   V = D eta/Dt - w_section,
+    f = K d(rho pi/2 c(z)^2)/dt V  (V > 0)  +  rho g (S(z) - S(h))  +  r (m(h) - m(h0)) dV/dt  +  m(h0) (a(h) - a(h0)),
+    h = eta - z_keel,   V = dh/dt + u dh/dx,
 
 c the half breadth at the height above the keel (the widest so far), S the area below a height, z >= h the height of the
 water on the section, the larger of
@@ -208,6 +208,13 @@ the database's is taken off (a flat counter coming down would else be pushed up 
 immersed flare relieves the section when the entry slows down and pulls it when it is lifted out; the theory's value is r = 1,
 twelve bow and stern sections in 2D REEF3D CFD (validation/86, 94) give 0.4 (bow, entering), 0.65 (stern, entering), 0.75 (lifted out).
 
+V is that of the slab of water that runs along the hull at u, the water's velocity less the ship's, dh/dx the trim of the hull
+against the water: at the crest of a steep wave the water runs aft under a stern that is lifted, and is met there far slower than
+by dh/dt alone. A wedge that planes with the trim tau is one that falls at U sin(tau) cos(tau) (von Karman 1929). a(h) is the
+waves' vertical acceleration at the mean draught of the section as it is in the water, a(h0) as it is at rest, which the
+database's diffraction holds: less under a crest, more in a trough. Both vanish in small waves without speed; nothing is fitted.
+The water's velocity comes from the wave kinematics (`wave_kinematics::kinematics`).
+
 The water also goes along the hull, to the ends of the wetted length and from a part that enters to one that rises. The
 sections' force is exchanged between those in the water (the database's part between those in it at rest):
 
@@ -216,8 +223,8 @@ sections' force is exchanged between those in the water (the database's part bet
 c the half breadth at the water surface. Both numbers are from theory: a cylinder whose cross motion varies as cos kx, and
 the added mass of rectangular plates. A hull with one section is two-dimensional. It needs a database with the added mass at the draught (`hydro ...`)
 beside it; no keyword. Wall-sided
-sections at their draught get no force; a flat bottom (an impulse in this theory) none from V^2 either. The force acts upward
-at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
+sections at their draught get no force; a flat bottom (an impulse in this theory) none from V^2 either. The force acts across the
+hull (upward, turning with it: no moment about its axis when it rolls) at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
 whipping. The bending moment: `modal ... moment <name> <x> <EI>` (the modes' EI times curvature).
 
 Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19_flexible_wigley_speed):
@@ -229,11 +236,13 @@ Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19
 | the modes' force in waves of 1 and 2 mm: without `linear_fk`; with it | 16.66, 33.33 N (linear); 0.0035, 0.0142 N (second order) |
 | sections of a V-bottomed prism: keel, half breadth z/tan(beta) | 1e-16 |
 | wedge entering still water at 2 m/s, keel 0.2 m deep, against rho pi p^2 h V^2 L/tan^2 beta (p = 1 and pi/2) | 2e-16; none leaving or with the chine wet |
-| head waves at 3 m/s: V against the rate of h following the ship; its rate dV/dt | 3e-6 m/s; 8e-4 of the largest |
+| head waves at 3 m/s: V against the rate of h following the water; d2h/dt2 | 3e-6 m/s; 8e-4 m/s2 of 3.9 |
+| a wedge planing at 6 m/s with 0.05 rad of trim against its drop at U sin(tau) cos(tau), the ship or the frame moving | 6e-15 |
 | added mass of half ellipses against rho pi/2 b^2 | 5e-8 |
 | sections entering the water as in waves, against 2D REEF3D CFD: five of a cargo ship's bow (7 - 9 m/s, validation/86), six of a container ship's stern (2 - 12 m/s, validation/94): rms error of the force with the database's part, of the peak, mean | 0.17 and 0.14 (`pileup 1`: 0.25 and 0.19); peak 0.94 and 1.15 of CFD. A flat counter alone, all wet at once, gets four times the peak (one section, not a hull) |
-| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 109): moment amidships over the measured, sagging; hogging | 0.85 - 1.01; 0.90 - 0.99 (`pileup 1`: 0.84 - 1.03; 0.91 - 0.99) |
-| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.08 - 1.15, 1.15 - 1.22; 0.93 - 1.01, 0.88 - 0.92 (`pileup 1`: 1.07 - 1.16, 1.16 - 1.21; 0.91 - 1.01, 0.82 - 0.88) |
+| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 112): moment amidships over the measured, sagging; hogging | 0.80 - 0.98; 0.89 - 0.96 |
+| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.07 - 1.09, 1.00 - 1.02; 0.95 - 1.02, 0.90 - 0.95 (V by dh/dt alone: 1.08 - 1.15, 1.15 - 1.22; 0.93 - 1.01, 0.88 - 0.92) |
+| that ship in the steepest wave (10.5 %), 3D REEF3D CFD of the whole hull in the motion CORAL gives (validation/112; cells 2 m): sagging, hogging [N m, model] -587, 343 (measured -587, 323) | -590, 316 (V by dh/dt alone: -730, 290) |
 | the stern and the bow of that ship falling on the water as in the steepest wave, 3D REEF3D CFD (validation/104, 109; cells 0.5 m): peak and impulse with the database's part, counter 117 MN, 49 MNs; bow 100 MN, 119 MNs | counter 112 MN, 38 MNs, at the same time (`pileup 1`: 137, 45, 0.2 s late); bow 88 MN, 119 MNs (109, 158) |
 | wedge of 30 degrees entering at 100 m/s against 14.139 rho V^3 t; a trimmed flat bottom, breadth 2 m: the water ahead of the still water's line | 1e-4; 0.60 m (Savitsky 0.60 m) |
 | flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
