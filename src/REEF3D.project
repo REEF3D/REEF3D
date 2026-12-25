@@ -72,6 +72,7 @@
       </VirtualDirectory>
       <VirtualDirectory Name="CFD">
         <File Name="cfd_amr.h"/>
+        <File Name="cfd_amr_column.h"/>
         <File Name="cfd_amr_cpm.h"/>
         <File Name="cfd_amr_6dof.h"/>
         <File Name="amr_grid_lookup.h"/>
