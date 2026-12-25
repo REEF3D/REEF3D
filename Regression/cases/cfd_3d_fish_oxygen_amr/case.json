@@ -1,0 +1,24 @@
+{
+ "base": "cfd_3d_fish_oxygen",
+ "np": 2,
+ "steps": 30,
+ "ctrl_add": [
+  "F 40 0",
+  "G 1 1",
+  "G 7 1",
+  "G 15 0.65 1.1 0.2 0.8 0.05 0.35"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi",
+  "amr"
+ ],
+ "description": "cfd_3d_fish_oxygen (the oxygen that a few fish take, C 30) with a static refinement box (G 1 1, G 15, subcycling G 7 1) whose edge cuts through the uptake of two of the three fish: the refinement transports the concentration, and takes the oxygen on all grids with the kernel of the cells of level 0 (before Fish Swimming patch 0062 it took none).",
+ "covers": [
+  "cfd_amr::sc_source",
+  "concentration_io::add_source_patch"
+ ]
+}

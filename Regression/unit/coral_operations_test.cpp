@@ -374,10 +374,10 @@ static void shelter()
     check(e0 < 1.0e-9 && e1 < 1.0e-9 && k < 0.0, str("before the wake is there %.1e, after it (drag of the pipe in the lee %.2f) %.1e", e0, k, e1));
     // the water turns: at first no pipe in a wake, then the other one
     go(-0.5*d);
-    const double e2 = std::fabs(Fa() + 1.0) + std::fabs(Fb() + 1.0);
+    const double c2 = float_pipe::after_turn(0.5*d/D), e2 = std::fabs(Fa() + c2) + std::fabs(Fb() + c2);
     go(-4.0*d);
     const double e3 = std::fabs(Fa() + k) + std::fabs(Fb() + 1.0);
-    check(e2 < 1.0e-9 && e3 < 1.0e-9, str("after a turn: first both as single pipes %.1e, then the other one in the lee %.1e", e2, e3));
+    check(e2 < 1.0e-9 && e3 < 1.0e-9 && c2 > 1.5, str("after a turn: first both as single pipes with %.2f times the drag %.1e, then the other one in the lee %.1e", c2, e2, e3));
     // along the pipes and across the line between them: no shelter
     *u = Vec3(0.0, U, 0.0);
     c.m.initialize(t);
@@ -403,6 +403,15 @@ static void shelter()
     b->commit(c.m, t, 0.0);
     const double e = tangent_error(c.m, *b, t, all, 1.0e-6, 2);
     check(ok && std::fabs(k) > 0.0 && e < 1.0e-5, str("state restored, tangent %.1e", e));
+    // in the crest of a linear wave: drag alone, with the velocity a w (2 - e^(-k a)) at the height a
+    coral_case w;
+    w.msg_out = &quiet;
+    w.read_string("gravity 0 0 -9.81\nsection s EA 1e7 EIy 1e5 EIz 1e5 GJ 1e5 m 60 D 0.4\nmember a0 p1 0 0 1 p2 0 10 1 n 4 section s\nwaves regular H 2 T 6 direction 0\nfloat_pipe fa members a 1 D 0.4\n");
+    w.m.initialize(0.0);
+    const float_pipe *p = dynamic_cast<const float_pipe*>(load_of(w, "fa"));
+    const double om = 2.0*M_PI/6.0, uc = om*(2.0 - std::exp(-om*om/9.81)), F = 0.25*1025.0*D*L*uc*uc;
+    const double Fc = p->total(w.m, 0.0)(0);
+    check(std::fabs(Fc/F - 1.0) < 1.0e-6, str("in the crest of a wave %.1f N, by hand %.1f N", Fc, F));
 }
 
 static void ship()

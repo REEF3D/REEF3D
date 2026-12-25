@@ -55,11 +55,17 @@ int main()
     // gate: free, and drowned (momentum between the jet and the tailwater)
     CHECK(std::fabs(gate(5.0,0.0,0.0,1.0,0.61,1.0,1e20)-0.61*std::sqrt(2.0*g*(5.0-0.61)))<1e-2,"free gate");
     {
-        const double h1 = 5.0, h2 = 3.0, d = 0.61+0.39*std::pow(10.0/3.0,-7.0);
+        const double h1 = 5.0, h2 = 3.4, d = 0.61+0.39*std::pow(3.4,-7.0);
         const double q = gate(h1,h2,0.0,1.0,0.61,1.0,1e20);
         const double y = h1-q*q/(2.0*g*d*d);
         CHECK(std::fabs(0.5*y*y+q*q/(g*d)-0.5*h2*h2-q*q/(g*h2))<1e-9,"drowned gate, momentum");
         CHECK(y>d && y<h2,"drowned gate, depth %g",y);
+
+        // where the jet drowns: no jump (Newton iterates went from one side of it to the other and back)
+        double jump = 0.0;
+        for(double t=2.0; t<4.9; t+=1e-5)
+        jump = std::max(jump,std::fabs(gate(h1,t,0.0,1.0,0.61,1.0,1e20)-gate(h1,t+1e-5,0.0,1.0,0.61,1.0,1e20)));
+        CHECK(jump<1e-2,"drowning gate: a jump of %g",jump);
     }
     shape("gate",[](double a, double b){return gate(a,b,0.5,0.8,0.61,1.0,3.0);},0.0,4.5,1e-3);
     shape("deck",[](double a, double b){return deck(a,b,0.0,2.0,2.5,0.3,1.0);},2.01,4.0,1e-3);

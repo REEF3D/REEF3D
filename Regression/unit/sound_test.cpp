@@ -392,6 +392,75 @@ int main(int argc, char **argv)
         check(e<0.08/27.0 && d==0.0, "a sphere that moves through the cells at 1 m/s: the water 3 m ahead within "+S(1000.0*e,2)+" mm/s of the potential flow (24-34 mm/s); a restart: largest difference "+S(d,1)+" Pa");
     }
 
+    // 13. other shapes: a pipe (2D) in a tone, rigid and soft (the exact series of cylindrical waves), and a barge of 8 x 3 m
+    // with a draught of 1.5 m in the free surface, rigid, a tone behind it (a boundary element solution, Fish Swimming
+    // validation 60)
+    {
+        auto tri = [](sound_field::body &B, std::array<double,3> u, std::array<double,3> v, std::array<double,3> w)
+        {
+            for(const auto &q : {u,v,w}) B.tri.insert(B.tri.end(), q.begin(), q.end());
+        };
+        sound_field::body pipe, barge;
+        const int n = 96;
+        for(int i=0; i<n; ++i)
+        {
+            const double a = 2.0*pi*i/n, b = 2.0*pi*(i + 1)/n, R = 0.5;
+            const std::array<double,3> A{R*std::cos(a),-1,R*std::sin(a)}, B{R*std::cos(b),-1,R*std::sin(b)}, C{B[0],1,B[2]}, D{A[0],1,A[2]};
+            tri(pipe,A,C,B); tri(pipe,A,D,C);
+            tri(pipe,{0,-1,0},A,B); tri(pipe,{0,1,0},C,D);
+        }
+        auto quad = [&](std::array<double,3> o, std::array<double,3> a, std::array<double,3> b)
+        {
+            auto P = [&](double u, double v) {return std::array<double,3>{o[0]+u*a[0]+v*b[0],o[1]+u*a[1]+v*b[1],o[2]+u*a[2]+v*b[2]};};
+            tri(barge,P(0,0),P(1,0),P(1,1)); tri(barge,P(0,0),P(1,1),P(0,1));
+        };
+        quad({-4,-1.5,-1.5},{0,3,0},{8,0,0}); quad({-4,-1.5,0.5},{8,0,0},{0,3,0});
+        quad({-4,-1.5,-1.5},{8,0,0},{0,0,2}); quad({-4,1.5,-1.5},{0,0,2},{8,0,0});
+        quad({-4,-1.5,-1.5},{0,0,2},{0,3,0}); quad({4,-1.5,-1.5},{0,3,0},{0,0,2});
+
+        const std::vector<std::vector<std::array<double,3> > > at = {{{1.5,0,0}, {0,0,2}, {1.5,0,1.5}, {-1.5,0,1.5}, {3,0,-1}}, {{6,0,-1}, {6,0,-3}, {0,0,-2.5}, {0,3.5,-1.5}, {7,3,-2}}};
+        const std::vector<double> ex[3] = {{41.33, 63.44, 34.18, 73.92, 33.32}, {9.50, 68.78, 23.46, 55.45, 12.32}, {3.73, 9.01, 17.41, 7.72, 5.08}};
+        const char *what[3] = {"a rigid pipe (2D) in a 600 Hz tone, 20 cells across", "a soft pipe (2D) in a 600 Hz tone", "a barge afloat in a 200 Hz tone, 6 cells of draught"};
+        for(int c=0; c<3; ++c)
+        {
+            sound_field::setup G = (c<2) ? box(-5,5,-0.5,0.5,-4,4,0.05) : box(-11,10,-6,6,-8,0,0.25);
+            G.twoD = (c<2);
+            G.surf = (c==2);
+            G.zs = 0.0;
+            const double f = (c<2) ? 600.0 : 200.0;
+            sound_field F(W, G, {c<2 ? tone(-3,0,0,f,100.0,1.0e9) : tone(-9,0,-3,f,100.0,1.0e9)});
+            const auto &X = at[c<2 ? 0 : 1];
+            std::vector<int> id;
+            for(const auto &x : X) id.push_back(F.add_probe(x[0],x[1],x[2]));
+            std::vector<double> cs(X.size()), sn(X.size());
+            int nb = 0;
+            const int m = 20, n0 = (c<2) ? 14 : 8, n1 = (c<2) ? 18 : 11;
+            for(int q=0; q<n1*m; ++q)
+            {
+                F.set_bodies({c<2 ? pipe : barge}, c==1 ? 2 : 1);
+                F.advance(q/(m*f), (q + 1)/(m*f));
+                if(q>=n0*m)
+                for(size_t b=0; b<X.size(); ++b)
+                for(const smp &u : F.trace(id[b]))
+                {
+                    cs[b] += u.p*std::cos(2.0*pi*f*u.t);
+                    sn[b] += u.p*std::sin(2.0*pi*f*u.t);
+                    nb += (b==0);
+                }
+            }
+            double e = 0.0, big = 0.0;
+            std::string w;
+            for(size_t b=0; b<X.size(); ++b)
+            {
+                const double p = 2.0*std::hypot(cs[b],sn[b])/nb;
+                e = std::max(e, std::fabs(p - ex[c][b]));
+                big = std::max(big, ex[c][b]);
+                w += " " + S(p,1) + " (" + S(ex[c][b],1) + ")";
+            }
+            check(e<0.03*big, std::string(what[c]) + ":" + w + " Pa");
+        }
+    }
+
     if(rk==0) std::cout<<npass<<" passed, "<<nfail<<" failed"<<std::endl;
     MPI_Finalize();
     return nfail>0;

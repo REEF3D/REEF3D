@@ -1,0 +1,17 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "quick"
+ ],
+ "description": "TENO5 in waves and WENO-Z at fronts (A 527 3): a block of water of 1.2 x 1.1 m, 0.4 m high, falls into a basin with 0.1 m of water; bores in x and y, reflections, all shares between 0 and 1.",
+ "covers": [
+  "nhflow_reconstruct_weno::front_share",
+  "weno_blend in reconstruct_3D_x, reconstruct_3D_y",
+  "the second pass with TENO5 in reconstruct_2D_x, reconstruct_2D_y"
+ ]
+}

@@ -7,7 +7,8 @@
 // (coral_passing_ship): sources and sinks, the two-dimensional far field, walls, accelerations against time differences, the
 // slender-body theory of Wang (1975) in deep water; the long-wave loads (coral_hull_flow) against the panel solver's
 // excitation; a hull beside a quay (coral_panel_quay): the radiated energy against Haskind's relation, the wall far away
-// from the body; the input keywords.
+// from the body; the weights of hull_flow beside a quay (coral_panel_hull_quay): reciprocity, open water, an independent
+// solution; the input keywords.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -22,6 +23,7 @@
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/io/coral_input.h"
+#include"coral/panel/coral_panel_hull_quay.h"
 #include"coral/panel/coral_panel_quay.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/structure/coral_fender.h"
@@ -514,6 +516,39 @@ static void test_quay()
     check(threw, "a quay through the hull is refused");
 }
 
+static void test_hull_quay()
+{
+    std::cout<<"hull_flow beside a quay"<<std::endl;
+    panel_mesh pm;
+    pm.append(panel_mesh::box(100.0, 24.0, 10.0, 20, 8, 4), 0);
+    std::vector<double> x;
+    for(int i=0; i<20; ++i) x.push_back(-47.5 + 5.0*i);
+    auto sum = [](const std::vector<double> &v) {double s = 0.0; for(double q : v) s += q; return s;};
+    const quay_weights q = hull_beside_quay(pm, 15.0, -14.0, x, 5.0);
+    // the same box, depth and quay in CORAL/validation/110 (tools/panch.c): A11, A22, A66 and the sway of the water at rest at the quay
+    check(std::fabs(q.A[0]/9206.73 - 1.0) < 1.0e-3 && std::fabs(q.A[1]/66354.4 - 1.0) < 1.0e-3 && std::fabs(q.A[2]/3.4497e7 - 1.0) < 1.0e-3
+          && std::fabs(sum(q.v[1])/23771.6 - 1.0) < 2.0e-3,
+          fmt("2 m off the quay: water at rest there meets %.3f of the sway added mass of %.0f m3", sum(q.v[1])/q.A[1], q.A[1]));
+    // surge: the flow along the ship meets her own added mass; the quay on the other side: the mirror image
+    const quay_weights m = hull_beside_quay(pm, 15.0, 14.0, x, 5.0);
+    double e = std::fabs(sum(q.u[0])/q.A[0] - 1.0), a = 0.0;
+    for(int i=0; i<20; ++i)
+    {
+        e = std::max({e, std::fabs(m.v[1][i] - q.v[1][i])/q.A[1], std::fabs(m.u[1][i] + q.u[1][i])/q.A[1]});
+        a = std::max(a, std::fabs(q.u[1][i])/q.A[1]);
+    }
+    check(e < 1.0e-6 && a > 0.01, fmt("surge and the mirrored quay (%.1e); the flow along the ship takes part in the sway", e));
+    // the quay far away: open water
+    const quay_weights o = hull_beside_quay(pm, 15.0, -4000.0, x, 5.0);
+    double c = 0.0;
+    for(int i=0; i<20; ++i) c = std::max({c, std::fabs(o.u[1][i])/o.A[1], std::fabs(o.u[2][i] - o.u[2][19-i])/o.A[2]});
+    check(std::fabs(sum(o.v[1])/o.A[1] - 1.0) < 1.0e-3 && c < 1.0e-3, fmt("far from the quay all of the sway added mass (%.4f), no share of the surge (%.1e)", sum(o.v[1])/o.A[1], c));
+    bool threw = false;
+    try {hull_beside_quay(pm, 15.0, -11.0, x, 5.0);}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "a quay inside of the ship is refused");
+}
+
 static void test_input()
 {
     std::cout<<"input"<<std::endl;
@@ -878,6 +913,7 @@ int main()
     test_hull_flow();
     test_memory();
     test_quay();
+    test_hull_quay();
     test_input();
     std::cout<<(nfail==0 ? "all passed" : "FAILED: " + std::to_string(nfail))<<std::endl;
     return nfail==0 ? 0 : 1;

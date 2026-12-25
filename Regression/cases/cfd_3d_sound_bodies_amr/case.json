@@ -1,0 +1,25 @@
+{
+ "base": "cfd_3d_sound_bodies",
+ "np": 2,
+ "steps": 12,
+ "ctrl_set": {
+  "N 40": "3"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 2 2",
+  "G 12 0.2"
+ ],
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "sound",
+  "mpi",
+  "amr"
+ ],
+ "description": "cfd_3d_sound_bodies with the mesh refinement around the sphere (one level): the body, its motion and the free surface in the sound come from the triangles and from level 0.",
+ "covers": [
+  "sound_cfd::bodies, geometry with CFD mesh refinement"
+ ]
+}

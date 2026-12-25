@@ -1,0 +1,12 @@
+{
+ "description": "nhflow_3d_dam_blend on 2 ranks: the share of WENO-Z (cells around a front) crosses the rank boundary; bitwise the result of one rank.",
+ "np": 2,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "mpi",
+  "quick"
+ ],
+ "base": "nhflow_3d_dam_blend"
+}

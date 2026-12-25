@@ -1,0 +1,18 @@
+# as sflow_2d_coral_berth, the water at rest at the quay (hull_flow ... quay 0)
+# Architect: Hans Bihs
+rho 1000
+time dt 0.02 end 1
+output dt 0.02 file berth.dat
+statistics berth_stats.dat
+fluid_kinematics
+fluid_coupling origin 6.0 0.0 0.4
+body ship mass 82.5 inertia 1.2 15 15 cog 0 0.45 0
+hydro h panel box 1.5 0.5 0.11 10 4 2 at 0 0.45 0 frequencies 0.5 8 6 depth 0.4 quay 0 bodies ship no_excitation
+hull_flow flow body ship length 1.5 beam 0.5 draft 0.11 cb 1 stations 12 hydro h memory 6 quay 0
+hawser head a ship 0.7 0.3 0.1 b ground 1.0 -0.05 0.1 EA 2000 MBL 60 tail 0.1 tail_EA 300 pretension 2 brake 36 c 5
+hawser spring_f a ship 0.5 0.2 0.1 b ground 0.0 -0.05 0.1 EA 2000 pretension 2 c 5
+hawser spring_a a ship -0.5 0.2 0.1 b ground 0.0 -0.05 0.1 EA 2000 pretension 2 c 5
+hawser stern a ship -0.7 0.3 0.1 b ground -1.0 -0.05 0.1 EA 2000 constant_tension 2 band 0.1 winch_speed 0.02 0.05 c 5
+fender f1 at 0.4 0 0.05 direction 0 1 0 height 0.2 ship ship cone 40 loss 0.2 friction 0.2
+fender f2 at -0.4 0 0.05 direction 0 1 0 height 0.2 ship ship cone 40 loss 0.2 friction 0.2
+shape ship stl berth_ship.stl at 0 0.45 0

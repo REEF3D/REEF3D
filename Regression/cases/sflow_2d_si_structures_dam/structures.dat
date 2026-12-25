@@ -1,0 +1,17 @@
+# a dam across a river with banks, the ends of its line on dry ground
+gate g1
+  line 200 40 200 60
+  sill 0.0
+  opening gate.dat
+  width 18
+  top 2.8
+end
+weir dam
+  line 200 -5 200 105
+  crest 3.0
+end
+pump turbine                   # stops after 200 s
+  from 180 35
+  to 220 35
+  capacity turbine.dat
+end

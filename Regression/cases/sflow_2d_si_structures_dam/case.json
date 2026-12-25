@@ -1,0 +1,24 @@
+{
+ "description": "SFLOW semi-implicit with hydraulic structures (A 238 1): a dam in a river with banks, the ends of its line on dry ground (the wetting and drying iteration stays short there), a gate and a turbine with their openings and discharge from files (pump: capacity file).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "structures.dat",
+  "geo.dat",
+  "gate.dat",
+  "turbine.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures"
+ ],
+ "covers": [
+  "sflow_structures: gate opening and pump capacity from a file, line ends on dry cells",
+  "sflow_momentum_SI::eta_iterate"
+ ],
+ "architect": "Hans Bihs"
+}
