@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"diffusion.h"
 #include"ioflow.h"
 #include"convection.h"
+#include"turb_single.h"
 
 komega_IM1::komega_IM1(lexer* p, fdm* a, ghostcell *pgc) : komega_func(p,a,pgc),kn(p),en(p)
 {
@@ -54,8 +55,11 @@ void komega_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,s
 	timesource(p,a,kn);
     bckomega_start(a,p,kin,eps,gcval_kin);
     bckin_matrix(a,p,kin,eps);
+    turb_single_rows(p,a,kin);   // F 41: the air takes no part in the model
 	psolv->start(p,a,pgc,kin,a->rhsvec,4);
-    if(p->T45==1)   // buoyancy sink: keep k >= 0 also against the explicit convection
+    // buoyancy sink (T 45): keep k >= 0 also against the explicit convection; the single phase (F 41) against
+    // the undershoots of the WENO convection (T 12 5)
+    if(p->T45==1 || turb_single(p))
     LOOP
     kin(i,j,k) = MAX(kin(i,j,k),0.0);
 	pgc->start4(p,kin,gcval_kin);
@@ -74,7 +78,21 @@ void komega_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,s
 	timesource(p,a,en);
     bckomega_start(a,p,kin,eps,gcval_eps);
     bcomega_matrix(a,p,kin,eps);
+    turb_single_rows(p,a,eps);
 	psolv->start(p,a,pgc,eps,a->rhsvec,4);
+
+    // the single phase (F 41): omega > 0. The WENO convection (T 12 5) can undershoot next to the large values at a wall. Below 0
+    // omega had no destruction, and nu_t0 = 0 no diffusion: omega ran off to -1e13 and k, without
+    // dissipation, to 1e9 m2/s2 (the weir with subcycling, validation CFD AMR speed/35). Such a cell takes
+    // the value its own destruction leaves of that of the last step
+    if(turb_single(p))
+    LOOP
+    if(eps(i,j,k)<=0.0)
+    {
+    const double e0 = MAX(en(i,j,k),0.0);
+    eps(i,j,k) = e0/(1.0 + kw_beta*e0*p->dt);
+    }
+
 	epsfsf(p,a,pgc,pflow);
 	pgc->start4(p,eps,gcval_eps);
     pgc->solid_forcing_lsm(p,a,eps);
@@ -86,6 +104,11 @@ void komega_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,s
 	eddyvisc(p,a,pgc,pvrans);
     pflow->turb_relax(p,a,pgc,a->eddyv);
 	pgc->start4(p,a->eddyv,24);
+
+    // F 41: from the water into the air (no flux of turbulence through the free surface)
+    turb_single_extend(p,a,pgc,{&kin},gcval_kin);
+    turb_single_extend(p,a,pgc,{&eps},gcval_eps);
+    turb_single_extend(p,a,pgc,{&eddyv0,&a->eddyv});
 }
 
 void komega_IM1::ktimesave(lexer *p, fdm* a, ghostcell *pgc)

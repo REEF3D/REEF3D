@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"diffusion.h"
 #include"ioflow.h"
 #include"convection.h"
+#include"turb_single.h"
 
 kepsilon_IM1::kepsilon_IM1(lexer* p, fdm* a, ghostcell *pgc) : kepsilon_func(p,a,pgc),kn(p),en(p)
 {
@@ -54,8 +55,11 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 	timesource(p,a,kn);
     bckeps_start(a,p,kin,eps,gcval_kin);
     bckin_matrix(a,p,kin,eps);
+    turb_single_rows(p,a,kin);   // F 41: the air takes no part in the model
 	psolv->start(p,a,pgc,kin,a->rhsvec,4);
-    if(p->T45==1)   // buoyancy sink: keep k >= 0 also against the explicit convection
+    // buoyancy sink (T 45): keep k >= 0 also against the explicit convection; the single phase (F 41) against
+    // the undershoots of the WENO convection (T 12 5)
+    if(p->T45==1 || turb_single(p))
     LOOP
     kin(i,j,k) = MAX(kin(i,j,k),0.0);
 	pgc->start4(p,kin,gcval_kin);
@@ -74,7 +78,19 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 	timesource(p,a,en);
 	bckeps_start(a,p,kin,eps,gcval_eps);   // wall-function epsilon must act on M/rhs before the solve
     bceps_matrix(a,p,kin,eps);
+    turb_single_rows(p,a,eps);
 	psolv->start(p,a,pgc,eps,a->rhsvec,4);
+
+    // the single phase (F 41): epsilon > 0, as omega in komega_IM1: a cell below 0 takes the value its own destruction leaves of
+    // that of the last step
+    if(turb_single(p))
+    LOOP
+    if(eps(i,j,k)<=0.0)
+    {
+    const double e0 = MAX(en(i,j,k),0.0);
+    eps(i,j,k) = e0/(1.0 + ke_c_2e*e0/MAX(kn(i,j,k),1.0e-10)*p->dt);
+    }
+
 	epsfsf(p,a,pgc,pflow);
 	pgc->start4(p,eps,gcval_eps);
     pgc->solid_forcing_lsm(p,a,eps);
@@ -86,6 +102,11 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 	eddyvisc(a,p,pgc,pvrans);
     pflow->turb_relax(p,a,pgc,a->eddyv);
 	pgc->start4(p,a->eddyv,24);
+
+    // F 41: from the water into the air (no flux of turbulence through the free surface)
+    turb_single_extend(p,a,pgc,{&kin},gcval_kin);
+    turb_single_extend(p,a,pgc,{&eps},gcval_eps);
+    turb_single_extend(p,a,pgc,{&a->eddyv});
 }
 
 void kepsilon_IM1::ktimesave(lexer *p, fdm* a, ghostcell *pgc)
