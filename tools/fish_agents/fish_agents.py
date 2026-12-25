@@ -37,6 +37,7 @@
 #    "brain": {"U_des": 0.5, "b_max": 1.0, "D": 1.5, "s0": 0.5, "k_turn": 1.3, "tau_u": 0.8, "tau_d": 0.8,
 #              "n_u": 0.0, "n_d": 0.0, "s_sd": 0.0, "tau_c": 0.0, "C_d": 0.0},   (C_d: X 209, the drag law of the glide)
 #    "flow": {"type": "uniform", "u": [0.2, 0.0]}  or  {"type": "reef3d", "run": "<dir>", "t0": 20, "t1": 40},
+#          with "depth": z a horizontal plane of a 3D run: the fish swim in it at the height z, x and z here are its x and y
 #    "scent": {"c_th": 0.05} (with the scent C of a "reef3d" flow, C 10 and scent_sources.dat, or "plume": [x, z, c0,
 #              s0, D]: a steady plume along the uniform current from (x, z), c0 at its middle there, its variance s0^2 + 2 D t):
 #              the fish have a nose (X 212): two nostrils 0.06 L to both sides ahead of the snout; "target" is then optional
@@ -104,9 +105,10 @@ def read_vtu(path, scalar=None):
 
 
 class Reef3dFlow:
-    """the x-z velocity of a 2D REEF3D run on its grid, outputs between t0 and t1, looped in time"""
+    """the x-z velocity of a 2D REEF3D run on its grid, outputs between t0 and t1, looped in time; with depth: the x-y
+    velocity (and the scent) of a 3D run in the plane z = depth, for fish that hold their depth"""
 
-    def __init__(self, run, t0=None, t1=None, scent=False):
+    def __init__(self, run, t0=None, t1=None, scent=False, depth=None):
         files = sorted(glob.glob(os.path.join(run, "REEF3D_CFD_VTU", "REEF3D-CFD-*.vtu")))
         byk = {}
         for f in files:
@@ -125,6 +127,19 @@ class Reef3dFlow:
             if (t0 is not None and tk < t0 - 1e-9) or (t1 is not None and tk > t1 + 1e-9):
                 continue
             P = np.vstack(P); V = np.vstack(V)
+            if depth is not None:                                  # between the layers of points below and above
+                za = np.unique(np.round(P[:, 2], 5)); k0 = int(np.clip(np.searchsorted(za, depth) - 1, 0, len(za) - 2))
+                w = float(np.clip((depth - za[k0]) / (za[k0 + 1] - za[k0]), 0, 1)); lay = []
+                Q = [np.concatenate(Q)] if scent else [np.zeros(len(P))]
+                for kk in (k0, k0 + 1):
+                    m = np.abs(P[:, 2] - za[kk]) < 2e-5
+                    o = np.lexsort((np.round(P[m, 0], 5), np.round(P[m, 1], 5)))
+                    q = np.column_stack((P[m], V[m], Q[0][m]))[o]
+                    keep = np.r_[True, np.abs(np.diff(q[:, :2], axis=0)).max(1) > 2e-5]    # (points on two ranks)
+                    lay.append(q[keep])
+                q = (1 - w) * lay[0] + w * lay[1]
+                P = np.column_stack((q[:, 0], np.zeros(len(q)), q[:, 1])); V = np.column_stack((q[:, 3], q[:, 5], q[:, 4]))
+                Q = [q[:, 6]]
             m = np.abs(P[:, 1] - P[:, 1].min()) < 1e-9
             P, V = P[m], V[m]
             xs = np.unique(np.round(P[:, 0], 7)); zs = np.unique(np.round(P[:, 2], 7))
@@ -358,7 +373,7 @@ def run(case):
     blk = [list(b) for b in case.get("blocks", [])]
     fl = case.get("flow", {"type": "uniform", "u": [0.0, 0.0]})
     sn = case.get("scent")
-    flow = UniformFlow(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow(fl["run"], fl.get("t0"), fl.get("t1"), sn is not None and "plume" not in sn)
+    flow = UniformFlow(fl["u"]) if fl["type"] == "uniform" else Reef3dFlow(fl["run"], fl.get("t0"), fl.get("t1"), sn is not None and "plume" not in sn, fl.get("depth"))
     scent = None if sn is None else (Plume(sn["plume"], fl["u"]) if "plume" in sn else flow.scent)
     gl = case.get("goal_line")
     t_start = case.get("t_start", max(1.0, 0.5 / f0))                # the brain starts at the end of the ramp (1 s)

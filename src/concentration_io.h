@@ -75,9 +75,14 @@ public:
     struct held {double b[6], c;};
     vector<held> S_hold;
     double source_factor(double);
+    void source_boxes(lexer*, field &solid, field &C0, field &L, double f, double dt);
     void source_spread(lexer*, field4&, const vector<double>&);
     void source_ini(lexer*, ghostcell*);
     void add_source(lexer*, fdm*);
+    // the same into L, with the concentration C0 at the start of the step and the time step dt: for the mesh refinement
+    // (cfd_amr_scalar.cpp), on level 0 and, from the points, on a patch whose cells are r times finer than those of level 0
+    void add_source(lexer*, field &solid, field &C0, field &L, double dt);
+    void add_source_patch(lexer*, field &solid, field &C0, field &L, double dt, double t, double r);
 
     static field4 *scent;           // the concentration, for the noses of the fish (X 212)
 

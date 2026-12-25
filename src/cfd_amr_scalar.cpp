@@ -391,6 +391,19 @@ void cfd_amr::sc_update(int g, int s, double dt)
     }
 }
 
+// the sources of the concentration on grid g: the oxygen that fish take (C 30) or a scent (scent_sources.dat), which
+// concentration_RK3 adds without the refinement; the object of level 0 has read them
+void cfd_amr::sc_source(int g, double dt)
+{
+    if(scal!=2)
+    return;
+    concentration_io *c = static_cast<concentration_io*>(pconc0);
+    if(g<0)
+    c->add_source(p0,a0->solid,*SG(g).s0,*SG(g).L,dt);
+    else
+    c->add_source_patch(glex(g),gfd(g)->solid,*SG(g).s0,*SG(g).L,dt,p0->simtime,double(1<<glevel(g)));
+}
+
 // boundary values of the scalar of grid g (the code of heat_RK3 / concentration_RK3, 80; the
 // concentration zero in the air as bc_concentration)
 void cfd_amr::sc_bc(int g)
@@ -549,6 +562,7 @@ void cfd_amr::sc_step_comp()
         for(int g=-1; g<ng; ++g)
         {
             sc_flux(g);
+            sc_source(g,dt);
             const int lg = glevel(g);
             sc_record(g,sc_w[s]*dt,true,lg+1);
             sc_record(g,sc_w[s]*dt,false,lg);
@@ -615,6 +629,7 @@ void cfd_amr::sc_step_level(int l, double dt, double th0)
         for(int g : grids)
         {
             sc_flux(g);
+            sc_source(g,dt);
             sc_record(g,sc_w[s]*dt,true,l+1);
             sc_record(g,sc_w[s]*dt,false,l);
         }

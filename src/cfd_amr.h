@@ -787,6 +787,7 @@ private:
     void sc_kappa(int g);
     void sc_save(int g);
     void sc_flux(int g);
+    void sc_source(int g, double dt);
     void sc_record(int g, double w, bool coarse, int lfine);
     void sc_record_diff(int g, double w, bool coarse, int lfine);
     void sc_update(int g, int s, double dt);
