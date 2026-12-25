@@ -42,6 +42,14 @@ Architect: Hans Bihs
 // On wall-sided sections at their
 // draught the force vanishes (dc/dz = 0), on a flared bow it is the flare slamming force. A flat bottom (c jumping to
 // its breadth at the keel) gives an impulse in this theory, which is not modelled: no force from it.
+// The sections are not alone: the water also goes along the hull, to the ends of the wetted length and from a part that
+// enters to one that rises. The force of the sections f is therefore exchanged between them (set_.exchange),
+//   q - d/dx(l^2 dq/dx) = f,   l = 0.85 c,   l dq/dn = -1.35 q at the ends of the wetted length,
+// c the half breadth at the water surface, over the sections that are in the water (the database's part, which is taken
+// off, over those at rest). Both numbers are from theory, not fitted: 0.85 from a cylinder whose cross motion varies as
+// cos kx (exact: K1(kc)/(kc (K0(kc) + K1(kc)/kc)), 0.59 at kc = 1), 1.35 from the added mass of rectangular plates (0.58, 0.76,
+// 0.83 of the strips' at length/breadth 1, 2, 3). 3D REEF3D CFD of a container ship's stern that falls on the water gives
+// 0.32 - 0.42 of the impulse of its sections in 2D CFD, the exchange 0.32 - 0.40 (its peak is 1.4 - 1.5 times too high).
 // The force acts upward at the keel point of each section on the body; with generalized modes (set_modes) also on the
 // modal coordinates, Q_j = sum f dx u_jz(x): the excitation of whipping; the sections' height and velocity then include
 // the modes' deflection.
@@ -65,6 +73,7 @@ namespace coral
         double speed = 0.0;           // the frame moves with the ship at U along +x
         double pileup = 1.0;          // 1: von Karman, pi/2: Wagner (wedge)
         double dt = 1.0e-3;           // the step of the central difference for D eta/Dt [s]
+        bool exchange = true;         // the exchange of the water along the hull; false: strips
     };
 
     struct slam_section
@@ -111,6 +120,9 @@ namespace coral
         std::vector<std::vector<double>> ma_;  // the added mass over rho at the heights of the section
         std::vector<double> m0_;               // and at its draught in still water (the hull at the body's initial position)
         double mass(size_t k, double h) const; // ma_ at the height h
+        std::vector<double> cr_;               // the half breadth at the water line at rest
+        void exchange(const std::vector<double> &c, std::vector<double> &f) const;   // along the wetted sections (c > 0)
+        double xl_ = 0.85, xg_ = 1.35;         // its length over the half breadth, and the loss at the ends (theory, above)
         double d2_ = 1.0e-3;                   // the step of the second difference for the rate of V [s]
         double pull_ = 0.7;                    // the part of the added mass' force below the draught (from CFD, above)
         std::shared_ptr<const wave_kinematics> w_;

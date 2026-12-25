@@ -188,7 +188,15 @@ C the coefficient of the Lewis form with the breadth, depth and area of the imme
 cargo ship). Above the draught r = 1: a section in the air has no added mass, and the database's is taken off (a flat
 counter coming down would else be pushed up before it touches the water). Below it r = 0.7: the immersed flare relieves
 the section when the entry slows down and pulls it when it is lifted out; the theory's value is r = 1, twelve bow
-and stern sections in 2D REEF3D CFD (validation/86 and 94) give 0.6 (bow, entering) to 0.75 (stern, lifted out). It needs a database with the added mass at the draught (`hydro ...`)
+and stern sections in 2D REEF3D CFD (validation/86 and 94) give 0.6 (bow, entering) to 0.75 (stern, lifted out).
+
+The water also goes along the hull, to the ends of the wetted length and from a part that enters to one that rises. The
+sections' force is exchanged between those in the water (the database's part between those in it at rest):
+
+    q - d/dx(l^2 dq/dx) = f,   l = 0.85 c;   l dq/dn = -1.35 q at the ends of the wetted length,
+
+c the half breadth at the water surface. Both numbers are from theory: a cylinder whose cross motion varies as cos kx, and
+the added mass of rectangular plates. A hull with one section is two-dimensional. It needs a database with the added mass at the draught (`hydro ...`)
 beside it; no keyword. Wall-sided
 sections at their draught get no force; a flat bottom (an impulse in this theory) none from V^2 either. The force acts upward
 at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
@@ -206,15 +214,16 @@ Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19
 | head waves at 3 m/s: V against the rate of h following the ship; its rate dV/dt | 3e-6 m/s; 8e-4 of the largest |
 | added mass of half ellipses against rho pi/2 b^2 | 5e-8 |
 | sections entering the water as in waves, against 2D REEF3D CFD: five of a cargo ship's bow (7 - 9 m/s, validation/86), seven of a container ship's stern (2 - 12 m/s, validation/94): impulse of the force with the database's part, mean | 1.01 and 1.10 of CFD (relief only while entering and never a pull: 1.36 and 1.69); peak 1.06 and 1.04, single sections 0.7 - 1.3; with `wagner` more than 3 at the bow |
-| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 94): moment amidships over the measured, sagging; hogging | 0.93 - 1.13; 0.92 - 1.03 |
-| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.13 - 1.27, 1.33 - 1.42; 0.92 - 1.02, 0.82 - 0.89 |
+| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 94): moment amidships over the measured, sagging; hogging | 0.84 - 1.03; 0.91 - 0.99 (sections as strips: 0.93 - 1.13; 0.92 - 1.03) |
+| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.07 - 1.16, 1.16 - 1.21 (strips: 1.13 - 1.27, 1.33 - 1.42); 0.91 - 1.01, 0.82 - 0.88 |
+| the stern of that ship falling on the water as in the steepest wave, 3D REEF3D CFD (validation/104): impulse on the counter, 43 - 56 MNs (two grids, two lengths of the body) | sections of 2D CFD as strips 132 - 134; with the exchange 42 - 53; the peak then 1.4 - 1.5 times that of the 3D CFD (strips 2.3 - 2.6) |
 | flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
 | a = 0.02 m: sagging moment; second harmonic of the mode (2 w_e near its wet frequency) | 1.56 of the linear one; 39 % of the first |
 | a = 0.04 m (the bow leaves the water): slamming force; the mode's vibration above 3 w_e with and without it | 62 N per impact (weight 763 N); rms 5.1 against 2.3 N m per metre |
 
 Cost: `fk` with modes on 9838 triangles 0.03 s per step (four Newton iterations). The momentum theory
-is the simplest of the slamming models: no pressure distribution, no 3-D or forward-speed correction. In very steep
-waves, where a flat counter falls through the air on the water, the sagging is still too high (table).
+is the simplest of the slamming models: no pressure distribution, no forward-speed correction. In very steep
+waves the sagging of the container ship is still 16 to 21 % too high (table).
 
 ## Body-nonlinear Froude-Krylov (`fk`)
 

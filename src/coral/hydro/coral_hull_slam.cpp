@@ -73,6 +73,9 @@ hull_slam::hull_slam(const model &m, int body, const std::vector<slam_section> &
         for(double z : q.z) a.push_back(q.added_mass(z));
         ma_.push_back(a);
         m0_.push_back(mass(ma_.size() - 1, -q.zk));
+        double c, dc;
+        q.breadth(-q.zk, c, dc);
+        cr_.push_back(c);
         draught = std::max(draught, -q.zk);
     }
     if(!(set_.pileup > 0.0) || !(set_.dt > 0.0)) throw std::runtime_error("coral::hull_slam: pileup and dt must be positive");
@@ -88,6 +91,41 @@ double hull_slam::mass(size_t k, double h) const
     if(h >= z.back()) return a.back();
     const size_t i = std::upper_bound(z.begin(), z.end(), h) - z.begin();
     return a[i-1] + (a[i] - a[i-1])*(h - z[i-1])/(z[i] - z[i-1]);
+}
+
+void hull_slam::exchange(const std::vector<double> &c, std::vector<double> &f) const
+{
+    const size_t n = f.size();
+    if(n < 2) return;                                        // one section: two-dimensional
+    std::vector<double> b(n), r(n);
+    for(size_t i=0; i<n;)
+    {
+        if(!(c[i] > 0.0)) {++i; continue;}                   // dry: as it is
+        // the wetted sections i .. j-1 next to each other
+        size_t j = i + 1;
+        while(j < n && c[j] > 0.0 && std::fabs(sec_[j].y - sec_[j-1].y) < 1.0e-6
+              && std::fabs(sec_[j].x - sec_[j-1].x) < 0.75*(sec_[j].dx + sec_[j-1].dx)) ++j;
+        // between two sections l^2 dq/dx, out of the end sections G q/l l^2
+        auto end = [&](size_t k) {const double l = xl_*c[k]; return 1.0/(0.5*sec_[k].dx/(l*l) + 1.0/(xg_*l));};
+        double left = end(i);
+        for(size_t k=i; k<j; ++k)
+        {
+            double right;
+            if(k + 1 < j)
+            {
+                const double l0 = xl_*c[k], l1 = xl_*c[k+1];
+                right = 0.5*(l0*l0 + l1*l1)/std::fabs(sec_[k+1].x - sec_[k].x);
+            }
+            else right = end(k);
+            const double dx = sec_[k].dx, d = 1.0 + (left + right)/dx, lo = k > i ? -left/dx : 0.0;
+            const double p = k > i ? d - lo*b[k-1] : d;
+            b[k] = k + 1 < j ? -right/dx/p : 0.0;
+            r[k] = (f[k] - (k > i ? lo*r[k-1] : 0.0))/p;
+            left = right;
+        }
+        for(size_t k=j; k-->i;) f[k] = r[k] - (k + 1 < j ? b[k]*f[k+1] : 0.0);
+        i = j;
+    }
 }
 
 std::vector<slam_section> hull_slam::sections(const std::vector<std::array<Vec3,3>> &tri, int nx, int nz)
@@ -159,7 +197,7 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
 {
     const rigid_body &b = m.body(b_);
     const size_t n = sec_.size();
-    std::vector<double> f(n, 0.0);
+    std::vector<double> f(n, 0.0), g(n, 0.0), c(n, 0.0);     // the sections': of the water they are in, of the database, half breadth
     if(hh) hh->assign(n, 0.0);
     if(VV) VV->assign(n, 0.0);
     if(AA) AA->assign(n, 0.0);
@@ -182,9 +220,9 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
         double fv = 0.0;
         if(V > 0.0 && h > 0.0)
         {
-            double c, dc;
-            sec_[k].breadth(set_.pileup*h, c, dc);
-            fv = set_.rho*3.141592653589793*c*dc*set_.pileup*V*V;
+            double cp, dc;
+            sec_[k].breadth(set_.pileup*h, cp, dc);
+            fv = set_.rho*3.141592653589793*cp*dc*set_.pileup*V*V;
         }
         // the rate of V: the wave's, following the ship, less the section's acceleration
         double dV = -b.point_acceleration(s_[k])(2);
@@ -197,8 +235,14 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
         if(AA) (*AA)[k] = dV;
         // the added mass over that at the draught, which the database holds; above the draught (and in the air) all of
         // the database's that is not there is taken off, below it the pull that sections in CFD show
-        f[k] = fv + (h < -sec_[k].zk ? 1.0 : pull_)*set_.rho*(mass(k, h) - m0_[k])*dV;
+        const double r = (h < -sec_[k].zk ? 1.0 : pull_)*set_.rho*dV;
+        f[k] = fv + r*mass(k, h);
+        g[k] = r*m0_[k];
+        double dc;
+        sec_[k].breadth(h, c[k], dc);
     }
+    if(set_.exchange) {exchange(c, f); exchange(cr_, g);}
+    for(size_t k=0; k<n; ++k) f[k] -= g[k];
     return f;
 }
 
