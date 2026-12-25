@@ -1012,7 +1012,12 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     // g H_f (eta_R - eta_L) is a difference of g h^2/2 over a flat bed and the momentum is conserved across a bore; with
     // the upwind face depth of face_depth the bore of a dam break runs ahead and the plateau behind it sinks. Shoreline
     // faces keep the depth of face_depth (wetting and drying), and so do the open boundary faces (bc_setup: the ghost
-    // cells are not fluid cells) and REEF3D::HYDRO (the depth of the higher bed). mfx, mfy mark the faces (cell_update)
+    // cells are not fluid cells). mfx, mfy mark the faces (cell_update)
+    // REEF3D::HYDRO rain and point sources (R 10, R 40, R 100 2): the depth of the higher bed (face_depth) stays where the
+    // water does not stand over the bed step of the face: the lower of the two levels is not above the higher bed (a
+    // sheet on a slope, a channel below its bank). On every face, in deep water too, it made the gravity term of the
+    // face differ from that of its two cells (their own depth) by the bed step: in a river with sloping banks and one
+    // point source anywhere in the grid a cross wave of 10 s grew to 0.2 m (theta 0.55, A 227)
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
 
@@ -1023,11 +1028,16 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
         return p->flagslice4[q]>0 && p->wet[q]==1 && WL0(a,c)>hd;
     };
 
+    auto step = [&](int a, int c, int a2, int c2)
+    {
+        return hbed && MIN(eta0(a,c),eta0(a2,c2)) + MIN(b->depth(a,c),b->depth(a2,c2)) <= hd;
+    };
+
     SLICELOOP1
     {
     mfx(i,j) = 0.0;
 
-        if(!hbed && Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j))
+        if(Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j) && !step(i,j,i+1,j))
         {
         Hx(i,j) = 0.5*(WL0(i,j) + WL0(i+1,j));
         mfx(i,j) = 1.0;
@@ -1039,7 +1049,7 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     mfy(i,j) = 0.0;
 
-        if(!hbed && Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1))
+        if(Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1) && !step(i,j,i,j+1))
         {
         Hy(i,j) = 0.5*(WL0(i,j) + WL0(i,j+1));
         mfy(i,j) = 1.0;
