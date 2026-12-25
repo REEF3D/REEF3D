@@ -281,8 +281,9 @@ namespace coral
         // their end segments, 1/k the bending flexibility of the two half segments
         void set_bend_joint(int ka, int ea, int kb, int eb);
         // the curvatures [1/m] of the converged line k at its nodes (0 .. N): the turning angle over the length it
-        // belongs to (a clamped end: against the clamp direction; a joint: from its moment; hinged ends 0)
-        std::vector<double> line_curvature(int k) const;
+        // belongs to (a clamped end: against the clamp direction; a joint: from its moment; hinged ends 0); dir: the unit
+        // vectors towards the centre of curvature (zero where straight), tan: the tangents from end a to end b
+        std::vector<double> line_curvature(int k, std::vector<Vec3> *dir=nullptr, std::vector<Vec3> *tan=nullptr) const;
         void set_point_flat(int j) {points_[j].surf = points_[j].fbed = false;}
         // failure of line k (checked at each converged step; channel <line>_broken)
         void set_break(int k, const mooring_break &b) {lines_[k].brk = b; lines_[k].has_break = true;}

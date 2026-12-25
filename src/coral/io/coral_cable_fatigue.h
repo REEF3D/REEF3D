@@ -1,0 +1,121 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: fatigue of cables, risers and umbilicals (dynamic mooring lines) from tension and curvature.
+//
+// The stress in a component of the cross-section (the copper wires of a conductor, the wires of the armour, a sheath)
+//     sigma(theta) = kT T - kC c . e(theta)
+// at n points around it: T the tension of the line at a node, c the curvature vector there (towards the centre of
+// curvature; the outer side of the bend is stretched), e(theta) = u cos(theta) + w sin(theta). kT [Pa/N] and kC [Pa m] are
+// the stress factors of the component (from a cross-section analysis; a solid pipe or wire bundle: 1/A and E r). u is the
+// horizontal direction across the vertical plane of the cable made normal to its tangent, w = t x u: theta = 0 and 180
+// deg see the bending out of that plane, 90 and 270 deg the bending in it. The cable does not twist.
+//
+// The stresses are taken at every converged step, their cycles counted by rain flow (core/coral_cycles.h) and summed
+// after Miner with the S-N curve of the component (the range in MPa), so the waves, the motion of the floater and
+// vortex-induced vibration are counted in one signal. No mean stress correction; the friction between the layers
+// (stick and slip) only as far as it is in kC. Sections of one line (<name>.1, <name>.2, ...) go under its name.
+//
+// The table: per line, node and component the tensions, curvatures, stresses, the point with the largest damage, the
+// life [years] there (without a design factor) and the damage per year at all points (sea states: their sum with the
+// share of the time, CORAL <table> fatigue <share> ..., post/coral_fatigue.h).
+
+#ifndef CORAL_CABLE_FATIGUE_H_
+#define CORAL_CABLE_FATIGUE_H_
+
+#include"coral/core/coral_cycles.h"
+#include"coral/core/coral_types.h"
+#include<iosfwd>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    class model;
+    class mooring_system;
+
+    // a component of the cross-section of the lines that match (a name, also of a line of sections, or a pattern with * ?)
+    struct cable_component
+    {
+        std::string lines, name;
+        double kT = 0.0, kC = 0.0;      // [Pa/N], [Pa m]
+        sn_curve sn;                    // of the range in MPa (sn.ref 1e6)
+        int n = 16;                     // points around the cross-section
+    };
+
+    class cable_fatigue
+    {
+    public:
+        // from, every, shift as for channel_statistics; throws if a component matches no dynamic line
+        void open(const std::string &file, const model&, const std::vector<cable_component>&, double from, double every, double shift);
+        void sample(const model&, double t);
+        void write() const;             // the table anew (through a temporary file)
+        bool due(double t) const {return t - shift_ >= next_write_;}
+        void written(double t);
+        // the shortest life per line and component, with its place
+        void summary(std::ostream&) const;
+
+        struct result
+        {
+            std::string line, component;
+            int node = 0;               // counted from end a over all sections
+            double s = 0.0;             // arc length from end a
+            double T_mean = 0.0, T_max = 0.0, c_mean = 0.0, c_max = 0.0;
+            double sig_mean = 0.0, sig_std = 0.0, sig_min = 0.0, sig_max = 0.0;      // at the point theta [Pa]
+            double theta = 0.0;         // [deg]
+            double damage = 0.0;        // at that point over the time counted
+            double life = 0.0;          // [years]
+            std::vector<double> rate;   // damage per year at all points
+        };
+        std::vector<result> results() const;
+        double time() const {return n_ > 1 ? t1_ - t0_ : 0.0;}
+
+        void save_state(std::vector<double>&) const;
+        bool load_state(const std::vector<double>&, size_t &k);
+
+    private:
+        struct point
+        {
+            cycle_counter c;
+            double D = 0.0, mean = 0.0, m2 = 0.0, mn = 0.0, mx = 0.0;
+        };
+        struct node_t
+        {
+            const mooring_system *sys;
+            int line, i;                // the line of the system and its node
+            int cable, k;               // the cable and the count of the node along it
+            double s;
+            Vec3 u;
+            double T_mean = 0.0, T_max = 0.0, c_mean = 0.0, c_max = 0.0;
+        };
+        struct track {int node, comp; std::vector<point> p;};
+        std::string file_;
+        double from_ = 0.0, every_ = 60.0, shift_ = 0.0, next_write_ = 0.0;
+        std::vector<cable_component> comp_;
+        std::vector<std::string> cable_;
+        std::vector<node_t> node_;
+        std::vector<track> track_;      // node by node, component by component
+        long n_ = 0;
+        double t0_ = 0.0, t1_ = 0.0;
+    };
+}
+
+#endif

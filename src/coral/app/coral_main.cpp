@@ -30,6 +30,8 @@ Architect: Hans Bihs
 //                                            (loadcase/coral_ns9415.h): written to the folder, evaluated after their runs
 //   CORAL <results> post <channel> [from <t>] [m <m>] [n_eq <n>] [blocks <n>] [curve <name> <size>]
 //                                            extremes and fatigue of the channels (a name with * and ?) of a run
+//   CORAL <table> fatigue <share> [<table> <share> ...]     the fatigue life of cables over several sea states: the tables
+//                                            of cable_fatigue with the share of the time of each
 
 #include"coral/core/coral_version.h"
 #include"coral/core/coral_timeint.h"
@@ -79,6 +81,21 @@ int main(int argc, char **argv)
             const ns9415 lc(file);
             if(argc > 4 && std::string(argv[4]) == "evaluate") lc.evaluate(argv[3], std::cout);
             else lc.generate(argv[3], std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "fatigue")
+        {
+            // CORAL <table> fatigue <share> [<table> <share> ...]: the damage of several sea states
+            std::vector<std::pair<std::string, double>> st{{file, std::stod(argv[3])}};
+            if(argc%2 != 0) throw std::runtime_error("fatigue: <table> fatigue <share of the time> [<table> <share> ...]");
+            for(int i=4; i+1<argc; i+=2) st.push_back({argv[i], std::stod(argv[i+1])});
+            std::printf("%-20s %-16s %12s %10s %10s   share of the damage per sea state\n", "line", "component", "life [years]", "s [m]", "theta [deg]");
+            for(const auto &q : sum_cable_damage(st))
+            {
+                std::printf("%-20s %-16s %12.4g %10.2f %10.1f  ", q.line.c_str(), q.component.c_str(), q.life, q.s, q.theta);
+                for(double x : q.share) std::printf(" %.3f", x);
+                std::printf("\n");
+            }
             return 0;
         }
         if(argc > 3 && std::string(argv[2]) == "post")
@@ -202,6 +219,13 @@ int main(int argc, char **argv)
             stats->open(r.stats_file, c.m, r.stats_only, r.stats_from, r.out_shift);
             stats->sample(c.m, r.t_start);
         }
+        std::unique_ptr<cable_fatigue> fat;
+        if(!r.fatigue.empty())
+        {
+            fat = std::make_unique<cable_fatigue>();
+            fat->open(r.fatigue_file, c.m, r.fatigue, r.fatigue_from, r.fatigue_every, r.out_shift);
+            fat->sample(c.m, r.t_start);
+        }
         const long n = std::lround((r.t_end - r.t_start)/r.dt);
         const long nout = r.out_dt > 0.0 ? std::max(1L, std::lround(r.out_dt/r.dt)) : 1L;
         long next_report = n/10;
@@ -224,6 +248,7 @@ int main(int argc, char **argv)
                     std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
                     out.close();
                     if(stats) stats->write();
+                    if(fat) fat->write();
                     return 2;
                 }
             }
@@ -234,6 +259,12 @@ int main(int argc, char **argv)
                 const double t1 = r.t_start + (i+1)*r.dt;
                 stats->sample(c.m, t1);
                 if(stats->due(t1)) {stats->write(); stats->written(t1);}
+            }
+            if(fat)
+            {
+                const double t1 = r.t_start + (i+1)*r.dt;
+                fat->sample(c.m, t1);
+                if(fat->due(t1)) {fat->write(); fat->written(t1);}
             }
             if(r.vtp_dt >= 0.0 && (i+1)%nvtp_every==0)
                 vtp();
@@ -249,6 +280,13 @@ int main(int argc, char **argv)
         {
             stats->write();
             std::printf("statistics: %s (%ld samples)\n", r.stats_file.c_str(), stats->samples());
+        }
+        if(fat)
+        {
+            fat->write();
+            std::fflush(stdout);
+            fat->summary(std::cout);
+            std::cout<<"cable fatigue: "<<r.fatigue_file<<" ("<<fat->time()<<" s)"<<std::endl;
         }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
         std::printf("done: %ld steps, %ld Newton iterations, %ld Jacobians, %ld retries, %ld failures, max |g| %.1e, %.2f s\n",

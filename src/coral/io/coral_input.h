@@ -45,6 +45,14 @@ Architect: Hans Bihs
 //        per column (all, or those of only, as for output): number of samples, mean, standard deviation, min and max and
 //        their first times, sampled every step from t = from (the start; in the time of the output), angles unwrapped;
 //        written anew every s (60) of simulated time and at the end; kept in checkpoints
+//   cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]
+//        fatigue of the dynamic lines that match (a name, also of a line of sections; or a pattern with * ?) from tension
+//        and curvature: the stress kT T - kC c . e(theta) at n (16) points around the cross-section, rain flow at every
+//        step, Miner with N = 10^a R^-m (range R in MPa; slope m2 above N_knee). Several components (conductor, armour)
+//        by several statements (io/coral_cable_fatigue.h)
+//   cable_fatigue_output [file <file>] [from <t>] [every <s>]
+//        its table (cable_fatigue.dat): counted from t = from (the start), written anew every s (600) and at the end; kept
+//        in checkpoints
 //   body <name> mass <m> [inertia <Ixx Iyy Izz> [<Ixy Ixz Iyz>]] [cog <x y z>] [rpy <r p y>]
 //        [velocity <vx vy vz>] [omega <wx wy wz>] [offset <dx dy dz>]
 //        (inertia about the CoG, body axes; the joints and loads are set up in the configuration given by
@@ -744,7 +752,9 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_wake.h"
+#include"coral/io/coral_cable_fatigue.h"
 #include<iostream>
+#include<limits>
 #include<map>
 #include<memory>
 #include<string>
@@ -774,6 +784,9 @@ namespace coral
         double stats_from = 0.0;      // statistics ... from <t> (in the time of the output)
         double stats_every = 60.0;    // statistics ... every <s>: the file written anew
         std::vector<std::string> stats_only;
+        std::vector<cable_component> fatigue;                    // cable_fatigue
+        std::string fatigue_file = "cable_fatigue.dat";          // cable_fatigue_output
+        double fatigue_from = std::numeric_limits<double>::quiet_NaN(), fatigue_every = 600.0;     // (the start)
         double vtp_dt = -1.0;         // < 0: no VTP output of the structure
         bool static_ini = false;      // static equilibrium before the time integration
         bool static_thrust = false;   // static thrust: a turning rotor's aerodynamic loads at its initial speed in it

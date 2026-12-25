@@ -12,7 +12,8 @@ Mooring lines and cables.
   series; lines joined at a `point` of their own stay hinged); a conical bend stiffener at a clamped end
   (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node); the curvatures at
   the nodes (`outputs c`) and the largest one times the smallest allowed bending radius (`MBR`, channel `<line>_MBR`, over
-  1: too tight)
+  1: too tight); the directions of the curvature and the line (`line_curvature`) for the fatigue around the cross-section
+  (`io/coral_cable_fatigue.h`: `cable_fatigue`)
 * bathymetry (`coral_seabed.h/.cpp`: plane, grid of heights; or the resolved fluid's bed at the nodes)
 * line failure (`mooring_break`: at a time or a tension of an end segment; the end lets go of its body or point and moves free, checkpoints replay the failures)
 * the seabed of a line (`default_seabed`): at its ground end (the lower of two); lines between two bodies (shared lines, bridles) have none unless given
@@ -48,7 +49,7 @@ still water, currents and waves (CORAL's wave field at MoorDyn's nodes); against
 jumper of Lowe and Langley (2006, top tension in motion and waves) and the chain of Azcona et al. (2017, measured
 static tension, the ratios of the dynamic peaks); `Regression/unit/coral_moordyn_test.cpp` checks CORAL against
 the stored MoorDyn time series and the published values. `Regression/unit/coral_cable_test.cpp`: cantilevers of two sections and with a bend
-stiffener against beam theory, the static start of a lazy-wave power cable. Known differences:
+stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form. Known differences:
 MoorDyn's seabed damping also pulls a node that rises from the seabed (CORAL's contact only pushes: snap loads of
 a chain lifting off differ a little), MoorDyn's points take their whole volume above the free surface (CORAL: the
 submerged part), MoorDyn's initial condition leaves the current out (CORAL's static start takes it), MoorDyn holds

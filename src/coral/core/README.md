@@ -21,6 +21,7 @@ Core of CORAL: the data types and the multibody machinery every other folder bui
 * `coral_anchor.h`: `moving_point`, a point that moves on its own in time (the moving end of a spring), so that the structure can use what the hydrodynamics provides
 * `coral_track.h/.cpp`: motion of bodies recorded at the ends of the (sub)steps and interpolated in between (cubic Hermite in position, velocity, rotation and angular velocity), for a coupled solver that needs the bodies at its own times (the stages of the fluid)
 * `coral_static.h/.cpp`: static equilibrium (all loads at zero velocity, constraints by Lagrange multipliers): full Newton, falling back to Newton damped by the natural monotonicity test (Deuflhard) from the start configuration
+* `coral_cycles.h/.cpp`: rainflow counting (ASTM E1049) of a history value by value, kept in checkpoints (`cycle_counter`), S-N curves (`sn_curve`, with those of DNV-OS-E301 for chain, wire and polyester rope)
 * `coral_fdjac.h`: finite-difference Jacobian by columns grouped with a distance-2 colouring of the body coupling graph (`model::coloring`): a load declares which bodies it couples (`load::coupling()`: global, local to its bodies, or diagonal), so a frame of n nodes needs a few dozen residual evaluations instead of 6n
 
 ## Planned

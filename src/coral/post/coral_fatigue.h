@@ -21,40 +21,35 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: cycle counting and fatigue of a load history (tensions of twines, ropes, chains; section forces).
 //
-// rainflow       the cycles of a series after ASTM E1049-85, 5.4.4 (rainflow counting, three points); what is left at the
-//                ends counts as half cycles
-// sn_curve       N(R) = a R^-m for the range R of a load divided by ref (the breaking load of a rope: R is then a share of
-//                it; the area of a chain: a stress), with a second slope m2 above N_knee where given
-// damage         sum of n/N over the cycles (Miner)
+// rainflow       the cycles of a series (core/coral_cycles.h: cycle_counter); what is left at the ends counts as half
+//                cycles
+// damage         sum of n/N over the cycles (Miner) with a fatigue curve (sn_curve, core/coral_cycles.h)
 // equivalent     the range of n_eq equal cycles with the same damage as the counted ones (slope m)
-//
-// Named curves (DNV-OS-E301, tension-tension): stud, studless (chain, stress in MPa on both legs), six_strand, spiral
-// (steel wire, MPa on the metallic area), polyester (range over breaking strength).
 
 #ifndef CORAL_FATIGUE_H_
 #define CORAL_FATIGUE_H_
 
+#include"coral/core/coral_cycles.h"
 #include<string>
+#include<utility>
 #include<vector>
 
 namespace coral
 {
-    struct load_cycle {double range = 0.0, mean = 0.0, count = 0.0;};
-
     std::vector<load_cycle> rainflow(const std::vector<double> &x);
-
-    struct sn_curve
-    {
-        double a = 1.0, m = 3.0;
-        double m2 = 0.0, N_knee = 0.0;
-        double ref = 1.0;
-        double cycles(double range) const;                      // to failure
-        // ref: d [m] (chain: nominal diameter; steel rope: diameter with the metallic fill 0.6 or 0.8), MBL [N] (polyester)
-        static sn_curve named(const std::string &name, double size);
-    };
 
     double fatigue_damage(const std::vector<load_cycle>&, const sn_curve&);
     double equivalent_range(const std::vector<load_cycle>&, double m, double n_eq);
+
+    // the damage of cables over several sea states: tables of cable_fatigue (io/coral_cable_fatigue.h) with the share of the
+    // time of each; per line and component the point (node, place around the cross-section) with the shortest life
+    struct cable_life
+    {
+        std::string line, component;
+        double life = 0.0, s = 0.0, theta = 0.0;    // [years], arc length [m], [deg]
+        std::vector<double> share;                  // of the damage there, per table
+    };
+    std::vector<cable_life> sum_cable_damage(const std::vector<std::pair<std::string, double>> &tables);
 }
 
 #endif

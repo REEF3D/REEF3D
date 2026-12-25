@@ -76,6 +76,8 @@ coupling::~coupling()
         out_->close();
     if(stats_ && out_on_)
         stats_->write();
+    if(fat_ && out_on_)
+        fat_->write();
 }
 
 void coupling::jrec(int tag, const std::vector<double> &v)
@@ -155,6 +157,14 @@ void coupling::ini(double t0, const std::string &dir)
         stats_->open(dir + "/" + file_name(c_.run.stats_file), c_.m, c_.run.stats_only, c_.run.stats_from, c_.run.out_shift);
         if(!restart_)
             stats_->sample(c_.m, t_);
+    }
+    if(!c_.run.fatigue.empty())
+    {
+        // as the statistics: every rank counts, rank 0 writes
+        fat_ = std::make_unique<cable_fatigue>();
+        fat_->open(dir + "/" + file_name(c_.run.fatigue_file), c_.m, c_.run.fatigue, c_.run.fatigue_from, c_.run.fatigue_every, c_.run.out_shift);
+        if(!restart_)
+            fat_->sample(c_.m, t_);
     }
     next_out_ = t_ + c_.run.out_dt;
 }
@@ -261,6 +271,15 @@ void coupling::finish_step(double t, double h)
         {
             if(out_on_) stats_->write();
             stats_->written(t);
+        }
+    }
+    if(fat_)
+    {
+        fat_->sample(c_.m, t);
+        if(fat_->due(t))
+        {
+            if(out_on_) fat_->write();
+            fat_->written(t);
         }
     }
     if(out_ && (c_.run.out_dt <= 0.0 || t >= next_out_ - 1.0e-9*h))
@@ -894,6 +913,8 @@ void coupling::flush()
         out_->flush();
     if(stats_ && out_on_)
         stats_->write();
+    if(fat_ && out_on_)
+        fat_->write();
     if(jout_.is_open())
         jout_.flush();
 }
@@ -901,7 +922,7 @@ void coupling::flush()
 void coupling::save_state(std::vector<double> &v) const
 {
     state_out o{v};
-    o.d(2.0);       // version
+    o.d(fat_ ? 3.0 : 2.0);       // version (3: with the fatigue of cables)
     for(double x : {t_, next_out_, t_commit_, t_load_})
         o.d(x);
     o.i(nstep_);
@@ -929,6 +950,8 @@ void coupling::save_state(std::vector<double> &v) const
         o3.m(sh_off_);
         sh_qn_.save_state(v);
     }
+    if(fat_)
+        fat_->save_state(v);
 }
 
 bool coupling::load_state(const std::vector<double> &v)
@@ -936,7 +959,7 @@ bool coupling::load_state(const std::vector<double> &v)
     state_in in{v};
     double version = 0.0;
     in.d(version);
-    if(!in.ok || (int(version) != 1 && int(version) != 2))
+    if(!in.ok || int(version) < 1 || int(version) > 3)
         return false;
     in.d(t_); in.d(next_out_); in.d(t_commit_); in.d(t_load_);
     in.i(nstep_);
@@ -981,6 +1004,9 @@ bool coupling::load_state(const std::vector<double> &v)
         if(!in4.ok || !sh_qn_.load_state(v, k))
             return false;
     }
+    // the cycles counted so far (a checkpoint without them: the counting starts again here)
+    if(int(version) >= 3 && fat_ && !fat_->load_state(v, k))
+        return false;
     return true;
 }
 

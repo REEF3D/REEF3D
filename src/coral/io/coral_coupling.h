@@ -158,6 +158,7 @@ namespace coral
         std::unique_ptr<timeint> ti_;
         std::unique_ptr<time_series> out_;
         std::unique_ptr<channel_statistics> stats_;
+        std::unique_ptr<cable_fatigue> fat_;
         double out_t0_ = -1.0e300;      // the start of the output (in the time of the fluid)
         body_track track_;
         double t_ = 0.0, next_out_ = 0.0;

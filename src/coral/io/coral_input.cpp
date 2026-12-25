@@ -305,6 +305,34 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(run.stats_only.empty()) it.fail("only needs at least one column prefix or pattern");
             }
         }
+        else if(k=="cable_fatigue")
+        {
+            if(it.t.size() < 3)
+                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]");
+            cable_component c;
+            c.lines = it.t[1];
+            c.name = it.t[2];
+            c.kT = it.need("kT");
+            c.kC = it.need("kC");
+            c.sn.a = std::pow(10.0, it.need("log_a"));
+            c.sn.m = it.need("m");
+            c.sn.m2 = it.get("m2", 0.0);
+            c.sn.N_knee = it.get("N_knee", 0.0);
+            c.sn.ref = 1.0e6;
+            c.n = (int)it.get("points", c.n);
+            if(c.kT < 0.0 || c.kC < 0.0) it.fail("cable_fatigue: kT and kC must not be negative");
+            if(!(c.sn.m > 0.0)) it.fail("cable_fatigue: m must be > 0");
+            if((c.sn.m2 > 0.0) != (c.sn.N_knee > 0.0)) it.fail("cable_fatigue: m2 and N_knee go together");
+            if(c.n < 4) it.fail("cable_fatigue: at least 4 points");
+            run.fatigue.push_back(c);
+        }
+        else if(k=="cable_fatigue_output")
+        {
+            if(it.has("file")) run.fatigue_file = it.word("file");
+            run.fatigue_from = it.get("from", std::nan(""));
+            run.fatigue_every = it.get("every", run.fatigue_every);
+            if(run.fatigue_every <= 0.0) it.fail("cable_fatigue_output: every must be > 0");
+        }
         else if(k=="static")
         {
             run.static_ini = true;
@@ -4174,7 +4202,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
-        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="waves" && k!="body" && k!="joint"
+        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
@@ -4232,6 +4260,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // takes the waves or the fluid, the model lag seconds late is the model in time, shifted
     if(std::isnan(run.stats_from))
         run.stats_from = run.t_start;
+    if(std::isnan(run.fatigue_from))
+        run.fatigue_from = run.t_start;
+    if(!run.fatigue.empty())
+        cable_fatigue().open(run.fatigue_file, m, run.fatigue, run.fatigue_from, run.fatigue_every, 0.0);     // the names
     run.out_shift = 0.0;
     {
         std::vector<hydro_load*> fe;
