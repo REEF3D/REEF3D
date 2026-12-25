@@ -1743,8 +1743,9 @@ static void test_fk_load()
     }
 }
 // slamming of a hull's sections by the momentum theory (hull_slam): the sections of a V-bottomed prism, the wedge's force
-// rho pi p^2 h V^2/tan^2 beta entering still water (von Karman, Wagner), none leaving or above the chine; the relative
-// velocity in waves at speed; the modes' generalized force; the keywords
+// rho pi p^2 h V^2/tan^2 beta entering still water (von Karman, Wagner), none leaving or above the chine; the added mass
+// of the sections (Lewis forms) and the relief by it when the ship is slowed down; the relative velocity and its rate in
+// waves at speed; the modes' generalized force; the keywords; headings of a database out of order
 static void test_hull_slam()
 {
     std::cout<<"hull slamming (momentum theory)"<<std::endl;
@@ -1800,6 +1801,48 @@ static void test_hull_slam()
         check(e < 1e-12, fmt("wedge entering still water at 2 m/s, keel 0.2 m deep: %.1f N (rho pi h V^2 L/tan^2 beta), Wagner's (pi/2)^2 times it, "
                              "within %.1e; none leaving or with the chine wet", f1, e));
     }
+    // the added mass: half ellipses are Lewis forms with a33 = rho pi/2 b^2 at any draught; a deep narrow V less than that
+    {
+        double e = 0.0;
+        for(double H : {0.5, 1.0, 2.0})
+        {
+            slam_section q;
+            for(int j = 0; j <= 4000; ++j) {const double z = 0.5*(1.0 - std::cos(M_PI*j/4000.0)); q.z.push_back(z); q.c.push_back(H*std::sqrt(std::max(0.0, 1.0 - (1.0 - z)*(1.0 - z))));}
+            e = std::max(e, std::fabs(q.added_mass(1.0)/(0.5*M_PI*H*H) - 1.0));
+        }
+        slam_section v;
+        v.z = {0.0, 2.0}; v.c = {0.0, 1.0};
+        const double C1 = v.added_mass(1.0)/(0.5*M_PI*0.25), C2 = v.added_mass(2.0)/(0.5*M_PI);
+        check(e < 1e-5 && std::fabs(C1/C2 - 1.0) < 1e-12 && C1 > 0.70 && C1 < 0.85 && v.added_mass(3.0) == v.added_mass(2.0) && v.added_mass(-1.0) == 0.0,
+              fmt("added mass of the sections: half ellipses rho pi/2 b^2 within %.1e; a V twice as deep as its half breadth %.3f of it", e, C1));
+    }
+    // a flared section slowed down below its draught in still water: d a33/dh V^2 less (m(h) - m(h0)) times the deceleration;
+    // never a pull, never more than without it; the mode's acceleration counts as the body's
+    {
+        slam_section q;
+        q.x = 0.0; q.y = 0.0; q.zk = -0.2; q.dx = 1.0;
+        for(int j = 0; j <= 50; ++j) {q.z.push_back(0.02*j); q.c.push_back(0.02*j/tb);}
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        hull_slam_settings hs;
+        hs.rho = rho;
+        hull_slam sl(m, 0, {q}, nullptr, hs, "sl");
+        sl.set_modes(m, {{0.5}}, c0);
+        const double V = 2.0, h = 0.6, h0 = 0.2;
+        const double fv = rho*M_PI*h*V*V/(tb*tb), dm = rho*(q.added_mass(h) - q.added_mass(h0));
+        m.bodies[0].x(2) = h0 - h;
+        m.bodies[0].v(2) = -V;
+        auto force = [&](double a, double ca) {m.bodies[0].vd(2) = a; m.ca(c0) = ca; return sl.line_force(m, 0.0)[0];};
+        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 3.0*dm) - 1.0),
+                                   std::fabs(force(2.0, 2.0)/(fv - 3.0*dm) - 1.0), std::fabs(force(-3.0, 0.0)/fv - 1.0), std::fabs(force(1000.0, 0.0))/fv});
+        // above its draught the database's added mass is too large while the section speeds up: relief as well
+        m.bodies[0].x(2) = 0.1;
+        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), f2 = force(-1.0, 0.0), d1 = rho*(q.added_mass(h0) - q.added_mass(0.1));
+        check(e < 1e-12 && std::fabs(f2/std::max(0.0, f1 - d1) - 1.0) < 1e-12 && f2 < f1,
+              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m, within %.1e; no pull, and no more than without the deceleration", fv - 3.0*dm, fv, e));
+    }
     // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
     // a mode: Q = sum f dx u_z
     {
@@ -1817,18 +1860,24 @@ static void test_hull_slam()
         sl.set_modes(m, {uz}, c0);
         m.bodies[0].x(2) = 0.35;
         const double t = 0.7, d = 1.0e-4;
-        std::vector<double> h, V, hp, hm;
-        const std::vector<double> q = sl.line_force(m, t, &h, &V);
+        std::vector<double> h, V, A, hp, hm;
+        const std::vector<double> q = sl.line_force(m, t, &h, &V, &A);
         sl.line_force(m, t + d, &hp);
         sl.line_force(m, t - d, &hm);
-        double ev = 0.0, Q = 0.0, ef = 0.0;
+        double ev = 0.0, ea = 0.0, am = 0.0, Q = 0.0, ef = 0.0;
         int nin = 0;
         for(size_t k = 0; k < sec.size(); ++k)
         {
             ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d)));
+            ea = std::max(ea, std::fabs(A[k] - (hp[k] - 2.0*h[k] + hm[k])/(d*d)));
+            am = std::max(am, std::fabs(A[k]));
             const bool in = V[k] > 0.0 && h[k] > 0.0 && h[k] < T;
             if(in) ++nin;
-            ef = std::max(ef, std::fabs(q[k] - (in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0)));
+            // the added mass between the heights of the section (levels of 0.05 m) linear
+            const int j = (int)(h[k]/sec[k].z[1]);
+            const double mk = in ? sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j) : 0.0;
+            ef = std::max(ef, std::fabs(q[k] - (in ? std::max(0.0, rho*M_PI*h[k]*V[k]*V[k]/(tb*tb)
+                                                                  + std::min(0.0, rho*(mk - sec[k].added_mass(T))*A[k])) : 0.0)));
             Q += q[k]*sec[k].dx*uz[k];
         }
         VecX f = VecX::Zero(m.ndof());
@@ -1837,10 +1886,10 @@ static void test_hull_slam()
         m.cq(c0) = -0.05;
         std::vector<double> h2;
         sl.line_force(m, t, &h2);
-        check(ev < 1e-5 && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
+        check(ev < 1e-5 && ea < 2e-3*am && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
               && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
-              fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s; %.0f of 12 sections entering, the wedge's force on them; "
-                  "the mode's force %.1f N = sum f dx u_z", ev, (double)nin, Q));
+              fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s, ", ev) + fmt("its rate within %.1e of %.1f m/s2; ", ea, am)
+              + fmt("%.0f of 12 sections entering, the wedge's force on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
     }
     // the keywords: the prism from an STL file, a bending mode on a modal structure
     {
@@ -1879,6 +1928,33 @@ static void test_hull_slam()
         check(sl && ff && sl->sec().size() == 12 && ff->nmode() == 1 && nref == 2
               && std::find(ch.begin(), ch.end(), "sl_Q1") != ch.end() && std::find(ch.begin(), ch.end(), "hull_mid") != ch.end(),
               "keywords hull_slam and fk with a bending mode on a modal structure (moment of a beam's modes); modes without modal and a wrong number refused");
+    }
+    // headings of the panel solver in any order: the database holds them ascending; a file with them out of order refused
+    {
+        const std::string head = "rho 1000\ngravity 0 0 -9.81\ntime dt 0.01 end 1\nbody buoy mass 2094.4 inertia 1 1 1 cog 0 0 0\n"
+                                 "hydro bem panel sphere 1.0 12 4 bodies buoy frequencies 1.0 2.0 2 ";
+        const std::string fa = "hslam_a.db", fb = "hslam_b.db", fc = "hslam_c.db";
+        coral_case ca, cb;
+        ca.read_string(head + "headings 0 40 90 save " + fa + "\n", ".");
+        cb.read_string(head + "headings 90 0 40 save " + fb + "\n", ".");
+        hydro_db a, b;
+        a.read(fa); b.read(fb);
+        const double hd = 25.0*M_PI/180.0, e = (a.excitation(1.3, hd) - b.excitation(1.3, hd)).norm()/a.excitation(1.3, hd).norm();
+        int nref = 0;
+        try {coral_case cc; cc.read_string(head + "headings 0 40 40\n", ".");}
+        catch(const std::exception&) {++nref;}
+        std::ifstream in(fa);
+        std::stringstream s;
+        s<<in.rdbuf();
+        std::string txt = s.str();
+        const size_t p = txt.find("\n", txt.find("headings 3")) + 1;
+        txt.replace(p, txt.find("\n", p) - p, "90 0 40");
+        {std::ofstream out(fc); out<<txt;}
+        try {hydro_db x; x.read(fc);}
+        catch(const std::exception &x) {if(std::string(x.what()).find("ascending") != std::string::npos) ++nref;}
+        for(const std::string &f : {fa, fb, fc}) std::remove(f.c_str());
+        check(e < 1e-12 && b.beta.size() == 3 && b.beta[0] < b.beta[1] && b.beta[1] < b.beta[2] && nref == 2,
+              fmt("headings 90 0 40 deg of the panel solver as 0 40 90, between them the same excitation (%.1e); a heading twice and a file out of order refused", e));
     }
 }
 
