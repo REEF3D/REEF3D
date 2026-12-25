@@ -93,6 +93,17 @@ void ghostcell::dirichlet_ortho(lexer *p,field& f,double dist,int gcv, int bc, i
     }
 		
 
+    // the weights of the extrapolation depend on dx and dist only: kept per side of the face from the face
+    // before, which has the same ones on a wall of even cells
+    struct ortho_weights {int order=0; double dx=0.0, dist=0.0, g=0.0, w[3][3];};
+    static ortho_weights known[7];
+    
+    const bool ip = (ys==1 && dist<gamma*dx);
+    ortho_weights once;
+    ortho_weights &W = (!ip && orderdir<=3 && cs>=1 && cs<=6) ? known[cs] : once;
+    
+    if(orderdir>3)
+    {
 	for(q=0; q<margin; ++q)
 	{
 	    y[orderdir+q]=0.0;
@@ -108,6 +119,38 @@ void ghostcell::dirichlet_ortho(lexer *p,field& f,double dist,int gcv, int bc, i
 		y[orderdir+q]+=weight*y[m];
 		}
 	}
+    }
+    
+    else
+    {
+    if(W.order!=orderdir || W.dx!=dx || W.dist!=dist || W.g!=gamma || ip)
+    {
+        for(q=0; q<margin; ++q)
+        for(m=0;m<orderdir;m++)
+        {
+            weight=1.0;
+            for(n=0;n<orderdir;++n)
+            {
+            if(m!=n)
+            weight*=(x[q]-pos[n])/(pos[m]-pos[n]+1.0e-20);
+            }
+            W.w[q][m] = weight;
+        }
+    
+    W.order = orderdir;
+    W.dx = dx;
+    W.dist = dist;
+    W.g = gamma;
+    }
+    
+        for(q=0; q<margin; ++q)
+        {
+        y[orderdir+q]=0.0;
+        
+        for(m=0;m<orderdir;m++)
+        y[orderdir+q]+=W.w[q][m]*y[m];
+        }
+    }
 
 // write extrapolated ghost cell values into f()
 

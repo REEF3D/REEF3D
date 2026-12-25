@@ -58,6 +58,7 @@ Author: Hans Bihs
 #include"fluid_update_rheology.h"
 #include"fluid_update_void.h"
 #include"interface_width.h"
+#include"cfd_rowloop.h"
 #include"heaviside.h"
 #include"cell_index.h"
 #include"pic.h"
@@ -799,8 +800,7 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
     {
         field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
-        LOOP
-        a->phi(i,j,k) = fout(i,j,k);
+        cfd_rows(p,3).copy(a->phi.V,fout.V);
         lap(0);
 
         pgc->start4(p,a->phi,gcval_phi);
@@ -882,11 +882,9 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     phiold_valid = 1.0;
     }
 
-    LOOP
-    {
-    (*ls)(i,j,k) = a->phi(i,j,k);
-    (*lsrk)(i,j,k) = a->phi(i,j,k);
-    }
+    const cfd_rows R(p,3);
+    R.copy(ls->V,a->phi.V);
+    R.copy(lsrk->V,a->phi.V);
 }
 
 // F 48: the mask of the narrow band for the transport that follows, from its input f
@@ -975,11 +973,9 @@ void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 
     if(s==0)
     {
-        LOOP
-        {
-        a->L(i,j,k)=0.0;
-        (*ls)(i,j,k)=a->phi(i,j,k);
-        }
+        const cfd_rows R(p,3);
+        R.set(a->L.V,0.0);
+        R.copy(ls->V,a->phi.V);
 
         // (the one-step scheme N 40 5: a->u is the projected u(n+1) here; N 40 6: phi(n+1) = phi(n)
         // + dt L(phi(n); u(n+1/2)) with the projected half-step velocity in urk2); N 63 2, 3: the
@@ -1336,6 +1332,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     }
 
     const bool pgdevice = pgskip;
+    mom_lap(MT_PGRAD);
 
 	sources(p,a,pgc,pvrans,c,uin);
     pgskip = false;
@@ -1441,31 +1438,33 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     if(pwall!=nullptr)
     pwall->implicit(p,a,c,bs,out,U,V,W);
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    cfd_rows(p,c).set(F.V,0.0);
     mom_lap(MT_DRAG);
 
     // with the predictor of the device, D is in it: cleared only
     if(devpred && imex && imex_use[s])
     {
-    field &D = DC(c);
+    double *D = DC(c).V;
+    const cfd_rows R(p,3);
 
-    ILOOP
-    JLOOP
-    KLOOP
-    D(i,j,k) = 0.0;
+    R.columns([&](int, int, long q){std::fill(D+q,D+q+R.nk,0.0);});
     }
 
     if(!devpred)
     imex_pre(p,a,c,s,out);
     diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
 
-	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    if(s==0)
+	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes: nothing to add to a solution
+    // the diffusion holds on the device, whose field on the host is not current either
+    idiff2_FS_device *hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+    const bool onhold = (hd!=nullptr && hd->holds(c,out.V));
+
+    if(s==0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += p->dt*cpor*F(i,j,k); )
     }
 
-    if(s>0)
+    if(s>0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
     }
@@ -2162,7 +2161,7 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
     field &D = DC(c);
     field &T = *Dtmp;
 
-    MOMRK_LOOP(c, D(i,j,k) += ws*T(i,j,k); )
+    cfd_rows(p,c).add(D.V,ws,T.V);
     }
 }
 

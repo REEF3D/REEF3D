@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"momentum_forcing.h"
 #include<algorithm>
 #include"6DOF.h"
+#include"idiff2_FS_device.h"
 #include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -168,7 +169,9 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         
         
     // ghostcell update: the flags depend on the geometry only (solid, topo, fb), rebuild when it changed
-    if(pgc->geometry_changed(p,a))
+    const bool newflags = pgc->geometry_changed(p,a);
+    
+    if(newflags)
     {
     pgc->solid_forcing_flag_update(p,a);
     pgc->gcdf_update(p,a);
@@ -180,9 +183,14 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     // sets the ghost cells of the stage velocities before the forcing, so the outflow/wall ghost
     // cells inside solids and the bed would keep the unforced values for the projection
     // (D 22 2 with topo: unstable at the outflow); refresh them from the forced interior
+    // Nothing forced and the flags as before, velocities the diffusion holds on the device: it set these ghost
+    // cells last, from the values that are still there
+    if(!idle || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
+    {
     pgc->start1(p,u,gcval_u);
     pgc->start2(p,v,gcval_v);
     pgc->start3(p,w,gcval_w);
+    }
     lap(6);
 
     if(tm && final)

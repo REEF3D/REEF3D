@@ -118,6 +118,7 @@ public:
     void hold(bool on) {holdon = on;}
     bool held(const double *u, const double *v, const double *w) const
     {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hfld[0]==u && hfld[1]==v && hfld[2]==w;}
+    bool holds(int c, const double *f) const {return hoff[c]>=0 && hfld[c]==f;}
     cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
     long held_at(int c) const {return dev->view_base() + hoff[c];}
     long mask_gen() const {return maskgen;}   // counts the changes of the loops (their cells, lists and bytes)
@@ -167,6 +168,7 @@ private:
     std::vector<double> keep;
 
     long sentcount = -1;
+    long fresh[3] = {-1,-1,-1};     // the step in which pgrad_send has compared the flags of the component, until its solve
 
     // predict(): the arrays of F and D, and the components whose x0 is on the device
     long oFH = 0, oDD = 0;

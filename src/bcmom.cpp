@@ -126,7 +126,7 @@ void bcmom::wall_law_u(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;
@@ -154,7 +154,7 @@ void bcmom::wall_law_v(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;
@@ -182,7 +182,7 @@ void bcmom::wall_law_w(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;

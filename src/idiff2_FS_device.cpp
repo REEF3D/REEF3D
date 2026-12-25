@@ -433,8 +433,12 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
     // every cell of the loop of the component is a cell of the level set loop
     refresh(p,c);
 
+    // the solve of the component follows with no change of the flags in between
+    fresh[c] = p->count;
+
+    // the flags of the cells: once per step, with component 0
     const size_t nb = size_t(ncell)*sizeof(int);
-    if(long(sf4.size())!=ncell || memcmp(sf4.data(),p->flag4,nb)!=0)
+    if(long(sf4.size())!=ncell || ((c==0 || pgcount!=p->count) && memcmp(sf4.data(),p->flag4,nb)!=0))
     {
     sf4.assign(p->flag4,p->flag4+ncell);
     allhas[0] = allhas[1] = allhas[2] = -1;
@@ -694,7 +698,9 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
         if(c==2) pgc->start3(p,diff,gcv);
     };
 
+    if(fresh[c]!=p->count)
     refresh(p,c);
+    fresh[c] = -1;
 
     // the first iterate: from predict() on the device, its ghost cells from the host; else from the
     // host, with its ghost cells, as idiff2_FS
