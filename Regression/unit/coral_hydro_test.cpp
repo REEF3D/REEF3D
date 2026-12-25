@@ -1989,8 +1989,32 @@ static void test_hull_slam()
               fmt("the water along the hull: rectangular plates (length/breadth 1, 2, 3) within %.3f of 0.58, 0.76, 0.83 of their strips, ", ep)
               + fmt("a motion cos kx within %.3f of the exact cylinder; hulls apart by themselves", ew));
     }
-    // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
-    // a mode: Q = sum f dx u_z
+    // a wedge that planes with the trim tau at the speed U is one that falls at U sin(tau) cos(tau) on each slab of the
+    // water it runs over (von Karman 1929), the ship or the frame moving
+    {
+        double e = 0.0, F = 0.0;
+        const double Up = 6.0, tau = 0.05, hm = 0.25;
+        for(int i=0; i<2; ++i)
+        {
+            model m;
+            const auto sl = make(m, nullptr, 1.0, i == 0 ? Up : 0.0);
+            m.bodies[0].R = Eigen::AngleAxisd(-tau, Vec3(0.0, 1.0, 0.0)).toRotationMatrix();       // bow up
+            m.bodies[0].x(2) = T*std::cos(tau) - hm;
+            if(i == 1) m.bodies[0].v(0) = Up;
+            std::vector<double> h, V;
+            const std::vector<double> q = sl->line_force(m, 0.0, &h, &V);
+            const double V0 = Up*std::sin(tau)*std::cos(tau);
+            for(size_t k=0; k<q.size(); ++k)
+            {
+                const double ref = rho*M_PI*h[k]*V0*V0/(tb*tb);
+                e = std::max(e, std::fabs(V[k]/V0 - 1.0) + std::fabs(q[k]/ref - 1.0));
+                if(i == 0) F += q[k]*sec[k].dx;
+            }
+        }
+        check(e < 1e-9, fmt("a wedge planing at 6 m/s with 0.05 rad of trim: %.1f N, the drop at U sin(tau) cos(tau), within %.1e, the ship or the frame moving", F, e));
+    }
+    // waves at speed: V of the sections is the rate of h following the water along the hull; the entry force on the
+    // sections entering only, the waves' acceleration at the draught that the section has; a mode: Q = sum f dx u_z
     {
         auto w = std::make_shared<wave_field>(-1.0, grav);
         w->add_regular(0.4, 2.5, M_PI, 0.0);
@@ -2014,7 +2038,12 @@ static void test_hull_slam()
         int nin = 0;
         for(size_t k = 0; k < sec.size(); ++k)
         {
-            ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d)));
+            const size_t a = k > 0 ? k - 1 : k, e = k + 1 < sec.size() ? k + 1 : k;
+            const double xw = sec[k].x + 3.0*t;
+            Vec3 u, du, du0;
+            double pr;
+            w->kinematics(Vec3(xw, 0.0, 0.0), t, u, du, pr);
+            ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d) - (u(0) - 3.0)*(h[e] - h[a])/(sec[e].x - sec[a].x)));
             ea = std::max(ea, std::fabs(A[k] - (hp[k] - 2.0*h[k] + hm[k])/(d*d)));
             am = std::max(am, std::fabs(A[k]));
             const bool in = V[k] > 0.0 && h[k] > 0.0 && h[k] < T;
@@ -2024,7 +2053,18 @@ static void test_hull_slam()
             const double mk = h[k] <= 0.0 ? 0.0 : h[k] >= T ? sec[k].added_mass(T)
                             : sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j);
             const double hd = -sec[k].zk, m0 = sec[k].added_mass(hd);
-            ef = std::max(ef, std::fabs(q[k] - ((in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0) + (h[k] < hd ? 1.0 : 0.7)*rho*(mk - m0)*A[k])));
+            // the mean draught, the area over the breadth, from the levels as well (the wedge's: h/2 at a level)
+            auto draught = [&](double z)
+            {
+                if(z <= 0.0) return 0.0;
+                if(z >= T) return 0.5*T;
+                const double dz = sec[k].z[1], j = std::floor(z/dz);
+                return 0.5*dz*(j*j + (2.0*j + 1.0)*(z/dz - j))*dz/z;
+            };
+            w->kinematics(Vec3(xw, 0.0, -draught(h[k])), t, u, du, pr);
+            w->kinematics(Vec3(xw, 0.0, -0.5*hd), t, u, du0, pr);
+            ef = std::max(ef, std::fabs(q[k] - ((in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0) + (h[k] < hd ? 1.0 : 0.7)*rho*(mk - m0)*A[k]
+                                                + rho*m0*(du(2) - du0(2)))));
             Q += q[k]*sec[k].dx*uz[k];
         }
         VecX f = VecX::Zero(m.ndof());
@@ -2035,7 +2075,7 @@ static void test_hull_slam()
         sl.line_force(m, t, &h2);
         check(ev < 1e-5 && ea < 2e-3*am && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
               && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
-              fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s, ", ev) + fmt("its rate within %.1e of %.1f m/s2; ", ea, am)
+              fmt("head waves at 3 m/s: V = Dh/Dt following the water within %.1e m/s, ", ev) + fmt("d2h/dt2 within %.1e of %.1f m/s2; ", ea, am)
               + fmt("%.0f of 12 sections entering, the wedge's force and the added mass' on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
     }
     // the keywords: the prism from an STL file, a bending mode on a modal structure
