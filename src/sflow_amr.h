@@ -216,6 +216,8 @@ struct sflow_amr_patch : public reefamr_patch
 class sflow_amr : public reefamr, public amr_column_lookup, public sediment_grids
 {
 public:
+    // A 750 2 on a multi-block grid: the blocks of level 0 on this rank, their lexer and fields (seastate_sflow::attach)
+    void wave_grids(std::vector<std::pair<lexer*,fdm2D*>>&);
     // fine bed (G 60 1, sflow_amr_bed.cpp): the tiles of amr-bed.dat, the mean of the samples in a box, and the
     // level-0 bed from them (sflow_f::ini, before the water is set)
     struct fbed_tile { int nx=0, ny=0; double x0=0.0, y0=0.0, dx=0.0; vector<float> z; };

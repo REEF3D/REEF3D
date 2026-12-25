@@ -66,6 +66,15 @@ seastate_sflow* sflow_amr::wv(int g)
     return (g<0) ? b0->wave : SP(g)->b->wave;
 }
 
+void sflow_amr::wave_grids(std::vector<std::pair<lexer*,fdm2D*>> &g)
+{
+    g.clear();
+
+    for(auto q : P)
+    if(q->lev==0 && q->blk>0)
+    g.push_back({q->pp,SP(q)->b});
+}
+
 void sflow_amr::wave_sync(ghostcell *pgc)
 {
     if(b0->wave==nullptr || maxlev<1)

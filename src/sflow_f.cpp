@@ -91,6 +91,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     b->wave = new seastate_sflow(p,b,pgc);
     b->wave->ini(p,b,pgc);
+
+    // remote waves (A 750 2) on a multi-block grid: the wave fields of the blocks, then the set-up exchange
+    if(pamr!=nullptr)
+    b->wave->attach(p,b,pgc,pamr);
     }
 	
 	regression_dump rdump(p);
