@@ -43,7 +43,7 @@ Architect: Hans Bihs
 //               task evacuate | stand | free | walk <deg>
 //   refuge x y r                               a place to reach
 //   warning t                                  everybody starts at t (else a reaction time after seeing water)
-//   friction mu                                soles on the ground (0.5)
+//   friction mu [mudry]                        soles on the ground, in the water and on dry ground (0.5 0.7)
 //   drag cd ct                                 clothed: 1.5 0.012; bare skin: 1.1 0.012
 //   print dt                                   the bodies as VTP every dt (0.1 s; 0: off)
 //   log dt                                     the logs every dt (0.05 s)
@@ -200,7 +200,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
             refuges.push_back(r);
         }
         else if(key=="warning") {if(!(ss>>twarn)) bad();}
-        else if(key=="friction") {if(!(ss>>mu)) bad();}
+        else if(key=="friction") {if(!(ss>>mu)) bad(); if(!(ss>>mudry)) mudry = std::max(mu,0.7);}
         else if(key=="drag") {if(!(ss>>cd>>ct)) bad();}
         else if(key=="print") {if(!(ss>>dtprint)) bad();}
         else if(key=="log") {if(!(ss>>dtlog)) bad();}
@@ -230,6 +230,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         q->body.setup(o.H,o.M,o.female==1,o.dens,rho,grav,cd,ct);
         for(human_body::joint &j : q->body.jnt) {j.tmax_p *= o.strength; j.tmax_n *= o.strength;}
         q->body.mu = mu;
+        q->body.mudry = mudry;
         q->brain.task = o.task;
         q->brain.speed = o.speed;
         q->brain.srun = o.run;

@@ -262,11 +262,11 @@ void human_brain::route()
             }
             if(near_[a] || near_[c]) w *= 2.5;
             if(sk==1) w += 6.0;
-            // uphill
-            const double sl = std::max(0.0,double(rz_[c]-rz_[a]))/L;
-            w *= 1.0 + 2.0*std::min(sl,0.6);
-            // too steep to walk on safely, up or down
-            if(sk==0 && std::fabs(rz_[c]-rz_[a])>0.25*L) w *= 6.0;
+            // slower uphill and downhill, as the motor walks there: 0.8 m/s at 1 : 4, 0.5 m/s at 1 : 3
+            const double sl = std::fabs(rz_[c]-rz_[a])/L;
+            w *= 1.0 + 6.8*clamp(sl-0.12,0.0,0.5);
+            // too steep to walk on
+            if(sk==0 && sl>0.42) w *= 6.0;
             // low ground is where the water will be: ground below the level seen counts more
             if(zmax_>-1.0e19 && h<0.05) w *= 1.0 + 0.6*clamp((zmax_-rz_[a])/0.5,0.0,1.0);
 

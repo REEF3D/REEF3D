@@ -114,7 +114,7 @@ public:
     double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
-    double Stp = 3.7;                               // slower on steep ground: per slope above 0.12
+    double Stu = 2.2, Std = 3.2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
     double Skr = 0.6;                               // the pelvis sinks for a step that saves the balance
     double stag = 0.10, Kbr = 0.01;                 // bracing: a foot ahead [heights], the knees bent [legs]
     double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)

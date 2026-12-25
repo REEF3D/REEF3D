@@ -339,10 +339,12 @@ void human_motor::balance(double h)
     // the hands leave the ground (or the knees)
     if(tup<1.5) support(1.0-smooth(tup/1.5),b->pos(2),0.05);
     // and speeds up and slows down over a few steps
-    // (and slower on steep ground: from a slope of 0.12 along the way)
+    // (and slower on steep ground: from a slope of 0.12 along the way, 0.17 across it; downhill, and where the ground is slippery, more)
     const vec gn = ground(c(0),c(1)).col(2);
-    const double sg0 = this->vwant.norm(), sa = sg0>0.05 ? std::fabs(gn.head<2>().dot(this->vwant))/(sg0*gn(2)) : 0.0;
-    const double steep = clamp(1.0-Stp*(sa-0.12),0.25,1.0);
+    const double sg0 = this->vwant.norm(), sa = sg0>0.05 ? -gn.head<2>().dot(this->vwant)/(sg0*gn(2)) : 0.0;
+    const double slope2 = gn.head<2>().squaredNorm()/(gn(2)*gn(2));
+    const double slow = (sa>0.0 ? Stu : Std) + Stw*clamp((b->mudry-b->grip())/0.2,0.0,1.0);
+    const double steep = clamp(1.0-slow*(std::sqrt(sa*sa+0.5*std::max(0.0,slope2-sa*sa))-0.12),0.25,1.0);
     // (not faster than this gait holds: a limit that grows with the root of the leg)
     const double keep = std::min(1.0,Fr*std::sqrt(b->g*b->leg)/std::max(sg0,1.0e-6));
     const vec2 dv = (tup<1.8 ? 0.0 : steep*keep)*(Eigen::Rotation2Dd(-turn)*this->vwant)*std::max(0.15,std::cos(turn)) - vcmd_;
@@ -628,7 +630,8 @@ void human_motor::balance(double h)
     {
         const int sw = 1-stance_;
         const vec hip = b->point(HB::PELVIS,vec(0.0,sw==0 ? -b->hip_y : b->hip_y,0.0));
-        const double L = (b->thigh_l+b->shank_l)*0.988;
+        // (across a slope the lower foot needs more: the pelvis sinks farther, that the leg does not hang stretched over the ground)
+        const double L = (b->thigh_l+b->shank_l)*(0.988-0.2*std::sqrt(slope2));
         // where the hip will be at the landing
         const vec2 x = hip.head<2>() + std::max(0.0,T_-ts_)*v;
         const double d2 = (x-to_.head<2>()).squaredNorm();
@@ -704,8 +707,18 @@ void human_motor::balance(double h)
     Fg(0) -= Fwf(0)/z; Fg(1) -= Fwf(1)/z;
     const vec Mc(b->Mw(0),b->Mw(1),0.0);
     Fg(0) += Mc(1)/z; Fg(1) -= Mc(0)/z;
-    const double fh = std::hypot(Fg(0),Fg(1)), fm = 0.9*b->mu*Fz;
-    if(fh>fm) {Fg(0) *= fm/fh; Fg(1) *= fm/fh;}
+    // within the cone of friction about the normal of the ground: on a slope little is left uphill
+    {
+        const vec ng = ground(sf(0),sf(1)).col(2);
+        const double fm = 0.9*b->grip();
+        auto holds = [&](double k) {const vec f(k*Fg(0),k*Fg(1),Fz); const double fn = f.dot(ng); return fn>0.0 && (f-fn*ng).norm()<=fm*fn;};
+        if(!holds(1.0))
+        {
+            double lo = 0.0, hi = 1.0;
+            for(int n=0; n<12; ++n) {const double k = 0.5*(lo+hi); if(holds(k)) lo = k; else hi = k;}
+            Fg(0) *= lo; Fg(1) *= lo;
+        }
+    }
 
     for(int side=0; side<2; ++side)
     {
@@ -717,7 +730,7 @@ void human_motor::balance(double h)
     if(st[0] && st[1] && mode_==STAND)
     {
         const vec2 d = (s1-s0).head<2>();
-        const double L = std::max(0.1,d.norm()), fc = 0.4*b->mu*std::min(wt[0],wt[1])*Fz;
+        const double L = std::max(0.1,d.norm()), fc = 0.4*b->grip()*std::min(wt[0],wt[1])*Fz;
         const double f = clamp((clamp(turnm,-60.0*b->M/75.0,60.0*b->M/75.0)-Td(2))/L,-fc,fc);
         const vec2 n(-d(1)/L,d(0)/L);
         F[1].head<2>() += f*n; F[0].head<2>() -= f*n;
@@ -974,7 +987,7 @@ void human_motor::support(double part, double zp, double pitch)
     vec2 fh = -2.0*b->M*v;
     const double l0 = b->footload[0], l1 = b->footload[1];
     if(l0+l1>0.15*N) fh += 2.0*N/z*((l0*s0+l1*s1).head<2>()/(l0+l1) - b->com.head<2>() - vec2(Fwf(0)/N,Fwf(1)/N));
-        const double fm = std::min(Uh,0.5*b->mu)*std::max(N,0.3*b->M*b->g);
+        const double fm = std::min(Uh,0.5*b->grip())*std::max(N,0.3*b->M*b->g);
     if(fh.norm()>fm) fh *= fm/fh.norm();
     F.head<2>() = part*fh;
 

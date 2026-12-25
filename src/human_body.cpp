@@ -242,7 +242,7 @@ void human_body::setup(double height, double mass, bool female, double density_r
         J(HIP_R_R+l,th,0,-sg,-30.0, 50.0,140.0,140.0,15.0);
         J(HIP_R_Y+l,th,2,-sg,-45.0, 45.0, 60.0, 60.0,15.0);
         J(KNEE_R+l,sh,1, 1.0,  0.0,145.0,120.0,240.0,20.0);
-        J(ANK_R_P+l,fo,1,-1.0,-50.0, 35.0, 50.0,170.0,15.0);
+        J(ANK_R_P+l,fo,1,-1.0,-50.0, 40.0, 50.0,170.0,15.0);
         J(ANK_R_R+l,fo,0,-sg,-30.0, 30.0, 40.0, 40.0,15.0);
     }
 
@@ -310,6 +310,14 @@ void human_body::place(double x, double y, double zground, double heading_)
     pos(2) = zground - zmin - 0.0015;
     kinematics();
     for(element &E : elem) {E.chi = 0.0; E.I.setZero();}
+}
+
+double human_body::grip(int s) const
+{
+    // (measured for shoes on asphalt and cement: 0.59 to 0.80; less is taken for the ground under the water, with mud and algae)
+    for(const element &E : elem)
+    if(E.seg==s && E.w.wet && E.w.zs-E.w.zb>0.01) return mu;
+    return mudry;
 }
 
 double human_body::heading() const
@@ -542,7 +550,7 @@ void human_body::step(double h)
     // ----------------------------------------------------------------------------------------------------
     // contacts: ground and walls
     // ----------------------------------------------------------------------------------------------------
-    struct row {int c; vec n, t1, t2, x; double phi; bool wall;};
+    struct row {int c; vec n, t1, t2, x; double phi, mu; bool wall;};
     static thread_local std::vector<row> rows;
     rows.clear();
     for(size_t n=0; n<cp.size(); ++n)
@@ -552,14 +560,14 @@ void human_body::step(double h)
         const double phi = (c.xw-c.g.p).dot(c.g.n) - c.r;
         if(phi<0.004)
         {
-            row w; w.c = int(n); w.n = c.g.n; w.phi = phi; w.wall = false; w.x = c.xw - c.r*c.g.n;
+            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.n; w.phi = phi; w.wall = false; w.x = c.xw - c.r*c.g.n;
             w.t1 = w.n.cross(vec::UnitY()).normalized(); w.t2 = w.n.cross(w.t1);
             rows.push_back(w);
         }
         const double dw = c.g.dw + (c.xw-c.g.pw).dot(c.g.nw) - c.r;
         if(dw<0.004)
         {
-            row w; w.c = int(n); w.n = c.g.nw; w.phi = dw; w.wall = true; w.x = c.xw - c.r*c.g.nw;
+            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.nw; w.phi = dw; w.wall = true; w.x = c.xw - c.r*c.g.nw;
             w.t1 = w.n.cross(vec::UnitZ()).normalized(); w.t2 = w.n.cross(w.t1);
             rows.push_back(w);
         }
@@ -654,7 +662,7 @@ void human_body::step(double h)
                     if(d!=0.0) {res += G.col(i0)*d; lm(i0) = l; ch = std::max(ch,std::fabs(d));}
                     const double gt = std::max(G(i0+1,i0+1),G(i0+2,i0+2)) + reg(i0+1);
                     double l1 = lm(i0+1) - (res(i0+1)+reg(i0+1)*lm(i0+1))/gt, l2 = lm(i0+2) - (res(i0+2)+reg(i0+2)*lm(i0+2))/gt;
-                    const double mx = mu*lm(i0), mg = std::sqrt(l1*l1+l2*l2);
+                    const double mx = rows[r].mu*lm(i0), mg = std::sqrt(l1*l1+l2*l2);
                     if(mg>mx) {const double fc = mg>0.0 ? mx/mg : 0.0; l1 *= fc; l2 *= fc;}
                     const double d1 = l1-lm(i0+1), d2 = l2-lm(i0+2);
                     if(d1!=0.0) {res += G.col(i0+1)*d1; lm(i0+1) = l1;}

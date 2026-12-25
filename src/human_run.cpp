@@ -99,8 +99,8 @@ void human_motor::run(double h)
         // landed on the other foot
         fly_ = false; ts_ = 0.0; ++nstep_;
         vtd_ = b->vcom(2); ztd_ = C(2);
-        // slow enough to walk again
-        if(vc<R.vwalk*sl)
+        // slow enough to walk again (the body, too, not only what it wants)
+        if(vc<R.vwalk*sl && (vavg_<1.8*sl || vc<0.6*sl))
         {
             vcmd_ = std::min(vc,1.3*sl)*fx;
             set_mode(WALK);
@@ -151,7 +151,7 @@ void human_motor::run(double h)
         F[s](2) = Fz;
         F[s](0) = (Fz*(c(0)-pc(0)) - Td(1))/z;
         F[s](1) = (Fz*(c(1)-pc(1)) + Td(0))/z;
-        const double fh = std::hypot(F[s](0),F[s](1)), fm = 0.9*b->mu*Fz;
+        const double fh = std::hypot(F[s](0),F[s](1)), fm = 0.9*std::min(0.5,b->grip())*Fz;
         if(fh>fm) {F[s](0) *= fm/fh; F[s](1) *= fm/fh;}
         Tz[s] = Td(2);
 
