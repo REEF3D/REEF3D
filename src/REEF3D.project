@@ -1150,6 +1150,9 @@
         <File Name="hydro_core.h"/>
         <File Name="hydro_couple.h"/>
         <File Name="hydro_sflow.h"/>
+        <File Name="hydro_sewer.h"/>
+        <File Name="hydro_sewer_lu.h"/>
+        <File Name="hydro_sewer_section.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">
         <VirtualDirectory Name="Fluid Update">
@@ -3083,6 +3086,10 @@
         <File Name="hydro_core_route.cpp"/>
         <File Name="hydro_couple.cpp"/>
         <File Name="hydro_sflow.cpp"/>
+        <File Name="hydro_sewer.cpp"/>
+        <File Name="hydro_sewer_inp.cpp"/>
+        <File Name="hydro_sewer_lu.cpp"/>
+        <File Name="hydro_sewer_section.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">
         <VirtualDirectory Name="Fluid Update">
