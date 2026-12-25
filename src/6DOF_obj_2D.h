@@ -34,6 +34,8 @@ Authors: Hans Bihs, Tobias Martin
 //  only. A single grid: its cells. Multi-block (sflow_amr::ship_parts): the native grid without its ring (hide), which
 //  repeats cells of the blocks, and the own cells of the blocks 1.. of the rank, each block with its own grid.
 
+class sixdof_sflow;
+
 struct sflow_hull_part
 {
     lexer *p;
@@ -88,8 +90,8 @@ public:
     sflow_hull_box hull_box(lexer*);
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
-    void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&);
-    void squat_sum(const sflow_hull_part&, double*, double&);
+    void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, sixdof_sflow*);
+    void squat_sum(const sflow_hull_part&, double*, double&, sixdof_sflow*);
     // ... mass and inertia of the displaced water, uniform over the draft, and the horizontal loads (6DOF_sflow_external.cpp)
     void external_displacement(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, double&, Eigen::Matrix3d&);
     void external_horizontal_load(double, lexer*, Eigen::Matrix<double,6,1>&) const;

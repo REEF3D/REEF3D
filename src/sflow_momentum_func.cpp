@@ -347,6 +347,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WLs);
     p6dof->isource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,0);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,0,b->F);
     if(b->wave!=nullptr)
@@ -369,6 +370,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WLs);
     p6dof->jsource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,1);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,1,b->G);
     if(b->wave!=nullptr)

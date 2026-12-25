@@ -1657,6 +1657,7 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     // S 98: the dispersion of the main-flow momentum by the spiral flow (sflow_momentum_func::spiral_source)
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,0);
+    p6dof->sflow_hull_friction(p,b,0);
     irhs(p,b);
 
     SLICELOOP4
@@ -1677,6 +1678,7 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     b->ice->drag(p,b,1,b->G);
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,1);
+    p6dof->sflow_hull_friction(p,b,1);
     jrhs(p,b);
 
         SLICELOOP4

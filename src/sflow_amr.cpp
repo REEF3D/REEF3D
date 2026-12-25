@@ -512,6 +512,7 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(shipmode>0)
     {
     c->pship = new sflow_amr_ship(pp);
+    c->pship->ship6 = ship6;
     p6 = c->pship;
     }
     if(bous==1)

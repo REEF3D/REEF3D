@@ -104,6 +104,20 @@ bool sflow_amr_ship::sflow_press_step(lexer *p, slice &ps)
     return true;
 }
 
+void sflow_amr_ship::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
+{
+    if(p->X10!=3 || p->A218!=1 || (p->X400!=2 && p->X400!=10) || ship6==nullptr)
+    return;
+
+    double tx,ty;
+    slice &f = comp==0 ? (slice&)b->F : (slice&)b->G;
+
+    SLICELOOP4
+    WETDRY
+    if(ship6->hull_stress(p,b,press,i,j,tx,ty))
+    f(i,j) += comp==0 ? tx : ty;
+}
+
 // X 10 3: pressure of the moving body, as sixdof_sflow::isource2D/jsource2D
 void sflow_amr_ship::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {

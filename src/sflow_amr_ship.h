@@ -30,6 +30,7 @@ Author: Hans Bihs
 class lexer;
 class fdm2D;
 class ghostcell;
+class sixdof_sflow;
 
 using namespace std;
 
@@ -64,6 +65,9 @@ public:
 
     void isource2D(lexer*,fdm2D*,ghostcell*) override final;
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
+    // friction between hull and water (A 218 1), as sixdof_sflow::sflow_hull_friction
+    void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    sixdof_sflow *ship6 = nullptr;
 
     // the semi-implicit step (A 210 12/13): the pressure of the step, the mean of its start (press_n, sflow_amr::si_step)
     // and its end, as sixdof_sflow::sflow_press_step

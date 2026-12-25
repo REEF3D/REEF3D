@@ -121,6 +121,15 @@ private:
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
 
     // external dynamics of the ship (REEF3D::CORAL, Z 40, fluid_body): 6DOF_sflow_external.cpp
+public:
+    // friction between hull and water (A 218 1): 6DOF_sflow_friction.cpp
+    void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    int hull_of(lexer*, double, double);    // the hull of a point
+    // ... the stress over the density on the water of a cell of one grid (this one or a refined patch), pr the ship
+    // pressure of the grid; false: no hull on the cell
+    bool hull_stress(lexer*, fdm2D*, slice &pr, int, int, double&, double&);
+
+private:
     // several ships (X 20, X 10 3)
     void hull_forcing(int, lexer*, ghostcell*, slice&);     // the pressure of one hull, in press or (several) its own slice
     void hull_sum(lexer*, ghostcell*);                      // ... press as their sum, the level set, the largest speed

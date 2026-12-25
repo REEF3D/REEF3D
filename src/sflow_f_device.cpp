@@ -96,6 +96,9 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    if(p->X10==3 && p->A218==1 && p->mpirank==0)
+    cout<<"SFLOW on a device (N 60 "<<p->N60<<"): the friction (A 218 1) of the bed only, not that of the hull (6DOF_sflow_friction.cpp)"<<endl;
+
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)

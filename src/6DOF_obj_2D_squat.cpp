@@ -67,7 +67,7 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     hull_boxes(p);
 
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p)));
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p)),p->A218==1 ? this : nullptr);
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
     if(pext!=nullptr)
@@ -146,8 +146,9 @@ bool sixdof_obj_2D::own_cell(double x, double y) const
     return true;
 }
 
-// the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; the least depth
-void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin)
+// the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; with friction (A 218 1,
+// fric) its forces and yaw moment 15-17; the least depth
+void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin, sixdof_sflow *fric)
 {
     lexer *p = g.p;
     fdm2D *b = g.b;
@@ -217,6 +218,14 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin)
         s[4] += rz*fx - rx*fz;
         s[5] += rx*fy - ry*fx;
 
+        double tx,ty;
+        if(fric!=nullptr && fric->hull_stress(p,b,press,i,j,tx,ty))
+        {
+        s[15] -= p->W1*tx*dA;
+        s[16] -= p->W1*ty*dA;
+        s[17] -= p->W1*(rx*ty - ry*tx)*dA;
+        }
+
         // waterplane
         const double xs =  cs*rx + sn*ry;
         const double ys = -sn*rx + cs*ry;
@@ -237,7 +246,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin)
     }
 }
 
-void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflow_hull_part> &parts)
+void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflow_hull_part> &parts, sixdof_sflow *fric)
 {
     // heading of the ship, x forward and y to port
     const double hx = R_(0,0), hy = R_(1,0);
@@ -245,26 +254,26 @@ void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflo
     const double cs = hn>1.0e-10 ? hx/hn : 1.0;
     const double sn = hn>1.0e-10 ? hy/hn : 0.0;
 
-    double s[15];
-    for(int q=0; q<15; ++q)
+    double s[18];
+    for(int q=0; q<18; ++q)
     s[q] = 0.0;
 
     double hmin = 1.0e20;
 
     for(const sflow_hull_part &g : parts)
-    squat_sum(g,s,hmin);
+    squat_sum(g,s,hmin,fric);
 
-    for(int q=0; q<15; ++q)
+    for(int q=0; q<(fric!=nullptr ? 18 : 15); ++q)
     s[q] = pgc->globalsum(s[q]);
 
     hmin = pgc->globalmin(hmin);
 
-    Xe = s[0];
-    Ye = s[1];
+    Xe = s[0] + s[15];
+    Ye = s[1] + s[16];
     Ze = s[2];
     Ke = s[3];
     Me = s[4];
-    Ne = s[5];
+    Ne = s[5] + s[17];
 
     // the plane of the waterplane; 2D: no heel
     double sink=0.0, slope=0.0, side=0.0;
@@ -308,7 +317,7 @@ void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflo
 
     if(printforce.is_open())
     printforce<<t<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<0.0<<" \t "<<Ke<<" \t "<<Me<<" \t "<<Ne
-    <<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<0.0<<" \t "<<0.0<<" \t "<<0.0<<endl;
+    <<" \t "<<s[0]<<" \t "<<s[1]<<" \t "<<Ze<<" \t "<<s[15]<<" \t "<<s[16]<<" \t "<<0.0<<endl;
 
     // speed: that of the body, free or prescribed
     printsquat<<t<<" \t "<<cs*u_fb(0) + sn*u_fb(1)<<" \t "<<-sn*u_fb(0) + cs*u_fb(1)

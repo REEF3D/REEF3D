@@ -251,13 +251,15 @@ void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
 
 void sixdof_sflow::hull_boxes(lexer *p)
 {
-    if(number6DOF==1)
+    // one ship: once, for its length (friction)
+    if(number6DOF==1 && !hbox.empty())
     return;
 
     hbox.clear();
     for(int nb=0; nb<number6DOF; ++nb)
     hbox.push_back(fb_obj[nb]->hull_box(p));
 
+    if(number6DOF>1)
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->set_boxes(hbox);
 }
