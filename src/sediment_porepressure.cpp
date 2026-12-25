@@ -53,7 +53,7 @@ Diagnostics: REEF3D_NHFLOW_Sediment/Seepage/porepressure-<rank>.dat every 0.25 s
 (f_max, f_min since the start).
 --------------------------------------------------------------------*/
 
-void sediment_f::porepressure_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void sediment_f::porepressure_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int advance)
 {
     if(p->S156<=0.0)
     return;
@@ -107,7 +107,9 @@ void sediment_f::porepressure_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         cout<<"S 156: transient pore pressure, c_v = "<<p->S156<<" m2/s above, "<<p->S158<<" m2/s below the still water level, depth "<<L<<" m"<<endl;
     }
 
-    const double dt = p->simtime - pp_t0;
+    const double dt = advance==1 ? p->simtime - pp_t0 : 0.0;
+
+    if(advance==1)
     pp_t0 = p->simtime;
 
     slice4 &f = *pp_f;
