@@ -324,7 +324,13 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     if(nhflow_bodyflux::active(p,d))
+    {
+    // the predictor took no pressure (A 520 1): no face corrections of the last one (nhflow_pjm_corr::rhs)
+    for(int q=0; q<p->imax*p->jmax*(p->kmax+2); ++q)
+    d->MRCX[q] = d->MRCY[q] = 0.0;
+    
     nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    }
     
     // ship lock (lock.txt): the discharge of the ports
     if(d->lock!=nullptr)

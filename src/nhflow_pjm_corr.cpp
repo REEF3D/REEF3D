@@ -291,7 +291,16 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     if(nhflow_bodyflux::active(p,d))
+    {
+    // the face corrections of the old pressure, which the predictor of this stage took, with alpha dt of this stage and
+    // the open fractions of this stage. Those of the last projection have the alpha dt of the stage before (0.5 dt at the
+    // first stage of the RK2 scheme, dt at the second), while the part of the water level (rc_gravity) has that of this
+    // stage: in deep water, where the two cancel, half of the level part remained, over the whole depth
+    pgc->start7P(p,d->P,gcval_press);
+    nhflow_membrane_rc_store(p,d,pgc,d->P,alpha*p->dt);
+    
     nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    }
     
     // ship lock (lock.txt): the discharge of the ports
     if(d->lock!=nullptr)

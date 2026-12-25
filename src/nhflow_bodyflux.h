@@ -51,6 +51,10 @@ Architect: Hans Bihs
 // alone, about -g eta there, the correction was a flux up the slope of the short waves, over the whole depth: negative
 // damping that grows with the depth and with dt. Beside a ship in a lock chamber the waves of the grid scale grew: from
 // about 25 m of water (forces of +-60 kN on a barge of 135 m), at N 47 0.75 but not at 0.3.
+// Both parts need the same alpha dt, that of the stage: before the projection those of d->P are set anew from the old
+// pressure (nhflow_pjm_corr::rhs; none with A 520 1, whose predictor takes no pressure). With those of the last projection,
+// of the stage before, half of the level part was left over the whole depth, and the surface beside a hull grew in a
+// checkerboard from N 47 0.62 on (0.001 to 0.3 m/s within 70 steps at 0.75).
 //
 // The velocities U, V, W of a cut cell are those of its water, the open fractions belong to the fluxes. Hence
 //   - the pressure gradient acts on W of a cut cell in full (mobility_w): with W corrected by b times the gradient and
