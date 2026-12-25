@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input_item.h"
 #include"coral/io/coral_input_farm.h"
 #include"coral/io/coral_input_heli.h"
+#include"coral/io/coral_input_plan.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
@@ -196,7 +197,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         items.push_back(item{l.first, l.second});
         const std::string w0 = l.second.empty() ? std::string() : l.second[0];
-        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || heli_keywords().count(w0))
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || heli_keywords().count(w0) || plan_keywords().count(w0))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -1490,6 +1491,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<hydro_load*> fluid_exc_auto;                           // excitation fluid without lag: one common lag
     std::vector<float_point*> floats;                                  // spring ends on floating pontoons
     std::map<std::string, std::vector<std::array<Vec3,3>>> stl_cache;  // shape: each STL file read once
+    section_table sections_2d;      // section_waves, for the walls of plan_waves
     for(const item &it : items)
     {
         const std::string &k = it.t[0];
@@ -4580,6 +4582,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(heli_keywords().count(k))
             build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air, dir);      // coral_input_heli.h
+        else if(plan_keywords().count(k))
+            run_plan_item(it, sections_2d, rho, m.gravity.norm(), dir, check_only, *msg_out);      // coral_input_plan.h
         else if(k=="fluid_coupling")
         {
             fluid_order = (int)it.get("order", (double)fluid_order);

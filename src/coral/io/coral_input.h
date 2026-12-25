@@ -725,6 +725,8 @@ Architect: Hans Bihs
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
 //   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
+//   section_waves, plan_waves: linear waves at the section of a floating breakwater and in the plan of a harbour, see
+//        coral/io/coral_input_plan.h
 //   lift_plane <air|water> <wall|free_surface|none> [<z>]
 //        (the plane that mirrors the surfaces of the medium, default the still water level as a wall for both; the deck
 //        as a wall for sails that stand on it; free_surface: images of the opposite sign, foils at high Froude number)

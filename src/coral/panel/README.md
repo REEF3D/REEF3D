@@ -19,6 +19,8 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
 | `coral_panel_modes` | generalized modes (`flex_mode`): beam shapes (stations along x with the translation and rotation of the section) from a linear analysis' `mode_shapes.dat`, of a uniform free-free beam, or given; the displacement of a hull point and its gradient |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
+| `coral_section_waves` | linear waves past the cross-section of a long floating body in 2D (`section_waves`): transmission, reflection, motions, forces, free and held still, oblique waves; see the end of this file |
+| `coral_plan_waves` | linear diffraction in the plan of a harbour (`plan_waves`): shores and moles that reflect a part, breakwaters that let a part through, irregular short-crested seas; see the end of this file |
 
 ## Use
 
@@ -545,3 +547,34 @@ another code at forward speed (springing of a flexible ship model) yet.
 ## May include from
 
 `core`, `hydro`
+
+## Breakwaters and harbours: theory before the fluid grid
+
+`section_waves` and `plan_waves` answer in seconds to minutes what a floating breakwater lets through and how high the waves
+are behind it; FNPF, NHFLOW or CFD are then for the cases that matter. Both are computed while the input is read, as
+`resistance` is; keywords in `io/coral_input_plan.h`. A marina:
+
+```
+section_waves inner box -1.65 1.65 -0.42 box -1.65 -1.35 -1.35 box 1.35 1.65 -1.35 mass 2000 gyration 1.1 periods 1.8 6 43 depth 20
+plan_waves marina grid -150 480 -400 130 1 sea 1.04 3.69 direction -68 spread 10 depth 20 \
+    land shore.xy 0.3 land mole.xy 0.3 wall inner.xy section inner free area basin basin.xy vtk marina.vtk
+time dt 1 end 0
+```
+
+- **Section** (`coral_section_waves`): finite volumes on a grid that follows the edges of the rectangles, one sparse LU per
+  period and heading, about 50 ms. The free body follows the waves along its length (short elements), `held` is the long, stiff
+  one; a breakwater of real elements lies between them.
+- **Plan** (`coral_plan_waves`): Helmholtz equation, five-point finite volumes, the scattered field leaves through sponges, one
+  factorisation (nested dissection) per frequency for all directions: 334 000 cells and 9 directions 3.4 s and 0.5 GB on one core.
+  Keep 1.5 wavelengths of water, or land, between what matters and the edges, and 8 cells or more per wavelength.
+
+| check (`coral_plan_test`) | result |
+|---|---|
+| section: thin barrier in deep water, transmission against Ursell (1947), k D 0.3 and 1 | 0.990 / 0.988, 0.315 / 0.321 |
+| section: energy, damping against Haskind's relation, A and B symmetric; normal and 40 deg | within 1 %, 0.5 %, exact |
+| plan: diffraction at a half-infinite closed wall against Sommerfeld, seven points behind it | within 0.02 of the incident height |
+| plan: a wall that lets 0.3 or 0.7 through, along the grid and at 10, 25, 45 deg to it | 0.30 - 0.34, 0.70 - 0.73 |
+| plan: a shore that reflects 0 or 0.3, along the grid and at 25 and 45 deg | 0.00 - 0.02, 0.31 - 0.33 |
+
+Limits: linear waves; no viscosity (near the resonance of the pitch the free body needs `pitch_damping`), no water on the deck,
+no breaking; the plan has one depth (no shoaling or refraction), and a wall's transmission is that of normal incidence.
