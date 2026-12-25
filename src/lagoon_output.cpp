@@ -43,6 +43,10 @@ Architect: Hans Bihs
 #include<stdexcept>
 #include<sys/stat.h>
 
+#ifndef LAGOON_GATHER_PIECE
+#define LAGOON_GATHER_PIECE (size_t(1)<<26)     // values of a message of the AMR grids (512 MB)
+#endif
+
 namespace
 {
 std::string store_path(const char *solver)
@@ -59,7 +63,8 @@ void log_stored(lexer *p, const std::string &output, const std::string &group, c
     if(p->mpirank!=0 || !p->plog)
         return;
     const std::string path = store_path(solver.c_str());
-    const std::string role = group.rfind("amr/", 0)==0 ? "amr" : output;
+    // (an AMR set: <solver>_<role>)
+    const std::string role = group.rfind("amr/", 0)==0 ? output.substr(output.find('_')+1) : output;
     p->plog->stored(p, num, time, iteration, ("lagoon_" + output).c_str(), role.c_str(),
                     path.c_str(), group.c_str(), pieces);
 }
@@ -713,9 +718,12 @@ bool lagoon_surface::settle(lexer *p, ghostcell *pgc)
 }
 
 // ======================================================================== AMR surfaces
-lagoon_amr_output::lagoon_amr_output(const char *solver_, const std::vector<lagoon_amr::field> &fields_)
-    : solver(solver_), fields(fields_), writer(nullptr), usable(true)
+lagoon_amr_output::lagoon_amr_output(const char *solver_, const std::vector<lagoon_amr::field> &fields_, const char *what_,
+                                     const char *folder_, bool latest_)
+    : solver(solver_), what(what_), folder(folder_), fields(fields_), latest(latest_), writer(nullptr), usable(true)
 {
+    if(folder.empty())
+        folder = "REEF3D_" + solver + "_AMR";
 }
 
 bool lagoon_amr_output::files_needed(lexer *p, bool stored)
@@ -740,48 +748,40 @@ bool lagoon_amr_output::write(lexer *p, ghostcell *pgc, const std::vector<lagoon
         mine.clear();
         ok = 0;
     }
-    if(mine.size() > size_t(std::numeric_limits<int>::max()))
-    {
-        mine.clear();
-        ok = 0;
-    }
     int ok_all = 0;
     MPI_Allreduce(&ok,&ok_all,1,MPI_INT,MPI_MIN,pgc->mpi_comm);
 
-    // every rank's grids to rank 0
-    int count = int(mine.size());
-    std::vector<int> counts(p->mpi_size,0), starts(p->mpi_size,0);
-    MPI_Gather(&count,1,MPI_INT,counts.data(),1,MPI_INT,0,pgc->mpi_comm);
-    std::vector<double> all;
-    if(p->mpirank==0)
-    {
-        long long total = 0;
-        for(int r=0; r<p->mpi_size; ++r)
-        {
-            starts[r] = int(total);
-            total += counts[r];
-        }
-        if(total > (long long)std::numeric_limits<int>::max())
-            ok_all = 0;
-        else
-            all.resize(size_t(total));
-    }
-    MPI_Bcast(&ok_all,1,MPI_INT,0,pgc->mpi_comm);
-    if(ok_all==1)
-        MPI_Gatherv(mine.data(),count,MPI_DOUBLE,all.data(),counts.data(),starts.data(),MPI_DOUBLE,0,pgc->mpi_comm);
+    // every rank's grids to rank 0, one rank after another (a gather counts its values in int: a large refined volume
+    // of CFD has more; the values of a rank are unpacked and dropped before the next rank's come), in pieces
+    const size_t piece = LAGOON_GATHER_PIECE;
+    long long count = (long long)mine.size();
+    std::vector<long long> counts(p->mpi_size,0);
+    MPI_Gather(&count,1,MPI_LONG_LONG,counts.data(),1,MPI_LONG_LONG,0,pgc->mpi_comm);
+    const int tag = 1808;
+    if(p->mpirank!=0 && ok_all==1)
+        for(size_t at=0; at<mine.size(); at+=piece)
+            MPI_Send(mine.data()+at,int(std::min(piece,mine.size()-at)),MPI_DOUBLE,0,tag,pgc->mpi_comm);
 
     if(p->mpirank==0 && ok_all==1)
     {
         // level 0 of every rank, then the patches, rank by rank (as the .vtm lists them)
         std::vector<lagoon_amr::grid> level0, patches;
-        for(int r=0; r<p->mpi_size && ok_all==1; ++r)
+        std::vector<double> all;
+        for(int r=0; r<p->mpi_size; ++r)
         {
+            if(r==0)
+                all.swap(mine);
+            else
+            {
+                all.resize(size_t(counts[r]));
+                for(size_t at=0; at<all.size(); at+=piece)
+                    MPI_Recv(all.data()+at,int(std::min(piece,all.size()-at)),MPI_DOUBLE,r,tag,pgc->mpi_comm,MPI_STATUS_IGNORE);
+            }
             std::vector<lagoon_amr::grid> one;
-            if(!lagoon_amr::unpack(all.data() + starts[r], size_t(counts[r]), int(fields.size()), r, one))
+            if(!lagoon_amr::unpack(all.data(), all.size(), int(fields.size()), r, one))
             {
                 std::cout<<"LAGOON: the AMR grids of rank "<<r<<" did not arrive whole"<<std::endl;
-                ok_all = 0;
-                break;
+                ok_all = 0;   // (the other ranks' values are received all the same)
             }
             for(lagoon_amr::grid &g : one)
                 (g.level==0 ? level0 : patches).push_back(std::move(g));
@@ -794,8 +794,8 @@ bool lagoon_amr_output::write(lexer *p, ghostcell *pgc, const std::vector<lagoon
                 std::string key = solver;
                 for(char &c : key)
                     c = char(std::tolower((unsigned char)c));
-                writer = new lagoon_amr(store_path(solver.c_str()), solver, key + "_amr",
-                                        "REEF3D_" + solver + "_AMR", run, fields);
+                writer = new lagoon_amr(store_path(solver.c_str()), solver, key + "_" + what, folder, run, fields, 1, what,
+                                        latest);
             }
             level0.insert(level0.end(), std::make_move_iterator(patches.begin()), std::make_move_iterator(patches.end()));
             ok_all = writer->output(p->simtime, printcount, level0) ? 1 : 0;
@@ -804,7 +804,7 @@ bool lagoon_amr_output::write(lexer *p, ghostcell *pgc, const std::vector<lagoon
                 std::string key = solver;
                 for(char &c : key)
                     c = char(std::tolower((unsigned char)c));
-                log_stored(p, key + "_amr", "amr/" + key + "_amr", solver, printcount, p->simtime, p->count, 0);
+                log_stored(p, key + "_" + what, "amr/" + key + "_" + what, solver, printcount, p->simtime, p->count, 0);
             }
         }
     }
@@ -814,7 +814,7 @@ bool lagoon_amr_output::write(lexer *p, ghostcell *pgc, const std::vector<lagoon
         usable = false;
         lagoon_output::failed = true;
         if(p->mpirank==0)
-            std::cout<<"LAGOON: no more "<<solver<<" AMR output in the store; the .vtr and .vtm files are written"<<std::endl;
+            std::cout<<"LAGOON: no more "<<solver<<" "<<(what=="amr" ? "AMR" : what)<<" output in the store; its files are written ("<<folder<<")"<<std::endl;
     }
     return ok_all==1;
 }

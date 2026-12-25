@@ -377,10 +377,12 @@ public:
         std::vector<double> values; // nx*ny(*nz) per field (x fastest, then y, then z), the fields one after another
     };
 
-    // key: the AMR set, e.g. "nhflow_amr"; source: "REEF3D_NHFLOW_AMR"
+    // key: the AMR set, e.g. "nhflow_amr"; source: "REEF3D_NHFLOW_AMR"; role: "amr", a free surface, or
+    // what else its cells hold ("maxima", "tidal"); latest: the set holds the newest output alone (maps of
+    // the run so far, as their files are written again)
     lagoon_amr(const std::string &path, const std::string &solver, const std::string &key,
                const std::string &source, const std::string &run_json,
-               const std::vector<field> &fields, int gzip_level=1);
+               const std::vector<field> &fields, int gzip_level=1, const std::string &role="amr", bool latest=false);
 
     // one output: its grids, level 0 first. False when it could not be written (no more
     // output to the store then: the .vtr and .vtm files are needed). The set is of 2D grids
@@ -398,6 +400,8 @@ private:
     std::string path, solver, key, source, run_json, dir;
     std::vector<field> fields;
     int gzip_level;
+    std::string role;
+    bool latest;
     bool ok, started;
     int dims;                               // 2: grids of a surface, 3: blocks of a volume
     bool curvilinear;                       // 2D grids with the x and y of every node (G 50)

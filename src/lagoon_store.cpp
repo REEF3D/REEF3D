@@ -1707,9 +1707,9 @@ bool lagoon_particles::output(double time, long long step, size_t n, const float
 // ======================================================================== AMR surfaces
 lagoon_amr::lagoon_amr(const std::string &path_, const std::string &solver_, const std::string &key_,
                        const std::string &source_, const std::string &run_json_,
-                       const std::vector<field> &fields_, int gzip_level_)
+                       const std::vector<field> &fields_, int gzip_level_, const std::string &role_, bool latest_)
     : path(path_), solver(solver_), key(key_), source(source_), run_json(run_json_),
-      dir(path_ + "/amr/" + key_), fields(fields_), gzip_level(gzip_level_), ok(true), started(false),
+      dir(path_ + "/amr/" + key_), fields(fields_), gzip_level(gzip_level_), role(role_), latest(latest_), ok(true), started(false),
       dims(2), curvilinear(false), x_end(0), y_end(0), z_end(0), cell_end(0), store(path_), rw(gzip_level_)
 {
 }
@@ -1731,7 +1731,7 @@ void lagoon_amr::start()
           << (fields[f].integer ? "int32" : "float32") << "\", \"array\": "
           << lagoon_store::json_string(array_name(fields[f].name)) << "}";
     j << "}, \"dataset\": " << lagoon_store::json_string(key)
-      << ", \"role\": \"amr\", \"refinement\": 2" << (dims==3 ? ", \"dims\": 3" : "")
+      << ", \"role\": " << lagoon_store::json_string(role) << ", \"refinement\": 2" << (dims==3 ? ", \"dims\": 3" : "")
       << (curvilinear ? ", \"horizontal\": \"curvilinear\"" : "")
       << ", \"source\": " << lagoon_store::json_string(source) << "}}}";
     write_file(dir + "/zarr.json", j.str());
@@ -1776,6 +1776,11 @@ bool lagoon_amr::output(double time, long long step, const std::vector<grid> &gr
         {
             dims = grids.front().nz>0 ? 3 : 2;  // the first output says what the set holds
             curvilinear = dims==2 && grids.front().curvilinear;
+        }
+        if(latest && started)  // the output before goes: the set from its first row
+        {
+            x_end = y_end = z_end = cell_end = 0;
+            started = false;
         }
         std::vector<int32_t> level, rank, size;
         std::vector<int64_t> xe, ye, ze, ce;
