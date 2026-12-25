@@ -6,8 +6,10 @@ REEF3D::SFLOW maxima of a run (P 112, P 115): reading, points for ctrl.txt, comp
   ctrl      a CSV of points (high-water marks, gauges) -> P 115 lines for ctrl.txt; lon/lat columns are
             projected with the frame of the run (W 205 lon0 lat0 rot, W 206 X0 Y0, as met_forcing.py), x/y columns
             are taken as they are
-  read      REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX.pvtp -> .npz (cell centres x, y and the fields) or .csv
-  info      the fields of a REEF3D-SFLOW-MAX.pvtp: range, highest water level and where
+  read      REEF3D_SFLOW.lagoon (P 18 1, the default, or P 18 2) or REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX.pvtp
+            (P 18 0, 2) -> .npz (cell centres x, y and the fields) or .csv; the store has the blocks of a
+            multi-block grid too, the .pvtp block 0 alone
+  info      the fields of either: range, highest water level and where
   compare   REEF3D-SFLOW-MAX-points.dat against observed peak levels (the same order as the P 115 lines):
             flooded points, bias, rms, r2; optional offset added to the model (e.g. a seasonal level the run leaves out)
 
@@ -18,7 +20,7 @@ The fields (per cell; NaN where a value does not exist):
 
 Examples:
   python3 sflow_max.py ctrl hwm.csv --lon lon --lat lat --frame -85.5 29.5 0 230000 190000 >> ctrl.txt
-  python3 sflow_max.py read REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX.pvtp -o max.npz
+  python3 sflow_max.py read REEF3D_SFLOW.lagoon -o max.npz
   python3 sflow_max.py compare REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX-points.dat hwm.csv --obs peak_m --offset 0.27
 """
 import argparse
@@ -54,8 +56,35 @@ def read_vtp(path):
     return out
 
 
+def read_store(path):
+    """cell centres and the fields of the set sflow_maxima of a LAGOON store, every cell of the run once"""
+    try:
+        from lagoon_format.store import Store
+    except ImportError:
+        sys.exit("a .lagoon store needs the package lagoon-format (NumPy only): pip install lagoon-format, or with LAGOON's "
+                 "source PYTHONPATH=<LAGOON>/lagoon-format/src; or run REEF3D with P 18 2 and read the .pvtp")
+    amr = Store(path).amr
+    if "sflow_maxima" not in amr or not len(amr["sflow_maxima"]):
+        sys.exit("%s has no maxima (P 112 1)" % path)
+    out = {}
+    for g in amr["sflow_maxima"].grids(0):
+        x, y = np.asarray(g.x, float), np.asarray(g.y, float)
+        if x.ndim == 1:
+            x, y = np.meshgrid(x, y)
+        # the ring of block 0 of a multi-block grid: its cells the blocks have
+        own = np.asarray(g.fields["covered"]) == 0 if "covered" in g.fields else np.ones((g.ny, g.nx), bool)
+        for k, v in (("x", x), ("y", y)):
+            out.setdefault(k, []).append((0.25 * (v[:-1, :-1] + v[:-1, 1:] + v[1:, :-1] + v[1:, 1:]))[own])
+        for k in FIELDS:
+            if k in g.fields:
+                out.setdefault(k, []).append(np.asarray(g.fields[k], float)[own])
+    return {k: np.concatenate(v) for k, v in out.items()}
+
+
 def read_max(pvtp):
-    """cell centres and the fields of all pieces of a REEF3D-SFLOW-MAX.pvtp"""
+    """cell centres and the fields of all pieces of a REEF3D-SFLOW-MAX.pvtp, or of a LAGOON store"""
+    if pvtp.rstrip("/").endswith(".lagoon"):
+        return read_store(pvtp.rstrip("/"))
     folder = os.path.dirname(os.path.abspath(pvtp))
     pieces = re.findall(r'<Piece Source="([^"]+)"', open(pvtp).read())
     X, Y, F = [], [], {}

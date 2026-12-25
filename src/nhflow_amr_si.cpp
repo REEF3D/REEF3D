@@ -935,6 +935,8 @@ void nhflow_amr::dt_si_cmin(double cfl, double &cmin, double &hmax)
 // long-run statistics (P 160): the blocks 1.. (their own cells)
 void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 {
+    lr->hide = nring.empty() ? nullptr : nring.data();
+
     for(int id : lev[0])
     {
         nhflow_amr_patch *c = NP(id);

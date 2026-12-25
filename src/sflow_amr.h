@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"amr_grid_lookup.h"
 #include"sediment_f.h"
 #include"slice4.h"
+#include"lagoon_store.h"
 #include<vector>
 #include<fstream>
 #include<unordered_map>
@@ -670,6 +671,7 @@ private:
     bool find_cell(lexer*, int, int, int, int, double, double, int&, int&);     // the cell of a point in a grid
     int locate_point(lexer*, double, double, int&, int&);                       // ... in the finest grid: -1 level 0, patch, -2
     void max_write(lexer*, ghostcell*, bool, bool);
+    void max_store(lexer*, vector<lagoon_amr::grid>&, bool, bool);              // P 18
     bool max_point(lexer*, double, double, double*);
     void max_emax(lexer*, double&, double&, double&, double&);
     vector<int> gk_g, gk_i, gk_j;       // the grid and the cell of every gauge (locate_gauges)

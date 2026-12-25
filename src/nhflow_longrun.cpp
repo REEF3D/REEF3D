@@ -34,7 +34,8 @@ Author: Hans Bihs
 #include<iomanip>
 #include<limits>
 #include<mpi.h>
-#include<sys/stat.h>
+#include"lagoon_output.h"
+#include"output_folder.h"
 
 namespace
 {
@@ -170,8 +171,6 @@ nhflow_longrun::nhflow_longrun(lexer *p) : t0(p->P160_ts), dtout(p->P160_dt), ra
     fname.push_back(nm);
     }
 
-    if(p->mpirank==0)
-    mkdir("./REEF3D_NHFLOW_Tidal",0777);
 }
 
 nhflow_longrun::~nhflow_longrun()
@@ -352,6 +351,91 @@ int nhflow_longrun::select(double T, vector<int> &sel) const
     return (int)sel.size();
 }
 
+// P 18: the maps of the record so far in the LAGOON store: the set nhflow_tidal, the cells of the grids of all ranks with
+// the fields of the .vts files. A set has the same fields in every output, so it has those of every constituent the whole
+// run can resolve (its end N 41), NaN while the record is too short for one; elevation is the mean water level
+bool nhflow_longrun::store(lexer *p, ghostcell *pgc, const vector<vector<string>> &names, const vector<vector<vector<double>>> &values)
+{
+    const bool cv = (p->geo_curv==1);
+
+    static lagoon_amr_output *writer = nullptr;
+    static vector<string> stored;
+    if(writer==nullptr)
+    {
+        stored = {"bed","elevation","eta_mean","u_mean","v_mean","qx_mean","qy_mean","eta_max","eta_min","speed_max","wet_fraction"};
+        for(int nn=0; nn<NT; ++nn)
+        for(const char *part : {"_mean","_bottom_mean","_top_mean","_max","_min"})
+        stored.push_back(string(nn==0 ? "salinity" : "temperature") + part);
+
+        vector<int> sel;
+        select(max(1.01*(p->N41-t0),Twin),sel);
+        for(int k : sel)
+        for(const char *part : {"_eta_amp","_eta_pha","_major","_minor","_incl"})
+        stored.push_back(name[k] + part);
+
+        vector<lagoon_amr::field> fields;
+        for(const string &nm : stored)
+        fields.push_back({nm,false});
+        if(cv)
+        fields.push_back({"covered",true});
+        writer = new lagoon_amr_output("NHFLOW",fields,"tidal","REEF3D_NHFLOW_Tidal");
+    }
+
+    vector<lagoon_amr::grid> grids;
+    for(size_t gi=0; gi<G.size(); ++gi)
+    {
+        const grid &g = G[gi];
+        const lexer *q = g.q;
+        lagoon_amr::grid c;
+        c.nx = g.i1-g.i0;
+        c.ny = g.j1-g.j0;
+        c.curvilinear = cv;
+        const size_t nc = (size_t)c.nx*c.ny;
+
+        if(cv)
+        for(int jj=g.j0; jj<=g.j1; ++jj)
+        for(int ii=g.i0; ii<=g.i1; ++ii)
+        {
+            c.x.push_back(q->XN2D[q->nij(ii,jj)]);
+            c.y.push_back(q->YN2D[q->nij(ii,jj)]);
+        }
+        else
+        {
+            for(int ii=g.i0; ii<=g.i1; ++ii)
+            c.x.push_back(q->XN[ii+increment::marge]);
+            for(int jj=g.j0; jj<=g.j1; ++jj)
+            c.y.push_back(q->YN[jj+increment::marge]);
+        }
+
+        auto of = [&](const string &nm) -> const vector<double>*
+        {
+            for(size_t f=0; f<names[gi].size(); ++f)
+            if(names[gi][f]==nm)
+            return &values[gi][f];
+            return nullptr;
+        };
+        for(const string &nm : stored)
+        {
+            const bool level = (nm=="elevation");
+            const vector<double> *v = of(level ? "eta_mean" : nm);
+            if(v==nullptr)
+            c.values.insert(c.values.end(),nc,std::numeric_limits<double>::quiet_NaN());
+            else
+            for(const double e : *v)
+            c.values.push_back(level ? e + p->wd : e);
+        }
+        // the ring of block 0 of a multi-block grid: its cells the blocks 1.. have
+        if(cv)
+        for(int jj=g.j0; jj<g.j1; ++jj)
+        for(int ii=g.i0; ii<g.i1; ++ii)
+        c.values.push_back(gi==0 && hide!=nullptr && hide[lij(q,ii,jj)]==1 ? 2.0 : 0.0);
+
+        grids.push_back(std::move(c));
+    }
+
+    return writer->write(p,pgc,grids,count);
+}
+
 void nhflow_longrun::write(lexer *p, ghostcell *pgc)
 {
     vector<int> sel;
@@ -404,6 +488,10 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
         }
     }
 
+    // the fields of the cells of every grid, in the order of the file
+    vector<vector<string>> names(ng);
+    vector<vector<vector<double>>> values(ng);
+
     for(int gi=0; gi<ng; ++gi)
     {
         grid &g = G[gi];
@@ -412,9 +500,8 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
         const int nx = g.i1-g.i0, ny = g.j1-g.j0;
         const int b = 3*NB;
 
-        // the fields of the cells, in the order of the file
-        vector<string> fname;
-        vector<vector<double>> fval;
+        vector<string> &fname = names[gi];
+        vector<vector<double>> &fval = values[gi];
         fval.reserve(10 + 5*nsel + 5*NT);      // field() hands out references into fval
 
         auto field = [&](const string &nm) -> vector<double>&
@@ -536,6 +623,24 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
             }
         }
 
+    }
+
+    output_folder("./REEF3D_NHFLOW_Tidal");     // the folder with the first file (every rank writes its grids)
+
+    // P 18: the maps in the LAGOON store; P 18 1: instead of the .vts and .vtm files
+    bool stored = false;
+    if(p->P18>0)
+    stored = store(p,pgc,names,values);
+    const bool files = lagoon_amr_output::files_needed(p,stored);
+
+    for(int gi=0; gi<ng && files; ++gi)
+    {
+        const grid &g = G[gi];
+        const lexer *q = g.q;
+        const int nx = g.i1-g.i0, ny = g.j1-g.j0;
+        const vector<string> &fname = names[gi];
+        const vector<vector<double>> &fval = values[gi];
+
         char fn[256];
         snprintf(fn,sizeof(fn),"./REEF3D_NHFLOW_Tidal/REEF3D-NHFLOW-Tidal-%08i-%04i-%04i.vts",count,p->mpirank+1,gi+1);
         ofstream out(fn);
@@ -549,7 +654,7 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
         for(size_t f=0; f<fname.size(); ++f)
         {
             out<<"<DataArray type=\"Float64\" Name=\""<<fname[f]<<"\" format=\"ascii\">\n";
-            for(double v : fval[f])
+            for(const double v : fval[f])
             {
                 if(std::isnan(v))
                 out<<"nan\n";
@@ -569,6 +674,8 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     {
         char fn[256];
+        if(files)
+        {
         snprintf(fn,sizeof(fn),"./REEF3D_NHFLOW_Tidal/REEF3D-NHFLOW-Tidal-%08i.vtm",count);
         ofstream out(fn);
         out<<"<?xml version=\"1.0\"?>\n<VTKFile type=\"vtkMultiBlockDataSet\" version=\"1.0\">\n<vtkMultiBlockDataSet>\n";
@@ -582,6 +689,7 @@ void nhflow_longrun::write(lexer *p, ghostcell *pgc)
         }
         out<<"</vtkMultiBlockDataSet>\n</VTKFile>\n";
         out.close();
+        }
 
         snprintf(fn,sizeof(fn),"./REEF3D_NHFLOW_Tidal/REEF3D-NHFLOW-Tidal-%08i.txt",count);
         ofstream txt(fn);

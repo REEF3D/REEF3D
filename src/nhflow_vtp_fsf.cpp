@@ -40,6 +40,7 @@ Author: Hans Bihs
 namespace
 {
 lagoon_surface *lagoon_free_surface = nullptr;  // P 18
+lagoon_surface *lagoon_average = nullptr;       // P 18, P 186
 }
 
 nhflow_vtp_fsf::nhflow_vtp_fsf(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -49,9 +50,6 @@ nhflow_vtp_fsf::nhflow_vtp_fsf(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     printcount=0;
 
-
-    if(p->P186>0 && p->mpirank==0)
-        mkdir("./REEF3D_NHFLOW_VTP_TIME_AVG_FSF",0777);
 
     if(p->P186>0)
         initialize_avg_arrays(p);
@@ -690,8 +688,12 @@ void nhflow_vtp_fsf::print2D_avg(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment 
 
     int num = q + 1;
 
-    if(p->mpirank==0)
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
+    {
+        output_folder("./REEF3D_NHFLOW_VTP_TIME_AVG_FSF");  // the folder with the first file
         pvtp_avg(p,num);
+    }
 
     int offset_avg[20];
     n=0;
@@ -716,8 +718,8 @@ void nhflow_vtp_fsf::print2D_avg(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment 
     ++n;
 
     snprintf(name,sizeof(name),"./REEF3D_NHFLOW_VTP_TIME_AVG_FSF/REEF3D-NHFLOW-FSF-TIMEAVG-%08i-%06i.vtp",num,p->mpirank+1);
-    ofstream result;
-    result.open(name, ios::binary);
+    // the piece in memory: lagoon_surface::piece writes the file where it is wanted
+    std::ostringstream result(std::ios::out | std::ios::binary);
 
     vtp3D::beginning(p,result,p->pointnum2D,0,0,0,p->polygon_sum);
 
@@ -821,7 +823,17 @@ void nhflow_vtp_fsf::print2D_avg(lexer *p, fdm_nhf *d, ghostcell* pgc, sediment 
     }
 
     vtp3D::footer(result);
-    result.close();
+
+    // P 18: the piece in the LAGOON store (output time_avg_fsf; P 18 1: instead of the file, P 18 2: as well)
+    std::string piece = result.str();
+    lagoon_surface::piece(p,pgc,lagoon_average,"NHFLOW","time_avg_fsf","REEF3D_NHFLOW_VTP_TIME_AVG_FSF",name,num,piece);
+
+    // the store gave up at this output: the piece is written, and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+        output_folder("./REEF3D_NHFLOW_VTP_TIME_AVG_FSF");
+        pvtp_avg(p,num);
+    }
 }
 
 void nhflow_vtp_fsf::preproc(lexer *p, fdm_nhf *d, ghostcell* pgc)
