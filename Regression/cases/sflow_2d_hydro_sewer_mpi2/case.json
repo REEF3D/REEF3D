@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_hydro_sewer_si",
+ "np": 2,
+ "steps": 240,
+ "description": "sflow_2d_hydro_sewer_si on 2 ranks: the gullies and manholes on both ranks, the network on rank 0.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "mpi"
+ ],
+ "covers": [
+  "hydro_sflow_sewer::step: the water of the cells to rank 0, the change back"
+ ]
+}

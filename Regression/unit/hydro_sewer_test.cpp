@@ -5,7 +5,8 @@
 // Checks: 1 sections (width = dA/dh, split, critical depth), 2 the direct solver, 3 uniform flow against Manning,
 // 4 free oscillation between two basins, 5 a pressurised surge in a blocked pipe against the exact shock, 6 water at
 // rest, 7 critical outflow and an
-// overloaded steep pipe, 8 filling, spilling and draining of a dry network, 9 weir, orifice and flap gate,
+// overloaded steep pipe, 8 filling, spilling and draining of a dry network, 9 weir, orifice, flap gate and openings to the
+// surface,
 // 10 a network against EPA SWMM 5.2 (reference file: hydro_sewer_swmm.py), 11 a city with 10000 pipes
 // Architect: Hans Bihs
 #include"hydro_sewer.h"
@@ -171,6 +172,28 @@ int main(int argc, char **argv)
     double Qw=1.84*3*pow(0.3,1.5), Qo=0.6*M_PI*0.04*sqrt(2*9.81*1.0), Qd=1.84*3*pow(1.4,1.5)*pow(1-pow(0.4/1.4,1.5),0.385);
     CHECK(fabs(s.links[0].Q/Qw-1)<1e-3 && fabs(s.links[1].Q/Qo-1)<1e-3 && fabs(s.links[2].Q/Qd-1)<1e-3,"weir, drowned orifice, drowned weir: %.4f %.4f %.4f m3/s (%.4f %.4f %.4f)",s.links[0].Q,s.links[1].Q,s.links[2].Q,Qw,Qo,Qd);
     CHECK(s.links[3].Q==0.0 && s.links[4].Q==0.0,"flap gates shut against the higher water (orifice and pipe)"); }
+
+  // 9b. openings to the surface: free weir and orifice, a 1 m2 cell and a manhole that level out with steps far longer than
+  //     their response, a cover thrown off by the pressure under it, the state for checkpoints
+  { HS s; HS::node a; a.id="s"; a.type=HS::SURFACE; HS::node j=nodeof("j",-3); s.nodes={a,j,outfall("o",-4,HS::FREE)};
+    HS::link o; o.id="g"; o.type=HS::OPENING; o.a=0; o.b=1; o.width=1.2; o.area=0.09; o.cw=0.54; o.cd=0.6; s.links={o,pipe("p",1,2,20,-3,-4,0.8,0.013)};
+    start(s); double q[2],ex[2]; const double h[2]={0.03,0.5};
+    for(int m=0;m<2;++m){ for(int k=0;k<200;++k){ s.set_surface(0,1e5,0,1e5*h[m]); s.step(1.0); } q[m]=s.links[0].Q; }
+    ex[0]=2.0/3.0*0.54*1.2*sqrt(2*9.81)*pow(h[0],1.5); ex[1]=0.6*0.09*sqrt(2*9.81*h[1]);
+    CHECK(fabs(q[0]/ex[0]-1)<1e-3&&fabs(q[1]/ex[1]-1)<1e-3,"gully: %.4f m3/s as a weir (%.4f), %.4f m3/s as an orifice (%.4f)",q[0],ex[0],q[1],ex[1]);
+    CHECK(fabs(s.error())<1e-8*s.Vsurf,"gully: volume error %.1e m3 of %.0f m3 from the surface",s.error(),s.Vsurf); }
+  { HS s; HS::node a; a.id="s"; a.type=HS::SURFACE; HS::node j=nodeof("j",-0.5); s.nodes={a,j};
+    HS::link o; o.id="m"; o.type=HS::OPENING; o.a=0; o.b=1; o.width=1.885; o.area=0.283; o.cw=0.54; o.cd=0.6; s.links={o};
+    start(s); s.set_surface(0,1.0,0,1.2+0.71); const double V=s.volume()+s.surface_volume(0); double sw=0,lo=1e9; double e0=0,e1=0; int turn=0;
+    for(int k=0;k<60;++k){ s.step(2.0); e0=s.nodes[0].eta; e1=s.nodes[1].eta; lo=fmin(lo,s.surface_volume(0)); if(e0-e1<-1e-9) ++turn; }
+    sw=s.volume()+s.surface_volume(0)-V;
+    CHECK(turn==0&&fabs(e0-e1)<2e-3&&fabs(sw)<1e-9&&lo>=0,"a 1 m2 cell and a manhole level out with steps of 2 s: %.4f and %.4f m, no overshoot, volume change %.1e m3",e0,e1,sw); }
+  { HS s; HS::node a; a.id="s"; a.type=HS::SURFACE; HS::node j=nodeof("j",-1); s.nodes={a,j,nodeof("k",-1)};
+    HS::link o; o.id="m"; o.type=HS::OPENING; o.a=0; o.b=1; o.width=1.885; o.area=0.283; o.cw=0.54; o.cd=0.6; o.lid=0.21; o.shut=true;
+    s.links={o,pipe("p",1,2,10,-1,-1,0.3,0.013)}; start(s); s.nodes[2].q=0.02; double top=0; while(s.links[0].shut&&s.t<1000){ s.set_surface(0,100,0,0); s.step(0.5); if(s.links[0].shut) top=s.nodes[1].eta; }
+    CHECK(s.t<1000&&top>0.18&&top<=0.215,"a cover of 60 kg is thrown off at %.3f m of water above the rim (0.21 m)",top);
+    vector<double> st; s.get_state(st); HS r; r.nodes=s.nodes; r.links=s.links; start(r); bool ok=r.set_state(st); r.nodes[2].q=s.nodes[2].q=0.03; for(int k=0;k<50;++k){ r.step(0.5); s.step(0.5); }
+    CHECK(ok&&r.nodes[1].eta==s.nodes[1].eta&&r.volume()==s.volume()&&r.links[1].Q==s.links[1].Q,"a restart from the saved state is bitwise"); }
 
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)
