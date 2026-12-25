@@ -248,6 +248,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
         if(p->S62==2 && p->A10==5 && p->S12>0)
         cout<<"NOTE S 62 2: the bed sees div(qbs) while the suspended solver still exchanges E - D with the water column, suspended sediment is counted twice; S 62 1 is the conservative coupling"<<endl;
         
+        if(p->S134==1 && p->A10==5 && ((p->G1>0 && (p->G10>0 || p->G20>0.0 || p->G22>0 || p->G12>0)) || p->geo_mb>0))
+        cout<<"NOTE S 134 1: the solids of the native grid are not erodible; the patches of the mesh refinement and the blocks have no solid surface, keep them away from rigid aprons and sills"<<endl;
+
         if(p->S80>0 && p->S85==1)
         cout<<"NOTE S 80 "<<p->S80<<" with S 85 1: the bed slope reduces the critical shear stress and scales the bedload (1-1.3 dz/ds), slope effect counted twice; S 85 0 uses the critical shear stress reduction only"<<endl;
     }
