@@ -888,7 +888,7 @@ public:
 
     int* ictrl;
     double* dctrl;
-    const int ctrlsize = 22500;
+    int ctrlsize = 22500;   // numbers in ictrl and dctrl: the single keys, plus the values in ctrl.txt (lexer_read)
 protected:
     int dd_send,dd_recv;
     int ii_send,ii_recv;
