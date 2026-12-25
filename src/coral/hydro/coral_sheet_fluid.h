@@ -45,6 +45,11 @@ Architect: Hans Bihs
 // not level added (it only turns the facet back). The underside of the sheet is a constant
 // distance (draft_offset) below the nodes. The pressure can be negative (the water holds a light sheet down over a
 // trough: no air gets under it); no slamming, no water on top.
+// At a free edge the water stands against the side of the sheet, from the underside to the surface beside it: p^2/(2 rho g)
+// per length, horizontal, towards the sheet, p the pressure of the edge facet. In waves its mean is most of the drift force
+// (a strip that reflects R and transmits T: E cg/c (1 + R^2 - T^2)). Coupled only, with the mean pressure of the last step,
+// and without its still-water part (the mean pressure of the edges at the start): that has no resultant, and as a load on a
+// sheet without thickness it would make a heavy soft one buckle, which the pressures around a real one do not.
 
 #ifndef CORAL_SHEET_FLUID_H_
 #define CORAL_SHEET_FLUID_H_
@@ -117,6 +122,9 @@ namespace coral
         static Vec3 area_vector(const std::vector<Vec3>&);
         static double within(int nv, int k, int l);
         VecX end_pressure(const model&) const;      // the pressures of the current configuration
+        // a free edge: its two points, its facet, and the side of the facet (+1: left of a -> b seen from above)
+        struct edge {int a, b, f; double side;};
+        double edge_load(const model&, const edge&) const;      // [N/m]
         void vertical_acceleration(const model&, VecX&) const;
 
         std::string name_;
@@ -124,6 +132,8 @@ namespace coral
         std::vector<int> body_;                     // the bodies of the corners, once each
         std::vector<std::vector<int>> slot_;        // per facet corner its position in the list of points
         std::vector<corner> point_;                 // the corners, once each
+        std::vector<edge> edge_;
+        double pe0_ = 0.0;                          // the pressure of the edges in still water
         double rho_, offset_, h_ = 0.0;
         MatX S_, Sinv_;
         MatX SC_;                                   // S^-1 C, C the mean of the corners

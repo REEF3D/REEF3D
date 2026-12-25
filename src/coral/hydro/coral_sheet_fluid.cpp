@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_state.h"
 #include<algorithm>
 #include<cmath>
+#include<map>
 #include<set>
 #include<stdexcept>
 
@@ -88,6 +89,32 @@ void sheet_fluid::set_flow(const model &m, double rho, double depth, bool strip)
     for(int i=0; i<n; ++i)
         for(int q : slot_[i])
             SC_.col(q) += Sinv_.col(i)/double(slot_[i].size());
+    // the free edges: sides of one facet only (in a two-dimensional flow without those along it, at the walls)
+    std::map<std::pair<int, int>, int> sides;
+    for(const auto &c : slot_)
+        for(size_t k=0; k<c.size(); ++k)
+            ++sides[std::minmax(c[k], c[(k+1)%c.size()])];
+    edge_.clear();
+    for(int i=0; i<n; ++i)
+    {
+        const auto &c = slot_[i];
+        Vec3 mid = Vec3::Zero();
+        for(const Vec3 &q : x[i]) mid += q/double(x[i].size());
+        for(size_t k=0; k<c.size(); ++k)
+        {
+            const size_t k1 = (k+1)%c.size();
+            const Vec3 e = x[i][k1] - x[i][k], u = mid - x[i][k];
+            if(sides[std::minmax(c[k], c[k1])]!=1 || (strip && std::fabs(e(0)) > std::fabs(e(1))))
+                continue;
+            edge_.push_back({c[k], c[k1], i, e(0)*u(1) - e(1)*u(0) > 0.0 ? 1.0 : -1.0});
+        }
+    }
+}
+
+double sheet_fluid::edge_load(const model &m, const edge &e) const
+{
+    const double g = m.gravity.norm();
+    return coupled_ && !static_ && g > 0.0 ? 0.5*(pm_last_(e.f)*pm_last_(e.f) - pe0_*pe0_)/(rho_*g) : 0.0;
 }
 
 Vec3 sheet_fluid::area_vector(const std::vector<Vec3> &x)
@@ -189,6 +216,14 @@ void sheet_fluid::eval(const model &m, double, VecX &f) const
                 q -= rho_*m.gravity.norm()*within(nv, k, l)*x[l](2);
             m.add_force(f, facet_[i][k].body, x[k], q*A);
         }
+    }
+    for(const edge &e : edge_)
+    {
+        const corner &a = point_[e.a], &b = point_[e.b];
+        const Vec3 xa = m.body(a.body).point(a.s), xb = m.body(b.body).point(b.s);
+        const Vec3 F = 0.5*edge_load(m, e)*e.side*Vec3(xa(1) - xb(1), xb(0) - xa(0), 0.0);
+        m.add_force(f, a.body, xa, F);
+        m.add_force(f, b.body, xb, F);
     }
 }
 
@@ -310,6 +345,28 @@ void sheet_fluid::tangent(const model &m, double, double cK, double, double cM, 
                             put(c[j], d, c[k], f, q[j]*D(d, f));
             }
         }
+        // the free edges
+        for(const edge &e : edge_)
+        {
+            const int q[2] = {e.a, e.b};
+            const double w = 0.5*cK*e.side*edge_load(m, e);
+            const Vec3 F(w*(x[e.a](1) - x[e.b](1)), w*(x[e.b](0) - x[e.a](0)), 0.0);
+            for(int k : q)
+            {
+                put(k, 0, e.a, 1, w);
+                put(k, 0, e.b, 1, -w);
+                put(k, 1, e.a, 0, -w);
+                put(k, 1, e.b, 0, w);
+                if(off[k])
+                {
+                    const corner &c = point_[k];
+                    const Mat3 D = skew(c.s)*skew(m.body(c.body).R.transpose()*F);
+                    for(int d=0; d<3; ++d)
+                        for(int f=0; f<3; ++f)
+                            T.emplace_back(6*c.body + 3 + d, 6*c.body + 3 + f, D(d, f));
+                }
+            }
+        }
         // a sheet without a mooring is free on the water: a stiffness of 1e-4 rho g A against horizontal motions, in the
         // matrix only (the forces, and so the equilibrium, do not know it), keeps the static solution unique
         if(static_)
@@ -330,6 +387,8 @@ void sheet_fluid::couple(const model &m, double am, double af, double gamma, dou
     p0_ = P0_ = Pold_ = pm_last_ = end_pressure(m);
     static_ = false;
     coupled_ = true;
+    pe0_ = 0.0;
+    for(const edge &e : edge_) pe0_ += pm_last_(e.f)/edge_.size();
     nstep_ = 0;
     h_ = 0.0;
 }
@@ -389,7 +448,7 @@ void sheet_fluid::save_state(std::vector<double> &v) const
     state_out o{v};
     o.i(nstep_);
     o.d(h_); o.d(h_last_);
-    o.m(p0_); o.m(P0_); o.m(Pold_); o.m(pk_); o.m(eta_); o.m(pm_last_);
+    o.d(pe0_); o.m(p0_); o.m(P0_); o.m(Pold_); o.m(pk_); o.m(eta_); o.m(pm_last_);
 }
 
 bool sheet_fluid::load_state(const std::vector<double> &v, size_t &k)
@@ -397,7 +456,7 @@ bool sheet_fluid::load_state(const std::vector<double> &v, size_t &k)
     state_in in{v, k};
     in.i(nstep_);
     in.d(h_); in.d(h_last_);
-    in.m(p0_); in.m(P0_); in.m(Pold_); in.m(pk_); in.m(eta_); in.m(pm_last_);
+    in.d(pe0_); in.m(p0_); in.m(P0_); in.m(Pold_); in.m(pk_); in.m(eta_); in.m(pm_last_);
     k = in.k;
     return in.ok;
 }
