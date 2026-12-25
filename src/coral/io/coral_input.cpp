@@ -75,6 +75,7 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/aero/coral_wake.h"
+#include"coral/aero/coral_wind_drag.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
 #include"coral/sail/coral_sail_rig.h"
@@ -190,7 +191,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
-        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow"};
+        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -3163,6 +3164,87 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 it.fail("unknown member '" + mem + "'");
             if(c.D <= 0.0) it.fail("'D' is required (the section has no diameter)");
             m.add_load(std::make_unique<member_morison>(pts, elems, c, kin, rho, g, it.vec("current", Vec3::Zero()), it.word(1)));
+        }
+        else if(k=="wind_drag")
+        {
+            // the wind's drag on frame or superelement members (towers): D and Cd constant or from a table in z
+            if(!wind) it.fail("wind_drag needs a wind inflow (wind ...)");
+            const int ns = (int)it.get("n", 2.0);
+            if(ns < 1) it.fail("n must be at least 1");
+            std::vector<double> tz, tD, tC;
+            if(it.has("table"))
+            {
+                const int i0 = it.find("table"), nt = (int)it.num(i0 + 1);
+                if(nt < 1) it.fail("table needs at least one row <z D Cd>");
+                for(int r=0; r<nt; ++r)
+                {
+                    tz.push_back(it.num(i0 + 2 + 3*r)); tD.push_back(it.num(i0 + 3 + 3*r)); tC.push_back(it.num(i0 + 4 + 3*r));
+                    if(r > 0 && tz[r] <= tz[r-1]) it.fail("table: z must increase");
+                }
+            }
+            auto lerp = [&](const std::vector<double> &y, double z)
+            {
+                if(z <= tz.front()) return y.front();
+                if(z >= tz.back()) return y.back();
+                const size_t j = std::upper_bound(tz.begin(), tz.end(), z) - tz.begin();
+                const double s = (z - tz[j-1])/(tz[j] - tz[j-1]);
+                return (1.0 - s)*y[j-1] + s*y[j];
+            };
+            const double Cd0 = it.get("Cd", 1.0);
+            std::vector<member_wind_drag::element> el;
+            int nmem = 0;
+            for(int i=it.find("member"); i >= 0; i=it.find("member", i+2))
+            {
+                const std::string mem = it.word(i+1);
+                ++nmem;
+                std::shared_ptr<const point_set> pts;
+                std::vector<std::pair<int,int>> ends;
+                std::vector<Vec3> P;
+                double Dsec = 0.0;
+                if(stations.count(mem))
+                {
+                    const member_spec &ms = frame_specs[mem];
+                    Dsec = ms.s1.D;
+                    auto bp = std::make_shared<body_points>();
+                    const std::vector<int> &st = stations[mem];
+                    const int n = (int)st.size() - 1;
+                    for(int j=0; j<=n; ++j)
+                    {
+                        P.push_back(ms.p1 + (double)j/n*(ms.p2 - ms.p1));
+                        bp->add(m, st[j], P.back());
+                        if(j > 0) ends.emplace_back(j-1, j);
+                    }
+                    pts = bp;
+                }
+                else if(super_of.count(mem))
+                {
+                    superelement *se = super_of[mem];
+                    Dsec = se->member_diameter(mem);
+                    pts = std::shared_ptr<const point_set>(std::shared_ptr<const point_set>(), se);     // owned by the model
+                    const std::vector<int> nd = se->member_nodes(mem);
+                    for(size_t j=1; j<nd.size(); ++j) ends.emplace_back(nd[j-1], nd[j]);
+                    P.resize(se->npoints());
+                    for(int j : nd) {Vec3 v, a; se->point_state(m, j, P[j], v, a);}
+                }
+                else
+                    it.fail("unknown member '" + mem + "'");
+                for(const auto &ab : ends)
+                {
+                    member_wind_drag::element e;
+                    e.pts = pts; e.a = ab.first; e.b = ab.second;
+                    for(int j=0; j<ns; ++j)
+                    {
+                        const double z = (P[ab.first] + (j + 0.5)/ns*(P[ab.second] - P[ab.first]))(2);
+                        const double D = !tz.empty() ? lerp(tD, z) : it.get("D", Dsec);
+                        if(D <= 0.0) it.fail("member '" + mem + "': the diameter D is required (the section has none)");
+                        e.D.push_back(D);
+                        e.Cd.push_back(!tz.empty() ? lerp(tC, z) : Cd0);
+                    }
+                    el.push_back(e);
+                }
+            }
+            if(nmem == 0) it.fail("'member' is required");
+            m.add_load(std::make_unique<member_wind_drag>(std::move(el), wind, rho_air, it.word(1)));
         }
         else if(k=="slam")
         {

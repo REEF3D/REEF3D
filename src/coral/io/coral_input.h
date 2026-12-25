@@ -661,6 +661,12 @@ Architect: Hans Bihs
 //        Porte-Agel), from the thrust of its blade element momentum theory; growth rate k, or 0.3837 I + 0.003678 from
 //        the ambient turbulence intensity TI (default 0.06) and what upstream rotors add (no_added_ti: not); several
 //        wakes: the sum of the deficits or the root of the sum of squares; the wake travels with advection (1) times
+//   wind_drag <name> member <m> [member <m2> ...] [Cd <Cd>] [D <D> | table <n> <z D Cd> ...] [n <strips>]
+//        (the wind's drag on frame or superelement members, a tower as AeroDyn's TwrAero: 1/2 rho_air Cd D |u_n| u_n per
+//        length with u_n the inflow relative to the member across its axis; n strips per element (2) at their centres,
+//        shared by the element's ends; D and Cd constant (Cd 1, D from the section) or interpolated in the table by the
+//        strip's z at the set-up (AeroDyn's TwrElev, TwrDiam, TwrCd; held beyond its ends); no load below z = 0;
+//        channels <name>_Fx _Fy _Fz; coral/aero/coral_wind_drag.h)
 //        the inflow of its rotor and carries the hub position and thrust of the time it left (records every dt,
 //        default 1 s); startup: the wakes grow from the rotors (default: developed at the start); followed over
 //        length (30) diameters; meander: the wake centres move with the ambient wind's fluctuations across the mean

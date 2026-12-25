@@ -970,6 +970,7 @@
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
           <File Name="coral/aero/coral_wake.h"/>
+          <File Name="coral/aero/coral_wind_drag.h"/>
           <File Name="coral/aqua/coral_ballast.h"/>
           <File Name="coral/aqua/coral_biofouling.h"/>
           <File Name="coral/aqua/coral_feeder.h"/>
@@ -2833,6 +2834,7 @@
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
           <File Name="coral/aero/coral_wake.cpp"/>
+          <File Name="coral/aero/coral_wind_drag.cpp"/>
           <File Name="coral/aqua/coral_biofouling.cpp"/>
           <File Name="coral/aqua/coral_feeder.cpp"/>
           <File Name="coral/aqua/coral_float_pipe.cpp"/>
