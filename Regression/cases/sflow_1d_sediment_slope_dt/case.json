@@ -1,0 +1,19 @@
+{
+ "description": "SFLOW flume (depth 0.3 m, 1 m/s, 0.3 mm sand, cells of 2.5 cm) with the default sediment time step (S 15 0, S 13 10 s, S 44 10) and the default slope factor of the bed load (S 85 1). The slope factor is an explicit diffusion of the bed: dtsed is limited to 0.25 dx^2/(1.3 qb S35/(1-n)), about 2 s (sediment_exner::slope_rate); with 10 s the bed turned into waves of two to three cells.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "sediment"
+ ],
+ "covers": [
+  "sediment_exner::slope_rate (S 85 1)",
+  "sediment_exner::timestep, limit of the slope diffusion"
+ ],
+ "files": [
+  "geo.dat"
+ ]
+}

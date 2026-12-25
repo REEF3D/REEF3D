@@ -1,0 +1,20 @@
+{
+ "description": "As sflow_1d_sediment_supercritical with NHFLOW (hydrostatic, 4 layers, no bed friction, bed shear of the depth-averaged velocity S 16 6) and S 31 1.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "sediment",
+  "supercritical"
+ ],
+ "covers": [
+  "sediment_exner::fast_flux (S 31 1)",
+  "sediment_f::froude NHFLOW (depth average)"
+ ],
+ "files": [
+  "geo.dat"
+ ]
+}
