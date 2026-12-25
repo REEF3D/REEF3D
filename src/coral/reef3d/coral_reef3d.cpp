@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"coral/reef3d/coral_farm_link.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/reef3d/coral_sheet_fnpf.h"
+#include"coral/reef3d/coral_skirt_fnpf.h"
 #include"coral/reef3d/coral_cage_wall.h"
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
@@ -155,11 +156,16 @@ void coral_reef3d::set_sampler(coral_fluid_sampler *s)
 
 void coral_reef3d::set_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
-    if(!cp_->sheet())
-        return;
     cf_ = c;
     try
     {
+        if(!cp_->sheet())
+        {
+            skirt_ = std::make_unique<coral_skirt_fnpf>(p, c, *case_);
+            if(!skirt_->any())
+                skirt_.reset();
+            return;
+        }
         sheet_ = std::make_unique<coral_sheet_fnpf>(p, c, pgc, *case_, *cp_);
     }
     catch(const std::exception &e)
@@ -200,6 +206,20 @@ bool coral_reef3d::text_has_walls(MPI_Comm comm)
     }
     MPI_Bcast(&has, 1, MPI_INT, 0, comm);
     return has==1;
+}
+
+void coral_reef3d::surface_step(lexer *p, ghostcell *pgc)
+{
+    if(!skirt_)
+        return;
+    try
+    {
+        skirt_->step(p, pgc, p->simtime);
+    }
+    catch(const std::exception &e)
+    {
+        fail(e.what());
+    }
 }
 
 void coral_reef3d::sheet_step(lexer *p, ghostcell *pgc, const std::function<void()> &fluid)

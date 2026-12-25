@@ -57,6 +57,7 @@ class ghostcell;
 class coral_fluid_sampler;
 class coral_farm_link;
 class coral_sheet_fnpf;
+class coral_skirt_fnpf;
 class fdm_fnpf;
 class fdm_nhf;
 class coral_cage_walls;
@@ -96,6 +97,8 @@ public:
     bool has_sheet() const {return sheet_ != nullptr;}
     bool sheet_changed() const {return sheet_changed_;}
     void sheet_step(lexer*, ghostcell*, const std::function<void()> &fluid);
+    // the pressures on the free surface for the fluid step that begins (skirt_loss)
+    void surface_step(lexer*, ghostcell*);
 
     // checkpoints (P 48, I 45): the state of CORAL, the same on all ranks (that of rank 0 is written);
     // restart before ini: ini continues the outputs and takes the state instead of setting up
@@ -156,6 +159,7 @@ private:
     std::unique_ptr<coral_farm_link> farm_;    // nets and fish acting on the water
     bool sampler_told_ = false;
     std::unique_ptr<coral_sheet_fnpf> sheet_;
+    std::unique_ptr<coral_skirt_fnpf> skirt_;       // the reaction of skirt_loss on the water of FNPF ('reaction')
     fdm_fnpf *cf_ = nullptr;
     bool sheet_changed_ = false;
     std::unique_ptr<coral_cage_walls> walls_;

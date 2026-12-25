@@ -46,6 +46,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   repeated from its start until both agree (2 - 3 passes, so 2 - 3 times the cost of the fluid step). A 310 3 and 4, 2D and
   3D, checkpoints; not with G 1, X 10, A 380 or on the device (N 60 falls back to the CPU). Facets of 1.5 to 2
   cells or more, draft below half a cell. No slamming, no water on the shells, no drag. `output vtp <dt>`: `REEF3D_CORAL/coral_shell_<n>.vtp`
+* losses at the skirts of pontoons (`skirt_loss ... reaction`, FNPF): `coral_skirt_fnpf.h/.cpp`: the opposite force as a pressure on
+  the free surface in a band beside each long side (`fdm_fnpf::lidp`), from the state at the start of the fluid step, each band
+  over the cells it covers, summed over the ranks. Not with the mesh refinement (G 1), the ice (A 380) or the device (N 60: the run stays
+  on the CPU). Without `reaction` nothing goes to the water and there is no such limit
 * SFLOW (`sflow_f_coral.cpp`): one-way, `fluid_kinematics`: the depth-averaged velocity and the
   free surface at CORAL's points after every step, with mesh refinement and multi-block grids from the finest grid at the
   point, on curvilinear grids too, in checkpoints; on a device (`N 60`) only the cells around the points come to the host.

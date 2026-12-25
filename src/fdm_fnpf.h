@@ -101,7 +101,8 @@ public:
     fnpf_ice *ice = nullptr;
 
     // pressure on the free surface per column [Pa] ([IJ] as the slices), lidp + lidt*lidq, nullptr when off; read by the
-    // dynamic FSBC: the shells of REEF3D::CORAL on the water (coral.txt fluid_sheet, coral/reef3d/coral_sheet_fnpf.h).
+    // dynamic FSBC: the shells of REEF3D::CORAL on the water (coral.txt fluid_sheet, coral/reef3d/coral_sheet_fnpf.h),
+    // the losses at the skirts of pontoons (skirt_loss ... reaction, coral/reef3d/coral_skirt_fnpf.h; without lidw).
     // lidt: the time of the stage in the step, 0 .. 1 (fnpf_rk::stage_tendency)
     double *lidp = nullptr, *lidq = nullptr;
     double lidt = 0.0;

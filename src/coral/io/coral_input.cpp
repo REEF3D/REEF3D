@@ -70,6 +70,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_fk_load.h"
 #include"coral/hydro/coral_hull_slam.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
+#include"coral/hydro/coral_skirt_loss.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/mooring/coral_seabed.h"
@@ -190,7 +191,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag"};
@@ -2762,6 +2763,38 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(e.norm() <= 0.0) it.fail("axis must not be zero");
                 m.add_load(std::make_unique<body_drag>(m, b, P, e, 0.5*r*it.need("Cd")*it.need("area"), it.word(1)));
             }
+        }
+        else if(k=="skirt_loss")
+        {
+            // the vortices at the skirts of a long pontoon, relative to the water (coral_skirt_loss.h)
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no motion");
+            const double B = it.need("breadth");
+            double Q3, Q5;
+            const int iq = it.find("Q");
+            if(iq >= 0)
+            {
+                Q3 = it.num(iq+1);
+                Q5 = it.num(iq+2);
+            }
+            else if(it.has("Cd"))
+            {
+                const double D = it.need("skirts"), rho = it.get("rho", 1025.0);
+                if(!(D > 0.0)) it.fail("skirts: the depth of the skirts below the water, > 0");
+                Q3 = skirt_loss::heave(it.need("Cd"), B, D, rho);
+                Q5 = skirt_loss::pitch(it.need("Cd"), B, D, rho);
+            }
+            else
+                it.fail("'Q <Q3> <Q5>' or 'Cd <Cd> skirts <D>' is required");
+            try
+            {
+                auto s = std::make_unique<skirt_loss>(m, b, it.need_vec("p1"), it.need_vec("p2"), B, Q3, Q5,
+                                                      (int)it.get("strips", 1.0), it.get("band", 0.0), kin, it.word(1));
+                s->reaction = it.has("reaction");
+                m.add_load(std::move(s));
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            if(!kin) (*msg_out) << "CORAL: WARNING skirt_loss " << it.word(1) << ": without fluid_kinematics or waves the water is taken as still" << std::endl;
         }
         else if(k=="modal")
         {

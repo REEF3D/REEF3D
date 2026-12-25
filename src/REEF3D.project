@@ -1024,6 +1024,7 @@
           <File Name="coral/hydro/coral_member_slam.h"/>
           <File Name="coral/hydro/coral_morison.h"/>
           <File Name="coral/hydro/coral_body_drag.h"/>
+          <File Name="coral/hydro/coral_skirt_loss.h"/>
           <File Name="coral/hydro/coral_radiation.h"/>
           <File Name="coral/hydro/coral_roll_damping.h"/>
           <File Name="coral/hydro/coral_sampled_kinematics.h"/>
@@ -1113,6 +1114,7 @@
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_rodtree_link.h"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.h"/>
+          <File Name="coral/reef3d/coral_skirt_fnpf.h"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.h"/>
           <File Name="coral/reef3d/coral_sixdof_net.h"/>
           <File Name="coral/reef3d/coral_strips.h"/>
@@ -2905,6 +2907,7 @@
           <File Name="coral/hydro/coral_member_slam.cpp"/>
           <File Name="coral/hydro/coral_morison.cpp"/>
           <File Name="coral/hydro/coral_body_drag.cpp"/>
+          <File Name="coral/hydro/coral_skirt_loss.cpp"/>
           <File Name="coral/hydro/coral_radiation.cpp"/>
           <File Name="coral/hydro/coral_roll_damping.cpp"/>
           <File Name="coral/hydro/coral_sampled_kinematics.cpp"/>
@@ -3013,6 +3016,7 @@
           <File Name="coral/reef3d/coral_sixdof_mooring.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_net.cpp"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.cpp"/>
+          <File Name="coral/reef3d/coral_skirt_fnpf.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App"/>
       </VirtualDirectory>

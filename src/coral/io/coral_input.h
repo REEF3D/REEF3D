@@ -424,6 +424,16 @@ Architect: Hans Bihs
 //        angular velocity, global axes; with Cd and area along the axis (default z) Q = rho Cd A / 2,
 //        e.g. the viscous drag of a heaving float that a potential-flow fluid (FNPF) leaves out;
 //        channels <name>_Fx .. _Mz, _P; coral/hydro/coral_body_drag.h)
+//   skirt_loss <name> body <b> p1 <x y z> p2 <x y z> breadth <B> (Q <Q3> <Q5> | Cd <Cd> skirts <D> [rho <rho>])
+//        [strips <n>] [band <w>] [reaction]
+//        (the vortices at the skirts of a long pontoon that FNPF or a database leaves out: quadratic losses per metre between
+//        p1 and p2, the ends of its centre line at the water level: heave Q3 [N s^2/m^2] and rotation about the length Q5
+//        [N m s^2], of the motion relative to the water surface in a band (default half the breadth) beside each long side:
+//        riding a long wave costs nothing; needs fluid_kinematics or waves, else the water is still. Cd with the depth D of the
+//        skirts: Q3 = rho/2 Cd B^2/D, Q5 = 0.18 rho/2 Cd B^3 D, Cd 0.96 from REEF3D::CFD (validation 105). strips along the
+//        length (1). reaction: the opposite force on the water as a pressure on the bands (FNPF; for pontoons held still, a free
+//        one lets too much through with it). Channels <name>_Fz _M _P_body _P_loss (power on the body; on body and water, never
+//        positive); coral/hydro/coral_skirt_loss.h)
 //   line_type <name> d <d> mass <m/L> (EA <EA> | EA_curve <file>) [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>]
 //        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [MBR <R>] [BA_slack]
 //        [EI_stick <EI> M_slip <M> [M_slip_T <c>]]
