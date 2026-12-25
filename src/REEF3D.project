@@ -1222,6 +1222,7 @@
           <File Name="bedload_MPM.h"/>
           <File Name="bedload_void.h"/>
           <File Name="bedload_VR.h"/>
+          <File Name="bedload_stochastic.h"/>
           <File Name="bedload_EF.h"/>
           <File Name="bedload_einstein.h"/>
         </VirtualDirectory>
@@ -3201,6 +3202,7 @@
           <File Name="bedload_MPM.cpp"/>
           <File Name="bedload_void.cpp"/>
           <File Name="bedload_VR.cpp"/>
+          <File Name="bedload_stochastic.cpp"/>
           <File Name="bedload_EF.cpp"/>
           <File Name="bedload_einstein.cpp"/>
         </VirtualDirectory>
