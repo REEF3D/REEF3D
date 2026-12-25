@@ -175,6 +175,7 @@ void sflow_amr_ship::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 
 #include"sflow_amr.h"
 #include"6DOF_obj.h"
+#include"sflow_momentum_RK3.h"
 #include<algorithm>
 #include<mpi.h>
 #include<cmath>
@@ -823,6 +824,25 @@ slice& sflow_amr::ship_rigid_press(lexer *p, ghostcell *pgc)
     ship_press_up(p,pgc);
 
     return *shp0;
+}
+
+// X 402 3: the cross flow below the hull (sixdof_sflow::cross_stage) after the stage s of all grids: the impulses from the
+// discharge of level 0, the mean of the patches, to the discharge of every grid
+void sflow_amr::ship_cross(lexer *p, ghostcell *pgc, int s)
+{
+    // sflow_momentum_RK3
+    const double a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+
+    slice *WLi,*UHi,*VHi,*WLo,*UHo,*VHo;
+    pmom0->stage_io(s,b0,WLi,UHi,VHi,WLo,UHo,VHo);
+    ship6->cross_stage(p,b0,pgc,*WLo,*UHo,*VHo,a,s,s==2);
+    ship6->cross_apply(p,b0,*WLo,*UHo,*VHo,true);
+
+    for(auto q : P)
+    {
+    SP(q)->pmom->stage_io(s,SP(q)->b,WLi,UHi,VHi,WLo,UHo,VHo);
+    ship6->cross_apply(SP(q)->pp,SP(q)->b,*WLo,*UHo,*VHo,true);
+    }
 }
 
 // X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):

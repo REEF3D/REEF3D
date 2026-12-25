@@ -88,11 +88,19 @@ public:
     // several ships (X 20): the pressure of this hull alone; the rectangles of all hulls, this one is number n6DOF
     slice& own_press() {return press;}
     sflow_hull_box hull_box(lexer*);
+    sflow_hull_box hull_axes() const;       // ... centre of gravity and heading alone
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
     bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
     // X 402 2: the plane of the rigid hull (sixdof_sflow::rigid_plane)
     bool rig = false;
     double rigc[3] = {0.0,0.0,0.0};
+    // X 402 3: the force of the cross flow on the hull and its yaw moment (6DOF_sflow_cross.cpp); the draft of the hull at rest
+    // over a rectangle in the axes of the ship, from x0, y0 with nx, ny points at the distance dx, dy
+    double crossf[3] = {0.0,0.0,0.0};
+    // ... its added mass (x, y, yaw) and the acceleration in crossf, for the external dynamics
+    Eigen::Matrix3d crossm = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d crossa = Eigen::Vector3d::Zero();
+    void hull_draft(lexer*, double, double, double, double, int, int, std::vector<double>&) const;
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
     void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, sixdof_sflow*);
     void squat_sum(const sflow_hull_part&, double*, double&, sixdof_sflow*);

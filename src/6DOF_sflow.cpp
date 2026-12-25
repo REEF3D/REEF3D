@@ -55,10 +55,13 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
     }
     
     // X 402 2: the hull rigid on the water (6DOF_sflow_rigid.cpp)
-    rigid_on = p->X10==3 && p->X402==2 && (p->X400==2 || p->X400==10) && p->A226!=1 && p->geo_mb==0 && (p->G1==0 || p->G7==0);
+    rigid_on = p->X10==3 && p->X402>=2 && (p->X400==2 || p->X400==10) && p->A226!=1 && p->geo_mb==0 && (p->G1==0 || p->G7==0);
 
-    if(p->X10==3 && p->X402==2 && !rigid_on && p->mpirank==0)
-    cout<<"6DOF SFLOW: X 402 2 (rigid hull) only with the explicit step, on one block, without G 7 1, with X 400 2 or 10: as X 402 1"<<endl;
+    // X 402 3: ... and the cross flow below it (6DOF_sflow_cross.cpp)
+    cross_on = rigid_on && p->X402==3 && p->j_dir==1;
+
+    if(p->X10==3 && p->X402>=2 && !rigid_on && p->mpirank==0)
+    cout<<"6DOF SFLOW: X 402 "<<p->X402<<" (rigid hull) only with the explicit step, on one block, without G 7 1, with X 400 2 or 10: as X 402 1"<<endl;
 
     for (int nb = 0; nb < number6DOF; nb++)
     fb_obj.push_back(new sixdof_obj_2D(p,pgc,nb));
@@ -281,6 +284,15 @@ void sixdof_sflow::ckpt_state(lexer *p, std::vector<double> &v)
         v.push_back(double(s.size()));
         v.insert(v.end(),s.begin(),s.end());
     }
+
+    // X 402 3: the stations of the hulls
+    if(cross_on)
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+        const std::vector<double> s = nb<int(cr.size()) ? cr[nb].state() : std::vector<double>();
+        v.push_back(double(s.size()));
+        v.insert(v.end(),s.begin(),s.end());
+    }
 }
 
 bool sixdof_sflow::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double> &v)
@@ -298,6 +310,26 @@ bool sixdof_sflow::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doub
         return false;
         k += n;
     }
+
+    if(cross_on && k<v.size())
+    {
+        cr.assign(number6DOF,sflow_cross());
+        cr_ini = true;
+        for(int nb=0; nb<number6DOF; ++nb)
+        {
+            const size_t n = k<v.size() ? size_t(v[k++]) : 0;
+            if(n==0)     // (before the first step)
+            {
+            cr_ini = false;
+            continue;
+            }
+
+            if(k+n>v.size() || !cr[nb].restore(std::vector<double>(v.begin()+k,v.begin()+k+n)))
+            return false;
+            k += n;
+        }
+    }
+
     return true;
 }
 

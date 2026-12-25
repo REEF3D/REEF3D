@@ -2909,6 +2909,10 @@ void sflow_amr::step_begin(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void sflow_amr::stage_begin(lexer *p, fdm2D *b, ghostcell *pgc, int s)
 {
+    // X 402 3: with patches the cross flow below the hull after the stage of all grids (stage_end)
+    if(shipmode==3)
+    ship6->cross_amr = maxlev>=1 && patches_total>0;
+
     stage_begin_run(p,b,pgc,s);
 
     // profile: level 0 runs its stage until stage_end
@@ -3022,6 +3026,9 @@ void sflow_amr::stage_end(lexer *p, fdm2D *b, ghostcell *pgc, int s)
 
     double t0 = MPI_Wtime();
     restrict_levels(p,s);
+
+    if(shipmode==3 && ship6->cross())
+    ship_cross(p,pgc,s);
 
     exchange_level0(p,b,pgc,s);
     tm[3] += MPI_Wtime()-t0;

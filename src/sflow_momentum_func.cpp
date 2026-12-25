@@ -453,6 +453,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ship waves (X 10 3) with X 402 3: the cross flow below the hull
+    p6dof->sflow_hull_cross(p,b,pgc,WLo,UHo,VHo,a,iter,finalize);
+
     // rheology core: implicit basal friction on the stage momenta
     prheo->implicit(p,b,pgc,UHo,VHo,WLo,alpha,finalize);
     

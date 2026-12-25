@@ -109,8 +109,7 @@ std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice 
     return std::vector<sflow_hull_part>(1,g);
 }
 
-// the rectangle around the triangles below the still water level, in the axes of the body
-sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
+sflow_hull_box sixdof_obj_2D::hull_axes() const
 {
     sflow_hull_box b;
     const double hx = R_(0,0), hy = R_(1,0);
@@ -120,6 +119,15 @@ sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
     b.cy = c_(1);
     b.cs = hn>1.0e-10 ? hx/hn : 1.0;
     b.sn = hn>1.0e-10 ? hy/hn : 0.0;
+    b.x0 = b.x1 = b.y0 = b.y1 = 0.0;
+
+    return b;
+}
+
+// the rectangle around the triangles below the still water level, in the axes of the body
+sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
+{
+    sflow_hull_box b = hull_axes();
     b.x0 = b.y0 = 1.0e20;
     b.x1 = b.y1 = -1.0e20;
 
@@ -299,6 +307,13 @@ void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflo
     Ke = s[3];
     Me = s[4];
     Ne = s[5] + s[17];
+
+    // X 402 3: the cross flow below the hull (6DOF_sflow_cross.cpp)
+    s[0] += crossf[0];
+    s[1] += crossf[1];
+    Xe += crossf[0];
+    Ye += crossf[1];
+    Ne += crossf[2];
 
     // the plane of the waterplane; 2D: no heel
     double sink=0.0, slope=0.0, side=0.0;

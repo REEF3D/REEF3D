@@ -27,6 +27,8 @@ Architect: Hans Bihs
 // with the loads of the committed samples (extrapolated, no predictor: the pressure of the patch does not answer the
 // acceleration of the ship within the step, so the coupling is stable without an added mass); the patch takes the pose
 // at t^n + dt. The loads at the end of the step (sixdof_obj_2D::squat_sflow) are committed.
+// X 402 3: the water in the cross flow below the hull answers the acceleration of the ship at once; that added mass goes to
+// CORAL with the loads (6DOF_sflow_cross.cpp).
 // The vertical force on the ship is its weight: heave, roll and pitch follow the water surface at rest in CORAL, their
 // quasi-static values are the squat of the hull (REEF3D_6DOF_squat). A force off the centre of gravity in height needs a
 // planar or prismatic joint in coral.txt.
@@ -155,7 +157,27 @@ void sixdof_sflow::ext_loads(lexer *p)
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->external_horizontal_load(ext_mass[nb],p,F[nb]);
 
-    pext->fluid_loads(p->simtime,F,std::vector<sixdof_external::mat6>(),false);
+    // X 402 3: the added mass of the cross flow below the hull goes over as such, the loads without its part
+    std::vector<sixdof_external::mat6> A;
+    if(cross())
+    {
+        A.assign(number6DOF*number6DOF,sixdof_external::mat6::Zero());
+
+        const int id[3] = {0,1,5};
+        for(int nb=0; nb<number6DOF; ++nb)
+        if(ext_drives(nb))
+        {
+            const Eigen::Vector3d f = fb_obj[nb]->crossm*fb_obj[nb]->crossa;
+            for(int q=0; q<3; ++q)
+            {
+            F[nb](id[q]) += f(q);
+            for(int m=0; m<3; ++m)
+            A[nb*number6DOF+nb](id[q],id[m]) = fb_obj[nb]->crossm(q,m);
+            }
+        }
+    }
+
+    pext->fluid_loads(p->simtime,F,A,false);
 
     // one-way: the model follows to the time of the loads
     if(ext_time<p->simtime)

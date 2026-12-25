@@ -487,6 +487,7 @@ private:
     void ship_patches(bool);
     void ship_press_up(lexer*, ghostcell*);
     slice& ship_rigid_press(lexer*, ghostcell*);
+    void ship_cross(lexer*, ghostcell*, int);
     void ship_ini_level(ghostcell*, int);
     slice4 *shp0 = nullptr;         // the pressure of level 0 with the mean of the patches, for the loads
     // multi-block: the grids with the cells of the hull (sflow_hull_part), eta + draft of the native grid and of the
