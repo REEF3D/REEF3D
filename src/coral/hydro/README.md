@@ -175,21 +175,31 @@ waves of 1 mm) `fk` with it repeats the database with it within 0.07 % (heave, p
 response is 31 % larger than without.
 
 `hull_slam` (`coral_hull_slam.h`): per section of the hull (cut from the mesh: `stations` along x, `levels` heights) the
-rate of change of the added mass as it enters the water,
+rate of change of the added mass as it enters the water, with the water piled up on it,
 
-    f = d a33/dh V^2  for V > 0,   a33 = rho pi/2 c(p h)^2,   h = eta - z_keel,   V = D eta/Dt - w_section,
+    f = K d(rho pi/2 c(z)^2)/dt V  (V > 0)  +  rho g (S(z) - S(h))  +  r (m(h) - m(h0)) dV/dt,
+    h = eta - z_keel,   V = D eta/Dt - w_section,
 
-c the half breadth at the height above the keel (the widest so far), p the pile-up factor (1: von Karman; `wagner`:
-pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The database holds the added mass times dV/dt for the
-section at its draught h0 in still water, whatever the immersion; the difference is added here:
+c the half breadth at the height above the keel (the widest so far), S the area below a height, z >= h the height of the
+water on the section, the larger of
 
-    f = d a33/dh V^2 (V > 0) + r (m(h) - m(h0)) dV/dt,   m(h) = C rho pi/2 c(h)^2,
+* the pile-up beside it, from its shape: h = 2/pi int b(c sin a) da, b(y) the height of the bottom at the breadth y (Wagner's
+  condition, pi/2 h for a wedge). The water is at the deck edge of a flared bow long before the still level is, and the flare's
+  force ends there. K is the force over Wagner's, of wedges (similarity solution, Zhao & Faltinsen 1993: 0.86, 0.61, 0.50 at 10,
+  30, 40 degrees), the wedge that has the section's pile-up;
+* the rise ahead of the front where the hull comes down with trim against the water: 0.3 of the breadth along the bottom, as on
+  planing plates (Savitsky 1964). A flat counter is reached before it is at the still level;
 
-C the coefficient of the Lewis form with the breadth, depth and area of the immersed section (0.75 - 0.8 for the bow of a
-cargo ship). Above the draught r = 1: a section in the air has no added mass, and the database's is taken off (a flat
-counter coming down would else be pushed up before it touches the water). Below it r = 0.7: the immersed flare relieves
-the section when the entry slows down and pulls it when it is lifted out; the theory's value is r = 1, twelve bow
-and stern sections in 2D REEF3D CFD (validation/86 and 94) give 0.6 (bow, entering) to 0.75 (stern, lifted out).
+and no higher than the speed carries the water, r (1 - exp(-V^2/(2 g r))). The second term is the weight of the water that is piled
+up. No number is fitted, no keyword. `pileup <p>` (1: von Karman) and `wagner` (pi/2) give the plain theory with c(p h), K = 1 and
+nothing else piled up (a wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta).
+
+The database holds the added mass times dV/dt for the section at its draught h0 in still water, whatever the immersion; the
+difference is the third term, m(h) = C rho pi/2 c(h)^2, C the coefficient of the Lewis form with the breadth, depth and area of
+the immersed section (0.75 - 0.8 for the bow of a cargo ship). Above the draught r = 1: a section in the air has no added mass, and
+the database's is taken off (a flat counter coming down would else be pushed up before it touches the water). Below it r = 0.7: the
+immersed flare relieves the section when the entry slows down and pulls it when it is lifted out; the theory's value is r = 1,
+twelve bow and stern sections in 2D REEF3D CFD (validation/86, 94) give 0.4 (bow, entering), 0.65 (stern, entering), 0.75 (lifted out).
 
 The water also goes along the hull, to the ends of the wetted length and from a part that enters to one that rises. The
 sections' force is exchanged between those in the water (the database's part between those in it at rest):
@@ -214,10 +224,11 @@ Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19
 | wedge entering still water at 2 m/s, keel 0.2 m deep, against rho pi p^2 h V^2 L/tan^2 beta (p = 1 and pi/2) | 2e-16; none leaving or with the chine wet |
 | head waves at 3 m/s: V against the rate of h following the ship; its rate dV/dt | 3e-6 m/s; 8e-4 of the largest |
 | added mass of half ellipses against rho pi/2 b^2 | 5e-8 |
-| sections entering the water as in waves, against 2D REEF3D CFD: five of a cargo ship's bow (7 - 9 m/s, validation/86), seven of a container ship's stern (2 - 12 m/s, validation/94): impulse of the force with the database's part, mean | 1.01 and 1.10 of CFD (relief only while entering and never a pull: 1.36 and 1.69); peak 1.06 and 1.04, single sections 0.7 - 1.3; with `wagner` more than 3 at the bow |
-| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 94): moment amidships over the measured, sagging; hogging | 0.84 - 1.03; 0.91 - 0.99 (sections as strips: 0.93 - 1.13; 0.92 - 1.03) |
-| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.07 - 1.16, 1.16 - 1.21 (strips: 1.13 - 1.27, 1.33 - 1.42); 0.91 - 1.01, 0.82 - 0.88 |
-| the stern of that ship falling on the water as in the steepest wave, 3D REEF3D CFD (validation/104): impulse on the counter, 43 - 56 MNs (two grids, two lengths of the body) | sections of 2D CFD as strips 132 - 134; with the exchange 42 - 53; the peak then 1.4 - 1.5 times that of the 3D CFD (strips 2.3 - 2.6) |
+| sections entering the water as in waves, against 2D REEF3D CFD: five of a cargo ship's bow (7 - 9 m/s, validation/86), six of a container ship's stern (2 - 12 m/s, validation/94): rms error of the force with the database's part, of the peak, mean | 0.17 and 0.14 (`pileup 1`: 0.25 and 0.19); peak 0.94 and 1.15 of CFD. A flat counter alone, all wet at once, gets four times the peak (one section, not a hull) |
+| 6750-TEU container ship, flexible model, 5 and 12 kn, waves of 6 and 11 m (validation/91, 109): moment amidships over the measured, sagging; hogging | 0.85 - 1.01; 0.90 - 0.99 (`pileup 1`: 0.84 - 1.03; 0.91 - 0.99) |
+| the same ship, stiff model without speed, waves of 2 - 5 % and of 9 - 10.5 % steepness: sagging; hogging | 1.08 - 1.15, 1.15 - 1.22; 0.93 - 1.01, 0.88 - 0.92 (`pileup 1`: 1.07 - 1.16, 1.16 - 1.21; 0.91 - 1.01, 0.82 - 0.88) |
+| the stern and the bow of that ship falling on the water as in the steepest wave, 3D REEF3D CFD (validation/104, 109; cells 0.5 m): peak and impulse with the database's part, counter 117 MN, 49 MNs; bow 100 MN, 119 MNs | counter 112 MN, 38 MNs, at the same time (`pileup 1`: 137, 45, 0.2 s late); bow 88 MN, 119 MNs (109, 158) |
+| wedge of 30 degrees entering at 100 m/s against 14.139 rho V^3 t; a trimmed flat bottom, breadth 2 m: the water ahead of the still water's line | 1e-4; 0.60 m (Savitsky 0.60 m) |
 | flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
 | a = 0.02 m: sagging moment; second harmonic of the mode (2 w_e near its wet frequency) | 1.56 of the linear one; 39 % of the first |
 | a = 0.04 m (the bow leaves the water): slamming force; the mode's vibration above 3 w_e with and without it | 62 N per impact (weight 763 N); rms 5.1 against 2.3 N m per metre |

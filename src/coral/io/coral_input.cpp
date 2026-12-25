@@ -2976,7 +2976,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 hull_slam_settings hs;
                 hs.rho = it.get("rho", rho);
                 hs.speed = it.get("speed", 0.0);
-                hs.pileup = it.has("wagner") ? 0.5*M_PI : it.get("pileup", 1.0);
+                hs.pileup = it.has("wagner") ? 0.5*M_PI : it.get("pileup", 0.0);
                 const int nx = (int)it.get("stations", 40), nz = (int)it.get("levels", 40);
                 try
                 {

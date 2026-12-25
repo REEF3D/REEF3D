@@ -395,12 +395,13 @@ Architect: Hans Bihs
 //        generalized force on the modes (the still water's at rest taken off); channels <name>_Fx .. _Mz, _wet, _Q<j>)
 //   hull_slam <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [stations <n>] [levels <n>]
 //        [pileup <p> | wagner] [rho <rho>] [mode ... modal <name>]
-//        (slamming of the hull's sections by the momentum theory, coral_hull_slam.h: per section the force
-//        d a33/dh V^2 for V > 0, a33 = rho pi/2 c(p h)^2 with the half breadth c at the height above the keel, h the
-//        keel's submergence below the incident wave, V its rate following the ship less the section's velocity, and the
-//        added mass at h over that at the draught times dV/dt (0.7 of it below the draught: a pull in deceleration),
-//        the sections' forces exchanged along the wetted hull (3-D flow); p: 1
-//        von Karman (default), wagner: pi/2 (three times too high on a flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
+//        (slamming of the hull's sections by the momentum theory, coral_hull_slam.h: per section the rate of change of the
+//        added mass rho pi/2 c^2 of what the water has reached while it enters, with the half breadth c at the height above
+//        the keel and the water piled up beside the section (from its shape) and ahead of the front, the weight of that
+//        water, and the added mass at the keel's submergence h over that at the draught times dV/dt (0.7 of it below the
+//        draught: a pull in deceleration), the sections' forces exchanged along the wetted hull (3-D flow); pileup <p>:
+//        the plain theory with c(p h) and nothing else piled up, 1 von Karman, wagner: pi/2 (three times too high on a
+//        flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
 //        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n
 //        (sections pushed up), _Q<j>)
 //   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |

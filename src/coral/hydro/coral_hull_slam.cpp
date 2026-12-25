@@ -75,22 +75,66 @@ hull_slam::hull_slam(const model &m, int body, const std::vector<slam_section> &
         m0_.push_back(mass(ma_.size() - 1, -q.zk));
         double c, dc;
         q.breadth(-q.zk, c, dc);
+        contact(q);
         cr_.push_back(c);
+        beam_ = std::max(beam_, c);
         draught = std::max(draught, -q.zk);
     }
-    if(!(set_.pileup > 0.0) || !(set_.dt > 0.0)) throw std::runtime_error("coral::hull_slam: pileup and dt must be positive");
+    if(set_.pileup < 0.0 || !(set_.dt > 0.0)) throw std::runtime_error("coral::hull_slam: pileup must not be negative, dt must be positive");
     // the second difference over 5 % of sqrt(T/g): short against a slam, and long against the steps of an elevation
     // that is interpolated
     d2_ = std::max(set_.dt, 0.05*std::sqrt(draught/9.81));
 }
 
+void hull_slam::contact(const slam_section &q)
+{
+    // for the water at the height z on the section, piled up beside it: the submergence h in the undisturbed water,
+    // h = 2/pi int_0^pi/2 b(c sin a) da, b(y) the height of the section's bottom at the half breadth y (Wagner's condition)
+    const size_t n = q.z.size();
+    const int na = 200;
+    std::vector<double> h(n, 0.0), kf(n, 1.0), S(n, 0.0);
+    // the similarity solution of wedges (Zhao & Faltinsen 1993), over Wagner's: deadrise [deg], F/(rho V^3 t)
+    static const double zf[8][2] = {{4.0, 1503.638}, {7.5, 399.816}, {10.0, 213.980}, {15.0, 85.522}, {20.0, 42.485}, {25.0, 23.657},
+                                    {30.0, 14.139}, {40.0, 5.477}};
+    auto bottom = [&](double y)
+    {
+        if(y <= q.c.front()) return 0.0;
+        const size_t i = std::lower_bound(q.c.begin(), q.c.end(), y) - q.c.begin();     // c[i-1] < y <= c[i]
+        return i < n ? q.z[i-1] + (y - q.c[i-1])/(q.c[i] - q.c[i-1])*(q.z[i] - q.z[i-1]) : q.z.back();
+    };
+    for(size_t i=1; i<n; ++i)
+    {
+        S[i] = S[i-1] + (q.c[i] + q.c[i-1])*(q.z[i] - q.z[i-1]);
+        double mean = 0.0;
+        for(int k=0; k<na; ++k) mean += bottom(q.c[i]*std::sin((k + 0.5)*0.5*M_PI/na))/na;
+        const double rise = std::max(0.0, bottom(q.c[i]) - mean);
+        h[i] = std::max(h[i-1] + 1.0e-9*q.z.back(), q.z[i] - rise);
+        // the wedge that has the same pile-up at this breadth
+        const double beta = std::atan2(rise, q.c[i]*(1.0 - 2.0/M_PI))*180.0/M_PI;
+        double b0 = 0.0, k0 = 1.0, b1 = 90.0, k1 = 0.0;
+        for(const auto &w : zf)
+        {
+            const double tb = std::tan(w[0]*M_PI/180.0), k = w[1]*tb*tb*4.0/(M_PI*M_PI*M_PI);
+            if(w[0] <= beta) {b0 = w[0]; k0 = k;}
+            else {b1 = w[0]; k1 = k; break;}
+        }
+        kf[i] = q.c[i] > 0.0 ? k0 + (k1 - k0)*(beta - b0)/(b1 - b0) : 0.0;
+    }
+    kf[0] = kf[1];
+    hc_.push_back(h); kf_.push_back(kf); S_.push_back(S);
+}
+
+double hull_slam::table(const std::vector<double> &x, const std::vector<double> &y, double a)
+{
+    if(a <= x.front()) return y.front();
+    if(a >= x.back()) return y.back();
+    const size_t i = std::upper_bound(x.begin(), x.end(), a) - x.begin();
+    return y[i-1] + (y[i] - y[i-1])*(a - x[i-1])/(x[i] - x[i-1]);
+}
+
 double hull_slam::mass(size_t k, double h) const
 {
-    const std::vector<double> &z = sec_[k].z, &a = ma_[k];
-    if(h <= 0.0) return 0.0;
-    if(h >= z.back()) return a.back();
-    const size_t i = std::upper_bound(z.begin(), z.end(), h) - z.begin();
-    return a[i-1] + (a[i] - a[i-1])*(h - z[i-1])/(z[i] - z[i-1]);
+    return h > 0.0 ? table(sec_[k].z, ma_[k], h) : 0.0;
 }
 
 void hull_slam::exchange(const std::vector<double> &c, std::vector<double> &f) const
@@ -103,8 +147,7 @@ void hull_slam::exchange(const std::vector<double> &c, std::vector<double> &f) c
         if(!(c[i] > 0.0)) {++i; continue;}                   // dry: as it is
         // the wetted sections i .. j-1 next to each other
         size_t j = i + 1;
-        while(j < n && c[j] > 0.0 && std::fabs(sec_[j].y - sec_[j-1].y) < 1.0e-6
-              && std::fabs(sec_[j].x - sec_[j-1].x) < 0.75*(sec_[j].dx + sec_[j-1].dx)) ++j;
+        while(j < n && c[j] > 0.0 && next(j-1)) ++j;
         // between two sections l^2 dq/dx, out of the end sections G q/l l^2
         auto end = [&](size_t k) {const double l = xl_*c[k]; return 1.0/(0.5*sec_[k].dx/(l*l) + 1.0/(xg_*l));};
         double left = end(i);
@@ -125,6 +168,84 @@ void hull_slam::exchange(const std::vector<double> &c, std::vector<double> &f) c
         }
         for(size_t k=j; k-->i;) f[k] = r[k] - (k + 1 < j ? b[k]*f[k+1] : 0.0);
         i = j;
+    }
+}
+
+bool hull_slam::next(size_t k) const
+{
+    return k + 1 < sec_.size() && std::fabs(sec_[k+1].y - sec_[k].y) < 1.0e-6
+           && std::fabs(sec_[k+1].x - sec_[k].x) < 0.75*(sec_[k+1].dx + sec_[k].dx);
+}
+
+void hull_slam::slope(const std::vector<double> &h, std::vector<double> &s) const
+{
+    // of the hull against the water, towards the next section: the submergence of its base line, the keels taken off
+    const size_t n = sec_.size();
+    s.assign(n, 0.0);
+    for(size_t k=0; k<n; ++k)
+    {
+        const size_t a = k > 0 && next(k-1) ? k - 1 : k, b = next(k) ? k + 1 : k;
+        if(a != b) s[k] = (h[b] + sec_[b].zk - h[a] - sec_[a].zk)/std::fabs(sec_[b].x - sec_[a].x);
+    }
+}
+
+void hull_slam::rise(const std::vector<double> &h, const std::vector<double> &V, std::vector<double> &z) const
+{
+    const int n = (int)sec_.size();
+    z.assign(n, 0.0);
+    if(!(beam_ > 0.0)) return;
+    std::vector<double> s, c(n, 0.0);
+    slope(h, s);
+    double dc;
+    for(int k=0; k<n; ++k) sec_[k].breadth(h[k], c[k], dc);
+    for(int i=0; i<n;)
+    {
+        if(!(h[i] > 0.0)) {++i; continue;}
+        int j = i;
+        while(next(j) && h[j+1] > 0.0) ++j;                  // the wetted sections i .. j
+        for(int o : {-1, 1})                                 // its two fronts, o: outwards
+        {
+            const int e = o < 0 ? i : j;
+            const double S = -o*s[e];                        // the hull comes down on the water ahead: deeper behind the front
+            if(!(S > 1.0e-3)) continue;
+            // the front, a outwards of the end section: where the bottom meets the water at rest, off the end of the hull as if it went on
+            double a = h[e]/S, Vf = V[e];
+            if(o < 0 ? e > 0 && next(e-1) : next(e))
+            {
+                const double q = h[e]/(h[e] - h[e+o]);
+                a = q*std::fabs(sec_[e+o].x - sec_[e].x);
+                Vf += q*(V[e+o] - V[e]);
+            }
+            if(!(Vf > 0.0)) continue;
+            // the mean breadth over half the beam of the hull behind it
+            double B = 0.0;
+            for(int k=e; k>=i && k<=j; k-=o)
+            {
+                const double u = a + std::fabs(sec_[k].x - sec_[e].x), d = 0.5*sec_[k].dx;
+                B += 2.0*c[k]*std::max(0.0, std::min(u + d, beam_) - std::max(u - d, 0.0))/beam_;
+            }
+            if(!(B > 0.0)) continue;
+            const double r0 = wr_*B*S, r = r0*(1.0 - std::exp(-Vf*Vf/(2.0*9.81*r0)));      // no higher than its speed carries it
+            // all of it ahead of the front, less and less over the breadth behind it
+            z[e] += r*std::exp(-a/B);
+            for(int k=e-o; k>=i && k<=j; k-=o) z[k] += r*std::exp(-(a + std::fabs(sec_[k].x - sec_[e].x))/B);
+            for(int k=e; o < 0 ? k > 0 && next(k-1) : next(k);) {k += o; z[k] += r;}
+        }
+        i = j + 1;
+    }
+}
+
+void hull_slam::level(const std::vector<double> &h, const std::vector<double> &V, std::vector<double> &z) const
+{
+    const size_t n = sec_.size();
+    std::vector<double> ah(n, 0.0);
+    if(set_.exchange) rise(h, V, ah);
+    z = h;
+    for(size_t k=0; k<n; ++k)
+    {
+        double r = h[k] > 0.0 ? std::max(0.0, table(hc_[k], sec_[k].z, h[k]) - h[k]) : 0.0;
+        if(r > 0.0) r = V[k] > 0.0 ? r*(1.0 - std::exp(-V[k]*V[k]/(2.0*9.81*r))) : 0.0;
+        z[k] += std::max(r, ah[k]);
     }
 }
 
@@ -198,48 +319,71 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
     const rigid_body &b = m.body(b_);
     const size_t n = sec_.size();
     std::vector<double> f(n, 0.0), g(n, 0.0), c(n, 0.0);     // the sections': of the water they are in, of the database, half breadth
-    if(hh) hh->assign(n, 0.0);
-    if(VV) VV->assign(n, 0.0);
-    if(AA) AA->assign(n, 0.0);
+    std::vector<double> h(n, 0.0), V(n, 0.0), dV(n, 0.0);
     const double U = set_.speed, d = set_.dt;
     for(size_t k=0; k<n; ++k)
     {
         const Vec3 p = b.point(s_[k]);
         double zk = p(2), wk = b.point_velocity(s_[k])(2);
         for(int q=0; q<nm_; ++q) {zk += m.cq(c0_ + q)*uz_[q][k]; wk += m.cv(c0_ + q)*uz_[q][k];}
+        // the rate of V: the wave's, following the ship, less the section's acceleration
+        dV[k] = -b.point_acceleration(s_[k])(2);
+        for(int q=0; q<nm_; ++q) dV[k] -= m.ca(c0_ + q)*uz_[q][k];
         double eta = 0.0, deta = 0.0;
         if(w_)
         {
             const double xw = p(0) + U*t;
             eta = w_->elevation(xw, p(1), t);
             deta = (w_->elevation(xw + U*d, p(1), t + d) - w_->elevation(xw - U*d, p(1), t - d))/(2.0*d);
+            dV[k] += (w_->elevation(xw + U*d2_, p(1), t + d2_) - 2.0*eta + w_->elevation(xw - U*d2_, p(1), t - d2_))/(d2_*d2_);
         }
-        const double h = eta - zk, V = deta - wk;
-        if(hh) (*hh)[k] = h;
-        if(VV) (*VV)[k] = V;
-        double fv = 0.0;
-        if(V > 0.0 && h > 0.0)
+        h[k] = eta - zk;
+        V[k] = deta - wk;
+    }
+    if(hh) *hh = h;
+    if(VV) *VV = V;
+    if(AA) *AA = dV;
+    std::vector<double> z(n), z0, z1, s;
+    if(!(set_.pileup > 0.0))
+    {
+        // the height of the water on the sections and, by its rate, the force
+        std::vector<double> a(n);
+        slope(h, s);
+        level(h, V, z);
+        for(size_t k=0; k<n; ++k) a[k] = h[k] - d2_*V[k];
+        level(a, V, z0);
+        for(size_t k=0; k<n; ++k) a[k] = h[k] + d2_*V[k];
+        level(a, V, z1);
+    }
+    for(size_t k=0; k<n; ++k)
+    {
+        double dc;
+        if(set_.pileup > 0.0)
         {
-            double cp, dc;
-            sec_[k].breadth(set_.pileup*h, cp, dc);
-            fv = set_.rho*3.141592653589793*cp*dc*set_.pileup*V*V;
+            if(V[k] > 0.0 && h[k] > 0.0)
+            {
+                double cp;
+                sec_[k].breadth(set_.pileup*h[k], cp, dc);
+                f[k] = set_.rho*M_PI*cp*dc*set_.pileup*V[k]*V[k];
+            }
+            z[k] = h[k];
         }
-        // the rate of V: the wave's, following the ship, less the section's acceleration
-        double dV = -b.point_acceleration(s_[k])(2);
-        for(int q=0; q<nm_; ++q) dV -= m.ca(c0_ + q)*uz_[q][k];
-        if(w_)
+        else if(z[k] > 0.0)
         {
-            const double xw = p(0) + U*t;
-            dV += (w_->elevation(xw + U*d2_, p(1), t + d2_) - 2.0*eta + w_->elevation(xw - U*d2_, p(1), t - d2_))/(d2_*d2_);
+            // a section stands for the hull over dx, on which the water goes from z - e to z + e
+            const std::vector<double> &zs = sec_[k].z;
+            const double e = std::max(0.5*std::fabs(s[k])*sec_[k].dx, 1.0e-6*zs.back());
+            const double c1 = table(zs, sec_[k].c, z[k] + e), c0 = table(zs, sec_[k].c, z[k] - e);
+            if(V[k] > 0.0) f[k] = set_.rho*table(zs, kf_[k], z[k])*0.5*M_PI*(c1*c1 - c0*c0)/(2.0*e)*V[k]*std::max(0.0, z1[k] - z0[k])/(2.0*d2_);
+            // and the weight of the water that is piled up beside it
+            f[k] += set_.rho*9.81*(table(zs, S_[k], z[k]) - table(zs, S_[k], std::min(h[k], z[k])));
         }
-        if(AA) (*AA)[k] = dV;
         // the added mass over that at the draught, which the database holds; above the draught (and in the air) all of
         // the database's that is not there is taken off, below it the pull that sections in CFD show
-        const double r = (h < -sec_[k].zk ? 1.0 : pull_)*set_.rho*dV;
-        f[k] = fv + r*mass(k, h);
+        const double r = (h[k] < -sec_[k].zk ? 1.0 : pull_)*set_.rho*dV[k];
+        f[k] += r*mass(k, h[k]);
         g[k] = r*m0_[k];
-        double dc;
-        sec_[k].breadth(h, c[k], dc);
+        sec_[k].breadth(z[k], c[k], dc);
     }
     if(set_.exchange) {exchange(c, f); exchange(cr_, g);}
     for(size_t k=0; k<n; ++k) f[k] -= g[k];
