@@ -43,6 +43,7 @@ class nhflow_hullbody;
 class seastate_nhflow;
 class met_forcing;
 class slide2D;
+class nhflow_lock;
 
 using namespace std;
 
@@ -161,6 +162,7 @@ public:
     // REEF3D atmospheric forcing (W 200) of this grid, owned by the momentum class (output)
     met_forcing *met = nullptr;
     slide2D *slide = nullptr;   // two-layer landslide: the slide layer under the water (W 150)
+    nhflow_lock *lock = nullptr;    // ship lock: filling system and gates (lock.txt, nhflow_lock.h)
 };
 
 #endif

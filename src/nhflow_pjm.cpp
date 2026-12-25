@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"nhflow_membrane_beta.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_lock.h"
 #include"ghostcell.h"
 #include"nhflow_poisson.h"
 #include"nhflow_pjm_ho.h"
@@ -317,6 +318,10 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     if(nhflow_bodyflux::active(p,d))
     nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->projection(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm::upgrad(lexer*p, fdm_nhf *d, slice &WL)

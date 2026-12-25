@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include"fdm_nhf.h"
 #include"seastate_nhflow.h"
+#include"nhflow_lock.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"patchBC_interface.h"
@@ -57,6 +58,10 @@ void nhflow_fsf_f::rk3_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
     
     SLICELOOP4
     WLRK1(i,j) = d->WL(i,j) + p->dt*K(i,j);
@@ -110,6 +115,10 @@ void nhflow_fsf_f::rk3_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
     
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     SLICELOOP4
     WLRK2(i,j) = 0.75*d->WL(i,j) + 0.25*WLRK1(i,j) + 0.25*p->dt*K(i,j);
 
@@ -158,6 +167,10 @@ void nhflow_fsf_f::rk3_step3(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
     
     SLICELOOP4
     // = 1/3 WL + 2/3 (WLRK2 + dt K), as an increment on WLRK2: fl(1/3) + fl(2/3) = 1 - 2^-54, so the convex form

@@ -1706,7 +1706,10 @@
         <File Name="nhflow_amr_6dof.cpp"/>
         <File Name="nhflow_amr_si.cpp"/>
         <File Name="nhflow_longrun.cpp"/>
+        <File Name="nhflow_lock.cpp"/>
+        <File Name="nhflow_lock_read.cpp"/>
         <File Name="nhflow_longrun.h"/>
+        <File Name="nhflow_lock.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="CFD">
         <File Name="cfd_amr.cpp"/>
