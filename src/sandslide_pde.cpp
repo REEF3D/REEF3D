@@ -78,7 +78,7 @@ void sandslide_pde::start(lexer *p, ghostcell *pgc, sediment_fdm *s)
 
         // slide loop: sediment cells in the S 77 window only
         SEDSLICELOOP
-        if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
+        if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && !sandslide_fixed(p,i,j))
         {
             slide(p,pgc,s);
         }
@@ -167,7 +167,8 @@ void sandslide_pde::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
     double dz = s->bedzh(i+di,j+dj)-s->bedzh(i,j);
     double e = fabs(dz) - d*tan(0.5*(s->phi(i,j)+s->phi(i+di,j+dj)));
 
-        if(e>0.0)
+        // both cells of a pair compute the same volume: nothing where the higher one is at its rigid surface
+        if(e>0.0 && (dz>0.0 ? sandslide_free(p,s,i+di,j+dj) : sandslide_free(p,s,i,j)))
         {
         flux[f] = K*(MIN(Ai,An)/Ai)*(dz>0.0?e:-e);
         fh(i,j) += flux[f];
@@ -240,7 +241,8 @@ void sandslide_pde::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
     double dz = s->bedzh(i+di,j+dj)-s->bedzh(i,j);
     double e = fabs(dz) - d*tan(0.5*(s->phi(i,j)+s->phi(i+di,j+dj)));
 
-        if(e>0.0)
+        // both cells of a pair compute the same volume: nothing where the higher one is at its rigid surface
+        if(e>0.0 && (dz>0.0 ? sandslide_free(p,s,i+di,j+dj) : sandslide_free(p,s,i,j)))
         {
         flux[f] = K*(MIN(Ai,An)/Ai)*(dz>0.0?e:-e);
         fh(i,j) += flux[f];
@@ -265,9 +267,10 @@ int sandslide_pde::amr_sweep(lexer *p, ghostcell *pgc, sediment_fdm *s)
     count=0;
     std::fill(fh.V,fh.V+p->imax*p->jmax,0.0);
 
+    // SLIDE_OWN: a cell at the rigid surface takes part, it receives material (slide() closes the pairs it would give to)
     SEDSLICELOOP
-    SLIDE_DONOR
-    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
+    SLIDE_OWN
+    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && !sandslide_fixed(p,i,j))
     slide(p,pgc,s);
 
     return count;
