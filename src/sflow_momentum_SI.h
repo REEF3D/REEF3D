@@ -206,7 +206,14 @@ private:
     };
 
     void face_depth(lexer*, fdm2D*, ghostcell*);
-    // hydraulic structures (A 238 1, sflow_structures.h)
+    // subgrid bathymetry (A 237 1, sflow_subgrid.h), hydraulic structures (A 238 1, sflow_structures.h)
+    void face_depth_sub(lexer*, fdm2D*, ghostcell*);
+    void friction_sub(lexer*, fdm2D*);
+    double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl);
+    void sub_velocity(lexer*, fdm2D*, ghostcell*);
+    double sub_edge(lexer*, const bc_face&);
+    void sub_faces(lexer*, fdm2D*, ghostcell*);
+    void cell_update_sub(lexer*, fdm2D*, ghostcell*);
     void eta_iterate(lexer*, fdm2D*, ghostcell*);
     sflow_structures *pstruc = nullptr;   // of src_setup
     bool dry_source(lexer*, fdm2D*, int, int);
@@ -258,6 +265,7 @@ private:
     slice4 tU, tV, tUH, tVH;
     // A 233 1: eta^n of the step before and its time, for the start value of the eta solve (eta_guess)
     slice4 etaP;
+    slice4 owe;     // A 237 1: the negative rest of the volume of drained cells (eta_update)
     double etaP_time, etaP_dt;
     bool etaP_ok;
     void eta_guess(lexer*);

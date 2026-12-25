@@ -43,6 +43,7 @@ Author: Hans Bihs
 #include"hydro_sflow.h"
 #include"hydro_couple.h"
 #include"slide2D.h"
+#include"sflow_subgrid.h"
 #include"sflow_structures.h"
 #include"reefrun_ckpt.h"
 
@@ -163,6 +164,10 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
         pgc->gcsl_start4(p,b->bed,50);
     }
     
+
+    // subgrid bathymetry (A 237 1): the bed of the cells is the mean of the raster in them
+    if(sflow_subgrid::on(p))
+    b->sg = new sflow_subgrid(p,b,pgc);
 
     // two-layer landslide (W 150): the initial slide on the bed, the bed of the water z_b + h_s
     if(p->W150>0)
@@ -610,6 +615,15 @@ void sflow_f::ini_wl(lexer *p, fdm2D* b, ghostcell* pgc)
 	b->depth(i,j) = p->wd - b->bed(i,j);
     
     pgc->gcsl_start4(p,b->depth,50);
+    
+    // subgrid bathymetry (A 237 1): the water in the cell below the level
+    if(b->sg!=nullptr)
+    {
+    b->sg->set_datum(p->wd);
+    b->sg->from_eta(p,b,pgc);
+    pfsf->depth_update(p,b,pgc,b->WL);
+    return;
+    }
     
     SLICELOOP4
     b->WL(i,j) = MAX(b->eta(i,j) + b->depth(i,j), 0.0);

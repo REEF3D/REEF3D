@@ -53,6 +53,7 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
+#include"sflow_subgrid.h"
 #include"sflow_structures.h"
 #include"nhflow_rankprof.h"
 #include"coral/reef3d/coral_reef3d.h"
@@ -274,7 +275,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 	// the maxima of the run (P 112, P 115)
 	pprint->finish(p,b,pgc);
 
-	// the logs of the hydraulic structures (A 238 1)
+	// subgrid bathymetry (A 237 1): the water depth on its raster
+	if(b->sg!=nullptr)
+	b->sg->finish(p,b,pgc);
+
 	if(b->struc!=nullptr)
 	b->struc->flush();
 

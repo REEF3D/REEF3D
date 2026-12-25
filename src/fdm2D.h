@@ -44,6 +44,7 @@ class met_forcing;
 class hydro_sflow;
 class slide2D;
 class sflow_ice;
+class sflow_subgrid;
 class sflow_structures;
 
 using namespace std;
@@ -161,7 +162,8 @@ public:
     // ice floes (A 380, sflow_ice.h), nullptr otherwise
     sflow_ice *ice = nullptr;
 
-    // hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
+    // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
+    sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
 
 	matrix2D M;

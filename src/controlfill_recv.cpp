@@ -99,6 +99,8 @@ void control::ctrlrecv()
     dd++;
     A236 = ictrl[ii];
     ii++;
+    A237 = ictrl[ii];
+    ii++;
     A238 = ictrl[ii];
     ii++;
     A251 = ictrl[ii];

@@ -61,6 +61,7 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
+    int A237;               // SFLOW semi-implicit: subgrid bathymetry (sflow_subgrid.h)
     int A238;               // SFLOW semi-implicit: hydraulic structures (sflow_structures.h)
 
     // FNPF

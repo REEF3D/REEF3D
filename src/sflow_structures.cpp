@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"reefckpt.h"
+#include"sflow_subgrid.h"
 #include<algorithm>
 #include<iomanip>
 #include<iostream>
@@ -69,7 +70,7 @@ sflow_structures::sflow_structures(lexer *p, fdm2D *b, ghostcell *pgc) : src(p),
             cell(p,pgc,s.x2,s.y2,s.r2,s.i2,s.j2,s.A2,s.name);
 
             // the bed at the two ends
-            auto bed = [&](int r, int a, int c) {return pgc->globalmax(r==1 ? b->bed(a,c) : -1.0e20);};
+            auto bed = [&](int r, int a, int c) {return pgc->globalmax(r==1 ? (b->sg!=nullptr ? b->sg->low(a,c)+wd : b->bed(a,c)) : -1.0e20);};
             s.low1 = bed(s.r1,s.i1,s.j1);
             s.low2 = bed(s.r2,s.i2,s.j2);
             continue;
@@ -392,7 +393,7 @@ void sflow_structures::trace(lexer *p, fdm2D *b, ghostcell *pgc, int n)
             f.own = dir==1 ? a>=0 : c>=0;
             f.open = false;
             f.sg = da>=0.0 ? 1.0 : -1.0;
-            f.bed = max(b->bed(a,c),b->bed(a2,c2));
+            f.bed = b->sg!=nullptr ? b->sg->face_low(p,dir,a,c) : max(b->bed(a,c),b->bed(a2,c2));
             f.q = f.G1 = f.G2 = f.e1 = f.e2 = f.qn = 0.0;
 
             // the first face of two structures stays with the first one

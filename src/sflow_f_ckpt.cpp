@@ -54,6 +54,7 @@ Author: Hans Bihs
 #include"sediment.h"
 #include"hydro_sflow.h"
 #include"hydro_sflow_sewer.h"
+#include"sflow_subgrid.h"
 #include"sflow_structures.h"
 #include"slide2D.h"
 #include"sflow_device.h"
@@ -100,6 +101,9 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         // the slide layer (W 150)
         if(b->slide!=nullptr)
         b->slide->ckpt_fields(fd,fi);
+        // subgrid bathymetry (A 237 1): the largest level of the run
+        if(b->sg!=nullptr)
+        fd("subgrid_emax",'S',b->sg->emax.V);
     };
 
     h.write = [this,p,b,pgc,fields](reefckpt &ck)
