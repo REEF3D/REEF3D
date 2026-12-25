@@ -1491,6 +1491,26 @@ static void test_roll_damping()
         }
         check(nref == 5, fmt("keyword roll_damping: %.0f of 5 incomplete or contradictory entries refused", double(nref)));
     }
+    // a ship that does not lie along the body's x axis: the roll rate and the moment about its own axis, in the body frame
+    {
+        coral_case c;
+        c.read_string("rho 1000\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\nroll_damping a body s linear 3 quadratic 25 axis -4 3 0\n", ".");
+        const roll_damping *rd = nullptr;
+        for(const auto &l : c.m.load_list)
+            if(!rd) rd = dynamic_cast<const roll_damping*>(l.get());
+        rigid_body &b = c.m.bodies[0];
+        const Vec3 e(-0.8, 0.6, 0.0);
+        b.R = (Eigen::AngleAxisd(0.3, Vec3::UnitX())*Eigen::AngleAxisd(-0.7, Vec3::UnitZ())).toRotationMatrix();
+        b.w = 0.4*e + 0.3*Vec3(0.6, 0.8, 0.0) - 0.2*Vec3::UnitZ();
+        VecX f = VecX::Zero(c.m.ndof());
+        rd->eval(c.m, 0.0, f);
+        const Vec3 M = f.segment<3>(3), body = -(3.0*0.4 + 25.0*0.16)*e;
+        const double d = std::min((M - body).norm(), (M - b.R*body).norm());
+        bool refused = false;
+        try {coral_case q; q.read_string("body s mass 1 inertia 1 1 1\nroll_damping a body s linear 1 quadratic 2 strips 4 span -1 1 axis 0 1 0\n", ".");}
+        catch(const std::exception &) {refused = true;}
+        check(d < 1.0e-12 && refused, fmt("axis -4 3 0: moment %.4f N m about it, within %.0e; with strips refused", M.norm(), d));
+    }
     // the hull in strips, flexible (set_strips, ikeda_strips): a box barge 2.4 x 0.6 x 0.12 m
     {
         ikeda_hull h;

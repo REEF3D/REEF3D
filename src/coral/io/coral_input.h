@@ -348,6 +348,7 @@ Architect: Hans Bihs
 //          ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
 //                [length <L>] [beam <B>] [draft <d>] [cb <Cb>] [cm <Cm>] [og <OG>] [bilge_keel <breadth> <x0> <x1>]
 //                [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>]
+//        axis <ex ey ez>: the hull's longitudinal direction, global at the set-up (default: the body's x axis);
 //        the sections cut from a panel mesh (40 stations) or given; L, B, d, Cb, Cm from them unless given; og: the
 //        centre of gravity below the water level (default: -z of the body's cog); B1 and B2 fitted to the equivalent
 //        damping at the amplitude and at half of it, at the period; simple: the regression of Kawahara et al. (2009)
