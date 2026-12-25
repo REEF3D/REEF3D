@@ -273,9 +273,9 @@ void coral_sheet_fnpf::step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::fu
         fluid();
         heights(p, c, pgc, eta);
         ok = cp_.sheet_pass(P1, eta);
-        // no progress over three passes: what is left the fluid does not see
+        // no progress of the best pass over three passes: what is left the fluid does not see
         dist.push_back(cp_.sheet_distance());
-        stalled = k >= 5 && dist[k] > 0.5*dist[k-3];
+        stalled = k >= 5 && *std::min_element(dist.end()-3, dist.end()) > 0.5**std::min_element(dist.begin(), dist.end()-3);
     }
     cp_.sheet_accept();
     ++steps_;

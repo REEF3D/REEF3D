@@ -35,6 +35,23 @@ void interface_qn::begin(double h)
 
 VecX interface_qn::next(const VecX &Hx, const VecX &r)
 {
+    // a pass that went much further away than the best one of the step: the columns do not describe the fluid here (an event
+    // in it since they were made). On from the best pass, without them
+    const double rn = r.norm();
+    if(first_ || rn < rbest_)
+    {
+        rbest_ = rn;
+        Hbest_ = Hx;
+    }
+    else if(rn > 3.0*rbest_)
+    {
+        old_.clear();
+        now_.V.clear();
+        now_.W.clear();
+        used_ = 0;
+        first_ = true;
+        return Hbest_;
+    }
     if(!first_)
     {
         now_.V.push_back(r - r0_);

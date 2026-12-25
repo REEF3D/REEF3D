@@ -25,7 +25,8 @@ Architect: Hans Bihs
 // shortest waves of the mesh most).
 //   V = [r_k - r_(k-1), ...],  W = [H(x_k) - H(x_(k-1)), ...],  c = argmin |V c + r_k|,  x_(k+1) = H(x_k) + W c
 // The columns of the last steps are kept (reuse) and scaled with the time step (dH/dr ~ 1/h^2); columns that nearly
-// depend on newer ones are dropped. Without columns x_(k+1) = H(x_k).
+// depend on newer ones are dropped. Without columns x_(k+1) = H(x_k). When a pass ends more than three times as far away as the
+// best one of the step, the columns are dropped and the next x is that of the best pass without them.
 
 #ifndef CORAL_INTERFACE_QN_H_
 #define CORAL_INTERFACE_QN_H_
@@ -54,7 +55,8 @@ namespace coral
         struct step {double h; std::vector<VecX> V, W;};
         std::deque<step> old_;
         step now_;
-        VecX H0_, r0_;
+        VecX H0_, r0_, Hbest_;
+        double rbest_ = 0.0;                                // the least residual of the step and its H
         bool first_ = true;
         int reuse_, maxcol_, used_ = 0;
         double eps_;
