@@ -174,6 +174,16 @@ void driver::logic_cfd()
 
 
 	// Convection Turbulence
+    // subcycling (G 7 1): every level at the time step limit of its own cells, 2 to 4 times the step per cell of
+    // the coarser levels with G 7 0. The WENO convection (T 12 5) with one Euler step is not bounded there: omega
+    // ran off to -1e13 and k to 1e9 m2/s2 in deep water, and the weir stopped (validation CFD AMR speed/35)
+    if(p->G1>0 && p->G7==1 && (p->T10==1 || p->T10==21 || p->T10==2 || p->T10==22) && (p->T12==5 || p->T12==55))
+    {
+        if(p->mpirank==0)
+        cout<<"T 12 "<<p->T12<<": the WENO convection of k and epsilon/omega is not bounded with subcycling (G 7 1): first-order upwind T 12 1 used"<<endl;
+        p->T12=1;
+    }
+
 	if(p->T12==0)
 	pturbdisc=new convection_void(p);
 

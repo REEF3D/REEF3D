@@ -1583,7 +1583,7 @@ void control::ini_default()
 
     // Turbulence
 	T10=0;			    // int turbulence model
-	T12=5;              // int convection scheme
+	T12=5;              // int convection scheme of k and epsilon/omega: 0 none, 1 first-order upwind, 5 (55) WENO (1 is used with subcycling, G 7 1). Default 5
     T21=0;              // int type of LES filter
     T23=1.0;            // double URANS C3 coefficient
 	T31=1.0/sqrt(3.0);  // double factor for limiter for eddy limiter
