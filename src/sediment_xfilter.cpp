@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_xfilter.h"
 #include"sediment_curv.h"
+#include"sediment_fdm.h"
 #include"lexer.h"
 #include"ghostcell.h"
 
@@ -31,13 +32,23 @@ sediment_xfilter::sediment_xfilter(lexer *p) : own(p), m(p), h(p), dh(p), a(p), 
     ydir = (p->j_dir==1 && p->gknoy>1)?1:0;
 }
 
-void sediment_xfilter::mask(lexer *p, slice *amr)
+// the bed of the cell may change in both directions: not held (S 78 inflow guard, S 76 fixed-bed zones), inside the
+// window S 71 - S 72 of the Exner step, and erodible (not S 74). The filter carried bed change into these cells: the held
+// bed moved, the no-erosion zones were eroded.
+bool sediment_xfilter::free_bed(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    const double x = (p->geo_curv==1) ? p->XC2D[(ii-p->imin)*p->jmax + (jj-p->jmin)] : p->XP[ii+marge];
+
+    return s->guard(ii,jj)>0.0 && s->active(ii,jj)>0 && x>=p->S71 && x<=p->S72;
+}
+
+void sediment_xfilter::mask(lexer *p, sediment_fdm *s, slice *amr)
 {
     SLICEBASELOOP
     own(i,j) = 0.0;
 
     SEDSLICELOOP
-    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
+    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && free_bed(p,s,i,j))
     own(i,j) = 1.0;
 
     if(amr!=nullptr)
@@ -126,9 +137,9 @@ void sediment_xfilter::sweep2(lexer *p, slice &f, int set)
     }
 }
 
-void sediment_xfilter::run(lexer *p, ghostcell *pgc, slice &f, int outer_iter, int inner_iter)
+void sediment_xfilter::run(lexer *p, ghostcell *pgc, sediment_fdm *s, slice &f, int outer_iter, int inner_iter)
 {
-    mask(p,nullptr);
+    mask(p,s,nullptr);
     pgc->gcsl_start4(p,m,1);
     weights(p);
 

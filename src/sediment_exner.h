@@ -145,8 +145,8 @@ public:
 private:
     int p_S95=0;
 
-    void filter(lexer*,ghostcell*,slice&,int,int);
-    void filter_curv(lexer*,ghostcell*,slice&,int,int);     // curvilinear grid (G 50)   
+    void filter(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);
+    void filter_curv(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);     // curvilinear grid (G 50)
     topo_relax *prelax;
     sediment_exnerdisc *pdx;
     solver2D *psolv;

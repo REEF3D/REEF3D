@@ -102,6 +102,9 @@ void sediment_exner::topovel_curv(lexer* p, ghostcell *pgc, sediment_fdm *s, int
     
     double sgx1,sgx2,sgy1,sgy2;
     
+    SLICEBASELOOP
+    s->vz(i,j) = 0.0;   // outside S 71 - S 72, see topovel1
+
     SEDSLICELOOP
 	if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72)
 	{

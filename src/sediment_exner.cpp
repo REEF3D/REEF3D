@@ -138,7 +138,7 @@ void sediment_exner::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     topovel3(p,pgc,s);
     
     if(p->S100>0)
-	filter(p,pgc,s->vz,p->S100,p->S101);
+	filter(p,pgc,s,s->vz,p->S100,p->S101);
 
 	
     // Bedch
@@ -195,7 +195,7 @@ void sediment_exner::start_RK(lexer* p, ghostcell* pgc, sediment_fdm *s)
     topovel3(p,pgc,s);
     
     if(p->S100>0)
-	filter(p,pgc,s->vz,p->S100,p->S101);
+	filter(p,pgc,s,s->vz,p->S100,p->S101);
 
 	
     // Bedch
@@ -284,7 +284,7 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
         topovel3(p,pgc,s);
         
         if(p->S100>0)
-        filter(p,pgc,s->vz,p->S100,p->S101);
+        filter(p,pgc,s,s->vz,p->S100,p->S101);
         
         SLICELOOP4
         {
