@@ -72,8 +72,14 @@ bool solid_forcing_kept(const lexer *p, const fdm *a, long ncell)
 // the forcing (no solid and no bed in the grid)
 bool ghostcell::solid_forcing_idle(lexer *p, fdm *a)
 {
-    return (do_comms || p->mpi_size==1) && sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty()
-        && solid_forcing_kept(p,a,long(p->imax)*p->jmax*p->kmax);
+    const bool idle = (do_comms || p->mpi_size==1) && sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty()
+                      && solid_forcing_kept(p,a,long(p->imax)*p->jmax*p->kmax);
+
+    // solid_forcing makes calls between the ranks: all of them leave it out or none does
+    if(do_comms && p->mpi_size>1)
+    return globalimax(idle ? 0 : 1)==0;
+
+    return idle;
 }
 
 bool solid_forcing_cells(lexer *p, fdm *a, const std::vector<int>* (&l)[3], const double* (&w)[3], long &gen)
@@ -99,21 +105,30 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     // (a run on one rank has the exchanges off, do_comms, and is no patch)
     const bool cache = sfc.on && p->G1==0 && p->amr_patch==0 && (do_comms || p->mpi_size==1);
 
-    if(cache && sfc.valid && sfc.owner==a && long(sfc.solid.size())==ncell
-       && memcmp(sfc.solid.data(),a->solid.V,size_t(ncell)*sizeof(double))==0
-       && memcmp(sfc.topo.data(),a->topo.V,size_t(ncell)*sizeof(double))==0)
+    const size_t nb = size_t(ncell)*sizeof(double);
+
+    const bool same = cache && sfc.valid && sfc.owner==a && long(sfc.solid.size())==ncell
+                      && memcmp(sfc.solid.data(),a->solid.V,nb)==0 && memcmp(sfc.topo.data(),a->topo.V,nb)==0;
+
+    // the Heaviside fields are still what the last call left, ghost cells included (no body or structure has
+    // written into them since): nothing to write and no ghost cells to set. The ghost cells are an exchange
+    // between the ranks: only where that is so on all of them (a bed that moves on one rank, a step that is
+    // repeated from its start: the others would not take part)
+    bool done = same && sfc.fin
+                && memcmp(sfc.h1.data(),a->fbh1.V,nb)==0 && memcmp(sfc.h2.data(),a->fbh2.V,nb)==0
+                && memcmp(sfc.h3.data(),a->fbh3.V,nb)==0 && memcmp(sfc.h4.data(),a->fbh4.V,nb)==0
+                && memcmp(sfc.h5.data(),a->fbh5.V,nb)==0;
+
+    if(cache && p->mpi_size>1)
+    done = globalimax(done ? 0 : 1)==0;
+
+    if(same)
     {
         sfc.miss = 0;
 
         const double adt = alpha*p->dt;
-        const size_t nb = size_t(ncell)*sizeof(double);
 
-        // the Heaviside fields are still what the last call left, ghost cells included (no body or
-        // structure has written into them since): nothing to write and no ghost cells to set
-        if(sfc.fin
-           && memcmp(sfc.h1.data(),a->fbh1.V,nb)==0 && memcmp(sfc.h2.data(),a->fbh2.V,nb)==0
-           && memcmp(sfc.h3.data(),a->fbh3.V,nb)==0 && memcmp(sfc.h4.data(),a->fbh4.V,nb)==0
-           && memcmp(sfc.h5.data(),a->fbh5.V,nb)==0)
+        if(done)
         {
             for(const int n : sfc.l1)
             fx.V[n] += sfc.w1[n]*(0.0 - uvel.V[n])/adt;
