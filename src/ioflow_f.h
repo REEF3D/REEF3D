@@ -48,6 +48,7 @@ public:
 	void rkinflow(lexer*,fdm*,ghostcell*,field&,field&,field&) override final;
 	void inflow_plain(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void inflow_log(lexer*,fdm*,ghostcell*,field&,field&,field&);
+    double bed_distance(lexer*,fdm*,double,int,int,int);
     void outflow_log(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void outflow_water(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void outflow_corresponding(lexer*,fdm*,ghostcell*,field&,field&,field&);

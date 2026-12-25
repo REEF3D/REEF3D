@@ -47,7 +47,7 @@ void ioflow_f::outflow_log(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v,
         {
         hmin=MIN(hmin,p->ZN[KP]);
         hmax=MAX(hmax,p->ZN[KP1]);
-        dmax=MAX(dmax,walldout[n]);
+        dmax=MAX(dmax,bed_distance(p,a,walldout[n],i,j,k));
         }
     }
     hmax=pgc->globalmax(hmax);
@@ -76,7 +76,7 @@ void ioflow_f::outflow_log(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v,
         j=p->gcout[n][1];
         k=p->gcout[n][2];
 
-            u(i+1,j,k)=u(i+2,j,k)=u(i+3,j,k)= shearvel*2.5*log(MAX(30.0*MIN(walldout[n],dmax)/ks,1.0));
+            u(i+1,j,k)=u(i+2,j,k)=u(i+3,j,k)= shearvel*2.5*log(MAX(30.0*MIN(bed_distance(p,a,walldout[n],i,j,k),dmax)/ks,1.0));
         }
 
 

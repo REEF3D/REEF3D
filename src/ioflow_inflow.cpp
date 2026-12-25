@@ -136,7 +136,7 @@ void ioflow_f::inflow_log(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v, 
         {
         hmin=MIN(hmin,p->ZN[KP]);
         hmax=MAX(hmax,p->ZN[KP1]);
-        dmax=MAX(dmax,walldin[n]);
+        dmax=MAX(dmax,bed_distance(p,a,walldin[n],i,j,k));
         }
     }
     hmax=pgc->globalmax(hmax);
@@ -171,7 +171,7 @@ void ioflow_f::inflow_log(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v, 
         
             if(a->topo(i,j,k)>0.0)
             {
-            u(i-1,j,k)=u(i-2,j,k)=u(i-3,j,k)= shearvel*2.5*log(MAX(30.0*MIN(walldin[n],dmax)/ks,1.0));
+            u(i-1,j,k)=u(i-2,j,k)=u(i-3,j,k)= shearvel*2.5*log(MAX(30.0*MIN(bed_distance(p,a,walldin[n],i,j,k),dmax)/ks,1.0));
             
                 // Air inflow
                 if(p->W50_air==1 && a->phi(i,j,k)<-0.6*p->DXM)

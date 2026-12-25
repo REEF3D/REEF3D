@@ -65,12 +65,6 @@ void ioflow_f::inflow_walldist(lexer *p, fdm *a, ghostcell *pgc, convection *pco
     j=p->gcin[n][1];
     k=p->gcin[n][2];
     walldin[n] = a->walld(i,j,k);
-
-        // the sediment bed or topography is a level set inside the grid, walldistance() only knows the faces of the grid:
-        // the height above the bed for the log profile of the inflow (B 61 2, 4, 5). With the height above the grid bottom
-        // the profile was nearly uniform down to the bed, with several times the bed shear stress of the flow behind it
-        if(p->toporead>0 && a->topo(i,j,k)>0.0)
-        walldin[n] = MIN(walldin[n],a->topo(i,j,k));
     }
 
     for(n=0;n<p->gcout_count;++n)
@@ -80,10 +74,22 @@ void ioflow_f::inflow_walldist(lexer *p, fdm *a, ghostcell *pgc, convection *pco
     k=p->gcout[n][2];
 
     walldout[n] = a->walld(i,j,k);
-
-        if(p->toporead>0 && a->topo(i,j,k)>0.0)
-        walldout[n] = MIN(walldout[n],a->topo(i,j,k));
     }
+}
+
+// Distance to the wall for the log profile of the inflow and outflow (B 61 2, 4, 5), wd the distance to the faces of the
+// grid (walldin, walldout). The sediment bed or topography is a level set inside the grid, walldistance() does not know it:
+// with the height above the grid bottom the profile was nearly uniform down to the bed, with several times the bed shear
+// stress of the flow behind it. The height above the bed is that of the present bed: walldin is set once at the start, and
+// where the bed at the inflow moves (sediment) the profile kept the height above the first bed
+double ioflow_f::bed_distance(lexer *p, fdm *a, double wd, int ii, int jj, int kk)
+{
+    if(p->toporead==0)
+    return wd;
+
+    const double h = a->topo(ii,jj,kk);
+
+    return h>0.0 ? MIN(wd,h) : wd;
 }
 
 void ioflow_f::veltimesave(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
