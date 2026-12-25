@@ -119,7 +119,11 @@ bool mooring_system::equilibrium_lines(const model &m, double t)
         {
             double n = 0.0;
             for(int i=1; i<N; ++i)
+            {
+                if(!out[o+i].allFinite())
+                    return 1.0e300;
                 n = std::max(n, out[o+i].norm());
+            }
             return n;
         };
         // nodes on the seabed start at the depth the penalty lets them sink (contact active: Newton sees its
@@ -431,7 +435,11 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     {
         double n = 0.0;
         for(int i : free_)
+        {
+            if(!out[i].allFinite())
+                return 1.0e300;
             n = std::max(n, out[i].norm());
+        }
         return n;
     };
     double lmin = 1.0e300;
@@ -474,7 +482,8 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         return dmax;
     };
     // pseudo-transient continuation: (J - lam I) dx = -a, implicit steps of the overdamped motion, lam falling with the
-    // residual (which may rise on the way: a cable that unrolls onto its seabed, buoyancy sections that turn over),
+    // residual (which may rise on the way: a cable that unrolls onto its seabed, buoyancy sections that turn over) and with
+    // every step that does not raise it (a cable that a current across it carries metres to the side under an even load),
     // no node moving more than a quarter of the shortest segment per step
     auto continuation = [&](int nmax) -> bool
     {
@@ -511,7 +520,7 @@ bool mooring_system::equilibrium_system(const model &m, double t)
                     {
                         s = st;
                         a = ap;
-                        lam *= std::clamp(std::sqrt(rn/r), 0.25, 1.5);
+                        lam *= std::clamp((rn <= 1.02*r ? 0.7 : 1.0)*std::sqrt(rn/r), 0.25, 1.5);
                         r = rn;
                         moved = true;
                         continue;
@@ -629,11 +638,17 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         const int n = (int)std::ceil(T_relax/chunk);
         for(int c=0; c<n; ++c)
         {
+            const state s0 = s;
             integrate(s, em, tt, tt + chunk, 0.0, true);
             tt += chunk;
             double ke = 0.0;
             for(int i : free_)
                 ke += mw[i]*s.v[i].squaredNorm();
+            if(!std::isfinite(ke))
+            {
+                s = s0;
+                break;
+            }
             if(ke < ke0)
                 for(int i : free_)
                     s.v[i].setZero();
