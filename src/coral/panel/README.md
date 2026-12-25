@@ -576,5 +576,5 @@ time dt 1 end 0
 | plan: a wall that lets 0.3 or 0.7 through, along the grid and at 10, 25, 45 deg to it | 0.30 - 0.34, 0.70 - 0.73 |
 | plan: a shore that reflects 0 or 0.3, along the grid and at 25 and 45 deg | 0.00 - 0.02, 0.31 - 0.33 |
 
-Limits: linear waves; no viscosity (near the resonance of the pitch the free body needs `pitch_damping`), no water on the deck,
+Limits: linear waves; no viscosity (near the resonances of pitch and heave the free body needs `pitch_damping` and `heave_damping`), no water on the deck,
 no breaking; the plan has one depth (no shoaling or refraction), and a wall's transmission is that of normal incidence.

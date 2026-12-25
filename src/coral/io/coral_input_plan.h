@@ -23,12 +23,14 @@ Architect: Hans Bihs
 // the file; 'time dt 1 end 0' skips the time integration):
 //
 //   section_waves <name> box <x0> <x1> <z0> [box ...] periods <T_min> <T_max> <n> [heading <deg> ...] [depth <h>] [mass <kg/m>]
-//        [cog <x z>] [gyration <r>] [spring <kx> [<kz>]] [pitch_damping <share>] [cell <d>] [save <file>]
+//        [cog <x z>] [gyration <r>] [spring <kx> [<kz>]] [pitch_damping <share>] [heave_damping <share>] [cell <d>]
+//        [save <file>]
 //        (a long floating body in two dimensions: its section below the still water as rectangles from the surface down to z0; the
 //        wave height behind and before it over the incident one, free in surge, heave and pitch and held still, motions, forces
 //        and the mean force, per metre of length; heading from the normal of the body (0); depth 0: deep water; mass: default
 //        the displaced water; cog: default 0 0; gyration: about it, default a third of the breadth; spring: of the mooring,
-//        N/m per m; pitch_damping: share of the critical damping (0), for the vortices at skirts and bilges; written to save
+//        N/m per m; pitch_damping, heave_damping: shares of the critical damping (0), for the vortices at skirts and bilges
+//        (concrete pontoons with skirts 1 m deep in 2D CFD, waves of 0.4 to 1 m: pitch 0.03 - 0.1, heave 0.05 - 0.1); written to save
 //        (<name>_section.dat); coral/panel/coral_section_waves.h)
 //   plan_waves <name> grid <x0> <x1> <y0> <y1> <dx> sea <Hs> <Tp> [gamma <3.3>] direction <deg> [spread <s>] [components <nf> <nd>]
 //        [depth <h>] [sponge <w>] [land <polygon> <R>] ... [wall <line> <transmission>] ... [area <name> <polygon>] ...

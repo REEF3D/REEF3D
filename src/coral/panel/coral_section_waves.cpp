@@ -255,6 +255,7 @@ section_waves_result section_waves::solve(double T, double beta) const
         for(int n=0; n<3; ++n)
         {
             S(m, n) = C_[m][n] - w*w*(r.A[m][n] + (m==n ? Md[m] : 0.0)) - I*w*r.B[m][n];
+            if(m==1 && n==1) S(m, n) -= I*w*2.0*o_.heave_damping*std::sqrt(C_[1][1]*(mass_ + r.A[1][1]));
             if(m==2 && n==2) S(m, n) -= I*w*2.0*o_.pitch_damping*std::sqrt(C_[2][2]*(I_ + r.A[2][2]));
         }
     const Eigen::Vector3cd xi = S.partialPivLu().solve(F);

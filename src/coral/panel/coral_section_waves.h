@@ -29,7 +29,7 @@ Architect: Hans Bihs
 //   method       finite volumes on a grid of rectangles, fine at the body and stretched away from it (per frequency), one sparse
 //                LU for the diffraction and the radiation in surge, heave and pitch
 //   motions      (-w^2 (M + A) - i w (B + D) + C) xi = X, about the centre of gravity; hydrostatics of the section, springs of the
-//                mooring, and a damping of the pitch as a share of the critical one: skirts shed vortices, which the theory
+//                mooring, and a damping of pitch and heave as shares of the critical one: skirts shed vortices, which the theory
 //                leaves out, and without damping the pitch at its resonance is far too large
 // With oblique waves a free section means a body that follows the wave along its length (short elements); 'held' is the other
 // limit (long and stiff, or on piles). A breakwater of real elements lies between them.
@@ -58,6 +58,7 @@ namespace coral
         double gyration = 0.0;                          // about the cog, <= 0: a third of the breadth
         double spring_x = 0.0, spring_z = 0.0;          // [N/m per m]
         double pitch_damping = 0.0;                     // share of the critical damping
+        double heave_damping = 0.0;                     // share of the critical damping
         double cell = 0.0;                              // at the body, <= 0: chosen
     };
 

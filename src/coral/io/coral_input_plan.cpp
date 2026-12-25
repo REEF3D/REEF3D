@@ -69,6 +69,7 @@ namespace
             else if(k=="gyration") {o.gyration = it.num(i++); if(!(o.gyration > 0.0)) it.fail("gyration must be > 0");}
             else if(k=="spring") {o.spring_x = it.num(i++); if(is_number(it, i)) o.spring_z = it.num(i++);}
             else if(k=="pitch_damping") {o.pitch_damping = it.num(i++); if(o.pitch_damping < 0.0) it.fail("pitch_damping must be >= 0");}
+            else if(k=="heave_damping") {o.heave_damping = it.num(i++); if(o.heave_damping < 0.0) it.fail("heave_damping must be >= 0");}
             else if(k=="cell") o.cell = it.num(i++);
             else if(k=="save") save = it.word(i++);
             else it.fail("unknown key '" + k + "'");
