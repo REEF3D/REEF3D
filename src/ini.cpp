@@ -1059,7 +1059,7 @@ void control::ini_default()
     N22=0;         //  int precondioner switch SFLOW
     N15=-1;        //  int REEFMG coarse-grid agglomeration on several ranks: 0 off, 1 on (-1: not set, becomes 1 for CFD and 0 otherwise, lexer_read; the CFD pressure then keeps the iterations of one rank, also the level-0 multigrid of the CFD mesh refinement, G 1)
     N16=1;         //  int REEFMG device: 0 CPU; 1 (default) the Metal GPU where it pays: on an Apple Silicon Mac, for the uniform 3D solver on grids from 1,250,000 cells (FNPF) or 2,500,000 cells (NHFLOW, CFD), else the CPU without a message (SFLOW's 2D solver and the level-0 multigrids of the mesh refinement stay on the CPU); 2 Metal with the Krylov solve on the GPU; 3 reference device; 4 reference with the Krylov solve; 5 Metal GPU whatever the solver and the size of the grid
-    N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1)
+    N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1; FNPF with A 310 5 and N 60: 0: 1)
     N19=0;         //  int REEFMG device: pre- and post-smoothing sweeps, 0: 2
     N21=0;         //  int REEFMG device: precision of the smoother coefficients, 16 (0: 16) or 32
     N27=0;         //  int FNPF Laplace, REEFMG: 1 the products with the exact operator matrix-free in the regular columns (the 7-point operator, A 328 0), 2 as 1 and compared with the stored rows in every solve; 0 the stored rows

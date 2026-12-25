@@ -2989,7 +2989,8 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     }
 
     const int sw = p->N19>0 ? p->N19 : 2;
-    const int ncyc = p->N17>0 ? p->N17 : 2;
+    // N 17 0: two V-cycles per application; one for A 310 5, whose passes take the residual down by A 307 only
+    const int ncyc = p->N17>0 ? p->N17 : (p->A310==5 ? 1 : 2);
     double rel = 1.0, bn = 0.0;
 
     // the scalars of the outer BiCGStab on the device, one wait per solve (REEFMG_DF_GPU=0: on the host, a wait at
