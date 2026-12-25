@@ -46,6 +46,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_rankine.h"
+#include"coral/panel/coral_panel_hull_quay.h"
 #include"coral/panel/coral_panel_quay.h"
 #include"coral/hydro/coral_hull_flow.h"
 #include"coral/hydro/coral_passing_ship.h"
@@ -2592,6 +2593,60 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             else
                 it.fail("'hydro <hydro>' or 'added_mass <c22> [added_mass_surge <c11>]' is required");
+            quay_weights quay;
+            if(!it.has("quay") && it.has("hydro"))
+                for(const item &q : items)
+                    if(q.t[0] == "hydro" && q.word(1) == it.word("hydro") && q.has("quay"))
+                        (*msg_out) << "CORAL: warning: hull_flow " << it.word(1) << ": the added mass of " << q.word(1)
+                                   << " is that beside a quay; without 'quay " << q.word("quay") << "' in hull_flow the water moves across the ship as if the quay were not there, sway and yaw are too large" << std::endl;
+            if(it.has("quay"))
+            {
+                // the water of a passing ship is at rest at the quay (coral_panel_hull_quay.h)
+                if(std::fabs(std::sin(head)) > 1.0e-3) it.fail("quay: the ship must lie along x, as beside the quay of 'hydro ... panel'");
+                const double yq = (it.need("quay") - o(1))*(std::cos(head) > 0.0 ? 1.0 : -1.0);
+                const double hd = it.get("depth", it.has("hydro") ? hydros[it.word("hydro")]->database().depth : -1.0);
+                if(!(hd > 0.0)) it.fail("quay: 'depth <h>' is required (the hydro database has none)");
+                panel_mesh pm;
+                if(it.has("mesh"))
+                    pm.append(panel_mesh::read(path(it.word("mesh"))), 0, it.get("scale", 1.0));
+                else
+                {
+                    // boxes of the sections' breadth and area from edge to edge of the strips, closed at the ends
+                    const int n = h.size();
+                    auto at = [&](const std::vector<double> &v, int e) {return e == 0 ? v[0] : e == n ? v[n-1] : 0.5*(v[e-1] + v[e]);};
+                    auto pt = [&](int e, double y, double z)
+                    {
+                        const double b = std::max(at(h.b, e), 1.0e-6*h.length());
+                        return Vec3(h.x[0] + (e - 0.5)*h.dx, 0.5*y*b, -z*at(h.S, e)/b);
+                    };
+                    for(int k=0; k<4; ++k)
+                    {
+                        const double z0 = 0.25*k, z1 = z0 + 0.25, y0 = -1.0 + 0.5*k, y1 = y0 + 0.5;
+                        for(int e=0; e<n; ++e)
+                        {
+                            pm.add({pt(e, 1.0, z0), pt(e+1, 1.0, z0), pt(e+1, 1.0, z1), pt(e, 1.0, z1)}, 0);
+                            pm.add({pt(e+1, -1.0, z0), pt(e, -1.0, z0), pt(e, -1.0, z1), pt(e+1, -1.0, z1)}, 0);
+                            pm.add({pt(e, y0, 1.0), pt(e, y1, 1.0), pt(e+1, y1, 1.0), pt(e+1, y0, 1.0)}, 0);
+                        }
+                        for(int l=0; l<4; ++l)
+                        {
+                            const double w0 = 0.25*l, w1 = w0 + 0.25;
+                            pm.add({pt(n, y0, w1), pt(n, y1, w1), pt(n, y1, w0), pt(n, y0, w0)}, 0);
+                            pm.add({pt(0, y1, w1), pt(0, y0, w1), pt(0, y0, w0), pt(0, y1, w0)}, 0);
+                        }
+                    }
+                }
+                try {quay = hull_beside_quay(pm, hd, yq, h.x, h.dx);}
+                catch(const std::runtime_error &e) {it.fail(e.what());}
+                double v2 = 0.0, u2 = 0.0;
+                for(int i=0; i<h.size(); ++i)
+                {
+                    v2 += quay.v[1][i];
+                    u2 += std::fabs(quay.u[1][i]);
+                }
+                (*msg_out) << "CORAL: hull_flow " << it.word(1) << ": quay " << std::fabs(yq) << " m from the centre line; of the sway added mass the water that rests at the quay meets "
+                           << v2/quay.A[1] << ", the flow along the ship " << u2/quay.A[1] << std::endl;
+            }
             s.Cd = it.get("Cd", s.Cd);
             s.Cf = it.get("Cf", s.Cf);
             // with enough frequencies in the database: the sway disturbance follows the frequency (relative motion)
@@ -2636,6 +2691,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             try
             {
                 auto &hf = static_cast<hull_flow&>(m.add_load(std::make_unique<hull_flow>(m, b, h, o, head, src, s, it.word(1))));
+                if(!quay.u[0].empty()) hf.set_quay(quay);
                 if(!Ks.empty()) hf.set_memory(ainf, Ks, dtk);
             }
             catch(const std::runtime_error &e) {it.fail(e.what());}

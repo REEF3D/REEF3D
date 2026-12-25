@@ -51,7 +51,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 hydro h panel <hull> ... quay <y> frequencies 0.05 0.74 10 depth <h> bodies ship no_excitation memory 120 0.1 taper     (added mass, damping, hydrostatics)
 passing_ship <name> length <L> beam <B> draft <T> cb <Cb> from <x> <y> heading <deg> speed <V> depth <h>     (or: fluid_kinematics)
 flow_wall <x> <y> normal <nx> <ny>
-hull_flow <name> body ship mesh <hull> hydro h [Cd <c>] [Cf <c>]
+hull_flow <name> body ship mesh <hull> hydro h [quay <y>] [Cd <c>] [Cf <c>]
 hawser <name> a ship <chock> b ground <bollard> curve <file> relative MBL <T> pretension <T> brake <T>
 fender <name> at <x y z> direction <n> height <H> ship ship cone <R> loss <l> friction <mu>
 ```
@@ -63,6 +63,11 @@ everything is linear in the wave but the drag. Roll is the weakest (constant A42
 1.5 L down). The surge and heave disturbance is not frequency dependent; no loads from
 the ship's position (the stations stay at the berth), no wind.
 
+Beside a solid quay give `quay <y>` to `hull_flow` too. The water of a passing ship is at rest at the wall and moves across the
+ship only on her river side; a swaying ship pumps the water of the gap (`panel/coral_panel_hull_quay.h`). With the added mass of the swaying ship on that water
+the sway was 1.2 and the yaw 1.4 times the exact flow of both hulls, 1.55 and 1.63 times model tests (median of nine, CORAL
+validation 110; now 1.26 and 1.11).
+
 The database: give the radiation a memory of the ship's scale (`hydro ... memory 120 0.1`; the default 20 s is cut off in the
 middle of a 230 m ship's memory and its ripples drive the heave unstable). Beside a solid quay (`quay <y>`) the water in the gap
 resonates (KCS, 1.3 m off the quay in 17 m: 0.8 rad/s, added mass of both signs): end the frequencies below the resonance and
@@ -73,6 +78,7 @@ Measured (unit test `coral_berth_test`; CORAL validation 66 - 68):
 | check | result |
 |---|---|
 | box hull, L/B 7.5, depth/draft 1.5, against the panel solver's excitation, amplitude and phase | waves of 3 and 6 L: surge, heave, pitch, yaw, sway within 15 %, roll 30 %; sway with the memory within 9 % and 2 deg down to 1.5 L, 6 - 28 % at 1 L (without it 41 - 71 % and 32 - 41 deg) |
+| passing ship beside a quay, `quay <y>`, against the exact flow of both hulls (V -> 0, four tests) | the shape of sway and yaw within 1 and 3 % of the peak, their size as the surge's (0.8 - 0.9: the slender passing ship) |
 | passing ship in deep water against Wang's (1975) integrals over the whole passage | surge and sway within 0.3 % of the peaks |
 
 ## Generalized (flexible) modes

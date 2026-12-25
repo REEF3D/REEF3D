@@ -119,6 +119,28 @@ void hull_flow::set_memory(double ainf, const std::vector<double> &K, double dt)
     tc_ = -1.0e300;
 }
 
+void hull_flow::set_quay(const quay_weights &q)
+{
+    q_ = q;
+    double S0 = 0.0, S2 = 0.0;
+    for(int i=0; i<h_.size(); ++i)
+    {
+        S0 += h_.S[i]*h_.dx;
+        S2 += h_.S[i]*h_.x[i]*h_.x[i]*h_.dx;
+    }
+    // the added mass of the database (its frequency, its panels) in place of the rigid surface's
+    const double c[3] = {s_.c11*S0/q.A[0], s_.c22*S0/q.A[1], (s_.c66 >= 0.0 ? s_.c66 : s_.c22)*S2/q.A[2]};
+    for(int k=0; k<3; ++k)
+        for(int i=0; i<h_.size(); ++i)
+        {
+            q_.u[k][i] *= s_.rho*c[k];
+            q_.v[k][i] *= s_.rho*c[k];
+        }
+    // the roll
+    for(int i=0; i<h_.size(); ++i)
+        a22_[i] = q_.v[1][i]/h_.dx;
+}
+
 void hull_flow::initialize(const model&, double t0)
 {
     // the water at rest before the start
@@ -181,9 +203,19 @@ Vec6 hull_flow::wave_load(double t) const
         const double S = h_.S[i], x = h_.x[i], z = h_.z[i], ay = w[i].ay;
         // the pressure on the change of section over the strip; half the end sections close the hull at the ends
         const double Sa = i > 0 ? 0.5*(h_.S[i-1] + S) : 0.0, Sb = i+1 < n ? 0.5*(S + h_.S[i+1]) : 0.0;
-        add(Vec3(x, 0.0, z), Vec3(rg*w[i].eta*(Sb - Sa) + s_.rho*s_.c11*S*dx*w[i].du(0), s_.rho*S*dx*ay, 0.0));
-        F(1) += a22_[i]*dx*w[i].ad;
-        F(5) += x*a66_[i]*dx*w[i].ad;
+        const bool quay = !q_.u[0].empty();
+        add(Vec3(x, 0.0, z), Vec3(rg*w[i].eta*(Sb - Sa) + (quay ? 0.0 : s_.rho*s_.c11*S*dx*w[i].du(0)), s_.rho*S*dx*ay, 0.0));
+        if(quay)
+        {
+            F(0) += q_.u[0][i]*w[i].du(0) + q_.v[0][i]*w[i].ad;
+            F(1) += q_.u[1][i]*w[i].du(0) + q_.v[1][i]*w[i].ad;
+            F(5) += q_.u[2][i]*w[i].du(0) + q_.v[2][i]*w[i].ad;
+        }
+        else
+        {
+            F(1) += a22_[i]*dx*w[i].ad;
+            F(5) += x*a66_[i]*dx*w[i].ad;
+        }
         F(3) -= (s_.z22 > 0.0 ? z : s_.z22)*a22_[i]*dx*ay;                     // roll without the memory of the sway
         add(Vec3(x, 0.0, 0.0), Vec3(0.0, 0.0, rg*w[i].eta*h_.b[i]*dx));
         F(3) -= s_.rho*std::pow(h_.b[i], 3)/12.0*dx*ay;

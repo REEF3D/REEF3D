@@ -39,6 +39,9 @@ Architect: Hans Bihs
 // coupling A42; the roll keeps the constant A42 (the memory of the sway does not hold for it). In still water the load is zero: weight and buoyancy, the ship's
 // own added mass, damping and restoring are those of 'hydro' (with no_excitation, or with the excitation of the short
 // waves only).
+// Beside a quay the flow across the ship is zero at the wall, while A22 is that of a ship pumping the water of the gap: the
+// disturbance in surge, sway and yaw then follows from weights along the hull (set_quay, panel/coral_panel_hull_quay.h) in place of
+// c11, a22 and c66. Without them the sway and the yaw moment are about 1.6 times model tests (CORAL/validation/110).
 // Viscous part on the velocity relative to the moving ship: cross-flow drag 1/2 rho Cd T |v_r| v_r dx per strip, and skin
 // friction 1/2 rho Cf (b + 2T) L |u_r| u_r along the hull.
 // The stations stay at the ship's position at rest (a moored ship moves little against the length of the waves).
@@ -56,6 +59,14 @@ Architect: Hans Bihs
 
 namespace coral
 {
+    // the disturbance of a ship beside a quay in water that is at rest at the quay (panel/coral_panel_hull_quay.h)
+    struct quay_weights
+    {
+        // per strip of the width dx about x[i]: the weights over rho of surge, sway and yaw (about amidships) [m3, m4]
+        std::vector<double> u[3], v[3];
+        double A[3] = {0.0, 0.0, 0.0};      // the ship's own added mass over rho in surge, sway and yaw beside the quay
+    };
+
     struct hull_flow_settings
     {
         double rho = 1025.0, g = 9.81;
@@ -93,6 +104,8 @@ namespace coral
         // the frequency-dependent disturbance of the sway: A_inf/A22 and the retardation function K22/A22 [1/s^2] every dt
         // from 0 (A22 = c22 rho V, the value for long waves)
         void set_memory(double ainf, const std::vector<double> &K, double dt);
+        // beside a quay; c11, c22, c66 stay the added mass of the swaying ship there (they scale the weights)
+        void set_quay(const quay_weights&);
 
     private:
         // eta, u, du/dt; ay: the acceleration of the water across the ship, ad: the one that the ship's added mass takes
@@ -103,6 +116,7 @@ namespace coral
         std::string name_;
         int b_;
         ship_sections h_;
+        quay_weights q_;                    // times rho, empty without a quay
         std::vector<double> a22_, a66_;     // added mass of sway per length [kg/m] in the force and in the yaw moment
         Mat3 A_;                            // ship's axes -> global, at rest
         Vec3 o_, so_;                       // the origin: global at rest, body frame

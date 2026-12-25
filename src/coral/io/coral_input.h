@@ -347,14 +347,16 @@ Architect: Hans Bihs
 //        parallel)
 //   hull_flow <name> body <b> (length <L> beam <B> draft <T> [cb <Cb>] | mesh <file> [scale <s>]) [at <x> <y>]
 //        [heading <deg>] [stations <n>] (hydro <hydro> | added_mass <c22> [added_mass_surge <c11>]) [Cd <c>] [Cf <c>]
-//        [with_waves] [memory <T> | no_memory]
+//        [with_waves] [memory <T> | no_memory] [quay <y> [depth <h>]]
 //        (the loads of long waves, passing ships and currents on a moored ship, strip by strip along the hull (40): the
 //        water from the resolved fluid (fluid_kinematics: SFLOW, NHFLOW, FNPF, the ship not in it), else from the
 //        passing_ships (with_waves: and the waves of the case), else from the waves; the hull with its bow along heading
 //        (default: the body's), amidships at 'at' (default: the body's cog); added mass coefficients A11/(rho V) and
 //        A22/(rho V) of a hydro line above at its lowest frequency, or given; a database of five frequencies or more: the
 //        ship's own disturbance of the sway follows the frequency through its damping, memory T (60 s), for waves down to
-//        about the ship's length (no_memory: not); cross-flow drag Cd (1) and skin friction Cf
+//        about the ship's length (no_memory: not); quay: a solid quay along x at y, as in 'hydro ... panel ... quay': the
+//        water of a passing ship is at rest there and meets only a part of the sway added mass (panel/coral_panel_hull_quay.h;
+//        without it sway and yaw are about 1.6 times model tests beside a quay); cross-flow drag Cd (1) and skin friction Cf
 //        (0.004) on the velocity relative to the ship; beside 'hydro ... no_excitation' for the ship's own hydrostatics,
 //        added mass and damping; channels <name>_Fx .. _Mz (ship's axes, about amidships at the water line), _eta
 //        (amidships); hydro/coral_hull_flow.h)

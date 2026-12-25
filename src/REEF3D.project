@@ -1046,6 +1046,7 @@
           <File Name="coral/post/coral_extremes.h"/>
           <File Name="coral/post/coral_fatigue.h"/>
           <File Name="coral/post/coral_results.h"/>
+          <File Name="coral/panel/coral_panel_hull_quay.h"/>
           <File Name="coral/panel/coral_panel_quay.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
@@ -2927,6 +2928,7 @@
           <File Name="coral/post/coral_extremes.cpp"/>
           <File Name="coral/post/coral_fatigue.cpp"/>
           <File Name="coral/post/coral_results.cpp"/>
+          <File Name="coral/panel/coral_panel_hull_quay.cpp"/>
           <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
