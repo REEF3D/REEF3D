@@ -54,6 +54,10 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
 
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->squat_sflow(p,b,pgc,press);
+
+    // external dynamics (REEF3D::CORAL): the loads of the end of the step
+    if(pext!=nullptr)
+    ext_loads(p);
 }
 
 void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press)

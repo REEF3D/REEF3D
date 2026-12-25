@@ -206,14 +206,15 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         pturb->ktimesave(p,b,pgc);
         pturb->etimesave(p,b,pgc);
 
-        // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
-        if(pcoral!=nullptr)
-        pcoral->step(p,pgc);
 		
         p->simtime+=p->dt;
 
         // ship waves (X 10 3): the loads on the hull and its squat
         p6dof->sflow_step_end(p,b,pgc);
+
+        // REEF3D::CORAL (Z 40): structural model to simtime, the end of the step (the ship of X 10 3 may have taken it there)
+        if(pcoral!=nullptr)
+        pcoral->step_to(p,p->simtime);
 
         // REEF3D::HYDRO: volume budget at the end of the step
         if(b->hydro!=nullptr)

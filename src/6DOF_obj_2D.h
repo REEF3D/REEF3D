@@ -50,6 +50,9 @@ public:
     slice& amr_fs() {return fs;}
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
     void squat_sflow(lexer*, fdm2D*, ghostcell*, slice&);
+    // ... mass and inertia of the displaced water, uniform over the draft, and the horizontal loads (6DOF_sflow_external.cpp)
+    void external_displacement(lexer*, ghostcell*, slice&, double&, Eigen::Matrix3d&);
+    void external_horizontal_load(double, lexer*, Eigen::Matrix<double,6,1>&) const;
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix
     void ckpt_2D_fields(const char*, const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&);

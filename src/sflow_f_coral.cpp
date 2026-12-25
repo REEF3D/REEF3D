@@ -31,7 +31,7 @@ Architect: Hans Bihs
 
 // REEF3D::CORAL beside SFLOW (Z 40 1): one-way, the water of SFLOW at CORAL's points (coral.txt fluid_kinematics, e.g. the
 // stations of a moored ship, hull_flow), sampled after every step. The bodies of SFLOW (X 10: a passing ship as a pressure
-// patch) stay SFLOW's own.
+// patch) stay SFLOW's own, but for a ship driven by CORAL (fluid_body, 6DOF_sflow_external.cpp).
 
 void sflow_f::coral_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {

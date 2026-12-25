@@ -34,6 +34,7 @@ class fdm_nhf;
 class ghostcell;
 class slice;
 class fdm;
+class sixdof_external;
 
 using namespace std;
 
@@ -106,6 +107,16 @@ private:
     bool mid = false;
     bool win = false;           // SFLOW on a device: the window around the hull (sflow_window)
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
+
+    // external dynamics of the ship (REEF3D::CORAL, Z 40, fluid_body): 6DOF_sflow_external.cpp
+    void ext_connect(lexer*, ghostcell*);
+    bool ext_drives(int) const;
+    void ext_stage(lexer*, int);
+    void ext_loads(lexer*);
+    sixdof_external *pext = nullptr;
+    bool ext_checked = false;
+    double ext_time = 0.0;      // the time CORAL has reached (one-way)
+    std::vector<double> ext_mass;
 
 
 };

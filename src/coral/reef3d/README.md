@@ -25,6 +25,12 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   mass: the loads of the first stage are committed, those of the second (at the predicted pose; 8/15 dt
   for the low-storage RK3 the bodies get) provisional; one-way and two-way, strips of `fluid_member`
   from the STL load integration (X 60 1); not yet with the subcycling of the CFD mesh refinement
+* SFLOW (`6DOF_sflow_external.cpp`, ctrl.txt `X 10 3`, `Z 40 1`): the ship of the ship waves, a pressure on the water
+  surface. Two-way, CORAL owns its surge, sway and yaw (tow lines, tugs, a guide rail, a thrust) and steps once per SFLOW
+  step with the loads of the committed samples: the pressure patch does not answer the acceleration of the ship within
+  the step, so there is no predictor and no artificial added mass. The vertical force is the weight; sinkage and trim are
+  the plane of the water level under the hull (`REEF3D_SFLOW_6DOF/REEF3D_6DOF_squat_0.dat`). One-way, CORAL gets the
+  horizontal loads of the moving ship. Not with checkpoints and not on the SFLOW device (N 60)
 * one-way loads (FNPF, NHFLOW and CFD): `fluid_body ... one_way` puts the loads of a 6DOF body that REEF3D
   holds fixed (X 11 0) or moves itself on any CORAL body, at the REEF3D CoG; `fluid_member` distributes
   them along a flexible member: the 6DOF body bins its hull force in strips along the member axis
@@ -39,10 +45,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   repeated from its start until both agree (2 - 3 passes, so 2 - 3 times the cost of the fluid step). A 310 3 and 4, 2D and
   3D, checkpoints; not with G 1, X 10, A 380 or on the device (N 60 falls back to the CPU). Facets of 1.5 to 2
   cells or more, draft below half a cell. No slamming, no water on the shells, no drag. `output vtp <dt>`: `REEF3D_CORAL/coral_shell_<n>.vtp`
-* SFLOW (`sflow_f_coral.cpp`): one-way, `fluid_kinematics` only (no fluid bodies): the depth-averaged velocity and the
+* SFLOW (`sflow_f_coral.cpp`): one-way, `fluid_kinematics`: the depth-averaged velocity and the
   free surface at CORAL's points after every step, with mesh refinement and multi-block grids from the finest grid at the
   point, on curvilinear grids too, in checkpoints; on a device (`N 60`) only the cells around the points come to the host.
-  SFLOW's own bodies stay SFLOW's: a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
+  SFLOW's own bodies stay SFLOW's without a `fluid_body` (`6DOF_sflow_external.cpp`): a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
   The water under the patch is shallow water of the depth under her keel: from about 0.6 sqrt(g (h - T)) on it runs
   critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
 * flexible strips of CFD (`Z 10 1`, `Z 11`, `Z 12`, `Y 2`): `coral_strips.h/.cpp` behind the small interface `src/fsi_interface.h`

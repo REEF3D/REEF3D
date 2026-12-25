@@ -578,6 +578,8 @@ Architect: Hans Bihs
 //        (REEF3D with Z 40 1: the body is driven by CORAL, the resolved fluid acts on it; k: number of the
 //        REEF3D 6DOF body (X 20 order, default: the order of the fluid_body lines); mass and inertia are
 //        taken from the REEF3D body unless own_mass; FNPF, NHFLOW and CFD, see coral/reef3d.
+//        SFLOW: the ship of the ship waves (X 10 3) in its horizontal motion (surge, sway, yaw), its weight carried by the
+//        water; loads off the CoG in height need a planar or prismatic joint; no added_mass needed.
 //        added_mass: an artificial added mass (diagonal, surge sway heave roll pitch yaw, global axes about
 //        the CoG) for a fluid without its own (NHFLOW, CFD): implicit in CORAL and compensated by the same mass
 //        times the acceleration the fluid saw; it stabilises the staggered coupling of light bodies. Use it
