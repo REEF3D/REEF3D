@@ -1102,6 +1102,12 @@
       </VirtualDirectory>
       <VirtualDirectory Name="DEM">
         <File Name="dem.h"/>
+        <VirtualDirectory Name="Human">
+          <File Name="human_body.h"/>
+          <File Name="human_motor.h"/>
+          <File Name="human_map.h"/>
+          <File Name="human_brain.h"/>
+        </VirtualDirectory>
         <File Name="dem_void.h"/>
         <File Name="dem_header.h"/>
         <File Name="dem_core.h"/>
@@ -2995,6 +3001,12 @@
         <File Name="pic_f_phi.cpp"/>
         <File Name="pic_f_reseed.cpp"/>
         <File Name="pic_f_extend.cpp"/>
+        <VirtualDirectory Name="Human">
+          <File Name="human_body.cpp"/>
+          <File Name="human_motor.cpp"/>
+          <File Name="human_map.cpp"/>
+          <File Name="human_brain.cpp"/>
+        </VirtualDirectory>
         <File Name="pic_gfm.cpp"/>
         <File Name="cfd_singlephase.cpp"/>
         <File Name="cfd_pocket.cpp"/>
