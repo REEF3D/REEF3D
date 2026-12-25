@@ -234,7 +234,15 @@ private:
     fnpf_device *pdev=nullptr;
     bool dev_off=false;           // the case stays on the CPU step
     bool device_step(lexer*, fdm_fnpf*, ghostcell*, solver*, ioflow*);
+    void step_device(lexer*, fdm_fnpf*, ghostcell*, ioflow*);          // N 60 1, 2: the whole step on the device
+    void device_state(lexer*, fdm_fnpf*, ghostcell*, int);             // ... the state for the host on demand
+    void device_fields(lexer*, fdm_fnpf*, ghostcell*);
+    void device_report(lexer*, ghostcell*);
     void device_free();
+    bool dev_eta=true, dev_st=true, dev_fi=true;     // eta and WL, the slices, the potential of this step are on the host
+    bool dev_done=false;
+    long dev_states=0, dev_fulls=0;
+    double dev_tstep=0.0, dev_thost=0.0, dev_tpull=0.0;
     
     double solvetime;
 };

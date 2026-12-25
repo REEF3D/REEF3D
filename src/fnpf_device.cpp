@@ -1601,6 +1601,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_TRF] = th ? NS : 0;
     len[FA_TTF] = len[FA_TGA] = len[FA_TBD] = len[FA_TCH] = th ? 2*NS : 0;
     len[FA_TXO] = (th && l0b) ? long(nz)*NS : 0;
+    len[FA_TRG] = (th && l0b) ? NS : 0;
+    len[FA_TTG] = len[FA_TA0] = len[FA_TA1] = (th && l0b) ? 2*NS : 0;
+    len[FA_TCR] = (th && l0b) ? 3L*nx+1 : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
@@ -3472,6 +3475,14 @@ void fnpf_device::slice_to_device(int a, bool df, const slice &f)
     setd(a,q,f.V[q]);
     else
     set(a,q,f.V[q]);
+}
+
+void fnpf_device::pull_wl(lexer *p, fdm_fnpf *c)
+{
+    int i,j;
+
+    SLICELOOP4
+    c->WL(i,j) = val(FA_WL,IJ);
 }
 
 void fnpf_device::pull_eta(fdm_fnpf *c)

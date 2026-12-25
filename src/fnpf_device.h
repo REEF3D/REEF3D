@@ -129,7 +129,11 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_TTE, FA_TR0, FA_TRS,         // ... their source T, R0 and Rs of the Robin rows (double-float)
                 FA_TRF, FA_TTF,                 // ... the zones of Fifsf in the Robin rows: factor, source (double-float),
                 FA_TGA, FA_TBD,                 // ... A/D and B/D of the Robin rows (double-float, fnk_rob),
-                FA_TCH, FA_TXO,                 // ... the change of a pass per column (2), Fi of the pass before (a float per cell)
+                FA_TCH, FA_TXO,                 // ... the change of a pass per column (2), Fi of the pass before (a float per cell),
+                FA_TRG, FA_TTG,                 // ... the zones of Fifsf of the predicted state: factor, source (double-float),
+                FA_TA0, FA_TA1,                 // ... the sweeps of precond_adv (fnk_adv, 2 per column),
+                FA_TCR,                         // ... per row the surface Courant number, the change and the size of a
+                                                // pass (2), and the largest Courant number (fnk_adr)
                 FA_N};
 
 //  arrays of bytes
@@ -243,6 +247,19 @@ public:
     // ... the consistency solve (Dirichlet with Fifsf of F0, the grid of th_grid)
     bool th_dirichlet(lexer*);
     int last_iterations() const {return last_it;}
+    // ... the zones of the step as affine maps f -> R f + T (fnpf_theta::relax_affine): of eta, of Fifsf of the predicted
+    // state (without A 303) and in the Robin rows
+    void th_zones(const slice &Re,const slice &Te,const slice &Rg,const slice &Tg,const slice &Rf,const slice &Tf);
+    // ... the zones of the predicted state (eta, Fifsf), its ghost cells and those of Rs (queued)
+    void th_pred_zones();
+    // ... precond_adv of the change of N in a corrector pass, where the surface Courant number is above 0.5 (queued);
+    // after the wait of the pass (th_robin) th_courant() is that number
+    void th_adv(lexer*);
+    double th_courant() const {return th_cs;}
+    // ... the launches so far start on the device
+    void flush() {be->flush();}
+    // ... WL of the last fsfdisc
+    void pull_wl(lexer*,fdm_fnpf*);
     //  the surface velocities at the end of the step (queued)
     void velocities(lexer*);
 
@@ -354,6 +371,9 @@ private:
     bool th=false;               // A 310 5
     double th_gamma=0.0;         // ... gamma of the breaking by eta > gamma h during th_break
     double th_tol=0.0;           // ... the tolerance of the solve of a pass (solve_x), 0: that of the stage solves
+    double th_cs=-1.0;           // ... the largest surface Courant number of the last corrector pass (-1: none yet)
+    bool th_adv_on=false;        // ... that of the pass under way is computed (th_adv)
+    bool th_zon=false;           // ... the arrays of the zones are filled
     int last_it=0;               // the iterations of the last solve
     void run(int kernel,fnk_host_par &H);
     void columns(fnk_host_par &H);

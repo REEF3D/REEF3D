@@ -340,7 +340,11 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
 
     // a device holds the state (N 60): the maxima of the step from it, or the slices of the state for the loops below
     double dm[4] = {0.0,0.0,0.0,0.0};
-    const bool dev = (rule(p)==1 && c->step_max && c->step_max(p,dm));
+    const bool dev = ((rule(p)==1 || p->A310==5) && c->step_max && c->step_max(p,dm));
+
+    // ... the rules of the cut-off mode take the local water depth WL (level 1: eta and WL of A 310 5)
+    if(dev && rule(p)>=2 && c->state_fill)
+    c->state_fill(p,pgc,1);
 
     if(!dev && c->state_fill)
     c->state_fill(p,pgc,2);

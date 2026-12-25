@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"fdm_fnpf.h"
 #include<cstdlib>
 #include<cmath>
+#include<utility>
 
 // A 310 5 (theta-Robin) on a device: the parts of fnpf_theta::step that the device does (fnpf_theta::device_step is
 // the step). The sums of the slices are fnk_th; the tendencies, fsfdisc, the zones, the ghost cells, the breaking and
@@ -292,6 +293,12 @@ double fnpf_device::th_robin(lexer *p, int pass, int E, int F, double beta, doub
     b[0] = l0(RMG_DX,FA_X); b[1] = int(offF[FA_TGA]); b[2] = int(offF[FA_TBD]); b[3] = int(offF[FA_SGZ]); b[4] = int(offF[FA_SZW]);
     b[5] = int(offF[FA_F2]); b[6] = int(offF[FA_FZ]); b[7] = int(offF[FA_TCH]); b[8] = int(offF[FA_TXO]); b[9] = int(offF[F]);
     run(FNK_unp,U);
+
+    // the largest values per row
+    U.sv = 3;
+    U.n = U.knox;
+    b[0] = int(offF[FA_TCH]); b[4] = int(offF[FA_TCR]) + U.knox;
+    run(FNK_adr,U);
     }
 
     ghost(FA_F2,FI_GF);
@@ -300,12 +307,18 @@ double fnpf_device::th_robin(lexer *p, int pass, int E, int F, double beta, doub
     return -1.0;
 
     double dm=0.0, xm=0.0;
+    const long nx = H0->knox;
 
-    for(long q=0; q<NS; ++q)
+    for(long i=0; i<nx; ++i)
     {
-    dm = MAX(dm,val(FA_TCH,2*q));
-    xm = MAX(xm,val(FA_TCH,2*q+1));
+    dm = MAX(dm,val(FA_TCR,nx+2*i));
+    xm = MAX(xm,val(FA_TCR,nx+2*i+1));
     }
+
+    if(th_adv_on)
+    th_cs = val(FA_TCR,3*nx);
+
+    th_adv_on = false;
 
     return dm/MAX(xm,1.0e-20);
 }
@@ -335,4 +348,118 @@ bool fnpf_device::th_dirichlet(lexer *p)
 
     st_cur = -1;
     return solve_x(p,true);
+}
+
+void fnpf_device::th_zones(const slice &Re, const slice &Te, const slice &Rg, const slice &Tg, const slice &Rf, const slice &Tf)
+{
+    // everywhere once, then the columns of the zones
+    if(!th_zon)
+    {
+    slice_to_device(FA_TRE,false,Re);
+    slice_to_device(FA_TTE,true,Te);
+    slice_to_device(FA_TRG,false,Rg);
+    slice_to_device(FA_TTG,true,Tg);
+    slice_to_device(FA_TRF,false,Rf);
+    slice_to_device(FA_TTF,true,Tf);
+    th_zon = true;
+    return;
+    }
+
+    for(int q : zce)
+    {
+    set(FA_TRE,q,Re.V[q]);
+    setd(FA_TTE,q,Te.V[q]);
+    }
+
+    for(int q : zcf)
+    {
+    set(FA_TRG,q,Rg.V[q]);
+    setd(FA_TTG,q,Tg.V[q]);
+    set(FA_TRF,q,Rf.V[q]);
+    setd(FA_TTF,q,Tf.V[q]);
+    }
+}
+
+void fnpf_device::th_pred_zones()
+{
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    H.sv = 3;
+    a[0] = int(offF[FA_E1]); a[1] = int(offF[FA_TRE]); a[2] = int(offF[FA_TTE]);
+    run(FNK_th,H);
+
+    a[0] = int(offF[FA_F1]); a[1] = int(offF[FA_TRG]); a[2] = int(offF[FA_TTG]);
+    run(FNK_th,H);
+
+    ghost(FA_E1,FI_GE);
+    ghost(FA_F1,FI_GF);
+    ghost(FA_TRS,FI_GF);
+}
+
+// The Courant number of the pass is known to the host only after the wait of the pass: the kernels decide by it
+// (fnk_adv). The sweeps are chosen from that of the pass before with a quarter more, for 1e-4 of the change; no sweeps
+// where that is still not above 0.5
+void fnpf_device::th_adv(lexer *p)
+{
+    const int nx = H0->knox;
+    const int cm = int(offF[FA_TCR]) + 3*nx;
+
+    {
+    fnk_host_par H = *H0;
+    int *a = H.a;
+
+    H.sv = 1;
+    H.n = nx;
+    H.cdt = p->dt;
+    a[0] = int(offF[FA_FX]); a[1] = int(offF[FA_FY]); a[2] = int(offF[FA_TX]); a[3] = int(offF[FA_TY]);
+    a[4] = int(offF[FA_TCR]);
+    run(FNK_adr,H);
+
+    H.sv = 2;
+    H.n = 1;
+    a[5] = cm;
+    run(FNK_adr,H);
+    }
+
+    th_adv_on = true;
+
+    const double cs = th_cs<0.0 ? 2.0 : 1.25*th_cs;
+
+    if(!(cs>0.5))
+    return;
+
+    const double rho = 0.5*cs/(1.0+0.5*cs);
+    int n = int(ceil(log(1.0e-4)/log(rho)));
+    n = MIN(MAX(n,4),40);
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    H.ca = 0.5;
+    H.cdt = 0.5*p->dt;
+    a[0] = int(offF[FA_TNEM]); a[1] = int(offF[FA_TNFM]); a[2] = int(offF[FA_TNEP]); a[3] = int(offF[FA_TNFP]);
+    a[6] = int(offF[FA_FX]); a[7] = int(offF[FA_FY]); a[8] = cm;
+    a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]);
+
+    int y0 = FA_TA0, y1 = FA_TA1;
+
+    H.sv = 1;
+    a[4] = int(offF[y1]); a[5] = int(offF[y0]);
+    run(FNK_adv,H);
+
+    H.sv = 2;
+
+    for(int m=0; m<n; ++m)
+    {
+    a[4] = int(offF[y0]); a[5] = int(offF[y1]);
+    run(FNK_adv,H);
+    std::swap(y0,y1);
+    }
+
+    H.sv = 3;
+    a[4] = int(offF[y0]); a[5] = int(offF[y1]);
+    run(FNK_adv,H);
 }

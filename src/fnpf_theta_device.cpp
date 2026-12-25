@@ -32,24 +32,30 @@ Architect: Hans Bihs
 #include"fnpf_fsf.h"
 #include"fnpf_body.h"
 #include"fnpf_prof.h"
+#include"reefcouple.h"
+#include<string>
+#include<functional>
 #include<iomanip>
 #include<cstdlib>
 
 // A 310 5 on a device (N 60, fnpf_device.h): fnpf_theta::step with the free surface of the step on the device. The CPU
 // step is not touched; without N 60 nothing of this exists.
 //
-// N 60 3 (the reference device in double), the first stage of the port: the device has eta, Fifsf and the slices of
-// the step and does the damping of the breaking, the tendencies (kfsfbc, dfsfbc) at t^n and at every corrector state,
-// the sums of the step (fnk_th: N, its Adams-Bashforth 2 and trapezoidal forms, R0, Rs, the predicted state, eta of
-// the solution), fsfdisc of the corrector states and of the end of the step, the breaking with its criterion
-// eta > gamma h, and w^n+1. The host does what belongs to the Robin problem: the zones as affine maps (relax_affine,
-// with the wave targets), the sigma grid, the boundary values of Fi, robin_solve_mg, precond_adv, the consistency
-// solve, and the velocities. The slices go to the host and come back where the other side needs them; the state of
-// the host is complete after every step, so the outputs and the time step are those of the CPU run.
+// N 60 1, 2 (step_device): the whole step on the device: the damping of the breaking, the tendencies, the sums of the
+// step (fnk_th), the zones, the Robin problem of every pass (th_robin), precond_adv (fnk_adv), the breaking with its
+// criterion eta > gamma h, w and the surface velocities of the end of the step. The host evaluates the wave targets
+// and the zones as affine maps (relax_affine; they do not depend on the state) while the device does the predictor,
+// and decides on the passes. The state stays on the device: the host takes it when something reads it
+// (fdm_fnpf::state_fill, vel3D_fill, step_max), as with RK3 (fnpf_RK3_device.cpp).
 //
-// Not with N 60 1, 2 (the Robin rows are not in the REEFMG device yet), resolved bodies, wetting and drying, mesh
-// refinement, A 306 2, A 308, A 379, B 98 3/4, B 99 3 to 7 (fnpf_device::unsupported). A step that fails is not
-// repeated (A 406): the run stops.
+// N 60 3 (the reference device in double): the Robin problem on the host. The device has eta, Fifsf and the slices of
+// the step and does the damping, the tendencies at t^n and at every corrector state, the sums of the step, fsfdisc of
+// the corrector states and of the end of the step, the breaking, and w^n+1. The host does the zones, the sigma grid,
+// the boundary values of Fi, robin_solve_mg, precond_adv, the consistency solve, and the velocities. The slices go to
+// the host and come back where the other side needs them; the state of the host is complete after every step.
+//
+// Not with resolved bodies, wetting and drying, mesh refinement, A 306 2, A 308, A 379, B 98 3/4, B 99 3 to 7
+// (fnpf_device::unsupported). A step that fails is not repeated (A 406): the run stops.
 
 void fnpf_theta::device_free()
 {
@@ -104,13 +110,43 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
         cout<<"FNPF on a device (N 60 "<<p->N60<<"), A 310 5: "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->memory_bytes())/1.0e6
             <<" MB; the free surface of the step on the device, the Robin problem of every pass "
             <<(pdev->host_solve() ? "on the host" : "on the device ("+pdev->solve_info()+")")<<endl;
+
+        // N 60 1, 2: the state for whoever reads it on the host, the maxima of the step for the time step
+        if(!pdev->host_solve())
+        {
+        pf->wetdry(p,c,pgc,c->eta,c->Fifsf);
+
+        c->state_fill = [this,c](lexer *pp, ghostcell *pg, int level){ device_state(pp,c,pg,level); };
+
+        c->step_max = [this](lexer *pp, double *m)
+        {
+            pdev->step_max(pp,m);
+            return true;
+        };
+
+        const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
+
+        c->vel3D_fill = [this,c,fill](lexer *pp, ghostcell *pg)
+        {
+            device_state(pp,c,pg,2);
+            device_fields(pp,c,pg);
+
+            // the 3D velocities only where they are kept (fdm_fnpf::vel3D_make)
+            if(fill && c->U!=nullptr)
+            fill(pp,pg);
+        };
+        }
+    }
+
+    // N 60 1, 2: the whole step on the device
+    if(!pdev->host_solve())
+    {
+    step_device(p,c,pgc,pflow);
+    return true;
     }
 
     const double dt = p->dt;
     int i,j;
-
-    // N 60 1, 2: the Robin problem of every pass on the device (fnpf_device::th_robin); N 60 3: on the host
-    const bool dsolve = !pdev->host_solve();
 
     step_fail = false;
     fail_why = 0;
@@ -178,26 +214,6 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     // pass 0: the zones of Fifsf as an affine map (the Robin rows)
     relax_affine(p,c,pgc,pflow,1,relR,relT);
 
-    // the tolerance of the solves of the passes: A 307 of the start residual when corrector passes follow
-    const double rtol = (ctol>0.0 && npass>0) ? -ctol : p->N44;
-
-    if(dsolve)
-    {
-    pdev->slice_to_device(FA_TRF,false,relR);
-    pdev->slice_to_device(FA_TTF,true,relT);
-    pdev->slice_to_device(FA_TRS,true,Rs);
-
-    const double t0 = pgc->timer();
-    const double chg = pdev->th_robin(p,0,FA_E1,FA_F1,beta,rtol);
-    solvetime += pgc->timer() - t0;
-    cycsum0 += pdev->last_iterations();
-
-    if(chg<0.0)
-    step_fail = true;
-    }
-
-    else
-    {
     sigma_update(p,c,pgc,pf,erk1);
     fsfbc_sig(p,c,pgc,frk1,c->Fi);
     bedbc_sig(p,c,pgc,c->Fi,pf);
@@ -207,7 +223,6 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     pdev->slice_to_device(FA_F2,true,fnew);
     pdev->slice_to_device(FA_FZ,false,wnew);
-    }
 
     // the corrector passes
     for(int q=0; q<npass; ++q)
@@ -225,7 +240,6 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     pgc->gcsl_start4(p,c->Ex,1);
     pgc->gcsl_start4(p,c->Ey,1);
 
-    if(!dsolve)
     SLICELOOP4
     c->Fz(i,j) = wnew(i,j);
 
@@ -268,24 +282,6 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     pdev->th_rs(p,theta);
 
-    double chg = 0.0;
-
-    if(dsolve)
-    {
-    const double t0 = pgc->timer();
-    chg = pdev->th_robin(p,1,FA_E2,FA_F2,beta,rtol);
-    solvetime += pgc->timer() - t0;
-    cycsumc += pdev->last_iterations();
-
-    if(chg<0.0)
-    {
-    step_fail = true;
-    break;
-    }
-    }
-
-    else
-    {
     pdev->sync();
     pdev->slice_to_host(FA_TRS,true,Rs);
     pgc->gcsl_start4(p,Rs,gcval_fifsf);
@@ -295,11 +291,10 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     bedbc_sig(p,c,pgc,c->Fi,pf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
 
-    chg = robin_solve_mg(p,c,pgc,psolv,fnew,Rs,fnew,1);
+    const double chg = robin_solve_mg(p,c,pgc,psolv,fnew,Rs,fnew,1);
 
     pdev->slice_to_device(FA_F2,true,fnew);
     pdev->slice_to_device(FA_FZ,false,wnew);
-    }
 
     ++passsum;
 
@@ -349,6 +344,14 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     if(p->mpirank==0 && (p->count%p->P12==0))
     cout<<"breaking: "<<pdev->breaking_cells()<<endl;
 
+    // the viscosity and the flags of the CPU step, for the outputs
+    SLICELOOP4
+    {
+    c->vb(i,j) = pdev->slice_value(FA_VB,false,IJ);
+    c->breaking(i,j) = int(pdev->slice_value(FA_BRK,false,IJ)+0.5);
+    c->breaklog(i,j) = c->breaking(i,j)>0 ? 1 : 0;
+    }
+
     pdev->slice_to_host(FA_E0,true,c->eta);
     pdev->slice_to_host(FA_F0,true,c->Fifsf);
     pgc->gcsl_start4(p,c->eta,gcval_eta);
@@ -369,12 +372,9 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     sigma_update(p,c,pgc,pf,c->eta);
 
-    if(!dsolve)
-    {
     fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
     bedbc_sig(p,c,pgc,c->Fi,pf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
-    }
 
     // the consistency solve after an edit of the surface
     {
@@ -391,36 +391,16 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     if(emax>1.0e-12*MAX(escale,1.0e-20))
     {
-    if(dsolve)
-    {
-    if(!pdev->th_dirichlet(p))
-    step_fail = true;
-    }
-
-    else
-    {
     plap->start(p,c,pgc,psolv,pf,c->Fi,c->Fifsf);
     pgc->start7V(p,c->Fi,c->bc,gcval);
     solve_check(p);
-    }
 
     ++editsum;
     }
     }
 
-    // w^n+1 on the device; the velocities on the host (N 60 1, 2: from Fi of the device)
-    if(dsolve)
-    {
-    pdev->sync();
-    pdev->x_to_host(p,c->Fi);
-    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
-    bedbc_sig(p,c,pgc,c->Fi,pf);
-    pgc->start7V(p,c->Fi,c->bc,gcval);
-    }
-
-    else
+    // w^n+1 on the device; the velocities on the host
     pdev->push_fi(p,c);
-
     pdev->fz(2);
     pdev->sync();
     pf->fsfwvel(p,c,pgc,c->eta,c->Fifsf);
@@ -447,6 +427,14 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
 
     c->vel_state = 2;
 
+    device_report(p,pgc);
+
+    return true;
+}
+
+// the lines of the step; a failed solve stops the run
+void fnpf_theta::device_report(lexer *p, ghostcell *pgc)
+{
     if(p->mpirank==0 && (p->count%p->P12==0))
     {
     cout<<"theta-Robin solve: "<<setprecision(3)<<solvetime<<" s total, corrector passes per step "<<double(passsum)/double(MAX(stepsum,1L))
@@ -461,6 +449,303 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     pgc->final(true);
     exit(1);
     }
+}
 
-    return true;
+// N 60 1, 2: fnpf_theta::step on the device
+void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow)
+{
+    const double t0 = pgc->timer();
+    const double dt = p->dt;
+    int i,j;
+
+    step_fail = false;
+    fail_why = 0;
+
+    beta = theta*theta;
+    betasum += beta;
+
+    double ab0=1.0, ab1=0.0;
+
+    if(nstep>0 && dt_prev>0.0)
+    {
+    const double r = dt/dt_prev;
+    ab0 = 1.0 + 0.5*r;
+    ab1 = -0.5*r;
+    }
+
+    // the damping of the breaking of the last step, the tendencies at t^n, the predictor: under way on the device ...
+    pdev->th_damp(p);
+    pdev->th_tend(FA_E0);
+    pdev->th_predict(p,ab0,ab1,theta,beta);
+    pdev->flush();
+
+    // ... while the host evaluates the wave targets at t^n+1 and the zones as affine maps. They do not read the state:
+    // the zones that do (B 98 6, B 99 6) are not on the device. The predicted Fifsf takes the zones per step (without
+    // A 303), as fifsf_relax in fnpf_theta::step
+    {
+    const double st = p->simtime;
+    p->simtime = st + dt;
+    pflow->wavegen_precalc_fnpf(p,c,pgc);
+    p->simtime = st;
+    }
+
+    relax_affine(p,c,pgc,pflow,0,relRe,relTe);
+    relax_affine(p,c,pgc,pflow,1,relR,relT);
+
+    SLICELOOP4
+    {
+    pxe(i,j) = 1.0;
+    pxf(i,j) = 0.0;
+    }
+
+    pflow->fifsf_relax(p,pgc,pxe);
+    pflow->fifsf_relax(p,pgc,pxf);
+
+    SLICELOOP4
+    pxe(i,j) -= pxf(i,j);
+
+    pdev->th_zones(relRe,relTe,pxe,pxf,relR,relT);
+
+    const double t1 = pgc->timer();
+    dev_thost += t1-t0;
+
+    // the predicted state, pass 0; the tolerance of the solves: A 307 of the start residual when corrector passes follow
+    const double rtol = (ctol>0.0 && npass>0) ? -ctol : p->N44;
+
+    pdev->th_pred_zones();
+    pdev->th_disc(FA_E1,FA_F1);
+
+    if(pdev->th_robin(p,0,FA_E1,FA_F1,beta,rtol)<0.0)
+    step_fail = true;
+
+    cycsum0 += pdev->last_iterations();
+
+    // the corrector passes: eta of the solution, fsfdisc, the tendencies, N trapezoidal and its change through the
+    // advection (precond_adv) above a surface Courant number of 0.5
+    for(int q=0; q<npass && !step_fail; ++q)
+    {
+    pdev->th_eta(p,FA_E2,theta);
+    pdev->th_disc(FA_E2,FA_F2);
+    pdev->th_corr(p,FA_E2);
+    pdev->th_adv(p);
+    pdev->th_rs(p,theta);
+
+    const double chg = pdev->th_robin(p,1,FA_E2,FA_F2,beta,rtol);
+
+    cycsumc += pdev->last_iterations();
+
+    if(chg<0.0)
+    {
+    step_fail = true;
+    break;
+    }
+
+    csmaxsum = MAX(csmaxsum,pdev->th_courant());
+
+    if(pdev->th_courant()>0.5)
+    ++padvsum;
+
+    ++passsum;
+
+    if(passtol>0.0 && chg<=passtol)
+    break;
+    }
+
+    solvetime += pgc->timer()-t1;
+    ++stepsum;
+
+    // eta^n+1 through the zones, Fifsf^n+1 = fnew
+    pdev->th_eta(p,FA_E0,theta);
+    pdev->th_end(p);
+
+    dt_prev = dt;
+    ++nstep;
+
+    // the breaking (the criteria with WL, Ex of the last fsfdisc, as on the CPU). Only the filters A 352 1 to 3 edit
+    // the surface of the solve: then the consistency solve
+    bool edit = false;
+
+    if(pdev->has_breaking())
+    {
+    const bool filter = p->A352>=1 && p->A352<=3;
+
+    if(filter)
+    {
+    pdev->sync();
+    pdev->slice_to_host(FA_E0,true,erk1);
+    pdev->slice_to_host(FA_F0,true,frk1);
+    }
+
+    pdev->th_break(p);
+
+    if(filter)
+    {
+    pdev->sync();
+    double emax=0.0, escale=0.0;
+
+    SLICELOOP4
+    {
+    emax = MAX(emax, MAX(fabs(pdev->slice_value(FA_E0,true,IJ)-erk1(i,j)), fabs(pdev->slice_value(FA_F0,true,IJ)-frk1(i,j))));
+    escale = MAX(escale, MAX(fabs(erk1(i,j)), fabs(frk1(i,j))));
+    }
+
+    edit = emax>1.0e-12*MAX(escale,1.0e-20);
+    }
+    }
+
+    // fsfdisc and the sigma metrics of the state, the consistency solve, w^n+1 and the surface velocities
+    pdev->th_grid(p,FA_E0,FA_F0);
+
+    if(edit)
+    {
+    if(!pdev->th_dirichlet(p))
+    step_fail = true;
+
+    ++editsum;
+    }
+
+    pdev->fz(2);
+    pdev->velocities(p);
+
+    if(!pdev->sync())
+    {
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+    pgc->final(true);
+    exit(1);
+    }
+
+    if(pdev->has_breaking())
+    {
+    pdev->break_info();
+
+    if(p->mpirank==0 && (p->count%p->P12==0))
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
+    }
+
+    dev_tstep += pgc->timer()-t0;
+    dev_fi = dev_st = dev_eta = false;
+
+    device_report(p,pgc);
+
+    // the fields of every step only for the regression dump and a coupled receiver; the last step for whatever follows
+    const bool last = (p->count>=p->N45 || p->simtime+p->dt>=p->N41);
+
+    if(getenv("REEF3D_REGRESSION_DIR")!=nullptr || reefcouple::sender!=nullptr || last)
+    {
+    device_state(p,c,pgc,2);
+    device_fields(p,c,pgc);
+
+    if(c->U!=nullptr && c->vel3D_fill)
+    c->vel3D_fill(p,pgc);
+    }
+
+    if(last && p->mpirank==0 && !dev_done)
+    {
+    dev_done = true;
+    const double n = double(MAX(stepsum,1L));
+
+    cout<<"FNPF device: "<<stepsum<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
+        <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*solvetime/n<<" ms the passes, "
+        <<1000.0*dev_thost/n<<" ms the wave targets and zones on the host, "<<1000.0*pdev->wait_time()/n
+        <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "
+        <<dev_fulls<<" times the potential), device busy "<<pdev->busy_time()<<" s"<<endl;
+    cout<<"FNPF device: "<<pdev->solve_info()<<endl;
+
+    const std::string pr = pdev->profile_report(n);
+    if(!pr.empty())
+    cout<<pr<<endl;
+    }
+}
+
+// N 60 1, 2: the state of the device on the host: level 1 eta and WL (the gauges, the time step), 2 the slices of the
+// state, sigma and the ghost cells as the CPU step leaves them (fnpf_RK3::device_state)
+void fnpf_theta::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
+{
+    if(pdev==nullptr || dev_st || (level<2 && dev_eta))
+    return;
+
+    const double t0 = pgc->timer();
+    int i,j,k;
+
+    if(level<2)
+    {
+    pdev->pull_eta(c);
+    pdev->pull_wl(p,c);
+    dev_eta = true;
+    dev_tpull += pgc->timer()-t0;
+    return;
+    }
+
+    // with the 3D sigma metrics (P 85, P 88, P 140) sigma_update takes the gradients of fsfdisc
+    const bool sig3D = p->sigx!=nullptr;
+
+    pdev->pull(p,c,sig3D);
+
+    if(sig3D)
+    {
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+    }
+
+    pgc->gcsl_start4(p,c->WL,50);
+    sigma_update(p,c,pgc,pf,c->eta);
+
+    // the ghost cells of Us, Vs, Ws and eta_n as velcalc_sig sets them
+    slice *const vs[3] = {&c->Us,&c->Vs,&c->Ws};
+
+    for(slice *v : vs)
+    {
+        k=p->knoz;
+        ILOOP
+        JLOOP
+        if(p->flag7[FIJK]>0)
+        {
+            slice &g = *v;
+
+            if(p->flag7[FIm1JK]<0)
+            g(i-1,j) = g(i-2,j) = g(i-3,j) = g(i,j);
+
+            if(p->flag7[FIp1JK]<0)
+            g(i+1,j) = g(i+2,j) = g(i+3,j) = g(i,j);
+
+            if(p->flag7[FIJm1K]<0)
+            g(i,j-1) = g(i,j-2) = g(i,j-3) = g(i,j);
+
+            if(p->flag7[FIJp1K]<0)
+            g(i,j+1) = g(i,j+2) = g(i,j+3) = g(i,j);
+        }
+    }
+
+    SLICELOOP4
+    c->eta_n(i,j) = c->eta(i,j);
+
+    pgc->gcsl_start4(p,c->eta_n,1);
+
+    c->vel_state = 2;
+
+    dev_st = dev_eta = true;
+    ++dev_states;
+    dev_tpull += pgc->timer()-t0;
+}
+
+// ... the gradients of fsfdisc and the potential with its ghost nodes, as the CPU step leaves them
+void fnpf_theta::device_fields(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(pdev==nullptr || dev_fi)
+    return;
+
+    const double t0 = pgc->timer();
+
+    pdev->pull(p,c,true);
+
+    pgc->gcsl_start4(p,c->Ex,1);
+    pgc->gcsl_start4(p,c->Ey,1);
+
+    fsfbc_sig(p,c,pgc,c->Fifsf,c->Fi);
+    pgc->start7V(p,c->Fi,c->bc,gcval);
+    bedbc_sig(p,c,pgc,c->Fi,pf);
+
+    dev_fi = true;
+    ++dev_fulls;
+    dev_tpull += pgc->timer()-t0;
 }

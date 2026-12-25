@@ -1773,6 +1773,143 @@ FNK_INL void fnk_unp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     F[P.a[7]+2*q+1] = xm;
 }
 
+//  A 310 5, the list launches of a pass:
+//  sv 1: per row i the largest surface Courant number |Fx| dt/dx + |Fy| dt/dy (fnpf_theta::step): a: [0] Fx, [1] Fy,
+//  [2], [3] the tables of x and y, [4] out (one per row); cdt: dt
+//  sv 2: one work item, the largest of the rows: a: [4] the rows, [5] out
+//  sv 3: per row the largest change and size of a pass: a: [0] two numbers per column (fnk_unp), [4] out (two per row)
+FNK_INL void fnk_adr(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    if(P.sv==1)
+    {
+        const sfr rx = P.cdt/F[P.a[2]+(g+3)*FNK_TW+37];
+        sfr cm = 0.0f;
+
+        for(int j=0; j<P.knoy; ++j)
+        {
+            const int q = fnk_s(P,g,j);
+
+            if((fnk_wdb(P,B,q)&1)==0)
+            continue;
+
+            sfr cs = fnk_abs(F[P.a[0]+q])*rx;
+
+            if(P.jdir==1)
+            cs += fnk_abs(F[P.a[1]+q])*P.cdt/F[P.a[3]+(j+3)*FNK_TW+37];
+
+            if(cs>cm)
+            cm = cs;
+        }
+
+        F[P.a[4]+g] = cm;
+    }
+
+    if(P.sv==2)
+    {
+        sfr cm = 0.0f;
+
+        for(int i=0; i<P.knox; ++i)
+        if(F[P.a[4]+i]>cm)
+        cm = F[P.a[4]+i];
+
+        F[P.a[5]] = cm;
+    }
+
+    if(P.sv==3)
+    {
+        sfr dm = 0.0f, xm = 0.0f;
+
+        for(int j=0; j<P.knoy; ++j)
+        {
+            const int q = fnk_s(P,g,j);
+            const sfr d = F[P.a[0]+2*q];
+            const sfr x = F[P.a[0]+2*q+1];
+
+            if(d>dm)
+            dm = d;
+
+            if(x>xm)
+            xm = x;
+        }
+
+        F[P.a[4]+2*g] = dm;
+        F[P.a[4]+2*g+1] = xm;
+    }
+}
+
+//  fnpf_theta::precond_adv on the device: the change of N of a corrector pass, x = nEm - nEo and nFm - nFo, through
+//  (1 + dt/2 (|Fx|/dx + |Fy|/dy)) y - dt/2 (|Fx|/dx y_upwind + |Fy|/dy y_upwind) = x (first-order upwind, a wall
+//  without its coupling), by Jacobi sweeps: a sweep takes the error down by at least c/(1+c), c = half the surface
+//  Courant number. Nothing is done where the largest surface Courant number (a[8], fnk_adr) is not above ca, so the
+//  host need not know it. Both fields together, two numbers per column in the arrays of the sweeps
+//  a: [0] nEm, [1] nFm, [2] nEo, [3] nFo; [4] y of the sweep before, [5] y (out); [6] Fx, [7] Fy, [8] the Courant
+//  number, [9], [10] the tables of x and y, [11] the walls; cdt: dt/2
+//  sv 1: y = x into [5]; 2: a sweep; 3: nEm = nEo + y, nFm = nFo + y from [4]
+FNK_INL void fnk_adv(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    if(!(F[P.a[8]]>P.ca))
+    return;
+
+    const int i = fnk_ci(P,g), j = fnk_cj(P,g);
+    const int q = fnk_s(P,i,j);
+
+    if(P.sv==3)
+    {
+        F[P.a[0]+q] = F[P.a[2]+q] + F[P.a[4]+2*q];
+        F[P.a[1]+q] = F[P.a[3]+q] + F[P.a[4]+2*q+1];
+        return;
+    }
+
+    sfr re = F[P.a[0]+q] - F[P.a[2]+q];
+    sfr rf = F[P.a[1]+q] - F[P.a[3]+q];
+
+    if(P.sv==2 && (fnk_wdb(P,B,q)&1)!=0)
+    {
+        const device sfr *Y = F + P.a[4];
+        const int wall = int(B[P.a[11]+q]);
+        const sfr ux = F[P.a[6]+q];
+        const sfr ax = P.cdt*fnk_abs(ux)/F[P.a[9]+(i+3)*FNK_TW+37];
+        sfr d = 1.0f + ax;
+
+        if(ux>0.0f && (wall&1)==0)
+        {
+        re += ax*Y[2*(q-P.jmax)];
+        rf += ax*Y[2*(q-P.jmax)+1];
+        }
+
+        if(ux<0.0f && (wall&2)==0)
+        {
+        re += ax*Y[2*(q+P.jmax)];
+        rf += ax*Y[2*(q+P.jmax)+1];
+        }
+
+        if(P.jdir==1)
+        {
+        const sfr uy = F[P.a[7]+q];
+        const sfr ay = P.cdt*fnk_abs(uy)/F[P.a[10]+(j+3)*FNK_TW+37];
+        d += ay;
+
+        if(uy>0.0f && (wall&4)==0)
+        {
+        re += ay*Y[2*(q-1)];
+        rf += ay*Y[2*(q-1)+1];
+        }
+
+        if(uy<0.0f && (wall&8)==0)
+        {
+        re += ay*Y[2*(q+1)];
+        rf += ay*Y[2*(q+1)+1];
+        }
+        }
+
+        re /= d;
+        rf /= d;
+    }
+
+    F[P.a[5]+2*q] = re;
+    F[P.a[5]+2*q+1] = rf;
+}
+
 //  ------------------------------------------------------ breaking (A 350 1)
 //  fnpf_breaking::breaking_baquet_wd and fnpf_fsfbc::damping. The flags are kept as numbers (0, 1, 2, 10, 20).
 
@@ -2213,7 +2350,8 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
 #define FNK_KERNELS(X) \
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
-    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2) X(rob,2) X(unp,2)
+    X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2) X(rob,2) X(unp,2) \
+    X(adr,1) X(adv,2)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -2246,7 +2384,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx || kernel==FNK_bsum)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx || kernel==FNK_bsum || kernel==FNK_adr)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -2289,6 +2427,8 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_th:      for(long g=g0;g<g1;++g) fnk_th(P,int(g),F,B,I); break; \
     case FNK_rob:     for(long g=g0;g<g1;++g) fnk_rob(P,int(g),F,B,I); break; \
     case FNK_unp:     for(long g=g0;g<g1;++g) fnk_unp(P,int(g),F,B,I); break; \
+    case FNK_adr:     for(long g=g0;g<g1;++g) fnk_adr(P,int(g),F,B,I); break; \
+    case FNK_adv:     for(long g=g0;g<g1;++g) fnk_adv(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }
