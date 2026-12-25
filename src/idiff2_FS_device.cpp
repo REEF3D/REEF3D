@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"godunov_device.h"
 #include"idiff2_FS.h"
 #include"cfd_device_kernels.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -274,6 +275,36 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     oSP[d] = o; o += len[d];
     }
 
+    // the ghost cells and the wall law by kernels, on one rank: the lists of the faces behind the masks
+    long nb = 3*ncell;
+    {
+        const int cnt[3] = {p->gcb1_count, p->gcb2_count, p->gcb3_count};
+
+        for(int d=0; d<3; ++d)
+        {
+            capg[d] = (p->mpi_size==1) ? cnt[d]+64 : 0;
+            capw[d] = (p->mpi_size==1) ? 2*long(cnt[d])+1024 : 0;
+
+            for(int m=0; m<2 && capg[d]>0; ++m)
+            {
+            gm[m][d].b = nb; nb += 6*capg[d];
+            gm[m][d].t = o;  o += cfd_ghost_map::TYPE*cfd_ghost_map::TMAX;
+            }
+
+            if(capw[d]>0)
+            {
+            wm[d].b = nb; nb += 6*capw[d];
+            wm[d].t = o;  o += cfd_wall_list::TMAX;
+            }
+        }
+
+        if(p->mpi_size==1)
+        {
+        oRS = o;
+        o += long(PLAN)*p->knox*p->knoy;
+        }
+    }
+
     std::string err;
 
     // a porous medium (the factor CPOR of the system) is not in the kernel
@@ -302,7 +333,7 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
         return;
     }
 
-    dev->build(o,3*ncell);
+    dev->build(o,nb);
 
     double *DN[3] = {p->DXN, p->DYN, p->DZN};
     double *DP[3] = {p->DXP, p->DYP, p->DZP};
@@ -395,6 +426,7 @@ void idiff2_FS_device::refresh(lexer *p, int c)
     sfl[c].assign(fl,fl+ncell);
     sdf[c].assign(DF,DF+ncell);
     ++maskgen;
+    ++cgen[c];
 
     masks(p,c);
 
@@ -489,7 +521,7 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
     return true;
 }
 
-void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, field &F, field *D)
+void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, field *F, field *D, field &out)
 {
     fsent[c] = false;
 
@@ -511,7 +543,33 @@ void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, fie
     const bool tm = cfd_device_clock::on();
     const double t0 = tm ? cfd_device_clock::now() : 0.0;
 
-    dev->put(oFH,F.V,ncell);
+    if(F!=nullptr)
+    {
+    dev->put(oFH,F->V,ncell);
+    fzero = false;
+    }
+
+    else if(!fzero)
+    {
+    const std::vector<double> z(size_t(ncell),0.0);
+    dev->put(oFH,z.data(),ncell);
+    fzero = true;
+    }
+
+    // held velocities whose ghost cells the kernel sets: the others from the host, for all iterates
+    if(holdon && ghosts(p,pgc,c))
+    {
+    const long nr = long(rest[c].size());
+
+    if(nr>0)
+    {
+    dev->put_list(oX0,rest[c].data(),nr,out.V);
+    dev->put_list(oXA[c],rest[c].data(),nr,out.V);
+    dev->put_list(oXB[c],rest[c].data(),nr,out.V);
+    }
+
+    rsent[c] = p->count;
+    }
 
     if(D!=nullptr)
     dev->put(oDD,D->V,ncell);
@@ -522,7 +580,7 @@ void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, fie
     ppred += cfd_device_clock::now()-t0;
 }
 
-bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_device *g, field &F, field *D, double dt)
+bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_device *g, field &F, field *D, double dt, bool walls)
 {
     const bool sent = fsent[c];
     fsent[c] = false;
@@ -558,6 +616,7 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     if(!sent)
     {
     dev->put(oFH,F.V,ncell);
+    fzero = false;
 
     if(D!=nullptr)
     dev->put(oDD,D->V,ncell);
@@ -605,6 +664,21 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     cfd_device *r = dev->root();
     r->launch(CFK_mpred,H);
 
+    // the wall law, where F of the host is without it
+    if(walls)
+    {
+        H.aYO=int(db+oX0);
+        H.aX0=int(db+wm[c].t);
+        H.bM=int(dev->view_bytes()+wm[c].b);
+
+        for(size_t l=0; l+1<wpass[c].size(); ++l)
+        {
+        H.i0 = int(wpass[c][l]);
+        H.ni = int(wpass[c][l+1]-wpass[c][l]);
+        r->launch(CFK_gwall,H);
+        }
+    }
+
     x0dev[c] = true;
 
     if(tm)
@@ -631,8 +705,15 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
 }
 
 // the ghost cells of the host, and the cells of its field that are no cells of the loop, into the held solution
-void idiff2_FS_device::held_ghost(int c)
+void idiff2_FS_device::held_ghost(lexer *p, int c)
 {
+    // by the kernel, as pjm_corr::vel_setup sets them (gcv 7, 8, 9)
+    if(hgc[c])
+    {
+    ghost_launch(p,c,1,hoff[c]);
+    return;
+    }
+
     dev->put_list(hoff[c],push[c].data(),long(push[c].size()),hfld[c]);
 }
 
@@ -644,19 +725,43 @@ void idiff2_FS_device::held_read(int c)
 void idiff2_FS_device::held_done()
 {
     for(int c=0; c<3; ++c)
+    {
     hoff[c] = -1;
+    hgc[c] = false;
+    }
 
     if(holder==this)
     holder = nullptr;
 }
 
-void idiff2_FS_device::flush()
+bool idiff2_FS_device::flush()
 {
+    bool all = true;
+
+    // the ghost cells of what is held: on the arrays as they are now
+    for(int c=0; c<3; ++c)
+    {
+    all = all && hoff[c]>=0 && hgc[c];
+
+    if(hoff[c]>=0 && dev!=nullptr && hgc[c])
+    ghost_launch(hp,c,0,hoff[c]);
+    }
+
     for(int c=0; c<3; ++c)
     if(hoff[c]>=0 && dev!=nullptr)
-    dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
+    dev->get_where(hoff[c],hgc[c] ? back[c].data() : in[c].data(),ncell,hfld[c]);
+
+    // the edges between two sides, from the ghost cells (ghostcell::start1, 2, 3)
+    if(all && (hp->Y40==1 || hp->Y40==3))
+    {
+    hpgc->dgcpol(hp,*hfp[0],hp->dgc1,hp->dgc1_count);
+    hpgc->dgcpol(hp,*hfp[1],hp->dgc2,hp->dgc2_count);
+    hpgc->dgcpol(hp,*hfp[2],hp->dgc3,hp->dgc3_count);
+    }
 
     held_done();
+
+    return all;
 }
 
 void idiff2_FS_device::flush_held()
@@ -686,8 +791,12 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     // a solution of this component still held: to its field first
     if(hoff[c]>=0)
     {
-    dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
+    if(hgc[c])
+    ghost_launch(p,c,0,hoff[c]);
+
+    dev->get_where(hoff[c],hgc[c] ? back[c].data() : in[c].data(),ncell,hfld[c]);
     hoff[c] = -1;
+    hgc[c] = false;
     }
 
     const int gcv = 10 + c;
@@ -707,7 +816,16 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     const bool xdev = x0dev[c];
     x0dev[c] = false;
 
-    if(xdev)
+    // held, with the ghost cells by the kernel: nothing of the iterates comes to the host. predict_send() has
+    // sent the ghost cells that no wall sets
+    const bool dgc = xdev && holdon && rsent[c]==p->count && ghosts(p,pgc,c);
+
+    if(dgc)
+    {
+    ghost_launch(p,c,0,oX0);
+    lap(tput);
+    }
+    else if(xdev)
     {
     dev->get_list(oX0,pull[c].data(),long(pull[c].size()),diff.V);
     lap(tget);
@@ -760,9 +878,12 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     dev->put(oX0,diff.V,ncell);
 
     // the values the sweeps overwrite on the host, for the solver of the host if the sweeps fail
+    if(!dgc)
+    {
     keep.resize(pull[c].size());
     for(size_t n=0; n<pull[c].size(); ++n)
     keep[n] = diff.V[pull[c][n]];
+    }
 
     cfd_host_par H;
     H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
@@ -799,7 +920,13 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     bool done = false, devfail = false;
     std::string err;
 
-    while(sweeps<SWEEPMAX)
+    if(dgc)
+    {
+    done = sweeps_queued(p,pgc,c,ldev,H,db,oi,sweeps,err,devfail);
+    lap(trun);
+    }
+
+    while(!dgc && sweeps<SWEEPMAX)
     {
         H.aXI=int(db+oi); H.aYO=int(db+oo);
         ldev->launch(CFK_djac,H);
@@ -853,6 +980,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
         if(devfail)
         failed = true;
 
+        if(!dgc)
         for(size_t n=0; n<pull[c].size(); ++n)
         diff.V[pull[c][n]] = keep[n];
 
@@ -877,7 +1005,12 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     // hold: the solution stays on the device, the host gets the cells its ghost cell routines read
     if(holdon)
     {
+    if(!dgc)
     dev->get_list(oi,pull[c].data(),long(pull[c].size()),diff.V);
+    hgc[c] = dgc;
+    hp = p;
+    hpgc = pgc;
+    hfp[c] = &diff;
     hoff[c] = oi;
     hfld[c] = diff.V;
     holder = this;
@@ -888,6 +1021,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     dev->get_where(oi,in[c].data(),ncell,diff.V);
 
     lap(tget);
+    if(!dgc)
     ghost();
     lap(tgc);
 
@@ -910,5 +1044,168 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     clock.step(p,"implicit diffusion",dev);
     }
 
+    return true;
+}
+
+// the maps of the ghost cells of component c for the loops as they are now; false: the ghost cells of the host
+bool idiff2_FS_device::ghosts(lexer *p, ghostcell *pgc, int c)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GHOST"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || capg[c]<=0 || dev==nullptr || dev->root()==dev || !cfd_device::nowait()
+       || dev->view_base()+oRS+long(PLAN)*p->knox*p->knoy>=long(INT_MAX)
+       || dev->view_bytes()+wm[2].b+6*capw[2]>=long(INT_MAX))
+    return false;
+
+    const int cnt = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
+
+    if(ggen[c]==cgen[c] && gcount[c]==cnt)
+    return gok[c];
+
+    ggen[c] = cgen[c];
+    gcount[c] = cnt;
+    gok[c] = false;
+
+    back[c] = in[c];
+    std::vector<unsigned char> set0(size_t(ncell),0);
+
+    for(int m=0; m<2; ++m)
+    {
+        cfd_ghost_map M;
+
+        if(!M.build(p,pgc,c,(m==0 ? 10 : 7)+c) || M.n>capg[c])
+        {
+            static bool said = false;
+            if(p->mpirank==0 && !said)
+            cout<<"N 60 "<<p->N60<<": the ghost cells of the velocities stay on the host (their boundary conditions are no fixed map of the cells next to them)"<<endl;
+            said = true;
+
+            return false;
+        }
+
+        gm[m][c].n = M.n;
+
+        if(M.n>0)
+        {
+        memcpy(dev->bytes()+gm[m][c].b,M.item.data(),M.item.size());
+        dev->put(gm[m][c].t,M.table.data(),long(M.table.size()));
+        }
+
+        // a cell of the loop is none of the ghost cells
+        for(int q : M.set)
+        {
+        if(in[c][size_t(q)])
+        return false;
+
+        back[c][size_t(q)] = 1;
+
+        if(m==0)
+        set0[size_t(q)] = 1;
+        }
+    }
+
+    rest[c].clear();
+    for(int q : push[c])
+    if(!set0[size_t(q)])
+    rest[c].push_back(q);
+
+    gok[c] = true;
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the ghost cells of the velocities on the device from the diffusion to the end of the projection"<<endl;
+    said = true;
+
+    return true;
+}
+
+// the ghost cells of the array at off for component c, queued
+void idiff2_FS_device::ghost_launch(lexer *p, int c, int set, long off)
+{
+    const long db = dev->view_base();
+
+    cfd_host_par H;
+    H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
+    H.imax=p->imax; H.jmax=p->jmax; H.kmax=p->kmax;
+    H.si=p->jmax*p->kmax; H.sj=p->kmax;
+    H.pi=PI;
+    H.ni=int(gm[set][c].n);
+    H.aU=int(db+off);
+    H.aX0=int(db+gm[set][c].t);
+    H.bM=int(dev->view_bytes()+gm[set][c].b);
+
+    dev->root()->launch(CFK_gface,H);
+}
+
+// The sweeps of solve() with the ghost cells by the kernel: as many as the system took in the step before are
+// queued at once, each with the sum of its residual, and one wait for all. The residual is that of the iterate a
+// sweep starts from: the system is solved when the first one is within N 43, by the last sweep of the queue.
+bool idiff2_FS_device::sweeps_queued(lexer *p, ghostcell *pgc, int c, cfd_device *ldev, cfd_host_par &H, long db, long &oi, int &sweeps,
+                                     std::string &err, bool &devfail)
+{
+    const long ncol = long(p->knox)*p->knoy;
+    long oo = oXA[c];
+    int plan = MAX(1,MIN(dplan[c],int(PLAN)));
+
+    while(sweeps<SWEEPMAX)
+    {
+        for(int m=0; m<plan; ++m)
+        {
+        H.aXI=int(db+oi); H.aYO=int(db+oo);
+        ldev->launch(CFK_djac,H);
+
+        H.aF=int(db+oRS+m*ncol);
+        ldev->launch(CFK_rsum,H);
+
+        ghost_launch(p,c,0,oo);
+
+        oi = oo;
+        oo = (oi==oXA[c]) ? oXB[c] : oXA[c];
+        }
+
+        const bool ok = dev->sync(err);
+
+        for(int m=0; m<plan; ++m)
+        {
+            double res = ok ? dev->sum(oRS+m*ncol,ncol) : 1.0e300;
+            res = pgc->globalsum(res);
+
+            if(!(res<1.0e250))
+            {
+            devfail = true;
+            return false;
+            }
+
+            if(sqrt(res)/double(p->cellnumtot)<=p->N43)
+            {
+            dplan[c] = MIN(sweeps+m+1,int(PLAN));
+            sweeps += plan;
+            return true;
+            }
+        }
+
+        sweeps += plan;
+        plan = 1;
+    }
+
+    return false;
+}
+
+bool idiff2_FS_device::walls_set(int c, long key, cfd_wall_list &L)
+{
+    wkey[c] = key;
+    wok[c] = false;
+
+    if(dev==nullptr || failed || L.n>capw[c])
+    return false;
+
+    if(L.n>0)
+    {
+    memcpy(dev->bytes()+wm[c].b,L.item.data(),L.item.size());
+    dev->put(wm[c].t,L.table.data(),long(L.table.size()));
+    }
+
+    wpass[c] = L.pass;
+    wok[c] = true;
     return true;
 }

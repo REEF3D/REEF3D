@@ -123,6 +123,14 @@ Architect: Hans Bihs
 //                 the point by k + mg, ak the phase - omega t + phase0 in [0, 2 pi), dapp bit 1: inside
 //                 the time window of the wave
 //
+//  Boundary faces of a velocity component from a list (cfd_ghost_device.h): six bytes per face at bM, the cell
+//  before the face and the number of its type:
+//    cfk_gface    one face: the ghost cells beyond it in the field aU from the three cells before it, with the
+//                 stride, the bits of the ghost cells to set and the weights of the type (16 numbers from aX0)
+//    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |u| u/den with u at aU
+//                 and den = u+^2 times the size of the cell from the type (one number from aX0)
+//    cfk_rsum     one column: the sum of aOUT over its cells into the slice aF (the residual of a sweep)
+//
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
 //  centred variable (godunov::pos, godunov::width): entry idx + mg holds
@@ -1349,12 +1357,60 @@ CFK_INL void cfk_vrelax(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
     F[P.aU + q] = u;
 }
+
+CFK_INL void cfk_gface(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int o = P.bM + 6*g;
+    const int q = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
+    const int t = P.aX0 + 16*(B[o+4] + 256*B[o+5]);
+    const int s = int(F[t]);
+    const int m = int(F[t+1]);
+
+    device sfr *X = F + P.aU + q;
+
+    const sfr a = X[0];
+    const sfr b = X[-s];
+    const sfr c = X[-2*s];
+
+    if(m%2==1)
+    X[s] = F[t+4]*c + F[t+3]*b + F[t+2]*a;
+
+    if((m/2)%2==1)
+    X[2*s] = F[t+7]*c + F[t+6]*b + F[t+5]*a;
+
+    if((m/4)%2==1)
+    X[3*s] = F[t+10]*c + F[t+9]*b + F[t+8]*a;
+}
+
+CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int o = P.bM + 6*(g + P.i0);
+    const int q = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
+    const sfr den = F[P.aX0 + B[o+4] + 256*B[o+5]];
+    const sfr u = F[P.aU + q];
+
+    F[P.aYO + q] = F[P.aYO + q] - P.dtu*(((u<0 ? -u : u)*u)/den);
+}
+
+CFK_INL void cfk_rsum(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int j = g%P.knoy;
+    const int i = g/P.knoy;
+    const int q = cfk_q(P,i,j,0);
+
+    sfr s = 0;
+
+    for(int k=0; k<P.knoz; ++k)
+    s = s + F[P.aOUT + q + k];
+
+    F[P.aF + g] = s;
+}
 )
 
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax) X(gface) X(gwall) X(rsum)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1432,6 +1488,12 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     if(kernel==CFK_gslope || kernel==CFK_grho || kernel==CFK_grslope)
     return long(H.ni)*H.nj*H.nk;
 
+    if(kernel==CFK_gface || kernel==CFK_gwall)
+    return long(H.ni);
+
+    if(kernel==CFK_rsum)
+    return long(H.knox)*H.knoy;
+
     return long(H.knox)*H.knoy*H.knoz;
 }
 
@@ -1453,6 +1515,9 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_prow:   for(long g=g0;g<g1;++g) cfk_prow(P,int(g),F,B); break;                  \
     case CFK_pvel:   for(long g=g0;g<g1;++g) cfk_pvel(P,int(g),F,B); break;                  \
     case CFK_vrelax: for(long g=g0;g<g1;++g) cfk_vrelax(P,int(g),F,B); break;                \
+    case CFK_gface:  for(long g=g0;g<g1;++g) cfk_gface(P,int(g),F,B); break;                 \
+    case CFK_gwall:  for(long g=g0;g<g1;++g) cfk_gwall(P,int(g),F,B); break;                 \
+    case CFK_rsum:   for(long g=g0;g<g1;++g) cfk_rsum(P,int(g),F,B); break;                  \
     default: break;                                                                          \
     }                                                                                        \
 }

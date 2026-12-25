@@ -196,7 +196,17 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
         pdev = new pjm_corr_device(p);
     }
 
+    // velocities held on the device with their ghost cells: the kernel sets those of the projection too
+    // (pjm_corr_device::rows)
+    idiff2_FS_device *hd = idiff2_FS_device::holding(uvel.V,vvel.V,wvel.V);
+
+    if(hd==nullptr || !hd->device_ghosts() || pdev->check())
+    {
+    if(hd!=nullptr && hd->device_ghosts())
+    hd->flush();
+
     vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
+    }
     prj_lap(PT_SETUP);
 
     if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))

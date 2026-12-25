@@ -185,6 +185,12 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     // (D 22 2 with topo: unstable at the outflow); refresh them from the forced interior
     // Nothing forced and the flags as before, velocities the diffusion holds on the device: it set these ghost
     // cells last, from the values that are still there
+    // (new flags: the host sets them, from the velocities of the host)
+    if(newflags)
+    if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+    if(hd->device_ghosts())
+    hd->flush();
+
     if(!idle || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
     {
     pgc->start1(p,u,gcval_u);

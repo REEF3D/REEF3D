@@ -1365,7 +1365,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
         {
-        dd->predict_send(p,a,pgc,c,F,(imex && imex_use[s]) ? &DC(c) : nullptr);
+        dd->predict_send(p,a,pgc,c,&F,(imex && imex_use[s]) ? &DC(c) : nullptr,out);
         gd->keep_result(true);
         }
 
@@ -1987,13 +1987,13 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
 
     // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
     // zones on the device too where the flow has them as a kernel, then to the host
-    bool relaxed = false;
+    bool relaxed = false, ghosts = false;
 
     if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
     {
     relaxed = pflow->vel_relax_device(p,a,pgc,hd);
     lap(0);
-    hd->flush();
+    ghosts = hd->flush() && relaxed;
     lap(1);
     }
 
@@ -2011,9 +2011,13 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
 	pflow->p_relax(p,a,pgc,a->press);
     lap(3);
 
+    // the kernel has set them (flush)
+    if(!ghosts)
+    {
 	pgc->start1(p,u,gcval_u);
 	pgc->start2(p,v,gcval_v);
 	pgc->start3(p,w,gcval_w);
+    }
     lap(4);
 
     if(tm)

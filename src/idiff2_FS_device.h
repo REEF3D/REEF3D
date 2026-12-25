@@ -23,11 +23,13 @@ Architect: Hans Bihs
 #ifndef IDIFF2_FS_DEVICE_H_
 #define IDIFF2_FS_DEVICE_H_
 
+#include<string>
 #include"diffusion.h"
 #include"increment.h"
 #include"cfd_device.h"
 #include<vector>
 
+struct cfd_wall_list;
 class idiff2_FS;
 struct cfd_host_par;
 
@@ -93,13 +95,25 @@ public:
     // the next solve of component c, which then sends no x0. F the terms of the host (sources,
     // pressure gradient, gravity), D the explicit diffusion of the step before or nullptr. false:
     // nothing done, the host makes the predictor as before
-    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
+    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt, bool walls=false);
 
     // F and D of the predictor of component c sent ahead, before the Godunov kernels of the component
     // are launched: predict() then sends nothing, and the kernels of the convection and the predictor
     // are one queue with one wait (sending waits for what is in the queue). F and D must be those
     // predict() gets
-    void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
+    // out: the field of the host the solution belongs to (held on the device: the ghost cells no wall sets go out)
+    void predict_send(lexer*, fdm*, ghostcell*, int c, field *F, field *D, field &out);
+
+    // The ghost cells of held velocities by a kernel (cfd_ghost_device.h), on one rank: no cells go back and forth
+    // between the sweeps, for the projection and after it, and the sweeps queue without a wait in between.
+    // The host then has nothing of a held velocity until flush(), which brings the ghost cells too.
+    // REEF3D_CFD_DEVICE_GHOST=0: the ghost cells of the host
+    bool device_ghosts() const {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hgc[0] && hgc[1] && hgc[2];}
+
+    // The wall law of the momentum in the predictor (cfk_gwall): the faces of component c, made by the caller for
+    // the state walls_key; predict() applies them, and F of the host is not sent (nullptr in predict_send)
+    bool walls_have(int c, long key) const {return wkey[c]==key && wok[c];}
+    bool walls_set(int c, long key, cfd_wall_list &L);
 
     // The pressure gradient of component c in the predictor of the device: the pressure and the
     // densities of the faces (pressure::pgrad_arrays) go out once per step, with component 0. true:
@@ -122,10 +136,10 @@ public:
     cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
     long held_at(int c) const {return dev->view_base() + hoff[c];}
     long mask_gen() const {return maskgen;}   // counts the changes of the loops (their cells, lists and bytes)
-    void held_ghost(int c);
+    void held_ghost(lexer*, int c);
     void held_read(int c);
     void held_done();
-    void flush();
+    bool flush();      // true: with the ghost cells (gcv 10, 11, 12)
     static void flush_held();
     // who holds exactly these three fields, nullptr: nobody
     static idiff2_FS_device* holding(const double *u, const double *v, const double *w)
@@ -199,6 +213,34 @@ private:
     double aput = 0.0, arun = 0.0, aget = 0.0, await = 0.0;
     long asteps = 0;
     const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
+
+    // the ghost cells on the device: set 0 gcv 10, 11, 12, set 1 gcv 7, 8, 9 (the projection)
+    struct ghost_place {long n=0, b=0, t=0;};
+    ghost_place gm[2][3];
+    long capg[3] = {0,0,0}, capw[3] = {0,0,0};     // the faces there is room for
+    long cgen[3] = {0,0,0}, ggen[3] = {-1,-1,-1};  // counts the changes of the loop of a component, the one of the maps
+    int gcount[3] = {-1,-1,-1};
+    bool gok[3] = {false,false,false};
+    long rsent[3] = {-1,-1,-1};                    // the step whose rest[] is on the device
+    lexer *hp = nullptr;                           // of what is held
+    ghostcell *hpgc = nullptr;
+    field *hfp[3] = {nullptr,nullptr,nullptr};
+    bool hgc[3] = {false,false,false};             // the ghost cells of the held component are those of the device
+    std::vector<int> rest[3];                      // the ghost cells no map sets
+    std::vector<unsigned char> back[3];            // the cells flush() brings: the loop and the ghost cells of the maps
+    long oRS = 0;                                  // the sums of the residual by columns, PLAN slices
+    enum {PLAN=4};
+    int dplan[3] = {2,2,2};                        // the sweeps the system took the last time
+    bool ghosts(lexer*, ghostcell*, int c);
+    void ghost_launch(lexer*, int c, int set, long off);
+    bool sweeps_queued(lexer*, ghostcell*, int c, cfd_device *ldev, cfd_host_par &H, long db, long &oi, int &sweeps, std::string &err, bool &devfail);
+
+    // the wall law
+    ghost_place wm[3];
+    std::vector<long> wpass[3];
+    long wkey[3] = {-1,-1,-1};
+    bool wok[3] = {false,false,false};
+    bool fzero = false;                            // the array of F holds zeros
 
     cfd_device_clock clock;
 };

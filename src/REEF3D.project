@@ -1120,6 +1120,7 @@
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
         <File Name="cfd_pocket.h"/>
+        <File Name="cfd_ghost_device.h"/>
         <File Name="cfd_rowloop.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="CPM">
@@ -2009,6 +2010,7 @@
             <File Name="hcds6.cpp"/>
             <File Name="fou.cpp"/>
             <File Name="godunov.cpp"/>
+            <File Name="cfd_ghost_device.cpp"/>
             <File Name="godunov_device.cpp"/>
             <File Name="cfd_device.cpp"/>
             <File Name="cfd_device_metal.cpp"/>

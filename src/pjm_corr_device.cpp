@@ -562,8 +562,10 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
     if(abs)
     {
+    // by the kernel: queued below, after what is sent
+    if(!hd->device_ghosts())
     for(int c=0; c<3; ++c)
-    hd->held_ghost(c);
+    hd->held_ghost(p,c);
 
     static bool said = false;
     if(p->mpirank==0 && !said)
@@ -582,6 +584,10 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     dev->put(oPR,a->press.V,ncell);
 
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
+
+    if(abs && hd->device_ghosts())
+    for(int c=0; c<3; ++c)
+    hd->held_ghost(p,c);
 
     cfd_host_par H;
     par(p,H,alpha);
