@@ -85,6 +85,14 @@ static double strouhal_ratio(double Re)
     return St/0.199623;
 }
 
+// the amplitude over the diameter d of a vibration with the mean squares v2, a2 of its velocity and acceleration at the
+// shedding rate w (wd = w d), see viv_coupled
+static double viv_amplitude(double v2, double a2, double wd, double d)
+{
+    const double a = std::min(std::sqrt(2.0*v2)/wd, std::sqrt(2.0*a2)*d/(wd*wd));
+    return a <= 1.2 ? a : std::max(0.0, 2.4 - a);
+}
+
 // the coupled model at inner node i of line L. The force of the vortices per length is that of the time-domain models of
 // Thorsen, Ulveseter, Kim and co-workers (NTNU; VIVANA-TD):
 //   1/2 rho d |v| [Cl f(ay) cos(phi) (q x v) + Cl_il f(ax) cos(phi_x) v]
@@ -94,14 +102,16 @@ static double strouhal_ratio(double Re)
 // frequency that locked in to, and synchronizes with the in-line motion around it.
 // The vibration is the motion of the node less its slow motion vm (filtered over tau, five shedding periods), across and
 // along the slow relative flow vs, so a cable that follows waves or its floater does not count as vibrating. ay, ax: its
-// amplitudes over the diameter, sqrt(2) rms velocity over the rate of the phase. The forces grow with them,
+// amplitudes over the diameter from the rms velocity and the rate of the phase w, sqrt(2) vrms/w, or from the rms
+// acceleration, sqrt(2) arms/w^2, if that is less: the same for a synchronized vibration, much less for a motion that
+// is slower than the shedding and passes the filter. Beyond 1.2 d, the most that vortices drive, they fade out (0 at
+// 2.4 d): there something else moves the cable in a weak flow across it (viv_amplitude). The forces grow with them,
 //   f = c0 + (1 - c0) min(1, a/a1), across c0 0.2, a1 0.4, along the flow c0 0.1, a1 0.07
 // (a fixed cylinder sheds in short cells, a vibrating one along its length); the drag of the vibration limits them.
 // Cl, cF, dF, c0, a1 are fitted to the cross-flow excitation coefficients of VIVANA (from Gopalkrishnan's tests, rigid
 // cylinder, Re 1e4) with Cdn 1.2, the in-line ones to VIVANA's in-line tables (preliminary there; a compromise between
 // pure in-line vibration and that with a cross-flow one). None is fitted to a riser test.
-// The mean drag of a vibrating cylinder is 1 + 1.043 (2 Yrms/d)^0.65 times that of a fixed one (Vandiver 1983; the
-// amplitude taken as 1.2 d at most: a slack cable thrown about by waves is outside of the measurements); what
+// The mean drag of a vibrating cylinder is 1 + 1.043 (2 Yrms/d)^0.65 times that of a fixed one (Vandiver 1983); what
 // the relative velocity in the drag and the inclined lift do not give already acts along vs, without damping the vibration
 Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl,
                                  bool upd) const
@@ -131,16 +141,23 @@ Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const V
     const double yd = vd.dot(ey), ydd = ad.dot(ey), xd = vd.dot(ex), xdd = ad.dot(ex);
     const double y2 = V.y2[i] + w*(yd*yd - V.y2[i]), a2 = V.a2[i] + w*(ydd*ydd - V.a2[i]);
     const double x2 = V.x2[i] + w*(xd*xd - V.x2[i]), b2 = V.b2[i] + w*(xdd*xdd - V.b2[i]);
-    auto phase = [](double u, double a, double u2, double a2)
+    // sine and cosine of theta, the phase of the motion (velocity u, acceleration a, over their rms) less that of the force
+    struct angle {double s, c;};
+    auto theta = [](double u, double a, double u2, double a2, const angle &f) -> angle
     {
-        return (u2 > 0.0 && a2 > 0.0) ? std::atan2(-a/std::sqrt(a2), u/std::sqrt(u2)) : std::atan2(-a, u);
+        double c = u, s = -a;
+        if(u2 > 0.0 && a2 > 0.0) {c *= std::sqrt(a2); s *= std::sqrt(u2);}
+        const double h = std::sqrt(c*c + s*s);
+        if(h > 0.0) {c /= h; s /= h;}
+        else {c = 1.0; s = 0.0;}
+        return {s*f.c - c*f.s, c*f.c + s*f.s};
     };
-    const double phi = V.ps[i], phx = V.psx[i];
-    const double th = phase(yd, ydd, y2, a2) - phi, thx = phase(xd, xdd, x2, b2) - phx;
-    const double ry = S*(p.cF + p.dF*std::sin(th)), rx = 2.0*ry + S*dFx*std::sin(thx);
+    const angle fy{std::sin(V.ps[i]), std::cos(V.ps[i])}, fx{std::sin(V.psx[i]), std::cos(V.psx[i])};
+    const angle ty = theta(yd, ydd, y2, a2, fy), tx = theta(xd, xdd, x2, b2, fx);
+    const double ry = S*(p.cF + p.dF*ty.s), rx = 2.0*ry + S*dFx*tx.s;
     V.pd[i] = tp*vp/p.d*ry;
     V.pdx[i] = tp*vp/p.d*rx;
-    const double ay = std::sqrt(2.0*y2)/(tp*vsn*ry), ax = std::sqrt(2.0*x2)/(tp*vsn*std::max(rx, ry));
+    const double ay = viv_amplitude(y2, a2, tp*vsn*ry, p.d), ax = viv_amplitude(x2, b2, tp*vsn*std::max(rx, ry), p.d);
     if(upd)
     {
         V.y2[i] = y2;
@@ -154,9 +171,9 @@ Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const V
     const double cx = p.Cl_il*(c0x + (1.0 - c0x)*std::min(1.0, ax/a1x));
     // the mean drag: less the parts of the drag's relative velocity and of the lift, inclined with the velocity
     const double sy = std::sqrt(0.5*y2)/vsn;
-    const double cd = std::max(0.0, p.Cdn*(1.043*std::pow(std::sqrt(2.0)*std::min(ay, 1.2), 0.65) - sy*sy) - cy*sy*std::cos(th));
+    const double cd = std::max(0.0, p.Cdn*(1.043*std::pow(std::sqrt(2.0)*ay, 0.65) - sy*sy) - cy*sy*ty.c);
     const double k = 0.5*p.rho*p.d*sl;
-    return (k*vp*cy*std::cos(phi))*q.cross(vrn) + (k*vp*cx*std::cos(phx))*vrn + (k*cd*vsn)*vs;
+    return (k*vp*cy*fy.c)*q.cross(vrn) + (k*vp*cx*fx.c)*vrn + (k*cd*vsn)*vs;
 }
 
 // the phases of the inner nodes of the lines with VIV for stage k (-1: the sub-step's start)
