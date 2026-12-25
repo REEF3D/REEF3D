@@ -1000,7 +1000,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         std::vector<line_section> v;
         for(int i=it.find("section"); i >= 0; i=it.find("section", i+1))
         {
-            line_section q{line_type(it, it.word(i+1)), (int)it.num(i+3)};
+            // the properties given on the line itself go over those of the types, in all its sections
+            line_section q{read_props(it, line_type(it, it.word(i+1)), false), (int)it.num(i+3)};
             q.p.L = it.num(i+2);
             if(q.p.L <= 0.0 || q.nseg < 1) it.fail("section: length > 0 and at least one segment");
             v.push_back(q);
