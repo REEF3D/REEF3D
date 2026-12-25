@@ -98,17 +98,18 @@ public:
     //  swing and at the landing [rad]; rise: of the heel in the late stance (heights); arm: swing; push, give: calf and knee of
     //  the foot behind; roll: its centre of pressure towards the toes (half soles).
     // Found by an evolution strategy (CMA-ES): the natural gait for the joint angles, cadence, double support and ground force of
-    // normal walking and few falls on random walks (turns, slopes, water, pushes), the careful one for few falls in water
+    // normal walking and few falls on random walks (turns, slopes, water, pushes), the careful one for few falls in water; the
+    // recovery (Soff, Slat, Vfy, Msy, cross, out, tout, hip, Lmax) for few falls after pushes from all sides while walking
     struct gait {double T0 = 0.475, width = 0.1954, clear = 0.047, kxi = 0.6091, ds = 0.2, dymin = 0.02, fwd = 0.1032,
             tlo = 0.9035, thi = 1, kt = 1418, dt = 152.5, ks = 1715, kz = 9656, dz = 224.3, tz = 0.002, sw = 1.006,
             hip = 13.28, tfoot = 0.0186, acc = 1.255, Trec = 0.7104, rate = 0.6098, lead = 0.1474, wy = 1.654,
-            amax = 0.8777, out = 0.03373, tout = 0.35, alat = 1.096, Lmax = 0.95, tsense = 0.12, texp = 0.1179,
+            amax = 0.8777, out = 0.0683, tout = 0.174, alat = 1.096, Lmax = 1.11, tsense = 0.12, texp = 0.1179,
             ext = 0.9973, toe = 0.36, heel = 0.4692, rise = 0.01, arm = 0.8, push = 2, give = 1.969, roll = 0.7206;} N;
     // the careful one, of short steps: where the water takes the weight or pushes
-    gait W = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 17.42, 0.03118, 0.6827,
-              0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0154, 0.6149, 1.099, 0.95, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
+    gait W = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 22.07, 0.03118, 0.6827,
+              0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
     gait G;                                         // the one walked now, between them
-    double Soff = 0.34, Slat = 1.0;                 // the balance off its course by this [m] starts the recovery; sideways counts more
+    double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
     double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
@@ -117,7 +118,10 @@ public:
     double Skr = 0.6;                               // the pelvis sinks for a step that saves the balance
     double stag = 0.10, Kbr = 0.01;                 // bracing: a foot ahead [heights], the knees bent [legs]
     double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)
-    double cross = 0.25;                            // a step across the leg that stands, at most [m], after a push to the outer side
+    double Vfy = 4.7, Msy = 0.057;                  // a push late in the step: the foot goes on to its new place at the side at this speed
+                                                    // [m/s], when it is farther than this [m]
+    double Tzt = 0.015, Tza = 0.25;                 // turned away from the heading by more than this [rad]: the moment about the vertical [m]
+    double cross = 0.45;                            // a step across the leg that stands, at most [m], after a push to the outer side
     double careful = 0.2;                           // the least part of the careful gait (0 to 1)
     // a movement as a sequence of poses, the same on both sides of the body: the shoulder (flexion, abduction, rotation),
     // the elbow, the hip (flexion, abduction, rotation), the knee, the ankle, the trunk and the neck (flexion)

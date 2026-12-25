@@ -494,7 +494,6 @@ void human_motor::balance(double h)
         T_ = ts_+tr;
 
         // xi at the end of the step with the centre of pressure at the middle of the sole; the foot goes there less the offset
-        const double Ts = std::max(0.15,T_-ds_);
         const vec2 xe = p0 + (xi-p0)*std::exp(w*std::max(0.0,tr));
         vec2 tg = xe - fx*bx - fy*bv + fy*sg*by;
 
@@ -513,10 +512,18 @@ void human_motor::balance(double h)
         const double dn = std::sqrt(dx*dx+dy*dy);
         if(dn>Lm) {dx *= Lm/dn; dy *= Lm/dn;}
         tg = p0 + fx*dx + fy*sg*dy;
+        if(ts_>ds_)
+        {
+            // a push late in the step: the time that the foot needs to get to its new place at the side
+            const double miss = (tg-b->sole(sw).head<2>()).dot(fy)*sg;
+            const double need = std::fabs(miss)>Msy*b->H/1.75 ? std::fabs(miss)/Vfy : 0.0;
+            if(need>tr) {tr = std::min(need,0.35); T_ = ts_+tr;}
+        }
         if(walk || yn<0.0) place_ = false;
         if(place_) tg = p0 + fx*stag*b->H + fy*sg*std::max(dy,W);
 
         // the trajectory of the swing foot: after the double support, down at the end
+        const double Ts = std::max(0.15,T_-ds_);
         const double s = clamp((ts_-ds_)/Ts,0.0,1.0);
         if(ts_<=h) tgf_ = tg;
         const double ct = h/(G.tfoot+h);
@@ -662,7 +669,9 @@ void human_motor::balance(double h)
     }
     for(int n=0; n<2; ++n) Td(n) = clamp(Td(n),-160.0,160.0);
     const double turnm = Td(2);                     // about the vertical: a sole alone carries little of it
-    Td(2) = clamp(Td(2),-G.tz*Fz,G.tz*Fz);
+    // (more when the body has turned away from its heading: up to what the friction under a sole gives)
+    const double tzm = G.tz + Tzt*b->H/1.75*smooth((std::fabs(th(2))-Tza)/0.25);
+    Td(2) = clamp(Td(2),-tzm*Fz,tzm*Fz);
 
     // split over the feet
     double wt[2] = {st[0] ? 1.0 : 0.0,st[1] ? 1.0 : 0.0};
