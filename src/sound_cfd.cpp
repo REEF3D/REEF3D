@@ -25,13 +25,14 @@ Architect: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"reefckpt.h"
+#include"6DOF_cfd.h"
 #include"output_folder.h"
 #include<cmath>
 #include<cstdio>
 
 sound_cfd *sound_cfd::inst = nullptr;
 
-sound_cfd::sound_cfd(lexer *p, fdm*, ghostcell *pgc)
+sound_cfd::sound_cfd(lexer *p, fdm*, ghostcell *pgc, sixdof *p6dof) : p6dof_(p6dof)
 {
     sound_field::file F;
     F.S.rho = p->W1;
@@ -63,6 +64,7 @@ sound_cfd::sound_cfd(lexer *p, fdm*, ghostcell *pgc)
     }
     F.S.twoD = (p->j_dir==0);
     bed_ = F.S.bed;
+    kind_ = (p->X10>0) ? F.bodies : int(sound_field::BODY_NONE);
 
     // the box ends at the free surface
     if(F.S.surf)
@@ -173,9 +175,57 @@ void sound_cfd::geometry(lexer *p, fdm *a, ghostcell *pgc)
     });
 }
 
+void sound_cfd::bodies(lexer *p)
+{
+    // the floating bodies without the fish: triangles, place and velocity (the same on every rank)
+    sixdof_cfd *q = dynamic_cast<sixdof_cfd*>(p6dof_);
+    if(q==nullptr)
+    return;
+
+    std::vector<sound_field::body> B;
+    for(int n=0; n<q->objects(); ++n)
+    {
+        sixdof_obj_cfd *o = q->object(n);
+        if(o->deform_on() || o->amr_tricount()<1)
+        continue;
+
+        B.emplace_back();
+        sound_field::body &b = B.back();
+        for(int d=0; d<3; ++d)
+        {
+            b.c[d] = o->amr_c(d);
+            b.v[d] = o->amr_u(d);
+            b.w[d] = o->amr_u(3+d);
+        }
+        double **x[3] = {o->amr_tri(0), o->amr_tri(1), o->amr_tri(2)};
+        b.tri.reserve(9*size_t(o->amr_tricount()));
+        for(int t=0; t<o->amr_tricount(); ++t)
+        for(int e=0; e<3; ++e)
+        for(int d=0; d<3; ++d)
+        b.tri.push_back(x[d][t][e]);
+    }
+    if(B.empty())
+    return;
+
+    field_->set_bodies(B,kind_);
+
+    if(!told_)
+    {
+        const double V = field_->body_volume();
+        if(p->mpirank==0)
+        cout<<"W 60: "<<B.size()<<" floating "<<(B.size()==1 ? "body" : "bodies")<<" in the sound, "
+            <<(kind_==sound_field::BODY_SOFT ? "soft (full of air)" : (kind_==sound_field::BODY_MOVING ? "rigid, its motion is heard" : "rigid"))
+            <<", "<<V<<(field_->conf().twoD ? " m2" : " m3")<<" on its grid"<<endl;
+        told_ = true;
+    }
+}
+
 void sound_cfd::step(lexer *p, fdm *a, ghostcell *pgc)
 {
     const double t0 = p->simtime, t1 = p->simtime + p->dt;
+
+    if(kind_==sound_field::BODY_MOVING || (kind_!=sound_field::BODY_NONE && !field_->quiet(t0,t1)))
+    bodies(p);
 
     if(!field_->quiet(t0,t1) && (!sounding_ || t0>=tgeo_ + 0.1))
     {

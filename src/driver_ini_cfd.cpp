@@ -80,7 +80,7 @@ void driver::driver_ini_cfd()
     
     // underwater sound (W 60): before the bodies, whose brains hear it
     if(p->W60>0)
-    psound = new sound_cfd(p,a,pgc);
+    psound = new sound_cfd(p,a,pgc,p6dof);
     
     p6dof->initialize(p, a, pgc);
      
