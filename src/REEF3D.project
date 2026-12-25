@@ -1005,6 +1005,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Panel">
           <File Name="coral/panel/README.md"/>
+          <File Name="coral/panel/coral_panel_control.h"/>
           <File Name="coral/panel/coral_panel_green.h"/>
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
           <File Name="coral/panel/coral_panel_mesh.h"/>
@@ -2819,6 +2820,7 @@
           <File Name="coral/panel/coral_panel_modes.cpp"/>
           <File Name="coral/panel/coral_panel_rankine.cpp"/>
           <File Name="coral/panel/coral_panel_resistance.cpp"/>
+          <File Name="coral/panel/coral_panel_control.cpp"/>
           <File Name="coral/panel/coral_panel_farm.cpp"/>
           <File Name="coral/panel/coral_panel_forward.cpp"/>
           <File Name="coral/panel/coral_panel_second.cpp"/>

@@ -60,7 +60,7 @@ Architect: Hans Bihs
 // A and B stay symmetric; the energy balance of the far field has the lid's power 1/2 rho w K eps int |phi|^2 dS besides; for
 // w -> infinity phi = 0 at z = 0 and the lid drops out. The logarithmic singularity of the wave part at R = 0 on z = 0: its mean over
 // the panel (an equivalent distance). eps = 0: no sources, the elevation in the gap only. The lid's coefficient comes from
-// measurements or CFD. Not with solver 1, interaction, qtf_potential or the control-surface drift.
+// measurements or CFD. Not with solver 1, interaction or qtf_potential.
 //
 // Mean drift (Maruo 1960, Newman 1967; Pinkster 1980), per unit wave amplitude squared:
 //   far field: the far-field elevation of the disturbance, eta_s ~ A(theta) exp(i k R)/R^(1/2),
@@ -83,10 +83,13 @@ Architect: Hans Bihs
 //     (coral_panel_second.cpp).
 //   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
 //     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
-//     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
-//     and the yaw moment with r x n, r x grad phi; per body (bodies outside each other's cylinder). The field there is
+//     the sea bed; where it would reach another body a surface fitted to the body that passes half way between the two,
+//     coral_panel_control.h): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
+//     and the yaw moment with r x n, r x grad phi; per body. The field there is
 //     smooth, so the integrals (Gauss-Legendre in z and r, trapezoidal in theta) converge fast; for one body it equals
-//     the far field to the accuracy of the quadrature.
+//     the far field to the accuracy of the quadrature, for several the sum over the bodies does. A damping lid in the gap
+//     adds its force on the water, int <p grad eta> dS with p = rho w eps phi (to the first order in eps), which the far field
+//     needs too to give the bodies' force.
 //
 // Symmetry: when the mesh is symmetric about y = 0 (every panel has its mirror image, e.g. a .gdf with ISY or the
 // shapes), only the half with y > 0 is solved, for the symmetric and the antisymmetric parts of every right-hand side

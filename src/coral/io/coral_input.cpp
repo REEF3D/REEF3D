@@ -1609,8 +1609,6 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(isnum(i+6)) {q.nx = (int)it.num(i+6); q.ny = (int)it.num(i+7);}
                     gaps.push_back(q);
                 }
-                if(!gaps.empty() && po.drift > 0 && !it.has("drift_method") && map.size() > 1)
-                    po.drift_method = 1;            // the control surface cuts the lid
                 if(it.has("gap_elevation") && gaps.empty()) it.fail("gap_elevation needs a gap_lid (epsilon 0: no damping)");
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 // beside a solid quay along x at y = quay (coral_panel_quay.h)
