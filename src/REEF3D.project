@@ -3010,6 +3010,7 @@
         <VirtualDirectory Name="Human">
           <File Name="human_body.cpp"/>
           <File Name="human_motor.cpp"/>
+          <File Name="human_run.cpp"/>
           <File Name="human_map.cpp"/>
           <File Name="human_brain.cpp"/>
           <File Name="human_coupling.cpp"/>

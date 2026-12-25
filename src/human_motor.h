@@ -38,7 +38,9 @@ Architect: Hans Bihs
 //  short quick steps where the water takes the weight or pushes, on steep ground, and for a while after the balance was off.
 //  The stance legs carry the force on the ground by the transposed Jacobian, all joints the weight, the buoyancy and
 //  the drag of what they hold.
-//  The feet follow the slope of the ground, the pelvis sinks for a step down, steep ground is walked slower.
+//  The feet follow the slope of the ground, the pelvis sinks towards the landing, steep ground is walked slower.  A foot that
+//  touches the ground on its way goes on, higher; a balance lost backward is caught by a step back.
+//  Running: human_run.cpp.
 //  Falling: arms out, knees soft.  Getting up: the legs under the body, then straight; hands and knees on the ground are
 //  not resolved, they are a support force and moment on pelvis and chest, limited to parts of the weight left by the
 //  buoyancy (Uz, Uh, Ut, Uc: chosen, not measured), so that a strong current keeps a person down.
@@ -54,7 +56,7 @@ public:
     typedef Eigen::Vector2d vec2;
     typedef Eigen::Matrix3d mat;
 
-    enum modes {STAND, WALK, FALL, DOWN, GETUP, SWIM, FLOAT};
+    enum modes {STAND, WALK, FALL, DOWN, GETUP, SWIM, FLOAT, RUN};
 
     void setup(human_body*, const std::function<double(double,double)> &ground);
     void place(double heading);
@@ -105,7 +107,12 @@ public:
               0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0154, 0.6149, 1.099, 0.95, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
     gait G;                                         // the one walked now, between them
     double Soff = 0.34, Slat = 1.0;                 // the balance off its course by this [m] starts the recovery; sideways counts more
-    double Fr = 0.47;                               // the fastest walk, over the root of g times the leg (1.42 m/s for 0.93 m)
+    double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
+    double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
+    double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
+    double Bck = 0.12;                              // the balance so far behind [legs]: a step back
+    double Stp = 3.7;                               // slower on steep ground: per slope above 0.12
+    double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)
     double cross = 0.25;                            // a step across the leg that stands, at most [m], after a push to the outer side
     double careful = 0.2;                           // the least part of the careful gait (0 to 1)
     // a movement as a sequence of poses, the same on both sides of the body: the shoulder (flexion, abduction, rotation),
@@ -128,6 +135,13 @@ public:
     // still inclined after [s]: the knees drawn up to the hip and knee angles, until so upright (over a band); then from the
     // squat onto the feet when so upright in water lower than [heights]
         tuck = 0.43, tup = 0.95, tband = 0.164, thip = 1.86, tknee = 0.94, squat = 0.70, deep = 0.595;} aft;
+    // running: from the wanted speed vrun on (for a leg of 0.93 m), at most vmax, back to a walk below vwalk (found by CMA-ES for the speed, the
+    // cadence, the landing and few falls on runs with turns, slopes and pushes); ts, tf the time on the
+    // ground (at 3 m/s, ~ speed^-tx) and in the air; kv: the foot farther ahead per speed too much [s]; z0 height at the landing
+    // (legs), kz: its control; c0, c1 the way of the centre of pressure (half soles); wide: the feet beside the middle [m]
+    struct runner {double vrun = 1.8, vwalk = 1.354, vmax = 2.6, ts = 0.2734, tf = 0.09767, tx = 0.1056, kv = 0.09745, z0 = 0.9759, kz = 3.412,
+            dz = 5.288, fmax = 3.2, kt = 1656, dt = 175.9, tmax = 165.7, sw = 0, c0 = 0.1446, c1 = 0.8276, wide = 0.07218,
+            clear = 0.1704, fold = 0.6382, lean = 0.1563, arm = 0.6, rate = 1.231, alat = 1.751, acc = 0.8004, dec = 1.023, ki = 0.123, xi = 0.1899, xa = 0.1636, xb = 0.1569;} R;
     double phase() const {return sph_;}
 
 private:
@@ -137,6 +151,8 @@ private:
     void set_mode(int);
     void senses(double h);
     void balance(double h);
+    void start_run();
+    void run(double h);
     void swing(double h, int side, const vec *x, const double *pitch, double yaw, const mat &Rg);
     mat ground(double x, double y) const;           // the turn from the level to the ground there
     bool legik(int side, const vec &sole, const mat &Rf, double *q) const;
@@ -167,10 +183,15 @@ private:
     vec2 tgf_ = vec2::Zero(), vcmd_ = vec2::Zero();  // the foot target, the velocity followed
     double head_ = 0.0;                             // the heading of the body now followed
     double zref_ = 0.0;
+    bool fly_ = false;                              // running: in the air
+    double trun_ = 0.0, vtd_ = 0.0, ztd_ = 0.0;     // since the start of the run; speed upwards and height at the landing
+    vec lift_[2] = {vec::Zero(),vec::Zero()}; double toff2_[2] = {0.0,0.0}, pit_[2] = {0.0,0.0};    // where, since when and how a foot left the ground
     int settle_ = 0;
     double ds_ = 0.02, pitch0_ = 0.0, yaw0_ = 0.0;     // the double support of the step; the foot behind: its pitch and yaw
     double off_ = 0.0;                              // how far the balance was off its course lately
     double toff_ = 0.0;                             // how long the feet have carried nothing (afloat: something)
+    double trip_ = 0.0;                             // the foot has touched the ground on its way
+    double vavg_ = 0.0, vint_ = 0.0;                // the speed over the last step, the correction of the step for it
     double cf_ = 0.0;                               // how careful the person walks now
     double tshift_ = 0.0;                           // time of the weight shift before the first step
     double sph_ = 0.0;                              // phase of the stroke, or the stage of getting up

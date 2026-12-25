@@ -38,6 +38,7 @@ Architect: Hans Bihs
 //   - the pace: the wanted speed, less when the work against the water (the drag the solver gives) exceeds what the
 //     person can keep up
 //   - brace: facing the water, feet apart, when a front is about to arrive or the balance is nearly used up
+//   - run: when water comes after it over dry ground
 //   - swim: when the water is too deep to stand; across the current rather than against it; stand up where the
 //     depth allows
 
@@ -58,6 +59,7 @@ public:
     // the person
     int task = EVACUATE;
     double speed = 1.4;                             // walking speed wanted [m/s]
+    double srun = 2.5;                              // running away from water that comes [m/s]
     double react = 2.0;                             // reaction time [s]
     double warned = 1.0e20;                         // time of a warning
     double sight = 40.0;                            // sight distance [m]
@@ -111,6 +113,7 @@ private:
     double zmax_ = -1.0e20;                         // the highest water seen
     double hm_ = 0.0, tdeep_ = 0.0;                 // the depth over the last seconds; how long it has been too deep to stand
     double twave_ = -1.0e20;                        // the last front that arrived, and where it came from
+    bool run_ = false; double trun_ = -1.0e20, tired_ = 0.0;    // running, when it last had a reason to, for how long
     vec2 um_ = vec2::Zero(), wave_ = vec2::UnitX();
     vec2 uc_ = vec2::Zero(), dir_ = vec2::UnitX();
 };

@@ -363,6 +363,21 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     {
         if(t>=tlook_) {look(t); tlook_ = t+0.25;}
         const double t0 = std::min(warned,tseen_+react);
+        // water that comes after it: run, as long as the ground is dry enough and the breath lasts
+        if(t>=t0 && h_<0.06*b->H && tired_<90.0)
+        {
+            const vec2 x = b->com.head<2>();
+            const int R = int(std::min(sight,30.0)/dr_)+1, c0 = rid(x(0),x(1)), i0 = c0%rx_, j0 = c0/rx_;
+            for(int j=std::max(0,j0-R); j<=std::min(ry_-1,j0+R); ++j)
+            for(int i=std::max(0,i0-R); i<=std::min(rx_-1,i0+R); ++i)
+            {
+                const int c = j*rx_+i;
+                if(kh_[c]<0.08f) continue;
+                const vec2 r = x-rc(c);
+                const double d = r.norm(), un = (ku_[c]*r(0)+kv_[c]*r(1))/std::max(d,0.1);
+                if(un>0.5 && d<15.0*un) {trun_ = t; j = ry_; break;}
+            }
+        }
         if(t>=t0)
         {
             if(tgo_>1.0e19) {tgo_ = t; troute_ = -1.0;}
@@ -374,18 +389,22 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     else if(task==WALK) want = vec2(std::cos(wdir),std::sin(wdir));
     const bool going = want.norm()>0.5;
     if(going) dir_ = want;
+    // (and slows down in time before the refuge)
+    run_ = going && t-trun_<3.0 && h_<0.10*b->H && srun>speed && (task!=EVACUATE || tleft_>4.0);
+    if(run_) tired_ += step; else tired_ = std::max(0.0,tired_-0.3*step);
+    const double sp = run_ ? srun : speed;
 
     // ----------------------------------------------------------------------------------------------------
     // the pace: the work against the water
     // ----------------------------------------------------------------------------------------------------
     const double v = b->vcom.head<2>().dot(dir_);
     const double D = std::max(0.0,-b->Fw.head<2>().dot(dir_));
-    const double vq = wade(h_,-uc_.dot(dir_));
+    const double vq = run_ ? sp : wade(h_,-uc_.dot(dir_));
     // the drag now, against the one of the estimate: the estimate, corrected by what is felt
     const double P = D*std::max(v,0.05);
     if(P>1.15*Pmax) vk_ = std::max(0.1,vk_*(1.0-0.25*step));
-    else vk_ += clamp(vq-vk_,-0.5*step,0.5*step);
-    vk_ = std::min(vk_,speed);
+    else vk_ += clamp(vq-vk_,-(run_ ? 1.5 : 0.5)*step,(run_ ? 1.5 : 0.5)*step);
+    vk_ = std::min(vk_,sp);
 
     // ----------------------------------------------------------------------------------------------------
     // what to do
@@ -492,7 +511,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
             const double a = -r.dot(dir_)/d;
             w += std::min(k,0.8)*(r/d + (a>0.7 ? (r.dot(side)>=0.0 ? 1.0 : -1.0) : 0.0)*side);
         }
-        if(w.norm()>speed) w *= speed/w.norm();
+        if(w.norm()>sp) w *= sp/w.norm();
         mot.vwant = w;
         mot.hwant = w.norm()>0.15 ? std::atan2(w(1),w(0)) : std::atan2(dir_(1),dir_(0));
     }
@@ -506,7 +525,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
 
 void human_brain::pack(std::vector<double> &v) const
 {
-    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1)}) v.push_back(x);
+    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1),double(run_),trun_,tired_}) v.push_back(x);
     for(size_t c=0; c<kh_.size(); ++c) {v.push_back(kh_[c]); v.push_back(ku_[c]); v.push_back(kv_[c]); v.push_back(T_[c]); v.push_back(to_[c]);}
 }
 
@@ -514,5 +533,6 @@ void human_brain::unpack(const double *&v)
 {
     act_ = int(std::lround(*v++));
     for(double *x : {&tnext_,&troute_,&tlook_,&tgo_,&tseen_,&tact_,&tno_,&hv_,&h_,&tleft_,&vk_,&zmax_,&uc_(0),&uc_(1),&dir_(0),&dir_(1),&hm_,&um_(0),&um_(1),&tdeep_,&twave_,&wave_(0),&wave_(1)}) *x = *v++;
+    run_ = *v++>0.5; trun_ = *v++; tired_ = *v++;
     for(size_t c=0; c<kh_.size(); ++c) {kh_[c] = float(*v++); ku_[c] = float(*v++); kv_[c] = float(*v++); T_[c] = float(*v++); to_[c] = int(std::lround(*v++));}
 }

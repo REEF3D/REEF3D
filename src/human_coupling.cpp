@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //
 //   person <name> x y heading [options]        a person at x, y, looking along heading [deg]
 //   group <name> n x1 x2 y1 y2 [options]       n persons at random places in the box, heights and masses of a population
-//      options: height <m>  mass <kg>  female | male  speed <m/s>  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
+//      options: height <m>  mass <kg>  female | male  speed <m/s>  run <m/s> (2.5 men, 2.3 women)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
 //               strength <1 = trained adult>  density <1000 kg/m3>
 //               task evacuate | stand | free | walk <deg>
 //   refuge x y r                               a place to reach
@@ -101,7 +101,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
     content.resize(len);
     if(len>0) MPI_Bcast(&content[0],len,MPI_CHAR,0,pgc->mpi_comm);
 
-    struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 1.4, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 1.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE;};
+    struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 1.4, run = 0.0, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 1.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE;};
     struct entry {std::string name; double x, y, head; options o;};
     std::vector<entry> E;
     double twarn = 1.0e20;
@@ -143,6 +143,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
                     double v;
                     if(!(ss>>v)) bad();
                     if(k=="height") o.H = v; else if(k=="mass") o.M = v; else if(k=="speed") o.speed = v;
+                    else if(k=="run") o.run = v;
                     else if(k=="react") o.react = v; else if(k=="hv") o.hv = v; else if(k=="power") o.power = v;
                     else if(k=="sight") o.sight = v; else if(k=="strength") o.strength = v; else if(k=="density") o.dens = v;
                     else bad();
@@ -225,6 +226,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         q->body.mu = mu;
         q->brain.task = o.task;
         q->brain.speed = o.speed;
+        q->brain.srun = o.run>0.0 ? o.run : (o.H<1.42 ? 2.1 : (o.female==1 ? 2.3 : 2.5));
         q->brain.react = o.react;
         q->brain.warned = twarn;
         q->brain.sight = o.sight;
@@ -287,7 +289,7 @@ void human_coupling::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
             std::ofstream f;
             if(!reefckpt_open(f,(outdir + "/REEF3D-Human-" + q->name + ".dat").c_str(),again ? 1 : 0)) continue;
             f<<"# "<<q->name<<": height "<<q->body.H<<" m, mass "<<q->body.M<<" kg"<<std::endl;
-            f<<"# time  x y z(com)  vx vy vz  heading[deg]  mode(0 stand 1 walk 2 fall 3 down 4 getup 5 swim)  act(0 waiting 1 standing 2 going 3 bracing 4 swimming 5 down 6 arrived 7 gone)"
+            f<<"# time  x y z(com)  vx vy vz  heading[deg]  mode(0 stand 1 walk 2 fall 3 down 4 getup 5 swim 6 afloat 7 run)  act(0 waiting 1 standing 2 going 3 bracing 4 swimming 5 down 6 arrived 7 gone)"
              <<"  depth u v  Fx Fy Fz(water, without buoyancy)[N]  buoyancy[N]  load_right load_left load_body[N]  margin[m]  lean[m]  power[W]  airway_under_water[s]  reserve  falls  steps"<<std::endl;
         }
     }
