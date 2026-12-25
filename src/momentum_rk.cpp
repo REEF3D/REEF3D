@@ -1437,6 +1437,10 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         {
         MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
         }
+
+        // PIC (F 81 1, 2): u(n) has the convection of the whole step already, from the particles (pic.h)
+        if(s>0 && ppic!=nullptr && ppic->flip())
+        ppic->stage_convection(p,c,bs-as,out);
     }
 
     // conservative form: the convection is already in the reconstructed velocity ur

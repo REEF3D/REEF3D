@@ -66,6 +66,14 @@ public:
     virtual bool flip() const { return false; }
     virtual void mask_convection(lexer*, fdm*, int, const double*, field&) {}
 
+    // F 81 1, 2: the convection in the stages of the SSP step. u(n) comes from the particles with the convection of the
+    // whole step in it, u(n) = u0 + dt C. In the stages u(s+1) = as u(n) + bs (u(s) + dt F) each then had
+    // another part of dt C to project, 1, 3/4 and 1/3 of it over dt, dt/4 and 2/3 dt with SSP-RK3: the dynamic
+    // pressure of the stages was 1, 3 and 1/2 times the true one, and the pressure of the step, that of
+    // the last stage, had half of it. With (bs - as) dt C added in stage s the stages are
+    // as u0 + bs (u(s) + dt F + dt C): the convection as a source of every stage, the same velocity at the end
+    virtual void stage_convection(lexer*, int, double, field&) {}
+
     // F 81 1 (single phase, PICIN): no air in the momentum; after each projection the faces in the
     // air take the velocity of the water extended into them (momentum_rk::amr_project_after)
     virtual bool singlephase() const { return false; }

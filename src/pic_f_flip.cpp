@@ -93,6 +93,7 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         std::fill(vlo.begin(),vlo.end(),1.0e20);
         std::fill(vhi.begin(),vhi.end(),-1.0e20);
         excess[c].clear();
+        conv[c].assign(f.V,f.V+size);
 
         if(single)
         carried[c].assign(size,0);
@@ -182,6 +183,9 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
             f(i,j,k) = std::max(vlo[g],std::min(vhi[g],f(i,j,k)));
         }
 
+        for(int n=0; n<size; ++n)
+        conv[c][n] = f.V[n] - conv[c][n];
+
         if(c==0)
         pgc->start1(p,f,10);
         if(c==1)
@@ -236,6 +240,18 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         vo->V[n] = vw->V[n];
         wo->V[n] = ww->V[n];
     }
+}
+
+// the convection of the particles in the stages of the SSP step (pic.h)
+void pic_f::stage_convection(lexer *p, int c, double w, field &f)
+{
+    if(w==0.0 || conv[c].empty())
+    return;
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int n=cell_index(p,i,j,0), e=n+p->knoz; n<e; ++n)
+    f.V[n] += w*conv[c][n];
 }
 
 // single phase: the horizontal momentum of the water columns. The projection gives a face with the acceleration d

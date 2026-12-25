@@ -64,6 +64,7 @@ public:
     void step_begin(lexer*, fdm*, ghostcell*) override;
     bool flip() const override { return flipmode; }
     bool singlephase() const override { return single; }
+    void stage_convection(lexer*, int, double, field&) override;
     void pockets(lexer*, fdm*, ghostcell*) override;
     void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&) override;
     void stage(lexer*, fdm*, ghostcell*, int, field&, field&, field&) override;
@@ -185,6 +186,7 @@ private:
     std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
     std::vector<double> redc,redd;        // scratch of pic_f::redistance
     std::vector<double> ext0;             // and the values before it
+    std::vector<double> conv[3];          // the change of the velocities of the faces by the particles, dt C (stage_convection)
     std::vector<double> fmass[3];         // F 81 1: the water of the particles around the faces (step_begin)
     std::vector<char> layer[3];           // the layer of the last extension at each face, 0: in the water
     poisson *ppois;
