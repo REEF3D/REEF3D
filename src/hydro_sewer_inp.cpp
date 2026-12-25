@@ -34,13 +34,19 @@ REEF3D::HYDRO sewer: reader of a SWMM 5 network file (.inp)
 
 Read:     OPTIONS (FLOW_UNITS, LINK_OFFSETS, MIN_SURFAREA, ALLOW_PONDING),
           JUNCTIONS, OUTFALLS (FREE, NORMAL, FIXED, TIMESERIES), STORAGE
-          (TABULAR, FUNCTIONAL), CONDUITS, WEIRS (TRANSVERSE), ORIFICES,
-          XSECTIONS (CIRCULAR, RECT_CLOSED, RECT_OPEN, TRAPEZOIDAL; barrels 1),
-          LOSSES, INFLOWS (FLOW), DWF (FLOW, the average), TIMESERIES,
-          CURVES (STORAGE), COORDINATES
-Refused:  PUMPS, OUTLETS, DIVIDERS and what is not in the lists above
+          (TABULAR, FUNCTIONAL), CONDUITS, WEIRS (TRANSVERSE), ORIFICES (SIDE),
+          PUMPS (PUMP1 to PUMP5, ideal), OUTLETS (TABULAR, FUNCTIONAL),
+          XSECTIONS (CIRCULAR, RECT_CLOSED, RECT_OPEN, TRAPEZOIDAL, CUSTOM;
+          barrels 1), LOSSES, INFLOWS (FLOW), DWF (FLOW), PATTERNS, TIMESERIES,
+          CURVES (STORAGE, SHAPE, PUMP1 to PUMP5, RATING), COORDINATES
+          CONTROLS: IF, AND, OR with NODE DEPTH HEAD VOLUME, links FLOW, PUMP
+          ORIFICE OUTLET STATUS SETTING TIMEOPEN TIMECLOSED, SIMULATION TIME
+          CLOCKTIME; THEN, ELSE with PUMP STATUS SETTING, ORIFICE and OUTLET
+          SETTING; PRIORITY. Read at every step, whatever RULE_STEP says
+Refused:  DIVIDERS and what is not in the lists above
 Skipped, with a note: every other section with entries (subcatchments,
-          rain gages, water quality, controls: the surface is SFLOW's)
+          rain gages, water quality: the surface is SFLOW's)
+Names:    upper and lower case are the same, as in SWMM
 Units:    metric flow units CMS, LPS, MLD (lengths in m, pipe sizes in m) or
           US ones CFS, GPM, MGD (ft); everything is held in SI units
 Times of the series are hours or h:mm from the start; dates are refused
@@ -97,6 +103,23 @@ bool clock_time(const std::string &s, double &v)
     }
     return true;
 }
+
+// mm/dd/yyyy -> days since 1970-01-01, proleptic Gregorian calendar
+bool date(const std::string &s, int &d)
+{
+    std::stringstream ss(s);
+    int m,dd,y;
+    char c1 = 0, c2 = 0;
+
+    if(!(ss>>m>>c1>>dd>>c2>>y) || (c1!='/' && c1!='-') || c2!=c1 || m<1 || m>12 || dd<1 || dd>31)
+    return false;
+
+    y -= m<=2;
+    const int era = (y>=0 ? y : y-399)/400, e = y - era*400;
+    const int doy = (153*(m + (m>2 ? -3 : 9)) + 2)/5 + dd - 1;
+    d = era*146097 + e*365 + e/4 - e/100 + doy - 719468;
+    return true;
+}
 }
 
 bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vector<std::string> &notes)
@@ -112,6 +135,10 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
     nodes.clear();
     links.clear();
     table.clear();
+    patterns.clear();
+    rules.clear();
+    day0 = 0;
+    clock0 = 0.0;
 
     // the rows of every section
     std::map<std::string,std::vector<row>> sec;
@@ -208,6 +235,12 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         if(k=="LINK_OFFSETS")
         elevation = v=="ELEVATION";
 
+        if(k=="START_DATE" && !date(w[1],day0))
+        return fail("[OPTIONS]",w,"needs a date mm/dd/yyyy");
+
+        if(k=="START_TIME" && !clock_time(w[1],clock0))
+        return fail("[OPTIONS]",w,"needs a time h:mm");
+
         if(k=="ALLOW_PONDING")
         ponding = v=="YES";
 
@@ -217,9 +250,8 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
 
     const double shaft = amin>0.0 ? amin*lf*lf : 1.167;
 
-    for(const char *s : {"[PUMPS]","[OUTLETS]","[DIVIDERS]"})
-    if(!sec[s].empty())
-    return fail(s,sec[s][0],"not available in the sewer network");
+    if(!sec["[DIVIDERS]"].empty())
+    return fail("[DIVIDERS]",sec["[DIVIDERS]"][0],"not available in the sewer network");
 
     // time series
     std::map<std::string,int> ts;
@@ -229,12 +261,12 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         if(w.size()<3 || upper(w[1])=="FILE")
         return fail("[TIMESERIES]",w,"needs pairs of time and value");
 
-        if(!ts.count(w[0]))
+        if(!ts.count(upper(w[0])))
         {
-            ts[w[0]] = (int)table.size();
+            ts[upper(w[0])] = (int)table.size();
             table.push_back({w[0],{},{}});
         }
-        series &sr = table[ts[w[0]]];
+        series &sr = table[ts[upper(w[0])]];
 
         for(size_t k=1;k<w.size();k+=2)
         {
@@ -253,14 +285,64 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
 
     // curves: name (type) x y ...
     std::map<std::string,std::vector<double>> curve;
+    std::map<std::string,std::string> kind;
 
     for(const row &w : sec["[CURVES]"])
     {
         double v;
 
+        if(w.size()>1 && !number(w[1],v))
+        kind[upper(w[0])] = upper(w[1]);
+
         for(size_t k=1;k<w.size();++k)
         if(number(w[k],v))
-        curve[w[0]].push_back(v);
+        curve[upper(w[0])].push_back(v);
+    }
+
+    // a curve of the given kind in SI units
+    auto xy = [&](const std::string &id, const std::string &what, double fx, double fy, std::vector<double> &cx, std::vector<double> &cy)
+    {
+        const std::string u = upper(id);
+        cx.clear();
+        cy.clear();
+
+        if(!curve.count(u) || curve[u].size()%2!=0 || (kind.count(u) && kind[u]!=what))
+        return false;
+
+        for(size_t m=0;m+1<curve[u].size();m+=2)
+        {
+            cx.push_back(curve[u][m]*fx);
+            cy.push_back(curve[u][m+1]*fy);
+        }
+        return !cx.empty();
+    };
+
+    // patterns
+    std::map<std::string,int> pm;
+
+    for(const row &w : sec["[PATTERNS]"])
+    {
+        const std::string u = upper(w[0]);
+        size_t k = 1;
+
+        if(!pm.count(u))
+        {
+            const std::vector<std::string> types = {"MONTHLY","DAILY","HOURLY","WEEKEND"};
+            const size_t m = std::find(types.begin(),types.end(),w.size()>1 ? upper(w[1]) : "") - types.begin();
+
+            if(m==types.size())
+            return fail("[PATTERNS]",w,"needs the type MONTHLY, DAILY, HOURLY or WEEKEND");
+
+            pm[u] = (int)patterns.size();
+            patterns.push_back({w[0],(int)m,{}});
+            k = 2;
+        }
+
+        for(;k<w.size();++k)
+        patterns[pm[u]].f.push_back(val(w,k,1.0));
+
+        if(bad)
+        return fail("[PATTERNS]",w,"not a number");
     }
 
     // nodes
@@ -310,11 +392,11 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         {
             nd.stage = SERIES;
 
-            if(w.size()<4 || !ts.count(w[3]))
+            if(w.size()<4 || !ts.count(upper(w[3])))
             return fail("[OUTFALLS]",w,"no such time series");
 
             // the levels of an outfall in m: a series of its own
-            series sr = table[ts[w[3]]];
+            series sr = table[ts[upper(w[3])]];
 
             for(double &v : sr.v)
             v *= lf;
@@ -352,7 +434,7 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
 
         if(k=="TABULAR")
         {
-            const std::vector<double> &c = curve[w[5]];
+            const std::vector<double> &c = curve[upper(w[5])];
 
             if(c.size()<2 || c.size()%2!=0)
             return fail("[STORAGE]",w,"no curve '" + w[5] + "'");
@@ -398,20 +480,20 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
 
     for(size_t k=0;k<nodes.size();++k)
     {
-        if(nm.count(nodes[k].id))
+        if(nm.count(upper(nodes[k].id)))
         return fail("nodes",{nodes[k].id},"exists twice");
 
-        nm[nodes[k].id] = (int)k;
+        nm[upper(nodes[k].id)] = (int)k;
     }
 
     auto ends = [&](const row &w, link &lk)
     {
-        if(w.size()<3 || !nm.count(w[1]) || !nm.count(w[2]))
+        if(w.size()<3 || !nm.count(upper(w[1])) || !nm.count(upper(w[2])))
         return false;
 
         lk.id = w[0];
-        lk.a = nm[w[1]];
-        lk.b = nm[w[2]];
+        lk.a = nm[upper(w[1])];
+        lk.b = nm[upper(w[2])];
         return true;
     };
 
@@ -454,6 +536,7 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         lk.za = lk.zb = offset(w,4,lk.a);
         lk.cd = val(w,5,0.0)*std::sqrt(lf);
         lk.gate = w.size()>6 && upper(w[6])=="YES";
+        lk.top = w.size()>9 && upper(w[9])=="NO" ? CAPPED : SUBMERGED;
 
         if(bad)
         return fail("[WEIRS]",w,"not a number");
@@ -472,6 +555,7 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         lk.za = lk.zb = offset(w,4,lk.a);
         lk.cd = val(w,5,0.0);
         lk.gate = w.size()>6 && upper(w[6])=="YES";
+        lk.rate = val(w,7,0.0)*3600.0;
 
         if(bad)
         return fail("[ORIFICES]",w,"not a number");
@@ -479,25 +563,97 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         links.push_back(lk);
     }
 
+    // pumps: node node curve status start stop
+    for(const row &w : sec["[PUMPS]"])
+    {
+        link lk;
+
+        if(!ends(w,lk))
+        return fail("[PUMPS]",w,"needs two known nodes");
+
+        lk.type = PUMP;
+        lk.za = lk.zb = nodes[lk.a].z;
+        const std::string cv = w.size()>3 ? w[3] : "*", c = upper(cv);
+
+        if(c!="*")
+        {
+            const std::map<std::string,curve_type> laws = {{"PUMP1",VOLUME_STEP},{"PUMP2",DEPTH_STEP},{"PUMP3",LIFT},{"PUMP4",DEPTH},{"PUMP5",LIFT}};
+
+            if(!kind.count(c) || !laws.count(kind[c]))
+            return fail("[PUMPS]",w,"no pump curve '" + cv + "'");
+
+            lk.law = laws.at(kind[c]);
+
+            if(!xy(cv,kind[c],lk.law==VOLUME_STEP ? lf*lf*lf : lf,qf,lk.cx,lk.cy))
+            return fail("[PUMPS]",w,"the curve '" + cv + "' needs pairs of numbers");
+        }
+
+        lk.setting = w.size()>4 && upper(w[4])=="OFF" ? 0.0 : 1.0;
+        lk.on = val(w,5,0.0)*lf;
+        lk.off = val(w,6,0.0)*lf;
+
+        if(bad)
+        return fail("[PUMPS]",w,"not a number");
+
+        links.push_back(lk);
+    }
+
+    // outlets: node node offset type (curve | coefficient exponent) gate
+    for(const row &w : sec["[OUTLETS]"])
+    {
+        link lk;
+        const std::string k = w.size()>4 ? upper(w[4]) : "";
+        const bool tab = k.compare(0,7,"TABULAR")==0, fun = k.compare(0,10,"FUNCTIONAL")==0;
+        const size_t c = k.find('/');
+
+        if(!ends(w,lk) || w.size()<6 || (!tab && !fun))
+        return fail("[OUTLETS]",w,"needs two known nodes, offset, the type TABULAR or FUNCTIONAL (/DEPTH or /HEAD) and its curve");
+
+        lk.type = OUTLET;
+        lk.law = c!=std::string::npos && k.substr(c)=="/HEAD" ? HEAD : DEPTH;
+        lk.za = lk.zb = offset(w,3,lk.a);
+
+        if(tab && !xy(w[5],"RATING",lf,qf,lk.cx,lk.cy))
+        return fail("[OUTLETS]",w,"no rating curve '" + w[5] + "'");
+
+        if(fun)
+        {
+            lk.cw = val(w,6,0.0);
+            lk.cd = val(w,5,0.0)*qf/std::pow(lf,lk.cw);
+
+            if(lk.cd<0.0 || lk.cw<0.0)
+            return fail("[OUTLETS]",w,"the coefficient and the exponent cannot be negative");
+        }
+
+        lk.gate = w.size()>(tab ? 6 : 7) && upper(w[tab ? 6 : 7])=="YES";
+
+        if(bad)
+        return fail("[OUTLETS]",w,"not a number");
+
+        links.push_back(lk);
+    }
+
     for(size_t k=0;k<links.size();++k)
     {
-        if(lm.count(links[k].id))
+        if(lm.count(upper(links[k].id)))
         return fail("links",{links[k].id},"exists twice");
 
-        lm[links[k].id] = (int)k;
+        lm[upper(links[k].id)] = (int)k;
     }
 
     std::set<std::string> done;
 
     for(const row &w : sec["[XSECTIONS]"])
     {
-        if(!lm.count(w[0]) || w.size()<3)
+        if(!lm.count(upper(w[0])) || w.size()<3)
         return fail("[XSECTIONS]",w,"no such link or no size");
 
-        link &lk = links[lm[w[0]]];
+        link &lk = links[lm[upper(w[0])]];
         const std::string k = upper(w[1]);
 
         lk.sec.H = val(w,2,0.0)*lf;
+
+        if(k!="CUSTOM")
         lk.sec.B = val(w,3,0.0)*lf;
 
         if(k=="CIRCULAR")
@@ -520,10 +676,24 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         }
 
         else
+        if(k=="CUSTOM")
+        {
+            std::vector<double> y,wd;
+
+            if(w.size()<4 || !xy(w[3],"SHAPE",1.0,1.0,y,wd) || !lk.sec.custom(lk.sec.H,y,wd))
+            return fail("[XSECTIONS]",w,"needs a height and a curve of the kind SHAPE: width at the height, both as parts of the full height");
+        }
+
+        else
         return fail("[XSECTIONS]",w,"shape " + k + " is not available");
 
         if(lk.type==WEIR)
-        lk.width = lk.sec.B;
+        {
+            lk.width = lk.sec.B;
+
+            if(lk.sec.H<=0.0)
+            return fail("[XSECTIONS]",w,"a weir needs the height of its opening");
+        }
 
         if(lk.type==PIPE && val(w,6,1.0)>1.0)
         return fail("[XSECTIONS]",w,"more than one barrel is not available");
@@ -531,19 +701,19 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         if(bad)
         return fail("[XSECTIONS]",w,"not a number");
 
-        done.insert(w[0]);
+        done.insert(upper(w[0]));
     }
 
     for(const link &lk : links)
-    if(!done.count(lk.id))
+    if(lk.type!=PUMP && lk.type!=OUTLET && !done.count(upper(lk.id)))
     return fail("[XSECTIONS]",{lk.id},"missing");
 
     for(const row &w : sec["[LOSSES]"])
     {
-        if(!lm.count(w[0]))
+        if(!lm.count(upper(w[0])))
         return fail("[LOSSES]",w,"no such link");
 
-        link &lk = links[lm[w[0]]];
+        link &lk = links[lm[upper(w[0])]];
         lk.ka = val(w,1,0.0);
         lk.kb = val(w,2,0.0);
         lk.kavg = val(w,3,0.0);
@@ -553,10 +723,33 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         return fail("[LOSSES]",w,"not a number");
     }
 
+    // a flow with the patterns from word k on
+    auto daily = [&](node &nd, double q, const row &w, size_t k)
+    {
+        dryflow d;
+        d.q = q;
+
+        for(;k<w.size();++k)
+        if(!w[k].empty() && w[k]!="*")
+        {
+            if(!pm.count(upper(w[k])))
+            return false;
+
+            const int p = pm[upper(w[k])];
+
+            if(d.pat[patterns[p].type]>=0)
+            return false;
+
+            d.pat[patterns[p].type] = p;
+        }
+        nd.dry.push_back(d);
+        return true;
+    };
+
     // inflows: node FLOW series type mfactor sfactor base
     for(const row &w : sec["[INFLOWS]"])
     {
-        if(!nm.count(w[0]) || w.size()<3)
+        if(!nm.count(upper(w[0])) || w.size()<3)
         return fail("[INFLOWS]",w,"no such node");
 
         if(upper(w[1])!="FLOW")
@@ -565,49 +758,61 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
             continue;
         }
 
-        node &nd = nodes[nm[w[0]]];
+        node &nd = nodes[nm[upper(w[0])]];
 
         if(nd.type==OUTFALL || nd.qser>=0)
         return fail("[INFLOWS]",w,"an outfall or a second inflow");
 
         if(!w[2].empty())
         {
-            if(!ts.count(w[2]))
+            if(!ts.count(upper(w[2])))
             return fail("[INFLOWS]",w,"no time series '" + w[2] + "'");
 
-            nd.qser = ts[w[2]];
+            nd.qser = ts[upper(w[2])];
         }
 
         nd.qfac = val(w,5,1.0)*qf;
-        nd.qbase += val(w,6,0.0)*qf;
+        const double base = val(w,6,0.0)*qf;
 
         if(bad)
         return fail("[INFLOWS]",w,"not a number");
 
-        if(w.size()>7)
-        notes.push_back("[INFLOWS] '" + w[0] + "': the pattern of the base flow is skipped");
+        if(w.size()<=7)
+        nd.qbase += base;
+
+        else
+        if(!daily(nd,base,w,7))
+        return fail("[INFLOWS]",w,"no such pattern or two of one type");
     }
 
     for(const row &w : sec["[DWF]"])
     if(w.size()>2 && upper(w[1])=="FLOW")
     {
-        if(!nm.count(w[0]))
+        if(!nm.count(upper(w[0])))
         return fail("[DWF]",w,"no such node");
 
-        nodes[nm[w[0]]].qbase += val(w,2,0.0)*qf;
+        node &nd = nodes[nm[upper(w[0])]];
+        const double q = val(w,2,0.0)*qf;
 
         if(bad)
         return fail("[DWF]",w,"not a number");
 
-        if(w.size()>3)
-        notes.push_back("[DWF] '" + w[0] + "': the patterns are skipped");
+        if(nd.type==OUTFALL)
+        return fail("[DWF]",w,"an outfall");
+
+        if(w.size()<=3)
+        nd.qbase += q;
+
+        else
+        if(!daily(nd,q,w,3))
+        return fail("[DWF]",w,"no such pattern or two of one type");
     }
 
     for(const row &w : sec["[COORDINATES]"])
-    if(nm.count(w[0]))
+    if(nm.count(upper(w[0])))
     {
-        nodes[nm[w[0]]].x = val(w,1,0.0);       // world coordinates, no unit
-        nodes[nm[w[0]]].y = val(w,2,0.0);
+        nodes[nm[upper(w[0])]].x = val(w,1,0.0);       // world coordinates, no unit
+        nodes[nm[upper(w[0])]].y = val(w,2,0.0);
 
         if(bad)
         return fail("[COORDINATES]",w,"not a number");
@@ -625,9 +830,161 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         }
     }
 
+    // and nowhere below it: a manhole spills after its pipes are full
+    for(const link &lk : links)
+    if(lk.type==PIPE)
+    {
+        node &na = nodes[lk.a], &nb = nodes[lk.b];
+
+        if(na.type==JUNCTION && lk.sec.closed()) na.ground = std::max(na.ground,lk.za+lk.sec.H);
+        if(nb.type==JUNCTION && lk.sec.closed()) nb.ground = std::max(nb.ground,lk.zb+lk.sec.H);
+    }
+
+    // control rules, one clause per row
+    {
+        const std::map<std::string,rule_relation> rels = {{"<",LT},{"<=",LE},{">",GT},{">=",GE},{"=",EQ},{"<>",NE}};
+        int part = 0;                           // 1 IF, 2 THEN, 3 ELSE
+
+        for(const row &w : sec["[CONTROLS]"])
+        {
+            const std::string k = upper(w[0]);
+            const std::string at = "[CONTROLS] " + (rules.empty() ? std::string("") : rules.back().id);
+            double v = 0.0;
+
+            if(k=="RULE" && w.size()>1)
+            {
+                rules.push_back({w[1],0.0,{},{},{}});
+                part = 0;
+                continue;
+            }
+
+            if(rules.empty())
+            return fail(at,w,"a clause before the first RULE");
+
+            rule &ru = rules.back();
+
+            if(k=="PRIORITY" && w.size()>1 && number(w[1],v))
+            {
+                ru.priority = v;
+                continue;
+            }
+
+            if(k=="IF")
+            part = 1;
+
+            if(k=="THEN")
+            part = 2;
+
+            if(k=="ELSE")
+            part = 3;
+
+            if(part==0 || (k!="IF" && k!="THEN" && k!="ELSE" && k!="AND" && (k!="OR" || part!=1)))
+            return fail(at,w,"a clause that is not available");
+
+            std::string all;
+
+            for(const std::string &x : w)
+            all += (all.empty() ? "" : " ") + x;
+
+            const row what = {all};
+            const std::string ob = w.size()>1 ? upper(w[1]) : "";
+            const bool time = part==1 && ob=="SIMULATION";
+            const size_t r = time ? 3 : 4;          // the place of the relation
+
+            if(w.size()!=r+2 || !rels.count(w[r]))
+            return fail(at,what,"needs an object, its name, a property, a relation and a value");
+
+            const std::string id = upper(w[2]), pr = upper(w[r-1]), value = upper(w[r+1]);
+            const bool on = value=="ON" || value=="OPEN", off = value=="OFF" || value=="CLOSED";
+            const std::map<std::string,std::set<link_type>> kinds = {{"LINK",{PIPE,WEIR,ORIFICE,PUMP,OUTLET}},{"CONDUIT",{PIPE}},{"PIPE",{PIPE}},
+                {"WEIR",{WEIR}},{"ORIFICE",{ORIFICE}},{"PUMP",{PUMP}},{"OUTLET",{OUTLET}}};
+            int l = -1;
+
+            if(!time && ob!="NODE")
+            {
+                if(!kinds.count(ob) || !lm.count(id) || !kinds.at(ob).count(links[lm[id]].type))
+                return fail(at,what,"no such link");
+
+                l = lm[id];
+            }
+
+            const bool device = l>=0 && (links[l].type==PUMP || links[l].type==ORIFICE || links[l].type==OUTLET);
+
+            if(part>1)
+            {
+                if(!device || w[r]!="=" || (pr!="SETTING" && (pr!="STATUS" || links[l].type!=PUMP)) || (!on && !off && !number(value,v))
+                || v<0.0 || (links[l].type==ORIFICE && v>1.0))
+                return fail(at,what,"an action needs PUMP STATUS or SETTING, ORIFICE SETTING or OUTLET SETTING and a number, ON or OFF");
+
+                (part==2 ? ru.then : ru.otherwise).push_back({l,on ? 1.0 : (off ? 0.0 : v)});
+                continue;
+            }
+
+            condition c;
+            c.either = k=="OR";
+            c.rel = rels.at(w[r]);
+            c.k = l;
+            bool ok = number(value,v);
+
+            if(time)
+            {
+                c.what = pr=="TIME" ? TIME : CLOCK;
+                ok = (pr=="TIME" || pr=="CLOCKTIME") && clock_time(value,v);
+            }
+
+            else
+            if(ob=="NODE")
+            {
+                if(!nm.count(id))
+                return fail(at,what,"no such node");
+
+                c.k = nm[id];
+                c.what = pr=="DEPTH" ? NODE_DEPTH : (pr=="HEAD" ? NODE_HEAD : NODE_VOLUME);
+                v *= pr=="VOLUME" ? lf*lf*lf : lf;
+                ok = ok && (pr=="DEPTH" || pr=="HEAD" || (pr=="VOLUME" && nodes[c.k].type!=OUTFALL));
+            }
+
+            else
+            if(pr=="FLOW")
+            {
+                c.what = LINK_FLOW;
+                v *= qf;
+            }
+
+            else
+            if(pr=="STATUS" || pr=="SETTING")
+            {
+                c.what = LINK_SETTING;
+
+                if(on || off)
+                {
+                    v = on ? 1.0 : 0.0;
+                    ok = true;
+                }
+                ok = ok && device;
+            }
+
+            else
+            {
+                c.what = pr=="TIMEOPEN" ? TIME_OPEN : TIME_CLOSED;
+                ok = (pr=="TIMEOPEN" || pr=="TIMECLOSED") && clock_time(value,v) && device;
+            }
+
+            if(!ok)
+            return fail(at,what,"a condition that is not available");
+
+            c.v = v;
+            ru.when.push_back(c);
+        }
+
+        for(const rule &ru : rules)
+        if(ru.when.empty() || ru.then.empty())
+        return fail("[CONTROLS]",{ru.id},"needs IF and THEN");
+    }
+
     const std::set<std::string> known = {"","[TITLE]","[OPTIONS]","[JUNCTIONS]","[OUTFALLS]","[STORAGE]","[CONDUITS]","[WEIRS]",
         "[ORIFICES]","[XSECTIONS]","[LOSSES]","[INFLOWS]","[DWF]","[TIMESERIES]","[CURVES]","[COORDINATES]","[PUMPS]","[OUTLETS]",
-        "[DIVIDERS]","[REPORT]","[MAP]","[VERTICES]","[POLYGONS]","[SYMBOLS]","[LABELS]","[BACKDROP]","[TAGS]","[PROFILES]"};
+        "[DIVIDERS]","[PATTERNS]","[CONTROLS]","[REPORT]","[MAP]","[VERTICES]","[POLYGONS]","[SYMBOLS]","[LABELS]","[BACKDROP]","[TAGS]","[PROFILES]"};
 
     for(const auto &s : sec)
     if(!known.count(s.first) && !s.second.empty())

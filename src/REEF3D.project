@@ -3090,6 +3090,7 @@
         <File Name="hydro_sewer.cpp"/>
         <File Name="hydro_sewer_inp.cpp"/>
         <File Name="hydro_sewer_lu.cpp"/>
+        <File Name="hydro_sewer_rules.cpp"/>
         <File Name="hydro_sewer_section.cpp"/>
         <File Name="hydro_sflow_sewer.cpp"/>
       </VirtualDirectory>

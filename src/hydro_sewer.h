@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include"hydro_sewer_lu.h"
 #include"hydro_sewer_section.h"
+#include<array>
 #include<string>
 #include<vector>
 
@@ -35,8 +36,9 @@ or MPI dependency: the network is small next to a surface grid and runs on
 one rank.
 
 Network:  nodes (junctions = manholes, storage basins, outfalls) and links
-          (pipes, transverse weirs, orifices), from a SWMM network file
-          (read_inp(), hydro_sewer_inp.cpp) or set by hand, then ini()
+          (pipes, transverse weirs, orifices, pumps, outlets with a rating
+          curve), from a SWMM network file (read_inp(), hydro_sewer_inp.cpp)
+          or set by hand, then ini()
 Grid:     staggered. The heads are at the nodes and at points inside every
           pipe (distance <= dx), the velocities at the faces between them.
           The volume of a head point is that of the half segments of the
@@ -60,7 +62,11 @@ Free fall at the end of a pipe above the water of its node (drop manhole,
           energy head; supercritical flow keeps its depth. A steep pipe takes
           from its node at most the critical discharge of the energy head there
           (inlet control, with velocity_head)
-Not in it: trapped air, water hammer (the time step filters it), pumps
+Pumps:    the discharge of their curve at the heads of the start of the step,
+          implicit where it depends on the head, never more than the water of
+          the node they pump from. Start and stop levels, control rules: read at
+          the start of every step (hydro_sewer_rules.cpp)
+Not in it: trapped air, water hammer (the time step filters it)
 Surface:  gullies and manholes to a two-dimensional surface model (OPENING): the
           smaller of the weir over the rim, Q = 2/3 cw width (2g)^0.5 h^1.5
           (drowned: Villemonte), and the orifice, Q = cd area (2g dh)^0.5, in both
@@ -84,6 +90,19 @@ public:
         double at(double tt) const;
     };
 
+    struct pattern                              // factors of the dry weather flow
+    {
+        std::string id;
+        int type = 2;                           // 0 per month, 1 per day (Sunday first), 2 per hour, 3 per hour of Saturday and Sunday
+        std::vector<double> f;
+    };
+
+    struct dryflow
+    {
+        double q = 0.0;                         // average [m3/s]
+        std::array<int,4> pat = {-1,-1,-1,-1};  // pattern of every type, -1 none
+    };
+
     enum node_type {JUNCTION,STORAGE,OUTFALL,SURFACE};
     enum stage_type {FREE,NORMAL,FIXED,SERIES};
 
@@ -104,6 +123,7 @@ public:
         bool gate = false;                      // outfall with a flap gate
         double qbase = 0.0, qfac = 1.0;         // inflow qbase + qfac series(t) [m3/s]
         int qser = -1;
+        std::vector<dryflow> dry;               // dry weather flows, in addition
 
         double q = 0.0;                         // inflow set from outside [m3/s], < 0 an abstraction (limited to the water)
         double eta = 0.0;                       // head [m]
@@ -112,7 +132,13 @@ public:
         double etamax = -1.0e10;
     };
 
-    enum link_type {PIPE,WEIR,ORIFICE,OPENING};
+    enum link_type {PIPE,WEIR,ORIFICE,OPENING,PUMP,OUTLET};
+    enum weir_top {OPEN,CAPPED,SUBMERGED};      // a head above the opening of a weir: no upper edge, no more discharge, an orifice
+    enum curve_type {ALL,                       // pump: all the water that arrives
+                     VOLUME_STEP,DEPTH_STEP,    // pump: by the volume or the depth of node a, in steps
+                     LIFT,                      // pump: by the head it lifts against
+                     DEPTH,                     // pump: by the depth of node a, outlet: by the depth above za
+                     HEAD};                     // outlet: by the head difference, below za by the depth above it
 
     struct link
     {
@@ -130,6 +156,17 @@ public:
         double area = 0.0, cw = 0.0;            // OPENING: open area [m2], weir coefficient
         double lid = 0.0;                       // OPENING: head that lifts the closed lid [m], 0 open. A lifted lid stays off
         bool shut = false;                      // OPENING: the lid is on
+        weir_top top = OPEN;                    // WEIR, the height of the opening is sec.H
+
+        curve_type law = ALL;                   // PUMP, OUTLET
+        std::vector<double> cx, cy;             // their curve: volume, depth or head [m3, m] and discharge [m3/s]. OUTLET without
+                                                // one: Q = cd H^cw
+        double on = 0.0, off = 0.0;             // PUMP: depth in node a that starts and stops it [m], 0 none
+        double setting = 1.0;                   // PUMP: 0 stopped, 1 running, other values its speed; OUTLET: factor of Q;
+                                                // ORIFICE: open part of its height
+        double rate = 0.0;                      // ORIFICE: time to open or close [s]
+        double target = 1.0;                    // the setting it moves to
+        double tset = 0.0;                      // time when it was last opened or closed [s]
 
         double Q = 0.0, u = 0.0;                // at the middle of a pipe
         double Qmax = 0.0;
@@ -138,6 +175,40 @@ public:
     std::vector<node> nodes;
     std::vector<link> links;
     std::vector<series> table;
+    std::vector<pattern> patterns;
+
+    // control rules: conditions joined from the left, AND ends at the first false one
+    enum rule_value {NODE_DEPTH,NODE_HEAD,NODE_VOLUME,LINK_FLOW,LINK_SETTING,TIME_OPEN,TIME_CLOSED,TIME,CLOCK};
+    enum rule_relation {LT,LE,GT,GE,EQ,NE};
+
+    struct condition
+    {
+        bool either = false;                    // OR
+        rule_value what = NODE_DEPTH;
+        int k = -1;                             // node or link
+        rule_relation rel = GT;
+        double v = 0.0;                         // SI, times in s
+    };
+
+    struct action
+    {
+        int l = -1;
+        double setting = 1.0;
+    };
+
+    struct rule
+    {
+        std::string id;
+        double priority = 0.0;
+        std::vector<condition> when;
+        std::vector<action> then, otherwise;
+    };
+
+    std::vector<rule> rules;
+    int switched = 0;                           // changes of a setting since ini()
+
+    int day0 = 0;                               // day of t = 0, days since 1970-01-01, and its time [s]
+    double clock0 = 0.0;
 
     // parameters
     double dx = 10.0;                           // longest pipe segment [m]
@@ -201,6 +272,7 @@ private:
         double th, c0, ca, cb, qo;              // of the step: Q = c0 + ca eta_a - cb eta_b, explicit discharge
         int way;                                // critical section at a free fall, water only from a to b (1) or from b to a (-1)
         double ub;                              // velocity behind it
+        double q0;                              // PUMP, OUTLET: discharge at the old heads, > 0 from a to b
     };
 
     void advance(double dt, int level);
@@ -209,6 +281,13 @@ private:
     bool control(face &f, int s, double ed, double ub);
     void coefficients_structure(face &f);
     void coefficients_opening(face &f);
+    void coefficients_device(face &f);
+    double device(const link &lk, double ea, double eb, double &k, double *most = nullptr, double ea1 = 0.0, double eb1 = 0.0) const;
+    void node_parts(int k, double e, double &V1, double &W1, double &V2, double &W2) const;
+    double node_volume(int k) const;            // without the pipes that end there
+    double dry_flow(const node &nd, double tt) const;
+    void settings(double dt);                   // pumps and gates for the coming step
+    bool holds(const condition &c, double dt) const;
     bool surface(int i) const {return i>=0 && nid[i]>=0 && nodes[nid[i]].type==SURFACE;}
     void volume_parts(int i, double e, double &V1, double &W1, double &V2, double &W2) const;
     double volume_at(int i, double e) const;

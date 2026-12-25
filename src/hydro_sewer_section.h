@@ -32,6 +32,8 @@ the depth h above its invert. No lexer or MPI dependency.
   RECT_OPEN     height H, width B (above H the walls go on vertically)
   TRAPEZOIDAL   height H, bottom width B, side slopes s1, s2 (run/rise),
                 open, above H vertical walls
+  CUSTOM        height H, the width piecewise linear in the depth (custom()): eggs,
+                mouths, measured profiles; area and perimeter are those of the polygon
 
 A closed section has the width 0 above its crown: no storage, the head is
 then a pressure. For the nested Newton iteration (Casulli & Stelling 2013)
@@ -39,21 +41,31 @@ the area is split into A = A1 - A2, both with a width that never decreases
 with the depth (split()): A2 starts at the depth where the width shrinks.
 --------------------------------------------------------------------*/
 
+#include<vector>
+
 class hydro_sewer_section
 {
 public:
-    enum shape {CIRCULAR,RECT_CLOSED,RECT_OPEN,TRAPEZOIDAL};
+    enum shape {CIRCULAR,RECT_CLOSED,RECT_OPEN,TRAPEZOIDAL,CUSTOM};
 
     shape type = CIRCULAR;
     double H = 0.0, B = 0.0, s1 = 0.0, s2 = 0.0;
 
-    bool closed() const {return type==CIRCULAR || type==RECT_CLOSED;}
+    bool closed() const {return type==CIRCULAR || type==RECT_CLOSED || type==CUSTOM;}
+    bool custom(double height, const std::vector<double> &y, const std::vector<double> &w);   // width w at the height y, both as
+                                                // parts of the full height; y from 0 to 1, a width at the crown closes there
     double area(double h) const;
     double width(double h) const;               // free surface
     double hydraulic_radius(double h) const;
     double critical(double E) const;            // critical depth of the specific energy E, at most H for a closed section
     void split(double h, double &A1, double &W1, double &A2, double &W2) const;
     double full_width_depth() const;            // the depth above which W1 is constant
+
+private:
+    int part(double h) const;
+
+    // CUSTOM: at the corners the depth, width, area, perimeter without the free surface, W1, A1, W2, A2
+    std::vector<double> cy, cw, ca, cp, cw1, ca1, cw2, ca2;
 };
 
 #endif
