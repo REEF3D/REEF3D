@@ -183,6 +183,11 @@ void seastate_amr::ini(lexer *p, ghostcell *pgc, const level0 &l0)
     // water width (A 762): the shortest wet run through each level-0 cell along x, y and the two diagonals
     if(p->A762>0)
     water_width(wet0,p->DXM,p->DXM);
+
+    // the coast test of level 0 (A 792) reaches up to 3 cells into the halo; beyond the first layer the halo of a
+    // rank boundary is not marked wet (flagslice4), so it takes the flags of the whole domain
+    if(p->A792>1)
+    wet0g = wet0;
     }
 
     cov0 = new sliceint4(p);
@@ -463,7 +468,8 @@ void seastate_amr::tag(int l, vector<unsigned char> &M)
             const int I = a+gi0, J = b+gj0;
             if(I<0 || I>=gnx || J<0 || J>=gny)
             continue;
-            if(e->wet(a,b)!=1)
+            // level 0: the global flags (the halo of the rank boundaries is wet only in its first layer)
+            if(l==0 && !wet0g.empty() ? wet0g[size_t(I)*GNY+J]!=1 : e->wet(a,b)!=1)
             return true;
             }
         }
