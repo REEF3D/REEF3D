@@ -1305,7 +1305,7 @@ void control::ini_default()
     R33=0;              // int HYDRO infiltration parameters from rasters: R 30 1 inf_rate.asc, R 30 2 ga_ks.asc ga_psi.asc ga_dtheta.asc
     R34=0.0;            // double HYDRO sealed fraction of every cell [0..1]
     R35=0;              // int HYDRO sealed fraction from sealed.asc
-    R50=0;              // int HYDRO roughness raster: 1 Manning n from manning.asc
+    R50=0;              // int HYDRO roughness rasters: 1 Manning n from manning.asc, 2 linear drag of internal waves at a sill from drag.asc [m/s], 3 both
     R90=60.0;           // double HYDRO volume budget output interval [s], <= 0: every step
     R100=0;             // int HYDRO catchment model from hydro_grid.dat (DIVEMesh W 10): 0 off, 1 catchment model only, 2 coupled with SFLOW
     R101=3600.0;        // double HYDRO catchment model time step [s]

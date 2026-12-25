@@ -1075,6 +1075,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     // drops, and uniform flow settles below the normal depth by up to 0.7 S dx/(2 h) where the friction dominates the
     // step (dt gamma >> 1: thin flow on floodplains, steep rivers, large time steps). Shoreline faces and
     // REEF3D::HYDRO (the depth of the higher bed) keep the depth of face_depth
+    // b->cl [m/s] is the linear drag of internal waves at a sill (HYDRO R 50 2/3): gamma = (c_f |u| + cl)/H
     double manning,cf,u,v,h;
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
@@ -1114,7 +1115,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     v = -0.5*(b->U(i,j) + b->U(i+1,j))*ny + 0.5*(b->V(i,j) + b->V(i+1,j))*nx;
     }
 
-    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
     }
 
     if(p->j_dir==1)
@@ -1134,7 +1135,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = -0.5*(b->U(i,j) + b->U(i,j+1))*ny + 0.5*(b->V(i,j) + b->V(i,j+1))*nx;
     }
 
-    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
     }
 
     SLICELOOP4
@@ -1147,7 +1148,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = b->U(i,j);
     v = b->V(i,j)*p->y_dir;
 
-    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*b->cl(i,j)/h);
     }
 }
 

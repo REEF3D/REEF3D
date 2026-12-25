@@ -767,6 +767,7 @@ void sflow_amr::regrid_static(ghostcell *pgc)
             pb->solidbed(ii,jj) = pb->bed(ii,jj);
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
             pb->ks(ii,jj) = p->B50;
+            pb->cl(ii,jj) = 0.0;
         }
 
         // wall ghost cells as sflow_eta::depth_update sets them at the end of every step (mirrored);
@@ -1722,6 +1723,7 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             pb->bed(ii,jj) = pb->bed0(ii,jj) = pb->topobed(ii,jj) = pb->solidbed(ii,jj) = MAX(zb,p->global_zmin);
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
             pb->ks(ii,jj) = p->B50;
+            pb->cl(ii,jj) = 0.0;
         }
 
         for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)

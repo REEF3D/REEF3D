@@ -127,6 +127,7 @@ public:
     sliceint4 breaking; 
     slice4 breaking_print;
     slice4 vb;          // breaking eddy viscosity (A 246 4, sflow_breaking_kb), m2/s
+    slice4 cl;          // linear drag of internal waves at a sill (HYDRO R 50 2/3, drag.asc), m/s
     
     sliceint1 wet1,deep1;
     sliceint2 wet2,deep2;

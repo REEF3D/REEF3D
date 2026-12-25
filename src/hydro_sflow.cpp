@@ -316,8 +316,14 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         return true;
     };
 
-    if(p->R50==1)
-    hman = raster("manning.asc",rman,true,"R 50 1");
+    if(p->R50<0 || p->R50>3)
+    stop(p,pgc,"R 50 must be 0, 1 (manning.asc), 2 (drag.asc) or 3 (both)");
+
+    if(p->R50==1 || p->R50==3)
+    hman = raster("manning.asc",rman,true,"R 50");
+
+    if(p->R50==2 || p->R50==3)
+    hdrg = raster("drag.asc",rdrg,true,"R 50");
 
     if(p->R33==1 && p->R30==1)
     hinf = raster("inf_rate.asc",rinf,true,"R 33 1 with R 30 1");
@@ -355,6 +361,9 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         cout<<"!!! HYDRO: point source R 40 "<<src[n].ID<<" at ("<<src[n].x<<", "<<src[n].y<<") is not in a fluid cell of level 0"
             <<" (a block of a multi-block grid may hold it)"<<endl;
     }
+
+    if(hdrg)
+    pgc->gcsl_start4(p,b->cl,50);
 
     if(hman)
     {
@@ -436,7 +445,7 @@ void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
     sc(i,j) = p->R34;
     }
 
-    if(I.hman || I.hinf || I.hks || I.hpsi || I.hdth || I.hseal)
+    if(I.hman || I.hdrg || I.hinf || I.hks || I.hpsi || I.hdth || I.hseal)
     SLICELOOP4
     {
         const double xw = p->Xout(xc(p,i,j),yc(p,i,j)), yw = p->Yout(xc(p,i,j),yc(p,i,j));
@@ -445,6 +454,10 @@ void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
         // Manning n: ks = (20 n)^6
         if(I.hman && I.rman.at(xw,yw,v) && v>0.0)
         b->ks(i,j) = pow(20.0*v,6.0);
+
+        // linear drag of internal waves at a sill [m/s]
+        if(I.hdrg && I.rdrg.at(xw,yw,v) && v>0.0)
+        b->cl(i,j) = v;
 
         if(I.hinf && I.rinf.at(xw,yw,v) && v>=0.0)
         fc(i,j) = v/3.6e6;
@@ -668,7 +681,7 @@ double hydro_sflow::grid_storage(lexer *p, fdm2D *b, const function<bool(int,int
 
     // without the treatment of sheet flow the film of the dry cells is none of the water: SFLOW puts it there before a
     // step and takes it back after it (sflow_momentum_SI::si_restore)
-    const double film = sheet ? -1.0 : p->A244*(1.0+1.0e-9);
+    const double film = wetting(p) ? -1.0 : p->A244*(1.0+1.0e-9);
 
     SLICELOOP4
     if(leaf(i,j) && b->WL(i,j)>film)

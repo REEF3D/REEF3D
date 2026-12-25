@@ -246,7 +246,8 @@ private:
     int rk = -2;                            // record in ra (-2: none)
     double rw = 0.0;                        // R 10 3: time weight of rb, R 10 1/2: the rate [m/s]
     bool rlin = false;
-    hydro_raster rman, rinf, rks, rpsi, rdth, rseal;
+    hydro_raster rdrg, rman, rinf, rks, rpsi, rdth, rseal;
+    bool hdrg = false;      // R 50 2/3: linear drag of internal waves at a sill, drag.asc [m/s]
     bool hman = false, hinf = false, hks = false, hpsi = false, hdth = false, hseal = false;
 
     double qrain = 0.0, qsrc = 0.0;         // global rates of the step [m3/s]

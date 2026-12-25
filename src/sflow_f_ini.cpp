@@ -262,7 +262,10 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
 
     //roughness ini
     SLICELOOP4
+    {
     b->ks(i,j) = p->B50;
+    b->cl(i,j) = 0.0;
+    }
     
     // a roughness without bed friction (A 218 0): B 50 then acts only in the turbulence models and the sediment
     if(p->mpirank==0 && p->A218==0 && p->B50!=0.0001)
