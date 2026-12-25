@@ -93,7 +93,7 @@ string driver::ckpt_unsupported()
         if(p->L10>0) return "NHFLOW Lagrangian particles are not in the checkpoints yet";
         if(p->Z30>0) return "FEM structures are not in the checkpoints yet";
         if(p->A750>0) return "SEASTATE is not in the checkpoints yet";
-        if(p->X330>0 || d->wall!=nullptr) return "membranes are not in the checkpoints yet";
+        if(p->X330>0 || (d!=nullptr && d->wall!=nullptr)) return "membranes are not in the checkpoints yet";
     }
     return "";
 }
