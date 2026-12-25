@@ -1211,26 +1211,68 @@ void lagoon_bodies::write_body_attributes(int number, const body &b) const
     std::ostringstream j;
     j.precision(17);
     j << "{\"zarr_format\": 3, \"node_type\": \"group\", \"attributes\": {\"lagoon\": {"
-      << "\"rigid\": true, \"vertices\": " << b.points << ", \"fields\": {}, \"max_error\": "
-      << b.max_error << "}}}";
+      << "\"rigid\": " << (b.rigid ? "true" : "false") << ", \"vertices\": " << b.points << ", \"fields\": {}";
+    if(b.rigid)
+        j << ", \"max_error\": " << b.max_error;
+    j << "}}}";
     write_file(dir + "/body_" + std::to_string(number) + "/zarr.json", j.str());
 }
 
 void lagoon_bodies::write_motion(int number, const body &b, const char *name, int width) const
 {
-    const std::vector<double> &values = width==3 ? b.translation : b.rotation;
-    const long long rows = b.rows;
-    const long long chunk = 4096;
-    const long long first = (rows-1)/chunk*chunk;  // the chunk of the newest row, written again
-    std::vector<double> part(size_t(chunk)*width, std::numeric_limits<double>::quiet_NaN());
-    for(long long r=first; r<rows; ++r)
-        for(int c=0; c<width; ++c)
-            part[size_t(r-first)*width + c] = values[size_t(r)*width + c];
-    const std::string adir = dir + "/body_" + std::to_string(number) + "/" + name;
-    make_dirs(adir + "/c/" + std::to_string(first/chunk));
-    write_file(adir + "/c/" + std::to_string(first/chunk) + "/0", shuffled_gzip(part.data(), part.size(), 8, gzip_level));
-    write_array_meta(adir, "float64", 8, {rows, width}, {chunk, width}, "\"NaN\"",
-                     {"time", width==3 ? "xyz" : "wxyz"}, width==3 ? "\"units\": \"m\"" : "", gzip_level);
+    write_rows_of(dir + "/body_" + std::to_string(number) + "/" + name, width==3 ? b.translation : b.rotation, width,
+                  width==3 ? "\"units\": \"m\"" : "", gzip_level);
+}
+
+// a body that is not rigid: its vertices of one output, a chunk of their own (SPEC 9)
+void lagoon_bodies::write_vertices(int number, long long row, const std::vector<float> &vertices) const
+{
+    const std::string vdir = dir + "/body_" + std::to_string(number) + "/vertices";
+    make_dirs(vdir + "/c/" + std::to_string(row) + "/0");
+    write_file(vdir + "/c/" + std::to_string(row) + "/0/0", shuffled_gzip(vertices.data(), vertices.size(), 4, gzip_level));
+    const long long points = (long long)(vertices.size()/3);
+    write_array_meta(vdir, "float32", 4, {row+1, points, 3}, {1, std::max(points,1LL), 3}, "\"NaN\"",
+                     {"time", "vertex", "xyz"}, "\"units\": \"m\"", gzip_level);
+}
+
+// the first output at which a body's vertices are not where its motion puts them (a wave maker's flaps, a body that
+// bends): from now on its vertices per output, those of the outputs before from the mesh and the motion stored so far
+void lagoon_bodies::loosen(int number, body &b, const double *x0)
+{
+    const std::string bdir = dir + "/body_" + std::to_string(number);
+    make_dirs(bdir + "/vertices");
+    std::remove((bdir + "/vertices/c/0/0").c_str());   // the mesh of the rigid body
+    b.rigid = false;
+    std::vector<float> vertices(size_t(b.points)*3);
+    for(long long r=0; r<b.rows; ++r)
+    {
+        double M[9];
+        matrix(&b.rotation[size_t(r)*4], M);
+        const double *c = &b.translation[size_t(r)*3];
+        for(int i=0; i<b.points; ++i)
+            for(int d=0; d<3; ++d)
+                vertices[size_t(i)*3+d] = float(M[3*d]*double(float(x0[3*i])) + M[3*d+1]*double(float(x0[3*i+1]))
+                                                + M[3*d+2]*double(float(x0[3*i+2])) + c[d]);
+        write_vertices(number, r, vertices);
+    }
+    for(const char *name : {"translation", "rotation"})    // not a rigid body's any more
+    {
+        for(long long k=0; k<=b.rows/4096; ++k)
+            std::remove((bdir + "/" + name + "/c/" + std::to_string(k) + "/0").c_str());
+        std::remove((bdir + "/" + name + "/zarr.json").c_str());
+    }
+    b.translation.clear();
+    b.rotation.clear();
+    write_body_attributes(number, b);
+}
+
+void lagoon_bodies::matrix(const double q[4], double M[9])
+{
+    const double w=q[0], x=q[1], y=q[2], z=q[3];
+    const double m[9] = {1-2*(y*y+z*z), 2*(x*y-w*z),   2*(x*z+w*y),
+                         2*(x*y+w*z),   1-2*(x*x+z*z), 2*(y*z-w*x),
+                         2*(x*z-w*y),   2*(y*z+w*x),   1-2*(x*x+y*y)};
+    std::copy(m, m+9, M);
 }
 
 bool lagoon_bodies::output(int number, int points, const double *x0, const double *x, const double R[9],
@@ -1275,41 +1317,50 @@ bool lagoon_bodies::output(int number, int points, const double *x0, const doubl
         // the motion as stored, and how far it puts each vertex from where it is
         double q[4];
         quaternion(R, q);
-        const double w=q[0], qx=q[1], qy=q[2], qz=q[3];
-        const double M[9] = {1-2*(qy*qy+qz*qz), 2*(qx*qy-w*qz),   2*(qx*qz+w*qy),
-                             2*(qx*qy+w*qz),   1-2*(qx*qx+qz*qz), 2*(qy*qz-w*qx),
-                             2*(qx*qz-w*qy),   2*(qy*qz+w*qx),   1-2*(qx*qx+qy*qy)};
-        double largest = 1.0, error = 0.0;
-        for(int i=0; i<points; ++i)
+        double M[9];
+        matrix(q, M);
+        double error = 0.0;
+        if(b.rigid)
         {
-            const double v0=float(x0[3*i]), v1=float(x0[3*i+1]), v2=float(x0[3*i+2]);
-            for(int r=0; r<3; ++r)
+            double largest = 1.0;
+            for(int i=0; i<points; ++i)
             {
-                const float moved = float(M[3*r]*v0 + M[3*r+1]*v1 + M[3*r+2]*v2 + c[r]);
-                const float there = float(x[3*i+r]);
-                error = std::max(error, double(std::fabs(moved - there)));
-                largest = std::max(largest, double(std::fabs(there)));
+                const double v0=float(x0[3*i]), v1=float(x0[3*i+1]), v2=float(x0[3*i+2]);
+                for(int r=0; r<3; ++r)
+                {
+                    const float moved = float(M[3*r]*v0 + M[3*r+1]*v1 + M[3*r+2]*v2 + c[r]);
+                    const float there = float(x[3*i+r]);
+                    error = std::max(error, double(std::fabs(moved - there)));
+                    largest = std::max(largest, double(std::fabs(there)));
+                }
+            }
+            const float big = float(largest);
+            const double tolerance = 4.0*double(std::nextafter(big, 2.0f*big) - big);
+            if(!(error <= tolerance))
+            {
+                std::cout<<"LAGOON: body "<<number<<" is "<<error<<" m off its rigid motion at output "<<step
+                         <<": its vertices go into the LAGOON store with every output"<<std::endl;
+                loosen(number, b, x0);
             }
         }
-        const float big = float(largest);
-        const double tolerance = 4.0*double(std::nextafter(big, 2.0f*big) - big);
-        if(!(error <= tolerance))
-        {
-            std::cout<<"LAGOON: body "<<number<<" is "<<error<<" m off its rigid motion at output "<<step
-                     <<"; no more bodies in the LAGOON store (the VTP files are written)"<<std::endl;
-            ok = false;
-            return false;
-        }
 
-        b.translation.insert(b.translation.end(), c, c+3);
-        b.rotation.insert(b.rotation.end(), q, q+4);
-        ++b.rows;
-        write_motion(number, b, "translation", 3);
-        write_motion(number, b, "rotation", 4);
-        if(error > b.max_error || b.rows==1)
+        if(b.rigid)
         {
-            b.max_error = std::max(b.max_error, error);
-            write_body_attributes(number, b);
+            b.translation.insert(b.translation.end(), c, c+3);
+            b.rotation.insert(b.rotation.end(), q, q+4);
+            ++b.rows;
+            write_motion(number, b, "translation", 3);
+            write_motion(number, b, "rotation", 4);
+            if(error > b.max_error || b.rows==1)
+            {
+                b.max_error = std::max(b.max_error, error);
+                write_body_attributes(number, b);
+            }
+        }
+        else
+        {
+            write_vertices(number, b.rows, std::vector<float>(x, x + 3*size_t(points)));
+            ++b.rows;
         }
         if(!b.listed)
         {

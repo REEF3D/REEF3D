@@ -197,9 +197,11 @@ public:
 
     // one output of one body: points vertices (3 per triangle, as REEF3D keeps them),
     // x0 and x as xyz of each point, R (row major) and c as REEF3D moved them.
-    // False when the body is not in the store (the vertices are not where the motion
-    // puts them, or the store cannot be written): its VTP file is needed then; from
-    // then on no body is written to the store.
+    // A body whose vertices are once not where the motion puts them (the flaps of a wave
+    // maker) is not rigid: its vertices are stored per output, from the first output on.
+    // False when the body is not in the store (another mesh than before, or the store
+    // cannot be written): its VTP file is needed then; from then on no body is written
+    // to the store.
     bool output(int body, int points, const double *x0, const double *x, const double R[9],
                 const double c[3], double time, long long step);
 
@@ -207,6 +209,8 @@ public:
 
     // the unit quaternion (w, x, y, z), w >= 0, of a rotation matrix (row major)
     static void quaternion(const double R[9], double q[4]);
+    // the rotation matrix (row major) of a unit quaternion
+    static void matrix(const double q[4], double M[9]);
 
 private:
     struct body
@@ -215,6 +219,7 @@ private:
         long long rows = 0;
         std::vector<double> translation, rotation;  // 3 and 4 per output
         bool listed = false;
+        bool rigid = true;                          // false: its vertices per output
         double max_error = 0.0;
     };
     std::string path, solver, key, source, run_json, dir;
@@ -229,6 +234,8 @@ private:
     void write_set_attributes() const;
     void write_body_attributes(int number, const body &b) const;
     void write_motion(int number, const body &b, const char *name, int width) const;
+    void write_vertices(int number, long long row, const std::vector<float> &vertices) const;
+    void loosen(int number, body &b, const double *x0);
 };
 
 // Growing arrays of a store (LAGOON SPEC.md sections 10 and 11): rows appended at the
