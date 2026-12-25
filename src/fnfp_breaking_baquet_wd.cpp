@@ -20,8 +20,8 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include<cstdlib>
 #include"fnpf_breaking.h"
+#include"fnpf_timestep.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -119,17 +119,14 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     }
 
     // A 310 5: a cell also breaks where the surface stands higher than gamma times the still-water depth,
-    // eta > gamma h, gamma 0.36. The criterion above needs the front of the bore; at the step of N 48 1 (the phase
-    // error N 55 of the peak period) the harmonics that form the front are not resolved in time, nothing breaks
-    // and the wave height on a shelf stays 15 to 45 % above that of RK3. This criterion needs no front. gamma is a
-    // calibration against RK3 at N 55 1.5, not a model of the breaker: shoal of 02_breaking, the wave heights
-    // behind the shelf edge -12 to -5 % with 0.32 and -1 to +11 % with 0.40 (FNPF_device validation 23). A smaller
-    // N 55 takes out more (0.32 at N 55 0.5: 9 % lower). It never acts in deep water.
-    // The environment variable REEF3D_FNPF_THETA_GAMMA sets another gamma, 0 switches the criterion off.
+    // eta > gamma h, gamma 0.40 at the default step (fnpf_timestep::theta_gamma). The criterion above needs the front of
+    // the bore; at the step of N 48 1 (the phase error N 55 of the peak period) the harmonics that form the front are
+    // not resolved in time, nothing breaks and the wave height on a shelf stays 15 to 45 % above that of RK3. This
+    // criterion needs no front. It never acts in deep water.
     {
-    static const double theta_gamma = getenv("REEF3D_FNPF_THETA_GAMMA") ? atof(getenv("REEF3D_FNPF_THETA_GAMMA")) : 0.36;
+    const double theta_gamma = p->A310==5 ? fnpf_timestep::theta_gamma(p) : 0.0;
 
-    if(theta_gamma>0.0 && p->A310==5)
+    if(theta_gamma>0.0)
     SLICELOOP4
     if(p->wet[IJ]==1)
     {

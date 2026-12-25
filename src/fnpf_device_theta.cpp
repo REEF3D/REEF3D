@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"fnpf_device.h"
 #include"fnpf_device_kernels.h"
+#include"fnpf_timestep.h"
 #include"reefmg_device.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -36,14 +37,6 @@ Architect: Hans Bihs
 //
 // The slices: FA_E0, FA_F0 eta and Fifsf of the time level; FA_EN en; FA_E1, FA_F1 the predicted state erk1, frk1;
 // FA_E2 erk2, FA_F2 fnew; FA_FZ w^n at the start of the step, wnew after a solve; FA_KE, FA_KF the tendencies.
-
-// gamma of the breaking by eta > gamma h (fnfp_breaking_baquet_wd)
-static double fnpf_theta_gamma()
-{
-    static const double g = getenv("REEF3D_FNPF_THETA_GAMMA") ? atof(getenv("REEF3D_FNPF_THETA_GAMMA")) : 0.36;
-
-    return g;
-}
 
 // the damping of eta and Fifsf with the viscosity of the last breaking call, over the step, then their ghost cells
 // and fsfdisc (the start of fnpf_theta::step)
@@ -199,7 +192,7 @@ void fnpf_device::th_break(lexer *p)
     if(!brk)
     return;
 
-    th_gamma = fnpf_theta_gamma();
+    th_gamma = fnpf_timestep::theta_gamma(p);
     breaking(p,0,FA_E0);
     th_gamma = 0.0;
 }
