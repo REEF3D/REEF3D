@@ -49,7 +49,7 @@ reinitopo_RK3::reinitopo_RK3(lexer* p, const char *name) : f(p),frk1(p),frk2(p),
 
 	gcval_initopo=150;
 	
-	prdisc = new reinidisc_f(p,true);
+	prdisc = new reinidisc_f(p,true,1.0e-6);
 
     time_preproc(p);    
 }

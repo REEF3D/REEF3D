@@ -239,6 +239,18 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         return p->topoforcing>0 && (p->solidread==0 || phis>=phit);
     };
     
+    // the normal of the surface at face d (0 u, 1 v, 2 w) of cell (i,j,k): the mean of the gradients of the
+    // two cells of the face, as X 14 2 for the 6DOF bodies. The gradient of cell (i,j,k) alone lies half a
+    // cell off the face: the two sides of a symmetric structure were forced with different weights
+    auto sf_face_normal = [&](field &ls, int d, double &nx, double &ny, double &nz)
+    {
+        const int ii = i + (d==0), jj = j + (d==1), kk = k + (d==2);
+
+        nx = -0.5*((ls(i+1,j,k) - ls(i-1,j,k))/(2.0*p->DXN[IP]) + (ls(ii+1,jj,kk) - ls(ii-1,jj,kk))/(2.0*p->DXN[ii+marge]));
+        ny = -0.5*((ls(i,j+1,k) - ls(i,j-1,k))/(2.0*p->DYN[JP]) + (ls(ii,jj+1,kk) - ls(ii,jj-1,kk))/(2.0*p->DYN[jj+marge]));
+        nz = -0.5*((ls(i,j,k+1) - ls(i,j,k-1))/(2.0*p->DZN[KP]) + (ls(ii,jj,kk+1) - ls(ii,jj,kk-1))/(2.0*p->DZN[kk+marge]));
+    };
+
     // D 1 2: the static solids and the bed are walls of the pressure projection with the open
     // fractions of the cell faces (solid_aperture.h) instead of the direct forcing: no force here.
     // A closed face has the velocity 0 (pjm_corr::rhs) and is a wall for the diffusion and the wall
@@ -319,16 +331,12 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
 		// Normal vectors calculation 
         if(sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i+1,j,k)), 0.5*(a->topo(i,j,k) + a->topo(i+1,j,k))))
         {
-		nx = -(a->topo(i+1,j,k) - a->topo(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->topo(i,j+1,k) - a->topo(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->topo(i,j,k+1) - a->topo(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->topo,0,nx,ny,nz);
         }
         
         if(!sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i+1,j,k)), 0.5*(a->topo(i,j,k) + a->topo(i+1,j,k))))
         {
-		nx = -(a->solid(i+1,j,k) - a->solid(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->solid(i,j+1,k) - a->solid(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->solid(i,j,k+1) - a->solid(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->solid,0,nx,ny,nz);
         }
 
 		norm = sqrt(nx*nx + ny*ny + nz*nz);
@@ -369,16 +377,12 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
 		// Normal vectors calculation 
 		if(sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i,j+1,k)), 0.5*(a->topo(i,j,k) + a->topo(i,j+1,k))))
         {
-		nx = -(a->topo(i+1,j,k) - a->topo(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->topo(i,j+1,k) - a->topo(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->topo(i,j,k+1) - a->topo(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->topo,1,nx,ny,nz);
         }
         
         if(!sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i,j+1,k)), 0.5*(a->topo(i,j,k) + a->topo(i,j+1,k))))
         {
-		nx = -(a->solid(i+1,j,k) - a->solid(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->solid(i,j+1,k) - a->solid(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->solid(i,j,k+1) - a->solid(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->solid,1,nx,ny,nz);
         }
 
 		norm = sqrt(nx*nx + ny*ny + nz*nz);
@@ -420,16 +424,12 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
 		// Normal vectors calculation 
 		if(sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i,j,k+1)), 0.5*(a->topo(i,j,k) + a->topo(i,j,k+1))))
         {
-		nx = -(a->topo(i+1,j,k) - a->topo(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->topo(i,j+1,k) - a->topo(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->topo(i,j,k+1) - a->topo(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->topo,2,nx,ny,nz);
         }
         
         if(!sf_topo_normal(0.5*(a->solid(i,j,k) + a->solid(i,j,k+1)), 0.5*(a->topo(i,j,k) + a->topo(i,j,k+1))))
         {
-		nx = -(a->solid(i+1,j,k) - a->solid(i-1,j,k))/(2.0*p->DXN[IP]);
-		ny = -(a->solid(i,j+1,k) - a->solid(i,j-1,k))/(2.0*p->DYN[JP]);
-		nz = -(a->solid(i,j,k+1) - a->solid(i,j,k-1))/(2.0*p->DZN[KP]);
+		sf_face_normal(a->solid,2,nx,ny,nz);
         }
 
 		norm = sqrt(nx*nx + ny*ny + nz*nz);

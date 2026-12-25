@@ -1929,7 +1929,8 @@ double cfd_amr::forced_share(int g, const int *c, int d)
     return forcing_share_face(q,f,i0,j0,k0,d);
     const int i1 = i0+e[0], j1 = j0+e[1], k1 = k0+e[2];
 
-    // |n_d| of the level set ls at cell c (central differences, as the forcing)
+    // |n_d| of the level set ls at cell c (central differences, as the forcing of the bodies, X 14 1; the
+    // solids and the bed: the mean of the two cells of the face, forcing_absn)
     auto normal_d = [&](field &ls) -> double
     {
         const double nx = (ls(i0+1,j0,k0) - ls(i0-1,j0,k0))/(2.0*q->DXN[i0+marge]);
@@ -1961,7 +1962,7 @@ double cfd_amr::forced_share(int g, const int *c, int d)
         if(q->B21==1 && ph>=0.0)
         {
             const bool topo_normal = q->topoforcing>0 && (q->solidread==0 || phs>=pht);
-            Hs *= normal_d(topo_normal ? (field&)f->topo : (field&)f->solid);
+            Hs *= forcing_absn(q,topo_normal ? (field&)f->topo : (field&)f->solid,i0,j0,k0,d,true);
         }
         H += Hs;
     }
