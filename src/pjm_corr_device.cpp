@@ -683,12 +683,10 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
 
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
 
+    // held velocities stay held, corrected: the caller relaxes them there if it can and brings them to
+    // the host (momentum_rk::amr_project_after)
     if(abs)
     {
-    for(int c=0; c<3; ++c)
-    hd->held_read(c);
-
-    hd->held_done();
     hd = nullptr;
     abs = false;
     }

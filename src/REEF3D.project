@@ -3850,6 +3850,7 @@
           <File Name="iowave_util.cpp"/>
           <File Name="iowave_relax_functions.cpp"/>
           <File Name="iowave_relax.cpp"/>
+          <File Name="iowave_relax_device.cpp"/>
           <File Name="iowave_pressure.cpp"/>
           <File Name="iowave_precalc_relax.cpp"/>
           <File Name="iowave_precalc_ini.cpp"/>

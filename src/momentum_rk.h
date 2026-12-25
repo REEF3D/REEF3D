@@ -248,6 +248,8 @@ private:
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
     bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
+    double apt[5] = {};     // REEF3D_CFD_DEVICE_TIME=1: the parts of amr_project_after
+    long apn = 0;
     bool gdev = false;      // N 60: rhs() may leave gravity and W 29 to the predictor kernel (no sources in rhsvec, Fext)
     bool gleft = false;     // rhs() left them out of F of this component
 

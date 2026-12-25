@@ -111,14 +111,16 @@ public:
     // the device, nothing forces: momentum_rk::amr_momentum). While hold is on, a solve leaves its solution on
     // the device: the host gets it in the cells next to ghost cells only (what its ghost cell routines read)
     // and sets the ghost cells; everywhere else its field is not current. With the three solutions held,
-    // the projection (pjm_corr_device) sends the ghost cells of the host (held_ghost), works on the arrays
-    // (held_at: from the start of the device of the rank), and reads the corrected velocities (held_read).
+    // the projection (pjm_corr_device) sends the ghost cells of the host (held_ghost) and works on the arrays
+    // (held_at: from the start of the device of the rank); they stay held, corrected, for the relaxation zones
+    // (ioflow::vel_relax_device), and momentum_rk::amr_project_after brings them to the host.
     // flush() brings what is held to the host and ends it; flush_held() does so for whoever holds.
     void hold(bool on) {holdon = on;}
     bool held(const double *u, const double *v, const double *w) const
     {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hfld[0]==u && hfld[1]==v && hfld[2]==w;}
     cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
     long held_at(int c) const {return dev->view_base() + hoff[c];}
+    long mask_gen() const {return maskgen;}   // counts the changes of the loops (their cells, lists and bytes)
     void held_ghost(int c);
     void held_read(int c);
     void held_done();
@@ -177,6 +179,7 @@ private:
     long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
+    long maskgen = 0;
     bool holdon = false;
     long hoff[3] = {-1,-1,-1};             // the held solution of a component in the block of this scheme, -1: none
     double *hfld[3] = {nullptr,nullptr,nullptr};   // the field of the host it belongs to

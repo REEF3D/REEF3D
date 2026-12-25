@@ -394,6 +394,7 @@ void idiff2_FS_device::refresh(lexer *p, int c)
     {
     sfl[c].assign(fl,fl+ncell);
     sdf[c].assign(DF,DF+ncell);
+    ++maskgen;
 
     masks(p,c);
 

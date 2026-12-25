@@ -1981,14 +1981,57 @@ void momentum_rk::amr_projection(lexer *p, fdm *a, ghostcell *pgc, int s)
 // after the pressure correction: relaxation zones and the ghost cells of the velocities
 void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w)
 {
+    // REEF3D_CFD_DEVICE_TIME=1: line 'N 60 time after the projection'
+    const bool tm = cfd_device_clock::on();
+    double tl = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); apt[q]+=t-tl; tl=t;}};
+
+    // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
+    // zones on the device too where the flow has them as a kernel, then to the host
+    bool relaxed = false;
+
+    if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+    {
+    relaxed = pflow->vel_relax_device(p,a,pgc,hd);
+    lap(0);
+    hd->flush();
+    lap(1);
+    }
+
+    else
+    idiff2_FS_device::flush_held();
+
+    if(!relaxed)
+    {
 	pflow->u_relax(p,a,pgc,u);
 	pflow->v_relax(p,a,pgc,v);
 	pflow->w_relax(p,a,pgc,w);
+    }
+    lap(2);
+
 	pflow->p_relax(p,a,pgc,a->press);
+    lap(3);
 
 	pgc->start1(p,u,gcval_u);
 	pgc->start2(p,v,gcval_v);
 	pgc->start3(p,w,gcval_w);
+    lap(4);
+
+    if(tm)
+    {
+        ++apn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double s = double(apn);
+            cout<<"N 60 time after the projection: per step relaxation on the device "<<apt[0]/s<<" + read of the velocities "<<apt[1]/s
+                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s<<" s"<<endl;
+
+            for(int q=0; q<5; ++q)
+            apt[q] = 0.0;
+            apn = 0;
+        }
+    }
 
     // PIC single phase (F 81 1): the faces in the air from the water
     if(ppic!=nullptr && ppic->singlephase())

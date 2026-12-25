@@ -89,6 +89,7 @@ public:
     void v_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void w_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void p_relax(lexer*,fdm*,ghostcell*,field&) override final;
+    bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) override final;   // iowave_relax_device.cpp
 	void phi_relax(lexer*,ghostcell*,field&) override final;
     void vof_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void turb_relax(lexer*,fdm*,ghostcell*,field&) override final;
@@ -448,6 +449,7 @@ private:
     // generation or beach zone, in ILOOP / JLOOP order, so the count sequence is unchanged
     std::vector<int> zc_i, zc_j;
     bool zc_built=false;
+    struct iowave_relax_dev *rdv=nullptr;   // the relaxation of held velocities on the device (iowave_relax_device.cpp)
     void zonecol_build(lexer*);
     void cfd_genzone_build(lexer*,ghostcell*);
     

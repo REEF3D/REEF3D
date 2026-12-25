@@ -108,6 +108,14 @@ Architect: Hans Bihs
 //    cfk_pvel     one cell: p += pcorr, and the correction of the three velocities of the cell,
 //                 u -= alpha dt (pcorr(i+1) - pcorr)/(DXP rho_face)
 //
+//  The relaxation zones of the waves after the projection (iowave::u_relax, v_relax, w_relax;
+//  iowave_relax_device.cpp):
+//    cfk_vrelax   one cell of the loop of component ipol: the byte of the cell at bM says zone (bit 0 the wave
+//                 generation, bit 1 the numerical beach), aPG and aPGR hold the relaxation factors of the
+//                 columns (slices), aF the velocity of the wave theory in the cells of the generation zone,
+//                 aPHI the level set; q0 psi, q1 epsi of the smoothed step, q2 the ramp, q3 W 50 (pgr 1:
+//                 the air of the generation zone of u), q4 Ui (first 1: B 97 1, the beach relaxes u to it)
+//
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
 //  centred variable (godunov::pos, godunov::width): entry idx + mg holds
@@ -188,6 +196,7 @@ struct cfk_par
     int pgr, aPG, aPGR;
     int rP, rD, rF, rU, rA, rsk, rsi, rhh;
     sfr gacc;
+    sfr q0, q1, q2, q3, q4;
 };
 
 struct cfk_pair
@@ -1193,12 +1202,67 @@ CFK_INL void cfk_pvel(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     F[P.aW + q] = F[P.aW + q] - P.dtu*(pe-pc)/(F[P.aP2 + k+P.mg]*cfk_pfr(P,F,i,j,k,0,0,1));
     }
 }
+
+CFK_INL void cfk_vrelax(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int q = cfk_q(P,i,j,k);
+    const int m = B[P.bM + q];
+
+    if(m==0)
+    return;
+
+    int sd = 1;
+
+    if(P.ipol==1)
+    sd = P.si;
+
+    if(P.ipol==2)
+    sd = P.sj;
+
+    const int ij = (i-P.imin)*P.jmax + (j-P.jmin);
+    const sfr ph = P.hlf*(F[P.aPHI + q] + F[P.aPHI + q + sd]);
+
+    sfr H = 1;
+
+    if(ph<-P.q1)
+    H = 0;
+
+    if(ph>=-P.q1 && ph<-P.q0)
+    H = P.hlf*(1 + ph/P.q1 + P.ipi*cfk_sin((P.pi*ph)/P.q1));
+
+    sfr u = F[P.aU + q];
+
+    if((m&1)==1)
+    {
+    const sfr rw = F[P.aPG + ij];
+
+    u = (1-rw)*P.q2*F[P.aF + q]*H + rw*H*u + (1-H)*u;
+
+    if(P.pgr==1)
+    u = u + ((1-rw)*P.q2*P.q3*(1-H) + rw*(1-H)*P.q3);
+    }
+
+    if((m&2)==2)
+    {
+    const sfr rn = F[P.aPGR + ij];
+
+    if(P.first==1)
+    u = rn*u + (1-rn)*P.q2*P.q4*H;
+    else
+    u = rn*u;
+    }
+
+    F[P.aU + q] = u;
+}
 )
 
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1233,6 +1297,7 @@ struct cfd_host_par
     int pgr=0, aPG=0, aPGR=0;
     int rP=0, rD=0, rF=0, rU=0, rA=0, rsk=0, rsi=0, rhh=0;
     double gacc=0.0;
+    double q0=0.0, q1=0.0, q2=0.0, q3=0.0, q4=0.0;     // numbers of one kernel (cfk_vrelax)
     double hdt=0.0, vn56=0.0;
     double psirho=0.0, f45=0.0, w1=0.0, w3=0.0, pi=0.0, dtu=0.0, rmin=0.0;
 };
@@ -1264,6 +1329,7 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
     Q.aX0=H.aX0; Q.aXI=H.aXI; Q.aYO=H.aYO; Q.aVI=H.aVI; Q.aED=H.aED; Q.bM=H.bM;
     Q.aN0=H.aN0; Q.aN1=H.aN1; Q.aN2=H.aN2; Q.aP0=H.aP0; Q.aP1=H.aP1; Q.aP2=H.aP2;
     Q.rdt=REAL(H.rdt); Q.dapp=H.dapp; Q.gacc=REAL(H.gacc);
+    Q.q0=REAL(H.q0); Q.q1=REAL(H.q1); Q.q2=REAL(H.q2); Q.q3=REAL(H.q3); Q.q4=REAL(H.q4);
     Q.pgr=H.pgr; Q.aPG=H.aPG; Q.aPGR=H.aPGR;
     Q.rP=H.rP; Q.rD=H.rD; Q.rF=H.rF; Q.rU=H.rU; Q.rA=H.rA; Q.rsk=H.rsk; Q.rsi=H.rsi; Q.rhh=H.rhh;
 }
@@ -1294,6 +1360,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_mpred:  for(long g=g0;g<g1;++g) cfk_mpred(P,int(g),F,B); break;                 \
     case CFK_prow:   for(long g=g0;g<g1;++g) cfk_prow(P,int(g),F,B); break;                  \
     case CFK_pvel:   for(long g=g0;g<g1;++g) cfk_pvel(P,int(g),F,B); break;                  \
+    case CFK_vrelax: for(long g=g0;g<g1;++g) cfk_vrelax(P,int(g),F,B); break;                \
     default: break;                                                                          \
     }                                                                                        \
 }
