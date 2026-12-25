@@ -319,7 +319,7 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             at = fs*p.rho*A*ll*p.Cat;
             // vortex-induced vibration: the cross-flow lift at the inner nodes
             if(viv && side == 0.0)
-                F += viv_lift(L, o + node, vx, q, vrn, fs*ll, upd);
+                F += p.viv_coupled ? viv_coupled(L, o + node, vx, q, vrn, fs*ll, upd) : viv_lift(L, o + node, vx, q, vrn, fs*ll, upd);
         }
         // seabed: penalty and damping normal to it, friction (seabed_friction); a surface or the fluid's bed:
         // along its normal n, the penetration (zb - z) n_z, the friction in its tangent plane

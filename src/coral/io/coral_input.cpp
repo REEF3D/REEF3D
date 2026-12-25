@@ -897,6 +897,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         p.MBR = it.get("MBR", p.MBR);
         if(p.MBR < 0.0) it.fail("MBR (smallest allowed bending radius) must be > 0");
         if(it.has("BA_slack")) p.BA_slack = true;
+        // viv coupled: the coupled cross-flow and in-line model with its own coefficients, over which those given go
+        if(it.has("viv"))
+        {
+            if(it.word("viv") != "coupled") it.fail("viv coupled (the coupled cross-flow and in-line model; the cross-flow model of MoorDyn: Cl alone)");
+            p.set_viv_coupled();
+        }
+        p.Cl_il = it.get("Cl_il", p.Cl_il);
+        if(p.Cl_il < 0.0 || (it.has("Cl_il") && !p.viv_coupled)) it.fail("Cl_il >= 0, with viv coupled");
         p.Cl = it.get("Cl", p.Cl); p.cF = it.get("cF", p.cF); p.dF = it.get("dF", p.dF);
         p.viv_tau = it.get("viv_tau", p.viv_tau);
         if(p.Cl < 0.0 || (p.Cl > 0.0 && !(p.cF > 0.0)) || p.dF < 0.0 || p.viv_tau == 0.0)
@@ -1110,13 +1118,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         try {sys.set_current_profile(z, u);}
         catch(const std::exception &x) {it.fail(x.what());}
     };
-    // outputs <flags>: node positions (p), segment tensions (t) and curvatures (c) of the dynamic line
+    // outputs <flags>: node positions (p), segment tensions (t), curvatures (c) and VIV amplitudes (v) of the dynamic line
     auto line_outputs = [&](const item &it, mooring_system &sys, int k0, int k1)
     {
         if(!it.has("outputs"))
             return;
         const std::string f = it.word("outputs");
-        if(f.find_first_not_of("ptc") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions) and c (curvatures)");
+        if(f.find_first_not_of("ptcv") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures) and v (VIV amplitudes)");
         for(int k=k0; k<=k1; ++k) sys.set_line_outputs(k, f);
     };
     auto build_group = [&](moor_group &g)

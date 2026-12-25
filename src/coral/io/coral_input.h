@@ -378,7 +378,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz, _P; coral/hydro/coral_body_drag.h)
 //   line_type <name> d <d> mass <m/L> (EA <EA> | EA_curve <file>) [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>]
 //        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [MBR <R>] [BA_slack]
-//        [Cl <Cl>] [cF <cF>] [dF <dF>] [viv_tau <t>]
+//        [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>] [Cl_il <Cl>] [viv_tau <t>]
 //        (properties of mooring lines for 'type' and 'section'; EA_curve: nonlinear elasticity of the dynamic line,
 //        a file of 'strain tension' per line (strains increasing from >= 0, '#' comments), linear in between and
 //        beyond the last point with its slope (MoorDyn's stress-strain table, which holds the last tension there);
@@ -387,12 +387,12 @@ Architect: Hans Bihs
 //   mooring <name> <quasi_static|dynamic> a <body> <x y z> | a <point>  b <body> <x y z> | b <point>
 //        (L <L> d <d> mass <m/L> EA <EA> | type <line type> L <L> | section <line type> <L> <nseg> [section ...])
 //        [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>] [kb <k>] [cb <c>] [mu <mu>]
-//        [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [BA_slack] [Cl <Cl>] [cF <cF>] [dF <dF>]
-//        [viv_tau <t>] (over those of the type)
+//        [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [BA_slack] [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>]
+//        [Cl_il <Cl>] [viv_tau <t>] (over those of the type)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
 //        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...]
-//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c>] [pretension <T> [pretension_end <a|b>]]
+//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c v>] [pretension <T> [pretension_end <a|b>]]
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -405,7 +405,9 @@ Architect: Hans Bihs
 //        'current' (MoorDyn's steady current profile); the lines of a mooring system take that of its first line;
 //        outputs: channels of the dynamic line at its nodes, p the node positions <name>_n<i>_x .. _z (i = 0 .. nseg,
 //        from end a), t the segment tensions with the axial damping <name>_T<j> (j = 0 .. nseg-1), c the
-//        curvatures [1/m] at the nodes <name>_c<i>, the largest <name>_cmax and its place <name>_cs (arc length from a))
+//        curvatures [1/m] at the nodes <name>_c<i>, the largest <name>_cmax and its place <name>_cs (arc length from a),
+//        v (viv coupled) the amplitudes of the vibration over d at the nodes, across the flow <name>_ay<i> and along it
+//        <name>_ax<i>, and the largest <name>_ay, <name>_ax)
 //        (sections: a line of several properties in order from a to b, e.g. chain-wire-chain: lines <name>.1 ..
 //        <name>.n joined at points <name>.p1 .. (no mass or volume of their own), started on the catenary of the
 //        whole line; dynamic lines only; failure: the line lets go of its end at break_time or when the tension of an
@@ -444,6 +446,11 @@ Architect: Hans Bihs
 //        frequencies (cF +- dF) |v| / d (defaults cF 0.18, dF 0.08); viv_tau: the time over which the rms of the
 //        cross-flow velocity and acceleration are taken (default five local shedding periods; MoorDyn: 500 dtM);
 //        in-line VIV is left out (as MoorDyn), the static start and settling have none;
+//        viv coupled: the vibration across and along the flow instead (recommended for cables and risers; with its own
+//        coefficients Cl 1.15, cF 0.19, dF 0.07, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
+//        coral_mooring_viv.cpp): the lift grows with the amplitude, a force along the flow at twice the shedding, the
+//        Strouhal number from the local Reynolds number, the drag of the vibrating line; about ten segments per half
+//        wave of the highest mode across the flow (twice as high along it);
 //        channels <name>_Fa_x .. _Fb_z (forces on the bodies), _Tmax, _Ta, _Tb (end segment tensions, negative
 //        for a segment that pushes with BA_slack); the quasi-static line has a seabed portion
 //        with friction CB only at a ground end on the seabed, else it hangs free between its ends; the names of lines and other loads must not be keywords of the line, e.g. not "d" or "L"; the

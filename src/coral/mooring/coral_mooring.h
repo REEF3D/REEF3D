@@ -38,7 +38,8 @@ Architect: Hans Bihs
 // into the line), waves and current (uniform and a profile over the height), seabed contact (penalty kb [Pa/m],
 // damping cb [Pa s/m], Coulomb friction mu across and mu_axial along the line with the regularization
 // velocity v_eps, or stick-slip), optionally cross-flow vortex-induced vibration (mooring_props::Cl: the lift of
-// Thorsen's synchronization model at the inner nodes, its shedding phases advanced with the nodes, as MoorDyn v2).
+// Thorsen's synchronization model at the inner nodes, its shedding phases advanced with the nodes, as MoorDyn v2;
+// or coupled across and along the flow, viv_coupled), bending (EI; cables: coral_mooring_cable.cpp).
 // The inner nodes are advanced with an explicit Runge-Kutta scheme (RK4) and sub-steps inside the step of the
 // multibody system, the end points moving on cubic Hermite curves from the converged to the trial positions and velocities of the
 // attachment points; eval() integrates from the converged line state (cached per trial state), commit()
@@ -124,6 +125,13 @@ namespace coral
         // the shedding at the node, d / (cF |v|) each), so the shedding locks in to a vibration within the
         // frequency band cF +- dF. Cl 0: none
         double Cl = 0.0, cF = 0.18, dF = 0.08, viv_tau = -1.0;
+        // coupled cross-flow and in-line vibration (viv_coupled, coral_mooring_viv.cpp) instead: the lift Cl grows
+        // with the amplitude of the vibration, a force Cl_il along the flow at twice the shedding of the cross-flow
+        // force, the Strouhal number from the local Reynolds number, the drag amplified by the vibration
+        bool viv_coupled = false;
+        double Cl_il = 0.6;
+        // the coefficients of the coupled model, calibrated on forced-vibration tests of rigid cylinders
+        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.19; dF = 0.07; Cl_il = 0.6;}
         // nonlinear elasticity of the dynamic line (MoorDyn's stress-strain table): the tension at the strains
         // EA_strain (increasing, from 0), linear in between and beyond the last point with the last slope (MoorDyn
         // holds the last tension there); empty: EA. The quasi-static line, the catenary start and BA < 0 take
@@ -281,10 +289,12 @@ namespace coral
         // output of line k at its nodes (MoorDyn's line outputs): 'p' the node positions (channels <line>_n<i>_x, _y,
         // _z, i = 0 .. N), 't' the segment tensions with the axial damping (<line>_T<j>, j = 0 .. N-1, from end a), 'c'
         // the curvatures at the nodes (<line>_c<i>, line_curvature) and the largest one with its place (<line>_cmax,
-        // <line>_cs: the arc length from end a)
+        // <line>_cs: the arc length from end a), 'v' (coupled VIV) the amplitudes of the vibration over the diameter
+        // across and along the flow at the nodes (<line>_ay<i>, _ax<i>) and their largest values (<line>_ay, _ax)
         void set_line_outputs(int k, const std::string &flags) {lines_[k].out_p = flags.find('p') != std::string::npos;
                                                                  lines_[k].out_t = flags.find('t') != std::string::npos;
-                                                                 lines_[k].out_c = flags.find('c') != std::string::npos;}
+                                                                 lines_[k].out_c = flags.find('c') != std::string::npos;
+                                                                 lines_[k].out_v = flags.find('v') != std::string::npos;}
         bool line_broken(int k) const {return lines_[k].broken >= 0;}
         double line_break_time(int k) const {return lines_[k].t_broken;}
 
@@ -354,7 +364,11 @@ namespace coral
         // vortex-induced vibration: per node the shedding phase phi, the mean squares of the cross-flow velocity and
         // acceleration, the last acceleration; work: the stage phases, the phase rates of the stages (outside state
         // for the same reason as stick_t)
-        struct viv_t {std::vector<double> phi, y2, a2; std::vector<Vec3> acc; std::vector<double> ps, pd, d[3];};
+        struct viv_t {std::vector<double> phi, y2, a2; std::vector<Vec3> acc; std::vector<double> ps, pd, d[3];
+                      // coupled model: the slow velocity of the node (vibration filtered out), the phase of the in-line
+                      // force, the mean squares of the in-line velocity and acceleration, the amplitudes over the
+                      // diameter; work as above
+                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];};
         struct line_t
         {
             std::string name;
@@ -372,7 +386,7 @@ namespace coral
             double dt = 0.0;
             mooring_break brk;
             bool has_break = false;
-            bool out_p = false, out_t = false, out_c = false;     // node outputs: positions, segment tensions, curvatures
+            bool out_p = false, out_t = false, out_c = false, out_v = false;     // node outputs: positions, segment tensions, curvatures, VIV amplitudes
             int broken = -1;           // the end that let go, -1: intact
             double t_broken = std::numeric_limits<double>::quiet_NaN();
             std::vector<Vec3> Tc;      // converged segment tensions
@@ -438,6 +452,9 @@ namespace coral
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration
         // advance by the sub-step vh_
         Vec3 viv_lift(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl, bool upd) const;
+        // the coupled model: the forces across and along the flow and the added mean drag
+        Vec3 viv_coupled(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl, bool upd) const;
+        void viv_resize(viv_t&) const;
         // the phases of the VIV nodes for Runge-Kutta stage k (-1: the start of the sub-step, else phi + c d[k]), the
         // rates of stage k kept; the step of the phases over h (RK4)
         void viv_stage(int k, double c) const;
@@ -504,6 +521,7 @@ namespace coral
         mutable stick_t *sc_ = nullptr;     // the anchors of the running integration (nullptr: none)
         viv_t vv_;                     // vortex-induced vibration (converged)
         bool viv_ = false;             // a line with Cl > 0
+        bool viv2_ = false;            // a line with the coupled model
         mutable viv_t *vc_ = nullptr;  // the phases of the running integration (nullptr: none)
         mutable double vh_ = 0.0;      // the sub-step
         double t_ = 0.0;

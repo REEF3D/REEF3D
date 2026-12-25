@@ -368,7 +368,10 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
     st_ = stick_t();
     // vortex-induced vibration: the phases start in initialize()
     if(p.Cl > 0.0)
+    {
         viv_ = true;
+        viv2_ = viv2_ || p.viv_coupled;
+    }
     vv_ = viv_t();
     L.dt = line_dt(L);
     // the ends: global positions
@@ -833,6 +836,15 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
         if(L.out_t)
             for(int j=0; j<L.N; ++j)
                 c.push_back(L.name + "_T" + std::to_string(j));
+        if(L.out_v && L.p.viv_coupled)
+        {
+            c.push_back(L.name + "_ay");
+            c.push_back(L.name + "_ax");
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_ay" + std::to_string(i));
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_ax" + std::to_string(i));
+        }
         if(L.p.MBR > 0.0)
             c.push_back(L.name + "_MBR");
         if(L.out_c)
@@ -869,6 +881,16 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
         if(L.out_t)
             for(int j=0; j<L.N; ++j)
                 v.push_back(line_tension((int)k, j));
+        if(L.out_v && L.p.viv_coupled)
+        {
+            // (none before the start)
+            const bool have = vv_.ay.size()==r_.size();
+            for(const std::vector<double> *q : {&vv_.ay, &vv_.ax})
+                v.push_back(have ? *std::max_element(q->begin() + L.off, q->begin() + L.off + L.N + 1) : 0.0);
+            for(const std::vector<double> *q : {&vv_.ay, &vv_.ax})
+                for(int i=0; i<=L.N; ++i)
+                    v.push_back(have ? (*q)[L.off+i] : 0.0);
+        }
         if(L.p.MBR > 0.0 || L.out_c)
         {
             const std::vector<double> c = line_curvature((int)k);
@@ -918,6 +940,12 @@ void mooring_system::save_state(std::vector<double> &v) const
         o.list(vv_.y2, [&](double x){o.d(x);});
         o.list(vv_.a2, [&](double x){o.d(x);});
         o.list(vv_.acc, [&](const Vec3 &x){o.m(x);});
+        if(viv2_)
+        {
+            o.list(vv_.vm, [&](const Vec3 &x){o.m(x);});
+            for(const std::vector<double> *q : {&vv_.phx, &vv_.x2, &vv_.b2, &vv_.ay, &vv_.ax})
+                o.list(*q, [&](double x){o.d(x);});
+        }
     }
 }
 
@@ -981,14 +1009,21 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
         in.list(V.a2, [&](double &x){in.d(x);});
         in.list(V.acc, [&](Vec3 &x){in.m(x);});
         const size_t n = r_.size();
-        if(V.phi.size() != n || V.y2.size() != n || V.a2.size() != n || V.acc.size() != n)
+        bool same = V.phi.size()==n && V.y2.size()==n && V.a2.size()==n && V.acc.size()==n;
+        if(viv2_)
+        {
+            in.list(V.vm, [&](Vec3 &x){in.m(x);});
+            same = same && V.vm.size()==n;
+            for(std::vector<double> *q : {&V.phx, &V.x2, &V.b2, &V.ay, &V.ax})
+            {
+                in.list(*q, [&](double &x){in.d(x);});
+                same = same && q->size()==n;
+            }
+        }
+        if(!same)
             in.ok = false;
         else
-        {
-            V.ps.assign(n, 0.0);
-            V.pd.assign(n, 0.0);
-            for(int q=0; q<3; ++q) V.d[q].assign(n, 0.0);
-        }
+            viv_resize(V);
     }
     started_ = true;
     ++gen_;
