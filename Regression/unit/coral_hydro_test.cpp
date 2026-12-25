@@ -1802,7 +1802,7 @@ static void test_hull_slam()
         b.inertia = Vec3(1000.0, 1000.0, 1000.0).asDiagonal();
         m.add_body(b);
         hull_slam_settings hs;
-        hs.rho = rho; hs.pileup = p; hs.speed = U;
+        hs.rho = rho; hs.pileup = p; hs.speed = U; hs.exchange = false;
         return std::make_unique<hull_slam>(m, 0, sec, w, hs, "sl");
     };
     {
@@ -1883,6 +1883,54 @@ static void test_hull_slam()
               fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m; ", fv - 2.1*dm, fv)
               + fmt("lifted out %.1f N/m; in the air less the database's added mass; within %.1e", -2.1*dm, std::max({e, e1, e2, e3, e4})));
     }
+    // the water along the hull: the added mass of rectangular plates and of a cylinder whose cross motion varies as cos kx,
+    // as in theory; a load up on every section stays one; two hulls' lengths apart do not feel each other; one section 2D
+    {
+        const int n = 400;
+        auto run = [&](double L, double kc, bool gap)
+        {
+            std::vector<slam_section> sc;
+            std::vector<double> uz;
+            for(int k = 0; k < n; ++k)
+            {
+                slam_section q;
+                q.dx = L/n; q.x = -0.5*L + (k + 0.5)*q.dx + (gap && k >= n/2 ? 5.0 : 0.0); q.zk = 0.5;     // half breadth 1, above the water at rest
+                q.z = {0.0, 0.5, 2.0}; q.c = {0.0, 1.0, 1.0};
+                sc.push_back(q);
+                uz.push_back(kc > 0.0 ? std::cos(kc*q.x) : 1.0);
+            }
+            model m;
+            rigid_body b;
+            m.add_body(b);
+            const int c0 = m.add_coordinates(1, "q");
+            hull_slam_settings hs;
+            hs.rho = rho;
+            hull_slam sl(m, 0, sc, nullptr, hs, "sl");
+            sl.set_modes(m, {uz}, c0);
+            m.bodies[0].x(2) = -1.5;
+            m.ca(c0) = -1.0;
+            std::vector<double> f = sl.line_force(m, 0.0);
+            for(double &q : f) q /= 0.7*rho*sc[0].added_mass(1.0);
+            return f;
+        };
+        double ep = 0.0, pmin = 1.0;
+        const double LB[3] = {1.0, 2.0, 3.0}, ref[3] = {0.579, 0.757, 0.830};
+        for(int i = 0; i < 3; ++i)
+        {
+            const std::vector<double> f = run(2.0*LB[i], 0.0, false);
+            double s = 0.0;
+            for(double q : f) {s += q/n; pmin = std::min(pmin, q);}
+            ep = std::max(ep, std::fabs(s - ref[i]));
+        }
+        double ew = 0.0;
+        const double KC[3] = {0.5, 1.0, 1.5}, cyl[3] = {0.782, 0.588, 0.464};       // K1(a)/(a (K0(a) + K1(a)/a)), a = kc
+        for(int i = 0; i < 3; ++i) ew = std::max(ew, std::fabs(run(16.0*M_PI/KC[i], KC[i], false)[n/2] - cyl[i]));
+        const std::vector<double> f1 = run(4.0, 0.0, true), f2 = run(2.0, 0.0, false);
+        const double eg = std::fabs(f1[0] - f1[n/2 - 1]) + std::fabs(f1[n/4] - f2[n/2]);
+        check(ep < 0.03 && ew < 0.09 && pmin > 0.0 && eg < 2e-3,
+              fmt("the water along the hull: rectangular plates (length/breadth 1, 2, 3) within %.3f of 0.58, 0.76, 0.83 of their strips, ", ep)
+              + fmt("a motion cos kx within %.3f of the exact cylinder; hulls apart by themselves", ew));
+    }
     // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
     // a mode: Q = sum f dx u_z
     {
@@ -1893,7 +1941,7 @@ static void test_hull_slam()
         m.add_body(b);
         const int c0 = m.add_coordinates(1, "q");
         hull_slam_settings hs;
-        hs.rho = rho; hs.speed = 3.0;
+        hs.rho = rho; hs.speed = 3.0; hs.exchange = false;      // the sections as strips
         hull_slam sl(m, 0, sec, w, hs, "sl");
         std::vector<double> uz;
         for(const slam_section &q : sec) uz.push_back(q.x*q.x/9.0);
