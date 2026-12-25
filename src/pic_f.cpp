@@ -163,6 +163,7 @@ pic_f::~pic_f()
 
 void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
+    solids(p,a);
     seed(p,a,pgc);
 
     // B 60: the particles of the inflow in its ghost cells

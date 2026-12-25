@@ -84,6 +84,8 @@ private:
     double ipol(lexer*, field&, int, double, double, double) const;
     int cell(const double*, int, double) const;
     int stencil(lexer*, int, double, double, double, int*, int*, int*, double*) const;
+    void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
+    void solids(lexer*, fdm*);
     int stencil_grad(lexer*, int, double, double, double, int*, int*, int*, double*, double*) const;
     void node(lexer*, int, int, int, int, double*) const;
     void ipol_grad(lexer*, field&, int, double, double, double, double&, double*) const;
@@ -175,6 +177,10 @@ private:
     field3 *ww, *wo, *km3;
     std::vector<char> carried[3];         // F 81 1: the faces that took the velocity of particles in this step
     std::vector<double> excess[3];        // F 81 1: at those in the air or in a solid next to the water: that velocity less the extended one
+    bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
+    std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
+    std::vector<double> redc,redd;        // scratch of pic_f::redistance
+    std::vector<double> ext0;             // and the values before it
     std::vector<double> fmass[3];         // F 81 1: the water of the particles around the faces (step_begin)
     std::vector<char> layer[3];           // the layer of the last extension at each face, 0: in the water
     poisson *ppois;

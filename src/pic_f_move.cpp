@@ -240,6 +240,17 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     return true;
 }
 
+// is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
+// (at the start of every step, the bed may move)
+void pic_f::solids(lexer *p, fdm *a)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+    auto below = [&](const double *V) { return std::any_of(V,V+size,[](double v) { return v<0.0; }); };
+
+    insolid = p->solidread>0 && below(a->solid.V);
+    intopo = below(a->topo.V);
+}
+
 // a solid at the position: a blocked cell (flag4 < 0: topography, solid, object of the grid;
 // the ghost cells of the neighbour subdomains have their flags) or the immersed solid,
 // topography or floating body (X 10 1) (level sets < 0). The static loop indices are left
@@ -257,10 +268,10 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0)
     return true;
 
-    if(p->solidread>0 && ipol(p,a->solid,4,xp,yp,zp)<0.0)
+    if(insolid && ipol(p,a->solid,4,xp,yp,zp)<0.0)
     return true;
 
-    if(ipol(p,a->topo,4,xp,yp,zp)<0.0)
+    if(intopo && ipol(p,a->topo,4,xp,yp,zp)<0.0)
     return true;
 
     if(p->X10==1 && ipol(p,a->fb,4,xp,yp,zp)<0.0)

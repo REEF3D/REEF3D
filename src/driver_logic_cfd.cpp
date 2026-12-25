@@ -953,9 +953,17 @@ void driver::logic_cfd()
     // and the transport of the level set of momentum_rk with F 35 5.  At least the cells that read
     // the level set as a distance: the smoothed interface and the stencil next to it (F 45 + 3), the
     // flag of the mesh refinement (G 24 interface thicknesses), the band of the time step (N 57)
+    // The free surface from the particles (F 81 1, 2): always. The particles set phi in the 2 cells at the
+    // surface (pic_f::phi_build), the reinitialisation continues it from there, and nothing of F 81 reads
+    // it further away than a few cells
+    const bool picband = p->F81==1 || p->F81==2;
+
+    if(picband && p->F48<=0.0 && (p->F40==3 || p->F40==23))
+    p->F48=6.0;
+
     if(p->F48>0.0)
     {
-        if(p->F30<=0 || p->F80>0 || p->F81>0 || !(p->F40==3 || p->F40==23))
+        if((p->F30<=0 && !picband) || p->F80>0 || (p->F81>0 && !picband) || !(p->F40==3 || p->F40==23))
         {
             if(p->mpirank==0)
             cout<<"F 48 (the narrow band of the level set) needs the level set (F 30) with the reinitialisation F 40 3: not used"<<endl;
@@ -976,7 +984,7 @@ void driver::logic_cfd()
                 cout<<"F 48 "<<p->F48<<": the narrow band is at least F 45 + 3 (G 28: the interface width + 3), G 24 F 45 + 1 and N 57 + 2 cells: F 48 "<<wmin<<endl;
                 p->F48=wmin;
             }
-            if(p->mpirank==0)
+            if(p->mpirank==0 && !picband)
             cout<<"F 48 "<<p->F48<<": the level set in a narrow band, the reinitialisation"<<(p->F35==5 ? " and the transport" : " (the transport on all cells: F 35 is not 5)")<<" within "<<p->F48<<" cells of the free surface"<<endl;
         }
     }

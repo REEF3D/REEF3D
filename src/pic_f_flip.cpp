@@ -64,6 +64,8 @@ Architect: Hans Bihs
 
 void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 {
+    solids(p,a);
+
     if(!flipmode)
     return;
 

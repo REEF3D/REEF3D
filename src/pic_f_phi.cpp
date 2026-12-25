@@ -48,7 +48,8 @@ Architect: Hans Bihs
 // the band, higher in the air (c <= 0.01) likewise, and cells without particles within R the
 // smaller of the old value and -R. In the band the signed distance comes then directly from the zero
 // of h d(c) (pic_f::redistance), the reinitialisation of the level set (F 40, F 44 iterations) continues
-// it beyond the band, and the density and viscosity follow (the fluid update of the level set). The
+// it beyond the band (in the narrow band F 48, 6 cells, set in driver_logic_cfd.cpp: on all cells it
+// was a third of the time of the 2D dam break), and the density and viscosity follow (the fluid update of the level set). The
 // particles of the neighbours near the subdomain boundary come in as a halo (pic_f::halo), so phi
 // does not depend on the decomposition.
 // (The mean position of the particles, Zhu & Bridson 2005, Chen 2017 eq. 3.21, was tried first:
@@ -260,6 +261,12 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     const int n = p->knox*p->knoy*p->knoz;
     std::vector<double> sw(n,0.0);
 
+    // the largest kernel radius
+    double rm = 0.0;
+    for(int l=0; l<n; ++l)
+    rm = std::max(rm,crad[l]);
+    const double rm2 = rm*rm;
+
     // the particles of this rank and the halo: their kernel weights at the cell centres around
     auto deposit = [&](double x, double y, double z, double vol)
     {
@@ -268,18 +275,31 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         const int ck = cell(p->ZN,p->knoz,z);
 
         for(int ti=std::max(ci-3,0); ti<=std::min(ci+3,p->knox-1); ++ti)
-        for(int tj=(p->j_dir==1 ? std::max(cj-3,0) : 0); tj<=(p->j_dir==1 ? std::min(cj+3,p->knoy-1) : 0); ++tj)
-        for(int tk=std::max(ck-3,0); tk<=std::min(ck+3,p->knoz-1); ++tk)
         {
-            const int l = lid(p,ti,tj,tk);
             const double dx = x - p->XP[ti+marge];
-            const double dy = p->j_dir==1 ? y - p->YP[tj+marge] : 0.0;
-            const double dz = z - p->ZP[tk+marge];
-            const double d2 = dx*dx + dy*dy + dz*dz;
-            const double R2 = crad[l]*crad[l];
 
-            if(d2<R2)
-            sw[l] += vol*kernel(d2,R2);
+            if(dx*dx>=rm2)
+            continue;
+
+            for(int tj=(p->j_dir==1 ? std::max(cj-3,0) : 0); tj<=(p->j_dir==1 ? std::min(cj+3,p->knoy-1) : 0); ++tj)
+            {
+                const double dy = p->j_dir==1 ? y - p->YP[tj+marge] : 0.0;
+                const double dh2 = dx*dx + dy*dy;
+
+                if(dh2>=rm2)
+                continue;
+
+                for(int tk=std::max(ck-3,0); tk<=std::min(ck+3,p->knoz-1); ++tk)
+                {
+                    const int l = lid(p,ti,tj,tk);
+                    const double dz = z - p->ZP[tk+marge];
+                    const double d2 = dh2 + dz*dz;
+                    const double R2 = crad[l]*crad[l];
+
+                    if(d2<R2)
+                    sw[l] += vol*kernel(d2,R2);
+                }
+            }
         }
     };
 

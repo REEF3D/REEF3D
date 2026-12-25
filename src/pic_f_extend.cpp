@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"field3.h"
 #include"pic_gfm.h"
 #include"solid_closed.h"
+#include<algorithm>
 #include<utility>
 #include<vector>
 
@@ -237,8 +238,7 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
     const int di = c==0, dj = c==1, dk = c==2;
 
     if(&dst!=&src)
-    for(int n=0; n<size; ++n)
-    dst.V[n] = src.V[n];
+    std::copy(src.V,src.V+size,dst.V);
 
     // the faces closed by the solids and the bed (D 1 2, D 32) are 0 for the projection. The particles
     // take the velocity of the water there as in the air, extended from the open faces: interpolated
@@ -247,91 +247,106 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
     // the wall law and the diffusion
     const bool walls = zero && &dst!=&src && solid_walls(p);
 
-    // the known faces, with the margin (phi is known there)
-    std::vector<char> known(size,0);
+    // the steps between the neighbours in the arrays
+    const int sx = p->jmax*p->kmax, sy = p->kmax, sz = 1;
+    const int up = di*sx + dj*sy + dk*sz;
+    const double *phi = a->phi.V;
+    double *D = dst.V;
+
+    // the known faces, with the margin (phi is known there); single phase: the cells in the water as
+    // for the pressure (pic_gfm_water)
+    const double wet = PIC_GFM_WET*p->DXM;
+    std::vector<char> &known = kn1;
+    std::vector<char> &next = kn2;
+    known.assign(size,0);
 
     for(int i=-fm; i<p->knox+fm-di; ++i)
     for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
-    for(int k=-fm; k<p->knoz+fm-dk; ++k)
     {
-        const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
+        const int row = cell_index(p,i,j,0);
 
-        // single phase: the cells in the water as for the pressure (pic_gfm_water)
-        const double wet = PIC_GFM_WET*p->DXM;
+        for(int k=-fm; k<p->knoz+fm-dk; ++k)
+        {
+            const double f0 = phi[row+k], f1 = phi[row+k+up];
 
-        if(walls && solid_face_closed(p,a,i,j,k,di,dj,dk))
-        continue;
+            if(zero ? !(f0>=wet || f1>=wet) : !(0.5*(f0+f1) >= 0.0))
+            continue;
 
-        if(zero ? (f0>=wet || f1>=wet) : (0.5*(f0+f1) >= 0.0))
-        known[cell_index(p,i,j,k)] = 1;
+            if(walls && solid_face_closed(p,a,i,j,k,di,dj,dk))
+            continue;
+
+            known[row+k] = 1;
+        }
     }
 
     // single phase: what the particles gave to the faces around the water (see below)
     const bool own = zero && !carried[c].empty();
-    std::vector<double> src0;
+    std::vector<double> &src0 = ext0;
 
     if(own)
-    src0.assign(dst.V,dst.V+size);
+    src0.assign(D,D+size);
 
     layer[c].assign(size,0);
 
     field &km = c==0 ? static_cast<field&>(*km1) : (c==1 ? static_cast<field&>(*km2) : static_cast<field&>(*km3));
 
+    const int st[6] = {-sx, sx, -sz, sz, -sy, sy};      // x, z, y: the order of the sum
+    const int nd = p->j_dir==1 ? 6 : 4;
+    const bool alone = p->M10==1 && p->periodic1==0 && p->periodic2==0 && p->periodic3==0;
+
     for(int L=0; L<layers; ++L)
     {
-        std::vector<char> next = known;
+        next = known;
 
         // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
         {
-            const int f = cell_index(p,i,j,k);
+            const int row = cell_index(p,i,j,0);
 
-            if(known[f])
-            continue;
-
-            double sum=0.0;
-            int cnt=0;
-
-            // from the neighbour in a direction: linear from the two faces there, else its value
-            auto add = [&](int si, int sj, int sk)
+            for(int k=0; k<p->knoz; ++k)
             {
-                const int g1 = cell_index(p,i+si,j+sj,k+sk);
+                const int f = row+k;
+                const char *kn = known.data()+f;
 
-                if(!known[g1])
-                return;
+                if(*kn || !(kn[-sx] | kn[sx] | kn[-sz] | kn[sz] | (nd==6 ? (kn[-sy] | kn[sy]) : 0)))
+                continue;
 
-                const int i2 = i+2*si, j2 = j+2*sj, k2 = k+2*sk;
-                const bool inside = i2>=-fm && i2<p->knox+fm && k2>=-fm && k2<p->knoz+fm
-                                 && (p->j_dir==0 || (j2>=jlo && j2<=jhi));
+                double sum=0.0;
+                int cnt=0;
 
-                if(!zero && inside && known[cell_index(p,i2,j2,k2)])
-                sum += 2.0*dst.V[g1] - dst.V[cell_index(p,i2,j2,k2)];
-                else
-                sum += dst.V[g1];
+                // from the neighbour in a direction: linear from the two faces there, else its value
+                for(int q=0; q<nd; ++q)
+                {
+                    const int g1 = f+st[q];
 
-                ++cnt;
-            };
+                    if(!known[g1])
+                    continue;
 
-            add(-1,0,0); add(1,0,0);
-            add(0,0,-1); add(0,0,1);
+                    bool two = false;
 
-            if(p->j_dir==1)
-            {
-            add(0,-1,0); add(0,1,0);
-            }
+                    if(!zero)
+                    {
+                    const int sg = q%2==0 ? -2 : 2;
+                    const int i2 = i + (q<2 ? sg : 0), k2 = k + (q==2 || q==3 ? sg : 0), j2 = j + (q>3 ? sg : 0);
+                    two = i2>=-fm && i2<p->knox+fm && k2>=-fm && k2<p->knoz+fm
+                       && (p->j_dir==0 || (j2>=jlo && j2<=jhi)) && known[g1+st[q]];
+                    }
 
-            if(cnt>0)
-            {
-            dst.V[f] = sum/double(cnt);
-            next[f] = 1;
-            layer[c][f] = L+1;
+                    sum += two ? 2.0*D[g1] - D[g1+st[q]] : D[g1];
+                    ++cnt;
+                }
+
+                D[f] = sum/double(cnt);
+                next[f] = 1;
+                layer[c][f] = L+1;
             }
         }
 
         known.swap(next);
 
+        if(!alone)
+        {
         for(int n=0; n<size; ++n)
         km.V[n] = known[n] ? 1.0 : 0.0;
 
@@ -339,6 +354,7 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
 
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
+        }
 
         if(c==0)
         pgc->start1(p,dst,10);
@@ -359,9 +375,9 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
     if(own)
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
-    for(int k=0; k<p->knoz; ++k)
+    for(int k=0, row=cell_index(p,i,j,0); k<p->knoz; ++k)
     {
-        const int f = cell_index(p,i,j,k);
+        const int f = row+k;
 
         if(!carried[c][f] || layer[c][f]==0)
         continue;
@@ -379,9 +395,13 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
     {
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
-        if(!known[cell_index(p,i,j,k)] && (carried[c].empty() || !carried[c][cell_index(p,i,j,k)]))
-        dst.V[cell_index(p,i,j,k)] = 0.0;
+        {
+            const int row = cell_index(p,i,j,0);
+
+            for(int f=row; f<row+p->knoz; ++f)
+            if(!known[f] && (carried[c].empty() || !carried[c][f]))
+            D[f] = 0.0;
+        }
 
         if(c==0)
         pgc->start1(p,dst,10);

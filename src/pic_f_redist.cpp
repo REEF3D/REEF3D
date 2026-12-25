@@ -58,9 +58,13 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
     const double *V = a->phi.V;
 
     // surface cells: closest point and distance, over the cells of the subdomain and S around
-    std::vector<char> iface(size,0);
-    std::vector<double> cp(3*size,0.0);
-    std::vector<double> dist(size,0.0);
+    std::vector<char> &iface = kn1;
+    iface.assign(size,0);
+    // (read at the surface cells only)
+    std::vector<double> &cp = redc, &dist = redd;
+    cp.resize(3*size);
+    dist.resize(size);
+    const int sx = p->jmax*p->kmax, sy = p->kmax;
 
     const int ilo = -S, ihi = p->knox+S-1;
     const int jlo = d3 ? -S : 0, jhi = d3 ? p->knoy+S-1 : 0;
@@ -76,12 +80,18 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
     for(int j=jlo; j<=jhi; ++j)
     for(int k=klo; k<=khi; ++k)
     {
-        if(!fluid(i,j,k))
-        continue;
-
         const int f = cell_index(p,i,j,k);
         const double v0 = V[f];
         const bool w0 = v0>=0.0;
+
+        // a neighbour of the other sign
+        if((V[f-sx]>=0.0)==w0 && (V[f+sx]>=0.0)==w0 && (V[f-1]>=0.0)==w0 && (V[f+1]>=0.0)==w0
+        && (!d3 || ((V[f-sy]>=0.0)==w0 && (V[f+sy]>=0.0)==w0)))
+        continue;
+
+        if(!fluid(i,j,k))
+        continue;
+
         const double X[3] = {p->XP[i+marge], p->YP[j+marge], p->ZP[k+marge]};
         double inv2=0.0;
         double g[3] = {0.0,0.0,0.0};
