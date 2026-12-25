@@ -267,7 +267,7 @@ bool coral_cage_walls::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(p->mpirank==0)
         {
             out_.back() = std::make_unique<std::ofstream>("./REEF3D_CORAL/coral_wall_" + w->name() + ".dat");
-            *out_.back()<<"# "<<w->name()<<": force of the water on the fabric [N], level inside and outside [m] (means of the columns, from the still water level), water inside of all bags [m3], largest speed of the fabric normal to itself [m/s], projections per step, last residual, pressure force on the steps of the grid at the fabric [N]\n"
+            *out_.back()<<"# "<<w->name()<<": force of the water on the fabric [N], level inside and outside [m] (means of the columns, from the still water level), water inside of all bags [m3], largest speed of the fabric normal to itself [m/s], projections per step, last residual, momentum per second that the water loses at the fabric [N]\n"
                         <<"# time Fx Fy Fz level level_out volume speed passes residual Lx Ly Lz"<<endl;
         }
     }

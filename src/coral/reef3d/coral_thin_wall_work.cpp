@@ -46,8 +46,12 @@ Architect: Hans Bihs
 // the power the fabric loses is what the water gains, and the added mass the water shows, N^T (..) N, is symmetric and not
 // negative: the coupled step can not make energy. With the pressure jump given to the nodes in another way than the
 // velocities are taken from them, slack fabric with next to no mass of its own ran away in still water.
-// The sum of F is not the sum of the forces on the links: the pressures on the faces and the flanks of the steps go into
-// the mean at a node. In a current the steps take more momentum out of the water than the fabric gets (lf_, in the output).
+// The cells at the fabric get their velocity normal to it from the wall, before the projection (nhflow_thinbody::wall_cells).
+// The force for this is a pressure on the fabric as well, link_impulse, and goes to the nodes with p_b; without it the fabric
+// got a tenth to a third of the force of a current.
+// The sum of F is not quite the sum of the forces on the links, lf_ (in the output: the momentum the water loses): the
+// pressures on the faces and the flanks of the steps go into the mean at a node. The rest is the drag of the steps, a full
+// bag in a current has 0.70 of lf_ with 8 cells per diameter and 0.82 with 15.
 // (The weights are spread to the neighbours, T, so that a node without a link of its own takes their pressure; at the free
 // surface a node has the part of its area its links make up.)
 //
@@ -134,7 +138,7 @@ void coral_thin_wall::spread(vector<double> &a, bool transposed) const
 void coral_thin_wall::sharp_weights(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     neighbours();
-    tb_->linear = true;
+    tb_->enable_linear(p);
     
     vector<double> D(x_.size(),0.0), A(x_.size());
     
@@ -145,6 +149,15 @@ void coral_thin_wall::sharp_weights(lexer *p, fdm_nhf *d, ghostcell *pgc)
         
         for(int q=0; q<3; ++q)
         D[tri_[b.t][q]] += b.w[q]*b.g;
+        
+        if(b.dir<2)
+        {
+            i=b.i; j=b.j; k=b.k;
+            
+            for(int r=0; r<3; ++r)
+            tb_->gn[4*b.dir+r][IJK] = b.g*tn_[b.t](r);
+            tb_->gn[4*b.dir+3][IJK] = b.g;
+        }
     }
     
     MPI_Allreduce(MPI_IN_PLACE,D.data(),(int)D.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
@@ -187,8 +200,10 @@ void coral_thin_wall::sharp_loads(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     for(const auto &b : blocked_)
     {
-        const double f = tb_->link_work(p,d,b.dir,b.i,b.j,b.k), pr = b.s*f/b.a;
-        lf_(b.dir) += f;
+        const double im = tb_->link_impulse(p,b.dir,b.i,b.j,b.k);
+        const double pr = b.s*tb_->link_work(p,d,b.dir,b.i,b.j,b.k)/b.a + im;
+        lf_(b.dir) += tb_->link_force(p,d,b.dir,b.i,b.j,b.k);
+        lf_ += im*b.g*tn_[b.t];
         
         for(int q=0; q<3; ++q)
         N[tri_[b.t][q]] += b.w[q]*b.g*pr;

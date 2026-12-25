@@ -938,7 +938,7 @@ void coral_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
         Fzfloor += tf_[3*t+2];
     }
     
-    // the force the fabric gets; that on the steps of the grid is lf_
+    // the force the fabric gets; the momentum per second that the water loses is lf_
     if(prm.link==2 && iterated())
     {
         Fx=Fy=Fz=0.0;
