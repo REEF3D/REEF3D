@@ -25,6 +25,8 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"nhflow_rankprof.h"
+#include<map>
+#include<utility>
 
 void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -127,6 +129,9 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
     double tp0 = pgc->timer();
     long ncol = 0;
 
+    gen_rep_build(p,b);
+    const bool rep = !gen_rep.empty();
+
     if(p->B98==2 && h_switch==1)
     for(size_t q=0; q<gen_i.size(); ++q)
     {
@@ -138,6 +143,12 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         
         PSLICECHECK4
         {
+            if(rep && gen_rep[q]!=int(q))
+            {
+            eta(i,j) = eta(gen_i[gen_rep[q]],gen_j[gen_rep[q]]);
+            continue;
+            }
+
         eta(i,j) = wave_eta_c(p,pgc,int(q));
         ++ncol;
         }
@@ -168,6 +179,27 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         
         PSLICECHECK4
         {
+            // the values of the first column with the same wave and bed
+            if(rep && gen_rep[q]!=int(q))
+            {
+            const int r = gen_rep[q];
+
+                if(uv)
+                {
+                uval[cuv] = gen_rep_u[r];
+                vval[cuv] = gen_rep_v[r];
+                ++cuv;
+                }
+
+                if(ww)
+                {
+                wval[cw] = gen_rep_w[r];
+                ++cw;
+                }
+
+            continue;
+            }
+
         if(zsel)
         select_sources(gen_src[q]);
         
@@ -206,6 +238,13 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         v_val = (p->j_dir==1)?vw:0.0;
         }
         
+            if(rep)
+            {
+            gen_rep_u[q] = u_val;
+            gen_rep_v[q] = v_val;
+            gen_rep_w[q] = w_val;
+            }
+
         if(uv)
         {
         uval[cuv] = u_val;
@@ -237,6 +276,65 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
 
     p->wavecalctime+=pgc->timer()-starttime;
     nhflow_rankprof::t[nhflow_rankprof::precalc] += pgc->timer()-starttime;
+}
+
+// The columns of the generation zone with the same wave and bed: a plane wave (B 92 1-11: a function of xgen alone) along
+// a grid direction has the same values in all columns across it.  Only without a background (B 523), zone sources (B 524)
+// and additional sources (B 500).  Built again when the bed at the columns changes.
+void iowave::gen_rep_build(lexer *p, fdm2D *b)
+{
+    const size_t n = gen_i.size();
+
+    bool plane = p->B92>=1 && p->B92<=11 && h_switch==1 && !bg_on && !zones.has_sources();
+    {
+    int id, type;
+    double rot;
+        if(wave_nsources()!=1 || wave_source_lib(0,id,type,rot)==nullptr)
+        plane = false;
+    }
+
+    if(!plane || n==0)
+    {
+    gen_rep.clear();
+    return;
+    }
+
+    // the bed of the last evaluation: pc2D_bed
+    bool same = gen_rep.size()==n && pc2D_bed.size()==n;
+    for(size_t q=0; same && q<n; ++q)
+    same = pc2D_bed[q]==b->bed(gen_i[q],gen_j[q]);
+
+    if(same)
+    return;
+
+    gen_rep.assign(n,-1);
+    gen_rep_u.assign(n,0.0);
+    gen_rep_v.assign(n,0.0);
+    gen_rep_w.assign(n,0.0);
+
+    std::map<std::pair<double,double>,int> first;
+    size_t m = 0, act = 0;
+
+    for(size_t q=0; q<n; ++q)
+    {
+        i = gen_i[q];
+        j = gen_j[q];
+
+        gen_rep[q] = int(q);
+
+        if(p->flagslice4[IJ]<=0)
+        continue;
+
+        ++act;
+        const auto e = first.insert(std::make_pair(std::make_pair(xgen(p),b->bed(i,j)),int(q)));
+        gen_rep[q] = e.first->second;
+        m += e.second ? 1 : 0;
+    }
+
+    // hardly any column is a copy of another (an oblique wave)
+    if(10*m>9*act)
+    for(size_t q=0; q<n; ++q)
+    gen_rep[q] = int(q);
 }
 
 // the evaluation spread over the ranks. Per generation-zone column the rank sends whether it needs it (the

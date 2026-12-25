@@ -362,6 +362,11 @@ private:
     double pc2D_time=0.0;
     const lexer *pc2D_p=nullptr;
     std::vector<double> pc2D_bed;
+    // SFLOW: per generation-zone column the first column with the same wave (a plane wave: the same xgen) and bed, whose
+    // values it takes (gen_rep_build); empty: every column for itself
+    std::vector<int> gen_rep;
+    std::vector<double> gen_rep_u, gen_rep_v, gen_rep_w;
+    void gen_rep_build(lexer*,fdm2D*);
     
     // tidal / current background (B 510-514, B 523; NHFLOW): background index of the
     // generation and beach zone of each column (IJ), -1: none; still water depth per column
