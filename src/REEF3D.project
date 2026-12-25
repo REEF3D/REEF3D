@@ -1120,6 +1120,7 @@
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
         <File Name="cfd_pocket.h"/>
+        <File Name="cfd_rowloop.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="CPM">
         <File Name="CPM.h"/>

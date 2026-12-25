@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"interface_width.h"
+#include"cfd_rowloop.h"
 #include"fluid_update_fsf.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -41,7 +42,6 @@ fluid_update_fsf::~fluid_update_fsf()
 
 void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
-	double H=0.0;
 	p->volume1=0.0;
 	p->volume2=0.0;
     
@@ -52,20 +52,38 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     const bool tm = cfd_device_clock::on();
     const double t0 = tm ? cfd_device_clock::now() : 0.0;
 
-	BASELOOP
-	{    
-		H = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+    // the cells of BASELOOP, by columns; the width of the interface only in the cells near it (heaviside_cell)
+    const cfd_rows R(p,3);
+    double vol1=0.0, vol2=0.0;
 
+    R.columns([&](int ic, int jc, long q)
+    {
+        const int *fl = p->flag4 + q;
+        const int *sf = p->flagsf4 + q;
+        const double *por = a->porosity.V + q;
+        const double *dzn = p->DZN + marge;
+        const double dxn = p->DXN[ic+marge], dyn = p->DYN[jc+marge];
+        double *ro = a->ro.V + q;
+        double *visc = a->visc.V + q;
 
-        a->ro(i,j,k)   = ro_water*H +   ro_air*(1.0-H);
-        a->visc(i,j,k) = visc_water*H + visc_air*(1.0-H);
-            
-            if(p->flagsf4[IJK]>0)
+        for(int kc=0; kc<R.nk; ++kc)
+        if(fl[kc]>OBJ_FLAG)
+        {
+            const double H = heaviside_cell(p,a->phi,ic,jc,kc);
+
+            ro[kc]   = ro_water*H +   ro_air*(1.0-H);
+            visc[kc] = visc_water*H + visc_air*(1.0-H);
+
+            if(sf[kc]>0)
             {
-            p->volume1 += p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*H*PORVAL4;
-            p->volume2 += p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*(1.0-H)*PORVAL4;
+            vol1 += dxn*dyn*dzn[kc]*H*por[kc];
+            vol2 += dxn*dyn*dzn[kc]*(1.0-H)*por[kc];
             }
-	}
+        }
+    });
+
+    p->volume1 = vol1;
+    p->volume2 = vol2;
     
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;

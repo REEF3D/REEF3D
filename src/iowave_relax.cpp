@@ -257,17 +257,30 @@ void iowave::p_relax(lexer *p, fdm *a, ghostcell *pgc, field& press)
     starttime=pgc->timer();
     
     if(!zc_built) zonecol_build(p);
-    ZLOOP
+    
+    // Numerical Beach, Zone 2: by columns, the distance and the factor are those of the column
+    if(p->B99==1||p->B99==2||beach_relax==1)
+    ZCOLLOOP
     {
-        dg = distgen(p);
         db = distbeach(p);
         
-        // Numerical Beach
-        if(p->B99==1||p->B99==2||beach_relax==1)
-        {            
-            // Zone 2
-            if(db<1.0e20)
-            press(i,j,k) = (1.0-relax4_nb(i,j))*((p->phimean - p->pos_z())*a->ro(i,j,k)*fabs(p->W22)) + relax4_nb(i,j)*press(i,j,k);
+        if(db<1.0e20)
+        {
+        const double rn = relax4_nb(i,j);
+        const double g = fabs(p->W22);
+        const bool curv = (p->G502!=0);     // z of the point is not that of its layer
+        double *pr = &press(i,j,0);
+        const double *ro = &a->ro(i,j,0);
+        const double *zp = p->ZP + marge;
+        k = 0;
+        const int *fl = p->flag4 + IJK;
+        
+            for(int kc=0; kc<p->knoz; ++kc)
+            if(fl[kc]>0)
+            {
+            const double zc = curv ? (k=kc, p->pos_z()) : zp[kc];
+            pr[kc] = (1.0-rn)*((p->phimean - zc)*ro[kc]*g) + rn*pr[kc];
+            }
         }
     }
 
@@ -280,35 +293,43 @@ void iowave::phi_relax(lexer *p, ghostcell *pgc, field& f)
     
     count=0;
     if(!zc_built) zonecol_build(p);
-    ZLOOP
+    const double rmp = ramp(p);
+    const bool curv = (p->G502!=0);     // z of the point is not that of its layer
+    
+    // by columns: the distances and the factors are those of the column
+    ZCOLLOOP
     {
         dg = distgen(p);    
         db = distbeach(p);
-
-        if(p->pos_z()<=p->phimean)
-        z=-(fabs(p->phimean-p->pos_z()));
-            
-        if(p->pos_z()>p->phimean)
-        z=(fabs(p->phimean-p->pos_z()));
-            
-        // Wave Generation
-        if(p->B98==2 && h_switch==1)
+        
+        const bool gen = (p->B98==2 && h_switch==1 && dg<1.0e20);
+        // every beach zone (B 99 1 / 2, B 107, B 520 method 2), as the velocities
+        const bool beach = ((p->B99==1||p->B99==2||beach_relax==1) && db<1.0e20);
+        const double rw = relax4_wg(i,j);
+        const double rn = relax4_nb(i,j);
+        const double et = eta(i,j);
+        const double *zp = p->ZP + marge;
+        double *fc = &f(i,j,0);
+        k = 0;
+        const int *fl = p->flag4 + IJK;
+        
+        for(int kc=0; kc<p->knoz; ++kc)
+        if(fl[kc]>0)
         {
-            // Zone 1
-            if(dg<1.0e20)
-            {
+            // Wave Generation, Zone 1
             // the ramp (B 101) acts on the wave elevation only: lsval = eta + phimean - z
-            f(i,j,k) = (1.0-relax4_wg(i,j))*(lsval[count] - (1.0-ramp(p))*eta(i,j)) + relax4_wg(i,j)*f(i,j,k);
+            if(gen)
+            {
+            fc[kc] = (1.0-rw)*(lsval[count] - (1.0-rmp)*et) + rw*fc[kc];
             ++count;
             }
-        }
             
-        // Numerical Beach: every beach zone (B 99 1 / 2, B 107, B 520 method 2), as the velocities
-        if(p->B99==1||p->B99==2||beach_relax==1)
-        {
-            // Zone 2
-            if(db<1.0e20)
-            f(i,j,k) = (1.0-relax4_nb(i,j)) * (p->phimean-p->pos_z()) + relax4_nb(i,j)*f(i,j,k);
+            // Numerical Beach, Zone 2
+            if(beach)
+            {
+            const double zc = curv ? (k=kc, p->pos_z()) : zp[kc];
+            fc[kc] = (1.0-rn) * (p->phimean-zc) + rn*fc[kc];
+            }
         }
     }
     
