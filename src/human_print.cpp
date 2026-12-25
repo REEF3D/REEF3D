@@ -113,103 +113,18 @@ void human_coupling::print_log(lexer *p, ghostcell *pgc)
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// the skin: rings around the segments, blended at the joints
+// the skin: one for men, women and children each, coarser where there are many persons
 // -----------------------------------------------------------------------------------------------------------------
 void human_coupling::skin_ini()
 {
-    typedef human_body HB;
-    typedef Eigen::Vector3d vec;
-    enum {SKIN, SHIRT, TROUSERS, SHOES, HAIR};
-    int chain = 0;
-    // z along the segment, x offset forward, half widths a (ea) and b (eb), as fractions of the height
-    auto R = [&](int s, double x, double z, double a, double b, const vec &ea, const vec &eb, int part)
+    const double detail = P.size()<=4 ? 1.0 : (P.size()<=24 ? 1.6 : 2.4);
+    skin.resize(3);
+    p0.assign(1,0);
+    for(const auto &q : P)
     {
-        ring r; r.s = s; r.s2 = -1; r.w = 0.0; r.x = vec(x,0.0,z); r.x2 = r.x; r.ea = ea; r.eb = eb; r.a = a; r.b = b; r.part = part; r.chain = chain;
-        rings.push_back(r);
-    };
-    // a ring between two segments
-    auto J = [&](int s, double z, int s2, double z2, double a, double b, const vec &ea, const vec &eb, int part)
-    {
-        R(s,0.0,z,a,b,ea,eb,part);
-        rings.back().s2 = s2; rings.back().x2 = vec(0.0,0.0,z2); rings.back().w = 0.5;
-    };
-    const vec X = vec::UnitX(), Y = vec::UnitY(), Z = vec::UnitZ();
-
-    // trunk, neck, head
-    R(HB::PELVIS,0.0,-0.062,0.012,0.012,X,Y,TROUSERS);
-    R(HB::PELVIS,0.0,-0.052,0.045,0.055,X,Y,TROUSERS);
-    R(HB::PELVIS,-0.004,-0.025,0.064,0.092,X,Y,TROUSERS);
-    R(HB::PELVIS,-0.004,0.010,0.064,0.098,X,Y,TROUSERS);
-    R(HB::PELVIS,0.0,0.045,0.058,0.090,X,Y,TROUSERS);
-    J(HB::PELVIS,0.070,HB::THORAX,0.000,0.054,0.083,X,Y,SHIRT);
-    R(HB::THORAX,0.0,0.035,0.054,0.081,X,Y,SHIRT);
-    R(HB::THORAX,0.0,0.080,0.059,0.088,X,Y,SHIRT);
-    R(HB::THORAX,0.003,0.130,0.066,0.098,X,Y,SHIRT);
-    R(HB::THORAX,0.003,0.175,0.064,0.106,X,Y,SHIRT);
-    R(HB::THORAX,0.0,0.205,0.052,0.102,X,Y,SHIRT);
-    R(HB::THORAX,-0.002,0.225,0.040,0.066,X,Y,SHIRT);
-    J(HB::THORAX,0.238,HB::HEAD,0.004,0.034,0.036,X,Y,SKIN);
-    R(HB::HEAD,0.0,0.022,0.032,0.032,X,Y,SKIN);
-    R(HB::HEAD,0.012,0.036,0.038,0.033,X,Y,SKIN);
-    R(HB::HEAD,0.014,0.055,0.048,0.038,X,Y,SKIN);
-    R(HB::HEAD,0.012,0.080,0.054,0.043,X,Y,SKIN);
-    R(HB::HEAD,0.010,0.105,0.057,0.045,X,Y,SKIN);
-    R(HB::HEAD,0.006,0.112,0.058,0.046,X,Y,HAIR);
-    R(HB::HEAD,0.004,0.135,0.052,0.041,X,Y,HAIR);
-    R(HB::HEAD,0.004,0.154,0.034,0.027,X,Y,HAIR);
-    R(HB::HEAD,0.004,0.163,0.006,0.005,X,Y,HAIR);
-    ++chain;
-
-    for(int k=0; k<2; ++k)
-    {
-        const int ua = k==0 ? HB::UARM_R : HB::UARM_L, fa = k==0 ? HB::FARM_R : HB::FARM_L;
-        const int th = k==0 ? HB::THIGH_R : HB::THIGH_L, sh = k==0 ? HB::SHANK_R : HB::SHANK_L, fo = k==0 ? HB::FOOT_R : HB::FOOT_L;
-
-        R(ua,0.0,0.030,0.006,0.006,X,Y,SHIRT);
-        R(ua,0.0,0.022,0.022,0.019,X,Y,SHIRT);
-        R(ua,0.0,0.000,0.031,0.029,X,Y,SHIRT);
-        R(ua,0.0,-0.045,0.030,0.027,X,Y,SHIRT);
-        R(ua,0.0,-0.100,0.026,0.023,X,Y,SHIRT);
-        R(ua,0.0,-0.112,0.024,0.021,X,Y,SKIN);
-        R(ua,0.0,-0.160,0.021,0.019,X,Y,SKIN);
-        J(ua,-0.186,fa,0.0,0.021,0.019,X,Y,SKIN);
-        R(fa,0.0,-0.030,0.022,0.020,X,Y,SKIN);
-        R(fa,0.0,-0.075,0.019,0.017,X,Y,SKIN);
-        R(fa,0.0,-0.130,0.014,0.011,X,Y,SKIN);
-        R(fa,0.0,-0.150,0.014,0.010,X,Y,SKIN);
-        R(fa,0.002,-0.172,0.023,0.009,X,Y,SKIN);
-        R(fa,0.002,-0.205,0.022,0.008,X,Y,SKIN);
-        R(fa,0.0,-0.240,0.015,0.006,X,Y,SKIN);
-        R(fa,0.0,-0.253,0.004,0.002,X,Y,SKIN);
-        ++chain;
-
-        R(th,0.0,0.030,0.030,0.024,X,Y,TROUSERS);
-        R(th,0.0,0.000,0.055,0.047,X,Y,TROUSERS);
-        R(th,0.0,-0.040,0.056,0.050,X,Y,TROUSERS);
-        R(th,0.002,-0.100,0.050,0.046,X,Y,TROUSERS);
-        R(th,0.002,-0.170,0.041,0.038,X,Y,TROUSERS);
-        R(th,0.002,-0.220,0.036,0.034,X,Y,TROUSERS);
-        J(th,-0.245,sh,0.0,0.036,0.033,X,Y,TROUSERS);
-        R(sh,-0.002,-0.030,0.034,0.032,X,Y,TROUSERS);
-        R(sh,-0.007,-0.080,0.036,0.033,X,Y,TROUSERS);
-        R(sh,-0.006,-0.140,0.030,0.028,X,Y,TROUSERS);
-        R(sh,-0.002,-0.200,0.024,0.023,X,Y,TROUSERS);
-        R(sh,0.0,-0.236,0.023,0.022,X,Y,TROUSERS);
-        R(sh,0.0,-0.242,0.018,0.017,X,Y,SHOES);
-        R(sh,0.0,-0.255,0.015,0.014,X,Y,SHOES);
-        ++chain;
-
-        // the shoe: rings along the foot
-        R(fo,-0.044,-0.020,0.004,0.005,Y,Z,SHOES);
-        R(fo,-0.040,-0.021,0.016,0.015,Y,Z,SHOES);
-        R(fo,-0.024,-0.016,0.021,0.023,Y,Z,SHOES);
-        R(fo,0.004,-0.013,0.022,0.026,Y,Z,SHOES);
-        R(fo,0.032,-0.022,0.024,0.017,Y,Z,SHOES);
-        R(fo,0.065,-0.027,0.028,0.012,Y,Z,SHOES);
-        R(fo,0.095,-0.029,0.025,0.010,Y,Z,SHOES);
-        R(fo,0.110,-0.031,0.015,0.008,Y,Z,SHOES);
-        R(fo,0.115,-0.032,0.003,0.003,Y,Z,SHOES);
-        ++chain;
+        q->type = q->body.H<1.42 ? human_skin::CHILD : (q->female ? human_skin::WOMAN : human_skin::MAN);
+        if(!skin[q->type]) skin[q->type] = std::make_unique<human_skin>(q->type,detail);
+        p0.push_back(p0.back()+skin[q->type]->pt.size());
     }
 }
 
@@ -218,43 +133,13 @@ void human_coupling::print_surface(lexer *p, ghostcell *pgc)
     const double t = p->simtime + p->dt;
     if(dtprint<=0.0 || t<tprint-1.0e-10) return;
     tprint = t + dtprint - std::fmod(t,dtprint)*0.0;
-    if(rings.empty()) skin_ini();
+    if(p0.empty()) skin_ini();
 
-    const size_t nr = rings.size(), np = nr*nside;
-    std::vector<float> xyz(3*np*P.size(),0.0f), vel(3*np*P.size(),0.0f);
-
+    std::vector<float> xyz(3*p0.back(),0.0f), vel(3*p0.back(),0.0f);
     for(size_t n=0; n<P.size(); ++n)
-    {
-        const person &q = *P[n];
-        if(q.owner!=p->mpirank) continue;
-        const human_body &b = q.body;
-        const double H = b.H, w = std::sqrt(b.M/(24.5*H*H));
-        for(size_t r=0; r<nr; ++r)
-        {
-            const ring &G = rings[r];
-            const human_body::segment &S = b.seg[G.s];
-            Eigen::Vector3d c = S.x+S.R*(H*G.x), ea = S.R*G.ea, eb = S.R*G.eb;
-            if(G.s2>=0)
-            {
-                const human_body::segment &T = b.seg[G.s2];
-                c = (1.0-G.w)*c+G.w*(T.x+T.R*(H*G.x2));
-                ea = ((1.0-G.w)*ea+G.w*(T.R*G.ea)).normalized();
-                eb = ((1.0-G.w)*eb+G.w*(T.R*G.eb)).normalized();
-            }
-            const double f = (G.s==human_body::HEAD || G.part==3) ? 1.0 : w;
-            for(int a=0; a<nside; ++a)
-            {
-                const double th = 2.0*PI*a/nside;
-                const Eigen::Vector3d x = c + H*f*(G.a*std::cos(th)*ea + G.b*std::sin(th)*eb);
-                const Eigen::Vector3d u = b.point_vel(G.s,x);
-                for(int k=0; k<3; ++k)
-                {
-                    xyz[3*(np*n+r*nside+a)+k] = float(x(k));
-                    vel[3*(np*n+r*nside+a)+k] = float(u(k));
-                }
-            }
-        }
-    }
+    if(P[n]->owner==p->mpirank)
+    skin[P[n]->type]->pose(P[n]->body,&xyz[3*p0[n]],&vel[3*p0[n]]);
+
     std::vector<float> xg, vg;
     if(p->mpirank==0) {xg.resize(xyz.size()); vg.resize(vel.size());}
     MPI_Reduce(xyz.data(),xg.data(),int(xyz.size()),MPI_FLOAT,MPI_SUM,0,pgc->mpi_comm);
@@ -269,26 +154,21 @@ void human_coupling::print_surface(lexer *p, ghostcell *pgc)
     for(size_t n=0; n<P.size(); ++n)
     {
         if(ps[NL*n+32]<0.5) continue;
-        xo.insert(xo.end(),xg.begin()+3*np*n,xg.begin()+3*np*(n+1));
-        vo.insert(vo.end(),vg.begin()+3*np*n,vg.begin()+3*np*(n+1));
-        for(size_t r=0; r<nr; ++r)
-        for(int a=0; a<nside; ++a)
+        const human_skin &S = *skin[P[n]->type];
+        xo.insert(xo.end(),xg.begin()+3*p0[n],xg.begin()+3*p0[n+1]);
+        vo.insert(vo.end(),vg.begin()+3*p0[n],vg.begin()+3*p0[n+1]);
+        for(const human_skin::point &q : S.pt)
         {
             id.push_back(int32_t(n+1));
-            part.push_back(int32_t(rings[r].part));
+            part.push_back(int32_t(q.part));
             act.push_back(int32_t(std::lround(ps[NL*n+8])));
         }
-        for(size_t r=0; r+1<nr; ++r)
-        if(rings[r].chain==rings[r+1].chain)
-        for(int a=0; a<nside; ++a)
+        for(const auto &q : S.tri)
         {
-            const int32_t a1 = (a+1)%nside, o0 = base+int32_t(r*nside), o1 = o0+nside;
-            conn.push_back(o0+a); conn.push_back(o0+a1); conn.push_back(o1+a1);
-            offs.push_back(int32_t(conn.size()));
-            conn.push_back(o0+a); conn.push_back(o1+a1); conn.push_back(o1+a);
+            for(int c=0; c<3; ++c) conn.push_back(base+q[c]);
             offs.push_back(int32_t(conn.size()));
         }
-        base += int32_t(np);
+        base += int32_t(S.pt.size());
     }
 
     // P 18: also in the LAGOON store of the run

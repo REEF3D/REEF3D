@@ -46,6 +46,7 @@ Architect: Hans Bihs
 #include"human_motor.h"
 #include"human_map.h"
 #include"human_brain.h"
+#include"human_skin.h"
 #include<vector>
 #include<string>
 #include<memory>
@@ -76,7 +77,8 @@ private:
         human_body body;
         human_motor motor;
         human_brain brain;
-        int owner = 0;
+        int owner = 0, type = 0;                    // type: which skin
+        bool female = false;
         // what the person went through
         double under = 0.0, undermax = 0.0, undersum = 0.0, reserve = 1.0, tarrive = -1.0, hvmax = 0.0, way = 0.0;
         Eigen::Vector3d last;
@@ -97,10 +99,9 @@ private:
     void events(lexer*, ghostcell*);
     void print_log(lexer*, ghostcell*);
     void print_surface(lexer*, ghostcell*);
-    // the skin of a person: tubes of rings around the segments (the same number of points for everybody)
-    struct ring {int s, s2; double w; Eigen::Vector3d x, x2, ea, eb; double a, b; int part, chain;};
-    std::vector<ring> rings;
-    static const int nside = 14;
+    // the outer surface of the persons, and where the points of each begin
+    std::vector<std::unique_ptr<human_skin>> skin;
+    std::vector<size_t> p0;
     void skin_ini();
 
     std::vector<std::unique_ptr<person>> P;
