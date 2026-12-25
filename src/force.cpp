@@ -199,7 +199,5 @@ void force::start(lexer *p, fdm *a, ghostcell *pgc)
         
         print_force(p,a,pgc);
         }
-    
-    pgc->start4(p,a->press,gcval_press);
 } 
 
