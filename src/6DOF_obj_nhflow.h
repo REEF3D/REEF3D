@@ -80,6 +80,7 @@ public:
     double sample_dist_nhflow(lexer*, slice&, double, double, double, double, double, double);
     double cell_depth_nhflow(lexer*, fdm_nhf*, slice&, double, double, double, double, double, double, double);
     Eigen::Matrix<double,6,6> Gdf_ = Eigen::Matrix<double,6,6>::Zero();
+    double dtri_[3] = {-1.0,0.0,0.0};    // 1/cell size, the lengths of the triangles in the load integration (force_calc_stl)
     double *load_P = nullptr;
     // X 15 11, coupling: the added mass of the hull on the grid from unit accelerations of the free degrees of
     // freedom (6DOF_obj_nhflow_addedmass.cpp), (M + A) a = F + A a_prev
@@ -170,6 +171,8 @@ private:
     void print_force(lexer*,fdm_nhf*,ghostcell*);
     void forces_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void force_calc_stl(lexer*, fdm_nhf*, ghostcell*, slice&,bool);
+    void loads_halo(lexer*, fdm_nhf*, ghostcell*, slice&);
+    int loads_halo_ = -1;   // halo of loads_halo: -1 not tested, 0 off, 1 on
     void hydrodynamic_viscous_forces_nhflow(lexer*, fdm_nhf*, ghostcell*,slice&, double&,double&,double&,double,double,double,double,double,double,double);
     void force_calc_lsm(lexer*, fdm_nhf*, ghostcell*,slice&);
     void triangulation(lexer*, fdm_nhf*, ghostcell*);
