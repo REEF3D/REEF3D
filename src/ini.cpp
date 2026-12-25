@@ -465,7 +465,7 @@ void control::ini_default()
     A715_th1=0.0;     // double fine direction sector from this direction ... [deg], ccw from +x
     A715_th2=0.0;     // double ... counter-clockwise to this direction [deg]
     A715_k=1;         // int ... the A 703 directions with centres in the sector divided into this many bins each (1 off)
-    A718=0;           // int diffraction (phase-decoupled, Holthuijsen et al. 2003): 0 off, 1 from the total energy (as SWAN), 2 per frequency
+    A718=0;           // int diffraction (phase-decoupled, Holthuijsen et al. 2003): 0 off, 1 from the total energy (as SWAN), 2 per frequency, 3 from an FNPF transfer function (seastate-transfer.r3k)
     A719=0;           // int diffraction: smoothing steps of the energy (0: 0.4 (L/dx)^2 from the mean wavelength and the smallest cell)
     A723_kr=0.0;      // double reflecting coasts (A 723 Kr pown): wave-height reflection coefficient of the faces to land (0: off)
     A723_pown=0.0;    // double reflecting coasts: 0 specular, > 0 diffuse with cos^pown around the specular direction (as SWAN RDIFF)

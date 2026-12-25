@@ -37,7 +37,9 @@ Architect: Hans Bihs
 #include"seastate_amr.h"
 #include"seastate_bathy.h"
 #include"seastate_ice.h"
+#include"seastate_transfer.h"
 #include"slice4.h"
+#include"sliceint4.h"
 #include"regression_dump.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -67,6 +69,11 @@ seastate_f::~seastate_f()
     delete rck;
     delete wk0;
     delete pfas;
+    delete ptrans;
+    delete HsN;
+    delete tG;
+    delete ptsolv;
+    delete thold;
     delete pamr;
     delete bathy;
     delete pprint;
@@ -260,6 +267,9 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     if(p->mpirank==0 && nc>0.0)
     cout<<"SEASTATE settled cells (A 782 "<<p->A782<<"): "<<setprecision(4)<<100.0*ns/nc<<" % of the cells solved over all iterations"<<endl;
     }
+
+    if(ptrans!=nullptr)
+    transfer_report(p);
 
     // online collocation (A 787 1): a stationary run takes the final field; the statistics
     colloc_end(p,pgc);

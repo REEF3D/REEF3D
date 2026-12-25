@@ -128,6 +128,7 @@
         <File Name="seastate_grid.h"/>
         <File Name="seastate_obstacle.h"/>
         <File Name="seastate_structure.h"/>
+        <File Name="seastate_transfer.h"/>
         <File Name="seastate_param.h"/>
         <File Name="seastate_store.h"/>
         <File Name="seastate.h"/>
@@ -1804,6 +1805,8 @@
           <File Name="seastate_obstacle.cpp"/>
           <File Name="seastate_structure.cpp"/>
           <File Name="seastate_f_diffraction.cpp"/>
+          <File Name="seastate_transfer.cpp"/>
+          <File Name="seastate_f_transfer.cpp"/>
           <File Name="seastate_amr.cpp"/>
           <File Name="seastate_fas2.cpp"/>
         </VirtualDirectory>

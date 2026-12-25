@@ -1,0 +1,512 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"seastate_transfer.h"
+#include"seastate_grid.h"
+#include<algorithm>
+#include<cmath>
+#include<cstdint>
+#include<cstring>
+
+namespace
+{
+    const double pi = 3.14159265358979323846;
+
+    template<class T> bool get(std::ifstream &in, T *v, size_t n)
+    {
+        in.read(reinterpret_cast<char*>(v),std::streamsize(n*sizeof(T)));
+        return bool(in);
+    }
+}
+
+bool seastate_transfer::open(const std::string &name, std::string &err)
+{
+    fname = name;
+    std::ifstream in(name,std::ios::binary);
+
+    if(!in)
+    {
+    err = "cannot open "+name+" (tools/fnpf_transfer.py writes it)";
+    return false;
+    }
+
+    char tag[4];
+    int32_t h[6];
+    double v[10];
+
+    if(!get(in,tag,4) || std::memcmp(tag,"R3KT",4)!=0 || !get(in,h,6) || h[0]!=1)
+    {
+    err = name+" is not a transfer function file of version 1";
+    return false;
+    }
+
+    nx = h[1];
+    ny = h[2];
+    nf = h[3];
+    nd = h[4];
+    const int nref = h[5];
+
+    if(nx<2 || ny<2 || nf<1 || nd<1 || nref<1 || nx>1000000 || ny>1000000 || nf>10000 || nd>10000 || nref>1000000 || !get(in,v,10))
+    {
+    err = name+": the header is out of range";
+    return false;
+    }
+
+    x0 = v[0]; y0 = v[1]; dx = v[2]; dy = v[3]; alpha = v[4];
+    f0 = v[5]; df = v[6]; th0 = v[7]; dth = v[8]; h0 = v[9];
+
+    if(!(dx>0.0) || !(dy>0.0) || !(df>0.0) || !(f0>0.0) || !(dth>0.0) || !(h0>=0.0) || double(nd)*dth>2.0*pi*(1.0+1.0e-9))
+    {
+    err = name+": the spacing, the frequencies, the directions or the depth are out of range";
+    return false;
+    }
+
+    std::vector<double> r(size_t(nref)*2);
+    if(!get(in,r.data(),r.size()))
+    {
+    err = name+": the reference points are missing";
+    return false;
+    }
+
+    xref.resize(nref);
+    yref.resize(nref);
+    for(int n=0; n<nref; ++n)
+    {
+    xref[n] = r[2*size_t(n)];
+    yref[n] = r[2*size_t(n)+1];
+    }
+
+    data = in.tellg();
+    in.seekg(0,std::ios::end);
+    const std::streamoff need = data + std::streamoff(nx)*ny*(1+2*std::streamoff(nf)*nd)*4;
+
+    if(std::streamoff(in.tellg())!=need)
+    {
+    err = name+": the size of the file does not fit its header";
+    return false;
+    }
+
+    return true;
+}
+
+bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<double> &yf, const std::function<bool(int,int)> &use,
+                            const std::function<bool(int,int)> &ring, std::string &err)
+{
+    ni = int(xf.size())-1;
+    nj = int(yf.size())-1;
+    cell.assign(size_t(ni)*nj,-1);
+    wc.clear();
+    K2.clear();
+    Ct.clear();
+    St.clear();
+
+    const size_t nc = size_t(nf)*nd, rec = 1+2*nc;
+    const double ca = std::cos(alpha), sa = std::sin(alpha);
+
+    std::ifstream in(fname,std::ios::binary);
+    if(!in)
+    {
+    err = "cannot open "+fname;
+    return false;
+    }
+
+    // the points of the file in every cell: number, the sum of w and of w |K|^2, w |K|^2 cos, w |K|^2 sin
+    std::vector<int> npt(cell.size(),0);
+    std::vector<float> row(rec*size_t(ny));
+
+    auto find = [&](double X, double Y, int &i, int &j)
+    {
+        if(X<xf.front() || X>=xf.back() || Y<yf.front() || Y>=yf.back())
+        return false;
+        i = int(std::upper_bound(xf.begin(),xf.end(),X)-xf.begin())-1;
+        j = int(std::upper_bound(yf.begin(),yf.end(),Y)-yf.begin())-1;
+        return use(i,j);
+    };
+
+    auto newslot = [&](size_t c)
+    {
+        cell[c] = long(wc.size());
+        wc.push_back(0.0f);
+        K2.resize(K2.size()+nc,0.0f);
+        Ct.resize(Ct.size()+nc,0.0f);
+        St.resize(St.size()+nc,0.0f);
+    };
+
+    auto add = [&](long s, const float *q, float f)
+    {
+        const float w = q[0]*f;
+        wc[s] += w;
+        const float *k = q+1, *t = q+1+nc;
+        float *a = &K2[size_t(s)*nc], *b = &Ct[size_t(s)*nc], *d = &St[size_t(s)*nc];
+        for(size_t c=0; c<nc; ++c)
+        {
+        const float e = w*k[c];
+        a[c] += e;
+        b[c] += e*std::cos(t[c]);
+        d[c] += e*std::sin(t[c]);
+        }
+    };
+
+    // the number of points per cell first, no reading
+    std::vector<char> need(nx,0);
+    for(int a=0; a<nx; ++a)
+    for(int b=0; b<ny; ++b)
+    {
+    int i,j;
+        if(find(x0+ca*a*dx-sa*b*dy,y0+sa*a*dx+ca*b*dy,i,j))
+        {
+        ++npt[size_t(i)*nj+j];
+        need[a] = 1;
+        }
+    }
+
+    // cells with 4 points or more: the mean over them
+    for(int a=0; a<nx; ++a)
+    if(need[a])
+    {
+    bool any = false;
+        for(int b=0; b<ny && !any; ++b)
+        {
+        int i,j;
+        any = find(x0+ca*a*dx-sa*b*dy,y0+sa*a*dx+ca*b*dy,i,j) && npt[size_t(i)*nj+j]>=4;
+        }
+        if(!any)
+        continue;
+
+        in.seekg(data + std::streamoff(a)*std::streamoff(row.size())*4);
+        if(!get(in,row.data(),row.size()))
+        {
+        err = fname+": cannot be read";
+        return false;
+        }
+
+        for(int b=0; b<ny; ++b)
+        {
+        int i,j;
+        const float *q = &row[rec*size_t(b)];
+            if(q[0]>0.0f && find(x0+ca*a*dx-sa*b*dy,y0+sa*a*dx+ca*b*dy,i,j))
+            {
+            const size_t c = size_t(i)*nj+j;
+                if(npt[c]<4)
+                continue;
+            if(cell[c]<0)
+            newslot(c);
+            add(cell[c],q,1.0f/float(npt[c]));
+            }
+        }
+    }
+
+    // the others: bilinear at the centre of the cell, the rows of the file kept two at a time
+    std::vector<std::vector<size_t>> of(nx);
+    std::vector<size_t> edge;
+
+    // the centre of the cell in the points of the file, outside the box the nearest point of its edge (false)
+    auto place = [&](int i, int j, double &u, double &v)
+    {
+        const double X = 0.5*(xf[i]+xf[i+1])-x0, Y = 0.5*(yf[j]+yf[j+1])-y0;
+        u = (ca*X+sa*Y)/dx;
+        v = (-sa*X+ca*Y)/dy;
+        const double u1 = std::min(std::max(u,0.0),double(nx-1)), v1 = std::min(std::max(v,0.0),double(ny-1));
+        const bool in = (u1==u && v1==v);
+        u = u1;
+        v = v1;
+        return in;
+    };
+
+    for(int i=0; i<ni; ++i)
+    for(int j=0; j<nj; ++j)
+    {
+    const size_t c = size_t(i)*nj+j;
+        if(npt[c]>=4 || !use(i,j))
+        continue;
+    double u, v;
+    const bool in = place(i,j,u,v);
+        if(!in && !ring(i,j))
+        continue;
+        if(!in)
+        edge.push_back(c);
+    of[std::min(int(u),nx-2)].push_back(c);
+    }
+
+    std::vector<float> row2(row.size());
+    int have = -1;
+    for(int a=0; a<nx-1; ++a)
+    if(!of[a].empty())
+    {
+        if(have==a)
+        row.swap(row2);
+        else
+        {
+        in.seekg(data + std::streamoff(a)*std::streamoff(row.size())*4);
+        if(!get(in,row.data(),row.size()))
+        {
+        err = fname+": cannot be read";
+        return false;
+        }
+        }
+        in.seekg(data + std::streamoff(a+1)*std::streamoff(row.size())*4);
+        if(!get(in,row2.data(),row2.size()))
+        {
+        err = fname+": cannot be read";
+        return false;
+        }
+    have = a+1;
+
+        for(size_t c : of[a])
+        {
+        const int i = int(c/size_t(nj)), j = int(c%size_t(nj));
+        double u, v;
+        place(i,j,u,v);
+        const int b = std::min(int(v),ny-2);
+        const float fu = float(u-a), fv = float(v-b);
+        const float *q[4] = {&row[rec*size_t(b)],&row[rec*size_t(b+1)],&row2[rec*size_t(b)],&row2[rec*size_t(b+1)]};
+        const float f[4] = {(1.0f-fu)*(1.0f-fv),(1.0f-fu)*fv,fu*(1.0f-fv),fu*fv};
+
+            for(int s=0; s<4; ++s)
+            if(q[s][0]*f[s]>0.0f)
+            {
+            if(cell[c]<0)
+            newslot(c);
+            add(cell[c],q[s],f[s]);
+            }
+        }
+    }
+
+    // sums -> means, the direction as a unit vector
+    for(size_t s=0; s<wc.size(); ++s)
+    for(size_t c=s*nc; c<(s+1)*nc; ++c)
+    {
+    const float r = std::sqrt(Ct[c]*Ct[c]+St[c]*St[c]);
+    K2[c] /= wc[s];
+    Ct[c] = r>0.0f ? Ct[c]/r : 1.0f;
+    St[c] = r>0.0f ? St[c]/r : 0.0f;
+    }
+
+    // the ring only feeds the companion solution
+    for(size_t c : edge)
+    if(cell[c]>=0)
+    wc[size_t(cell[c])] = 0.0f;
+
+    return true;
+}
+
+void seastate_transfer::incident(const seastate_grid &g, const std::vector<double> &Ein)
+{
+    const int sub = 8;
+    const double r = std::sqrt(g.ratio);
+    pl.assign(g.nsig,std::vector<part>());
+    covered.assign(g.nbin,0.0);
+    ecov.assign(g.nsig,0.0);
+    mk = mt = 0.0;
+
+    // the share of direction m on the directions of K: linear between them, the sector ends half a step outside
+    std::vector<double> b(size_t(g.ndir)*nd,0.0);
+    for(int m=0; m<g.ndir; ++m)
+    for(int s=0; s<sub; ++s)
+    {
+    const double th = g.theta[m] + ((double(s)+0.5)/sub-0.5)*g.dth[m];
+    double u = std::remainder(th-th0-0.5*double(nd-1)*dth,2.0*pi)/dth + 0.5*double(nd-1);
+        if(u<-0.5 || u>double(nd)-0.5)
+        continue;
+    u = std::min(std::max(u,0.0),double(nd-1));
+    const int k = std::min(int(u),std::max(nd-2,0));
+    const double f = u-double(k);
+    b[size_t(m)*nd+k] += (1.0-f)/sub;
+    if(k+1<nd)
+    b[size_t(m)*nd+k+1] += f/sub;
+    }
+
+    std::vector<double> bm(g.ndir,0.0);         // the share of direction m in the sector
+    for(int m=0; m<g.ndir; ++m)
+    for(int k=0; k<nd; ++k)
+    bm[m] += b[size_t(m)*nd+k];
+
+    std::vector<double> ek(nd), a(nf);
+
+    for(int l=0; l<g.nsig; ++l)
+    {
+    // the bin on the bands of K
+    std::fill(a.begin(),a.end(),0.0);
+    const double fl = g.f[l]/r, fh = g.f[l]*r;
+    double al = 0.0;
+
+        for(int s=0; s<sub; ++s)
+        {
+        double u = (fl + (fh-fl)*(double(s)+0.5)/sub - f0)/df;
+            if(u<-0.5 || u>double(nf)-0.5)
+            continue;
+        u = std::min(std::max(u,0.0),double(nf-1));
+        const int n = std::min(int(u),std::max(nf-2,0));
+        const double f = u-double(n);
+        a[n] += (1.0-f)/sub;
+        if(n+1<nf)
+        a[n+1] += f/sub;
+        al += 1.0/sub;
+        }
+
+    double et = 0.0, es = 0.0;
+    std::fill(ek.begin(),ek.end(),0.0);
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const double e = Ein[size_t(l)*g.ndir+m]*g.dth[m];
+        et += e;
+        for(int k=0; k<nd; ++k)
+        ek[k] += e*b[size_t(m)*nd+k];
+        }
+    mt += et*g.dsig[l];
+
+        if(!(al>0.0) || !(et>0.0))
+        continue;
+
+        for(int n=0; n<nf; ++n)
+        for(int k=0; k<nd; ++k)
+        {
+        const double e = a[n]*ek[k];
+        es += e;
+        if(e>1.0e-7*et)
+        pl[l].push_back({n*nd+k,e});
+        }
+
+    for(int m=0; m<g.ndir; ++m)
+    covered[size_t(l)*g.ndir+m] = al*bm[m]*Ein[size_t(l)*g.ndir+m];
+    ecov[l] = es;
+    mk += es*g.dsig[l];
+    }
+}
+
+bool seastate_transfer::inside(double X, double Y) const
+{
+    const double ca = std::cos(alpha), sa = std::sin(alpha);
+    const double u = (ca*(X-x0)+sa*(Y-y0))/dx, v = (-sa*(X-x0)+ca*(Y-y0))/dy;
+    return u>=0.0 && v>=0.0 && u<=double(nx-1) && v<=double(ny-1);
+}
+
+bool seastate_transfer::offshore(double X, double Y) const
+{
+    return std::cos(alpha)*(X-x0)+std::sin(alpha)*(Y-y0)<0.0;
+}
+
+void seastate_transfer::deposit(const seastate_grid &g, long s, int l, double f, float *o) const
+{
+    const size_t nc = size_t(nf)*nd;
+    const float *k = &K2[size_t(s)*nc], *ct = &Ct[size_t(s)*nc], *st = &St[size_t(s)*nc];
+    const int nfull = g.uniform ? int(std::lround(2.0*pi/g.dtheta)) : g.ndir;
+
+    for(const part &q : pl[l])
+    {
+    const double e = f*q.e*double(k[q.c])/g.sig[l];
+    const double th = std::atan2(double(st[q.c]),double(ct[q.c]));
+
+        // uniform directions: shared between the two next to it; a compact sector (A 717) takes what lies
+        // outside at its nearer end
+        if(g.uniform)
+        {
+        double u = (th-g.theta0)/g.dtheta;
+        u -= double(nfull)*std::floor(u/double(nfull));
+        int m1 = int(u);
+        const double r = u-double(m1);
+        m1 %= nfull;
+        const int m2 = (m1+1)%nfull;
+        auto in = [&](int m) {return m<g.ndir ? m : (m-(g.ndir-1)<=nfull-m ? g.ndir-1 : 0);};
+        o[in(m1)] += float(e*(1.0-r)/g.dth[0]);
+        o[in(m2)] += float(e*r/g.dth[0]);
+        }
+        else
+        {
+        const int m = g.direction_bin(th);
+        o[m] += float(e/g.dth[m]);
+        }
+    }
+}
+
+bool seastate_transfer::waves(const seastate_grid &g, int i, int j, std::vector<float> &out) const
+{
+    out.assign(g.nbin,0.0f);
+
+    const long s = slot(i,j);
+    if(s<0)
+    return false;
+
+    for(int l=0; l<g.nsig; ++l)
+    deposit(g,s,l,1.0,&out[g.bin(l,0)]);
+
+    return true;
+}
+
+void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float *N, const float *G, double hlim, std::vector<float> &out) const
+{
+    out.assign(N,N+g.nbin);
+
+    const long s = slot(i,j);
+    if(!covers(i,j) || G==nullptr)
+    return;
+
+    const float w = wc[s];
+
+    for(int l=0; l<g.nsig; ++l)
+    {
+        if(pl[l].empty())
+        continue;
+
+    float *o = &out[g.bin(l,0)];
+    const float *n = &N[g.bin(l,0)], *c = &G[g.bin(l,0)];
+
+    // the energy of the frequency in SEASTATE and of the waves K stands for, and the bins with more than those
+    double en = 0.0, eg = 0.0, ep = 0.0;
+        for(int m=0; m<g.ndir; ++m)
+        {
+        en += double(n[m])*g.dth[m];
+        eg += double(c[m])*g.dth[m];
+        ep += std::max(double(n[m])-double(c[m]),0.0)*g.dth[m];
+        }
+    const double eps = 0.05*ecov[l]/g.sig[l];
+    const double low = (eg>en) ? (en+eps)/(eg+eps) : 1.0;
+    const double more = (en>eg && ep>0.0) ? (en-eg)/ep : 0.0;
+
+        for(int m=0; m<g.ndir; ++m)
+        o[m] = float(more*std::max(double(n[m])-double(c[m]),0.0));
+
+    deposit(g,s,l,low,o);
+    }
+
+    // breaking: Hs <= hlim
+    if(hlim>0.0)
+    {
+    double m0 = 0.0;
+        for(int l=0; l<g.nsig; ++l)
+        {
+        double e = 0.0;
+        for(int m=0; m<g.ndir; ++m)
+        e += double(out[g.bin(l,m)])*g.dth[m];
+        m0 += e*g.sig[l]*g.dsig[l];
+        }
+    const double lim = hlim*hlim/16.0;
+        if(m0>lim)
+        for(float &v : out)
+        v *= float(lim/m0);
+    }
+
+    // the edge of the box: over to the spectrum of SEASTATE
+    if(w<1.0f)
+    for(int b=0; b<g.nbin; ++b)
+    out[b] = w*out[b] + (1.0f-w)*N[b];
+}
