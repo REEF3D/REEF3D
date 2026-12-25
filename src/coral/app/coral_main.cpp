@@ -260,25 +260,13 @@ int main(int argc, char **argv)
         for(long i=0; i<n; ++i)
         {
             const double t = r.t_start + i*r.dt;
-            if(!ti.step(c.m, t, r.dt))
+            if(!ti.advance(c.m, t, r.dt))
             {
-                // sub-steps of the failed step
-                bool ok = false;
-                for(int level=1; level<=6 && !ok; ++level)
-                {
-                    const int k = 1<<level;
-                    ok = true;
-                    for(int s=0; s<k && ok; ++s)
-                        ok = ti.step(c.m, t + s*r.dt/k, r.dt/k);
-                }
-                if(!ok)
-                {
-                    std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
-                    out.close();
-                    if(stats) stats->write();
-                    if(fat) fat->write();
-                    return 2;
-                }
+                std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
+                out.close();
+                if(stats) stats->write();
+                if(fat) fat->write();
+                return 2;
             }
             if((i+1)%nout==0)
                 out.write(c.m, r.t_start + (i+1)*r.dt);

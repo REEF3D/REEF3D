@@ -355,6 +355,22 @@ bool timeint::step(model &m, double t, double h)
     return true;
 }
 
+bool timeint::advance(model &m, double t, double h)
+{
+    if(step(m, t, h))
+        return true;
+    // in 64ths of h: i done, k the sub-step
+    const int n = 64;
+    for(int i=0, k=n/2; i<n;)
+    {
+        if(step(m, t + i*h/n, k*h/n))
+            i += k;
+        else if((k /= 2)==0)
+            return false;
+    }
+    return true;
+}
+
 void timeint::retry(model &m)
 {
     restore(m);

@@ -70,14 +70,7 @@ void case_runner::advance(double t1)
     for(long i=0; i<n; ++i)
     {
         const double t = t0 + (double)i*h;
-        bool ok = ti_->step(c.m, t, h);
-        for(int level=1; level<=6 && !ok; ++level)
-        {
-            const int k = 1<<level;
-            ok = true;
-            for(int s=0; s<k && ok; ++s) ok = ti_->step(c.m, t + s*h/k, h/k);
-        }
-        if(!ok) throw std::runtime_error("the time step at t = " + std::to_string(t) + " s failed");
+        if(!ti_->advance(c.m, t, h)) throw std::runtime_error("the time step at t = " + std::to_string(t) + " s failed");
         t_ = t + h;
     }
     t_ = t1;
