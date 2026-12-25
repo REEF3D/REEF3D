@@ -38,17 +38,56 @@ void slam_section::breadth(double h, double &cc, double &dc) const
     cc = c[i-1] + dc*(h - z[i-1]);
 }
 
+double slam_section::added_mass(double h) const
+{
+    if(z.empty() || h <= 0.0) return 0.0;
+    const double T = std::min(h, z.back());
+    double b, d, S = 0.0;
+    breadth(T, b, d);
+    if(!(b > 0.0)) return 0.0;
+    // the area below the height T, both sides
+    for(size_t i=1; i<z.size() && z[i-1]<T; ++i)
+    {
+        const double f = std::min(1.0, (T - z[i-1])/(z[i] - z[i-1]));
+        S += f*(z[i] - z[i-1])*(2.0*c[i-1] + f*(c[i] - c[i-1]));
+    }
+    // the Lewis form of breadth to draught H = b/T and area coefficient sg (kept in the range of the conventional forms)
+    const double H = b/T, g = std::min(H, 1.0/H), r = (H - 1.0)/(H + 1.0);
+    const double sg = std::min(std::max(S/(2.0*b*T), 3.0*M_PI/32.0*(2.0 - g)), M_PI/32.0*(10.0 + H + 1.0/H));
+    const double c1 = 3.0 + 4.0*sg/M_PI + (1.0 - 4.0*sg/M_PI)*r*r;
+    const double a3 = (3.0 - c1 + std::sqrt(std::max(0.0, 9.0 - 2.0*c1)))/c1, a1 = r*(a3 + 1.0), M = 1.0 + a1 + a3;
+    return 0.5*M_PI*b*b*((1.0 + a1)*(1.0 + a1) + 3.0*a3*a3)/(M*M);
+}
+
 hull_slam::hull_slam(const model &m, int body, const std::vector<slam_section> &sec, std::shared_ptr<const wave_kinematics> w,
                      const hull_slam_settings &s, const std::string &name)
     : name_(name), b_(body), sec_(sec), w_(w), set_(s)
 {
     const rigid_body &b = m.body(body);
+    double draught = 0.0;
     for(const slam_section &q : sec_)
     {
         if(q.z.size() != q.c.size() || q.z.size() < 2) throw std::runtime_error("coral::hull_slam: a section needs two or more heights");
         s_.push_back(b.to_body(Vec3(q.x, q.y, q.zk)));
+        std::vector<double> a;
+        for(double z : q.z) a.push_back(q.added_mass(z));
+        ma_.push_back(a);
+        m0_.push_back(mass(ma_.size() - 1, -q.zk));
+        draught = std::max(draught, -q.zk);
     }
     if(!(set_.pileup > 0.0) || !(set_.dt > 0.0)) throw std::runtime_error("coral::hull_slam: pileup and dt must be positive");
+    // the second difference over 5 % of sqrt(T/g): short against a slam, and long against the steps of an elevation
+    // that is interpolated
+    d2_ = std::max(set_.dt, 0.05*std::sqrt(draught/9.81));
+}
+
+double hull_slam::mass(size_t k, double h) const
+{
+    const std::vector<double> &z = sec_[k].z, &a = ma_[k];
+    if(h <= 0.0) return 0.0;
+    if(h >= z.back()) return a.back();
+    const size_t i = std::upper_bound(z.begin(), z.end(), h) - z.begin();
+    return a[i-1] + (a[i] - a[i-1])*(h - z[i-1])/(z[i] - z[i-1]);
 }
 
 std::vector<slam_section> hull_slam::sections(const std::vector<std::array<Vec3,3>> &tri, int nx, int nz)
@@ -115,13 +154,15 @@ void hull_slam::set_modes(const model &m, const std::vector<std::vector<double>>
     uz_ = uz;
 }
 
-std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<double> *hh, std::vector<double> *VV) const
+std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<double> *hh, std::vector<double> *VV,
+                                          std::vector<double> *AA) const
 {
     const rigid_body &b = m.body(b_);
     const size_t n = sec_.size();
     std::vector<double> f(n, 0.0);
     if(hh) hh->assign(n, 0.0);
     if(VV) VV->assign(n, 0.0);
+    if(AA) AA->assign(n, 0.0);
     const double U = set_.speed, d = set_.dt;
     for(size_t k=0; k<n; ++k)
     {
@@ -138,10 +179,23 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
         const double h = eta - zk, V = deta - wk;
         if(hh) (*hh)[k] = h;
         if(VV) (*VV)[k] = V;
-        if(!(V > 0.0) || !(h > 0.0)) continue;
+        const bool in = V > 0.0 && h > 0.0;
+        if(!in && !AA) continue;
         double c, dc;
         sec_[k].breadth(set_.pileup*h, c, dc);
-        f[k] = set_.rho*3.141592653589793*c*dc*set_.pileup*V*V;
+        const double fv = in ? set_.rho*3.141592653589793*c*dc*set_.pileup*V*V : 0.0;
+        if(!(fv > 0.0) && !AA) continue;
+        // the rate of V: the wave's, following the ship, less the section's acceleration
+        double dV = -b.point_acceleration(s_[k])(2);
+        for(int q=0; q<nm_; ++q) dV -= m.ca(c0_ + q)*uz_[q][k];
+        if(w_)
+        {
+            const double xw = p(0) + U*t;
+            dV += (w_->elevation(xw + U*d2_, p(1), t + d2_) - 2.0*eta + w_->elevation(xw - U*d2_, p(1), t - d2_))/(d2_*d2_);
+        }
+        if(AA) (*AA)[k] = dV;
+        // the added mass over that at the draught, which the database holds: it only relieves
+        f[k] = std::max(0.0, fv + std::min(0.0, set_.rho*(mass(k, h) - m0_[k])*dV));
     }
     return f;
 }

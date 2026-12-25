@@ -371,8 +371,9 @@ Architect: Hans Bihs
 //        [pileup <p> | wagner] [rho <rho>] [mode ... modal <name>]
 //        (slamming of the hull's sections by the momentum theory, coral_hull_slam.h: per section the force
 //        d a33/dh V^2 for V > 0, a33 = rho pi/2 c(p h)^2 with the half breadth c at the height above the keel, h the
-//        keel's submergence below the incident wave, V its rate following the ship less the section's velocity; p: 1
-//        von Karman (default), wagner: pi/2; stations (40) along the hull of the mesh (as fk), levels (40) per section;
+//        keel's submergence below the incident wave, V its rate following the ship less the section's velocity, less the
+//        relief by the added mass of the immersed flare over that at the draught while the entry slows down; p: 1
+//        von Karman (default), wagner: pi/2 (three times too high on a flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
 //        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n
 //        (sections with a force), _Q<j>)
 //   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |

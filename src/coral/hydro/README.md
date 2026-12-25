@@ -177,7 +177,14 @@ rate of change of the added mass as it enters the water,
     f = d a33/dh V^2  for V > 0,   a33 = rho pi/2 c(p h)^2,   h = eta - z_keel,   V = D eta/Dt - w_section,
 
 c the half breadth at the height above the keel (the widest so far), p the pile-up factor (1: von Karman; `wagner`:
-pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The term a33 dV/dt is the database's; wall-sided
+pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The database holds the added mass times dV/dt for the
+section at its draught h0 in still water; what the immersed flare adds to it relieves the section when the entry slows down:
+
+    f = max(0, d a33/dh V^2 + min(0, (m(h) - m(h0)) dV/dt)),   m(h) = C rho pi/2 c(h)^2,
+
+C the coefficient of the Lewis form with the breadth, depth and area of the immersed section (0.75 - 0.8 for the bow of a
+cargo ship). The force stays between 0 and that without the term. It needs a database with the added mass at the draught
+(`hydro ...`) beside it; no keyword. Wall-sided
 sections at their draught get no force; a flat bottom (an impulse in this theory) none either. The force acts upward
 at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
 whipping. The bending moment: `modal ... moment <name> <x> <EI>` (the modes' EI times curvature).
@@ -191,7 +198,9 @@ Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19
 | the modes' force in waves of 1 and 2 mm: without `linear_fk`; with it | 16.66, 33.33 N (linear); 0.0035, 0.0142 N (second order) |
 | sections of a V-bottomed prism: keel, half breadth z/tan(beta) | 1e-16 |
 | wedge entering still water at 2 m/s, keel 0.2 m deep, against rho pi p^2 h V^2 L/tan^2 beta (p = 1 and pi/2) | 2e-16; none leaving or with the chine wet |
-| head waves at 3 m/s: V against the rate of h following the ship | 3e-6 m/s |
+| head waves at 3 m/s: V against the rate of h following the ship; its rate dV/dt | 3e-6 m/s; 8e-4 of the largest |
+| added mass of half ellipses against rho pi/2 b^2 | 5e-8 |
+| bow sections of a 110 m cargo ship, five slams of a storm (5 - 9 m/s), against 2D REEF3D CFD (validation/86): peak of the slam force with the database's added mass; rms error over the peak | 0.95 - 1.15 of CFD, 0.24; without the term 1.09 - 1.32 and up to 0.36 s late, 0.38; with `wagner` more than 3 |
 | flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
 | a = 0.02 m: sagging moment; second harmonic of the mode (2 w_e near its wet frequency) | 1.56 of the linear one; 39 % of the first |
 | a = 0.04 m (the bow leaves the water): slamming force; the mode's vibration above 3 w_e with and without it | 62 N per impact (weight 763 N); rms 5.1 against 2.3 N m per metre |
