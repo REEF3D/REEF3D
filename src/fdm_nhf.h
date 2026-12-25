@@ -97,6 +97,9 @@ public:
     double *MCHI = nullptr;     // fraction of the prescribed static pressure below membrane floors (X 330)
     double *MRCX = nullptr;     // membrane (X 330): face correction velocities of the last projection,
     double *MRCY = nullptr;     //                   Rhie-Chow continuity flux next to the membrane
+    double *ETAH = nullptr;     // 6DOF X 15 11 (nhflow_bodyflux.h): water level of the hydrostatic terms of the stage,
+    double *MRGX = nullptr;     //   its part of the face correction velocities (MRCX, MRCY hold that of d->P)
+    double *MRGY = nullptr;
     int MPROJ = 1;              // membrane (X 330): projections per stage (membrane.dat: projections)
     double *MBX = nullptr;      // membrane (X 330), 'mobility link': mobility of the link cell (i,j,k) -> (i+1,j,k),
     double *MBY = nullptr;      //   (i,j,k) -> (i,j+1,k) and of the vertical link node k -> k+1 through cell k;

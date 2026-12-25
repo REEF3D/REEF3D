@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"seastate_nhflow.h"
 #include"ghostcell.h"
 #include"nhflow_bcmom.h"
+#include"nhflow_bodyflux.h"
 #include"nhflow_reconstruct.h"
 #include"nhflow_convection.h"
 #include"nhflow_signal_speed.h"
@@ -473,6 +474,9 @@ void nhflow_momentum_RK3::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     sigma_update(p,d,pgc,WL);
     
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
+    
+    if(p->X15==11 && p->X10>0)
+    nhflow_bodyflux::rc_gravity(p,d,pgc,alpha*p->dt);
 }
 
 // stage s: velocities, reforcing (after the pressure projection)

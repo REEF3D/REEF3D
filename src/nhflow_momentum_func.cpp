@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_func.h"
+#include"nhflow_bodyflux.h"
 #include"6DOF.h"
 #include"nhflow_forcing.h"
 #include"lexer.h"
@@ -79,6 +80,10 @@ void nhflow_momentum_func::reconstruct(lexer *p, fdm_nhf *d, ghostcell *pgc, nhf
     
     // reconstruct eta (X 13 2: the level of the hydrostatic terms, d->zeta)
     slice4 &E = d->zeta!=nullptr ? *d->zeta : d->eta;
+    
+    // X 15 11: the level is part of the pressure in the Rhie-Chow velocities (nhflow_bodyflux::rc_gravity)
+    if(p->X15==11 && p->X10>0)
+    nhflow_bodyflux::rc_level(p,d,E);
     
     precon->reconstruct_2D_x(p, pgc, d, E, d->ETAs, d->ETAn);
     precon->reconstruct_2D_y(p, pgc, d, E, d->ETAe, d->ETAw);

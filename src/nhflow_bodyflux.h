@@ -45,11 +45,20 @@ Architect: Hans Bihs
 // of the open part gets the Rhie-Chow correction of the last projection (rcx, rcy): the mean of two cell velocities
 // does not see a pressure that alternates from column to column, which the faces of the body excite; such a
 // pressure then stays and drives the vertical velocity in alternate columns up and down.
+//
+// The pressure of this correction is the total one, d->P plus the hydrostatic part g eta of the water level that the
+// predictor of the stage used (d->ETAH; rc_level, rc_gravity). In deep water the two cancel below the waves. With d->P
+// alone, about -g eta there, the correction was a flux up the slope of the short waves, over the whole depth: negative
+// damping that grows with the depth and with dt. Beside a ship in a lock chamber the waves of the grid scale grew: from
+// about 25 m of water (forces of +-60 kN on a barge of 135 m), at N 47 0.75 but not at 0.3.
 
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"increment.h"
 #include"nhflow_drywall.h"
+#include"ghostcell.h"
+#include"slice.h"
+#include<cmath>
 
 namespace nhflow_bodyflux
 {
@@ -58,6 +67,50 @@ namespace nhflow_bodyflux
     inline bool active(lexer *p, const fdm_nhf *d)
     {
         return p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->MBX!=nullptr;
+    }
+    
+    // the level of the hydrostatic terms at the input of the stage (nhflow_momentum_func::reconstruct)
+    inline void rc_level(lexer *p, fdm_nhf *d, slice &E)
+    {
+        const int n2 = p->imax*p->jmax;
+        
+        if(d->ETAH==nullptr)
+        p->Darray(d->ETAH,n2);
+        
+        for(int q=0; q<n2; ++q)
+        d->ETAH[q] = E.V[q];
+    }
+    
+    // the correction of the faces by the gradient of this level, a = alpha dt of the stage, after the forcing (it sets
+    // the open fractions of the links) and before the projection; not at a face to a dry column
+    inline void rc_gravity(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
+    {
+        if(d->ETAH==nullptr || d->MBX==nullptr)
+        return;
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        const double *E = d->ETAH;
+        const double ag = a*fabs(p->W22);
+        
+        if(d->MRGX==nullptr)
+        {
+        p->Darray(d->MRGX,p->imax*p->jmax*(p->kmax+2));
+        p->Darray(d->MRGY,p->imax*p->jmax*(p->kmax+2));
+        }
+        
+        LOOP
+        {
+        d->MRGX[IJK] = (p->wet[IJ]==1 && p->wet[Ip1J]==1) ? -ag*d->MBX[IJK]*(E[Ip1J] - E[IJ])/p->DXP[IP] : 0.0;
+        
+        if(p->j_dir==1)
+        d->MRGY[IJK] = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? -ag*d->MBY[IJK]*(E[IJp1] - E[IJ])/p->DYP[JP] : 0.0;
+        }
+        
+        pgc->start4V(p,d->MRGX,1);
+        
+        if(p->j_dir==1)
+        pgc->start4V(p,d->MRGY,1);
     }
     
     // Rhie-Chow correction of the velocity at the x face (i+1/2,j,k) / y face (i,j+1/2,k): the correction of the face
@@ -75,10 +128,10 @@ namespace nhflow_bodyflux
         return 0.0;
         
         const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
-        const double dUi  = (dxc*d->MRCX[IJK]   + dxs*d->MRCX[Im1JK])/(dxc+dxs);
-        const double dUi1 = (dxn*d->MRCX[Ip1JK] + dxc*d->MRCX[IJK])/(dxn+dxc);
+        auto rc = [&](const double *C)
+        {return C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
         
-        return d->MRCX[IJK] - 0.5*(dUi + dUi1);
+        return rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0);
     }
     
     inline double rcy(lexer *p, const fdm_nhf *d, int i, int j, int k)
@@ -92,10 +145,10 @@ namespace nhflow_bodyflux
         return 0.0;
         
         const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
-        const double dVj  = (dyc*d->MRCY[IJK]   + dys*d->MRCY[IJm1K])/(dyc+dys);
-        const double dVj1 = (dyn*d->MRCY[IJp1K] + dyc*d->MRCY[IJK])/(dyn+dyc);
+        auto rc = [&](const double *C)
+        {return C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
         
-        return d->MRCY[IJK] - 0.5*(dVj + dVj1);
+        return rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0);
     }
     
     // Right-hand side of the Poisson equation (-div/(a dt), a dt = adt) for the cell velocities U, V, W: the change of
