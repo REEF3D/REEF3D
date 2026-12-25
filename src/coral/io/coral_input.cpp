@@ -1530,6 +1530,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(int k=0; k<nw; ++k) po.w.push_back(nw == 1 ? w0 : w0 + (w1 - w0)*k/(nw - 1));
                 const int ih = it.find("headings");
                 if(ih >= 0) for(int k=ih+1; isnum(k); ++k) po.beta.push_back(it.num(k)*M_PI/180.0);
+                // ascending, as the interpolation between them needs it
+                std::sort(po.beta.begin(), po.beta.end());
+                for(size_t k=1; k<po.beta.size(); ++k) if(po.beta[k] - po.beta[k-1] < 1.0e-9) it.fail("headings: a heading twice");
                 // the linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
                 if(it.has("solver"))
                 {
