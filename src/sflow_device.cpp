@@ -330,14 +330,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     }
     if(b->hydro!=nullptr)
     return "REEF3D::HYDRO (R 10, R 40, R 100)";
-    if(b->wave!=nullptr || p->A750>0)
-    return "REEF3D::SEASTATE (A 750)";
+    if((b->wave!=nullptr || p->A750>0) && p->A770==1)
+    return "the surfbeat of REEF3D::SEASTATE (A 770 1)";
     if(b->slide!=nullptr || p->W150>0)
     return "the slide layer (W 150)";
     if(p->W120>0 || p->W90>0)
     return "rheology (W 90, W 120)";
-    if(p->W200>0 && p->W207==7)
-    return "the drag of the sea state (W 207 7)";
     if(p->F74>0)
     return "the staged release (F 74)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
@@ -666,7 +664,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     mev=false;
     mnw=0;
     mfo=b->met;
-    if(b->met!=nullptr && b->met->wind && p->W207!=7 && getenv("REEF3D_SFLOW_DEVICE_METHOST")==nullptr)
+    if(b->met!=nullptr && b->met->wind && getenv("REEF3D_SFLOW_DEVICE_METHOST")==nullptr)
     {
         met_file *mf=b->met->provider()->file();
         if(mf!=nullptr && mf->device_ok())
@@ -680,6 +678,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mcurv=(p->geo_curv==1) ? 1 : 0;
     P.mlaw=met_drag_law(p->W207,p->W200);
     P.mcap=p->W213;
+    //  REEF3D::SEASTATE (A 750): the wave force, the Stokes mass source (A 751 2), the drag of the sea state (W 207 7)
+    P.wvf=(b->wave!=nullptr) ? (1 | (p->A751==2 ? 2 : 0)
+          | (b->met!=nullptr && b->met->wind && P.mlaw==7 && b->met->wave_roughness()!=nullptr ? 4 : 0)) : 0;
+    P.mzc=p->W228;
+    P.mzf=(p->W229==1) ? 1 : 0;
     P.mflo=p->W214;
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
@@ -828,6 +831,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
+            if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
@@ -895,6 +901,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
+            if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
@@ -962,7 +971,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
-    P.mw=(b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0;
+    P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0);
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
     //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
     {
@@ -1426,8 +1435,8 @@ void sflow_device::stage(int in,int out,double a)
     }
 
     {
-        const int ae[13]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET};
-        launch(SFK_ETA,ae,13);
+        const int ae[14]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET,P.wvf!=0 ? SIA_WVF : SFA_FC};
+        launch(SFK_ETA,ae,14);
     }
 
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
@@ -1837,7 +1846,7 @@ template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int 
 //  device: Tx, Ty, Gx, Gy of every cell of the grid (met_forcing::source_sflow: Ty, Gy only with j_dir 1)
 void sflow_device::met_set(lexer *p,fdm2D *b)
 {
-    if(P.mw==0 || b->met==nullptr)
+    if((P.mw&3)==0 || b->met==nullptr)
     return;
 
     std::string e;
@@ -1947,7 +1956,8 @@ void sflow_device::met_step(lexer *p)
     P.mra=r*p->W3/p->W1;
     P.mrp=r/p->W1;
 
-    {const int a[5]={SIA_MST,SIA_MR0,SIA_MR1,SFA_FC,SIA_MUV}; launch(SIK_MCELL,a,5,nj,ni);}
+    {const int a[7]={SIA_MST,SIA_MR0,SIA_MR1,SFA_FC,SIA_MUV,P.wvf!=0 ? SIA_WVF : SFA_FC,P.wvf!=0 ? SIA_Z0C : SFA_FC};
+     launch(SIK_MCELL,a,7,nj,ni);}
     if((P.mw & 2)!=0)
     {const int a[3]={SIA_MGG,SIA_MUV,SFA_FC}; launch(SIK_MGRAD,a,3,ny,nx);}
 }

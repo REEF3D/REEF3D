@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_amr.h"
 #include"slice1.h"
 #include"slice2.h"
@@ -638,6 +639,21 @@ bool sflow_f::device_mb_gauges_full() const
 
 // W 200: the wind stress and the air pressure gradient of the blocks at the start of the step (their met_forcing, at the
 // time of their lexer, which follows the native one: device_follow)
+// REEF3D::SEASTATE (A 750 2): the wave fields of the blocks (seastate_sflow::attach) to their devices
+void sflow_f::device_mb_waves_set(lexer *p, ghostcell *pgc)
+{
+    device_mb &M = *pdmb;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    M.dev[k]->waves_set(M.blk[k].pp,M.blk[k].b);
+}
+
+void sflow_f::device_mb_waves_step(lexer *p, double r)
+{
+    device_mb &M = *pdmb;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    M.dev[k]->waves_step(r);
+}
+
 void sflow_f::device_mb_met(lexer *p, ghostcell *pgc)
 {
     device_mb &M = *pdmb;

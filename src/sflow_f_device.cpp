@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
@@ -487,6 +488,34 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     device_pulled = p->count;
 }
 
+// REEF3D::SEASTATE at the start of a step (seastate_sflow::start of the CPU step): when a wave step (A 750 1) or an exchange
+// with the wave model (A 750 2) is due, the fields of the end of the last step come from the devices; the wave fields go to
+// them when they changed (the first time those of the set-up)
+void sflow_f::device_waves(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(b->wave->step_due(p))
+    {
+        // the count of the state on the device (device_pull)
+        --p->count;
+        device_pull(p,b,pgc);
+
+        if(pdmb!=nullptr)
+        device_mb_pull(p,b,pgc);
+        ++p->count;
+
+        b->wave->start(p,b,pgc);
+    }
+
+    if(b->wave->updates()==device_waves_n)
+    return;
+
+    device_waves_n = b->wave->updates();
+    pdev->waves_set(p,b);
+
+    if(pdmb!=nullptr)
+    device_mb_waves_set(p,pgc);
+}
+
 void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
 {
     ++p->count;
@@ -512,6 +541,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         pdev->gen_targets(t,r);
     }
 
+    // REEF3D::SEASTATE (A 750): the wave step or the exchange when due, the wave fields to the devices
+    if(b->wave!=nullptr)
+    device_waves(p,b,pgc);
+
     // W 200: the wind stress and the air pressure gradient at the start of the step (met_forcing::update on the host, as
     // the CPU step: met_forcing::source_sflow), to the devices
     if(pdev->met_forcing_on())
@@ -534,6 +567,16 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         device_mb_met(p,pgc);
 
         dev_out.met+=pgc->timer()-mt0;
+    }
+
+    // the wave force on top of it, with the ramp of the step
+    if(b->wave!=nullptr)
+    {
+        const double r = b->wave->stokes_ramp(p);
+        pdev->waves_step(r);
+
+        if(pdmb!=nullptr)
+        device_mb_waves_step(p,r);
     }
 
     if(pdev->semi_implicit())

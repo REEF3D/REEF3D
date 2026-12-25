@@ -131,6 +131,9 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
+                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 4 numbers per cell (wave
+                                                    //     force x, y, div(M), roughness of the sea state), the mass source of the
+                                                    //     semi-implicit step, W 207 7: the table of the Charnock roughness
                    SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
                                                     //     the cells per component, 7 numbers per component, cos, sin of
                                                     //     -w t - e of the step
@@ -189,6 +192,8 @@ struct sfl_host_par
     int mw=0;
     int mev=0, mlaw=0, mnw=0, mcurv=0;
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
+    int wvf=0, mzf=0;
+    double wvr=0.0, mzc=0.0;
     int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
 };
@@ -218,6 +223,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.mw=H.mw; Q.mwpad=0;
     Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
     Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
+    Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
     Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
 }
@@ -430,10 +436,16 @@ public:
 
     //  W 200: the wind stress and the air pressure gradient of the step from met_forcing (after met_forcing::update at
     //  the start of the step, on the host)
-    bool met_forcing_on() const {return P.mw!=0;}
+    bool met_forcing_on() const {return (P.mw&3)!=0;}
     void met_set(lexer*,fdm2D*);
     //  ... evaluated on the device from the file of W 200 2 (mev: sis_mcell, sis_mgrad); met_step instead of met_set
-    bool met_on_device() const {return P.mw!=0 && mev;}
+    bool met_on_device() const {return (P.mw&3)!=0 && mev;}
+
+    //  REEF3D::SEASTATE (A 750 1/2; sflow_device_seastate.cpp): the wave fields of the grid from the host after a wave step
+    //  or an exchange (the device idle), and every step, after the met forcing, the force with its ramp
+    bool waves_on() const {return P.wvf!=0;}
+    void waves_set(lexer*,fdm2D*);
+    void waves_step(double ramp);
     void met_ini(lexer*);
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);

@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  sfl_u8, structs, no long, no double, no library calls, no preprocessor
 //  directives.  Literals carry the suffix f (exact in double, except the
 //  thresholds 1.0e-10f, 1.0e10f and 1.0e20f, where it does not matter).
-//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt, sfl_exp and SFL_INL are defined outside the text.
+//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt, sfl_exp, sfl_log and SFL_INL are defined outside the text.
 //
 //  The scheme is the one of sflow_momentum_func::stage for A 210 2/3,
 //  A 220 0, A 211 4 with A 213 1 (WENO-Z), A 225 1 (HLL), A 218 0/1,
@@ -110,11 +110,13 @@ Architect: Hans Bihs
     namespace sfk32 { typedef float sfr; typedef unsigned char sfl_u8;       \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
                       SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
+                      SFL_INL sfr sfl_log(sfr x){return std::log(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::cbrt(x);}      \
                       __VA_ARGS__ }                                          \
     namespace sfk64 { typedef double sfr; typedef unsigned char sfl_u8;      \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
                       SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
+                      SFL_INL sfr sfl_log(sfr x){return std::log(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::pow(x,1.0/3.0);} \
                       __VA_ARGS__ }
 
@@ -194,6 +196,9 @@ struct sfl_par
                          // level, 2 its slope as well; 1 the flags persist (breaking_persist)
     sfr a247, a249;      // ... the rise over sqrt(g h) that starts it, and the one that ends it
     sfr a355, dxm;       // ... the slope of the level (A 246 2) over 2 dxm
+    int wvf, mzf;        // REEF3D::SEASTATE (A 750): bit 0 the wave force (added to fc 1, 2: sfx_wvf, bit 2 of mw), bit 1 the
+                         // Stokes mass source -div(M) (A 751 2), bit 2 the roughness of the sea state (W 207 7; mzf W 229)
+    sfr wvr, mzc;        // ... the ramp (A 752); the cap of the drag of W 207 7 (W 228)
     sfr nub, bg;         // ... the viscosity of a breaking cell in the diffusion A 212 2 (A 246 2: A 250, else 0); 9.81
 };
 
@@ -590,7 +595,8 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
                      device sfr *etao, device sfr *elo,
                      const device sfl_u8 *wet,
                      const device sfr *FEx, const device sfr *FEy, const device sfr *KL,
-                     const device sfr *rdx, const device sfr *rdy, const device sfr *met)
+                     const device sfr *rdx, const device sfr *rdy, const device sfr *met,
+                     const device sfr *wvf)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -604,6 +610,8 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     //  curvilinear grid: the fluxes times the lengths of the faces over the area of the cell (sflow_eta::update)
     sfr K = P.curv==0 ? -(fe - fw)*rdx[i+3] - (fn - fs)*rdy[j+3]
                       : -(fe*met[7*q+2] - fw*met[7*(q-nj)+2] + fn*met[7*q+5] - fs*met[7*(q-1)+5])/met[7*q+6];
+    //  REEF3D::SEASTATE, vortex force (A 751 2): the Stokes transport (seastate_sflow::mass_source)
+    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[4*q+2] : K;
     K = int(wet[q])==1 ? K : 0.0f;
 
     const sfr es = etas[q];
@@ -795,7 +803,7 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 
     //  wind stress and air pressure gradient (W 200, met_forcing::source_sflow): Tx - WL Gx with the depth of the
     //  stage state; the Coriolis force: f VH, -f UH of the stage state
-    if((P.mw & 1)!=0)
+    if((P.mw & 5)!=0)
     {
         F += fc[5*q+1];
         G += fc[5*q+2];
@@ -1164,7 +1172,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12]);                         \
+        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13]);                   \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WETDRY_A)                                                                                     \

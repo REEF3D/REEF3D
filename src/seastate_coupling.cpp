@@ -124,6 +124,12 @@ bool seastate_coupling::due(lexer *p, double &dt) const
     return !(p->simtime < tnext - 1.0e-9*p->A706);
 }
 
+// (the conditions of due, remote_step and remote_step_grids)
+bool seastate_coupling::step_due(lexer *p) const
+{
+    return surfbeat() || !(p->simtime < tnext - 1.0e-9*p->A706);
+}
+
 void seastate_coupling::wave_step(lexer *p, ghostcell *pgc, double dt)
 {
     pwave->step_coupled(p,pgc,dt);

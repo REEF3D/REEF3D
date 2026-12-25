@@ -2197,6 +2197,7 @@
         <File Name="sflow_f_device.cpp"/>
         <File Name="sflow_f_device_mb.cpp"/>
         <File Name="sflow_device.cpp"/>
+        <File Name="sflow_device_seastate.cpp"/>
         <File Name="sflow_device_si.cpp"/>
         <File Name="sflow_device_brk.cpp"/>
         <File Name="sflow_device_ex.cpp"/>

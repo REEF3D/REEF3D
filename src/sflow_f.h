@@ -126,6 +126,10 @@ private:
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
+    int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)
+    void device_mb_waves_set(lexer*, ghostcell*);       // ... to the devices of the blocks, their force of the step
+    void device_mb_waves_step(lexer*, double ramp);
     void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
     void device_mb_max_step(lexer*, bool);
     void device_mb_max_pull();
