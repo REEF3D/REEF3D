@@ -172,6 +172,13 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
         // the seabed): the hydrostatic pressure p = -rho g z, p A pushing into the member; at a node where two members
         // meet they cancel. (The waves' dynamic pressure on the faces is not in it: a surface-piercing column with a
         // free end takes rho g A (-z) where Archimedes with the wet length gives rho g A (eta - z).)
+        if(c_.buoyancy && c_.wall_pressure && ie < c_.inner_water.size() && c_.inner_water[ie] > 0.0)
+        {
+            // the inner water's weight (half on each node, as its mass) carried by the pressure under it
+            const double w = 0.5*c_.inner_water[ie]*g_;
+            sink(el.first, el.second, 0.0, pa, Vec3(0.0, 0.0, w));
+            sink(el.first, el.second, 1.0, pb, Vec3(0.0, 0.0, w));
+        }
         if(c_.buoyancy && c_.wall_pressure)
             for(int k=0; k<2; ++k)
             {
@@ -184,7 +191,8 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
                 if(pf(2) >= 0.0)
                     continue;
                 const double pr = -rho_*g_*pf(2);
-                sink(el.first, el.second, (double)k, pf, Vec3((k==0 ? 1.0 : -1.0)*pr*A*e));
+                const double Aend = A - 0.25*M_PI*c_.Din*c_.Din;     // a flooded member: the annulus
+                sink(el.first, el.second, (double)k, pf, Vec3((k==0 ? 1.0 : -1.0)*pr*Aend*e));
             }
     }
     if(!points || !surface_point() || !waves_)

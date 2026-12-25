@@ -2972,6 +2972,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             // the seabed of CORAL's waves (finite depth): no load in the soil
             if(waves && waves->depth() > 0.0)
                 c.seabed = -waves->depth();
+            c.seabed = it.get("seabed", c.seabed);      // given: with REEF3D's waves or in still water (no depth here)
             c.wall_pressure = it.has("wall_pressure");
             std::shared_ptr<const point_set> pts;
             std::vector<std::pair<int,int>> elems;
@@ -2994,13 +2995,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(it.has("flooded"))
                 {
                     const double Din = it.need("flooded"), Ai = 0.25*M_PI*Din*Din;
+                    c.Din = Din;
+                    c.inner_water.assign(n, 0.0);
                     for(int i=0; i<n; ++i)
                     {
                         const Vec3 pa = ms.p1 + (double)i/n*(ms.p2 - ms.p1), pb = ms.p1 + (double)(i+1)/n*(ms.p2 - ms.p1);
+                        // the part of the element below the still water level and above the seabed
+                        const double za = pa(2), zb = pb(2), lo = c.seabed==c.seabed ? c.seabed : -1.0e30;
                         double f = 0.0;
-                        if(pa(2) <= 0.0 && pb(2) <= 0.0) f = 1.0;
-                        else if(pa(2) < 0.0 || pb(2) < 0.0) f = -std::min(pa(2), pb(2))/std::fabs(pb(2) - pa(2));
+                        if(za != zb)
+                            f = std::max(0.0, std::min(0.0, std::max(za, zb)) - std::max(lo, std::min(za, zb)))/std::fabs(zb - za);
+                        else if(za <= 0.0 && za >= lo)
+                            f = 1.0;
                         const double mw = 0.5*rho*Ai*(pb - pa).norm()*f;
+                        c.inner_water[i] = 2.0*mw;
                         for(int e=0; e<2; ++e)
                         {
                             const int b = st[i+e];
