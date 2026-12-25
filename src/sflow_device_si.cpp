@@ -662,12 +662,19 @@ int sflow_device::dsweeps(lexer *p,double alpha)
     for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+io+mg] + 1.0/p->DXP[i-1+io+mg])/p->DXN[i+io+mg]);
     for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
 
-    const double s=p->W2*(2.0*std::max(sx,sy) + std::min(sx,sy));
+    const double s=(p->W2 + P.nub)*(2.0*std::max(sx,sy) + std::min(sx,sy));
     const double rho=s/(s + 1.0/(alpha*p->dt));
     const double eps=(bits==64) ? 1.0e-16 : 1.0e-8;
 
+    drho=rho;
+
     if(!(rho>0.0))
     return 1;
+
+    //  the viscosity of breaking cells (A 246 2: A 250) can be large for the cells of a flume: with the weights of the
+    //  Chebyshev iteration (diffusion) the sweeps go with the root of 1 - rho
+    if(P.nub>0.0)
+    return std::min(std::max((int)ceil(log(0.5*eps)/log(rho/(1.0 + sqrt(1.0 - rho*rho)))),2),4000);
 
     return std::min(std::max((int)ceil(log(eps)/log(rho)),2),400);
 }
@@ -684,18 +691,27 @@ void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,i
     {
         P.dc=c;
 
-        {const int a[18]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
-                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0};
-         launch(SIK_DSET,a,18,ny,nx);}
+        {const int a[19]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0,brk>0 ? XNA_BRK : SFA_FL};
+         launch(SIK_DSET,a,19,ny,nx);}
 
         int f0=SIA_DF0, f1=SIA_DF1;
+        const double pc=P.c;
+        double om=1.0;
+        P.c=0.0;
 
         for(int k=0;k<n;++k)
         {
             const int a[8]={SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,f0,f1};
+            if(P.nub>0.0 && k>0)
+            {
+                om=(k==1) ? 1.0/(1.0 - 0.5*drho*drho) : 1.0/(1.0 - 0.25*drho*drho*om);
+                P.c=om;
+            }
             launch(SIK_DJAC,a,8,ny,nx);
             std::swap(f0,f1);
         }
+        P.c=pc;
 
         {const int a[9]={E,L,SFA_DEP,W,SFA_U,V,c==2 ? vhs : uhs,f0,c==2 ? SIA_VHD : SIA_UHD};
          launch(SIK_DFIN,a,9,ny,nx);}
@@ -709,9 +725,17 @@ void sflow_device::si_step(lexer *p)
     si_step(p,nullptr);
 }
 
-void sflow_device::si_step(lexer *p,const std::function<void()> &mid)
+void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
 {
     const int E=SFA_ETA0+le, L=SFA_EL0+le, W=SFA_WET0+wc;
+    std::function<void()> mid=mid0;
+
+    //  the viscosity of the breaking cells under a ship (A 246 2) is of its position at the end of the step
+    if(mid && P.nub>0.0)
+    {
+        mid();
+        mid=nullptr;
+    }
 
     si_begin(p);
 
@@ -798,6 +822,21 @@ void sflow_device::si_begin(lexer *p)
     {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
                       SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET};
      launch(SIK_CELL_A,a,21,ny,nx);}
+
+    //  wave breaking (sflow_momentum_SI::nh_levels): the rise of the level over the last step; the pressure stays on in the
+    //  breaking cells, the flags are for the viscosity of A 246 2 (else marked at the end of the step, brk_flag there)
+    if(brk>0 && P.nub>0.0)
+    si_brk();
+}
+
+//  ... from the level of the step before, over its time step
+void sflow_device::si_brk()
+{
+    P.a=0.0;
+    const double dt=P.dt;
+    P.dt=P.dt/std::max(P.r,1.0e-20);
+    brk_flag(SFA_ETA0+le,SFA_EL0+le,SFA_ETA0+1-le,SFA_EL0+1-le);
+    P.dt=dt;
 }
 
 //  3. predictor, SSP-RK2/3 (si_stage_vel, si_stage_rhs): stage s, the stage velocities (later stages: with the
@@ -1075,6 +1114,10 @@ void sflow_device::si_end()
     const int E=SFA_ETA0+le, L=SFA_EL0+le, En=SFA_ETA0+1-le, Ln=SFA_EL0+1-le;
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
 
+    //  wave breaking: the flags of the step while the level of the step before is there
+    if(brk>0 && P.nub==0.0)
+    si_brk();
+
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
     {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
     {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
@@ -1084,6 +1127,10 @@ void sflow_device::si_end()
     {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
     {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
     P.nofilm=0;
+
+    //  ... the flags of the output, their persistence (A 248) with eta^{n+1} and eta^n
+    if(brk>0)
+    brk_end(En,Ln,E,L);
 
     //  curvilinear grid: both components of a cell together (cell_update)
     if(P.curv!=0)

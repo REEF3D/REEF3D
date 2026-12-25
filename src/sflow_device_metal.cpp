@@ -813,6 +813,27 @@ kernel void k_sis_guess(constant sfl_par &P [[buffer(0)]],
     sis_guess(P,int(g.x),int(g.y),d,eta,el,dep,wet);
 }
 
+kernel void k_sfx_brk(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *eo [[buffer(4)]],
+                  const device float *lo [[buffer(5)]], const device uchar *fl [[buffer(6)]],
+                  const device float *gs [[buffer(7)]], const device uchar *bsh [[buffer(8)]],
+                  device uchar *brk [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_brk(P,int(g.x),int(g.y),eta,el,dep,eo,lo,fl,gs,bsh,brk);
+}
+
+kernel void k_sfx_brkend(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *eo [[buffer(4)]],
+                  const device float *lo [[buffer(5)]], device uchar *brk [[buffer(6)]],
+                  device uchar *bpr [[buffer(7)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_brkend(P,int(g.x),int(g.y),eta,el,dep,eo,lo,brk,bpr);
+}
+
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
                   device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
                   uint2 g [[thread_position_in_grid]])
@@ -902,10 +923,10 @@ kernel void k_sfx_act(constant sfl_par &P [[buffer(0)]],
                   const device uchar *fl [[buffer(5)]], const device float *gs [[buffer(6)]],
                   const device float *dpx [[buffer(7)]], const device float *dpy [[buffer(8)]],
                   const device float *rdx [[buffer(9)]], const device float *rdy [[buffer(10)]],
-                  device uchar *act [[buffer(11)]],
+                  device uchar *act [[buffer(11)]], const device uchar *brk [[buffer(12)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfx_act(P,int(g.x),int(g.y),eta,el,dep,wet,fl,gs,dpx,dpy,rdx,rdy,act);
+    sfx_act(P,int(g.x),int(g.y),eta,el,dep,wet,fl,gs,dpx,dpy,rdx,rdy,act,brk);
 }
 
 kernel void k_sfx_grad(constant sfl_par &P [[buffer(0)]],
@@ -1696,9 +1717,10 @@ kernel void k_sis_dset(constant sfl_par &P [[buffer(0)]],
                   device float *cw [[buffer(13)]], device float *cn [[buffer(14)]],
                   device float *cs [[buffer(15)]], device float *dg [[buffer(16)]],
                   device float *rh [[buffer(17)]], device float *f0 [[buffer(18)]],
+                  const device uchar *brk [[buffer(19)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0);
+    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0,brk);
 }
 
 kernel void k_sis_djac(constant sfl_par &P [[buffer(0)]],

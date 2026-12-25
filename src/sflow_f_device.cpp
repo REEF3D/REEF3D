@@ -472,6 +472,13 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->A220==2 || p->A220==3)
     pgc->gcsl_start4(p,b->press,40);
 
+    // wave breaking (A 246): the flags of the output (sflow_f::breaking_count)
+    if(pdev->breaking_on())
+    {
+    pdev->breaking_pull(b);
+    pgc->gcsl_start4(p,b->breaking_print,1);
+    }
+
     device_pulled = p->count;
 }
 
@@ -545,7 +552,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         pdev->set_outlevel(wsfout - p->wd);
     }
 
-    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
+    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step (A 246 2: before the step)
     if(p->X10==3)
     pdev->si_step(p,[&](){device_ship(p,b,pgc);});
 
@@ -626,7 +633,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     good = device_mb_timestep(p,pgc) && good;
 
     if(ship)
+    {
     pdev->set_ship(p,si0,si1,sj0,sj1,sv);
+    pdev->breaking_ship(p,b,si0,si1,sj0,sj1);
+    }
     }
     double mtime=pgc->timer()-temptime;
 
@@ -651,6 +661,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the explicit step with the non-hydrostatic pressure: the iterations of its last solve
     if(pdev->explicit_nh())
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
+
+    // breaking cells of the step (breaking_count)
+    if(pdev->breaking_on())
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
     }
 
     // the maxima of the run on the device: the step just made
@@ -738,7 +752,10 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
     std::vector<double> v;
 
     if(p6dof->sflow_press_window(p,i0,i1,j0,j1,v))
+    {
     pdev->set_ship(p,i0,i1,j0,j1,v);
+    pdev->breaking_ship(p,b,i0,i1,j0,j1);
+    }
 }
 
 void sflow_f::device_end(lexer *p)

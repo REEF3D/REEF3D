@@ -232,8 +232,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     }
     if(p->A220!=0 && p->A210==1)
     return "the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+") with A 210 11: A 210 12 and 13 only";
-    if(p->A220!=0 && (p->A246!=0 || p->A248==1))
-    return "wave breaking (A 246, A 248) with the non-hydrostatic pressure";
+    //  the free stream outflow: the CPU step marks its cells as breaking (sflow_eta::breaking)
+    if(!sim && p->A220!=0 && p->B77==10 && p->gcslout_count>0)
+    return "the outflow B 77 10 with the explicit step and the non-hydrostatic pressure";
     if(!sim && (p->A211<4 || p->A213!=1))
     return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A225!=1)
@@ -251,8 +252,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "turbulence models (A 260)";
     if(p->A212!=0 && p->A212!=2)
     return "diffusion A 212 "+std::to_string(p->A212)+" (the implicit diffusion A 212 2 only)";
-    if(p->A212==2 && (p->A246==2 || p->A246==4))
-    return "the implicit diffusion (A 212 2) with the viscosity of breaking (A 246 2, 4)";
     if(p->A218!=0 && p->A218!=1)
     return "A 218 "+std::to_string(p->A218);
     if(p->A243<0 || p->A243>2)
@@ -618,6 +617,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     xdf=!si && p->A212==2;
     P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212==2;
+    //  wave breaking (sflow_eta::breaking): with the non-hydrostatic pressure; the hydrostatic explicit step: for the
+    //  viscosity of the breaking cells only (A 246 2 with A 212 2)
+    brk=(p->A246>=1 && p->A246!=4 && (nh || xnh || (xdf && p->A246==2))) ? (p->A246==2 ? 2 : 1) : 0;
     //  the maxima of the run (P 112, P 115) on the device (sflow_f::device_max decides whether it uses them)
     mxon=(p->P112>0 || p->P115>0);
     //  W 200 evaluated on the device: the file of W 200 2 (not moving, its records loaded: sflow_f::device_ini), not the
@@ -775,6 +777,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
                     n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
                 }
             }
+            if(brk>0 && a>=XNA_BRK && a<=XNA_BL1) n=(a<=XNA_SBK) ? N : (p->A248==1 ? N*w : 0);
+            if(brk>0 && a==XNA_GS) n=N*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
@@ -861,7 +865,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
-                n=(nh && !(a>=XNA_WH1 && a<=XNA_SW1)) ? N*w : 0;
+                n=(nh && !(a>=XNA_WH1 && a<=XNA_BL1)) ? N*w : 0;
+                if(brk>0 && a>=XNA_BRK && a<=XNA_SBK) n=N;
+                if(brk>0 && a==XNA_GS) n=N*w;
                 if(a==NHA_CC) n*=18;
                 if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
                 if(a==NHA_SC) n=nh ? (nhm+16 + 16 + (nhm+1)*nhm + 4*nhm + 2)*w : 0;
@@ -1020,6 +1026,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
 
     if(xnh)
     ex_ini(p,b);
+
+    if(brk>0)
+    brk_ini(p,b);
 
     //  A 212 2 with the explicit step: the distances of the cell centres, W 2
     if(xdf)
@@ -1181,6 +1190,9 @@ void sflow_device::push(lexer *p,fdm2D *b)
     }
 
     wc=0;
+
+    if(brk>0)
+    brk_push(p,b);
 
     if(si)
     {
@@ -1388,6 +1400,11 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
+
+        //  wave breaking: the rise of the level over the stage (sflow_eta::breaking)
+        if(brk>0)
+        brk_flag(E+out,L+out,E+in,L+in);
+
         const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
                           (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp(),SFA_MET};
@@ -1479,6 +1496,10 @@ void sflow_device::step_stage(int s)
 
 void sflow_device::step_finish()
 {
+    //  wave breaking: the flags of the output, their persistence (A 248)
+    if(brk>0)
+    brk_step_end();
+
     //  the wetting and drying sweep at the end of the step (sflow_eta::depth_update): a cell that got wet in the
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {

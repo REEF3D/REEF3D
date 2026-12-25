@@ -161,6 +161,10 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
                    //  WH, W, P; the two wet flags
                    XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
+                   //  wave breaking (A 246 1/2, sflow_device_brk.cpp): the flags of the step, those of the output, the cells of
+                   //  a ship (X 10 3), the flags at the start of the step (ex_save); A 248 1: the level at the end of the last
+                   //  two explicit steps before the sweep (eta_n of the CPU), in turns
+                   XNA_BRK, XNA_BPR, XNA_BSH, XNA_SBK, XNA_BE0, XNA_BE1, XNA_BL0, XNA_BL1,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -180,6 +184,8 @@ struct sfl_host_par
     int mw=0;
     int mev=0, mlaw=0, mnw=0, mcurv=0;
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
+    int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
+    double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -206,6 +212,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.mw=H.mw; Q.mwpad=0;
     Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
     Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
+    Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
+    Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
 }
 
 class sflow_device_backend
@@ -548,6 +556,7 @@ private:
     void counted_launch(const sfl_launch&);
     bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
+    double drho=0.0;              // ... the largest eigenvalue of their iteration (the Chebyshev weights with A 246 2)
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
@@ -637,6 +646,7 @@ private:
     std::function<void()> xmid;
     bool xredo=false;        // the step runs again with waits (a solve of it ended above the tolerance)
     int xwc=0;               // the wet flag array of the start of the step
+    int xbn=0;               // ... the slot of the level of the step before (A 248 1)
     long xredos=0;           // steps run again
     bool xsaved=false;       // the state of the start of the step is saved (the solves of the step may go without waits)
     bool ex_cg();
@@ -653,7 +663,21 @@ private:
     void ex_post(int in,int out);
     void ex_end();
     double ex_dtd();
+    //  wave breaking (A 246 1/2, A 248; sflow_device_brk.cpp)
+    int brk=0;               // A 246 1 or 2, 0: off
+    int bsb[4]={0,0,0,0};    // the box of the cells marked under the ship
+    void brk_ini(lexer*,fdm2D*);
+    void brk_push(lexer*,fdm2D*);
+    void brk_flag(int E,int L,int Eo,int Lo);   // the flags of the cells: the level E, L, the one the rise is from
+    void brk_end(int E,int L,int Eo,int Lo);    // the end of the step: the flags of the output, A 248
+    void brk_step_end();                        // ... of the explicit step
+    void si_brk();                              // the flags of the semi-implicit step
+    void gs_ini(lexer*);
   public:
+    bool breaking_on() const {return brk>0;}
+    long breaking_cells() const;                // the count of the screen (sflow_f::breaking_count)
+    void breaking_pull(fdm2D*) const;
+    void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hull, from its level set
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}

@@ -185,6 +185,11 @@ struct sfl_par
     sfr mtw, mra;        // ... the weight of the second record in time; the ramp times rho_a/rho_w (the stress)
     sfr mrp, mcap;       // ... the ramp over rho_w (the pressure gradient); the cap of the drag (W 213)
     sfr mflo, mfpad;     // ... the floor of the drag (W 214)
+    int a246, a248;      // wave breaking (sflow_eta::breaking) with the non-hydrostatic pressure: 0 off, 1 the rise of the
+                         // level, 2 its slope as well; 1 the flags persist (breaking_persist)
+    sfr a247, a249;      // ... the rise over sqrt(g h) that starts it, and the one that ends it
+    sfr a355, dxm;       // ... the slope of the level (A 246 2) over 2 dxm
+    sfr nub, bg;         // ... the viscosity of a breaking cell in the diffusion A 212 2 (A 246 2: A 250, else 0); 9.81
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
