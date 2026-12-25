@@ -92,10 +92,11 @@ of the frequency domain). Numbers: fnpf-coral validation/18_flexible_barge
 roll_damping <name> body <b> linear <B1> quadratic <B2>
 roll_damping <name> body <b> ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
              [length <L>] [beam <B>] [draft <d>] [cb <Cb>] [cm <Cm>] [og <OG>] [bilge_keel <breadth> <x0> <x1>]
-             [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>]
+             [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>] [axis <ex> <ey> <ez>]
 ```
 
-The load is M = -(B1 p + B2 |p| p) about the body's x axis (p the roll velocity; channels `<name>_M`, `<name>_P`).
+The load is M = -(B1 p + B2 |p| p) about the body's x axis, or about `axis` (the hull's longitudinal direction, global at
+the set-up, for a ship whose body axes are not hers, as with `fluid_body` at a heading), (p the roll velocity; channels `<name>_M`, `<name>_P`).
 With `ikeda` the equivalent linear damping B44 = B_F + B_E + B_L + B_BK at the amplitude, period and speed given is
 computed by Ikeda's component method (Ikeda, Himeno, Tanaka 1977, 1978; ITTC 7.5-02-07-04.5; the formulas are in
 `coral_roll_damping.h`) and printed with its parts; B1 and B2 are fitted to it at the amplitude and at half of it

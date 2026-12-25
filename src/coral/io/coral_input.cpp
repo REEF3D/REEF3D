@@ -2791,6 +2791,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             else if(!it.has("linear") && !it.has("quadratic")) it.fail("roll_damping: linear <B1> and quadratic <B2>, or ikeda");
             auto rd = std::make_unique<roll_damping>(m, b, B1, B2, it.word(1));
+            if(it.has("axis"))
+            {
+                if(it.has("strips")) it.fail("roll_damping: axis, or strips along the body's x axis");
+                try {rd->set_axis(m, it.vec("axis", Vec3::UnitX()));}
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
             // the hull in strips, flexible: 'strips <n>' and the modes of the line (line_modes); the strips' coefficients
             // from Ikeda's method with sections (hs), or shares of B1, B2 by length over 'span <x0> <x1>'
             std::vector<flex_mode> fms;
@@ -4321,7 +4327,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(heli_keywords().count(k))
-            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air);      // coral_input_heli.h
+            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air, dir);      // coral_input_heli.h
         else if(k=="fluid_coupling")
         {
             fluid_order = (int)it.get("order", (double)fluid_order);

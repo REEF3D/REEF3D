@@ -278,6 +278,12 @@ roll_damping::roll_damping(const model&, int body, double B1, double B2, const s
 {
 }
 
+void roll_damping::set_axis(const model &m, const Vec3 &axis)
+{
+    if(!(axis.norm() > 1.0e-9)) throw std::runtime_error("coral::roll_damping: the axis must not be zero");
+    e_ = (m.body(b_).R.transpose()*axis).normalized();
+}
+
 void roll_damping::set_strips(const model &m, const std::vector<double> &B1, const std::vector<double> &B2,
                               const std::vector<std::vector<double>> &thx, int coord0)
 {
@@ -292,7 +298,7 @@ void roll_damping::set_strips(const model &m, const std::vector<double> &B1, con
 
 std::vector<double> roll_damping::strip_moments(const model &m) const
 {
-    const double p = m.body(b_).w(0);              // the roll velocity: omega along the body's x axis
+    const double p = m.body(b_).w.dot(e_);         // the roll velocity: omega along the hull
     if(B1s_.empty()) return {-(B1_ + B2_*std::fabs(p))*p};
     std::vector<double> M(B1s_.size());
     for(size_t s=0; s<B1s_.size(); ++s)
@@ -323,7 +329,7 @@ VecX roll_damping::mode_force(const model &m) const
 void roll_damping::eval(const model &m, double, VecX &f) const
 {
     const rigid_body &b = m.body(b_);
-    m.add_moment(f, b_, moment(m)*b.R.col(0));
+    m.add_moment(f, b_, moment(m)*(b.R*e_));
     if(!thx_.empty())
     {
         const VecX Q = mode_force(m);
@@ -343,7 +349,7 @@ void roll_damping::channel_values(const model &m, double, std::vector<double> &v
     const double M = moment(m);
     v.push_back(M);
     // the power: of the strips at their own velocities
-    double P = M*m.body(b_).w(0);
+    double P = M*m.body(b_).w.dot(e_);
     const VecX Q = mode_force(m);
     for(size_t q=0; q<thx_.size(); ++q) P += Q(q)*m.cv(c0_ + (int)q);
     v.push_back(P);

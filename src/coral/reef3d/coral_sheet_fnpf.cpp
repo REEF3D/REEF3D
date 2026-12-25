@@ -37,7 +37,7 @@ Architect: Hans Bihs
 #include<stdexcept>
 #include<string>
 
-coral_sheet_fnpf::coral_sheet_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, coral::coral_case &cs, coral::coupling &cp) : case_(cs), cp_(cp)
+coral_sheet_fnpf::coral_sheet_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, coral::coral_case &cs, coral::coupling &cp) : case_(cs), cp_(cp), w_(p)
 {
     (void)c; (void)pgc;
     std::string no;
@@ -145,6 +145,11 @@ void coral_sheet_fnpf::match(lexer *p, ghostcell *pgc)
         own(s.f) += s.A*s.w;
     MPI_Allreduce(MPI_IN_PLACE, own.data(), int(own.size()), MPI_DOUBLE, MPI_SUM, pgc->mpi_comm);
     seen_ = own.cwiseQuotient(area_.cwiseMax(1.0e-300)).mean();
+    SLICELOOP4
+    w_(i,j) = 0.0;
+    for(const share &s : share_)
+        w_.V[s.ij] += s.w;
+    pgc->gcsl_start4(p,w_,1);
     if(!(area_.minCoeff() > 0.0))
         throw std::runtime_error("fluid_sheet: a facet of the shells is outside of the fluid domain");
 }
@@ -209,6 +214,7 @@ bool coral_sheet_fnpf::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc, bool restart)
         cp_.sheet_start();
     c->lidp = lid_.data();
     c->lidq = lidq_.data();
+    c->lidw = &w_;
     vtp_next_ = p->simtime;
     const Eigen::VectorXd &pm = cp_.sheet()->pressure();
     // facets and cells
@@ -267,9 +273,9 @@ void coral_sheet_fnpf::step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::fu
         fluid();
         heights(p, c, pgc, eta);
         ok = cp_.sheet_pass(P1, eta);
-        // no progress over three passes: what is left the fluid does not see
+        // no progress of the best pass over three passes: what is left the fluid does not see
         dist.push_back(cp_.sheet_distance());
-        stalled = k >= 5 && dist[k] > 0.5*dist[k-3];
+        stalled = k >= 5 && *std::min_element(dist.end()-3, dist.end()) > 0.5**std::min_element(dist.begin(), dist.end()-3);
     }
     cp_.sheet_accept();
     ++steps_;

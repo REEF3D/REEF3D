@@ -4034,6 +4034,9 @@ void control::read_control(lexer* p)
                 case 63: control>>S63;
                          clear(c,numint);
                          break;
+                case 99: control>>S99;
+                         clear(c,numint);
+                         break;
                 case 70: control>>S70;
                          clear(c,numint);
                          break;
@@ -4303,6 +4306,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 159: control>>S159;
+                         clear(c,numint);
+                         break;
+                case 160: control>>S160;
                          clear(c,numint);
                          break;
                 case 200: control>>S200;

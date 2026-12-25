@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_si_structures",
+ "np": 2,
+ "steps": 300,
+ "description": "sflow_2d_si_structures on 2 ranks (structures on and next to the partition).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_structures: faces between two ranks"
+ ],
+ "architect": "Hans Bihs"
+}

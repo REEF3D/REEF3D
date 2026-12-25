@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"suspended.h"
 #include"bedload_VR.h"
 #include"bedload_einstein.h"
+#include"bedload_stochastic.h"
 #include"bedload_MPM.h"
 #include"bedload_EF.h"
 #include"bedload_EH.h"
@@ -151,6 +152,10 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     
     if(p->S11==5)
     pbed = new bedload_einstein(p);
+    
+    // S 160 c: probabilistic bed load, the mean of the formula over a normal distribution of tau
+    if(p->S160>0.0 && p->S11>=1 && p->S11<=5)
+    pbed = new bedload_stochastic(p,pbed);
     
     // SFLOW wave formulas (bedload_waves.h)
     if(p->S11>=6 && p->S11<=9)

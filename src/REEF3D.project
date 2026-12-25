@@ -954,6 +954,7 @@
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/README.md"/>
           <File Name="coral/wind/coral_wind.h"/>
+          <File Name="coral/wind/coral_air_wake.h"/>
           <File Name="coral/wind/coral_wind_grid.h"/>
           <File Name="coral/wind/coral_wind_probe.h"/>
         </VirtualDirectory>
@@ -1221,6 +1222,7 @@
           <File Name="bedload_MPM.h"/>
           <File Name="bedload_void.h"/>
           <File Name="bedload_VR.h"/>
+          <File Name="bedload_stochastic.h"/>
           <File Name="bedload_EF.h"/>
           <File Name="bedload_einstein.h"/>
         </VirtualDirectory>
@@ -2721,6 +2723,7 @@
           <File Name="fnpf_device_theta.cpp"/>
           <File Name="fnpf_device_metal.cpp"/>
           <File Name="fnpf_rk.cpp"/>
+        <File Name="fnpf_rk_lid.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FDM">
           <File Name="fnpf_prof.cpp"/>
@@ -2804,6 +2807,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/coral_wind.cpp"/>
+          <File Name="coral/wind/coral_air_wake.cpp"/>
           <File Name="coral/wind/coral_wind_grid.cpp"/>
           <File Name="coral/wind/coral_wind_probe.cpp"/>
         </VirtualDirectory>
@@ -3199,6 +3203,7 @@
           <File Name="bedload_MPM.cpp"/>
           <File Name="bedload_void.cpp"/>
           <File Name="bedload_VR.cpp"/>
+          <File Name="bedload_stochastic.cpp"/>
           <File Name="bedload_EF.cpp"/>
           <File Name="bedload_einstein.cpp"/>
         </VirtualDirectory>

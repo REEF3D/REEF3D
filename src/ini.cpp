@@ -1447,6 +1447,7 @@ void control::ini_default()
     S61=1;              // int reference height for cb
     S62=1;              // int type of suspended Exner solution
     S63=0.0;            // double S 16 10: reference height of the log law in cells above the bed, 0: first cell centre at least half a cell above the bed
+    S99=0.0;            // double CFD S 16 10, 11: height z_k [m] above the bed level of the k of the k term, 0: k of the reference cell
     S70=0.0;            // double S 16 1 (NHFLOW): fixed reference height of the log law above the bed in m, velocity linear in ln z between the cell centres, at most half the water depth (0: first cell centre)
     S71=-1.0e20;                 // int x start of erosion
     S72=1.0e20;          // int x end of erosion
@@ -1534,6 +1535,7 @@ void control::ini_default()
     S156=0.0;              // double NHFLOW sediment: transient pore pressure in the bed (sediment_porepressure.cpp), consolidation coefficient c_v [m2/s] of the bed above the still water level (S 158 below); the upward pressure gradient of the rundown lifts part of the weight of the grains, theta' = theta/(1 - f); 0: off
     S158=1.0;              // double NHFLOW S 156: c_v [m2/s] of the bed below the still water level (saturated, little air: fast), S 156 above it (the swash zone, air in the pores: slow)
     S159=0.05;             // double NHFLOW S 156: c_v changes from S 156 at the still water level to S 158 at S 159 [m] below it (log-linear in the depth below the still water level)
+    S160=0.0;              // double probabilistic bed load: std of the instantaneous bed shear stress / its mean (0: off, sharp threshold)
     S157=0.2;              // double NHFLOW S 156: depth of the pore pressure column below the bed [m]
     S154=-1.0e10;          // double NHFLOW S 150: elevation of the impermeable base of the aquifer [m], -1e10: the lowest initial bed level
     S141=0.0;              // double S 37 2: wave period of the phase lead [s], <=0: S 58, else the period of the wave generation

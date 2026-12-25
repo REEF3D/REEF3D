@@ -46,6 +46,7 @@ Architect: Hans Bihs
 #define CORAL_SHEET_FNPF_H_
 
 #include"increment.h"
+#include"slice4.h"
 #include<Eigen/Dense>
 #include<functional>
 #include<vector>
@@ -85,6 +86,7 @@ private:
     std::vector<double> xm_;                        // the corners at the last match
     Eigen::VectorXd area_;                          // shared area of the facets, all ranks
     std::vector<double> lid_, lidq_;                // pressure per column [Pa] at the start of the step, its change over it
+    slice4 w_;                                      // covered part per column, with ghost cells
     std::vector<std::vector<double>> keep_;
     std::vector<int> keepi_, keepl_;
     double vtp_next_ = 0.0;

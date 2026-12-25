@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"coral/heli/coral_deck_pilot.h"
 #include"coral/heli/coral_heli_rotor.h"
 #include"coral/heli/coral_oleo.h"
+#include"coral/wind/coral_air_wake.h"
 #include<cmath>
 
 namespace coral
@@ -32,7 +33,7 @@ namespace coral
 
 const std::set<std::string> &heli_keywords()
 {
-    static const std::set<std::string> k = {"heli_rotor", "oleo", "deck_pilot"};
+    static const std::set<std::string> k = {"heli_rotor", "oleo", "deck_pilot", "air_wake"};
     return k;
 }
 
@@ -90,7 +91,25 @@ namespace
             s.deck_L = it.num(j+1);
             s.deck_W = it.num(j+2);
         }
+        if(it.has("wake"))
+        {
+            s.wake = load_named<air_wake>(m, it.word("wake"));
+            if(!s.wake) it.fail("no air_wake '" + it.word("wake") + "' before this line");
+        }
         m.add_load(std::make_unique<heli_rotor>(m, s, wind, it.word(1)));
+    }
+
+    void add_wake(model &m, const input_item &it, const std::string &dir)
+    {
+        auto w = std::make_unique<air_wake>(it.word(1));
+        std::string file = it.word("file"), msg;
+        if(!file.empty() && file[0] != '/') file = dir + "/" + file;
+        if(!w->read(file, msg)) it.fail(msg);
+        const double U = it.need("U"), taper = it.get("taper", 2.0);
+        if(!(U >= 0.0)) it.fail("U must not be negative");
+        w->place(m, body_named(m, it, it.word("body")), it.need_vec("at"), it.vec("along", Vec3::UnitX()), it.vec("up", Vec3::UnitZ()),
+                 U, it.get("start", 0.0), taper);
+        m.add_load(std::move(w));
     }
 
     void add_oleo(model &m, const input_item &it)
@@ -147,7 +166,7 @@ namespace
     }
 }
 
-void build_heli(model &m, const input_item &it, std::shared_ptr<const wind_inflow> wind, double rho_air)
+void build_heli(model &m, const input_item &it, std::shared_ptr<const wind_inflow> wind, double rho_air, const std::string &dir)
 {
     auto run = [&](auto f)
     {
@@ -163,6 +182,7 @@ void build_heli(model &m, const input_item &it, std::shared_ptr<const wind_inflo
     if(k=="heli_rotor") run([&] {add_rotor(m, it, wind, rho_air);});
     else if(k=="oleo") run([&] {add_oleo(m, it);});
     else if(k=="deck_pilot") run([&] {add_pilot(m, it);});
+    else if(k=="air_wake") run([&] {add_wake(m, it, dir);});
 }
 
 }

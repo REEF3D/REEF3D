@@ -101,6 +101,10 @@ void fnpf_rk::stage_tendency(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     SLICELOOP4
     fk(i,j) = c->K(i,j);
 
+    // shells on the water: no short waves of the water within their facets
+    if(c->lidw!=nullptr)
+    lid_short(p,c,pgc,ek,fk);
+
     // A 350 5: absorbing surface pressure of the deep-water breakers (the coefficients of t^n)
     if(p->A350==5)
     pf->absorb(p,c,ek,fk);

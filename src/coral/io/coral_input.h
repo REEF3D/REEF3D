@@ -348,6 +348,7 @@ Architect: Hans Bihs
 //          ikeda (mesh <file> [scale <s>] [stations <n>] | section <x> <breadth> <draught> <sigma> ... | simple)
 //                [length <L>] [beam <B>] [draft <d>] [cb <Cb>] [cm <Cm>] [og <OG>] [bilge_keel <breadth> <x0> <x1>]
 //                [speed <U>] period <T> amplitude <deg> [nu <nu>] [rho <rho>]
+//        axis <ex ey ez>: the hull's longitudinal direction, global at the set-up (default: the body's x axis);
 //        the sections cut from a panel mesh (40 stations) or given; L, B, d, Cb, Cm from them unless given; og: the
 //        centre of gravity below the water level (default: -z of the body's cog); B1 and B2 fitted to the equivalent
 //        damping at the amplitude and at half of it, at the period; simple: the regression of Kawahara et al. (2009)
@@ -679,7 +680,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz (global, about the body's cog), _drive, _side (forward, to port), _CL, _CD (across and
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
-//   heli_rotor, oleo, deck_pilot: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
+//   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
 //   lift_plane <air|water> <wall|free_surface|none> [<z>]
 //        (the plane that mirrors the surfaces of the medium, default the still water level as a wall for both; the deck
 //        as a wall for sails that stand on it; free_surface: images of the opposite sign, foils at high Froude number)

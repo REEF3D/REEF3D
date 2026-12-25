@@ -108,8 +108,11 @@ namespace coral
     class roll_damping : public load
     {
     public:
-        // M = -(B1 p + B2 |p| p) e, e the body's x axis, p = omega.e
+        // M = -(B1 p + B2 |p| p) e, p = omega.e, e the hull's longitudinal axis: the body's x axis, or set_axis
         roll_damping(const model&, int body, double B1, double B2, const std::string &name="roll_damping");
+
+        // the hull's longitudinal axis, global at the set-up (a ship whose body axes are not hers)
+        void set_axis(const model&, const Vec3 &axis);
 
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::local;}
@@ -138,6 +141,7 @@ namespace coral
         std::string name_;
         int b_;
         double B1_, B2_;
+        Vec3 e_ = Vec3::UnitX();                   // the longitudinal axis in the body frame
         std::vector<double> B1s_, B2s_;
         std::vector<std::vector<double>> thx_;
         int c0_ = -1;

@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "ctrl_add": [
+  "X 402 2"
+ ],
+ "description": "sflow_2d_ships_meeting with rigid hulls (X 402 2): each ship has its own position.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat"
+ ],
+ "covers": [
+  "sixdof_sflow::rigid_plane with several ships"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,5 +1,5 @@
 // Unit tests of what runs on and beside a fish farm (REEF3D::CORAL):
-//   the towed law of the screen force, the block LU, waves at many points at once, threads
+//   the towed law of the screen force, the block LU, waves at many points at once, threads; the blockage of the current in waves
 //   wind on pipes, handrails, jump and bird nets; stresses of the pipes; a ship alongside; hauling and crowding; feeding;
 //   a vehicle; inputs set during a run, state of a run saved and set back, the estimation from measurements, the FMU archive
 //
@@ -8,6 +8,7 @@
 
 #include"coral/aqua/coral_feeder.h"
 #include"coral/aqua/coral_net.h"
+#include"coral/aqua/coral_net_shield.h"
 #include"coral/aqua/coral_pen_ship.h"
 #include"coral/aqua/coral_rov.h"
 #include"coral/aqua/coral_screen.h"
@@ -515,9 +516,138 @@ static void live()
     check(r.updates >= 5 && std::fabs(got/want - 1.0) < 0.05, str("%.0f estimates: S (U0 + U)^2 = %.4f, of the measured run %.4f", r.updates, got, want));
 }
 
+// ---- the current that waves keep from a net
+
+static void blockage()
+{
+    std::cout<<"blockage of the current in waves"<<std::endl;
+    // water that moves to and fro all alike, as in long waves
+    class sway : public wave_kinematics
+    {
+    public:
+        double a = 0.0, w = 2.0*M_PI/8.0;
+        double elevation(double, double, double) const override {return 0.0;}
+        void kinematics(const Vec3&, double t, Vec3 &u, Vec3 &du, double &p) const override
+        {
+            u = Vec3(a*std::cos(w*t), 0.0, 0.0);
+            du = Vec3(-a*w*std::sin(w*t), 0.0, 0.0);
+            p = 0.0;
+        }
+    };
+    net_props q;
+    q.screen.Sn = 0.25;
+    q.screen.d = 0.003;
+    q.l = q.screen.d/(1.0 - std::sqrt(1.0 - q.screen.Sn));
+    q.EA = 2000.0;
+    // two rigid sheets of 20 m x 10 m across the current, one 20 m behind the other: mean forces, mean wake factor
+    auto two = [&](double U, double a, bool waves, double &F1, double &F2, double &wake, double &cd)
+    {
+        model m;
+        std::shared_ptr<sway> w;
+        if(waves) {w = std::make_shared<sway>(); w->a = a;}
+        auto s = std::make_unique<net_system>(w, 1025.0, 9.81, "n");
+        s->nu = 1.0e-6;
+        s->set_shield(std::make_shared<net_shield>());
+        s->set_current(Vec3(U,0,0));
+        for(int i=0; i<2; ++i)
+        {
+            int n0;
+            const net_mesh g = net_mesh::sheet(Vec3(20.0*i,-10,-10), Vec3(0,20,0), Vec3(0,0,-10), 6, 3);
+            s->add_net(g, q, i ? "b" : "a", &n0);
+            for(int k=0; k<(int)g.x.size(); ++k) s->fix_node(m, n0 + k, -1);
+        }
+        s->finish(m);
+        net_system *p = s.get();
+        m.add_load(std::move(s));
+        m.initialize(0.0);
+        cd = screen_cd0(q.screen, q.screen.Sn, U, 1.0e-6);
+        const double dt = 0.1, T = 400.0;
+        double sum = 0.0;
+        F1 = F2 = wake = 0.0;
+        for(double t=dt; t<T; t+=dt)
+        {
+            const double f1 = p->part_force(m, t, 0)(0), f2 = p->part_force(m, t, 1)(0);
+            p->commit(m, t, dt);
+            if(t < T - 80.0) continue;
+            F1 += f1; F2 += f2; wake += p->shield_factors()[p->panels().size() - 5]; sum += 1.0;
+        }
+        F1 /= sum; F2 /= sum; wake /= sum;
+    };
+    double A1, A2, r, cd, B1, B2, rb, C1, C2, rc, D1, D2, rd;
+    two(0.5, 0.0, false, A1, A2, r, cd);
+    two(0.5, 0.0, true, B1, B2, rb, cd);
+    check(std::fabs(B1/A1 - 1.0) < 1.0e-9 && std::fabs(B2/A2 - 1.0) < 1.0e-9 && std::fabs(rb - r) < 1.0e-9,
+          str("calm water: the forces and the wake (%.4f) of the current alone", rb));
+    // Morison's drag without blockage, mean over the period
+    auto mean = [&](double U, double a)
+    {
+        double f = 0.0;
+        for(int i=0; i<720; ++i)
+            f += screen_force(q.screen, 1025.0, 1.0e-6, Vec3(200.0,0,0), 200.0, Vec3(U + a*std::cos(i*M_PI/360.0),0,0), false)(0)/720.0;
+        return f;
+    };
+    // the balance of Taylor, Santo & Choo (2013) solved here: the current Us at the first sheet from
+    // F(Us) = 2 rho A Us (U - Us), F(Us) the mean of Morison's drag. The towed coefficient holds for the undisturbed current:
+    // cd = 4 a (1 - a), so that a sheet with Us at it has the force of the undisturbed current Us/(1 - a);
+    // the to and fro is at the sheet as it is
+    const double U = 0.5, a = 1.2, ia = 0.5*(1.0 - std::sqrt(1.0 - cd));
+    two(U, a, true, C1, C2, rc, cd);
+    double Us = U;
+    for(int it=0; it<200; ++it) Us = 0.5*Us + 0.5*(U - mean(Us/(1.0 - ia), a/(1.0 - ia))/(2.0*1025.0*200.0*Us));
+    const double expected = mean(Us/(1.0 - ia), a/(1.0 - ia));
+    // of the growth of the deficit against calm water that this balance asks for, 0.4 (pen resolved with NHFLOW)
+    double b = 1.0;
+    for(int it=0; it<200; ++it)
+    {
+        const double Rm = mean(b*U, a/(1.0 - ia))/mean(U, 0.0)/b;
+        b = 0.5*b + 0.5*(1.0 - ia*(1.0 + 0.4*(Rm - 1.0)))/(1.0 - ia);
+    }
+    const double part = mean(b*U, a/(1.0 - ia));
+    check(std::fabs(C1/part - 1.0) < 0.02 && C1 > expected && C1 < 0.95*mean(U, a/(1.0 - ia)),
+          str("waves of 1.2 m/s on a current of 0.5 m/s: %.0f N, by hand %.0f N (the full momentum balance %.0f, without blockage %.0f N)", C1, part, expected, mean(U, a/(1.0 - ia))));
+    check(rc < r - 0.05 && C2 < C1, str("the wake behind it falls from %.3f to %.3f", r, rc));
+    // small current: at least half of it goes through the net
+    two(0.1, a, true, D1, D2, rd, cd);
+    check(D1 > 0.98*mean(0.05/(1.0 - ia), a/(1.0 - ia)) && D1 < mean(0.1, a/(1.0 - ia)), str("a small current of 0.1 m/s: %.0f N, between the half (%.0f N) and all of it (%.0f N)", D1, mean(0.05/(1.0 - ia), a/(1.0 - ia)), mean(0.1, a/(1.0 - ia))));
+}
+
+// NaN at the end of the step from 0 to 0.1 until t = 0.075 has been evaluated: the step of h and the second sub-step of
+// h/2 fail, those of h/4 go through; keeps the times that are committed
+class trap : public load
+{
+public:
+    std::string name() const override {return "trap";}
+    void eval(const model&, double t, VecX &f) const override
+    {
+        if(t > 0.07 && t < 0.08) armed_ = false;
+        if(armed_ && t > 0.1 - 1.0e-9) f(0) = std::nan("");
+    }
+    void commit(const model&, double t, double) override {times.push_back(t);}
+    mutable bool armed_ = true;
+    std::vector<double> times;
+};
+
+static void sub_steps()
+{
+    std::cout<<"a step that needs sub-steps, standalone and in an FMU\n";
+    std::ofstream("ops_test/sub.txt")<<"time dt 0.1 end 1\nbody b mass 2 inertia 1 1 1 cog 0 0 0\n";
+    case_runner r("ops_test/sub.txt");
+    auto p = std::make_unique<trap>();
+    trap *q = p.get();
+    r.c.m.add_load(std::move(p));
+    r.start();
+    r.advance(0.1);
+    const double z = r.c.m.bodies[0].x(2), e = -0.5*9.81*0.01;
+    check(std::fabs(z/e - 1.0) < 1.0e-9, str("free fall over it: %.6g m, exact %.6g m", z, e));
+    bool on = q->times.size() == 3;
+    for(size_t i=1; i<q->times.size(); ++i) on = on && q->times[i] > q->times[i-1];
+    check(on, str("no time is committed twice or out of order: %.0f sub-steps, the last to %.4g s", (double)q->times.size(), q->times.empty() ? 0.0 : q->times.back()));
+}
+
 int main()
 {
     laws();
+    blockage();
     solver();
     wind();
     pipes();
@@ -526,6 +656,7 @@ int main()
     feeding();
     vehicle();
     live();
+    sub_steps();
     std::printf(nfail ? "%d FAILED\n" : "all passed\n", nfail);
     return nfail ? 1 : 0;
 }
