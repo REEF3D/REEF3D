@@ -194,6 +194,7 @@ private:
         int i,j;        // interior cell
         int cs;         // side: 1 x-, 2 y+, 3 y-, 4 x+
         int type;       // bc_type
+        bool section;   // inflow of a river section (ioflow, B 60)
         int fi,fj;      // face index (x-face for cs 1/4, y-face for cs 2/3)
         int gi,gj;      // first ghost cell
         double s;       // inward normal in the face direction (+1 / -1)
@@ -212,6 +213,7 @@ private:
     double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl);
     void sub_velocity(lexer*, fdm2D*, ghostcell*);
     double sub_edge(lexer*, const bc_face&);
+    void sub_inflow(lexer*, fdm2D*, ghostcell*);
     void sub_faces(lexer*, fdm2D*, ghostcell*);
     void cell_update_sub(lexer*, fdm2D*, ghostcell*);
     void eta_iterate(lexer*, fdm2D*, ghostcell*);

@@ -1597,6 +1597,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // boundary type
         f.type = 0;
+        f.section = false;
 
         if(open_side[f.cs]==1 && method[f.cs]>0)
         {
@@ -1608,7 +1609,10 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         else
         if((bc==1 || bc==6) && inflow_open==1)
+        {
         f.type = (p->B98==4 && p->B90>0) ? bc_flather : bc_flux;
+        f.section = (f.type==bc_flux);
+        }
 
         else
         if((bc==2 || bc==7 || bc==8) && outflow_open==1)
@@ -1780,6 +1784,53 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
     bcf.push_back(f);
+    }
+
+    if(b->sg!=nullptr && p->B60>0 && p->B62==1)
+    sub_inflow(p,b,pgc);
+}
+
+void sflow_momentum_SI::sub_inflow(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // subgrid bathymetry (A 237 1), inflow by conveyance (B 62 1): the discharge of the section shared with the conveyance of
+    // its faces at one level, the mean of the section. With the level of each cell (ioflow_f::Qin2D) a cell that stands
+    // higher gets more water and rises further: a cross wave of 65 s and 0.8 m grew in a river of 300 m on cells of 20 m,
+    // which the subgrid step does not damp
+    double Q = 0.0, A = 0.0, E = 0.0, K = 0.0;
+
+    for(const bc_face &f : bcf)
+    if(f.section)
+    {
+        const double a = f.ds*b->sg->area((f.cs==1 || f.cs==4) ? 1 : 2,f.fi,f.fj,eta0(f.i,f.j));
+        Q += f.ds*f.qin;
+        A += a;
+        E += a*eta0(f.i,f.j);
+    }
+
+    Q = pgc->globalsum(Q);
+    A = pgc->globalsum(A);
+    E = pgc->globalsum(E)/MAX(A,1.0e-20);
+
+    if(A<1.0e-12)
+    return;
+
+    for(const bc_face &f : bcf)
+    if(f.section)
+    K += f.ds*b->sg->fconvey((f.cs==1 || f.cs==4) ? 1 : 2,f.fi,f.fj,E);
+
+    K = pgc->globalsum(K);
+
+    if(K<1.0e-12)
+    return;
+
+    for(bc_face &f : bcf)
+    if(f.section)
+    {
+        const bool xf = (f.cs==1 || f.cs==4);
+        f.qin = Q/K*b->sg->fconvey(xf ? 1 : 2,f.fi,f.fj,E);
+
+        if(!qini)
+        (xf ? (slice&)qx : (slice&)qy)(f.fi,f.fj) = f.s*f.qin;
     }
 }
 
