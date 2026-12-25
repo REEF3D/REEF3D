@@ -92,7 +92,8 @@ bool grid_moves(lexer *p, const std::string &solver)
     return solver=="FNPF" && p->B192==1;
 }
 
-// the motion at the time of the output: x = R x0 + c; the angle about the y axis (from x towards z) is returned
+// the motion at the time of the output: x = R x0 + c; the angle about the y axis (from x towards z) is returned.
+// The phases B 181 - B 183 are in degrees, as in ioflow_gravity
 double grid_motion(lexer *p, const std::string &solver, double c[3], double q[4])
 {
     double angle = 0.0;
@@ -104,9 +105,9 @@ double grid_motion(lexer *p, const std::string &solver, double c[3], double q[4]
     c[2] = z0 - (x0*std::sin(angle) + z0*std::cos(angle));
     if(solver=="CFD")
     {
-        c[0] += p->B181_1*std::sin((2.0*PI*p->B181_2)*p->simtime + p->B181_3);
-        c[1] += p->B182_1*std::sin((2.0*PI*p->B182_2)*p->simtime + p->B182_3);
-        c[2] += p->B183_1*std::sin((2.0*PI*p->B183_2)*p->simtime + p->B183_3);
+        c[0] += p->B181_1*std::sin((2.0*PI*p->B181_2)*p->simtime + p->B181_3*(PI/180.0));
+        c[1] += p->B182_1*std::sin((2.0*PI*p->B182_2)*p->simtime + p->B182_3*(PI/180.0));
+        c[2] += p->B183_1*std::sin((2.0*PI*p->B183_2)*p->simtime + p->B183_3*(PI/180.0));
     }
     const double R[9] = {std::cos(angle), 0.0, -std::sin(angle), 0.0, 1.0, 0.0, std::sin(angle), 0.0, std::cos(angle)};
     lagoon_bodies::quaternion(R, q);
