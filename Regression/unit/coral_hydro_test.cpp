@@ -173,6 +173,54 @@ static void test_waves()
     check(std::fabs(u(0)*std::sin(0.4) - u(1)*std::cos(0.4)) < 1.0e-14, "horizontal velocity along beta");
 }
 
+// the return flow under wave groups: two waves of 1.0 and 0.6 m, against the balance by hand (Longuet-Higgins & Stewart)
+static void test_return_flow()
+{
+    const double d = 30.0, w1 = 0.75, w2 = 0.85, a1 = 1.0, a2 = 0.6, pi = M_PI;
+    auto q = [&](double w)
+    {
+        const double k = wave_field::wavenumber(w, d, grav), n = 0.5*(1.0 + 2.0*k*d/std::sinh(2.0*k*d)), cg = n*w/k;
+        const double M = 0.5*grav*k/w, S = 0.5*grav*(2.0*n - 0.5), eta = -S/(grav*d - cg*cg);
+        return (M - cg*eta)/d;
+    };
+    wave_field two(d, grav), one(d, grav), other(d, grav), deep(-1.0, grav), cross(d, grav), off(d, grav);
+    for(wave_field *f : {&two, &one, &other, &deep, &cross}) f->set_return_flow(true);
+    off.add_component(a1, w1); off.add_component(a2, w2);
+    two.add_component(a1, w1); two.add_component(a2, w2);
+    one.add_component(a1, w1); other.add_component(a2, w2);
+    deep.add_component(a1, w1); deep.add_component(a2, w2);
+    auto uk = [](const wave_field &f, const Vec3 &p, double t) {Vec3 u, a; double r; f.kinematics(p, t, u, a, r); return u;};
+    auto us = [](const wave_field &f, const Vec3 &p, double t) {Vec3 u, a; double r, e; f.sample(nullptr, 0, &p, 1, t, &u, &a, &r, &e); return u;};
+    // what the two together have beyond their sum
+    double err = 0.0, mean = 0.0, low = 0.0;
+    const int n = 2000;
+    const double T = 2.0*pi/(w2 - w1);
+    for(int i=0; i<n; ++i)
+    {
+        const double t = i*T/n;
+        const Vec3 p(12.0, 5.0, -8.0), g = uk(two, p, t) - uk(one, p, t) - uk(other, p, t);
+        const double dk = wave_field::wavenumber(w2, d, grav) - wave_field::wavenumber(w1, d, grav);
+        err = std::max({err, std::fabs(g(0) + 2.0*a1*a2*std::sqrt(q(w1)*q(w2))*std::cos((w2 - w1)*t - dk*p(0))), std::fabs(g(1)), std::fabs(g(2)),
+                        (us(two, p, t) - uk(two, p, t)).norm()});
+        mean += g(0)/n;
+        low = std::min(low, g(0));
+    }
+    std::cout<<"  return flow under a group of 1.6 m: "<<low<<" m/s below its mean"<<std::endl;
+    check((uk(off, Vec3(1.0, 0.0, -3.0), 4.0) - uk(one, Vec3(1.0, 0.0, -3.0), 4.0) - uk(other, Vec3(1.0, 0.0, -3.0), 4.0)).norm() < 1.0e-14,
+          "return flow: off unless it is asked for");
+    check(err < 1.0e-12, "return flow under a wave group: the balance by hand, both evaluations");
+    check(std::fabs(mean) < 1.0e-12, "return flow: no mean over the groups");
+    const Vec3 p(3.0, 0.0, -4.0);
+    check((us(one, p, 2.0) - uk(one, p, 2.0)).norm() < 1.0e-12 && std::fabs(uk(one, Vec3(0.0, 0.0, 0.0), 0.0)(0)
+          - a1*w1/std::tanh(wave_field::wavenumber(w1, d, grav)*d)) < 1.0e-12, "return flow: none in regular waves");
+    const double g0 = a1*w1 + a2*w2;
+    check(std::fabs(uk(deep, Vec3::Zero(), 0.0)(0) - g0) < 1.0e-12, "return flow: none in infinite depth");
+    // a group along y: the same flow, turned
+    cross.add_component(a1, w1, 0.5*pi); cross.add_component(a2, w2, 0.5*pi);
+    const Vec3 v = us(cross, Vec3(0.0, 12.0, -8.0), 7.0), u = us(two, Vec3(12.0, 0.0, -8.0), 7.0);
+    check(std::fabs(v(1) - u(0)) + std::fabs(v(0)) + std::fabs(v(2) - u(2)) < 1.0e-12, "return flow: along the waves in any direction");
+}
+
 static void test_retardation()
 {
     std::cout<<"radiation kernel"<<std::endl;
@@ -2450,6 +2498,7 @@ static void test_displaced_excitation()
 int main()
 {
     test_waves();
+    test_return_flow();
     test_retardation();
     test_db_files();
     test_db_phase();
