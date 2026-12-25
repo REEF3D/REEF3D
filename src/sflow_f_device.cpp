@@ -73,7 +73,12 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     b->met->provider()->update(p,pgc,p->simtime);
 
     string err;
-    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
+    // ... a first-order irregular wave: the device evaluates the targets itself
+    sflow_device_waves gwaves;
+    // (REEF3D_SFLOW_DEVICE_WAVES=0: on the host, for the comparison)
+    const char *gwenv = getenv("REEF3D_SFLOW_DEVICE_WAVES");
+    const bool gwon = gen && !(gwenv!=nullptr && atoi(gwenv)==0) && pflow->device_gen_waves(p,gwaves);
+    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0,0,0,gwon ? &gwaves : nullptr);
 
     if(!pdev->ok())
     {
@@ -93,7 +98,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)
-    pdev->set_gen(p,gi,gj,gw,gsw);
+    pdev->set_gen(p,gi,gj,gw,gsw,gwon ? &gwaves : nullptr);
 
     // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
     // U = w U towards still water); 1 outside the zones
@@ -495,6 +500,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // the relaxation wave generation (B 98 2): the targets of the wave theory at the start of the step (as the CPU:
     // wavegen_2D_precalc before the step), to the device while it is idle
+    if(pdev->generation() && pdev->gen_waves_on())
+    pdev->gen_waves(p->simtime,pflow->device_gen_ramp(p));
+
+    else
     if(pdev->generation())
     {
         pflow->wavegen_2D_precalc(p,b,pgc);

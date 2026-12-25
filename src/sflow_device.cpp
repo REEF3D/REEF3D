@@ -524,7 +524,7 @@ void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
 //  the relaxation wave generation (B 98 2): the cells of the generation zone (sflow_f::device_ini, iowave::device_gen).
 //  Without a numerical beach its weights are 1 (the relaxation of the semi-implicit step, sis_relax, then only clamps
 //  the level and clears duh, dvh for the face discharges, as the CPU's relax does every step)
-void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw)
+void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw,const sflow_device_waves *gw)
 {
     const int n=std::min((int)ci.size(),ngen);
 
@@ -543,6 +543,22 @@ void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector
         set(SIA_GEN,6L*k+m,0.0);
     }
 
+    if(gwn>0 && gw!=nullptr && (long)gw->ph.size()==2L*n*gwn)
+    {
+        P.gwm=gwn;
+        P.gwl=gw->levels;
+        P.gwd=gw->wd;
+        gwts=gw->ts;
+        gwte=gw->te;
+        gwe=gw->we;
+
+        for(long k=0;k<(long)gw->ph.size();++k)
+        set(SIA_GWP,k,gw->ph[k]);
+
+        for(long k=0;k<(long)gw->comp.size();++k)
+        set(SIA_GWK,k,gw->comp[k]);
+    }
+
     if(!beach && si)
     set_beach(p,std::vector<double>(N,1.0));
 }
@@ -557,6 +573,28 @@ void sflow_device::gen_targets(const std::vector<double> &t,double ramp)
     for(int k=0;k<P.ngen;++k)
     for(int m=0;m<4;++m)
     set(SIA_GEN,6L*k+2+m,4L*k+m<(long)t.size() ? t[4L*k+m] : 0.0);
+}
+
+//  the wave theory of the zone on the device: the phases of the components in time, in double on the host
+void sflow_device::gen_waves(double t,double ramp)
+{
+    if(!gen || gwn==0)
+    return;
+
+    P.gr=ramp;
+
+    //  outside its time window: still water
+    const double on=(t>=gwts && t<=gwte) ? 1.0 : 0.0;
+
+    for(int m=0;m<gwn;++m)
+    {
+        const double b=-gwe[2*m]*t - gwe[2*m+1];
+        set(SIA_GWT,2L*m,on*cos(b));
+        set(SIA_GWT,2L*m+1,on*sin(b));
+    }
+
+    const int a[5]={SIA_GEN,SFA_DEP,SIA_GWP,SIA_GWK,SIA_GWT};
+    launch(SIK_GWAVE,a,5,P.ngen,1);
 }
 
 //  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
@@ -576,7 +614,7 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 }
 
 //  ------------------------------------------------------------- set-up
-sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi)
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi,const sflow_device_waves *gw)
 {
     if(p->N60==1)
     {
@@ -598,6 +636,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
 
     bits=be->bits();
     ngen=std::max(ng,0);
+    gwn=(gw!=nullptr && ngen>0) ? gw->M : 0;
     io=std::max(tlo,0);
     nx=p->knox - io - std::max(thi,0);
     ny=p->knoy;
@@ -748,6 +787,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
+            if(a==SIA_GWP) n=2L*std::max((long)ngen*gwn,1L)*w;
+            if(a==SIA_GWK) n=7L*std::max(gwn,1)*w;
+            if(a==SIA_GWT) n=2L*std::max(gwn,1)*w;
             if(a==SIA_SPS && P.xps!=0) n=N*w;
             //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
             if(xdf)
@@ -861,6 +903,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
+            if(a==SIA_GWP) n=2L*std::max((long)ngen*gwn,1L)*w;
+            if(a==SIA_GWK) n=7L*std::max(gwn,1)*w;
+            if(a==SIA_GWT) n=2L*std::max(gwn,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
@@ -1100,12 +1145,17 @@ void sflow_device::save(std::vector<double> &v)
                         sfirst ? 1.0 : 0.0,double(off.size())};
     v.insert(v.end(),h,h+10);
     sfl_pack(v,&P,sizeof(sfl_host_par));
-    sfl_pack(v,base,size_t(bytes));
+
+    //  without the phases of an irregular wave: the restart forms them again (set_gen)
+    const size_t s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes), s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes);
+    sfl_pack(v,base,s0);
+    sfl_pack(v,base+s1,size_t(bytes)-s1);
 }
 
 bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
 {
-    const size_t hp=(sizeof(sfl_host_par)+7)/8, hb=(size_t(bytes)+7)/8;
+    const size_t hp=(sizeof(sfl_host_par)+7)/8, s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes),
+                 s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes), h0=(s0+7)/8, hb=h0 + (size_t(bytes)-s1+7)/8;
 
     if(v.size()<10 || v[0]!=1.0)
     {
@@ -1128,7 +1178,9 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
     le=int(v[7]);
     sfirst=(v[8]!=0.0);
     std::memcpy(&P,&v[10],sizeof(sfl_host_par));
-    std::memcpy(base,&v[10+hp],size_t(bytes));
+    std::memcpy(base,&v[10+hp],s0);
+    if(s1<size_t(bytes))
+    std::memcpy(base+s1,&v[10+hp+h0],size_t(bytes)-s1);
     return true;
 }
 

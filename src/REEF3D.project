@@ -542,6 +542,7 @@
           <File Name="sflow_f.h"/>
           <File Name="sflow_device.h"/>
           <File Name="sflow_device_kernels.h"/>
+          <File Name="sflow_device_waves.h"/>
           <File Name="sflow_device_si_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>

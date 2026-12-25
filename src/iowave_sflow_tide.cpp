@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"iowave.h"
 #include"met_provider.h"
+#include"sflow_device_waves.h"
+#include"wave_lib.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -421,6 +423,77 @@ double iowave::device_gen_targets(lexer *p, std::vector<double> &t)
         ++k;
     }
 
+    return ramp(p);
+}
+
+// ... the wave theory for the device to evaluate the targets itself (sflow_device_waves.h): a first-order irregular wave
+// (B 92 31, 41, 51) alone, without a background (B 523, B 530), zone sources (B 524) and additional sources (B 500), its
+// depth not below that of the velocities (wave_interface: z >= -wD)
+bool iowave::device_gen_waves(lexer *p, sflow_device_waves &w)
+{
+    wave_irr ir;
+    double wdepth = 0.0;
+
+    if(p->B98!=2 || h_switch!=1 || p->A220==4 || p->B89!=0 || p->B530>0 || bg_on || zones.has_sources() || !wave_irregular_c(ir,wdepth))
+    return false;
+
+    if(ir.M<1 || p->B160<1 || wdepth<p->wd)
+    return false;
+
+    if(!rz4_built)
+    relaxzone4_build(p);
+
+    size_t n = 0;
+    for(size_t rzq=0; rzq<rz4_i.size(); ++rzq)
+    if(rz4_dg[rzq]<1.0e20)
+    ++n;
+
+    // the phases of the zone up to 1.5 GB
+    if(n==0 || 8.0*double(n)*double(ir.M)>1.5e9)
+    return false;
+
+    w.M = ir.M;
+    w.levels = p->B160;
+    w.wd = p->wd;
+    w.ts = p->wts;
+    w.te = p->wte;
+
+    w.comp.clear();
+    w.we.clear();
+    w.ph.clear();
+    w.ph.reserve(2*n*size_t(ir.M));
+
+    const double nl = double(p->B160+1);
+
+    for(int m=0; m<ir.M; ++m)
+    {
+    const double c[7] = {ir.k[m], exp(-2.0*ir.k[m]*ir.d + ir.k[m]*p->wd), 1.0/(1.0 - exp(-2.0*ir.k[m]*ir.d)), ir.A[m],
+                         ir.mu*ir.w[m]*ir.A[m]*ir.cb[m]/nl, ir.mv*ir.w[m]*ir.A[m]*ir.sb[m]/nl, ir.w[m]*ir.A[m]/nl};
+    w.comp.insert(w.comp.end(),c,c+7);
+    w.we.push_back(ir.w[m]);
+    w.we.push_back(ir.e[m]);
+    }
+
+    for(size_t rzq=0; rzq<rz4_i.size(); ++rzq)
+    if(rz4_dg[rzq]<1.0e20)
+    {
+        i = rz4_i[rzq];
+        j = rz4_j[rzq];
+        const double x = xgen(p), y = ygen(p);
+
+        for(int m=0; m<ir.M; ++m)
+        {
+        const double a = ir.k[m]*(ir.cb[m]*x + ir.sb[m]*y);
+        w.ph.push_back(float(cos(a)));
+        w.ph.push_back(float(sin(a)));
+        }
+    }
+
+    return true;
+}
+
+double iowave::device_gen_ramp(lexer *p)
+{
     return ramp(p);
 }
 

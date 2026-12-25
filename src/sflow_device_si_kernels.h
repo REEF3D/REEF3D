@@ -741,6 +741,54 @@ SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const
     act[q] = sfl_u8(((st!=0 && nd==0) || nb!=0) ? 0 : a);
 }
 
+//  The targets of the relaxation wave generation (B 98 2) from a first-order irregular wave (iowave::wavegen_2D_precalc with
+//  wave_lib_irregular_1st): the level, and the velocities as the mean of P.gwl + 1 levels from the still water bed level
+//  -wd up to the level of the wave. cosh and sinh over sinh(k d) are (e + em/e) inv, (e - em/e) inv with e = exp(k z), em =
+//  exp(-2 k d), inv = 1/(1 - em); over equidistant levels both parts are geometric series: the first from the top down, the
+//  second from the bottom up, so that nothing overflows for short waves
+SFL_INL void sis_gwave(const sfl_par P, int g, device sfr *gen, const device sfr *dep, const device sfr *ph,
+                       const device sfr *cp, const device sfr *tm)
+{
+    const int q = int(gen[6*g]);
+    const int M = P.gwm;
+    const int o = 2*g*M;
+    sfr et = 0.0f;
+
+    for(int m=0; m<M; ++m)
+    et += cp[7*m+3]*(ph[o+2*m]*tm[2*m] - ph[o+2*m+1]*tm[2*m+1]);
+
+    const sfr zt = et + (dep[q] - P.gwd);
+    const sfr dz = (et + dep[q])/sfr(P.gwl);
+    sfr us = 0.0f, vs = 0.0f, ws = 0.0f;
+
+    for(int m=0; m<M; ++m)
+    {
+        const sfr k = cp[7*m];
+        const sfr r = sfl_exp(-k*dz);
+        sfr e = sfl_exp(k*zt);
+        sfr b = cp[7*m+1];
+        sfr se = e, sb = b;
+
+        for(int l=0; l<P.gwl; ++l)
+        {
+            e = e*r;
+            b = b*r;
+            se += e;
+            sb += b;
+        }
+
+        const sfr c = (se + sb)*cp[7*m+2]*(ph[o+2*m]*tm[2*m] - ph[o+2*m+1]*tm[2*m+1]);
+        us += cp[7*m+4]*c;
+        vs += cp[7*m+5]*c;
+        ws += cp[7*m+6]*(se - sb)*cp[7*m+2]*(ph[o+2*m+1]*tm[2*m] + ph[o+2*m]*tm[2*m+1]);
+    }
+
+    gen[6*g+2] = et;
+    gen[6*g+3] = us;
+    gen[6*g+4] = vs;
+    gen[6*g+5] = ws;
+}
+
 //  Wave breaking (A 246 1/2; sflow_eta::breaking): the cells the level of which rises faster than A 247 sqrt(g h) since
 //  eo, lo (the start of the stage; the semi-implicit step: the step before, over dt_old), with A 246 2 also those of a
 //  level steeper than A 355, and the cells under a ship (X 10 3).  The flags add up over the stages of a step.  The level of
@@ -5105,7 +5153,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_GWAVE, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -5257,6 +5305,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_SMOOTH01,sil_smooth01(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(SIK_GUESS,sis_guess(P,x,y,f[0],f[1],f[2],f[3],b[4])) \
     SFL_SI_LOOP(XK_BRK,sfx_brk(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],b[8])) \
+    SFL_SI_LOOP(SIK_GWAVE,sis_gwave(P,x,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(XK_BRKEND,sfx_brkend(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6])) \
     SFL_SI_LOOP(NHK_CVEC,nhs_cvec(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
 }
@@ -5277,6 +5326,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave"};
 
 #endif

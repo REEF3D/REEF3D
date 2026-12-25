@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  sfl_u8, structs, no long, no double, no library calls, no preprocessor
 //  directives.  Literals carry the suffix f (exact in double, except the
 //  thresholds 1.0e-10f, 1.0e10f and 1.0e20f, where it does not matter).
-//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt and SFL_INL are defined outside the text.
+//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt, sfl_exp and SFL_INL are defined outside the text.
 //
 //  The scheme is the one of sflow_momentum_func::stage for A 210 2/3,
 //  A 220 0, A 211 4 with A 213 1 (WENO-Z), A 225 1 (HLL), A 218 0/1,
@@ -109,10 +109,12 @@ Architect: Hans Bihs
     static const char *const sfl_kernel_source = #__VA_ARGS__;               \
     namespace sfk32 { typedef float sfr; typedef unsigned char sfl_u8;       \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
+                      SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::cbrt(x);}      \
                       __VA_ARGS__ }                                          \
     namespace sfk64 { typedef double sfr; typedef unsigned char sfl_u8;      \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
+                      SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::pow(x,1.0/3.0);} \
                       __VA_ARGS__ }
 
@@ -168,6 +170,9 @@ struct sfl_par
                          // the relaxation zone, its velocities of zero gradient (vel_bc: neumann for B 98 2, not
                          // mirrored at a wall)
     sfr gr, gpad;        // ... the ramp of the step (iowave::ramp)
+    int gwm, gwl;        // ... a first-order irregular wave the device evaluates (sis_gwave): its components, 0 the
+                         // targets come from the host; the levels of the mean over the depth (B 160)
+    sfr gwd, gwpad;      // ... the still water depth
     int curv, cvpad;     // a curvilinear grid (G 50): the faces in the frame of their normals, the metric of the cells
                          // and faces in met (7 numbers per cell: SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D, sflow_curv)
     int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry

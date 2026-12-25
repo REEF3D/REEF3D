@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef SFLOW_DEVICE_H_
 #define SFLOW_DEVICE_H_
 
+#include"sflow_device_waves.h"
 #include <string>
 #include <functional>
 #include <vector>
@@ -130,6 +131,9 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
+                   SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
+                                                    //     the cells per component, 7 numbers per component, cos, sin of
+                                                    //     -w t - e of the step
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
@@ -176,7 +180,8 @@ struct sfl_host_par
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
-    int ngen=0, gsw=0;
+    int ngen=0, gsw=0, gwm=0, gwl=0;
+    double gwd=0.0;
     double gr=0.0;
     int io=0;
     int curv=0;
@@ -205,6 +210,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
+    Q.gwm=H.gwm; Q.gwl=H.gwl; Q.gwd=REAL(H.gwd); Q.gwpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
@@ -271,7 +277,8 @@ public:
     //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
     //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the
     //  edge); the device's cell i is the lexer's cell i + tlo
-    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0);
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0,
+                 const sflow_device_waves *gw=nullptr);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -608,12 +615,20 @@ private:
     //  momenta of the stage output (sfl_gen_mom); the semi-implicit step once per step (sis_gen_eta, sis_gen_mom)
     bool gen=false;
     int ngen=0;
+    int gwn=0;                    // ... the components of an irregular wave, 0: the targets come from the host
+    double gwts=0.0, gwte=1.0e20; // ... its time window
+    std::vector<double> gwe;      // ... w, e of the components
   public:
     void set_beach(lexer*,const std::vector<double>&);
     //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
-    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int);
+    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int,
+                 const sflow_device_waves *gw=nullptr);
     //  ... the targets of the step (4 numbers per cell) and the ramp; between steps (the device is idle)
     void gen_targets(const std::vector<double>&,double);
+    //  ... or a first-order irregular wave the device evaluates itself (sflow_device_waves.h; given to the constructor):
+    //  the time and the ramp of the step
+    bool gen_waves_on() const {return P.gwm>0;}
+    void gen_waves(double t,double ramp);
     bool generation() const {return gen;}
     //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
     //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::

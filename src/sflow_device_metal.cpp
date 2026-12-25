@@ -68,6 +68,7 @@ namespace
 typedef float sfr;
 typedef uchar sfl_u8;
 inline float sfl_sqrt(float x){return sqrt(x);}
+inline float sfl_exp(float x){return exp(x);}
 inline float sfl_cbrt(float x){return pow(x,1.0f/3.0f);}
 )MSL";
 
@@ -811,6 +812,15 @@ kernel void k_sis_guess(constant sfl_par &P [[buffer(0)]],
                   uint2 g [[thread_position_in_grid]])
 {
     sis_guess(P,int(g.x),int(g.y),d,eta,el,dep,wet);
+}
+
+kernel void k_sis_gwave(constant sfl_par &P [[buffer(0)]],
+                  device float *gen [[buffer(1)]], const device float *dep [[buffer(2)]],
+                  const device float *ph [[buffer(3)]], const device float *cp [[buffer(4)]],
+                  const device float *tm [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_gwave(P,int(g.x),gen,dep,ph,cp,tm);
 }
 
 kernel void k_sfx_brk(constant sfl_par &P [[buffer(0)]],
