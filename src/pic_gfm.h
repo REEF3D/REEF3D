@@ -48,6 +48,14 @@ const double PIC_GFM_WET = 0.01;
 
 bool pic_gfm_water(lexer*, fdm*, int, int, int);
 
+// a cell of the fluid, around the grid as well: across a periodic side (C 21, C 22, C 23) the ghost cells are
+// the cells of the other side, though their flag is that of a boundary
+bool pic_gfm_fluid(lexer*, int, int, int);
+class ghostcell;
+// the values f of the cells (4) or faces (1, 2, 3) around the grid from the neighbouring ranks and across the
+// periodic sides, without the boundary values
+void pic_gfm_exchange(lexer*, ghostcell*, field&, int);
+
 // the level set from which a cell counts as water in the ghost fluid method of grid p: F 81 1
 // PIC_GFM_WET h, F 41 1 F 66 h (h the mean spacing of the grid; 0 by default)
 double pic_gfm_wet_level(lexer*);

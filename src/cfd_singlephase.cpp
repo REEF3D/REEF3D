@@ -104,7 +104,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     for(int k=klo; k<khi; ++k)
     {
         const int q = cell_index(p,i,j,k);
-        if(p->flag4[q]>0)
+        if(pic_gfm_fluid(p,i,j,k))
         lay[q] = a->phi(i,j,k)>=wl ? 0 : nl+1;
     }
 
@@ -289,7 +289,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             }
 
             if(!patch)
-            pgc->gcparax(p,bq,4);
+            pic_gfm_exchange(p,pgc,bq,4);
         }
 
         if(!patch)
@@ -384,7 +384,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
 
         // next to a cell of the water (a fluid cell: the level set inside a solid is extended from the
         // water and says nothing about the face; F 66: the cells of the ghost fluid method, pic_gfm_water)
-        if((f0>=wl && p->flag4[cell_index(p,i,j,k)]>0) || (f1>=wl && p->flag4[cell_index(p,i+di,j+dj,k+dk)]>0))
+        if((f0>=wl && pic_gfm_fluid(p,i,j,k)) || (f1>=wl && pic_gfm_fluid(p,i+di,j+dj,k+dk)))
         known[cell_index(p,i,j,k)] = 1;
     }
 
@@ -437,7 +437,7 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
         for(int n=0; n<size; ++n)
         km.V[n] = known[n] ? 1.0 : 0.0;
 
-        pgc->gcparax(p,km,c+1);
+        pic_gfm_exchange(p,pgc,km,c+1);
 
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
