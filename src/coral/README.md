@@ -27,6 +27,7 @@ Architect: Hans Bihs
 | `soil/` | foundations: p-y, t-z and Q-z springs, apparent fixity, 6x6 foundation matrices |
 | `ice/` | ice loads on structures |
 | `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
+| `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
 | `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
@@ -43,7 +44,7 @@ Each folder has a README with its scope and planned content.
                |                     |
    io/   loadcase/   post/  <--------+
                |
-  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ pto/ soil/ ice/ aqua/ solid/
+  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ pto/ soil/ ice/ aqua/ heli/ solid/
                |
              core/
 ```
@@ -57,6 +58,7 @@ A folder includes only from itself and the folders below it:
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
 | `aqua` | `core`, `structure`, `hydro`, `mooring` |
+| `heli` | `core`, `structure`, `wind` |
 | `aero` | `core`, `structure`, `wind` |
 | `panel` | `core`, `hydro` |
 | `io` | all physics folders |

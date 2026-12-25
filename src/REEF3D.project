@@ -971,6 +971,9 @@
           <File Name="coral/aqua/coral_net_mesh.h"/>
           <File Name="coral/aqua/coral_net_shield.h"/>
           <File Name="coral/aqua/coral_screen.h"/>
+          <File Name="coral/heli/coral_deck_pilot.h"/>
+          <File Name="coral/heli/coral_heli_rotor.h"/>
+          <File Name="coral/heli/coral_oleo.h"/>
           <File Name="coral/aero/coral_lifting.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
@@ -1051,6 +1054,7 @@
           <File Name="coral/io/coral_coupling.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
+          <File Name="coral/io/coral_input_heli.h"/>
           <File Name="coral/io/coral_input_item.h"/>
           <File Name="coral/io/coral_modes_out.h"/>
           <File Name="coral/io/coral_output.h"/>
@@ -2787,6 +2791,9 @@
           <File Name="coral/aqua/coral_net_shield.cpp"/>
           <File Name="coral/aqua/coral_net_wall.cpp"/>
           <File Name="coral/aqua/coral_screen.cpp"/>
+          <File Name="coral/heli/coral_deck_pilot.cpp"/>
+          <File Name="coral/heli/coral_heli_rotor.cpp"/>
+          <File Name="coral/heli/coral_oleo.cpp"/>
           <File Name="coral/aero/coral_lifting.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
@@ -2873,6 +2880,7 @@
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
+          <File Name="coral/io/coral_input_heli.cpp"/>
           <File Name="coral/io/coral_modes_out.cpp"/>
           <File Name="coral/io/coral_output.cpp"/>
           <File Name="coral/io/coral_shape.cpp"/>

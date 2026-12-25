@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_item.h"
 #include"coral/io/coral_input_farm.h"
+#include"coral/io/coral_input_heli.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
@@ -191,7 +192,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         items.push_back(item{l.first, l.second});
         const std::string w0 = l.second.empty() ? std::string() : l.second[0];
-        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || farm_named().count(w0))
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || farm_named().count(w0) || heli_keywords().count(w0))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -4150,6 +4151,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             catch(const std::exception &e) {it.fail(e.what());}
         }
+        else if(heli_keywords().count(k))
+            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air);      // coral_input_heli.h
         else if(k=="fluid_coupling")
         {
             fluid_order = (int)it.get("order", (double)fluid_order);
