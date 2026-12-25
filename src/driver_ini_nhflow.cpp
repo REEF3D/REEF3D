@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"driver.h"
 #include"ghostcell.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"nhflow_amr.h"
 #include"ks_map.h"
 #include"fdm_nhf.h"
@@ -271,6 +272,10 @@ void driver::driver_ini_nhflow()
 
     if(d->ice!=nullptr)
     d->ice->timestep(p,d,pgc);
+
+    // soil stress model below the bed (S 200, the soil layer S 225)
+    if(p->S200>0)
+    psoil = new soil_stress(p,d,pgc);
 
     // restart from the latest checkpoint (I 45), on any decomposition
     if(p->I45==1)

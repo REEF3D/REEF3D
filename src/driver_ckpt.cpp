@@ -69,6 +69,7 @@ Author: Hans Bihs
 #include"sound_cfd.h"
 #include"6DOF.h"
 #include"coral/reef3d/coral_reef3d.h"
+#include"soil_stress.h"
 
 using namespace std;
 
@@ -222,6 +223,10 @@ reefrun_ckpt& driver::ckpt()
         // underwater sound (W 60)
         if(psound!=nullptr)
         psound->ckpt_write(ck);
+
+        // soil stress model (S 200)
+        if(psoil!=nullptr)
+        psoil->ckpt_write(ck);
 
         // people in the flood (Z 50)
         if(phuman!=nullptr)
@@ -433,6 +438,10 @@ reefrun_ckpt& driver::ckpt()
         // underwater sound (W 60)
         if(psound!=nullptr)
         psound->ckpt_read(p,ck);
+
+        // soil stress model (S 200): a checkpoint without it starts the soil again
+        if(psoil!=nullptr && !psoil->ckpt_read(ck) && p->mpirank==0)
+        cout<<"soil: no soil state in the checkpoint, the soil starts again"<<endl;
 
         return ok;
     };

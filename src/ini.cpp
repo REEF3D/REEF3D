@@ -1570,6 +1570,16 @@ void control::ini_default()
     S217_p0=0.0;           // double amplitude of the bed pressure [Pa]
     S217_L=0.0;            // double wave length [m]
     S217_T=0.0;            // double wave period [s]
+    S218=0;                // int critical Shields number of the bed (S 10 1) from the seepage at the bed: 0 off, 1 upward seepage lowers it, 2 also downward seepage raises it
+    S219=0;                // int soil region limited to a box (S 219 xs xe ys ye zs ze)
+    S219_xs=S219_ys=S219_zs=-1.0e20;  // double box of the soil region
+    S219_xe=S219_ye=S219_ze=1.0e20;
+    S220=0;                // int preconditioner on several ranks: 0 automatic (2), 1 per rank (block Jacobi), 2 the whole soil on rank 0
+    S221=0;                // int residual pore pressure of cyclic loading (S 221 T Dr)
+    S221_T=0.0;            // double period of the cyclic loading [s]
+    S221_Dr=0.5;           // double relative density of the sand
+    S225=0;                // int NHFLOW: number of soil layers below the bed (S 225 H n)
+    S225_H=0.0;            // double NHFLOW: thickness of the soil below the bed [m]
 
     // Turbulence
 	T10=0;			    // int turbulence model

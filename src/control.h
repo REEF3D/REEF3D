@@ -666,6 +666,14 @@ public:
     double S201,S202_hh,S202_vh,S203_O,S203_L,S204_x,S204_y,S204_z,S205,S206,S207,S208,S209,S210,S213,S214_tol;
     double S217_p0,S217_L,S217_T;
     double *S216_x,*S216_y,*S216_z;
+    int S218;                                               // soil: critical Shields number of the bed from the seepage
+    int S219;                                               // soil: box of the soil region
+    double S219_xs,S219_xe,S219_ys,S219_ye,S219_zs,S219_ze;
+    int S220;                                               // soil: preconditioner on several ranks
+    int S221;                                               // soil: residual pore pressure (cyclic loading)
+    double S221_T,S221_Dr;
+    int S225;                                               // soil: NHFLOW soil layer below the bed
+    double S225_H;
 
     // Turbulence
     int T10,T12,T21,T33,T34,T36,T39,T41,T45;

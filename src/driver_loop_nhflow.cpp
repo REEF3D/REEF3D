@@ -39,6 +39,7 @@ Author: Hans Bihs
 #include"6DOF_header.h"
 #include"nhflow_header.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
 #include"nhflow_lock.h"
@@ -162,6 +163,10 @@ void driver::loop_nhflow()
 
         if(d->lock!=nullptr)
         d->lock->print(p,d,pgc,false);
+
+        // soil stress model (S 200), at the new time level
+        if(psoil!=nullptr)
+        psoil->step(p,d,pgc);
 
         // long-run statistics (P 160), weight dt of the step just done
         if(plongrun!=nullptr)

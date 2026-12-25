@@ -3221,6 +3221,8 @@
           <File Name="soil_stress.cpp"/>
           <File Name="soil_stress_solve.cpp"/>
           <File Name="soil_stress_print.cpp"/>
+          <File Name="soil_stress_bed.cpp"/>
+          <File Name="soil_stress_ckpt.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Bedslope">
           <File Name="bedslope.cpp"/>

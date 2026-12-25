@@ -4375,6 +4375,23 @@ void control::read_control(lexer* p)
                          S217=1;
                          clear(c,numint);
                          break;
+                case 218: control>>S218;
+                         clear(c,numint);
+                         break;
+                case 219: control>>S219_xs>>S219_xe>>S219_ys>>S219_ye>>S219_zs>>S219_ze;
+                         S219=1;
+                         clear(c,numint);
+                         break;
+                case 220: control>>S220;
+                         clear(c,numint);
+                         break;
+                case 221: control>>S221_T>>S221_Dr;
+                         S221=1;
+                         clear(c,numint);
+                         break;
+                case 225: control>>S225_H>>S225;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 

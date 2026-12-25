@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sediment_f.h"
 #include"sediment_fdm.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"ioflow.h"
@@ -61,6 +62,10 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     // bedshear stress -------
 	pbedshear->taubed(p,a,pgc,s);
     pbedshear->taucritbed(p,a,pgc,s);
+
+    // the critical Shields number from the seepage at the bed (soil stress model, S 218)
+    if(p->S218>0 && soil_stress::instance!=nullptr)
+    soil_stress::instance->critical_shields(p,s);
 
     // bedload *******
     if(s->pmix==nullptr)
