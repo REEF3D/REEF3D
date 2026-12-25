@@ -90,6 +90,7 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
             // forward speed of the database: the bodies advance at U along +x (the frame moves with them), as a current -U
             const double ux = set_.current(0) - db_->speed;
             we_.push_back(c.w + k*(std::cos(c.beta)*ux + std::sin(c.beta)*set_.current(1)));
+            kc_.push_back(k);
         }
     // excitation per wave component (at the encounter frequency)
     if(set_.excitation && waves_)
@@ -317,6 +318,29 @@ VecX hydro_load::excitation_force(double t) const
     return F;
 }
 
+VecX hydro_load::excitation_force(const model &m, double t) const
+{
+    if(!set_.displaced_excitation || !set_.excitation || fe_ || !waves_)
+        return excitation_force(t);
+    // the phase of each component at each body's horizontal displacement (HydroDyn's ExctnDisp 1)
+    const int N = db_->nbody();
+    const VecX xi = displacement(m);
+    VecX F = VecX::Zero(db_->ndof());
+    const auto &comp = waves_->components();
+    for(size_t c=0; c<comp.size(); ++c)
+    {
+        const double cb = std::cos(comp[c].beta), sb = std::sin(comp[c].beta);
+        for(int i=0; i<N; ++i)
+        {
+            const double ph = we_[c]*t - kc_[c]*(cb*xi(6*i) + sb*xi(6*i+1));
+            F.segment<6>(6*i) += (Xc_[c].segment<6>(6*i)*std::exp(std::complex<double>(0.0, ph))).real();
+        }
+        if(F.size() > 6*N)          // generalized modes: at rest
+            F.tail(F.size() - 6*N) += (Xc_[c].tail(F.size() - 6*N)*std::exp(std::complex<double>(0.0, we_[c]*t))).real();
+    }
+    return F*waves_->ramp(t);
+}
+
 VecX hydro_load::drift_force(double t) const
 {
     const int nd = db_->ndof();
@@ -449,7 +473,7 @@ VecX hydro_load::drag_force(const model &m) const
 
 void hydro_load::eval(const model &m, double t, VecX &f) const
 {
-    VecX F = hydrostatic_force(m) + excitation_force(t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
+    VecX F = hydrostatic_force(m) + excitation_force(m, t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
     if(set_.drift_damping) F += drift_damping_force(m, t);
     for(int i=0; i<db_->nbody(); ++i)
     {
@@ -584,7 +608,7 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
 
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
 {
-    const VecX fe = excitation_force(t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
+    const VecX fe = excitation_force(m, t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
     const bool dr = set_.drift || set_.drift_damping || set_.sum_frequency;
     const VecX fd = dr ? VecX(drift_force(t) + drift_damping_force(m, t)) : VecX();
     for(int i=0; i<db_->nbody(); ++i)

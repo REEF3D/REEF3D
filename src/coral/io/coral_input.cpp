@@ -1723,6 +1723,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             s.state_space = it.has("state_space");
             s.radiation = !it.has("no_radiation");
             s.excitation = !it.has("no_excitation");
+            s.displaced_excitation = it.has("displaced_excitation");
             s.hydrostatics = !it.has("no_hydrostatics");
             s.buoyancy = !it.has("no_buoyancy");
             if(it.has("slow_drift"))

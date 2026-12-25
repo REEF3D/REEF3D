@@ -71,12 +71,14 @@ Architect: Hans Bihs
 //                                                 phases as without spread)
 //   waves depth <d> | ramp <t>                    (apply to all components; depth <= 0: infinite)
 //   hydro <name> <file <db> | wamit <root> ulen <L> | panel ...> bodies <b1> [<b2> ...] [state_space]
-//        [memory <T> <dt>] [taper] [no_radiation] [no_excitation] [no_hydrostatics] [no_buoyancy]
+//        [memory <T> <dt>] [taper] [no_radiation] [no_excitation] [displaced_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]
 //        (memory: length and sampling of the retardation functions, 20 s and 0.01 s: a ship needs more, e.g. memory 120 0.1;
 //        taper: K(t) (1 - t/T) and A_inf fitted to the database's A: the damping is nowhere negative, for a database that ends
 //        where the damping is not small, e.g. beside a quay below the resonance of the gap)
-//        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries)
+//        (modes 1..6N of the database; damping linear, drag quadratic, diagonal entries; displaced_excitation: CORAL's
+//        waves' linear excitation at each body's displaced reference point, the phase of each component at its horizontal
+//        displacement, as HydroDyn's ExctnDisp 1, for a large offset)
 //        [excitation fluid [harmonics <1|2> | heading <deg>] [lag <s>] [sample_depth <z>] [stencil <d>]
 //          [kernel_dt <s>] [kernel_tol <x>] [kernel_modes <1-6> ...] [kernel_wmax <w>] [drift_tau <s>] [course <deg>]]
 //        a forward-speed database (seakeeping ... database): the elevation sampled at the reference point moving with

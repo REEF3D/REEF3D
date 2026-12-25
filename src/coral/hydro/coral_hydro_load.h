@@ -73,6 +73,9 @@ namespace coral
         Vec3 current = Vec3::Zero();  // uniform current [m/s] (horizontal): the wave components (intrinsic frequencies)
                                       // arrive at w + k . U (excitation at that frequency, the drift's time series),
                                       // the drift by Aranha: D(w) - B (v - U)
+        bool displaced_excitation = false;    // the linear excitation at each body's displaced reference point: the phase of
+                                      // each component at its horizontal displacement, exp(-i k (cos beta dx + sin beta dy)),
+                                      // as HydroDyn's ExctnDisp 1 (a large mean offset, a drifting barge)
         bool sum_frequency = false;   // the sum-frequency force of the database's QTF
     };
 
@@ -117,6 +120,8 @@ namespace coral
         // force parts (6N) for the current state at time t
         VecX hydrostatic_force(const model&) const;
         VecX excitation_force(double t) const;
+        // with displaced_excitation at the bodies' present positions, else excitation_force(t)
+        VecX excitation_force(const model&, double t) const;
         // second order: the mean drift of all components, sum a^2 D(w, beta), or Newman's approximation
         // 2 (S+^2 - S-^2), S+- = sum over the components with D > 0 (< 0) of a |D|^(1/2) cos(w t + phase), or the full
         // QTF: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t), A_k = a_k exp(i phase_k); qtf_mean: T shifted by
@@ -159,6 +164,7 @@ namespace coral
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)
         std::vector<double> we_;          // their frequency at the bodies (Doppler-shifted by the current)
+        std::vector<double> kc_;          // their wave number
         std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
         std::vector<int> qdof_;           // QTF: the DOFs with a QTF, and per DOF the matrix T(w_k, w_l) of the components
         std::vector<Eigen::MatrixXcd> Qm_;
