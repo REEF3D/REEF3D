@@ -65,6 +65,7 @@ public:
 private:
     void solve(lexer*, fdm_nhf*, ghostcell*);
     void set_level(lexer*, fdm_nhf*, slice&, double, double);
+    double normal_width(lexer*, slice&);
     void ring(lexer*);
     double gsum(ghostcell*, double);
     int gsum_i(ghostcell*, int);

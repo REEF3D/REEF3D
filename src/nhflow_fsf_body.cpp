@@ -147,6 +147,9 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         phitop(i,j) = d->FB[IJK];
     }
 
+    if(p->X15==11)
+    pgc->gcsl_start4(p,phitop,1);
+
     // footprint: smoothed Heaviside of the top-cell distance
     fi.clear();
     fj.clear();
@@ -172,7 +175,9 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
             // also where the top cell centre is less than a forcing width above the keel
             // X 15 11: a column belongs to the body where the centre of its top cell is inside the hull, fully from
             // half a cell inside (the top cell is all body: no water in the column above the hull)
-            const double dr = p->X15==11 ? 0.5*psi/p->A526 : 0.5*psi;
+            // the cell size along the normal of the hull side: with the mean of DXN and DYN the columns along the sides
+            // of a long ship on cells of dx >> dy, inside the hull with their whole width, were ramp columns
+            const double dr = p->X15==11 ? 0.5*normal_width(p,phitop) : 0.5*psi;
             const double phi = -phitop(i,j);
 
             if(phi >= dr)
@@ -268,6 +273,22 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
     pgc->gcsl_start4(p,d->detadt,1);
 
     tstep += pgc->timer() - starttime;
+}
+
+double nhflow_fsf_body::normal_width(lexer *p, slice &phi)
+{
+    // width of the column (i,j) along the horizontal gradient of phi, (|gx| dx + |gy| dy)/(|gx| + |gy|)
+    // on square cells the cell size in all directions
+    if(p->j_dir==0)
+    return p->DXN[IP];
+
+    const double gx = fabs((phi(i+1,j) - phi(i-1,j))/(p->DXP[IP] + p->DXP[IM1]));
+    const double gy = fabs((phi(i,j+1) - phi(i,j-1))/(p->DYP[JP] + p->DYP[JM1]));
+
+    if(gx+gy<1.0e-10)
+    return 0.5*(p->DXN[IP] + p->DYN[JP]);
+
+    return (gx*p->DXN[IP] + gy*p->DYN[JP])/(gx+gy);
 }
 
 void nhflow_fsf_body::set_level(lexer *p, fdm_nhf *d, slice &WL, double e1, double alpha)
