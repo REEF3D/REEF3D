@@ -46,7 +46,7 @@ Architect: Hans Bihs
 // at the end of the step the level belongs to the mean of the pressures of the start and the end (press_loads). With the
 // pressure of the end the ship was U dt/2 ahead of its own hollow, a drag rho g U dt/2 int (d d/dx)^2 dA that at a steep
 // side does not fall with the cell size (the barge of validation 62: about 13 N at dx 0.1 and 0.05 m, zero in theory). The
-// semi-implicit step (A 210 11/12/13) takes the mean pressure itself: the pressure of the end.
+// semi-implicit step (A 210 11/12/13) takes the pressure of the time of its level itself: the pressure of the end.
 //
 // Multi-block grids: the sums go over the cells of all blocks (sflow_hull_part, sflow_amr::ship_parts), the gradients at
 // the edge of a block with the level of the neighbour block.

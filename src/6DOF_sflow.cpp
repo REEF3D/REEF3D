@@ -457,7 +457,7 @@ bool sixdof_sflow::sflow_press_window(lexer *p, int &i0, int &i1, int &j0, int &
 
     for(int ii=i0; ii<i1; ++ii)
     for(int jj=j0; jj<j1; ++jj)
-    v[k++] = mid ? 0.5*(press(ii,jj) + press_n(ii,jj)) : press(ii,jj);
+    v[k++] = mid ? p->A227*press(ii,jj) + (1.0-p->A227)*press_n(ii,jj) : press(ii,jj);
 
     return true;
 }

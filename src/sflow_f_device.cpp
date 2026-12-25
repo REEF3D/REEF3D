@@ -802,7 +802,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 }
 
 // X 10 3: the body moves to the end of the step and its pressure of the start is kept (sixdof_sflow::start_shipwave,
-// as sflow_momentum_SI::ship_begin); the pressure of the step, the mean of the two, of the cells of the window around the
+// as sflow_momentum_SI::ship_begin); the pressure of the step (n+theta), of the cells of the window around the
 // hull to the device (sflow_momentum_SI::ship_level)
 void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 {

@@ -374,7 +374,7 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     // the water column of the step before, then the state of t^n around the grids
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_restore(q,bb,pgc); });
 
-    // X 10 3: the ship pressure of the step, the mean of its start and end (step_single); the patches evaluate the
+    // X 10 3: the ship pressure of the step, of the time n+theta (step_single); the patches evaluate the
     // body of level 0 before and after it moves (ship_patches, sflow_amr_ship.cpp)
     if(shipmode==3)
     {

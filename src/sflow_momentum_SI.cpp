@@ -148,7 +148,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
 
     patch = block;
 
-    // X 10 3: the ship pressure of the step is the mean of its start and its end (ship_level; a refined patch: its
+    // X 10 3: the ship pressure of the step is that of the time n+theta (ship_level; a refined patch: its
     // sflow_amr_ship); X 10 2: the body moves once per step (sixdof_sflow::start_oneway)
     if(p->X10==2 || p->X10==3)
     p6dof->sflow_midpoint(true);
@@ -318,7 +318,7 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     si_restore(p,b,pgc);
 
     // X 10 3: the body moves to the end of the step, its pressure of the start is kept (sixdof_sflow::sflow_midpoint);
-    // the mean of the two goes with the gravity term (ship_level, si_assemble, cell_update)
+    // that of the time n+theta goes with the gravity term (ship_level, si_assemble, cell_update)
     if(p->X10==3)
     ship_begin(p,b,pgc,true);
 
@@ -2714,7 +2714,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     // X 10 3: the ship pressure as the surface level it holds, -p/(rho g), its compact face gradient with the gravity
-    // term (the mean of the pressure of the start and of the end of the step)
+    // term (the pressure of the time n+theta)
     if(ship)
     {
         SLICELOOP1
@@ -3692,7 +3692,7 @@ void sflow_momentum_SI::fnorm(lexer *p, int dir, int ii, int jj, double &nx, dou
 
 void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, the mean of its start and end) as the
+    // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, of the time n+theta) as the
     // surface level it holds, -p/(rho g); the stored pressure is minus the pressure on the water
     ship = p6dof->sflow_press_step(p,sps);
 

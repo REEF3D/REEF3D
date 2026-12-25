@@ -99,7 +99,7 @@ bool sflow_amr_ship::sflow_press_step(lexer *p, slice &ps)
 
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-    ps(ii,jj) = mid ? 0.5*(press(ii,jj) + press_n(ii,jj)) : press(ii,jj);
+    ps(ii,jj) = mid ? p->A227*press(ii,jj) + (1.0-p->A227)*press_n(ii,jj) : press(ii,jj);
 
     return true;
 }

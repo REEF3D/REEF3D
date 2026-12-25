@@ -41,8 +41,8 @@ void sixdof_sflow::ksource(lexer *p, fdm *a, ghostcell *pgc)
 
 void sixdof_sflow::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    // the pressure of the step (A 210 11/12/13: the mean of its start and end)
-    auto pv = [&](int a, int c) { return mid ? 0.5*(press(a,c) + press_n(a,c)) : press(a,c); };
+    // the pressure of the step (A 210 11/12/13: at the time of its water level, sflow_press_step)
+    auto pv = [&](int a, int c) { return mid ? p->A227*press(a,c) + (1.0-p->A227)*press_n(a,c) : press(a,c); };
 
     // pressure of the moving body, cell centred source of the conserved momentum
     // (X 402 1: the pressure head is part of the HLL hydrostatic flux, see sixdof_sflow::pressure_head)
@@ -68,7 +68,7 @@ void sixdof_sflow::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void sixdof_sflow::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    auto pv = [&](int a, int c) { return mid ? 0.5*(press(a,c) + press_n(a,c)) : press(a,c); };
+    auto pv = [&](int a, int c) { return mid ? p->A227*press(a,c) + (1.0-p->A227)*press_n(a,c) : press(a,c); };
 
     if(p->X10==3 && p->X402==0)
 	SLICELOOP4
@@ -98,6 +98,10 @@ void sixdof_sflow::ksource(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
 {
 }
 
+// The pressure of the step. The semi-implicit step takes the gradient of theta eta^{n+1} + (1-theta) eta^n (theta A 227), so the
+// ship pressure of the same time, theta p^{n+1} + (1-theta) p^n: with the mean of the two the ship was (theta-1/2) U dt off its
+// own hollow, a drag that grew with the time step (a hull moved sideways at 0.2 m/s with dt 0.043 s: 13 N/m instead of 4, 3 in
+// small steps; validation 67).
 bool sixdof_sflow::sflow_press_step(lexer *p, slice &ps)
 {
     if(p->X10!=3)
@@ -105,7 +109,7 @@ bool sixdof_sflow::sflow_press_step(lexer *p, slice &ps)
 
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-    ps(ii,jj) = mid ? 0.5*(press(ii,jj) + press_n(ii,jj)) : press(ii,jj);
+    ps(ii,jj) = mid ? p->A227*press(ii,jj) + (1.0-p->A227)*press_n(ii,jj) : press(ii,jj);
 
     return true;
 }

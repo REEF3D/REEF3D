@@ -71,8 +71,8 @@ public:
     void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
     sixdof_sflow *ship6 = nullptr;
 
-    // the semi-implicit step (A 210 12/13): the pressure of the step, the mean of its start (press_n, sflow_amr::si_step)
-    // and its end, as sixdof_sflow::sflow_press_step
+    // the semi-implicit step (A 210 12/13): the pressure of the step, from its start (press_n, sflow_amr::si_step)
+    // and its end at the time n+theta, as sixdof_sflow::sflow_press_step
     void sflow_midpoint(bool on) override final {mid = on;}
     bool sflow_press_step(lexer*, slice&) override final;
 
