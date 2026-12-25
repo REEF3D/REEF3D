@@ -39,17 +39,20 @@ Architect: Hans Bihs
 // lift of short surfaces (keels, rudders) is that of a lifting surface (Weissinger; within 2 % of a vortex lattice at
 // an aspect ratio of 2, where the classical lifting line is 20 - 27 % too high), and slender ones keep that of the
 // lifting line. The speed and the direction of the force are taken at the quarter-chord line (Kutta-Joukowski, so
-// that the interaction itself makes no drag). At other
+// that the interaction itself makes no drag), and is bounded: as it is up to 1.5 times that of the undisturbed flow, never
+// above twice. The legs leave at least 30 deg off the span. Both do nothing on a sail that works; without them short elements
+// can hold themselves (a knock-down, the wind along the mast). At other
 // surfaces the bound vortex has a core of 0.1 chord and the legs one of the longest element of their surface (at
 // least 0.1 chord): the sheet behind a sail stays smooth where it passes another one. Force per length: rho Gamma s x
 // V + 1/2 rho c cd |V| V.
 // Behind stall (d cl/d alpha < 0) a lifting line with local sections has many solutions, with jumps from element to
 // element. The separation of a wing is not local: the loss of lift behind stall, cl_max - cl(alpha), is taken at the
-// angle of attack averaged along the surface with a Gaussian of one chord (and so are cd and cm where it acts).
+// angle of attack averaged along the surface with a Gaussian of one chord, as a mean of directions (so are cd and cm where it acts).
 // It removes the jumps, does not depend on the number of elements and leaves the attached flow as it is; polars that
 // drop by more than about 0.1 per degree may still give stall cells of a few chords. In deep stall (a sail across the
 // wind, or in reversed flow) there is no lifting wake: the strength of the vortices fades from the section's
-// circulation at 30 deg of incidence to zero at 55 deg, the forces stay those of the polar. In time both follow with
+// circulation at 30 deg of incidence to zero at 55 deg, the forces stay those of the polar; the own legs then have a core, up
+// to 0.05 chord; those of a rotor always one of 0.25 D: it sheds a wake as thick as itself. In time both follow with
 // Oye's lag, 6 c/(2 V) (coral_unsteady_aero.h).
 // Sections (lift_section): polars (coral_airfoil.h); rotor tables cl, cd [, cp] against the spin ratio; 'whole': the
 // coefficients are those of the whole surface (a wind tunnel's, a full-scale rotor's), with its induced drag and tip
@@ -58,14 +61,21 @@ Architect: Hans Bihs
 // Plane z = z_p: the water surface or a deck as a wall (images of the horseshoes), a free surface at high Froude
 // number (images of the opposite sign, for foils close below it), or none. Legs then leave horizontally.
 // A surface that crosses the plane is cut there; the gap between its end and the plane closes over 0.15 chord.
+// pivot: root and tip are the line about which the surface turns, at this fraction of the chord (default 0.25, the
+// quarter-chord line itself; a square sail 0.5, a jib on its stay 0): the quarter-chord line then moves with the angle.
 // Controls (once per converged step, held during it): a fixed angle or one from a table; incidence: the sail trimmed
 // to a given angle to the apparent wind at its area centre, on the side that drives the body forwards (its sign: the
 // side it drives to); helm: an autopilot on the body's heading; a rotor's speed, or its spin ratio to the apparent
 // wind (sense of rotation: driving forwards). rate and limits apply to them.
-// Quasi-steady but for the separation: the lag of the circulation and of the wake behind a change of the flow is left
-// out, as are the viscous wake of one surface on another, the hull's or superstructure's effect on the wind, and the
+// Unsteady flow (unless quasi-steady is asked for): the added mass pi/4 rho c^2 of a section, less the loss at the ends,
+// AR/sqrt(1 + AR^2), in the acceleration of the mid-chord point relative to the water (a keel's in sway and roll), and
+// the lag of the circulation: the incidence of the undisturbed flow acts with Jones' functions of finite wings. The angle of
+// attack holds the turning of the body, r c/(2 V). For wings in heave within 5 % and 4 deg of an unsteady vortex lattice at
+// aspect ratios of 2 and 6 and omega c/(2 V) up to 0.4. The turning rate of the controls is left out of the added mass,
+// as is the added mass of rotors. Left out are the viscous wake of one surface on another, the hull's or superstructure's effect on the wind, and the
 // aeroelastic shape of soft sails (their section polars belong to a trimmed shape).
-// The medium is a wind_inflow: CORAL's wind for sails, a current for foils; later the resolved air of REEF3D.
+// The medium is a wind_inflow: CORAL's wind for sails; for foils a current and the orbital velocity of the waves at the
+// elements (CORAL's waves, or the resolved fluid of REEF3D sampled there); later the resolved air of REEF3D.
 
 #ifndef CORAL_LIFTING_H_
 #define CORAL_LIFTING_H_
@@ -95,6 +105,9 @@ namespace coral
         airfoil_coef coef(double x, double re) const;
         double a_min = -3.2, a_max = 3.2;   // the angles of the largest negative and positive cl below 35 deg
         void find_stall();
+        // polars that do not reach +-180 deg: beyond their ends over (within some 10 deg) to a flat plate, cl = sin 2a,
+        // cd = 2 sin^2 a; returns the smallest |angle| of an end [rad], 0: nothing to do
+        double complete();
     };
 
     struct lifting_control
@@ -113,6 +126,8 @@ namespace coral
         int body = -1;
         Vec3 root = Vec3::Zero(), tip = Vec3::UnitZ();       // quarter-chord line, global at the set-up
         std::vector<double> eta, chord, twist;               // stations along it (0 .. 1), linear in between; twist [rad]
+        double pivot = 0.25;                                 // the chord fraction of the line root - tip, about which it turns
+        bool unsteady = true;                                // added mass and the lag of the circulation
         int n = 20;
         double nu = 1.5e-5;                                  // for the Reynolds number of the polars
         lifting_section section;
@@ -147,6 +162,7 @@ namespace coral
         void save_state(std::vector<double>&) const override;
         bool load_state(const std::vector<double>&, size_t &k) override;
         void tubes(const model&, std::vector<tube_shape>&) const override;
+        void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
 
         struct surface_result
         {
@@ -164,6 +180,7 @@ namespace coral
             std::vector<double> alpha;                       // effective angle of attack (rotor: spin ratio)
             std::vector<double> drop;                        // loss of lift behind stall
             std::vector<double> wake;                        // vortex strength over the section's circulation
+            std::vector<double> inc, lag;                    // incidence of the undisturbed flow, its lagging part
             int iterations = 0;
             double residual = 0.0;                           // largest |residual| / largest |Gamma|
             bool converged = true;
@@ -183,8 +200,8 @@ namespace coral
         {
             lifting_surface d;
             int i0 = 0;                          // first element
-            std::vector<Vec3> node, mid;         // body frame
-            std::vector<double> c, cn, tw, w;    // chord and twist at the mid points, chord at the nodes, element length
+            std::vector<Vec3> node, mid;         // on the line root - tip, body frame
+            std::vector<double> c, cn, tw, twn, w;           // chord and twist at the mid points and nodes, element length
             Vec3 s, x0;                          // span (upwards) and the chord direction at angle 0 (leading edge), body frame
             double sgn = 1.0;                    // +1: root to tip along s
             double area = 0.0;
@@ -192,6 +209,7 @@ namespace coral
         };
         double target(const model&, const surf&, int i, double t, double dt) const;
         Vec3 chord_dir(const surf&, const Mat3 &R, double angle) const;
+        Vec3 quarter(const surf&, const Vec3 &p, double c, double angle) const;
 
         std::shared_ptr<const wind_inflow> flow_;
         double rho_;
@@ -203,6 +221,8 @@ namespace coral
         std::vector<double> u_, integ_;          // control value per surface, the autopilot's integral
         VecX gam_;                               // committed circulation: the start of the iteration
         std::vector<double> drop_, wake_;        // committed loss of lift behind stall and part of the lifting wake
+        std::vector<double> inc_, lag_;          // committed incidence of the undisturbed flow and its lagging part
+        bool static_ = false;
         double tc_ = 0.0;                        // time of the committed state
         bool started_ = false;                   // after initialize; before it steady
         mutable long nfail_ = 0;

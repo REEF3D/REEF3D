@@ -520,6 +520,17 @@ static void test_hull()
     VecX f = VecX::Zero(r.m.ndof());
     c.eval(r.m, 0.0, f);
     check(std::fabs(f.head<3>().dot(ex) + 225.0) < 1e-9 && std::fabs(f(2)) < 1e-9, "the force on the body");
+    // the hull as a slender wing at 3 m ahead of the point, and the wind on it
+    hull_calm_settings g;
+    g.rho = 1000.0; g.side_T = 0.5; g.side_x = 3.0; g.CdAx = 4.0; g.CdAy = 20.0; g.rho_air = 1.2;
+    g.wind_point = r.m.bodies[0].x;
+    g.wind = [&](const Vec3&, double) -> Vec3 {return 3.0*ex - 0.2*ey + 6.0*ey - 8.0*ex;};
+    hull_calm e(r.m, 0, g);
+    const auto y = e.loads(r.m);
+    const double Y = 0.5*1000.0*M_PI*0.25*3.0*0.2;
+    check(std::fabs(y.Y - Y) < 1e-9 && std::fabs(y.N - 3.0*Y) < 1e-9, fmt("side force of the hull as a slender wing %.1f N", y.Y));
+    const Vec3 W = e.wind_force(r.m, 0.0);
+    check(std::fabs(W.dot(ex) + 0.6*10*4*8) < 1e-9 && std::fabs(W.dot(ey) - 0.6*10*20*6) < 1e-9, "wind drag ahead and abeam");
 }
 
 static void write(const std::string &f, const std::string &s) {std::ofstream o(f); o<<s;}
@@ -546,6 +557,164 @@ foil rudder body boat section wing root -4.5 0 -0.2 tip -4.5 0 -1.6 chord 0.5 0.
 hull_calm hull body boat resistance /tmp/coral_lifting_res.txt crossflow 0.7 0.4 -5 5
 time dt 0.05 end 120
 )";
+
+// a wing in heave, w = V0 cos(omega t): amplitude and phase of the lift against an unsteady vortex lattice (12 x 16 rings and
+// the shed wake; in two dimensions within 1 % and 1 deg of Theodorsen's function), over the steady lift of either
+static void test_unsteady()
+{
+    std::cout<<"unsteady flow"<<std::endl;
+    struct {double AR, k, ratio, phase;} ref[] = {{2, 0.1, 0.996, 3.6}, {2, 0.4, 1.007, 18.3}, {6, 0.2, 0.891, -0.5}, {6, 0.4, 0.820, 8.9}};
+    for(const auto &q : ref)
+    {
+        rig r(Vec3(-1, 0, 0));
+        lifting_system s(r.w, 1.0, image_plane::none, 0.0, "foils");
+        s.add(r.m, wing("w", Vec3(0, 0, -0.5*q.AR), Vec3(0, 0, 0.5*q.AR), 1.0, 20, thin(), 0.0));
+        const double w = 2.0*q.k, e = 0.01, h = 2.0*M_PI/w/80;
+        rigid_body &b = r.m.bodies[0];
+        lifting_system::result x;
+        b.v = Vec3(0, -e, 0);
+        s.initialize(r.m, 0.0);
+        s.solve(r.m, 0.0, x);
+        const double F0 = x.s[0].F.y();
+        double c = 0.0, d = 0.0;
+        for(int i=1; i<=320; ++i)
+        {
+            const double t = i*h;
+            b.v = Vec3(0, -e*std::cos(w*t), 0);
+            b.vd = Vec3(0, e*w*std::sin(w*t), 0);
+            s.solve(r.m, t, x);
+            s.commit(r.m, t, h);
+            if(i > 240) {c += x.s[0].F.y()*std::cos(w*t)/40.0; d -= x.s[0].F.y()*std::sin(w*t)/40.0;}
+        }
+        const double a = std::hypot(c, d)/F0, ph = std::atan2(d, c)/D2R;
+        check(std::fabs(a - q.ratio) < 0.04 && std::fabs(ph - q.phase) < 4.0,
+              fmt("AR %.0f, omega c/(2 V) %.1f: lift %.3f of the steady one, phase %.1f deg", q.AR, q.k, a, ph) + fmt(" (vortex lattice %.3f, %.1f)", q.ratio, q.phase));
+    }
+    // at rest: the added mass alone, pi/4 rho c^2 b times AR/sqrt(1 + AR^2); quasi-steady: none
+    for(int k=0; k<2; ++k)
+    {
+        rig r(Vec3::Zero());
+        lifting_system s(r.w, 1000.0, image_plane::none, 0.0, "foils");
+        lifting_surface d = wing("w", Vec3(0, 0, -1), Vec3(0, 0, 1), 1.0, 10, thin(), 0.0);
+        d.unsteady = k==0;
+        s.add(r.m, d);
+        s.initialize(r.m, 0.0);
+        r.m.bodies[0].vd = Vec3(0, 0.5, 0);
+        lifting_system::result x;
+        s.solve(r.m, 0.1, x);
+        const double F = k==0 ? -0.25*M_PI*1000.0*2.0*2.0/std::sqrt(5.0)*0.5 : 0.0;
+        check(std::fabs(x.s[0].F.y() - F) < 1e-6*std::fabs(F) + 1e-9, fmt("accelerated from rest: %.1f N", x.s[0].F.y()) + (k ? ", quasi-steady" : ""));
+    }
+    // the turn of the body about the span: half a chord behind the line, alpha + r c/(2 V)
+    {
+        rig r(Vec3(-10, 0, 0));
+        lifting_system s(r.w, 1.0, image_plane::none, 0.0, "foils");
+        s.add(r.m, wing("w", Vec3(0, 0, -50), Vec3(0, 0, 50), 1.0, 10, thin(), 0.0));
+        lifting_system::result a, c;
+        r.m.bodies[0].w = Vec3(0, 0, 0.4);
+        s.initialize(r.m, 0.0);
+        lifting_surface d = s.surface(0);
+        s.static_mode(r.m, 0.0, true);
+        s.solve(r.m, 0.0, a);
+        r.m.bodies[0].w.setZero();
+        r.m.bodies[0].R = matrix_from_euler(Vec3(0, 0, 0.02));
+        s.initialize(r.m, 0.0);
+        s.solve(r.m, 0.0, c);
+        check(std::fabs(a.s[0].F.y()/c.s[0].F.y() - 1.0) < 0.01, fmt("turning: the lift of an incidence of r c/(2 V) (%.3f, %.3f N)", a.s[0].F.y(), c.s[0].F.y()));
+    }
+}
+
+// the axis of a surface away from its quarter-chord line
+static void test_pivot()
+{
+    std::cout<<"pivot"<<std::endl;
+    const double c = 2.0, a = 12.0*D2R;
+    auto one = [&](double x, double pivot)
+    {
+        rig r(Vec3(-10, 0, 0));
+        lifting_system s(r.w, 1.2, image_plane::wall, 0.0, "sails");
+        lifting_surface d = wing("s", Vec3(x, 0, 0.5), Vec3(x, 0, 8.5), c, 12, thin(0.01), a);
+        d.pivot = pivot;
+        s.add(r.m, d);
+        lifting_system::result q = run(r, s);
+        const auto p = s.shape(r.m, 0);
+        return std::make_pair(q.s[0], p.node.front());
+    };
+    const auto q = one(3.0, 0.25), h = one(3.0, 0.5);
+    // the quarter-chord line a quarter chord ahead of the axis, along the turned chord
+    const Vec3 dx = 0.25*c*Vec3(std::cos(a), std::sin(a), 0);
+    check((h.second - q.second - dx).norm() < 1e-12, "square sail on its middle: the quarter-chord line moves with the angle");
+    check((h.first.F - q.first.F).norm() < 1e-9*q.first.F.norm(), "the same force");
+    check(std::fabs(h.first.M.z() - q.first.M.z() - (dx.x()*q.first.F.y() - dx.y()*q.first.F.x())) < 1e-9*q.first.F.norm(), "its moment about the mast");
+}
+
+// sails in any state: knocked down, the wind along the mast, tumbling: the forces stay finite and of the size of the dynamic
+// pressure, and almost all states converge
+static void test_any_state()
+{
+    std::cout<<"any state"<<std::endl;
+    std::ostringstream o;
+    for(int a=-180; a<=180; a+=2)
+        o<<a<<" "<<(std::fabs(a) <= 12 ? 0.1*a : 1.1*std::sin(2.0*a*D2R))<<" "<<(std::fabs(a) <= 12 ? 0.008 + 6e-5*a*a : 0.02 + 1.8*std::pow(std::sin(a*D2R), 2))<<"\n";
+    lifting_section sec, rot;
+    std::string msg;
+    airfoil::read_string(o.str(), sec.af, msg);
+    rot.rotor = true; rot.k = {0, 1, 2, 4}; rot.kl = {0, 3.2, 6, 9}; rot.kd = {0.5, 0.8, 2.5, 3.5}; rot.kp = {0, 0, 0, 0};
+    unsigned x = 12345;
+    auto U = [&](double a, double b) {x = 1664525u*x + 1013904223u; return a + (b - a)*(double)(x >> 8)/16777216.0;};
+    for(int kind=0; kind<2; ++kind)
+    {
+        rig r(Vec3(-6, 0, 0));
+        lifting_system s(r.w, 1.2, image_plane::wall, 0.0, "sails");
+        const double c = kind ? 3.0 : 2.5;
+        s.add(r.m, wing("a", Vec3(0, 0, 1), Vec3(0, 0, 13), c, 14, kind ? rot : sec, kind ? 8.0 : 0.2));
+        s.add(r.m, wing("b", Vec3(8, 0, 1), Vec3(7, 0, 12), c, 14, kind ? rot : sec, kind ? -8.0 : 0.2));
+        rigid_body &b = r.m.bodies[0];
+        int bad = 0, n = 0;
+        double big = 0.0;
+        bool finite = true;
+        for(int i=0; i<400; ++i)
+        {
+            const bool start = i%20==0;
+            const double t = 0.1*i;
+            if(start)
+            {
+                b.R = matrix_from_euler(Vec3(U(-3.1, 3.1), U(-0.4, 0.4), U(-3.1, 3.1)));
+                b.v = Vec3(U(-3, 3), U(-3, 3), U(-1, 1));
+                b.w = Vec3(U(-0.4, 0.4), U(-0.2, 0.2), U(-0.3, 0.3));
+                s.initialize(r.m, t);
+            }
+            else
+            {
+                b.R = b.R*exp_so3(0.1*b.w);
+                b.v += Vec3(U(-0.3, 0.3), U(-0.3, 0.3), U(-0.2, 0.2));
+                b.w += Vec3(U(-0.1, 0.1), U(-0.1, 0.1), U(-0.1, 0.1));
+            }
+            lifting_system::result q;
+            s.solve(r.m, t, q);
+            s.commit(r.m, t, 0.1);
+            ++n;
+            bad += !q.converged;
+            for(const auto &y : q.s)
+            {
+                const double V = y.U.norm() + 13.0*b.w.norm();
+                finite = finite && y.F.allFinite() && y.M.allFinite();
+                big = std::max(big, y.F.norm()/(0.6*V*V*12.0*c));
+            }
+        }
+        check(finite && big < (kind ? 30.0 : 4.0) && bad <= n/20, std::string(kind ? "two rotors" : "two sails") + fmt(": %.0f random states, not converged %.0f, largest force %.2f of the dynamic pressure", n, bad, big));
+    }
+    // the ends of a rotor: no dependence on the elements
+    double CL[3];
+    for(int i=0; i<3; ++i)
+    {
+        rig r(Vec3(-10, 0, 0));
+        lifting_system s(r.w, 1.2, image_plane::wall, 0.0, "sails");
+        s.add(r.m, wing("a", Vec3(0, 0, 0.01), Vec3(0, 0, 20), 4.0, 10 << i, rot, -20.0));
+        CL[i] = run(r, s).s[0].CL;
+    }
+    check(std::fabs(CL[0] - CL[2]) < 0.01*CL[2] && std::fabs(CL[1] - CL[2]) < 0.005*CL[2], fmt("rotor at a spin ratio of 4: CL %.3f, %.3f, %.3f with 10, 20, 40 elements", CL[0], CL[1], CL[2]));
+}
 
 static void test_input()
 {
@@ -595,6 +764,28 @@ static void test_input()
     check(error_of(base + "sail s body b section w root 0 0 1 tip 0 0 1 chord 2\n").find("same point")!=std::string::npos, "no span");
     check(error_of(base + "lift_plane air deck\nsail s body b section w root 0 0 1 tip 0 0 9 chord 2\n").find("wall|free_surface|none")!=std::string::npos, "wrong plane");
     check(error_of("body b mass 1 inertia 1 1 1\nlift_section w polar coral_lifting_naca.txt\nsail s body b section w root 0 0 1 tip 0 0 9 chord 2\n").find("wind inflow")!=std::string::npos, "sail without wind");
+    check(error_of(base + "sail s body b section w root 0 0 1 tip 0 0 9 chord 2 elemnts 30\n").find("unknown word 'elemnts'")!=std::string::npos, "misspelt key");
+    check(error_of(base + "sail s body b section w root 0 0 1 tip 0 0 9 chord 2 pivot 1.5\n").find("fraction of the chord")!=std::string::npos, "pivot off the chord");
+    check(error_of("body b mass -1 inertia 1 1 1\n").find("must not be negative")!=std::string::npos, "negative mass");
+    check(error_of(base + "hull_calm h body b side 0.5 0 munk 10\n").find("either side or munk")!=std::string::npos, "side force and Munk moment");
+    // a short polar goes over to a flat plate
+    lifting_section z = thin(0.01);
+    const double e = z.complete();
+    check(std::fabs(e - 40.0*D2R) < 1e-12 && std::fabs(z.coef(40.0*D2R, 0).cl - 2.0*M_PI*40.0*D2R) < 1e-9 && std::fabs(z.coef(M_PI/2, 0).cd - 2.0) < 0.05
+          && std::fabs(z.coef(-M_PI/2, 0).cl) < 0.05, "a polar that ends at 40 deg: a flat plate across the flow");
+    // a foil in waves: the orbital velocity at its place (a long wave from the side, at t = 0 its crest: u = a omega)
+    for(int k=0; k<2; ++k)
+    {
+        coral_case q;
+        q.read_string(std::string("rho 1000\nbody b mass 1 inertia 1 1 1 velocity 5 0 0\nwaves regular H 0.4 T 6 direction 90\nlift_section w polar coral_lifting_naca.txt\n")
+                      + "foil f body b section w root 0 0 -0.5 tip 0 0 -2.5 chord 1 elements 8" + (k ? " no_waves\n" : "\n"), "/tmp");
+        q.m.initialize(0.0);
+        VecX f = VecX::Zero(q.m.ndof());
+        for(const auto &l : q.m.load_list) l->eval(q.m, 0.0, f);
+        const double u = 0.2*2.0*M_PI/6.0;
+        if(k) check(std::fabs(f(1)) < 1e-9, "no_waves: none");
+        else check(f(1) > 0.3*0.5*1000*25*2*0.1*u/5.0/D2R && f(1) < 0.45*0.5*1000*25*2*0.1*u/5.0/D2R, fmt("a keel in beam waves: %.0f N at the crest", f(1)));
+    }
 }
 
 int main()
@@ -606,6 +797,9 @@ int main()
     test_deep_stall();
     test_rotor();
     test_controls();
+    test_unsteady();
+    test_pivot();
+    test_any_state();
     test_hull();
     test_input();
     std::cout<<(nfail ? "FAILED: " + std::to_string(nfail) : std::string("all passed"))<<std::endl;

@@ -30,6 +30,7 @@ namespace coral
 hull_calm::hull_calm(const model &m, int body, const hull_calm_settings &s, const std::string &name) : name_(name), b_(body), set_(s)
 {
     s_ = m.body(body).to_body(s.point);
+    sw_ = m.body(body).to_body(s.wind_point);
 }
 
 double hull_calm::resistance(double u) const
@@ -66,17 +67,36 @@ hull_calm::result hull_calm::loads(const model &m) const
         }
     }
     q.N -= set_.dm*q.u*q.v;
+    q.Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(q.u)*(q.v + q.r*set_.side_x);
+    q.Y += q.Ys;
+    q.N += set_.side_x*q.Ys;
     return q;
 }
 
-void hull_calm::eval(const model &m, double, VecX &f) const
+Vec3 hull_calm::wind_force(const model &m, double t) const
+{
+    if(!set_.wind || (set_.CdAx <= 0.0 && set_.CdAy <= 0.0)) return Vec3::Zero();
+    const rigid_body &b = m.body(b_);
+    const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
+    const Vec3 W = set_.wind(b.point(sw_), t) - b.point_velocity(sw_);
+    const double wx = c*W.x() + s*W.y(), wy = -s*W.x() + c*W.y(), K = 0.5*set_.rho_air*std::hypot(wx, wy);
+    const double X = K*set_.CdAx*wx, Y = K*set_.CdAy*wy;
+    return Vec3(c*X - s*Y, s*X + c*Y, 0.0);
+}
+
+void hull_calm::eval(const model &m, double t, VecX &f) const
 {
     const rigid_body &b = m.body(b_);
     const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
     const result q = loads(m);
     const Vec3 P = b.point(s_);
     m.add_force(f, b_, P, Vec3(c*q.X, s*q.X, 0.0));
-    m.add_force(f, b_, P - Vec3(0.0, 0.0, 0.5*set_.draught), Vec3(-s*q.Y, c*q.Y, 0.0));
+    // the cross-flow drag and the side force at half their draughts
+    const double Yc = q.Y - q.Ys;
+    m.add_force(f, b_, P - Vec3(0.0, 0.0, 0.5*set_.draught), Vec3(-s*Yc, c*Yc, 0.0));
+    m.add_force(f, b_, P - Vec3(0.0, 0.0, 0.5*set_.side_T), Vec3(-s*q.Ys, c*q.Ys, 0.0));
+    const Vec3 W = wind_force(m, t);
+    if(W != Vec3::Zero()) m.add_force(f, b_, b.point(sw_), W);
     m.add_moment(f, b_, Vec3(0.0, 0.0, q.N));
 }
 
@@ -84,14 +104,25 @@ void hull_calm::channel_names(std::vector<std::string> &c) const
 {
     for(const char *x : {"u", "v", "leeway", "X", "Y", "N"})
         c.push_back(name_ + "_" + x);
+    if(set_.wind)
+        for(const char *x : {"wind_drive", "wind_side"})
+            c.push_back(name_ + "_" + x);
 }
 
-void hull_calm::channel_values(const model &m, double, std::vector<double> &v) const
+void hull_calm::channel_values(const model &m, double t, std::vector<double> &v) const
 {
     const result q = loads(m);
     // leeway: positive when the hull drifts to port
     for(double x : {q.u, q.v, std::atan2(q.v, q.u)*180.0/M_PI, q.X, q.Y, q.N})
         v.push_back(x);
+    if(set_.wind)
+    {
+        const rigid_body &b = m.body(b_);
+        const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
+        const Vec3 W = wind_force(m, t);
+        v.push_back(c*W.x() + s*W.y());
+        v.push_back(-s*W.x() + c*W.y());
+    }
 }
 
 }

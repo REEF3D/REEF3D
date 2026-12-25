@@ -618,15 +618,20 @@ Architect: Hans Bihs
 //        (the section of sails and foils: a polar (AeroDyn's file or rows alpha cl cd [cm], deg), or a rotating cylinder,
 //        rows k cl cd [cp] against the spin ratio k = omega R/V, cp = P/(1/2 rho D L V^3); whole: the coefficients of the
 //        whole surface (measured on a full rotor or sail: its induced drag is in them); flip: the camber changes side
-//        with the tack (soft sails, wings with a flap: cl odd, cd even in alpha))
+//        with the tack (soft sails, wings with a flap: cl odd, cd even in alpha); a polar that does not reach +-180 deg
+//        goes over to a flat plate from its ends on)
 //   sail <name> body <b> section <s> root <x y z> tip <x y z> (chord <c_root> [<c_tip>] [twist <deg>] | planform <file>)
 //        [elements <n>] [angle <deg> | incidence <deg> | rpm <n> | spin <k> | control_file <file>] [rate <r>] [limit <l>]
-//   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>]
+//        [pivot <fraction>] [quasi_steady]
+//   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves]
 //        (lifting surfaces by a nonlinear lifting line, coral/aero/coral_lifting.h: sails in the wind (wind ..., rho_air),
-//        foils (keel, rudder, daggerboard, hydrofoil) in the water at rest or in a current (one for all foils); all sails
+//        foils (keel, rudder, daggerboard, hydrofoil) in the water at rest or in a current (one for all foils), with the
+//        orbital velocity of the waves, or of the resolved fluid with fluid_kinematics (no_waves: without, all foils); all sails
 //        together and all foils together, with their interaction. root, tip: the quarter-chord line (mast, rudder stock),
 //        global in the set-up configuration; chord: linear from root to tip, a rotor's diameter; twist at the tip;
-//        planform: rows fraction chord [twist]; elements 20. The angle turns the chord about the line, positive
+//        planform: rows fraction chord [twist]; elements 20; pivot: root and tip are instead the line about which the
+//        surface turns, at this fraction of the chord (a square sail 0.5, a jib on its stay 0); quasi_steady: without the
+//        added mass and the lag of the circulation. The angle turns the chord about the line, positive
 //        counterclockwise from above, 0: leading edge forward along the body's x. incidence: trimmed every step to this
 //        angle to the apparent wind, on the driving side; rpm: positive counterclockwise from above; spin: the spin ratio
 //        to the apparent wind, turning so that it drives; helm: an autopilot, angle = Kp (psi - heading) + Kd r +
@@ -639,9 +644,13 @@ Architect: Hans Bihs
 //        (the plane that mirrors the surfaces of the medium, default the still water level as a wall for both; the deck
 //        as a wall for sails that stand on it; free_surface: images of the opposite sign, foils at high Froude number)
 //   hull_calm <name> body <b> [point <x y z>] [resistance <U R table>] [crossflow <Cd> <draught> <x0> <x1>]
-//        [munk <A22 - A11>] [current <Ux Uy>]
+//        [munk <A22 - A11> | side <draught> <x>] [windage <CdA ahead> <CdA abeam> <x y z>] [current <Ux Uy>]
 //        (the calm-water loads of a hull that travels, coral/hydro/coral_hull_calm.h: resistance at the point (default the
-//        cog) along the body's heading, cross-flow drag of the hull between x0 and x1 from the point, the Munk moment)
+//        cog) along the body's heading, cross-flow drag of the hull between x0 and x1 from the point, the Munk moment; side:
+//        the side force of the hull at an angle of leeway as a slender wing, 1/2 rho pi T^2 u v at x from the point (ahead of
+//        midships, an estimate is 0.15 of the length), instead of munk; windage: the wind's drag on hull, superstructure and rigging,
+//        drag areas [m^2] ahead and abeam, at a point (global in the set-up); channels <name>_u _v _leeway _X _Y _N
+//        [_wind_drive _wind_side])
 //   beam_sensor <name> element <beam element>      (output channels <name>_Fx _Fy _Fz _Mx _My _Mz: the loads the element
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and
 //        Root channels), the moment about the end point, in the frame of the body at end a (global for the ground);

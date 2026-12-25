@@ -26,14 +26,21 @@ Architect: Hans Bihs
 // velocity relative to the water at a section x: u, v(x) = v + r x (r the yaw rate):
 //   resistance  X = -R(|u|) sign(u) from a table U R (linear in between, R ~ U^2 beyond its ends), at the point P
 //   cross-flow  dY/dx = -1/2 rho Cd T |v(x)| v(x) over the hull from x0 to x1 (draught T), at the depth of T/2 below P
+//   side force  Y = -1/2 rho pi T^2 |u| v at the section xs: the hull as a wing of very small aspect ratio (Jones 1946: the
+//               lift slope pi/2 AR of a slender wing, with the hull mirrored at the water surface), T its draught without
+//               the keel; it acts near the bow and holds its own yaw moment, so that Munk's is left out with it. For
+//               hulls whose sails need more side force than keel and rudder give (square riggers, wind-assisted ships)
 //   Munk        N = -dm u v,  dm = A22 - A11: the destabilising yaw moment of a slender body at an angle of leeway;
 //               leave it out where a resolved fluid or a database at speed has it
+//   wind drag   of the hull, the superstructure, masts and rigging: 1/2 rho_a |W| (CdAx W_x, CdAy W_y) at a point fixed to
+//               the body, W the horizontal wind relative to it, CdAx and CdAy the drag areas ahead and abeam
 
 #ifndef CORAL_HULL_CALM_H_
 #define CORAL_HULL_CALM_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include<functional>
 #include<string>
 #include<vector>
 
@@ -45,6 +52,11 @@ namespace coral
         std::vector<double> U, R;                // [m/s], [N], U increasing from 0 or above
         double Cd = 0.0, draught = 0.0, x0 = 0.0, x1 = 0.0;      // cross-flow; x0, x1 from the point, along the body
         double dm = 0.0;                         // A22 - A11 [kg]
+        double side_T = 0.0, side_x = 0.0;       // draught and section (from the point) of the slender-wing side force
+        double CdAx = 0.0, CdAy = 0.0;           // wind drag areas [m^2]
+        Vec3 wind_point = Vec3::Zero();          // where the wind drag acts, global at the set-up
+        std::function<Vec3(const Vec3&, double)> wind;           // the wind at a point and time
+        double rho_air = 1.225;
         double rho = 1025.0;
         Vec3 current = Vec3::Zero();
     };
@@ -62,13 +74,15 @@ namespace coral
         void channel_values(const model&, double t, std::vector<double>&) const override;
 
         double resistance(double u) const;       // R(|u|) sign(u)
-        struct result {double u, v, r, X, Y, N;};      // the state and the loads in the horizontal axes, N about the point
+        // the state and the loads of the water in the horizontal axes, N about the point; Ys: the slender-wing part of Y
+        struct result {double u, v, r, X, Y, N, Ys;};
         result loads(const model&) const;
+        Vec3 wind_force(const model&, double t) const;       // global, horizontal
 
     private:
         std::string name_;
         int b_;
-        Vec3 s_;
+        Vec3 s_, sw_;
         hull_calm_settings set_;
     };
 }

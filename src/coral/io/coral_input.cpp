@@ -111,6 +111,27 @@ namespace
     }
 }
 
+namespace
+{
+    // the water of the foils: a current and the waves
+    class water_inflow : public uniform_inflow
+    {
+    public:
+        water_inflow(const Vec3 &U, std::shared_ptr<const wave_kinematics> w) : uniform_inflow(U), w_(std::move(w)) {}
+        Vec3 velocity_at(const void *owner, int i, const Vec3 &p, double t, Vec3 &du) const override
+        {
+            Vec3 u;
+            double q;
+            w_->kinematics_at(owner, i, p, t, u, du, q);
+            return u + velocity(p, t);
+        }
+        const void *kinematics_source() const override {return w_.get();}
+
+    private:
+        std::shared_ptr<const wave_kinematics> w_;
+    };
+}
+
 void coral_case::read(const std::string &file)
 {
     const std::string text = read_text(file);
@@ -182,6 +203,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         return b;
     };
     const double deg = M_PI/180.0;
+    // a word of the line (after the name) that is neither a number, a known key, nor the word that follows one of worded:
+    // a misspelt key would otherwise pass unseen
+    auto only_known = [&](const item &it, const std::set<std::string> &worded, const std::set<std::string> &keys)
+    {
+        for(int i=2; i<(int)it.t.size(); ++i)
+        {
+            const std::string &w = it.t[i];
+            if(worded.count(w)) {++i; continue;}
+            if(keys.count(w)) continue;
+            bool number = true;
+            try {size_t n; std::stod(w, &n); number = n==w.size();} catch(...) {number = false;}
+            if(!number) it.fail("unknown word '" + w + "'");
+        }
+    };
 
     // pass 1: settings, waves, bodies
     std::vector<std::pair<int, Vec3>> offsets;    // initial displacement of bodies, applied after the set-up
@@ -313,10 +348,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             b.name = it.word(1);
             if(m.find_body(b.name) >= 0) it.fail("body '" + b.name + "' defined twice");
             b.mass = it.need("mass");
+            if(!(b.mass >= 0.0)) it.fail("the mass must not be negative");
             const int ii = it.find("inertia");
             if(ii >= 0)
             {
                 b.inertia = it.vec(ii+1).asDiagonal();
+                if(!(b.inertia.diagonal().minCoeff() >= 0.0)) it.fail("moments of inertia must not be negative");
                 if(ii+6 < (int)it.t.size())
                 {
                     bool more = true;
@@ -3463,6 +3500,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k=="lift_section")
         {
+            only_known(it, {"polar", "rotor"}, {"whole", "flip"});
             // the section (or the whole surface) of sails and foils (coral_lifting.h)
             lifting_section s;
             s.name = it.word(1);
@@ -3473,7 +3511,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!lifting_section::read_rotor(path(it.word("rotor")), s, msg)) it.fail(msg);
                 if(it.has("flip")) it.fail("flip is for polars");
             }
-            else if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
+            else
+            {
+                if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
+                const double e = s.complete();
+                if(e > 0.0 && m.msg)
+                    (*m.msg) << "CORAL: lift_section " << s.name << ": the polar ends at " << e/deg
+                             << " deg; from its ends on it goes over to a flat plate" << std::endl;
+            }
             s.whole = it.has("whole");
             s.flip = it.has("flip");
             lift_sections[s.name] = s;
@@ -3482,6 +3527,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         {
             // a lifting surface in the wind (sail) or in the water (foil); all of one medium in one lifting line system
             const bool air = k=="sail";
+            only_known(it, {"body", "section", "planform", "control_file"},
+                       {"root", "tip", "chord", "twist", "elements", "angle", "incidence", "rpm", "spin", "rate", "limit", "helm", "Ki",
+                        "current", "pivot", "quasi_steady", "no_waves"});
             if(air && !wind) it.fail("sail needs a wind inflow (wind ...)");
             lifting_surface d;
             d.name = it.word(1);
@@ -3493,6 +3541,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             d.root = it.need_vec("root");
             d.tip = it.need_vec("tip");
             d.n = (int)it.get("elements", 20.0);
+            if(d.n < 1 || d.n > 400) it.fail("elements: 1 to 400");
+            d.pivot = it.get("pivot", 0.25);
+            if(rot && it.has("pivot")) it.fail("pivot is for sections with a polar");
+            d.unsteady = !it.has("quasi_steady");
+            if(air && (it.has("helm") || it.has("Ki") || it.has("current") || it.has("no_waves")))
+                it.fail("helm, Ki, current and no_waves are for foils");
             d.nu = air ? 1.5e-5 : 1.19e-6;
             if(it.has("planform"))
             {
@@ -3576,7 +3630,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             const int iu = o.find("current");
                             U = Vec3(o.num(iu+1), o.num(iu+2), 0.0);
                         }
-                    flow = std::make_shared<uniform_inflow>(U);
+                    // with the orbital velocity of the waves (or the resolved fluid at the elements)
+                    bool still = !kin;
+                    for(const item &o : items)
+                        if(o.t[0]=="foil" && o.has("no_waves")) still = true;
+                    if(still) flow = std::make_shared<uniform_inflow>(U);
+                    else flow = std::make_shared<water_inflow>(U, kin);
                 }
                 sys = &static_cast<lifting_system&>(m.add_load(std::make_unique<lifting_system>(flow, air ? rho_air : rho, pl, zp,
                                                                                                  air ? "sails" : "foils")));
@@ -3592,6 +3651,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="hull_calm")
         {
             // resistance, cross-flow drag and Munk moment of a travelling hull (coral_hull_calm.h)
+            only_known(it, {"body", "resistance"}, {"point", "crossflow", "munk", "current", "side", "windage"});
             const int b = body_of(it, it.word("body"));
             if(b < 0) it.fail("the ground does not travel");
             hull_calm_settings s;
@@ -3610,6 +3670,26 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(s.x1 <= s.x0) it.fail("crossflow <Cd> <draught> <x0> <x1>, x0 < x1");
             }
             s.dm = it.get("munk", 0.0);
+            const int is = it.find("side");
+            if(is >= 0)
+            {
+                s.side_T = it.num(is+1); s.side_x = it.num(is+2);
+                if(!(s.side_T > 0.0)) it.fail("side <draught> <x>: the draught must be positive");
+                if(it.has("munk")) it.fail("either side or munk: the side force has the yaw moment of the hull");
+            }
+            const int iw = it.find("windage");
+            if(iw >= 0)
+            {
+                if(!wind) it.fail("windage needs a wind inflow (wind ...)");
+                s.CdAx = it.num(iw+1); s.CdAy = it.num(iw+2);
+                if(!(s.CdAx >= 0.0 && s.CdAy >= 0.0)) it.fail("windage <CdA ahead> <CdA abeam> <x y z>: the areas must not be negative");
+                s.wind_point = it.vec(iw+3);
+                {
+                    std::shared_ptr<const wind_inflow> w = wind;
+                    s.wind = [w](const Vec3 &p, double t) -> Vec3 {return w->velocity(p, t);};
+                }
+                s.rho_air = rho_air;
+            }
             const int iu = it.find("current");
             if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
             m.add_load(std::make_unique<hull_calm>(m, b, s, it.word(1)));

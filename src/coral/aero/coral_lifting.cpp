@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<fstream>
 #include<iostream>
+#include<numeric>
 #include<sstream>
 #include<stdexcept>
 
@@ -84,6 +85,35 @@ namespace
     // the part of the section's circulation that the vortices carry (none in deep stall and in reversed flow)
     double lifting_part(double a) {return fade(a, 30.0, 55.0);}
 
+    // the speed the section sees, over that of the undisturbed flow: as it is up to 1.5, never above 2. The circulation
+    // grows with the speed and the speed with the circulation: without a bound a short element can feed itself
+    double bounded(double x) {return x <= 1.5 ? x : 1.5 + 0.5*std::tanh((x - 1.5)/0.5);}
+    double bounded_slope(double x)
+    {
+        if(x <= 1.5) return 1.0;
+        const double y = std::tanh((x - 1.5)/0.5);
+        return 1.0 - y*y;
+    }
+
+    // the direction u of a leg at least 30 deg off the span s (in a flow along the span the legs of an element would lie
+    // on its neighbours); level: u is horizontal and stays so; x: the side for a flow exactly along the span
+    Vec3 off_span(const Vec3 &u, const Vec3 &s, bool level, const Vec3 &x)
+    {
+        const double c = std::cos(30.0*deg);
+        if(std::fabs(u.dot(s)) <= c) return u;
+        Vec3 e = s;
+        if(level) e.z() = 0.0;
+        const double L = e.norm(), a = c/L;                 // L >= |u.s| > c
+        e /= L;
+        Vec3 n = u - u.dot(e)*e;
+        if(n.norm() < 1.0e-9)
+        {
+            n = level ? Vec3(-e.y(), e.x(), 0.0) : Vec3(x - x.dot(e)*e);
+            if(n.dot(x) < 0.0) n = -n;
+        }
+        return (u.dot(e) < 0.0 ? -a : a)*e + std::sqrt(std::max(0.0, 1.0 - a*a))*n.normalized();
+    }
+
     double heading(const rigid_body &b) {return std::atan2(b.R(1,0), b.R(0,0));}
 }
 
@@ -137,6 +167,56 @@ airfoil_coef lifting_section::coef(double x, double re) const
     c.cl *= f;
     c.cm *= f;
     return c;
+}
+
+double lifting_section::complete()
+{
+    double end = 0.0;
+    for(polar_table &p : af.tables)
+    {
+        const size_t n = p.alpha.size();
+        if(n < 2) continue;
+        const bool cm = p.cm.size()==n;
+        // the plate: the normal force 2 sin a, its centre from the quarter chord at 0 to the middle at 90 deg
+        auto plate = [&](double a, double *c)
+        {
+            const double cn = 2.0*std::sin(a);
+            c[0] = cn*std::cos(a);
+            c[1] = cn*std::sin(a);
+            c[2] = -0.25*std::fabs(a)/(0.5*M_PI)*cn;
+        };
+        for(int side=1; side>=-1; side-=2)
+        {
+            const size_t i = side > 0 ? n - 1 : 0;
+            const double a1 = side > 0 ? p.alpha.back() : p.alpha.front();
+            if(side*a1 >= M_PI - 1.0e-6) continue;
+            end = end > 0.0 ? std::min(end, std::fabs(a1)) : std::fabs(a1);
+            double c1[3];
+            plate(a1, c1);
+            const size_t i1 = side > 0 ? i : 0;
+            const double d0 = p.cl[i1] - c1[0], d1 = p.cd[i1] - c1[1], d2 = cm ? p.cm[i1] - c1[2] : 0.0;
+            for(int q=1; ; ++q)
+            {
+                double a = a1 + side*q*2.0*deg;
+                const bool last = side*a >= M_PI - 0.5*deg;
+                if(last) a = side*M_PI;
+                double c[3];
+                plate(a, c);
+                const double w = std::exp(-std::fabs(a - a1)/(10.0*deg));
+                const double x0 = c[0] + w*d0, x1 = std::max(c[1] + w*d1, 0.0), x2 = c[2] + w*d2;
+                if(side > 0) {p.alpha.push_back(a); p.cl.push_back(x0); p.cd.push_back(x1); if(cm) p.cm.push_back(x2);}
+                else
+                {
+                    p.alpha.insert(p.alpha.begin(), a);
+                    p.cl.insert(p.cl.begin(), x0);
+                    p.cd.insert(p.cd.begin(), x1);
+                    if(cm) p.cm.insert(p.cm.begin(), x2);
+                }
+                if(last) break;
+            }
+        }
+    }
+    return end;
 }
 
 void lifting_section::find_stall()
@@ -198,6 +278,7 @@ void lifting_system::add(const model &m, const lifting_surface &d)
         throw std::runtime_error("the planform's stations must run from 0 to 1");
     for(size_t i=0; i+1<d.eta.size(); ++i)
         if(d.eta[i+1] <= d.eta[i]) throw std::runtime_error("the planform's stations must increase");
+    if(!(d.pivot >= 0.0 && d.pivot <= 1.0)) throw std::runtime_error("the pivot is a fraction of the chord, 0 to 1");
     for(double c : d.chord)
         if(c < 0.0) throw std::runtime_error("chords must not be negative");
     if(!(d.mean_chord() > 0.0)) throw std::runtime_error("the surface has no area");
@@ -221,6 +302,7 @@ void lifting_system::add(const model &m, const lifting_surface &d)
     {
         s.node.push_back(r + eta(k)*l);
         s.cn.push_back(interp(d.eta, d.chord, eta(k)));
+        s.twn.push_back(interp(d.eta, d.twist, eta(k)));
     }
     for(int k=0; k<d.n; ++k)
     {
@@ -243,6 +325,8 @@ void lifting_system::add(const model &m, const lifting_surface &d)
     gam_ = VecX::Zero(n_);
     drop_.assign(n_, 0.0);
     wake_.assign(n_, 1.0);
+    inc_.assign(n_, 0.0);
+    lag_.assign(n_, 0.0);
 }
 
 void lifting_system::coupled_bodies(std::vector<int> &b) const
@@ -255,6 +339,12 @@ void lifting_system::coupled_bodies(std::vector<int> &b) const
 Vec3 lifting_system::chord_dir(const surf &s, const Mat3 &R, double a) const
 {
     return R*turn(s.x0, s.s, a);
+}
+
+// the quarter-chord point (body frame) of the axis point p at the angle a: the section turns about its pivot
+Vec3 lifting_system::quarter(const surf &s, const Vec3 &p, double c, double a) const
+{
+    return s.d.pivot==0.25 || s.d.section.rotor ? p : Vec3(p + (s.d.pivot - 0.25)*c*turn(s.x0, s.s, a));
 }
 
 // the control's value after dt (dt < 0: at once, without the rate)
@@ -312,13 +402,15 @@ void lifting_system::solve(const model &m, double t, result &r) const
     r.alpha.assign(N, 0.0);
     r.drop.assign(N, 0.0);
     r.wake.assign(N, 1.0);
+    r.inc.assign(N, 0.0);
+    r.lag.assign(N, 0.0);
     r.gamma = VecX::Zero(N);
     r.iterations = 0;
     r.residual = 0.0;
     r.converged = true;
 
     // geometry and undisturbed flow
-    struct elem {Vec3 P, Q, a, b, ua, ub, s, xc, yc, V0; double c, L, f, omega, rc, rb, wa, wb; int is; bool rotor, whole; const lifting_section *sec; double nu;};
+    struct elem {Vec3 P, Q, a, b, ua, ub, s, xc, yc, V0, V0Q; double c, L, f, omega, rc, rb, ro, wa, wb; int is; bool rotor, whole; const lifting_section *sec; double nu;};
     std::vector<elem> E(N);
     double side = 0.0;      // the side of the plane the surfaces are on: that of the largest part of their area
     if(plane_ != image_plane::none)
@@ -327,7 +419,11 @@ void lifting_system::solve(const model &m, double t, result &r) const
     side = side >= 0.0 ? 1.0 : -1.0;
     auto below = [&](const Vec3 &p) {return side*(p.z() - zp_);};    // > 0: in the medium
     double Vmax = 0.0;
-    std::vector<double> u(S);
+    const bool waves = flow_->kinematics_source();
+    std::vector<double> u(S), AR(S);
+    const bool lagged = started_ && t >= tc_;
+    std::vector<Vec3> Fa(N, Vec3::Zero()), Ma(N, Vec3::Zero());
+    auto e_rotor = [](const surf &s) {return s.d.section.rotor;};
     for(int k=0; k<S; ++k)
     {
         const surf &s = sf_[k];
@@ -335,15 +431,30 @@ void lifting_system::solve(const model &m, double t, result &r) const
         const lifting_control &ct = s.d.control;
         u[k] = ct.kind==lifting_control::table ? interp(ct.t, ct.v, t) : u_[k];
         const Vec3 sp = b.R*s.s;
+        AR[k] = std::pow(std::accumulate(s.w.begin(), s.w.end(), 0.0), 2)/s.area;
         auto rel = [&](const Vec3 &pb) -> Vec3 {return flow_->velocity(b.point(pb), t) - b.point_velocity(pb);};
+        // the waves' orbital velocity (foils) at the elements, at the nodes the mean of the neighbours
+        std::vector<Vec3> uw(s.d.n, Vec3::Zero()), duw(s.d.n, Vec3::Zero());
+        const double ang = s.d.section.rotor ? 0.0 : u[k];
+        Vec3 um = Vec3::Zero();
+        if(waves)
+            for(int j=0; j<s.d.n; ++j)
+            {
+                const Vec3 p = b.point(quarter(s, s.mid[j], s.c[j], ang + s.tw[j]));
+                uw[j] = flow_->velocity_at(this, s.i0 + j, p, t, duw[j]) - flow_->velocity(p, t);
+                um += s.c[j]*s.w[j]/s.area*uw[j];
+            }
         std::vector<Vec3> nd(s.node.size()), ul(s.node.size());
         for(size_t j=0; j<nd.size(); ++j)
         {
-            nd[j] = b.point(s.node[j]);
-            Vec3 d = rel(s.node[j]);
+            const Vec3 q4 = quarter(s, s.node[j], s.cn[j], ang + s.twn[j]);
+            nd[j] = b.point(q4);
+            Vec3 d = rel(q4);
+            if(waves) d += 0.5*(uw[j > 0 ? j-1 : 0] + uw[std::min((int)j, s.d.n-1)]);
             if(plane_ != image_plane::none) d.z() = 0.0;
             const double q = d.norm();
-            ul[j] = q > 1.0e-9 ? Vec3(d/q) : Vec3(-(b.R*s.x0));
+            const Vec3 aft = -(b.R*s.x0);
+            ul[j] = off_span(q > 1.0e-9 ? Vec3(d/q) : aft, sp, plane_ != image_plane::none && q > 1.0e-9, aft);
         }
         for(int j=0; j<s.d.n; ++j)
         {
@@ -353,12 +464,13 @@ void lifting_system::solve(const model &m, double t, result &r) const
             e.rotor = s.d.section.rotor;
             e.whole = s.d.section.whole;
             e.nu = s.d.nu;
-            e.P = b.point(s.mid[j]);
+            e.P = b.point(quarter(s, s.mid[j], s.c[j], ang + s.tw[j]));
             e.s = sp;
             e.c = s.c[j];
             e.L = s.w[j];
             e.rb = 0.1*s.d.mean_chord();
             e.rc = std::max(e.rb, *std::max_element(s.w.begin(), s.w.end()));
+            e.ro = e.rotor ? 0.25*e.c : 0.0;          // a rotor sheds a wake as thick as itself
             e.omega = e.rotor ? u[k] : 0.0;
             e.xc = -chord_dir(s, b.R, e.rotor ? 0.0 : u[k] + s.tw[j]);
             e.yc = sp.cross(e.xc);
@@ -383,7 +495,9 @@ void lifting_system::solve(const model &m, double t, result &r) const
                     e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
                 }
             }
-            e.V0 = rel(b.to_body(e.P));
+            e.V0 = rel(b.to_body(e.P)) + uw[j];
+            // at the three-quarter chord point: with the body's rotation about the span (the lift of a surface in a turn)
+            e.V0Q = e.V0 - b.omega_global().cross(e.Q - e.P);
             Vmax = std::max(Vmax, e.V0.norm());
         }
         if(plane_ != image_plane::none)
@@ -404,12 +518,76 @@ void lifting_system::solve(const model &m, double t, result &r) const
                 const double x = std::clamp(h/(0.15*std::max(e.c, 1.0e-9)), 0.0, 1.0), w = x*x*(3.0 - 2.0*x);
                 const double ha = below(e.a), hb = below(e.b);
                 if(ha != hb) (ha < hb ? e.wa : e.wb) = w;
+                if(plane_==image_plane::wall) AR[k] *= 2.0 - w;
             }
         }
-        r.s[k].U = rel(s.centre);
+        r.s[k].U = rel(s.centre) + um;
+        if(s.d.unsteady && !static_ && !e_rotor(s))
+        {
+            // the added mass of the section, that of a plate across its chord, less its loss at the ends: the flow's
+            // acceleration relative to the mid-chord point there, and the turning of the chord at three quarters
+            const double Kt = AR[k]/std::sqrt(1.0 + AR[k]*AR[k]);
+            const Vec3 om = b.omega_global();
+            for(int j=0; j<s.d.n; ++j)
+            {
+                const elem &e = E[s.i0 + j];
+                const double ma = 0.25*M_PI*rho_*Kt*e.c*e.c*e.L*e.f;
+                const Vec3 mid = e.P + 0.25*e.c*e.xc;
+                const Vec3 F1 = ma*(duw[j] - b.point_acceleration(b.to_body(mid))).dot(e.yc)*e.yc;
+                const Vec3 F2 = ma*e.V0.dot(-om.dot(e.s)*e.xc)*e.yc;
+                Fa[s.i0 + j] = F1 + F2;
+                Ma[s.i0 + j] = (mid - e.P).cross(F1) + (e.Q - e.P).cross(F2);
+            }
+        }
     }
+    auto add_unsteady = [&]()
+    {
+        for(int i=0; i<N; ++i)
+        {
+            const elem &e = E[i];
+            surface_result &sr = r.s[e.is];
+            r.P[i] = e.P;
+            r.F[i] += Fa[i];
+            r.M[i] += Ma[i];
+            sr.F += Fa[i];
+            sr.M += Ma[i] + (e.P - m.body(sf_[e.is].d.body).x).cross(Fa[i]);
+        }
+    };
     if(Vmax < 1.0e-6)
+    {
+        add_unsteady();
         return;
+    }
+    // the lag of the circulation behind a change of the flow: the incidence of the undisturbed flow follows with Jones'
+    // functions of finite wings, 1 - A exp(-B 2 V t/c) (AR 3: 0.283, 0.540; AR 6: 0.361, 0.381; linear in 1/AR)
+    if(lagged)
+        for(int i=0; i<N; ++i)
+        {
+            elem &e = E[i];
+            if(e.rotor || !sf_[e.is].d.unsteady) continue;
+            const Vec3 V = e.V0Q - e.V0Q.dot(e.s)*e.s;
+            const double a = std::atan2(V.dot(e.yc), V.dot(e.xc)), ar = std::max(AR[e.is], 1.0);
+            const double A = std::max(0.0, 0.439 - 0.468/ar), B = 0.222 + 0.954/ar;
+            const double x = B*2.0*V.norm()*(t - tc_)/std::max(e.c, 1.0e-9), ex = std::exp(-x);
+            const double d = std::clamp(ex*lag_[i] + (x > 1.0e-6 ? (1.0 - ex)/x : 1.0)*wrap_angle(a - inc_[i]), -0.5, 0.5);
+            r.inc[i] = a;
+            r.lag[i] = d;
+            e.V0Q = turn(e.V0Q, e.s, -A*lifting_part(a)*d);
+        }
+    else
+        for(int i=0; i<N; ++i)
+            r.inc[i] = std::atan2(E[i].V0Q.dot(E[i].yc), E[i].V0Q.dot(E[i].xc));
+
+    // the core of a surface's own legs: none in attached flow (the points sit halfway between them); in deep stall, where
+    // the vortices fade out, 0.05 chord by the part of the area with an incidence of the undisturbed flow above 30 - 55 deg
+    for(const surf &s : sf_)
+    {
+        if(s.d.section.rotor) continue;
+        double q = 0.0;
+        for(int i=s.i0; i<s.i0+s.d.n; ++i)
+            q += s.c[i-s.i0]*s.w[i-s.i0]*(1.0 - lifting_part(std::atan2(E[i].V0.dot(E[i].yc), E[i].V0.dot(E[i].xc))));
+        for(int i=s.i0; i<s.i0+s.d.n; ++i) E[i].ro = 0.05*s.d.mean_chord()*q/s.area;
+    }
 
     // influence: A at the quarter-chord points (all horseshoes), C where alpha is taken (half a chord behind the
     // quarter-chord line: Weissinger, Pistolesi; a rotor's own: its axis), without the own surface for coefficients of
@@ -433,7 +611,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
             if(E[j].f <= 0.0) continue;
             const bool own = E[i].is==E[j].is;
             if(own && E[i].whole) continue;
-            A[i*N+j] = w(E[i].P, E[j], own ? 0.0 : E[j].rc, own ? 0.0 : E[j].rb, E[j].rb);
+            A[i*N+j] = w(E[i].P, E[j], own ? E[j].ro : E[j].rc, own ? 0.0 : E[j].rb, E[j].rb);
             if(!own) C[i*N+j] = w(E[i].Q, E[j], E[j].rc, E[j].rb, E[j].rb);
             else if(E[i].rotor) C[i*N+j] = A[i*N+j];
             else
@@ -443,21 +621,21 @@ void lifting_system::solve(const model &m, double t, result &r) const
                 // an endless line is in its polar already
                 const Vec3 u = 0.5*(E[i].ua + E[i].ub);
                 const Vec3 p = E[i].P + 0.5*E[i].c/std::max((u - u.dot(E[i].s)*E[i].s).norm(), 0.5)*u;
-                C[i*N+j] = w(p, E[j], 0.0, 0.0, 0.0);
+                C[i*N+j] = w(p, E[j], E[j].ro, 0.0, 0.0);
                 if(i==j) C[i*N+j] -= bound_2d(p, E[i].a, E[i].b);
             }
         }
 
-    std::vector<double> dGdV(N), dGda(N), dGdb(N), Vn(N);
+    std::vector<double> dGdV(N), dGda(N), dGdb(N), Vn(N), Va_n(N);     // Vn: the bounded speed, Va_n: before the bound
     std::vector<Vec3> eV(N), eL(N);
     auto flow = [&](const VecX &g, const std::vector<Vec3> &B, int i) -> Vec3
     {
-        Vec3 v = E[i].V0;
+        Vec3 v = &B==&C ? E[i].V0Q : E[i].V0;
         for(int j=0; j<N; ++j) v += g(j)*B[i*N+j];
         return v - v.dot(E[i].s)*E[i].s;
     };
     // behind stall: weights of the angles of attack along the own surface, a Gaussian of one chord
-    std::vector<double> W(N*N, 0.0);
+    std::vector<double> W(N*N, 0.0), Wa;       // Wa: d (mean angle i)/d (angle j)
     for(const surf &sf : sf_)
         for(int i=0; i<sf.d.n; ++i)
         {
@@ -471,18 +649,19 @@ void lifting_system::solve(const model &m, double t, result &r) const
             for(int j=0; j<sf.d.n; ++j)
                 W[(sf.i0+i)*N + sf.i0+j] = sf.d.section.whole ? (i==j ? 1.0 : 0.0) : W[(sf.i0+i)*N + sf.i0+j]/sum;
         }
+    Wa = W;
     // R = Gamma - Gamma_section; cl = cl_att(alpha) - (cl_att - cl)(alpha_mean), cl_att: cl held at its largest value
     // behind stall; from 35 to 60 deg over to cl(alpha_mean). attached (the start): cl_att alone with the wake of the
     // undisturbed flow: monotone, one solution
     const double da = 0.02*deg;
-    const bool lagged = started_ && t >= tc_;
     std::vector<double> am(N, 0.0);
-    // of the undisturbed flow: the wake of the attached start and the speed
-    std::vector<double> wake0(N, 1.0), U0(N, 0.0);
+    // of the undisturbed flow: the wake of the attached start and the speed; Ub: that of the bound on the speed
+    std::vector<double> wake0(N, 1.0), U0(N, 0.0), Ub(N, 0.0);
     for(int i=0; i<N; ++i)
     {
         const Vec3 V = E[i].V0 - E[i].V0.dot(E[i].s)*E[i].s;
         U0[i] = V.norm();
+        Ub[i] = std::hypot(U0[i], 0.05*Vmax);
         if(!E[i].rotor) wake0[i] = lifting_part(std::atan2(V.dot(E[i].yc), V.dot(E[i].xc)));
     }
     std::vector<double> Gs(N, 0.0);          // the section's circulation; g: that of the vortices, faded out in deep stall
@@ -494,9 +673,11 @@ void lifting_system::solve(const model &m, double t, result &r) const
             // the speed at the quarter-chord line, the angle of attack half a chord behind it (its velocities induced by
             // the own legs are twice as large: with the speed from there too, a short element could hold itself)
             const Vec3 Va = flow(g, A, i), V = flow(g, C, i);
-            const double q = std::max(Va.norm(), 1.0e-9), qc = std::max(V.norm(), 1.0e-9);
+            const double qa = std::max(Va.norm(), 1.0e-9), qc = std::max(V.norm(), 1.0e-9);
+            const double q = Ub[i]*bounded(qa/Ub[i]);
             Vn[i] = q;
-            eV[i] = Va/q;
+            Va_n[i] = qa;
+            eV[i] = Va*(bounded_slope(qa/Ub[i])/qa);
             eL[i] = e.s.cross(V)/(qc*qc);        // d alpha = eL.dV
             const double h = 0.5*e.c*e.f;
             dGdb[i] = 0.0;
@@ -530,8 +711,24 @@ void lifting_system::solve(const model &m, double t, result &r) const
                 const double own = r.alpha[i];
                 double a = own;
                 if(!e.whole)
-                    for(int j=0; j<N; ++j)
-                        if(W[i*N+j] != 0.0) a += W[i*N+j]*wrap_angle(r.alpha[j] - own);
+                {
+                    // the mean of the directions, not of the angles: in reversed flow these jump between +-180 deg
+                    const surf &sf = sf_[e.is];
+                    double cs = 0.0, sn = 0.0;
+                    for(int j=sf.i0; j<sf.i0+sf.d.n; ++j)
+                    {
+                        const double x = r.alpha[j] - own;
+                        cs += W[i*N+j]*std::cos(x);
+                        sn += W[i*N+j]*std::sin(x);
+                    }
+                    const double q2 = std::max(cs*cs + sn*sn, 1.0e-4);
+                    a += std::atan2(sn, cs);
+                    for(int j=sf.i0; j<sf.i0+sf.d.n; ++j)
+                    {
+                        const double x = r.alpha[j] - own;
+                        Wa[i*N+j] = W[i*N+j]*(cs*std::cos(x) + sn*std::sin(x))/q2;
+                    }
+                }
                 am[i] = a;
                 // the lag of the separation from the last converged step (Oye): exact for a constant input over the step
                 const double ph = lagged ? 1.0 - std::exp(-(t - tc_)*2.0*Vn[i]/(6.0*std::max(e.c, 1.0e-9))) : 1.0;
@@ -577,19 +774,21 @@ void lifting_system::solve(const model &m, double t, result &r) const
     const double floor = 1.0e-3*Vmax*cmax, tol = 1.0e-11;
     auto size = [&](const VecX &R, const VecX &g) {return R.cwiseAbs().maxCoeff()/std::max(g.cwiseAbs().maxCoeff(), floor);};
     MatX J(N, N);
+    MatX D(N, N);       // d (angle j)/d Gamma_k
     auto jacobian = [&](double shift)
     {
         for(int i=0; i<N; ++i)
+            for(int k=0; k<N; ++k)
+            {
+                D(i, k) = eL[i].dot(C[i*N+k]);
+                J(i, k) = -dGdV[i]*eV[i].dot(A[i*N+k]) - dGda[i]*D(i, k);
+            }
+        for(int i=0; i<N; ++i)
         {
-            for(int k=0; k<N; ++k) J(i, k) = -dGdV[i]*eV[i].dot(A[i*N+k]) - dGda[i]*eL[i].dot(C[i*N+k]);
             J(i, i) += 1.0 + shift;
-            if(dGdb[i] != 0.0)
-                for(int j=0; j<N; ++j)
-                {
-                    const double q = dGdb[i]*W[i*N+j];
-                    if(q == 0.0) continue;
-                    for(int k=0; k<N; ++k) J(i, k) -= q*eL[j].dot(C[j*N+k]);
-                }
+            if(dGdb[i] == 0.0) continue;
+            const surf &sf = sf_[E[i].is];
+            J.row(i).noalias() -= dGdb[i]*Eigen::Map<const Eigen::RowVectorXd>(&Wa[i*N + sf.i0], sf.d.n)*D.middleRows(sf.i0, sf.d.n);
         }
     };
     // Newton's method; with a first pseudo time step dtau the implicit relaxation dGamma/dtau = -R from the start, the
@@ -628,7 +827,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
     // the start: the last converged step, or first the attached flow (from it the flow stalls where it must)
     VecX G = VecX::Zero(N);
     double err = 1.0;
-    auto run = [&](bool fresh)
+    auto run = [&](bool fresh) -> double
     {
         G = fresh ? VecX(VecX::Zero(N)) : gam_;
         if(fresh && iterate(G, true, 0.0, 30) > 1.0e-6)
@@ -644,14 +843,18 @@ void lifting_system::solve(const model &m, double t, result &r) const
             G = G0;
             err = iterate(G, false, 0.2, 400);
         }
+        return err;
+    };
+    if(run(!started_) > 1.0e-4 && started_)
+    {
+        const VecX G1 = G;
+        const double e1 = err;
+        if(run(true) > e1) {G = G1; err = e1;}
+    }
+    {
         VecX R(N);
         residual(G, R, false);
-        // false solutions: a short element that holds itself across the flow by the velocity its own legs induce
-        for(int i=0; i<N; ++i)
-            if(Vn[i] > 3.0*U0[i] + 1.0e-3*Vmax) return false;
-        return true;
-    };
-    if(!run(!started_) && started_ && !run(true)) err = std::max(err, 1.0);
+    }
     r.gamma = G;
     r.residual = err;
     r.converged = err < 1.0e-3;
@@ -661,8 +864,8 @@ void lifting_system::solve(const model &m, double t, result &r) const
     {
         const elem &e = E[i];
         const rigid_body &b = m.body(sf_[e.is].d.body);
-        const Vec3 V = flow(G, A, i);
-        const double q = V.norm(), x = r.alpha[i];
+        const Vec3 V = flow(G, A, i)*(Vn[i]/Va_n[i]);
+        const double q = Vn[i], x = r.alpha[i];
         const airfoil_coef cf = e.sec->coef(r.drop[i] != 0.0 || r.wake[i] < 1.0 ? am[i] : x, Vn[i]*e.c/e.nu);
         const double l = e.L*e.f;
         r.P[i] = e.P;
@@ -679,6 +882,7 @@ void lifting_system::solve(const model &m, double t, result &r) const
         sr.F += r.F[i];
         sr.M += r.M[i] + (e.P - b.x).cross(r.F[i]);
     }
+    add_unsteady();
     for(int k=0; k<S; ++k)
     {
         surface_result &sr = r.s[k];
@@ -719,12 +923,15 @@ void lifting_system::initialize(const model &m, double t0)
     gam_ = r.gamma;
     drop_ = r.drop;
     wake_ = r.wake;
+    inc_ = r.inc;
+    lag_ = r.lag;
     tc_ = t0;
     started_ = true;
 }
 
 void lifting_system::static_mode(const model &m, double t, bool on)
 {
+    static_ = on;
     if(on) initialize(m, t);
 }
 
@@ -735,6 +942,8 @@ void lifting_system::commit(const model &m, double t, double dt)
     gam_ = r.gamma;
     drop_ = r.drop;
     wake_ = r.wake;
+    inc_ = r.inc;
+    lag_ = r.lag;
     tc_ = t;
     if(!r.converged && nfail_++ == 0 && m.msg)
         (*m.msg) << "CORAL: " << name_ << ": the lifting line did not converge at t " << t << " s (residual " << r.residual
@@ -750,6 +959,18 @@ void lifting_system::commit(const model &m, double t, double dt)
             if(c.limit > 0.0 && std::fabs(c.Ki*integ_[i]) > c.limit) integ_[i] = in;
         }
         u_[i] = target(m, sf_[i], (int)i, t, dt);
+    }
+}
+
+void lifting_system::kinematics_points(const model &m, const void *source, std::vector<Vec3> &pts) const
+{
+    if(!source || flow_->kinematics_source() != source)
+        return;
+    for(size_t k=0; k<sf_.size(); ++k)
+    {
+        const surf &s = sf_[k];
+        for(int j=0; j<s.d.n; ++j)
+            pts.push_back(m.body(s.d.body).point(quarter(s, s.mid[j], s.c[j], (s.d.section.rotor ? 0.0 : u_[k]) + s.tw[j])));
     }
 }
 
@@ -800,17 +1021,21 @@ void lifting_system::save_state(std::vector<double> &s) const
     for(int i=0; i<n_; ++i) s.push_back(gam_(i));
     s.insert(s.end(), drop_.begin(), drop_.end());
     s.insert(s.end(), wake_.begin(), wake_.end());
+    s.insert(s.end(), inc_.begin(), inc_.end());
+    s.insert(s.end(), lag_.begin(), lag_.end());
     s.push_back(tc_);
 }
 
 bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
 {
-    if(k + 2*sf_.size() + 3*n_ + 1 > s.size()) return false;
+    if(k + 2*sf_.size() + 5*n_ + 1 > s.size()) return false;
     for(double &x : u_) x = s[k++];
     for(double &x : integ_) x = s[k++];
     for(int i=0; i<n_; ++i) gam_(i) = s[k++];
     for(double &x : drop_) x = s[k++];
     for(double &x : wake_) x = s[k++];
+    for(double &x : inc_) x = s[k++];
+    for(double &x : lag_) x = s[k++];
     tc_ = s[k++];
     started_ = true;
     return true;
@@ -825,9 +1050,9 @@ lifting_system::planform lifting_system::shape(const model &m, int i) const
     p.rotor = s.d.section.rotor;
     for(size_t j=0; j<s.node.size(); ++j)
     {
-        const double eta = 0.5*(1.0 - std::cos(M_PI*(double)j/s.d.n));
-        p.node.push_back(b.point(s.node[j]));
-        p.chord.push_back(chord_dir(s, b.R, p.rotor ? 0.0 : u_[i] + interp(s.d.eta, s.d.twist, eta)));
+        const double a = p.rotor ? 0.0 : u_[i] + s.twn[j];
+        p.node.push_back(b.point(quarter(s, s.node[j], s.cn[j], a)));
+        p.chord.push_back(chord_dir(s, b.R, a));
         p.c.push_back(s.cn[j]);
     }
     return p;
