@@ -1,13 +1,14 @@
 // Standalone check of the sewer network of REEF3D::HYDRO (src/hydro_sewer*.{h,cpp}): no MPI, no REEF3D solver.
 // Build:  g++ -O2 -std=c++20 -I../../src hydro_sewer_test.cpp ../../src/hydro_sewer*.cpp -o hydro_sewer_test
-// Run:    ./hydro_sewer_test                       (in Regression/unit: reads hydro_sewer_test.inp, hydro_sewer_test_swmm.txt)
+// Run:    ./hydro_sewer_test                       (in Regression/unit: reads hydro_sewer_{test,control}.inp and their _swmm.txt)
 //         ./hydro_sewer_test run net.inp tend dt every > out.txt     heads and discharges of a network in the format of the reference
 // Checks: 1 sections (width = dA/dh, split, critical depth), 2 the direct solver, 3 uniform flow against Manning,
 // 4 free oscillation between two basins, 5 a pressurised surge in a blocked pipe against the exact shock, 6 water at
 // rest, 7 critical outflow and an
 // overloaded steep pipe, 8 filling, spilling and draining of a dry network, 9 weir, orifice, flap gate and openings to the
 // surface,
-// 10 a network against EPA SWMM 5.2 (reference file: hydro_sewer_swmm.py), 11 a city with 10000 pipes
+// 9c to 9e pumps, outlets, control rules and dry weather patterns, 10 two networks against EPA SWMM 5.2 (reference files:
+// hydro_sewer_swmm.py), 11 a city with 10000 pipes
 // Architect: Hans Bihs
 #include"hydro_sewer.h"
 #include <chrono>
@@ -79,6 +80,14 @@ int main(int argc, char **argv)
     SEC r; r.type=SEC::RECT_OPEN; r.H=5; r.B=2; SEC c; c.H=0.6; double hc=c.critical(0.4);
     CHECK(fabs(r.critical(0.9)-0.6)<1e-8 && fabs(hc+0.5*c.area(hc)/c.width(hc)-0.4)<1e-8 && c.critical(5.0)>0.99*0.6 && c.critical(5.0)<=0.6,
           "critical depth: 2/3 E in a rectangle, E = h + A/2W in a circle, full pipe at a high head"); }
+
+  // 1b. custom sections: a trapezoid that closes, given by its corners, and a diamond
+  { SEC c; const bool ok=c.custom(0.8,{0,0.5,1},{0.5,1,0.5}); double ea=0,es=0,ew=0;
+    for(int k=1;k<100;++k){ double h=0.01*k+0.003,y=fmin(h,0.8),b=y<=0.4?0.4+y:0.8-(y-0.4),A=y<=0.4?0.5*(0.4+b)*y:0.24+0.5*(0.8+b)*(y-0.4); ea=fmax(ea,fabs(c.area(h)-A)+fabs(c.width(h)-(h<0.8?b:0)));
+      double P=0.4+2*y*sqrt(1.25)+(h>=0.8?0.4:0); ea=fmax(ea,fabs(c.hydraulic_radius(h)-A/P)); double a1,w1,a2,w2; c.split(h,a1,w1,a2,w2); es=fmax(es,fabs(a1-a2-A)+fabs(w1-w2-c.width(h))); }
+    SEC d; d.custom(1,{0,0.5,1},{0,1,0}); double yc=d.critical(0.3125); ew=fabs(yc-0.25);      // triangle: E = 5/4 h
+    SEC e; const bool no=e.custom(1,{0,0.5,0.4},{0,1,0})||e.custom(1,{0,0.5},{0,-1})||e.custom(1,{0,1},{0,0});
+    CHECK(ok&&!no&&ea<1e-12&&es<1e-12&&ew<1e-8,"custom section: area, width, hydraulic radius (%.1e), split (%.1e), critical depth of a triangle (%.1e), bad curves refused",ea,es,ew); }
 
   // 2. direct solver on random graphs with loops, unsymmetric values
   { mt19937 g(7); double worst=0; int fill=0,ne=0;
@@ -153,6 +162,18 @@ int main(int argc, char **argv)
       e[m]=h[m]-ex[m]; }
     CHECK(fabs(e[0])<0.005 && fabs(e[1])<0.08,"steep pipe: manhole depth %.3f m (theory %.3f), overloaded %.3f m (theory %.3f)",h[0],ex[0],h[1],ex[1]); }
 
+  // 7c. a rising pipe (28.3 m, D 0.6 m, 1.78 m up) with a free fall at its upper end: full on most of its length, so the outflow has
+  //     to follow the head within a step. Q for the level 1.95 m of the basin from the steady water surface equation: 0.0389 m3/s
+  { double lo=1e9,hi=0,jump=0; for(double dt : {0.1,1.0,5.0}){ HS s; s.dx=2; s.nodes={basin("a",0,1e6),nodeof("b",0.02),outfall("o",-1,HS::FREE)}; s.nodes[0].h0=1.95; s.nodes[1].ground=6;
+      s.links={pipe("p",0,1,28.3,0,1.78,0.6,0.013),pipe("q",1,2,50,0.02,-1,0.6,0.013)}; start(s); double q=0; while(s.t<900){ s.step(dt); if(s.t>600){ q=s.links[0].Q; lo=fmin(lo,q); hi=fmax(hi,q); jump=fmax(jump,fabs(s.links[1].Q-q)); } } }
+    CHECK(lo>0.0389*0.97&&hi<0.0389*1.03&&hi-lo<2e-4,"rising pipe with a fall at its upper end: %.4f to %.4f m3/s with steps of 0.1 to 5 s (theory 0.0389)",lo,hi); }
+
+  // 8a. films of water: 200 dry pipes, steep and flat, get a trickle (the iteration must not jump at the dry edge)
+  { HS s; mt19937 g(5); uniform_real_distribution<double> U(0,1); double z=0; s.nodes.push_back(outfall("o",0,HS::FREE));
+    for(int k=1;k<=200;++k){ z+=0.05+(k%3)*U(g); s.nodes.push_back(nodeof("n",z)); s.nodes[k].ground=z+3; s.nodes[k].q=1e-9*pow(10,3*U(g)); s.links.push_back(pipe("p",k,k-1,20+60*U(g),z,s.nodes[k-1].z+(k%4==0?0.04:0),0.2+0.4*U(g),0.013)); }
+    s.nodes.push_back(basin("s",z-0.5,4e4)); s.links.push_back(pipe("p",201,200,50,z-0.5,z,0.6,0.013)); s.nodes[201].q=1e-3; start(s); for(int k=0;k<2000;++k) s.step(1.0);
+    CHECK(s.halved==0&&s.converged&&fabs(s.error())<1e-10,"films of water on dry pipes: no step divided (%d), %d nested iterations, volume error %.1e m3",s.halved,s.nested,s.error()); }
+
   // 8. a dry network fills, runs under pressure, spills and drains again; long steps
   { bool pos=true; double me=0; double Vs=0,left=0; int nest=0; bool conv=true;
     for(double dt : {1.0,5.0,30.0}) for(double th : {1.0,0.6}){ HS s; s.dtmax=30; s.theta=th;
@@ -195,6 +216,39 @@ int main(int argc, char **argv)
     vector<double> st; s.get_state(st); HS r; r.nodes=s.nodes; r.links=s.links; start(r); bool ok=r.set_state(st); r.nodes[2].q=s.nodes[2].q=0.03; for(int k=0;k<50;++k){ r.step(0.5); s.step(0.5); }
     CHECK(ok&&r.nodes[1].eta==s.nodes[1].eta&&r.volume()==s.volume()&&r.links[1].Q==s.links[1].Q,"a restart from the saved state is bitwise"); }
 
+  // 9c. pumps: the cycle of a wet well between its levels, the working point on a head curve, all the inflow, no more than there is
+  { HS s; const double A=6,qi=0.02,qp=0.05,on=1.5,off=0.5; s.nodes={basin("w",0,A),basin("u",5,1e7)}; s.nodes[0].q=qi; HS::link p; p.id="p"; p.type=HS::PUMP; p.a=0; p.b=1; p.law=HS::DEPTH; p.cx={0,4}; p.cy={qp,qp}; p.on=on; p.off=off; p.setting=0;
+    s.links={p}; start(s); vector<double> go; double hi=0,lo=9; double so=0; while(s.t<3000){ s.step(0.5); if(s.links[0].setting>so) go.push_back(s.t); so=s.links[0].setting; if(s.t>500){ hi=fmax(hi,s.nodes[0].eta); lo=fmin(lo,s.nodes[0].eta); } }
+    const double T=A*(on-off)/qi+A*(on-off)/(qp-qi), t=(go.back()-go[0])/(go.size()-1);
+    CHECK(fabs(t/T-1)<0.01&&fabs(hi-on)<0.01&&fabs(lo-off)<0.01&&fabs(s.error())<1e-10,"pumping station: cycle %.1f s (%.1f s) between %.3f and %.3f m, volume error %.1e m3",t,T,lo,hi,s.error()); }
+  { HS s; s.nodes={basin("a",0,1e7),nodeof("b",3),basin("c",4,1e7),nodeof("d",0),nodeof("e",-1)}; s.nodes[0].h0=1; s.nodes[2].h0=2; s.nodes[1].ground=30; s.nodes[3].q=0.013; s.nodes[4].q=0.004;
+    HS::link p; p.id="p"; p.type=HS::PUMP; p.a=0; p.b=1; p.law=HS::LIFT; p.cx={0,4,10}; p.cy={0.08,0.06,0}; HS::link i=p; i.id="i"; i.a=3; i.b=2; i.law=HS::ALL; i.cx=i.cy={}; HS::link f=i; f.id="f"; f.a=4; f.law=HS::DEPTH_STEP; f.cx={0.5,2}; f.cy={0.03,0.05}; HS::link g=f; g.id="g";
+    s.links={p,pipe("q",1,2,300,3,4,0.2,0.013),i,f,g}; start(s); for(int k=0;k<4000;++k) s.step(1.0);
+    // pump: Q(H), pipe: H = 5 + friction + exit velocity head of the full pipe (velocity head at its entrance)
+    SEC c; c.H=0.2; double A=c.area(0.2),lo=0,hi=0.06; for(int k=0;k<60;++k){ double Q=0.5*(lo+hi),H=5+300*pow(0.013*Q/(A*pow(0.05,2.0/3.0)),2)+Q*Q/(2*9.81*A*A); double qh=H<4?0.08-0.005*H:0.06-0.01*(H-4); (Q<qh?lo:hi)=Q; }
+    CHECK(fabs(s.links[0].Q/lo-1)<0.005,"pump on a head curve against a pipe: %.4f m3/s (%.4f)",s.links[0].Q,lo);
+    CHECK(fabs(s.links[2].Q-0.013)<1e-9&&fabs(s.links[3].Q+s.links[4].Q-0.004)<1e-9&&s.nodes[4].eta<-1+0.02&&fabs(s.error())<1e-12*s.volume(),"pump without a curve takes the inflow, two pumps no more than the water that arrives: %.4f and %.4f m3/s",s.links[2].Q,s.links[3].Q+s.links[4].Q); }
+
+  // 9d. outlets: rating curve over the depth and over the head difference, against a flap, Q = c H^e, a basin emptied at a constant rate
+  { HS s; s.nodes={basin("a",0,1e9),basin("b",-1,1e9),basin("c",0,1e9),basin("d",3,20),outfall("o",0,HS::FREE)}; s.nodes[0].h0=1.7; s.nodes[1].h0=2; s.nodes[2].h0=2.1; s.nodes[3].h0=2;
+    HS::link d; d.id="d"; d.type=HS::OUTLET; d.a=0; d.b=1; d.za=0.5; d.law=HS::DEPTH; d.cx={0,1,2}; d.cy={0,0.03,0.09}; HS::link h=d; h.law=HS::HEAD; HS::link r=d; r.b=2; r.law=HS::HEAD; r.gate=true; HS::link n=r; n.gate=false; HS::link w=d; w.cx=w.cy={}; w.cd=1.2; w.cw=1.5; HS::link k=d; k.a=3; k.b=4; k.za=3; k.cx={0,10}; k.cy={0.01,0.01};
+    s.links={d,h,r,n,w,k}; start(s); double te=0; double sum=0; while(s.t<6000){ s.step(2.0); if(!te&&s.nodes[3].eta<3.02) te=s.t; if(s.t<100) sum=s.links[5].Q; }
+    double q0=0.03+0.06*0.2,q1=0.03*0.7,q3=0.03*0.4,q4=1.2*pow(1.2,1.5);
+    CHECK(fabs(s.links[0].Q/q0-1)<2e-3&&fabs(s.links[1].Q/q1-1)<2e-3&&s.links[2].Q==0&&fabs(s.links[3].Q/-q3-1)<2e-3&&fabs(s.links[4].Q/q4-1)<2e-3,"outlets: %.4f %.4f %.4f %.4f %.4f m3/s (%.4f %.4f 0 %.4f %.4f)",s.links[0].Q,s.links[1].Q,s.links[2].Q,s.links[3].Q,s.links[4].Q,q0,q1,-q3,q4);
+    CHECK(fabs(sum-0.01)<1e-12&&fabs(te-3960)<=4&&s.nodes[3].eta<3.001,"a basin of 40 m3 with a throttle of 10 l/s is empty after %.0f s (3960 s to 2 cm)",te); }
+
+  // 9e. rules with times and priorities, a gate that opens slowly, the restart, dry weather flow over a week and a year
+  { auto net=[&](HS &s){ s.nodes={basin("a",0,1e7),basin("b",-5,1e7)}; s.nodes[0].h0=2; HS::link o; o.id="o"; o.type=HS::ORIFICE; o.a=0; o.b=1; o.cd=0.6; o.sec.type=SEC::RECT_CLOSED; o.sec.H=0.4; o.sec.B=1; o.rate=100; o.setting=0; s.links={o};
+      HS::condition t; t.what=HS::TIME; t.rel=HS::GE; t.v=50; HS::condition u; u.what=HS::TIME_OPEN; u.k=0; u.rel=HS::GT; u.v=300; s.rules={{"open",1,{t},{{0,1}},{}},{"shut",2,{u},{{0,0}},{}}}; start(s); };
+    HS s; net(s); double tf=0,tc=0; double qh=0; vector<double> st; HS r; net(r); bool same=true,ok=true; for(int k=0;k<2000;++k){ s.step(1.0); double S=s.links[0].setting; if(!tf&&S>=1) tf=s.t; if(s.t==100) qh=s.links[0].Q; if(!tc&&tf&&S<=0) tc=s.t; if(k==120){ s.get_state(st); ok=r.set_state(st); } if(k>120){ r.step(1.0); same=same&&r.links[0].Q==s.links[0].Q; } }
+    const double qe=0.6*0.2*sqrt(2*9.81*1.9);
+    CHECK(fabs(tf-150)<=1&&fabs(qh/qe-1)<0.03&&tc>=450&&tc<=453&&ok&&same,"rules: the gate is open at %.0f s (150), half open it passes %.3f m3/s (%.3f), shut at %.0f s (451), a restart is bitwise",tf,qh,qe,tc);
+    HS d; d.nodes={basin("a",0,1e7)}; d.nodes.push_back(basin("b",0,1)); d.links={pipe("p",0,1,10,0,0,0.5,0.013)}; vector<double> hr(24),we(24); for(int k=0;k<24;++k){ hr[k]=0.5+k/23.0; we[k]=2; } d.patterns={{"m",0,{1,1,1,1,1,3,1,1,1,1,1,1}},{"d",1,{1,1,1,1,1,2,1}},{"h",2,hr},{"w",3,we}};
+    HS::dryflow f; f.q=0.001; f.pat={0,1,2,3}; d.nodes[0].dry={f}; d.day0=15520; d.clock0=6*3600; d.dtmax=600; start(d);     // Friday 2012-06-29 06:00
+    double v[4]; double Vo=0; const double te[4]={18*3600.0,42*3600.0,66*3600.0,90*3600.0}; for(int k=0;k<4;++k){ while(d.t<te[k]-1) d.step(600.0); v[k]=d.Vin-Vo; Vo=d.Vin; }
+    double fr=0; for(int k=6;k<24;++k) fr+=hr[k]; const double ex[4]={0.001*3600*fr*3*2,0.001*86400*2*3,0.001*86400*2*1,0.001*86400*1};   // Friday, Saturday in June, Sunday and Monday in July
+    double e=0; for(int k=0;k<4;++k) e=fmax(e,fabs(v[k]/ex[k]-1)); CHECK(e<1e-9,"dry weather flow with patterns of month, day, hour and weekend: %.1f %.1f %.1f %.1f m3 (error %.1e)",v[0],v[1],v[2],v[3],e); }
+
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)
   { HS s; s.velocity_head=false; string e; vector<string> notes; ifstream ref("hydro_sewer_test_swmm.txt");
@@ -213,6 +267,19 @@ int main(int argc, char **argv)
         if(nd){ emax=fmax(emax,rms); if(col[k]=="S1") ds=fabs(mm[k]-mx[k]); else { dn=fmax(dn,fabs(mm[k]-mx[k])); ++kn; } } else { rl=fmax(rl,rms/qref); dl=fmax(dl,fabs(mm[k]-mx[k])/qref); ++kl; } }
       CHECK(kn>0&&kl>0&&dn<0.02&&ds<0.13&&emax<0.09&&dl<0.025&&rl<0.03,"against SWMM: peak depths of %d manholes within %.3f m, of the basin %.3f m (rms at most %.3f m), peak discharges of %d links within %.1f %% of the largest (rms %.1f %%)",kn,dn,ds,emax,kl,100*dl,100*rl);
       CHECK(fabs(s.error())<1e-7 && s.converged,"network: volume error %.1e m3 of %.0f m3",s.error(),s.Vin); } }
+
+  // 10b. hydro_sewer_control.inp against SWMM (slot method): egg-shaped pipes, pumps with levels and rules, a throttled basin, a gate
+  { HS s; s.velocity_head=false; string e; vector<string> notes; ifstream ref("hydro_sewer_control_swmm.txt");
+    if(!s.read_inp("hydro_sewer_control.inp",e,notes) || !s.ini(e) || !ref) CHECK(false,"network file or SWMM reference: %s",e.c_str());
+    else { string line; vector<string> col; vector<double> v,mx,mm; vector<vector<double>> A,B; while(getline(ref,line)){ if(line.empty()||line[0]=='#') continue; stringstream ss(line); string w;
+        if(col.empty()){ ss>>w; while(ss>>w) col.push_back(w); mx.assign(col.size(),0); mm=mx; continue; }
+        double t; ss>>t; v.assign(col.size(),0); for(auto &q:v) ss>>q; A.push_back(v); while(s.t<t-1e-6) s.step(1.0);
+        for(size_t k=0;k<col.size();++k){ int n=s.find_node(col[k]); v[k]=n>=0?s.nodes[n].eta-s.nodes[n].z:s.links[s.find_link(col[k])].Q; } B.push_back(v); }
+      double dn=0,dq=0,vol=0; int late=0,sw=0; for(size_t k=0;k<col.size();++k){ const int l=s.find_link(col[k]); double a=0,b=0,qa=0,qb=0,r=0; for(size_t j=0;j<A.size();++j){ a=fmax(a,fabs(A[j][k])); b=fmax(b,fabs(B[j][k])); qa+=A[j][k]*120; qb+=B[j][k]*120; r+=pow(A[j][k]-B[j][k],2);
+            if(l>=0&&s.links[l].type==HS::PUMP&&j>0){ bool x=(A[j][k]>1e-6)!=(A[j-1][k]>1e-6), y=(B[j][k]>1e-6)!=(B[j-1][k]>1e-6); sw+=x; late+=x!=y; } }
+          if(l<0) dn=fmax(dn,sqrt(r/A.size())); else { dq=fmax(dq,fabs(a-b)); vol=fmax(vol,fabs(qa-qb)/3209); } }
+      CHECK(notes.empty()&&dn<0.04&&dq<0.01&&vol<0.01&&sw>30&&late==0,"control network against SWMM: depths within %.3f m rms, peak discharges within %.4f m3/s, volumes within %.1f %% of the inflow, %d switchings of the pumps in the same 2 min (%d not)",dn,dq,100*vol,sw,late);
+      CHECK(fabs(s.error())<1e-7&&s.converged,"control network: volume error %.1e m3 of %.0f m3",s.error(),s.Vin); } }
 
   // 11. a city: 10000 pipes of 40 m, a tree with loops, a storm that puts part of it under pressure
   { HS s; mt19937 g(3); const int N=10000; uniform_real_distribution<double> U(0,1); vector<double> up(N+1,0.0); vector<int> par(N+1,0);
