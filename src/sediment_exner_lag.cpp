@@ -348,6 +348,8 @@ void sediment_exner::lag_refresh(lexer *p, ghostcell *pgc, sediment_fdm *s, doub
 
         if(p->S86>0)
         bend_K(p,pgc,s);
+
+        slope_rate(p,s);
     }
 
     if(p->S95==2)

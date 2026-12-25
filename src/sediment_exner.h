@@ -140,11 +140,12 @@ private:
     void spiral_lag(lexer*,ghostcell*,sediment_fdm*);
     void spiral_apply(lexer*,ghostcell*,sediment_fdm*);
     void bend_K(lexer*,ghostcell*,sediment_fdm*);
+    void slope_rate(lexer*,sediment_fdm*);
     slice4 Ie,Isp,qse,qsn,qbb,lss,lsa;
     int spiral_ini=0, susp_ini=0, lag_print=1;
     double lag_d0=0.0, lag_f0=0.0, lag_d[3]={0.0,0.0,0.0}, lag_f[3]={0.0,0.0,0.0};
-    // the largest qb/f (1/dx^2 + 1/dy^2) of the grid (rank-local): the slope flux is an explicit diffusion of the
-    // bed, timestep() keeps dtsed below its stability limit; amr_bendrate: that of the other grids
+    // the largest rate of the bed diffusion of the grid (rank-local), slope_rate(): the slope terms S 86 and S 85 1 are
+    // an explicit diffusion of the bed, timestep() keeps dtsed below its stability limit; amr_bendrate: that of the other grids
 public:
     double bend_rate = 0.0, amr_bendrate = 0.0;
 private:
@@ -179,8 +180,8 @@ private:
     
     double maxvz_k=0.0;   // multi-fraction bed: max |vz| of the single fractions (time step)
     double simtime_last=-1.0;   // flow time of the previous bed update
-    double morfac=0.0, c_U=0.0; // effective morphological factor S35*dtsed/flow time, bed celerity/flow speed
-    int cu_warned=0;    // the warning of c/U > 2 (cu_warn, once per run)
+    double morfac=0.0, c_U=0.0, c_dx=0.0; // effective morphological factor S35*dtsed/flow time, bed celerity/flow speed, bed Courant number
+    int cu_warned=0;    // the warnings of cu_warn, once per run
     void cu_warn(lexer*);
 };
 

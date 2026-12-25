@@ -183,10 +183,11 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
         pgc->gcsl_start4(p,btd,1);
 
     }
+
+    slope_rate(p,s);
 }
 
-// S 86: qb/f(theta) of the slope flux and the largest rate of its explicit diffusion (the time step); again after
-// the lags of the suspended load moved qb (lag_refresh)
+// S 86: qb/f(theta) of the slope flux; again after the lags of the suspended load moved qb (lag_refresh)
 void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
     const double d = (s->pmix!=nullptr) ? s->dk : p->S20;
@@ -199,25 +200,60 @@ void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
         bK(i,j) = (f>1.0e-10) ? s->qb(i,j)/f : 0.0;
     }
 
-    bend_rate = 0.0;
-    SEDSLICELOOP
-    {
-        double w1, w2;
-        if(p->geo_curv==1)
-        {
-        w1 = sediment_curv::width(p,1,i,j);
-        w2 = sediment_curv::width(p,2,i,j);
-        }
-        else
-        {
-        w1 = p->DXN[IP];
-        w2 = p->DYN[JP];
-        }
-        const double r = 1.0/(w1*w1) + ((p->j_dir==1 && p->gknoy>1) ? 1.0/(w2*w2) : 0.0);
-        bend_rate = MAX(bend_rate, bK(i,j)*r);
-    }
-
     pgc->gcsl_start4(p,bK,1);
+}
+
+// the largest rate of the explicit bed diffusion of the slope terms, sum of K/dx^2 (times S35/(1-n) in timestep()):
+// S 86 with K = qb/f(theta), and the slope factor of the bed load S 85 1, qb (1 - 1.3 dz/ds) (bedload_direction_f), with
+// K = 1.3 qb along the flow. Explicit diffusion is stable for dtsed S35/(1-n) K/dx^2 < 0.5 only, less with the upwind
+// bed load on top of it; the default time step (S 15 0, S 13 10 s) is beyond that on grids of centimetres (flume, 1 m/s,
+// 0.3 mm sand, qb 4e-5 m^2/s, cells of 2.5 cm: 1.3) and the bed turned into waves of two to three cells. timestep()
+// takes 0.4 for S 86 and 0.25 for S 85 1 (hence the factor 1.6 = 0.4/0.25 below); the flume case is smooth at 0.27 and
+// has waves again at 0.4.
+void sediment_exner::slope_rate(lexer *p, sediment_fdm *s)
+{
+    bend_rate = 0.0;
+
+    if(p->S86==0 && p->S85!=1)
+    return;
+
+    SEDSLICELOOP
+    if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72 && s->guard(i,j)>0.0)
+    {
+        const bool ydir = (p->j_dir==1 && p->gknoy>1);
+        const double w1 = (p->geo_curv==1) ? sediment_curv::width(p,1,i,j) : p->DXN[IP];
+        const double w2 = (p->geo_curv==1) ? sediment_curv::width(p,2,i,j) : p->DYN[JP];
+        double r = 0.0;
+
+        if(p->S86>0)
+        r += bK(i,j)*(1.0/(w1*w1) + (ydir ? 1.0/(w2*w2) : 0.0));
+
+        if(p->S85==1)
+        {
+            double u,v;
+            if(p->geo_curv==1)
+            {
+            // the direction in the frame of the i-faces
+            double nx,ny,len;
+            sediment_curv::cellvel(p,s,i,j,u,v);
+            sediment_curv::normal(p,1,i,j,nx,ny,len);
+            const double un = u*nx + v*ny;
+            v = v*nx - u*ny;
+            u = un;
+            }
+            else
+            {
+            u = 0.5*(s->P(i,j)+s->P(i-1,j));
+            v = 0.5*(s->Q(i,j)+s->Q(i,j-1));
+            }
+            const double uu = u*u + v*v;
+
+            if(uu>1.0e-20)
+            r += 1.6*1.3*fabs(s->qb(i,j))*(u*u/(w1*w1) + (ydir ? v*v/(w2*w2) : 0.0))/uu;
+        }
+
+        bend_rate = MAX(bend_rate,r);
+    }
 }
 
 // the transport direction un/|u| of a face turned to the left by delta (tan(delta) = td), ut the component

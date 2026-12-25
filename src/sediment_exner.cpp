@@ -225,6 +225,9 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
     
     m->exner_begin(p,pgc,s);
     
+    // the bed diffusion of the slope terms (time step): the sum over the fractions, bend_prep sets that of one fraction
+    double rate_sum=0.0;
+
     for(int q=0;q<m->nf;++q)
     {
         // qbe, shields parameters and grain size of fraction q
@@ -291,9 +294,12 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
         (*m->vz_k[q])(i,j) = s->vz(i,j);
         (*m->qb_k[q])(i,j) = s->qb(i,j);
         }
+
+        rate_sum += bend_rate;
     }
     
     frac_k = -1;
+    bend_rate = rate_sum;
     
     m->exner_end(p,pgc,s);
     

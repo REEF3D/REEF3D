@@ -162,8 +162,9 @@ void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
     if(p->S104>0.0 && cmax>1.0e-20 && umax>1.0e-20)
     p->dtsed = MIN(p->dtsed, p->S104*umax*dtflow/cmax);
 
-    // S 86: the slope flux -qb/f dz/dn is an explicit diffusion of the bed: dtsed <= 0.4/(S35/(1-n) max(qb/f (1/dx^2+1/dy^2)))
-    if(p->S86>0)
+    // the slope terms are an explicit diffusion of the bed (slope_rate): S 86, -qb/f dz/dn, and S 85 1, -1.3 qb dz/ds:
+    // dtsed <= 0.4/(S35/(1-n) max(K/dx^2)), K = qb/f(theta) and 1.6*1.3 qb (0.25 for S 85 1)
+    if(p->S86>0 || p->S85==1)
     {
     const double rate = pgc->globalmax(MAX(bend_rate,amr_bendrate));
     if(rate>1.0e-20)
@@ -180,13 +181,14 @@ void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
     // effective morphological factor and bed celerity / flow speed
     morfac = p->S35*p->dtsed/MAX(dtflow,1.0e-20);
     c_U = umax>1.0e-20 ? cmax*p->dtsed/(MAX(dtflow,1.0e-20)*umax) : 0.0;
+    c_dx = cdx*p->dtsed;
     cu_warn(p);
     
     maxdh=p->dtsed*maxvz;
 	
 	if(p->mpirank==0)
 	cout<<p->mpirank<<" max_vz: "<<setprecision(4)<<maxvz<<" max_dh: "<<setprecision(4)<<maxdh<<" dtsed: "<<setprecision(4)<<p->dtsed
-        <<" morph. factor: "<<setprecision(4)<<morfac<<" c/U: "<<setprecision(3)<<c_U<<endl;
+        <<" morph. factor: "<<setprecision(4)<<morfac<<" c/U: "<<setprecision(3)<<c_U<<" bed CFL: "<<c_dx<<endl;
 }
 
 double sediment_exner::ramp_dt(lexer *p)
@@ -331,8 +333,9 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
     if(p->S104>0.0 && cmax>1.0e-20 && umax>1.0e-20)
     p->dtsed = MIN(p->dtsed, p->S104*umax*dtflow/cmax);
 
-    // S 86: the slope flux -qb/f dz/dn is an explicit diffusion of the bed: dtsed <= 0.4/(S35/(1-n) max(qb/f (1/dx^2+1/dy^2)))
-    if(p->S86>0)
+    // the slope terms are an explicit diffusion of the bed (slope_rate): S 86, -qb/f dz/dn, and S 85 1, -1.3 qb dz/ds:
+    // dtsed <= 0.4/(S35/(1-n) max(K/dx^2)), K = qb/f(theta) and 1.6*1.3 qb (0.25 for S 85 1)
+    if(p->S86>0 || p->S85==1)
     {
     const double rate = pgc->globalmax(MAX(bend_rate,amr_bendrate));
     if(rate>1.0e-20)
@@ -349,13 +352,14 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
     // effective morphological factor and bed celerity / flow speed
     morfac = p->S35*p->dtsed/MAX(dtflow,1.0e-20);
     c_U = umax>1.0e-20 ? cmax*p->dtsed/(MAX(dtflow,1.0e-20)*umax) : 0.0;
+    c_dx = cdx*p->dtsed;
     cu_warn(p);
     
     maxdh=p->dtsed*maxvz;
 	
 	if(p->mpirank==0)
 	cout<<p->mpirank<<" max_vz: "<<setprecision(4)<<maxvz<<" max_dh: "<<setprecision(4)<<maxdh<<" dtsed: "<<setprecision(4)<<p->dtsed
-        <<" morph. factor: "<<setprecision(4)<<morfac<<" c/U: "<<setprecision(3)<<c_U<<endl;
+        <<" morph. factor: "<<setprecision(4)<<morfac<<" c/U: "<<setprecision(3)<<c_U<<" bed CFL: "<<c_dx<<endl;
 }
 
 // the bed celerity of the grid (rank-local maxima; Roe-type estimate across each face of two sediment cells, only where
@@ -401,15 +405,29 @@ void sediment_exner::celerity(lexer *p, sediment_fdm *s, slice *mask, double &cm
 // the morphological acceleration beyond its range: the bed moves faster than the flow (c/U > 2, c the bed celerity times
 // the morphological factor), once per run and only without the limits S 103 / S 104.  In the LFM bend (t9) MF 100 gives
 // c/U 3 - 38 and bed waves that run upstream through the inflow reach in every variant (S 95 1, S 95 2, S 64); MF 10
-// c/U 0.15.  The log only, the results stay the same.
+// c/U 0.15.  The log only, the results stay the same.  From c/U 0.2 or a bed Courant number c dtsed/dx of 0.5 on a
+// first warning: short waves of the bed grow long before c/U = 2.  In a flume of 1 m/s with 2.5 cm cells, 0.3 mm sand and
+// S 85 0 the bed was smooth with dtsed 0.5 s (c dtsed/dx 0.03) and in waves of 5 mm with 2 s and 5 s (0.1, 0.25), the flow
+// has no time to follow the bed; the default S 13 of 10 s is a morphological factor of 100 - 2000 there.
 void sediment_exner::cu_warn(lexer *p)
 {
-    if(cu_warned || c_U<=2.0 || p->S103>0.0 || p->S104>0.0)
+    if(p->S103>0.0 || p->S104>0.0)
     return;
 
+    if(cu_warned==0 && (c_U>0.2 || c_dx>0.5))
+    {
     cu_warned = 1;
+    if(p->mpirank==0)
+    cout<<"!!! sediment time step: bed celerity / flow speed c/U = "<<setprecision(3)<<c_U<<", bed Courant number = "<<c_dx
+        <<": short waves of the bed can grow; lower S 13, S 17 or S 35, or limit dtsed with S 103 (0.1) and S 104 (0.05) !!!"<<endl;
+    }
+
+    if(cu_warned<2 && c_U>2.0)
+    {
+    cu_warned = 2;
     if(p->mpirank==0)
     cout<<"!!! S 35: the bed moves faster than the flow (bed celerity x morphological factor / flow speed c/U = "
         <<setprecision(3)<<c_U<<" > 2): the morphological acceleration is beyond its range; lower S 35 or limit dtsed with "
-        <<"S 104 (e.g. 0.5) or S 103 !!!"<<endl;
+        <<"S 104 (e.g. 0.05) or S 103 !!!"<<endl;
+    }
 }
