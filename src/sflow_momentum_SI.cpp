@@ -432,6 +432,7 @@ void sflow_momentum_SI::eta_iterate(lexer *p, fdm2D* b, ghostcell* pgc)
         rhsW(i,j) = rw(i,j);
         }
 
+    b->struc->iterations = it-1;
     b->struc->add(p,pgc,etaI,ax,ay,bdiag,rhsW);
     exchange1(p,pgc,ax);
     exchange2(p,pgc,ay);

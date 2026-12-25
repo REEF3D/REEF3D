@@ -38,7 +38,8 @@ levels. The velocity head of the approach flow is not in the levels.
 weir    broad crest: free q = c 2/3 sqrt(2/3 g) h1^1.5 (c 1: 1.705 h1^1.5), h1 the head above the crest; drowned from
         h2 = 2/3 h1 on: q = c h2 sqrt(2 g (h1 - h2)); the two and their slopes meet there
 gate    opening a above the sill: the jet d = cc a, free q = d sqrt(2 g (h1 - d)), drowned q = d sqrt(2 g (h1 - y)), y the
-        depth behind the gate from the momentum balance between the jet and the tailwater. Where the depth at the gate,
+        depth behind the gate from the momentum balance between the jet and the tailwater (at the limit of drowning, where the
+        balance jumps, over two per cent of the tailwater). Where the depth at the gate,
         max(2/3 h1, h2), falls to a the water leaves the leaf: the contraction has gone to 1, the weir law goes on
         Flow over the top of the leaf: weir
 deck    bridge under pressure: q = a sqrt(2 g (h1 - max(h2,a/2))/K), a the height under the deck, K from the pier loss at
@@ -89,8 +90,10 @@ inline double gate_jet(double h1, double h2, double a, double cc)      // under 
     const double m = 2.0*d*(1.0 - d/h2);
     const double r = m*m - 2.0*m*h1 + h2*h2;
 
+        // where the jet drowns (r = 0) the balance jumps from the depth of the jet to m: over the next two per cent of h2 a
+        // steep but finite way between them
         if(r>0.0)
-        y = std::max(m + std::sqrt(r),d);
+        y = d + std::max(m + std::sqrt(r) - d,0.0)*(m>d ? std::min(r/(0.04*h2*h2),1.0) : 1.0);
     }
 
     return d*std::sqrt(2.0*g*std::max(h1-y,0.0));

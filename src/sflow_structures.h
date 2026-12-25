@@ -95,8 +95,9 @@ the eta system, linearised around the last iterate,
     q = q* + G1 (z1 - z1*) - G2 (z2 - z2*),
 the common part min(G1,G2) as the coefficient of the face, the rest on the diagonal of its own cell. The system is solved
 again until q agrees with the law at the new levels. No limit on the time step, both cells see the same q: the volume is
-exact. A bridge below its low chord is an open face with the pier loss as additional friction of the face and of its two
-cells; above it the law of the deck takes over.
+exact. Where a law is steep (a gate about to drown) Newton steps can jump between its two sides: from the 5th iterate on
+the slopes are at least the secant slope between the iterates. A bridge below its low chord is an open face with the pier
+loss as additional friction of the face and of its two cells; above it the law of the deck takes over.
 Culverts and pumps connect two places: the discharge is a source in one and a sink in the other, found in the same
 iteration with the measured response of the two levels to it (secant).
 Momentum: over a line the water keeps the velocity of the cell it comes from; through culverts and pumps it has none
@@ -186,6 +187,7 @@ private:
         bool own, open;                         // counted by this rank; an open bridge
         double sg;                              // the sign of the side of the line of cell 1
         double q, G1, G2, e1, e2, qn;           // linearisation (per metre of face), discharge
+        double S = 0.0;                         // the largest secant slope of the step (add)
     };
 
     void read(lexer*, fdm2D*, ghostcell*);

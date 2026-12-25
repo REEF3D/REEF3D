@@ -636,8 +636,11 @@ void sflow_structures::derivatives(const face &f, double z1, double z2, double &
 {
     const double e = 1.0e-4;
     q = law(f,z1,z2);
-    G1 = max((law(f,z1+e,z2) - q)/e,0.0);
-    G2 = max((q - law(f,z1,z2+e))/e,0.0);
+    // no slope at a level on the bed of the face: with it the row of a dry cell there is coupled to nothing but its own film,
+    // and the wetting and drying iteration turned it on and off at round-off until its limit of 20
+    const double b = f.bed + 1.0e-9;
+    G1 = z1>b ? max((law(f,z1+e,z2) - q)/e,0.0) : 0.0;
+    G2 = z2>b ? max((q - law(f,z1,z2+e))/e,0.0) : 0.0;
 }
 
 double sflow_structures::point_law(const structure &s, double z1, double z2) const
@@ -661,12 +664,25 @@ void sflow_structures::add(lexer *p, ghostcell *pgc, slice &eta, slice &ax, slic
     if(!f.open)
     {
         const int a2 = f.dir==1 ? f.i+1 : f.i, c2 = f.dir==2 ? f.j+1 : f.j;
+        const double q0 = f.q, z1 = f.e1, z2 = f.e2;
         f.e1 = eta(f.i,f.j);
         f.e2 = eta(a2,c2);
         derivatives(f,f.e1+wd,f.e2+wd,f.q,f.G1,f.G2);
         f.q *= f.w;
         f.G1 *= f.w;
         f.G2 *= f.w;
+
+        // the iterates jump between two sides of the law: not less than the secant slope between them
+        if(iterations<=0)
+        f.S = 0.0;
+
+        if(iterations>=4)
+        {
+        const double de = fabs(f.e1-z1) + fabs(f.e2-z2);
+        f.S = max(f.S,de>1.0e-6 ? min(fabs(f.q-q0)/de,1.0e3) : 0.0);
+        f.G1 = max(f.G1,f.S);
+        f.G2 = max(f.G2,f.S);
+        }
 
         const double Gs = min(f.G1,f.G2), g1 = f.G1-Gs, g2 = f.G2-Gs;
         const double c = f.q - Gs*(f.e1 - f.e2);
