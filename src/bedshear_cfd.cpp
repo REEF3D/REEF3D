@@ -222,6 +222,71 @@ double bedshear::waterdepth(lexer *p, fdm *a, sediment_fdm *s)
     return p->ZP[p->knoz-1+marge] - s->bedzh(i,j);
 }
 
+/*--------------------------------------------------------------------
+S 99 z_k: k at the height z_k [m] above the bed level of column (i,j), for the k term of S 16 10 and 11
+
+  The wall law of k-omega (komega_bc) produces k in the first cell from the mean velocity next to the wall.
+  Where the flow separates and reattaches (behind a weir, a sill, a step) that velocity is small, and k of the
+  first cell stays low, while the turbulence of the shear layer above reaches the bed and moves the grains
+  (submerged weir, Zhang et al. 2021: the scour starts where the shear layer reattaches). k a few grain
+  diameters above the bed takes in this turbulence; on a flat bed in equilibrium it is close to the k of the
+  first cell, so the log law decides as before. Linear between the cell centres of the column, at most half way
+  to a solid body or the free surface above.
+--------------------------------------------------------------------*/
+static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double zbed, double zk)
+{
+    if(pt==nullptr)
+    return 0.0;
+    
+    int kb = MAX(0,MIN(p->knoz-1, p->posc_k(zbed)));
+    int k0 = -1;
+    
+    // first fluid cell centre above the bed level
+    for(int k=kb;k<p->knoz;++k)
+    if(a->topo(i,j,k)>0.0 && a->phi(i,j,k)>=0.0 && !(p->solidread>0 && a->solid(i,j,k)<0.0))
+    {
+    k0=k;
+    break;
+    }
+    
+    if(k0<0)
+    return 0.0;
+    
+    double zref = zbed + zk;
+    
+    // top of the fluid column: solid body or free surface, at most half way
+    for(int kk=k0+1; kk<p->knoz; ++kk)
+    {
+        double ztop = 1.0e20;
+        
+        if(p->solidread>0 && a->solid(i,j,kk)<0.0)
+        ztop = p->ZP[kk+increment::marge] + a->solid(i,j,kk);
+        
+        if(a->phi(i,j,kk)<0.0)
+        ztop = MIN(ztop, p->ZP[kk+increment::marge] + a->phi(i,j,kk));
+        
+        if(ztop<1.0e19)
+        {
+        zref = MIN(zref, zbed + 0.5*(ztop - zbed));
+        break;
+        }
+    }
+    
+    if(zref<=p->ZP[k0+increment::marge])
+    return MAX(pt->kinval(i,j,k0),0.0);
+    
+    int kr = k0;
+    while(kr+1<p->knoz && p->ZP[kr+1+increment::marge]<=zref)
+    ++kr;
+    
+    if(kr+1>=p->knoz)
+    return MAX(pt->kinval(i,j,kr),0.0);
+    
+    double f = (zref - p->ZP[kr+increment::marge])/(p->ZP[kr+1+increment::marge] - p->ZP[kr+increment::marge]);
+    
+    return MAX((1.0-f)*pt->kinval(i,j,kr) + f*pt->kinval(i,j,kr+1), 0.0);
+}
+
 // CFD
 void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
 {
@@ -476,9 +541,27 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
         double tx=0.0, ty=0.0, hc=0.0;
         bool rest=false;
         
+        // S 99 z_k > 0: the k term with k at z_k above the bed level, the log law as before
+        if(p->S99>0.0)
+        {
+            bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,0,density,tx,ty,hc,rest);
+            
+            double tau_log = sqrt(tx*tx + ty*ty);
+            double kz = rest ? 0.0 : kin_height(p,a,pturb,i,j,s->bedzh(i,j),p->S99);
+            
+            tau_eff = p->S16==11 ? sqrt(tau_log*0.3*density*kz) : MAX(tau_log, 0.3*density*kz);
+            
+            // no turbulence model: the log law
+            if(pturb==nullptr || kz<=0.0)
+            tau_eff = tau_log;
+        }
+        
+        if(p->S99<=0.0)
+        {
         bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty,hc,rest);
         
         tau_eff = sqrt(tx*tx + ty*ty);
+        }
     }
     
     // tau_i for Ti: grain roughness, log law at the height of the velocity sample
