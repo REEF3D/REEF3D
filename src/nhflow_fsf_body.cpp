@@ -54,7 +54,7 @@ Author: Hans Bihs
 //               never changed), 1 for a top cell half a forcing width inside. The ramp keeps the level continuous
 //               when the hull moves across a column. The columns with 0 < Hb < 1 are the transition columns
 //               at the waterline of the hull: their change is the upper bound of the change of real water.
-//               X 15 11: no transition columns, Hb = 1 where the top cell is all body, else 0.
+//               X 15 11: no transition columns, Hb = 1 where more than half of the top cell is body, else 0.
 //   solve       SOR over the list of footprint columns, warm started (columns entering the footprint start
 //               from their current level), finite volume Laplacian (non-uniform grids), the SOR factor from
 //               the footprint size. Without a footprint on more than one rank the sweeps run without
@@ -175,10 +175,17 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
 
             // ramp over half the forcing width: the first column inside the hull is (nearly) fully treated,
             // also where the top cell centre is less than a forcing width above the keel
-            // X 15 11: only the columns whose top cell is all body (from half a cell inside the hull, or a closed link).
-            // A column that the hull covers in part has water at its surface, with the level of the continuity over its
-            // open part (nhflow_bodyflux::level_rate): no ramp, which took water from the weather side of the hull and
-            // gave it back all around it (through a wall down to the bed 23 % of the wave height got to the lee side)
+            // X 15 11: the columns whose top cell is body for more than half (open part < 1/2). There the direct forcing
+            // holds the velocity of the cell to that of the hull (tau = 2 kap - 1), the level goes with it and is that of
+            // the surrounding water. A column with an open part of 1/2 and more has water that moves freely, with the
+            // level of the continuity over its open part (nhflow_bodyflux::level_rate): no ramp, which took water from the
+            // weather side of the hull and gave it back all around it (through a wall down to the bed 23 % of the wave
+            // height got to the lee side).
+            // With the level of the continuity in all columns but the closed ones nothing brought the level of a column with
+            // held velocity back: beside the stern of a barge in a lock chamber it fell to 0.5 m below the water around it,
+            // jets of 4 m/s formed and the run blew up after 30 s, at N 47 0.3 as at 0.75. The waves at a hull gain as well:
+            // a box in waves of 7 s, open part of the cut cells 0.07 / 0.17 / 0.33: 0.71 / 0.81 / 0.84 of the wave height
+            // reflected before, now 0.88 / 0.87 / 0.86 (0.88 for 1/2, unchanged).
             const bool x11 = p->X15==11;
             // the cell size along the normal of the hull side: with the mean of DXN and DYN the columns along the sides
             // of a long ship on cells of dx >> dy, inside the hull with their whole width, were ramp columns
@@ -187,7 +194,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
             
             k = p->knoz-1;
 
-            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && d->MBZ[IJK]<=nhflow_bodyflux::bopen))
+            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && d->MBZ[IJK]<0.5))
             Hb(i,j) = 1.0;
             
             else if(x11)
