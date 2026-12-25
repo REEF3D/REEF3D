@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"nhflow_thinbody.h"
 #include"lexer.h"
 #include"output_folder.h"
@@ -31,7 +31,7 @@ Author: Hans Bihs
 #include<iomanip>
 #include<cstdio>
 
-void net_membrane::print_timeseries(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::print_timeseries(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     double ein=0.0, ain=0.0, eout=0.0, aout=0.0, umax=0.0, vol=0.0;
 
@@ -118,7 +118,7 @@ void net_membrane::print_timeseries(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
-bool net_membrane::print_now(lexer *p)
+bool coral_membrane::print_now(lexer *p)
 {
     // membrane.dat 'print dt': own interval, 'print 0': off; default: NHFLOW print control (P 30 or P 20)
     if(prm.printdt==0.0)
@@ -148,7 +148,7 @@ bool net_membrane::print_now(lexer *p)
     return flag;
 }
 
-void net_membrane::print_vtp(lexer *p)
+void coral_membrane::print_vtp(lexer *p)
 {
     // binary vtp of the membrane: node velocity, displacement and load per area, panel pressure jump, load,
     // membrane tension and tag; a pvd collection lists the files with their times

@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -60,7 +60,7 @@ Architect: Hans Bihs
 // (2 % of the smallest cell size) beyond the membrane; a node whose two cells lie on the other side (a fold thinner than
 // a cell) takes their side.
 
-void net_membrane::link_ini(lexer *p)
+void coral_membrane::link_ini(lexer *p)
 {
     // edge -> triangles (the topology of the mesh does not change)
     etri_.assign(edge_.size(),{-1,-1});
@@ -85,7 +85,7 @@ void net_membrane::link_ini(lexer *p)
     pseudonormals();
 }
 
-void net_membrane::pseudonormals()
+void coral_membrane::pseudonormals()
 {
     vpn_.assign(x_.size(),Eigen::Vector3d::Zero());
     epn_.assign(edge_.size(),Eigen::Vector3d::Zero());
@@ -115,12 +115,12 @@ void net_membrane::pseudonormals()
     v.normalize();
 }
 
-int net_membrane::side_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
+int coral_membrane::side_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
 {
     return sdist_of(P,t,u,v,w)>=0.0 ? 1 : -1;
 }
 
-double net_membrane::sdist_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
+double coral_membrane::sdist_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
 {
     // closest point u a + v b + w c on triangle t; signed distance along the normal of the feature it lies on
     const Eigen::Vector3d C = u*x_[tri_[t][0]] + v*x_[tri_[t][1]] + w*x_[tri_[t][2]];
@@ -138,12 +138,12 @@ double net_membrane::sdist_of(const Eigen::Vector3d &P, int t, double u, double 
     return (P-C).dot(N);
 }
 
-int net_membrane::side_near(const Eigen::Vector3d &P, const cellentry &e) const
+int coral_membrane::side_near(const Eigen::Vector3d &P, const cellentry &e) const
 {
     return sdist_near(P,e)>=0.0 ? 1 : -1;
 }
 
-double net_membrane::sdist_near(const Eigen::Vector3d &P, const cellentry &e) const
+double coral_membrane::sdist_near(const Eigen::Vector3d &P, const cellentry &e) const
 {
     // a point next to a layer cell (its nodes): closest among the triangles closest to the cell
     double dbest=1.0e20, ub=1.0, vb=0.0, wb=0.0, u, v, w;
@@ -168,7 +168,7 @@ double net_membrane::sdist_near(const Eigen::Vector3d &P, const cellentry &e) co
     return sdist_of(P,tb,ub,vb,wb);
 }
 
-void net_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
+void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
 {
     if(moving())
     pseudonormals();
@@ -381,7 +381,7 @@ void net_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
     }
 }
 
-void net_membrane::link_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
+void coral_membrane::link_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
                               const function<void(int,const double*,const Eigen::Vector3d&)> &add)
 {
     // sharp mode: total pressure jump across the blocked links, no layer forcing

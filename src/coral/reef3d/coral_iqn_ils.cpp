@@ -17,20 +17,20 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"iqn_ils.h"
+#include"coral/reef3d/coral_iqn_ils.h"
 #include<algorithm>
 #include<cmath>
 
-iqn_ils::iqn_ils(int slots, double omega, int reuse, int maxcols, double eps, bool imvj) : hist_(std::max(1,slots)), slot_(0),
+coral_iqn_ils::coral_iqn_ils(int slots, double omega, int reuse, int maxcols, double eps, bool imvj) : hist_(std::max(1,slots)), slot_(0),
                  omega_(omega), eps_(eps), reuse_(std::max(0,reuse)), maxcols_(std::max(1,maxcols)), ncols_(0), imvj_(imvj),
                  M_(std::max(1,slots)), mset_(std::max(1,slots),0)
 {
 }
 
-int iqn_ils::qr(const std::vector<Eigen::VectorXd> &Vc, int n, Eigen::MatrixXd &Q, Eigen::MatrixXd &R, std::vector<int> &acc) const
+int coral_iqn_ils::qr(const std::vector<Eigen::VectorXd> &Vc, int n, Eigen::MatrixXd &Q, Eigen::MatrixXd &R, std::vector<int> &acc) const
 {
     // QR of the columns by modified Gram-Schmidt; a column that is (nearly) a combination of the newer ones is dropped
     Q.resize(n,Vc.size());
@@ -68,7 +68,7 @@ int iqn_ils::qr(const std::vector<Eigen::VectorXd> &Vc, int n, Eigen::MatrixXd &
     return acc.size();
 }
 
-void iqn_ils::begin(int slot)
+void coral_iqn_ils::begin(int slot)
 {
     slot_ = std::min(std::max(0,slot), (int)hist_.size()-1);
     xt_.clear();
@@ -77,7 +77,7 @@ void iqn_ils::begin(int slot)
     ncols_ = 0;
 }
 
-Eigen::VectorXd iqn_ils::next(const Eigen::VectorXd &x, const Eigen::VectorXd &xt)
+Eigen::VectorXd coral_iqn_ils::next(const Eigen::VectorXd &x, const Eigen::VectorXd &xt)
 {
     if(imvj_)
     return next_imvj(x,xt);
@@ -154,7 +154,7 @@ Eigen::VectorXd iqn_ils::next(const Eigen::VectorXd &x, const Eigen::VectorXd &x
     return xn;
 }
 
-void iqn_ils::restart()
+void coral_iqn_ils::restart()
 {
     // the model failed (residual growing): forget the columns of earlier sequences of this slot, keep the ones of
     // the current sequence (plain relaxation diverges for a strong added-mass effect)
@@ -170,7 +170,7 @@ void iqn_ils::restart()
     }
 }
 
-void iqn_ils::end()
+void coral_iqn_ils::end()
 {
     if(imvj_)
     {
@@ -202,7 +202,7 @@ void iqn_ils::end()
     r_.clear();
 }
 
-Eigen::VectorXd iqn_ils::next_imvj(const Eigen::VectorXd &x, const Eigen::VectorXd &xt)
+Eigen::VectorXd coral_iqn_ils::next_imvj(const Eigen::VectorXd &x, const Eigen::VectorXd &xt)
 {
     const int n = (int)x.size();
     
@@ -251,7 +251,7 @@ Eigen::VectorXd iqn_ils::next_imvj(const Eigen::VectorXd &x, const Eigen::Vector
     return xt - Mr;
 }
 
-void iqn_ils::end_imvj()
+void coral_iqn_ils::end_imvj()
 {
     // M_prev <- M_prev + (W - Z)(V^T V)^-1 V^T with the columns of the finished sequence
     const int k = (int)r_.size()-1;

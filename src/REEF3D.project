@@ -1065,6 +1065,9 @@
         <VirtualDirectory Name="REEF3D">
           <File Name="coral/reef3d/README.md"/>
           <File Name="coral/reef3d/coral_fluid_sampler.h"/>
+          <File Name="coral/reef3d/coral_iqn_ils.h"/>
+          <File Name="coral/reef3d/coral_membrane.h"/>
+          <File Name="coral/reef3d/coral_membranes.h"/>
           <File Name="coral/reef3d/coral_cages.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
           <File Name="coral/reef3d/coral_fem_link.h"/>
@@ -1300,8 +1303,6 @@
         <VirtualDirectory Name="Membrane">
           <File Name="nhflow_membrane_beta.h"/>
           <File Name="nhflow_thinbody.h"/>
-          <File Name="net_membrane.h"/>
-          <File Name="iqn_ils.h"/>
         </VirtualDirectory>
         <File Name="6DOF_output_dir.h"/>
         <File Name="fnpf_6DOF.h"/>
@@ -2877,6 +2878,14 @@
         <VirtualDirectory Name="Post"/>
         <VirtualDirectory Name="REEF3D">
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
+          <File Name="coral/reef3d/coral_iqn_ils.cpp"/>
+          <File Name="coral/reef3d/coral_membrane.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_collar.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_coupling.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_link.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_print.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_structure.cpp"/>
+          <File Name="coral/reef3d/coral_membranes.cpp"/>
           <File Name="coral/reef3d/coral_cages.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_cfd.cpp"/>
@@ -3236,13 +3245,6 @@
           </VirtualDirectory>
         </VirtualDirectory>
         <VirtualDirectory Name="Membrane">
-          <File Name="net_membrane.cpp"/>
-          <File Name="net_membrane_structure.cpp"/>
-          <File Name="net_membrane_print.cpp"/>
-          <File Name="net_membrane_coupling.cpp"/>
-          <File Name="net_membrane_collar.cpp"/>
-          <File Name="net_membrane_link.cpp"/>
-          <File Name="iqn_ils.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Interface FNPF">
           <File Name="fnpf_6DOF.cpp"/>
@@ -3250,7 +3252,6 @@
           <File Name="fnpf_6DOF_external.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Net Interface">
-          <File Name="net_interface_membrane_nhflow.cpp"/>
           <File Name="fish_forcing.cpp"/>
           <File Name="net_interface.cpp"/>
         </VirtualDirectory>

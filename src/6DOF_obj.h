@@ -58,6 +58,7 @@ class ghostcell;
 class reinidisc;
 class coral_sixdof_mooring;
 class net_interface;
+class coral_membranes;
 class sixdof_motionext;
 class sixdof_deform;
 class sixdof_brain;
@@ -248,6 +249,7 @@ protected:
     const double epsi; 
     
     net_interface *pnetinter;
+    coral_membranes *pmembranes = nullptr;   // impermeable membranes (X 330)
     
     int reiniter;
     

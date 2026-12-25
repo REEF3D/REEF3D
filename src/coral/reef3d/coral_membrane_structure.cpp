@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include<map>
@@ -37,7 +37,7 @@ Author: Hans Bihs
 //             1 % stiffness in compression (wrinkling fabric); dampers c_e = 2 zeta sqrt(k_e m_e)
 //   attached  the nodes at the top edge (or above 'attach z') follow the floating body; without floating
 //             body they stay in place
-//   fluid     node loads of the porous jump (net_membrane::reaction_nhflow)
+//   fluid     node loads of the porous jump (coral_membrane::reaction_nhflow)
 //
 // Coupling. The fluid of the smeared layer is tied to the membrane velocity by the resistance K = R/(1.5 delta),
 // i.e. per node the load responds to the membrane velocity as a damper C = rho sum_T A_T/3 (R_n n n^T +
@@ -65,7 +65,7 @@ Author: Hans Bihs
 // The fluid sees the step-averaged node velocity (x^{n+1} - x^n)/dt.
 // 2D: the nodes on both sides of the single cell row move together, without motion in y.
 
-void net_membrane::ini_structure(lexer *p, ghostcell *pgc)
+void coral_membrane::ini_structure(lexer *p, ghostcell *pgc)
 {
     const size_t nn = x_.size();
     const double rho = p->W1;
@@ -183,7 +183,7 @@ void net_membrane::ini_structure(lexer *p, ghostcell *pgc)
     if(x_[q](2) >= zatt - 1.0e-3*lmin)
     att_[q] = 1;
     
-    // flexible collar: the top edge nodes are free and carry the collar (net_membrane_collar.cpp)
+    // flexible collar: the top edge nodes are free and carry the collar (coral_membrane_collar.cpp)
     ini_collar(p);
     
     // groups: in 2D the two nodes across the cell row
@@ -309,17 +309,17 @@ void net_membrane::ini_structure(lexer *p, ghostcell *pgc)
     }
 }
 
-Eigen::Vector3d net_membrane::attached_position(int q) const
+Eigen::Vector3d coral_membrane::attached_position(int q) const
 {
     return body_ ? Eigen::Vector3d(cb_ + Rb_*rb_[q]) : x0_[q];
 }
 
-Eigen::Vector3d net_membrane::body_velocity(const Eigen::Vector3d &x) const
+Eigen::Vector3d coral_membrane::body_velocity(const Eigen::Vector3d &x) const
 {
     return body_ ? Eigen::Vector3d(vb_ + wb_.cross(x - cb_)) : Eigen::Vector3d::Zero();
 }
 
-void net_membrane::attach_body(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
+void coral_membrane::attach_body(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
 {
     // node positions in the body frame at the start
     rb_.resize(x0_.size());
@@ -380,7 +380,7 @@ void net_membrane::attach_body(lexer *p, const Eigen::Vector3d &c, const Eigen::
     Iab_(1,2) = Iab_(2,1) = -M*d(1)*d(2);
 }
 
-Eigen::Matrix3d net_membrane::body_addedinertia(lexer *p) const
+Eigen::Matrix3d coral_membrane::body_addedinertia(lexer *p) const
 {
     // rigid bag: added inertia of the stabilised coupling for the rotations, world frame (see body_addedmass); scaled
     // with bodyaddedmass when that is given
@@ -398,7 +398,7 @@ Eigen::Matrix3d net_membrane::body_addedinertia(lexer *p) const
     return f*Rb_*Iab_*Rb_.transpose();
 }
 
-void net_membrane::set_body(const Eigen::Vector3d &c, const Eigen::Matrix3d &R, const Eigen::Vector3d &v, const Eigen::Vector3d &w)
+void coral_membrane::set_body(const Eigen::Vector3d &c, const Eigen::Matrix3d &R, const Eigen::Vector3d &v, const Eigen::Vector3d &w)
 {
     cb_ = c;
     Rb_ = R;
@@ -406,7 +406,7 @@ void net_membrane::set_body(const Eigen::Vector3d &c, const Eigen::Matrix3d &R, 
     wb_ = w;
 }
 
-void net_membrane::internal_forces(lexer *p, const vector<Eigen::Vector3d> &x, const vector<Eigen::Vector3d> &v, vector<Eigen::Vector3d> &F) const
+void coral_membrane::internal_forces(lexer *p, const vector<Eigen::Vector3d> &x, const vector<Eigen::Vector3d> &v, vector<Eigen::Vector3d> &F) const
 {
     for(auto &f : F)
     f.setZero();
@@ -450,7 +450,7 @@ void net_membrane::internal_forces(lexer *p, const vector<Eigen::Vector3d> &x, c
     }
 }
 
-void net_membrane::external_forces(lexer *p, vector<Eigen::Vector3d> &F) const
+void coral_membrane::external_forces(lexer *p, vector<Eigen::Vector3d> &F) const
 {
     // fluid load, weight (buoyancy below the still water level), sinker
     const double g = fabs(p->W22);
@@ -465,7 +465,7 @@ void net_membrane::external_forces(lexer *p, vector<Eigen::Vector3d> &F) const
     }
 }
 
-void net_membrane::advance_structure(lexer *p, double dt)
+void coral_membrane::advance_structure(lexer *p, double dt)
 {
     if(dt<=0.0 || gm_.empty())
     return;
@@ -550,14 +550,14 @@ struct structure_factor
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double> > solver;
 };
 
-void net_membrane::free_factor()
+void coral_membrane::free_factor()
 {
     delete sfac_;
     sfac_ = nullptr;
     sfac_ok_ = false;
 }
 
-void net_membrane::structure_solve(lexer *p, double dt, int nsub, const vector<Eigen::Matrix3d> &Cq, const vector<Eigen::Vector3d> &vseen,
+void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector<Eigen::Matrix3d> &Cq, const vector<Eigen::Vector3d> &vseen,
                                    const vector<Eigen::Vector3d> &xa0, const vector<Eigen::Vector3d> &xa1, bool reuse)
 {
     // reuse (single step only): the matrix depends on the base geometry, dt and Cq, not on the loads or vseen; it is
@@ -778,7 +778,7 @@ void net_membrane::structure_solve(lexer *p, double dt, int nsub, const vector<E
     }
 }
 
-void net_membrane::update_body_load(lexer *p)
+void coral_membrane::update_body_load(lexer *p)
 {
     // load of the membrane on the floating body: the rigid membrane passes its whole load (fluid and
     // weight), the flexible one the forces on its attached nodes (edge forces and weight here, at the membrane
@@ -809,7 +809,7 @@ void net_membrane::update_body_load(lexer *p)
     }
 }
 
-void net_membrane::update_body_fluid_load(lexer *p)
+void coral_membrane::update_body_fluid_load(lexer *p)
 {
     // flexible membrane: fluid load on the attached nodes of this stage. The porous jump ties the fluid at the
     // attached edge to the body velocity in every stage; the fluid passes that push on to the hull as pressure
@@ -831,7 +831,7 @@ void net_membrane::update_body_fluid_load(lexer *p)
     }
 }
 
-void net_membrane::body_load(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R, double &X, double &Y, double &Z, double &K, double &M, double &N) const
+void coral_membrane::body_load(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R, double &X, double &Y, double &Z, double &K, double &M, double &N) const
 {
     // load on the body at position c, orientation R. The flexible membrane is advanced once per time step; within
     // the step its load responds to the body motion q = (c - c^n, theta) through the impedance of the attached
@@ -864,7 +864,7 @@ void net_membrane::body_load(lexer *p, const Eigen::Vector3d &c, const Eigen::Ma
     N = Mc(2);
 }
 
-void net_membrane::attach_response(lexer *p, double dt, const vector<Eigen::Matrix3d> *Cext)
+void coral_membrane::attach_response(lexer *p, double dt, const vector<Eigen::Matrix3d> *Cext)
 {
     // Impedance of the flexible membrane at its attached edge: response of the load on the body to a body motion
     // over the next time step, from the same linearised backward-Euler system as advance_structure (one step dt,
@@ -1057,7 +1057,7 @@ void net_membrane::attach_response(lexer *p, double dt, const vector<Eigen::Matr
     }
 }
 
-double net_membrane::body_addedmass(lexer *p) const
+double coral_membrane::body_addedmass(lexer *p) const
 {
     // added mass for the stabilised coupling to the floating body: 2 rho V_bag, the water of the bag below the still
     // water level. It moves with a rigid bag; a flexible bag carried along by its top edge passes its inertia to the

@@ -17,15 +17,15 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"slice.h"
-#include"iqn_ils.h"
+#include"coral/reef3d/coral_iqn_ils.h"
 #include<mpi.h>
 #include<sys/stat.h>
 #include<fstream>
@@ -34,19 +34,19 @@ Author: Hans Bihs
 #include<algorithm>
 #include<cmath>
 
-net_membrane::net_membrane(int num, const membrane_param &mp) : nMem(num), prm(mp), Afloor(0.0),
+coral_membrane::coral_membrane(int num, const coral_membrane_param &mp) : nMem(num), prm(mp), Afloor(0.0),
                            delta(0.0), Kn(0.0), Kt(0.0), Fx(0.0), Fy(0.0), Fz(0.0), Fzfloor(0.0), Qleak(0.0), urelmax(0.0), dh(0.0), etaref(0.0),
                            printtime(0.0), printcount(0), outdir("./REEF3D_NHFLOW_Membrane"), vtpdir("./REEF3D_NHFLOW_Membrane_VTP")
 {
 }
 
-net_membrane::~net_membrane()
+coral_membrane::~coral_membrane()
 {
     delete pqn_;
     free_factor();
 }
 
-void net_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     if(p->A520!=1 && p->A520!=2)
     {
@@ -304,7 +304,7 @@ void net_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // geometry
 // ---------------------------------------------------------------------------------------------
 
-void net_membrane::mesh(lexer *p)
+void coral_membrane::mesh(lexer *p)
 {
     x_.clear();
     tri_.clear();
@@ -383,7 +383,7 @@ void net_membrane::mesh(lexer *p)
     }
 }
 
-void net_membrane::add_panel(const Eigen::Vector3d &o, const Eigen::Vector3d &a, const Eigen::Vector3d &b, int na, int nb,
+void coral_membrane::add_panel(const Eigen::Vector3d &o, const Eigen::Vector3d &a, const Eigen::Vector3d &b, int na, int nb,
                              const Eigen::Vector3d &nout, int tag)
 {
     const int n0 = x_.size();
@@ -405,7 +405,7 @@ void net_membrane::add_panel(const Eigen::Vector3d &o, const Eigen::Vector3d &a,
     }
 }
 
-void net_membrane::add_cylinder_wall(int nt, int nz, double z0)
+void coral_membrane::add_cylinder_wall(int nt, int nz, double z0)
 {
     const int n0 = x_.size();
 
@@ -432,7 +432,7 @@ void net_membrane::add_cylinder_wall(int nt, int nz, double z0)
     }
 }
 
-void net_membrane::add_disk(int nt, int nr, double z0, double z1)
+void coral_membrane::add_disk(int nt, int nr, double z0, double z1)
 {
     // floor disk, flat (z0 = z1) or a cone from the tip z0 at the centre to the rim z1; the outward normal points down
     const Eigen::Vector3d nout(0.0,0.0,-1.0);
@@ -468,7 +468,7 @@ void net_membrane::add_disk(int nt, int nr, double z0, double z1)
     }
 }
 
-void net_membrane::add_tri(int a, int b, int c, const Eigen::Vector3d &nout, int tag)
+void coral_membrane::add_tri(int a, int b, int c, const Eigen::Vector3d &nout, int tag)
 {
     Eigen::Vector3d n = (x_[b]-x_[a]).cross(x_[c]-x_[a]);
     const double A2 = n.norm();
@@ -492,7 +492,7 @@ void net_membrane::add_tri(int a, int b, int c, const Eigen::Vector3d &nout, int
     ttag_.push_back(tag);
 }
 
-void net_membrane::merge_nodes()
+void coral_membrane::merge_nodes()
 {
     // the panels are meshed separately: merge coincident nodes along the edges, so the structure is connected
     double lmin=1.0e20;
@@ -537,7 +537,7 @@ void net_membrane::merge_nodes()
     t[q] = newid[t[q]];
 }
 
-void net_membrane::update_geometry()
+void coral_membrane::update_geometry()
 {
     // normals, centroids and areas of the (moved) triangles; the vertex order keeps the outward orientation
     for(size_t t=0; t<tri_.size(); ++t)
@@ -559,7 +559,7 @@ void net_membrane::update_geometry()
     }
 }
 
-bool net_membrane::inside_footprint(double xp, double yp, double margin) const
+bool coral_membrane::inside_footprint(double xp, double yp, double margin) const
 {
     xp -= offx_;
     yp -= offy_;
@@ -580,7 +580,7 @@ bool net_membrane::inside_footprint(double xp, double yp, double margin) const
     return r < prm.R - margin;
 }
 
-bool net_membrane::outside_footprint(double xp, double yp, double margin) const
+bool coral_membrane::outside_footprint(double xp, double yp, double margin) const
 {
     xp -= offx_;
     yp -= offy_;
@@ -601,7 +601,7 @@ bool net_membrane::outside_footprint(double xp, double yp, double margin) const
     return r > prm.R + margin;
 }
 
-void net_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // pump: lower the free surface in the interior of the bag (more than 2 delta from the wall) at a constant
     // volume rate dV/drain until the missing water is out; the momentum of the columns is kept (U, V, W unchanged)
@@ -648,7 +648,7 @@ void net_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->start4V(p,d->WH,16);
 }
 
-void net_membrane::fill_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::fill_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // sharp mode: the water in the bag starts at rest (a potential-flow start, I 11 1, passes through the bag; the
     // blocked walls would trap that flow inside)
@@ -689,7 +689,7 @@ void net_membrane::fill_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // cell map: cells within delta of the triangulation
 // ---------------------------------------------------------------------------------------------
 
-Eigen::Vector3d net_membrane::closest_point(const Eigen::Vector3d &P, const Eigen::Vector3d &a, const Eigen::Vector3d &b,
+Eigen::Vector3d coral_membrane::closest_point(const Eigen::Vector3d &P, const Eigen::Vector3d &a, const Eigen::Vector3d &b,
                                             const Eigen::Vector3d &c, double &u, double &v, double &w)
 {
     // closest point on triangle abc to P, barycentric weights (u,v,w) for (a,b,c); Ericson, RTCD 5.1.5
@@ -736,7 +736,7 @@ Eigen::Vector3d net_membrane::closest_point(const Eigen::Vector3d &P, const Eige
     return a + ab*v + ac*w;
 }
 
-double net_membrane::indicator(double dist) const
+double coral_membrane::indicator(double dist) const
 {
     // plateau of full resistance for dist < delta/2, cosine taper to zero at dist = delta.
     // With a uniform resistance across most of the layer the pressure (and free surface) drop over
@@ -755,17 +755,17 @@ double net_membrane::indicator(double dist) const
     return 0.5*(1.0 + cos(PI*(dist-h)/h));
 }
 
-Eigen::Vector3d net_membrane::membrane_vel(int t, double w0, double w1, double w2) const
+Eigen::Vector3d coral_membrane::membrane_vel(int t, double w0, double w1, double w2) const
 {
     return w0*xdot_[tri_[t][0]] + w1*xdot_[tri_[t][1]] + w2*xdot_[tri_[t][2]];
 }
 
-Eigen::Vector3d net_membrane::membrane_vel(const vector<Eigen::Vector3d> &v, int t, const double *w) const
+Eigen::Vector3d coral_membrane::membrane_vel(const vector<Eigen::Vector3d> &v, int t, const double *w) const
 {
     return w[0]*v[tri_[t][0]] + w[1]*v[tri_[t][1]] + w[2]*v[tri_[t][2]];
 }
 
-void net_membrane::layer_matrix(const cellentry &e, const vector<Eigen::Vector3d> &v, Eigen::Matrix3d &A, Eigen::Vector3d &b) const
+void coral_membrane::layer_matrix(const cellentry &e, const vector<Eigen::Vector3d> &v, Eigen::Matrix3d &A, Eigen::Vector3d &b) const
 {
     // resistance of a layer cell, f = -(A u - b): each surface orientation with the velocity of its own closest
     // triangle (at the floor edge the floor and the wall move differently), tangential with the closest triangle
@@ -787,7 +787,7 @@ void net_membrane::layer_matrix(const cellentry &e, const vector<Eigen::Vector3d
     }
 }
 
-void net_membrane::build_map(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::build_map(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // The sigma grid moves with the free surface, so the map is rebuilt in every stage.
     // Cost ~ (triangles) x (cells in the delta-expanded bounding box of a triangle).
@@ -978,7 +978,7 @@ void net_membrane::build_map(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // coupling
 // ---------------------------------------------------------------------------------------------
 
-void net_membrane::mobility_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
+void coral_membrane::mobility_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
 {
     build_map(p,d,pgc);
     
@@ -1001,7 +1001,7 @@ void net_membrane::mobility_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
     }
 }
 
-void net_membrane::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
+void coral_membrane::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
     const double a = alpha*p->dt;
     const Eigen::Matrix3d I = Eigen::Matrix3d::Identity();
@@ -1065,7 +1065,7 @@ void net_membrane::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double a
     }
 }
 
-void net_membrane::reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
+void coral_membrane::reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
 {
     compute_loads(p,d,pgc,WL);
 
@@ -1112,7 +1112,7 @@ void net_membrane::reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
     }
 }
 
-void net_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
+void coral_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
 {
     // load on the membrane from the final (projected) velocity: F = rho H A (u^{n+1} - u_m) dV,
     // per triangle and per node (barycentric weights of the closest point)
@@ -1222,7 +1222,7 @@ void net_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL
     }
 }
 
-void net_membrane::kinematics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::kinematics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // node positions and velocities for this stage: with a floating body the rigid membrane moves with it
     // entirely, the flexible one at its attached nodes (the free nodes move in advance_structure)
@@ -1246,7 +1246,7 @@ void net_membrane::kinematics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     floor_geometry(p);
 }
 
-void net_membrane::smooth_geometry()
+void coral_membrane::smooth_geometry()
 {
     // displacement d = x - x0 and velocity of the free nodes, smooth passes d_i <- (d_i + mean_j d_j)/2 (removes the mode
     // of wavelength two elements, keeps the rest shape): folds and wrinkles at the scale of a cell would split the sharp
@@ -1302,7 +1302,7 @@ void net_membrane::smooth_geometry()
     x_[q] = x0_[q] + dx[q];
 }
 
-void net_membrane::restore_geometry()
+void coral_membrane::restore_geometry()
 {
     if(!fluidgeo_)
     return;
@@ -1313,7 +1313,7 @@ void net_membrane::restore_geometry()
     update_geometry();
 }
 
-void net_membrane::floor_geometry(lexer *p)
+void coral_membrane::floor_geometry(lexer *p)
 {
     // footprint offset from the floor edge and floor height (and slope) per column for a moving membrane or a
     // sloped (cone) floor
@@ -1386,12 +1386,12 @@ void net_membrane::floor_geometry(lexer *p)
     }
 }
 
-double net_membrane::zfloor(lexer *p, int ii, int jj) const
+double coral_membrane::zfloor(lexer *p, int ii, int jj) const
 {
     return (moving() || sloped()) ? zf_[(ii-p->imin)*p->jmax + (jj-p->jmin)] : prm.zb;
 }
 
-double net_membrane::Abag(lexer *p) const
+double coral_membrane::Abag(lexer *p) const
 {
     if(prm.shape>=2)
     return PI*prm.R*prm.R;
@@ -1403,7 +1403,7 @@ double net_membrane::Abag(lexer *p) const
 // static overpressure of the bag below the floor
 // ---------------------------------------------------------------------------------------------
 
-double net_membrane::smoothstep(double s) const
+double coral_membrane::smoothstep(double s) const
 {
     // integral of the layer indicator, normalised to go from 0 (s <= -delta) to 1 (s >= delta):
     // the pressure drop of a uniform Darcy flux through the layer has exactly this shape
@@ -1421,7 +1421,7 @@ double net_membrane::smoothstep(double s) const
     return 0.5 + (s>=0.0 ? 1.0 : -1.0)*G/(1.5*delta);
 }
 
-double net_membrane::footprint_distance(double xp, double yp, double &gx, double &gy) const
+double coral_membrane::footprint_distance(double xp, double yp, double &gx, double &gy) const
 {
     // signed horizontal distance to the footprint boundary, positive inside, and its gradient
     gx=gy=0.0;
@@ -1455,7 +1455,7 @@ double net_membrane::footprint_distance(double xp, double yp, double &gx, double
     return prm.R - r;
 }
 
-void net_membrane::footprint_weight(double xp, double yp, double &A, double &Ax, double &Ay) const
+void coral_membrane::footprint_weight(double xp, double yp, double &A, double &Ax, double &Ay) const
 {
     // Smoothed footprint indicator, 1 inside, 0 outside, with the Darcy profile across the walls.
     // Box: tensor product of the 1D steps across the four walls - smooth at the vertical corners,
@@ -1499,7 +1499,7 @@ void net_membrane::footprint_weight(double xp, double yp, double &A, double &Ax,
     }
 }
 
-void net_membrane::footprint_weight_ext(double xp, double yp, double &A, double &Ax, double &Ay) const
+void coral_membrane::footprint_weight_ext(double xp, double yp, double &A, double &Ax, double &Ay) const
 {
     // footprint weight widened across the whole wall layer: 1 for s > -delta, 0 for s < -2 delta
     auto W  = [this](double s) {return smoothstep(2.0*(s + 1.5*delta));};
@@ -1543,7 +1543,7 @@ void net_membrane::footprint_weight_ext(double xp, double yp, double &A, double 
     }
 }
 
-void net_membrane::footprint_weight_int(double xp, double yp, double &A, double &Ax, double &Ay) const
+void coral_membrane::footprint_weight_int(double xp, double yp, double &A, double &Ax, double &Ay) const
 {
     // interior weight: 0 for s < delta, 1 for s > 3 delta
     auto W  = [this](double s) {return smoothstep(s - 2.0*delta);};
@@ -1587,7 +1587,7 @@ void net_membrane::footprint_weight_int(double xp, double yp, double &A, double 
     }
 }
 
-double net_membrane::dindicator(double dist) const
+double coral_membrane::dindicator(double dist) const
 {
     // d H / d dist
     const double h = 0.5*delta;
@@ -1598,12 +1598,12 @@ double net_membrane::dindicator(double dist) const
     return -0.5*PI/h*sin(PI*(dist-h)/h);
 }
 
-double net_membrane::dstep(double s) const
+double coral_membrane::dstep(double s) const
 {
     return fabs(s)<delta ? indicator(fabs(s))/(1.5*delta) : 0.0;
 }
 
-void net_membrane::static_pressure_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
+void coral_membrane::static_pressure_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
     // NHFLOW carries one free surface per column, so a column below the bag floor sees the inner
     // water level in its hydrostatic pressure, while the water there is connected to the outside.

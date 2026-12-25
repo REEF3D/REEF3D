@@ -35,6 +35,7 @@ class fdm_nhf;
 class ghostcell;
 class coral_sixdof_mooring;
 class net_interface;
+class coral_membranes;
 class fish_forcing;
 
 using namespace std;
@@ -81,6 +82,7 @@ public:
     
 private:
     net_interface *pnetinter;
+    coral_membranes *pmembranes = nullptr;   // impermeable membranes (X 330)
     fish_forcing *pfish;           // X 340: the forces of a school of fish
     
     Eigen::Matrix3d quatRotMat;

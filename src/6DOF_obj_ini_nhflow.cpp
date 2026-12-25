@@ -28,6 +28,7 @@ Author: Tobias Martin
 #include"nhflow_hullbody.h"
 #include<sys/stat.h>
 #include"net_interface.h"
+#include"coral/reef3d/coral_membranes.h"
 
 sixdof_obj_nhflow::sixdof_obj_nhflow(lexer *p, ghostcell *pgc, int number) : sixdof_obj_2D(p,pgc,number)
 {
@@ -123,7 +124,11 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     // Membranes (X 330): node positions in the body frame
     if(p->X330>0)
-    pnetinter->membrane_attach_nhflow(p,c_,R_);
+    {
+    pmembranes = new coral_membranes;
+    pmembranes->ini(p,d,pgc);
+    pmembranes->attach(p,c_,R_);
+    }
     
     if(p->X320>0)
     {

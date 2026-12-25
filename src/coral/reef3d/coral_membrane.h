@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef NET_MEMBRANE_H_
-#define NET_MEMBRANE_H_
+#ifndef CORAL_MEMBRANE_H_
+#define CORAL_MEMBRANE_H_
 
 // Impermeable membrane (closed flexible fish cage) for REEF3D::NHFLOW.   ctrl.txt: X 330 1, A 520 1 or 2
 // Geometry and parameters in membrane.dat (see net_interface_membrane_nhflow.cpp).
@@ -62,7 +62,7 @@ Author: Hans Bihs
 //    per triangle and, with the barycentric weights of the closest point, per node. In steady state
 //    they integrate to the pressure jump times the panel area.
 //
-// 6. Structure (net_membrane_structure.cpp), membrane.dat 'structure':
+// 6. Structure (coral_membrane_structure.cpp), membrane.dat 'structure':
 //      fixed      the membrane stays in place (default)
 //      rigid      the whole membrane moves with the floating body (X 10), loads go to the body
 //      flexible   mass-spring membrane (edge springs from E t, edge dampers, fabric weight and
@@ -72,7 +72,7 @@ Author: Hans Bihs
 //    The flexible membrane is advanced once per time step in the final RK stage with a linearised backward
 //    Euler step, in which the porous-jump load is taken implicitly in the node velocity (the fluid of the
 //    layer is tied to the membrane like a stiff damper, which a lagged, explicit coupling can not carry).
-//    Stable, equilibrium unchanged, but the fast dynamics are damped (see net_membrane_structure.cpp).
+//    Stable, equilibrium unchanged, but the fast dynamics are damped (see coral_membrane_structure.cpp).
 //    The fluid layer of a moving membrane moves with it (R_t = R_n by default): the Poisson mobility is
 //    isotropic, so the layer fluid can not be moved along the membrane by pressure.
 //
@@ -83,11 +83,11 @@ Author: Hans Bihs
 //    dynamics, not the equilibrium. A weak bending stiffness (hinges, 'bending') and a smoothed geometry for the fluid
 //    ('smoothing') keep folds at the scale of a cell out of the sharp walls; the sides of cells and nodes on the moving
 //    fabric change only beyond a hysteresis distance, and a node whose two cells lie on the other side takes their side.
-// 7. Strong coupling (membrane.dat 'coupling iterated', flexible membranes; net_membrane_coupling.cpp). The
+// 7. Strong coupling (membrane.dat 'coupling iterated', flexible membranes; coral_membrane_coupling.cpp). The
 //    projection of every RK stage is repeated until the node velocities the fluid used and the ones the structure
 //    returns for the resulting loads agree (nhflow_forcing::projection). The structure takes a backward-Euler step
 //    of the stage with its real inertia; the local response of the layer fluid serves as Robin preconditioner
-//    and drops out at convergence; IQN-ILS accelerates the fixed point (iqn_ils.h). No artificial inertia.
+//    and drops out at convergence; IQN-ILS accelerates the fixed point (coral_iqn_ils.h). No artificial inertia.
 //    Defaults: membrane mesh 1.5 delta (shorter structural modes are not seen by the layer and stall the iteration),
 //    Robin matrix x16 with the tolerances / 16.
 //
@@ -115,7 +115,7 @@ class nhflow_thinbody;
 #include<functional>
 using namespace std;
 
-struct membrane_param
+struct coral_membrane_param
 {
     string name;
     int shape=0;                // 1: box, 2: cylinder, 3: cylinder on a cone (cylcone)
@@ -184,11 +184,11 @@ struct membrane_param
     vector<array<double,5> > moor;          // mooring springs: anchor x y z, stiffness [N/m], pretension [N]
 };
 
-class net_membrane final : public increment, private vtp3D
+class coral_membrane final : public increment, private vtp3D
 {
 public:
-    net_membrane(int, const membrane_param&);
-    virtual ~net_membrane();
+    coral_membrane(int, const coral_membrane_param&);
+    virtual ~coral_membrane();
 
     void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*);
 
@@ -211,12 +211,12 @@ public:
     void fill_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void drain_nhflow(lexer*, fdm_nhf*, ghostcell*);
 
-    // strong coupling (net_membrane_coupling.cpp): forcing update for new node velocities, coupling iteration
+    // strong coupling (coral_membrane_coupling.cpp): forcing update for new node velocities, coupling iteration
     bool iterated() const {return prm.coupling==1 && prm.structure==2;}
     void reforce_nhflow(lexer*, fdm_nhf*, ghostcell*, double, double*, double*, double*, slice&);
     bool couple_nhflow(lexer*, fdm_nhf*, ghostcell*, int, double, slice&, int);
 
-    const membrane_param& param() const {return prm;}
+    const coral_membrane_param& param() const {return prm;}
 
 private:
     // geometry
@@ -251,7 +251,7 @@ private:
     double Abag(lexer*) const;              // waterplane area of the bag
     bool sloped() const {return prm.shape==3;}  // floor height varies over the footprint
 
-    // structure (net_membrane_structure.cpp)
+    // structure (coral_membrane_structure.cpp)
     void ini_structure(lexer*, ghostcell*);
     void advance_structure(lexer*, double);
     void structure_solve(lexer*, double, int, const vector<Eigen::Matrix3d>&, const vector<Eigen::Vector3d>&,
@@ -268,7 +268,7 @@ private:
     Eigen::Vector3d body_velocity(const Eigen::Vector3d&) const;
     bool moving() const {return prm.structure>0;}
 
-    // flexible collar (net_membrane_collar.cpp)
+    // flexible collar (coral_membrane_collar.cpp)
     void ini_collar(lexer*);
     void sample_collar(lexer*, fdm_nhf*, ghostcell*);
     void collar_step_end(lexer*);
@@ -286,13 +286,13 @@ private:
     vector<double> mT_;                     // mooring tensions
     double cMmax_=0.0, cNmax_=0.0;          // largest bending moment and axial force in the collar
 
-    // output (net_membrane_print.cpp)
+    // output (coral_membrane_print.cpp)
     void print_timeseries(lexer*, fdm_nhf*, ghostcell*);
     void print_vtp(lexer*);
     bool print_now(lexer*);
 
     int nMem;
-    membrane_param prm;
+    coral_membrane_param prm;
 
     // triangulation
     vector<Eigen::Vector3d> x_, xdot_;
@@ -323,7 +323,7 @@ private:
     vector<int> slot_;
     vector<double> xc_, yc_;                // local cell centres for the bounding box search
 
-    // link mode (net_membrane_link.cpp): cell centres and nodes on either side of the membrane, link mobilities,
+    // link mode (coral_membrane_link.cpp): cell centres and nodes on either side of the membrane, link mobilities,
     // loads from the forcing impulse and the pressure difference across the blocked links
     void link_ini(lexer*);
     void pseudonormals();
@@ -401,7 +401,7 @@ private:
     Eigen::Vector3d cbn_=Eigen::Vector3d::Zero();                               // body position and orientation of Fb_, Mb_
     Eigen::Matrix3d Rbn_=Eigen::Matrix3d::Identity();
 
-    // strong coupling (net_membrane_coupling.cpp)
+    // strong coupling (coral_membrane_coupling.cpp)
     void layer_matrix(const cellentry&, const vector<Eigen::Vector3d>&, Eigen::Matrix3d&, Eigen::Vector3d&) const;
     void robin_matrix(lexer*, ghostcell*, double, slice&);
     void stage_begin(lexer*, ghostcell*, int, double, slice&);
@@ -414,7 +414,7 @@ private:
     vector<Eigen::Vector3d> xdotf_;         // node velocities of the forcing of this stage
     vector<Eigen::Vector3d> xr_, vr_;       // structure result of the current iteration
     vector<Eigen::Matrix3d> Cr_;            // Robin matrix per node: local response of the layer fluid
-    class iqn_ils *pqn_=nullptr;
+    class coral_iqn_ils *pqn_=nullptr;
     bool pending_=false;                    // converged stage result waiting for reaction_nhflow
     int citstep_=0, citmax_=0, cwarn_=0;
     double cres_=0.0, rbest_=0.0;

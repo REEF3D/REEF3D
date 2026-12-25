@@ -25,6 +25,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
+#include"coral/reef3d/coral_membranes.h"
 #include<sys/stat.h>
 
 void sixdof_void::initialize(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -71,6 +72,13 @@ void sixdof_void::initialize(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     // Net
     pnetinter->initialize_nhflow(p,d,pgc);
+    
+    // impermeable membranes (closed cages)
+    if(p->X330>0)
+    {
+    pmembranes = new coral_membranes;
+    pmembranes->ini(p,d,pgc);
+    }
     
     if(p->X320>0)
     {

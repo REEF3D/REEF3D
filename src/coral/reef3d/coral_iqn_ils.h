@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#ifndef IQN_ILS_H_
-#define IQN_ILS_H_
+#ifndef CORAL_IQN_ILS_H_
+#define CORAL_IQN_ILS_H_
 
 // Interface quasi-Newton with an inverse Jacobian from a least-squares model (IQN-ILS, Degroote et al. 2009)
 // for a partitioned fixed point x = H(x) (here: membrane node velocities -> fluid stage -> structure -> velocities).
@@ -46,10 +46,10 @@ Author: Hans Bihs
 #include<vector>
 #include<deque>
 
-class iqn_ils
+class coral_iqn_ils
 {
 public:
-    iqn_ils(int slots=4, double omega=0.5, int reuse=8, int maxcols=100, double eps=1.0e-2, bool imvj=false);
+    coral_iqn_ils(int slots=4, double omega=0.5, int reuse=8, int maxcols=100, double eps=1.0e-2, bool imvj=false);
 
     void begin(int slot);                                                   // start a new fixed-point sequence
     Eigen::VectorXd next(const Eigen::VectorXd &x, const Eigen::VectorXd &xt);  // input x, output H(x): next input

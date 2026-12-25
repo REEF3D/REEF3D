@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_interface.h"
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membranes.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -117,7 +117,7 @@ Author: Hans Bihs
 //                                      X 10 0): diameter D [m], mass m [kg/m], axial and bending stiffness EA [N],
 //                                      EI [N m^2], Morison drag / added-mass coefficients (default 1, 1).
 //                                      Buoyancy from the local free surface, Froude-Krylov, added mass and drag
-//                                      normal to the pipe axis; corotational bending (net_membrane_collar.cpp).
+//                                      normal to the pipe axis; corotational bending (coral_membrane_collar.cpp).
 //                                      The collar centre line is the top edge of the bag (z_top). 3D only
 //   mooring     xa ya za k T0          linear mooring spring [N/m], pretension T0 [N], from the anchor (xa,ya,za)
 //                                      to the collar node nearest to it (horizontal distance); several lines
@@ -125,7 +125,7 @@ Author: Hans Bihs
 //                                      fluid-structure coupling of a flexible membrane. iterated (default): the
 //                                      projection of every RK stage is repeated until the node velocities of fluid
 //                                      and structure agree to rtol (default 1e-3), at most n iterations (default
-//                                      50); IQN-ILS (net_membrane_coupling.cpp). staggered: the structure is
+//                                      50); IQN-ILS (coral_membrane_coupling.cpp). staggered: the structure is
 //                                      advanced once per time step with the implicit porous damper (stable, but an
 //                                      extra inertia ~ rho R_n dt per area makes the dynamics depend on dt; not for
 //                                      a freely floating collar)
@@ -143,7 +143,10 @@ Author: Hans Bihs
 //
 // Parameter lines apply to the most recent 'membrane' line.
 
-void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+coral_membranes::coral_membranes() = default;
+coral_membranes::~coral_membranes() = default;
+
+void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     string content;
     int len=0;
@@ -177,7 +180,7 @@ void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     MPI_Bcast(&content[0],len,MPI_CHAR,0,pgc->mpi_comm);
 
     // parse
-    vector<membrane_param> mp;
+    vector<coral_membrane_param> mp;
     istringstream is(content);
     string line;
     int lineno=0;
@@ -200,7 +203,7 @@ void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(key=="membrane")
         {
             string shape;
-            membrane_param m;
+            coral_membrane_param m;
             ls>>shape;
 
             if(shape=="box")
@@ -561,7 +564,7 @@ void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     for(size_t m=0; m<mp.size(); ++m)
     {
-        pmem.push_back(new net_membrane(m,mp[m]));
+        pmem.push_back(std::make_unique<coral_membrane>(m,mp[m]));
         
         if(mp[m].link==2)
         pmem.back()->tb_ = d->thinbody;
@@ -573,7 +576,7 @@ void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // sharp mode: blocked links of the initial state, so that the first fluxes already see the walls
     if(d->thinbody!=nullptr)
     {
-        membrane_links_nhflow(p,d,pgc,1.0);
+        links(p,d,pgc,1.0);
         
         const int nl = d->thinbody->nlower(p,pgc);
         
@@ -582,7 +585,7 @@ void net_interface::membrane_ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
-void net_interface::membrane_links_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
+void coral_membranes::links(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
 {
     // 1. mobility field beta (also builds the membrane cell maps for this stage)
     for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
@@ -595,7 +598,7 @@ void net_interface::membrane_links_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     if(d->thinbody!=nullptr)
     d->thinbody->begin(p);
 
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->mobility_nhflow(p,d,pgc,alpha);
 
     pgc->start4V(p,d->MBETA,1);
@@ -611,25 +614,25 @@ void net_interface::membrane_links_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     d->thinbody->finish(p,d,pgc);
 }
 
-void net_interface::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
+void coral_membranes::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
                                             double *UH, double *VH, double *WH, slice &WL)
 {
     // 0. membrane positions for this stage (moving membranes)
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->kinematics_nhflow(p,d,pgc);
     
     // 1. mobility field beta, blocked links (also builds the membrane cell maps for this stage)
-    membrane_links_nhflow(p,d,pgc,alpha);
+    links(p,d,pgc,alpha);
     
     // sharp mode: cells that crossed the body with the moving sigma grid
     if(d->thinbody!=nullptr)
     d->thinbody->side_change(p,d,UH,VH,WH,WL);
 
-    // 2. static overpressure of the bag below its floor (prescribed pressure, see net_membrane)
+    // 2. static overpressure of the bag below its floor (prescribed pressure, see coral_membrane)
     for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
     d->MCHI[qn]=0.0;
 
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->static_pressure_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
 
     pgc->start4V(p,d->MCHI,1);
@@ -644,20 +647,20 @@ void net_interface::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc
     const bool incremental = (p->A520==2);
 
     if(incremental)
-    membrane_pgrad(p,d,alpha,UH,VH,WH,WL,1);
+    pgrad(p,d,alpha,UH,VH,WH,WL,1);
 
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
 
     if(incremental)
-    membrane_pgrad(p,d,alpha,UH,VH,WH,WL,-1);
+    pgrad(p,d,alpha,UH,VH,WH,WL,-1);
     
     // sharp mode: vertical velocity of the cut cells (below / above a floor)
     if(d->thinbody!=nullptr)
     d->thinbody->cut_forcing(p,d,UH,VH,WH,WL);
 }
 
-void net_interface::membrane_pgrad(lexer *p, fdm_nhf *d, double alpha, double *UH, double *VH, double *WH, slice &WL, int mode)
+void coral_membranes::pgrad(lexer *p, fdm_nhf *d, double alpha, double *UH, double *VH, double *WH, slice &WL, int mode)
 {
     // Incremental scheme (A 520 2): the predictor contains the old pressure gradient -a C/rho G P^n
     // (nhflow_pjm_corr::upgrad, vpgrad, wpgrad: plain wide gradient). Next to the membrane it has to act
@@ -715,58 +718,58 @@ void net_interface::membrane_pgrad(lexer *p, fdm_nhf *d, double alpha, double *U
     }
 }
 
-void net_interface::membrane_reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
+void coral_membranes::reaction(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
 {
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->reaction_nhflow(p,d,pgc,alpha,WL,finalize);
 }
 
-bool net_interface::membrane_iterated()
+bool coral_membranes::iterated() const
 {
-    for(auto m : pmem)
+    for(auto &m : pmem)
     if(m->iterated())
     return true;
     
     return false;
 }
 
-void net_interface::membrane_reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
+void coral_membranes::reforce(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
     // strong coupling: forcing update for the node velocities of the next iteration
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
-bool net_interface::membrane_couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
+bool coral_membranes::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
 {
     // strong coupling: loads of the projected velocity, structure, next node velocities; true when all converged
     bool conv=true;
     
-    for(auto m : pmem)
+    for(auto &m : pmem)
     conv = m->couple_nhflow(p,d,pgc,iter,alpha,WL,it) && conv;
     
     return conv;
 }
 
-void net_interface::membrane_attach_nhflow(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
+void coral_membranes::attach(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
 {
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->attach_body(p,c,R);
 }
 
-void net_interface::membrane_body_nhflow(const Eigen::Vector3d &c, const Eigen::Matrix3d &R, const Eigen::Vector3d &v, const Eigen::Vector3d &w)
+void coral_membranes::set_body(const Eigen::Vector3d &c, const Eigen::Matrix3d &R, const Eigen::Vector3d &v, const Eigen::Vector3d &w)
 {
-    for(auto m : pmem)
+    for(auto &m : pmem)
     m->set_body(c,R,v,w);
 }
 
-void net_interface::membraneForces_nhflow(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R, double &X, double &Y, double &Z, double &K, double &M, double &N)
+void coral_membranes::body_load(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R, double &X, double &Y, double &Z, double &K, double &M, double &N)
 {
     // load of all membranes on the floating body at its current position c and orientation R (flexible membranes:
     // linearised in the body motion since the last membrane step), moment about c; identical on all ranks
     X=Y=Z=K=M=N=0.0;
     
-    for(auto m : pmem)
+    for(auto &m : pmem)
     {
         double x,y,z,k,mm,n;
         m->body_load(p,c,R,x,y,z,k,mm,n);
@@ -776,32 +779,32 @@ void net_interface::membraneForces_nhflow(lexer *p, const Eigen::Vector3d &c, co
     }
 }
 
-Eigen::Matrix3d net_interface::membrane_addedinertia_nhflow(lexer *p)
+Eigen::Matrix3d coral_membranes::addedinertia(lexer *p)
 {
     Eigen::Matrix3d I = Eigen::Matrix3d::Zero();
     
-    for(auto m : pmem)
+    for(auto &m : pmem)
     I += m->body_addedinertia(p);
     
     return I;
 }
 
-double net_interface::membrane_addedmass_nhflow(lexer *p)
+double coral_membranes::addedmass(lexer *p)
 {
     double Ma=0.0;
     
-    for(auto m : pmem)
+    for(auto &m : pmem)
     Ma += m->body_addedmass(p);
     
     return Ma;
 }
 
-Eigen::Matrix3d net_interface::membrane_stiffness_nhflow(lexer *p)
+Eigen::Matrix3d coral_membranes::stiffness(lexer *p)
 {
     // d F / d (body translation) of the flexible membranes attached to the body
     Eigen::Matrix3d J = Eigen::Matrix3d::Zero();
     
-    for(auto m : pmem)
+    for(auto &m : pmem)
     J += m->body_stiffness();
     
     return J;

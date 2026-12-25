@@ -17,11 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
-#include"iqn_ils.h"
+#include"coral/reef3d/coral_membrane.h"
+#include"coral/reef3d/coral_iqn_ils.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -45,14 +45,14 @@ Author: Hans Bihs
 //              with h = alpha dt and the base (x_b, v_b) = (1 - alpha) (x, v)^n + alpha (x, v)^{k-1}, the same
 //              convex combination as the fluid stage. C, the local response of the layer fluid to the membrane
 //              velocity (robin_matrix), is a Robin preconditioner: C (v~ - v) vanishes at convergence.
-//   update     IQN-ILS on r = v~ - v (iqn_ils.h), columns of earlier stages of the same RK index reused
+//   update     IQN-ILS on r = v~ - v (coral_iqn_ils.h), columns of earlier stages of the same RK index reused
 //
 // The geometry (cell map, normals) is that of the start of the stage and the floating body (6DOF) is moved
 // outside the iteration; its load comes from the converged stage. The fluid side is repeated without changes to
 // the pressure solver: nhflow_forcing::projection restores the predicted velocity, and the forcing being linear in
 // v, reforce_nhflow adds the response to the change of v, (I + a A)^-1 a b(v - v_f).
 
-void net_membrane::reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
+void coral_membrane::reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
     if(!iterated())
     return;
@@ -91,7 +91,7 @@ void net_membrane::reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double a
     }
 }
 
-bool net_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
+bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
 {
     if(!iterated() || gm_.empty())
     return true;
@@ -185,12 +185,12 @@ bool net_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter,
     return false;
 }
 
-void net_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alpha, slice &WL)
+void coral_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alpha, slice &WL)
 {
     const size_t nn = x_.size();
 
     if(pqn_==nullptr)
-    pqn_ = new iqn_ils(4,prm.crelax,prm.creuse,prm.ccols,prm.cfilt,prm.cqn==1);
+    pqn_ = new coral_iqn_ils(4,prm.crelax,prm.creuse,prm.ccols,prm.cfilt,prm.cqn==1);
 
     // structure at the start: initial positions at rest
     if(xk_.size()!=nn)
@@ -226,7 +226,7 @@ void net_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alpha,
     pqn_->begin(iter);
 }
 
-void net_membrane::stage_commit(lexer *p)
+void coral_membrane::stage_commit(lexer *p)
 {
     // converged structure of the stage: new positions and velocities, geometry, load on the floating body
     pending_ = false;
@@ -258,7 +258,7 @@ void net_membrane::stage_commit(lexer *p)
     Tmax_ = MAX(Tmax_, prm.EA*((x_[edge_[e][1]]-x_[edge_[e][0]]).norm() - L0_[e])/L0_[e]);
 }
 
-void net_membrane::robin_matrix(lexer *p, ghostcell *pgc, double alpha, slice &WL)
+void coral_membrane::robin_matrix(lexer *p, ghostcell *pgc, double alpha, slice &WL)
 {
     // local response of the layer fluid to the node velocities, lumped per node: in a layer cell the forcing gives
     // u = (I + a A)^-1 (u* + a b(v)), so the load F = rho dV (A u - b) changes with the membrane velocity by
@@ -305,7 +305,7 @@ void net_membrane::robin_matrix(lexer *p, ghostcell *pgc, double alpha, slice &W
     Cr_[q](r,c) = 0.5*prm.crobin*(buf[9*q+3*r+c] + buf[9*q+3*c+r]);
 }
 
-void net_membrane::group_vector(const vector<Eigen::Vector3d> &v, Eigen::VectorXd &out, bool twod) const
+void coral_membrane::group_vector(const vector<Eigen::Vector3d> &v, Eigen::VectorXd &out, bool twod) const
 {
     // velocity of the free node groups (first node of each group), 2D without the y component
     const int dim = twod ? 2 : 3;
@@ -325,7 +325,7 @@ void net_membrane::group_vector(const vector<Eigen::Vector3d> &v, Eigen::VectorX
     }
 }
 
-void net_membrane::group_scatter(const Eigen::VectorXd &x, vector<Eigen::Vector3d> &v) const
+void coral_membrane::group_scatter(const Eigen::VectorXd &x, vector<Eigen::Vector3d> &v) const
 {
     const bool twod = x.size()==2*(int)gm_.size();
 

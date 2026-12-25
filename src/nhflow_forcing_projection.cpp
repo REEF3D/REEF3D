@@ -34,7 +34,7 @@ void nhflow_forcing::projection(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6
 {
     // strongly coupled flexible membranes (X 330, membrane.dat 'coupling iterated'), called by
     // nhflow_momentum_func::phase_P in place of ppress->start: the projection is repeated until the membrane velocities
-    // the forcing used and the ones the structure returns for the resulting loads agree (net_membrane_coupling.cpp).
+    // the forcing used and the ones the structure returns for the resulting loads agree (coral_membrane_coupling.cpp).
     // Each iteration starts from the predicted, forced state of the stage and the pressure of the stage start, so the
     // fluid response is a deterministic function of the membrane velocity; the membrane module adds the forcing
     // response to the change of its velocities. The pressure solver is called unchanged. phase_P2 (velocities,

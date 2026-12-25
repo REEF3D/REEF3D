@@ -40,7 +40,7 @@ using namespace std;
 // Sharp thin bodies in NHFLOW: a service for bodies thinner than a cell (membranes X 330 'mobility sharp'; plates,
 // porous sheets later). The body is not smeared over a layer of cells: only the links between two neighbouring cell
 // centres (vertically: two nodes) that lie on opposite sides of the body are blocked, the cells on either side are
-// ordinary fluid cells. The clients (net_membrane) mark in every stage
+// ordinary fluid cells. The clients (coral_membrane) mark in every stage
 //   sideC       the side of the cell centres near the body (+1 / -1, 0 farther than one link length),
 //   bx, by, bz  the blocked links: x-link (i,j,k)-(i+1,j,k), y-link (i,j,k)-(i,j+1,k), vertical link node k - node k+1
 //               (through cell k, the "cut cell"); ux, uy, uz the wall velocity component along the link,
@@ -96,7 +96,7 @@ using namespace std;
 //
 // Moving bodies (rigid or flexible membranes): the clients give the normal part of the body velocity as wall velocity
 // (the swept volume of the staircase faces adds up to the volume swept by the surface; a tangential motion of the
-// fabric moves no water) and keep the sides of cells and nodes that sit on the body (hysteresis), see net_membrane_link.
+// fabric moves no water) and keep the sides of cells and nodes that sit on the body (hysteresis), see coral_membrane_link.
 //
 // Loads: total pressure jump across a blocked link (hydrostatic with eta / eta_L, plus P) times the face area
 // (link_force). Shear on the body and the momentum of the cut-cell forcing are not included.

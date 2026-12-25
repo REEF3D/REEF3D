@@ -28,6 +28,7 @@ Author: Tobias Martin
 #include"ghostcell.h"
 #include"coral/reef3d/coral_sixdof_mooring.h"
 #include"net_interface.h"
+#include"coral/reef3d/coral_membranes.h"
 
 void sixdof_obj_cfd::externalForces_cfd(lexer *p, fdm* a, ghostcell *pgc, double alpha, bool finalize)
 {
@@ -60,7 +61,7 @@ void sixdof_obj_nhflow::externalForces_nhflow(lexer *p, fdm_nhf* d, ghostcell *p
     if (p->X330>0)
     {
         double X,Y,Z,K,M,N;
-        pnetinter->membraneForces_nhflow(p,c_,quatRotMat,X,Y,Z,K,M,N);
+        pmembranes->body_load(p,c_,quatRotMat,X,Y,Z,K,M,N);
         
         Xext += X;
         Yext += Y;
@@ -77,9 +78,9 @@ void sixdof_obj_nhflow::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell 
                                          double *UH, double *VH, double *WH, slice &WL)
 {
     // current body kinematics for the attached membrane nodes (u_fb: also prescribed motions, X 11 = 2)
-    pnetinter->membrane_body_nhflow(c_, quatRotMat, Eigen::Vector3d(u_fb(0),u_fb(1),u_fb(2)), Eigen::Vector3d(u_fb(3),u_fb(4),u_fb(5)));
+    pmembranes->set_body(c_, quatRotMat, Eigen::Vector3d(u_fb(0),u_fb(1),u_fb(2)), Eigen::Vector3d(u_fb(3),u_fb(4),u_fb(5)));
     
-    pnetinter->membrane_forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->forcing(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 void sixdof_obj_nhflow::membrane_stabilisation(lexer *p, int iter)
@@ -88,7 +89,7 @@ void sixdof_obj_nhflow::membrane_stabilisation(lexer *p, int iter)
     // load, and the pressure on the hull, computed after the projection of the last stage) contain the inertia
     // of that water as -M_a,true a, lagged by a stage, and the explicit exchange diverges for M_a,true >> M
     // (added-mass instability). In addition the top edge of a flexible membrane acts on the collar as a stiff
-    // spring, F = F^n + J q (net_membrane::attach_response), which has to be integrated implicitly together with
+    // spring, F = F^n + J q (coral_membrane::attach_response), which has to be integrated implicitly together with
     // the added mass. The translation of the stage (h = alpha dt) is therefore integrated as
     //
     //   (M + M_a - h^2 J) dv = h (F + M_a a^n + h J v)
@@ -96,15 +97,15 @@ void sixdof_obj_nhflow::membrane_stabilisation(lexer *p, int iter)
     // and passed to the RK update as the equivalent force M dv/h. M_a a^n (acceleration of the last time step)
     // leaves the equilibrium unchanged; stable for M_a > (M_a,true - M)/2.
     // M_a: membrane.dat 'bodyaddedmass', default 2 rho V_bag (water enclosed below the still water level).
-    // Rotations of a rigid bag in the same way with the added inertia I_a (net_membrane::body_addedinertia, 2 rho x
+    // Rotations of a rigid bag in the same way with the added inertia I_a (coral_membrane::body_addedinertia, 2 rho x
     // inertia of the bag water about the centre of gravity), world frame, small rotations (no gyroscopic coupling):
     //
     //   (I_w + I_a) dw = h (M + I_a alpha^n),   I_w = R I R^T,
     //
     // passed on as the equivalent moment I_w dw/h. A flexible bag needs none (its top edge is coupled implicitly).
-    const double Ma = pnetinter->membrane_addedmass_nhflow(p);
-    Eigen::Matrix3d J = pnetinter->membrane_stiffness_nhflow(p);
-    const Eigen::Matrix3d Ia = pnetinter->membrane_addedinertia_nhflow(p);
+    const double Ma = pmembranes->addedmass(p);
+    Eigen::Matrix3d J = pmembranes->stiffness(p);
+    const Eigen::Matrix3d Ia = pmembranes->addedinertia(p);
     
     coupling_stabilisation(p,iter,Ma,J,Ia);
 }
@@ -202,22 +203,22 @@ void sixdof_obj_nhflow::coupling_stabilisation(lexer *p, int iter, double Ma, Ei
 
 bool sixdof_obj_nhflow::membrane_iterated()
 {
-    return pnetinter->membrane_iterated();
+    return pmembranes->iterated();
 }
 
 void sixdof_obj_nhflow::membrane_reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
-    pnetinter->membrane_reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->reforce(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 bool sixdof_obj_nhflow::membrane_couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
 {
-    return pnetinter->membrane_couple_nhflow(p,d,pgc,iter,alpha,WL,it);
+    return pmembranes->couple(p,d,pgc,iter,alpha,WL,it);
 }
 
 void sixdof_obj_nhflow::membrane_reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
 {
-    pnetinter->membrane_reaction_nhflow(p,d,pgc,alpha,WL,finalize);
+    pmembranes->reaction(p,d,pgc,alpha,WL,finalize);
 }
 
 // the mooring lines of ctrl.txt (X 310), on the elements of REEF3D::CORAL

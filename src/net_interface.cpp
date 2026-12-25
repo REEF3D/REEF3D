@@ -30,9 +30,8 @@ Author: Hans Bihs
 
 net_interface::net_interface(lexer *p, ghostcell *pgc)
 {
-    // no grid fields here: every 6DOF body (and sixdof_void) holds a net_interface, also without nets (X 320)
-    // or membranes (X 330). The nets (initialize_cfd/_nhflow) and membranes (membrane_ini_nhflow) allocate
-    // their own storage only when they are switched on.
+    // no grid fields here: every 6DOF body (and sixdof_void) holds a net_interface, also without nets (X 320). The nets
+    // (initialize_cfd/_nhflow) allocate their own storage only when they are switched on.
 }
 
 net_interface::~net_interface()
@@ -54,10 +53,6 @@ void net_interface::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(!pnet.empty())
     psampler = std::make_unique<coral_sampler_nhflow>(p,d);
-    
-    // impermeable membranes (closed cages)
-    if(p->X330>0)
-    membrane_ini_nhflow(p,d,pgc);
 }
 
 void net_interface::netForces_cfd(lexer *p, fdm*, ghostcell *pgc, double, Eigen::Matrix3d R, 

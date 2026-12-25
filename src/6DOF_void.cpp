@@ -24,6 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
+#include"coral/reef3d/coral_membranes.h"
 #include"coral/reef3d/coral_sixdof_mooring.h"
 #include"fish_forcing.h"
 #include<sys/stat.h>
@@ -173,12 +174,12 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
 void sixdof_void::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, 
                                           double *UH, double *VH, double *WH, slice &WL)
 {
-    pnetinter->membrane_forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->forcing(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 void sixdof_void::membrane_reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
 {
-    pnetinter->membrane_reaction_nhflow(p,d,pgc,alpha,WL,finalize);
+    pmembranes->reaction(p,d,pgc,alpha,WL,finalize);
 }
 
 void sixdof_void::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice &Q, slice &w, slice &fx, slice &fy, slice &fz, bool finalize)
@@ -220,17 +221,17 @@ void sixdof_void::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 
 bool sixdof_void::membrane_iterated()
 {
-    return pnetinter->membrane_iterated();
+    return pmembranes->iterated();
 }
 
 void sixdof_void::membrane_reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
-    pnetinter->membrane_reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->reforce(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 bool sixdof_void::membrane_couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
 {
-    return pnetinter->membrane_couple_nhflow(p,d,pgc,iter,alpha,WL,it);
+    return pmembranes->couple(p,d,pgc,iter,alpha,WL,it);
 }
 
 // checkpoints (P 48, I 45): without a floating body (X 10 0) the fixed nets (X 320) and mooring lines

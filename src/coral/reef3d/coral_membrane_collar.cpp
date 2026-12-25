@@ -17,10 +17,10 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"net_membrane.h"
+#include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -52,7 +52,7 @@ Author: Hans Bihs
 //              its node sits on the edge of the membrane layer, whose fluid the porous jump ties to the membrane
 //   mooring    linear springs from fixed anchors to the nearest collar node, T = max(T0 + k (L - L0), 0)
 
-void net_membrane::ini_collar(lexer *p)
+void coral_membrane::ini_collar(lexer *p)
 {
     cn_.clear();
     
@@ -164,7 +164,7 @@ void net_membrane::ini_collar(lexer *p)
     }
 }
 
-void net_membrane::sample_collar(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void coral_membrane::sample_collar(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // fluid velocity and free surface at the collar nodes; every rank samples the nodes in its subdomain
     if(cn_.empty())
@@ -211,7 +211,7 @@ void net_membrane::sample_collar(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
-void net_membrane::collar_step_end(lexer *p)
+void coral_membrane::collar_step_end(lexer *p)
 {
     // fluid acceleration at the collar nodes from the velocity change over the time step
     if(cn_.empty())
@@ -229,7 +229,7 @@ void net_membrane::collar_step_end(lexer *p)
     ctn_ = p->simtime;
 }
 
-void net_membrane::collar_assemble(lexer *p, double h, const vector<int> &gid,
+void coral_membrane::collar_assemble(lexer *p, double h, const vector<int> &gid,
                                    const function<void(int,int,const Eigen::Matrix3d&)> &addblock, Eigen::VectorXd &rhs)
 {
     // collar terms of one backward-Euler sub-step from x_, vs_: block (m_a + h C + h^2 K), right-hand side
