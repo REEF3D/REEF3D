@@ -26,7 +26,7 @@ Architect: Hans Bihs
 
 namespace
 {
-const double dry = 1.0e-9;                      // depth without flow [m]
+const double dry = 1.0e-5;                      // depth without flow [m]
 const double tol = 1.0e-10;                     // residual of the continuity of a head point [m3]
 const double wmin = 1.0e-10;                    // smallest width in the Newton matrix: regular when a group of heads has none [m2]
 const double aspill = 1000.0;                   // plan area above the ground of a node without a pond [m2]
@@ -597,6 +597,80 @@ void hydro_sewer::coefficients_opening(face &f)
     }
 }
 
+// free fall at the end of a pipe with subcritical flow: a critical section, its energy head and the losses of the last segment add
+// up to the energy head there. Linear in the head of the donor, with the true slope: a full pipe has no storage behind it, the
+// discharge has to follow the head within the step. false: supercritical or full to the end
+bool hydro_sewer::control(face &f, int s, double ed, double ub)
+{
+    const link &lk = links[f.l];
+    const double sill = std::max(f.za,f.zb), h = ed-sill;
+    const double hd = ed-(s>0 ? f.za : f.zb), E = ed-(s>0 ? f.zb : f.za) + 0.5*ub*ub/g;
+    const double top = std::min(h,0.95*lk.sec.H);
+
+    if(h<=dry)
+    return false;
+
+    // friction over the segment by Simpson's rule, the depth linear between hd and y
+    const double c = f.dx*lk.n*lk.n/6.0;
+    auto conveyance = [&](double y)
+    {
+        const double A = lk.sec.area(y);
+        return 1.0/(A*A*std::pow(lk.sec.hydraulic_radius(y),4.0/3.0));
+    };
+    const double cd = c*conveyance(hd);
+
+    // energy head that the critical depth y needs, its discharge
+    double Q = 0.0;
+    auto need = [&](double y)
+    {
+        const double A = lk.sec.area(y), Q2 = g*A*A*A/lk.sec.width(y);
+        Q = std::sqrt(Q2);
+        return y + 0.5*Q2/(g*A*A)*(1.0+f.k) + Q2*(cd + 4.0*c*conveyance(0.5*(hd+y)) + c*conveyance(y));
+    };
+
+    double lo = 1.0e-3*h, hi = top;
+    double dl = need(lo)-E, dh = need(hi)-E;
+
+    if(dl>=0.0 || dh<=0.0)
+    return false;
+
+    double y = lo, d = dl;
+
+    for(int k=0;k<30 && std::fabs(d)>1.0e-6*h;++k)
+    {
+        y = (lo*dh-hi*dl)/(dh-dl);
+        d = need(y)-E;
+
+        // the end that stays loses half of its weight
+        if(d<0.0)
+        {
+            lo = y;
+            dl = d;
+            dh *= 0.5;
+        }
+
+        else
+        {
+            hi = y;
+            dh = d;
+            dl *= 0.5;
+        }
+    }
+
+    const double y1 = 0.999*y, e1 = need(y1), q1 = Q, e0 = need(y), q0 = Q;
+    const double k = std::max((q0-q1)/(e0-e1),q0/h);        // not below the secant: nothing flows from under the sill
+
+    f.th = 1.0;
+    f.A = lk.sec.area(y);
+    f.qo = f.A*f.u;
+    f.ca = f.cb = 0.0;
+    (s>0 ? f.ca : f.cb) = k;
+    f.c0 = s*(q0 - k*ed);
+    f.way = s;
+    f.ub = ub;
+    return true;
+}
+
 // pipe: Q = c0 + ca eta_a - cb eta_b from the momentum at the face
 void hydro_sewer::coefficients(face &f, double dt)
 {
@@ -606,6 +680,7 @@ void hydro_sewer::coefficients(face &f, double dt)
 
     f.th = 1.0;
     f.A = f.qo = f.c0 = f.ca = f.cb = 0.0;
+    f.way = 0;
 
     // donor: by the velocity, at rest or with a dry donor by the heads
     int s = f.u>1.0e-6 ? 1 : (f.u<-1.0e-6 ? -1 : 0);
@@ -655,6 +730,26 @@ void hydro_sewer::coefficients(face &f, double dt)
         keep = normal ? rmax : std::min(rmax,lk.sec.critical(h+0.5*ub*ub/g)/h);
         fall = er-zr<keep*h;
         y = std::min(h,std::max(normal ? h : std::min(h,lk.sec.critical(h+0.5*ub*ub/g)),er-zr));
+    }
+
+    // subcritical flow to a free fall. Not through the momentum of the face: below a full pipe its area would follow the head a
+    // step late and the outflow would pulse
+    if(fall && (rc>=0 || nodes[-1-rc].stage!=NORMAL) && control(f,s,ed,ub))
+    {
+        // not more than the node lets in
+        if(velocity_head && kd>=0)
+        {
+            const double E = h + 0.5*ub*ub/g, yi = lk.sec.critical(E);
+            const double qi = lk.sec.area(yi)*std::sqrt(2.0*g*std::max(E-yi,0.0));
+
+            if(s*f.c0+(s>0 ? f.ca : f.cb)*ed>qi)
+            {
+                (s>0 ? f.ca : f.cb) = qi/h;
+                f.c0 = -s*qi/h*sill;
+                f.way = 0;
+            }
+        }
+        return;
     }
 
     const double A = lk.sec.area(y);
@@ -719,32 +814,45 @@ void hydro_sewer::coefficients(face &f, double dt)
     f.c0 = s*q0;
 }
 
-// a head point without exchange with its neighbours: V(eta) = b
-void hydro_sewer::alone(int i)
+// a head point whose head acts on no discharge: V(x) = b. Newton iteration kept inside an interval that holds the solution
+void hydro_sewer::alone(int i, double b)
 {
-    if(std::fabs(rhs[i]-volume_at(i,eta[i]))<=tol)
+    if(std::fabs(b-volume_at(i,eta[i]))<=tol)
     {
         x[i] = eta[i];
         return;
     }
 
-    if(rhs[i]<=0.0)
+    if(b<=0.0)
     {
         x[i] = bed[i];
         return;
     }
 
-    double a = bed[i], b = bed[i]+1.0;
+    double lo = bed[i], hi = bed[i]+1.0;
 
-    while(volume_at(i,b)<rhs[i] && b<bed[i]+1.0e6)
-    b = bed[i] + 2.0*(b-bed[i]);
+    while(volume_at(i,hi)<b && hi<bed[i]+1.0e6)
+    hi = bed[i] + 2.0*(hi-bed[i]);
 
-    for(int k=0;k<200 && b-a>1.0e-15*(1.0+std::fabs(b));++k)
+    double e = eta[i]>lo && eta[i]<hi ? eta[i] : 0.5*(lo+hi);
+
+    for(int k=0;k<200 && hi-lo>1.0e-15*(1.0+std::fabs(hi));++k)
     {
-        const double m = 0.5*(a+b);
-        (volume_at(i,m)<rhs[i] ? a : b) = m;
+        double V1,W1,V2,W2;
+        volume_parts(i,e,V1,W1,V2,W2);
+        const double d = b-(V1-V2);
+
+        if(std::fabs(d)<=1.0e-4*tol)
+        break;
+
+        (d>0.0 ? lo : hi) = e;
+        e = W1>W2 ? e + d/(W1-W2) : lo;
+
+        // the bisection where Newton leaves the interval, and now and then: it may creep along one side
+        if(!(e>lo && e<hi) || k%8==7)
+        e = 0.5*(lo+hi);
     }
-    x[i] = 0.5*(a+b);
+    x[i] = e;
 }
 
 // V(x) + T x = b, x holds the first guess. nest: the nested iteration, converges from any state
@@ -772,6 +880,30 @@ bool hydro_sewer::newton(bool nest)
         }
     };
 
+    // what the residual cannot resolve: a basin of a hectare, heads far above zero
+    auto round_off = [&](int i, double W)
+    {
+        return 1.0e-15*(W+Td[i])*(std::fabs(bed[i])+100.0);
+    };
+
+    // the diagonal. A head at or below the bed that water lifts above it: there is no width at the bed to divide by, a small
+    // residual would throw the head up by metres. The secant to the depth that holds the water instead
+    auto diagonal = [&](int i, double W)
+    {
+        const double low = bed[i]-x[i], D = std::max(W,wmin+1.0e-6*Td[i])+Td[i];
+        const double rest = r[i]-Td[i]*low;
+
+        if(low<0.0 || rest<=0.0)
+        return D;
+
+        double d = 1.0e-8;
+
+        while(d<1.0 && volume_at(i,bed[i]+d)<rest)
+        d *= 3.0;
+
+        return std::max(D,r[i]/(low + rest/(Td[i]+rest/d)));
+    };
+
     if(!nest)
     {
         for(int it=0;it<12;++it)
@@ -790,8 +922,8 @@ bool hydro_sewer::newton(bool nest)
                 }
                 volume_parts(i,x[i],V1,W1,V2,W2);
                 r[i] -= V1-V2;
-                big = std::isfinite(r[i]) ? std::max(big,std::fabs(r[i])) : HUGE_VAL;
-                lu.add_diag(i,std::max(W1-W2,wmin+1.0e-6*Td[i])+Td[i]);
+                big = std::isfinite(r[i]) ? std::max(big,std::fabs(r[i])-round_off(i,W1+W2)) : HUGE_VAL;
+                lu.add_diag(i,diagonal(i,W1-W2));
             }
 
             worst_newton = std::max(worst_newton,it);
@@ -806,6 +938,7 @@ bool hydro_sewer::newton(bool nest)
             ++solves;
 
             for(int i=0;i<n;++i)
+            if(!solo[i])
             x[i] += r[i];
         }
         return false;
@@ -860,8 +993,8 @@ bool hydro_sewer::newton(bool nest)
                 }
                 volume_parts(i,x[i],V1,W1,V2,W2);
                 r[i] -= V1 - v2[i] - w2[i]*(x[i]-xo[i]);
-                big = std::isfinite(r[i]) ? std::max(big,std::fabs(r[i])) : HUGE_VAL;
-                lu.add_diag(i,std::max(W1-w2[i],wmin+1.0e-6*Td[i])+Td[i]);
+                big = std::isfinite(r[i]) ? std::max(big,std::fabs(r[i])-round_off(i,W1+W2)) : HUGE_VAL;
+                lu.add_diag(i,diagonal(i,W1-w2[i]));
             }
 
             if(big<=0.5*tol)
@@ -874,6 +1007,7 @@ bool hydro_sewer::newton(bool nest)
             ++solves;
 
             for(int i=0;i<n;++i)
+            if(!solo[i])
             x[i] += r[i];
         }
 
@@ -882,7 +1016,10 @@ bool hydro_sewer::newton(bool nest)
 
         for(int i=0;i<n;++i)
         if(!solo[i])
-        big = std::max(big,std::fabs(r[i]-volume_at(i,x[i])));
+        {
+            volume_parts(i,x[i],V1,W1,V2,W2);
+            big = std::max(big,std::fabs(r[i]-V1+V2)-round_off(i,W1+W2));
+        }
 
         if(big<=tol)
         return true;
@@ -999,24 +1136,25 @@ bool hydro_sewer::substep(double dt, bool last)
                 rhs[f.b] += e;
             }
 
-            // a node below a free fall has no term in Td, but its inflow depends on the head above
+            // below a free fall: the inflow depends on the head above, not on the own one
             if(f.ca!=0.0 || f.cb!=0.0)
             {
-                if(f.a>=0) solo[f.a] = 0;
-                if(f.b>=0) solo[f.b] = 0;
+                if(f.a>=0) solo[f.a] = 2;
+                if(f.b>=0) solo[f.b] = 2;
             }
         }
 
         for(int i=0;i<n;++i)
         {
+            if(pass==0 || solo[i])
             x[i] = eta[i];
 
-            if(solo[i])
-            alone(i);
+            if(solo[i]==1)
+            alone(i,rhs[i]);
 
             else
-            if(Td[i]==0.0)
-            x[i] = std::max(eta[i],bed[i]+0.01);
+            if(Td[i]>0.0)
+            solo[i] = 0;
         }
 
         lu.clear();
@@ -1037,6 +1175,37 @@ bool hydro_sewer::substep(double dt, bool last)
             converged = false;
         }
 
+        // the points that only receive water
+        for(int i=0;i<n;++i)
+        if(solo[i]==2)
+        r[i] = rhs[i];
+
+        for(const face &f : faces)
+        {
+            const double Q = dt*f.th*((f.a>=0 ? f.ca*x[f.a] : 0.0) - (f.b>=0 ? f.cb*x[f.b] : 0.0));
+
+            if(f.a>=0 && solo[f.a]==2) r[f.a] -= Q;
+            if(f.b>=0 && solo[f.b]==2) r[f.b] += Q;
+        }
+
+        // more water taken from them than there is (a fall whose upper end is overdrawn): a shorter step
+        bool enough = true;
+
+        for(int i=0;i<n;++i)
+        if(solo[i]==2)
+        {
+            enough = enough && r[i]>=-tol;
+            alone(i,r[i]);
+        }
+
+        if(!enough)
+        {
+            if(!last)
+            return false;
+
+            converged = false;
+        }
+
         bool again = false;
 
         for(size_t k=0;k<faces.size();++k)
@@ -1048,6 +1217,54 @@ bool hydro_sewer::substep(double dt, bool last)
 
             const bool ga = f.nb && (lk.gate || (nodes[lk.b].type==OUTFALL && nodes[lk.b].gate));
             const bool gb = f.na && nodes[lk.a].type==OUTFALL && nodes[lk.a].gate;
+
+            // a free fall: its line at the new head, and no water back
+            if(f.way!=0)
+            {
+                const double e = f.way>0 ? x[f.a] : x[f.b], qo = f.way*qn[k];
+                const double c0 = f.c0, ca = f.ca, cb = f.cb, A = f.A;
+                const int way = f.way;
+
+                // where the point above it stores less than the fall takes, else the line of the old head will do
+                double V1,W1,V2,W2;
+                volume_parts(way>0 ? f.a : f.b,e,V1,W1,V2,W2);
+
+                if(qo<0.0 || (pass<4 && W1-W2<dt*(way>0 ? ca : cb)))
+                {
+                    const bool wet = e>std::max(f.za,f.zb)+dry;
+
+                    if(!wet || !control(f,way,e,f.ub))
+                    {
+                        f.c0 = c0;
+                        f.ca = ca;
+                        f.cb = cb;
+                        f.A = A;
+
+                        if(qo<0.0)
+                        {
+                            f.c0 = f.ca = f.cb = qn[k] = 0.0;
+                            f.way = 0;
+                            again = true;
+                        }
+                    }
+
+                    else
+                    {
+                        const double q = way*(f.c0 + (way>0 ? f.ca : -f.cb)*e);
+
+                        if(std::fabs(q-qo)>0.05*q+1.0e-5)
+                        again = true;
+
+                        else
+                        {
+                            f.c0 = c0;
+                            f.ca = ca;
+                            f.cb = cb;
+                            f.A = A;
+                        }
+                    }
+                }
+            }
 
             if((ga && qn[k]<0.0) || (gb && qn[k]>0.0))
             {

@@ -56,9 +56,10 @@ Advection upwind, implicit in the velocity of the face, no Courant limit;
           flow into a pipe. A junction hands on the flow-weighted velocity of
           its inflows (no angle); a storage basin holds the water at rest
 Free fall at the end of a pipe above the water of its node (drop manhole,
-          free outfall): critical depth at the end, supercritical flow keeps its
-          depth. A steep pipe takes from its node at most the critical discharge
-          of the energy head there (inlet control, with velocity_head)
+          free outfall): a critical section at the end, its discharge from the
+          energy head; supercritical flow keeps its depth. A steep pipe takes
+          from its node at most the critical discharge of the energy head there
+          (inlet control, with velocity_head)
 Not in it: trapped air, water hammer (the time step filters it), pumps
 Surface:  gullies and manholes to a two-dimensional surface model (OPENING): the
           smaller of the weir over the rim, Q = 2/3 cw width (2g)^0.5 h^1.5
@@ -198,18 +199,21 @@ private:
         double u, Q;                            // state
         double A;                               // of the step
         double th, c0, ca, cb, qo;              // of the step: Q = c0 + ca eta_a - cb eta_b, explicit discharge
+        int way;                                // critical section at a free fall, water only from a to b (1) or from b to a (-1)
+        double ub;                              // velocity behind it
     };
 
     void advance(double dt, int level);
     bool substep(double dt, bool last);
     void coefficients(face &f, double dt);
+    bool control(face &f, int s, double ed, double ub);
     void coefficients_structure(face &f);
     void coefficients_opening(face &f);
     bool surface(int i) const {return i>=0 && nid[i]>=0 && nodes[nid[i]].type==SURFACE;}
     void volume_parts(int i, double e, double &V1, double &W1, double &V2, double &W2) const;
     double volume_at(int i, double e) const;
     bool newton(bool nest);
-    void alone(int i);                          // a head point without exchange
+    void alone(int i, double b);                // a head point whose head acts on no discharge
     double head(int i) const {return i>=0 ? eta[i] : nodes[-1-i].eta;}
 
     int n = 0;                                  // unknowns: junctions and storage basins, then the points in the pipes
@@ -222,7 +226,7 @@ private:
 
     hydro_sewer_lu lu;
     std::vector<double> Td, rhs, x, r;          // diagonal of T, b, iterate, residual
-    std::vector<char> solo;                     // no exchange with the neighbours in this step
+    std::vector<char> solo;                     // its head acts on no discharge of this step: not in the system, 2: it gets water
     double dts = 0.0;
 };
 
