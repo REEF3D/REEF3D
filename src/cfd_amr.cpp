@@ -2164,7 +2164,8 @@ void cfd_amr::restrict_press_hydro(int l)
                             if(it==topf.end())
                             continue;
                             F0 = it->second;
-                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - g*F0->rog*F0->dist;
+                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - pr_between(pp,af->phi,fi,fj,fk,F0->dist)
+                               + pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
                             ++na;
                         }
                         // the plane inside the interface band of the coarser grid, or under another

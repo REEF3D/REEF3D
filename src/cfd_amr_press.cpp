@@ -1567,6 +1567,70 @@ void cfd_amr::pr_weights()
     }
 }
 
+// The weight of the fluid above the coarse cell ci of grid gc on top of a patch, as the coarse grid has
+// it (the face densities of its w equation, the interface width of its level) less the weight of the
+// same column with the interface width wfine of the patch (the level set linear between the coarse
+// centres, 8 points per face).  Up from the cell as long as the faces lie in the interface band of the
+// coarse grid: zero with one phase at the top of the patch.
+//
+// The coarse cell above a patch holds the weight of the mixture of its level above it.  Where the free
+// surface lies just below the top of a patch that is air for the patch (half the interface width), and
+// the fine row below the top took the pressure of that mixture: under a surface that is not level a
+// pressure gradient along the row, in the air (a sloshing surface through the top of a static band:
+// 1.28 m/s against 0.30 m/s on one grid).  pr_hydro starts the coarse column of the patch with it, so
+// both columns count from the air above the interface band
+double cfd_amr::pr_above(int gc, const int *ci, double wfine, field &phi)
+{
+    lexer *q = glex(gc);
+    const int m = q->margin;
+    const int i = ci[0], j = ci[1];
+    const double g = fabs(p0->W22);
+    auto rho = [&](double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
+
+    double d = 0.0;
+    for(int k=ci[2]; k<ci[2]+8 && k+1<=q->knoz+m-1; ++k)
+    {
+        const double a = phi(i,j,k), b = phi(i,j,k+1);
+        const double w = interface_width_face(q,phi,i,j,k,0,0,1);
+        if((a<-w && b<-w) || (a>w && b>w))
+        break;
+        if(q->flag4[cell_index(q,i,j,k)]<=0 || q->flag4[cell_index(q,i,j,k+1)]<=0)
+        break;
+        const double dz = q->DZP[k+marge];
+        double wf = 0.0;
+        for(int n=0; n<8; ++n)
+        {
+            const double s = (double(n)+0.5)/8.0;
+            wf += rho(a + s*(b-a),wfine);
+        }
+        d += g*(rho(0.5*(a+b),w) - wf/8.0)*dz;
+    }
+    return d;
+}
+
+// The weight between the centre of the top cell (i,j,kt) of a patch and the centre of the coarse cell
+// above it (dist apart), as the patch has it: its interface width, the level set of its column continued
+// upwards with its slope, 8 points.
+//
+// pr_hydro took the density of the face of the patch edge for it, at the face one value with the mean of
+// the interface widths of the two levels.  With the free surface just below the top of the patch that is
+// a mixture where the patch has air (14.7 kg/m3 against 1.3, the surface 1 cm below the top), and the
+// top row of the patch, in the air, stood under 1 Pa of it, changing along the row under a surface that
+// is not level: 6 m/s2 on the air there
+double cfd_amr::pr_between(lexer *pp, field &pf, int i, int j, int kt, double dist)
+{
+    const double g = fabs(p0->W22);
+    const double w = interface_width(pp,pf,i,j,kt);
+    const double slope = (pf(i,j,kt)-pf(i,j,kt-1))/pp->DZP[kt-1+marge];
+    double r = 0.0;
+    for(int n=0; n<8; ++n)
+    {
+        const double H = heaviside(pf(i,j,kt) + (double(n)+0.5)/8.0*dist*slope,w);
+        r += pp->W1*H + pp->W3*(1.0-H);
+    }
+    return g*r/8.0*dist;
+}
+
 // The hydrostatic pressure of the fine cell and at its position on the coarse side, for the faces
 // at a patch edge (gravity along z): the discrete hydrostatic pressure of each grid (the face
 // densities of its own w equation), integrated down from the plane of the top of the patch.  The
@@ -1608,10 +1672,12 @@ void cfd_amr::pr_hydro(int lsub)
     // row below the edge took a pressure gradient in the air (2.7 m/s against 0.3 m/s on one grid, a
     // sloshing surface through the top of a band).
     // G 17 1: the coarse column of a patch starts at the coarse cell above the plane, whose value is
-    // that of the fine cell below it less the weight between the two centres with the density of the
-    // face between them (the face of the patch edge then has the gravity of its own density, as any
-    // face of a grid); the mean over the fine columns under the coarse one.  Down from there the
+    // that of the fine cell below it less the weight between the two centres as the patch has it
+    // (pr_between; first with the density of the face between them, which has the mean of the interface
+    // widths of the two levels); the mean over the fine columns under the coarse one.  Down from there the
     // columns are as before.  With one phase at the plane both are the same (kept to the last digit).
+    // The value of the coarse cell above holds the weight of the mixture of the coarse grid above it,
+    // the patch has none of it: pr_above, both columns from the air above the interface band.
     std::unordered_map<unsigned long long,std::pair<double,int>> anch;
     auto akey = [&](int gg, int i, int j, int k) -> unsigned long long
     {
@@ -1630,7 +1696,8 @@ void cfd_amr::pr_hydro(int lsub)
         continue;
         const double Hf = heaviside(pf(i,j,kt),interface_width(pp,pf,i,j,kt));
         auto &a = anch[akey(F.gc,F.ci[0],F.ci[1],F.ci[2])];
-        a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge] - g*F.rog*F.dist;
+        a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge] - pr_between(pp,pf,i,j,kt,F.dist)
+                 + pr_above(F.gc,F.ci,interface_width(pp,pf,i,j,kt),lsf(F.gc));
         a.second += 1;
     }
 
