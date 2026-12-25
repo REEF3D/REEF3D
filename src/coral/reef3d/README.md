@@ -16,7 +16,8 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   `REEF3D_CORAL/` gets the fluid loads (`fluid_<body>_Fx` .. `Mz`, added-mass part included).
   FNPF with mesh refinement (G 1): the loads and the added mass of all grids; with subcycling (G 7 1)
   every finest step is a CORAL step and level 0 moves its copy of the bodies on poses CORAL predicts.
-  NHFLOW integrates its loads at the end of each stage and has no instantaneous added mass: the first
+  NHFLOW integrates its loads at the end of each stage; with `X 15 11` (explicit schemes) it hands over the added mass of the
+  hull on the grid with them, as FNPF, with the other forcings it has no instantaneous added mass: the first
   stage takes a predicted pose, its loads go over as provisional before CORAL steps, the loads of the
   step's end are committed; CORAL's artificial added mass (`fluid_body ... added_mass`) keeps light
   bodies stable; the same with X 13 and with the subcycling of the mesh refinement (G 7 1: every finest

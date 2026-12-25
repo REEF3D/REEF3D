@@ -85,6 +85,13 @@ public:
     // freedom (6DOF_obj_nhflow_addedmass.cpp), (M + A) a = F + A a_prev
     void added_mass_nhflow(lexer*, fdm_nhf*, ghostcell*, solver*, slice&);
     void fraction_stabilisation(lexer*);
+    // the body follows an external solver (REEF3D::CORAL, 6DOF_nhflow_external.cpp): the acceleration of the body in the
+    // projection of an RK stage from the velocities of its stages (stage -1: the start of the step); the load of the
+    // last projection without the reaction to it, F + A a, and the added mass A
+    void external_stage_velocity(lexer*, int, const Eigen::Vector3d&, const Eigen::Vector3d&);
+    void external_load_implicit(Eigen::Matrix<double,6,1>&, Eigen::Matrix<double,6,6>&) const;
+    bool external_implicit() const {return adf_on_;}
+    Eigen::Matrix<double,6,1> ext_us_[3];
     Eigen::Matrix<double,6,6> Adf_ = Eigen::Matrix<double,6,6>::Zero();
     bool adf_on_ = false;
     double *UA=nullptr,*VA=nullptr,*WA=nullptr,*PA=nullptr,*UBA=nullptr,*VBA=nullptr,*WBA=nullptr;

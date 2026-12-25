@@ -698,6 +698,13 @@ void coupling::fluid_loads(double t, const std::vector<Vec6> &F, const std::vect
             if(spec.excitation && k < (int)F_ref_.size() && F_ref_[k].size())
                 f.segment<6>(6*k) -= F_ref_[k];
         }
+        // the added mass with the loads of the stages (NHFLOW with X 15 11): no artificial one beside it
+        if(provisional && Am.size() && c_.fluid->has_artificial_added_mass())
+        {
+            for(int k=0; k<N; ++k)
+                c_.fluid->set_artificial_added_mass(k, Mat6::Zero());
+            log_<<"CORAL: the fluid gives the added mass of the bodies: added_mass of fluid_body is not used"<<std::endl;
+        }
         // the accelerations of the bodies the fluid saw in the step of this sample (artificial added mass):
         // committed: the mean of CORAL's motion over the step (v(t) - v(t_last))/(t - t_last), CORAL has
         // stepped to t; provisional: the predicted pose keeps the acceleration of the start

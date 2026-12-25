@@ -604,7 +604,8 @@ Architect: Hans Bihs
 //        added_mass: an artificial added mass (diagonal, surge sway heave roll pitch yaw, global axes about
 //        the CoG) for a fluid without its own (NHFLOW, CFD): implicit in CORAL and compensated by the same mass
 //        times the acceleration the fluid saw; it stabilises the staggered coupling of light bodies. Use it
-//        only where needed: NHFLOW reacts to the body acceleration within a step with much less than the
+//        only where needed; not with NHFLOW and X 15 11 (explicit schemes), which hands over the added mass of the hull on
+//        the grid as FNPF does (added_mass is then not used). With the other forcings NHFLOW reacts to the body acceleration within a step with much less than the
 //        added mass of the body's motion: half to once that added mass stabilised a box 9 times lighter
 //        than it (validation 08) at a few percent error in the start transient, a quarter did not, and
 //        twice made the 4 kg box unstable too; for bodies not much lighter than their added mass leave it
