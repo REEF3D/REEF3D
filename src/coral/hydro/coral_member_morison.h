@@ -82,6 +82,9 @@ namespace coral
         // same resultant on a closed member, but the axial force the wall carries (a closed brace compressed by the
         // pressure on its ends; a pile in the soil has no face under it, so no buoyancy), as HydroDyn
         bool wall_pressure = false;
+        // with wall_pressure: the waves' dynamic pressure on the end faces too, times Cp_end (HydroDyn's AxCp; 0: the
+        // hydrostatic pressure only)
+        double Cp_end = 1.0;
         // a flooded member: its inner diameter, and the inner water's mass per element (kg; below the still water level,
         // above the seabed). With wall_pressure the member is open to the sea: the end faces are the wall's annuli, and the
         // water inside stands on the pressure under it (on the soil plug in a pile), so it weighs nothing on the member;
