@@ -1,0 +1,409 @@
+// Unit test of a helicopter on a moving deck in REEF3D::CORAL (coral/heli: heli_rotor, oleo, deck_pilot).
+//   hover: thrust and power against momentum and blade element theory; the thrust's overshoot after a collective step
+//   ground effect: power ratio at constant thrust against measurements (Prewitt, University of Maryland: a model rotor at z/R 0.6 and 2)
+//   jet: carries the weight, place of the largest pressure, a deck that ends under the rotor
+//   deck that heaves under the rotor: more thrust when it comes up
+//   oleo: a drop test against an independent integration of the two-mass equations of NACA Report 1154
+//   oleo at its extension stop
+//   landing: the pilot on a heaving deck; the ship carries the weight before, during and after the touch-down; restart
+// Build and run (from Regression/unit): ./coral_tests.sh, or this file against the CORAL objects
+// Architect: Hans Bihs
+
+#include"coral/core/coral_model.h"
+#include"coral/core/coral_timeint.h"
+#include"coral/heli/coral_deck_pilot.h"
+#include"coral/heli/coral_heli_rotor.h"
+#include"coral/heli/coral_oleo.h"
+#include"coral/io/coral_input.h"
+#include<cmath>
+#include<cstdio>
+#include<functional>
+#include<iostream>
+#include<sstream>
+#include<string>
+
+using namespace coral;
+
+static int nfail = 0;
+static void check(bool ok, const std::string &what)
+{
+    std::cout<<(ok ? "  PASS  " : "  FAIL  ")<<what<<std::endl;
+    if(!ok) ++nfail;
+}
+static std::string fmt(const char *f, double a, double b=0.0, double c=0.0, double d=0.0)
+{
+    char s[256];
+    std::snprintf(s, sizeof(s), f, a, b, c, d);
+    return s;
+}
+static std::ostringstream quiet;
+static void read(coral_case &c, const std::string &text)
+{
+    c.msg_out = &quiet;
+    c.m.msg = &quiet;
+    c.read_string(text);
+}
+template<class T> static T &part(coral_case &c, const std::string &name)
+{
+    for(auto &l : c.m.load_list)
+        if(l->name() == name)
+            if(T *p = dynamic_cast<T*>(l.get())) return *p;
+    throw std::runtime_error("no load " + name);
+}
+static bool run(coral_case &c, timeint &ti, double t0, double t1, const std::function<void(double)> &f = [](double){})
+{
+    const long n = std::lround((t1 - t0)/c.run.dt);
+    for(long i=0; i<n; ++i)
+    {
+        if(!ti.step(c.m, t0 + i*c.run.dt, c.run.dt)) return false;
+        f(t0 + (i+1)*c.run.dt);
+    }
+    return true;
+}
+static std::string throws(const std::string &text)
+{
+    coral_case c;
+    try {read(c, text);}
+    catch(const std::exception &e) {return e.what();}
+    return "";
+}
+
+// a rotor of ten tonnes held at the height h above a deck at z = 0
+static heli_rotor_settings ten_tonnes(double h, double L=1000.0, double W=1000.0)
+{
+    heli_rotor_settings s;
+    s.body = 0;
+    s.hub = Vec3(0.0, 0.0, h);
+    s.R = 8.18; s.chord = 0.527; s.omega = 258.0*M_PI/30.0; s.blades = 4; s.twist = -16.0*M_PI/180.0;
+    s.mass = 9900.0;
+    if(L > 0.0) {s.deck = true; s.deck_body = -1; s.deck_L = L; s.deck_W = W;}
+    return s;
+}
+static void held(model &m, double h)
+{
+    rigid_body b;
+    b.name = "heli"; b.mass = 9900.0; b.inertia = Vec3(9e3, 5.8e4, 5.5e4).asDiagonal(); b.x = Vec3(0.0, 0.0, h - 1.87);
+    m.add_body(b);
+}
+
+static void test_hover()
+{
+    std::cout<<"hover out of ground effect"<<std::endl;
+    model m; held(m, 100.0);
+    heli_rotor r(m, ten_tonnes(100.0, -1.0), nullptr);
+    r.initialize(m, 0.0);
+    const auto q = r.state(m, 0.0);
+    const double W = 9900.0*9.81, A = M_PI*8.18*8.18, vh = std::sqrt(W/(2.0*1.225*A));
+    check(std::fabs(q.T/W - 1.0) < 1e-9, fmt("trimmed thrust holds the weight: %.1f N", q.T));
+    check(std::fabs(q.vi/vh - 1.0) < 1e-9, fmt("induced velocity %.3f m/s, momentum theory %.3f", q.vi, vh));
+    const double Vt = 8.18*258.0*M_PI/30.0, P = 1.15*W*vh + 1.225*A*Vt*Vt*Vt*4*0.527/(M_PI*8.18)*0.01/8.0;
+    check(std::fabs(q.P/P - 1.0) < 1e-9, fmt("power %.0f kW, figure of merit %.3f", q.P/1e3, W*vh/q.P));
+    // a step of the collective: first the thrust of the old inflow, then less
+    heli_controls c = r.controls();
+    const double T0 = q.T, dth = 2.0*M_PI/180.0;
+    c.theta += dth;
+    r.set_controls(c);
+    const double T1 = r.state(m, 1e-9).T;
+    double t = 0.0;
+    for(int i=0; i<400; ++i) {t += 0.01; r.commit(m, t, 0.01);}
+    const double T2 = r.state(m, t).T;
+    const double A2 = r.dT_dtheta()*dth;
+    check(std::fabs((T1 - T0)/A2 - 1.0) < 1e-6, fmt("the step of the thrust at the old inflow: %.0f N", T1 - T0));
+    const double Tv = 1.225*A*Vt*4*0.527/(M_PI*8.18)*5.73*0.25*0.97*0.97, est = 1.0/(1.0 + Tv/(4.0*1.225*A*vh));
+    check(std::fabs((T2 - T0)/A2 - est) < 0.02, fmt("after 4 s %.3f of it is left, linear theory %.3f", (T2 - T0)/A2, est));
+}
+
+static void test_ground()
+{
+    std::cout<<"ground effect: power at constant thrust against a model rotor (R 0.406 m, untwisted, C_T/sigma 0.08)"<<std::endl;
+    const double R = 0.406, c = 0.0249, Om = 314.16, sigma = 2*c/(M_PI*R), A = M_PI*R*R, V = Om*R;
+    const double T = 0.08*sigma*1.225*A*V*V;
+    auto power = [&](double z)
+    {
+        model m;
+        rigid_body b; b.name = "stand"; b.mass = T/9.81; b.inertia = Mat3::Identity(); b.x = Vec3(0, 0, z);
+        m.add_body(b);
+        heli_rotor_settings s;
+        s.body = 0; s.hub = b.x; s.R = R; s.chord = c; s.omega = Om; s.blades = 2;
+        s.cd0 = 0.013;                                  // blade Reynolds number 2.2e5
+        s.deck = true; s.deck_L = s.deck_W = 100.0;
+        heli_rotor r(m, s, nullptr);
+        r.initialize(m, 0.0);
+        return r.state(m, 0.0).P;
+    };
+    const double Pinf = power(100.0), a = power(0.6*R)/Pinf, b = power(2.0*R)/Pinf;
+    check(std::fabs(a - 0.819) < 0.03, fmt("z/R 0.6: P/P_oge %.3f, measured 0.819", a));
+    check(std::fabs(b - 0.977) < 0.02, fmt("z/R 2.0: P/P_oge %.3f, measured 0.977", b));
+}
+
+static void test_jet()
+{
+    std::cout<<"jet on the deck"<<std::endl;
+    const double W = 9900.0*9.81;
+    auto on = [&](double L, double B, double x)
+    {
+        model m; held(m, 8.0);
+        rigid_body d; d.name = "ship"; d.mass = 1e6; d.inertia = Mat3::Identity()*1e8;
+        m.add_body(d);
+        heli_rotor_settings s = ten_tonnes(8.0, L, B);
+        s.deck_body = 1; s.deck_p = Vec3(x, 0, 0);
+        heli_rotor r(m, s, nullptr);
+        r.initialize(m, 0.0);
+        VecX f = VecX::Zero(m.ndof());
+        r.eval(m, 0.0, f);
+        return VecX(f.segment(6, 6));
+    };
+    const VecX a = on(1000.0, 1000.0, 0.0);
+    check(std::fabs(a(2) + W) < 1e-6*W && std::fabs(a(4)) < 1e-6*W, fmt("a large deck carries the weight of the hovering helicopter: %.0f N of %.0f", -a(2), W));
+    const VecX b = on(1000.0, 1000.0, 500.0);
+    check(std::fabs(-b(2)/W - 0.5) < 0.02, fmt("half of it over the edge: %.3f", -b(2)/W));
+    const VecX c = on(22.0, 13.0, 0.0);
+    std::cout<<fmt("        a flight deck of 22 x 13 m: %.3f of the jet", -c(2)/W)<<std::endl;
+    check(-c(2)/W > 0.7 && -c(2)/W < 1.0, "a flight deck does not carry all of it");
+    // the profile: its integral, its peak
+    model m; held(m, 8.0);
+    heli_rotor r(m, ten_tonnes(8.0), nullptr);
+    double I = 0.0, pm = 0.0, rm = 0.0;
+    const double dr = 1e-3;
+    for(double x=0.5*dr; x<40.0; x+=dr)
+    {
+        const double p = r.pressure(x, W);
+        I += 2.0*M_PI*x*p*dr;
+        if(p > pm) {pm = p; rm = x;}
+    }
+    check(std::fabs(I/W - 1.0) < 1e-6, "the pressure adds up to the force");
+    check(std::fabs(rm/8.18 - 0.75) < 0.01, fmt("largest pressure %.0f Pa at r/R %.2f (measured 0.6 - 0.8)", pm, rm/8.18));
+    check(r.pressure(1.75*8.18, W)/pm < 0.02, "nothing left at 1.75 R");
+}
+
+static void test_heaving_deck()
+{
+    std::cout<<"a deck that heaves under a rotor held in place"<<std::endl;
+    auto range = [&](double z0, double amp, double period)
+    {
+        model m; held(m, z0);
+        rigid_body d; d.name = "ship"; d.mass = 1e6; d.inertia = Mat3::Identity()*1e8;
+        m.add_body(d);
+        heli_rotor_settings s = ten_tonnes(z0, 22.0, 18.0);
+        s.deck_body = 1;
+        heli_rotor r(m, s, nullptr);
+        r.initialize(m, 0.0);
+        double lo = 1e30, hi = -1e30, up = 0.0, dn = 0.0;
+        const double w = 2.0*M_PI/period;
+        for(int i=1; i<=4000; ++i)
+        {
+            const double t = 0.01*i;
+            m.bodies[1].x(2) = amp*std::sin(w*t);
+            m.bodies[1].v(2) = amp*w*std::cos(w*t);
+            r.commit(m, t, 0.01);
+            const double T = r.state(m, t).T/(9900.0*9.81);
+            if(t > 2.0*period) {lo = std::min(lo, T); hi = std::max(hi, T); if(m.bodies[1].v(2) > 0.95*amp*w) up = T; if(m.bodies[1].v(2) < -0.95*amp*w) dn = T;}
+        }
+        std::cout<<fmt("        hub %.1f m, heave %.1f m, %.0f s: ", z0, amp, period)<<fmt("thrust %.3f to %.3f of the weight", lo, hi)<<std::endl;
+        return std::array<double,4>{lo, hi, up, dn};
+    };
+    const auto a = range(8.0, 1.0, 8.0);
+    check(a[2] > a[3], fmt("more thrust with the deck coming up (%.3f) than going down (%.3f)", a[2], a[3]));
+    check(a[1] - a[0] > 0.02 && a[1] - a[0] < 0.4, "a few per cent of the weight");
+}
+
+// NACA Report 1154: upper mass on an oleo strut, lower mass on a tyre; the weight held by a lift force
+static void test_oleo()
+{
+    std::cout<<"oleo strut: the drop of a landing gear (the two-mass equations of NACA Report 1154)"<<std::endl;
+    const double ft = 0.3048, lb = 4.4482216152605, slug = 14.59390294;
+    const double g = 9.81, m1 = 2411.0/32.174*slug, m2 = 131.0/32.174*slug, v0 = 8.86*ft;
+    const double Aa = 0.05761*ft*ft, pa0 = 6264.0*lb/(ft*ft), n = 1.12;
+    const double Ah = 0.04708*ft*ft, An = 0.0005585*ft*ft, Cd = 0.9, rho = 870.0;
+    const double C = rho*Ah*Ah*Ah/(2.0*Cd*Cd*An*An), F0 = pa0*Aa, H = 0.03545*ft*ft*ft/Aa;
+    const double kt = 18.5e3*lb/ft, k_stop = 1000.0*F0, stroke = 0.9*H;
+    // reference: x1, x2 downwards from the contact, strut locked by its stop until its force exceeds the preload
+    auto strut = [&](double s, double sd)
+    {
+        double F = F0*(s > 0.0 ? std::pow(H/(H - s), n) : 1.0) + C*sd*std::fabs(sd);
+        if(s < 0.0) F += k_stop*s*std::max(0.0, 1.0 - 1.5*sd);
+        return F;
+    };
+    double y[4] = {0.0, v0, 0.0, v0};
+    auto rhs = [&](const double *u, double *d)
+    {
+        const double s = u[0] - u[2], sd = u[1] - u[3], F = strut(s, sd), Ft = u[2] > 0.0 ? kt*u[2] : 0.0;
+        d[0] = u[1]; d[1] = g - (F + (m1 + m2)*g)/m1;   // the lift on the upper mass holds the weight of both
+        d[2] = u[3]; d[3] = g + (F - Ft)/m2;
+    };
+    const double h = 2.0e-6;
+    std::vector<double> sref, Fref;                     // every 0.5 ms
+    double Fm = 0.0, sm = 0.0, tF = 0.0;
+    for(long i=0; i<=100000; ++i)
+    {
+        const double Ft = std::max(0.0, kt*y[2]);
+        if(i%250 == 0) {sref.push_back(y[0] - y[2]); Fref.push_back(Ft);}
+        if(Ft > Fm) {Fm = Ft; tF = i*h;}
+        sm = std::max(sm, y[0] - y[2]);
+        double k1[4], k2[4], k3[4], k4[4], q[4];
+        rhs(y, k1);
+        for(int j=0; j<4; ++j) q[j] = y[j] + 0.5*h*k1[j];
+        rhs(q, k2);
+        for(int j=0; j<4; ++j) q[j] = y[j] + 0.5*h*k2[j];
+        rhs(q, k3);
+        for(int j=0; j<4; ++j) q[j] = y[j] + h*k3[j];
+        rhs(q, k4);
+        for(int j=0; j<4; ++j) y[j] += h/6.0*(k1[j] + 2.0*k2[j] + 2.0*k3[j] + k4[j]);
+    }
+    std::ostringstream s;
+    s.precision(12);
+    s<<"time dt 0.0005 end 1\nbody top mass "<<m1<<" inertia 100 100 100 cog 0 0 1.5 velocity 0 0 "<<-v0<<"\n"
+     <<"body axle mass "<<m2<<" inertia 1 1 1 cog 0 0 0.3 velocity 0 0 "<<-v0<<"\n"
+     <<"joint slide prismatic ground top point 0 0 1.5 axis 0 0 1\njoint strut prismatic top axle point 0 0 0.3 axis 0 0 1\n"
+     <<"force lift body top F 0 0 "<<(m1 + m2)*g<<"\n"
+     <<"oleo leg a top 0 0 1.5 b axle 0 0 0.3 F0 "<<F0<<" gas "<<H<<" stroke "<<stroke<<" n "<<n<<" C "<<C<<"\n"
+     <<"contact tyre a axle 0 0 0.3 b ground plane 0 0 0 normal 0 0 1 radius 0.3 k "<<kt<<"\n";
+    coral_case c;
+    read(c, s.str());
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    oleo &leg = part<oleo>(c, "leg");
+    contact_load &tyre = part<contact_load>(c, "tyre");
+    double es = 0.0, eF = 0.0, Fc = 0.0, sc = 0.0;
+    size_t i = 0;
+    const bool ok = run(c, ti, 0.0, 0.2, [&](double)
+    {
+        ++i;
+        double q, qd;
+        leg.compression(c.m, q, qd);
+        const double F = tyre.normal_force(c.m);
+        Fc = std::max(Fc, F); sc = std::max(sc, q);
+        es = std::max(es, std::fabs(q - sref[i])); eF = std::max(eF, std::fabs(F - Fref[i]));
+    });
+    check(ok, "the drop runs through");
+    std::cout<<fmt("        ground load %.0f N at %.3f s, stroke %.4f m of the independent integration", Fm, tF, sm)<<std::endl;
+    check(std::fabs(Fc/Fm - 1.0) < 0.01, fmt("largest ground load %.0f N against %.0f N", Fc, Fm));
+    check(std::fabs(sc/sm - 1.0) < 0.01, fmt("largest stroke %.4f m against %.4f m", sc, sm));
+    check(es < 0.01*sm && eF < 0.03*Fm, fmt("all along: stroke within %.2f %%, load within %.2f %%", 100*es/sm, 100*eF/Fm));
+}
+
+// a strut that is let go from half its stroke comes to its extension stop
+static void test_topping()
+{
+    std::cout<<"oleo strut: rebound to the extension stop"<<std::endl;
+    coral_case c;
+    read(c, "time dt 0.005 end 1\ngravity 0 0 0\nbody top mass 3000 inertia 100 100 100 cog 0 0 1.5\nbody axle mass 40 inertia 1 1 1 cog 0 0 0.5\n"
+            "joint slide prismatic ground top point 0 0 1.5 axis 0 0 1\njoint strut prismatic top axle point 0 0 0.5 axis 0 0 1\n"
+            "oleo leg a top 0 0 1.5 b axle 0 0 0.5 F0 1.2e4 gas 0.322 stroke 0.3 C 2.2e4 C_rebound 6e4 friction 500 L0 1.15\n");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    oleo &leg = part<oleo>(c, "leg");
+    double lo = 1.0, s = 0.0, sd = 0.0;
+    const bool ok = run(c, ti, 0.0, 2.0, [&](double) {leg.compression(c.m, s, sd); lo = std::min(lo, s);});
+    check(ok, "every step converges");
+    check(lo > -0.02 && lo < 0.0 && std::fabs(s + 0.001) < 5e-4, fmt("stopped %.1f mm beyond, at rest where the stop holds the preload: %.2f mm", -1e3*lo, -1e3*s));
+}
+
+static std::string landing(double amp, double period, const std::string &pilot, const std::string &extra="")
+{
+    std::ostringstream s;
+    s<<"time dt 0.005 end 60\n"
+     <<"body ship mass 3.6e6 inertia 8e7 2.4e9 2.4e9 cog 0 0 -5\njoint h prismatic ground ship point 0 0 -5 axis 0 0 1\n"
+     <<"drive hv joint h sine "<<amp<<" "<<period<<" k 1e9 c 1e8\n"
+     <<"body heli mass 9780 inertia 9000 58000 55000 cog 0 0 7.03\n";
+    const char *n[3] = {"l", "r", "t"};
+    const double x[3] = {1.35, 1.35, -3.48}, y[3] = {1.38, -1.38, 0.0};
+    for(int i=0; i<3; ++i)
+        s<<"body w"<<n[i]<<" mass 40 inertia 2 2 2 cog "<<x[i]<<" "<<y[i]<<" 5.33\njoint j"<<n[i]<<" prismatic heli w"<<n[i]<<" point "<<x[i]<<" "<<y[i]<<" 5.33 axis 0 0 1\n"
+         <<"oleo o"<<n[i]<<" a heli "<<x[i]<<" "<<y[i]<<" 6.33 b w"<<n[i]<<" "<<x[i]<<" "<<y[i]<<" 5.33 F0 1.1e4 gas 0.33 stroke 0.3 C 2.2e4 C_rebound 6e4 friction 500\n"
+         <<"contact t"<<n[i]<<" a w"<<n[i]<<" "<<x[i]<<" "<<y[i]<<" 5.33 b ship plane 0 0 0 normal 0 0 1 size 22 14 along 1 0 0 radius 0.33 k 7e5 exponent 1.1 chi 0.15 mu 0.6 kt 3e5\n";
+    s<<"heli_rotor mr body heli hub 0 0 8.9 R 8.18 blades 4 chord 0.527 rpm 258 twist -16 mass 9900 hub_k 2.1e5 deck ship 0 0 0 size 22 14\n"
+     <<"deck_pilot p rotor mr foot 0 0 5 spot 0 0 0 wheels tl tr tt "<<pilot<<"\n"<<extra;
+    return s.str();
+}
+
+static void test_landing()
+{
+    std::cout<<"a landing on a deck that heaves 1 m in 9 s"<<std::endl;
+    const double W = 9900.0*9.81;
+    coral_case c;
+    read(c, landing(1.0, 9.0, "hover 5 sink 1 go 15 flat_pitch -2"));
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    deck_pilot &p = part<deck_pilot>(c, "p");
+    heli_rotor &r = part<heli_rotor>(c, "mr");
+    contact_load *t[3] = {&part<contact_load>(c, "tl"), &part<contact_load>(c, "tr"), &part<contact_load>(c, "tt")};
+    double hov = 0.0, tilt = 0.0, end = 0.0;
+    int nh = 0;
+    std::vector<double> save;
+    std::vector<double> x1;
+    const bool ok = run(c, ti, 0.0, 40.0, [&](double tt)
+    {
+        const auto q = r.state(c.m, tt);
+        if(tt > 5.0 && tt < 15.0) {hov += q.T; ++nh;}
+        tilt = std::max(tilt, std::acos(std::min(1.0, c.m.body(1).R(2,2))));
+        if(std::fabs(tt - 17.0) < 1e-6) {c.m.save_state(save); ti.save_state(save);}
+        end = t[0]->normal_force(c.m) + t[1]->normal_force(c.m) + t[2]->normal_force(c.m) + r.state(c.m, tt).T;
+    });
+    check(ok, "runs through");
+    check(p.phase() == 3 && p.touch_time() > 18.0 && p.touch_time() < 26.0, fmt("on the deck at %.2f s with %.2f m/s", p.touch_time(), p.touch_speed()));
+    check(p.touch_speed() > 0.0 && p.touch_speed() < 2.2, "within the sink speed plus the deck's");
+    check(std::fabs(hov/nh/W - 1.0) < 0.02, fmt("mean thrust in the hover %.3f of the weight", hov/nh/W));
+    check(tilt < 0.1, fmt("largest tilt %.1f deg", tilt*180.0/M_PI));
+    const double ad = std::pow(2.0*M_PI/9.0, 2);        // the deck's acceleration
+    check(std::fabs(end/W - 1.0) < ad/9.81 + 0.02, fmt("at rest: wheels and rotor carry %.3f of the weight", end/W));
+    check(p.largest_load() > W && p.largest_load() < 5.0*W, fmt("largest load of the wheels %.2f times the weight", p.largest_load()/W));
+    x1.assign(c.m.body(1).x.data(), c.m.body(1).x.data() + 3);
+    // the same from 17 s on
+    coral_case d;
+    read(d, landing(1.0, 9.0, "hover 5 sink 1 go 15 flat_pitch -2"));
+    timeint tj(d.run.ti);
+    tj.initialize(d.m, 0.0);
+    size_t k = 0;
+    const bool rd = d.m.load_state(save, k) && tj.load_state(d.m, save, k);
+    bool ok2 = rd;
+    for(int i=3400; ok2 && i<8000; ++i) ok2 = tj.step(d.m, i*d.run.dt, d.run.dt);
+    double e = 0.0;
+    for(int i=0; i<3; ++i) e = std::max(e, std::fabs(d.m.body(1).x(i) - x1[i]));
+    check(ok2 && e == 0.0, fmt("restart in the descent: difference at the end %.1e m", e));
+}
+
+static void test_quiet()
+{
+    std::cout<<"waiting for a quiet deck"<<std::endl;
+    // a beat of two heaves: 0.7 m at 8 s and 0.7 m at 10 s, quiet around 20 s
+    coral_case c;
+    read(c, landing(0.0, 9.0, "hover 5 sink 1 go 3 quiet 3 2 0.45 5 flat_pitch -2"));
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    deck_pilot &p = part<deck_pilot>(c, "p");
+    run(c, ti, 0.0, 6.0);
+    check(p.phase() == 2, "a deck at rest: down after the 5 s that have to be quiet");
+    coral_case d;
+    read(d, landing(1.0, 8.0, "hover 5 sink 1 go 3 quiet 3 2 0.45 5 flat_pitch -2"));
+    timeint tj(d.run.ti);
+    tj.initialize(d.m, 0.0);
+    run(d, tj, 0.0, 25.0);
+    check(part<deck_pilot>(d, "p").phase() == 1, "a deck at 0.79 m/s: still waits after 25 s");
+}
+
+static void test_input()
+{
+    std::cout<<"input errors"<<std::endl;
+    const std::string b = "body heli mass 9900 inertia 1 1 1 cog 0 0 5\nbody ship mass 1e6 inertia 1 1 1\n";
+    check(throws(b + "heli_rotor r body heli hub 0 0 7 R 8 blades 4 chord 0.5 rpm 258 deck ship 0 0 0\n").find("size") != std::string::npos, "deck without size");
+    check(throws(b + "heli_rotor r body nobody hub 0 0 7 R 8 blades 4 chord 0.5 rpm 258\n").find("line 3") != std::string::npos, "unknown body, with its line");
+    check(throws(b + "oleo o a heli 0 0 5 b ship 0 0 0 F0 1e4 gas 0.2 stroke 0.3 C 1\n").find("gas column") != std::string::npos, "gas column shorter than the stroke");
+    check(throws(b + "deck_pilot p rotor r foot 0 0 1 spot 0 0 0 wheels w\n").find("no heli_rotor") != std::string::npos, "pilot without a rotor");
+}
+
+int main()
+{
+    std::cout<<"coral_heli_test"<<std::endl;
+    test_hover();
+    test_ground();
+    test_jet();
+    test_heaving_deck();
+    test_oleo();
+    test_topping();
+    test_landing();
+    test_quiet();
+    test_input();
+    std::cout<<(nfail==0 ? "all passed" : "FAILED")<<std::endl;
+    return nfail==0 ? 0 : 1;
+}
