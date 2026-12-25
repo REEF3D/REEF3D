@@ -123,11 +123,11 @@ void pic_f::xchange(lexer *p, ghostcell *pgc)
 // The positions of the neighbours' particles within 3 cells of the subdomain boundary (the
 // kernel of the free surface, pic_f_phi.cpp; the velocities to the grid, pic_f_flip.cpp): x first,
 // then y with what came from x, then z with all, so those of the edge and corner neighbours arrive
-// too. H: x y z of each, with vel also u v w.
+// too. H: x y z and the volume of each, with vel also u v w and the gradients of APIC.
 void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
 {
     const int band = 3;
-    const int st = vel ? 15 : 3;   // with velocities: and the gradients of APIC
+    const int st = vel ? NH+12 : NH;
     H.clear();
 
     for(int dir=0; dir<3; ++dir)
@@ -156,7 +156,7 @@ void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
 
         for(const auto &q : P)
         {
-        const double r[15] = {q.x,q.y,q.z,q.u,q.v,q.w,q.b[0],q.b[1],q.b[2],q.b[3],q.b[4],q.b[5],q.b[6],q.b[7],q.b[8]};
+        const double r[NH+12] = {q.x,q.y,q.z,q.vol,q.u,q.v,q.w,q.b[0],q.b[1],q.b[2],q.b[3],q.b[4],q.b[5],q.b[6],q.b[7],q.b[8]};
         pick(r);
         }
 

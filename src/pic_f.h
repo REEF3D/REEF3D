@@ -37,6 +37,7 @@ struct pic_data
     double id;      // global id, the same for any decomposition: seeding cell * F 83^dim + sub-position
     double b[9] = {0,0,0,0,0,0,0,0,0};   // APIC (F 77 1, 2): the gradients of u, v, w at the particle
     double xn[3] = {0,0,0};               // F 76 1: the position at the start of the time step
+    double vol = 0.0;                     // the water it stands for (2D: area): the cell of its seeding / F 83^dim
 };
 
 class field;
@@ -48,11 +49,13 @@ class ioflow;
 class heat;
 class concentration;
 class fluid_update;
+class poisson;
+class solver;
 
 class pic_f : public pic, public increment
 {
 public:
-    pic_f(lexer*, fdm*, ghostcell*, reini*, ioflow*, heat*, concentration*);
+    pic_f(lexer*, fdm*, ghostcell*, reini*, ioflow*, heat*, concentration*, poisson*, solver*);
     virtual ~pic_f();
 
     void ini(lexer*, fdm*, ghostcell*) override;
@@ -113,9 +116,18 @@ private:
     // the redistribution of the particles (pic_f_redistribute.cpp; F 78, F 79)
     void redistribute(lexer*, fdm*, ghostcell*);
 
+    // the volume of the water: the density of the particles 1 in the water (pic_f_volume.cpp)
+    void volume_support(lexer*, fdm*);
+    void volume_density(lexer*, fdm*, ghostcell*, std::vector<double>&);
+    void volume_correct(lexer*, fdm*, ghostcell*);
+    std::vector<double> vnorm;            // per cell: the water of the seeding around its centre (weights x volume)
+    static constexpr double VRATE = 0.5;  // largest density error taken out in a step
+
     // particles kept in the water (pic_f_reseed.cpp; F 86), and in the relaxation zones of the
     // wave generation and the numerical beach (B 98 2, B 99 1, 2) the water of the relaxed phi
     void reseed(lexer*, fdm*, ghostcell*, bool interior);
+    void reservoir(lexer*, fdm*, std::vector<int>&);
+    double cellvolume(lexer*, int, int, int) const;
     bool inzone(lexer*, double, double);
     void zone_surface(lexer*, fdm*, ghostcell*, std::vector<double>&, const std::vector<double>&);
     void zone_stretch(lexer*, fdm*);
@@ -158,6 +170,9 @@ private:
     field1 *uw, *uo, *km1;
     field2 *vw, *vo, *km2;
     field3 *ww, *wo, *km3;
+    std::vector<char> carried[3];         // F 81 1: the faces that took the velocity of particles in this step
+    poisson *ppois;
+    solver *psolv;
     std::vector<double> ctab_d,ctab_c;   // water fraction across a flat surface (height above it in cells)
     double dfull;             // distance (in cells) of the edge of the band of the surface
     std::vector<double> cnorm,crad;   // per cell: kernel sum over the fluid, kernel radius
@@ -172,6 +187,7 @@ private:
     // values per particle in the gathered output: x y z u v w id rank
     static const int NG = 8;
     static const int NF = sizeof(pic_data)/sizeof(double);
+    static const int NH = 4;   // values per particle of the halo without velocities (pic_f::halo): x y z vol
 };
 
 #endif

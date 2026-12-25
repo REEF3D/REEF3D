@@ -40,7 +40,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<string>
 
-pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc)
+pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc, poisson *pppois, solver *ppsolv)
 {
     static_assert(sizeof(pic_data)==NF*sizeof(double),"pic_data must be plain doubles");
 
@@ -82,6 +82,8 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     relaxzones = surface && p->B90>0 && (p->B98==2 || p->B99==1 || p->B99==2);
     inflowsrc = surface && p->B60>0;
     preini = ppreini;
+    ppois = pppois;
+    psolv = ppsolv;
     pflow = ppflow;
     pupdate = nullptr;
     dfull = 1.0;
@@ -250,12 +252,15 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(relaxzones)
     zone_stretch(p,a);
 
-    // the particles in the water (F 86)
-    if(p->F86>0 && p->count%p->F86==0)
+    // the particles in the water of the relaxation zones (F 86)
+    if(relaxzones && p->F86>0 && p->count%p->F86==0)
     reseed(p,a,pgc,true);
 
     if(inflowsrc)
     inflow_seed(p,a,pgc);
+
+    // F 81 1, 2: the particles moved apart where they are too dense, together where too thin (pic_f_volume.cpp)
+    volume_correct(p,a,pgc);
     }
 
     if(print_due(p))

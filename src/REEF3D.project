@@ -3061,6 +3061,7 @@
         <File Name="pic_f_redistribute.cpp"/>
         <File Name="pic_f_relax.cpp"/>
         <File Name="pic_f_inflow.cpp"/>
+        <File Name="pic_f_volume.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="CPM">
         <VirtualDirectory Name="Bedload">

@@ -83,8 +83,12 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         std::fill(sw.begin(),sw.end(),0.0);
         std::fill(sv.begin(),sv.end(),0.0);
 
+        if(single)
+        carried[c].assign(size,0);
+
         // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
-        auto scatter = [&](double x, double y, double z, double val, const double *b)
+        // weighted with the volume of the particle
+        auto scatter = [&](double x, double y, double z, double vol, double val, const double *b)
         {
             int ii[8], jj[8], kk[8];
             double ww[8];
@@ -102,16 +106,16 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
                 v += b[0]*(X[0]-x) + b[1]*(X[1]-y) + b[2]*(X[2]-z);
                 }
 
-                sw[g] += ww[m];
-                sv[g] += ww[m]*v;
+                sw[g] += vol*ww[m];
+                sv[g] += vol*ww[m]*v;
             }
         };
 
         for(const auto &q : P)
-        scatter(q.x,q.y,q.z, c==0 ? q.u : (c==1 ? q.v : q.w), q.b+3*c);
+        scatter(q.x,q.y,q.z,q.vol, c==0 ? q.u : (c==1 ? q.v : q.w), q.b+3*c);
 
-        for(size_t m=0; m+15<=H.size(); m+=15)
-        scatter(H[m],H[m+1],H[m+2],H[m+3+c],&H[m+6+3*c]);
+        for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
+        scatter(H[m],H[m+1],H[m+2],H[m+3],H[m+NH+c],&H[m+NH+3+3*c]);
 
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
@@ -119,18 +123,25 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         {
             const int g = cell_index(p,i,j,k);
 
-            if(flag[g]<=0 || sw[g]<=1.0e-12)
+            if(flag[g]<=0 || sw[g]<=1.0e-12*cellvolume(p,i,j,k))
             continue;
 
             // the faces in the water: phi >= 0 at the face (the mean of its two cells); single phase
             // (F 81 1) all faces next to a cell in the water, as for the projection (pjm_corr) and
-            // the extension (pic_f::air_velocity)
+            // the extension (pic_f::air_velocity); those in the air see below
             const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
 
             const double wet = PIC_GFM_WET*p->DXM;
 
-            if(single ? (f0<wet && f1<wet) : (0.5*(f0+f1) < 0.0))
+            if(!single && 0.5*(f0+f1) < 0.0)
             continue;
+
+            // single phase: the particles too few for a cell in the water (a drop, the tip of a jet, a thin
+            // sheet) give their velocity to the faces in the air around them too, and these keep it
+            // (pic_f::extend): they fall with gravity. Without it such particles took the velocity of
+            // the air, 0: a drop of two cells hung in the air
+            if(single)
+            carried[c][g] = 1;
 
             // F 75 1 (single phase): a face at the free surface (one cell in the air) keeps the
             // velocity of the grid, from the projection of the step before. The particles there have

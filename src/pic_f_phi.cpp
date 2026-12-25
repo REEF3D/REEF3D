@@ -35,7 +35,7 @@ Architect: Hans Bihs
 // The free surface from the particles (F 81 1, 2): at every cell centre X the particles within
 // the kernel radius R = 2 h (h the cell size), kernel k = (1 - d^2/R^2)^3, give the water fraction
 //     c(X) = sum_particles k / sum_fluid k
-// where the sum below runs over the sub-cell positions of the seeding (F 83 per cell and
+// (each particle and each position with its volume, pic_data::vol) where the sum below runs over the sub-cell positions of the seeding (F 83 per cell and
 // direction) around X that are not in a solid: c = 1 in water seeded as at the start, also next
 // to solids (they are not counted as air); at the walls of the domain the particles within 3 cells
 // have mirror images beyond them, which make c there as away from walls. c = 0.5 at the
@@ -226,6 +226,7 @@ void pic_f::support(lexer *p, fdm *a)
         for(int nk=std::max(ck-3,-fm); nk<=std::min(ck+3,p->knoz+fm-1); ++nk)
         {
             const size_t base = size_t(gid(ni,nj,nk))*npc;
+            const double vq = cellvolume(p,ni,nj,nk)/double(npc);
 
             for(int qi=0; qi<npd; ++qi)
             for(int qj=0; qj<ny; ++qj)
@@ -238,7 +239,7 @@ void pic_f::support(lexer *p, fdm *a)
                 const double y = p->j_dir==1 ? p->YN[nj+marge] + (double(qj)+0.5)/double(npd)*p->DYN[nj+marge] : Y;
                 const double z = p->ZN[nk+marge] + (double(qk)+0.5)/double(npd)*p->DZN[nk+marge];
 
-                sw += kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
+                sw += vq*kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
             }
         }
 
@@ -260,7 +261,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     std::vector<double> sw(n,0.0);
 
     // the particles of this rank and the halo: their kernel weights at the cell centres around
-    auto deposit = [&](double x, double y, double z)
+    auto deposit = [&](double x, double y, double z, double vol)
     {
         const int ci = cell(p->XN,p->knox,x);
         const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
@@ -278,7 +279,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
             const double R2 = crad[l]*crad[l];
 
             if(d2<R2)
-            sw[l] += kernel(d2,R2);
+            sw[l] += vol*kernel(d2,R2);
         }
     };
 
@@ -292,7 +293,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     for(int ck=0; ck<p->knoz; ++ck)
     band[2] = std::max(band[2], 3.0*p->DZN[ck+marge]);
 
-    auto images = [&](double x, double y, double z)
+    auto images = [&](double x, double y, double z, double vol)
     {
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int nx=1, ny=1, nz=1;
@@ -322,7 +323,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         for(int a1=0; a1<nx; ++a1)
         for(int a2=0; a2<ny; ++a2)
         for(int a3=0; a3<nz; ++a3)
-        deposit(xs[a1],ys[a2],zs[a3]);
+        deposit(xs[a1],ys[a2],zs[a3],vol);
     };
 
     // F 76 1: in the stages of the step a particle may be beyond an open boundary (pic_f::stage),
@@ -334,14 +335,14 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
     for(const auto &q : P)
     if(!beyond(q.x))
-    images(q.x,q.y,q.z);
+    images(q.x,q.y,q.z,q.vol);
 
     std::vector<double> H;
     halo(p,pgc,H);
 
-    for(size_t m=0; m+2<H.size(); m+=3)
+    for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
-    images(H[m],H[m+1],H[m+2]);
+    images(H[m],H[m+1],H[m+2],H[m+3]);
 
     // the new level set: near the surface from the water fraction, the old one extended elsewhere
     std::vector<char> inband(n,0);

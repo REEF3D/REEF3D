@@ -73,7 +73,8 @@ void pic_f::air_velocity(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, f
 
 // dst = src on the known faces, extended layer by layer into the others (see above). zero (single
 // phase): the known faces are those next to a cell in the water (phi >= 0 there), the extension is
-// the mean of the neighbours and the rest beyond the layers 0; else the known faces are those with
+// the mean of the neighbours and the rest beyond the layers 0 (the faces in the air that particles
+// carry, pic_f::step_begin, keep their velocity there); else the known faces are those with
 // phi >= 0 at the face (the mean of its two cells), extended linearly.
 void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int c, int layers, bool zero)
 {
@@ -183,13 +184,14 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         pgc->start3(p,dst,12);
     }
 
-    // single phase: the air beyond the layers at rest
+    // single phase: the air beyond the layers at rest, but not the faces of the particles (step_begin):
+    // drops and thin sheets without a cell in the water keep their velocity and fall with gravity
     if(zero)
     {
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
         for(int k=0; k<p->knoz; ++k)
-        if(!known[cell_index(p,i,j,k)])
+        if(!known[cell_index(p,i,j,k)] && (carried[c].empty() || !carried[c][cell_index(p,i,j,k)]))
         dst.V[cell_index(p,i,j,k)] = 0.0;
 
         if(c==0)

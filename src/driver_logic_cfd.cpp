@@ -805,7 +805,7 @@ void driver::logic_cfd()
     }
 
     if(p->F81>0)
-    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc);
+    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
     else
     ppic = new pic_void();
     momentum_rk::ppic = ppic;
