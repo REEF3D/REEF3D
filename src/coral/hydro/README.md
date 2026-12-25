@@ -234,3 +234,32 @@ Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
 Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
 of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
 not change the wetted surface); linear waves stretched, not a nonlinear wave theory; no water on deck.
+
+## Excitation of bodies as long as the waves (`excitation fluid line`)
+
+```
+hydro <name> file <db> [at <x y z>] [rotz <deg>] bodies <b> excitation fluid line <L> <n> [<deg>] [slow_drift newman] ...
+```
+
+The five channels at one point (`harmonics 2`) hold the heading harmonics |n| <= 2 of X. That is enough for a body short against
+the waves. A bridge pontoon 53 m long in waves of 47 m has k L/2 of 3.5, its X turns with the heading far quicker, and the force
+comes out wrong by its own size, although the share of X captured *at its peak* (long waves) is printed as 0.96. `line` samples the
+elevation and the horizontal velocity at n points (odd, the reference point first) on a line of length L through the reference
+point, `deg` from the database's x axis and turned with it, and fits the 3 n channels to X(w, beta) over all headings of the
+database (damped least squares, 1 % of the largest singular value). No wave direction is needed, and the waves may change along the
+body: the pontoon lies partly in the lee of a headland. The database needs headings that resolve the lobes of X (10 degrees
+for the pontoon), and the points should lie within half of the shortest wave that matters.
+
+Measured, pontoon 53 m x 14.9 m x 5 m, JONSWAP Hs 2.1 m, Tp 5.5 s, cos^8 spreading; the pontoon turned by 30 degrees; rms error
+of the force over its rms, along fixed axes, against the same wave components through the database:
+
+| mean direction | channels | Fx | Fy | Fz | Mx | My | Mz |
+|---|---|---|---|---|---|---|---|
+| 25 deg off the long axis | `harmonics 2` | 1.48 | 0.86 | 0.31 | 0.32 | 0.35 | 0.39 |
+| | `line 48 5` | 0.17 | 0.07 | 0.03 | 0.04 | 0.04 | 0.11 |
+| | `line 48 7` | 0.07 | 0.04 | 0.03 | 0.04 | 0.04 | 0.05 |
+| | `line 50 9` | 0.04 | 0.03 | 0.03 | 0.02 | 0.02 | 0.03 |
+| 30 deg to its other side | `harmonics 2` | 0.63 | 1.16 | 0.21 | 0.40 | 0.44 | 0.36 |
+| | `line 48 7` | 0.04 | 0.05 | 0.01 | 0.02 | 0.02 | 0.06 |
+
+Unit test: `test_fluid_excitation_line` in `coral_hydro_test`. Not with a forward-speed database.

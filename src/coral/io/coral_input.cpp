@@ -1800,6 +1800,22 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     fes.harmonics = (int)it.need("harmonics");
                     if(fes.harmonics < 1 || fes.harmonics > 2) it.fail("harmonics 1 or 2");
                 }
+                if(it.has("line"))
+                {
+                    if(it.has("heading") || it.has("harmonics")) it.fail("line excludes heading and harmonics");
+                    // line <L> <n> [<deg>]: the direction in the database's frame, turned with it (rotz)
+                    const int il = it.find("line");
+                    fes.line_length = it.num(il+1);
+                    fes.line = (int)it.num(il+2);
+                    double a = 0.0;
+                    if(il + 3 < (int)it.t.size())
+                    {
+                        char *e; const double v = std::strtod(it.t[il+3].c_str(), &e);
+                        if(*e == 0) a = v;
+                    }
+                    if(fes.line < 3 || fes.line%2 == 0 || !(fes.line_length > 0.0)) it.fail("line <length> <number of points, odd, >= 3> [<deg>]");
+                    fes.line_angle = (a + (it.has("panel") ? 0.0 : it.get("rotz", 0.0)))*M_PI/180.0;
+                }
                 fes.lag = it.get("lag", -1.0);
                 fes.z_sample = it.get("sample_depth", fes.z_sample);
                 fes.spacing = it.get("stencil", fes.spacing);

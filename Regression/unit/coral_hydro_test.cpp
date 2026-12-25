@@ -812,6 +812,88 @@ static void test_fluid_excitation()
     }
 }
 
+// excitation from a wave field along a line (fluid_excitation, line): a body 48 m long in waves of 24 to 160 m (a bridge pontoon), its
+// X(w, beta) that of sources spread over its length, turned by 120 degrees; the force from eta, u, v at 9 points on the line against the
+// analytic excitation of a short-crested sea and of a standing wave; the harmonics |n| <= 2 at the centre alone are far off
+static void test_fluid_excitation_line()
+{
+    std::cout<<"excitation of a body as long as the waves (fluid_excitation, line)"<<std::endl;
+    const int n = 50, m = 36, ns = 48;
+    const double th = 120.0*M_PI/180.0, L = 48.0, xb = 30.0, yb = 12.0;
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, n, m); db->rho = rho; db->g = grav; db->depth = -1.0;
+    db->body[0].ref = Vec3(xb, yb, 0.0);
+    db->has_drift = true;
+    db->D.assign(n, std::vector<VecX>(m, VecX::Zero(6)));
+    for(int j = 0; j < m; ++j) db->beta[j] = j*2.0*M_PI/m;
+    for(int k = 0; k < n; ++k)
+    {
+        const double w = 0.1 + 0.06*k, kw = w*w/grav, g = 1e4*std::exp(-std::pow((w - 1.0)/0.7, 2));
+        db->w[k] = w;
+        for(int j = 0; j < m; ++j)
+        {
+            const double be = db->beta[j];
+            for(int d = 0; d < 6; ++d)
+            {
+                cplx x = 0.0;
+                for(int q = 0; q < ns; ++q)
+                {
+                    const double s = ((q + 0.5)/ns - 0.5)*L;
+                    const cplx a = d < 3 ? cplx(1.0, 0.3*d) + cplx(0.2, 0.8)*std::cos(be - 0.4*d) : cplx(0.7*s/L, 0.2)*(1.0 + 0.5*std::sin(be + d));
+                    x += a*std::exp(cplx(0.0, -kw*s*std::cos(be - th)))*g/(double)ns;
+                }
+                db->X[k][j](d) = x*std::exp(cplx(0.0, -kw*(xb*std::cos(be) + yb*std::sin(be))));
+            }
+            db->D[k][j](0) = g*kw*std::cos(be - th)*std::fabs(std::cos(be - th));
+            db->D[k][j](1) = g*kw*std::sin(be - th);
+        }
+    }
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false;
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal(); b.x = Vec3(xb, yb, 0.0);
+    mo.add_body(b);
+    auto run = [&](std::shared_ptr<wave_field> wf, int line)
+    {
+        hydro_load a(mo, db, {0}, wf, hs), f(mo, db, {0}, wf, hs);
+        fluid_excitation_settings fs; fs.dt = 0.1; fs.line = line; fs.line_length = L; fs.line_angle = th;
+        f.use_fluid_excitation(wf, fs);
+        a.initialize(mo, 0.0); f.initialize(mo, 0.0);
+        const double lag = f.fluid()->lag();
+        Vec6 e = Vec6::Zero(), nrm = Vec6::Zero();
+        for(double t = 65.0; t <= 160.0; t += 0.23)
+        {
+            const VecX fa = a.excitation_force(t - lag), ff = f.excitation_force(t);
+            e += (ff - fa).cwiseAbs2(); nrm += fa.cwiseAbs2();
+            f.commit(mo, t, 0.23);
+        }
+        return std::sqrt((e.array()/nrm.array()).maxCoeff());
+    };
+    auto sea = std::make_shared<wave_field>(-1.0, grav);
+    sea->add_spectrum(wave_spectrum::jonswap, 2.0, 5.5, 2.3, 100.0*M_PI/180.0, 0.7, 2.2, 200, 5u, 8.0);
+    auto stand = std::make_shared<wave_field>(-1.0, grav);
+    stand->add_regular(1.0, 5.5, 60.0*M_PI/180.0, 0.0); stand->add_regular(1.0, 5.5, 240.0*M_PI/180.0, 0.7);
+    const double es = run(sea, 9), et = run(stand, 9), eh = run(sea, 0);
+    check(es < 0.06 && et < 0.05 && eh > 0.25,
+          fmt("9 points on the line: cos^8 sea %.3f, standing wave %.3f; the harmonics at the centre: %.2f", es, et, eh)
+          + " (largest rms error / rms over the DOFs)");
+    // the slow drift from the same channels: a regular wave gives the mean drift of its heading
+    {
+        auto reg = std::make_shared<wave_field>(-1.0, grav); reg->add_regular(1.0, 5.5, 85.0*M_PI/180.0, 0.3);
+        hydro_settings hd = hs; hd.drift = 2;
+        hydro_load f(mo, db, {0}, reg, hd);
+        fluid_excitation_settings fs; fs.dt = 0.1; fs.line = 9; fs.line_length = L; fs.line_angle = th;
+        f.use_fluid_excitation(reg, fs);
+        f.initialize(mo, 0.0);
+        const VecX D = f.fluid()->drift(*reg, nullptr, 90.0), D0 = 0.25*db->drift(2.0*M_PI/5.5, 85.0*M_PI/180.0);
+        const double ed = std::max(std::fabs(D(0) - D0(0)), std::fabs(D(1) - D0(1)))/std::hypot(D0(0), D0(1));
+        check(ed < 0.05, fmt("slow drift of a regular wave against the mean drift: %.3f", ed));
+    }
+    bool refused = false;
+    try {fluid_excitation_settings fs; fs.line = 4; fs.line_length = L; fluid_excitation x(*db, fs);}
+    catch(const std::exception&) {refused = true;}
+    check(refused, "an even number of points is refused");
+}
+
 // the buoyancy at the centre of buoyancy: a hull with its CoG above the CoB but the reference point elsewhere floats
 // level (gravity and buoyancy balance at rest); without a known CoB (WAMIT) the buoyancy stays at the reference point
 // forward speed: a database at encounter frequencies over the headings 90 - 270 deg whose X(we, beta) is exactly the five
@@ -2110,6 +2192,7 @@ int main()
     test_db_phase();
     test_displaced_excitation();
     test_fluid_excitation();
+    test_fluid_excitation_line();
     test_fluid_excitation_speed();
     test_fluid_drift();
     test_buoyancy_cob();

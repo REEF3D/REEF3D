@@ -90,7 +90,10 @@ Architect: Hans Bihs
 //          waves at points, one-way (coral/hydro/coral_fluid_excitation.h): the elevation, the horizontal velocity at
 //          sample_depth (-1 m) and its gradients (stencil +-d, 1 m) at each body's reference point drive X expanded in
 //          the heading harmonics |n| <= 2 (no wave direction needed; harmonics 1: elevation and velocity; heading: the
-//          elevation alone with X at that heading); kernels every kernel_dt (0.05 s), not causal (tau_c, where their
+//          elevation alone with X at that heading; or line <L> <n> [<deg>]: a body as long as the waves: elevation and velocity at
+//          n points (odd) on a line of length L through the reference point, deg from the database's x axis, fitted to X
+//          over all headings);
+//          kernels every kernel_dt (0.05 s), not causal (tau_c, where their
 //          tail is below kernel_tol, 0.01, over the modes of kernel_modes: all with an excitation by default; the modes
 //          the joints hold need not lengthen it), tapered to zero up to kernel_wmax (the database's highest frequency): the
 //          force follows the waves by lag (tau_c + kernel_dt; several hydro lines without lag: all the largest of
