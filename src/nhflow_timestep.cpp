@@ -70,7 +70,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 	p->umax=p->vmax=p->wmax=p->viscmax=0.0;
 
-// maximum velocities
+// maximum velocities: wet cells only, a cell that has fallen dry keeps its last velocity
     SLICELOOP4
 	depthmax=MAX(depthmax,d->WL(i,j));
 	
@@ -80,6 +80,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
     LOOP
+	WETDRY
 	p->umax=MAX(p->umax,fabs(d->U[IJK]));
 
     if(phook!=nullptr)
@@ -88,6 +89,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
 	LOOP
+	WETDRY
 	p->vmax=MAX(p->vmax,fabs(d->V[IJK]));
 
     if(phook!=nullptr)
@@ -100,6 +102,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
     double sp=0.0;
     LOOP
+    WETDRY
     sp=MAX(sp,sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]));
     
     // (the grids of the mesh refinement and the blocks: the largest speed of a cell, not the speed of the largest
@@ -113,6 +116,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
 	LOOP
+	WETDRY
 	p->wmax=MAX(p->wmax,fabs(d->W[IJK]));
     
     if(phook!=nullptr)
@@ -306,11 +310,13 @@ void nhflow_timestep::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 	depthmax=pgc->globalmax(depthmax);
 	
     LOOP
+	WETDRY
 	p->umax=MAX(p->umax,fabs(d->U[IJK]));
 
 	p->umax=pgc->globalmax(p->umax);
 
 	LOOP
+	WETDRY
 	p->vmax=MAX(p->vmax,fabs(d->V[IJK]));
 
 	p->vmax=pgc->globalmax(p->vmax);
@@ -322,12 +328,14 @@ void nhflow_timestep::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
     double sp=0.0;
     LOOP
+    WETDRY
     sp=MAX(sp,sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]));
     p->umax=p->vmax=pgc->globalmax(sp);
     }
 
 
 	LOOP
+	WETDRY
 	p->wmax=MAX(p->wmax,fabs(d->W[IJK]));
 
 	p->wmax=pgc->globalmax(p->wmax);
