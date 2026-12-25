@@ -1,0 +1,33 @@
+{
+ "base": "cfd_2d_dambreak_amr_komega_adapt",
+ "np": 1,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "ctrl_add": [
+  "G 7 1",
+  "N 63 3",
+  "N 54 1",
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2",
+  "G 18 1",
+  "G 19 1"
+ ],
+ "description": "cfd_2d_dambreak_amr_komega_adapt with subcycling (G 7 1) and the single phase: the turbulence extended on the patches, and the bounded convection T 12 1 in place of WENO, which made the weir with subcycling stop (validation CFD AMR speed/35).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "amr",
+  "adaptive",
+  "singlephase",
+  "turbulence",
+  "sub"
+ ],
+ "covers": [
+  "turb_single_extend on the patches",
+  "T 12 1 with G 7 1 (driver_logic_cfd)"
+ ],
+ "architect": "Hans Bihs"
+}

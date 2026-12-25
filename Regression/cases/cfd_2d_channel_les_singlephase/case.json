@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_channel_les_t21_2",
+ "np": 1,
+ "ctrl_add": [
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2"
+ ],
+ "description": "cfd_2d_channel_les_t21_2 with the single phase (F 41 1): the eddy viscosity of the water extended into the air (validation CFD AMR speed/35).",
+ "tags": [
+  "quick",
+  "2d",
+  "singlephase",
+  "turbulence",
+  "inflow"
+ ],
+ "covers": [
+  "turb_single_extend with LES"
+ ],
+ "architect": "Hans Bihs"
+}
