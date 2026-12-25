@@ -7,6 +7,7 @@
 // Architect: Hans Bihs
 
 #include"coral/aqua/coral_feeder.h"
+#include"coral/aqua/coral_float_pipe.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aqua/coral_net_shield.h"
 #include"coral/aqua/coral_pen_ship.h"
@@ -346,6 +347,64 @@ static void pipes()
     check(std::fabs(channel(c, "p_buckling", 0.0)/(Mr/Mb) - 1.0) < 0.03, str("share of the collapse moment %.4f (%.0f N m)", channel(c, "p_buckling", 0.0), Mb));
 }
 
+static void shelter()
+{
+    std::printf("two pipes beside each other\n");
+    // along y, D 0.4 and 0.8 m apart, half in the water; the current along x
+    const double D = 0.4, d = 0.8, L = 10.0, U = 0.5;
+    coral_case c;
+    c.msg_out = &quiet;
+    c.read_string("gravity 0 0 -9.81\nsection s EA 1e7 EIy 1e5 EIz 1e5 GJ 1e5 m 60 D 0.4\nmember a0 p1 0 0 0 p2 0 10 0 n 4 section s\n"
+                  "member b0 p1 0.8 0 0 p2 0.8 10 0 n 4 section s\nfloat_pipe fa members a 1 D 0.4 beside b\nfloat_pipe fb members b 1 D 0.4 beside a\n");
+    float_pipe *a = dynamic_cast<float_pipe*>(const_cast<load*>(load_of(c, "fa"))), *b = dynamic_cast<float_pipe*>(const_cast<load*>(load_of(c, "fb")));
+    auto u = std::make_shared<Vec3>(Vec3::Zero());
+    a->set_live_current(u);
+    b->set_live_current(u);
+    c.m.initialize(0.0);
+    const double F1 = 0.25*1025.0*D*L*U*U, k = float_pipe::lee(d/D);
+    double t = 0.0;
+    // the way x of the water, in small steps
+    auto go = [&](double x) {const int n = 200; const double h = std::fabs(x)/U/n; *u = Vec3(std::copysign(U, x), 0.0, 0.0); for(int i=0; i<n; ++i) c.m.commit(t += h, h);};
+    auto Fa = [&]() {return a->total(c.m, t)(0)/F1;};
+    auto Fb = [&]() {return b->total(c.m, t)(0)/F1;};
+    go(0.9*d);
+    const double e0 = std::fabs(Fa() - 1.0) + std::fabs(Fb() - 1.0);
+    go(1.2*d);
+    const double e1 = std::fabs(Fa() - 1.0) + std::fabs(Fb() - k);
+    check(e0 < 1.0e-9 && e1 < 1.0e-9 && k < 0.0, str("before the wake is there %.1e, after it (drag of the pipe in the lee %.2f) %.1e", e0, k, e1));
+    // the water turns: at first no pipe in a wake, then the other one
+    go(-0.5*d);
+    const double e2 = std::fabs(Fa() + 1.0) + std::fabs(Fb() + 1.0);
+    go(-4.0*d);
+    const double e3 = std::fabs(Fa() + k) + std::fabs(Fb() + 1.0);
+    check(e2 < 1.0e-9 && e3 < 1.0e-9, str("after a turn: first both as single pipes %.1e, then the other one in the lee %.1e", e2, e3));
+    // along the pipes and across the line between them: no shelter
+    *u = Vec3(0.0, U, 0.0);
+    c.m.initialize(t);
+    const double g0 = std::fabs(a->total(c.m, t)(1) - b->total(c.m, t)(1));
+    *u = Vec3(0.5*U, 0.0, std::sqrt(0.75)*U);
+    c.m.initialize(t);
+    check(g0 < 1.0e-9 && std::fabs(Fb() - Fa()) < 1.0e-9, "none with the flow along the pipes or 60 degrees off the line between them");
+    // at rest in a steady current: at once
+    *u = Vec3(U, 0.0, 0.0);
+    t += 1.0;                                   // (the water is kept per time)
+    c.m.static_begin(t);
+    c.m.static_end(t);
+    check(std::fabs(Fb() - k) < 1.0e-9, "static equilibrium: the wake is there");
+    std::vector<double> v;
+    b->save_state(v);
+    go(-3.0*d);
+    size_t j = 0;
+    const bool ok = b->load_state(v, j) && j == v.size();
+    *u = Vec3(U, 0.0, 0.0);
+    std::vector<int> all;
+    for(int i=0; i<c.m.ndof(); ++i) all.push_back(i);
+    c.m.bodies[1].v = Vec3(0.05, 0.02, 0.1);
+    b->commit(c.m, t, 0.0);
+    const double e = tangent_error(c.m, *b, t, all, 1.0e-6, 2);
+    check(ok && std::fabs(k) > 0.0 && e < 1.0e-5, str("state restored, tangent %.1e", e));
+}
+
 static void ship()
 {
     std::printf("a ship alongside\n");
@@ -651,6 +710,7 @@ int main()
     solver();
     wind();
     pipes();
+    shelter();
     ship();
     hauling();
     feeding();

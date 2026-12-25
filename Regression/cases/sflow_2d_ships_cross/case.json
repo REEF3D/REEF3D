@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 100,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "ctrl_add": [
+  "X 402 3"
+ ],
+ "description": "The two barges of sflow_2d_ships_meeting, one of them in a turn, with the cross flow below the hulls (X 402 3): the blockage of their sections, the impulses of the stations, their force in the loads.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships"
+ ],
+ "covers": [
+  "sixdof_sflow::cross_stage, cross_step, cross_apply",
+  "sflow_cross_blockage"
+ ],
+ "architect": "Hans Bihs"
+}

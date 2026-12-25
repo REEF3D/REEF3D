@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_ships_moored_coral",
+ "steps": 100,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "ctrl_add": [
+  "X 402 3"
+ ],
+ "description": "The moored ship of sflow_2d_ships_moored_coral with X 402 3: the added mass of the cross flow goes to REEF3D::CORAL with the loads.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "coral"
+ ],
+ "covers": [
+  "sixdof_sflow::ext_loads with an added mass"
+ ],
+ "architect": "Hans Bihs"
+}
