@@ -114,6 +114,12 @@ namespace coral
         double sheet_distance() const {return sh_dist_;}     // the largest distance after the last pass [m]
         int sheet_passes() const {return sh_pass_;}
 
+        // fabric as a wall of the water (coral_case::walls): the CORAL step of a fluid step repeated with other loads. wall_solve
+        // puts the model at t1 from the last accepted time, without outputs; the next one starts from there again;
+        // wall_accept keeps the last one (its outputs, time()). The stages of the fluid may ask for different t1
+        void wall_solve(double t1);
+        void wall_accept();
+
         double time() const {return t_;}
         long steps() const {return nstep_;}
         bool started() const {return fluid_started_;}
@@ -168,6 +174,9 @@ namespace coral
         interface_qn sh_qn_;
         double sh_t1_ = 0.0, sh_dist_ = 0.0, sh_z0_ = 0.0;
         int sh_pass_ = 0;
+        bool w_open_ = false;           // wall_solve: the model is ahead of time()
+        double w_t1_ = 0.0;
+        std::vector<double> w_s0_;      // the state at time() when the solve took sub-steps
         VecX sh_off_;                   // shells minus fluid at the start (sheet_level)
         VecX f_checked_;                // the last committed fluid sample (check_sample)
         int sample_warnings_ = 0;

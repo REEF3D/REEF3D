@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"coral/reef3d/coral_farm_link.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/reef3d/coral_sheet_fnpf.h"
+#include"coral/reef3d/coral_cage_wall.h"
 #include"coral/io/coral_coupling.h"
 #include"coral/io/coral_input.h"
 #include"coral/core/coral_version.h"
@@ -85,6 +86,7 @@ coral_reef3d::coral_reef3d(lexer *p, ghostcell *pgc) : p_(p), pgc_(pgc)
         case_->msg_out = &nullout;
         case_->m.msg = &nullout;
     }
+    case_->resolved_walls = p->A10==5;
     try
     {
         case_->read_string(text, ".");
@@ -164,6 +166,40 @@ void coral_reef3d::set_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     {
         fail(e.what());
     }
+}
+
+void coral_reef3d::set_nhflow(fdm_nhf *d)
+{
+    dn_ = d;
+    if(!case_->walls.empty())
+        walls_ = std::make_unique<coral_cage_walls>(*case_, *cp_, [this](double t)
+        {
+            // the fluid at the end of its step for the mooring lines, nets and members of the next one
+            sample_kinematics(t);
+            check_ranks("walls");
+        });
+}
+
+bool coral_reef3d::text_has_walls(MPI_Comm comm)
+{
+    int rank, has = 0;
+    MPI_Comm_rank(comm, &rank);
+    if(rank==0)
+    {
+        std::ifstream in("coral.txt");
+        std::string line, w;
+        while(std::getline(in, line))
+        {
+            std::istringstream ls(line.substr(0, line.find('#')));
+            if(!(ls>>w) || (w!="bag" && w!="skirt"))
+                continue;
+            while(ls>>w)
+                if(w=="wall")
+                    has = 1;
+        }
+    }
+    MPI_Bcast(&has, 1, MPI_INT, 0, comm);
+    return has==1;
 }
 
 void coral_reef3d::sheet_step(lexer *p, ghostcell *pgc, const std::function<void()> &fluid)
@@ -267,6 +303,8 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         cp_->record("./REEF3D_CORAL");
         sample_kinematics(p->simtime);
         cp_->ini(p->simtime, "./REEF3D_CORAL");
+        if(walls_)
+            walls_changed_ = walls_->ini(p, dn_, pgc_);
         if(sheet_)
             sheet_changed_ = sheet_->ini(p, cf_, pgc_, false);
         else if(cp_->sheet() && p->mpirank==0)

@@ -36,6 +36,7 @@ Author: Hans Bihs
 
 class lexer;
 class nhflow_thinbody;
+class nhflow_moving_wall;
 class nhflow_fsf_hull;
 class nhflow_ice;
 class nhflow_hullbody;
@@ -103,6 +104,7 @@ public:
     double *FBUY = nullptr;     //   velocity of the body at the x and y faces (i+1/2,j,k), (i,j+1/2,k),
     double *FBWZ = nullptr;     //   its vertical velocity at the cell centres,
     int *FBNEAR = nullptr;      //   columns near the body; else unallocated
+    nhflow_moving_wall *wall = nullptr;    // thin walls coupled with the projection (cages and skirts of coral.txt)
     nhflow_thinbody *thinbody = nullptr;   // sharp thin bodies (membrane.dat 'mobility sharp'): wall fluxes, projection
                                            // right-hand side and hydrostatic head below closed floors, nhflow_thinbody.h
     slice4 *zeta = nullptr;     // X 13 2: level of the hydrostatic pressure terms (the piezometric head under a floating

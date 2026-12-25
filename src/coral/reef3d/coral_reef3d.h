@@ -46,6 +46,7 @@ Architect: Hans Bihs
 #define CORAL_REEF3D_H_
 
 #include"6DOF_external.h"
+#include<mpi.h>
 #include<functional>
 #include<memory>
 #include<string>
@@ -57,6 +58,8 @@ class coral_fluid_sampler;
 class coral_farm_link;
 class coral_sheet_fnpf;
 class fdm_fnpf;
+class fdm_nhf;
+class coral_cage_walls;
 class lagoon_particles;
 class lagoon_bodies;
 
@@ -85,6 +88,11 @@ public:
     // sheet_changed after ini when the free surface was lowered by the draft of the shells (the driver then renews the
     // discretisation); sheet_step: the fluid step (the call that makes it) with the shells
     void set_fnpf(lexer*, fdm_fnpf*, ghostcell*);
+    // walls of the water in NHFLOW (bag or skirt ... wall, coral_cage_wall.h): set_nhflow by the driver before ini;
+    // walls_changed after ini: the free surface was changed (the level inside a bag). text_has_walls: rank 0 looks into coral.txt
+    void set_nhflow(fdm_nhf*);
+    bool walls_changed() const {return walls_changed_;}
+    static bool text_has_walls(MPI_Comm);
     bool has_sheet() const {return sheet_ != nullptr;}
     bool sheet_changed() const {return sheet_changed_;}
     void sheet_step(lexer*, ghostcell*, const std::function<void()> &fluid);
@@ -150,6 +158,9 @@ private:
     std::unique_ptr<coral_sheet_fnpf> sheet_;
     fdm_fnpf *cf_ = nullptr;
     bool sheet_changed_ = false;
+    std::unique_ptr<coral_cage_walls> walls_;
+    fdm_nhf *dn_ = nullptr;
+    bool walls_changed_ = false;
     std::vector<double> restart_state_;
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;

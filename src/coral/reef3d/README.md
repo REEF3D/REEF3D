@@ -79,6 +79,17 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   normalized over the water cells, so that no force is lost at the surface, the bed or a wall). The panels then take the
   velocity at the net, without wake factors. FNPF, NHFLOW with refinement, CFD with subcycling and `no_net_reaction`: one-way
   with wake factors
+* closed cages, bags and skirts as impermeable walls of the resolved water, NHFLOW:
+  * `coral_thin_wall.h/.cpp`, `coral_thin_wall_link.cpp`, `coral_thin_wall_work.cpp`: the grid side for any triangulated
+    surface: map of the cells near it, their sides, blocked links with wall velocities (`nhflow_thinbody` in `src/`), and the loads
+    on its nodes as the exact partner of these velocities in the power of the projection
+  * `coral_cage_wall.h/.cpp`: `bag` and `skirt ... wall` of `coral.txt`, through the interface `src/nhflow_moving_wall.h`: the projection
+    of every stage is repeated until water and CORAL agree on the velocities of the fabric (`coral_iqn_ils`), no added mass, no
+    drag coefficients; output `REEF3D_CORAL/coral_wall_<name>.dat`. Explicit schemes (A 510 2, 3), A 520 1 (2 is switched), 3D, one
+    Cartesian grid; without `fluid_body`, X 330, sharp hulls and checkpoints. Panels about as large as the cells, the bag at least about
+    8 cells wide; the drag in a current comes out too low on such grids (validation 75)
+  * `coral_membranes.h/.cpp`, `coral_membrane.h`, `coral_membrane*.cpp`: the membranes of ctrl.txt (`X 330 1`, `membrane.dat`): box, cylinder,
+    cylinder on a cone; fixed, on a floating body, or flexible with their own collar; a porous layer, porous links or sharp walls
 * fish (`coral_cages.h/.cpp`, `fish_cage.h` in `src/`): the forces (X 340) and the oxygen (C 30) of a school inside a net named by
   `fish <net>` move and deform with it; a fish with a brain (X 193) sees the nets
 * `coral_sixdof_mooring.h/.cpp`, `coral_sixdof_net.h/.cpp`: the mooring lines (X 310) and nets (X 320) of ctrl.txt on CORAL's

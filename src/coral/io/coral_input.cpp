@@ -4099,6 +4099,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         // geometry couples these vibrations to the motion of the net. With the default damping of the time integration
         // they grow at large time steps, with 0.4 they die out; what the step resolves keeps second order
         if(!nets.empty() && !rho_inf_given) run.ti.rho_inf = 0.4;
+        // fabric as a wall of the resolved water weighs next to nothing against it: the pressures would alternate from
+        // step to step with (minus) the spectral radius
+        if(!walls.empty() && !rho_inf_given) run.ti.rho_inf = 0.0;
+        // and the step is repeated until its velocities agree with the water's to 1 %: no need for round-off in each
+        if(!walls.empty() && !tol_given) run.ti.tol = 1.0e-6;
     }
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they
     // need: the bodies of different hulls move with the waves of the same time

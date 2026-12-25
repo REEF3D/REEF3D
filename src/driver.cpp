@@ -41,6 +41,9 @@ Author: Hans Bihs
 #include"reefcouple.h"
 #include"seastate_remote.h"
 #include"coral/reef3d/coral_reef3d.h"
+#include"nhflow_convection.h"
+#include"nhflow_thinbody.h"
+#include"nhflow_momentum.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
 #include"fnpf_amr.h"
 
@@ -363,6 +366,10 @@ void driver::coral_ini()
         if(p->A10==3)
         pcoral->set_fnpf(p,c,pgc);
         
+        // closed cages, bags and skirts as walls of the resolved water (wall)
+        if(p->A10==5)
+        pcoral->set_nhflow(d);
+        
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
         if(p->I45==1)
         {
@@ -371,6 +378,13 @@ void driver::coral_ini()
         }
         
         pcoral->ini(p,pgc);
+
+        // the walls in the fluxes
+        if(p->A10==5 && d->wall!=nullptr)
+        pnhfconvec->set_hook(d->thinbody,0);
+        
+        if(pcoral->walls_changed())
+        pnhfmom->inidisc(p,d,pgc,pnhfsf);
 
         // the free surface lowered by the draft of the shells: sigma grid and boundary values again
         if(pcoral->sheet_changed())

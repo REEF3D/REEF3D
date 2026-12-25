@@ -88,7 +88,12 @@ Architect: Hans Bihs
 //        [rate <days per s>] [depth <z0>] [rho <rho>] [wash <day> <share left>] ...
 //   bag <name> type <cloth type> <shape as net> [attach ..] head <h> [filling <f>] [pump <Q> <t0> <t1>] [leak <c>]
 //        [no_sloshing]                             closed cage with the water it encloses (without a fluid grid)
-//   skirt <name> type <cloth type> net <net> depth <d>      lice skirt: fabric on the net from its top row down to d
+//        [wall]                                    in NHFLOW: the fabric is a wall of the resolved water, inside and
+//        outside, coupled in every stage (coral/reef3d/coral_cage_wall.h): no drag coefficients, no model of the inner
+//        water; head: the level inside at the start above the outer one; filling: the inner level starts lower by the
+//        missing water; pump: at the inner surface; open: no floor. Panels about as large as the cells of the grid. In
+//        other solvers and without a fluid as if it were not given
+//   skirt <name> type <cloth type> net <net> depth <d> [wall]      lice skirt: fabric on the net from its top row down to d
 //   fish <net>                                    in REEF3D (CFD, NHFLOW): the fish given at points inside this net (their
 //        forces fish_forces.dat, X 340 1; their oxygen fish_oxygen.dat, C 30) move and deform with it. Fish with a brain
 //        (X 193) see all nets of the farm

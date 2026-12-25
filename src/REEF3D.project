@@ -742,6 +742,7 @@
         <VirtualDirectory Name="Momentum">
           <VirtualDirectory Name="Func">
             <File Name="nhflow_momentum_func.h"/>
+            <File Name="nhflow_moving_wall.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="BC">
             <File Name="nhflow_bcmom.h"/>
@@ -1069,6 +1070,7 @@
           <File Name="coral/reef3d/coral_membrane.h"/>
           <File Name="coral/reef3d/coral_membranes.h"/>
           <File Name="coral/reef3d/coral_cages.h"/>
+          <File Name="coral/reef3d/coral_cage_wall.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
           <File Name="coral/reef3d/coral_fem_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
@@ -2888,6 +2890,7 @@
           <File Name="coral/reef3d/coral_membrane_structure.cpp"/>
           <File Name="coral/reef3d/coral_membranes.cpp"/>
           <File Name="coral/reef3d/coral_cages.cpp"/>
+          <File Name="coral/reef3d/coral_cage_wall.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_cfd.cpp"/>
           <File Name="coral/reef3d/coral_fem_link.cpp"/>

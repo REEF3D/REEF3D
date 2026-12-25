@@ -438,6 +438,12 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         it.fail("unknown net, rope or ring '" + n + "' in '" + w + "'");
     };
 
+    if(!c.resolved_walls && ctx.msg)
+        for(const item &it : items)
+            if((it.t[0]=="bag" || it.t[0]=="skirt") && it.has("wall"))
+                (*ctx.msg)<<"CORAL: "<<it.word(1)<<": 'wall' is for NHFLOW; here the fabric has its drag"
+                          <<(it.t[0]=="bag" && !it.has("open") ? " and the model of the water it encloses" : "")<<std::endl;
+
     // nets and bags first, then ropes in the order of the file
     for(const item &it : items)
     {
@@ -458,7 +464,24 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                 p.node0 = s.s->nnodes();
                 p.part = s.s->add_cloth(p.mesh, q->second, it.word(1));
                 attach(it, *s.s, p);
-                if(!it.has("open") && p.mesh.closed)
+                if(it.has("wall") && c.resolved_walls)
+                {
+                    coral_case::wall_spec w;
+                    w.s = s.s.get();
+                    w.part = p.part;
+                    w.wall = s.s->set_wall(p.part);
+                    w.closed = p.mesh.closed;
+                    if(w.closed)
+                    {
+                        w.head = it.get("head", 0.0);
+                        w.filling = it.get("filling", 1.0);
+                        if(!(w.filling > 0.0) || w.filling > 1.0) it.fail("filling must be > 0 and at most 1 with 'wall'");
+                        if(it.has("pump")) {const int i = it.find("pump"); w.Q = it.num(i+1); w.t0 = it.num(i+2); w.t1 = it.num(i+3);}
+                        if(it.has("leak")) it.fail("'leak' is not available with 'wall'");
+                    }
+                    c.walls.push_back(w);
+                }
+                else if(!it.has("open") && p.mesh.closed)
                 {
                     s.s->set_bag_sloshing(!it.has("no_sloshing"));
                     s.s->set_bag(p.part, it.need("head"), it.get("filling", 1.0));
@@ -524,7 +547,15 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         }
         if(k.panels.empty()) it.fail("depth: the skirt covers no whole panel of the net (its panels are larger)");
         for(int i : p.mesh.top) if(index.count(i)) k.top.push_back(index[i]);
-        sys[p.sys].s->add_cloth(k, q->second, it.word(1), nodes);
+        const int sk = sys[p.sys].s->add_cloth(k, q->second, it.word(1), nodes);
+        if(it.has("wall") && c.resolved_walls)
+        {
+            coral_case::wall_spec w;
+            w.s = sys[p.sys].s.get();
+            w.part = sk;
+            w.wall = w.s->set_wall(sk);
+            c.walls.push_back(w);
+        }
         for(int j : covered) sys[p.sys].s->cover_panel(p.part, j);
         system_of[it.word(1)] = p.sys;
     }

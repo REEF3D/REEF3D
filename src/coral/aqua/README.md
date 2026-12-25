@@ -27,6 +27,8 @@ on these elements through adapters in `reef3d/`.
   lice skirts
 * `coral_net_bag.cpp`: the water in a closed cage: its level follows from the volume, the head loads the fabric, its
   inertia and its first sloshing mode go to the nodes; pump, leakage, flow over the rim
+* `coral_net_wall.cpp`: fabric that is a wall of the resolved water in NHFLOW (`wall`): its load comes from the fluid solver
+  node by node, the drag model and the model of the inner water drop out (`reef3d/coral_cage_wall`)
 * `coral_biofouling.h/.cpp`: solidity, twine diameter and mass that grow over a deployment (table or logistic curve, less
   with depth, washing)
 * `coral_float_pipe.h/.cpp`: buoyancy, drag and added mass of partly submerged pipes on beam elements (floating collar,
@@ -41,8 +43,9 @@ Input: `io/coral_input_farm.h` (keywords `net`, `rope`, `collar`, `sinker_tube`,
 
 ## Limits
 
-* a closed cage in a resolved fluid acts on it with its drag, the fluid does not see an impermeable wall; the membranes
-  of X 330 (`net_membrane`, NHFLOW) with their sharp or porous layer in the grid are still there for that
+* a bag or skirt is a wall of the water with the keyword `wall` in the explicit NHFLOW only. In CFD, and without the keyword, it
+  acts on the resolved fluid with its drag and the fluid passes through it: the direct forcing of CFD would leak under a
+  static head
 * a net swept nearly flat (its weight in water a small part of its drag) has an uncertain drag: the screen force has none along
   the net, what is left comes from folded panels. The 12 m pen with 400 kg at 1 m/s takes 4.9 kN here, 9.3 kN with the former net
   code (it held the solidity of folded meshes at 0.45); no measurement decides. At 1200 kg 15.2 and 17.5 kN; on the model cage of

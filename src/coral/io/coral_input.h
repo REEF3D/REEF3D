@@ -820,6 +820,12 @@ namespace coral
         bool fluid_predictor = true;
         std::vector<net_system*> nets;                      // nets, ropes, cloths (coral_input_farm.h; owned by the model)
         std::vector<std::pair<net_system*,int>> fish_nets;  // fish <net>: the pens that carry the schools of REEF3D (system, part)
+        // bag or skirt ... wall: fabric that is a wall of the resolved water. resolved_walls: set before reading by a fluid
+        // solver that has them (NHFLOW), else such a bag gets the model of its enclosed water, as without the keyword
+        struct wall_spec {net_system *s = nullptr; int part = -1, wall = -1; bool closed = false; double head = 0.0, filling = 1.0,
+                          Q = 0.0, t0 = 0.0, t1 = 0.0;};
+        bool resolved_walls = false;
+        std::vector<wall_spec> walls;
         bool net_reaction = true;                           // fluid_coupling ... no_net_reaction: the fluid does not feel the nets
 
     private:

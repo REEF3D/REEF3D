@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_member_fluid_load.h"
 #include"coral/hydro/coral_sheet_fluid.h"
+#include<iostream>
 #include<algorithm>
 #include<cmath>
 #include<cstdint>
@@ -329,6 +330,72 @@ void coupling::sheet_accept()
     sh_qn_.end();
     finish_step(sh_t1_, h);
     t_ = sh_t1_;
+}
+
+// ---- fabric as a wall of the water
+
+void coupling::wall_solve(double t1)
+{
+    auto back_to_t = [&]()
+    {
+        const timeint_stats st = ti_->stats;
+        size_t j = 0;
+        if(!ti_->load_state(c_.m, w_s0_, j) || !c_.m.load_state(w_s0_, j))
+            throw std::runtime_error("the state of t = " + std::to_string(t_) + " s could not be restored");
+        ti_->stats = st;
+    };
+    if(!w_s0_.empty())
+    {
+        back_to_t();
+        w_s0_.clear();
+    }
+    else if(w_open_)
+        ti_->retry(c_.m);
+    else
+    {
+        track_.clear();
+        track_.record(c_.m, t_);
+    }
+    w_open_ = true;
+    w_t1_ = t1;
+    const double h = t1 - t_;
+    if(ti_->solve(c_.m, t_, h))
+        return;
+    const std::string why = ti_->failure();
+    std::string why_sub;
+    // sub-steps, each level from the state at time()
+    ti_->save_state(w_s0_);
+    c_.m.save_state(w_s0_);
+    for(int level=1; level<=6; ++level)
+    {
+        const int m = 1<<level;
+        if(level > 1)
+            back_to_t();
+        bool ok = true;
+        for(int s=0; s<m && ok; ++s)
+            ok = ti_->step(c_.m, t_ + s*h/m, h/m);
+        if(ok)
+            return;
+        why_sub = "h/" + std::to_string(m) + ":\n" + ti_->failure();
+    }
+    back_to_t();
+    w_open_ = false;
+    diagnose(t_, h, 0, 1, t1, why, why_sub);
+    throw std::runtime_error("time step failed at t = " + std::to_string(t_) + " s (the reason: CORAL's message before this one in the log)");
+}
+
+void coupling::wall_accept()
+{
+    if(!w_open_)
+        return;
+    const double h = w_t1_ - t_;
+    // (sub-steps are accepted as they go)
+    if(w_s0_.empty())
+        ti_->accept(c_.m, t_, h);
+    w_s0_.clear();
+    w_open_ = false;
+    finish_step(w_t1_, h);
+    t_ = w_t1_;
 }
 
 // ---- messages

@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"6DOF.h"
+#include"nhflow_moving_wall.h"
 #include"nhflow_pressure.h"
 #include"nhflow_momentum_func.h"
 
@@ -32,7 +33,7 @@ void nhflow_forcing::projection(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6
                                 ioflow *pflow, nhflow_momentum_func *pmom, int iter, double alpha,
                                 double *UH, double *VH, double *WH, slice &WL)
 {
-    // strongly coupled flexible membranes (X 330, membrane.dat 'coupling iterated'), called by
+    // strongly coupled flexible membranes (X 330, membrane.dat 'coupling iterated'; cages of coral.txt, d->wall), called by
     // nhflow_momentum_func::phase_P in place of ppress->start: the projection is repeated until the membrane velocities
     // the forcing used and the ones the structure returns for the resulting loads agree (coral_membrane_coupling.cpp).
     // Each iteration starts from the predicted, forced state of the stage and the pressure of the stage start, so the
@@ -78,6 +79,9 @@ void nhflow_forcing::projection(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6
                 d->P[q] = CP[q];
             }
             
+            if(d->wall!=nullptr)
+            d->wall->reforce(p,d,pgc,alpha,UH,VH,WH,WL);
+            else
             p6dof->membrane_reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
             
             pgc->start4V(p,d->U,gcval_u);
@@ -96,7 +100,7 @@ void nhflow_forcing::projection(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6
         // velocities for the membrane loads
         pmom->velcalc(p,d,pgc,UH,VH,WH,WL,alpha);
         
-        if(p6dof->membrane_couple_nhflow(p,d,pgc,iter,alpha,WL,it))
+        if(d->wall!=nullptr ? d->wall->couple(p,d,pgc,iter,alpha,WL,it) : p6dof->membrane_couple_nhflow(p,d,pgc,iter,alpha,WL,it))
         break;
     }
     
