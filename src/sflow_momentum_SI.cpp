@@ -48,6 +48,32 @@ Author: Hans Bihs
 #include<sys/stat.h>
 #include<sys/types.h>
 
+// free outfall (F 50 2/3 with the level F 62 at or below the bed of the boundary cell): the discharge per width over
+// the brink from a cell of depth h and velocity u towards the edge, and its derivative with the depth. Subcritical:
+// critical flow for the specific energy of the cell, q = sqrt(g) (2E/3)^(3/2), E = h + u^2/2g (the brink of a free
+// overfall, Henderson 1966), dq/dh = 1.5 q/h; supercritical towards the edge: the discharge of the cell, q = h u
+// (no information comes back from the edge), dq/dh = u. Continuous at Froude number 1
+static double si_outfall(double g, double h, double u, double hmin, double &dqdh)
+{
+    dqdh = 0.0;
+
+    if(h<=hmin)
+    return 0.0;
+
+    const double ue = MAX(u,0.0);
+
+    if(ue*ue>g*h)
+    {
+    dqdh = ue;
+    return h*ue;
+    }
+
+    const double E = h + 0.5*ue*ue/g;
+    const double q = sqrt(g)*pow(2.0*E/3.0,1.5);
+    dqdh = 1.5*q/h;
+    return q;
+}
+
 sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_HLL *pphll, sflow_signal_speed *ppss,
                                      sflow_reconstruct *pprecon, sflow_diffusion *ppdiff, sflow_pressure *pppress,
                                      solver2D *ppsolv, solver2D *pppoissonsolv, ioflow *ppflow, sflow_fsf *ppfsf,
@@ -1386,6 +1412,16 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         if(patch_bc(bc))
         f.type = patch_inlet(bc) ? bc_flux : (patch_fsf(bc) ? bc_level : bc_riemann);
 
+        // free outfall: F 50 2/3 with the level of the outflow (etaB of the ghost cell, waterlevel2D) at or below the
+        // bed of the boundary cell (F 62 at the brink). A level there empties the cell and closes the face (a dry boundary
+        // cell; without REEF3D::HYDRO no outflow at all), and supercritical flow arriving at it jumps and ponds; the face
+        // takes the discharge over the brink instead (si_outfall), linearised in eta^{n+1} as a radiating face
+        // (q_in = A - B eta^{n+1}): implicit, as the time step of the SI step is not limited by the gravity waves
+        const bool fall = f.type==bc_level && !patch_bc(bc) && etaB(f.gi,f.gj) + b->depth(i,j) <= p->A244;
+
+        if(fall)
+        f.type = bc_riemann;
+
         // B 98 4: generating-absorbing inflow (Flather with the wave of the ghost cell, sflow_momentum_SI::si_begin)
         const bool wgen = !(open_side[f.cs]==1 && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
 
@@ -1417,6 +1453,20 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         continue;
         }
 
+        if(fall)
+        {
+        double dq;
+        const double qo = si_outfall(g,hi,-uni,p->A244,dq);
+
+        // q_out = qo + dq (eta^{n+1} - eta^n), inward q_in = -q_out
+        f.B = dq;
+        f.A = -qo + dq*etai;
+
+            if(!qini)
+            qf(f.fi,f.fj) = -f.s*qo;
+        }
+
+        else
         if(f.type==bc_flux)
         {
         f.qin = ung*(hg>p->A244 ? hg : hi);
@@ -1425,7 +1475,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
             qf(f.fi,f.fj) = f.s*f.qin;
         }
 
-        if(f.type==bc_riemann)
+        if(f.type==bc_riemann && !fall)
         {
         const double ci = sqrt(g*hi);
         const double R = ung + 2.0*sqrt(g*MAX(hg,1.0e-6));

@@ -648,6 +648,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     nb=(ny+rb-1)/rb;
 
     si=(p->A226==1);
+    P.fall=si ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402==1) ? 1 : 0;
@@ -1442,7 +1443,7 @@ void sflow_device::stage(int in,int out,double a)
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
     //  before the relaxation)
     if(P.io!=0 && nout>0)
-    {const int ao[5]={SIA_OL,E+out,L+out,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+    {const int ao[6]={SIA_OL,E+out,L+out,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
 
     //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
     if(gen && (P.gsw&1)!=0)
@@ -1568,7 +1569,7 @@ void sflow_device::step_finish()
         //  B 60: the level of the outflow sides before the sweep, as sflow_eta::depth_update sets it (the sweep can dry
         //  a cell whose level lies at its bed); without B 60 after it as before (the outflow cells stay wet there)
         if(P.io!=0 && nout>0)
-        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+        {const int ao[6]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
         const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
@@ -1581,7 +1582,7 @@ void sflow_device::step_finish()
 
         //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
         if(P.io==0 && nout>0)
-        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+        {const int ao[6]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
 
         edges(0,2);
 

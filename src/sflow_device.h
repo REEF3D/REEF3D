@@ -186,7 +186,7 @@ struct sfl_host_par
     int ngen=0, gsw=0, gwm=0, gwl=0;
     double gwd=0.0;
     double gr=0.0;
-    int io=0;
+    int io=0, fall=0;
     int curv=0;
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
     int mw=0;
@@ -217,7 +217,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
     Q.gwm=H.gwm; Q.gwl=H.gwl; Q.gwd=REAL(H.gwd); Q.gwpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
-    Q.io=H.io; Q.iopad=0;
+    Q.io=H.io; Q.fall=H.fall;
     Q.curv=H.curv; Q.cvpad=0;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
     Q.mw=H.mw; Q.mwpad=0;

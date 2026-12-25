@@ -1725,16 +1725,18 @@ SFL_INL void sis_gen_mom(const sfl_par P, int k, int i, const device sfr *gen, d
 
 //  the explicit step: a wet cell of an outflow side that is no open edge takes the level of the outflow at the end of the
 //  step (sflow_eta::depth_update, F 50 2/3); work item j per cell of the list ol. olv keeps the level before (the fields
-//  of the step, from which the host takes the face discharges of an output: sflow_device::pull)
+//  of the step, from which the host takes the face discharges of an output: sflow_device::pull). The semi-implicit
+//  step (P.fall): not a cell whose depth at the level of the outflow is at most A 244, a free outfall that keeps its
+//  water (the face over the brink: sflow_momentum_SI::bc_setup)
 SFL_INL void sfl_outlevel(const sfl_par P, int j, int i, const device sfr *ol, device sfr *eta, device sfr *el,
-                          const device sfl_u8 *wet, device sfr *olv)
+                          const device sfl_u8 *wet, device sfr *olv, const device sfr *dep)
 {
     const int q = int(ol[j]);
 
     olv[2*j] = eta[q];
     olv[2*j+1] = el[q];
 
-    if(int(wet[q])==1)
+    if(int(wet[q])==1 && (P.fall==0 || (P.lvo + dep[q]) + P.lvl > P.a244))
     {
         eta[q] = P.lvo;
         el[q] = P.lvl;
@@ -5338,7 +5340,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SFK_GENM,sfl_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],b[10])) \
     SFL_SI_LOOP(SIK_GENE,sis_gen_eta(P,x,y,f[0],f[1],f[2],f[3])) \
     SFL_SI_LOOP(SIK_GENM,sis_gen_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11])) \
-    SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4])) \
+    SFL_SI_LOOP(SFK_OUTLV,sfl_outlevel(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5])) \
     SFL_SI_LOOP(SFK_OUTRS,sfl_outrestore(P,x,y,f[0],f[1],f[2],f[3])) \
     SFL_SI_LOOP(SIK_COARSE,sil_coarse(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19])) \
     SFL_SI_LOOP(NHK_COARSE,nhs_coarse(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15])) \

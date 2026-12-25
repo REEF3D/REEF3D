@@ -1190,7 +1190,7 @@ void sflow_device::si_sweep()
     //  wet cells of the outflow sides at the level of the outflow (sflow_eta::depth_update), their level is restored
     //  after it
     if(nout>0)
-    {const int a[5]={SIA_OL,En,Ln,Wn,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
+    {const int a[6]={SIA_OL,En,Ln,Wn,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;
     {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
     {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
@@ -1216,7 +1216,7 @@ void sflow_device::si_timestep_launch()
     //  (sflow_eta::depth_update sets it before sflow_timestep_SI, for the cells wet before its sweep: the flags before
     //  the sweep at the end of the step); the level of these cells is restored after the reduction
     if(nout>0)
-    {const int a[5]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SFA_WET0+1-wc,SIA_OLV}; launch(SFK_OUTLV,a,5,nout,1);}
+    {const int a[6]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SFA_WET0+1-wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
 
     {
         const int a[15]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
@@ -1268,6 +1268,11 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
             const double d=get(SFA_DEP,q);
             const double h0=(get(SIA_OLV,2*k) + d) + get(SIA_OLV,2*k+1);
             const double h1=lv + d;
+
+            //  a free outfall keeps its level (sfl_outlevel)
+            if(h1<=p->A244)
+            continue;
+
             const double ar=P.curv!=0 ? get(SFA_MET,7*q+6) : 1.0/(get(SFA_RDX,i+3)*get(SFA_RDY,j+3));
             vol-=(std::max(h1,0.0) - std::max(h0,0.0))*ar;
         }

@@ -459,6 +459,11 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
             continue;
 
+            // a free outfall of the semi-implicit step (the level at or below the bed of the cell): the cell keeps its
+            // water (sflow_eta::depth_update)
+            if(pdev->semi_implicit() && wsfout - b->bed(i,j) <= p->A244)
+            continue;
+
             if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
             {
             b->eta(i,j) = wsfout - p->wd;

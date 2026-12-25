@@ -645,10 +645,10 @@ kernel void k_sfl_solid_ghost_ep(constant sfl_par &P [[buffer(0)]],
 kernel void k_sfl_outlevel(constant sfl_par &P [[buffer(0)]],
                   const device float *ol [[buffer(1)]], device float *eta [[buffer(2)]],
                   device float *el [[buffer(3)]], const device uchar *wet [[buffer(4)]],
-                  device float *olv [[buffer(5)]],
+                  device float *olv [[buffer(5)]], const device float *dep [[buffer(6)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_outlevel(P,int(g.x),int(g.y),ol,eta,el,wet,olv);
+    sfl_outlevel(P,int(g.x),int(g.y),ol,eta,el,wet,olv,dep);
 }
 
 kernel void k_nhs_cvec(constant sfl_par &P [[buffer(0)]],
