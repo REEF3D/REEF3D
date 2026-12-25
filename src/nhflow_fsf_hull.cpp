@@ -654,8 +654,8 @@ void nhflow_fsf_hull::correct(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
 void nhflow_fsf_hull::solve(lexer *p, fdm_nhf *d, ghostcell *pgc, double a, slice &WL)
 {
     // div(a WL grad dzeta) = R over the footprint, dzeta = 0 in the free columns, Neumann at walls:
-    // SOR over the footprint columns (finite volume, non-uniform grids). The halo is exchanged every
-    // sweep when the footprint spans ranks; the residual is checked every ncheck sweeps.
+    // red-black SOR over the footprint columns (finite volume, non-uniform grids). The halo is exchanged after
+    // each colour when the footprint spans ranks; the residual is checked every ncheck sweeps.
     const int nf = int(fi.size());
     const int nrank = pgc->globalisum(nf>0 ? 1 : 0);
     const int itmax = 2000;
@@ -688,38 +688,46 @@ void nhflow_fsf_hull::solve(lexer *p, fdm_nhf *d, ghostcell *pgc, double a, slic
     {
         double rmax = 0.0;
 
-        for(int n=0; n<nf; ++n)
+        // red-black by the global index with a halo exchange after each colour: the same iteration on every partition
+        // (see nhflow_fsf_body::solve)
+        for(int colour=0; colour<2; ++colour)
         {
-            i = fi[n];
-            j = fj[n];
-
-            double s=0.0, ws=0.0;
-
-            if(!wall_x(p,i+1))
-            add(i+1,j,a*0.5*(WL(i,j)+WL(i+1,j))/(p->DXN[IP]*p->DXP[IP]),s,ws);
-
-            if(!wall_x(p,i-1))
-            add(i-1,j,a*0.5*(WL(i,j)+WL(i-1,j))/(p->DXN[IP]*p->DXP[IM1]),s,ws);
-
-            if(p->j_dir==1)
+            for(int n=0; n<nf; ++n)
             {
-            if(!wall_y(p,j+1))
-            add(i,j+1,a*0.5*(WL(i,j)+WL(i,j+1))/(p->DYN[JP]*p->DYP[JP]),s,ws);
+                i = fi[n];
+                j = fj[n];
 
-            if(!wall_y(p,j-1))
-            add(i,j-1,a*0.5*(WL(i,j)+WL(i,j-1))/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                if(((i+p->origin_i + j+p->origin_j)&1)!=colour)
+                continue;
+
+                double s=0.0, ws=0.0;
+
+                if(!wall_x(p,i+1))
+                add(i+1,j,a*0.5*(WL(i,j)+WL(i+1,j))/(p->DXN[IP]*p->DXP[IP]),s,ws);
+
+                if(!wall_x(p,i-1))
+                add(i-1,j,a*0.5*(WL(i,j)+WL(i-1,j))/(p->DXN[IP]*p->DXP[IM1]),s,ws);
+
+                if(p->j_dir==1)
+                {
+                if(!wall_y(p,j+1))
+                add(i,j+1,a*0.5*(WL(i,j)+WL(i,j+1))/(p->DYN[JP]*p->DYP[JP]),s,ws);
+
+                if(!wall_y(p,j-1))
+                add(i,j-1,a*0.5*(WL(i,j)+WL(i,j-1))/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                }
+
+                if(ws>0.0)
+                {
+                const double res = (s - R(i,j))/ws - dzeta(i,j);
+                dzeta(i,j) += omega*res;
+                rmax = MAX(rmax,fabs(res*ws));
+                }
             }
 
-            if(ws>0.0)
-            {
-            const double res = (s - R(i,j))/ws - dzeta(i,j);
-            dzeta(i,j) += omega*res;
-            rmax = MAX(rmax,fabs(res*ws));
-            }
+            if(nrank>1)
+            pgc->gcsl_start4(p,dzeta,1);
         }
-
-        if(nrank>1)
-        pgc->gcsl_start4(p,dzeta,1);
 
         if((it+1)%ncheck==0)
         {

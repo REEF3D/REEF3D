@@ -336,8 +336,8 @@ int nhflow_fsf_body::gsum_i(ghostcell *pgc, int v)
 
 void nhflow_fsf_body::solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // harmonic extension of eta over the footprint (SOR, warm start). Converged on the residual
-    // |mean of the neighbours - value| < 1e-6 DXM; the halo is exchanged every sweep only when the
+    // harmonic extension of eta over the footprint (red-black SOR, warm start). Converged on the residual
+    // |mean of the neighbours - value| < 1e-6 DXM; the halo is exchanged after each colour only when the
     // footprint spans ranks
     const int nf = int(fi.size());
     const int nrank = patch ? 1 : pgc->globalisum(nf>0 ? 1 : 0);
@@ -377,32 +377,41 @@ void nhflow_fsf_body::solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         double rmax = 0.0;
 
-        for(int n=0; n<nf; ++n)
+        // red-black, the colour from the global index, with a halo exchange after each colour: the same iteration
+        // on every partition. A sweep in the order of the list with one exchange per sweep is Jacobi across the
+        // rank boundaries, and over-relaxed (omega up to 1.9) it diverges when a large footprint spans two ranks
+        for(int colour=0; colour<2; ++colour)
         {
-            i = fi[n];
-            j = fj[n];
-
-            double s=0.0, ws=0.0;
-
-            add(i+1,j,1.0/(p->DXN[IP]*p->DXP[IP]),s,ws);
-            add(i-1,j,1.0/(p->DXN[IP]*p->DXP[IM1]),s,ws);
-
-            if(p->j_dir==1)
+            for(int n=0; n<nf; ++n)
             {
-            add(i,j+1,1.0/(p->DYN[JP]*p->DYP[JP]),s,ws);
-            add(i,j-1,1.0/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                i = fi[n];
+                j = fj[n];
+
+                if(((i+p->origin_i + j+p->origin_j)&1)!=colour)
+                continue;
+
+                double s=0.0, ws=0.0;
+
+                add(i+1,j,1.0/(p->DXN[IP]*p->DXP[IP]),s,ws);
+                add(i-1,j,1.0/(p->DXN[IP]*p->DXP[IM1]),s,ws);
+
+                if(p->j_dir==1)
+                {
+                add(i,j+1,1.0/(p->DYN[JP]*p->DYP[JP]),s,ws);
+                add(i,j-1,1.0/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                }
+
+                if(ws>0.0)
+                {
+                const double res = s/ws - etaext(i,j);
+                etaext(i,j) += omega*res;
+                rmax = MAX(rmax,fabs(res));
+                }
             }
 
-            if(ws>0.0)
-            {
-            const double res = s/ws - etaext(i,j);
-            etaext(i,j) += omega*res;
-            rmax = MAX(rmax,fabs(res));
-            }
+            if(nrank>1)
+            pgc->gcsl_start4(p,etaext,1);
         }
-
-        if(nrank>1)
-        pgc->gcsl_start4(p,etaext,1);
 
         if((it+1)%ncheck==0)
         {
