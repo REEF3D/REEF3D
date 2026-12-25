@@ -273,13 +273,24 @@ void human_motor::upper(double h)
     for(const HB::element &E : b->elem)
     if(E.seg==HB::PELVIS && E.w.wet) depth = std::max(depth,E.w.zs-b->pos(2));
     const double up = clamp(depth/(0.12*b->H),0.0,1.0);
-    const double need = clamp((0.03-margin)/0.10,0.0,1.0);          // arms out when the balance goes
+    // arms out when the balance goes (in a step: when it is off its course)
+    // (in water a little on every step, as people wade)
+    const double wet = smooth(waterdepth()/(0.08*b->H)), little = clamp((0.03-margin)/0.10,0.0,1.0);
+    const double need = (step_ ? off_ : little)*(1.0-wet);
+    const vec2 dm = xi-0.5*(b->sole(0)+b->sole(1)).head<2>();
+    const double lt = clamp((dm(1)*std::cos(head_)-dm(0)*std::sin(head_))/(0.10*b->H),-1.0,1.0);
     const double hr = b->q(HB::HIP_R_P), hl = b->q(HB::HIP_L_P);
     const double sw = (mode_==WALK) ? 0.7*(1.0-up) : 0.0;
     for(int side=0; side<2; ++side)
     {
         const double other = side==0 ? hl-hr : hr-hl;
-        arm(side,G.arm*sw*other+0.35*up,0.12+0.9*up+0.6*need*(1.0-up),0.0,0.35+0.5*up,60.0*s,h,6.0);
+        const double q = G.arm*sw*other;
+        // (the arm on the side where it goes to lower and ahead, the other one up)
+        const double own = clamp(side==0 ? -lt : lt,-1.0,1.0);
+        const double sp = q+0.35*up+need*(1.0-up)*(0.45-0.15*own);
+        const double sr = 0.12+0.9*up+(1.0-up)*(need*(0.45-0.40*own)+0.6*little*wet);
+        const double el = (1.0-wet)*clamp(0.30+0.45*q,0.12,0.7)+0.35*wet+0.5*up+0.45*need*(1.0-up);
+        arm(side,sp,sr,-0.20*(1.0-up)*(1.0-wet),el,60.0*s,h,6.0);
     }
 }
 
@@ -867,6 +878,15 @@ void human_motor::fall(double h)
     {
         const double u = side==stance_ ? 0.0 : 1.0;
         leg(side,0.25+0.25*u+0.65*wb,0.10+0.05*u,0.0,0.45+0.35*u+0.55*wb,0.0,0.0,(60.0+50.0*wb)*s*(1.0-0.6*lies),h,5.0);
+    }
+    // a body that lies: the limbs sink to where the weight and the water bring them
+    if(lies>0.0)
+    for(int k=HB::SHO_R_P; k<HB::NJ; ++k)
+    {
+        const double sc = s*(k<=HB::ELB_L ? 1.0 : 2.5);
+        qtl_(k) += lies*(b->q(k)-qtl_(k));
+        b->qt(k) = qtl_(k); b->qdt(k) = (1.0-lies)*b->qdt(k);
+        b->kp(k) = (1.0-lies)*b->kp(k)+lies*4.0*sc; b->kd(k) = (1.0-lies)*b->kd(k)+lies*2.0*sc;
     }
     b->tff.setZero();
 

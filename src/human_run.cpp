@@ -215,7 +215,11 @@ void human_motor::run(double h)
         pose(HB::NECK_P,-0.08,80.0*s,h,3.0); pose(HB::NECK_R,0.0,80.0*s,h,3.0); pose(HB::NECK_Y,0.0,40.0*s,h,3.0);
         const double hr = b->q(HB::HIP_R_P), hl = b->q(HB::HIP_L_P);
         for(int side=0; side<2; ++side)
-        arm(side,R.arm*(side==0 ? hl-hr : hr-hl)-0.10,0.15,0.0,1.35,60.0*s,h,9.0);
+    {
+        // the hands from the hip up to the chest and towards the middle: the elbow closes in front and opens behind
+        const double sw = R.arm*(side==0 ? hl-hr : hr-hl);
+        arm(side,sw-0.22,0.13,-0.40-0.25*sw,clamp(1.62+0.55*sw,1.0,2.1),60.0*s,h,9.0);
+    }
     }
     feedforward(h,F,p,Tz,st);
     for(int side=0; side<2; ++side)

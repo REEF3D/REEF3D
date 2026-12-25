@@ -212,11 +212,13 @@ void human_body::setup(double height, double mass, bool female, double density_r
 
     // joints: axis, sign (positive: flexion, abduction, rotation to the left), range [deg], strength of a trained
     // adult man of 75 kg and 1.75 m [Nm] in the positive and the negative direction, the fastest rotation [rad/s]
-    const double str = (M/75.0)*(H/1.75)*(female ? 0.72 : 1.0);
+    // women: 0.91 of it at hip, knee and ankle, 0.79 at shoulder and elbow, for the same mass and height (from the isometric
+    // torques of 93 men and 85 women, Harbo et al. 2012); the trunk as the legs
+    const double str = (M/75.0)*(H/1.75), sf[2] = {female ? 0.91 : 1.0, female ? 0.79 : 1.0};
     auto J = [&](int k, int s, int axis, double sign, double lo, double hi, double tp, double tn, double wm)
     {
         jnt[k].seg = s; jnt[k].axis = axis; jnt[k].sign = sign;
-        jnt[k].lo = lo*deg; jnt[k].hi = hi*deg; jnt[k].tmax_p = tp*str; jnt[k].tmax_n = tn*str; jnt[k].wmax = wm;
+        jnt[k].lo = lo*deg; jnt[k].hi = hi*deg; jnt[k].tmax_p = tp*str*sf[k>=SHO_R_P && k<=ELB_L]; jnt[k].tmax_n = tn*str*sf[k>=SHO_R_P && k<=ELB_L]; jnt[k].wmax = wm;
         seg[s].dof.push_back(k);
     };
 

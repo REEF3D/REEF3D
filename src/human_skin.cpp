@@ -368,7 +368,7 @@ void human_skin::shoes(double d)
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// hands: palm forward and back, the thumb ahead, the fingers a little bent
+// hands: the palm towards the body, the thumb ahead, the fingers bent as in rest
 // -----------------------------------------------------------------------------------------------------------------
 void human_skin::hands(int type, double d)
 {
@@ -379,15 +379,23 @@ void human_skin::hands(int type, double d)
         const double in = F==HB::FARM_R ? 1.0 : -1.0, z0 = -0.146;       // towards the body
         cone(S,F,vec(0.0,0.0,-0.115),vec(0.0,0.0,z0-0.008),0.0150*r,0.0145*r,1.0,0.80,0.0);
         cone(S,F,vec(0.001,0.0,z0-0.012),vec(0.003,0.001*in,z0-0.048),0.0085*r,0.0080*r,2.05,1.0,0.010);
-        const double fx[4] = {0.0175,0.0065,-0.0045,-0.0150}, fl[4] = {0.040,0.045,0.042,0.033}, fz[4] = {-0.050,-0.053,-0.051,-0.047};
+        // the relaxed hand: every finger bent at its three joints, the little one most
+        const double fx[4] = {0.0170,0.0062,-0.0046,-0.0148}, fl[4] = {0.041,0.045,0.042,0.034}, fz[4] = {-0.050,-0.053,-0.051,-0.047};
         const double fr = d>1.4 ? 1.12 : 1.0;
         for(int k=0; k<4; ++k)
         {
-            const vec a(fx[k]*r,0.0,z0+fz[k]), b = a+vec(0.0,0.006*in,-0.48*fl[k]), c = b+vec(-0.0005,0.013*in,-0.44*fl[k]);
-            cone(S,F,a,b,0.0055*r*fr,0.0050*r*fr,1.0,1.0,0.0035);
-            cone(S,F,b,c,0.0050*r*fr,0.0042*r*fr,1.0,1.0,0.0025);
+            const double part[3] = {0.46,0.31,0.23}, bend[3] = {0.52+0.07*k,0.70+0.07*k,0.42+0.04*k};
+            vec a(fx[k]*r,0.0,z0+fz[k]);
+            double q = 0.0;
+            for(int m=0; m<3; ++m)
+            {
+                q += bend[m];
+                const vec b = a+fl[k]*part[m]*vec(m==0 ? -0.04*(k-1.5) : 0.0,std::sin(q)*in,-std::cos(q));
+                cone(S,F,a,b,(0.0056-0.0005*m)*r*fr,(0.0051-0.0005*m)*r*fr,1.0,1.0,m==0 ? 0.0035 : 0.0018);
+                a = b;
+            }
         }
-        const vec t0(0.012,0.002*in,z0-0.014), t1(0.028,0.006*in,z0-0.034), t2(0.031,0.010*in,z0-0.056);
+        const vec t0(0.012,0.002*in,z0-0.014), t1(0.0265,0.009*in,z0-0.033), t2(0.0265,0.018*in,z0-0.053);
         cone(S,F,t0,t1,0.0085*r,0.0066*r,1.0,1.0,0.006);
         cone(S,F,t1,t2,0.0064*r,0.0050*r,1.0,1.0,0.003);
         mesh(S);
