@@ -2202,8 +2202,12 @@ void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
 // the step
 // ---------------------------------------------------------------------------------------------------------------------
 
+int nhflow_device::gate_now = 0;
+
 void nhflow_device::run(int kernel, nhf_host_par &H)
 {
+    H.gate = gate_now;
+
     if(nhf_items(kernel,H)<=0)
     return;
 

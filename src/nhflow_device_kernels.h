@@ -167,6 +167,7 @@ struct nhf_par
                                  // before exist), 2 the vertical and horizontal diffusion (visc), 4 the non-orthogonal part of
                                  // the face gradients (A 539 1), 8 the bed friction (A 519 1)
     int a548;                    // A 548: the still water depth of a face between two wet cells
+    int gate;                    // > 0: the launch runs only if F[gate] and F[gate+1] are 0 (nhf_gated)
     sfr th;                      // A 535 theta
     sfr a538;                    // A 538: the mass flux dissipation
     sfr a545;                    // A 545 A 544: a deep cell (mlflux_faces)
@@ -179,6 +180,10 @@ struct nhf_par
     sfr r[56];
     int a[64];                   // the arrays of the launch (element offsets in their block)
 };
+
+//  a launch queued behind an eta solve before the host knows whether the solve is the last one of its step: gate is the place
+//  in F of the counts of the wet pattern (the columns that changed, the dry ones not settled), nhflow_device_mb::gsolve
+#define NHF_GATED(P,F) ((P).gate>0 && ((F)[(P).gate]!=0 || (F)[(P).gate+1]!=0))
 
 NHF_INL int nhf_c(const nhf_par P, int i, int j, int k)
 {
@@ -3060,7 +3065,7 @@ struct nhf_host_par
     int i0=0, j0=0, k0=0, ni=0, nj=0, nk=0, n=0, form=0, a532=0, zero=0, fric=0, wsw=0, nlim=2, xsl=0, dw=0, dif=0, cv=-1;
     double g=9.81, g981=9.81, dt=0.0, c0=0.0, c1=1.0, cdt=0.0, ydir=1.0, a544=0.001, a531=3.0, psi=1.0e-6, eps=0.0, wdc=0.001;
     double wph=0.0, wrp=0.0, w1=1000.0, rw1=0.001, alf=1.0, wdeep=0.0, a541=0.0, b57=0.0;
-    int si=0, a548=0;
+    int si=0, a548=0, gate=0;
     double th=0.5, a538=0.0, a545=0.0, a546=0.0, sa=0.0, sal=1.0, a547c=0.0, a547n=0.0;
     int ti[12]={0};
     double r[56]={0.0};
@@ -3078,7 +3083,7 @@ template<class PAR,class REAL> void nhf_par_from(PAR &Q,const nhf_host_par &H)
     Q.ydir=REAL(H.ydir); Q.a544=REAL(H.a544); Q.a531=REAL(H.a531); Q.psi=REAL(H.psi); Q.eps=REAL(H.eps); Q.wdc=REAL(H.wdc);
     Q.wph=REAL(H.wph); Q.wrp=REAL(H.wrp); Q.w1=REAL(H.w1); Q.rw1=REAL(H.rw1); Q.alf=REAL(H.alf);
     Q.wdeep=REAL(H.wdeep); Q.a541=REAL(H.a541); Q.b57=REAL(H.b57); Q.pad5=REAL(0.0);
-    Q.si=H.si; Q.a548=H.a548; Q.th=REAL(H.th); Q.a538=REAL(H.a538); Q.a545=REAL(H.a545); Q.a546=REAL(H.a546);
+    Q.si=H.si; Q.a548=H.a548; Q.gate=H.gate; Q.th=REAL(H.th); Q.a538=REAL(H.a538); Q.a545=REAL(H.a545); Q.a546=REAL(H.a546);
     Q.sa=REAL(H.sa); Q.sal=REAL(H.sal); Q.a547c=REAL(H.a547c); Q.a547n=REAL(H.a547n);
     for(int m=0; m<12; ++m) Q.ti[m]=H.ti[m];
     for(int m=0; m<56; ++m) Q.r[m]=REAL(H.r[m]);
@@ -3114,6 +3119,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
 #define NHF_HOST_LOOPS                                                                                        \
 inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,long g1)                    \
 {                                                                                                             \
+    if(NHF_GATED(P,F)) return;                                                                                \
     switch(kernel)                                                                                            \
     {                                                                                                         \
     case NHK_etaface: for(long g=g0;g<g1;++g) nhk_etaface(P,int(g),F,B,I); break;                             \

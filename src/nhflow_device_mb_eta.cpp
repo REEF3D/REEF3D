@@ -784,6 +784,9 @@ bool nhflow_device_mb::gsolve(lexer *p)
     int done = 0, iters = 0;
     std::vector<int> chg;
     bool whost = false;                     // the host has the arrays of this solve (gwet)
+    static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+    const int sp = dev[0]->sipass>0 ? 1 : 0;
+    kfollowed = false;
 
     for(int pass=0; pass<itmax; ++pass)
     {
@@ -812,6 +815,10 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
         // the correction from 0 to the reduction of the host's first correction, max(ktol, N 44 |b| / |r|): one correction, the
         // device keeps eta in single precision
+        // the counts of the pattern: not 0 until this solve has them (the device is done with those of the solve before)
+        if(itmax>1)
+        Fa[gS] = 1.0f;
+
         kmg->coarsen(klev);
         const int kb = pass>0 ? 3 : ((dev[0]->sipass>0 && sm[0]->eta_warm) ? 2 : 0);
         kmg->set_batch(kbatch_of(kb));
@@ -824,8 +831,24 @@ bool nhflow_device_mb::gsolve(lexer *p)
         kmg->set_target(first || !ewarm ? 0.0f : float(ktol*gr0));
         // one queue: the update and the wet pattern on their way behind the iterations, one wait for all
         const bool behind = kshare && itmax>1;
+        // and what follows the solve, where the last solve of this pass of the step was done after as many passes
+        const bool follow = behind && !wdhost && kfollow && pass+1>=klast[sp];
+        if(follow)
+        ++nfollow;
         if(behind)
-        kmg->set_after([&](){ update(pass,1); pattern(1); be->flush(); });
+        kmg->set_after([&]()
+        {
+        update(pass,1);
+        pattern(1);
+        if(follow)
+        {
+        nhflow_device::gate_now = int(gS);
+        kfollow();
+        nhflow_device::gate_now = 0;
+        }
+        be->flush();
+        });
+        kmg->set_margin(follow ? 0.5 : 1.0);
         const int it = kmg->krylov_gpu(klev,kpre,kpost,0,16,1,ktol,std::max(std::min(p->N46,1000),1),rel);
         kmg->set_after(nullptr);
         const bool sent = behind && *kmg->krylov_done()!=0.0f;
@@ -871,7 +894,13 @@ bool nhflow_device_mb::gsolve(lexer *p)
         be->sync(err);
 
         int change = int(Fa[gS]+0.5f);
-        static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+        // the launches behind this solve have run (the condition of nhf_par::gate)
+        if(follow && sent && Fa[gS]==0.0f && Fa[gS+1]==0.0f)
+        {
+        kfollowed = true;
+        ++nfollowed;
+        }
+
         if(Fa[gS+1]>0.5f || wdhost)
         {
             if(!whost)
@@ -908,6 +937,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
         m->wd_cells = dry;
     }
 
+    klast[sp] = std::max(done,1);
     ++gsolves;
     gits += iters;
     gpasses += done;
