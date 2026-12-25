@@ -36,12 +36,14 @@ Architect: Hans Bihs
 //  - Launches are queued into one compute encoder of serial dispatch type
 //    and committed at sync(): a time step is one command buffer and one
 //    wait.
-//  - Fast math is switched off when the kernels are compiled: the two-float
-//    sum of eta does not survive it, and the results would differ from the
-//    reference device.  REEF3D_SFLOW_DEVICE_FASTMATH=1 leaves it on (about
-//    1.4 times faster in the micro-benchmark; for timing only).
-//    REEF3D_SFLOW_DEVICE_FASTMATH=2: fast math for the face kernels of the
-//    explicit step only (k_xface, k_yface), all other kernels without.
+//  - The kernels are compiled without fast math: the two-float sum of eta
+//    does not survive it.  The exception are the face kernels of the
+//    explicit step (k_xface, k_yface), taken from a second compilation with
+//    fast math: 1.17 to 1.24 times faster per step on the M3 Max, as close
+//    to the CPU as without (validation 66 of the Metal GPU work).
+//    REEF3D_SFLOW_DEVICE_FASTMATH=0: no fast math in any kernel (the numbers
+//    of the reference device in single precision); 1: in all kernels (for
+//    timing only).
 
 #include "sflow_device.h"
 
@@ -1850,7 +1852,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
             const char *fm=getenv("REEF3D_SFLOW_DEVICE_FASTMATH");
             fast=(fm && fm[0]=='1');
-            fluxfast=(fm && fm[0]=='2');
+            fluxfast=(fm==nullptr || fm[0]=='2');
             msg<void>(opts,SFL_SEL("setFastMathEnabled:"),(bool)fast);
             obj e=nullptr;
             obj lib=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
@@ -1861,7 +1863,8 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 return;
             }
 
-            //  REEF3D_SFLOW_DEVICE_FASTMATH=2: the same text compiled a second time with fast math, for the face kernels
+            //  The default (REEF3D_SFLOW_DEVICE_FASTMATH unset or 2; 0: no fast math in any kernel, the numbers of the
+            //  reference device in single precision): the same text compiled a second time with fast math, for the face kernels
             //  of the explicit step only (k_xface, k_yface: the WENO states and the HLL fluxes, most of the arithmetic of
             //  a stage); the level of the cells (the two-float sum), the momenta, wetting and drying and the solves stay
             //  without it
