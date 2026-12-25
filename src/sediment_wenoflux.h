@@ -42,6 +42,10 @@ public:
 private:
     double ffx(lexer *p, slice &f, double advec);
     double ffy(lexer *p, slice &f, double advec);
+    double face_x(lexer *p, slice &f, double advec);
+    double face_y(lexer *p, slice &f, double advec);
+    double upwind(lexer *p, double fl, double fr, double advec);
+    double bound(double rec, double fc);
 
     
     void iqmin(lexer*, slice&);
