@@ -95,25 +95,6 @@ namespace
         return 1.0 - y*y;
     }
 
-    // the direction u of a leg at least 30 deg off the span s (in a flow along the span the legs of an element would lie
-    // on its neighbours); level: u is horizontal and stays so; x: the side for a flow exactly along the span
-    Vec3 off_span(const Vec3 &u, const Vec3 &s, bool level, const Vec3 &x)
-    {
-        const double c = std::cos(30.0*deg);
-        if(std::fabs(u.dot(s)) <= c) return u;
-        Vec3 e = s;
-        if(level) e.z() = 0.0;
-        const double L = e.norm(), a = c/L;                 // L >= |u.s| > c
-        e /= L;
-        Vec3 n = u - u.dot(e)*e;
-        if(n.norm() < 1.0e-9)
-        {
-            n = level ? Vec3(-e.y(), e.x(), 0.0) : Vec3(x - x.dot(e)*e);
-            if(n.dot(x) < 0.0) n = -n;
-        }
-        return (u.dot(e) < 0.0 ? -a : a)*e + std::sqrt(std::max(0.0, 1.0 - a*a))*n.normalized();
-    }
-
     double heading(const rigid_body &b) {return std::atan2(b.R(1,0), b.R(0,0));}
 }
 
@@ -167,6 +148,38 @@ airfoil_coef lifting_section::coef(double x, double re) const
     c.cl *= f;
     c.cm *= f;
     return c;
+}
+
+lifting_section lifting_section::with_camber(double m) const
+{
+    lifting_section o = *this;
+    o.family.clear();
+    if(family.empty()) return o;
+    size_t i = 0;
+    while(i+2 < family.size() && m > family[i+1].first) ++i;
+    if(family.size()==1 || m <= family.front().first) {o.af = family.front().second; return o;}
+    if(m >= family.back().first) {o.af = family.back().second; return o;}
+    const double w = (m - family[i].first)/(family[i+1].first - family[i].first);
+    const airfoil &a = family[i].second, &b = family[i+1].second;
+    const polar_table &p = a.tables.front(), &q = b.tables.front();
+    polar_table r;
+    r.re = p.re;
+    r.alpha = p.alpha;
+    r.alpha.insert(r.alpha.end(), q.alpha.begin(), q.alpha.end());
+    std::sort(r.alpha.begin(), r.alpha.end());
+    r.alpha.erase(std::unique(r.alpha.begin(), r.alpha.end(), [](double x, double y) {return y - x < 1.0e-9;}), r.alpha.end());
+    const bool cm = p.cm.size()==p.alpha.size() && q.cm.size()==q.alpha.size();
+    for(double x : r.alpha)
+    {
+        const airfoil_coef c = a.table_coefficients(0, x), d = b.table_coefficients(0, x);
+        r.cl.push_back((1.0 - w)*c.cl + w*d.cl);
+        r.cd.push_back((1.0 - w)*c.cd + w*d.cd);
+        if(cm) r.cm.push_back((1.0 - w)*c.cm + w*d.cm);
+    }
+    o.af = airfoil();
+    o.af.name = a.name;
+    o.af.tables.push_back(r);
+    return o;
 }
 
 double lifting_section::complete()
@@ -259,6 +272,37 @@ Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 
     return v/(4.0*M_PI);
 }
 
+Vec3 vortex_leg_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &u)
+{
+    return leg(p, a, u, 0.0)/(4.0*M_PI);
+}
+
+Vec3 vortex_segment_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b)
+{
+    const Vec3 r1 = p - a, r2 = p - b, c = r1.cross(r2);
+    const double R1 = r1.norm(), R2 = r2.norm(), h2 = c.squaredNorm();
+    if(!(R1 > 0.0 && R2 > 0.0 && h2 > 1.0e-18*(b - a).squaredNorm()*(R1 + R2)*(R1 + R2))) return Vec3::Zero();
+    return c*((R1 + R2)*(R1*R2 - r1.dot(r2))/(4.0*M_PI*R1*R2*h2));
+}
+
+// (in a flow along the span the legs of an element would lie on its neighbours)
+Vec3 lifting_leg(const Vec3 &u, const Vec3 &s, bool level, const Vec3 &x)
+{
+    const double c = std::cos(30.0*deg);
+    if(std::fabs(u.dot(s)) <= c) return u;
+    Vec3 e = s;
+    if(level) e.z() = 0.0;
+    const double L = e.norm(), a = c/L;                 // L >= |u.s| > c
+    e /= L;
+    Vec3 n = u - u.dot(e)*e;
+    if(n.norm() < 1.0e-9)
+    {
+        n = level ? Vec3(-e.y(), e.x(), 0.0) : Vec3(x - x.dot(e)*e);
+        if(n.dot(x) < 0.0) n = -n;
+    }
+    return (u.dot(e) < 0.0 ? -a : a)*e + std::sqrt(std::max(0.0, 1.0 - a*a))*n.normalized();
+}
+
 // ---- the system
 
 lifting_system::lifting_system(std::shared_ptr<const wind_inflow> f, double rho, image_plane pl, double zp, const std::string &name)
@@ -266,8 +310,34 @@ lifting_system::lifting_system(std::shared_ptr<const wind_inflow> f, double rho,
 {
 }
 
-void lifting_system::add(const model &m, const lifting_surface &d)
+void lifting_system::add(const model &m, const lifting_surface &given)
 {
+    lifting_surface d = given;
+    sail_cloth fine;
+    if(!d.shape.empty())
+    {
+        // a soft sail: its planform from the shape, in planes across the quarter-chord line
+        if(d.section.rotor || d.section.whole) throw std::runtime_error("a shape is for a sail with a polar of its sections");
+        if(d.panels < 2) throw std::runtime_error("panels must be at least 2");
+        sail_axis(d.shape, d.pivot, d.root, d.tip);
+        const int K = 80;
+        d.eta.clear(); d.chord.clear(); d.twist.clear();
+        for(int k=0; k<=K; ++k) d.eta.push_back(double(k)/K);
+        fine = make_cloth(d.shape, d.root, d.tip, d.eta, d.panels);
+        const Vec3 e0 = (d.tip - d.root).normalized(), e = e0.z() < -1.0e-9 ? Vec3(-e0) : e0;
+        Vec3 x = m.body(d.body).R.col(0);
+        x = (x - x.dot(e)*e).normalized();
+        double last = 0.0;
+        for(int k=0; k<=K; ++k)
+        {
+            Vec3 c = fine.chord[k*(d.panels+1)] - fine.chord[k*(d.panels+1) + d.panels];      // forward
+            c -= c.dot(e)*e;
+            const double L = c.norm();
+            if(L > 1.0e-6*(d.tip - d.root).norm()) last = std::atan2(e.cross(x).dot(c), x.dot(c));
+            d.chord.push_back(L);
+            d.twist.push_back(last);
+        }
+    }
     const Vec3 L = d.tip - d.root;
     const double len = L.norm();
     if(!(len > 0.0)) throw std::runtime_error("the root and the tip are the same point");
@@ -316,6 +386,33 @@ void lifting_system::add(const model &m, const lifting_surface &d)
     }
     s.centre /= s.area;
     n_ += d.n;
+    if(!d.shape.empty())
+    {
+        std::vector<double> en, em;
+        for(int k=0; k<=d.n; ++k) en.push_back(eta(k));
+        for(int k=0; k<d.n; ++k) em.push_back(eta(k + 0.5));
+        s.cloth = make_cloth(d.shape, d.root, d.tip, en, d.panels);
+        for(int k=0; k<=d.n; ++k)
+            for(int j=0; j<=d.panels; ++j)
+            {
+                Vec3 &p = s.cloth.chord[k*(d.panels+1) + j], &h = s.cloth.camber[k*(d.panels+1) + j];
+                p = b.to_body(p) - s.node[k];
+                h = b.R.transpose()*h;
+            }
+        // its mean angle and the side it is made for
+        for(int k=0; k<d.n; ++k) s.tw0 += s.c[k]*s.w[k]/s.area*s.tw[k];
+        double h = 0.0;
+        for(size_t k=0; k<s.cloth.eta.size(); ++k) h += s.cloth.depth[k];
+        s.made = h >= 0.0 ? 1.0 : -1.0;
+        s.cloth.depth.clear();
+        for(double q : em) s.cloth.depth.push_back(interp(d.eta, fine.depth, q));
+        if(!d.section.family.empty())
+            for(double h : s.cloth.depth)
+            {
+                s.sec.push_back(d.section.with_camber(std::fabs(h)));
+                s.sec.back().find_stall();
+            }
+    }
     s.d.section.find_stall();
     sf_.push_back(std::move(s));
     started_ = false;
@@ -378,7 +475,7 @@ double lifting_system::target(const model &m, const surf &s, int i, double t, do
         else
         {
             const Vec3 xc = -(b.R*s.x0), yc = sp.cross(xc);
-            u = wrap_angle(std::atan2(V.dot(yc), V.dot(xc)) - drive*c.value);
+            u = wrap_angle(std::atan2(V.dot(yc), V.dot(xc)) - drive*c.value - s.side*s.tw0);      // (a sail by its shape: its mean chord)
         }
     }
     if(c.limit > 0.0)
@@ -391,6 +488,20 @@ double lifting_system::target(const model &m, const surf &s, int i, double t, do
         if(angle) u = wrap_angle(u);
     }
     return u;
+}
+
+// a soft sail by its shape that changes sides with the tack: on the other one it is the mirror image, with twist and sheet angle,
+// from an apparent wind on that side by more than da on
+void lifting_system::tack(const model &m, surf &s, int i, double t, double da)
+{
+    if(s.d.shape.empty() || !s.d.section.flip) return;
+    const rigid_body &b = m.body(s.d.body);
+    const Vec3 V = flow_->velocity(b.point(s.centre), t) - b.point_velocity(s.centre);
+    const double q = -V.dot(b.R*s.s.cross(s.x0))*s.made*s.side;      // > 0: towards its lee side
+    if(q >= -std::sin(da)*V.norm()) return;
+    // a trimmed sail keeps its angle and is then turned at its rate; a fixed one swings over at once
+    if(s.d.control.kind==lifting_control::incidence) u_[i] = wrap_angle(u_[i] + 2.0*s.side*s.tw0);
+    s.side = -s.side;
 }
 
 void lifting_system::solve(const model &m, double t, result &r, bool wakes) const
@@ -407,6 +518,12 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
     r.lag.assign(N, 0.0);
     r.slow.assign(N, Vec3::Zero());
     r.delay.assign(N, 0.0);
+    r.circ.assign(N, 0.0);
+    r.speed.assign(N, 0.0);
+    r.cm.assign(N, 0.0);
+    r.cut.assign(N, 1.0);
+    r.has_cm.assign(N, 0);
+    r.v.assign(N, result::vortex{Vec3::Zero(), Vec3::Zero(), Vec3::UnitX(), Vec3::UnitX(), 0.0, 0.0, 1.0, 1.0});
     r.gamma = VecX::Zero(N);
     r.iterations = 0;
     r.residual = 0.0;
@@ -431,8 +548,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
     {
         const surf &s = sf_[k];
         const rigid_body &b = m.body(s.d.body);
-        const lifting_control &ct = s.d.control;
-        u[k] = ct.kind==lifting_control::table ? interp(ct.t, ct.v, t) : u_[k];
+        u[k] = control_at(k, t);
         const Vec3 sp = b.R*s.s;
         AR[k] = std::pow(std::accumulate(s.w.begin(), s.w.end(), 0.0), 2)/s.area;
         auto rel = [&](const Vec3 &pb) -> Vec3 {return flow_->velocity(b.point(pb), t) - b.point_velocity(pb);};
@@ -443,31 +559,31 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         if(waves)
             for(int j=0; j<s.d.n; ++j)
             {
-                const Vec3 p = b.point(quarter(s, s.mid[j], s.c[j], ang + s.tw[j]));
+                const Vec3 p = b.point(quarter(s, s.mid[j], s.c[j], ang + s.side*s.tw[j]));
                 uw[j] = flow_->velocity_at(this, s.i0 + j, p, t, duw[j]) - flow_->velocity(p, t);
                 um += s.c[j]*s.w[j]/s.area*uw[j];
             }
         std::vector<Vec3> nd(s.node.size()), ul(s.node.size());
         for(size_t j=0; j<nd.size(); ++j)
         {
-            const Vec3 q4 = quarter(s, s.node[j], s.cn[j], ang + s.twn[j]);
+            const Vec3 q4 = quarter(s, s.node[j], s.cn[j], ang + s.side*s.twn[j]);
             nd[j] = b.point(q4);
             Vec3 d = rel(q4);
             if(waves) d += 0.5*(uw[j > 0 ? j-1 : 0] + uw[std::min((int)j, s.d.n-1)]);
             if(plane_ != image_plane::none) d.z() = 0.0;
             const double q = d.norm();
             const Vec3 aft = -(b.R*s.x0);
-            ul[j] = off_span(q > 1.0e-9 ? Vec3(d/q) : aft, sp, plane_ != image_plane::none && q > 1.0e-9, aft);
+            ul[j] = lifting_leg(q > 1.0e-9 ? Vec3(d/q) : aft, sp, plane_ != image_plane::none && q > 1.0e-9, aft);
         }
         for(int j=0; j<s.d.n; ++j)
         {
             elem &e = E[s.i0 + j];
             e.is = k;
-            e.sec = &s.d.section;
+            e.sec = s.sec.empty() ? &s.d.section : &s.sec[j];
             e.rotor = s.d.section.rotor;
             e.whole = s.d.section.whole;
             e.nu = s.d.nu;
-            e.P = b.point(quarter(s, s.mid[j], s.c[j], ang + s.tw[j]));
+            e.P = b.point(quarter(s, s.mid[j], s.c[j], ang + s.side*s.tw[j]));
             e.s = sp;
             e.c = s.c[j];
             e.L = s.w[j];
@@ -478,7 +594,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             if(e.rotor) e.rc = e.whole ? 0.5*e.c : std::max(0.5*e.c, e.rc);
             e.ro = e.rotor ? 0.25*e.c : 0.0;          // a rotor sheds a wake as thick as itself
             e.omega = e.rotor ? u[k] : 0.0;
-            e.xc = -chord_dir(s, b.R, e.rotor ? 0.0 : u[k] + s.tw[j]);
+            e.xc = -chord_dir(s, b.R, e.rotor ? 0.0 : u[k] + s.side*s.tw[j]);
             e.yc = sp.cross(e.xc);
             // the filament runs from the upper to the lower node (vorticity against s: lift along s x V)
             const int hi = s.sgn > 0.0 ? j + 1 : j, lo = s.sgn > 0.0 ? j : j + 1;
@@ -552,6 +668,12 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
                 Ma[s.i0 + j] = (mid - e.P).cross(F1) + (e.Q - e.P).cross(F2);
             }
         }
+    }
+    for(int i=0; i<N; ++i)
+    {
+        const elem &e = E[i];
+        r.cut[i] = e.f;
+        r.v[i] = result::vortex{e.a, e.b, e.ua, e.ub, e.rc, e.rb, e.wa, e.wb};
     }
     auto add_unsteady = [&]()
     {
@@ -678,6 +800,10 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         if(!E[i].rotor) wake0[i] = lifting_part(std::atan2(V.dot(E[i].yc), V.dot(E[i].xc)));
     }
     std::vector<double> Gs(N, 0.0);          // the section's circulation; g: that of the vortices, faded out in deep stall
+    // linear (a first start): the attached flow with the speed of the undisturbed flow and the angle of attack linear in the induced
+    // velocities: monotone in the circulation, where the full angle at a narrow element next to a free edge swings through
+    // the whole circle from one step of the iteration to the next
+    bool linear = false;
     auto residual = [&](const VecX &g, VecX &R, bool attached)
     {
         for(int i=0; i<N; ++i)
@@ -692,27 +818,36 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             Va_n[i] = qa;
             eV[i] = Va*(bounded_slope(qa/Ub[i])/qa);
             eL[i] = e.s.cross(V)/(qc*qc);        // d alpha = eL.dV
+            double al = 0.0;
+            if(linear)
+            {
+                const Vec3 V0 = E[i].V0Q - E[i].V0Q.dot(e.s)*e.s;
+                Vn[i] = Ub[i];
+                eV[i].setZero();
+                eL[i] = e.s.cross(V0)/std::max(V0.squaredNorm(), Ub[i]*Ub[i]);
+                al = std::atan2(V0.dot(e.yc), V0.dot(e.xc)) + eL[i].dot(V - V0);
+            }
             const double h = 0.5*e.c*e.f;
             dGdb[i] = 0.0;
             if(e.rotor)
             {
-                const double k = std::fabs(e.omega)*0.5*e.c/q, sg = e.omega > 0.0 ? -1.0 : 1.0, dk = 1.0e-4;
+                const double k = std::fabs(e.omega)*0.5*e.c/Vn[i], sg = e.omega > 0.0 ? -1.0 : 1.0, dk = 1.0e-4;
                 const double cl = e.sec->coef(k, 0.0).cl, clk = (e.sec->coef(k + dk, 0.0).cl - e.sec->coef(k - dk, 0.0).cl)/(2.0*dk);
-                Gs[i] = sg*h*q*cl;
+                Gs[i] = sg*h*Vn[i]*cl;
                 dGdV[i] = sg*h*(cl - k*clk);
                 dGda[i] = 0.0;
                 r.alpha[i] = k;
             }
             else
             {
-                const double a = std::atan2(V.dot(e.yc), V.dot(e.xc)), re = q*e.c/e.nu;
+                const double a = linear ? al : std::atan2(V.dot(e.yc), V.dot(e.xc)), re = Vn[i]*e.c/e.nu;
                 // cl held at its largest value behind stall (flat: exactly zero slope there, not half of it at the edge)
                 auto held = [&](double x) {return e.sec->coef(e.whole ? x : std::clamp(x, e.sec->a_min, e.sec->a_max), re).cl;};
                 const bool flat = !e.whole && (a < e.sec->a_min || a > e.sec->a_max);
                 const double cl = held(a), cla = flat ? 0.0 : (held(a + da) - held(a - da))/(2.0*da);
-                Gs[i] = h*q*cl;
+                Gs[i] = h*Vn[i]*cl;
                 dGdV[i] = h*cl;
-                dGda[i] = h*q*cla;
+                dGda[i] = h*Vn[i]*cla;
                 r.alpha[i] = a;
             }
         }
@@ -846,7 +981,15 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         if(fresh && iterate(G, true, 0.0, 30) > 1.0e-6)
         {
             G.setZero();
-            iterate(G, true, 0.2, 200);
+            linear = true;
+            iterate(G, true, 0.0, 400);
+            linear = false;
+            const VecX G1 = G;
+            if(iterate(G, true, 0.0, 60) > 1.0e-6)
+            {
+                G = G1;
+                iterate(G, true, 0.2, 200);
+            }
         }
         const VecX G0 = G;
         err = iterate(G, false, 0.0, 8);
@@ -881,6 +1024,10 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         const double q = Vn[i], x = r.alpha[i];
         const airfoil_coef cf = e.sec->coef(r.drop[i] != 0.0 || r.wake[i] < 1.0 ? am[i] : x, Vn[i]*e.c/e.nu);
         const double l = e.L*e.f;
+        r.circ[i] = e.f > 0.0 ? Gs[i]/e.f : 0.0;
+        r.speed[i] = q;
+        r.cm[i] = cf.cm;
+        r.has_cm[i] = !e.rotor && !e.sec->af.tables.empty() && !e.sec->af.tables.front().cm.empty();
         r.P[i] = e.P;
         r.F[i] = rho_*(e.f > 0.0 ? Gs[i]/e.f : 0.0)*l*e.s.cross(V) + 0.5*rho_*e.c*l*cf.cd*q*V;
         surface_result &sr = r.s[e.is];
@@ -906,7 +1053,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         const double q = 0.5*rho_*U*U*sf_[k].area;
         sr.CD = sr.F.dot(Un)/(U*q);
         sr.CL = sr.F.dot(e.s.cross(Un))/(U*q);
-        const Vec3 xc = -chord_dir(sf_[k], m.body(sf_[k].d.body).R, e.rotor ? 0.0 : u[k]);
+        const Vec3 xc = -chord_dir(sf_[k], m.body(sf_[k].d.body).R, e.rotor ? 0.0 : u[k] + sf_[k].side*sf_[k].tw0);
         sr.alpha = std::atan2(Un.dot(e.s.cross(xc)), Un.dot(xc));
     }
     if(!wakes) return;
@@ -1007,7 +1154,10 @@ void lifting_system::initialize(const model &m, double t0)
 {
     started_ = false;
     for(size_t i=0; i<sf_.size(); ++i)
+    {
+        tack(m, sf_[i], (int)i, t0, 0.0);
         u_[i] = target(m, sf_[i], (int)i, t0, -1.0);
+    }
     // the wakes of the others: steady, from the loads that they leave
     result r;
     std::fill(def_.begin(), def_.end(), Vec3::Zero());
@@ -1061,6 +1211,7 @@ void lifting_system::commit(const model &m, double t, double dt)
             // no wind-up while the rudder is at its limit
             if(c.limit > 0.0 && std::fabs(c.Ki*integ_[i]) > c.limit) integ_[i] = in;
         }
+        tack(m, sf_[i], (int)i, t, 5.0*deg);
         u_[i] = target(m, sf_[i], (int)i, t, dt);
     }
 }
@@ -1073,7 +1224,7 @@ void lifting_system::kinematics_points(const model &m, const void *source, std::
     {
         const surf &s = sf_[k];
         for(int j=0; j<s.d.n; ++j)
-            pts.push_back(m.body(s.d.body).point(quarter(s, s.mid[j], s.c[j], (s.d.section.rotor ? 0.0 : u_[k]) + s.tw[j])));
+            pts.push_back(m.body(s.d.body).point(quarter(s, s.mid[j], s.c[j], (s.d.section.rotor ? 0.0 : u_[k]) + s.side*s.tw[j])));
     }
 }
 
@@ -1109,12 +1260,17 @@ void lifting_system::channel_values(const model &m, double t, std::vector<double
         v.push_back(q.CD);
         v.push_back(std::hypot(q.U.x(), q.U.y()));
         v.push_back(std::atan2(-q.U.dot(ey), -q.U.dot(ex))/deg);
-        const lifting_control &c = s.d.control;
-        const double u = c.kind==lifting_control::table ? interp(c.t, c.v, t) : u_[i];
+        const double u = control_at((int)i, t);
         v.push_back(s.d.section.rotor ? r.alpha[s.i0 + s.d.n/2] : q.alpha/deg);     // rotor: the spin ratio at mid-span
         v.push_back(s.d.section.rotor ? u*30.0/M_PI : u/deg);
         if(s.d.section.rotor) v.push_back(q.P);
     }
+}
+
+double lifting_system::control_at(int i, double t) const
+{
+    const lifting_control &c = sf_[i].d.control;
+    return c.kind==lifting_control::table ? interp(c.t, c.v, t) : u_[i];
 }
 
 void lifting_system::save_state(std::vector<double> &s) const
@@ -1127,12 +1283,16 @@ void lifting_system::save_state(std::vector<double> &s) const
     s.insert(s.end(), inc_.begin(), inc_.end());
     s.insert(s.end(), lag_.begin(), lag_.end());
     for(const Vec3 &d : def_) s.insert(s.end(), d.data(), d.data() + 3);
+    for(const surf &q : sf_)
+        if(!q.d.shape.empty()) s.push_back(q.side);
     s.push_back(tc_);
 }
 
 bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
 {
-    if(k + 2*sf_.size() + 8*n_ + 1 > s.size()) return false;
+    size_t ns = 0;
+    for(const surf &q : sf_) ns += !q.d.shape.empty();
+    if(k + 2*sf_.size() + 8*n_ + ns + 1 > s.size()) return false;
     for(double &x : u_) x = s[k++];
     for(double &x : integ_) x = s[k++];
     for(int i=0; i<n_; ++i) gam_(i) = s[k++];
@@ -1142,6 +1302,8 @@ bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
     for(double &x : lag_) x = s[k++];
     for(Vec3 &d : def_)
         for(int c=0; c<3; ++c) d(c) = s[k++];
+    for(surf &q : sf_)
+        if(!q.d.shape.empty()) q.side = s[k++];
     tc_ = s[k++];
     started_ = true;
     return true;
@@ -1156,7 +1318,7 @@ lifting_system::planform lifting_system::shape(const model &m, int i) const
     p.rotor = s.d.section.rotor;
     for(size_t j=0; j<s.node.size(); ++j)
     {
-        const double a = p.rotor ? 0.0 : u_[i] + s.twn[j];
+        const double a = p.rotor ? 0.0 : u_[i] + s.side*s.twn[j];
         p.node.push_back(b.point(quarter(s, s.node[j], s.cn[j], a)));
         p.chord.push_back(chord_dir(s, b.R, a));
         p.c.push_back(s.cn[j]);

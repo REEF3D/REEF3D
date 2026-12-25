@@ -3578,7 +3578,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k=="lift_section")
         {
-            only_known(it, {"polar", "rotor"}, {"whole", "flip"});
+            {
+                item w = it;                // without the files of 'polars'
+                const int ip = w.find("polars");
+                if(ip >= 0) while(ip < (int)w.t.size() && w.t[ip]!="flip" && w.t[ip]!="whole") w.t.erase(w.t.begin() + ip);
+                only_known(w, {"polar", "rotor"}, {"whole", "flip"});
+            }
             // the section (or the whole surface) of sails and foils (coral_lifting.h)
             lifting_section s;
             s.name = it.word(1);
@@ -3594,8 +3599,32 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             else
             {
-                if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
-                const double e = s.complete();
+                double e = 0.0;
+                const int ip = it.find("polars");
+                if(ip >= 0)
+                {
+                    // the polars of a family of sections: <camber> <file> ...
+                    if(it.has("polar")) it.fail("either polar or polars");
+                    if(it.has("whole")) it.fail("polars are for sections, not for a whole sail");
+                    for(int i=ip+1; i<(int)it.t.size() && it.t[i]!="flip" && it.t[i]!="whole"; i+=2)
+                    {
+                        lifting_section q;
+                        const double h = it.num(i);
+                        if(!airfoil::read(path(it.word(i+1)), q.af, msg)) it.fail(msg);
+                        if(q.af.tables.size() != 1) it.fail("polars: files with one table");
+                        if(!s.family.empty() && h <= s.family.back().first) it.fail("polars <camber> <file> ...: the cambers must increase");
+                        const double x = q.complete();
+                        if(x > 0.0) e = e > 0.0 ? std::min(e, x) : x;
+                        s.family.push_back({h, q.af});
+                    }
+                    if(s.family.empty()) it.fail("polars <camber> <file> [<camber> <file> ...]");
+                    s.af = s.family.front().second;
+                }
+                else
+                {
+                    if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
+                    e = s.complete();
+                }
                 if(e > 0.0 && m.msg)
                     (*m.msg) << "CORAL: lift_section " << s.name << ": the polar ends at " << e/deg
                              << " deg; from its ends on it goes over to a flat plate" << std::endl;
@@ -3608,9 +3637,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         {
             // a lifting surface in the wind (sail) or in the water (foil); all of one medium in one lifting line system
             const bool air = k=="sail";
-            only_known(it, {"body", "section", "planform", "control_file"},
+            only_known(it, {"body", "section", "planform", "control_file", "shape"},
                        {"root", "tip", "chord", "twist", "elements", "angle", "incidence", "rpm", "spin", "rate", "limit", "helm", "Ki",
-                        "current", "pivot", "quasi_steady", "no_waves"});
+                        "current", "pivot", "quasi_steady", "no_waves", "panels"});
             if(air && !wind) it.fail("sail needs a wind inflow (wind ...)");
             lifting_surface d;
             d.name = it.word(1);
@@ -3619,8 +3648,26 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(!lift_sections.count(sec)) it.fail("unknown lift_section '" + sec + "' (its line must come first)");
             d.section = lift_sections[sec];
             const bool rot = d.section.rotor;
-            d.root = it.need_vec("root");
-            d.tip = it.need_vec("tip");
+            const bool soft = it.has("shape");
+            if(!soft && !d.section.family.empty()) it.fail("lift_section '" + sec + "' has polars for cambers: they need a sail with 'shape'");
+            if(soft)
+            {
+                // a soft sail by its sections: root, tip and planform follow from them
+                if(!air) it.fail("shape is for sails");
+                if(rot || d.section.whole) it.fail("shape is for a sail with a polar of its sections");
+                for(const char *q : {"root", "tip", "chord", "twist", "planform"})
+                    if(it.has(q)) it.fail(std::string("shape gives the planform: no '") + q + "'");
+                std::string msg;
+                if(!read_sail_sections(path(it.word("shape")), d.shape, msg)) it.fail(msg);
+                d.panels = (int)it.get("panels", 10.0);
+                if(d.panels < 2 || d.panels > 60) it.fail("panels: 2 to 60");
+            }
+            else
+            {
+                if(it.has("panels")) it.fail("panels go with 'shape'");
+                d.root = it.need_vec("root");
+                d.tip = it.need_vec("tip");
+            }
             d.n = (int)it.get("elements", 20.0);
             if(d.n < 1 || d.n > 400) it.fail("elements: 1 to 400");
             d.pivot = it.get("pivot", 0.25);
@@ -3629,7 +3676,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(air && (it.has("helm") || it.has("Ki") || it.has("current") || it.has("no_waves")))
                 it.fail("helm, Ki, current and no_waves are for foils");
             d.nu = air ? 1.5e-5 : 1.19e-6;
-            if(it.has("planform"))
+            if(soft) {}
+            else if(it.has("planform"))
             {
                 // rows: fraction of the span from the root, chord, [twist deg]
                 std::ifstream in(path(it.word("planform")));

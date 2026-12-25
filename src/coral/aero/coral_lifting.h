@@ -75,7 +75,9 @@ Architect: Hans Bihs
 // attack holds the turning of the body, r c/(2 V). For wings in heave within 5 % and 4 deg of an unsteady vortex lattice at
 // aspect ratios of 2 and 6 and omega c/(2 V) up to 0.4. The turning rate of the controls is left out of the added mass,
 // as is the added mass of rotors. Left out are the hull's or superstructure's effect on the wind, and the
-// aeroelastic shape of soft sails (their section polars belong to a trimmed shape).
+// aeroelastic shape of soft sails.
+// Soft sails by their shape (sections from foot to head): coral_sail_lattice.h; each element with the polar of its camber
+// (a family of polars), and the pressure over the cloth.
 // Viscous wakes: the drag of an element without its induced drag leaves a wake that slows the flow at the elements of the
 // other surfaces behind it. Momentum thickness theta = c cd |V|^2/(2 U^2); with the coefficients of a whole surface cd less
 // cl^2/(0.83 pi AR), with which a rotor leaves no wake from a spin ratio of 2 on, as measured (Bordogna, thesis TU Delft
@@ -93,6 +95,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_body.h"
 #include"coral/aero/coral_airfoil.h"
+#include"coral/aero/coral_sail_lattice.h"
 #include"coral/wind/coral_wind.h"
 #include<memory>
 #include<string>
@@ -107,12 +110,15 @@ namespace coral
         bool whole = false;                 // coefficients of the whole surface, not of a section
         bool flip = false;                  // camber changes with the tack
         airfoil af;
+        std::vector<std::pair<double, airfoil>> family;     // polars of sections with this camber (of the chord), increasing
         std::vector<double> k, kl, kd, kp;  // spin ratio (increasing), cl, cd, cp = P/(1/2 rho D L V^3)
 
         // rows k cl cd [cp]; '#' and '!' start comments
         static bool read_rotor(const std::string &file, lifting_section&, std::string &msg);
         // coefficients (cp in cm for a rotor)
         airfoil_coef coef(double x, double re) const;
+        // the section with this camber between those of the family (without one: itself), at the same angle of attack
+        lifting_section with_camber(double) const;
         double a_min = -3.2, a_max = 3.2;   // the angles of the largest negative and positive cl below 35 deg
         void find_stall();
         // polars that do not reach +-180 deg: beyond their ends over (within some 10 deg) to a flat plate, cl = sin 2a,
@@ -136,6 +142,8 @@ namespace coral
         int body = -1;
         Vec3 root = Vec3::Zero(), tip = Vec3::UnitZ();       // quarter-chord line, global at the set-up
         std::vector<double> eta, chord, twist;               // stations along it (0 .. 1), linear in between; twist [rad]
+        sail_sections shape;                                 // of a soft sail: root, tip, eta, chord and twist follow from it
+        int panels = 10;                                     // along its chord, for the pressure
         double pivot = 0.25;                                 // the chord fraction of the line root - tip, about which it turns
         bool unsteady = true;                                // added mass and the lag of the circulation
         int n = 20;
@@ -152,6 +160,12 @@ namespace coral
     // wa, wb: weights of the legs
     Vec3 horseshoe_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &ua, const Vec3 &ub, double core,
                            double core_bound=0.0, double wa=1.0, double wb=1.0);
+    // a straight vortex from a to b, and one from a along the unit vector u to infinity
+    Vec3 vortex_segment_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &b);
+    Vec3 vortex_leg_velocity(const Vec3 &p, const Vec3 &a, const Vec3 &u);
+    // the direction u of a leg at least 30 deg off the span s; level: u is horizontal and stays so; x: the side for a flow
+    // exactly along the span
+    Vec3 lifting_leg(const Vec3 &u, const Vec3 &s, bool level, const Vec3 &x);
 
     class lifting_system : public load
     {
@@ -193,6 +207,12 @@ namespace coral
             std::vector<double> inc, lag;                    // incidence of the undisturbed flow, its lagging part
             std::vector<Vec3> slow;                          // 'wakes': what the wakes of the other surfaces take off the flow
             std::vector<double> delay;                       // and the time of their way
+            // for the pressure over the sails (coral_sail_lattice.h): the section's circulation, the speed, cm and whether the polar
+            // has one, the part of the element that the plane leaves, and the horseshoes
+            std::vector<double> circ, speed, cm, cut;
+            std::vector<char> has_cm;
+            struct vortex {Vec3 a, b, ua, ub; double rc, rb, wa, wb;};
+            std::vector<vortex> v;
             int iterations = 0;
             double residual = 0.0;                           // largest |residual| / largest |Gamma|
             bool converged = true;
@@ -205,6 +225,12 @@ namespace coral
         // elements for the output (coral_shape.h): the quarter-chord nodes, chord direction (leading edge) and chord
         struct planform {std::vector<Vec3> node, chord; std::vector<double> c; int body; bool rotor;};
         planform shape(const model&, int i) const;
+        // the sails with a shape: the grid of the cloth at the angle u, and the pressure over it from the last converged step
+        // on (friction false: the vortex lattice alone, without the sections)
+        std::vector<Vec3> cloth(const model&, int i, double u) const;
+        void pressures(const model&, double t, std::vector<sail_sheet>&, bool friction=true) const;
+        double control_at(int i, double t) const;            // a table at t, else the committed value
+        double time() const {return tc_;}
         long failed() const {return nfail_;}
 
     private:
@@ -218,7 +244,12 @@ namespace coral
             double sgn = 1.0;                    // +1: root to tip along s
             double area = 0.0;
             Vec3 centre;                         // area centre, body frame
+            sail_cloth cloth;                    // relative to the nodes, body frame, at the angle 0
+            double tw0 = 0.0, made = 1.0;        // by its shape: the mean twist, the side of its belly (+1: s x x_c)
+            double side = 1.0;                   // +1 as given, -1 its mirror image, on the other tack
+            std::vector<lifting_section> sec;    // with the camber of each element; empty: d.section
         };
+        void tack(const model&, surf&, int i, double t, double da);
         double target(const model&, const surf&, int i, double t, double dt) const;
         Vec3 chord_dir(const surf&, const Mat3 &R, double angle) const;
         Vec3 quarter(const surf&, const Vec3 &p, double c, double angle) const;

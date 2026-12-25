@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"coral/structure/coral_superelement.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/aqua/coral_net.h"
+#include"coral/aero/coral_lifting.h"
 #include<algorithm>
 #include<array>
 #include<fstream>
@@ -143,6 +144,27 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     // fabric (closed cages, skirts): triangles after the cells of the shells
     const size_t nshell = polys.size();
     for(const auto &q : tri) polys.push_back({q[0], q[1], q[2]});
+    // soft sails with their shape, and the pressure over them
+    const size_t nfab = polys.size();
+    std::vector<double> sail;
+    for(const auto &l : m.load_list)
+        if(const auto *ls = dynamic_cast<const lifting_system*>(l.get()))
+        {
+            std::vector<sail_sheet> s;
+            ls->pressures(m, ls->time(), s);
+            for(const sail_sheet &q : s)
+            {
+                const int i0 = (int)pts.size(), M = q.nc + 1;
+                pts.insert(pts.end(), q.node.begin(), q.node.end());
+                for(int k=0; k<q.ns; ++k)
+                    for(int j=0; j<q.nc; ++j)
+                    {
+                        const int a = i0 + k*M + j;
+                        polys.push_back({a, a + 1, a + M + 1, a + M});
+                    }
+                sail.insert(sail.end(), q.dp.begin(), q.dp.end());
+            }
+        }
     std::ofstream out(file);
     if(!out)
         return false;
@@ -169,7 +191,7 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     out<<"<CellData Scalars=\"kind\">\n<DataArray type=\"Int32\" Name=\"kind\" format=\"ascii\">\n";
     for(int i=0; i<nverts; ++i) out<<"0\n";
     for(int k : kind) out<<k<<"\n";
-    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : "7\n");
+    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : "8\n"));
     out<<"</DataArray>\n";
     if(nshell > 0)
     {
@@ -203,6 +225,14 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
         for(double t : tension) out<<t<<"\n";
         for(size_t i=0; i<nshell; ++i) out<<"0\n";
         for(double t : fabric) out<<t<<"\n";
+        for(size_t i=nfab; i<polys.size(); ++i) out<<"0\n";
+        out<<"</DataArray>\n";
+    }
+    if(!sail.empty())
+    {
+        out<<"<DataArray type=\"Float64\" Name=\"sail_pressure\" format=\"ascii\">\n";
+        for(size_t i=0; i<nverts + lines.size() + nfab; ++i) out<<"0\n";
+        for(double p : sail) out<<p<<"\n";
         out<<"</DataArray>\n";
     }
     out<<"</CellData>\n";

@@ -645,15 +645,22 @@ Architect: Hans Bihs
 //        moving centre; channels wake_<rotor>_U _dU _Ct _TI [_y _z]; a wind_probe sees all wakes;
 //        coral/aero/coral_wake.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
-//   lift_section <name> (polar <file> [flip] | rotor <file>) [whole]
+//   lift_section <name> (polar <file> [flip] | polars <camber> <file> [<camber> <file> ...] [flip] | rotor <file>) [whole]
 //        (the section of sails and foils: a polar (AeroDyn's file or rows alpha cl cd [cm], deg), or a rotating cylinder,
 //        rows k cl cd [cp] against the spin ratio k = omega R/V, cp = P/(1/2 rho D L V^3); whole: the coefficients of the
 //        whole surface (measured on a full rotor or sail: its induced drag is in them); flip: the camber changes side
-//        with the tack (soft sails, wings with a flap: cl odd, cd even in alpha); a polar that does not reach +-180 deg
+//        with the tack (soft sails, wings with a flap: cl odd, cd even in alpha);
+//        polars: sections with these cambers (of the chord), each element of a sail with 'shape' takes the one of its camber; a polar that does not reach +-180 deg
 //        goes over to a flat plate from its ends on)
 //   sail <name> body <b> section <s> root <x y z> tip <x y z> (chord <c_root> [<c_tip>] [twist <deg>] | planform <file>)
 //        [elements <n>] [angle <deg> | incidence <deg> | rpm <n> | spin <k> | control_file <file>] [rate <r>] [limit <l>]
 //        [pivot <fraction>] [quasi_steady]
+//   sail <name> body <b> section <s> shape <file> [panels <n>] [elements <n>] [angle ... as above]
+//        (a soft sail by its shape, coral/aero/coral_sail_lattice.h: rows x y z x y z ..., one per section from foot to
+//        head, three points or more from luff to leech, global in the set-up; quarter-chord line, chord, angle and
+//        camber follow from it, angle 0 is the sail as given, incidence that of its mean chord; with a section that
+//        flips it is mirrored on the other tack. The output shows the cloth itself, output vtp the
+//        pressure over it (panels along the chord, default 10): the loads of the lifting line spread by a vortex lattice)
 //   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves]
 //        (lifting surfaces by a nonlinear lifting line, coral/aero/coral_lifting.h: sails in the wind (wind ..., rho_air),
 //        foils (keel, rudder, daggerboard, hydrofoil) in the water at rest or in a current (one for all foils), with the
