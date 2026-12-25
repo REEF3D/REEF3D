@@ -99,6 +99,7 @@ private:
     void qb_inflow_vec(lexer*,sediment_fdm*);
     void dry_deposit(lexer*,sediment_fdm*);
     
+    void rate_check(lexer*,ghostcell*,sediment_fdm*);
     double ramp_dt(lexer*);
     double ramp_morph(lexer*);   // S 105: sin^2 ramp of the morphological factor after the sediment start
     void  non_equillibrium_solve(lexer*,ghostcell*,sediment_fdm*);
