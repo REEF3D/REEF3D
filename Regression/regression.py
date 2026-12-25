@@ -101,6 +101,7 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_SFLOW_AMR/*.dat",
     "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Budget.dat",   # REEF3D::HYDRO volume budget (R 10 - R 50)
     "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Sewer-Budget.dat",   # sewer network (R 120)
+    "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat",   # leaves on gullies (hydro_sewer_inlets.dat)
     "REEF3D_HYDRO/REEF3D-HYDRO-Gauges.dat",             # REEF3D::HYDRO catchment model (R 100)
     "REEF3D_HYDRO/REEF3D-HYDRO-Budget.dat",
     "REEF3D_HYDRO/REEF3D-HYDRO-Means.dat",

@@ -1,0 +1,21 @@
+{
+ "description": "leaves on the ground (0.01 m2/m2, a tree with 0.5 m2/m2) under the front of a point source in a channel of 20 m x 2 m: they are lifted, move with the water to the gully, 0.7 of them stay on its grate and block it; explicit. Leaf budget in REEF3D-SFLOW-Hydro-Leaves.dat.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 900,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer"
+ ],
+ "covers": [
+  "hydro_sflow_leaves::step",
+  "hydro_sewer::catch_leaves, free_share"
+ ],
+ "files": [
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_hydro_sewer_leaves_exp",
+ "np": 2,
+ "steps": 400,
+ "ctrl_set": {
+  "A 210": "13",
+  "A 227": "0.55",
+  "A 228": "5.0",
+  "P 48": "150",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_hydro_sewer_leaves_exp semi-implicit on 2 ranks with a checkpoint at step 150: the uninterrupted run of sflow_2d_hydro_sewer_leaves_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_leaves with the semi-implicit scheme",
+  "the leaves in the checkpoint"
+ ]
+}

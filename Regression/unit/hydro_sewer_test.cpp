@@ -249,6 +249,13 @@ int main(int argc, char **argv)
     double fr=0; for(int k=6;k<24;++k) fr+=hr[k]; const double ex[4]={0.001*3600*fr*3*2,0.001*86400*2*3,0.001*86400*2*1,0.001*86400*1};   // Friday, Saturday in June, Sunday and Monday in July
     double e=0; for(int k=0;k<4;++k) e=fmax(e,fabs(v[k]/ex[k]-1)); CHECK(e<1e-9,"dry weather flow with patterns of month, day, hour and weekend: %.1f %.1f %.1f %.1f m3 (error %.1e)",v[0],v[1],v[2],v[3],e); }
 
+  // 9f. a gully that takes leaves: constant weir head, c m2 of leaves in every m3, the share keep stays: caught a = A ln(1 + keep c Q0 t/A)
+  { auto net=[&](HS &s){ s.nodes={basin("a",0,1e7),basin("b",-5,1e7)}; s.nodes[0].h0=0.02; HS::link o; o.id="g"; o.type=HS::OPENING; o.a=0; o.b=1; o.width=1.2; o.area=0.09; o.cw=0.54; o.cd=0.6; o.plate=0.18; o.keep=0.7; s.links={o}; start(s); };
+    HS s,r; net(s); net(r); const double c=0.2; double q0=0; vector<double> st; bool ok=false,same=true; double sum=0;
+    for(int k=0;k<1800;++k){ s.step(1.0); if(k==0) q0=s.links[0].Q; sum+=s.links[0].vol; s.catch_leaves(0,c*s.links[0].vol); if(k==600){ s.get_state(st); ok=r.set_state(st); } if(k>600){ r.step(1.0); r.catch_leaves(0,c*r.links[0].vol); same=same&&r.links[0].Q==s.links[0].Q&&r.links[0].caught==s.links[0].caught; } }
+    const double a=0.18*log(1+0.7*c*q0*1800/0.18);
+    CHECK(fabs(s.links[0].caught/a-1)<2e-3&&fabs(s.links[0].Q/(q0*exp(-a/0.18))-1)<5e-3&&fabs(s.links[0].caught+s.links[0].passed-c*sum)<1e-12&&ok&&same,"leaves on a grate: %.4f m2 after 30 min (%.4f), %.2f of the discharge left, a restart is bitwise",s.links[0].caught,a,s.links[0].Q/q0); }
+
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)
   { HS s; s.velocity_head=false; string e; vector<string> notes; ifstream ref("hydro_sewer_test_swmm.txt");

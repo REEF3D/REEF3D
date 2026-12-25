@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_hydro_sewer_leaves_exp",
+ "np": 2,
+ "steps": 900,
+ "same_as": "sflow_2d_hydro_sewer_leaves_exp",
+ "same_as_rtol": 1e-09,
+ "description": "sflow_2d_hydro_sewer_leaves_exp on 2 ranks: the front crosses the border of the ranks (sflow_eta::positivity_limit has the face of the border on both ranks), no leaves are lost there.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_eta::positivity_limit at the border of two ranks",
+  "hydro_sflow_leaves::step across ranks"
+ ]
+}
