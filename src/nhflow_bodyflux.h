@@ -37,7 +37,8 @@ Architect: Hans Bihs
 //     projection makes the water flow around the hull with the velocity of the hull at its faces, whatever the cell
 //     velocities next to it are, and no pressure is spent on water that the closed faces cannot let through,
 //   - in the continuity flux of the water level (nhflow_HLL::aij_E): no water moves through the hull, the columns
-//     next to it take the volume it displaces,
+//     next to it take the volume it displaces; between two columns with an open water surface with the surface term
+//     of the HLL flux,
 //   - and, with the same weights, in the momentum fluxes (nhflow_HLL, hll_sweep_x/y): b F_HLL + (1 - b) F_wall.
 //
 // Near the body (d->FBNEAR, the columns within nnear cells of a column with a cell of the body) the face velocity
@@ -155,6 +156,34 @@ namespace nhflow_bodyflux
         VLOOP
         if(d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1)
         d->FEy[IJK] = 0.5*(d->De(i,j) + d->Dw(i,j))*(d->MBY[IJK]*(0.5*(d->V[IJK] + d->V[IJp1K]) + rcy(p,d,i,j,k)) + (1.0 - d->MBY[IJK])*d->FBUY[IJK]);
+        
+        // the surface term of the HLL flux at the faces between two columns with an open water surface: without it the
+        // face velocities of the projection leave the waves beside the hull undamped, and in the narrow slits between a
+        // ship and the walls of a lock chamber they kept growing (oscillating side forces of the size of the filling
+        // forces). Faces at columns whose top cell is in the hull keep the flux of the projection alone.
+        auto open = [&](int ii, int jj)
+        {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=1.0;};
+        
+        ULOOP
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && open(i,j) && open(i+1,j))
+        {
+            const double SL = d->Ss[IJK];
+            const double SR = d->Sn[IJK];
+            
+            if(SL<0.0 && SR>0.0)
+            d->FEx[IJK] += SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
+        }
+        
+        if(p->j_dir==1)
+        VLOOP
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1) && open(i,j) && open(i,j+1))
+        {
+            const double SL = d->Se[IJK];
+            const double SR = d->Sw[IJK];
+            
+            if(SL<0.0 && SR>0.0)
+            d->FEy[IJK] += SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
+        }
     }
 }
 
