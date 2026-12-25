@@ -14,6 +14,7 @@
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
 #include"coral/core/coral_state.h"
+#include"coral/aero/coral_hull_wind.h"
 #include"coral/hydro/coral_hull_flow.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_passing_ship.h"
@@ -647,8 +648,68 @@ static void test_memory()
     check(lowest[0] < -0.02 && lowest[1] > -1.0e-3, fmt("lowest damping of a memory cut at 60 s %.3f, tapered (hydro ... taper) %.5f", lowest[0], lowest[1]));
 }
 
+static void test_wind()
+{
+    std::cout<<"wind on the hull"<<std::endl;
+    hull_wind_settings s;
+    s.L = 180.0; s.AF = 760.0; s.AL = 2950.0; s.sL = -4.0; s.sH = 8.6; s.rho = 1.17;
+    check(hull_wind_type("gas_tanker", s) && !hull_wind_type("raft", s), "types of ships");
+    const double U = 25.0, q = 0.5*1.17*U*U;
+    // the ship's heading psi and the wind from eps off her bow: the loads in her axes do not know psi
+    auto at = [&](double eps, double psi, const Vec3 &v, VecX &f)
+    {
+        model m;
+        rigid_body b = body(3.2e7, Vec3::Zero(), v);
+        b.R = Eigen::AngleAxisd(psi, Vec3::UnitZ()).toRotationMatrix();
+        m.add_body(b);
+        auto w = std::make_shared<wind_field>(U, 10.0, eps + psi + M_PI);
+        hull_wind h(m, 0, w, s);
+        f = VecX::Zero(6);
+        h.eval(m, 0.0, f);
+        return h.loads(m, 0.0);
+    };
+    VecX f;
+    const double deg = M_PI/180.0;
+    hull_wind::result r = at(0.0, 0.7, Vec3::Zero(), f);
+    check(std::fabs(r.X + q*760.0*0.60) < 1.0 && std::fabs(r.Y) < 1.0, fmt("from ahead: X %.1f kN (-q AF 0.60)", r.X/1e3));
+    check(std::fabs(f(0) - r.X*std::cos(0.7)) < 1.0 && std::fabs(f(1) - r.X*std::sin(0.7)) < 1.0, "turned with the heading");
+    r = at(90.0*deg, 0.0, Vec3::Zero(), f);
+    check(std::fabs(r.Y + q*2950.0*0.70) < 1.0 && std::fabs(r.N - 4.0*q*2950.0*0.70) < 10.0,
+          fmt("from the port beam: Y %.1f kN to starboard (q AL 0.70), N %.2f MNm at the centroid", r.Y/1e3, r.N/1e6));
+    check(std::fabs(f(3) - 1.1*8.6*q*2950.0*0.70) < 10.0, fmt("roll moment %.2f MNm, Y at 1.1 s_H", f(3)/1e6));
+    // Blendermann's formulas at 45 deg by hand: sin^2(2 eps) = 1, CDl = 0.60 AF/AL, D = 1 - 0.25 (1 - CDl/0.70)
+    const double D = 1.0 - 0.25*(1.0 - 0.60*760.0/2950.0/0.70), c = std::sqrt(0.5);
+    r = at(-45.0*deg, 0.0, Vec3::Zero(), f);
+    check(std::fabs(r.X + q*760.0*0.60*c/D) < 1.0 && std::fabs(r.Y - q*2950.0*0.70*c/D) < 1.0
+          && std::fabs(r.N/r.Y - (-4.0 + 0.18*180.0*0.25*M_PI)) < 1.0e-6,
+          fmt("45 deg off the starboard bow: X %.1f, Y %.1f kN, lever %.2f m", r.X/1e3, r.Y/1e3, r.N/r.Y));
+    r = at(180.0*deg, 0.0, Vec3(5.0, 0.0, 0.0), f);
+    check(std::fabs(r.X - 0.5*1.17*400.0*760.0*0.65) < 1.0, "relative to the moving ship");
+    // the same coefficients as a table
+    hull_wind_settings t = s;
+    for(int i=0; i<=180; ++i)
+    {
+        const double e = i*deg, cl = i <= 90 ? 0.60 : 0.65, s2 = std::sin(2.0*e), Dt = 1.0 - 0.25*(1.0 - cl*760.0/2950.0/0.70)*s2*s2;
+        t.eps.push_back(e); t.CX.push_back(-cl*std::cos(e)/Dt); t.CY.push_back(0.70*std::sin(e)/Dt);
+        t.CN.push_back((-4.0/180.0 - 0.18*(e - 0.5*M_PI))*0.70*std::sin(e)/Dt);
+    }
+    model m;
+    m.add_body(body(3.2e7, Vec3::Zero()));
+    auto w = std::make_shared<wind_field>(U, 10.0, 0.0);
+    hull_wind a(m, 0, w, s), b(m, 0, w, t);
+    double e = 0.0;
+    for(double x=0.05; x<3.1; x+=0.1)
+    {
+        double p[3], g[3];
+        a.coefficients(x, p[0], p[1], p[2]); b.coefficients(x, g[0], g[1], g[2]);
+        e = std::max({e, std::fabs(p[0] - g[0]), std::fabs(p[1] - g[1]), std::fabs(p[2] - g[2])/180.0});
+    }
+    check(e < 2.0e-3, fmt("coefficients from a table of 1 deg: within %.1e", e));
+}
+
 int main()
 {
+    test_wind();
     test_hawser();
     test_fender();
     test_passing();
