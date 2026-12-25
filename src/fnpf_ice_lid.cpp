@@ -145,6 +145,25 @@ double fnpf_ice::coverage(lexer *p, const fnpf_ice_floe &fl, int ii, int jj) con
     if(x1<=fl.bbox[0]-taper || x0>=fl.bbox[1]+taper || y1<=fl.bbox[2]-taper || y0>=fl.bbox[3]+taper)
     return 0.0;
     
+    // Pieces broken off the sheet are about as large as a cell. Their area is spread with a quadratic B-spline
+    // of the width of a cell (or of the piece), so that close pieces add up to a smooth cover.
+    if(fl.upright)
+    {
+    const double H = taper/1.5;
+    auto W = [&](double x)
+    {
+        const double d = fabs(x)/H;
+        return d<0.5 ? 0.75-d*d : (d<1.5 ? 0.5*(1.5-d)*(1.5-d) : 0.0);
+    };
+    double sx=0.0, sy=0.0;
+    for(int a=0; a<nsub; ++a)
+    {
+    sx += W(x0 + (a+0.5)*(x1-x0)/double(nsub) - fl.x[0]);
+    sy += W(y0 + (a+0.5)*(y1-y0)/double(nsub) - fl.x[1]);
+    }
+    return fl.area/(H*H)*sx*sy/double(nsub*nsub);
+    }
+
     // the distance is concave inside a convex polygon: its minimum over the cell sits on a corner
     if(MIN(MIN(edge_distance(fl,x0,y0),edge_distance(fl,x1,y0)),MIN(edge_distance(fl,x1,y1),edge_distance(fl,x0,y1))) >= taper)
     return 1.0;
@@ -234,7 +253,10 @@ void fnpf_ice::footprint(lexer *p)
         continue;
         
         // taper at most a quarter of the floe width, small floes keep a sharper edge
-        fl.tap = MIN(taper, 0.25*fl.wmin);
+        // level ice: sharp edges, the parts of the sheet fill the cells between them exactly
+        fl.tap = fl.frozen ? 0.0 : MIN(taper, 0.25*fl.wmin);
+        if(fl.upright)
+        fl.tap = 1.5*MAX(dxmean,sqrt(fl.area));
 
         // planar floes of a few cells and less: no taper, the exact share of every cell
         const bool exact = planar==1 && (is2D ? fl.area/fl.width2D : fl.wmin) < 4.0*dxmean;
@@ -322,7 +344,7 @@ void fnpf_ice::footprint(lexer *p)
         const int inside = fl.bbox[0]-tp>p->global_xmin && fl.bbox[1]+tp<p->global_xmax
                         && (is2D || (fl.bbox[2]-tp>p->global_ymin && fl.bbox[3]+tp<p->global_ymax));
         
-        if(inside && S0>0.0)
+        if(inside && S0>0.0 && fl.frozen==0)
         scale[f] = MAX(0.5, MIN(2.0, fl.area/S0));
         
         // spalled rubble: lid pressure and surface depression fade out together
@@ -336,7 +358,7 @@ void fnpf_ice::footprint(lexer *p)
         const double Kyy = fl.klid*scale[f]*sum[nv*f+2];
         const double wr  = sqrt(Kxx/MAX(fl.Ib[0][0],1.0e-20));
         const double wp  = sqrt(Kyy/MAX(fl.Ib[1][1],1.0e-20));
-        fl.omega = MAX(sqrt(Kz/MAX(fl.mass,1.0e-20)), is2D ? wp : MAX(wr,wp));
+        fl.omega = fl.upright ? sqrt(Kz/MAX(fl.mass,1.0e-20)) : MAX(sqrt(Kz/MAX(fl.mass,1.0e-20)), is2D ? wp : MAX(wr,wp));
         fl.Afp = scale[f]*S0;
     }
     
@@ -557,7 +579,7 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         // Form drag of the submerged edges (A 417): the outer half of the edge taper carries the edge length
         // A/tap; the edge normal is the gradient of the footprint depression, the submerged height the
         // draft. F = 1/2 rho_w C_e d len |du_n| du_n n with the relative surface velocity du.
-        if(Ce>0.0 && fl.type==0 && e.phi<=0.5 && fl.tap>0.0)
+        if(Ce>0.0 && fl.type==0 && fl.upright==0 && e.phi<=0.5 && fl.tap>0.0)
         {
         const double dxc = p->XP[IP1]-p->XP[IM1];
         double nx = (dtot(i+1,j)-dtot(i-1,j))/dxc;
@@ -600,7 +622,7 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         
         // Form drag of floes smaller than a few cells (no taper): the same edge pressure integrated around a disc of the
         // floe area, F = 1/2 rho_w C_e d (4/3) D |du| du, spread over the footprint
-        if(Ce>0.0 && fl.type==0 && fl.tap<=0.0 && fl.area>0.0)
+        if(Ce>0.0 && fl.type==0 && fl.frozen==0 && fl.tap<=0.0 && fl.area>0.0)
         {
         double us,vs;
         surface_velocity(p,i,j,us,vs);
@@ -700,6 +722,10 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         double fy = -pA*ey;
         double fz = pA;
         
+        // pieces of the size of a cell: the surface slope between them is not resolved
+        if(fl.upright)
+        fx = fy = 0.0;
+
         // ice-water skin drag on the relative horizontal velocity at the surface
         if(Cd>0.0)
         {
@@ -753,6 +779,17 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         fl.Awet = s[6];
         fl.qo += wrk*s[7];
         
+        // form drag (A 417) of the piece as a whole, width sqrt(area), in still water
+        if(fl.upright && fl.type==0)
+        {
+        const double b = sqrt(fl.area);
+        const double kd = 0.5*rhow*Ce*draft_eff(fl)*b;
+        const double vm = sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]);
+        fl.F[0] -= kd*vm*fl.v[0];
+        fl.F[1] -= kd*vm*fl.v[1];
+        fl.M[2] -= kd*b*b*b/16.0*fabs(fl.w[2])*fl.w[2];
+        }
+
         // Overwash load: the water on the top loads the floe only where it stands above the surrounding sea
         // (edge-mean outside level zo). Water above the top of an awash floe is part of the sea and is
         // carried by the sea; counting it as dead weight sank thin floes in steep waves: the extra load

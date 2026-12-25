@@ -464,6 +464,9 @@ void fnpf_ice::poststep_floes(lexer *p, ghostcell *pgc, slice &eta, int gcv)
     if(checkbreak && (breakflag&1) && pwaves!=nullptr)
     wave_breaking(p);
 
+    // level ice: the cracks of this step on all ranks
+    sheet_sync(p,pgc);
+
     broadcast_state(p,pgc);
     
     if(checkbreak)
@@ -506,7 +509,7 @@ void fnpf_ice::timestep_floes(lexer *p, ghostcell *pgc)
     vmax = MAX(vmax, sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]));
 
     for(auto &fl : floe)
-    if(fl.type==0)
+    if(fl.type==0 && fl.frozen==0)
     {
     vmax = MAX(vmax, sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]) + fabs(fl.w[2])*fl.rbound);
 
@@ -642,6 +645,8 @@ void fnpf_ice::ckpt_state(vector<double> &v) const
         v.push_back(double(fl.ncontact));
         v.push_back(fl.Vo);
         v.push_back(double(fl.frozen));
+        v.push_back(double(fl.seed));
+        v.push_back(double(fl.upright));
         v.push_back(fl.Th);
         v.push_back(fl.phih);
         v.push_back(fl.muh);
@@ -738,6 +743,8 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         if(version>=3.0)
         {
         fl.frozen = int(get());
+        fl.seed   = int(get());
+        fl.upright= int(get());
         fl.Th     = get();
         fl.phih   = get();
         fl.muh    = get();
@@ -790,7 +797,10 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
     cforce.swap(cf);
     splits.clear();
     cmap.clear();
-    sheetnb.clear();
+    sheetfree.clear();
+    for(size_t n=0; n<floe.size(); ++n)
+    if(floe[n].type==2 && floe[n].frozen)
+    sheetfree.push_back(int(n));
     cell.clear();
 
     for(auto &fl : floe)

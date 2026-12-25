@@ -613,6 +613,7 @@ void fnpf_ice::serialize_geometry(vector<double> &buf)
     for(int q=0;q<4;++q) buf.push_back(fl.q[q]);
     for(int q=0;q<3;++q) buf.push_back(fl.v[q]);
     buf.push_back(double(fl.frozen));
+    buf.push_back(double(fl.seed));
     buf.push_back(fl.Th);
     buf.push_back(fl.phih);
     buf.push_back(fl.muh);
@@ -640,6 +641,7 @@ void fnpf_ice::deserialize_geometry(lexer *p, vector<double> &buf)
     for(int q=0;q<4;++q) fl.q[q]=buf[pos++];
     for(int q=0;q<3;++q) fl.v[q]=buf[pos++];
     fl.frozen = int(buf[pos++]);
+    fl.seed   = int(buf[pos++]);
     fl.Th     = buf[pos++];
     fl.phih   = buf[pos++];
     fl.muh    = buf[pos++];

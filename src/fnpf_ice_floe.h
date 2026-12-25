@@ -90,7 +90,9 @@ struct fnpf_ice_floe
     double hd[2] = {1.0,0.0};
     double Fsub[2] = {0.0};         // submersion part of the ice load Fc
 
-    int frozen = 0;                 // piece of the level ice sheet: held in place until it breaks off
+    int frozen = 0;                 // part of the level ice sheet, held in place
+    int upright = 0;                // piece broken off the sheet: about as large as a cell, no roll and pitch
+    int seed = 0;                   // level ice: random sequence of the cracks
 
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
     double Vo = 0.0;                // overwash water on the top (A 414) [m^3]

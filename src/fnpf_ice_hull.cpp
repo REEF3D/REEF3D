@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"fnpf_ice.h"
 #include"lexer.h"
+#include"ghostcell.h"
 #include<iomanip>
 #include<algorithm>
 #include<random>
@@ -32,26 +33,158 @@ Author: Hans Bihs
 // with the stem angle phi to the horizontal, down to the draft T:
 //     z = -min(T, xi*tan(phi)),   xi = distance ahead to the waterline along the heading.
 // A waterline edge with the horizontal normal n has the slope tan(psi) = tan(phi)/(n.d), d the heading
-// (Lindqvist 1989). The hull does not take part in the planar contact, it loads the ice from above:
+// (Lindqvist 1989). The hull does not take part in the planar contact, it loads the ice from above.
 //
-//   level ice    crushing pressure sigma_c (A 398) on the contact band xi < h/tan(phi) at the ice edge,
-//                normal to the hull plus friction mu along the relative sliding velocity. When the vertical
-//                part reaches the bearing capacity of the ice wedge
-//                    P_f = C_f*(theta/pi)^2*sigma_f*h^2,   C_f = 1.4 + 1.2*v^0.4
-//                the piece breaks off in bending and floats freely. theta: opening angle of the wedge, i.e.
-//                the angle under which the contact point sees the edges still frozen to the sheet.
-//   free ice     is pressed down by the hull and slides along it: the buoyancy (rho_w - rho_i)*g*h acts
-//                normal to the hull, with friction. The work to bring the ice down to the draft and the
-//                friction on bow and bottom are the submersion resistance.
+// Level ice. The sheet is whole and held in place. It fails where the hull presses on it:
+//   1. The hull crushes the ice edge: pressure sigma_c (A 398) on the contact band xi < h/tan(phi), normal to
+//      the hull, plus friction mu. Connected parts of the band are one contact patch, a patch wider than two
+//      breaking radii counts as several.
+//   2. Radial cracks run from the contact point into the sheet and leave wedges on the elastic foundation of
+//      the water. The wedges carry the vertical load (Nevel 1972, Lu et al. 2016, Cold Reg. Sci. Technol. 123)
+//          P = (2m/6)*tan(theta/(2m))*sigma_f*h^2*(1.05 + 2.0*(r/l) + 0.5*(r/l)^3),   m = 2 per half plane
+//      theta: angle of intact ice seen from the contact point (pi on a straight edge, less on a horn between
+//      two earlier breaks), r: radius of the half disc with the contact area, l: characteristic length
+//          l = (E*h^3/(12*(1-nu^2)*rho_w*g))^(1/4)   (A 397).
+//   3. At P the wedges break along a circumferential crack at the breaking radius
+//          R = C_l*C_v*l,   C_l = 0.8 - 0.7*(h/3)^0.4,   C_v = 1 - (v/(3*sqrt(g*h)))^0.7
+//      (Zhou et al. 2020, J. Mar. Sci. Eng. 8, 179), v: speed of the hull. 3 to 5 wedges per half plane
+//      (Lubbad and Loset 2011, Cold Reg. Sci. Technol. 65), crack angles and radius scatter by some 10 %.
+//      The wedges become floes, the next contact finds the new, scalloped edge.
+//      In the water they heave but do not roll and pitch, they are about as large as the cells.
+//   4. Horns of the sheet that lose their connection to it come off as well.
 //
-// Level ice. The sheet is a mosaic of convex pieces of random shape, frozen in place (no surge, sway, yaw)
-// until they break off. Their mean area is that of a half disc with the breaking radius
-//     R = C_l*C_v*l,   C_l = 0.8 - 0.7*(h/3)^0.4,   C_v = 1 - (v/(3*sqrt(g*h)))^0.7,
-//     l = (E*h^3/(12*(1-nu^2)*rho_w*g))^(1/4)   (A 397),   v: speed of the hull.
-// Coefficients C_f, C_l, C_v: Zhou et al. 2020, J. Mar. Sci. Eng. 8, 179.
+// Free ice is pressed down by the hull and slides along it: the buoyancy (rho_w - rho_i)*g*h acts normal to
+// the hull, with friction. The work to bring the ice down to the draft and the friction on bow and bottom are
+// the submersion resistance.
+//
+// In the list of floes the sheet is a set of convex parts with frozen = 1. They only describe its outline, the
+// joints between them have no meaning for its strength.
 //
 // Not included: ventilation and rotation inertia of the breaking pieces, waves and wake of the ship,
-// bending of the sheet between the pieces in waves.
+// bending of the sheet in waves.
+
+namespace
+{
+    typedef vector<double> dvec;
+
+    // convex part of the sheet or broken piece in heading coordinates, counter-clockwise
+    struct part
+    {
+        dvec x,y;
+        double a=0.0, cx=0.0, cy=0.0, rb=0.0;
+        double h=0.0;
+        int slot=-1;        // index in the list of floes, -1: new
+        int src=-1;         // floe with the ice properties
+    };
+
+    void measure(part &q)
+    {
+        const int n=int(q.x.size());
+        double A=0.0,X=0.0,Y=0.0;
+        for(int i=0; i<n; ++i)
+        {
+        const int j=(i+1)%n;
+        const double c = q.x[i]*q.y[j]-q.x[j]*q.y[i];
+        A += 0.5*c;
+        X += (q.x[i]+q.x[j])*c;
+        Y += (q.y[i]+q.y[j])*c;
+        }
+        q.a = A;
+        if(A>1.0e-12)
+        {
+        q.cx = X/(6.0*A);
+        q.cy = Y/(6.0*A);
+        }
+        q.rb = 0.0;
+        for(int i=0; i<n; ++i)
+        q.rb = MAX(q.rb, sqrt(pow(q.x[i]-q.cx,2.0)+pow(q.y[i]-q.cy,2.0)));
+    }
+
+    double polygon_area(const dvec &x, const dvec &y)
+    {
+        double A=0.0;
+        const int n=int(x.size());
+        for(int i=0; i<n; ++i)
+        {
+        const int j=(i+1)%n;
+        A += 0.5*(x[i]*y[j]-x[j]*y[i]);
+        }
+        return A;
+    }
+
+    bool inside(const part &q, double x, double y)
+    {
+        if(pow(x-q.cx,2.0)+pow(y-q.cy,2.0) > q.rb*q.rb)
+        return false;
+        const int n=int(q.x.size());
+        for(int i=0; i<n; ++i)
+        {
+        const int j=(i+1)%n;
+        if((q.x[j]-q.x[i])*(y-q.y[i]) - (q.y[j]-q.y[i])*(x-q.x[i]) < 0.0)
+        return false;
+        }
+        return true;
+    }
+
+    double distance(const part &q, double x, double y)
+    {
+        return sqrt(pow(q.cx-x,2.0)+pow(q.cy-y,2.0));
+    }
+
+    // interval of the polygon (a,b) on the line b = s, q1: edge at the upper end
+    bool range(const dvec &a, const dvec &b, double s, double &a0, double &a1, int &q1)
+    {
+        const int n=int(a.size());
+        a0=1.0e20; a1=-1.0e20; q1=-1;
+        for(int q=0; q<n; ++q)
+        {
+            const int q2=(q+1)%n;
+            if((b[q]<=s && b[q2]>s) || (b[q]>s && b[q2]<=s))
+            {
+            const double x = a[q] + (s-b[q])/(b[q2]-b[q])*(a[q2]-a[q]);
+            if(x<a0) a0=x;
+            if(x>a1) {a1=x; q1=q;}
+            }
+        }
+        return q1>=0;
+    }
+
+    // length of the common edge of two parts
+    double common_edge(const part &p, const part &q)
+    {
+        double L=0.0;
+        const int n=int(p.x.size()), m=int(q.x.size());
+        for(int i=0; i<n; ++i)
+        {
+            const int j=(i+1)%n;
+            double ex=p.x[j]-p.x[i], ey=p.y[j]-p.y[i];
+            const double len=sqrt(ex*ex+ey*ey);
+            if(len<1.0e-9)
+            continue;
+            ex/=len;
+            ey/=len;
+            for(int k=0; k<m; ++k)
+            {
+            const int r=(k+1)%m;
+            const double d0 = -ey*(q.x[k]-p.x[i])+ex*(q.y[k]-p.y[i]);
+            const double d1 = -ey*(q.x[r]-p.x[i])+ex*(q.y[r]-p.y[i]);
+            if(fabs(d0)>1.0e-5 || fabs(d1)>1.0e-5)
+            continue;
+            const double t0 = ex*(q.x[k]-p.x[i])+ey*(q.y[k]-p.y[i]);
+            const double t1 = ex*(q.x[r]-p.x[i])+ey*(q.y[r]-p.y[i]);
+            L += MAX(0.0, MIN(len,MAX(t0,t1)) - MAX(0.0,MIN(t0,t1)));
+            }
+        }
+        return L;
+    }
+
+    double breaking_radius(double h, double l, double v, double grav)
+    {
+        const double Cl = MAX(0.1, 0.8 - 0.7*pow(h/3.0,0.4));
+        const double Cv = MAX(0.2, 1.0 - pow(v/(3.0*sqrt(grav*h)),0.7));
+        return Cl*Cv*l;
+    }
+}
 
 double fnpf_ice::hull_speed() const
 {
@@ -60,6 +193,13 @@ double fnpf_ice::hull_speed() const
     if(fl.type==1 && fl.Th>0.0)
     v = MAX(v, sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]));
     return v;
+}
+
+double fnpf_ice::ice_length(double h) const
+{
+    // characteristic length of the ice plate on water
+    const double E = Emod>0.0 ? Emod : 5.0e9;
+    return pow(E*h*h*h/(12.0*(1.0-nu*nu)*rhow*g),0.25);
 }
 
 void fnpf_ice::sheet(lexer *p, double xs, double xe, double ys, double ye, double h, double rho, int seed)
@@ -73,155 +213,637 @@ void fnpf_ice::sheet(lexer *p, double xs, double xe, double ys, double ye, doubl
     if(p->A398<=0.0 || Emod<=0.0)
     cout<<"FNPF ice: warning, the sheet needs the crushing strength (A 398 > 0) and E (A 397 > 0)"<<endl;
 
-    const double v = hull_speed();
-    const double E = Emod>0.0 ? Emod : 5.0e9;
-    const double l = pow(E*h*h*h/(12.0*(1.0-nu*nu)*rhow*g),0.25);
-    const double Cl = MAX(0.1, 0.8 - 0.7*pow(h/3.0,0.4));
-    const double Cv = MAX(0.2, 1.0 - pow(v/(3.0*sqrt(g*h)),0.7));
-    const double R = Cl*Cv*l;
+    const double l = ice_length(h);
+    const double R = breaking_radius(h,l,hull_speed(),g);
 
-    // seeds on a jittered hexagonal lattice, pieces: Voronoi cells
-    const double A0 = 0.5*PI*R*R;
-    const double a = sqrt(2.0*A0/sqrt(3.0));
-    const double b = 0.5*sqrt(3.0)*a;
+    // the sheet is stored in blocks of about 4 R, so that a crack only touches the ones near it; the joints
+    // are shifted at random off the sample points of the footprint
+    const int nx = MAX(1,int((xe-xs)/(4.0*R)));
+    const int ny = MAX(1,int((ye-ys)/(4.0*R)));
     mt19937 gen(seed);
-    uniform_real_distribution<double> U(-0.3,0.3);
+    uniform_real_distribution<double> U(-0.2,0.2);
 
-    // the lattice is turned by 15 deg against the sheet: rows of pieces parallel to the heading would line
-    // their joints up with the side of the ship over the whole run
-    const double ca = cos(PI/12.0), sa = sin(PI/12.0);
-    const double xm = 0.5*(xs+xe), ym = 0.5*(ys+ye);
-    const double rm = 0.5*sqrt((xe-xs)*(xe-xs) + (ye-ys)*(ye-ys));
-    const int nr = 2*int(rm/b+2.0)+1;
-    const int nc = 2*int(rm/a+2.0)+1;
-    const double p1 = U(gen), p2 = U(gen);
+    vector<double> gx(nx+1), gy(ny+1);
+    for(int n=0; n<=nx; ++n)
+    gx[n] = xs + (xe-xs)*(double(n) + (n>0 && n<nx ? U(gen) : 0.0))/double(nx);
+    for(int n=0; n<=ny; ++n)
+    gy[n] = ys + (ye-ys)*(double(n) + (n>0 && n<ny ? U(gen) : 0.0))/double(ny);
 
-    vector<double> sx(nr*nc), sy(nr*nc);
-    vector<char> in(nr*nc);
-    for(int r=0; r<nr; ++r)
-    for(int c=0; c<nc; ++c)
+    vector<double> px,py;
+    for(int n=0; n<nx; ++n)
+    for(int m=0; m<ny; ++m)
     {
-    const double u = (c - nc/2 + (r%2 ? 0.5 : 0.0) + U(gen) + p1)*a;
-    const double w = (r - nr/2 + U(gen) + p2)*b;
-    const int n = r*nc+c;
-    sx[n] = xm + ca*u - sa*w;
-    sy[n] = ym + sa*u + ca*w;
-    in[n] = (sx[n]>xs && sx[n]<xe && sy[n]>ys && sy[n]<ye);
-    }
-
-    const size_t n0 = floe.size();
-    const double gap = 0.005*a;
-    vector<double> px,py,qx,qy;
-
-    for(int r=0; r<nr; ++r)
-    for(int c=0; c<nc; ++c)
-    if(in[r*nc+c])
-    {
-        const double x0=sx[r*nc+c], y0=sy[r*nc+c];
-        px = {xs,xe,xe,xs};
-        py = {ys,ys,ye,ye};
-
-        for(int r2=MAX(0,r-4); r2<=MIN(nr-1,r+4); ++r2)
-        for(int c2=MAX(0,c-4); c2<=MIN(nc-1,c+4); ++c2)
-        if((r2!=r || c2!=c) && in[r2*nc+c2])
-        {
-            const double ex=sx[r2*nc+c2]-x0, ey=sy[r2*nc+c2]-y0;
-            const double d=sqrt(ex*ex+ey*ey);
-            clip_halfplane(px,py,ex/d,ey/d,(ex*x0+ey*y0)/d + 0.5*d - 0.5*gap,1.0,qx,qy);
-            px.swap(qx);
-            py.swap(qy);
-        }
-
-        if(px.size()<3)
-        continue;
-
+        px = {gx[n],gx[n+1],gx[n+1],gx[n]};
+        py = {gy[m],gy[m],gy[m+1],gy[m+1]};
         add_polygon(p,px,py,h,0);
         floe.back().rho = rho;
         geometry(floe.back());
         place(p,floe.back(),floe.back().x[0],floe.back().x[1],0.0,0.0,0.0,0.0);
         floe.back().frozen = 1;
+        floe.back().seed = seed;
     }
 
-    cout<<"FNPF ice: level ice sheet, h = "<<h<<" m, characteristic length "<<l<<" m, breaking radius "<<R<<" m, "
-        <<floe.size()-n0<<" pieces of "<<A0<<" m2 on average"<<endl;
+    cout<<"FNPF ice: level ice sheet, h = "<<h<<" m, characteristic length "<<l<<" m, breaking radius "<<R<<" m"<<endl;
 
     if(dxmean<2.0*h)
     cout<<"FNPF ice: warning, cell size "<<dxmean<<" m below twice the ice thickness: the surface gets steep in the gaps"
         <<" between broken pieces, dx >= "<<2.0*h<<" m is recommended"<<endl;
 }
 
-void fnpf_ice::sheet_neighbours()
+void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, double ds, const vector<double> &xf, const vector<double> &xr,
+                              const vector<double> &na, const vector<double> &nb, double *Fbr)
 {
-    // which piece is on the other side of each edge, from the positions of the frozen pieces
-    const size_t nf = floe.size();
-    sheetnb.assign(nf,vector<int>());
+    // Rank 0. Heading coordinates (a ahead, b to the left), origin at the hull centre at t^n+1. xf, xr, na, nb:
+    // front, rear and front normal of the waterline on the strips b = smin + (s+1/2)*ds.
+    const double dt = p->dt;
+    const double dx = hl.hd[0], dy = hl.hd[1];
+    const double tphi = tan(hl.phih);
+    const double speed = sqrt(hl.v[0]*hl.v[0] + hl.v[1]*hl.v[1]);
+    const int ns = int(xf.size());
+    const double smax = smin + ns*ds;
 
-    vector<size_t> fz;
-    for(size_t f=0; f<nf; ++f)
-    if(floe[f].type==0 && floe[f].frozen)
-    fz.push_back(f);
-
-    vector<vector<double>> wx(nf),wy(nf);
-    for(size_t f : fz)
-    world_polygon(floe[f],wx[f],wy[f]);
-
-    for(size_t f : fz)
+    double bow=-1.0e20, shoulder=1.0e20, hmin=1.0e20, hmax=0.0;
+    for(int s=0; s<ns; ++s)
     {
-        const int nv = int(wx[f].size());
-        sheetnb[f].assign(nv,-1);
+    bow = MAX(bow,xf[s]);
+    shoulder = MIN(shoulder,xf[s]);
+    }
 
-        for(int q=0; q<nv; ++q)
+    // parts of the sheet near the bow
+    vector<part> S;
+    for(int pass=0; pass<2; ++pass)
+    for(size_t f=0; f<floe.size(); ++f)
+    {
+        const fnpf_ice_floe &fl = floe[f];
+        if(fl.type!=0 || fl.frozen==0)
+        continue;
+        if(pass==0)
         {
-            const int q2=(q+1)%nv;
-            const double ex=wx[f][q2]-wx[f][q], ey=wy[f][q2]-wy[f][q];
-            const double len=sqrt(ex*ex+ey*ey);
-            const double off=0.03*sqrt(floe[f].area);
-            if(len<=0.0)
-            continue;
-            const double mx=0.5*(wx[f][q]+wx[f][q2])+off*ey/len, my=0.5*(wy[f][q]+wy[f][q2])-off*ex/len;
+        hmin = MIN(hmin,fl.h);
+        hmax = MAX(hmax,fl.h);
+        continue;
+        }
+        const double reach = 6.0*breaking_radius(hmax,ice_length(hmax),speed,g) + speed*dt + fl.rbound;
+        const double ca =  dx*(fl.x[0]-hl.x[0]) + dy*(fl.x[1]-hl.x[1]);
+        const double cb = -dy*(fl.x[0]-hl.x[0]) + dx*(fl.x[1]-hl.x[1]);
+        if(ca>bow+reach || ca<shoulder-hmax/tphi-reach || cb<smin-reach || cb>smax+reach)
+        continue;
 
-            for(size_t o : fz)
+        part q;
+        const int nv=int(fl.bx.size());
+        q.x.resize(nv);
+        q.y.resize(nv);
+        for(int n=0; n<nv; ++n)
+        {
+        q.x[n] = ca + dx*fl.bx[n] + dy*fl.by[n];
+        q.y[n] = cb - dy*fl.bx[n] + dx*fl.by[n];
+        }
+        measure(q);
+        q.h = fl.h;
+        q.slot = q.src = int(f);
+        S.push_back(q);
+    }
+
+    if(S.empty())
+    return;
+
+    // the load builds up over a few centimetres of travel: substeps of 0.02 h at most
+    const int nsb = MIN(50,MAX(1,int(ceil(speed*dt/(0.02*hmin)))));
+
+    vector<part> piece;         // broken off in this step
+    vector<int> gone;           // slots of sheet parts that were cut
+    vector<double> len(ns), mid(ns), hs(ns);
+    vector<double> aa,bb,px,py,ox,oy,qx,qy;
+
+    for(int sub=0; sub<nsb; ++sub)
+    {
+        const double X = -speed*dt*(1.0-double(sub+1)/double(nsb));
+
+        // contact band of the strips
+        for(int s=0; s<ns; ++s)
+        len[s]=mid[s]=hs[s]=0.0;
+
+        for(const auto &q : S)
+        {
+            const int nv=int(q.x.size());
+            const double band=q.h/tphi;
+            double bmin=1.0e20,bmax=-1.0e20,amin=1.0e20,amax=-1.0e20;
+            for(int n=0; n<nv; ++n)
             {
-                if(o==f || fabs(floe[o].x[0]-mx)>floe[o].rbound || fabs(floe[o].x[1]-my)>floe[o].rbound)
+            bmin=MIN(bmin,q.y[n]);
+            bmax=MAX(bmax,q.y[n]);
+            amin=MIN(amin,q.x[n]);
+            amax=MAX(amax,q.x[n]);
+            }
+            if(amin>X+bow || amax<X+shoulder-band)
+            continue;
+
+            const int s0=MAX(0,int((bmin-smin)/ds-0.5)), s1=MIN(ns-1,int((bmax-smin)/ds+0.5));
+            for(int s=s0; s<=s1; ++s)
+            {
+                double a0,a1;
+                int q1;
+                if(!range(q.x,q.y,smin+(s+0.5)*ds,a0,a1,q1))
                 continue;
-                bool in=true;
-                const int no = int(wx[o].size());
-                for(int k=0; k<no && in; ++k)
-                {
-                const int k2=(k+1)%no;
-                in = (wx[o][k2]-wx[o][k])*(my-wy[o][k]) - (wy[o][k2]-wy[o][k])*(mx-wx[o][k]) >= 0.0;
-                }
-                if(in)
-                {
-                sheetnb[f][q] = int(o);
-                break;
-                }
+                const double o1=MAX(a0,X+MAX(xr[s],xf[s]-band)), o2=MIN(a1,X+xf[s]);
+                if(o2<=o1)
+                continue;
+                len[s]+=o2-o1;
+                mid[s]+=(o2-o1)*0.5*(o1+o2);
+                hs[s] =q.h;
             }
         }
+
+        // contact patches
+        const vector<double> len0=len, mid0=mid;
+        int s=0;
+        while(s<ns)
+        {
+            if(len0[s]<=0.0)
+            {
+            ++s;
+            continue;
+            }
+            int e=s;
+            while(e+1<ns && len0[e+1]>0.0)
+            ++e;
+
+            const double h=hs[(s+e)/2];
+            const double l=ice_length(h);
+            const double R0=breaking_radius(h,l,speed,g);
+            const int nst=e-s+1;
+            const int np=MAX(1,int(ceil(nst*ds/(2.0*R0))));
+
+            for(int n=0; n<np; ++n)
+            {
+                const int sa=s+nst*n/np, sb=s+nst*(n+1)/np;
+                double Fa=0.0,Fb=0.0,Fv=0.0,Ac=0.0,Ab=0.0;
+                for(int t=sa; t<sb; ++t)
+                {
+                const double sl=sqrt(na[t]*na[t]+tphi*tphi);
+                const double cpsi=na[t]/sl, spsi=tphi/sl;
+                const double n1=na[t]*spsi, n2=nb[t]*spsi, n3=-cpsi;
+                const double dA=len0[t]*ds, N=p->A398*dA/cpsi;
+                const double un=speed*n1;
+                const double ta=speed-un*n1, tb=-un*n2, tz=-un*n3;
+                const double tl=sqrt(ta*ta+tb*tb+tz*tz);
+                const double fr = tl>1.0e-10 ? hl.muh*N/tl : 0.0;
+                Fa += N*n1 + fr*ta;
+                Fb += N*n2 + fr*tb;
+                Fv -= N*n3 + fr*tz;
+                Ac += dA;
+                Ab += dA*(smin+(t+0.5)*ds);
+                }
+                if(Ac<=0.0)
+                continue;
+
+                // contact point: on the ice edge at the centre of the patch
+                const double cy=Ab/Ac;
+                const int sm=MIN(sb-1,MAX(sa,int((cy-smin)/ds)));
+                const double cx=mid0[sm]/len0[sm]-0.5*len0[sm];
+
+                vector<int> loc;
+                for(size_t i=0; i<S.size(); ++i)
+                if(distance(S[i],cx,cy)<S[i].rb+4.5*R0)
+                loc.push_back(int(i));
+
+                // directions with intact ice around the contact point
+                const int nd=72;
+                vector<char> ice(nd,0);
+                int cnt=0;
+                for(int d=0; d<nd; ++d)
+                {
+                    const double q=2.0*PI*d/double(nd);
+                    const double x=cx+0.6*R0*cos(q), y=cy+0.6*R0*sin(q);
+                    for(int i : loc)
+                    if(inside(S[i],x,y))
+                    {
+                    ice[d]=1;
+                    ++cnt;
+                    break;
+                    }
+                }
+
+                const double sf = floe[S[loc.empty() ? 0 : loc[0]].src].sigf;
+                const double theta = MIN(PI,2.0*PI*cnt/double(nd));
+                const int m = MAX(1,int(ceil(2.0*theta/PI-1.0e-9)));
+                const double r = sqrt(2.0*Ac/PI)/l;
+                const double Pf = (2.0*m/6.0)*tan(theta/(2.0*m))*sf*h*h*(1.05 + 2.0*r + 0.5*r*r*r);
+
+                double fac=1.0;
+
+                if(Fv>=Pf)
+                {
+                fac = Fv>0.0 ? Pf/Fv : 0.0;            // the load does not exceed the bearing capacity
+                ++nbreak;
+
+                // random scatter of the cracks: reproducible, also after a restart
+                mt19937 gen(floe[S[loc.empty() ? 0 : loc[0]].src].seed + 7919*nbreak);
+                uniform_real_distribution<double> U(-1.0,1.0);
+
+                // circumferential crack: convex polygon at the breaking radius
+                part disc;
+                {
+                const int nv=14;
+                const double rot=PI*U(gen), Rc=R0*(1.0+0.12*U(gen));
+                for(int i=0; i<nv; ++i)
+                {
+                const double q=rot+2.0*PI*(i+0.25*U(gen))/double(nv);
+                const double rd=Rc*(1.0+0.08*U(gen));
+                disc.x.push_back(cx+rd*cos(q));
+                disc.y.push_back(cy+rd*sin(q));
+                }
+                convex_hull(disc.x,disc.y);
+                }
+
+                // radial cracks over the largest arc of intact ice, further rays close the circle
+                int bi=0,bl=0;
+                if(cnt==nd)
+                bl=nd;
+                else
+                for(int d=0; d<nd; ++d)
+                if(ice[d] && !ice[(d+nd-1)%nd])
+                {
+                int c=0;
+                while(c<nd && ice[(d+c)%nd])
+                ++c;
+                if(c>bl)
+                {
+                bl=c;
+                bi=d;
+                }
+                }
+                const double al=2.0*PI*(bi-0.5)/double(nd), Th=2.0*PI*MAX(bl,1)/double(nd);
+                int nw=MAX(1,int(Th/PI*(4.0+1.5*U(gen))+0.5));
+                if(Th/nw>2.6)
+                nw=int(Th/2.6)+1;
+                vector<double> ray;
+                for(int i=0; i<=nw; ++i)
+                ray.push_back(al + Th*(i + (i>0 && i<nw ? 0.25*U(gen) : 0.0))/double(nw));
+                const double rest=2.0*PI-Th;
+                const int nrest=int(ceil(rest/2.4));
+                for(int i=1; i<nrest; ++i)
+                ray.push_back(al+Th+rest*i/double(nrest));
+
+                // cut: the sheet keeps the parts outside the circumferential crack
+                const int nray=int(ray.size());
+                vector<dvec> wx(nray),wy(nray);
+                vector<double> wa(nray,0.0);
+                vector<part> add;
+                vector<char> dead(S.size(),0);
+                double broken=0.0;
+
+                for(int i : loc)
+                {
+                    if(distance(S[i],cx,cy)>S[i].rb+1.3*R0)
+                    continue;
+                    px=S[i].x;
+                    py=S[i].y;
+                    vector<part> outs;
+                    const int nv=int(disc.x.size());
+                    for(int k=0; k<nv && px.size()>2; ++k)
+                    {
+                        const int k2=(k+1)%nv;
+                        const double ex=disc.x[k2]-disc.x[k], ey=disc.y[k2]-disc.y[k];
+                        const double le=sqrt(ex*ex+ey*ey);
+                        if(le<1.0e-9)
+                        continue;
+                        const double nx=ey/le, ny=-ex/le, sd=nx*disc.x[k]+ny*disc.y[k];
+                        clip_halfplane(px,py,nx,ny,sd,-1.0,ox,oy);
+                        if(ox.size()>2 && polygon_area(ox,oy)>1.0e-5)
+                        {
+                        part o;
+                        o.x=ox;
+                        o.y=oy;
+                        o.h=S[i].h;
+                        o.src=S[i].src;
+                        measure(o);
+                        outs.push_back(o);
+                        }
+                        clip_halfplane(px,py,nx,ny,sd,1.0,ox,oy);
+                        px.swap(ox);
+                        py.swap(oy);
+                    }
+                    if(px.size()<3 || polygon_area(px,py)<1.0e-4)
+                    continue;
+
+                    dead[i]=1;
+                    if(S[i].slot>=0)
+                    gone.push_back(S[i].slot);
+                    add.insert(add.end(),outs.begin(),outs.end());
+
+                    for(int k=0; k<nray; ++k)
+                    {
+                        const double r0=ray[k], r1 = k+1<nray ? ray[k+1] : ray[0]+2.0*PI;
+                        clip_halfplane(px,py, sin(r0),-cos(r0), sin(r0)*cx-cos(r0)*cy,1.0,ox,oy);
+                        if(ox.size()<3)
+                        continue;
+                        clip_halfplane(ox,oy,-sin(r1), cos(r1),-sin(r1)*cx+cos(r1)*cy,1.0,qx,qy);
+                        const double A = qx.size()>2 ? polygon_area(qx,qy) : 0.0;
+                        if(A<1.0e-6)
+                        continue;
+                        wa[k]+=A;
+                        wx[k].insert(wx[k].end(),qx.begin(),qx.end());
+                        wy[k].insert(wy[k].end(),qy.begin(),qy.end());
+                    }
+                }
+
+                const int src0 = S[loc[0]].src;
+                const size_t np0=piece.size();
+
+                // broken piece: convex hull of its parts, shrunk to their area. Slivers are crushed ice.
+                auto make_piece = [&](dvec &x, dvec &y, double A)
+                {
+                    part q;
+                    q.x=x;
+                    q.y=y;
+                    convex_hull(q.x,q.y);
+                    if(q.x.size()<3)
+                    return;
+                    measure(q);
+                    broken+=A;
+                    double wmin=1.0e20;
+                    const int nv=int(q.x.size());
+                    for(int i=0; i<nv; ++i)
+                    {
+                    const int j=(i+1)%nv;
+                    const double ex=q.x[j]-q.x[i], ey=q.y[j]-q.y[i], le=sqrt(ex*ex+ey*ey);
+                    if(le<1.0e-9)
+                    continue;
+                    double dm=0.0;
+                    for(int k=0; k<nv; ++k)
+                    dm=MAX(dm,(-ey*(q.x[k]-q.x[i])+ex*(q.y[k]-q.y[i]))/le);
+                    wmin=MIN(wmin,dm);
+                    }
+                    if(A<0.25*h*h || wmin*A/q.a<0.3*h)
+                    {
+                    Arubble+=A;
+                    return;
+                    }
+                    const double z=sqrt(A/q.a);
+                    for(int i=0; i<nv; ++i)
+                    {
+                    q.x[i]=q.cx+z*(q.x[i]-q.cx);
+                    q.y[i]=q.cy+z*(q.y[i]-q.cy);
+                    }
+                    q.h=h;
+                    q.src=src0;
+                    measure(q);
+                    piece.push_back(q);
+                };
+
+                for(int k=0; k<nray; ++k)
+                if(wa[k]>0.0)
+                make_piece(wx[k],wy[k],wa[k]);
+
+                vector<part> S2;
+                for(size_t i=0; i<S.size(); ++i)
+                if(!dead[i])
+                S2.push_back(S[i]);
+
+                // new parts whose union is convex are one part
+                bool change=true;
+                while(change)
+                {
+                    change=false;
+                    for(size_t i=0; i<add.size() && !change; ++i)
+                    for(size_t j=i+1; j<add.size() && !change; ++j)
+                    {
+                        if(add[i].src!=add[j].src || distance(add[i],add[j].cx,add[j].cy)>add[i].rb+add[j].rb)
+                        continue;
+                        part q=add[i];
+                        q.x.insert(q.x.end(),add[j].x.begin(),add[j].x.end());
+                        q.y.insert(q.y.end(),add[j].y.begin(),add[j].y.end());
+                        convex_hull(q.x,q.y);
+                        measure(q);
+                        if(q.a<(add[i].a+add[j].a)*(1.0+1.0e-6))
+                        {
+                        add[i]=q;
+                        add.erase(add.begin()+j);
+                        change=true;
+                        }
+                    }
+                }
+                S2.insert(S2.end(),add.begin(),add.end());
+                S.swap(S2);
+
+                // horns without connection to the rest of the sheet come off
+                vector<int> lo;
+                for(size_t i=0; i<S.size(); ++i)
+                if(distance(S[i],cx,cy)<S[i].rb+2.5*R0)
+                lo.push_back(int(i));
+                const int nl=int(lo.size());
+                vector<int> comp(nl,0),st;
+                auto joined = [&](int i, int j)
+                {
+                    const part &a=S[lo[i]], &b=S[lo[j]];
+                    return distance(a,b.cx,b.cy)<a.rb+b.rb && common_edge(a,b)>0.02*h;
+                };
+                for(int i=0; i<nl; ++i)
+                {
+                    const part &q=S[lo[i]];
+                    double far=0.0;
+                    for(size_t k=0; k<q.x.size(); ++k)
+                    far=MAX(far,sqrt(pow(q.x[k]-cx,2.0)+pow(q.y[k]-cy,2.0)));
+                    if(far>2.5*R0)
+                    {
+                    comp[i]=1;
+                    st.push_back(i);
+                    }
+                }
+                while(!st.empty())
+                {
+                    const int i=st.back();
+                    st.pop_back();
+                    for(int j=0; j<nl; ++j)
+                    if(comp[j]==0 && joined(i,j))
+                    {
+                    comp[j]=1;
+                    st.push_back(j);
+                    }
+                }
+                vector<char> off(S.size(),0);
+                for(int i=0; i<nl; ++i)
+                if(comp[i]==0)
+                {
+                    dvec x,y;
+                    double A=0.0;
+                    comp[i]=2;
+                    st.assign(1,i);
+                    while(!st.empty())
+                    {
+                    const int u=st.back();
+                    st.pop_back();
+                    const part &q=S[lo[u]];
+                    off[lo[u]]=1;
+                    if(q.slot>=0)
+                    gone.push_back(q.slot);
+                    A+=q.a;
+                    x.insert(x.end(),q.x.begin(),q.x.end());
+                    y.insert(y.end(),q.y.begin(),q.y.end());
+                    for(int j=0; j<nl; ++j)
+                    if(comp[j]==0 && joined(u,j))
+                    {
+                    comp[j]=2;
+                    st.push_back(j);
+                    }
+                    }
+                    make_piece(x,y,A);
+                }
+                S2.clear();
+                for(size_t i=0; i<S.size(); ++i)
+                if(!off[i])
+                S2.push_back(S[i]);
+                S.swap(S2);
+
+                if(breakout.is_open())
+                breakout<<setprecision(9)<<p->simtime+dt<<" "<<src0<<" -1 4 "<<Fv<<" "<<Pf<<" "<<broken<<" "<<piece.size()-np0<<endl;
+
+                if(S.empty())
+                break;
+                }
+
+                Fbr[0]-=fac*(dx*Fa-dy*Fb)/double(nsb);
+                Fbr[1]-=fac*(dy*Fa+dx*Fb)/double(nsb);
+            }
+            s=e+1;
+        }
     }
+
+    if(gone.empty() && piece.empty())
+    return;
+
+    // back to the list of floes: broken pieces get new entries, parts of the sheet use the freed ones first
+    auto to_floe = [&](const part &q, int frozen)
+    {
+        const fnpf_ice_floe &sr = floe[q.src];
+        fnpf_ice_floe fl;
+        fl.h = sr.h;
+        fl.rho = sr.rho;
+        fl.sigf = sr.sigf;
+        fl.pw = sr.pw;
+        fl.klid = sr.klid;
+        fl.clid = sr.clid;
+        fl.frozen = frozen;
+        fl.upright = 1-frozen;
+        fl.seed = sr.seed;
+        fl.bx.resize(q.x.size());
+        fl.by.resize(q.x.size());
+        for(size_t n=0; n<q.x.size(); ++n)
+        {
+        fl.bx[n] = dx*(q.x[n]-q.cx) - dy*(q.y[n]-q.cy);
+        fl.by[n] = dy*(q.x[n]-q.cx) + dx*(q.y[n]-q.cy);
+        }
+        geometry(fl);
+        fl.x[0] = hl.x[0] + dx*q.cx - dy*q.cy;
+        fl.x[1] = hl.x[1] + dy*q.cx + dx*q.cy;
+        fl.x[2] = sr.x[2];
+        kinematics(fl);
+        return fl;
+    };
+
+    vector<fnpf_ice_floe> fro, fre;
+    for(const auto &q : S)
+    if(q.slot<0)
+    fro.push_back(to_floe(q,1));
+    for(const auto &q : piece)
+    fre.push_back(to_floe(q,0));
+
+    sort(gone.begin(),gone.end());
+    gone.erase(unique(gone.begin(),gone.end()),gone.end());
+    for(int f : gone)
+    {
+    floe[f].type = 2;
+    sheetfree.push_back(f);
+    }
+    nfloe -= int(gone.size());
+
+    for(auto &fl : fro)
+    {
+        if(!sheetfree.empty())
+        {
+        fl.id = sheetfree.back();
+        sheetfree.pop_back();
+        floe[fl.id] = fl;
+        }
+        else
+        {
+        fl.id = int(floe.size());
+        floe.push_back(fl);
+        }
+    }
+    for(auto &fl : fre)
+    {
+    fl.id = int(floe.size());
+    floe.push_back(fl);
+    }
+    nfloe += int(fro.size()+fre.size());
+    sheetcut = 1;
 }
 
-double fnpf_ice::wedge_angle(size_t f, double cx, double cy)
+void fnpf_ice::sheet_sync(lexer *p, ghostcell *pgc)
 {
-    // angle under which the contact point sees the edges of the piece that are still frozen to the sheet
-    if(f>=sheetnb.size())
-    return 0.0;
+    // the cracks are made on rank 0, the other ranks take over its list of floes
+    if(p->mpi_size>1)
+    MPI_Bcast(&sheetcut, 1, MPI_INT, 0, pgc->mpi_comm);
 
-    vector<double> wx,wy;
-    world_polygon(floe[f],wx,wy);
-    const int nv = MIN(int(wx.size()),int(sheetnb[f].size()));
-    double th=0.0;
+    if(sheetcut==0)
+    return;
+    sheetcut=0;
 
-    for(int q=0; q<nv; ++q)
+    if(p->mpi_size>1)
     {
-        const int o = sheetnb[f][q];
-        if(o<0 || floe[o].type!=0 || floe[o].frozen==0)
-        continue;
-        const int q2=(q+1)%nv;
-        const double ax=wx[q]-cx, ay=wy[q]-cy, bx=wx[q2]-cx, by=wy[q2]-cy;
-        th += fabs(atan2(ax*by-ay*bx, ax*bx+ay*by));
+    vector<double> v;
+    if(p->mpirank==0)
+    {
+        v = {double(nfloe),double(nbreak),Arubble,double(floe.size())};
+        for(const auto &fl : floe)
+        {
+        v.insert(v.end(),{double(fl.id),double(fl.type),double(fl.frozen),double(fl.upright),double(fl.seed),fl.t0,fl.fade,fl.h,fl.rho,fl.sigf,fl.sigmax,fl.pw,
+                          fl.klid,fl.clid,fl.Vo,fl.hoe,fl.Th,fl.phih,fl.muh,fl.hd[0],fl.hd[1],double(fl.bx.size())});
+        for(int q=0;q<3;++q) v.push_back(fl.x[q]);
+        for(int q=0;q<4;++q) v.push_back(fl.q[q]);
+        for(int q=0;q<3;++q) v.push_back(fl.v[q]);
+        for(int q=0;q<3;++q) v.push_back(fl.w[q]);
+        v.insert(v.end(),fl.bx.begin(),fl.bx.end());
+        v.insert(v.end(),fl.by.begin(),fl.by.end());
+        }
     }
-    return MIN(th,PI);
+    int n=int(v.size());
+    MPI_Bcast(&n, 1, MPI_INT, 0, pgc->mpi_comm);
+    v.resize(n);
+    MPI_Bcast(v.data(), n, MPI_DOUBLE, 0, pgc->mpi_comm);
+
+    if(p->mpirank>0)
+    {
+        size_t k=0;
+        nfloe = int(v[k++]);
+        nbreak = int(v[k++]);
+        Arubble = v[k++];
+        floe.resize(size_t(v[k++]));
+        for(auto &fl : floe)
+        {
+        fl.id=int(v[k++]); fl.type=int(v[k++]); fl.frozen=int(v[k++]); fl.upright=int(v[k++]); fl.seed=int(v[k++]);
+        fl.t0=v[k++]; fl.fade=v[k++]; fl.h=v[k++]; fl.rho=v[k++]; fl.sigf=v[k++]; fl.sigmax=v[k++]; fl.pw=v[k++];
+        fl.klid=v[k++]; fl.clid=v[k++]; fl.Vo=v[k++]; fl.hoe=v[k++]; fl.Th=v[k++]; fl.phih=v[k++]; fl.muh=v[k++];
+        fl.hd[0]=v[k++]; fl.hd[1]=v[k++];
+        const int nv=int(v[k++]);
+        for(int q=0;q<3;++q) fl.x[q]=v[k++];
+        for(int q=0;q<4;++q) fl.q[q]=v[k++];
+        for(int q=0;q<3;++q) fl.v[q]=v[k++];
+        for(int q=0;q<3;++q) fl.w[q]=v[k++];
+        fl.bx.assign(v.begin()+k,v.begin()+k+nv); k+=nv;
+        fl.by.assign(v.begin()+k,v.begin()+k+nv); k+=nv;
+        geometry(fl);
+        kinematics(fl);
+        }
+    }
+    }
+
+    Yn.resize(floe.size());
+    D1.resize(floe.size());
+    D2.resize(floe.size());
+    D3.resize(floe.size());
 }
 
 void fnpf_ice::hull_loads(lexer *p)
@@ -229,7 +851,6 @@ void fnpf_ice::hull_loads(lexer *p)
     // Rank 0, at t^n+1 before the planar contact. The overlap of hull and ice is integrated on strips along
     // the heading, exact in that direction.
     const double dt = p->dt;
-    const int ns = 100;
 
     for(size_t hn=0; hn<floe.size(); ++hn)
     {
@@ -241,7 +862,6 @@ void fnpf_ice::hull_loads(lexer *p)
         const double tphi = tan(hl.phih);
         const double speed = sqrt(hl.v[0]*hl.v[0] + hl.v[1]*hl.v[1]);
         const double ahead = hl.v[0]*dx + hl.v[1]*dy;
-        const double Cf = 1.4 + 1.2*pow(speed,0.4);
         const double xiT = hl.Th/tphi;                  // length of the sloping bow along the heading
         const int nv = int(hl.bx.size());
 
@@ -255,24 +875,15 @@ void fnpf_ice::hull_loads(lexer *p)
         smin = MIN(smin,hb[q]);
         smax = MAX(smax,hb[q]);
         }
+
+        double hmin=1.0e20;
+        for(const auto &fl : floe)
+        if(fl.type==0 && fl.frozen)
+        hmin = MIN(hmin,fl.h);
+
+        const int ns = hmin<1.0e19 ? MAX(100,MIN(1000,int((smax-smin)/(0.15*hmin)))) : 100;
         const double ds = (smax-smin)/double(ns);
         vector<double> xf(ns,-1.0e20),xr(ns,1.0e20),na(ns,1.0),nb(ns,0.0);
-
-        auto range = [](const vector<double> &a, const vector<double> &b, double s, double &a0, double &a1, int &q1)
-        {
-            const int n=int(a.size());
-            a0=1.0e20; a1=-1.0e20; q1=-1;
-            for(int q=0; q<n; ++q)
-            {
-                const int q2=(q+1)%n;
-                if((b[q]<=s && b[q2]>s) || (b[q]>s && b[q2]<=s))
-                {
-                const double x = a[q] + (s-b[q])/(b[q2]-b[q])*(a[q2]-a[q]);
-                if(x<a0) a0=x;
-                if(x>a1) {a1=x; q1=q;}
-                }
-            }
-        };
 
         for(int s=0; s<ns; ++s)
         {
@@ -283,30 +894,23 @@ void fnpf_ice::hull_loads(lexer *p)
             const int q2=(q1+1)%nv;
             const double ex=ha[q2]-ha[q1], ey=hb[q2]-hb[q1];
             const double len=sqrt(ex*ex+ey*ey);
-            na[s] = MAX(ey/len,1.0e-3);
-            nb[s] = -ex/len;
+            // the side walls next to the shoulder are nearly vertical: slope limited to tan(psi) = 5*tan(phi)
+            na[s] = MAX(ey/len,0.2);
+            nb[s] = (ex<0.0 ? 1.0 : -1.0)*sqrt(1.0-na[s]*na[s]);
         }
 
         double Fbr[2]={0.0,0.0}, Fsu[2]={0.0,0.0};      // on the hull: breaking, submersion
-        int nbroken=0;
 
-        // the load on level ice builds up over a few decimetres of travel: substeps of 0.02 h at most, the
-        // free ice once at the end of the step (sub = nsb)
-        double hmin=1.0e20;
-        for(const auto &fl : floe)
-        if(fl.type==0 && fl.frozen)
-        hmin = MIN(hmin,fl.h);
-        const int nsb = hmin<1.0e19 ? MIN(50,MAX(1,int(ceil(speed*dt/(0.02*hmin))))) : 0;
+        if(hmin<1.0e19 && ahead>0.0)
+        sheet_fracture(p,hl,smin,ds,xf,xr,na,nb,Fbr);
 
-        for(int sub=0; sub<=nsb; ++sub)
+        // free ice
         for(size_t f=0; f<floe.size(); ++f)
         {
             fnpf_ice_floe &fl = floe[f];
-            if(fl.type!=0 || (fl.frozen!=0)!=(sub<nsb))
+            if(fl.type!=0 || fl.frozen)
             continue;
-            const double back = sub<nsb ? dt*(1.0-double(sub+1)/double(nsb)) : 0.0;
-            const double hx = hl.x[0]-back*hl.v[0], hy = hl.x[1]-back*hl.v[1];
-            const double cx=fl.x[0]-hx, cy=fl.x[1]-hy;
+            const double cx=fl.x[0]-hl.x[0], cy=fl.x[1]-hl.x[1];
             if(cx*cx+cy*cy > (fl.rbound+hl.rbound)*(fl.rbound+hl.rbound))
             continue;
 
@@ -317,7 +921,7 @@ void fnpf_ice::hull_loads(lexer *p)
             double bmin=1.0e20,bmax=-1.0e20;
             for(int q=0; q<nw; ++q)
             {
-            const double rx=wx[q]-hx, ry=wy[q]-hy;
+            const double rx=wx[q]-hl.x[0], ry=wy[q]-hl.x[1];
             a[q] =  dx*rx + dy*ry;
             b[q] = -dy*rx + dx*ry;
             bmin=MIN(bmin,b[q]);
@@ -328,8 +932,8 @@ void fnpf_ice::hull_loads(lexer *p)
             const double ux=hl.v[0]-fl.v[0], uy=hl.v[1]-fl.v[1];
             const double ua=dx*ux+dy*uy, ub=-dy*ux+dx*uy;
 
-            // forces on the ice: normal Fn, friction Ff, heading coordinates; area moments of the contact
-            double Fna=0.0,Fnb=0.0,Fnz=0.0,Ffa=0.0,Ffb=0.0,Ffz=0.0,Mz=0.0,Mzf=0.0,Ac=0.0,Aa=0.0,Ab=0.0;
+            // forces on the ice: normal Fn, friction Ff, heading coordinates
+            double Fna=0.0,Fnb=0.0,Fnz=0.0,Ffa=0.0,Ffb=0.0,Ffz=0.0,Mz=0.0,Mzf=0.0,Fft=0.0,slip=0.0;
             const double fa=dx*cx+dy*cy, fb=-dy*cx+dx*cy;
 
             auto load = [&](double N, double n1, double n2, double n3, double pa, double pb)
@@ -341,6 +945,8 @@ void fnpf_ice::hull_loads(lexer *p)
                 const double fr = tl>1.0e-10 ? hl.muh*N/tl : 0.0;
                 Fna+=N*n1; Fnb+=N*n2; Fnz+=N*n3;
                 Ffa+=fr*ta; Ffb+=fr*tb; Ffz+=fr*tz;
+                Fft  += fr*tl;
+                slip += fr*tl*tl;
                 Mz  += (pa-fa)*N*n2 - (pb-fb)*N*n1;
                 Mzf += (pa-fa)*fr*tb - (pb-fb)*fr*ta;
             };
@@ -361,58 +967,16 @@ void fnpf_ice::hull_loads(lexer *p)
                 const double sl=sqrt(na[s]*na[s]+tphi*tphi);
                 const double cpsi=na[s]/sl, spsi=tphi/sl;
 
-                if(fl.frozen)
-                {
-                    const double e=MIN(xi2,fl.h/tphi);
-                    if(e<=xi1 || ahead<=0.0)
-                    continue;
-                    const double dA=(e-xi1)*ds, pa=xf[s]-0.5*(e+xi1);
-                    load(p->A398*dA/cpsi,na[s]*spsi,nb[s]*spsi,-cpsi,pa,sb);
-                    Ac+=dA;
-                    Aa+=dA*pa;
-                    Ab+=dA*sb;
-                }
-                else
-                {
                     const double q0=(rhow-fl.rho)*g*fl.h;
                     const double e1=MIN(xi2,xiT), e2=MAX(xi1,xiT);
                     if(e1>xi1)
                     load(q0*(e1-xi1)*ds/cpsi,na[s]*spsi,nb[s]*spsi,-cpsi,xf[s]-0.5*(e1+xi1),sb);
                     if(xi2>e2)
                     load(q0*(xi2-e2)*ds,0.0,0.0,-1.0,xf[s]-0.5*(xi2+e2),sb);
-                }
             }
 
-            if(fl.frozen)
-            {
-                if(Ac<=0.0)
-                continue;
-
-                const double pa=Aa/Ac, pb=Ab/Ac;
-                const double th=wedge_angle(f,hx+dx*pa-dy*pb,hy+dy*pa+dx*pb);
-                const double Pf=Cf*(th/PI)*(th/PI)*fl.sigf*fl.h*fl.h;
-                const double Fv=-(Fnz+Ffz);
-                double fac=1.0;
-
-                if(Fv>=Pf)
-                {
-                fac = Fv>0.0 ? Pf/Fv : 0.0;            // the load does not exceed the bearing capacity
-                fl.frozen=0;
-                ++nbroken;
-                ++nbreak;
-                if(breakout.is_open())
-                breakout<<setprecision(9)<<p->simtime+dt<<" "<<fl.id<<" "<<fl.id<<" 4 "<<Fv<<" "<<Pf<<" "<<fl.area<<" 0"<<endl;
-                }
-
-                const double Ga=fac*(Fna+Ffa), Gb=fac*(Fnb+Ffb);
-                Fbr[0]-=(dx*Ga-dy*Gb)/double(nsb);
-                Fbr[1]-=(dy*Ga+dx*Gb)/double(nsb);
-                continue;
-            }
-
-            // free ice: friction at most brings the piece to the speed of the hull within the step
-            const double Fr=sqrt(Ffa*Ffa+Ffb*Ffb);
-            const double lim = Fr>0.0 ? MIN(1.0, fl.mass*sqrt(ua*ua+ub*ub)/(dt*Fr)) : 0.0;
+            // friction at most stops the sliding of the piece along the hull within the step
+            const double lim = Fft>0.0 ? MIN(1.0, fl.mass*slip/(dt*Fft*Fft)) : 0.0;
             const double Ga=Fna+lim*Ffa, Gb=Fnb+lim*Ffb;
             const double Gx=dx*Ga-dy*Gb, Gy=dy*Ga+dx*Gb;
 
@@ -424,20 +988,8 @@ void fnpf_ice::hull_loads(lexer *p)
             fl.v[1]+=dvy;
             fl.x[0]+=dt*dvx;
             fl.x[1]+=dt*dvy;
+            if(fl.upright==0)                           // small pieces: applied at the centre
             fl.w[2]+=dt*(Mz+lim*Mzf)/fl.Ib[2][2];
-        }
-
-        // pieces that lost all their neighbours are free
-        if(nbroken>0)
-        for(size_t f=0; f<sheetnb.size(); ++f)
-        if(floe[f].type==0 && floe[f].frozen)
-        {
-            bool held=false;
-            for(int o : sheetnb[f])
-            if(o>=0 && floe[o].type==0 && floe[o].frozen)
-            held=true;
-            if(!held)
-            floe[f].frozen=0;
         }
 
         floe[hn].Fc[0] = Fbr[0]+Fsu[0];

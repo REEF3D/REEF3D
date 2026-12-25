@@ -95,13 +95,8 @@ void fnpf_ice::derivative(const fnpf_ice_floe &fl, double *D) const
 
     solve3(I,rhs,&D[10]);
 
-    // level ice: held in the horizontal plane by the sheet
-    if(fl.frozen)
-    {
-    D[0] = D[1] = 0.0;
-    D[7] = D[8] = 0.0;
-    D[12] = 0.0;
-    }
+    if(fl.upright)
+    D[10] = D[11] = 0.0;
 
     // 2D flume: surge, heave, pitch only
     if(is2D)
@@ -172,7 +167,7 @@ void fnpf_ice::position_step(lexer *p, double a, double b)
     {
         fnpf_ice_floe &fl = floe[n];
 
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
 
         derivative(fl,D);
@@ -197,7 +192,7 @@ void fnpf_ice::velocity_step(lexer *p, double a, double b)
     {
         fnpf_ice_floe &fl = floe[n];
 
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
 
         derivative(fl,D);
@@ -246,7 +241,7 @@ void fnpf_ice::rk_stage(lexer *p)
     {
         fnpf_ice_floe &fl = floe[n];
 
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
 
         derivative(fl,D);
@@ -338,8 +333,6 @@ void fnpf_ice::contact(lexer *p)
     }
 
     // a hull with a sloping bow breaks level ice and presses free ice down, it is not part of the planar contact
-    if(sheetnb.empty())
-    sheet_neighbours();
     hull_loads(p);
 
     cmap.clear();

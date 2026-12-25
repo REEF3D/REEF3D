@@ -63,7 +63,7 @@ void fnpf_ice::print_ini(lexer *p)
     if(reefckpt_open(breakout,(pre+"breaking.dat").c_str(),p->I45))
     {
     breakout<<"# ice breaking events: mech 1 flexural (value, limit: stress, strength [Pa]), 2 contact splitting (force, splitting load [N]),"<<endl;
-    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble; 4 level ice in bending at a hull (vertical load, bearing capacity [N])"<<endl;
+    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble; 4 level ice in bending at a hull (vertical load, bearing capacity [N], broken area [m2], number of pieces)"<<endl;
     breakout<<"# t parent_id new_id mech value limit area_parent_piece area_new_piece"<<endl;
     }
     
@@ -149,7 +149,7 @@ void fnpf_ice::print_log(lexer *p)
 
     for(auto &fl : floe)
     {
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
 
         double roll,pitch,yaw;
