@@ -350,34 +350,28 @@ bool fnpf_device::th_dirichlet(lexer *p)
     return solve_x(p,true);
 }
 
-void fnpf_device::th_zones(const slice &Re, const slice &Te, const slice &Rg, const slice &Tg, const slice &Rf, const slice &Tf)
+void fnpf_device::th_zones(double s, bool rk3)
 {
-    // everywhere once, then the columns of the zones
-    if(!th_zon)
-    {
-    slice_to_device(FA_TRE,false,Re);
-    slice_to_device(FA_TTE,true,Te);
-    slice_to_device(FA_TRG,false,Rg);
-    slice_to_device(FA_TTG,true,Tg);
-    slice_to_device(FA_TRF,false,Rf);
-    slice_to_device(FA_TTF,true,Tf);
-    th_zon = true;
-    return;
-    }
+    fnk_host_par H = *H0;
+    int *a = H.a;
 
-    for(int q : zce)
-    {
-    set(FA_TRE,q,Re.V[q]);
-    setd(FA_TTE,q,Te.V[q]);
-    }
+    H.cdt = s;
 
-    for(int q : zcf)
-    {
-    set(FA_TRG,q,Rg.V[q]);
-    setd(FA_TTG,q,Tg.V[q]);
-    set(FA_TRF,q,Rf.V[q]);
-    setd(FA_TTF,q,Tf.V[q]);
-    }
+    H.n = int(nze);
+    H.sv = rk3 ? 2 : (s!=1.0 ? 1 : 0);
+    a[0] = int(offF[FA_ZTE]); a[1] = int(offF[FA_ZWE]); a[2] = int(offI[FI_ZE]); a[3] = int(offF[FA_TRE]); a[4] = int(offF[FA_TTE]);
+    if(nze>0)
+    run(FNK_zmap,H);
+
+    H.n = int(nzf);
+    a[0] = int(offF[FA_ZTF]); a[1] = int(offF[FA_ZWF]); a[2] = int(offI[FI_ZF]); a[3] = int(offF[FA_TRF]); a[4] = int(offF[FA_TTF]);
+    if(nzf>0)
+    run(FNK_zmap,H);
+
+    H.sv = 0;
+    a[3] = int(offF[FA_TRG]); a[4] = int(offF[FA_TTG]);
+    if(nzf>0)
+    run(FNK_zmap,H);
 }
 
 void fnpf_device::th_pred_zones()

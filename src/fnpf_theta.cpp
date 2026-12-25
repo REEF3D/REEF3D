@@ -1283,10 +1283,10 @@ void fnpf_theta::relax_affine(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pfl
 // it does not weaken with the step. a <= -1 with period (the zones, A 303 default -200): the RK3 run has -a steps per
 // period of the wave input, s = dt (-a)/T, independent of the grid (the period: fnpf_wave_period.h; without a
 // wave period N 47 0.1).
-void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period)
+double fnpf_theta::relax_fac(lexer *p, double a, bool period, int &rk3eq)
 {
     double fac = 1.0;
-    int rk3eq = 0;
+    rk3eq = 0;
     if(a>0.0)
     fac = p->dt/a;
     
@@ -1324,7 +1324,15 @@ void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period
     }
     if(period && p->count>=2) said=true;
     }
-    
+
+    return fac;
+}
+
+void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period)
+{
+    int rk3eq = 0;
+    const double fac = relax_fac(p,a,period,rk3eq);
+
     SLICELOOP4
     {
     double r = R(i,j) - T(i,j);

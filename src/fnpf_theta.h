@@ -167,6 +167,7 @@ private:
     void corrector_state(lexer*, fdm_fnpf*, ghostcell*, ioflow*);
     // the relaxation of the zones as f -> R f + T (from f = 0 and f = 1), with the factors r^(dt/A 303)
     void relax_affine(lexer*, fdm_fnpf*, ghostcell*, ioflow*, int, slice&, slice&);
+    double relax_fac(lexer*, double, bool, int&);            // ... its exponent; 1: of the stages of RK3 steps
     void relax_scale(lexer*, double, slice&, slice&, bool);   // the strength per time of a relaxation (A 303, A 333)
     
     // A 306 1 (REEFMG): the Robin rows eliminated into the top Laplace rows, one solve per pass (N 44, or
@@ -239,7 +240,7 @@ private:
     void device_fields(lexer*, fdm_fnpf*, ghostcell*);
     void device_report(lexer*, ghostcell*);
     void device_free();
-    bool dev_eta=true, dev_st=true, dev_fi=true;     // eta and WL, the slices, the potential of this step are on the host
+    bool dev_eta=true, dev_st=true, dev_fi=true;     // eta, the slices, the potential of this step are on the host
     bool dev_done=false;
     long dev_states=0, dev_fulls=0;
     double dev_tstep=0.0, dev_thost=0.0, dev_tpull=0.0;

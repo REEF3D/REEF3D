@@ -135,6 +135,9 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_TA0, FA_TA1,                 // ... the sweeps of precond_adv (fnk_adv, 2 per column),
                 FA_TCR,                         // ... per row the surface Courant number, the change and the size of a
                                                 // pass (2), and the largest Courant number (fnk_adr)
+                FA_TSD,                         // the time step of the cut-off mode (fnk_rate): kx^2, pi/dx of the
+                                                // rows, ky^2, pi/dy of the columns, the table of the discrete
+                                                // Dirichlet-to-Neumann operator, umax and vmax, the cell of every row
                 FA_N};
 
 //  arrays of bytes
@@ -248,9 +251,10 @@ public:
     // ... the consistency solve (Dirichlet with Fifsf of F0, the grid of th_grid)
     bool th_dirichlet(lexer*);
     int last_iterations() const {return last_it;}
-    // ... the zones of the step as affine maps f -> R f + T (fnpf_theta::relax_affine): of eta, of Fifsf of the predicted
-    // state (without A 303) and in the Robin rows
-    void th_zones(const slice &Re,const slice &Te,const slice &Rg,const slice &Tg,const slice &Rf,const slice &Tf);
+    // ... the zones of the step as affine maps f -> R f + T (fnpf_theta::relax_affine) from the targets and weights that
+    // zones() has set (queued): of eta and in the Robin rows with the strength s of A 303 (rk3: of RK3 steps,
+    // fnpf_theta::relax_scale), of Fifsf of the predicted state per step
+    void th_zones(double s,bool rk3);
     // ... the zones of the predicted state (eta, Fifsf), its ghost cells and those of Rs (queued)
     void th_pred_zones();
     // ... precond_adv of the change of N in a corrector pass, where the surface Courant number is above 0.5 (queued);
@@ -259,8 +263,9 @@ public:
     double th_courant() const {return th_cs;}
     // ... the launches so far start on the device
     void flush() {be->flush();}
-    // ... WL of the last fsfdisc
-    void pull_wl(lexer*,fdm_fnpf*);
+    // fnpf_timestep, the rules of the cut-off mode: i, j and WL of the cell with the largest rate of every row
+    // (false: not from the device)
+    bool step_cells(lexer*,std::vector<double>&);
     //  the surface velocities at the end of the step (queued)
     void velocities(lexer*);
 
@@ -374,7 +379,9 @@ private:
     double th_tol=0.0;           // ... the tolerance of the solve of a pass (solve_x), 0: that of the stage solves
     double th_cs=-1.0;           // ... the largest surface Courant number of the last corrector pass (-1: none yet)
     bool th_adv_on=false;        // ... that of the pass under way is computed (th_adv)
-    bool th_zon=false;           // ... the arrays of the zones are filled
+    int nrate=0;                 // entries of the table of fnk_rate (0: the cells of the time step are not on the device)
+    double rlq0=0.0, rdlq=1.0;   // ... its first entry and spacing
+    void rate_ini(lexer*);
     int last_it=0;               // the iterations of the last solve
     void run(int kernel,fnk_host_par &H);
     void columns(fnk_host_par &H);

@@ -43,10 +43,9 @@ Architect: Hans Bihs
 //
 // N 60 1, 2 (step_device): the whole step on the device: the damping of the breaking, the tendencies, the sums of the
 // step (fnk_th), the zones, the Robin problem of every pass (th_robin), precond_adv (fnk_adv), the breaking with its
-// criterion eta > gamma h, w and the surface velocities of the end of the step. The host evaluates the wave targets
-// and the zones as affine maps (relax_affine; they do not depend on the state) while the device does the predictor,
-// and decides on the passes. The state stays on the device: the host takes it when something reads it
-// (fdm_fnpf::state_fill, vel3D_fill, step_max), as with RK3 (fnpf_RK3_device.cpp).
+// criterion eta > gamma h, w and the surface velocities of the end of the step. The host decides on the passes, and
+// evaluates the wave targets where the device cannot (fnpf_device::zones). The state stays on the device: the host
+// takes it when something reads it (fdm_fnpf::state_fill, vel3D_fill, step_max), as with RK3 (fnpf_RK3_device.cpp).
 //
 // N 60 3 (the reference device in double): the Robin problem on the host. The device has eta, Fifsf and the slices of
 // the step and does the damping, the tendencies at t^n and at every corrector state, the sums of the step, fsfdisc of
@@ -123,6 +122,8 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
             pdev->step_max(pp,m);
             return true;
         };
+
+        c->step_cells = [this](lexer *pp, std::vector<double> &cl){ return pdev!=nullptr && pdev->step_cells(pp,cl); };
 
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
 
@@ -479,32 +480,31 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     pdev->th_predict(p,ab0,ab1,theta,beta);
     pdev->flush();
 
-    // ... while the host evaluates the wave targets at t^n+1 and the zones as affine maps. They do not read the state:
-    // the zones that do (B 98 6, B 99 6) are not on the device. The predicted Fifsf takes the zones per step (without
-    // A 303), as fifsf_relax in fnpf_theta::step
+    // the zones: the targets at t^n+1 and the weights (fnpf_device::zones, as with RK3: the wave theory of the generation
+    // zone on the device where it can), then their affine maps (relax_affine) with the strength of A 303. The predicted
+    // Fifsf takes the zones per step (without A 303), as fifsf_relax in fnpf_theta::step
     {
     const double st = p->simtime;
     p->simtime = st + dt;
     pflow->wavegen_precalc_fnpf(p,c,pgc);
     p->simtime = st;
-    }
 
-    relax_affine(p,c,pgc,pflow,0,relRe,relTe);
-    relax_affine(p,c,pgc,pflow,1,relR,relT);
-
-    SLICELOOP4
+    // the ramp of the waves (B 101) is that of t^n, as in relax_affine
+    if(!pdev->zones(p,pgc,pflow))
     {
-    pxe(i,j) = 1.0;
-    pxf(i,j) = 0.0;
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"): "<<pdev->failure()<<" (step "<<p->count<<") !!!"<<endl;
+    pgc->final(true);
+    exit(1);
     }
 
-    pflow->fifsf_relax(p,pgc,pxe);
-    pflow->fifsf_relax(p,pgc,pxf);
+    const std::string wn = pdev->wave_note();
+    if(!wn.empty())
+    cout<<"FNPF on a device: "<<wn<<endl;
 
-    SLICELOOP4
-    pxe(i,j) -= pxf(i,j);
-
-    pdev->th_zones(relRe,relTe,pxe,pxf,relR,relT);
+    int rk3eq = 0;
+    const double fac = relax_fac(p,p->A303,true,rk3eq);
+    pdev->th_zones(fac,rk3eq==1);
+    }
 
     const double t1 = pgc->timer();
     dev_thost += t1-t0;
@@ -646,7 +646,7 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
 
     cout<<"FNPF device: "<<stepsum<<" steps on "<<pdev->name()<<", "<<setprecision(4)<<double(pdev->launches())/n<<" launches and "
         <<double(pdev->syncs())/n<<" waits per step, "<<1000.0*dev_tstep/n<<" ms per step ("<<1000.0*solvetime/n<<" ms the passes, "
-        <<1000.0*dev_thost/n<<" ms the wave targets and zones on the host, "<<1000.0*pdev->wait_time()/n
+        <<1000.0*dev_thost/n<<" ms the wave targets and zones, "<<1000.0*pdev->wait_time()/n
         <<" ms waiting for the device), "<<1000.0*dev_tpull/n<<" ms for the fields ("<<dev_states<<" times the slices of the state, "
         <<dev_fulls<<" times the potential), device busy "<<pdev->busy_time()<<" s"<<endl;
     cout<<"FNPF device: "<<pdev->solve_info()<<endl;
@@ -657,7 +657,7 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     }
 }
 
-// N 60 1, 2: the state of the device on the host: level 1 eta and WL (the gauges, the time step), 2 the slices of the
+// N 60 1, 2: the state of the device on the host: level 1 eta (the gauges), 2 the slices of the
 // state, sigma and the ghost cells as the CPU step leaves them (fnpf_RK3::device_state)
 void fnpf_theta::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
 {
@@ -670,7 +670,6 @@ void fnpf_theta::device_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, int level)
     if(level<2)
     {
     pdev->pull_eta(c);
-    pdev->pull_wl(p,c);
     dev_eta = true;
     dev_tpull += pgc->timer()-t0;
     return;

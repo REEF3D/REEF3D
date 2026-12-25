@@ -207,6 +207,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             pdev->step_max(pp,m);
             return true;
         };
+        c->step_cells = [this](lexer *pp, std::vector<double> &cl){ return pdev!=nullptr && !dev_off && pdev->step_cells(pp,cl); };
 
         // the potential for whoever asks for the 3D velocities
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
@@ -249,6 +250,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     dev_off = true;
     c->state_fill = nullptr;
     c->step_max = nullptr;
+    c->step_cells = nullptr;
     return false;
     }
 

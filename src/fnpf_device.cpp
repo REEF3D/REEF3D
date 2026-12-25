@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"reefmg_device.h"
 #include"ddweno_f_nug.h"
 #include"fnpf_sz_weights.h"
+#include"fnpf_timestep.h"
 #include"fnpf_sigma_col.h"
 #include<unistd.h>
 #include<cstdint>
@@ -1611,6 +1612,11 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_TCR] = (th && l0b) ? 3L*nx+1 : 0;
     cvis = (brk && !hbrk && p->A343>=1 && p->A358==1 && p->A346>0.0);
     len[FA_VC] = cvis ? NS : 0;
+
+    // the time step of the cut-off mode: RK3 with N 48 2, A 310 5 with the step on the device. Not with the moving
+    // coastline and with resolved bodies
+    nrate = ((th ? l0b : fnpf_timestep::rule(p)==2) && p->A343!=2 && p->X10==0) ? fnpf_timestep::dtn_table(p,nullptr,rlq0,rdlq) : 0;
+    len[FA_TSD] = nrate>0 ? 3L*nx+2L*ny+nrate+2 : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
@@ -1973,6 +1979,20 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     H0->npt = npt;
     for(int m=0; m<npt; ++m)
     set(FA_SZW,m,wz[m]);
+    }
+
+    // the time step of the cut-off mode; A 310 5: the maps of the zones are 1 and 0 outside
+    rate_ini(p);
+
+    if(th && l0b)
+    for(long q=0; q<NS; ++q)
+    {
+    set(FA_TRE,q,1.0);
+    set(FA_TRF,q,1.0);
+    set(FA_TRG,q,1.0);
+    setd(FA_TTE,q,0.0);
+    setd(FA_TTF,q,0.0);
+    setd(FA_TTG,q,0.0);
     }
 
     // the depth and its slopes, the walls, the horizontal couplings of the columns
@@ -3126,6 +3146,81 @@ void fnpf_device::velocities(lexer *p)
     H.n = H.knox;
     a[0] = int(offF[FA_US]); a[1] = int(offF[FA_VS]); a[2] = int(offF[FA_WS]); a[3] = int(offF[FA_VM]);
     run(FNK_vrow,H);
+
+    // the cells of the time step of the cut-off mode
+    if(nrate>0)
+    {
+    const int nx = H0->knox, ny = H0->knoy, o = int(offF[FA_TSD]);
+
+    fnk_host_par R = *H0;
+    int *b = R.a;
+    b[0] = int(offF[FA_VM]);
+    b[1] = o; b[2] = o+nx; b[3] = o+2*nx; b[4] = o+2*nx+ny; b[5] = o+2*nx+2*ny; b[6] = nrate;
+    b[7] = o+2*nx+2*ny+nrate; b[8] = b[7]+2; b[9] = int(offF[FA_WL]);
+    b[10] = p->j_dir==1 ? 0 : MAX(0,5-p->origin_i);
+    R.g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
+    R.svw[0] = rlq0; R.svw[1] = rdlq;
+
+    R.sv = 1; R.n = 1;
+    run(FNK_rate,R);
+
+    R.sv = 2; R.n = nx;
+    run(FNK_rate,R);
+    }
+}
+
+// the tables of fnk_rate: the symbols of the horizontal Laplacian at the cut-off mode, the discrete operator
+void fnpf_device::rate_ini(lexer *p)
+{
+    if(nrate<=0)
+    return;
+
+    const long nx = H0->knox, ny = H0->knoy;
+    std::vector<double> t;
+    fnpf_timestep::dtn_table(p,&t,rlq0,rdlq);
+
+    for(int i=0; i<nx; ++i)
+    {
+    set(FA_TSD,i,fnpf_timestep::symbol_x(p,i));
+    set(FA_TSD,nx+i,PI/p->DXN[i+p->marge]);
+    }
+
+    const bool ydir = (p->j_dir==1 && p->knoy>1);
+
+    for(int j=0; j<ny; ++j)
+    {
+    set(FA_TSD,2*nx+j,fnpf_timestep::symbol_y(p,j));
+    set(FA_TSD,2*nx+ny+j,ydir ? PI/p->DYN[j+p->marge] : 0.0);
+    }
+
+    for(int n=0; n<nrate; ++n)
+    set(FA_TSD,2*nx+2*ny+n,t[n]);
+
+    for(int i=0; i<nx; ++i)
+    set(FA_TSD,2*nx+2*ny+nrate+2+i,-1.0);
+}
+
+bool fnpf_device::step_cells(lexer *p, std::vector<double> &cl)
+{
+    if(nrate<=0)
+    return false;
+
+    const long nx = H0->knox, ny = H0->knoy;
+    cl.clear();
+
+    for(int i=0; i<nx; ++i)
+    {
+        const int j = int(val(FA_TSD,2*nx+2*ny+nrate+2+i));
+
+        if(j<0)
+        continue;
+
+        cl.push_back(double(i));
+        cl.push_back(double(j));
+        cl.push_back(val(FA_WL,IJ));
+    }
+
+    return !cl.empty();
 }
 
 // fnpf_timestep::start: the largest surface velocities (in a 2D run without the first five columns), the viscosity
@@ -3503,14 +3598,6 @@ void fnpf_device::slice_to_device(int a, bool df, const slice &f)
     setd(a,q,f.V[q]);
     else
     set(a,q,f.V[q]);
-}
-
-void fnpf_device::pull_wl(lexer *p, fdm_fnpf *c)
-{
-    int i,j;
-
-    SLICELOOP4
-    c->WL(i,j) = val(FA_WL,IJ);
 }
 
 void fnpf_device::pull_eta(fdm_fnpf *c)

@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //      (N 60 3), which agrees with the CPU step to round-off.
 //
 //  The text stays inside the common subset of C++ and MSL: int, sfr, fnk_u8,
-//  structs, no long, no double, no library calls but fnk_fma, fnk_exp and fnk_sqrt, no
+//  structs, no long, no double, no library calls but fnk_fma, fnk_exp, fnk_log and fnk_sqrt, no
 //  preprocessor directives.  A constant that is not exact in single
 //  precision comes in the parameters.
 //
@@ -95,11 +95,13 @@ Architect: Hans Bihs
     namespace fnk32 { typedef float sfr; typedef unsigned char fnk_u8;       \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
                       FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
+                      FNK_INL sfr fnk_log(sfr a){return std::log(a);}        \
                       FNK_INL sfr fnk_sqrt(sfr a){return std::sqrt(a);}      \
                       __VA_ARGS__ }                                          \
     namespace fnk64 { typedef double sfr; typedef unsigned char fnk_u8;      \
                       FNK_INL sfr fnk_fma(sfr a, sfr b, sfr c){return std::fma(a,b,c);} \
                       FNK_INL sfr fnk_exp(sfr a){return std::exp(a);}        \
+                      FNK_INL sfr fnk_log(sfr a){return std::log(a);}        \
                       FNK_INL sfr fnk_sqrt(sfr a){return std::sqrt(a);}      \
                       __VA_ARGS__ }
 
@@ -1910,6 +1912,110 @@ FNK_INL void fnk_adv(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     F[P.a[5]+2*q+1] = rf;
 }
 
+//  A 310 5, the zones of the step as the affine map f -> R f + T of the columns (fnpf_theta::relax_affine) from the
+//  targets and the weights w = 1 - A of the zone columns (f -> f + w (target - f)): R = 1 - v, T = v target. sv 0: v = w
+//  (the zones per step); 1: the strength of A 303, v = 1 - (1 - w)^s; 2: v = 1 - F(1 - w)^s with the three stages of a
+//  step of RK3, F(r) = r (1/3 + 2/3 r (3/4 + r/4)) = 1 - w (11/6 - w + w^2/6) (fnpf_theta::relax_scale); s: cdt
+//  list: a: [0] the targets (double-float), [1] the weights, [3] R (out), [4] T (double-float, out); I: [2] the cells
+FNK_INL void fnk_zmap(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    const int q = I[P.a[2]+g];
+    const sfr w = F[P.a[1]+g];
+    sfr v = w;
+
+    if(P.sv>0 && w>0.0f && w<1.0f)
+    {
+        const sfr G = P.sv==2 ? w*(11.0f/6.0f - w + w*w/6.0f) : w;
+
+        //  log(1 - G) and exp(x) - 1 without the loss of the small values
+        const sfr l = G<0.03f ? -G*(1.0f + G*(0.5f + G*(1.0f/3.0f + G*(0.25f + G*(0.2f + G/6.0f))))) : fnk_log(1.0f - G);
+        const sfr x = P.cdt*l;
+
+        v = x>-0.1f ? -x*(1.0f + x*(0.5f + x*(1.0f/6.0f + x*(1.0f/24.0f + x*(1.0f/120.0f + x/720.0f))))) : 1.0f - fnk_exp(x);
+    }
+
+    const fnk_df t = fnk_ld(F+P.a[0],g);
+
+    F[P.a[3]+q] = 1.0f - v;
+    fnk_st(F+P.a[4],q,fnk_df_add(fnk_two_prod(v,t.h),fnk_dfv(v*t.l,0.0f)));
+}
+
+//  the time step of the cut-off mode (fnpf_timestep, rules 2 and 3): the cell of every row with the largest rate
+//  sqrt(g gq(k h)/h) + pi umax/dx + pi vmax/dy; the host evaluates its formula in these cells only
+//  a: [0] the largest |Us|, |Vs|, |Ws| of the rows (fnk_vrow), [1] kx^2, [2] pi/dx of the rows, [3] ky^2, [4] pi/dy of
+//  the columns, [5] the table gq over log10(k h) with [6] entries, [7] umax, vmax, [8] out: j of the cell (-1: none),
+//  [9] WL, [10] the first row that counts for umax, vmax; svw: the first entry of the table, its spacing
+//  sv 1: one work item, umax and vmax of the rows; 2: a row
+FNK_INL void fnk_rate(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
+{
+    if(P.sv==1)
+    {
+        sfr um = 0.0f, vm = 0.0f;
+
+        for(int i=P.a[10]; i<P.knox; ++i)
+        {
+            if(F[P.a[0]+3*i]>um)
+            um = F[P.a[0]+3*i];
+
+            if(F[P.a[0]+3*i+1]>vm)
+            vm = F[P.a[0]+3*i+1];
+        }
+
+        F[P.a[7]] = um;
+        F[P.a[7]+1] = vm;
+        return;
+    }
+
+    const int nt = P.a[6];
+    const device sfr *T = F + P.a[5];
+    const sfr ux = F[P.a[7]]*F[P.a[2]+g];
+    const sfr kx = F[P.a[1]+g];
+    sfr rm = -1.0f;
+    int jm = -1;
+
+    for(int j=0; j<P.knoy; ++j)
+    {
+        const int q = fnk_s(P,g,j);
+
+        if((fnk_wdb(P,B,q)&1)==0)
+        continue;
+
+        sfr h = F[P.a[9]+q];
+
+        if(h<1.0e-10f)
+        h = 1.0e-10f;
+
+        const sfr kh = fnk_sqrt(kx + F[P.a[3]+j])*h;
+        const sfr r = (fnk_log(kh)*0.43429448f - P.svw0)/P.svw1;
+        sfr gq;
+
+        if(r<=0.0f)
+        gq = T[0]*fnk_exp(2.0f*2.30258509f*r*P.svw1);
+        else
+        if(r>=sfr(nt-1))
+        gq = T[nt-1]*fnk_exp(2.30258509f*(r-sfr(nt-1))*P.svw1);
+        else
+        {
+        const int n = int(r)<nt-2 ? int(r) : nt-2;
+        const sfr d = r - sfr(n);
+        gq = (1.0f-d)*T[n] + d*T[n+1];
+        }
+
+        if(gq<0.0f)
+        gq = 0.0f;
+
+        const sfr ra = fnk_sqrt(P.g*gq/h) + ux + F[P.a[7]+1]*F[P.a[4]+j];
+
+        if(ra>rm)
+        {
+        rm = ra;
+        jm = j;
+        }
+    }
+
+    F[P.a[8]+g] = sfr(jm);
+}
+
 //  ------------------------------------------------------ breaking (A 350 1)
 //  fnpf_breaking::breaking_baquet_wd and fnpf_fsfbc::damping. The flags are kept as numbers (0, 1, 2, 10, 20).
 
@@ -2364,7 +2470,7 @@ FNK_INL void fnk_damp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
     X(tend,2) X(rk,2) X(relax,1) X(ghostd,1) X(disc,2) X(col,2) X(bedg,2) X(rhs,2) X(sv,2) X(fz,2) X(vels,2) X(wave,1) \
     X(copyd,2) X(copya,1) X(ghosts,1) X(brk1,2) X(brk2,2) X(vb,2) X(brow,1) X(damp,2) X(vrow,1) X(wdc,1) \
     X(cmul,2) X(wd1,2) X(wd2,2) X(dryx,1) X(psid,2) X(bsum,1) X(th,2) X(rob,2) X(unp,2) \
-    X(adr,1) X(adv,2)
+    X(adr,1) X(adv,2) X(zmap,1) X(rate,1)
 
 enum fnk_kernel {
 #define FNK_ENUM(name,kind) FNK_##name,
@@ -2397,7 +2503,7 @@ template<class PAR,class REAL> void fnk_par_from(PAR &Q,const fnk_host_par &H)
 //  the work items of a launch
 inline long fnk_items(int kernel,const fnk_host_par &H)
 {
-    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx || kernel==FNK_bsum || kernel==FNK_adr)
+    if(kernel==FNK_relax || kernel==FNK_ghostd || kernel==FNK_wave || kernel==FNK_copya || kernel==FNK_ghosts || kernel==FNK_brow || kernel==FNK_vrow || kernel==FNK_wdc || kernel==FNK_dryx || kernel==FNK_bsum || kernel==FNK_adr || kernel==FNK_zmap || kernel==FNK_rate)
     return H.n;
 
     return long(H.ni)*H.nj;
@@ -2441,6 +2547,8 @@ inline void fnk_run(int kernel,const fnk_par &P,sfr *F,fnk_u8 *B,int *I,long g0,
     case FNK_rob:     for(long g=g0;g<g1;++g) fnk_rob(P,int(g),F,B,I); break; \
     case FNK_unp:     for(long g=g0;g<g1;++g) fnk_unp(P,int(g),F,B,I); break; \
     case FNK_adr:     for(long g=g0;g<g1;++g) fnk_adr(P,int(g),F,B,I); break; \
+    case FNK_zmap:     for(long g=g0;g<g1;++g) fnk_zmap(P,int(g),F,B,I); break; \
+    case FNK_rate:     for(long g=g0;g<g1;++g) fnk_rate(P,int(g),F,B,I); break; \
     case FNK_adv:     for(long g=g0;g<g1;++g) fnk_adv(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \

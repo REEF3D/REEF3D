@@ -320,6 +320,51 @@ double fnpf_timestep::dtn_lookup(double q)
     return (1.0-r)*tab_g[n] + r*tab_g[n+1];
 }
 
+// the step of a cell: the cut-off mode of the local grid in the local water depth, Doppler shift by the surface velocity
+double fnpf_timestep::cutoff_step(lexer *p, double wl)
+{
+    const int ydir = (p->j_dir==1 && p->knoy>1) ? 1 : 0;
+    const double rate = omega_discrete(p,symbol_x(p,i)+symbol_y(p,j),wl) + PI*p->umax/p->DXN[IP] + (ydir==1 ? PI*p->vmax/p->DYN[JP] : 0.0);
+
+    return rk_limit(p)/(rate+1.0e-20);
+}
+
+double fnpf_timestep::symbol_x(lexer *p, int i)
+{
+    // A 320 2: the fourth-order horizontal stencil has 4/3 of the cds2 symbol at the cut-off mode
+    const double o4 = (p->A320==2 && p->A310!=5 && p->X10==0 && p->G1==0 && p->amr_patch==0) ? 4.0/3.0 : 1.0;
+
+    const int m = i + p->marge;
+
+    return o4*(2.0/p->DXP[m] + 2.0/p->DXP[m-1])/p->DXN[m];
+}
+
+double fnpf_timestep::symbol_y(lexer *p, int j)
+{
+    if(p->j_dir!=1 || p->knoy<=1)
+    return 0.0;
+
+    const double o4 = (p->A320==2 && p->A310!=5 && p->X10==0 && p->G1==0 && p->amr_patch==0) ? 4.0/3.0 : 1.0;
+
+    const int m = j + p->marge;
+
+    return o4*(2.0/p->DYP[m] + 2.0/p->DYP[m-1])/p->DYN[m];
+}
+
+int fnpf_timestep::dtn_table(lexer *p, std::vector<double> *t, double &lq0, double &dlq)
+{
+    if(dtn_ok==0)
+    dtn_table_ini(p);
+
+    lq0 = tab_lqmin;
+    dlq = tab_dlq;
+
+    if(t!=nullptr)
+    *t = tab_g;
+
+    return int(tab_g.size());
+}
+
 void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
 {
     double depthmax=0.0;
@@ -340,11 +385,10 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
 
     // a device holds the state (N 60): the maxima of the step from it, or the slices of the state for the loops below
     double dm[4] = {0.0,0.0,0.0,0.0};
-    const bool dev = ((rule(p)==1 || p->A310==5) && c->step_max && c->step_max(p,dm));
-
-    // ... the rules of the cut-off mode take the local water depth WL (level 1: eta and WL of A 310 5)
-    if(dev && rule(p)>=2 && c->state_fill)
-    c->state_fill(p,pgc,1);
+    // ... for the rules of the cut-off mode with the cell of every row that decides
+    std::vector<double> cl;
+    const bool cells = (rule(p)>=2 && c->step_cells && c->step_cells(p,cl));
+    const bool dev = ((rule(p)==1 || cells) && c->step_max && c->step_max(p,dm));
 
     if(!dev && c->state_fill)
     c->state_fill(p,pgc,2);
@@ -388,6 +432,16 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     }
 	
     cu=cv=cw=1.0e10;
+
+    if(dev && cells)
+    for(size_t n=0;n+2<cl.size();n+=3)
+    {
+    i = int(cl[n]);
+    j = int(cl[n+1]);
+
+    if(p->wet[IJ]==1)
+    cu = MIN(cu, cutoff_step(p,cl[n+2]));
+    }
     
     
     
@@ -396,6 +450,7 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
 	cout<<"viscmax: "<<p->viscmax<<endl;
     
 
+    if(!(dev && cells))
     SLICELOOP4
     {
     if(p->j_dir==1 && p->knoy>1)
@@ -410,15 +465,7 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
     if(p->wet[IJ]==0)
     continue;
     
-    const int ydir = (p->j_dir==1 && p->knoy>1) ? 1 : 0;
-    // A 320 2: the fourth-order horizontal stencil has 4/3 of the cds2 symbol at the cut-off mode
-    const double o4 = (p->A320==2 && p->A310!=5 && p->X10==0 && p->G1==0 && p->amr_patch==0) ? 4.0/3.0 : 1.0;
-    const double kx2 = o4*(2.0/p->DXP[IP] + 2.0/p->DXP[IM1])/p->DXN[IP];
-    const double ky2 = ydir==1 ? o4*(2.0/p->DYP[JP] + 2.0/p->DYP[JM1])/p->DYN[JP] : 0.0;
-    
-    const double rate = omega_discrete(p,kx2+ky2,c->WL(i,j)) + PI*p->umax/p->DXN[IP] + (ydir==1 ? PI*p->vmax/p->DYN[JP] : 0.0);
-    
-    cu = MIN(cu, rk_limit(p)/(rate+1.0e-20));
+    cu = MIN(cu, cutoff_step(p,c->WL(i,j)));
     continue;
     }
     

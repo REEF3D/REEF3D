@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"matrix_diag.h"
 #include"matrix2D.h"
 #include<functional>
+#include<vector>
 
 class lexer;
 class ghostcell;
@@ -115,7 +116,9 @@ public:
     // state_fill(p,pgc,1) eta, (p,pgc,2) the slices of the state with sigma as the CPU step leaves them;
     // step_max: umax, vmax, wmax, viscmax of the step for the time step (false: not from a device)
     std::function<void(lexer*,ghostcell*,int)> state_fill;
+    // step_cells: i, j, WL of the cells that decide on the step of the cut-off mode (false: not from a device)
     std::function<bool(lexer*,double*)> step_max;
+    std::function<bool(lexer*,std::vector<double>&)> step_cells;
 
     // while a device holds the state: the slices, the potential and the 3D velocities only in the columns around
     // the points of the point outputs (P 65, P 85, P 88, P 140); false when it cannot (the printer then fills all).
