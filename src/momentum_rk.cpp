@@ -2103,6 +2103,10 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         }
     }
 
+    // the velocities of the device are no longer those of the host
+    if(psingle!=nullptr || ppic!=nullptr)
+    idiff2_FS_device::mirror_end();
+
     // PIC single phase (F 81 1): the faces in the air from the water
     if(ppic!=nullptr && ppic->singlephase())
     ppic->air_velocity(p,a,pgc,u,v,w);

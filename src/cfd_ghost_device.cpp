@@ -46,9 +46,9 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
 
     const long ncell = long(p->imax)*p->jmax*p->kmax;
     const long si = long(p->jmax)*p->kmax, sj = p->kmax;
-    int **gcb = (c==0) ? p->gcb1 : ((c==1) ? p->gcb2 : p->gcb3);
-    double *gcd = (c==0) ? p->gcd1 : ((c==1) ? p->gcd2 : p->gcd3);
-    const int count = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
+    int **gcb = (c==0) ? p->gcb1 : ((c==1) ? p->gcb2 : (c==2 ? p->gcb3 : p->gcb4));
+    double *gcd = (c==0) ? p->gcd1 : ((c==1) ? p->gcd2 : (c==2 ? p->gcd3 : p->gcd4));
+    const int count = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : (c==2 ? p->gcb3_count : p->gcb4_count));
 
     struct face {long q; long s; int mask; std::array<double,9> w;};
     std::vector<face> f;
@@ -65,13 +65,14 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
         continue;
 
         const int bc = gcb[m][4];
-        const int lab = (c==0) ? pgc->gceval1(p,gcv,bc,cs) : ((c==1) ? pgc->gceval2(p,gcv,bc,cs) : pgc->gceval3(p,gcv,bc,cs));
+        const int lab = (c==0) ? pgc->gceval1(p,gcv,bc,cs) : ((c==1) ? pgc->gceval2(p,gcv,bc,cs)
+                                  : (c==2 ? pgc->gceval3(p,gcv,bc,cs) : pgc->gceval4(p,gcv,bc,cs)));
 
         if(lab==0)
         continue;
 
-        // the walls and zero gradients: ghostcell::gcdistro1
-        if(lab!=1 && lab!=2 && lab!=4 && lab!=5)
+        // the walls and zero gradients: ghostcell::gcdistro1, gcdistro4
+        if((c<3 && lab!=1 && lab!=2 && lab!=4 && lab!=5) || (c==3 && lab!=3 && lab!=4 && lab!=5))
         return false;
 
         const long q = (long(gcb[m][0])-p->imin)*si + (long(gcb[m][1])-p->jmin)*sj + gcb[m][2]-p->kmin;
@@ -100,6 +101,9 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
             pgc->gcdistro2(p,x,gcb[m][0],gcb[m][1],gcb[m][2],gcb[m][5],gcd[m],gcv,bc,cs);
             if(c==2)
             pgc->gcdistro3(p,x,gcb[m][0],gcb[m][1],gcb[m][2],gcb[m][5],gcd[m],gcv,bc,cs);
+
+            if(c==3)
+            pgc->gcdistro4(p,x,gcb[m][0],gcb[m][1],gcb[m][2],gcb[m][5],gcd[m],gcv,bc,cs);
 
             for(int g=1; g<=3; ++g)
             {
@@ -190,6 +194,7 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
     if(c==0) pgc->start1(p,y,gcv);
     if(c==1) pgc->start2(p,y,gcv);
     if(c==2) pgc->start3(p,y,gcv);
+    if(c==3) pgc->start4(p,y,gcv);
 
     p->Y40 = y40;
 

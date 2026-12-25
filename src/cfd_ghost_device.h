@@ -31,7 +31,7 @@ class ghostcell;
 
 // Lists of boundary faces for the kernels cfk_gface and cfk_gwall (N 60, one rank).
 //
-// The ghost cells of a velocity component (ghostcell::start1, 2, 3 with one gcv) are a linear map of the cells
+// The ghost cells of a velocity component (c 0, 1, 2: ghostcell::start1, 2, 3 with one gcv) or of the level set (c 3: start4) are a linear map of the cells
 // next to the face: up to three ghost cells beyond the face from up to three cells before it. The map is taken
 // from the routine of the host: every face of gcb1, 2, 3 is probed with unit values in its cells, in the order of
 // the host, so that a ghost cell that two faces set takes the value of the second one here too. The whole map

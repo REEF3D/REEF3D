@@ -88,6 +88,12 @@ public:
     static void explicit_flush();
     bool explicit_held(int c) const {return dheld[c]!=nullptr;}
 
+    // Velocities flush() brought to the host with their ghost cells are on the device still, until the next solve:
+    // for the kernels of the same step that read them (level set, explicit diffusion), at from the start of the
+    // device r of the rank. The ghost cells no kernel sets are sent. mirror_end(): the host changed them
+    static bool mirror(lexer*, const double *u, const double *v, const double *w, cfd_device *r, long at[3]);
+    static void mirror_end() {mholder = nullptr;}
+
     // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
@@ -257,6 +263,10 @@ private:
     double dweight[3] = {1.0,1.0,1.0};
     long dgen[3] = {-1,-1,-1};
     bool dkeep = false;
+    inline static idiff2_FS_device *mholder = nullptr;
+    bool mrest = false;
+    long moff[3] = {-1,-1,-1}, mcount = -1;
+    double *mfld[3] = {nullptr,nullptr,nullptr};
     inline static idiff2_FS_device *dholder = nullptr;
     bool fzero = false;                            // the array of F holds zeros
 

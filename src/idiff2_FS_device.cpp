@@ -195,11 +195,18 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
 
     refresh(p,c);
 
+    // the velocities where the last solve left them, if the kernel writes elsewhere
+    long at[3] = {0,0,0};
+    const bool there = dkeep && mirror(p,u.V,v.V,w.V,dev->root(),at) && dev->view_base()+oRS<long(INT_MAX);
+
     if(c==0 || !appsent || sU!=u.V || sV!=v.V || sW!=w.V)
+    {
+    if(!there)
     {
     dev->put(oU,u.V,ncell);
     dev->put(oV,v.V,ncell);
     dev->put(oW,w.V,ncell);
+    }
     dev->put(oVI,a->visc.V,ncell);
     dev->put(oED,a->eddyv.V,ncell);
     sU = u.V; sV = v.V; sW = w.V;
@@ -224,9 +231,22 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     H.dapp=1;
     H.rdt=0.0;
 
+    if(there)
+    {
+    // on the device of the rank, all arrays from its start
+    const int b = int(dev->view_base());
+
+    for(int *e : {&H.aVI, &H.aED, &H.aX0, &H.aOUT, &H.aN0, &H.aN1, &H.aN2, &H.aP0, &H.aP1, &H.aP2, &H.aYO})
+    *e += b;
+
+    H.aU=int(at[0]); H.aV=int(at[1]); H.aW=int(at[2]);
+    H.aXI=int(at[c]);
+    H.bM+=int(dev->view_bytes());
+    }
+
     lap(aput);
 
-    dev->launch(CFK_djac,H);
+    (there ? dev->root() : dev)->launch(CFK_djac,H);
 
     std::string err;
     bool ok = dkeep ? true : dev->sync(err);
@@ -817,6 +837,19 @@ bool idiff2_FS_device::flush()
     hpgc->dgcpol(hp,*hfp[2],hp->dgc3,hp->dgc3_count);
     }
 
+    if(all)
+    {
+        for(int c=0; c<3; ++c)
+        {
+        moff[c] = hoff[c];
+        mfld[c] = hfld[c];
+        }
+
+        mcount = hp->count;
+        mholder = this;
+        mrest = true;
+    }
+
     held_done();
 
     return all;
@@ -845,6 +878,8 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     double tput=0.0, trun=0.0, tgc=0.0, tget=0.0, twait=0.0;
     double t0 = tm ? cfd_device_clock::now() : 0.0;
     auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
+
+    mholder = nullptr;
 
     // a solution of this component still held: to its field first
     if(hoff[c]>=0)
@@ -1273,5 +1308,27 @@ bool idiff2_FS_device::walls_set(int c, long key, cfd_wall_list &L)
 
     wpass[c] = L.pass;
     wok[c] = true;
+    return true;
+}
+
+bool idiff2_FS_device::mirror(lexer *p, const double *u, const double *v, const double *w, cfd_device *r, long at[3])
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_MIRROR"); return !(e!=nullptr && e[0]=='0');}();
+    idiff2_FS_device *d = mholder;
+
+    if(!on || d==nullptr || d->mcount!=p->count || d->mfld[0]!=u || d->mfld[1]!=v || d->mfld[2]!=w || d->dev==nullptr
+       || d->dev->root()!=r || d->dev->view_base()+d->oRS>=long(INT_MAX))
+    return false;
+
+    for(int c=0; c<3; ++c)
+    {
+        // once per flush: the edges the host set after it
+        if(d->mrest)
+        d->dev->put_list(d->moff[c],d->rest[c].data(),long(d->rest[c].size()),d->mfld[c]);
+
+        at[c] = d->dev->view_base()+d->moff[c];
+    }
+
+    d->mrest = false;
     return true;
 }
