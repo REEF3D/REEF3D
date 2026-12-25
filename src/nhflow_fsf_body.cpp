@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_fsf_body.h"
+#include"nhflow_bodyflux.h"
 #include"reefckpt.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -53,6 +54,7 @@ Author: Hans Bihs
 //               never changed), 1 for a top cell half a forcing width inside. The ramp keeps the level continuous
 //               when the hull moves across a column. The columns with 0 < Hb < 1 are the transition columns
 //               at the waterline of the hull: their change is the upper bound of the change of real water.
+//               X 15 11: no transition columns, Hb = 1 where the top cell is all body, else 0.
 //   solve       SOR over the list of footprint columns, warm started (columns entering the footprint start
 //               from their current level), finite volume Laplacian (non-uniform grids), the SOR factor from
 //               the footprint size. Without a footprint on more than one rank the sweeps run without
@@ -173,15 +175,23 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
 
             // ramp over half the forcing width: the first column inside the hull is (nearly) fully treated,
             // also where the top cell centre is less than a forcing width above the keel
-            // X 15 11: a column belongs to the body where the centre of its top cell is inside the hull, fully from
-            // half a cell inside (the top cell is all body: no water in the column above the hull)
+            // X 15 11: only the columns whose top cell is all body (from half a cell inside the hull, or a closed link).
+            // A column that the hull covers in part has water at its surface, with the level of the continuity over its
+            // open part (nhflow_bodyflux::level_rate): no ramp, which took water from the weather side of the hull and
+            // gave it back all around it (through a wall down to the bed 23 % of the wave height got to the lee side)
+            const bool x11 = p->X15==11;
             // the cell size along the normal of the hull side: with the mean of DXN and DYN the columns along the sides
             // of a long ship on cells of dx >> dy, inside the hull with their whole width, were ramp columns
-            const double dr = p->X15==11 ? 0.5*normal_width(p,phitop) : 0.5*psi;
+            const double dr = x11 ? 0.5*normal_width(p,phitop) : 0.5*psi;
             const double phi = -phitop(i,j);
+            
+            k = p->knoz-1;
 
-            if(phi >= dr)
+            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && d->MBZ[IJK]<=nhflow_bodyflux::bopen))
             Hb(i,j) = 1.0;
+            
+            else if(x11)
+            continue;
 
             else if(phi > 0.0)
             {
@@ -235,7 +245,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         dVcore += (e1 - e0)*dA;
 
         else
-        dVe += (e1 - e0)*dA*(p->X15==11 ? 1.0 - Hb(i,j) : 1.0);    // X 15 11: the part of the column top that is water
+        dVe += (e1 - e0)*dA;
 
         set_level(p,d,WL,e1,alpha);
     }

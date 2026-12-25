@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"nhflow_fsf_f.h"
 #include"lexer.h"
 #include"nhflow_curv.h"
+#include"nhflow_bodyflux.h"
 #include"fdm_nhf.h"
 #include"seastate_nhflow.h"
 #include"nhflow_lock.h"
@@ -53,6 +54,7 @@ void nhflow_fsf_f::rk3_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     {
     k = p->knoz-1;
     K(i,j) /= PORSURFNH;
+    K(i,j) = nhflow_bodyflux::level_rate(p,d,IJK,K(i,j));    // X 15 11: over the open part of the column
     }
     
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
@@ -109,6 +111,7 @@ void nhflow_fsf_f::rk3_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     {
     k = p->knoz-1;
     K(i,j) /= PORSURFNH;
+    K(i,j) = nhflow_bodyflux::level_rate(p,d,IJK,K(i,j));    // X 15 11: over the open part of the column
     }
     
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
@@ -162,6 +165,7 @@ void nhflow_fsf_f::rk3_step3(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     {
     k = p->knoz-1;
     K(i,j) /= PORSURFNH;
+    K(i,j) = nhflow_bodyflux::level_rate(p,d,IJK,K(i,j));    // X 15 11: over the open part of the column
     }
     
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)

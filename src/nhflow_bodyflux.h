@@ -51,6 +51,17 @@ Architect: Hans Bihs
 // alone, about -g eta there, the correction was a flux up the slope of the short waves, over the whole depth: negative
 // damping that grows with the depth and with dt. Beside a ship in a lock chamber the waves of the grid scale grew: from
 // about 25 m of water (forces of +-60 kN on a barge of 135 m), at N 47 0.75 but not at 0.3.
+//
+// The velocities U, V, W of a cut cell are those of its water, the open fractions belong to the fluxes. Hence
+//   - the pressure gradient acts on W of a cut cell in full (mobility_w): with W corrected by b times the gradient and
+//     its flux b W the projection got b^2 of the flux it asked for, every step anew, and took energy from the waves
+//     at the hull,
+//   - the water level of a column that the hull covers in part follows from the inflow over the open part of the column,
+//     without the body that leaves through its top (level_rate). With the whole column width the level followed the
+//     inflow only with the fraction b.
+// The Rhie-Chow correction at the faces of such a column has its open share as well (level_share), or the faster level made it
+// unstable in deep water. Reflection of waves of 7 s from a wall down to the bed (dx = 3 m), the wall on a cell face / a third /
+// half / two thirds of a cell into the cell: 0.94 / 0.79 / 0.63 / 0.76 before, now 0.94 / 0.94 / 0.94 / 0.83.
 
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -63,6 +74,8 @@ Architect: Hans Bihs
 namespace nhflow_bodyflux
 {
     const int nnear = 4;
+    const double bopen = 2.0e-4;   // links with less are closed (inside the body)
+    const double bshare = 0.2;     // least open part of a column in the water level (time step)
     
     inline bool active(lexer *p, const fdm_nhf *d)
     {
@@ -121,6 +134,32 @@ namespace nhflow_bodyflux
         pgc->start4V(p,d->MRGY,1);
     }
     
+    // vertical mobility of the water in a cell: 1 in a cut cell, b of the link elsewhere (closed inside the body)
+    inline double mobility_w(lexer *p, const fdm_nhf *d, double b)
+    {
+        return (active(p,d) && d->thinbody==nullptr && b>bopen) ? 1.0 : b;
+    }
+    
+    // rate of the water level in a column with the top cell q from its net inflow K (per column area). The inflow raises
+    // the water over the open part b of the column and lets the body through the rest, K = b deta/dt + (1 - b) w_b
+    inline double level_rate(lexer *p, const fdm_nhf *d, int q, double K)
+    {
+        if(!active(p,d) || d->thinbody!=nullptr)
+        return K;
+        
+        const double b = d->MBZ[q];
+        
+        return (b>bopen && b<1.0) ? (K - (1.0 - b)*d->FBWZ[q])/MAX(b,bshare) : K;
+    }
+    
+    // share of the Rhie-Chow correction in the columns that the hull covers in part (their level reacts faster by 1/b)
+    inline double level_share(lexer *p, const fdm_nhf *d, int ii, int jj)
+    {
+        const double b = d->MBZ[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin];
+        
+        return b>bopen ? MAX(b,bshare) : 1.0;
+    }
+    
     // Rhie-Chow correction of the velocity at the x face (i+1/2,j,k) / y face (i,j+1/2,k): the correction of the face
     // by the pressure of the last projection (d->MRCX, MRCY, nhflow_membrane_rc_store) minus the mean of the corrections
     // of its two cells (each the mean of its two faces, as the pressure gradient of the cell)
@@ -139,7 +178,7 @@ namespace nhflow_bodyflux
         auto rc = [&](const double *C)
         {return C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
         
-        return rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0);
+        return MIN(level_share(p,d,i,j),level_share(p,d,i+1,j))*(rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0));
     }
     
     inline double rcy(lexer *p, const fdm_nhf *d, int i, int j, int k)
@@ -156,7 +195,7 @@ namespace nhflow_bodyflux
         auto rc = [&](const double *C)
         {return C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
         
-        return rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0);
+        return MIN(level_share(p,d,i,j),level_share(p,d,i,j+1))*(rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0));
     }
     
     // Right-hand side of the Poisson equation (-div/(a dt), a dt = adt) for the cell velocities U, V, W: the change of
