@@ -193,6 +193,8 @@ private:
     solver *psolv;
     std::vector<double> ctab_d,ctab_c;   // water fraction across a flat surface (height above it in cells)
     double dfull;             // distance (in cells) of the edge of the band of the surface
+    std::vector<char> fluid,atbody;   // the sub-cell positions of the seeding in the fluid; the cells a floating body reaches
+    bool fluidnew=false;      // the last pic_f::support changed them
     std::vector<double> cnorm,crad;   // per cell: kernel sum over the fluid, kernel radius
     long long added, removed, added_total, removed_total;
     double phitime;

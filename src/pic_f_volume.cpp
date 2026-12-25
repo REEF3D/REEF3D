@@ -65,6 +65,10 @@ void pic_f::volume_support(lexer *p, fdm *a)
 {
     const bool d3 = p->j_dir==1;
     const int ny = d3 ? npd : 1;
+    const int fm = fmarg;
+    const int jlo = d3 ? -fm : 0;
+    const int ny_g = d3 ? p->knoy + 2*fm : 1;
+    const int nz_g = p->knoz + 2*fm;
 
     vnorm.assign(size_t(p->knox)*p->knoy*p->knoz,0.0);
 
@@ -85,7 +89,8 @@ void pic_f::volume_support(lexer *p, fdm *a)
             if(x<xglo_s || x>xglo_e || z<zglo_s || z>zglo_e || (d3 && (y<yglo_s || y>yglo_e)))
             continue;
 
-            if(blocked(p,a,x,y,z))
+            // in the fluid: as pic_f::support found it for the surface of this step
+            if(!fluid[size_t(((ci+fm)*ny_g + (cj-jlo))*nz_g + (ck+fm))*npc + (qi*ny + qj)*npd + qk])
             continue;
 
             int ii[8], jj[8], kk[8];

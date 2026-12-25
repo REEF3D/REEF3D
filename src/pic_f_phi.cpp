@@ -184,11 +184,46 @@ void pic_f::support(lexer *p, fdm *a)
 
     // the sub-cell positions in the fluid, cells with the margin
     auto gid = [&](int ci, int cj, int ck) { return ((ci+fm)*ny_g + (cj-jlo))*nz_g + (ck+fm); };
-    std::vector<char> fluid(size_t(nx_g)*ny_g*nz_g*npc, 0);
+    const size_t ng = size_t(nx_g)*ny_g*nz_g;
+
+    // with floating bodies again in every stage, but only the cells that one of them reaches now or
+    // reached the last time (a value of its level set below 0 in the cells the interpolation in
+    // pic_f::blocked takes), and the kernel sums of the cells around those that changed. (All cells
+    // each time took more than the rest of the step in 3D.) A moving bed: all
+    const bool all = fluid.size()!=ng*npc || p->S10>0;
+
+    if(all)
+    {
+    fluid.assign(ng*npc,0);
+    atbody.assign(ng,0);
+    }
+
+    std::vector<char> changed(ng,all ? 1 : 0);
+    fluidnew = all;
 
     for(int ci=-fm; ci<p->knox+fm; ++ci)
     for(int cj=jlo; cj<=jhi; ++cj)
     for(int ck=-fm; ck<p->knoz+fm; ++ck)
+    {
+    const size_t g = size_t(gid(ci,cj,ck));
+    char body = 0;
+
+    if(p->X10>0)
+    for(int ni=std::max(ci-1,-fm); ni<=std::min(ci+1,p->knox+fm-1) && !body; ++ni)
+    for(int nj=std::max(cj-1,jlo); nj<=std::min(cj+1,jhi) && !body; ++nj)
+    for(int nk=std::max(ck-1,-fm); nk<=std::min(ck+1,p->knoz+fm-1); ++nk)
+    if(a->fb(ni,nj,nk)<0.0)
+    {
+    body = 1;
+    break;
+    }
+
+    const bool todo = all || body || atbody[g];
+    atbody[g] = body;
+
+    if(!todo)
+    continue;
+
     for(int qi=0; qi<npd; ++qi)
     for(int qj=0; qj<ny; ++qj)
     for(int qk=0; qk<npd; ++qk)
@@ -200,20 +235,57 @@ void pic_f::support(lexer *p, fdm *a)
         // outside the domain: the mirror images of the particles (pic_f::phi_build) fill it
         const bool outside = x<xglo_s || x>xglo_e || z<zglo_s || z>zglo_e || (p->j_dir==1 && (y<yglo_s || y>yglo_e));
 
-        if(!outside && blocked(p,a,x,y,z))
-        continue;
+        const char in = (!outside && blocked(p,a,x,y,z)) ? 0 : 1;
+        char &f = fluid[g*npc + (qi*ny + qj)*npd + qk];
 
-        fluid[size_t(gid(ci,cj,ck))*npc + (qi*ny + qj)*npd + qk] = 1;
+        if(f!=in)
+        {
+        f = in;
+        changed[g] = 1;
+        fluidnew = true;
+        }
+    }
     }
 
+    if(!fluidnew)
+    return;
+
     const int n = p->knox*p->knoy*p->knoz;
+
+    if(all)
+    {
     cnorm.assign(n,0.0);
     crad.assign(n,0.0);
+    }
+
+    // the cells within 3 of a changed one, along one axis after the other
+    if(!all)
+    {
+        const size_t st[3] = {size_t(ny_g)*nz_g, size_t(nz_g), 1};
+        const int len[3] = {nx_g,ny_g,nz_g};
+
+        for(int ax=0; ax<3; ++ax)
+        {
+            const std::vector<char> old = changed;
+
+            for(size_t g=0; g<ng; ++g)
+            if(old[g])
+            {
+                const int at = int((g/st[ax])%len[ax]);
+
+                for(int m=std::max(-3,-at); m<=std::min(3,len[ax]-1-at); ++m)
+                changed[g + m*std::ptrdiff_t(st[ax])] = 1;
+            }
+        }
+    }
 
     for(int ci=0; ci<p->knox; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
+        if(!changed[gid(ci,cj,ck)])
+        continue;
+
         const double h = cellsize(p,marge,ci,cj,ck);
         const double R = KR*h;
         const double R2 = R*R;
@@ -274,6 +346,15 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
         const int ck = cell(p->ZN,p->knoz,z);
 
+        const int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
+        double dz2[7];
+
+        for(int tk=k0; tk<=k1; ++tk)
+        {
+        const double dz = z - p->ZP[tk+marge];
+        dz2[tk-k0] = dz*dz;
+        }
+
         for(int ti=std::max(ci-3,0); ti<=std::min(ci+3,p->knox-1); ++ti)
         {
             const double dx = x - p->XP[ti+marge];
@@ -289,11 +370,16 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
                 if(dh2>=rm2)
                 continue;
 
-                for(int tk=std::max(ck-3,0); tk<=std::min(ck+3,p->knoz-1); ++tk)
+                const int l0 = lid(p,ti,tj,0);
+
+                for(int tk=k0; tk<=k1; ++tk)
                 {
-                    const int l = lid(p,ti,tj,tk);
-                    const double dz = z - p->ZP[tk+marge];
-                    const double d2 = dh2 + dz*dz;
+                    const double d2 = dh2 + dz2[tk-k0];
+
+                    if(d2>=rm2)
+                    continue;
+
+                    const int l = l0+tk;
                     const double R2 = crad[l]*crad[l];
 
                     if(d2<R2)
