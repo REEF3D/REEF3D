@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"pjm_corr_device.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
+#include"idiff2_FS_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -486,11 +487,20 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
     H.ulast=p->ulast; H.vlast=p->vlast; H.wlast=p->wlast;
     H.jdir=p->j_dir; H.mg=marge;
 
-    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(oPHI); H.aPG=int(oPR);
-    H.aN0=int(oN[0]); H.aN1=int(oN[1]); H.aN2=int(oN[2]);
-    H.aP0=int(oP[0]); H.aP1=int(oP[1]); H.aP2=int(oP[2]);
-    H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
-    H.aPX=int(oS[0]); H.aPY=int(oS[1]); H.aPZ=int(oS[2]);
+    // with the velocities the diffusion holds, the kernels run on the device of the rank and every
+    // array is counted from its start
+    const long b = abs ? dev->view_base() : 0;
+
+    H.aU=int(b+oU); H.aV=int(b+oV); H.aW=int(b+oW); H.aPHI=int(b+oPHI); H.aPG=int(b+oPR);
+    H.aN0=int(b+oN[0]); H.aN1=int(b+oN[1]); H.aN2=int(b+oN[2]);
+    H.aP0=int(b+oP[0]); H.aP1=int(b+oP[1]); H.aP2=int(b+oP[2]);
+    H.aNX=int(b+oN[0]); H.aNY=int(b+oN[1]); H.aNZ=int(b+oN[2]);
+    H.aPX=int(b+oS[0]); H.aPY=int(b+oS[1]); H.aPZ=int(b+oS[2]);
+
+    if(abs)
+    {
+    H.aU=int(hd->held_at(0)); H.aV=int(hd->held_at(1)); H.aW=int(hd->held_at(2));
+    }
 
     H.psirho=p->psi_rho;
     H.f45=p->F45;
@@ -537,9 +547,37 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
 
+    // the velocities: where the diffusion holds them on the device of the rank (the host sends its ghost
+    // cells, set by pjm_corr::vel_setup), else from the host
+    hd = chk ? nullptr : idiff2_FS_device::holding(u.V,v.V,w.V);
+
+    if(hd!=nullptr && (dev->root()==dev || hd->held_root()!=dev->root()
+       || dev->view_base()+oS[2]+ncell>=long(INT_MAX) || MAX(hd->held_at(0),MAX(hd->held_at(1),hd->held_at(2)))+ncell>=long(INT_MAX)))
+    hd = nullptr;
+
+    if(hd==nullptr)
+    idiff2_FS_device::flush_held();
+
+    abs = (hd!=nullptr);
+
+    if(abs)
+    {
+    for(int c=0; c<3; ++c)
+    hd->held_ghost(c);
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the velocities stay on the device from the diffusion to the projection"<<endl;
+    said = true;
+    }
+
+    else
+    {
     dev->put(oU,u.V,ncell);
     dev->put(oV,v.V,ncell);
     dev->put(oW,w.V,ncell);
+    }
+
     dev->put(oPHI,a->phi.V,ncell);
     dev->put(oPR,a->press.V,ncell);
 
@@ -547,7 +585,7 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
     cfd_host_par H;
     par(p,H,alpha);
-    dev->launch_fixed(CFK_prow,H);
+    (abs ? dev->root() : dev)->launch_fixed(CFK_prow,H);
 
     // the REEFMG device works on level 0 next
     if(!dev->sync(err))
@@ -634,7 +672,7 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
 
     cfd_host_par H;
     par(p,H,alpha);
-    dev->launch_fixed(CFK_pvel,H);
+    (abs ? dev->root() : dev)->launch_fixed(CFK_pvel,H);
 
     if(!dev->sync(err))
     {
@@ -645,9 +683,22 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
 
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
 
+    if(abs)
+    {
+    for(int c=0; c<3; ++c)
+    hd->held_read(c);
+
+    hd->held_done();
+    hd = nullptr;
+    abs = false;
+    }
+
+    else
+    {
     dev->get_where(oU,in[1].data(),ncell,u.V);
     dev->get_where(oV,in[2].data(),ncell,v.V);
     dev->get_where(oW,in[3].data(),ncell,w.V);
+    }
     dev->get_where(oPR,in[0].data(),ncell,a->press.V);
 
     ++nstep;

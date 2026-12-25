@@ -167,7 +167,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     H.aX0=int(oX0); H.aOUT=int(oOUT); H.bM=int(long(c)*ncell);
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
-    H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(oXA);
+    H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(oXA[c]);
     H.dapp=1;
     H.rdt=0.0;
 
@@ -192,7 +192,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
         return false;
     }
 
-    dev->get_where(oXA,in[c].data(),ncell,D.V);
+    dev->get_where(oXA[c],in[c].data(),ncell,D.V);
 
     lap(aget);
 
@@ -243,8 +243,11 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
 
     long o = 0;
     oX0 = o; o += ncell;
-    oXA = o; o += ncell;
-    oXB = o; o += ncell;
+    for(int d=0; d<3; ++d)
+    {
+    oXA[d] = o; o += ncell;
+    oXB[d] = o; o += ncell;
+    }
     oU = o;  o += ncell;
     oV = o;  o += ncell;
     oW = o;  o += ncell;
@@ -622,6 +625,41 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     return true;
 }
 
+// the ghost cells of the host, and the cells of its field that are no cells of the loop, into the held solution
+void idiff2_FS_device::held_ghost(int c)
+{
+    dev->put_list(hoff[c],push[c].data(),long(push[c].size()),hfld[c]);
+}
+
+void idiff2_FS_device::held_read(int c)
+{
+    dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
+}
+
+void idiff2_FS_device::held_done()
+{
+    for(int c=0; c<3; ++c)
+    hoff[c] = -1;
+
+    if(holder==this)
+    holder = nullptr;
+}
+
+void idiff2_FS_device::flush()
+{
+    for(int c=0; c<3; ++c)
+    if(hoff[c]>=0 && dev!=nullptr)
+    dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
+
+    held_done();
+}
+
+void idiff2_FS_device::flush_held()
+{
+    if(holder!=nullptr)
+    holder->flush();
+}
+
 bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &diff, field &u, field &v, field &w, double alpha)
 {
     if(failed)
@@ -639,6 +677,13 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     double tput=0.0, trun=0.0, tgc=0.0, tget=0.0, twait=0.0;
     double t0 = tm ? cfd_device_clock::now() : 0.0;
     auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
+
+    // a solution of this component still held: to its field first
+    if(hoff[c]>=0)
+    {
+    dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
+    hoff[c] = -1;
+    }
 
     const int gcv = 10 + c;
     auto ghost = [&]()
@@ -742,7 +787,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     lap(tput);
 
     // the first sweep starts from x0 where it lies
-    long oi = oX0, oo = oXA;
+    long oi = oX0, oo = oXA[c];
     int sweeps = 0;
     bool done = false, devfail = false;
     std::string err;
@@ -787,7 +832,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
 
         // the next sweep reads this iterate and writes the other array, never x0
         oi = oo;
-        oo = (oi==oXA) ? oXB : oXA;
+        oo = (oi==oXA[c]) ? oXB[c] : oXA[c];
     }
 
     if(!done)
@@ -822,7 +867,17 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
         return false;
     }
 
+    // hold: the solution stays on the device, the host gets the cells its ghost cell routines read
+    if(holdon)
+    {
+    dev->get_list(oi,pull[c].data(),long(pull[c].size()),diff.V);
+    hoff[c] = oi;
+    hfld[c] = diff.V;
+    holder = this;
+    }
+
     // the solution in the cells of the loop; the ghost cells as idiff2_FS sets them
+    else
     dev->get_where(oi,in[c].data(),ncell,diff.V);
 
     lap(tget);

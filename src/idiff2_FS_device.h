@@ -107,6 +107,27 @@ public:
     // predict() then returns false the host adds the gradient itself. Not when a cell of the loop of
     // the component is none of the level set loop (its face density is not in the arrays).
     // REEF3D_CFD_DEVICE_PGRAD=0: the gradient of the host
+    // The velocities stay on the device from the diffusion to the projection (one rank, the projection on
+    // the device, nothing forces: momentum_rk::amr_momentum). While hold is on, a solve leaves its solution on
+    // the device: the host gets it in the cells next to ghost cells only (what its ghost cell routines read)
+    // and sets the ghost cells; everywhere else its field is not current. With the three solutions held,
+    // the projection (pjm_corr_device) sends the ghost cells of the host (held_ghost), works on the arrays
+    // (held_at: from the start of the device of the rank), and reads the corrected velocities (held_read).
+    // flush() brings what is held to the host and ends it; flush_held() does so for whoever holds.
+    void hold(bool on) {holdon = on;}
+    bool held(const double *u, const double *v, const double *w) const
+    {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hfld[0]==u && hfld[1]==v && hfld[2]==w;}
+    cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
+    long held_at(int c) const {return dev->view_base() + hoff[c];}
+    void held_ghost(int c);
+    void held_read(int c);
+    void held_done();
+    void flush();
+    static void flush_held();
+    // who holds exactly these three fields, nullptr: nobody
+    static idiff2_FS_device* holding(const double *u, const double *v, const double *w)
+    {return (holder!=nullptr && holder->held(u,v,w)) ? holder : nullptr;}
+
     // The acceleration that is the same in every cell (gravity and W 29) is left out of F of component c:
     // the next predict() of c adds it in the kernel. If predict() returns false the caller adds it.
     void gravity(int c, double g) {gacc[c] = g;}
@@ -133,7 +154,7 @@ private:
     bool failed = false;
     long ncell = 0;
 
-    long oX0=0, oXA=0, oXB=0, oU=0, oV=0, oW=0, oVI=0, oED=0, oOUT=0;
+    long oX0=0, oXA[3]={0,0,0}, oXB[3]={0,0,0}, oU=0, oV=0, oW=0, oVI=0, oED=0, oOUT=0;   // the iterates: a pair per component
     long oDN[3]={}, oDP[3]={};
 
     // per component: the cells of the loop with their cut faces (the byte of the kernel), the cells that
@@ -156,6 +177,10 @@ private:
     long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
+    bool holdon = false;
+    long hoff[3] = {-1,-1,-1};             // the held solution of a component in the block of this scheme, -1: none
+    double *hfld[3] = {nullptr,nullptr,nullptr};   // the field of the host it belongs to
+    inline static idiff2_FS_device *holder = nullptr;
     bool pgdev[3] = {false,false,false};
     double gacc[3] = {0.0,0.0,0.0};        // the constant acceleration the predictor kernel adds to F (gravity())
     bool pgon = true;

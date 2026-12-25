@@ -689,11 +689,43 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    // N 60, one step on one rank with the projection on the device and nothing that forces: the
+    // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
+    // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
+    // routines of the forcing and of the projection read. Not with a turbulence model or a porous
+    // medium, whose sources read the new velocities (REEF3D_CFD_DEVICE_HOLD=0: off)
+    static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
+    idiff2_FS_device *hd = nullptr;
+
+    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && p->T10==0 && p->B240==0
+       && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
+    hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+
+    if(hd!=nullptr)
+    {
+        quiet_pre = quiet(p,a,pgc,p6dof,pfsi) ? 1 : 0;
+
+        if(quiet_pre!=1)
+        hd = nullptr;
+    }
+
+    if(hd!=nullptr)
+    hd->hold(true);
+
     // the velocities of the stage and the level sets are the same for the three components
     pconvec->hold(true);
     for(int c=0; c<3; ++c)
     component_ssp(p,a,pgc,pvrans,c,s);
     pconvec->hold(false);
+
+    // not all three are held (a system the solver of the host took): to the host
+    if(hd!=nullptr)
+    {
+        hd->hold(false);
+
+        if(!hd->held(velout(a,0,s).V,velout(a,1,s).V,velout(a,2,s).V))
+        hd->flush();
+    }
 
     if(pgod!=nullptr)
     pgod->consistent_set(nullptr,0.0);

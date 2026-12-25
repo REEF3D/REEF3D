@@ -53,6 +53,9 @@ public:
     // the face densities of upgrad, vpgrad, wpgrad are those of density_f::roface for the level set (a kernel can
     // work them out, cfk_pfr): the case of pgrad_arrays, without making the arrays
     virtual bool pgrad_level_set(lexer*) {return false;}
+    // the next start() makes the projection on the device (pjm_corr_device) and takes velocities the
+    // diffusion holds there (idiff2_FS_device::held)
+    virtual bool device_projection(lexer*) {return false;}
     virtual void ucorr(lexer*p,fdm*,field&,double)=0;
 	virtual void vcorr(lexer*p,fdm*,field&,double)=0;
 	virtual void wcorr(lexer*p,fdm*,field&,double)=0;
