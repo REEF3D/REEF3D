@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<cctype>
 #include<chrono>
+#include<cmath>
 #include<cstdio>
 #include<cstdlib>
 #include<cstring>
@@ -76,16 +77,35 @@ double seconds_since(std::chrono::steady_clock::time_point start)
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-// a structured grid: no moving or tilted grids (B 180-192 change x and z per point)
-bool fixed_grid(lexer *p)
+// a moving tank (B 181 - B 183: the accelerations' motion in x, y, z; B 192: the rotation about an axis along y): the
+// points of the VTU volume move with it (vtu3D::structureWrite: CFD all of it, FNPF the rotation; NHFLOW's do not, nor
+// the points of the surfaces). The store keeps the grid at rest and the motion of every output (SPEC 2.4)
+bool grid_moves(lexer *p, const std::string &solver)
 {
-    if(p->B180>0 || p->B191>0 || p->B192>0)
+    if(solver=="CFD")
+        return p->B192==1 || p->B181_1!=0.0 || p->B182_1!=0.0 || p->B183_1!=0.0;
+    return solver=="FNPF" && p->B192==1;
+}
+
+// the motion at the time of the output: x = R x0 + c; the angle about the y axis (from x towards z) is returned
+double grid_motion(lexer *p, const std::string &solver, double c[3], double q[4])
+{
+    double angle = 0.0;
+    if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)
+        angle = p->B192_1*(PI/180.0)*std::sin(2.0*PI*p->B192_2*p->simtime);
+    const double x0 = p->B192_3, z0 = p->B192_4;
+    c[0] = x0 - (x0*std::cos(angle) - z0*std::sin(angle));
+    c[1] = 0.0;
+    c[2] = z0 - (x0*std::sin(angle) + z0*std::cos(angle));
+    if(solver=="CFD")
     {
-        if(p->mpirank==0)
-            std::cout<<"LAGOON: P 18 needs a fixed grid (no B 180, B 191, B 192); no LAGOON store written"<<std::endl;
-        return false;
+        c[0] += p->B181_1*std::sin((2.0*PI*p->B181_2)*p->simtime + p->B181_3);
+        c[1] += p->B182_1*std::sin((2.0*PI*p->B182_2)*p->simtime + p->B182_3);
+        c[2] += p->B183_1*std::sin((2.0*PI*p->B183_2)*p->simtime + p->B183_3);
     }
-    return true;
+    const double R[9] = {std::cos(angle), 0.0, -std::sin(angle), 0.0, 1.0, 0.0, std::sin(angle), 0.0, std::cos(angle)};
+    lagoon_bodies::quaternion(R, q);
+    return angle;
 }
 
 // the global grid lines: each rank gives its own, an elementwise maximum joins them
@@ -153,7 +173,7 @@ void lagoon_timing::report(lexer *p, ghostcell *pgc, const std::string &what)
 }
 
 lagoon_output::lagoon_output(lexer *p, ghostcell *pgc, const char *solver_)
-    : solver(solver_), store(store_path(solver_)), ready(false), usable(true), cartesian(false), t(0), nx(0), ny(0), nz(0), rank(p->mpirank)
+    : solver(solver_), store(store_path(solver_)), ready(false), usable(true), cartesian(false), moving(false), t(0), nx(0), ny(0), nz(0), rank(p->mpirank)
 {
     // a store holds one run: the store of an earlier run in this folder is moved aside
     if(p->mpirank==0)
@@ -188,14 +208,13 @@ bool lagoon_output::vtu_files(lexer *p)
 bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_store::variable> &fields,
                           const std::vector<double> *given, const std::string &given_source)
 {
-    if(!fixed_grid(p))
-        return false;
     nx = p->knox + 1;
     ny = p->knoy + 1;
     nz = given ? int(given->size()) : p->knoz + 1;
     std::vector<double> x, y;
     grid_lines(p, pgc, x, y);
     int k;
+    moving = !given && grid_moves(p, solver);
 
     // FNPF and NHFLOW: σ-levels, the same in every rank; CFD: Cartesian levels at
     // fixed heights, the grid split in z as well
@@ -228,7 +247,7 @@ bool lagoon_output::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_sto
         store.create_output("volume", cartesian ? "cartesian" : "sigma", x, y, levels, fields,
                             p->M10>0 ? p->M10 : 1,
                             given_source.empty() ? std::string("REEF3D_") + solver + "_VTU" : given_source,
-                            curvilinear ? &xc : nullptr, curvilinear ? &yc : nullptr);
+                            curvilinear ? &xc : nullptr, curvilinear ? &yc : nullptr, moving);
     }
     store.create_block("volume", p->mpirank, p->origin_i, p->origin_j, nx, ny, nz, fields, p->mpirank,
                        cartesian, cartesian ? p->origin_k : 0);
@@ -285,6 +304,8 @@ bool lagoon_output::settle(lexer *p, ghostcell *pgc)
     }
     if(p->mpirank==0)
     {
+        if(moving)
+            store.write_motion("volume", pending.t, pending.translation, pending.rotation);
         store.commit("volume", pending.t, pending.time, pending.num);
         log_stored(p, "volume", "volume", solver, pending.num, pending.time, pending.iteration, p->M10);
     }
@@ -359,6 +380,7 @@ void lagoon_output::vtu_piece(lexer *p, ghostcell *pgc, const std::vector<char> 
     pending.time = p->simtime;
     pending.iteration = p->count;
     pending.ok = readable && size_t(p->pointnum)==n;
+    const double angle = moving ? grid_motion(p, solver, pending.translation, pending.rotation) : 0.0;
     if(pending.ok)
     {
         if(!cartesian)
@@ -367,6 +389,12 @@ void lagoon_output::vtu_piece(lexer *p, ghostcell *pgc, const std::vector<char> 
             pending.z.resize(n);
             for(size_t q=0; q<n; ++q)
                 pending.z[q] = points[3*q+2];
+            if(moving)  // the heights in the tank: the rotation of the points taken back
+            {
+                const double x0 = p->B192_3, z0 = p->B192_4;
+                for(size_t q=0; q<n; ++q)
+                    pending.z[q] = float(z0 + (points[3*q+2]-z0)*std::cos(angle) - (points[3*q]-x0)*std::sin(angle));
+            }
         }
         for(const lagoon_store::vtu_array &a : parsed)
         {
@@ -532,8 +560,6 @@ void lagoon_surface::finish_all(lexer *p, ghostcell *pgc)
 
 bool lagoon_surface::start(lexer *p, ghostcell *pgc, const std::vector<lagoon_store::variable> &fields)
 {
-    if(!fixed_grid(p))
-        return false;
     nx = p->knox + 1;
     ny = p->knoy + 1;
     std::vector<double> x, y;

@@ -402,6 +402,25 @@ void write_plain_grid(const std::string &dir, const std::vector<double> &values,
     std::string bytes(reinterpret_cast<const char*>(values.data()), values.size()*sizeof(double));
     write_file(dir + "/c/0/0", bytes);
 }
+
+// a rigid motion per output: rows of width float64 values (translation: 3, rotation: 4) in chunks of 4096 rows; the
+// chunk of the newest row is written again
+void write_rows_of(const std::string &dir, const std::vector<double> &values, int width, const std::string &attributes, int gzip_level)
+{
+    const long long rows = (long long)(values.size()/size_t(width));
+    const long long chunk = 4096;
+    make_dirs(dir);
+    if(rows>0)
+    {
+        const long long first = (rows-1)/chunk*chunk;
+        std::vector<double> part(size_t(chunk)*width, std::numeric_limits<double>::quiet_NaN());
+        std::copy(values.begin() + first*width, values.end(), part.begin());
+        make_dirs(dir + "/c/" + std::to_string(first/chunk));
+        write_file(dir + "/c/" + std::to_string(first/chunk) + "/0", shuffled_gzip(part.data(), part.size(), 8, gzip_level));
+    }
+    write_array_meta(dir, "float64", 8, {rows, width}, {chunk, width}, "\"NaN\"", {"time", width==3 ? "xyz" : "wxyz"},
+                     attributes, gzip_level);
+}
 }
 
 lagoon_store::lagoon_store(const std::string &path_, int shard_time_, int gzip_level_)
@@ -435,7 +454,7 @@ void lagoon_store::create_root(const std::string &solver, const std::string &run
     make_dirs(path);
     std::ostringstream j;
     j << "{\"zarr_format\": 3, \"node_type\": \"group\", \"attributes\": {"
-      << "\"lagoon\": {\"format\": \"lagoon\", \"version\": \"0.5\", \"solver\": " << json_string(solver)
+      << "\"lagoon\": {\"format\": \"lagoon\", \"version\": \"0.6\", \"solver\": " << json_string(solver)
       << ", \"outputs\": [], \"created_by\": \"REEF3D\", \"created\": \"" << utc_now()
       << "\", \"source\": \"REEF3D\"}";
     if(!run_json.empty())
@@ -672,7 +691,7 @@ void lagoon_store::create_output(const std::string &output, const std::string &g
                                  const std::vector<double> &levels,
                                  const std::vector<variable> &variables,
                                  int blocks, const std::string &source,
-                                 const std::vector<double> *xc, const std::vector<double> *yc)
+                                 const std::vector<double> *xc, const std::vector<double> *yc, bool moving)
 {
     const bool curvilinear = xc!=nullptr && yc!=nullptr;
     const std::string dir = path + "/" + output;
@@ -686,6 +705,8 @@ void lagoon_store::create_output(const std::string &output, const std::string &g
     j << "}";
     if(curvilinear)
         j << ", \"horizontal\": \"curvilinear\"";
+    if(moving)
+        j << ", \"motion\": \"rigid\"";
     j << ", \"variables\": {";
     for(size_t v=0; v<variables.size(); ++v)
     {
@@ -712,6 +733,10 @@ void lagoon_store::create_output(const std::string &output, const std::string &g
         write_plain_array(dir + "/sigma", levels, "level", "");
     if(grid=="cartesian")
         write_plain_array(dir + "/z", levels, "level", "m");
+    motions[output] = std::make_pair(std::vector<double>(), std::vector<double>());
+    if(moving)  // no output yet
+        for(int width : {3, 4})
+            write_rows_of(dir + (width==3 ? "/translation" : "/rotation"), {}, width, width==3 ? "\"units\": \"m\"" : "", gzip_level);
     times[output].clear();
     steps[output].clear();
     commit(output, -1, 0.0, 0);  // empty time and step arrays
@@ -963,11 +988,29 @@ void lagoon_store::write_shard(const array_info &a, int t, const float *data) co
     std::fclose(f);
 }
 
+void lagoon_store::write_motion(const std::string &output, int t, const double c[3], const double q[4])
+{
+    std::pair<std::vector<double>, std::vector<double> > &m = motions[output];
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    m.first.resize(size_t(t+1)*3, nan);
+    m.second.resize(size_t(t+1)*4, nan);
+    std::copy(c, c+3, m.first.begin() + size_t(t)*3);
+    std::copy(q, q+4, m.second.begin() + size_t(t)*4);
+    const std::string dir = path + "/" + output;
+    write_rows_of(dir + "/translation", m.first, 3, "\"units\": \"m\"", gzip_level);
+    write_rows_of(dir + "/rotation", m.second, 4, "", gzip_level);
+}
+
 void lagoon_store::commit(const std::string &output, int t, double time, long long step)
 {
     std::vector<double> &tv = times[output];
     std::vector<long long> &sv = steps[output];
-    if(t>=0)
+    if(t<0)  // no output (yet)
+    {
+        tv.clear();
+        sv.clear();
+    }
+    else
     {
         tv.resize(t+1, std::numeric_limits<double>::quiet_NaN());
         sv.resize(t+1, 0);

@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef LAGOON_STORE_H_
 #define LAGOON_STORE_H_
 
-// Writes LAGOON stores (LAGOON lagoon-format SPEC.md, version 0.5): one Zarr v3
+// Writes LAGOON stores (LAGOON lagoon-format SPEC.md, version 0.6): one Zarr v3
 // store per run, one group per output stream, one block per MPI rank.
 //
 // No MPI and no REEF3D types in here: every rank writes its own block's files
@@ -109,7 +109,13 @@ public:
                        const std::vector<double> &levels,
                        const std::vector<variable> &variables,
                        int blocks, const std::string &source,
-                       const std::vector<double> *xc=nullptr, const std::vector<double> *yc=nullptr);
+                       const std::vector<double> *xc=nullptr, const std::vector<double> *yc=nullptr,
+                       bool moving=false);
+
+    // rank 0, a moving grid (create_output with moving; SPEC 2.4), every output t before its commit: the
+    // rigid motion that puts the grid's points where they are then, x = R x0 + c: c (translation) and R as a
+    // unit quaternion (w, x, y, z), w >= 0 (rotation)
+    void write_motion(const std::string &output, int t, const double c[3], const double q[4]);
 
     // every rank, once per output stream: its block (i0, j0: index of its first
     // point in x and y; nx, ny: its number of points; nz: levels, 1 for surfaces).
@@ -170,6 +176,7 @@ private:
     std::map<std::string, std::vector<double> > times;
     std::map<std::string, std::vector<long long> > steps;
     std::map<std::string, std::vector<variable> > block_variables;  // "output/block"
+    std::map<std::string, std::pair<std::vector<double>, std::vector<double> > > motions;  // translation, rotation
 
     void write_array_json(const array_info &a, int nt, const std::string &units,
                           const std::string &name) const;
