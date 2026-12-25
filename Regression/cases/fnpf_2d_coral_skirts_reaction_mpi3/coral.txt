@@ -1,0 +1,11 @@
+# REEF3D::CORAL model for fnpf_2d_coral_skirts_reaction: the FNPF box of fnpf_2d_6dof_box (surge, heave, pitch) in its waves with the
+# losses at skirts (skirt_loss) relative to the water and their reaction on it.
+# Architect: Hans Bihs
+rho 1000
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.53
+joint plane planar ground box point 6.0 0.025 0.53 axis 0 1 0
+fluid_body box
+fluid_kinematics
+skirt_loss skirts body box p1 6.0 0.0 0.5 p2 6.0 0.05 0.5 breadth 0.8 Cd 0.96 skirts 0.1 rho 1000 reaction

@@ -1,0 +1,22 @@
+{
+ "description": "fnpf_2d_coral_skirts with the reaction of the losses on the water (skirt_loss ... reaction): a pressure on the free surface in a band beside each side of the box.",
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "coral_skirt_fnpf",
+  "coral_reef3d::surface_step",
+  "fdm_fnpf::lidp without lidw"
+ ]
+}

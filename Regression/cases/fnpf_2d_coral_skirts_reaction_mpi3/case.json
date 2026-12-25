@@ -1,0 +1,28 @@
+{
+ "description": "fnpf_2d_coral_skirts_reaction on three ranks, a rank boundary (6.67 m) within the band of the pressure behind the box: the share of each band summed over the ranks; agrees with one rank.",
+ "base": "fnpf_2d_6dof_box",
+ "np": 3,
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral",
+  "mpi"
+ ],
+ "covers": [
+  "coral_skirt_fnpf on more than one rank"
+ ],
+ "control_set": {
+  "M 10": "3"
+ },
+ "ctrl_set": {
+  "M 10": "3"
+ }
+}
