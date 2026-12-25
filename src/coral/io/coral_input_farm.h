@@ -55,8 +55,9 @@ Architect: Hans Bihs
 //   current <ux uy uz> [profile <file>] [ramp <t>]   of the nets, pipes and moorings of the farm (profile: lines z ux uy uz)
 //   water nu <nu>                                    kinematic viscosity (1.35e-6)
 //   net_type <name> d <twine> l <bar length> (EA <N> | E <Pa>) [Sn <Sn>] [rho <rho>] [k2 <k>] [beta <s>] [Ca <c>]
-//        [break <N>] [lift kristiansen|high] [Cd_scale <f>] [cd_max <c>] [Sn_max <Sn>] [sag <s>]
-//        d: twine diameter, l: half mesh; EA, break per twine; Sn: default of the square mesh, d/l (2 - d/l)
+//        [break <N>] [drag towed|kristiansen] [lift kristiansen|high] [Cd_scale <f>] [cd_max <c>] [Sn_max <Sn>] [sag <s>]
+//        d: twine diameter, l: half mesh; EA, break per twine; Sn: default of the square mesh, d/l (2 - d/l); drag: the
+//        coefficients (aqua/coral_screen.h), default towed: fitted to towing tests; lift: that of kristiansen
 //   rope_type <name> d <d> mass <kg/m> EA <N> [k2] [beta] [D <drag diameter>] [Cd <c>] [Cdt <c>] [Ca <c>] [break <N>]
 //        [contact <radius>] [compression] [EI <N m^2>]
 //   cloth_type <name> Et <N/m> mass <kg/m^2> [nu] [rho] [beta] [Cd] [Cdt] [Ca <m>] [sag] [break <N/m>]

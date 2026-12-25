@@ -106,6 +106,13 @@ namespace
             p.screen.Cd_scale = it.get("Cd_scale", 1.0);
             p.screen.cd_max = it.get("cd_max", p.screen.cd_max);
             p.screen.Sn_max = it.get("Sn_max", p.screen.Sn_max);
+            p.screen.law = it.has("lift") ? screen_law::kristiansen : screen_law::towed;
+            if(it.has("drag"))
+            {
+                const std::string l = it.word("drag");
+                if(l=="kristiansen") p.screen.law = screen_law::kristiansen;
+                else if(l!="towed" || it.has("lift")) it.fail("drag towed or kristiansen; 'lift' belongs to kristiansen");
+            }
             if(it.has("lift"))
             {
                 const std::string l = it.word("lift");

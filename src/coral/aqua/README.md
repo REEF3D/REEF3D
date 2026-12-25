@@ -15,12 +15,13 @@ on these elements through adapters in `reef3d/`.
     zero in a slack bar; stiffness-proportional damping within the tension
   * panels with the screen force, ropes with Morison drag and added mass, bending stiffness for fronds and hoses,
     weights and buoys that cross the free surface, breaking loads, a rope that lets go at a given time
-* `coral_screen.h/.cpp`: the force on a panel (Kristiansen and Faltinsen 2012: drag and lift from the solidity, the
-  Reynolds number of the twine and the angle of the flow), smooth in the velocity and the area vector; the solidity of a
+* `coral_screen.h/.cpp`: the force on a panel: drag and lift from the solidity, the Reynolds number of the twine and the
+  angle of the flow, with two laws: `towed`, fitted to towing tests of panels at the Reynolds numbers of full scale (solidity 0.15
+  to 0.32, checked up to 0.7), the default of `net_type`, and that of Kristiansen and Faltinsen (2012), the one of X 320; smooth in the velocity and the area vector; the solidity of a
   sheared panel; the velocity upstream from the one at the net (momentum theory) where the fluid feels the net
 * `coral_net_mesh.h/.cpp`: sheets, circular pens with a cone or a flat floor, box pens
 * `coral_net_shield.h/.cpp`: without a fluid that feels the nets, the current behind a panel is reduced by
-  `1 - 0.46 cd` (Loland 1991), within a pen and from pen to pen, on the deformed nets; also in the static equilibrium
+  `1 - 0.46 cd` (Loland 1991; cd of the panel face-on), within a pen and from pen to pen, on the deformed nets; also in the static equilibrium
 * `coral_net_contact.cpp`: nets against the pipes of collar and sinker tube, chains against nets, nodes on the seabed:
   penalty with damping, regularized friction, the work of the friction as a measure of the wear
 * `coral_net_cloth.cpp`: membrane triangles with tension field theory (no compression, wrinkles), for closed cages and
@@ -43,6 +44,8 @@ Input: `io/coral_input_farm.h` (keywords `net`, `rope`, `collar`, `sinker_tube`,
 
 ## Limits
 
+* the drag of whole cages at model scale (Lader and Enerhaug 2005) is too high with the law `towed`, by 20 to 40 % (with
+  Kristiansen and Faltinsen's by 7 to 29 %), though it is right for single panels: the wake in a deformed cage is the uncertain part
 * a bag or skirt is a wall of the water with the keyword `wall` in the explicit NHFLOW only. In CFD, and without the keyword, it
   acts on the resolved fluid with its drag and the fluid passes through it: the direct forcing of CFD would leak under a
   static head

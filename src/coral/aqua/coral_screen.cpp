@@ -46,10 +46,19 @@ double square_mesh_twine(double Sn, double l)
     return l*(1.0 - std::sqrt(std::max(0.0, 1.0 - Sn)));
 }
 
+namespace
+{
+    // the law 'towed' on the area of the net: the drag face-on and along the flow
+    double towed_Re(double Re) {return std::min(std::max(Re, 100.0), 5500.0);}
+    double towed_normal(double Sn, double Re) {return 1.391*std::pow(Sn, 0.9067)*std::pow(1.0e-3*towed_Re(Re), -0.133);}
+    double towed_along(double Sn, double Re) {return 0.172*std::pow(Sn, 0.593)*std::pow(towed_Re(Re), -0.031);}
+}
+
 double screen_cd0(const screen_props &s, double Sn, double U, double nu)
 {
     const double p = 1.0 - Sn;
-    const double cd = s.Cd_scale*cylinder_drag(s.d*U/(nu*p))*Sn*(2.0 - Sn)/(2.0*p*p);
+    const double cd = s.law == screen_law::towed ? s.Cd_scale*towed_normal(Sn, s.d*U/nu)
+                                                 : s.Cd_scale*cylinder_drag(s.d*U/(nu*p))*Sn*(2.0 - Sn)/(2.0*p*p);
     // held below cd_max: unchanged up to 0.8 cd_max, then it approaches cd_max
     const double c0 = 0.8*s.cd_max;
     return cd <= c0 ? cd : c0 + (s.cd_max - c0)*(1.0 - std::exp(-(cd - c0)/(s.cd_max - c0)));
@@ -62,6 +71,12 @@ void screen_coefficients(const screen_props &s, double Sn, double U, double nu, 
     const double b2 = kf ? 1.2291 : 1.45, b4 = kf ? 0.1116 : 0.05369, b6 = kf ? 0.0 : 0.000367;
     const double cd0 = screen_cd0(s, Sn, U, nu);
     const double q = std::min(std::fabs(c), 1.0), q2 = q*q;
+    if(s.law == screen_law::towed)
+    {
+        cd = cd0*q + s.Cd_scale*(towed_along(Sn, s.d*U/nu) - 0.71*Sn*q)*(1.0 - q2);
+        cl_s = 0.55*std::pow(Sn, 0.2)*cd0*std::max(-1.0, std::min(1.0, c));
+        return;
+    }
     // cos 3t, cos 5t as polynomials of cos t
     cd = cd0*q*((1.0 - a3 - a5) + a3*(4.0*q2 - 3.0) + a5*(16.0*q2*q2 - 20.0*q2 + 5.0));
     // sin 2t, sin 4t, sin 6t over sin t: odd polynomials of c, so the force does not depend on the sign of the normal
@@ -91,13 +106,76 @@ Vec3 screen_force(const screen_props &s, double rho, double nu, const Vec3 &a, d
             U = 0.5*um*(std::sqrt(1.0 + cd) + 1.0);
             screen_coefficients(s, Sn, U, nu, c, cd, cl);
         }
-    if(cdp) *cdp = cd;
+    if(cdp) *cdp = screen_cd0(s, Sn, U, nu);
     return 0.5*rho*A*U*U*(cd*eu + cl*(n - c*eu));
+}
+
+namespace
+{
+    // F = 1/2 rho A (p u + q n) with p = cd U - cl_s U c, q = cl_s U^2 and their derivatives with U, c and Sn
+    struct screen_terms {double p, q, pU, qU, pc, qc, pS, qS;};
+    screen_terms terms(const screen_props &s, double Sn, double U, double nu, double c)
+    {
+        auto pq = [&](double S, double V, double e, double &p, double &q)
+        {
+            double cd, cl;
+            screen_coefficients(s, S, V, nu, e, cd, cl);
+            p = V*(cd - cl*e);
+            q = cl*V*V;
+        };
+        screen_terms t;
+        const double cd0 = screen_cd0(s, Sn, U, nu), Re = s.d*U/nu;
+        if(s.law == screen_law::towed && cd0 <= 0.8*s.cd_max && Re > 100.0 && Re < 5500.0)
+        {
+            // powers of Sn and Re only: cd = N |c| + (L - k S |c|)(1 - c^2), cl_s = f N c
+            const double q = std::min(std::fabs(c), 1.0), w = 1.0 - q*q, sg = c < 0.0 ? -1.0 : 1.0;
+            const double L = s.Cd_scale*towed_along(Sn, Re), k = 0.71*s.Cd_scale*Sn, f = 0.55*std::pow(Sn, 0.2);
+            const double cd = cd0*q + (L - k*q)*w, cl = f*cd0*c, P = cd - cl*c;
+            const double cdc = sg*(cd0 - k*w - 2.0*q*(L - k*q)), nN = -0.133, nL = -0.031;
+            t.p = U*P;
+            t.q = U*U*cl;
+            t.pU = P + nN*cd0*q + nL*L*w - nN*cl*c;
+            t.qU = (2.0 + nN)*U*cl;
+            t.pc = U*(cdc - 2.0*cl);
+            t.qc = U*U*f*cd0;
+            t.pS = U*(0.9067*cd0*q + (0.593*L - k*q)*w - 1.1067*cl*c)/Sn;
+            t.qS = 1.1067*t.q/Sn;
+            return t;
+        }
+        pq(Sn, U, c, t.p, t.q);
+        const double hU = 1.0e-5*U, hS = 1.0e-5*Sn, c1 = std::min(c + 1.0e-5, 1.0), c0 = std::max(c - 1.0e-5, -1.0);
+        double p1, q1, p0, q0;
+        pq(Sn, U + hU, c, p1, q1);
+        pq(Sn, U - hU, c, p0, q0);
+        t.pU = 0.5*(p1 - p0)/hU;
+        t.qU = 0.5*(q1 - q0)/hU;
+        pq(Sn, U, c1, p1, q1);
+        pq(Sn, U, c0, p0, q0);
+        t.pc = (p1 - p0)/(c1 - c0);
+        t.qc = (q1 - q0)/(c1 - c0);
+        pq(Sn + hS, U, c, p1, q1);
+        pq(Sn - hS, U, c, p0, q0);
+        t.pS = 0.5*(p1 - p0)/hS;
+        t.qS = 0.5*(q1 - q0)/hS;
+        return t;
+    }
 }
 
 Vec3 screen_force(const screen_props &s, double rho, double nu, const Vec3 &a, double A0, const Vec3 &u, bool induction,
                   Mat3 &dFdu, Mat3 &dFda)
 {
+    const double A = a.norm(), U = u.norm();
+    if(!induction && A > 1.0e-6*A0 && U > 1.0e-6)
+    {
+        const Vec3 n = a/A, e = u/U;
+        const double c = n.dot(e), S = s.Sn*A0/A;
+        const screen_terms t = terms(s, std::min(S, s.Sn_max), U, nu, c);
+        const Vec3 cu = (n - c*e)/U, ca = (e - c*n)/A, w = t.p*u + t.q*n;
+        dFdu = 0.5*rho*A*(t.p*Mat3::Identity() + u*(t.pU*e + t.pc*cu).transpose() + n*(t.qU*e + t.qc*cu).transpose());
+        dFda = 0.5*rho*(w*n.transpose() + A*(t.pc*u + t.qc*n)*ca.transpose() + t.q*(Mat3::Identity() - n*n.transpose()));
+        if(S < s.Sn_max) dFda -= 0.5*rho*S*(t.pS*u + t.qS*n)*n.transpose();
+        return 0.5*rho*A*w;
+    }
     const double hu = 1.0e-5*std::max(u.norm(), 1.0e-3), ha = 1.0e-5*std::max(a.norm(), 1.0e-3*A0);
     for(int k=0; k<3; ++k)
     {
