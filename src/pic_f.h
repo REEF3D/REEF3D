@@ -105,6 +105,9 @@ private:
     static double kernel(double d2, double R2) { const double q = 1.0 - d2/R2; return q>0.0 ? q*q*q : 0.0; }
 
     // the velocity of the water, extended into the air (pic_f_extend.cpp; F 81 1, 2)
+    void wall_velocity(lexer*, fdm*, ghostcell*);
+    void wall_ghost(lexer*);
+    void column_momentum(lexer*, fdm*, ghostcell*);
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
@@ -171,6 +174,9 @@ private:
     field2 *vw, *vo, *km2;
     field3 *ww, *wo, *km3;
     std::vector<char> carried[3];         // F 81 1: the faces that took the velocity of particles in this step
+    std::vector<double> excess[3];        // F 81 1: at those in the air or in a solid next to the water: that velocity less the extended one
+    std::vector<double> fmass[3];         // F 81 1: the water of the particles around the faces (step_begin)
+    std::vector<char> layer[3];           // the layer of the last extension at each face, 0: in the water
     poisson *ppois;
     solver *psolv;
     std::vector<double> ctab_d,ctab_c;   // water fraction across a flat surface (height above it in cells)

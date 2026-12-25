@@ -195,6 +195,9 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(surface)
     water_velocity(p,a,pgc);
 
+    // F 81 1: the horizontal momentum of the columns at the free surface
+    column_momentum(p,a,pgc);
+
     // F 81 1, 2: the particles take the velocity (APIC) or its change (FLIP) of the water, at
     // their position at the start of the step: the momentum step gives the velocity of the water
     // that was at the faces then (no convection on the grid)

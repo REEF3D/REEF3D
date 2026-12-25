@@ -29,6 +29,8 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"pic_gfm.h"
+#include"solid_closed.h"
+#include<utility>
 #include<vector>
 
 // The velocity of the water for the particles (F 81 1, 2; Kelly et al. 2015, section 3.3):
@@ -50,6 +52,148 @@ void pic_f::water_velocity(lexer *p, fdm *a, ghostcell *pgc)
     extend(p,a,pgc,a->u,*uw,0,3,single);
     extend(p,a,pgc,a->v,*vw,1,3,single);
     extend(p,a,pgc,a->w,*ww,2,3,single);
+    wall_velocity(p,a,pgc);
+}
+
+// F 81 1 with closed solids and bed (D 1 2, D 32): the velocity extended into them (pic_f::extend) along
+// the wall only, v - (v.n) n with the normal n of the wall. With its normal part the particles at a bed
+// kept a velocity into it, and in the thin film at the water line of a beach it grew to 2 m/s in 2 s
+//
+// The walls of the domain: the velocity along them goes on unchanged into their ghost faces. The particles in
+// the half cell at a wall take up to half of their velocity from there; with the ghost values of the
+// no-slip wall that part of the pressure force was lost, 1/8 of a cell of water at the bottom (a bore of
+// 0.2 m into 0.05 m of water: 2.5 % of its momentum with 8 cells of 25 mm). The friction of the wall
+// stays in the diffusion and the wall law of the grid
+void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(!single)
+    return;
+
+    wall_ghost(p);
+
+    if(!solid_walls(p))
+    return;
+
+    std::vector<std::pair<int,double>> val[3];
+
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        const int di = c==0, dj = c==1, dk = c==2;
+
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int g = cell_index(p,i,j,k);
+
+            if(layer[c].empty() || layer[c][g]==0 || !solid_face_closed(p,a,i,j,k,di,dj,dk))
+            continue;
+
+            double X[3], f, n[3];
+            node(p,c+1,i,j,k,X);
+
+            if(!solid_distance(p,a,X[0],X[1],X[2],f,n))
+            continue;
+
+            double v[3];
+            velocity(p,a,X[0],X[1],X[2],v[0],v[1],v[2]);
+
+            const double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
+
+            val[c].push_back(std::make_pair(g,v[c]-vn*n[c]));
+        }
+    }
+
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==0 ? static_cast<field&>(*uw) : (c==1 ? static_cast<field&>(*vw) : static_cast<field&>(*ww));
+
+        for(const auto &q : val[c])
+        e.V[q.first] = q.second;
+
+        if(c==0)
+        pgc->start1(p,e,10);
+        if(c==1)
+        pgc->start2(p,e,11);
+        if(c==2)
+        pgc->start3(p,e,12);
+    }
+
+    wall_ghost(p);
+}
+
+// the tangential velocities in the ghost faces of the walls of the domain: bottom, top, the sides in y and,
+// where they are walls (C 11, C 14: 3, 21), the ends in x. A drop at an end wall hung there with the ghost
+// values of the no-slip wall
+void pic_f::wall_ghost(lexer *p)
+{
+    const int i0 = -fmarg, i1 = p->knox+fmarg;
+    const int j0 = p->j_dir==1 ? -fmarg : 0, j1 = p->j_dir==1 ? p->knoy+fmarg : 1;
+
+    const bool bottom = p->ZN[marge]<=zglo_s && p->periodic3==0;
+    const bool top = p->ZN[p->knoz+marge]>=zglo_e && p->periodic3==0;
+
+    for(int c=0; c<2; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==0 ? static_cast<field&>(*uw) : static_cast<field&>(*vw);
+
+        for(int i=i0; i<i1; ++i)
+        for(int j=j0; j<j1; ++j)
+        {
+            if(bottom)
+            e.V[cell_index(p,i,j,-1)] = e.V[cell_index(p,i,j,0)];
+            if(top)
+            e.V[cell_index(p,i,j,p->knoz)] = e.V[cell_index(p,i,j,p->knoz-1)];
+        }
+    }
+
+    const bool end_s = p->XN[marge]<=xglo_s && p->periodic1==0 && (p->bcside1==3 || p->bcside1==21);
+    const bool end_e = p->XN[p->knox+marge]>=xglo_e && p->periodic1==0 && (p->bcside4==3 || p->bcside4==21);
+
+    for(int c=1; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==1 ? static_cast<field&>(*vw) : static_cast<field&>(*ww);
+
+        for(int j=j0; j<j1; ++j)
+        for(int k=-fmarg; k<p->knoz+fmarg; ++k)
+        {
+            if(end_s)
+            e.V[cell_index(p,-1,j,k)] = e.V[cell_index(p,0,j,k)];
+            if(end_e)
+            e.V[cell_index(p,p->knox,j,k)] = e.V[cell_index(p,p->knox-1,j,k)];
+        }
+    }
+
+    if(p->j_dir==0 || p->periodic2==1)
+    return;
+
+    const bool side_s = p->YN[marge]<=yglo_s, side_e = p->YN[p->knoy+marge]>=yglo_e;
+
+    for(int c=0; c<3; c+=2)
+    {
+        field &e = c==0 ? static_cast<field&>(*uw) : static_cast<field&>(*ww);
+
+        for(int i=i0; i<i1; ++i)
+        for(int k=-fmarg; k<p->knoz+fmarg; ++k)
+        {
+            if(side_s)
+            e.V[cell_index(p,i,-1,k)] = e.V[cell_index(p,i,0,k)];
+            if(side_e)
+            e.V[cell_index(p,i,p->knoy,k)] = e.V[cell_index(p,i,p->knoy-1,k)];
+        }
+    }
 }
 
 // F 81 1 (single phase): after a projection the faces between two cells in the air take the
@@ -96,6 +240,13 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
     for(int n=0; n<size; ++n)
     dst.V[n] = src.V[n];
 
+    // the faces closed by the solids and the bed (D 1 2, D 32) are 0 for the projection. The particles
+    // take the velocity of the water there as in the air, extended from the open faces: interpolated
+    // between the water and 0, a particle at the wall was slowed down and took the momentum out of
+    // the water next to it. The way through the wall is closed by pic_f::slide, the friction comes from
+    // the wall law and the diffusion
+    const bool walls = zero && &dst!=&src && solid_walls(p);
+
     // the known faces, with the margin (phi is known there)
     std::vector<char> known(size,0);
 
@@ -108,9 +259,21 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         // single phase: the cells in the water as for the pressure (pic_gfm_water)
         const double wet = PIC_GFM_WET*p->DXM;
 
+        if(walls && solid_face_closed(p,a,i,j,k,di,dj,dk))
+        continue;
+
         if(zero ? (f0>=wet || f1>=wet) : (0.5*(f0+f1) >= 0.0))
         known[cell_index(p,i,j,k)] = 1;
     }
+
+    // single phase: what the particles gave to the faces around the water (see below)
+    const bool own = zero && !carried[c].empty();
+    std::vector<double> src0;
+
+    if(own)
+    src0.assign(dst.V,dst.V+size);
+
+    layer[c].assign(size,0);
 
     field &km = c==0 ? static_cast<field&>(*km1) : (c==1 ? static_cast<field&>(*km2) : static_cast<field&>(*km3));
 
@@ -163,6 +326,7 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
             {
             dst.V[f] = sum/double(cnt);
             next[f] = 1;
+            layer[c][f] = L+1;
             }
         }
 
@@ -184,8 +348,33 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         pgc->start3(p,dst,12);
     }
 
-    // single phase: the air beyond the layers at rest, but not the faces of the particles (step_begin):
-    // drops and thin sheets without a cell in the water keep their velocity and fall with gravity
+    // single phase: the faces around the water that took the velocity of particles (step_begin). The
+    // particles in the half cell below the surface and at the front of a breaker give a part of
+    // their momentum to the faces in the air next to the water (at a wall: to the faces in the solid).
+    // With the extended velocity in place of theirs this part was lost in every step: the front was slowed
+    // down to the water behind it, and in the spilling breaker of Ting & Kirby the momentum lost was
+    // all that the breaking waves give off, the set-up of the mean water level at the beach was missing.
+    // In the first layer they keep the difference (excess) and get the change of the water over the step
+    // from the extension; in the others they keep the velocity of the particles and fall with gravity
+    if(own)
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int f = cell_index(p,i,j,k);
+
+        if(!carried[c][f] || layer[c][f]==0)
+        continue;
+
+        if(layer[c][f]==1)
+        dst.V[f] += excess[c].empty() ? 0.0 : excess[c][f];
+        else
+        if(!walls || !solid_face_closed(p,a,i,j,k,di,dj,dk))
+        dst.V[f] = src0[f];
+    }
+
+    // the air beyond the layers at rest, but not the faces of the particles: drops and thin sheets
+    // without a cell in the water keep their velocity and fall with gravity
     if(zero)
     {
         for(int i=0; i<p->knox; ++i)
