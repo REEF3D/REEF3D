@@ -65,6 +65,12 @@ void ioflow_f::inflow_walldist(lexer *p, fdm *a, ghostcell *pgc, convection *pco
     j=p->gcin[n][1];
     k=p->gcin[n][2];
     walldin[n] = a->walld(i,j,k);
+
+        // the sediment bed or topography is a level set inside the grid, walldistance() only knows the faces of the grid:
+        // the height above the bed for the log profile of the inflow (B 61 2, 4, 5). With the height above the grid bottom
+        // the profile was nearly uniform down to the bed, with several times the bed shear stress of the flow behind it
+        if(p->toporead>0 && a->topo(i,j,k)>0.0)
+        walldin[n] = MIN(walldin[n],a->topo(i,j,k));
     }
 
     for(n=0;n<p->gcout_count;++n)
@@ -74,6 +80,9 @@ void ioflow_f::inflow_walldist(lexer *p, fdm *a, ghostcell *pgc, convection *pco
     k=p->gcout[n][2];
 
     walldout[n] = a->walld(i,j,k);
+
+        if(p->toporead>0 && a->topo(i,j,k)>0.0)
+        walldout[n] = MIN(walldout[n],a->topo(i,j,k));
     }
 }
 

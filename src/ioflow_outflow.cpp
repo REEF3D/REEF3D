@@ -43,7 +43,7 @@ void ioflow_f::outflow_log(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v,
         j=p->gcout[n][1];
         k=p->gcout[n][2];
         
-        if(a->phi(i,j,k)>0.0)
+        if(a->phi(i,j,k)>0.0 && a->topo(i,j,k)>0.0)
         {
         hmin=MIN(hmin,p->ZN[KP]);
         hmax=MAX(hmax,p->ZN[KP1]);
