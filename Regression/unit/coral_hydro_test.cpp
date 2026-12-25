@@ -1858,7 +1858,7 @@ static void test_hull_slam()
         m.add_body(b);
         const int c0 = m.add_coordinates(1, "q");
         hull_slam_settings hs;
-        hs.rho = rho;
+        hs.rho = rho; hs.pileup = 1.0;
         hull_slam sl(m, 0, {q}, nullptr, hs, "sl");
         sl.set_modes(m, {{0.5}}, c0);
         const double V = 2.0, h = 0.6, h0 = 0.2;
@@ -1882,6 +1882,64 @@ static void test_hull_slam()
         check(std::max({e, e1, e2, e3, e4}) < 1e-12 && fv - 70.0*dm < 0.0,
               fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m; ", fv - 2.1*dm, fv)
               + fmt("lifted out %.1f N/m; in the air less the database's added mass; within %.1e", -2.1*dm, std::max({e, e1, e2, e3, e4})));
+    }
+    // the water piled up beside a section, by its shape: a wedge that enters fast has the force of the similarity solution
+    // (Zhao & Faltinsen 1993: 14.139 rho V^3 t at 30 degrees) until the water is at the chine, 2/pi of its height deep; one
+    // that hardly moves has none piled up
+    {
+        slam_section q;
+        q.zk = 0.0; q.dx = 1.0;
+        const double t30 = std::tan(M_PI/6.0);
+        for(int j = 0; j <= 80; ++j) {q.z.push_back(0.025*j); q.c.push_back(std::min(q.z.back()/t30, 1.0/t30));}     // chine 1 m above the keel
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        hull_slam_settings hs;
+        hs.rho = rho;
+        hull_slam sl(m, 0, {q}, nullptr, hs, "sl");
+        auto force = [&](double h, double V) {m.bodies[0].x(2) = -h; m.bodies[0].v(2) = -V; return sl.line_force(m, 0.0)[0];};
+        double e = 0.0;
+        for(double h : {0.2, 0.3, 0.4, 0.5}) e = std::max(e, std::fabs(force(h, 100.0)/(14.139*rho*1.0e4*h) - 1.0));
+        const double c = 1.0/t30, weight = rho*9.81*2.0*c*(1.0 - 2.0/M_PI);      // the chine wet: 1 - 2/pi of water stays piled up on the side
+        const double e1 = std::fabs(force(1.2, 100.0)/weight - 1.0), slow = force(0.4, 0.01)/(rho*9.81*0.4*0.4/t30);
+        check(e < 0.02 && e1 < 0.02 && slow > 0.0 && slow < 1.0e-3,
+              fmt("water piled up beside a wedge of 30 degrees: the similarity solution's force within %.4f, with the chine wet the weight of the water alone (%.4f); ", e, e1)
+              + fmt("at 0.01 m/s %.1e of its buoyancy", slow));
+    }
+    // the water ahead of the front of a flat bottom that comes down with trim: 0.3 of the breadth along it (Savitsky 1964)
+    {
+        const int n = 60;
+        const double S = 0.2, half = 1.0;
+        std::vector<slam_section> sc;
+        std::vector<double> uz;
+        for(int k = 0; k < n; ++k)
+        {
+            slam_section q;
+            q.dx = 0.1; q.x = (k + 0.5)*q.dx; q.zk = -0.01; uz.push_back(-(q.x - 3.0));      // turned: deeper forward, at the water line at 3 m
+            q.z = {0.0, 0.002, 1.0, 2.0}; q.c = {0.0, half, half, half};
+            sc.push_back(q);
+        }
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        hull_slam_settings hs;
+        hs.rho = rho;
+        hull_slam sl(m, 0, sc, nullptr, hs, "sl");
+        sl.set_modes(m, {uz}, c0);
+        m.cq(c0) = S;
+        m.bodies[0].x(2) = 0.01;
+        m.bodies[0].v(2) = -50.0;
+        const std::vector<double> f = sl.line_force(m, 0.0);
+        int first = 0;
+        while(first < n && f[first] <= 0.0) ++first;
+        const double ahead = 3.0 - (sc[first].x - 0.5*sc[first].dx);
+        m.bodies[0].v(2) = -0.1;
+        const std::vector<double> g = sl.line_force(m, 0.0);
+        int slow = 0;
+        while(slow < n && g[slow] <= 0.0) ++slow;
+        check(std::fabs(ahead - 0.6) < 0.16 && sc[slow].x > 2.8,
+              fmt("a trimmed flat bottom, breadth 2 m: the water %.2f m ahead of the still water's line (Savitsky 0.60 m)", ahead));
     }
     // the water along the hull: the added mass of rectangular plates and of a cylinder whose cross motion varies as cos kx,
     // as in theory; a load up on every section stays one; two hulls' lengths apart do not feel each other; one section 2D
@@ -1941,7 +1999,7 @@ static void test_hull_slam()
         m.add_body(b);
         const int c0 = m.add_coordinates(1, "q");
         hull_slam_settings hs;
-        hs.rho = rho; hs.speed = 3.0; hs.exchange = false;      // the sections as strips
+        hs.rho = rho; hs.speed = 3.0; hs.exchange = false; hs.pileup = 1.0;      // the sections as strips
         hull_slam sl(m, 0, sec, w, hs, "sl");
         std::vector<double> uz;
         for(const slam_section &q : sec) uz.push_back(q.x*q.x/9.0);
