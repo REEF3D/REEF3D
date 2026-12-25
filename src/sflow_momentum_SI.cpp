@@ -1632,7 +1632,9 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // cell; without REEF3D::HYDRO no outflow at all), and supercritical flow arriving at it jumps and ponds; the face
         // takes the discharge over the brink instead (si_outfall), linearised in eta^{n+1} as a radiating face
         // (q_in = A - B eta^{n+1}): implicit, as the time step of the SI step is not limited by the gravity waves
-        const bool fall = f.type==bc_level && !patch_bc(bc) && etaB(f.gi,f.gj) + b->depth(i,j) <= p->A244;
+        // Not with subgrid bathymetry (A 237 1): the bed of the cell is a mean there, a bank in the cell would turn the
+        // outlet of a river into an outfall. Its level face works with the area of the raster
+        const bool fall = f.type==bc_level && b->sg==nullptr && !patch_bc(bc) && etaB(f.gi,f.gj) + b->depth(i,j) <= p->A244;
 
         if(fall)
         f.type = bc_riemann;
