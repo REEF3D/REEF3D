@@ -151,6 +151,10 @@ Architect: Hans Bihs
 //        velocities relative to the current (current: U [m/s] towards dir; it implies drift_damping, and the drift
 //        then includes Aranha's change of the mean drift in the current); sum_frequency: the sum-frequency force of
 //        the database's QTF)
+//        [ship_axes] (one body: the database turns and moves with it, for a ship that swings at her mooring or drifts: added
+//        mass, damping, memory and restoring in her axes with the terms of the turning axes (Munk's yaw moment too: no 'munk' in
+//        hull_calm), waves by their direction relative to her and at her place; without it, a line on the screen once she has
+//        turned by 10 deg; coral/hydro/coral_hydro_load.h)
 //   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] | box ...> [scale <s>] [rotz <deg>]
 //          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
@@ -739,7 +743,8 @@ Architect: Hans Bihs
 //        (the plane that mirrors the surfaces of the medium, default the still water level as a wall for both; the deck
 //        as a wall for sails that stand on it; free_surface: images of the opposite sign, foils at high Froude number)
 //   hull_calm <name> body <b> [point <x y z>] [resistance <U R table>] [crossflow <Cd> <draught> <x0> <x1>]
-//        [munk <A22 - A11> | side <draught> <x>] [windage <CdA ahead> <CdA abeam> <x y z>] [current <Ux Uy>]
+//        [munk <A22 - A11> | side <draught> <x>] [windage <CdA ahead> <CdA abeam> <x y z>]
+//        [current <Ux Uy> | current_file <file>]     (file: rows t Ux Uy, the mean over the draught)
 //        (the calm-water loads of a hull that travels, coral/hydro/coral_hull_calm.h: resistance at the point (default the
 //        cog) along the body's heading, cross-flow drag of the hull between x0 and x1 from the point, the Munk moment; side:
 //        the side force of the hull at an angle of leeway as a slender wing, 1/2 rho pi T^2 u v at x from the point (ahead of

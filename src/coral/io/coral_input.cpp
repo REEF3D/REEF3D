@@ -1797,6 +1797,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             s.drift_damping = it.has("drift_damping");
             s.sum_frequency = it.has("sum_frequency");
+            s.ship_axes = it.has("ship_axes");
             {
                 const int ic = it.find("current");
                 if(ic >= 0)
@@ -1910,6 +1911,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 coord0 = mo->second->coord0();
             }
             else if(it.has("modal")) it.fail("modal: the database has no generalized modes");
+            if(s.ship_axes && (map.size() != 1 || db->nmode() > 0 || db->has_speed() || s.drift >= 3 || s.drift_damping || s.sum_frequency
+                               || s.displaced_excitation || fluid_exc))
+                it.fail("ship_axes: one rigid body without forward speed; slow_drift mean or newman; not with current, drift_damping, "
+                        "sum_frequency, displaced_excitation (ship_axes has the waves at her place already) or excitation fluid");
             hydro_load &hl = static_cast<hydro_load&>(m.add_load(std::make_unique<hydro_load>(m, db, map, waves, s, name, coord0)));
             if(fluid_exc)
             {
@@ -4057,7 +4062,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="hull_calm")
         {
             // resistance, cross-flow drag and Munk moment of a travelling hull (coral_hull_calm.h)
-            only_known(it, {"body", "resistance"}, {"point", "crossflow", "munk", "current", "side", "windage"});
+            only_known(it, {"body", "resistance", "current_file"}, {"point", "crossflow", "munk", "current", "side", "windage"});
             const int b = body_of(it, it.word("body"));
             if(b < 0) it.fail("the ground does not travel");
             hull_calm_settings s;
@@ -4098,6 +4103,30 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             const int iu = it.find("current");
             if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
+            if(it.has("current_file"))
+            {
+                // the mean current over the draught in time: rows t Ux Uy (global axes)
+                if(iu >= 0) it.fail("either current or current_file");
+                std::ifstream in(path(it.word("current_file")));
+                if(!in) it.fail("cannot open '" + it.word("current_file") + "'");
+                std::string line;
+                while(std::getline(in, line))
+                {
+                    const size_t i0 = line.find_first_not_of(" \t\r");
+                    if(i0==std::string::npos || line[i0]=='#') continue;
+                    std::istringstream ls(line);
+                    double t, x, y;
+                    if(!(ls >> t >> x >> y) || !std::isfinite(t + x + y)) it.fail("current_file: rows t Ux Uy");
+                    if(!s.ct.empty() && t <= s.ct.back()) it.fail("current_file: the times must increase");
+                    s.ct.push_back(t); s.cu.push_back(Vec3(x, y, 0.0));
+                }
+                if(s.ct.empty()) it.fail("current_file: no data");
+            }
+            if(s.dm != 0.0 || s.side_T > 0.0)
+                for(const auto &h : hydros)
+                    if(h.second->settings().ship_axes)
+                        (*msg_out) << "CORAL: hull_calm " << it.word(1) << ": " << (s.dm != 0.0 ? "munk" : "the yaw moment of side")
+                                   << " counts twice with the ship_axes of hydro " << h.first << std::endl;
             m.add_load(std::make_unique<hull_calm>(m, b, s, it.word(1)));
         }
         else if(k=="hull_wind")
@@ -4132,11 +4161,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(i0==std::string::npos || line[i0]=='#') continue;
                     std::istringstream ls(line);
                     double e, x, y, n;
-                    if(!(ls >> e >> x >> y >> n)) it.fail("coefficients: rows angle CX CY CN");
+                    if(!(ls >> e >> x >> y >> n) || !std::isfinite(e + x + y + n)) it.fail("coefficients: rows angle CX CY CN");
                     if(!s.eps.empty() && e*deg <= s.eps.back()) it.fail("coefficients: the angles must increase");
                     s.eps.push_back(e*deg); s.CX.push_back(x); s.CY.push_back(y); s.CN.push_back(n);
                 }
                 if(s.eps.size() < 2 || s.eps.front() > 1.0e-9 || s.eps.back() < M_PI - 1.0e-6) it.fail("coefficients: angles from 0 to 180 deg");
+                // the usual slips of a table from elsewhere: the angle counted from astern (OCIMF), the side force to windward
+                if(s.CX.front() > 0.0 && s.CX.back() < 0.0) it.fail("coefficients: CX > 0 at 0 deg pushes the ship into the wind from ahead: turn the angles by 180 deg (OCIMF)");
+                double ym = 0.0;
+                for(double y : s.CY) if(std::fabs(y) > std::fabs(ym)) ym = y;
+                if(ym < 0.0) it.fail("coefficients: CY is positive towards the lee side");
+                if(std::fabs(s.CY.front()) + std::fabs(s.CY.back()) > 0.1*std::fabs(ym)) it.fail("coefficients: CY has to vanish at 0 and 180 deg");
             }
             m.add_load(std::make_unique<hull_wind>(m, b, wind, s, it.word(1)));
         }

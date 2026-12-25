@@ -56,7 +56,7 @@ hull_wind::hull_wind(const model &m, int body, std::shared_ptr<const wind_inflow
         set_.sH = 0.5*set_.AL/set_.L;
 }
 
-void hull_wind::coefficients(double e, double &cx, double &cy, double &xc) const
+void hull_wind::coefficients(double e, double &cx, double &cy, double &cn) const
 {
     const hull_wind_settings &s = set_;
     if(!s.eps.empty())
@@ -67,15 +67,14 @@ void hull_wind::coefficients(double e, double &cx, double &cy, double &xc) const
         const double w = std::max(0.0, std::min(1.0, (e - s.eps[k])/(s.eps[k+1] - s.eps[k])));
         cx = (1.0 - w)*s.CX[k] + w*s.CX[k+1];
         cy = (1.0 - w)*s.CY[k] + w*s.CY[k+1];
-        const double cn = (1.0 - w)*s.CN[k] + w*s.CN[k+1];
-        xc = std::fabs(cy) > 1.0e-6 ? s.L*cn/cy : 0.0;
+        cn = (1.0 - w)*s.CN[k] + w*s.CN[k+1];
         return;
     }
     const double cl = e <= 0.5*M_PI ? s.CDl_bow : s.CDl_stern, s2 = std::sin(2.0*e);
     const double D = 1.0 - 0.5*s.delta*(1.0 - cl*s.AF/(s.AL*s.CDt))*s2*s2;
     cx = -cl*std::cos(e)/D;
     cy = s.CDt*std::sin(e)/D;
-    xc = s.sL - 0.18*s.L*(e - 0.5*M_PI);
+    cn = cy*(s.sL/s.L - 0.18*(e - 0.5*M_PI));
 }
 
 hull_wind::result hull_wind::loads(const model &m, double t) const
@@ -88,12 +87,13 @@ hull_wind::result hull_wind::loads(const model &m, double t) const
     result r;
     r.V = std::hypot(u, v);
     r.eps = r.V > 0.0 ? std::atan2(-v, -u) : 0.0;           // the wind comes from (-u, -v)
-    double cx, cy, xc;
-    coefficients(std::fabs(r.eps), cx, cy, xc);
+    double cx, cy, cn;
+    coefficients(std::fabs(r.eps), cx, cy, cn);
     const double q = 0.5*set_.rho*r.V*r.V;
     r.X = q*set_.AF*cx;
-    r.Y = (r.eps > 0.0 ? -1.0 : 1.0)*q*set_.AL*cy;          // from port: to starboard (-y)
-    r.N = xc*r.Y;
+    const double lee = r.eps > 0.0 ? -1.0 : 1.0;             // from port: to starboard (-y)
+    r.Y = lee*q*set_.AL*cy;
+    r.N = lee*q*set_.AL*set_.L*cn;
     return r;
 }
 

@@ -25,7 +25,7 @@ Architect: Hans Bihs
 // In the horizontal axes of the body (x forward, y to port, heading psi; heel and trim do not turn them). The apparent wind
 // is that of the inflow at the height z above amidships (the point) less the velocity of the ship there, V its horizontal part;
 // eps the angle it comes from: 0 from ahead, 90 deg from the beam, 180 from astern, q = 1/2 rho_a V^2:
-//   X = q A_F CX(eps),   Y = q A_L CY(eps) towards the lee side,   N = x_c Y about the point,   x_c = L CN/CY
+//   X = q A_F CX(eps),   Y = q A_L CY(eps) towards the lee side,   N = q A_L L CN(eps) about the point,   lever x_c = L CN/CY
 // Y acts at the height z_c above the water: the roll moment.
 //
 // Blendermann (1994), J. Wind Eng. Ind. Aerodyn. 51, 339-351:
@@ -74,8 +74,8 @@ namespace coral
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
 
-        // CX, CY >= 0 and the lever x_c [m] at the angle eps [rad], 0 .. pi
-        void coefficients(double eps, double &cx, double &cy, double &xc) const;
+        // CX, CY and CN at the angle eps [rad], 0 .. pi
+        void coefficients(double eps, double &cx, double &cy, double &cn) const;
         struct result {double V, eps, X, Y, N;};        // eps signed, positive from port; horizontal axes, N about the point
         result loads(const model&, double t) const;
 

@@ -59,6 +59,8 @@ namespace coral
         double rho_air = 1.225;
         double rho = 1025.0;
         Vec3 current = Vec3::Zero();
+        std::vector<double> ct;                  // the current in time (mean over the draught), linear, constant beyond the ends
+        std::vector<Vec3> cu;
     };
 
     class hull_calm : public load
@@ -76,7 +78,8 @@ namespace coral
         double resistance(double u) const;       // R(|u|) sign(u)
         // the state and the loads of the water in the horizontal axes, N about the point; Ys: the slender-wing part of Y
         struct result {double u, v, r, X, Y, N, Ys;};
-        result loads(const model&) const;
+        result loads(const model&, double t=0.0) const;
+        Vec3 current(double t) const;
         Vec3 wind_force(const model&, double t) const;       // global, horizontal
 
     private:
