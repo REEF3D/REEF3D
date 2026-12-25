@@ -71,7 +71,7 @@ private:
     void wetdry_y(lexer*, slice&, slice&, slice&);
     double slope_wd(lexer*, double, double, double, double, double, int, int);
 
-    // A 527 3: TENO5 in waves, WENO-Z at fronts. share: part of WENO-Z of a column, 0 to 1
+    // A 527 3: TENO5, limited (van Leer) at fronts. share: part of the limited value in a column, 0 to 1
     void front_share(lexer*, ghostcell*, fdm_nhf*, slice&);
     bool blend = false;
     slice4 share, share_n;

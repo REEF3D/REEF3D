@@ -26,6 +26,35 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"patchBC_interface.h"
 
+namespace
+{
+// A 527 3, the limited value: van Leer slopes (harmonic mean) of the two cells of a face
+struct lim_coef
+{
+    double rm,r0,rp;    // 1/distance of the cell centres: i-1,i / i,i+1 / i+1,i+2
+    double hl,hr;       // half the cell size, left and right of the face
+};
+
+inline lim_coef lim_coef_load(const double *DP, const double *DN, int n)
+{
+    return {1.0/DP[n-1], 1.0/DP[n], 1.0/DP[n+1], 0.5*DN[n], 0.5*DN[n+1]};
+}
+
+inline double vanleer(double a, double b)
+{
+    return a*b>0.0 ? 2.0*a*b/(a+b) : 0.0;
+}
+
+// cells i-1 to i+2, face i+1/2
+inline void lim_face(const lim_coef &l, double fm, double f0, double f1, double f2, double &fs, double &fn)
+{
+    const double s0 = (f1-f0)*l.r0;
+
+    fs = f0 + l.hl*vanleer((f0-fm)*l.rm,s0);
+    fn = f1 - l.hr*vanleer(s0,(f2-f1)*l.rp);
+}
+}
+
 nhflow_reconstruct_weno::nhflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC) : weno_nug_func(p), dfdx(p), dfdy(p), share(p), share_n(p)
 {
     pBC = ppBC;
@@ -34,7 +63,7 @@ nhflow_reconstruct_weno::nhflow_reconstruct_weno(lexer* p, patchBC_interface *pp
     
     uf=vf=wf=0;
     
-    // nonlinear weights for all reconstruction paths (A527: 0 WENO-JS, 1 WENO-Z, 2 TENO5, 3 TENO5 and WENO-Z blended)
+    // nonlinear weights for all reconstruction paths (A527: 0 WENO-JS, 1 WENO-Z, 2 TENO5, 3 TENO5, limited at fronts)
     // A 527 3: vertical reconstruction and semi-implicit step (no reconstruct_2D_x) with WENO-Z
     blend = (p->A527==3 && p->A510<10);
     set_weno_weights(p->A527==3 ? 1 : p->A527,p->A528);
@@ -46,23 +75,41 @@ nhflow_reconstruct_weno::~nhflow_reconstruct_weno()
 }
 
 // ---------------------------------------------------------------------------
-// A 527 3: share of WENO-Z in the blend w = share*w_WENO-Z + (1-share)*w_TENO5.
-// TENO5 keeps the short waves of a coarse grid but overshoots at bores.
-//   0 where the water level steps by less than 10 % of the depth from one cell to the
-//     next, 1 above 20 %, linear between; next to dry cells the step is large: 1
-//   the maximum over 2 cells on each side, then a taper over 2 more
-// The strength of the front decides, not its shape: a steep wave with few cells per
-// length looks like a weak bore, and there TENO5 is wanted.
+// A 527 3: share of the limited value (van Leer) in the blend
+//      f = share*f_limited + (1-share)*f_TENO5
+// TENO5 keeps the short waves of a coarse grid but overshoots at bores; WENO-JS and WENO-Z overshoot there
+// too when the bore is lower than about the depth ahead (3 to 5 % of its height), the limited value does not.
+// A front between two cells is steep (slope of the water level) or high (step over the depth, for cells much longer
+// than the depth):
+//                        slope        step/depth
+//   hydrostatic          0.2 to 0.3   0.15 to 0.3    every jump is a bore, a captured one gets steeper with every finer grid
+//   non-hydrostatic      0.5 to 0.7   0.4  to 0.8    dispersion carries steep waves up to a slope of 0.58 (30 deg, the
+//                                                    highest wave); lower limits damp short waves before they break
+// (the share is 0 at the first, 1 at the second value)
+// next to dry cells the step is large: 1
+// The maximum over 2 cells on each side, then a taper over 2 more
 // ---------------------------------------------------------------------------
 void nhflow_reconstruct_weno::front_share(lexer* p, ghostcell *pgc, fdm_nhf *d, slice &eta)
 {
-    const double step0 = 0.1, step1 = 0.2;
+    const bool hyd = p->A520==0;
+    const double slope0 = hyd ? 0.2 : 0.5, slope1 = hyd ? 0.3 : 0.7;
+    const double step0 = hyd ? 0.15 : 0.4, step1 = hyd ? 0.3 : 0.8;
     const int cells = 2, taper = 2;
 
     auto step = [&](int di, int dj)
     {
+        const double de = fabs(eta(i+di,j+dj)-eta(i,j));
+        double ds = di>0 ? p->DXP[IP] : (di<0 ? p->DXP[IM1] : (dj>0 ? p->DYP[JP] : p->DYP[JM1]));
+
+        if(p->geo_curv==1)
+        {
+        const int n = (i-p->imin)*p->jmax + (j-p->jmin), m = (i+di-p->imin)*p->jmax + (j+dj-p->jmin);
+        ds = MAX(hypot(p->XC2D[m]-p->XC2D[n],p->YC2D[m]-p->YC2D[n]),1.0e-20);
+        }
+
         const double h = 0.5*(MAX(eta(i,j)+d->depth(i,j),p->A544) + MAX(eta(i+di,j+dj)+d->depth(i+di,j+dj),p->A544));
-        return MIN(MAX((fabs(eta(i+di,j+dj)-eta(i,j))/h - step0)/(step1-step0),0.0),1.0);
+
+        return MIN(MAX(MAX((de/ds - slope0)/(slope1-slope0),(de/h - step0)/(step1-step0)),0.0),1.0);
     };
 
     SLICELOOP4
@@ -137,6 +184,9 @@ void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf
     {
     const double sh = MAX(share(i,j),share(i+1,j));
 
+        if(sh>0.0)
+        lim_face(lim_coef_load(p->DXP,p->DXN,IP),f(i-1,j),f(i,j),f(i+1,j),f(i+2,j),fs(i,j),fn(i,j));
+
         if(sh<1.0)
         {
         iqmin_sl(p,f);
@@ -206,6 +256,9 @@ void nhflow_reconstruct_weno::reconstruct_2D_y(lexer* p, ghostcell *pgc, fdm_nhf
     SLICELOOP2
     {
     const double sh = MAX(share(i,j),share(i,j+1));
+
+        if(sh>0.0)
+        lim_face(lim_coef_load(p->DYP,p->DYN,JP),f(i,j-1),f(i,j),f(i,j+1),f(i,j+2),fe(i,j),fw(i,j));
 
         if(sh<1.0)
         {
@@ -361,14 +414,14 @@ static inline __attribute__((always_inline)) void weno_face(const weno_coef &c, 
     }
 }
 
-// A 527 3, one column: WENO-Z for a share of 1, TENO5 for 0, else both, mixed (the same as mixed weights)
-static inline void weno_blend(const weno_coef &c, double epsilon, double psi, double ct, const double *F, long st, int kn, double sh,
+// A 527 3, one column: limited value for a share of 1, TENO5 for 0, else both, mixed
+static inline void weno_blend(const weno_coef &c, const lim_coef &l, double epsilon, double psi, double ct, const double *F, long st, int kn, double sh,
                       double *ts, double *tn)
 {
     if(sh>=1.0)
     {
     for(int kk=0; kk<kn; ++kk)
-    weno_face<1>(c, epsilon, psi, ct, F+kk, st, ts[kk], tn[kk]);
+    lim_face(l, F[kk-st], F[kk], F[kk+st], F[kk+2*st], ts[kk], tn[kk]);
     return;
     }
 
@@ -379,7 +432,7 @@ static inline void weno_blend(const weno_coef &c, double epsilon, double psi, do
     for(int kk=0; kk<kn; ++kk)
     {
     double fs,fn;
-    weno_face<1>(c, epsilon, psi, ct, F+kk, st, fs, fn);
+    lim_face(l, F[kk-st], F[kk], F[kk+st], F[kk+2*st], fs, fn);
     ts[kk] = sh*fs + (1.0-sh)*ts[kk];
     tn[kk] = sh*fn + (1.0-sh)*tn[kk];
     }
@@ -401,6 +454,7 @@ void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf
     for(i=0; i<p->knox-p->ulast; ++i)
     {
     weno_coef_load(c, qfx[IP], isfx[IP], cfx[IP], uf);
+    const lim_coef l = lim_coef_load(p->DXP,p->DXN,IP);
 
         for(j=0; j<p->knoy; ++j)
         {
@@ -416,7 +470,7 @@ void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf
 
                 // weight type is fixed per run: branch per chunk, inner loops stay branch-free
                 if(blend)
-                weno_blend(c, eps_, psi_, ct_, Fx+n0+k0, sti, kn, MAX(share(i,j),share(i+1,j)), ts, tn);
+                weno_blend(c, l, eps_, psi_, ct_, Fx+n0+k0, sti, kn, MAX(share(i,j),share(i+1,j)), ts, tn);
                 else if(wt_==0)
                 for(int kk=0; kk<kn; ++kk)
                 weno_face<0>(c, eps_, psi_, ct_, Fx+n0+k0+kk, sti, ts[kk], tn[kk]);
@@ -461,6 +515,7 @@ void nhflow_reconstruct_weno::reconstruct_3D_y(lexer* p, ghostcell *pgc, fdm_nhf
     for(j=0; j<p->knoy-p->vlast; ++j)
     {
     weno_coef_load(c, qfy[JP], isfy[JP], cfy[JP], vf);
+    const lim_coef l = lim_coef_load(p->DYP,p->DYN,JP);
 
         k=0;
         const long n0 = IJK;
@@ -474,7 +529,7 @@ void nhflow_reconstruct_weno::reconstruct_3D_y(lexer* p, ghostcell *pgc, fdm_nhf
 
                 // weight type is fixed per run: branch per chunk, inner loops stay branch-free
                 if(blend)
-                weno_blend(c, eps_, psi_, ct_, Fy+n0+k0, stj, kn, MAX(share(i,j),share(i,j+1)), ts, tn);
+                weno_blend(c, l, eps_, psi_, ct_, Fy+n0+k0, stj, kn, MAX(share(i,j),share(i,j+1)), ts, tn);
                 else if(wt_==0)
                 for(int kk=0; kk<kn; ++kk)
                 weno_face<0>(c, eps_, psi_, ct_, Fy+n0+k0+kk, stj, ts[kk], tn[kk]);
