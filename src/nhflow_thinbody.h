@@ -90,7 +90,8 @@ using namespace std;
 //    between the wall velocity and the velocity beyond the open opposite face (monotone): the correction reaches it
 //    only through the open face, a mode flowing into the body would not be controlled.
 //    Walls of fabric (linear, coral_thin_wall): only the component along the normal of the body, linear between the wall
-//    and the next cell, no pockets (wall_cells); its momentum is a pressure on the wall (link_impulse).
+//    and the next cell, no pockets (wall_cells); its momentum is a pressure on the wall (link_impulse). The bounds on the
+//    components normal to the faces hold here too, their force is on the links (link_push).
 //
 // Diffusion and turbulence: the implicit diffusion steps (momentum, k, epsilon/omega) get zero gradient across the
 // blocked faces (matrix_walls), the faces at the body are walls with a wall function for the turbulence model and,
@@ -102,7 +103,7 @@ using namespace std;
 //
 // Loads: total pressure jump across a blocked link (hydrostatic with eta / eta_L, plus P) times the face area
 // (link_force). Shear on the body and the momentum of the cut-cell forcing are not included (walls of fabric:
-// link_impulse).
+// link_impulse, link_push).
 // Not covered: VRANS porosity at blocked faces, the incremental pressure scheme A 520 2.
 //
 // Parallel: all classifications are made per column (sigma columns are not split between subdomains) and exchanged
@@ -307,6 +308,8 @@ public:
     // the pressure on the wall [Pa], along its normal, of the momentum cut_forcing takes out of the cells at the link in this
     // stage (linear only); goes with link_force and link_work
     double link_impulse(lexer*, int, int, int, int);
+    // and the force on the link [N], along +dir, from the bounds of the velocities there (wall_cells)
+    double link_push(lexer*, int, int, int, int);
     
     // hydrostatic head of a cell: eta, below a closed floor eta_L
     double head(lexer*, fdm_nhf*, int, int, int);
@@ -360,7 +363,7 @@ private:
     double *tu,*tv;             // scratch: limited velocities of the cells next to blocked faces
     // linear: the velocities before cut_forcing, the impulse per area it gives to the wall (link_impulse), the time step of
     // the stage
-    double *u0=nullptr,*v0=nullptr,*w0=nullptr,*pi=nullptr;
+    double *u0=nullptr,*v0=nullptr,*w0=nullptr,*pi=nullptr,*px=nullptr,*py=nullptr;
     double adt=0.0;
     double *fz;                 // 1: vertical momentum face between cells k and k+1 blocked (cell centres)
     slice4 etaL;                // hydrostatic head below closed floors

@@ -201,8 +201,9 @@ void coral_thin_wall::sharp_loads(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(const auto &b : blocked_)
     {
         const double im = tb_->link_impulse(p,b.dir,b.i,b.j,b.k);
-        const double pr = b.s*tb_->link_work(p,d,b.dir,b.i,b.j,b.k)/b.a + im;
-        lf_(b.dir) += tb_->link_force(p,d,b.dir,b.i,b.j,b.k);
+        const double fc = tb_->link_push(p,b.dir,b.i,b.j,b.k);
+        const double pr = b.s*(tb_->link_work(p,d,b.dir,b.i,b.j,b.k) + fc)/b.a + im;
+        lf_(b.dir) += tb_->link_force(p,d,b.dir,b.i,b.j,b.k) + fc;
         lf_ += im*b.g*tn_[b.t];
         
         for(int q=0; q<3; ++q)

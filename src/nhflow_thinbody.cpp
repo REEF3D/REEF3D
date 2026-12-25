@@ -1076,6 +1076,8 @@ void nhflow_thinbody::enable_linear(lexer *p)
     p->Darray(v0,ncell);
     p->Darray(w0,ncell);
     p->Darray(pi,ncell);
+    p->Darray(px,ncell);
+    p->Darray(py,ncell);
     
     for(int r=0; r<8; ++r)
     p->Darray(gn[r],ncell);
@@ -1091,10 +1093,15 @@ void nhflow_thinbody::wall_cells(lexer *p, fdm_nhf *d, double *UH, double *VH, d
     // area: per grid direction, a cell in a corner of the steps lost its velocity along the wall as well, a drag of the
     // steps that took twice the momentum out of a current that the fabric can get as a pressure.
     // The force on the wall is a pressure on the area of these links, pi (link_impulse).
+    // What is left is the velocity along the wall. In a corner of the steps it can point into a blocked face, and nothing
+    // stops it there: a cell behind three faces below the rim of a slack bag went from 0.2 to 2 m/s within half a second and
+    // took the fabric with it. So each component normal to a blocked face stays between the velocities of the wall and of
+    // the next cell, as in cut_forcing; the force for this is on the links of that direction, px, py (link_push). In a flow
+    // along the wall it hardly ever acts.
     // Everything from the velocities of the stage before the forcing, u0: a function of the wall velocities only.
     LOOP
     {
-        pi[IJK] = 0.0;
+        pi[IJK] = px[IJK] = py[IJK] = 0.0;
         tu[IJK] = d->U[IJK];
         tv[IJK] = d->V[IJK];
         
@@ -1120,29 +1127,52 @@ void nhflow_thinbody::wall_cells(lexer *p, fdm_nhf *d, double *UH, double *VH, d
         
         const double a = sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
         
-        if(a<=1.0e-6*g || g<=0.0)
+        if(g<=0.0)
         continue;
         
-        auto lin = [](double a, double b, bool ba, bool bb)
+        const double m = p->W1*WL(i,j)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
+        
+        if(a>1.0e-6*g)
         {
-            return ba && bb ? 0.5*(a+b) : (ba ? (2.0*a+b)/3.0 : (2.0*b+a)/3.0);
-        };
+            auto lin = [](double a, double b, bool ba, bool bb)
+            {
+                return ba && bb ? 0.5*(a+b) : (ba ? (2.0*a+b)/3.0 : (2.0*b+a)/3.0);
+            };
+            
+            double du = 0.0;
+            if(aw || ae)
+            du += n[0]/a*(lin(aw ? ux[Im1JK] : d->U[Im1JK], ae ? ux[IJK] : d->U[Ip1JK], aw,ae) - d->U[IJK]);
+            if(as || an)
+            du += n[1]/a*(lin(as ? uy[IJm1K] : d->V[IJm1K], an ? uy[IJK] : d->V[IJp1K], as,an) - d->V[IJK]);
+            
+            tu[IJK] = d->U[IJK] + n[0]/a*du;
+            tv[IJK] = d->V[IJK] + n[1]/a*du;
+            
+            // the vertical velocity of a cut cell is that of the wall
+            const double dw = bz[IJK]>0.5 ? 0.0 : n[2]/a*du;
+            d->W[IJK] += dw;
+            WH[IJK] += dw*WL(i,j);
+            
+            pi[IJK] = -m*du/g;
+        }
         
-        double du = 0.0;
         if(aw || ae)
-        du += n[0]/a*(lin(aw ? ux[Im1JK] : d->U[Im1JK], ae ? ux[IJK] : d->U[Ip1JK], aw,ae) - d->U[IJK]);
+        {
+            const double uw = aw ? ux[Im1JK] : d->U[Im1JK], ue = ae ? ux[IJK] : d->U[Ip1JK];
+            const double u = MAX(MIN(uw,ue), MIN(MAX(uw,ue), tu[IJK]));
+            
+            px[IJK] = -m*(u - tu[IJK])/(aw && ae ? 2.0 : 1.0);
+            tu[IJK] = u;
+        }
+        
         if(as || an)
-        du += n[1]/a*(lin(as ? uy[IJm1K] : d->V[IJm1K], an ? uy[IJK] : d->V[IJp1K], as,an) - d->V[IJK]);
-        
-        tu[IJK] = d->U[IJK] + n[0]/a*du;
-        tv[IJK] = d->V[IJK] + n[1]/a*du;
-        
-        // the vertical velocity of a cut cell is that of the wall
-        const double dw = bz[IJK]>0.5 ? 0.0 : n[2]/a*du;
-        d->W[IJK] += dw;
-        WH[IJK] += dw*WL(i,j);
-        
-        pi[IJK] = -p->W1*du*WL(i,j)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]/g;
+        {
+            const double vs = as ? uy[IJm1K] : d->V[IJm1K], vn = an ? uy[IJK] : d->V[IJp1K];
+            const double v = MAX(MIN(vs,vn), MIN(MAX(vs,vn), tv[IJK]));
+            
+            py[IJK] = -m*(v - tv[IJK])/(as && an ? 2.0 : 1.0);
+            tv[IJK] = v;
+        }
     }
     
     LOOP
@@ -1159,6 +1189,8 @@ void nhflow_thinbody::wall_cells(lexer *p, fdm_nhf *d, double *UH, double *VH, d
     }
     
     pgc->start4V(p,pi,1);
+    pgc->start4V(p,px,1);
+    pgc->start4V(p,py,1);
 }
 
 double nhflow_thinbody::link_impulse(lexer *p, int dir, int i, int j, int k)
@@ -1174,6 +1206,21 @@ double nhflow_thinbody::link_impulse(lexer *p, int dir, int i, int j, int k)
     
     if(dir==1)
     return (pi[IJK] + pi[IJp1K])/adt;
+    
+    return 0.0;
+}
+
+double nhflow_thinbody::link_push(lexer *p, int dir, int i, int j, int k)
+{
+    // the force on a link, along x or y, from the bounds of wall_cells
+    if(!linear || adt<=0.0)
+    return 0.0;
+    
+    if(dir==0)
+    return (px[IJK] + px[Ip1JK])/adt;
+    
+    if(dir==1)
+    return (py[IJK] + py[IJp1K])/adt;
     
     return 0.0;
 }
