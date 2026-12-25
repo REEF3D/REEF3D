@@ -978,6 +978,7 @@
           <File Name="coral/heli/coral_heli_rotor.h"/>
           <File Name="coral/heli/coral_oleo.h"/>
           <File Name="coral/aero/coral_lifting.h"/>
+          <File Name="coral/aero/coral_hull_wind.h"/>
           <File Name="coral/aero/coral_sail_lattice.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
@@ -2828,6 +2829,7 @@
           <File Name="coral/heli/coral_heli_rotor.cpp"/>
           <File Name="coral/heli/coral_oleo.cpp"/>
           <File Name="coral/aero/coral_lifting.cpp"/>
+          <File Name="coral/aero/coral_hull_wind.cpp"/>
           <File Name="coral/aero/coral_sail_lattice.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>

@@ -77,6 +77,7 @@ Architect: Hans Bihs
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
 #include"coral/hydro/coral_hull_calm.h"
+#include"coral/aero/coral_hull_wind.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/structure/coral_shell.h"
 #include"coral/structure/coral_shell_mesh.h"
@@ -192,7 +193,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         items.push_back(item{l.first, l.second});
         const std::string w0 = l.second.empty() ? std::string() : l.second[0];
-        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || farm_named().count(w0) || heli_keywords().count(w0))
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || heli_keywords().count(w0))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -3825,6 +3826,46 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int iu = it.find("current");
             if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
             m.add_load(std::make_unique<hull_calm>(m, b, s, it.word(1)));
+        }
+        else if(k=="hull_wind")
+        {
+            // the wind on hull and superstructure (coral_hull_wind.h)
+            if(!wind) it.fail("hull_wind needs a wind inflow (wind ...)");
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground feels no wind");
+            hull_wind_settings s;
+            s.point = it.vec("point", Vec3(m.body(b).x(0), m.body(b).x(1), 0.0));
+            s.L = it.need("length"); s.AF = it.need("area_front"); s.AL = it.need("area_side");
+            if(s.L <= 0.0 || s.AF <= 0.0 || s.AL <= 0.0) it.fail("length, area_front and area_side > 0");
+            const int ic = it.find("centroid");
+            if(ic >= 0) {s.sL = it.num(ic+1); s.sH = it.num(ic+2);}
+            s.z = it.get("height", s.z);
+            s.rho = rho_air;
+            if(it.has("type") == it.has("coefficients")) it.fail("either type <ship> or coefficients <file>");
+            if(it.has("type"))
+            {
+                if(!hull_wind_type(it.word("type"), s))
+                    it.fail("unknown type '" + it.word("type") + "' (car_carrier, cargo_loaded, container_loaded, ferry, gas_tanker, "
+                            "supply_vessel, tanker_loaded, tanker_ballast)");
+            }
+            else
+            {
+                std::ifstream in(path(it.word("coefficients")));
+                if(!in) it.fail("cannot open '" + it.word("coefficients") + "'");
+                std::string line;
+                while(std::getline(in, line))
+                {
+                    const size_t i0 = line.find_first_not_of(" \t\r");
+                    if(i0==std::string::npos || line[i0]=='#') continue;
+                    std::istringstream ls(line);
+                    double e, x, y, n;
+                    if(!(ls >> e >> x >> y >> n)) it.fail("coefficients: rows angle CX CY CN");
+                    if(!s.eps.empty() && e*deg <= s.eps.back()) it.fail("coefficients: the angles must increase");
+                    s.eps.push_back(e*deg); s.CX.push_back(x); s.CY.push_back(y); s.CN.push_back(n);
+                }
+                if(s.eps.size() < 2 || s.eps.front() > 1.0e-9 || s.eps.back() < M_PI - 1.0e-6) it.fail("coefficients: angles from 0 to 180 deg");
+            }
+            m.add_load(std::make_unique<hull_wind>(m, b, wind, s, it.word(1)));
         }
         else if(k=="resistance" || k=="seakeeping")
         {

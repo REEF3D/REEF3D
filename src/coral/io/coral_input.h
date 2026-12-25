@@ -691,6 +691,15 @@ Architect: Hans Bihs
 //        midships, an estimate is 0.15 of the length), instead of munk; windage: the wind's drag on hull, superstructure and rigging,
 //        drag areas [m^2] ahead and abeam, at a point (global in the set-up); channels <name>_u _v _leeway _X _Y _N
 //        [_wind_drive _wind_side])
+//   hull_wind <name> body <b> length <L> area_front <AF> area_side <AL> (type <ship> | coefficients <file>) [point <x y z>]
+//        [centroid <s_L> <s_H>] [height <z>]
+//        (the wind on hull and superstructure of a ship, coral/aero/coral_hull_wind.h: the inflow (wind ...) at the height z
+//        (10 m) above the point (default: the cog's x, y at z = 0; amidships) relative to the ship; areas above the water;
+//        centroid: of the lateral area, forward of the point and above the water (0, half of AL/L); type: Blendermann's
+//        coefficients, car_carrier cargo_loaded container_loaded ferry gas_tanker supply_vessel tanker_loaded tanker_ballast;
+//        coefficients: a file of 'angle CX CY CN' per line, 0 (from ahead) to 180 deg, CX on AF (< 0 from ahead), CY on AL
+//        (towards the lee side), CN on AL L (its lever forward of the point);
+//        channels <name>_V, _angle (apparent wind, deg from ahead, positive from port), _X, _Y, _N (ship's axes))
 //   beam_sensor <name> element <beam element>      (output channels <name>_Fx _Fy _Fz _Mx _My _Mz: the loads the element
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and
 //        Root channels), the moment about the end point, in the frame of the body at end a (global for the ground);

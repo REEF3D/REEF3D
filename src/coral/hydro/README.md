@@ -30,7 +30,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 
 ## Planned
 
-* moored ships: wind and current coefficients (OCIMF), the ship's own disturbance in heave and surge by frequency
+* moored ships: current coefficients (OCIMF), the ship's own disturbance in heave and surge by frequency
 * `excitation fluid`: the bodies acting back on the fluid (a surface pressure patch per body, or a porous drag zone); the drift damping and a QTF beyond Newman's approximation from the sampled field
 * full difference- and sum-frequency QTFs (the mean drift and Newman's approximation are in `hydro_db` and `hydro_load`)
 * MacCamy–Fuchs correction, marine growth
