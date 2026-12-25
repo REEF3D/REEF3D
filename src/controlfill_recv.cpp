@@ -4062,6 +4062,8 @@ void control::ctrlrecv()
     dd++;
     Z30 = ictrl[ii];
     ii++;
+    Z60 = ictrl[ii];
+    ii++;
     Z31 = dctrl[dd];
     dd++;
     Z40 = ictrl[ii];

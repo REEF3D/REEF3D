@@ -1962,6 +1962,7 @@ void control::ini_default()
 	Z10=0;		// int turn FSI on
     Z11=0;      // int number of FSI beams (counted in read_control)
     Z12_ckx=Z12_cky=Z12_ckz=Z12_cdx=Z12_cdy=Z12_cdz=0.0;   // double fsi beam structural damping coefficients
+    Z60=0;          // int surfers on the waves of NHFLOW: 1 riders with a planing board that read the wave face and choose their line, rating of the break, input surfer.dat
     Z20=0;          // int flexible rod trees (soft corals, vegetation), 1: unresolved coupling, input rodtree.dat
     Z21=0.0;        // double rod-tree VTP print interval [s], 0: off
     Z30=0;          // int FEM solid structures (elastic, plastic, concrete damage, collapse), 1: coupling with CFD or NHFLOW, input fem.dat

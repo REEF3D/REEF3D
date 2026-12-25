@@ -232,6 +232,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
     no(p->E10>0,"DEM (E 10)");
+    no(p->Z60>0,"surfers (Z 60)");
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
     no(p->W200>0,"atmospheric forcing (W 200)");

@@ -49,6 +49,7 @@ Author: Hans Bihs
 #include"lagoon_output.h"
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
+#include"surfer_coupling.h"
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
 #include"6DOF_prof.h"
@@ -141,6 +142,10 @@ void driver::loop_nhflow()
         // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
         if(pcoral!=nullptr)
         pcoral->step(p,pgc);
+
+        // surfers (Z 60): on the waves of this step
+        if(psurf!=nullptr)
+        psurf->start_nhflow(p,d,pgc);
 
         //timestep control
         p->simtime+=p->dt;

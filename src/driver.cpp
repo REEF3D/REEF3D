@@ -45,6 +45,7 @@ Author: Hans Bihs
 #include"nhflow_thinbody.h"
 #include"nhflow_momentum.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"surfer_coupling.h"
 #include"fnpf_amr.h"
 
 driver::driver(int& argc, char **argv)
@@ -287,6 +288,10 @@ void driver::nhflow_driver()
     preg->nhflow_ini(p,d,pgc);
 
     coral_ini();
+
+    // surfers on the waves (Z 60)
+    if(p->Z60>0)
+    psurf = new surfer_coupling(p,pgc);
 
     // NHFLOW on a device (N 60): the device takes the momentum step and the time step control (nhflow_device_runner.h);
     // a case it cannot run stays on the CPU step

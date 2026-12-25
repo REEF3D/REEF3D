@@ -877,6 +877,7 @@ public:
     double Z21,Z31;
     double *Z11_x,*Z11_y,*Z11_z,*Z11_l,*Z11_w,*Z11_t,*Z11_rho,*Z11_e,*Z11_ix,*Z11_iy,*Z11_iz,*Z11_nu,*Z11_n;
     double Z12_ckx,Z12_cky,Z12_ckz,Z12_cdx,Z12_cdy,Z12_cdz;
+    int Z60;
 
     // Grid
     int Y40,Y60,Y71,Y72,Y73,Y74;

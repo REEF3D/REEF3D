@@ -1096,6 +1096,7 @@
       <VirtualDirectory Name="Surfer">
         <File Name="surfer_board.h"/>
         <File Name="surfer_brain.h"/>
+        <File Name="surfer_coupling.h"/>
         <File Name="surfer_figure.h"/>
         <File Name="surfer_wave.h"/>
       </VirtualDirectory>
@@ -2948,7 +2949,10 @@
       <VirtualDirectory Name="Surfer">
         <File Name="surfer_board.cpp"/>
         <File Name="surfer_brain.cpp"/>
+        <File Name="surfer_coupling.cpp"/>
+        <File Name="surfer_coupling_nhflow.cpp"/>
         <File Name="surfer_figure.cpp"/>
+        <File Name="surfer_print.cpp"/>
         <File Name="surfer_wave.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="DEM">
