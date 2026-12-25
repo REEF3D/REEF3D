@@ -572,6 +572,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     // eta and face water depth
     if(b->pbhon==0)
     {
+    precon->fronts(p, pgc, b, b->eta);
     precon->reconstruct_x(p, pgc, b, b->eta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, b->eta, b->ETAe, b->ETAw);
     }
@@ -586,6 +587,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     zeta(i,j) = b->eta(i,j) - b->pbh(i,j);
     
+    precon->fronts(p, pgc, b, zeta);
     precon->reconstruct_x(p, pgc, b, zeta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, zeta, b->ETAe, b->ETAw);
     
