@@ -317,7 +317,9 @@ namespace coral
         };
         const std::vector<bar_t> &bars() const {return bar_;}
         // drag coefficient of a panel at the last evaluation of the water (for the shield)
-        double panel_cd(int k) const {return k < (int)cd_.size() ? cd_[k] : 0.0;}
+        // (in waves with current: with the mean drag over the waves, block_current)
+        double panel_cd(int k) const {return k < (int)cdw_.size() ? cdw_[k] : k < (int)cd_.size() ? cd_[k] : 0.0;}
+        double calm_cd(int k) const {return k < (int)cdc_.size() ? cdc_[k] : k < (int)cd_.size() ? cd_[k] : 0.0;}
         const std::vector<Vec3> &converged() const {return xc_;}
         std::function<void(const std::string&)> message;                    // a rope that breaks
 
@@ -400,6 +402,9 @@ namespace coral
         void crowd_pressure(double dt);
         void find_contacts();
         void start_wakes(double t);
+        void block_current(double t, double dt);
+        screen_props panel_screen(int k) const;
+        Vec3 towed_velocity(int k, const Vec3 &u) const;
         void first_cd(double t);
         void contact_results(double dt);
         Vec3 touch_force(const touch_t&, const Vec3 &r, const Vec3 &w, const Vec3 &e, double *Fn, double *vt, Mat3 *Kr, Mat3 *Cr) const;
@@ -455,6 +460,11 @@ namespace coral
         std::shared_ptr<net_shield> shield_;
         std::vector<double> sh_static_;
         std::vector<double> sh_;       // wake factor of the current per panel
+        // the blockage of the current in waves: means over the waves per panel (force along the current, velocity past it 3, share under water),
+        // the share of the current that reaches the panel, the drag coefficient for its wake, the gain of the orbital velocity;
+        // empty without waves
+        std::vector<double> mean_, bl_, cdw_, gain_;
+        std::vector<double> shc_, cdc_;          // wake factor and drag coefficient of the current alone
         bool finished_ = false, static_ = false, two_way_ = false;
         int ns_ = 1;                   // points per direction on a panel
         long gen_ = 0;

@@ -180,7 +180,7 @@ const net_system::water_t &net_system::water(double t) const
         }
         const double f = 1.0/pts.size();
         // the wake of the panels upstream acts on the current
-        w.up[k] = f*(us + (k < sh_.size() ? sh_[k] : 1.0)*cs);
+        w.up[k] = f*(us + (k < sh_.size() ? sh_[k] : 1.0)*(k < bl_.size() ? bl_[k] : 1.0)*cs);
         w.ap[k] = f*as;
         w.ep[k] = f*es;
     }
@@ -363,6 +363,26 @@ void net_system::bend_forces(net_blocks *K) const
     }
 }
 
+// the screen of a panel with its present solidity and twine
+screen_props net_system::panel_screen(int k) const
+{
+    screen_props s = nprop_[panel_[k].prop].screen;
+    s.Sn = Sn_[k];
+    s.d = df_[k];
+    s.Cd_scale *= part_[panel_[k].part].drag;
+    return s;
+}
+
+// the undisturbed current with the force of the velocity u past a panel, for coefficients that are measured against the
+// undisturbed current: the mean flow is slowed down by the net, which these coefficients hold, the orbital motion and the
+// net's own motion in waves are not (block_current)
+Vec3 net_system::towed_velocity(int k, const Vec3 &u) const
+{
+    if(k >= (int)gain_.size() || gain_[k] == 0.0) return u;
+    const double *q = &mean_[5*k];
+    return u + gain_[k]*(u - Vec3(q[1], q[2], q[3])/q[4]);
+}
+
 void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bool react) const
 {
     cd_.resize(panel_.size());
@@ -389,19 +409,18 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
             z1 = std::max(z1, z);
         }
         const double f = wet(w.ep[k], zc, std::max(0.5*(z1 - z0), 1.0e-3 + 0.05*std::sqrt(p.A0)));
-        screen_props s = nprop_[p.prop].screen;
-        s.Sn = Sn_[k];
-        s.d = df_[k];
-        s.Cd_scale *= part_[p.part].drag;
+        const screen_props s = panel_screen((int)k);
         const bool air = wind_ && f < 1.0;
         if(f <= 0.0 && !air && !K && !C)
         {
             cd_[k] = 0.0;
             continue;
         }
-        Mat3 Fu, Fa;
-        Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, u, two_way_, Fu, Fa)
-                             : screen_force(s, rho_, nu, a, p.A0, u, two_way_, &cd_[k]));
+        Mat3 Fu = Mat3::Zero(), Fa = Mat3::Zero();
+        const Vec3 ut = towed_velocity((int)k, u);
+        Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, ut, two_way_, Fu, Fa)
+                             : screen_force(s, rho_, nu, a, p.A0, ut, two_way_, &cd_[k]));
+        if(k < gain_.size()) Fu *= 1.0 + gain_[k];
         if(f <= 0.0 && !K && !C) cd_[k] = 0.0;
         if(react) react_[k] += F;
         if(K || C) {Fu *= f; Fa *= f;}
@@ -676,6 +695,7 @@ double net_system::potential(const model &m) const
 void net_system::commit(const model &m, double t, double dt)
 {
     state(m);
+    if(shield_ && waves_ && !two_way_) block_current(t, dt);
     xc_ = x_;
     ++gen_;
     // the pairs of nodes are collected anew in every step (contacts come and go), so that a restarted run finds the same ones

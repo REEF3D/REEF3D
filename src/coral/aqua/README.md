@@ -71,7 +71,12 @@ different nets run on different threads (`core/coral_parallel.h`; the results do
   the net, what is left comes from folded panels. The 12 m pen with 400 kg at 1 m/s takes 4.9 kN here, 9.3 kN with the former net
   code (it held the solidity of folded meshes at 0.45); no measurement decides. At 1200 kg 15.2 and 17.5 kN; on the model cage of
   Lader and Enerhaug (2005) both within 4 % of each other
-* the wake factors hold for current; the orbital motion of waves is not reduced
+* the orbital motion of waves passes the nets unreduced (a net wall takes about 1 % of the height of a wave), and counts more in
+  the drag than the current, which the net slows down. What the waves do to the current is in `block_current`
+  (`coral_net_shield.cpp`): it falls further than in calm water, as the mean drag is larger. The share of 0.4 in it comes from one pen
+  resolved with NHFLOW in three sea states (validation 101), solidity 0.26, waves along the current. The mean loads need a few
+  times half the size of the net over the current (50 s for a pen of 50 m in 0.5 m/s) before they stand
+* the collar does not lie in the wake of the net, and its two pipes do not shelter each other
 * the collar is not a contact partner for ropes, only for net nodes
 
 ## May include from

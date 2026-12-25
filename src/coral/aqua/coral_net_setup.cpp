@@ -835,6 +835,12 @@ void net_system::save_state(std::vector<double> &v) const
     o.list(xc_, [&](const Vec3 &x) {for(int k=0; k<3; ++k) o.d(x(k));});
     o.vd(sh_);
     o.vd(cd_);
+    o.vd(mean_);
+    o.vd(bl_);
+    o.vd(cdw_);
+    o.vd(gain_);
+    o.vd(shc_);
+    o.vd(cdc_);
     o.vd(Sn_);
     o.vd(df_);
     o.vd(mf_);
@@ -869,6 +875,12 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     in.list(xc_, [&](Vec3 &x) {for(int q=0; q<3; ++q) in.d(x(q));});
     in.vd(sh_);
     in.vd(cd_);
+    in.vd(mean_);
+    in.vd(bl_);
+    in.vd(cdw_);
+    in.vd(gain_);
+    in.vd(shc_);
+    in.vd(cdc_);
     in.vd(Sn_);
     in.vd(df_);
     in.vd(mf_);
