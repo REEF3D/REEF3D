@@ -124,6 +124,58 @@ void idiff2_FS_device::apply_w(lexer *p, fdm *a, ghostcell *pgc, field &D, field
 // it lies among the velocities of the cross terms. The velocities and the viscosities go out with the
 // first component (they are those after the projection and the update of the density and viscosity),
 // the result comes back per component. The ghost cells are those the host has set, as for idiff2_FS.
+bool idiff2_FS_device::apply_hold(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, double weight, field &u, field &v, field &w)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_DHOLD"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || p->mpi_size!=1 || dev==nullptr || dev->root()==dev || !cfd_device::nowait())
+    return false;
+
+    // the cells that left the loop
+    if(dgen[c]!=cgen[c])
+    {
+    const std::vector<double> z(size_t(ncell),0.0);
+    dev->put(oDD[c],z.data(),ncell);
+    dgen[c] = cgen[c];
+    }
+
+    dkeep = true;
+    const bool ok = apply(p,a,pgc,c,D,u,v,w);
+    dkeep = false;
+
+    if(!ok)
+    return false;
+
+    dheld[c] = &D;
+    dweight[c] = weight;
+    dholder = this;
+    return true;
+}
+
+// the explicit part that is on the device to its fields: its cells there are 0
+void idiff2_FS_device::explicit_flush()
+{
+    idiff2_FS_device *d = dholder;
+
+    if(d==nullptr)
+    return;
+
+    for(int c=0; c<3; ++c)
+    if(d->dheld[c]!=nullptr)
+    {
+        double *V = d->dheld[c]->V;
+        d->dev->get_where(d->oDD[c],d->in[c].data(),d->ncell,V);
+
+        for(long n=0; n<d->ncell; ++n)
+        if(d->in[c][size_t(n)])
+        V[n] = d->dweight[c]*V[n];
+
+        d->dheld[c] = nullptr;
+    }
+
+    dholder = nullptr;
+}
+
 bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, field &u, field &v, field &w)
 {
     if(failed || !applyon)
@@ -168,7 +220,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     H.aX0=int(oX0); H.aOUT=int(oOUT); H.bM=int(long(c)*ncell);
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
-    H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(oXA[c]);
+    H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(dkeep ? oDD[c] : oXA[c]);
     H.dapp=1;
     H.rdt=0.0;
 
@@ -177,7 +229,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     dev->launch(CFK_djac,H);
 
     std::string err;
-    bool ok = dev->sync(err);
+    bool ok = dkeep ? true : dev->sync(err);
     lap(arun);
 
     // all ranks take the result of the device or none does
@@ -193,6 +245,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
         return false;
     }
 
+    if(!dkeep)
     dev->get_where(oXA[c],in[c].data(),ncell,D.V);
 
     lap(aget);
@@ -256,7 +309,10 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     oED = o; o += ncell;
     oOUT = o; o += ncell;
     oFH = o; o += ncell;
-    oDD = o; o += ncell;
+    for(int d=0; d<3; ++d)
+    {
+    oDD[d] = o; o += ncell;
+    }
     oPR = o; o += ncell;
     for(int d=0; d<3; ++d)
     {
@@ -571,8 +627,8 @@ void idiff2_FS_device::predict_send(lexer *p, fdm *a, ghostcell *pgc, int c, fie
     rsent[c] = p->count;
     }
 
-    if(D!=nullptr)
-    dev->put(oDD,D->V,ncell);
+    if(D!=nullptr && dheld[c]!=D)
+    dev->put(oDD[c],D->V,ncell);
 
     fsent[c] = true;
 
@@ -618,8 +674,8 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     dev->put(oFH,F.V,ncell);
     fzero = false;
 
-    if(D!=nullptr)
-    dev->put(oDD,D->V,ncell);
+    if(D!=nullptr && dheld[c]!=D)
+    dev->put(oDD[c],D->V,ncell);
     }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
@@ -635,7 +691,7 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     H.ulast=p->ulast; H.vlast=p->vlast; H.wlast=p->wlast;
     H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
     H.aU=int(gb+gun); H.aOUT=int(gb+gconv); H.bFLAG=int(gv->view_bytes()+gfl);
-    H.aF=int(db+oFH); H.aRK=int(db+oDD); H.aX0=int(db+oX0);
+    H.aF=int(db+oFH); H.aRK=int(db+oDD[c]); H.aX0=int(db+oX0);
     if(pg)
     {
     H.pgr=pgls ? 2 : 1;
@@ -656,6 +712,8 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     }
     }
     H.first=(D!=nullptr) ? 1 : 0;
+    H.ak=(D!=nullptr && dheld[c]==D) ? dweight[c] : 1.0;
+    dheld[c] = nullptr;
     H.dtu=dt;
     H.gacc=gc;
 

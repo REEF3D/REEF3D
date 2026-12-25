@@ -998,7 +998,7 @@ CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     sfr x = un + P.dtu*(f + F[P.aOUT + q]);
 
     if(P.first==1)
-    x = x + P.dtu*F[P.aRK + q];
+    x = x + P.dtu*(P.ak*F[P.aRK + q]);
 
     F[P.aX0 + q] = x;
 }

@@ -80,6 +80,14 @@ public:
     void apply_v(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
     void apply_w(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
 
+    // apply for component c with the result left on the device for the predictor of the next step (one-step scheme on
+    // one rank): D, whose cells of the loop are 0, stands for weight times it. predict() with this D takes it from
+    // the device; explicit_flush() brings it to the fields for anything else that reads them (the host as predictor, a
+    // checkpoint). false: nothing done. REEF3D_CFD_DEVICE_DHOLD=0: off
+    bool apply_hold(lexer*, fdm*, ghostcell*, int c, field &D, double weight, field&, field&, field&);
+    static void explicit_flush();
+    bool explicit_held(int c) const {return dheld[c]!=nullptr;}
+
     // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
@@ -190,7 +198,7 @@ private:
     long fresh[3] = {-1,-1,-1};     // the step in which pgrad_send has compared the flags of the component, until its solve
 
     // predict(): the arrays of F and D, and the components whose x0 is on the device
-    long oFH = 0, oDD = 0;
+    long oFH = 0, oDD[3] = {0,0,0};
     bool x0dev[3] = {false,false,false};
     bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
     // pgrad_send: the arrays of the pressure and the three face densities, the step they hold, the
@@ -245,6 +253,11 @@ private:
     std::vector<long> wpass[3];
     long wkey[3] = {-1,-1,-1};
     bool wok[3] = {false,false,false};
+    field *dheld[3] = {nullptr,nullptr,nullptr};   // the explicit part of a component on the device, its field
+    double dweight[3] = {1.0,1.0,1.0};
+    long dgen[3] = {-1,-1,-1};
+    bool dkeep = false;
+    inline static idiff2_FS_device *dholder = nullptr;
     bool fzero = false;                            // the array of F holds zeros
 
     cfd_device_clock clock;

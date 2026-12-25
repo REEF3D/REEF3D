@@ -1336,6 +1336,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     }
 
     const bool pgdevice = pgskip;
+    const bool dkept = (dd!=nullptr && dd->explicit_held(c));
     mom_lap(MT_PGRAD);
 
     // velocities held on the device, and nothing but the wall law among the sources: the kernel of the predictor
@@ -1462,7 +1463,8 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     mom_lap(MT_DRAG);
 
     // with the predictor of the device, D is in it: cleared only
-    if(devpred && imex && imex_use[s])
+    // (held on the device since the end of the step before: it is 0 on the host already)
+    if(devpred && imex && imex_use[s] && !dkept)
     {
     double *D = DC(c).V;
     const cfd_rows R(p,3);
@@ -2194,6 +2196,8 @@ void momentum_rk::imex_pre(lexer *p, fdm *a, int c, int s, field &f)
     if(!imex || !imex_use[s])
     return;
 
+    idiff2_FS_device::explicit_flush();
+
     field &D = DC(c);
 
     MOMRK_LOOP(c, f(i,j,k) += p->dt*D(i,j,k); )
@@ -2216,6 +2220,12 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
     for(int c=0; c<3; ++c)
     {
         if(c==1 && p->j_dir==0)
+        continue;
+
+        // N 60, one step: left on the device for the predictor of the next step
+        if(stages==1 && !twoproj)
+        if(idiff2_FS_device *dd = dynamic_cast<idiff2_FS_device*>(pdiff))
+        if(dd->apply_hold(p,a,pgc,c,DC(c),ws,U,V,W))
         continue;
 
         if(c==0)
