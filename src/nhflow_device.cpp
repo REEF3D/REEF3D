@@ -1516,10 +1516,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     // the smallest horizontal cell of the wet cells (nhflow_timestep::start)
     dxm = 1.0e20;
+    dxm_x = dxm_y = 1.0e10;
 
     LOOP
     WETDRY
     {
+    dxm_x = MIN(dxm_x, p->geo_curv==1 ? nhflow_curv::width1(p,i,j) : p->DXN[IP]);
+    dxm_y = MIN(dxm_y, p->geo_curv==1 ? nhflow_curv::width2(p,i,j) : p->DYN[JP]);
+
     double dx = p->DXN[IP];
 
     if(p->j_dir==1 && p->knoy>1)

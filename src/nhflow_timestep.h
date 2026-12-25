@@ -63,6 +63,10 @@ public:
     // the time step of the first step, once all initial fields are set (driver_ini_nhflow)
 	virtual void ini_end(lexer*,fdm_nhf*,ghostcell*) {}
     
+    // explicit RK steps in 3D: the limit of the time step from both horizontal directions together, a, b the largest
+    // speeds |u| + c, |v| + c, dx, dy the smallest cell widths (nhflow_timestep.cpp)
+    static double limit_xy(lexer*, double a, double b, double dx, double dy);
+    
     nhflow_timestep_hook *phook = nullptr;
     nhflow_timestep_device *pdev = nullptr;
 
@@ -75,6 +79,7 @@ private:
 	double irsm,jrsm,krsm;
     const double maxtimestep, c0_orig;
     double dx,dz;
+    bool xy_note;
 
 };
 

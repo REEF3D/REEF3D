@@ -362,6 +362,8 @@ public:
     long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
+    double dxmin_x() const {return dxm_x;}   // of the two horizontal directions (nhflow_timestep::limit_xy)
+    double dxmin_y() const {return dxm_y;}
     //  the turbulence model of the device: 0 none, 1 k-epsilon, 2 k-omega
     int turbulence_model() const {return tm;}
 
@@ -659,6 +661,7 @@ private:
     std::vector<int> gwx, gwy;
     long gtmax=0;
     double dxm=0.0;
+    double dxm_x=0.0, dxm_y=0.0;
     double twait=0.0;
     long nlaunch=0, nsync=0;
     std::string fail;
