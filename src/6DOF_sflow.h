@@ -79,6 +79,8 @@ public:
     bool sflow_window(lexer*, bool) override final;
     bool sflow_press_window(lexer*, int&, int&, int&, int&, std::vector<double>&) override final;
     void sflow_step_end(lexer*, fdm2D*, ghostcell*) override final;
+    double sflow_dt_cap() const override final {return dt_cap;}
+    double dt_cap = 1.0e20;
 
     // checkpoints (P 48, I 45): the bodies one after the other, each with its length; the pressure
     // patch of the ship waves as a slice
@@ -160,6 +162,7 @@ private:
     std::vector<sflow_cross> cr;    // X 402 3: the stations of the hulls
 
     void ext_connect(lexer*, ghostcell*);
+    double ext_dt(lexer*, fdm2D*, ghostcell*);
     bool ext_drives(int) const;
     void ext_stage(lexer*, int);
     void ext_loads(lexer*);
@@ -167,6 +170,7 @@ private:
     bool ext_checked = false;
     double ext_time = 0.0;      // the time CORAL has reached (one-way)
     std::vector<double> ext_mass;
+    std::vector<double> ext_light;      // mass over that of the displaced water, at most 1
 
 
 };

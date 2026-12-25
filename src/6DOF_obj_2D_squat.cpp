@@ -78,7 +78,10 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
     if(pext!=nullptr)
+    {
     ext_loads(p);
+    dt_cap = ext_dt(p,b,pgc);
+    }
 }
 
 slice& sixdof_sflow::press_loads(lexer *p)

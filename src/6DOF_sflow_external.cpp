@@ -29,6 +29,11 @@ Architect: Hans Bihs
 // at t^n + dt. The loads at the end of the step (sixdof_obj_2D::squat_sflow) are committed.
 // X 402 3: the water in the cross flow below the hull answers the acceleration of the ship at once; that added mass goes to
 // CORAL with the loads (6DOF_sflow_cross.cpp).
+// The semi-implicit step (A 210 11/12/13) solves the water level with the ship at its new place, and the loads act on the ship
+// in the next step. In large steps a moored ship swayed up by itself: stable where a wave crosses 0.7 of the beam in a step,
+// not at 1.7 (with 30 % of the displaced mass 0.35 and 0.7; a barge of 0.6 m beam, validation 67). The time step is therefore
+// at most 0.4 B/sqrt(g h), B the beam of the narrowest ship that CORAL moves (for a lighter one than its displaced water times
+// the root of the ratio), h the largest depth beside it (ext_dt).
 // The vertical force on the ship is its weight: heave, roll and pitch follow the water surface at rest in CORAL, their
 // quasi-static values are the squat of the hull (REEF3D_6DOF_squat). A force off the centre of gravity in height needs a
 // planar or prismatic joint in coral.txt.
@@ -40,6 +45,7 @@ Architect: Hans Bihs
 #include"6DOF_sflow.h"
 #include"6DOF_external.h"
 #include"lexer.h"
+#include"fdm2D.h"
 #include"ghostcell.h"
 
 bool sixdof_sflow::ext_drives(int nb) const
@@ -90,6 +96,10 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
 
         fb_obj[nb]->external_properties(m,cg,R,I);
         fb_obj[nb]->external_displacement(p,pgc,hull_parts(p,nullptr,press),m,Id);
+
+        ext_light.resize(number6DOF,1.0);
+        if(p->X22==1 && m>0.0)
+        ext_light[nb] = MIN(p->X22_m/m,1.0);
 
         if(p->X22==1)
         {
@@ -185,6 +195,31 @@ void sixdof_sflow::ext_loads(lexer *p)
     pext->advance(ext_time,p->simtime);
     ext_time = p->simtime;
     }
+}
+
+double sixdof_sflow::ext_dt(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    double B = 1.0e20;
+
+    if(mid && !hbox.empty())
+    for(int nb=0; nb<number6DOF; ++nb)
+    if(ext_drives(nb))
+    B = MIN(B,(hbox[nb].y1 - hbox[nb].y0)*sqrt(ext_light[nb]));
+
+    if(B>1.0e19 || p->N48==0)
+    return 1.0e20;
+
+    double h = 0.0;
+    const double rg = p->W1*fabs(p->W22);
+
+    SLICELOOP4
+    WETDRY
+    if(press(i,j)<0.0)
+    h = MAX(h,b->WL(i,j) - press(i,j)/rg);
+
+    h = pgc->globalmax(h);
+
+    return h>0.0 ? 0.4*B/sqrt(fabs(p->W22)*h) : 1.0e20;
 }
 
 void sixdof_obj_2D::external_displacement(lexer *p0, ghostcell *pgc, const std::vector<sflow_hull_part> &parts, double &m,

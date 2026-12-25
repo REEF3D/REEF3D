@@ -124,6 +124,8 @@ public:
     // ... X 402 3: the cross flow below the hull, after the update of the discharge of a stage (its water depth and discharge,
     // the weight of the start of the step, the stage, the last one)
     virtual void sflow_hull_cross(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool) {}
+    // ... the largest time step of a ship on external dynamics, semi-implicit step
+    virtual double sflow_dt_cap() const {return 1.0e20;}
     virtual void sflow_hull_friction(lexer*, fdm2D*, int) {}
     // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
     // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none

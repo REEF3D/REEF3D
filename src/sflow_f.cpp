@@ -235,6 +235,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         if(b->slide!=nullptr && p->N48>0)
         p->dt = MIN(p->dt, b->slide->dt_cap(p,pgc));
         
+        // X 10 3: a ship on external dynamics in the semi-implicit step (sixdof_sflow::ext_dt)
+        if(p->N48>0)
+        p->dt = MIN(p->dt, p6dof->sflow_dt_cap());
+
         if(pamr!=nullptr)
         pamr->timestep(p,b,pgc);
 
