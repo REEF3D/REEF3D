@@ -340,21 +340,33 @@ void hydro_core::read_forcing(lexer *p, ghostcell *pgc)
     stop(p,pgc,"hydro_forcing.dat: no rows");
 
     // inverse distance weights (power 2) of the owned cells
-    wgt.assign(size_t(n1-n0)*ns,0.0);
+    nw = ns<=32 ? ns : 8;
+    wgt.assign(size_t(n1-n0)*nw,0.0);
+    wst.assign(size_t(n1-n0)*nw,0);
+    vector<pair<double,int>> dist(ns);
     for(int n=n0; n<n1; ++n)
     {
-        double *w=&wgt[size_t(n-n0)*ns];
+        double *w=&wgt[size_t(n-n0)*nw];
+        int *s=&wst[size_t(n-n0)*nw];
+
+        for(int k=0; k<ns; ++k)
+        dist[k] = {pow(xc[n]-sx[k],2)+pow(yc[n]-sy[k],2),k};
+
+        if(nw<ns)
+        partial_sort(dist.begin(),dist.begin()+nw,dist.end());
+
         int hit=-1;
         double sum=0.0;
-        for(int k=0; k<ns; ++k)
+        for(int k=0; k<nw; ++k)
         {
-            const double d2=pow(xc[n]-sx[k],2)+pow(yc[n]-sy[k],2);
+            const double d2=dist[k].first;
+            s[k]=dist[k].second;
             if(d2<1.0e-6)
             hit=k;
             w[k] = 1.0/max(d2,1.0e-6);
             sum+=w[k];
         }
-        for(int k=0; k<ns; ++k)
+        for(int k=0; k<nw; ++k)
         w[k] = (hit>=0) ? (k==hit ? 1.0 : 0.0) : w[k]/sum;
     }
 
