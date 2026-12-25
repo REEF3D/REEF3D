@@ -43,7 +43,8 @@ on these elements through adapters in `reef3d/`.
   with depth, washing)
 * `coral_float_pipe.h/.cpp`: buoyancy, drag and added mass of partly submerged pipes on beam elements (floating collar,
   sinker tube); of two pipes beside each other the one in the lee is in the wake of the other, once the water has gone 1.2 to
-  1.9 times their distance since it last turned
+  1.9 times their distance since it last turned. After every turn the drag is up to 2.35 times that in a current, down to it over
+  4 diameters of way. In linear waves the horizontal velocity goes on linearly above the still water level
 * `coral_ballast.h`: water taken in or given off by a body (submersible cages)
 * `coral_hung.h/.cpp`: a net system on supports moved from outside with its own time integration (the adapters of X 310
   and X 320)
@@ -80,6 +81,8 @@ different nets run on different threads (`core/coral_parallel.h`; the results do
 * the collar does not lie in the wake of the net. The shelter of its two pipes (-0.4 of the drag of a single one in the lee) comes
   from 2D CFD of pipes held half in the water at 2 and 3 diameters (validation 108); at Reynolds numbers above some 2e5 the pipe in
   the lee may be drawn forward less. It applies to the mean load and to the drag, not to the inertia or to wind
+* a collar in steep waves: at the front of a wave of 2.3 m and 6 s the force on the two pipes is 0.7 of that in 2D CFD (0.95 in a wave
+  of 1 m), the mean drift force 0.25 of it (validation 111)
 * the collar is not a contact partner for ropes, only for net nodes
 
 ## May include from
