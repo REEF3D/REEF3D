@@ -186,7 +186,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
     residual(m, t, scale, mu, r, f, g, G);
     double e = norm(r), sigma = 100.0;
     const double e0 = std::max(e, 1.0e-30);
-    int next = 20;
+    int next = 20, still = 0;
     for(int it=0; it<s.max_relax; ++it)
     {
         config c = save(m);
@@ -209,7 +209,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
         const size_t nt = T.size();
         double en = 0.0;
         VecX r1;
-        bool ok = false;
+        bool ok = false, first = true;
         for(int k=0; k<12 && !ok; ++k)
         {
             T.resize(nt);
@@ -231,12 +231,17 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
             }
             set(m, c, zero, 1.0);
             sigma *= 8.0;
+            first = false;
         }
         if(!ok)
             return false;
         for(auto &b : m.bodies) b.R = orthonormalize(b.R);
         ++res.iterations;
-        sigma = std::clamp(sigma*std::clamp(en/std::max(e, 1.0e-300), 0.3, 2.0), 1.0e-9, 1.0e8);
+        // (a step taken back leaves sigma high, and a residual that then hardly changes would keep it there: halved after ten
+        // steps in a row that went through at once with nearly the same residual)
+        const double ratio = en/std::max(e, 1.0e-300);
+        still = first && ratio > 0.9 && ratio < 1.1 ? still + 1 : 0;
+        sigma = std::clamp(sigma*(still > 10 ? 0.5 : std::clamp(ratio, 0.3, 2.0)), 1.0e-9, 1.0e8);
         r = r1;
         e = en;
         // a net or fabric without stiffness of its own (not taut) creeps on: at rest when nothing would move faster than
@@ -327,7 +332,9 @@ static static_result solve(model &m, double t, const static_settings &s)
 static_result static_solve(model &m, double t, const static_settings &s)
 {
     static_result r = solve(m, t, s);
-    for(int k=0; k<8 && r.converged; ++k)
+    int most = 0;
+    for(const auto &l : m.load_list) most = std::max(most, l->static_repeats());
+    for(int k=0; k<most && r.converged; ++k)
     {
         bool again = false;
         for(const auto &l : m.load_list) again = l->static_refresh(m, t) || again;

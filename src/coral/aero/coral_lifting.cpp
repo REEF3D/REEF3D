@@ -140,6 +140,13 @@ airfoil_coef lifting_section::coef(double x, double re) const
 {
     if(rotor)
         return airfoil_coef{interp(k, kl, x), interp(k, kd, x), interp(k, kp, x)};
+    if(belly != 0.0)
+    {
+        airfoil_coef c = af.coefficients(belly*x, re);
+        c.cl *= belly;
+        c.cm *= belly;
+        return c;
+    }
     if(!flip)
         return af.coefficients(x, re);
     airfoil_coef c = af.coefficients(std::fabs(x), re);
@@ -148,6 +155,29 @@ airfoil_coef lifting_section::coef(double x, double re) const
     c.cl *= f;
     c.cm *= f;
     return c;
+}
+
+lifting_section lifting_section::frictionless()
+{
+    lifting_section s;
+    s.name = "frictionless";
+    s.thin = s.flip = true;
+    for(int k=0; k<=8; ++k)
+    {
+        const double m = 0.05*k;
+        polar_table p;
+        for(int a=-180; a<=180; a+=2)
+        {
+            p.alpha.push_back(a*deg);
+            p.cl.push_back(2.0*M_PI*std::sin(a*deg + 2.0*m));
+            p.cd.push_back(0.0);
+        }
+        airfoil f;
+        f.tables.push_back(p);
+        s.family.push_back({m, f});
+    }
+    s.af = s.family.front().second;
+    return s;
 }
 
 lifting_section lifting_section::with_camber(double m) const
@@ -310,9 +340,10 @@ lifting_system::lifting_system(std::shared_ptr<const wind_inflow> f, double rho,
 {
 }
 
-void lifting_system::add(const model &m, const lifting_surface &given)
+// the geometry of a surface from its data
+void lifting_system::build(const model &m, surf &s) const
 {
-    lifting_surface d = given;
+    lifting_surface &d = s.d;
     sail_cloth fine;
     if(!d.shape.empty())
     {
@@ -323,7 +354,7 @@ void lifting_system::add(const model &m, const lifting_surface &given)
         const int K = 80;
         d.eta.clear(); d.chord.clear(); d.twist.clear();
         for(int k=0; k<=K; ++k) d.eta.push_back(double(k)/K);
-        fine = make_cloth(d.shape, d.root, d.tip, d.eta, d.panels);
+        fine = make_cloth(d.shape, d.root, d.tip, d.eta, d.panels, (bool)s.flex);
         const Vec3 e0 = (d.tip - d.root).normalized(), e = e0.z() < -1.0e-9 ? Vec3(-e0) : e0;
         Vec3 x = m.body(d.body).R.col(0);
         x = (x - x.dot(e)*e).normalized();
@@ -356,9 +387,8 @@ void lifting_system::add(const model &m, const lifting_surface &given)
         throw std::runtime_error("the section has no coefficients");
 
     const rigid_body &b = m.body(d.body);
-    surf s;
-    s.d = d;
-    s.i0 = n_;
+    s.node.clear(); s.mid.clear(); s.c.clear(); s.cn.clear(); s.tw.clear(); s.twn.clear(); s.w.clear(); s.sec.clear();
+    s.area = s.tw0 = 0.0;
     const Vec3 e = L/len;
     s.sgn = e.z() < -1.0e-9 ? -1.0 : 1.0;
     s.s = b.R.transpose()*(s.sgn*e);
@@ -385,13 +415,12 @@ void lifting_system::add(const model &m, const lifting_surface &given)
         s.centre += c*w*s.mid.back();
     }
     s.centre /= s.area;
-    n_ += d.n;
     if(!d.shape.empty())
     {
         std::vector<double> en, em;
         for(int k=0; k<=d.n; ++k) en.push_back(eta(k));
         for(int k=0; k<d.n; ++k) em.push_back(eta(k + 0.5));
-        s.cloth = make_cloth(d.shape, d.root, d.tip, en, d.panels);
+        s.cloth = make_cloth(d.shape, d.root, d.tip, en, d.panels, (bool)s.flex);
         for(int k=0; k<=d.n; ++k)
             for(int j=0; j<=d.panels; ++j)
             {
@@ -410,10 +439,20 @@ void lifting_system::add(const model &m, const lifting_surface &given)
             for(double h : s.cloth.depth)
             {
                 s.sec.push_back(d.section.with_camber(std::fabs(h)));
+                if(s.flex) {s.sec.back().flip = false; s.sec.back().belly = h >= 0.0 ? 1.0 : -1.0;}
                 s.sec.back().find_stall();
             }
     }
     s.d.section.find_stall();
+}
+
+void lifting_system::add(const model &m, const lifting_surface &d)
+{
+    surf s;
+    s.d = d;
+    s.i0 = n_;
+    build(m, s);
+    n_ += d.n;
     sf_.push_back(std::move(s));
     started_ = false;
     const lifting_control &c = d.control;
@@ -427,8 +466,91 @@ void lifting_system::add(const model &m, const lifting_surface &given)
     def_.assign(n_, Vec3::Zero());
 }
 
+bool lifting_system::any_flexible() const
+{
+    for(const surf &s : sf_) if(s.flex) return true;
+    return false;
+}
+
+void lifting_system::follow(const model &m)
+{
+    for(surf &s : sf_)
+    {
+        if(!s.flex) continue;
+        sail_sections x, v;
+        s.flex->rows(m, x, v);
+        s.d.shape = x;
+        try {build(m, s);}
+        catch(const std::runtime_error &e)
+        {throw std::runtime_error("sail " + s.d.name + ": its cloth has folded over (" + e.what() + "); is the sail held, its body too?");}
+        s.last = x;
+        // the velocity of the cloth relative to the body, along the chord by the points' place between luff and leech
+        const rigid_body &b = m.body(s.d.body);
+        const int nc = s.d.panels, n = s.d.n;
+        std::vector<double> u, eta;
+        for(int j=0; j<=nc; ++j) u.push_back(double(j)/nc);
+        for(int k=0; k<=n; ++k) eta.push_back(0.5*(1.0 - std::cos(M_PI*k/n)));
+        const std::vector<double> e = sail_stations(x);
+        std::vector<std::vector<Vec3>> w(x.size(), std::vector<Vec3>(nc+1));
+        for(size_t i=0; i<x.size(); ++i)
+        {
+            const size_t N = x[i].size();
+            const Vec3 c = x[i].back() - x[i].front();
+            std::vector<double> q;
+            for(size_t j=0; j<N; ++j) q.push_back(c.norm() > 0.0 ? (x[i][j] - x[i].front()).dot(c)/c.squaredNorm() : double(j)/(N-1));
+            for(int d=0; d<3; ++d)
+            {
+                std::vector<double> y;
+                for(size_t j=0; j<N; ++j) y.push_back((v[i][j] - b.point_velocity(b.to_body(x[i][j])))(d));
+                for(int j=0; j<=nc; ++j) w[i][j](d) = interp(q, y, u[j]);
+            }
+        }
+        s.vel.assign((n+1)*(nc+1), Vec3::Zero());
+        for(int j=0; j<=nc; ++j)
+            for(int d=0; d<3; ++d)
+            {
+                std::vector<double> y;
+                for(size_t i=0; i<x.size(); ++i) y.push_back(w[i][j](d));
+                const std::vector<double> r = span_spline(e, y, eta);
+                for(int k=0; k<=n; ++k) s.vel[k*(nc+1) + j](d) = r[k];
+            }
+        s.vq.assign(n, Vec3::Zero());
+        const double q = 0.75*nc;
+        const int j = std::min((int)q, nc-1);
+        for(int k=0; k<n; ++k)
+            for(int i=0; i<2; ++i)
+                s.vq[k] += 0.5*((1.0 - q + j)*s.vel[(k+i)*(nc+1) + j] + (q - j)*s.vel[(k+i)*(nc+1) + j+1]);
+    }
+}
+
+void lifting_system::blow(const model &m, double t, const result &r, bool steady)
+{
+    bool friction = true;
+    for(const surf &s : sf_) friction = friction && !s.d.section.thin;
+    std::vector<sail_sheet> o;
+    pressures(m, t, r, o, friction);
+    for(const sail_sheet &q : o)
+        if(sf_[q.surface].flex) sf_[q.surface].flex->set_air(m, t, rho_, q, r.s[q.surface].U, steady);
+}
+
+bool lifting_system::static_refresh(const model &m, double)
+{
+    // the cloth has moved from the shape whose pressure it is under
+    double d = 0.0;
+    for(const surf &s : sf_)
+    {
+        if(!s.flex) continue;
+        sail_sections x, v;
+        s.flex->rows(m, x, v);
+        for(size_t i=0; i<x.size(); ++i)
+            for(size_t j=0; j<x[i].size(); ++j) d = std::max(d, (x[i][j] - s.last[i][j]).norm()/s.d.mean_chord());
+    }
+    return d > 1.0e-5;
+}
+
 void lifting_system::coupled_bodies(std::vector<int> &b) const
 {
+    if(std::all_of(sf_.begin(), sf_.end(), [](const surf &s) {return (bool)s.flex;})) return;
     for(const surf &s : sf_)
         if(s.d.body >= 0 && std::find(b.begin(), b.end(), s.d.body)==b.end())
             b.push_back(s.d.body);
@@ -494,7 +616,7 @@ double lifting_system::target(const model &m, const surf &s, int i, double t, do
 // from an apparent wind on that side by more than da on
 void lifting_system::tack(const model &m, surf &s, int i, double t, double da)
 {
-    if(s.d.shape.empty() || !s.d.section.flip) return;
+    if(s.d.shape.empty() || !s.d.section.flip || s.flex) return;
     const rigid_body &b = m.body(s.d.body);
     const Vec3 V = flow_->velocity(b.point(s.centre), t) - b.point_velocity(s.centre);
     const double q = -V.dot(b.R*s.s.cross(s.x0))*s.made*s.side;      // > 0: towards its lee side
@@ -625,6 +747,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
                 }
             }
             e.V0 = rel(b.to_body(e.P)) + uw[j] + def_[s.i0 + j];      // def_: in the wakes of the others
+            if(!s.vq.empty()) e.V0 -= s.vq[j];
             // at the three-quarter chord point: with the body's rotation about the span (the lift of a surface in a turn)
             e.V0Q = e.V0 - b.omega_global().cross(e.Q - e.P);
             Vmax = std::max(Vmax, e.V0.norm());
@@ -651,7 +774,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             }
         }
         r.s[k].U = rel(s.centre) + um;
-        if(s.d.unsteady && !static_ && !e_rotor(s))
+        if(s.d.unsteady && !static_ && !e_rotor(s) && !s.flex)       // (cloth: the air's mass is on its nodes)
         {
             // the added mass of the section, that of a plate across its chord, less its loss at the ends: the flow's
             // acceleration relative to the mid-chord point there, and the turning of the chord at three quarters
@@ -1137,11 +1260,12 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
 
 void lifting_system::eval(const model &m, double t, VecX &f) const
 {
+    if(std::all_of(sf_.begin(), sf_.end(), [](const surf &s) {return (bool)s.flex;})) return;
     result r;
     solve(m, t, r);
     for(const surf &s : sf_)
     {
-        if(s.d.body < 0) continue;
+        if(s.d.body < 0 || s.flex) continue;                // (the loads of a sail of cloth go through the cloth)
         for(int j=0; j<s.d.n; ++j)
         {
             m.add_force(f, s.d.body, r.P[s.i0+j], r.F[s.i0+j]);
@@ -1153,6 +1277,7 @@ void lifting_system::eval(const model &m, double t, VecX &f) const
 void lifting_system::initialize(const model &m, double t0)
 {
     started_ = false;
+    follow(m);
     for(size_t i=0; i<sf_.size(); ++i)
     {
         tack(m, sf_[i], (int)i, t0, 0.0);
@@ -1177,6 +1302,7 @@ void lifting_system::initialize(const model &m, double t0)
     lag_ = r.lag;
     tc_ = t0;
     started_ = true;
+    if(any_flexible()) blow(m, t0, r, static_);
 }
 
 void lifting_system::static_mode(const model &m, double t, bool on)
@@ -1187,6 +1313,7 @@ void lifting_system::static_mode(const model &m, double t, bool on)
 
 void lifting_system::commit(const model &m, double t, double dt)
 {
+    follow(m);
     result r;
     solve(m, t, r, true);
     // the wakes of the others follow with the time of their way
@@ -1214,6 +1341,7 @@ void lifting_system::commit(const model &m, double t, double dt)
         tack(m, sf_[i], (int)i, t, 5.0*deg);
         u_[i] = target(m, sf_[i], (int)i, t, dt);
     }
+    if(any_flexible()) blow(m, t, r, false);
 }
 
 void lifting_system::kinematics_points(const model &m, const void *source, std::vector<Vec3> &pts) const
@@ -1285,6 +1413,8 @@ void lifting_system::save_state(std::vector<double> &s) const
     for(const Vec3 &d : def_) s.insert(s.end(), d.data(), d.data() + 3);
     for(const surf &q : sf_)
         if(!q.d.shape.empty()) s.push_back(q.side);
+    for(const surf &q : sf_)
+        if(q.flex) q.flex->save_state(s);
     s.push_back(tc_);
 }
 
@@ -1304,6 +1434,9 @@ bool lifting_system::load_state(const std::vector<double> &s, size_t &k)
         for(int c=0; c<3; ++c) d(c) = s[k++];
     for(surf &q : sf_)
         if(!q.d.shape.empty()) q.side = s[k++];
+    for(surf &q : sf_)
+        if(q.flex && !q.flex->load_state(s, k)) return false;
+    if(k >= s.size()) return false;
     tc_ = s[k++];
     started_ = true;
     return true;

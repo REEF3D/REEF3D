@@ -76,6 +76,7 @@ Architect: Hans Bihs
 #include"coral/aero/coral_wake.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
+#include"coral/sail/coral_sail_rig.h"
 #include"coral/hydro/coral_hull_calm.h"
 #include"coral/aero/coral_hull_wind.h"
 #include"coral/structure/coral_beam.h"
@@ -3589,6 +3590,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k=="lift_section")
         {
+            if(it.t.size()==3 && it.t[2]=="frictionless")
+            {
+                lifting_section s = lifting_section::frictionless();
+                s.name = it.word(1);
+                if(lift_sections.count(s.name)) it.fail("lift_section '" + s.name + "' defined twice");
+                lift_sections[s.name] = s;
+                continue;
+            }
             {
                 item w = it;                // without the files of 'polars'
                 const int ip = w.find("polars");
@@ -3660,6 +3669,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             d.section = lift_sections[sec];
             const bool rot = d.section.rotor;
             const bool soft = it.has("shape");
+            if(!soft && d.section.thin) it.fail("lift_section '" + sec + "' without friction: for a sail with 'shape'");
             if(!soft && !d.section.family.empty()) it.fail("lift_section '" + sec + "' has polars for cambers: they need a sail with 'shape'");
             if(soft)
             {
@@ -3782,6 +3792,80 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             try {sys->add(m, d);}
             catch(const std::exception &e) {it.fail(e.what());}
+            // a sail of cloth (coral/sail): sail_cloth <sail> ..., its sheets: sail_sheet <name> sail <sail> ...
+            for(const item &o : items)
+            {
+                if(o.t[0] != "sail_cloth" || o.word(1) != d.name) continue;
+                only_known(o, {"luff"}, {"Et", "nu", "mass", "beta", "sag", "rows", "cols", "stay", "boom", "battens", "foot_fixed", "leech_fixed"});
+                if(!soft) o.fail("the sail '" + d.name + "' needs a 'shape'");
+                if(nc > 0) o.fail("a sail of cloth has no angle or incidence: its sheets hold it");
+                sail_cloth_spec p;
+                p.Et = o.need("Et");
+                p.nu = o.get("nu", p.nu);
+                p.mass = o.need("mass");
+                p.beta = o.get("beta", p.beta);
+                p.sag = o.get("sag", 0.0);
+                p.rows = (int)o.get("rows", p.rows);
+                p.cols = (int)o.get("cols", p.cols);
+                p.foot = o.has("foot_fixed");
+                p.leech = o.has("leech_fixed");
+                if(!(p.Et > 0.0) || !(p.mass > 0.0)) o.fail("Et and mass must be positive");
+                if(p.rows < 2 || p.rows > 100 || p.cols < 2 || p.cols > 60) o.fail("rows 2 to 100, cols 2 to 60");
+                const int is = o.find("stay"), ib = o.find("boom"), it2 = o.find("battens");
+                if(it2 >= 0)
+                {
+                    p.battens = (int)o.num(it2+1);
+                    p.batten_EI = o.num(it2+2);
+                    if(p.battens < 1 || !(p.batten_EI > 0.0)) o.fail("battens <number> <EI>");
+                }
+                if(is >= 0)
+                {
+                    p.stay_EA = o.num(is+1);
+                    p.stay_T = o.num(is+2);
+                    if(!(p.stay_EA > 0.0) || p.stay_T < 0.0) o.fail("stay <EA> <pretension>");
+                }
+                if(ib >= 0)
+                {
+                    p.boom_EA = o.num(ib+1);
+                    p.boom_mass = o.num(ib+2);
+                    if(!(p.boom_EA > 0.0) || !(p.boom_mass > 0.0)) o.fail("boom <EA> <mass per length>");
+                }
+                try
+                {
+                    auto net = std::make_unique<net_system>(nullptr, rho_air, -m.gravity.z(), d.name);
+                    auto rig = std::make_shared<sail_rig>(*net, m, d.body, d.name, d.shape, p);
+                    int ns = 0;
+                    for(const item &q : items)
+                    {
+                        if(q.t[0] != "sail_sheet" || q.word("sail") != d.name) continue;
+                        only_known(q, {"sail", "body", "length_file"}, {"to", "EA", "length", "mass"});
+                        std::vector<double> t, L;
+                        std::string msg;
+                        if(q.has("length_file") && !joint_force::read_table(path(q.word("length_file")), t, L, msg)) q.fail(msg);
+                        for(double x : L) if(!(x > 0.0)) q.fail("the lengths of a sheet must be positive");
+                        rig->add_sheet(m, q.word(1), body_of(q, q.word("body")), q.need_vec("to"), q.need("EA"), q.get("length", -1.0), t, L, q.get("mass", 0.1));
+                        ++ns;
+                    }
+                    if(!ns && !p.leech && !p.foot) o.fail("the sail '" + d.name + "' has no sail_sheet: nothing holds its clew");
+                    net->finish(m);
+                    sys->set_flexible(sys->size() - 1, rig);
+                    sail_nets.push_back(net.get());
+                    m.add_load(std::move(net));
+                }
+                catch(const std::runtime_error &e) {o.fail(e.what());}
+            }
+        }
+        else if(k=="sail_cloth")
+        {
+            bool found = false;
+            for(const item &o : items) found = found || (o.t[0]=="sail" && o.word(1)==it.word(1));
+            if(!found) it.fail("unknown sail '" + it.word(1) + "'");
+        }
+        else if(k=="sail_sheet")
+        {
+            bool found = false;
+            for(const item &o : items) found = found || (o.t[0]=="sail_cloth" && o.word(1)==it.word("sail"));
+            if(!found) it.fail("the sail '" + it.word("sail") + "' has no sail_cloth");
         }
         else if(k=="lift_plane")
         {
@@ -4488,7 +4572,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             b.vd = pose_R*b.vd;
         }
     if(pose_on)
+    {
         for(const net_system *s : nets) s->displace(m, pose_p, pose_R, pose_d);
+        for(const net_system *s : sail_nets) s->displace(m, pose_p, pose_R, pose_d);
+    }
     for(const auto &st : settles)
         st.first->settle(m, st.second);
 }

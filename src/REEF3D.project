@@ -982,6 +982,7 @@
           <File Name="coral/aero/coral_lifting.h"/>
           <File Name="coral/aero/coral_hull_wind.h"/>
           <File Name="coral/aero/coral_sail_lattice.h"/>
+          <File Name="coral/sail/coral_sail_rig.h"/>
           <File Name="coral/aero/coral_unsteady_aero.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
@@ -2838,6 +2839,7 @@
           <File Name="coral/aero/coral_lifting.cpp"/>
           <File Name="coral/aero/coral_hull_wind.cpp"/>
           <File Name="coral/aero/coral_sail_lattice.cpp"/>
+          <File Name="coral/sail/coral_sail_rig.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">

@@ -154,6 +154,11 @@ namespace coral
         int add_net(const net_mesh&, const net_props&, const std::string &name, int *node0=nullptr);
         // a rope between two nodes in n segments, unstretched length L (< 0: the distance); returns the part's index
         int add_rope(int a, int b, int n, const rope_props&, double L, const std::string &name);
+        // a rope along existing nodes, unstretched length: that of each segment over (1 + strain)
+        int add_rope_along(const std::vector<int> &nodes, const rope_props&, double strain, const std::string &name);
+        // a rope that is eased or hauled in: its unstretched length from now on
+        void set_rope_length(int part, double L);
+        double rope_length(int part) const;
         // the inner nodes of a rope with slack start on its catenary in still water, on the seabed if its lower end is there
         void drape(int part);
         // a bar of its own (no intermediate nodes); returns the bar's index

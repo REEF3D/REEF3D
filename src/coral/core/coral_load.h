@@ -93,6 +93,7 @@ namespace coral
         // after a static solution: what the load holds fixed during it (the wakes between nets) at the new configuration;
         // true if that has changed, then the solution is repeated
         virtual bool static_refresh(const model&, double) {return false;}
+        virtual int static_repeats() const {return 8;}       // at most so often
 
         // bodies whose state changes the forces of the load on each other
         virtual coupling_kind coupling() const {return coupling_kind::global;}

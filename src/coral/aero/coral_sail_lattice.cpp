@@ -146,6 +146,12 @@ namespace
     }
 }
 
+std::vector<double> sail_stations(const sail_sections &s)
+{
+    std::vector<Vec3> q;
+    return stations(s, 0.25, q);
+}
+
 void sail_axis(const sail_sections &s, double pivot, Vec3 &root, Vec3 &tip)
 {
     std::vector<Vec3> q;
@@ -170,7 +176,7 @@ void sail_axis(const sail_sections &s, double pivot, Vec3 &root, Vec3 &tip)
     tip = (a*g - b*f)/D;
 }
 
-sail_cloth make_cloth(const sail_sections &s, const Vec3 &root, const Vec3 &tip, const std::vector<double> &eta, int nc)
+sail_cloth make_cloth(const sail_sections &s, const Vec3 &root, const Vec3 &tip, const std::vector<double> &eta, int nc, bool moving)
 {
     const int S = (int)s.size();
     std::vector<Vec3> q;
@@ -193,10 +199,12 @@ sail_cloth make_cloth(const sail_sections &s, const Vec3 &root, const Vec3 &tip,
         {
             x.push_back((a - p.front()).dot(c)/(L*L));
             h.push_back(a - p.front() - x.back()*c);
-            if(x.size() > 1 && !(x.back() > x[x.size()-2])) throw std::runtime_error("the points of a section must run from the luff to the leech");
+            if(x.size() > 1 && moving) x.back() = std::clamp(x.back(), x[x.size()-2] + 0.02, std::max(x[x.size()-2] + 0.02, 1.0 - 0.02*(p.size() - x.size())));
+            else if(x.size() > 1 && !(x.back() > x[x.size()-2])) throw std::runtime_error("the points of a section must run from the luff to the leech");
         }
         x.front() = 0.0;
         x.back() = 1.0;
+        if(moving && !(x.back() > x[x.size()-2])) for(size_t i=0; i<x.size(); ++i) x[i] = double(i)/(x.size() - 1);
         for(int d=0; d<3; ++d)
         {
             std::vector<double> y;
@@ -256,11 +264,11 @@ std::vector<Vec3> lifting_system::cloth(const model &m, int i, double u) const
     return p;
 }
 
-void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet> &out, bool friction) const
+void lifting_system::sheets(std::vector<sail_sheet> &out, std::vector<int> &own, int &n) const
 {
     out.clear();
-    std::vector<int> own(sf_.size(), -1);
-    int n = 0;
+    own.assign(sf_.size(), -1);
+    n = 0;
     for(size_t i=0; i<sf_.size(); ++i)
         if(sf_[i].cloth.nc > 0)
         {
@@ -269,9 +277,25 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             out.back().surface = (int)i;
             n += sf_[i].d.n*sf_[i].cloth.nc;
         }
+}
+
+void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet> &out, bool friction) const
+{
+    std::vector<int> own;
+    int n = 0;
+    sheets(out, own, n);
     if(out.empty()) return;
     result r;
     solve(m, t, r);
+    pressures(m, t, r, out, friction);
+}
+
+void lifting_system::pressures(const model &m, double t, const result &r, std::vector<sail_sheet> &out, bool friction) const
+{
+    std::vector<int> own;
+    int n = 0;
+    sheets(out, own, n);
+    if(out.empty()) return;
 
     const double im = plane_==image_plane::none ? 0.0 : (plane_==image_plane::wall ? 1.0 : -1.0);
     struct strip {int sheet, k, a, b, first, nc, e; Vec3 xc, yc, s; double c, w; bool on;};     // a, b: the edges upper, lower
@@ -321,7 +345,8 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             a.yc = sp.cross(a.xc);
             a.c = s.c[k];
             a.w = s.w[k];
-            a.on = !(im != 0.0 && r.cut[a.e] < 1.0) && a.c > 0.0;           // cut by the plane: no load
+            // cut by the plane: no load; next to a pointed head: too small for the lattice, the force of the lifting line as it is
+            a.on = !(im != 0.0 && r.cut[a.e] < 1.0) && a.c > 0.03**std::max_element(s.c.begin(), s.c.end());
             const Vec3 l0 = 0.5*(at(k, 0) + at(k+1, 0)), p4 = l0 + 0.25*(0.5*(at(k, nc) + at(k+1, nc)) - l0);
             quart.push_back(p4);
             for(int j=0; j<nc; ++j, ++q)
@@ -377,10 +402,18 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
         }
     };
     // the flow without the sails of the lattice: the wind, the body's motion, the wakes and the horseshoes of the others
-    auto onset = [&](const Vec3 &p, const strip &s) -> Vec3
+    auto onset = [&](const Vec3 &p, const strip &s, double x) -> Vec3       // x: the place along the chord, in panels
     {
         const rigid_body &b = m.body(out[s.sheet].body);
         Vec3 v = flow_->velocity(p, t) - b.point_velocity(b.to_body(p)) + def_[s.e];
+        const surf &own_sf = sf_[out[s.sheet].surface];
+        if(!own_sf.vel.empty())
+        {
+            const int M = s.nc + 1, j = std::min((int)x, s.nc - 1);
+            const double w = x - j;
+            const Vec3 *a = &own_sf.vel[s.k*M + j], *c = &own_sf.vel[(s.k+1)*M + j];
+            v -= 0.5*((1.0 - w)*(a[0] + c[0]) + w*(a[1] + c[1]));
+        }
         for(size_t k=0; k<sf_.size(); ++k)
         {
             if(own[k] >= 0) continue;
@@ -421,7 +454,7 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             for(int l=0; l<n; ++l) A(c, l) = v[l].dot(N);
             for(int l=0; l<S; ++l)
                 if(!st[l].on) for(int h=0; h<st[l].nc; ++h) A(c, st[l].first + h) = 0.0;
-            const Vec3 V = onset(col[c], st[i]);
+            const Vec3 V = onset(col[c], st[i], j + 0.75);
             B(c, 2*S) = -V.dot(N);
             const double U = std::max(r.speed[st[i].e], 1.0e-6);
             B(c, 2*i) = -U;
@@ -455,7 +488,15 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             if(cm) R(2*i+1) += -0.5*r.speed[s.e]*s.c*r.cm[s.e];
             big = std::max(big, std::fabs(r.circ[s.e]));
         }
-        const VecX d = P.partialPivLu().solve(R);
+        // regularized: what is left of the misfit goes into the linear pressure below. Rows and columns over the speed and chord
+        // of the strip: the unknowns are angles, their coefficients of order one
+        VecX sc(2*S);
+        for(int i=0; i<S; ++i) sc(2*i) = sc(2*i+1) = 1.0/(std::max(r.speed[st[i].e], 1.0e-6)*std::max(st[i].c, 1.0e-6));
+        for(int i=0; i<S; ++i) if(!st[i].on) sc(2*i) = sc(2*i+1) = 1.0;
+        const MatX Q = sc.asDiagonal()*P;
+        MatX L = Q.transpose()*Q;
+        L.diagonal().array() += 1.0e-4;
+        const VecX d = L.ldlt().solve(Q.transpose()*VecX(sc.asDiagonal()*R));
         if(d.allFinite())
         {
             G += X.leftCols(2*S)*d;
@@ -467,10 +508,10 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
     // pressure is that of the bound vortices, as the lifting line has it: the vorticity along the cloth in the flow along the
     // span would add a peak at the free edges (a heeled sail) that grows with the number of elements, where a real edge separates
     std::vector<Vec3> F(n, Vec3::Zero()), Q(n, Vec3::Zero());
-    auto total = [&](const Vec3 &p, const strip &s) -> Vec3
+    auto total = [&](const Vec3 &p, const strip &s, double x) -> Vec3
     {
         infl(p, v);
-        Vec3 V = onset(p, s);
+        Vec3 V = onset(p, s, x);
         for(int l=0; l<n; ++l) V += G(l)*v[l];
         return V;
     };
@@ -478,7 +519,7 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
         for(int j=0; j<s.nc && s.on; ++j)
         {
             const int c = s.first + j;
-            F[c] = Q[c] = rho_*G(c)*total(mid[c], s).cross(ed[s.b].p[j] - ed[s.a].p[j]);
+            F[c] = Q[c] = rho_*G(c)*total(mid[c], s, j + 0.25).cross(ed[s.b].p[j] - ed[s.a].p[j]);
         }
     for(size_t e=0; !friction && e<ed.size(); ++e)
     {
@@ -497,7 +538,7 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             if(sa) g -= G(sa->first + j);
             const Vec3 dl = ed[e].p[j+1] - ed[e].p[j];
             const double h = rho_*g/((sa ? 1.0 : 0.0) + (sb ? 1.0 : 0.0));
-            const Vec3 V = total(ed[e].p[j] + 0.5*dl, sa ? *sa : *sb);
+            const Vec3 V = total(ed[e].p[j] + 0.5*dl, sa ? *sa : *sb, std::min(j + 0.75, (double)(sa ? sa->nc : sb->nc)));
             for(const strip *s : {sa, sb})
                 if(s) F[s->first + j] += h*V.cross(dl);
         }
@@ -508,6 +549,10 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
         o.gamma.assign(o.area.size(), 0.0);
         o.force.assign(o.area.size(), Vec3::Zero());
         o.residual = misfit;
+        o.rest.assign(o.ns, Vec3::Zero());
+        o.eta.clear();
+        o.sgn = sf_[o.surface].sgn;
+        for(int k=0; k<o.ns; ++k) o.eta.push_back(0.5*(1.0 - std::cos(M_PI*(k + 0.5)/o.ns)));
     }
     for(const strip &s : st)
     {
@@ -524,7 +569,32 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             if(!s.on || !(o.area[c] > 0.0)) continue;
             o.dp[c] = w*Q[s.first + j].dot(o.normal[c])/o.area[c] + (1.0 - w)*even;
         }
-        if(!friction || !s.on || !(S1 > 0.0)) continue;
+        if(s.on)
+        {
+            // a cloth that flogs: a pressure beyond 15 times the dynamic one is taken back towards the mean of the strip
+            const double q = 0.5*rho_*r.speed[s.e]*r.speed[s.e];
+            double top = 0.0, mean = 0.0;
+            for(int j=0; j<s.nc; ++j)
+            {
+                top = std::max(top, std::fabs(o.dp[s.k*s.nc + j]));
+                mean += o.dp[s.k*s.nc + j]/s.nc;
+            }
+            if(top > 15.0*q)
+                for(int j=0; j<s.nc; ++j) o.dp[s.k*s.nc + j] = std::clamp(mean, -15.0*q, 15.0*q) + (o.dp[s.k*s.nc + j] - mean)*15.0*q/top;
+        }
+        // what is not a pressure
+        auto left = [&]()
+        {
+            Vec3 f = Vec3::Zero(), g = Vec3::Zero();
+            for(int j=0; j<s.nc; ++j)
+            {
+                const int c = s.k*s.nc + j;
+                f += o.dp[c]*o.area[c]*o.normal[c];
+                g += F[s.first + j];
+            }
+            o.rest[s.k] = s.on ? Vec3((friction ? r.F[s.e] : g) - f) : r.F[s.e];
+        };
+        if(!friction || !s.on || !(S1 > 0.0)) {left(); continue;}
         // what is left (the normal part of the drag, the added mass) as a linear pressure: the normal force and the moment of the
         // strip are those of the lifting line
         const bool cm = r.has_cm[s.e];
@@ -545,6 +615,7 @@ void lifting_system::pressures(const model &m, double t, std::vector<sail_sheet>
             const int c = s.k*s.nc + j;
             if(o.area[c] > 0.0) o.dp[c] += p0 + p1*(o.centre[c] - quart[&s - st.data()]).dot(s.xc);
         }
+        left();
     }
 }
 

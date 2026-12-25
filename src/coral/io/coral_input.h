@@ -649,6 +649,7 @@ Architect: Hans Bihs
 //        coral/aero/coral_wake.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
 //   lift_section <name> (polar <file> [flip] | polars <camber> <file> [<camber> <file> ...] [flip] | rotor <file>) [whole]
+//   lift_section <name> frictionless      (thin sections without friction, for sails with 'shape')
 //        (the section of sails and foils: a polar (AeroDyn's file or rows alpha cl cd [cm], deg), or a rotating cylinder,
 //        rows k cl cd [cp] against the spin ratio k = omega R/V, cp = P/(1/2 rho D L V^3); whole: the coefficients of the
 //        whole surface (measured on a full rotor or sail: its induced drag is in them); flip: the camber changes side
@@ -664,6 +665,15 @@ Architect: Hans Bihs
 //        camber follow from it, angle 0 is the sail as given, incidence that of its mean chord; with a section that
 //        flips it is mirrored on the other tack. The output shows the cloth itself, output vtp the
 //        pressure over it (panels along the chord, default 10): the loads of the lifting line spread by a vortex lattice)
+//   sail_cloth <sail> Et <N/m> mass <kg/m^2> [nu <nu>] [rows <n>] [cols <n>] [stay <EA> <T>] [boom <EA> <kg/m>] [battens <n> <EI>] [beta <s>]
+//        [sag <e>] [foot_fixed] [leech_fixed]
+//        (the sail with 'shape' as cloth, coral/sail/coral_sail_rig.h: without stress in the shape given, Et: stiffness times
+//        thickness; cells from foot to head and from luff to leech, default 12 x 8; luff on the body, or on a stay from tack to
+//        head with the pretension T; boom: a strut from tack to clew; battens: strips from luff to leech (EI [N m^2]),
+//        without them the leech flutters in more than a light wind. The loads reach the body through luff, stay and sheets. 'static'
+//        starts from the sail at rest in the wind: its body must be held (ground, or a body with something that holds it))
+//   sail_sheet <name> sail <sail> body <b> to <x y z> EA <EA> [length <L> | length_file <file>] [mass <kg/m>]
+//        (a rope from the clew to a point of a body; unstretched length, default the distance; file: rows t L)
 //   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves]
 //        (lifting surfaces by a nonlinear lifting line, coral/aero/coral_lifting.h: sails in the wind (wind ..., rho_air),
 //        foils (keel, rudder, daggerboard, hydrofoil) in the water at rest or in a current (one for all foils), with the
@@ -884,6 +894,7 @@ namespace coral
         int fluid_order = 2;
         bool fluid_predictor = true;
         std::vector<net_system*> nets;                      // nets, ropes, cloths (coral_input_farm.h; owned by the model)
+        std::vector<net_system*> sail_nets;                 // the cloth of sails (coral/sail; owned by the model)
         std::vector<std::pair<net_system*,int>> fish_nets;  // fish <net>: the pens that carry the schools of REEF3D (system, part)
         // bag or skirt ... wall: fabric that is a wall of the resolved water. resolved_walls: set before reading by a fluid
         // solver that has them (NHFLOW), else such a bag gets the model of its enclosed water, as without the keyword

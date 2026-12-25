@@ -221,6 +221,52 @@ void net_system::drape(int k)
     }
 }
 
+int net_system::add_rope_along(const std::vector<int> &nodes, const rope_props &p, double strain, const std::string &name)
+{
+    if(nodes.size() < 2) throw std::runtime_error("rope " + name + ": at least two nodes");
+    if(!(p.EA > 0.0) || p.mass < 0.0 || strain <= -1.0) throw std::runtime_error("rope " + name + ": EA > 0, mass >= 0, strain > -1");
+    part_t q;
+    q.name = name;
+    q.k = kind::rope;
+    q.p0 = q.p1 = (int)panel_.size();
+    q.c0 = q.c1 = (int)cloth_.size();
+    q.b0 = (int)bar_.size();
+    const int ip = (int)part_.size();
+    double L = 0.0;
+    for(size_t i=0; i+1<nodes.size(); ++i)
+    {
+        bar_t r;
+        r.a = nodes[i];
+        r.b = nodes[i+1];
+        r.part = ip;
+        r.L0 = (node_[r.b].x0 - node_[r.a].x0).norm()/(1.0 + strain);
+        if(!(r.L0 > 0.0)) throw std::runtime_error("rope " + name + ": two nodes at the same place");
+        rope_bar(r, p);
+        r.mass = p.mass*r.L0;
+        bar_.push_back(r);
+        L += r.L0;
+    }
+    q.b1 = (int)bar_.size();
+    if(p.EI > 0.0)
+        for(int i=q.b0; i+1<q.b1; ++i) bend_.push_back({bar_[i].a, bar_[i].b, bar_[i+1].b, p.EI*(q.b1 - q.b0)/L});
+    part_.push_back(q);
+    return ip;
+}
+
+double net_system::rope_length(int part) const
+{
+    double L = 0.0;
+    for(int i=part_[part].b0; i<part_[part].b1; ++i) L += bar_[i].L0;
+    return L;
+}
+
+void net_system::set_rope_length(int part, double L)
+{
+    if(!(L > 0.0)) throw std::runtime_error("rope " + part_[part].name + ": its length must be positive");
+    const double f = L/rope_length(part);
+    for(int i=part_[part].b0; i<part_[part].b1; ++i) bar_[i].L0 *= f;
+}
+
 int net_system::add_bar(int a, int b, const rope_props &p, double L0)
 {
     // in the part made last (a net with ropes sewn on it), or a part of its own

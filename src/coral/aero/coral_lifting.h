@@ -109,6 +109,8 @@ namespace coral
         bool rotor = false;                 // a rotating cylinder: k, cl, cd, cp below; else the polars of af
         bool whole = false;                 // coefficients of the whole surface, not of a section
         bool flip = false;                  // camber changes with the tack
+        double belly = 0.0;                 // +-1: the side of the camber of a sail of cloth (instead of flip): cl(a) = belly cl(belly a)
+        bool thin = false;                  // no friction: thin parabolic sections, cl = 2 pi sin(a + 2 camber)
         airfoil af;
         std::vector<std::pair<double, airfoil>> family;     // polars of sections with this camber (of the chord), increasing
         std::vector<double> k, kl, kd, kp;  // spin ratio (increasing), cl, cd, cp = P/(1/2 rho D L V^3)
@@ -119,6 +121,7 @@ namespace coral
         airfoil_coef coef(double x, double re) const;
         // the section with this camber between those of the family (without one: itself), at the same angle of attack
         lifting_section with_camber(double) const;
+        static lifting_section frictionless();
         double a_min = -3.2, a_max = 3.2;   // the angles of the largest negative and positive cl below 35 deg
         void find_stall();
         // polars that do not reach +-180 deg: beyond their ends over (within some 10 deg) to a flat plate, cl = sin 2a,
@@ -177,6 +180,8 @@ namespace coral
         std::string name() const override {return name_;}
         coupling_kind coupling() const override {return coupling_kind::local;}
         void coupled_bodies(std::vector<int>&) const override;
+        bool static_refresh(const model&, double t) override;
+        int static_repeats() const override {return any_flexible() ? 60 : 8;}
         void initialize(const model&, double t0) override;
         void static_mode(const model&, double t, bool on) override;
         void eval(const model&, double t, VecX &f) const override;
@@ -229,6 +234,10 @@ namespace coral
         // on (friction false: the vortex lattice alone, without the sections)
         std::vector<Vec3> cloth(const model&, int i, double u) const;
         void pressures(const model&, double t, std::vector<sail_sheet>&, bool friction=true) const;
+        void pressures(const model&, double t, const result&, std::vector<sail_sheet>&, bool friction) const;
+        // surface i (with a shape) is a sail of cloth: its shape follows the cloth, its loads go onto the cloth
+        void set_flexible(int i, std::shared_ptr<flexible_sail> f) {sf_[i].flex = std::move(f);}
+        bool flexible(int i) const {return (bool)sf_[i].flex;}
         double control_at(int i, double t) const;            // a table at t, else the committed value
         double time() const {return tc_;}
         long failed() const {return nfail_;}
@@ -248,7 +257,16 @@ namespace coral
             double tw0 = 0.0, made = 1.0;        // by its shape: the mean twist, the side of its belly (+1: s x x_c)
             double side = 1.0;                   // +1 as given, -1 its mirror image, on the other tack
             std::vector<lifting_section> sec;    // with the camber of each element; empty: d.section
+            // cloth: its velocity relative to the body, at the grid of 'cloth' and at three quarters of the elements (global)
+            std::shared_ptr<flexible_sail> flex;
+            std::vector<Vec3> vel, vq;
+            sail_sections last;                  // the rows of the last update
         };
+        void build(const model&, surf&) const;                       // everything that follows from d
+        void follow(const model&);                                   // the shapes of the sails of cloth
+        void blow(const model&, double t, const result&, bool steady);     // the pressure onto them
+        bool any_flexible() const;
+        void sheets(std::vector<sail_sheet>&, std::vector<int> &own, int &n) const;
         void tack(const model&, surf&, int i, double t, double da);
         double target(const model&, const surf&, int i, double t, double dt) const;
         Vec3 chord_dir(const surf&, const Mat3 &R, double angle) const;
