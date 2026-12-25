@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<cstdlib>
 #include"fnpf_breaking.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -115,6 +116,27 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     {
         if((eta(i,j)-eta_n(i,j))/(alpha*p->dt) > p->A354*sqrt(9.81*c->WL(i,j)))
         bx(i,j)=2;
+    }
+
+    // A 310 5, trial (off unless the environment variable REEF3D_FNPF_THETA_GAMMA is set to gamma > 0): a cell also
+    // breaks where the surface stands higher than gamma times the still-water depth, eta > gamma h. The criterion
+    // above needs the front of the bore; at the step of N 48 1 (the phase error N 55 of the peak period) the
+    // harmonics that form the front are not resolved in time, nothing breaks and the wave height on a shelf stays
+    // 15 to 45 % above that of RK3. This criterion needs no front. gamma 0.32 gives the wave height of RK3 on the
+    // shelf of 2 m at N 55 1.5 (within 1 %; 3 m: 5 % low; N 55 0.5: 9 % low): a calibration, not a model of the
+    // breaker. It never acts in deep water.
+    {
+    static const double theta_gamma = getenv("REEF3D_FNPF_THETA_GAMMA") ? atof(getenv("REEF3D_FNPF_THETA_GAMMA")) : 0.0;
+
+    if(theta_gamma>0.0 && p->A310==5)
+    SLICELOOP4
+    if(p->wet[IJ]==1)
+    {
+        const double h = c->WL(i,j) - eta(i,j);
+
+        if(h>0.0 && eta(i,j) > theta_gamma*h)
+        bx(i,j)=2;
+    }
     }
     
     pgc->gcsl_start4int(p,bx,50);
