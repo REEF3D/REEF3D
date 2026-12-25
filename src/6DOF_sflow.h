@@ -129,11 +129,21 @@ public:
     void sflow_hull_friction(lexer*, fdm2D*, int) override final;
     // the hull rigid on the water (X 402 2): 6DOF_sflow_rigid.cpp
     void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
-    bool rigid() const {return rigid_on && !mid && !win;}
+    bool rigid() const {return rigid_on && !win;}
     bool rigid_on = false;
     static double rigid_k(double, double);                                      // the stiffness, draft and depth below it
     void rigid_plane(lexer*, fdm2D*, ghostcell*, slice&, int, double*);         // the position of one hull
     void rigid_head(lexer*, fdm2D*, slice&);
+    // ... the semi-implicit step: the position from the water at the start of the step, before the ship moves; then on one grid,
+    // its ship pressures of the start and the end of the step, the stiffness k, the draft less the position of the hull, the
+    // draft, the pressure head e at the start
+    void sflow_hull_plane(lexer*, fdm2D*, ghostcell*) override final;
+    void sflow_hull_plane_new(lexer*, fdm2D*, ghostcell*, slice&) override final;
+    void rigid_sum(lexer*, fdm2D*, slice&, slice&, int, double*, const std::function<bool(int,int)>&);
+    void rigid_fit(lexer*, ghostcell*, double*, double*);
+    double* rigid_pos(int nb) {return &rigid_c[3*nb];}
+    bool sflow_hull_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&) override final;
+    void rigid_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&, slice&, slice&);
     std::function<slice&()> rigid_press;    // mesh refinement: the pressure of level 0 with the mean of the patches
     int hull_of(lexer*, double, double);    // the hull of a point
     // the cross flow below the hull (X 402 3): 6DOF_sflow_cross.cpp
@@ -142,8 +152,11 @@ public:
     bool cross_on = false;
     bool cross_amr = false;     // mesh refinement: the stage of all grids (sflow_amr::stage_end)
     // ... the impulses of the stations from the discharge of level 0, and their part on the discharge of one grid
-    void cross_stage(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool);
-    void cross_apply(lexer*, fdm2D*, slice&, slice&, slice&, bool);
+    // (the slices: draft, water depth, discharge)
+    void cross_stage(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&, double, int, bool);
+    void cross_apply(lexer*, fdm2D*, slice&, slice&, slice&, slice&, bool);
+    // ... the semi-implicit step, one grid: false: no term
+    bool sflow_hull_cross_SI(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&) override final;
     // ... the stress over the density on the water of a cell of one grid (this one or a refined patch), pr the ship
     // pressure of the grid; false: no hull on the cell
     bool hull_stress(lexer*, fdm2D*, slice &pr, int, int, double&, double&);
@@ -155,9 +168,10 @@ private:
     void hull_boxes(lexer*);
     std::vector<sflow_hull_box> hbox;
     std::vector<double> rigid_c;    // X 402 2: the planes of the hulls, 3 per ship
+    std::vector<double> rigid_c0;   // ... the semi-implicit step: at its start, 5 per ship with the place of the ship
 
     void cross_ini(lexer*, int, double);
-    void cross_step(lexer*, fdm2D*, ghostcell*);
+    void cross_step(lexer*, fdm2D*, ghostcell*, slice&);
     bool cr_ini = false;
     std::vector<sflow_cross> cr;    // X 402 3: the stations of the hulls
 

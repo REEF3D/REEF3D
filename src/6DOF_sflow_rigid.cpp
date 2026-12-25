@@ -37,7 +37,14 @@ Architect: Hans Bihs
 // e is taken from the water of each stage of the explicit step (A 210 2/3), in the pressure head b->pbh of the HLL flux. b->lid
 // is the depth d by which the hull speeds up the long waves, for the signal speeds and the jump of the mass flux.
 //
-// As X 402 1: the semi-implicit step, SFLOW on a device (N 60), multi-block grids (G 50 1),
+// The semi-implicit step (A 210 11/12/13, hydrostatic) takes e with the water level: theta e^{n+1} + (1-theta) e^n, d, k and
+// z_hull of the ship at both times. The level that drives the water is phi = eta + k (eta + d - z_hull), and the eta system is
+// solved for phi with the diagonal 1/(1 + k) (sflow_momentum_SI::ship_level, si_assemble, si_rhs). z_hull^{n+1} is first the
+// plane of the water at the start of the step, moved with the ship (sflow_hull_plane), then that of the solution
+// (sflow_hull_plane_new), and the system is solved once more: with the first plane alone the hull damped its own squat
+// (sinkage of two meeting barges 0.0013 instead of 0.0009 m off that of small steps, at 6 times the explicit step).
+//
+// As X 402 1: the semi-implicit non-hydrostatic step (A 220 2/3), SFLOW on a device (N 60), multi-block grids (G 50 1),
 // mesh refinement with a time step per level (G 7 1), X 400 3.
 
 #include"6DOF_sflow.h"
@@ -53,11 +60,20 @@ double sixdof_sflow::rigid_k(double d, double h)
 
 void sixdof_sflow::rigid_plane(lexer *p, fdm2D *b, ghostcell *pgc, slice &pr, int nb, double *c)
 {
-    const double rg = p->W1*fabs(p->W22);
     double s[9] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+
+    rigid_sum(p,b,b->eta,pr,nb,s,nullptr);
+    rigid_fit(p,pgc,s,c);
+}
+
+// the sums of one grid, eta its level; leaf: only these cells
+void sixdof_sflow::rigid_sum(lexer *p, fdm2D *b, slice &eta, slice &pr, int nb, double *s, const std::function<bool(int,int)> &leaf)
+{
+    const double rg = p->W1*fabs(p->W22);
 
     SLICELOOP4
     WETDRY
+    if(!leaf || leaf(i,j))
     {
     const double d = -pr(i,j)/rg;
 
@@ -70,8 +86,8 @@ void sixdof_sflow::rigid_plane(lexer *p, fdm2D *b, ghostcell *pgc, slice &pr, in
         if(number6DOF>1 && !fb_obj[nb]->own_cell(x,y))
         continue;
 
-    const double w = rigid_k(d,b->eta(i,j) + b->depth(i,j))*p->cellarea(i,j);
-    const double z = b->eta(i,j) + d;
+    const double w = rigid_k(d,eta(i,j) + b->depth(i,j))*p->cellarea(i,j);
+    const double z = eta(i,j) + d;
     const double rx = x - fb_obj[nb]->amr_c(0), ry = y - fb_obj[nb]->amr_c(1);
 
     s[0] += w;
@@ -84,7 +100,10 @@ void sixdof_sflow::rigid_plane(lexer *p, fdm2D *b, ghostcell *pgc, slice &pr, in
     s[7] += w*rx*z;
     s[8] += w*ry*z;
     }
+}
 
+void sixdof_sflow::rigid_fit(lexer *p, ghostcell *pgc, double *s, double *c)
+{
     pgc->globalsum(s,9);
 
     c[0] = c[1] = c[2] = 0.0;
@@ -158,5 +177,84 @@ void sixdof_sflow::rigid_head(lexer *p, fdm2D *b, slice &pr)
         const double zh = rigid_c[3*nb] + rigid_c[3*nb+1]*(x - fb_obj[nb]->amr_c(0)) + rigid_c[3*nb+2]*(y - fb_obj[nb]->amr_c(1));
         b->pbh(i,j) -= rigid_k(d,b->eta(i,j) + b->depth(i,j))*(b->eta(i,j) + d - zh);
         }
+    }
+}
+
+// semi-implicit step, level 0, before the ship moves: the planes of the hulls from the water at the start of the step
+void sixdof_sflow::sflow_hull_plane(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(!rigid())
+    return;
+
+    if(number6DOF>1)
+    hull_boxes(p);
+
+    slice &pr = rigid_press ? rigid_press() : press;
+
+    rigid_c.resize(3*number6DOF);
+    for(int nb=0; nb<number6DOF; ++nb)
+    rigid_plane(p,b,pgc,pr,nb,&rigid_c[3*nb]);
+
+    rigid_c0.clear();
+    for(int nb=0; nb<number6DOF; ++nb)
+    for(double v : {rigid_c[3*nb],rigid_c[3*nb+1],rigid_c[3*nb+2],fb_obj[nb]->amr_c(0),fb_obj[nb]->amr_c(1)})
+    rigid_c0.push_back(v);
+}
+
+// ... after the solve: from the new level eta, with the ship at its new place
+void sixdof_sflow::sflow_hull_plane_new(lexer *p, fdm2D *b, ghostcell *pgc, slice &eta)
+{
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    double s[9] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    rigid_sum(p,b,eta,press,nb,s,nullptr);
+    rigid_fit(p,pgc,s,&rigid_c[3*nb]);
+    }
+}
+
+// ... after it: the stiffness k at the end of the step, zd = d - z_hull, d; e at its start
+bool sixdof_sflow::sflow_hull_SI(lexer *p, fdm2D *b, slice &k, slice &zd, slice &dr, slice &e0)
+{
+    if(!rigid())
+    return false;
+
+    if(number6DOF>1)
+    hull_boxes(p);
+
+    rigid_SI(p,b,press_n,press,k,zd,dr,e0);
+
+    return true;
+}
+
+void sixdof_sflow::rigid_SI(lexer *p, fdm2D *b, slice &pn, slice &pr, slice &k, slice &zd, slice &dr, slice &e0)
+{
+    const double rg = p->W1*fabs(p->W22);
+
+    for(i=p->imin; i<p->imin+p->imax; ++i)
+    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    {
+    const double d = MAX(-pr(i,j)/rg,0.0), dn = MAX(-pn(i,j)/rg,0.0);
+    dr(i,j) = d;
+    k(i,j) = 0.0;
+    zd(i,j) = 0.0;
+    e0(i,j) = 0.0;
+
+        if((d<=0.0 && dn<=0.0) || p->wet[IJ]!=1)
+        continue;
+
+    const double x = p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP];
+    const double y = p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP];
+
+    int nb = 0;
+    if(number6DOF>1)
+    while(nb<number6DOF-1 && !fb_obj[nb]->own_cell(x,y))
+    ++nb;
+
+    // the depth below the hull at its new place: that beside it (eta + the old draft) less the new draft
+    const double H = b->eta(i,j) + b->depth(i,j);
+    const double *c0 = &rigid_c0[5*nb];
+    e0(i,j) = rigid_k(dn,H)*(b->eta(i,j) + dn - c0[0] - c0[1]*(x-c0[3]) - c0[2]*(y-c0[4]));
+    k(i,j) = rigid_k(d,H + dn - d);
+    zd(i,j) = d - rigid_c[3*nb] - rigid_c[3*nb+1]*(x - fb_obj[nb]->amr_c(0)) - rigid_c[3*nb+2]*(y - fb_obj[nb]->amr_c(1));
     }
 }

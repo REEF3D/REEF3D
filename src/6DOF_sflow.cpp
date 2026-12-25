@@ -55,13 +55,13 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
     }
     
     // X 402 2: the hull rigid on the water (6DOF_sflow_rigid.cpp)
-    rigid_on = p->X10==3 && p->X402>=2 && (p->X400==2 || p->X400==10) && p->A226!=1 && p->geo_mb==0 && (p->G1==0 || p->G7==0);
+    rigid_on = p->X10==3 && p->X402>=2 && (p->X400==2 || p->X400==10) && (p->A226!=1 || p->A220==0) && p->geo_mb==0 && (p->G1==0 || p->G7==0);
 
     // X 402 3: ... and the cross flow below it (6DOF_sflow_cross.cpp)
     cross_on = rigid_on && p->X402==3 && p->j_dir==1;
 
     if(p->X10==3 && p->X402>=2 && !rigid_on && p->mpirank==0)
-    cout<<"6DOF SFLOW: X 402 "<<p->X402<<" (rigid hull) only with the explicit step, on one block, without G 7 1, with X 400 2 or 10: as X 402 1"<<endl;
+    cout<<"6DOF SFLOW: X 402 "<<p->X402<<" (rigid hull) not on multi-block grids, with G 7 1, with the semi-implicit non-hydrostatic step (A 210 11/12/13, A 220 2/3) or X 400 3: as X 402 1"<<endl;
 
     for (int nb = 0; nb < number6DOF; nb++)
     fb_obj.push_back(new sixdof_obj_2D(p,pgc,nb));

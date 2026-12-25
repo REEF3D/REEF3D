@@ -35,6 +35,7 @@ Author: Hans Bihs
 class si_eta2D;
 class sflow_amr;
 class sflow_structures;
+class sixdof_sflow;
 struct sflow_si_nh_lu;
 
 using namespace std;
@@ -433,6 +434,14 @@ private:
     // ship waves (X 10 3): the pressure of the moving body as the surface level it holds, in the face predictor and
     // the cell momentum with the gravity term
     bool ship = false;
+    // X 402 2/3: the stiffness of the rigid hull, its draft less its position, its draft, its pressure head at t^n (ship_level)
+    bool hull = false;
+    slice4 hkr,hzd,hdr,he0;
+    void hull_level(lexer*, fdm2D*);
+    slice& hull_eta(lexer*);
+    void hull_cross(lexer*, fdm2D*, ghostcell*);
+    void hull_cross_grid(lexer*, fdm2D*, ghostcell*, sixdof_sflow*);
+    void cell_faces(lexer*, fdm2D*, ghostcell*);
     slice4 sps;
     void ship_level(lexer*, fdm2D*, ghostcell*);
 

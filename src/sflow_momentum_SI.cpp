@@ -45,6 +45,7 @@ Author: Hans Bihs
 #include"sflow_curv.h"
 #include"sflow_amr.h"
 #include"6DOF.h"
+#include"6DOF_sflow.h"
 #include"sflow_forcing.h"
 #include"patchBC_codes.h"
 #include<sys/stat.h>
@@ -94,6 +95,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       nP(p),nL(p),nZ(p),nAE(p),nAP(p),nBE(p),nBP(p),nGx(p),nGy(p),sps(p),nF1x(p),
                                       nF2x(p),nF1y(p),nF2y(p),nH3(p),nW2(p),nCs(p),nRm(p),nRc(p),nZE(p),nZP(p),rUH(p),
                                       rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),owe(p,sflow_subgrid::on(p)),
+                                      hkr(p,p->X10==3),hzd(p,p->X10==3),hdr(p,p->X10==3),he0(p,p->X10==3),
                                       fwc(p),hst(p),qxs(p),qys(p)
 {
     check(p);
@@ -362,6 +364,16 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     eta_iterate(p,b,pgc);
 
+        // X 402 2/3: as below, the system without the structures of the first solve
+        if(hull)
+        {
+        p6dof->sflow_hull_plane_new(p,b,pgc,hull_eta(p));
+        hull_level(p,b);
+        si_assemble(p,b,pgc);
+        si_rhs(p,b,pgc);
+        eta_iterate(p,b,pgc);
+        }
+
         for(rpass=1; rpass<rheo_passes(p); ++rpass)
         {
         si_assemble(p,b,pgc);
@@ -375,6 +387,15 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     else
     {
     wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+
+        // X 402 2/3: the position of the rigid hull on the new water level, once more
+        if(hull)
+        {
+        p6dof->sflow_hull_plane_new(p,b,pgc,hull_eta(p));
+        hull_level(p,b);
+        si_rhs(p,b,pgc);
+        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+        }
 
         // rheology core (W 120): the friction factors with the driving force of the new level, the eta system again
         // (rheo_friction)
@@ -450,7 +471,12 @@ void sflow_momentum_SI::ship_begin(lexer *p, fdm2D* b, ghostcell* pgc, bool move
     // X 10 3: the body of level 0 moves to the end of the step (move), the pressure of the step on this grid (a refined
     // patch: from the body at the start and the end of the step, sflow_amr::si_step and sflow_amr_ship)
     if(move)
+    {
+    // X 402 2/3: the position of the rigid hull from the water at the start of the step
+    p6dof->sflow_hull_plane(p,b,pgc);
+
     psfdf->forcing(p,b,pgc,p6dof,p->count,1.0,b->UH,b->VH,b->WH,b->WL,true);
+    }
 
     ship_level(p,b,pgc);
 }
@@ -2294,7 +2320,7 @@ bool sflow_momentum_SI::src_ok(int a, int c)
 
 double sflow_momentum_SI::src_lev(int a, int c)
 {
-    return eta0(a,c) + (ship ? sps(a,c) : 0.0);
+    return eta0(a,c) + (ship ? sps(a,c) : 0.0) + (hull ? he0(a,c) : 0.0);
 }
 
 double sflow_momentum_SI::src_nh(lexer *p, int dir, int a, int c)
@@ -2612,7 +2638,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         if(Hx(i,j)>0.0)
         {
-        gx0(i,j) = (b->eta(i+1,j) - b->eta(i,j))/p->DXP[IP];
+        gx0(i,j) = (b->eta(i+1,j) - b->eta(i,j) + (hull ? he0(i+1,j) - he0(i,j) : 0.0))/p->DXP[IP];
 
         // fourth order (sflow_momentum_SI_ho.cpp): the gradient of eta^n and the explicit part of that of eta^{n+1}
         ho_gradient(p,b,1,gx0(i,j),cx0(i,j));
@@ -2677,7 +2703,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         if(Hy(i,j)>0.0)
         {
-        gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j))/p->DYP[JP];
+        gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j) + (hull ? he0(i,j+1) - he0(i,j) : 0.0))/p->DYP[JP];
 
         ho_gradient(p,b,2,gy0(i,j),cy0(i,j));
 
@@ -2775,6 +2801,11 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         }
     }
 
+    // X 402 2/3: the storage of the rigid hull (ship_level)
+    if(hull)
+    SLICELOOP4
+    bdiag(i,j) -= hkr(i,j)/(1.0 + hkr(i,j));
+
     // a face closed in this step (dry, H_f = 0) carries no old discharge either: the explicit
     // part (1-theta) q^n would drain a cell without coupling in the eta system below zero
     SLICELOOP1
@@ -2843,6 +2874,14 @@ void sflow_momentum_SI::si_rhs(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->A233==1)
     eta_guess(p);
+
+    // X 402 2/3: the right-hand side and the start value of phi (ship_level)
+    if(hull)
+    SLICELOOP4
+    {
+    rhsW(i,j) += hkr(i,j)/(1.0 + hkr(i,j))*hzd(i,j);
+    etaI(i,j) += hkr(i,j)*(etaI(i,j) + hzd(i,j));
+    }
 }
 
 // A 233 1: the eta solve starts from the level extrapolated from the last two steps, eta^n + (dt/dt_old)(eta^n - eta^{n-1}),
@@ -3290,6 +3329,10 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
         }
     }
 
+    // X 402 3 (mesh refinement: after the step of all grids, sflow_amr::ship_cross_SI)
+    if(hull && !patch && prun==nullptr)
+    hull_cross(p,b,pgc);
+
     // velocities of the interior (Froude limiter A 531)
     velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,0);
 
@@ -3539,7 +3582,15 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
     SLICELOOP4
     vrelax += (b->WL(i,j) - rhs(i,j))*carea(p,i,j);
 
-    // the face discharges follow the change of the cell discharges
+    cell_faces(p,b,pgc);
+
+    if(!patch)
+    vrelax = pgc->globalsum(vrelax);
+}
+
+void sflow_momentum_SI::cell_faces(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the face discharges follow the change of the cell discharges since tUH, tVH
     SLICELOOP4
     {
     dUH(i,j) = b->UH(i,j) - tUH(i,j);
@@ -3582,9 +3633,33 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 
     exchange1(p,pgc,qx);
     exchange2(p,pgc,qy);
+}
 
-    if(!patch)
-    vrelax = pgc->globalsum(vrelax);
+void sflow_momentum_SI::hull_cross(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // X 402 3: the cross flow below the hull on the discharge of the end of the step (sixdof_sflow::cross_stage), the cells
+    // and, for the explicit part of the next step, the faces
+    SLICELOOP4
+    {
+    tUH(i,j) = b->UH(i,j);
+    tVH(i,j) = b->VH(i,j);
+    }
+
+    if(p6dof->sflow_hull_cross_SI(p,b,pgc,hdr,b->WL,b->UH,b->VH))
+    cell_faces(p,b,pgc);
+}
+
+void sflow_momentum_SI::hull_cross_grid(lexer *p, fdm2D *b, ghostcell *pgc, sixdof_sflow *ship6)
+{
+    // one grid of the mesh refinement (sflow_amr::ship_cross_SI)
+    SLICELOOP4
+    {
+    tUH(i,j) = b->UH(i,j);
+    tVH(i,j) = b->VH(i,j);
+    }
+
+    ship6->cross_apply(p,b,hdr,b->WL,b->UH,b->VH,true);
+    cell_faces(p,b,pgc);
 }
 
 void sflow_momentum_SI::log(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -3690,11 +3765,31 @@ void sflow_momentum_SI::fnorm(lexer *p, int dir, int ii, int jj, double &nx, dou
     ny = dir==1 ? 0.0 : 1.0;
 }
 
+void sflow_momentum_SI::hull_level(lexer *p, fdm2D *b)
+{
+    hull = p->X10==3 && p6dof->sflow_hull_SI(p,b,hkr,hzd,hdr,he0);
+}
+
+// eta^{n+1} of the solution phi below a rigid hull
+slice& sflow_momentum_SI::hull_eta(lexer *p)
+{
+    SLICELOOP4
+    tU(i,j) = (etaI(i,j) - hkr(i,j)*hzd(i,j))/(1.0 + hkr(i,j));
+
+    return tU;
+}
+
 void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, of the time n+theta) as the
     // surface level it holds, -p/(rho g); the stored pressure is minus the pressure on the water
     ship = p6dof->sflow_press_step(p,sps);
+
+    // X 402 2/3: the rigid hull presses back with e = k (eta + zd), theta e^{n+1} + (1-theta) e^n as the water level
+    // (6DOF_sflow_rigid.cpp). The eta system takes phi = eta^{n+1} + e^{n+1} in place of eta^{n+1}: only its storage changes,
+    // eta = (phi - k zd)/(1 + k) (si_assemble, si_rhs); the gradients of the faces and cells are those of phi, and those of
+    // t^n (gx0, gy0) of eta^n + e^n
+    hull_level(p,b);
 
     if(ship)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)

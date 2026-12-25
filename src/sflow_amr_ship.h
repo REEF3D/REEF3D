@@ -69,6 +69,7 @@ public:
     void sflow_hull_friction(lexer*, fdm2D*, int) override final;
     // the rigid hull (X 402 2) with the position of level 0, as sixdof_sflow::sflow_hull_rigid
     void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
+    bool sflow_hull_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&) override final;
     sixdof_sflow *ship6 = nullptr;
 
     // the semi-implicit step (A 210 12/13): the pressure of the step, from its start (press_n, sflow_amr::si_step)

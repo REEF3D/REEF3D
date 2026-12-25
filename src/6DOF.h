@@ -124,6 +124,13 @@ public:
     // ... X 402 3: the cross flow below the hull, after the update of the discharge of a stage (its water depth and discharge,
     // the weight of the start of the step, the stage, the last one)
     virtual void sflow_hull_cross(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool) {}
+    // ... both with the semi-implicit step: the position of the hull before the ship moves, that from the
+    // new water level; the stiffness of the hull, the draft
+    // less its position the draft at the end of the step and the pressure head e at its start (false: X 402 1); the cross flow after the step (draft, water depth, discharge; false: none)
+    virtual void sflow_hull_plane(lexer*, fdm2D*, ghostcell*) {}
+    virtual void sflow_hull_plane_new(lexer*, fdm2D*, ghostcell*, slice&) {}
+    virtual bool sflow_hull_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&) {return false;}
+    virtual bool sflow_hull_cross_SI(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&) {return false;}
     // ... the largest time step of a ship on external dynamics, semi-implicit step
     virtual double sflow_dt_cap() const {return 1.0e20;}
     virtual void sflow_hull_friction(lexer*, fdm2D*, int) {}

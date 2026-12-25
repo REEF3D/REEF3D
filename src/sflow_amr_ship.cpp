@@ -124,6 +124,16 @@ void sflow_amr_ship::sflow_hull_rigid(lexer *p, fdm2D *b, ghostcell *pgc)
     ship6->rigid_head(p,b,press);
 }
 
+bool sflow_amr_ship::sflow_hull_SI(lexer *p, fdm2D *b, slice &k, slice &zd, slice &dr, slice &e0)
+{
+    if(ship6==nullptr || !ship6->rigid())
+    return false;
+
+    ship6->rigid_SI(p,b,press_n,press,k,zd,dr,e0);
+
+    return true;
+}
+
 // X 10 3: pressure of the moving body, as sixdof_sflow::isource2D/jsource2D
 void sflow_amr_ship::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -835,13 +845,13 @@ void sflow_amr::ship_cross(lexer *p, ghostcell *pgc, int s)
 
     slice *WLi,*UHi,*VHi,*WLo,*UHo,*VHo;
     pmom0->stage_io(s,b0,WLi,UHi,VHi,WLo,UHo,VHo);
-    ship6->cross_stage(p,b0,pgc,*WLo,*UHo,*VHo,a,s,s==2);
-    ship6->cross_apply(p,b0,*WLo,*UHo,*VHo,true);
+    ship6->cross_stage(p,b0,pgc,*b0->lid,*WLo,*UHo,*VHo,a,s,s==2);
+    ship6->cross_apply(p,b0,*b0->lid,*WLo,*UHo,*VHo,true);
 
     for(auto q : P)
     {
     SP(q)->pmom->stage_io(s,SP(q)->b,WLi,UHi,VHi,WLo,UHo,VHo);
-    ship6->cross_apply(SP(q)->pp,SP(q)->b,*WLo,*UHo,*VHo,true);
+    ship6->cross_apply(SP(q)->pp,SP(q)->b,*SP(q)->b->lid,*WLo,*UHo,*VHo,true);
     }
 }
 

@@ -56,8 +56,10 @@ Architect: Hans Bihs
 // The sections are those of the STL at the start, C from the potential flow in the plane of the section with a level water
 // surface (finite volumes, sflow_cross_blockage), at the depths the ship meets.
 //
-// As X 402 2 where that is not on (the semi-implicit step, a device, multi-block grids, G 7 1): as X 402 1. X 400 2: the
-// sections of the STL too.
+// The semi-implicit step (A 210 11/12/13, sflow_momentum_SI::hull_cross): once per step, on the discharge at its end, a = 0; the
+// faces follow the cells for the explicit part of the next step.
+//
+// Where X 402 2 is not on (6DOF_sflow_rigid.cpp): as X 402 1. X 400 2: the sections of the STL too.
 
 #include"6DOF_sflow.h"
 #include"lexer.h"
@@ -405,9 +407,8 @@ void sixdof_sflow::cross_ini(lexer *p, int nb, double ds)
 }
 
 // the start of a step: the ship is where it was moved at the end of the step before
-void sixdof_sflow::cross_step(lexer *p, fdm2D *b, ghostcell *pgc)
+void sixdof_sflow::cross_step(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr)
 {
-    slice &dr = *b->lid;
 
     if(!cr_ini)
     {
@@ -521,12 +522,10 @@ void sixdof_sflow::cross_step(lexer *p, fdm2D *b, ghostcell *pgc)
 }
 
 // one stage: the impulses of the stations from the discharge (WL, UH, VH) of level 0 after its update
-void sixdof_sflow::cross_stage(lexer *p, fdm2D *b, ghostcell *pgc, slice &WL, slice &UH, slice &VH, double a, int iter, bool last)
+void sixdof_sflow::cross_stage(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr, slice &WL, slice &UH, slice &VH, double a, int iter, bool last)
 {
     if(iter==0)
-    cross_step(p,b,pgc);
-
-    slice &dr = *b->lid;
+    cross_step(p,b,pgc,dr);
 
     for(int nb=0; nb<number6DOF; ++nb)
     {
@@ -668,9 +667,8 @@ void sixdof_sflow::cross_stage(lexer *p, fdm2D *b, ghostcell *pgc, slice &WL, sl
 }
 
 // the impulses on the discharge of one grid; vel: and its velocity
-void sixdof_sflow::cross_apply(lexer *p, fdm2D *b, slice &WL, slice &UH, slice &VH, bool vel)
+void sixdof_sflow::cross_apply(lexer *p, fdm2D *b, slice &dr, slice &WL, slice &UH, slice &VH, bool vel)
 {
-    slice &dr = *b->lid;
 
     SLICELOOP4
     WETDRY
@@ -715,6 +713,17 @@ void sixdof_sflow::sflow_hull_cross(lexer *p, fdm2D *b, ghostcell *pgc, slice &W
     if(!cross() || cross_amr)
     return;
 
-    cross_stage(p,b,pgc,WL,UH,VH,a,iter,last);
-    cross_apply(p,b,WL,UH,VH,false);
+    cross_stage(p,b,pgc,*b->lid,WL,UH,VH,a,iter,last);
+    cross_apply(p,b,*b->lid,WL,UH,VH,false);
+}
+
+bool sixdof_sflow::sflow_hull_cross_SI(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr, slice &WL, slice &UH, slice &VH)
+{
+    if(!cross())
+    return false;
+
+    cross_stage(p,b,pgc,dr,WL,UH,VH,0.0,0,true);
+    cross_apply(p,b,dr,WL,UH,VH,false);
+
+    return true;
 }
