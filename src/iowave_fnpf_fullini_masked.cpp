@@ -36,7 +36,8 @@ Author: Hans Bihs
 //     the lee receives a broad directional mix instead of a few beams
 //  3. the masks are smoothed over the wet cells with a normalized Gaussian-like filter of standard
 //     deviation I 31; land does not pull the masks down along exposed coastlines
-//  4. eta, Fifsf and Fi are summed over the components (B 89 decomposition: space part x time part),
+//  4. eta, Fifsf and Fi are summed over the components (B 89 decomposition: space part x time part;
+//     eta with the cosine of the phase, the potential with its sine, as in the wave generation),
 //     each component weighted with the mask of its direction (linear between the two nearest bins)
 //
 // Wave theories without the component decomposition (B 92 other than 5, 31, 41, 51) use one mask
@@ -649,7 +650,7 @@ void iowave::full_initialize_fnpf_masked(lexer *p, fdm_fnpf *c, ghostcell *pgc)
                 const double m = cmask(n,q);
 
                 if(m>1.0e-4)
-                val += m*(wave_fi_space_cos(p,pgc,xg,yg,z,n)*fTc[n] - wave_fi_space_sin(p,pgc,xg,yg,z,n)*fTs[n]);
+                val += m*(wave_fi_space_cos(p,pgc,xg,yg,z,n)*fTs[n] + wave_fi_space_sin(p,pgc,xg,yg,z,n)*fTc[n]);
             }
         }
 
@@ -693,7 +694,7 @@ void iowave::full_initialize_fnpf_masked(lexer *p, fdm_fnpf *c, ghostcell *pgc)
                 const double m = cmask(n,q);
 
                 if(m>1.0e-4)
-                val += m*(wave_fi_space_cos(p,pgc,xg,yg,z,n)*fTc[n] - wave_fi_space_sin(p,pgc,xg,yg,z,n)*fTs[n]);
+                val += m*(wave_fi_space_cos(p,pgc,xg,yg,z,n)*fTs[n] + wave_fi_space_sin(p,pgc,xg,yg,z,n)*fTc[n]);
             }
         }
 
