@@ -10,7 +10,8 @@ Mooring lines and cables.
 * cables of several sections, bend stiffeners, curvature (`coral_mooring_cable.cpp`): the bending goes on through the
   points where the sections of one line with `EI` meet (`set_bend_joint`: a spring of the two half segments' flexibility in
   series; lines joined at a `point` of their own stay hinged); a conical bend stiffener at a clamped end
-  (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node); the curvatures at
+  (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node), or on both sides of a
+  junction (`bend_stiffener_p<i>`), on which other lines can end (`b <line>.p<i>`: a hold-back tether clamped to a cable); the curvatures at
   the nodes (`outputs c`) and the largest one times the smallest allowed bending radius (`MBR`, channel `<line>_MBR`, over
   1: too tight); the directions of the curvature and the line (`line_curvature`) for the fatigue around the cross-section
   (`io/coral_cable_fatigue.h`: `cable_fatigue`)
@@ -58,7 +59,7 @@ still water, currents and waves (CORAL's wave field at MoorDyn's nodes); against
 jumper of Lowe and Langley (2006, top tension in motion and waves) and the chain of Azcona et al. (2017, measured
 static tension, the ratios of the dynamic peaks); `Regression/unit/coral_moordyn_test.cpp` checks CORAL against
 the stored MoorDyn time series and the published values. `Regression/unit/coral_cable_test.cpp`: cantilevers of two sections and with a bend
-stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form, the armour's stick and slip in a bending bench (loops, their energy, restart,
+stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form, a tether on a junction, the armour's stick and slip in a bending bench (loops, their energy, restart,
 bending around, the limit over the tension); CORAL/validation 85: the bench against the finite elements of a 66 kV cable. Known differences:
 MoorDyn's seabed damping also pulls a node that rises from the seabed (CORAL's contact only pushes: snap loads of
 a chain lifting off differ a little), MoorDyn's points take their whole volume above the free surface (CORAL: the

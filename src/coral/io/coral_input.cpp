@@ -1027,6 +1027,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<moor_group> groups;
     std::map<const item*, int> group_of_line;
     std::map<std::string, const item*> point_item;
+    // the junctions '<line>.p1' .. of the dynamic lines of several sections, on which other lines can end (a tether
+    // clamped to a cable): the line of each
+    std::map<std::string, std::string> junction_line;
+    for(const item &it : items)
+        if(it.t[0]=="mooring" && it.t.size() > 2 && it.t[2]=="dynamic")
+        {
+            const int n = (int)sections_of(it).size();
+            for(int q=1; q<n; ++q) junction_line[it.word(1) + ".p" + std::to_string(q)] = it.word(1);
+        }
     {
         std::vector<const item*> pts;
         for(const item &it : items)
@@ -1034,6 +1043,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 const std::string n = it.word(1);
                 if(point_item.count(n)) it.fail("point '" + n + "' is defined twice");
+                if(junction_line.count(n)) it.fail("point '" + n + "': a junction of the sections of a line has that name");
                 if(n=="ground" || m.find_body(n) >= 0) it.fail("point '" + n + "': a body has that name");
                 point_item[n] = &it;
                 pts.push_back(&it);
@@ -1055,12 +1065,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     const int i = it.find(key);
                     if(i >= 0 && i+1 < (int)it.t.size() && point_item.count(it.t[i+1]))
                         pe.push_back(it.t[i+1]);
+                    else if(i >= 0 && i+1 < (int)it.t.size() && junction_line.count(it.t[i+1]))
+                    {
+                        const std::string j = "\x01" + junction_line[it.t[i+1]];
+                        if(!parent.count(j)) parent[j] = j;
+                        pe.push_back(j);
+                    }
                 }
                 if(sections_of(it).size() > 1)
                 {
                     // the junctions of the sections: a group of its own (joined with the points at the ends)
                     const std::string j = "\x01" + it.word(1);
-                    parent[j] = j;
+                    if(!parent.count(j)) parent[j] = j;
                     pe.push_back(j);
                 }
                 for(size_t q=1; q<pe.size(); ++q) parent[root(pe[0])] = root(pe[q]);
@@ -1126,6 +1142,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         const auto q = pidx.find(n);
         if(q != pidx.end())
             e.point = q->second;
+        else if(junction_line.count(n))
+            it.fail("'" + n + "': the line '" + junction_line[n] + "' must stand before a line that ends on its junction");
         else
         {
             e.body = body_of(it, n);
@@ -1151,18 +1169,29 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
     };
     // bend stiffeners at the clamped ends: bend_stiffener_a <length> <D_root> <D_tip> <E>, bend_stiffener_b ...
+    // bend_stiffener_p<i> ...: on both sides of the junction <line>.p<i> of the sections (a clamp on a cable)
     auto stiffeners = [&](const item &it, mooring_system &sys, int ka, int kb)
     {
-        for(int e=0; e<2; ++e)
+        auto put = [&](const std::string &key, const std::vector<std::pair<int, int>> &ends)
         {
-            const int i = it.find(e==0 ? "bend_stiffener_a" : "bend_stiffener_b");
+            const int i = it.find(key);
             if(i < 0)
-                continue;
+                return;
             bend_stiffener b;
             b.L = it.num(i+1); b.D0 = it.num(i+2); b.D1 = it.num(i+3); b.E = it.num(i+4);
-            try {sys.set_bend_stiffener(e==0 ? ka : kb, e, b);}
+            try {for(const auto &q : ends) sys.set_bend_stiffener(q.first, q.second, b);}
             catch(const std::exception &x) {it.fail(x.what());}
-        }
+        };
+        put("bend_stiffener_a", {{ka, 0}});
+        put("bend_stiffener_b", {{kb, 1}});
+        for(int k=ka; k<kb; ++k) put("bend_stiffener_p" + std::to_string(k-ka+1), {{k, 1}, {k+1, 0}});
+        for(const std::string &w : it.t)
+            if(w.rfind("bend_stiffener_p", 0)==0)
+            {
+                bool ok = false;
+                for(int k=ka; k<kb; ++k) ok = ok || w=="bend_stiffener_p" + std::to_string(k-ka+1);
+                if(!ok) it.fail(w + ": no such junction of sections (.p1 to .p" + std::to_string(kb-ka) + ")");
+            }
     };
     // failure of a dynamic line: break_time <t>, break_tension <T>, break_end <a|b>
     auto line_break = [&](const item &it, bool &any)
@@ -1221,7 +1250,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 const int i = li->find(key);
                 const std::string n = li->word(i+1);
-                if(!point_item.count(n) && body_of(*li, n) < 0)
+                if(!point_item.count(n) && !junction_line.count(n) && body_of(*li, n) < 0)
                 {
                     const double z = li->num(i+4);
                     zsys = any ? std::min(zsys, z) : z;
@@ -1277,6 +1306,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(size_t q=0; q<J.size(); ++q)
                 {
                     ends[q+1].point = sys->add_point(it.word(1) + ".p" + std::to_string(q+1), J[q], mooring_point_props(), zbed);
+                    pidx[it.word(1) + ".p" + std::to_string(q+1)] = ends[q+1].point;
                     if(it.has("seabed")) sys->set_point_flat(ends[q+1].point);
                 }
                 int first = -1, last = -1;

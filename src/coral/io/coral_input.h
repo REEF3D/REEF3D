@@ -430,7 +430,7 @@ Architect: Hans Bihs
 //        [Cl_il <Cl>] [viv_tau <t>] (over those of the type, in all sections)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [EI_stick <EI> M_slip <M> [M_slip_T <c>]] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
-//        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...]
+//        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...] [bend_stiffener_p<i> ...]
 //        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v>] [pretension <T> [pretension_end <a|b>]]
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
@@ -450,7 +450,8 @@ Architect: Hans Bihs
 //        <name>_ax<i>, and the largest <name>_ay, <name>_ax)
 //        (sections: a line of several properties in order from a to b, e.g. chain-wire-chain: lines <name>.1 ..
 //        <name>.n joined at points <name>.p1 .. (no mass or volume of their own), started on the catenary of the
-//        whole line; dynamic lines only; failure: the line lets go of its end at break_time or when the tension of an
+//        whole line; another dynamic line can end there with 'a <name>.p<i>' or 'b <name>.p<i>' (a tether clamped to a
+//        cable; it stands after the line of the sections); dynamic lines only; failure: the line lets go of its end at break_time or when the tension of an
 //        end segment reaches break_tension (break_end: that end only; default: b at the time, the end that reaches
 //        the tension), the end then moves free; channel <name>_broken; EI: bending stiffness of a cable or riser
 //        (dynamic lines), the ends pinned unless clamped to their body or the ground along a direction into the
@@ -458,7 +459,8 @@ Architect: Hans Bihs
 //        the bending goes on through the junctions of the sections of one line where both have EI (a cable with
 //        buoyancy modules; lines that meet at a 'point' are hinged there); bend_stiffener: a cone of the given length,
 //        diameters and modulus around the cable at a clamped end, EI + E pi/64 (D^4 - d^4), inside the first or last
-//        section (segments of a tenth of its length or so; its weight in water and drag are left out); EI_stick, M_slip,
+//        section (segments of a tenth of its length or so; its weight in water and drag are left out); bend_stiffener_p<i>: on
+//        both sides of the junction <name>.p<i>, the root there (the clamp of a tether); EI_stick, M_slip,
 //        M_slip_T: stick and slip of the armour in bending, EI_stick while its wires stick to the core, EI once they
 //        slide, with the friction moment M_slip [N m] (pressure of the sheath) + M_slip_T [m] times the tension between
 //        them (a moment-curvature curve over the tension from a cross-section analysis or test; the loops of

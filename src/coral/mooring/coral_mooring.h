@@ -278,7 +278,8 @@ namespace coral
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
         void set_clamp(int k, int e, const model&, const Vec3 &d=Vec3::Zero());
-        // a bend stiffener at the clamped end e of line k (after set_clamp)
+        // a bend stiffener at the clamped end e of line k (after set_clamp), or at an end whose bending goes on through
+        // its point (after set_bend_joint; on both lines there: the stiffener of a clamp on a cable)
         void set_bend_stiffener(int k, int e, const bend_stiffener&);
         // bending continuous through the point where end ea of line ka and end eb of line kb meet (the sections of one
         // cable; without it the lines are hinged there): the energy k (1 - cos phi) of the turning angle phi between
