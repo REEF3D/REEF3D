@@ -7,7 +7,7 @@
 // flow; mass and inertia of hub and blades (flexible: the table's integral, also with stations inside the
 // elements); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
 // channels; the gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs (analytic frequencies,
-// no energy drift); the idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
+// no energy drift; with a generator behind a gearbox, rigid or on its own body: the angular momentum J_gen N Omega); the idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
 // actuator under a steady moment about the pitch axis (with its integral action the blade holds the command, without
 // it sits off by M/k; the static equilibrium starts the run on the command).
 // Architect: Hans Bihs
@@ -583,8 +583,12 @@ static void test_input()
 static void test_gyroscopic()
 {
     std::cout<<"gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs"<<std::endl;
-    for(double Om : {0.0, OM})
+    // gen: a generator behind a gearbox N = 97 whose inertia N^2 J_gen on the low-speed side is half the rotor's (0:
+    // none, 1: rigid drivetrain, 2: on a body of its own): its angular momentum is J_gen N Omega, not N^2 J_gen Omega
+    struct cfg {double Om; int gen;};
+    for(const cfg cf : {cfg{0.0, 0}, cfg{OM, 0}, cfg{OM, 1}, cfg{OM, 2}})
     {
+        const double Om = cf.Om, Ng = 97.0;
         model m;
         m.gravity = Vec3::Zero();
         const Vec3 P(0, 0, 90.0);
@@ -603,10 +607,22 @@ static void test_gyroscopic()
         sp.nacelle = nb;
         sp.omega0 = Om;
         sp.aero.rho = 1.0e-12;
+        double Jg = 0.0;
+        if(cf.gen > 0)
+        {
+            rotor_spec s0 = sp;
+            s0.nacelle = -1;
+            model m0;
+            Jg = 0.5*build_rotor(m0, std::make_shared<wind_field>(U0, 90.0), s0).J/(Ng*Ng);
+            sp.dt.N = Ng;
+            sp.J_gen = Jg;
+            if(cf.gen == 2) {sp.dt.k = 1.0e10; sp.dt.c = 1.0e7;}
+        }
         auto w = std::make_shared<wind_field>(U0, 90.0);
         rotor_handles h = build_rotor(m, w, sp);
-        // the rotor's polar and transverse inertia (planar blades: half the polar) and its mass at the hub offset
-        const double J = h.J, I = 1.0e5 + 0.5*h.J + h.mass*25.0, a = J*Om/(2.0*I);
+        // the rotor's polar and transverse inertia (planar blades: half the polar) and its mass at the hub offset;
+        // the angular momentum of the rotor and the generator
+        const double J = h.J, I = 1.0e5 + 0.5*h.J + h.mass*25.0, a = (J + Jg*Ng)*Om/(2.0*I);
         const double wb = std::sqrt(k/I + a*a) - a, wf = std::sqrt(k/I + a*a) + a;
         timeint ti;
         ti.initialize(m, 0.0);
@@ -641,7 +657,8 @@ static void test_gyroscopic()
         const double gf = Om > 0.0 ? peakf(0.9*ff, 1.1*ff) : gb;
         const double a0 = amp(1.0, 11.0), a1 = amp(49.0, 59.0);
         check(std::fabs(gb/fb - 1.0) < 3e-3 && std::fabs(gf/ff - 1.0) < 3e-3 && std::fabs(a1/a0 - 1.0) < 2e-3,
-              Om > 0.0 ? fmt("Omega %.2f rad/s: whirl %.4f / %.4f Hz", Om, gb, gf) + fmt(" (analytic %.4f / %.4f), amplitude after 50 s x %.4f", fb, ff, a1/a0)
+              Om > 0.0 ? std::string(cf.gen == 0 ? "" : cf.gen == 1 ? "with the generator (rigid drivetrain), " : "with the generator (on its own body), ")
+                         + fmt("Omega %.2f rad/s: whirl %.4f / %.4f Hz", Om, gb, gf) + fmt(" (analytic %.4f / %.4f), amplitude after 50 s x %.4f", fb, ff, a1/a0)
                        : fmt("at rest: tilt %.4f Hz (analytic %.4f), amplitude after 50 s x %.4f", gb, fb, a1/a0));
     }
 }
