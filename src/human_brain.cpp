@@ -166,7 +166,7 @@ double human_brain::wade(double h, double c) const
     if(h<0.02) return speed;
     const double H = b->H;
     const double A = 0.22*H/1.75*std::min(h,0.5*H) + 0.38*H/1.75*clamp(h-0.5*H,0.0,0.35*H);
-    const double k = 0.5*b->rho*1.35*A;
+    const double k = 0.5*b->rho*1.23*b->cd*A;
     double lo = 0.0, hi = speed;
     if(k*(hi+c)*std::fabs(hi+c)*hi<=Pmax) return hi;
     for(int n=0; n<18; ++n)

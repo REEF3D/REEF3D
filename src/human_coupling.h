@@ -121,7 +121,7 @@ private:
 
     double dtprint = 0.1, tprint = 0.0, dtlog = 0.05, tlog = 0.0, dts = 0.001;
     int count = 0;
-    double mu = 0.5, cd = 1.1, ct = 0.012, rho = 1000.0, grav = 9.81;
+    double mu = 0.5, cd = 1.5, ct = 0.012, rho = 1000.0, grav = 9.81;
     double hmin = 1.0;                              // the smallest horizontal cell
     std::string outdir = "./REEF3D_NHFLOW_Human";
     std::vector<human_brain::refuge> refuges;

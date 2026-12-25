@@ -38,13 +38,13 @@ Architect: Hans Bihs
 //
 //   person <name> x y heading [options]        a person at x, y, looking along heading [deg]
 //   group <name> n x1 x2 y1 y2 [options]       n persons at random places in the box, heights and masses of a population
-//      options: height <m>  mass <kg>  female | male  speed <m/s>  run <m/s> (2.5 men, 2.3 women)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
+//      options: male | female  child | elderly  height <m>  mass <kg>  speed <m/s>  run <m/s> (2.5 men, 2.3 women, 2.1 children)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
 //               strength <1 = trained adult>  density <1000 kg/m3>
 //               task evacuate | stand | free | walk <deg>
 //   refuge x y r                               a place to reach
 //   warning t                                  everybody starts at t (else a reaction time after seeing water)
 //   friction mu                                soles on the ground (0.5)
-//   drag cd ct                                 (1.1 0.012)
+//   drag cd ct                                 clothed: 1.5 0.012; bare skin: 1.1 0.012
 //   print dt                                   the bodies as VTP every dt (0.1 s; 0: off)
 //   log dt                                     the logs every dt (0.05 s)
 //   reaction 0 | 1                             the force of the people on the water (1)
@@ -101,7 +101,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
     content.resize(len);
     if(len>0) MPI_Bcast(&content[0],len,MPI_CHAR,0,pgc->mpi_comm);
 
-    struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 1.4, run = 0.0, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 1.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE;};
+    struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 0.0, run = 0.0, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 0.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE; bool child = false, old = false;};
     struct entry {std::string name; double x, y, head; options o;};
     std::vector<entry> E;
     double twarn = 1.0e20;
@@ -128,6 +128,8 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
             while(ss>>k)
             {
                 if(k=="female") o.female = 1;
+                else if(k=="child") o.child = true;
+                else if(k=="elderly") o.old = true;
                 else if(k=="male") o.female = 0;
                 else if(k=="task")
                 {
@@ -184,9 +186,9 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
                 const int f = o.female>=0 ? o.female : (uni()<0.5 ? 1 : 0);
                 e.o.female = f;
                 const double ra = std::max(-2.0,std::min(2.0,gauss())), rb = std::max(-2.0,std::min(2.0,gauss())), rc = std::max(-2.0,std::min(2.0,gauss()));
-                if(o.H<=0.0) e.o.H = f ? 1.66+0.065*ra : 1.80+0.070*ra;
-                if(o.M<=0.0) e.o.M = (24.5+3.0*rb)*e.o.H*e.o.H;
-                e.o.speed = o.speed*(1.0+0.10*rc);
+                if(o.H<=0.0) e.o.H = o.child ? 1.28+0.08*ra : (f ? 1.66+0.065*ra : 1.80+0.070*ra);
+                if(o.M<=0.0) e.o.M = (o.child ? 16.0+1.2*rb : 24.5+3.0*rb)*e.o.H*e.o.H;
+                e.o.speed = (o.speed>0.0 ? o.speed : (o.old ? 1.1 : 1.4))*(1.0+0.10*rc);
                 e.o.react = o.react*(0.6+0.8*uni());
                 E.push_back(e);
             }
@@ -214,8 +216,12 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         entry &e = E[n];
         options &o = e.o;
         if(o.female<0) o.female = 0;
-        if(o.H<=0.0) o.H = o.female ? 1.66 : 1.80;
-        if(o.M<=0.0) o.M = 24.5*o.H*o.H;
+        // (a child of 8 years; an elderly person has two thirds of the strength, walks slower and does not run)
+        if(o.H<=0.0) o.H = o.child ? 1.28 : (o.female ? 1.66 : 1.80);
+        if(o.M<=0.0) o.M = (o.child ? 16.0 : 24.5)*o.H*o.H;
+        if(o.strength<=0.0) o.strength = o.old ? 0.67 : 1.0;
+        if(o.speed<=0.0) o.speed = o.old ? 1.1 : 1.4*std::sqrt(std::min(1.0,o.H/1.66));
+        if(o.run<=0.0) o.run = o.old ? 0.0 : (o.child ? 2.1 : (o.female==1 ? 2.3 : 2.5));
         std::unique_ptr<person> q(new person);
         q->name = e.name;
         q->x = e.x; q->y = e.y; q->heading = e.head*PI/180.0;
@@ -226,14 +232,14 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         q->body.mu = mu;
         q->brain.task = o.task;
         q->brain.speed = o.speed;
-        q->brain.srun = o.run>0.0 ? o.run : (o.H<1.42 ? 2.1 : (o.female==1 ? 2.3 : 2.5));
+        q->brain.srun = o.run;
         q->brain.react = o.react;
         q->brain.warned = twarn;
         q->brain.sight = o.sight;
         // what a person keeps up against the water while wading: from the speeds of 188 people in 0.35, 0.6 and 0.9 m of water
         // (Acta Polytechnica, CTU, article 11596; men 1.05, 1.00, 0.84 m/s, women 0.91, 0.80, 0.68 m/s): 0.5 rho Cd A v^3 is
         // 60-90 W for the men and 35-42 W for the women at all three depths
-        q->brain.Pmax = (o.power>0.0 ? o.power : (o.female==1 ? 40.0 : 75.0))*o.strength;
+        q->brain.Pmax = (o.power>0.0 ? o.power : (o.child ? 1.0*o.M : (o.female==1 ? 40.0 : 75.0)))*o.strength;
         q->brain.hvmax = o.hv>0.0 ? o.hv : 0.0045*o.H*o.M;
         q->brain.wdir = o.wdir*PI/180.0;
         q->brain.refuges = refuges;
