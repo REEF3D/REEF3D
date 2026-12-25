@@ -166,7 +166,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->B99>2 && p->B99!=3 && p->B99!=4 && p->B99!=5 && p->B99!=7,"a beach other than the relaxation zone (B 99 1, 2) and the active beach (B 99 3 to 8)");
     no(p->B99>2 && p->A329!=1,"the second-order condition at the active beach (A 329 2)");
     no(p->B99>2 && c->Uin==nullptr,"the active beach without Uin");
-    no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4 || p->B99>2),"resolved bodies (X 10) with the inflow face (B 98 3, 4) or the active beach (B 99 3 to 8) and the solve on the device");
     no(p->X10>0 && p->N60!=3 && p->A343==2,"resolved bodies (X 10) with dynamic wetting and drying (A 343 2) and the solve on the device");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
     no(p->Z30>0,"FEM structures (Z 30)");
@@ -3273,7 +3272,7 @@ void fnpf_device::surface_vel(lexer *p, int s, fdm_fnpf *c, const signed char *m
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
-    a[11] = -1;
+    a[11] = inflow ? int(offF[FA_UIN]) : -1;
     run(FNK_vels,H);
     sync();
 
@@ -3308,7 +3307,7 @@ void fnpf_device::psi_data(lexer *p, int s, slice &D, const double *v, const sig
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
-    a[11] = -1;
+    a[11] = inflow ? int(offF[FA_UIN]) : -1;
     run(FNK_vels,H);
 
     // the last launch that reads the table is done (the solves since)
@@ -3438,7 +3437,7 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
-    a[13] = -1; a[14] = -1; a[15] = -1; a[16] = -1;
+    a[13] = inflow ? -2 : -1; a[14] = -1; a[15] = -1; a[16] = -1;
     run(FNK_rhs,H);
 
     if(!sync())

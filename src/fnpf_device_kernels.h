@@ -1115,6 +1115,10 @@ FNK_INL void fnk_rhs(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
                - mn*U[k*P.ns+q]*F[P.a[9]+(i+4)*FNK_TW+36];
         }
 
+        //  the psi solves of the bodies (X 10; a[13] -2): Uin 0 at the active beach, no cross-derivative in x there
+        if(P.a[13]==-2 && (wall&32)!=0)
+        rv = 2.0f*sy*fnk_val(dy)/(dyc*dzc)*P.ydir;
+
         fnk_df b = fnk_dfv(rv,0.0f);
 
         //  the free surface: - mt Fifsf with mt of the operator of the device (rmg_df_cellrow: s2 A + sxx C)
