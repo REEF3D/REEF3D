@@ -109,6 +109,9 @@ private:
     double tnext_ = -1.0, troute_ = -1.0, tlook_ = -1.0, tgo_ = 1.0e20, tseen_ = 1.0e20, tact_ = 0.0, tno_ = -1.0;
     double hv_ = 0.0, h_ = 0.0, tleft_ = 1.0e20, vk_ = 0.0;
     double zmax_ = -1.0e20;                         // the highest water seen
+    double hm_ = 0.0, tdeep_ = 0.0;                 // the depth over the last seconds; how long it has been too deep to stand
+    double twave_ = -1.0e20;                        // the last front that arrived, and where it came from
+    vec2 um_ = vec2::Zero(), wave_ = vec2::UnitX();
     vec2 uc_ = vec2::Zero(), dir_ = vec2::UnitX();
 };
 

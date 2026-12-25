@@ -342,6 +342,11 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     h_ += 0.5*(hs-h_);
     uc_ += 0.4*(us-uc_);
     hv_ = h_*uc_.norm();
+    // and over the last seconds: a wave that passes is not a flood
+    hm_ += step/2.0*(h_-hm_);
+    um_ += step/2.0*(uc_-um_);
+    tdeep_ = h_>0.72*b->H ? tdeep_+step*(h_>1.1*b->H ? 2.0 : 1.0) : (h_<0.65*b->H ? 0.0 : tdeep_);
+    const double hvm = hm_*um_.norm();
 
     if(act_==GONE) return;
     if(!g->inside(b->com(0),b->com(1))) {act_ = GONE; return;}
@@ -393,35 +398,42 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         for(int k=0; k<16; ++k)
         {
             const vec2 e(std::cos(k*pi/8.0),std::sin(k*pi/8.0));
-            for(double s : {1.0,2.0,3.0,4.5})
+            // a front is steep: the water behind it stands higher within half a metre (the backwash only slopes)
+            double zq = z0, jump = 0.0;
+            for(double s=0.5; s<4.6; s+=0.5)
             {
                 const vec2 x = b->com.head<2>()+s*e;
                 if(!g->inside(x(0),x(1))) break;
                 const size_t c = g->at(x(0),x(1));
                 if(g->zg[c]>z0+1.2) break;          // behind a wall
                 const double un = -(g->u[c]*e(0)+g->v[c]*e(1));
-                if(g->wet[c] && g->zs[c]>z0+0.25 && un*1.2>s && un>fdir.norm()) {front = true; fdir = un*e; break;}
+                const double zc = g->wet[c] ? g->zs[c] : g->zg[c];
+                jump = std::max(jump,zc-zq); zq = zc;
+                if(g->wet[c] && g->zs[c]>z0+0.25 && jump>0.10 && un*1.2>s && un>fdir.norm()) {front = true; fdir = un*e; break;}
             }
         }
     }
 
+    if(front) {twave_ = t; wave_ = fdir.normalized();}
+
     const double use = m->lean/(b->sole_l+0.08);    // the part of the balance the push of the water takes
     const double U = uc_.norm();
-    const double chin = 0.72*b->H;
 
     if(mode==human_motor::FALL || mode==human_motor::DOWN || mode==human_motor::GETUP)
     {
         act_ = DOWNED;
         mot.vwant.setZero();
-        mot.swim = h_>(mot.swim ? 0.42 : 0.50)*b->H;
-        mot.rise = !mot.swim && hv_<0.7*hvmax;
+        mot.swim = mot.swim ? (h_>0.42*b->H && (going || hm_>0.58*b->H)) : (tdeep_>2.5 || (going && hm_>0.50*b->H) || (hm_>0.50*b->H && hvm>0.7*hvmax));
+        mot.rise = !mot.swim && hvm<0.7*hvmax;
         if(going) mot.hwant = std::atan2(dir_(1),dir_(0));
         return;
     }
 
     bool sw = mot.swim;
-    if(!sw && (h_>chin || (afloat && h_>0.60*b->H))) sw = true;
-    if(sw && h_<0.42*b->H) sw = false;
+    // too deep for longer than a wave: the feet do not find the ground again
+    // (who wants to get somewhere swims as soon as the water carries it, and until it can walk)
+    if(!sw && (tdeep_>2.5 || (afloat && hm_>(going ? 0.58 : 0.66)*b->H))) sw = true;
+    if(sw && (h_<0.42*b->H || (!going && hm_<0.58*b->H))) sw = false;
     mot.swim = sw;
 
     if(sw)
@@ -449,9 +461,14 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     const bool brace = front || (act_==BRACING ? (use>0.55 || t-tact_<1.0) : use>0.85) ;
     if(brace && act_!=ARRIVED)
     {
-        if(act_!=BRACING) {act_ = BRACING; tact_ = t;}
+        if(act_!=BRACING)
+        {
+            act_ = BRACING; tact_ = t;
+            if(!front && t-twave_>12.0 && uc_.norm()>0.3) {twave_ = t; wave_ = -uc_.normalized();}
+        }
         mot.vwant.setZero();
-        const vec2 f = front ? fdir : vec2(-uc_);
+        // (the backwash of a wave does not turn the person round: the next one comes from where the last one came)
+        const vec2 f = front ? fdir : (t-twave_<12.0 ? wave_ : vec2(-uc_));
         if(f.norm()>0.2) mot.hwant = std::atan2(f(1),f(0));
         return;
     }
@@ -482,19 +499,20 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     else
     {
         mot.vwant.setZero();
-        if(U>0.4 && h_>0.2) mot.hwant = std::atan2(-uc_(1),-uc_(0));
+        if(t-twave_<12.0) mot.hwant = std::atan2(wave_(1),wave_(0));
+        else if(U>0.4 && h_>0.2) mot.hwant = std::atan2(-uc_(1),-uc_(0));
     }
 }
 
 void human_brain::pack(std::vector<double> &v) const
 {
-    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1)}) v.push_back(x);
+    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1)}) v.push_back(x);
     for(size_t c=0; c<kh_.size(); ++c) {v.push_back(kh_[c]); v.push_back(ku_[c]); v.push_back(kv_[c]); v.push_back(T_[c]); v.push_back(to_[c]);}
 }
 
 void human_brain::unpack(const double *&v)
 {
     act_ = int(std::lround(*v++));
-    for(double *x : {&tnext_,&troute_,&tlook_,&tgo_,&tseen_,&tact_,&tno_,&hv_,&h_,&tleft_,&vk_,&zmax_,&uc_(0),&uc_(1),&dir_(0),&dir_(1)}) *x = *v++;
+    for(double *x : {&tnext_,&troute_,&tlook_,&tgo_,&tseen_,&tact_,&tno_,&hv_,&h_,&tleft_,&vk_,&zmax_,&uc_(0),&uc_(1),&dir_(0),&dir_(1),&hm_,&um_(0),&um_(1),&tdeep_,&twave_,&wave_(0),&wave_(1)}) *x = *v++;
     for(size_t c=0; c<kh_.size(); ++c) {kh_[c] = float(*v++); ku_[c] = float(*v++); kv_[c] = float(*v++); T_[c] = float(*v++); to_[c] = int(std::lround(*v++));}
 }

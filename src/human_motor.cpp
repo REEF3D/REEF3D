@@ -57,9 +57,11 @@ void human_motor::place(double heading)
 void human_motor::set_mode(int m)
 {
     if(m==mode_) return;
-    if(m==FALL) ++falls_;
+    // (a fall counts once until the person stands again)
+    if(m==STAND) stage_ = 0;
+    if(m==FALL || (m==GETUP && mode_==FLOAT)) {if(stage_==0) ++falls_; stage_ = 1;}
     mode_ = m; tmode_ = t_;
-    stage_ = 0; tstage_ = t_; sph_ = 0.0;
+    tstage_ = t_; sph_ = 0.0;
     step_ = false;
 }
 
@@ -318,6 +320,8 @@ void human_motor::balance(double h)
     const double rt = std::min(G.rate,G.alat/std::max(0.1,vcmd_.norm()))*h;
     const double dh = tup<1.8 ? 0.0 : clamp(wrap(hwant-head_),-rt,rt);
     if(dh*lead<=0.0 || std::fabs(lead)<G.lead) head_ += dh;
+    // (turned away by the water: back from where the body faces now, not farther than the legs turn)
+    if(std::fabs(lead)>1.2) head_ -= lead-(lead>0.0 ? 1.2 : -1.2);
     head_ = wrap(head_);
     // while the body turns, the person goes along with it, and slower
     const double turn = wrap(hwant-head_);
@@ -690,8 +694,93 @@ void human_motor::balance(double h)
     const double up = b->seg[HB::THORAX].R(2,2);
     const double low = C(2)-zs;
     const double reach = step_ ? (xi-sf.head<2>()).norm() : -margin;
+    // in deep water the feet come off the ground: the wave lifts the body, which stays upright and comes down again
+    const double wd = waterdepth();
+    const bool deep = wd>0.42*b->H && b->strength>0.5;
+    toff_ = b->footload[0]+b->footload[1]<0.03*b->M*b->g ? toff_+h : 0.0;
+    if(deep && up>0.5 && (toff_>aft.off || low<0.62*(b->leg+0.03*b->H) || reach>aft.reach*b->leg)) {set_mode(FLOAT); return;}
     if(up<(t_-trise_>2.5 ? 0.5 : 0.1) || (low<0.62*(b->leg+0.03*b->H) && t_-trise_>2.5) || low<0.25*b->leg || reach>2.1*b->leg)
     set_mode(FALL);
+}
+
+double human_motor::waterdepth() const
+{
+    double zs = -1.0e20;
+    for(const HB::element &E : b->elem)
+    if(E.seg==HB::PELVIS && E.w.wet) zs = std::max(zs,E.w.zs);
+    return std::max(0.0,zs-zg(b->com(0),b->com(1)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// afloat, upright: the arms scull at the sides, the legs reach for the ground; once they carry, the balance takes over
+// ---------------------------------------------------------------------------------------------------------------
+void human_motor::lifted(double h)
+{
+    const double s = b->M/75.0*b->H/1.75;
+    const mat &Rt = b->seg[HB::THORAX].R;
+    const double up = Rt(2,2);
+
+    // the hands press against the water: a moment against the inclination and the turning, as far as the arms are in it
+    double wa = 0.0; int na = 0;
+    for(const HB::element &E : b->elem)
+    if(E.seg==HB::FARM_R || E.seg==HB::FARM_L) {wa += E.chi; ++na;}
+    wa /= std::max(1,na);
+    const mat &Rp = b->seg[HB::PELVIS].R;
+    // (the heading once upright, also from a strong inclination)
+    const double hd = std::atan2(Rp(1,0)-Rp(2,0)*Rp(1,2),Rp(0,0)-Rp(2,0)*Rp(0,2));
+    // about to swim: first towards the way, then forward onto the water
+    vec zt = vec::UnitZ();
+    if(swim)
+    {
+        const double la = smooth((0.9-std::fabs(wrap(hwant-hd)))/0.5);
+        if(since()>4.0 || (up<0.55 && Rp(2,0)<-0.5)) {set_mode(SWIM); return;}
+        zt = vec(1.2*la*std::cos(hd),1.2*la*std::sin(hd),1.0-0.8*la).normalized();
+    }
+    vec ax = vec(Rp.col(2)+Rt.col(2)).normalized().cross(zt);
+    if(!swim && up<-0.5 && ax.norm()<0.3) ax = Rt.col(1);
+    const vec w = b->seg[HB::PELVIS].w;
+    vec T = 220.0*s*ax - 45.0*s*vec(w(0),w(1),0.0);
+    T(2) = clamp(20.0*s*wrap(hwant-hd)*smooth((up-0.4)/0.4) - 12.0*s*w(2),-10.0*s,10.0*s);
+    const double tm = Us*s*wa;
+    if(T.norm()>tm) T *= tm/std::max(1.0e-9,T.norm());
+    b->Tsup = T;
+
+    // the legs stretched: heavier than the trunk with its lungs, they bring the body upright like a keel; the knees soft
+    // (still inclined after a while, or low: the knees drawn up until the trunk is upright, then the feet down)
+    const double lh = b->pos(2)-zg(b->pos(0),b->pos(1))-b->ankle_h;
+    const double tk = swim ? 0.0 : smooth((since()-aft.tuck)/0.2)*smooth((aft.tup-up)/aft.tband);
+    sph_ += h*0.8;
+    if(sph_>=1.0) sph_ -= 1.0;
+    for(int side=0; side<2; ++side)
+    {
+        const double q = std::sin(2.0*pi*(sph_+0.5*side));
+        leg(side,(0.12+0.10*q)*(1.0-tk)+aft.thip*tk,0.10,0.0,0.22+(aft.tknee-0.22)*tk,0.08+0.3*tk,0.0,400.0*s,h,8.0);
+        arm(side,0.35+0.25*q,0.75+0.15*std::sin(4.0*pi*sph_),0.0,0.7,70.0*s,h,6.0);
+    }
+    pose(HB::WAIST_P,0.05,500.0*s,h,4.0); pose(HB::WAIST_R,0.0,500.0*s,h,4.0); pose(HB::WAIST_Y,0.0,250.0*s,h,4.0);
+    pose(HB::NECK_P,0.0,80.0*s,h,4.0); pose(HB::NECK_R,0.0,60.0*s,h,4.0); pose(HB::NECK_Y,0.0,40.0*s,h,4.0);
+    b->tff.setZero();
+
+    const double load = b->footload[0]+b->footload[1];
+    toff_ = up>aft.up && load>aft.load*std::max(Nf,0.1*b->M*b->g) ? toff_+h : 0.0;
+    if(toff_>0.03 && !swim)
+    {
+        head_ = hd;
+        vcmd_.setZero();
+        step_ = false; toff_ = 0.0; tshift_ = 0.0;
+        zref_ = b->com(2);
+        stance_ = b->footload[0]>b->footload[1] ? 0 : 1;
+        trise_ = t_-1.5;
+        set_mode(STAND);
+        return;
+    }
+    // down on the ground, and the water low enough to stand: up from there
+    if(rise && since()>0.2 && lh<aft.low*(b->thigh_l+b->shank_l) && waterdepth()<(up>aft.squat ? aft.deep : aft.stand)*b->H)
+    {
+        set_mode(GETUP);
+        tstage_ = t_; sph_ = up>aft.squat ? 1.4 : (up>0.5 ? 0.7 : 0.0);
+        head_ = hd;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -815,26 +904,28 @@ void human_motor::getup(double h)
     // sph_: the time of the movement; the legs straighten only while the trunk is up and the feet are under it
     const double t = t_-tstage_, s = b->M/75.0;
     const double T1 = 1.4, T2 = 2.2;
-    if(sph_<T1) sph_ += h;
+    // (faster where the water carries a part of the weight)
+    const double fw = 1.0+aft.fast*smooth(waterdepth()/(0.3*b->H)), hw = h*fw;
+    if(sph_<T1) sph_ += hw;
     else
     {
         const bool under = b->seg[HB::THORAX].R(2,2)>0.6 && (xi-0.5*(b->sole(0)+b->sole(1)).head<2>()).norm()<0.32*b->H/1.75
                            && b->footload[0]+b->footload[1]>0.05*Nf;
-        sph_ = std::max(T1,sph_ + (under ? h : -h));
+        sph_ = std::max(T1,sph_ + (under ? hw : -hw));
     }
     const double r = smooth((sph_-T1)/T2);
     // a: the thigh and the shank against the vertical, p: the trunk
     const double a = 1.20-1.08*r, p = 0.55-0.50*r;
     for(int side=0; side<2; ++side)
     {
-        leg(side,a+p,0.12,0.0,2.0*a,std::min(a,0.55),0.0,500.0*s,h,4.0);
+        leg(side,a+p,0.12,0.0,2.0*a,std::min(a,0.55),0.0,500.0*s,h,4.0*fw);
         arm(side,0.9-0.7*r,0.35-0.15*r,0.0,0.4,60.0*s,h,5.0);
     }
     pose(HB::WAIST_P,0.2*(1.0-r),700.0*s,h,3.0); pose(HB::WAIST_R,0.0,700.0*s,h,3.0); pose(HB::WAIST_Y,0.0,300.0*s,h,3.0);
     pose(HB::NECK_P,-0.3*(1.0-r),70.0*s,h,4.0); pose(HB::NECK_R,0.0,60.0*s,h,4.0); pose(HB::NECK_Y,0.0,30.0*s,h,4.0);
 
     const double zp = zg(b->pos(0),b->pos(1)) + b->ankle_h + (b->thigh_l+b->shank_l)*std::cos(a) + (b->pos(2)-b->point(HB::PELVIS,vec(0.0,-b->hip_y,0.0))(2));
-    support(smooth(t/0.5),zp,p);
+    support(smooth(t*fw/0.5),zp,p);
 
     // the soles that stand carry the weight
     const double N = std::max(0.12*b->M*b->g,Nf);
@@ -845,7 +936,7 @@ void human_motor::getup(double h)
     bool st[2];
     for(int side=0; side<2; ++side)
     {
-        st[side] = t>0.6*T1 && b->footload[side]>0.05*N;
+        st[side] = t>0.6*T1/fw && b->footload[side]>0.05*N;
         F[side](2) = st[side] ? clamp(N-b->Fsup(2)-b->Fhand(2),0.0,N)*b->footload[side]/lo : 0.0;
     }
     feedforward(h,F,q,Tz,st);
@@ -853,7 +944,7 @@ void human_motor::getup(double h)
     const double z = std::max(0.3,b->com(2)-0.5*(s0(2)+s1(2)));
     xi = b->com.head<2>() + b->vcom.head<2>()/std::sqrt(N/(b->M*(1.0+0.9*b->subm)*z)) + vec2(Fwf(0)/N,Fwf(1)/N);
     const vec2 off = xi-0.5*(s0+s1).head<2>();
-    if(sph_>T1+T2 && lo>0.35*N && off.norm()<0.25 && std::min(b->seg[HB::FOOT_R].R(2,2),b->seg[HB::FOOT_L].R(2,2))>0.8
+    if(sph_>T1+(fw>1.5 ? 0.85 : 1.0)*T2 && lo>0.35*N && off.norm()<0.25 && std::min(b->seg[HB::FOOT_R].R(2,2),b->seg[HB::FOOT_L].R(2,2))>0.8
        && b->pos(2)>zp-0.12 && b->seg[HB::THORAX].R(2,2)>0.8)
     {
         head_ = b->heading();
@@ -864,6 +955,8 @@ void human_motor::getup(double h)
         return;
     }
     if(t>8.0) set_mode(DOWN);
+    // the water comes up meanwhile: up with it
+    else if(waterdepth()>std::max(aft.lift,aft.deep+0.03)*b->H && b->strength>0.5) set_mode(FLOAT);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -892,7 +985,27 @@ void human_motor::stroke(double h)
     pose(HB::SHO_R_P,qtl_(HB::SHO_R_P)-rl,150.0*b->M/75.0,h,16.0);
     pose(HB::SHO_L_P,qtl_(HB::SHO_L_P)+rl,150.0*b->M/75.0,h,16.0);
     b->tff.setZero();
-    if(!swim && b->com(2)-zg(b->com(0),b->com(1))<0.75*b->leg) set_mode(DOWN);
+    // on the back: the arms turn the body over about its long axis
+    const double bk = b->seg[HB::PELVIS].R(2,0);
+    const mat &Pp = b->seg[HB::PELVIS].R;
+    if(Pp(2,2)>0.6 && go)
+    {
+        // upright: forward onto the water, towards the way
+        const double s = b->M/75.0*b->H/1.75, ho = std::atan2(Pp(1,0),Pp(0,0)), la = smooth((0.9-std::fabs(wrap(hwant-ho)))/0.5);
+        const vec zt = vec(1.2*la*std::cos(ho),1.2*la*std::sin(ho),1.0-0.8*la).normalized(), w = b->seg[HB::PELVIS].w;
+        vec T = 220.0*s*Pp.col(2).cross(zt) - 45.0*s*vec(w(0),w(1),0.0);
+        T(2) = clamp(20.0*s*wrap(hwant-ho) - 12.0*s*w(2),-10.0*s,10.0*s);
+        if(T.norm()>Us*s) T *= Us*s/T.norm();
+        b->Tsup = smooth((Pp(2,2)-0.6)/0.2)*T;
+    }
+    else if(bk>0.1)
+    {
+        const double s = b->M/75.0*b->H/1.75, sd = ro>=0.0 ? 1.0 : -1.0;
+        const vec al = b->seg[HB::PELVIS].R.col(2);
+        b->Tsup = (sd*0.6*Us*s*smooth((bk-0.1)/0.3) - 8.0*s*b->seg[HB::PELVIS].w.dot(al))*al;
+    }
+    if(!swim && waterdepth()>0.42*b->H) set_mode(FLOAT);
+    else if(!swim && b->com(2)-zg(b->com(0),b->com(1))<0.75*b->leg) set_mode(DOWN);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -903,6 +1016,7 @@ void human_motor::down(double h)
     fall(h);
     if(swim) {set_mode(SWIM); return;}
     const double slow = b->vcom.norm();
+    if(rise && b->strength>0.5 && waterdepth()>aft.stand*b->H) {set_mode(FLOAT); return;}
     if(rise && since()>0.6 && slow<0.8 && b->strength>0.5)
     {
         set_mode(GETUP);
@@ -930,7 +1044,7 @@ void human_motor::control(double h)
         for(size_t k=0; k<sizeof(gait)/sizeof(double); ++k) g[k] = n[k] + cf_*(w[k]-n[k]);
     }
     b->Fsup.setZero(); b->Tsup.setZero(); b->Fhand.setZero();
-    if(swim && (mode_==STAND || mode_==WALK || mode_==GETUP)) set_mode(SWIM);
+    if(swim && (mode_==STAND || mode_==WALK || mode_==GETUP)) set_mode(waterdepth()>0.55*b->H ? FLOAT : SWIM);
     switch(mode_)
     {
         case STAND:
@@ -939,6 +1053,7 @@ void human_motor::control(double h)
         case DOWN: down(h); break;
         case GETUP: getup(h); break;
         case SWIM: stroke(h); break;
+        case FLOAT: lifted(h); break;
         default: fall(h);
     }
     t_ += h;
@@ -950,7 +1065,7 @@ void human_motor::control(double h)
 void human_motor::pack(std::vector<double> &v) const
 {
     for(int n : {mode_,falls_,nstep_,stance_,settle_,stage_,int(step_),int(swim),int(rise)}) v.push_back(double(n));
-    for(double x : {t_,tmode_,ts_,T_,trise_,head_,zref_,sph_,tstage_,vwant(0),vwant(1),hwant,tgf_(0),tgf_(1),Nf,margin,lean,xi(0),xi(1),vcmd_(0),vcmd_(1),tshift_,ds_,pitch0_,yaw0_,cf_,off_}) v.push_back(x);
+    for(double x : {t_,tmode_,ts_,T_,trise_,head_,zref_,sph_,tstage_,vwant(0),vwant(1),hwant,tgf_(0),tgf_(1),Nf,margin,lean,xi(0),xi(1),vcmd_(0),vcmd_(1),tshift_,ds_,pitch0_,yaw0_,cf_,off_,toff_}) v.push_back(x);
     for(int n=0; n<3; ++n) {v.push_back(from_(n)); v.push_back(to_(n)); v.push_back(Fwf(n));}
     for(int n=0; n<6; ++n) v.push_back(tacc_[n]);
     for(int k=0; k<human_body::NJ; ++k)
@@ -968,7 +1083,7 @@ void human_motor::unpack(const double *&v)
     int st, sw, ri;
     for(int *n : {&mode_,&falls_,&nstep_,&stance_,&settle_,&stage_,&st,&sw,&ri}) *n = int(std::lround(*v++));
     step_ = st!=0; swim = sw!=0; rise = ri!=0;
-    for(double *x : {&t_,&tmode_,&ts_,&T_,&trise_,&head_,&zref_,&sph_,&tstage_,&vwant(0),&vwant(1),&hwant,&tgf_(0),&tgf_(1),&Nf,&margin,&lean,&xi(0),&xi(1),&vcmd_(0),&vcmd_(1),&tshift_,&ds_,&pitch0_,&yaw0_,&cf_,&off_}) *x = *v++;
+    for(double *x : {&t_,&tmode_,&ts_,&T_,&trise_,&head_,&zref_,&sph_,&tstage_,&vwant(0),&vwant(1),&hwant,&tgf_(0),&tgf_(1),&Nf,&margin,&lean,&xi(0),&xi(1),&vcmd_(0),&vcmd_(1),&tshift_,&ds_,&pitch0_,&yaw0_,&cf_,&off_,&toff_}) *x = *v++;
     for(int n=0; n<3; ++n) {from_(n) = *v++; to_(n) = *v++; Fwf(n) = *v++;}
     for(int n=0; n<6; ++n) tacc_[n] = *v++;
     for(int k=0; k<human_body::NJ; ++k)
