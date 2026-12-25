@@ -338,6 +338,11 @@ void human_motor::balance(double h)
     const double turn = wrap(hwant-head_);
     // the hands leave the ground (or the knees)
     if(tup<1.5) support(1.0-smooth(tup/1.5),b->pos(2),0.05);
+    // in water to the hips the feet carry little and slip round: the hands in the water hold the body straight
+    {
+        const double sc = b->M/75.0*b->H/1.75, hands = smooth((waterdepth()/b->H-0.42)/0.08);
+        b->Tsup(2) += hands*clamp(20.0*sc*lead-12.0*sc*b->seg[HB::PELVIS].w(2),-10.0*sc,10.0*sc);
+    }
     // and speeds up and slows down over a few steps
     // (and slower on steep ground: from a slope of 0.12 along the way, 0.17 across it; downhill, and where the ground is slippery, more)
     const vec gn = ground(c(0),c(1)).col(2);
