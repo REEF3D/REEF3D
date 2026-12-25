@@ -821,6 +821,10 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         ini_patch_prolong(l);
         dryfill = false;
 
+        // X 10 3: the first water level of the patches from their own hull
+        if(ini_pass)
+        ship_ini_level(pgc,l);
+
         // A 260 1/2: k, epsilon/omega and the eddy viscosity of the fresh patches
         turb_regrid(pgc,l,oldP);
 
@@ -840,6 +844,50 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         for(int n : lev[l])
         if(P[n]->fresh)
         sed_patch_ini(pgc,*SP(n));
+    }
+}
+
+// X 10 3 without draft ramp (X 207 0): the initial water level of the patches of a level (the initial hierarchy). Level 0
+// starts from the equilibrium depression of its ship pressure, eta = pbh (sixdof_sflow::initialize); the patches start
+// from that of theirs, as the blocks 1.. do (blocks_ini). The level prolonged from level 0 is that of the hull on the
+// level-0 cells: against the pressure of the patch it is out of balance at the outline, and a ship at rest sent out waves
+void sflow_amr::ship_ini_level(ghostcell *pgc, int l)
+{
+    if(shipmode!=3 || p0->X207!=0)
+    return;
+
+    // collective: every rank (the placed patches take the level set of level 0)
+    ship_patches(true);
+
+    comms_off guard(pgc);
+
+    const bool volume = sixdof_obj::volume_draft(p0);
+
+    for(int n : lev[l])
+    if(P[n]->fresh)
+    {
+        sflow_amr_patch &c = *SP(n);
+        lexer *pp = c.pp;
+        fdm2D *b = c.b;
+
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        if(pp->wet[lij(pp,ii,jj)]==1 && b->WL(ii,jj)>p0->A244)
+        {
+            i=ii; j=jj;
+            const double H = volume ? 1.0 : c.pship->Hsolid(pp,b->fs);
+            const double eta = (p0->X402==1) ? b->pbh(ii,jj) : -H*c.pship->draft(ii,jj);
+            const double h = MAX(eta + b->depth(ii,jj),p0->A244);
+
+            // the velocity stays
+            const double r = h/b->WL(ii,jj);
+            b->UH(ii,jj) *= r;
+            b->VH(ii,jj) *= r;
+            b->WH(ii,jj) *= r;
+
+            b->WL(ii,jj) = h;
+            b->eta(ii,jj) = h - b->depth(ii,jj);
+        }
     }
 }
 

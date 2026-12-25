@@ -481,6 +481,7 @@ private:
     void ship_fields_curv(sflow_amr_patch&, bool);
     void ship_pbh(sflow_amr_patch&);
     void ship_patches(bool);
+    void ship_ini_level(ghostcell*, int);
     slice4 *shp0 = nullptr;         // the pressure of level 0 with the mean of the patches, for the loads
     double fs0_at(sflow_amr_patch&, int, int);
     // G 40 with the body: a placed patch may lie on another rank than the level-0 cells below it.  The
