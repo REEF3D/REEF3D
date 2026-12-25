@@ -31,8 +31,11 @@ Architect: Hans Bihs
 //  about the centre of mass + force times its height)/N: what the person feels in the legs, through the time of the
 //  senses.  So a person leans into a current by itself.  The centre of pressure under the soles steers xi (ankles), the
 //  trunk is held upright (hips), and when xi leaves the feet the person steps under it.
-//  Walking: each step lands the foot at xi minus the offset of the wanted velocity (Englsberger et al. 2015, Khadiv et
-//  al. 2016); the swing leg follows by its joints against the drag of the water.
+//  Walking: the weight goes over from the foot behind to the one ahead in a double support, the foot behind rolls off over
+//  its toes, the calf pushes; the swing leg follows by its joints against the drag of the water, the heel lands first.
+//  Each step lands the foot at xi minus the offset of the wanted velocity (Englsberger et al. 2015, Khadiv et al. 2016),
+//  with the way of the centre of pressure in the double support.  Two gaits, blended: the natural one, and a careful one of
+//  short quick steps where the water takes the weight or pushes, on steep ground, and for a while after the balance was off.
 //  The stance legs carry the force on the ground by the transposed Jacobian, all joints the weight, the buoyancy and
 //  the drag of what they hold.
 //  The feet follow the slope of the ground, the pelvis sinks for a step down, steep ground is walked slower.
@@ -81,19 +84,30 @@ public:
 
     // parameters of the gait and of the stroke
     // the gait, for a leg of 0.93 m and 75 kg (scaled with the leg, the mass and the height):
-    //  T0 step time at 1.3 m/s [s], Trec to recover the balance; width of the steps, clear: clearance of the foot [m]; kxi gain
-    //  on xi [1/s]; ds double support [s]; land: the foot is there at this part of the step; dymin least distance of the feet at
-    //  the side [m]; fwd least forward step; tlo, thi limits of the time to go; kt, dt trunk upright; ks swing leg; kz, dz height;
-    //  tz moment about the vertical [m]; sw, hip: shares of the swing leg and of the hips; tfoot time of the foot target [s];
-    //  acc inertia of the swing leg; rate of turning [rad/s], lead: the heading ahead of the pelvis [rad]; wy counter-rotation
-    //  of the trunk; amax [m/s2]; out, tout: xi on the outer side of the stance foot; alat sideways acceleration in a turn
-    //  [m/s2]; Lmax longest step (leg lengths); tsense time of the senses [s].
-    // Found by an evolution strategy (CMA-ES) on random walks of random bodies: speeds of 0.3-1.5 m/s, turns, dry and in water
-    // up to half the height, currents from every side, pushes
-    struct gait {double T0 = 0.5067, width = 0.2487, clear = 0.06721, kxi = 1.074, ds = 0.02, land = 0.848, dymin = 0.05, fwd = 0.02545, tlo = 0.99, thi =
-            1.541, kt = 796, dt = 100.2, ks = 1223, kz = 4528, dz = 568, tz = 0.01548, sw = 0.2316, hip = 19.21, tfoot = 0.01022,
-            acc = 0.8199, Trec = 0.75, rate = 0.7, lead = 0.2998, wy = 1.909, amax = 0.9725, out = 0.00898, tout = 0.5669, alat
-            = 1.205, Lmax = 0.95, tsense = 0.12;} G;
+    //  T0 step time at 1.3 m/s [s] (~ speed^-texp), Trec to recover the balance; ds double support (part of the step); width of the
+    //  steps, clear: clearance of the foot [m]; kxi gain on xi [1/s]; dymin least distance of the feet at the side [m]; fwd least
+    //  forward step; tlo, thi limits of the time to go; kt, dt trunk upright; ks swing leg; kz, dz height; tz moment about the
+    //  vertical [m]; sw, hip: shares of the swing leg and of the hips; tfoot time of the foot target [s]; acc inertia of the swing
+    //  leg; rate of turning [rad/s], lead: the heading ahead of the pelvis [rad]; wy counter-rotation of the trunk; amax [m/s2];
+    //  out, tout: xi on the outer side of the stance foot; alat sideways acceleration in a turn [m/s2]; Lmax longest step (leg
+    //  lengths); tsense time of the senses [s]; ext: the standing leg against its length; toe, heel: pitch of the foot in the
+    //  swing and at the landing [rad]; rise: of the heel in the late stance (heights); arm: swing; push, give: calf and knee of
+    //  the foot behind; roll: its centre of pressure towards the toes (half soles).
+    // Found by an evolution strategy (CMA-ES): the natural gait for the joint angles, cadence, double support and ground force of
+    // normal walking and few falls on random walks (turns, slopes, water, pushes), the careful one for few falls in water
+    struct gait {double T0 = 0.475, width = 0.1954, clear = 0.047, kxi = 0.6091, ds = 0.2, dymin = 0.02, fwd = 0.1032,
+            tlo = 0.9035, thi = 1, kt = 1418, dt = 152.5, ks = 1715, kz = 9656, dz = 224.3, tz = 0.002, sw = 1.006,
+            hip = 13.28, tfoot = 0.0186, acc = 1.255, Trec = 0.7104, rate = 0.6098, lead = 0.1474, wy = 1.654,
+            amax = 0.8777, out = 0.03373, tout = 0.35, alat = 1.096, Lmax = 0.95, tsense = 0.12, texp = 0.1179,
+            ext = 0.9973, toe = 0.36, heel = 0.4692, rise = 0.01, arm = 0.8, push = 2, give = 1.969, roll = 0.7206;} N;
+    // the careful one, of short steps: where the water takes the weight or pushes
+    gait W = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 17.42, 0.03118, 0.6827,
+              0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0154, 0.6149, 1.099, 0.95, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
+    gait G;                                         // the one walked now, between them
+    double Soff = 0.34, Slat = 1.0;                 // the balance off its course by this [m] starts the recovery; sideways counts more
+    double Fr = 0.47;                               // the fastest walk, over the root of g times the leg (1.42 m/s for 0.93 m)
+    double cross = 0.25;                            // a step across the leg that stands, at most [m], after a push to the outer side
+    double careful = 0.2;                           // the least part of the careful gait (0 to 1)
     // a movement as a sequence of poses, the same on both sides of the body: the shoulder (flexion, abduction, rotation),
     // the elbow, the hip (flexion, abduction, rotation), the knee, the ankle, the trunk and the neck (flexion)
     static const int NQ = 11, NK = 7;
@@ -143,6 +157,9 @@ private:
     double head_ = 0.0;                             // the heading of the body now followed
     double zref_ = 0.0;
     int settle_ = 0;
+    double ds_ = 0.02, pitch0_ = 0.0, yaw0_ = 0.0;     // the double support of the step; the foot behind: its pitch and yaw
+    double off_ = 0.0;                              // how far the balance was off its course lately
+    double cf_ = 0.0;                               // how careful the person walks now
     double tshift_ = 0.0;                           // time of the weight shift before the first step
     double sph_ = 0.0;                              // phase of the stroke, or the stage of getting up
     int stage_ = 0;
