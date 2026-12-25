@@ -316,30 +316,28 @@ void sflow_idiff::diff_w(lexer* p, fdm2D *b, ghostcell *pgc, solver2D *psolv, sl
 
 void sflow_idiff::diff_scalar(lexer* p, fdm2D *b, ghostcell *pgc, solver2D *psolv, slice &f, double sig, double alpha)
 {
+    double cxp,cxm,cyp,cym;
+
     count=0;
 
-    sqd = (1.0/(p->DXM*p->DXM));
-
-
+    // the spacings of the cell, not the smallest one of the grid (DXM)
 	SLICELOOP4
 	{
 	ev_ij=b->eddyv(i,j);
 	visc_ij=p->W2;
 
-	b->M.p[count]  +=   0.5*sqd*(visc_ij+b->eddyv(i+1,j)/sig + visc_ij+ev_ij/sig)
-    
-					+   0.5*sqd*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i-1,j)/sig)
-                    
-					+   0.5*sqd*(visc_ij+b->eddyv(i,j+1)/sig + visc_ij+ev_ij/sig)*p->y_dir
-                    
-					+   0.5*sqd*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i,j-1)/sig)*p->y_dir;
+    cxp = 0.5*(visc_ij+b->eddyv(i+1,j)/sig + visc_ij+ev_ij/sig)/(p->DXP[IP]*p->DXN[IP]);
+    cxm = 0.5*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i-1,j)/sig)/(p->DXP[IM1]*p->DXN[IP]);
+    cyp = 0.5*(visc_ij+b->eddyv(i,j+1)/sig + visc_ij+ev_ij/sig)/(p->DYP[JP]*p->DYN[JP])*p->y_dir;
+    cym = 0.5*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i,j-1)/sig)/(p->DYP[JM1]*p->DYN[JP])*p->y_dir;
 
-	 
-	 b->M.s[count] -= 0.5*sqd*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i-1,j)/sig);
-	 b->M.n[count] -= 0.5*sqd*(visc_ij+b->eddyv(i+1,j)/sig + visc_ij+ev_ij/sig);
-	 
-	 b->M.e[count] -= 0.5*sqd*(visc_ij+ev_ij/sig + visc_ij+b->eddyv(i,j-1)/sig)*p->y_dir;
-	 b->M.w[count] -= 0.5*sqd*(visc_ij+b->eddyv(i,j+1)/sig + visc_ij+ev_ij/sig)*p->y_dir;
+	b->M.p[count] += cxp + cxm + cyp + cym;
+
+	b->M.s[count] -= cxm;
+	b->M.n[count] -= cxp;
+
+	b->M.e[count] -= cym;
+	b->M.w[count] -= cyp;
 
 	 ++count;
 	}
