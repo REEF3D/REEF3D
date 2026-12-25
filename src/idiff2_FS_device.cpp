@@ -1191,6 +1191,14 @@ bool idiff2_FS_device::sweeps_queued(lexer *p, ghostcell *pgc, int c, cfd_device
     return false;
 }
 
+long idiff2_FS_device::walls_key(lexer *p, int c) const
+{
+    const long nb = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
+    const long nd = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+
+    return (nb*1000003L + nd)*1000003L + cgen[c];
+}
+
 bool idiff2_FS_device::walls_set(int c, long key, cfd_wall_list &L)
 {
     wkey[c] = key;

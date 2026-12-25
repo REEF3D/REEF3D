@@ -59,6 +59,10 @@ Author: Hans Bihs
 #include"fluid_update_void.h"
 #include"interface_width.h"
 #include"cfd_rowloop.h"
+#include"cfd_ghost_device.h"
+#include"kepsilon_void.h"
+#include"iowave.h"
+#include"ioflow_f.h"
 #include"heaviside.h"
 #include"cell_index.h"
 #include"pic.h"
@@ -1334,15 +1338,23 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     const bool pgdevice = pgskip;
     mom_lap(MT_PGRAD);
 
+    // velocities held on the device, and nothing but the wall law among the sources: the kernel of the predictor
+    // has it from a list of the faces, F and rhsvec of the host stay empty
+    const bool fdev = pgdevice && sources_device(p,a,c,dd);
+
+    if(!fdev)
 	sources(p,a,pgc,pvrans,c,uin);
     pgskip = false;
+    mom_lap(MT_SRC);
 
     // gravity and W 29 in the predictor kernel too, where rhs() finds no other source: no loop over
     // the cells for them (REEF3D_CFD_DEVICE_GRAVITY=0: the loop)
     static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
     gdev = (gd!=nullptr && gker);
     gleft = false;
+    fempty = fdev;
 	rhs(p,a,c);
+    fempty = false;
     gdev = false;
     const bool gkernel = gleft;
     const double gconst = (c==0) ? a->gi + p->W29_x : ((c==1) ? a->gj + p->W29_y : a->gk + p->W29_z);
@@ -1365,7 +1377,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
         {
-        dd->predict_send(p,a,pgc,c,&F,(imex && imex_use[s]) ? &DC(c) : nullptr,out);
+        dd->predict_send(p,a,pgc,c,fdev ? nullptr : &F,(imex && imex_use[s]) ? &DC(c) : nullptr,out);
         gd->keep_result(true);
         }
 
@@ -1378,11 +1390,18 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
         if(gd!=nullptr)
         {
-            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt);
+            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt,fdev);
 
             if(!devpred)
             {
-                // the predictor of the host: with the gradient the device was to make
+                // the predictor of the host: with the wall law and the gradient the device was to make
+                if(fdev)
+                {
+                pgskip = true;
+                sources(p,a,pgc,pvrans,c,uin);
+                pgskip = false;
+                }
+
                 if(pgdevice)
                 {
                     const bool pold = (pgold && phiold_valid>0.5);
@@ -1438,6 +1457,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     if(pwall!=nullptr)
     pwall->implicit(p,a,c,bs,out,U,V,W);
 
+    if(!fdev || !devpred)
     cfd_rows(p,c).set(F.V,0.0);
     mom_lap(MT_DRAG);
 
@@ -1835,10 +1855,6 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     }
 }
 
-// gravity, external forces and the source terms collected in rhsvec, added to F, G, H
-// the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
-// gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
-// gravity-wave limit of the time step takes its place)
 // every entry is 0 (either sign)
 static bool momrk_all_zero(const double *v, long nv)
 {
@@ -1854,6 +1870,55 @@ static bool momrk_all_zero(const double *v, long nv)
     return (acc<<1)==0;
 }
 
+// N 60, velocities held on the device (idiff2_FS_device::hold): component c has no source but the wall law, and the
+// device has the list of its faces. The list is made again when the loops or the faces change.
+// REEF3D_CFD_DEVICE_WALL=0: the sources of the host
+bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_WALL"); return !(e!=nullptr && e[0]=='0');}();
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+
+    // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
+    // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
+    if(!on || !gker || dd==nullptr || !dd->holding_on() || dynamic_cast<kepsilon_void*>(pturb)==nullptr
+       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
+    return false;
+
+    // ice floes (A 380): the source of the lid pressure is made on the host (sources)
+    if(a->ice!=nullptr)
+    return false;
+
+    // external forces of the host (Fext): rhs() adds them to F
+    const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+
+    if(!momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax))
+    return false;
+
+    const long key = dd->walls_key(p,c);
+
+    if(!dd->walls_known(c,key))
+    {
+        cfd_wall_list L;
+        bool ok = wall_list(p,a,c,L);
+
+        if(ok)
+        ok = dd->walls_set(c,key,L);
+        else
+        dd->walls_none(c,key);
+
+        static bool said = false;
+        if(p->mpirank==0 && !said)
+        cout<<"N 60 "<<p->N60<<": the wall law of the momentum "<<(ok ? "in the predictor of the device" : "on the host")<<endl;
+        said = true;
+    }
+
+    return dd->walls_ok(c);
+}
+
+// gravity, external forces and the source terms collected in rhsvec, added to F, G, H
+// the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
+// gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
+// gravity-wave limit of the time step takes its place)
 void momentum_rk::rhs(lexer *p, fdm *a, int c)
 {
 	n=0;
@@ -1872,7 +1937,7 @@ void momentum_rk::rhs(lexer *p, fdm *a, int c)
         // the entries of rhsvec the sources set to 0 before they wrote (NLOOP4), which hold those of the loop
         const long nr = MIN(long(a->rhsvec.V.size()),long(p->sizeM4[1]));
 
-        if(p->sizeM4[0]==0 && momrk_all_zero(a->rhsvec.V.data(),nr) && momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax))
+        if(fempty || (p->sizeM4[0]==0 && momrk_all_zero(a->rhsvec.V.data(),nr) && momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax)))
         {
             mx = MAX(nog ? fabs(0.0 + w29) : fabs(0.0 + g + w29),mx);
             gleft = true;

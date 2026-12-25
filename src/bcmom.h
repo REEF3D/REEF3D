@@ -32,6 +32,7 @@ class ghostcell;
 class field;
 class turbulence;
 class VOF_PLIC;
+struct cfd_wall_list;
 
 using namespace std;
 
@@ -41,6 +42,9 @@ public:
     bcmom(lexer*);
     virtual ~bcmom() = default;
     void bcmom_start(fdm*,lexer*,ghostcell*,turbulence*,field&, int);
+    // N 60: the faces of the wall law of component c with u+^2 times the size of the cell, in the order of
+    // wall_laws; false: a surface tension, moving bodies, a sediment bed, or too many different walls
+    bool wall_list(lexer*,fdm*,int c,cfd_wall_list&);
     void bcmomPLIC_start(fdm*,lexer*,ghostcell*,turbulence*,VOF_PLIC*,field&,int);
 
 private:

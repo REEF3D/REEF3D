@@ -112,8 +112,13 @@ public:
 
     // The wall law of the momentum in the predictor (cfk_gwall): the faces of component c, made by the caller for
     // the state walls_key; predict() applies them, and F of the host is not sent (nullptr in predict_send)
-    bool walls_have(int c, long key) const {return wkey[c]==key && wok[c];}
+    // the state walls_key: the loops and the faces the list was made from
+    long walls_key(lexer*, int c) const;
+    bool walls_known(int c, long key) const {return wkey[c]==key;}
+    bool walls_ok(int c) const {return wok[c];}
     bool walls_set(int c, long key, cfd_wall_list &L);
+    void walls_none(int c, long key) {wkey[c] = key; wok[c] = false;}
+    bool holding_on() const {return holdon;}
 
     // The pressure gradient of component c in the predictor of the device: the pressure and the
     // densities of the faces (pressure::pgrad_arrays) go out once per step, with component 0. true:
