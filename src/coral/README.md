@@ -29,7 +29,7 @@ Architect: Hans Bihs
 | `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
 | `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
 | `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
-| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water |
+| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |

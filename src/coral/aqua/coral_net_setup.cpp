@@ -742,6 +742,9 @@ void net_system::channel_names(std::vector<std::string> &c) const
         c.push_back(part_[b.part].name + "_level");
         c.push_back(part_[b.part].name + "_Vwater");
     }
+    for(const part_t &q : part_)
+        if(q.fish > 0.0) for(const char *d : {"_water", "_density", "_crowding"}) c.push_back(q.name + d);
+    for(const part_t &q : part_) if(!q.haul.empty()) c.push_back(q.name + "_length");
     if(wind_) for(const char *d : {"_wind_Fx", "_wind_Fy"}) c.push_back(name_ + d);
 }
 
@@ -812,6 +815,15 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
         c.push_back(b.z0 + m.cq(b.c));
         c.push_back(b.Vw);
     }
+    for(size_t k=0; k<part_.size(); ++k)
+        if(part_[k].fish > 0.0)
+        {
+            const double V = water_volume((int)k, x_);
+            c.push_back(V);
+            c.push_back(part_[k].fish/std::max(V, 1.0e-6));
+            c.push_back(part_[k].p);
+        }
+    for(size_t k=0; k<part_.size(); ++k) if(!part_[k].haul.empty()) c.push_back(rope_length((int)k));
     if(wind_) {c.push_back(Fw(0)); c.push_back(Fw(1));}
 }
 
@@ -843,6 +855,11 @@ void net_system::save_state(std::vector<double> &v) const
     });
     o.list(side_, [&](int k) {o.i(k);});
     o.list(bags_, [&](const bag_t &b) {o.d(b.Vw); o.d(b.Aw); o.d(b.last_eta);});
+    for(const part_t &q : part_)
+    {
+        if(!q.haul.empty()) for(int i=q.b0; i<q.b1; ++i) o.d(bar_[i].L0);
+        if(q.fish > 0.0) o.d(q.p);
+    }
 }
 
 bool net_system::load_state(const std::vector<double> &v, size_t &k)
@@ -872,6 +889,12 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     });
     in.list(side_, [&](int &q) {in.i(q);});
     in.list(bags_, [&](bag_t &b) {in.d(b.Vw); in.d(b.Aw); in.d(b.last_eta);});
+    // of the ropes that are hauled and the fish, only where there are any
+    for(part_t &q : part_)
+    {
+        if(!q.haul.empty()) for(int i=q.b0; i<q.b1; ++i) in.d(bar_[i].L0);
+        if(q.fish > 0.0) in.d(q.p);
+    }
     k = in.k;
     ++gen_;
     if(!in.ok || xc_.size() != nn || bar_.size() != nb || bags_.size() != ng || Sn_.size() != panel_.size())

@@ -543,6 +543,7 @@ void net_system::assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M,
     }
     node_forces(w, K, C, M, inertia, react);
     if(!walls_.empty()) wall_forces(C, M, inertia);
+    if(!(M && !K && !C)) crowd_forces(w, K);
 }
 
 void net_system::spread(const model &m, VecX &f) const
@@ -679,6 +680,8 @@ void net_system::commit(const model &m, double t, double dt)
     for(auto &b : blocks_) b.reset();
     if(!touch_.empty() || Fc_max_ > 0.0) contact_results(dt);
     find_contacts();
+    haul(t, dt);
+    crowd_pressure(dt);
     if(two_way_)
     {
         // the momentum given to the water in this step, at the converged state

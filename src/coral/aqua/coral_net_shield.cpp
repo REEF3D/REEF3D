@@ -139,4 +139,26 @@ void net_shield::update(net_system &s, double t) const
     }
 }
 
+double pen_factor(const net_system &net, int part, const std::function<Vec3(double)> &current)
+{
+    const auto &P = net.panels();
+    const std::vector<Vec3> &x = net.converged();
+    double a = 0.0, s = 0.0;
+    for(int j : net.part_panels(part))
+    {
+        const auto &n = P[j].n;
+        const Vec3 c = 0.25*(x[n[0]] + x[n[1]] + x[n[2]] + x[P[j].np==4 ? n[3] : n[2]]);
+        if(c(2) > 0.0 || P[j].where != 0) continue;
+        const Vec3 u = current(c(2));
+        const double U = u.norm();
+        if(U < 1.0e-9) return 1.0;
+        const Vec3 A = 0.5*(x[n[2]] - x[n[0]]).cross(x[P[j].np==4 ? n[3] : n[0]] - x[n[1]]);
+        const double f = -A.dot(u)/U;
+        if(f <= 0.0) continue;
+        a += f;
+        s += f*std::max(0.0, 1.0 - 0.46*net.panel_cd(j));
+    }
+    return a > 0.0 ? s/a : 1.0;
+}
+
 }

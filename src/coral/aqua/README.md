@@ -22,8 +22,15 @@ on these elements through adapters in `reef3d/`.
 * `coral_net_mesh.h/.cpp`: sheets, circular pens with a cone or a flat floor, box pens
 * `coral_net_shield.h/.cpp`: without a fluid that feels the nets, the current behind a panel is reduced by
   `1 - 0.46 cd` (Loland 1991; cd of the panel face-on), within a pen and from pen to pen, on the deformed nets; also in the static equilibrium
+* `coral_net_crowd.cpp`: ropes that are hauled in, the water left in the pen, the pressure of the fish that are packed in it
 * wind on the part of the nets, ropes and pipes that is above the water (`net_system::set_wind`, `float_pipe::set_wind`): jump
   nets, bird nets, handrails, with the laws of the water at the density and viscosity of air
+* `coral_pen_ship.h/.cpp`: the pipes of a collar against the side of a ship alongside (well boat): penalty with damping and
+  friction, analytic tangent
+* `coral_feeder.h/.cpp`: pellets from the surface to the fish or through the net: sink speed, current behind the net, waves,
+  diffusion; fed, eaten and lost
+* `coral_rov.h/.cpp`: a vehicle for the inspection of nets: drag, added mass, thrusters with limits and lag, control to way points
+  or along the deformed net
 * `coral_net_contact.cpp`: nets against the pipes of collar and sinker tube, chains against nets, nodes on the seabed:
   penalty with damping, regularized friction, the work of the friction as a measure of the wear
 * `coral_net_cloth.cpp`: membrane triangles with tension field theory (no compression, wrinkles), for closed cages and
@@ -55,6 +62,8 @@ different nets run on different threads (`core/coral_parallel.h`; the results do
 * the drag of whole cages at model scale (Lader and Enerhaug 2005) is too high with the law `towed`, by 20 to 40 % (with
   Kristiansen and Faltinsen's by 7 to 29 %), though it is right for single panels: the wake in a deformed cage is the uncertain part
 * the wind sees no shelter: neither of the collar by the waves nor of the leeward net by the windward one
+* the packed density and the stiffness of the fish in `crowd`, and the time in which they find a pellet in `feeding`, are inputs
+  without a measurement behind them
 * a bag or skirt is a wall of the water with the keyword `wall` in the explicit NHFLOW only. In CFD, and without the keyword, it
   acts on the resolved fluid with its drag and the fluid passes through it: the direct forcing of CFD would leak under a
   static head

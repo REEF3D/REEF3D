@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #define CORAL_NET_SHIELD_H_
 
 #include"coral/core/coral_types.h"
+#include<functional>
 #include<vector>
 
 namespace coral
@@ -48,6 +49,10 @@ namespace coral
         std::vector<net_system*> nets_;
         double recovery_;
     };
+
+    // the share of the current that is left in a pen: the wake factor of the panels of its wall that the current meets from
+    // outside, weighted with their frontal area. current: at the height z
+    double pen_factor(const net_system&, int part, const std::function<Vec3(double z)> &current);
 }
 
 #endif

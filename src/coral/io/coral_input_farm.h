@@ -112,6 +112,22 @@ Architect: Hans Bihs
 //   pipe_check <name> members <prefix> <n> [members ..] D <D> t <t> E <E>     channels <name>_stress [Pa], <name>_buckling: the
 //        largest stress of the pipes and their bending moment over that of their collapse (structure/coral_pipe_check.h);
 //        a collar writes <collar>_pipe for its pipes
+//
+// Operations at the pens:
+//   ship_side <name> ship <body> collar <collar> at <x y z> normal <nx ny nz> D <D> [size <L> <h>] [stiffness <N/m^2>]
+//        [damping <s/m>] [friction <mu>]           the pipes (diameter D) of a collar against the plane side of a ship through a
+//        point, normal towards the pen (aqua/coral_pen_ship.h). Its lines: hawser <name> a <ship> .. b <collar node> ..
+//   haul <rope> speed <m/s> from <t> until <t> [min <L>]       hauled in (< 0: paid out); several lines add up; channel
+//        <rope>_length
+//   crowd <net> mass <kg> [packed <kg/m^3>] [stiffness <Pa>]   the fish in a closed net: packed at 250 kg/m^3 of the water that
+//        is left in it, above it they push with 500 Pa (rho/packed - 1) (aqua/coral_net_crowd.cpp; both numbers are estimates);
+//        channels <net>_water [m^3] _density _crowding [Pa]
+//   feeding <name> net <net> rate <kg/s> sink <m/s> tau <s> [at <x y>] [ring <R0> <R1>] [fish <z1> <z2>] [from <t>] [until <t>]
+//        [diffusivity <m^2/s>] [parcels <per s>] [seed <n>]        pellets, eaten and lost feed (aqua/coral_feeder.h)
+//   rov <name> body <b> volume <m^3> CdA <x y z> added <x y z> thrust <surge sway heave yaw> [zb <m>] [turning <x y z>]
+//        [added_inertia <x y z>] [lag <s>] [wn <1/s>] [zeta <z>] [ff <f>] (way <t> <x y z> <heading> ... |
+//        inspect <net> [distance <m>] [depths <z1> <z2> <step>] [speed <m/s>] [from <t>] [outside])
+//        a vehicle (aqua/coral_rov.h); its tether: a rope with an end '<b> <x y z>'
 
 #ifndef CORAL_INPUT_FARM_H_
 #define CORAL_INPUT_FARM_H_

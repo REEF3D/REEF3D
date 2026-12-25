@@ -43,6 +43,8 @@ Architect: Hans Bihs
 // nodes    weights and buoys: mass, volume, drag area
 // contact  nodes on the seabed; nodes of a net against tubes (collar pipes, sinker tube, chains); chains against the
 //          outside of a net (coral_net_contact.cpp)
+// fish     crowded in a pen whose net is hauled in (coral_net_crowd.cpp): above the density at which they are packed they push
+//          the net outwards
 //
 // Water: velocity, acceleration and free surface at the panels, ropes and weights, at their converged positions at the
 // time of the evaluation (the nodes move little against a wave length within a step, as the mooring lines take it), plus
@@ -163,6 +165,14 @@ namespace coral
         // the body whose velocity the free nodes get at the start (the sails of a yacht under way)
         void set_carrier(int body) {carrier_ = body;}
         void carry_along(model&) const override;
+        // a rope hauled in (v > 0) or paid out from t0 to t1 [m/s], down to the length L_min; several intervals add up
+        void haul_rope(int part, double v, double t0, double t1, double L_min=0.1);
+        // fish of the mass M [kg] in the closed net part k: packed at the density rho_lim [kg/m^3] of the water in the net,
+        // above it they push the net under water outwards with the pressure K (rho/rho_lim - 1) [Pa]
+        void set_crowd(int part, double M, double rho_lim, double K);
+        double crowd_density(const model&, int part) const;
+        // the water in the pen: the volume between a closed net part and the free surface
+        double water_volume(const model&, int part) const;
         // the inner nodes of a rope with slack start on its catenary in still water, on the seabed if its lower end is there
         void drape(int part);
         // a bar of its own (no intermediate nodes); returns the bar's index
@@ -330,6 +340,10 @@ namespace coral
             int p0 = 0, p1 = 0, b0 = 0, b1 = 0, c0 = 0, c1 = 0;     // panels, bars, cloths
             std::vector<int> top;
             double t_fail = std::numeric_limits<double>::infinity();     // the part parts at its end b
+            struct haul_t {double v, t0, t1;};
+            std::vector<haul_t> haul;
+            double L_min = 0.1;
+            double fish = 0.0, packed = 0.0, K = 0.0, p = 0.0;           // crowd: mass, density, modulus, present pressure
             bool closed = false;
             double sign = 1.0;
             std::shared_ptr<const biofouling> foul;
@@ -374,6 +388,10 @@ namespace coral
         void contact_forces(const water_t&, net_blocks *K, net_blocks *C) const;
         void node_forces(const water_t&, net_blocks *K, net_blocks *C, net_blocks *M, bool inertia, bool react) const;
         void wall_forces(net_blocks *C, net_blocks *M, bool inertia) const;
+        void crowd_forces(const water_t&, net_blocks *K) const;
+        double water_volume(int part, const std::vector<Vec3> &x) const;
+        void haul(double t, double dt);
+        void crowd_pressure(double dt);
         void find_contacts();
         void start_wakes(double t);
         void first_cd(double t);

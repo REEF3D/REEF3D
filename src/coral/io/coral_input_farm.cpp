@@ -24,9 +24,12 @@ Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/aqua/coral_ballast.h"
 #include"coral/aqua/coral_biofouling.h"
+#include"coral/aqua/coral_feeder.h"
 #include"coral/aqua/coral_float_pipe.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aqua/coral_net_shield.h"
+#include"coral/aqua/coral_pen_ship.h"
+#include"coral/aqua/coral_rov.h"
 #include"coral/core/coral_model.h"
 #include"coral/structure/coral_beam.h"
 #include"coral/structure/coral_pipe_check.h"
@@ -44,7 +47,7 @@ const std::set<std::string> &farm_keywords()
 {
     static const std::set<std::string> k = {"current", "water", "net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang",
         "node_weight", "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds", "fish",
-        "pipe_check"};
+        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov"};
     return k;
 }
 
@@ -52,7 +55,7 @@ const std::set<std::string> &farm_named()
 {
     static const std::set<std::string> k = {"net_type", "rope_type", "cloth_type", "net", "rope", "tie", "hang", "node_weight",
         "sinkers", "net_contact", "fouling", "bag", "skirt", "ballast", "float_pipe", "pipe_ring", "fronds",
-        "pipe_check"};
+        "pipe_check", "ship_side", "haul", "crowd", "feeding", "rov"};
     return k;
 }
 
@@ -781,6 +784,23 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
             if(!q->second.mesh.closed) it.fail("the net " + it.word(1) + " is open at the bottom, it holds no fish");
             c.fish_nets.push_back({sys[q->second.sys].s.get(), q->second.part});
         }
+        else if(it.t[0]=="haul")
+        {
+            const std::string n = it.word(1);
+            if(!lines.count(n)) it.fail("unknown rope '" + n + "'");
+            net_system &s = *sys[lines[n].sys].s;
+            for(int k=0; k<s.nparts(); ++k)
+                if(s.part_name(k)==n)
+                    try {s.haul_rope(k, it.need("speed"), it.need("from"), it.need("until"), it.get("min", 0.1));}
+                    catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
+        }
+        else if(it.t[0]=="crowd")
+        {
+            const auto q = parts.find(it.word(1));
+            if(q == parts.end()) it.fail("unknown net '" + it.word(1) + "'");
+            try {sys[q->second.sys].s->set_crowd(q->second.part, it.need("mass"), it.get("packed", 250.0), it.get("stiffness", 500.0));}
+            catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
+        }
         else if(it.t[0]=="ballast")
         {
             const int b = m.find_body(it.word("body"));
@@ -812,7 +832,28 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         m.add_load(std::move(s.s));
     }
 
-    // the stresses of the pipes
+    // what works on the finished nets: stresses of the pipes, a ship alongside, feeding, vehicles
+    auto net_of = [&](const item &it, const std::string &n, int &part) -> net_system*
+    {
+        const auto q = parts.find(n);
+        if(q == parts.end()) it.fail("unknown net '" + n + "'");
+        part = q->second.part;
+        for(net_system *s : c.nets) if(s->name() == sys[q->second.sys].name) return s;
+        it.fail("unknown net '" + n + "'");
+    };
+    auto free_flow = [cur, cz, cu, ramp](double z, double t) -> Vec3
+    {
+        Vec3 u = cur;
+        if(!cz.empty())
+        {
+            const size_t k = std::upper_bound(cz.begin(), cz.end(), z) - cz.begin();
+            if(k == 0) u += cu.front();
+            else if(k == cz.size()) u += cu.back();
+            else {const double s = (z - cz[k-1])/(cz[k] - cz[k-1]); u += (1.0 - s)*cu[k-1] + s*cu[k];}
+        }
+        if(ramp > 0.0 && t < ramp) u *= 0.5*(1.0 - std::cos(M_PI*std::max(t, 0.0)/ramp));
+        return u;
+    };
     for(const item &it : items)
     {
         try
@@ -831,6 +872,93 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                         if(e.size() == before) it.fail("no beam element '" + n + "<k>'");
                     }
                 m.add_load(std::make_unique<pipe_check>(e, it.need("D"), it.need("t"), it.need("E"), it.word(1)));
+            }
+            else if(it.t[0]=="ship_side")
+            {
+                const int b = m.find_body(it.word("ship"));
+                if(b < 0) it.fail("unknown body '" + it.word("ship") + "'");
+                const std::string cn = it.word("collar");
+                std::vector<pen_ship::element> e;
+                for(const std::string &n : {cn, cn + ".outer"})
+                {
+                    if(!rings.count(n)) continue;
+                    const ring_t &r = rings[n];
+                    for(size_t k=0; k<r.body.size(); ++k)
+                    {
+                        pen_ship::element q;
+                        q.a = r.body[k];
+                        q.b = r.body[(k + 1)%r.body.size()];
+                        q.D = it.need("D");
+                        e.push_back(q);
+                    }
+                }
+                if(e.empty()) it.fail("unknown collar '" + cn + "'");
+                pen_ship_props p;
+                p.k = it.get("stiffness", p.k);
+                p.c = it.get("damping", p.c);
+                p.mu = it.get("friction", p.mu);
+                if(it.has("size")) {const int i = it.find("size"); p.length = it.num(i+1); p.height = it.num(i+2);}
+                m.add_load(std::make_unique<pen_ship>(m, e, b, it.need_vec("at"), it.need_vec("normal"), p, it.word(1)));
+            }
+            else if(it.t[0]=="feeding")
+            {
+                int part;
+                const net_system *s = net_of(it, it.word("net"), part);
+                feeder_props p;
+                p.rate = it.need("rate");
+                p.sink = it.need("sink");
+                p.t0 = it.get("from", p.t0);
+                p.t1 = it.get("until", p.t1);
+                if(it.has("at")) {const int i = it.find("at"); p.x = it.num(i+1); p.y = it.num(i+2);}
+                if(it.has("ring")) {const int i = it.find("ring"); p.R0 = it.num(i+1); p.R1 = it.num(i+2);}
+                if(it.has("fish")) {const int i = it.find("fish"); p.z1 = it.num(i+1); p.z2 = it.num(i+2);}
+                p.tau = it.need("tau");
+                p.D = it.get("diffusivity", p.D);
+                p.parcels = (int)it.get("parcels", p.parcels);
+                p.seed = (unsigned)it.get("seed", p.seed);
+                m.add_load(std::make_unique<feeder>(*s, part, p, ctx.kin, free_flow, it.word(1)));
+            }
+            else if(it.t[0]=="rov")
+            {
+                const int b = m.find_body(it.word("body"));
+                if(b < 0) it.fail("unknown body '" + it.word("body") + "'");
+                rov_props p;
+                p.rho = ctx.rho;
+                p.g = ctx.g;
+                p.V = it.need("volume");
+                p.zb = it.get("zb", p.zb);
+                p.CdA = it.need_vec("CdA");
+                p.ma = it.need_vec("added");
+                p.K = it.vec("turning", Vec3::Zero());
+                p.ia = it.vec("added_inertia", Vec3::Zero());
+                const int i = it.find("thrust");
+                if(i < 0) it.fail("'thrust <surge> <sway> <heave> <yaw>' is required");
+                for(int k=0; k<4; ++k) p.T[k] = it.num(i+1+k);
+                p.tau = it.get("lag", p.tau);
+                p.wn = it.get("wn", p.wn);
+                p.zeta = it.get("zeta", p.zeta);
+                p.ff = it.get("ff", p.ff);
+                auto v = std::make_unique<rov>(m, b, p, ctx.kin, free_flow, it.word(1));
+                std::vector<rov::waypoint> way;
+                for(int k=it.find("way"); k>=0; k=it.find("way", k+1)) way.push_back({it.num(k+1), it.vec(k+2), it.num(k+5)*M_PI/180.0});
+                for(size_t k=1; k<way.size(); ++k) if(!(way[k].t > way[k-1].t)) it.fail("way: the times must increase");
+                v->set_way(way);
+                if(it.has("inspect"))
+                {
+                    rov::inspection q;
+                    q.net = net_of(it, it.word("inspect"), q.part);
+                    q.distance = it.get("distance", q.distance);
+                    if(it.has("depths")) {const int k = it.find("depths"); q.z1 = it.num(k+1); q.z2 = it.num(k+2); q.step = it.num(k+3);}
+                    q.speed = it.get("speed", q.speed);
+                    q.t0 = it.get("from", 0.0);
+                    q.outside = it.has("outside");
+                    const Vec3 x = m.body(b).x;
+                    Vec3 o = Vec3::Zero();
+                    for(int n : q.net->part_top(q.part)) o += q.net->node_start(n)/(double)q.net->part_top(q.part).size();
+                    q.start = std::atan2(x(1) - o(1), x(0) - o(0));
+                    v->set_inspection(q);
+                }
+                m.add_load(std::move(v));
             }
         }
         catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
