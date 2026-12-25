@@ -489,11 +489,11 @@ private:
     bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
     int plagit=0;           // the iterations of the solve of the first stage
     int plagwait=0;         // steps without the lag after a solve that needed more iterations with it
-    // the launches of the step in the queue of the REEFMG devices, no wait before a solve (REEF3D_NHFLOW_DEVICE_ONEQUEUE=1).
+    // the launches of the step in the queue of the REEFMG devices, no wait before a solve (REEF3D_NHFLOW_DEVICE_ONEQUEUE=0: not).
     // Only where the REEFMG device binds the buffer of B itself (reefmg_device::use_buffer): with a second buffer around the
     // same memory Metal does not order the launches of the two, and the solve read rows not yet written (validation 52)
     bool qshare=false;
-    static bool one_queue();    // REEF3D_NHFLOW_DEVICE_ONEQUEUE
+    static bool one_queue();    // on (REEF3D_NHFLOW_DEVICE_ONEQUEUE=0: not)
     static bool early();        // the launches of a predictor stage committed at its end (REEF3D_NHFLOW_DEVICE_EARLY=0: not)
     void before_solve();    // the launches so far on their way before a REEFMG solve
     bool anydry=true;       // a dry column at the end of the step before (reduce)

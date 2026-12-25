@@ -2388,7 +2388,7 @@ void nhflow_device::ghosts(const int *g, const int *a, int m)
 
 bool nhflow_device::one_queue()
 {
-    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr && atoi(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE"))!=0;
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE"))!=0;
     return on;
 }
 
