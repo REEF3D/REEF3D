@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_2d_break_a352_5_steep_shore",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "np": 1,
+ "steps": 600,
+ "same_as": "fnpf_2d_break_a352_5_steep_shore",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_2d_break_a352_5_steep_shore on the reference device in single precision (N 60 2), with the coastline viscosity A 358 1; same_as the CPU run.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "FNPF device: A 358 1 on a 2D grid"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_coast_visc_film",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_coast_visc_film",
+ "same_as_rtol": 1e-06,
+ "description": "fnpf_3d_coast_visc_film on the reference device in double precision (N 60 3); same_as the CPU run within 1e-06.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "coast",
+  "wetdry",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "FNPF device coastline viscosity A 358 1 (N 60 3)"
+ ],
+ "architect": "Hans Bihs"
+}

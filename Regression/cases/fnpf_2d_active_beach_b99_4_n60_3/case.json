@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_active_beach_b99_4",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_2d_active_beach_b99_4",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-09,
+ "description": "fnpf_2d_active_beach_b99_4 on the reference device in double with the solves of the host (N 60 3): the active beach at x+ (the linear profile, B 99 4), its velocity on the host in every stage, its rows and ghost nodes on the device (patch FNPF_device/0046).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "waves",
+  "awa"
+ ],
+ "covers": [
+  "FNPF device: the active beach, the linear profile, B 99 4"
+ ],
+ "architect": "Hans Bihs"
+}

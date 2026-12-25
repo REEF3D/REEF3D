@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_moored_box_bar_seabed",
+ "ctrl_set": {
+  "B 98": "4",
+  "B 99": "3"
+ },
+ "steps": 150,
+ "description": "the moored box of fnpf_3d_moored_box_bar_seabed between the inflow face with active absorption (B 98 4) and the active beach (B 99 3) instead of the relaxation zones: a wave tank. The CPU run of the device case.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "awa"
+ ],
+ "covers": [
+  "resolved bodies (X 10) with the faces of B 98 4 and B 99 3: Uin 0 in the psi solves"
+ ],
+ "architect": "Hans Bihs"
+}
