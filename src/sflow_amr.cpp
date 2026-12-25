@@ -3828,7 +3828,7 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!doprint)
     return;
 
-    // P 18: the grids in the LAGOON store; P 18 1: instead of the .vtr and .vtm files
+    // P 18: the grids in the LAGOON store; P 18 1: instead of the .vtr (curvilinear: .vts) and .vtm files
     bool stored = false;
     if(p->P18>0)
     stored = print_lagoon(p,b,pgc);
@@ -4053,6 +4053,13 @@ void sflow_amr::write_vtr0(lexer *p, fdm2D *b)
     }
     if(cv)
     {
+    out<<"</DataArray>\n<DataArray type=\"Int32\" Name=\"covered\" format=\"ascii\">\n";
+    for(int jj=0; jj<ny; ++jj)
+    {
+        for(int ii=0; ii<nx; ++ii)
+        out<<cover0(ii,jj)<<" ";
+        out<<"\n";
+    }
     out<<"</DataArray>\n</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
     for(int jj=0; jj<=ny; ++jj)
     for(int ii=0; ii<=nx; ++ii)
@@ -4119,7 +4126,14 @@ void sflow_amr::write_vtr(lexer *p, sflow_amr_patch &c, int id)
 
     if(cv)
     {
-    out<<"</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
+    out<<"<DataArray type=\"Int32\" Name=\"covered\" format=\"ascii\">\n";
+    for(int jj=EY; jj<EY+c.ny; ++jj)
+    {
+        for(int ii=EXT; ii<EXT+c.nx; ++ii)
+        out<<cover(&c,ii,jj)<<" ";
+        out<<"\n";
+    }
+    out<<"</DataArray>\n</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
     for(int jj=EY; jj<=EY+c.ny; ++jj)
     for(int ii=EXT; ii<=EXT+c.nx; ++ii)
     out<<setprecision(12)<<pp->XN2D[pp->nij(ii,jj)]<<" "<<pp->YN2D[pp->nij(ii,jj)]<<" 0\n";
@@ -4140,35 +4154,62 @@ void sflow_amr::write_vtr(lexer *p, sflow_amr_patch &c, int id)
     out.close();
 }
 
-// P 18: this rank's grids as its .vtr files have them (the fields of write_vtr0 and
+// curvilinear grid: which cells another grid shows (the cell field covered): 1 where a finer patch covers the cell, 2 in
+// the ring of block 0 of a multi-block grid (its cells the blocks 1.. have), 0 the leaf cells, as mass() counts them
+int sflow_amr::cover0(int ii, int jj)
+{
+    if(nblk>0 && nring[lij(p0,ii,jj)]==1)
+    return 2;
+    return (maxlev>=1 && covered(1,2*(ii+O0i),ychild(jj+O0j))) ? 1 : 0;
+}
+
+int sflow_amr::cover(reefamr_patch *q, int ii, int jj)
+{
+    const int I = ii-EXT+q->I0, J = jj-EY+q->J0;
+    return (q->lev<maxlev && covered(q->lev+1,2*I,ychild(J))) ? 1 : 0;
+}
+
+// P 18: this rank's grids as its .vtr (curvilinear: .vts) files have them (the fields of write_vtr0 and
 // write_vtr, wetdry as int32), gathered into the LAGOON store; true when the output is there
 bool sflow_amr::print_lagoon(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    // curvilinear grid: the LAGOON grids are rectilinear (x and y lines); the .vts files instead
-    if(p->geo_curv==1)
-    {
-        static bool told_curv = false;
-        if(p->mpirank==0 && !told_curv)
-        cout<<"LAGOON: P 18 not yet for curvilinear grids (G 50), the .vts files are written"<<endl;
-        told_curv = true;
-        return false;
-    }
+    // curvilinear grid (G 50; with blocks: G 50 1, DIVEMesh R 20 1): the x and y of every node, and which cells another
+    // grid shows (covered: cover0, cover)
+    const bool cv = (p->geo_curv==1);
 
     static lagoon_amr_output *writer = nullptr;
     if(writer==nullptr)
-    writer = new lagoon_amr_output("SFLOW", {{"eta",false}, {"elevation",false}, {"WL",false}, {"u",false}, {"v",false},
-                                             {"bed",false}, {"press",false}, {"w",false}, {"wetdry",true}});
+    {
+        vector<lagoon_amr::field> fields = {{"eta",false}, {"elevation",false}, {"WL",false}, {"u",false}, {"v",false},
+                                            {"bed",false}, {"press",false}, {"w",false}, {"wetdry",true}};
+        if(cv)
+        fields.push_back({"covered",true});
+        writer = new lagoon_amr_output("SFLOW",fields);
+    }
 
     const int m = marge;
     vector<lagoon_amr::grid> grids;
-    auto take = [&](lexer *q, fdm2D *f, int i0, int j0, int nx, int ny, int level)
+    auto take = [&](lexer *q, fdm2D *f, int i0, int j0, int nx, int ny, int level, auto hidden)
     {
         lagoon_amr::grid g;
         g.level = level;
         g.nx = nx;
         g.ny = ny;
-        for(int ii=i0; ii<=i0+nx; ++ii) g.x.push_back(q->XN[ii+m]);
-        for(int jj=j0; jj<=j0+ny; ++jj) g.y.push_back(q->YN[jj+m]);
+        g.curvilinear = cv;
+        if(cv)
+        {
+            for(int jj=j0; jj<=j0+ny; ++jj)
+            for(int ii=i0; ii<=i0+nx; ++ii)
+            {
+                g.x.push_back(q->XN2D[q->nij(ii,jj)]);
+                g.y.push_back(q->YN2D[q->nij(ii,jj)]);
+            }
+        }
+        else
+        {
+            for(int ii=i0; ii<=i0+nx; ++ii) g.x.push_back(q->XN[ii+m]);
+            for(int jj=j0; jj<=j0+ny; ++jj) g.y.push_back(q->YN[jj+m]);
+        }
         auto field = [&](slice &s, double shift)
         {
             for(int jj=j0; jj<j0+ny; ++jj)
@@ -4186,11 +4227,18 @@ bool sflow_amr::print_lagoon(lexer *p, fdm2D *b, ghostcell *pgc)
         for(int jj=j0; jj<j0+ny; ++jj)
         for(int ii=i0; ii<i0+nx; ++ii)
         g.values.push_back(double(q->wet[lij(q,ii,jj)]));
+        if(cv)
+        for(int jj=j0; jj<j0+ny; ++jj)
+        for(int ii=i0; ii<i0+nx; ++ii)
+        g.values.push_back(double(hidden(ii,jj)));
         grids.push_back(std::move(g));
     };
-    take(p,b,0,0,p->knox,p->knoy,0);
+    take(p,b,0,0,p->knox,p->knoy,0,[&](int ii, int jj) { return cover0(ii,jj); });
     for(int n=0; n<(int)P.size(); ++n)
-    take(SP(n)->pp,SP(n)->b,EXT,EY,SP(n)->nx,SP(n)->ny,SP(n)->lev);
+    {
+        reefamr_patch *q = P[n];
+        take(SP(n)->pp,SP(n)->b,EXT,EY,SP(n)->nx,SP(n)->ny,SP(n)->lev,[&](int ii, int jj) { return cover(q,ii,jj); });
+    }
 
     return writer->write(p,pgc,grids,printcount_amr);
 }

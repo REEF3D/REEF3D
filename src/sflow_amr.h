@@ -663,6 +663,8 @@ private:
     void write_vtr(lexer*, sflow_amr_patch&, int);
     void write_vtr0(lexer*, fdm2D*);
     bool print_lagoon(lexer*, fdm2D*, ghostcell*);
+    int cover0(int ii, int jj);                 // curvilinear: 0 a leaf cell, 1 under a patch, 2 in the ring of block 0
+    int cover(reefamr_patch *q, int ii, int jj);
     void gauges(lexer*, fdm2D*, ghostcell*);
     void locate_gauges(lexer*);
     bool find_cell(lexer*, int, int, int, int, double, double, int&, int&);     // the cell of a point in a grid
