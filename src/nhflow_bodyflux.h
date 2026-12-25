@@ -49,6 +49,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"increment.h"
+#include"nhflow_drywall.h"
 
 namespace nhflow_bodyflux
 {
@@ -69,6 +70,10 @@ namespace nhflow_bodyflux
         if(d->FBNEAR[IJ]==0 && d->FBNEAR[Ip1J]==0)
         return 0.0;
         
+        // no flux through the face to a dry column that is a wall (A 541, nhflow_drywall.h)
+        if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,Ip1J))
+        return 0.0;
+        
         const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
         const double dUi  = (dxc*d->MRCX[IJK]   + dxs*d->MRCX[Im1JK])/(dxc+dxs);
         const double dUi1 = (dxn*d->MRCX[Ip1JK] + dxc*d->MRCX[IJK])/(dxn+dxc);
@@ -81,6 +86,9 @@ namespace nhflow_bodyflux
         const int marge = increment::marge;
         
         if(d->FBNEAR[IJ]==0 && d->FBNEAR[IJp1]==0)
+        return 0.0;
+        
+        if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,IJp1))
         return 0.0;
         
         const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
