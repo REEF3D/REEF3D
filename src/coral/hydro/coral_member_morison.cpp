@@ -187,7 +187,10 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
                 const double zb = c_.seabed;
                 if(zb==zb && pf(2) <= zb + 1.0e-3*std::max(c_.D, 1.0))
                     continue;
-                if(pf(2) >= 0.0)
+                // an end at the still water level (a pile whose loads stop there, its structure going on above) has no
+                // face in the water: the same band as at the seabed, also for the waves' dynamic pressure, which is
+                // largest there
+                if(pf(2) >= -1.0e-3*std::max(c_.D, 1.0))
                     continue;
                 double pr = -rho_*g_*pf(2);
                 if(c_.Cp_end != 0.0 && waves_)
