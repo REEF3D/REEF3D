@@ -520,6 +520,8 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     fsent[c] = false;
     const bool pg = pgdev[c];
     pgdev[c] = false;
+    const double gc = gacc[c];
+    gacc[c] = 0.0;
 
     if(failed || g==nullptr)
     return false;
@@ -588,6 +590,7 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     }
     H.first=(D!=nullptr) ? 1 : 0;
     H.dtu=dt;
+    H.gacc=gc;
 
     // no wait here: the first sweep of the solve follows on the same device, and its wait for the
     // device and the sum over the ranks see a failure of this kernel too

@@ -94,6 +94,8 @@ Architect: Hans Bihs
 //                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank; pgr 1:
 //                 with the pressure gradient, the density of the face from an array of the host,
 //                 pgr 2: from the level set in the kernel (cfk_pfr: density_f::roface)
+//                 gacc: an acceleration that is the same in every cell (gravity, W 29), added to F in the
+//                 kernel where the host left it out of F
 //
 //  The projection (pjm_corr with poisson_pcorr, pjm_corr_device.h). These two take the fixed block of
 //  bytes of the device (cfd_device::fixed) as B: level 0 of the REEFMG device hierarchy of the solve at its
@@ -185,6 +187,7 @@ struct cfk_par
     sfr rdt;
     int pgr, aPG, aPGR;
     int rP, rD, rF, rU, rA, rsk, rsi, rhh;
+    sfr gacc;
 };
 
 struct cfk_pair
@@ -928,7 +931,7 @@ CFK_INL void cfk_mpred(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     return;
     }
 
-    sfr f = F[P.aF + q];
+    sfr f = F[P.aF + q] + P.gacc;
 
     if(P.pgr>0)
     {
@@ -1229,6 +1232,7 @@ struct cfd_host_par
     double rdt=0.0;
     int pgr=0, aPG=0, aPGR=0;
     int rP=0, rD=0, rF=0, rU=0, rA=0, rsk=0, rsi=0, rhh=0;
+    double gacc=0.0;
     double hdt=0.0, vn56=0.0;
     double psirho=0.0, f45=0.0, w1=0.0, w3=0.0, pi=0.0, dtu=0.0, rmin=0.0;
 };
@@ -1259,7 +1263,7 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
     Q.aRK=H.aRK; Q.first=H.first; Q.ak=REAL(H.ak); Q.bk=REAL(H.bk);
     Q.aX0=H.aX0; Q.aXI=H.aXI; Q.aYO=H.aYO; Q.aVI=H.aVI; Q.aED=H.aED; Q.bM=H.bM;
     Q.aN0=H.aN0; Q.aN1=H.aN1; Q.aN2=H.aN2; Q.aP0=H.aP0; Q.aP1=H.aP1; Q.aP2=H.aP2;
-    Q.rdt=REAL(H.rdt); Q.dapp=H.dapp;
+    Q.rdt=REAL(H.rdt); Q.dapp=H.dapp; Q.gacc=REAL(H.gacc);
     Q.pgr=H.pgr; Q.aPG=H.aPG; Q.aPGR=H.aPGR;
     Q.rP=H.rP; Q.rD=H.rD; Q.rF=H.rF; Q.rU=H.rU; Q.rA=H.rA; Q.rsk=H.rsk; Q.rsi=H.rsi; Q.rhh=H.rhh;
 }

@@ -107,6 +107,10 @@ public:
     // predict() then returns false the host adds the gradient itself. Not when a cell of the loop of
     // the component is none of the level set loop (its face density is not in the arrays).
     // REEF3D_CFD_DEVICE_PGRAD=0: the gradient of the host
+    // The acceleration that is the same in every cell (gravity and W 29) is left out of F of component c:
+    // the next predict() of c adds it in the kernel. If predict() returns false the caller adds it.
+    void gravity(int c, double g) {gacc[c] = g;}
+
     // phi: the level set of those face densities instead of the three arrays (rx, ry, rz not read): the kernel
     // works the density of a face out as density_f::roface does, and the host makes no face densities
     bool pgrad_send(lexer*, fdm*, ghostcell*, int c, const double *press, const double *rx, const double *ry, const double *rz,
@@ -153,6 +157,7 @@ private:
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
     bool pgdev[3] = {false,false,false};
+    double gacc[3] = {0.0,0.0,0.0};        // the constant acceleration the predictor kernel adds to F (gravity())
     bool pgon = true;
     int allhas[3] = {-1,-1,-1};
     std::vector<int> sf4;

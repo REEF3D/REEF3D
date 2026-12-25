@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"vrans_f.h"
 #include<cstdlib>
 #include"momentum_rk.h"
+#include<cstring>
 #include"lexer.h"
 #include"ckpt_registry.h"
 #include"fdm.h"
@@ -1306,7 +1307,19 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
 	sources(p,a,pgc,pvrans,c,uin);
     pgskip = false;
+
+    // gravity and W 29 in the predictor kernel too, where rhs() finds no other source: no loop over
+    // the cells for them (REEF3D_CFD_DEVICE_GRAVITY=0: the loop)
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+    gdev = (gd!=nullptr && gker);
+    gleft = false;
 	rhs(p,a,c);
+    gdev = false;
+    const bool gkernel = gleft;
+    const double gconst = (c==0) ? a->gi + p->W29_x : ((c==1) ? a->gj + p->W29_y : a->gk + p->W29_z);
+
+    if(gkernel)
+    dd->gravity(c,gconst);
     mom_lap(MT_RHS);
 
 	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
@@ -1350,6 +1363,12 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
                     if(c==1) ppress->vpgrad(p,a,a->eta,a->eta_n);
                     if(c==2) ppress->wpgrad(p,a,a->eta,a->eta_n);
                     if(pold) std::swap(a->phi.V,frk1->V);
+                }
+
+                // and with gravity and W 29, which the kernel was to add
+                if(gkernel)
+                {
+                MOMRK_LOOP(c, F(i,j,k) += gconst; )
                 }
 
                 gd->fetch(p,a,c+1);
@@ -1789,10 +1808,46 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 // the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
 // gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
 // gravity-wave limit of the time step takes its place)
+// every entry is 0 (either sign)
+static bool momrk_all_zero(const double *v, long nv)
+{
+    unsigned long long acc = 0;
+
+    for(long q=0; q<nv; ++q)
+    {
+    unsigned long long b;
+    memcpy(&b,v+q,sizeof(b));
+    acc |= b;
+    }
+
+    return (acc<<1)==0;
+}
+
 void momentum_rk::rhs(lexer *p, fdm *a, int c)
 {
 	n=0;
     const bool nog = (p->N54>0.0);
+
+    // N 60, the predictor on the device (gdev): with no source in rhsvec and no external force, what is
+    // added to F is gravity and W 29, the same in every cell. The kernel adds it (gleft), and the loop
+    // below, which would add it, take the largest acceleration and write the zeros again, is left out
+    if(gdev)
+    {
+        const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+        const double g = (c==0) ? a->gi : ((c==1) ? a->gj : a->gk);
+        const double w29 = (c==0) ? p->W29_x : ((c==1) ? p->W29_y : p->W29_z);
+        double &mx = (c==0) ? a->maxF : ((c==1) ? a->maxG : a->maxH);
+
+        // the entries of rhsvec the sources set to 0 before they wrote (NLOOP4), which hold those of the loop
+        const long nr = MIN(long(a->rhsvec.V.size()),long(p->sizeM4[1]));
+
+        if(p->sizeM4[0]==0 && momrk_all_zero(a->rhsvec.V.data(),nr) && momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax))
+        {
+            mx = MAX(nog ? fabs(0.0 + w29) : fabs(0.0 + g + w29),mx);
+            gleft = true;
+            return;
+        }
+    }
 
     if(c==0)
 	ULOOP

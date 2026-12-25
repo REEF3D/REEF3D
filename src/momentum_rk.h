@@ -248,6 +248,8 @@ private:
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
     bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
+    bool gdev = false;      // N 60: rhs() may leave gravity and W 29 to the predictor kernel (no sources in rhsvec, Fext)
+    bool gleft = false;     // rhs() left them out of F of this component
 
     // stage fields
     field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s
