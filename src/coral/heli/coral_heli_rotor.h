@@ -51,12 +51,19 @@ Architect: Hans Bihs
 //   thrust axis differs over the disc, w = w_0 + K_f x_f + K_l x_l (least squares, x_f forward, x_l to the left): a blade of a rotor
 //   that turns to the left (from above) flaps so that r dbeta/dt follows w, the disc tilts by K_l/W forward and -K_f/W to the left,
 //   a quarter of a turn after the gust; with it go the thrust and the hub moment. The fuselage has the wake at its cog.
+//
+// Blades (flap_I > 0, coral_heli_blades.h): instead of the disc each blade by itself, on its flap hinge, turning through the wind and the wake's
+//   eddies, with the dynamic inflow of Pitt and Peters. Then thrust, in-plane force and hub moment are those of the blades (with the pulses of
+//   the blades' passage), the disc's tilt is that of the blades, the power that of the blades' torque + 0.15 T k_G v_i; controls tilt the
+//   disc by the cyclic pitch; hub_k is that of the hinges, N/2 (e S W^2 + k). Ground effect, jet and pilot as with the disc. The torque
+//   is still balanced by the tail rotor, the rotor speed constant. Time step: at most a tenth of a turn, better 1/45 (0.005 s at 258 rpm).
 
 #ifndef CORAL_HELI_ROTOR_H_
 #define CORAL_HELI_ROTOR_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include"coral/heli/coral_heli_blades.h"
 #include"coral/wind/coral_air_wake.h"
 #include"coral/wind/coral_wind.h"
 #include<memory>
@@ -81,6 +88,9 @@ namespace coral
         double rho = 1.225;
         double tau_c = 0.1, tau_t = 0.1;        // lags of the collective, of the tilt and the tail rotor
         const air_wake *wake = nullptr;         // of the ship, a load of the same model
+        // blades, each by itself (flap_I > 0): hinge from the shaft, about it: inertia, first moment (< 0: uniform blade); mass (< 0: so); spring
+        double flap_e = 0.0, flap_I = 0.0, flap_S = -1.0, flap_m = -1.0, flap_k = 0.0;
+        double tau_s = 0.05;                    // lag of the swashplate, in place of tau_c and tau_t for the tilt
 
         bool deck = false;
         int deck_body = -1;
@@ -122,7 +132,13 @@ namespace coral
             Vec3 pj = Vec3::Zero();             // centre of the footprint
             double Fj = 0.0;                    // the jet's force, all of it
             Vec3 uw = Vec3::Zero();             // the wake's mean velocity over the disc
-            double tf = 0.0, tl = 0.0;          // the tilt of the disc by its differences, forward and to the left
+            double tf = 0.0, tl = 0.0;          // the tilt of the disc by its differences, forward and to the left; with blades: all of it
+            // with blades
+            Vec3 V = Vec3::Zero();              // of the hub in the air
+            Vec3 up = Vec3::Zero();             // the air that the deck pushes up
+            Vec3 F = Vec3::Zero(), M = Vec3::Zero();    // on the body at the hub
+            heli_blade_state b;
+            double alpha = 0.0;                 // largest angle of attack beyond half the radius
         };
         result state(const model&, double t) const;
         // steady thrust and induced velocity at a collective, or the collective of a thrust; at the present place
@@ -133,6 +149,7 @@ namespace coral
         const heli_controls &controls() const {return c_;}
         void set_controls(const heli_controls &c) {command = c_ = c;}
         const heli_rotor_settings &settings() const {return s_;}
+        const heli_blades *blades() const {return blades_.get();}
         double mass() const {return mass_;}
         double dT_dtheta() const;               // at a constant induced velocity
         double hub_height() const {return hub_h_;}      // above the cog, along the shaft
@@ -151,6 +168,10 @@ namespace coral
         // v_i after h from vi_ with the thrust that belongs to it; h < 0: steady
         void inflow(double theta, double Vn, double Vt, double G, double h, double &v, double &T, double &kG) const;
         void geometry(const model&, double t, result&, double &G0) const;
+        // blades: the hub's motion, the air at a point, the steady state (over a turn) at a collective, with the cyclic for no tilt
+        heli_hub hub(const model&, const result&, double G0) const;
+        heli_blades::air air_at(const model&, const result&) const;
+        double settle(const model&, double t, double theta, heli_blade_state&, double &tc, double &ts) const;    // the mean thrust
 
         std::string name_;
         heli_rotor_settings s_;
@@ -164,6 +185,10 @@ namespace coral
         heli_controls c_;
         double t_ = 0.0, vi_ = 0.0, Fj_ = 0.0, tau_j_ = 0.5;
         bool told_ = false;
+        // blades
+        std::shared_ptr<const heli_blades> blades_;
+        heli_blade_state b_;
+        double tc0_ = 0.0, ts0_ = 0.0;          // cyclic pitch found at the start
     };
 }
 

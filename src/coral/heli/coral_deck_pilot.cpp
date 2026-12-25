@@ -114,6 +114,21 @@ void deck_pilot::initialize(const model &m, double t0)
     psid_ = 0.0;
     const Vec3 f = b.R*fw_;
     psi_off_ = wrap(std::atan2(f(1), f(0)) - psi);
+    if(rotor_->blades())
+    {
+        // the bank and the pitch that hold the helicopter in this wind (the pull of the blades to one side, the drag): the pilot knows them
+        // from the start; tilt c of the disc against the moment, u of the fuselage so that no force is left
+        VecX q = VecX::Zero(m.ndof());
+        rotor_->eval(m, t0, q);
+        const Vec3 k = b.R*ax_, l = k.cross(f), F = q.segment<3>(6*heli_), M = b.R*q.segment<3>(6*heli_ + 3);
+        const double wh = p_.w_h;
+        const Vec3 c = k.cross(M)/(W*rotor_->hub_height() + s.hub_k);
+        trim_f_ = c.dot(f);
+        trim_l_ = c.dot(l);
+        Vec3 u = -c - F/W;
+        u(2) = 0.0;
+        ih_ = bound(u*m.gravity.norm()/(0.15*wh*wh*wh), 20.0);
+    }
     phase_ = 0;
     if(p_.T <= 0.0 && std::hypot(off0_(0), off0_(1)) < 1.0e-6 && std::fabs(off0_(2) - p_.hover) < 1.0e-6)
         phase_ = 1;
@@ -161,6 +176,13 @@ void deck_pilot::commit(const model &m, double t, double dt)
         const double step = (theta0_ - p_.flat)*dt/p_.dump;
         c.theta = std::max(p_.flat, c.theta - step);
         c.fwd = c.left = c.yaw = 0.0;
+        if(rotor_->blades() && theta0_ > p_.flat)
+        {
+            // the pull to one side goes with the thrust, and so the trim of the stick against it
+            const double w = std::clamp((c.theta - p_.flat)/(theta0_ - p_.flat), 0.0, 1.0);
+            c.fwd = w*trim_f_;
+            c.left = w*trim_l_;
+        }
         if(!told_)
         {
             if(std::fabs(hd) > 0.05 || N < 0.7*mg) t_rest_ = t;
@@ -222,8 +244,14 @@ void deck_pilot::commit(const model &m, double t, double dt)
     const double wa = 2.5, stiff = mg*rotor_->hub_height() + s.hub_k;
     const Vec3 al = wa*wa*(u - Vec3(k(0), k(1), 0.0)) - 1.6*wa*Vec3(kd(0), kd(1), 0.0);
     const Vec3 fb = b.R.transpose()*fg, lb = b.R.transpose()*lg;
-    c.fwd = std::clamp(lb.dot(b.inertia*lb)*al.dot(fg)/stiff, -0.14, 0.14);
-    c.left = std::clamp(fb.dot(b.inertia*fb)*al.dot(lg)/stiff, -0.14, 0.14);
+    const double cf = lb.dot(b.inertia*lb)*al.dot(fg)/stiff, cl = fb.dot(b.inertia*fb)*al.dot(lg)/stiff;
+    c.fwd = std::clamp(trim_f_ + cf, -0.14, 0.14);
+    c.left = std::clamp(trim_l_ + cl, -0.14, 0.14);
+    if(rotor_->blades())
+    {
+        trim_f_ = std::clamp(trim_f_ + cf*dt/5.0, -0.1, 0.1);
+        trim_l_ = std::clamp(trim_l_ + cl*dt/5.0, -0.1, 0.1);
+    }
 
     // heading
     const double ep = wrap(psi_ + psi_off_ - std::atan2(fg(1), fg(0)));
@@ -252,6 +280,7 @@ void deck_pilot::save_state(std::vector<double> &v) const
     for(double q : {theta0_, gain_, psi_off_, zm_, zr_, vr_, iz_, psi_, psid_, t_bad_, t_touch_, v_touch_, N_max_, t_rest_}) o.d(q);
     for(const Vec3 *q : {&off0_, &xr_, &ur_, &ih_}) for(int i=0; i<3; ++i) o.d((*q)(i));
     o.b(told_);
+    if(rotor_->blades()) {o.d(trim_f_); o.d(trim_l_);}
 }
 
 bool deck_pilot::load_state(const std::vector<double> &v, size_t &k)
@@ -261,6 +290,7 @@ bool deck_pilot::load_state(const std::vector<double> &v, size_t &k)
     for(double *q : {&theta0_, &gain_, &psi_off_, &zm_, &zr_, &vr_, &iz_, &psi_, &psid_, &t_bad_, &t_touch_, &v_touch_, &N_max_, &t_rest_}) in.d(*q);
     for(Vec3 *q : {&off0_, &xr_, &ur_, &ih_}) for(int i=0; i<3; ++i) in.d((*q)(i));
     in.b(told_);
+    if(rotor_->blades()) {in.d(trim_f_); in.d(trim_l_);}
     k = in.k;
     return in.ok;
 }

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 //   heli_rotor <name> body <b> hub <x y z> R <R> blades <n> chord <c> rpm <rpm> [twist <deg>] [axis <x y z>] [forward <x y z>]
 //        [mass <kg>] [lift_slope <5.73>] [cd0 <0.01>] [tip_loss <0.97>] [hub_k <N m/rad>] [fe <m^2>]
 //        [deck <body> <x y z> size <L> <W> [normal <x y z>] [along <x y z>]] [wake <air_wake>]
+//        [flap_hinge <m> flap_inertia <kg m^2> [flap_moment <kg m>] [blade_mass <kg>] [flap_spring <N m/rad>]]
 //        (the main rotor of a helicopter, body b, close above a deck: thrust by the blade element theory with a dynamic induced
 //        velocity, the ground effect of a deck that moves and ends, and the jet of the rotor as a load on the body of the deck;
 //        twist: over the radius, negative: washout; axis 0 0 1: the shaft; forward 1 0 0; mass: all-up mass that the thrust
@@ -32,7 +33,11 @@ Architect: Hans Bihs
 //        channels <name>_T _vi _kG (factor of the induced velocity through the disc) _P _theta _fwd _left [deg], with a deck _z (hub
 //        above it) _over_deck (part of the disc) _jet (force of the jet on the deck) _on_deck (part of the jet) _jet_x _jet_y (centre
 //        of that force from the deck's centre) _outwash (largest mean velocity along the deck), with a wake _wake_ahead _wake_left _wake_up (its
-//        mean over the disc [m/s]) _wake_tilt_fwd _wake_tilt_left [deg]; coral/heli/coral_heli_rotor.h)
+//        mean over the disc [m/s]) _wake_tilt_fwd _wake_tilt_left [deg]; coral/heli/coral_heli_rotor.h;
+//        flap_hinge, its distance from the shaft, and flap_inertia, about it: each blade by itself, flapping, through the wind and the wake; first
+//        moment about the hinge and mass, default a uniform blade; hub_k then comes from them; channels _coning _disc_fwd _disc_left
+//        (tilt of the tip-path plane) _blade1 (flap angle of the first blade) [deg] _M_right _M_down (hub moment, to the right side down
+//        and nose down) _alpha (largest angle of attack beyond half the radius [deg]); coral/heli/coral_heli_blades.h)
 //   air_wake <name> body <ship> file <file> at <x y z> [along <x y z>] [up <x y z>] U <m/s> [start <s>] [taper <m>]
 //        (the difference between the wind around the ship and the undisturbed wind, from a resolved flow, carried along by the
 //        ship; at: the zero point of the file's grid, along (1 0 0), up (0 0 1): its directions; U: the wind speed at the height that

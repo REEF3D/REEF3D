@@ -28,12 +28,13 @@ Architect: Hans Bihs
 //               the spot below their limits for a time without a break (a pilot waits for the lull; he does not know the future)
 //   2 descent   at the sink speed
 //   3 deck      the wheels carry 5 % of the weight: the collective goes down to flat pitch within 'dump' seconds, the cyclic and the
-//               tail rotor to neutral; from here on only the wheels hold the helicopter (and a winch, structure/coral_winch.h)
+//               tail rotor to neutral (with blades the trim goes with the collective); from here on only the wheels hold the helicopter (and a winch, structure/coral_winch.h)
 // The pilot flies on the mean deck, not on its heave: the height counts from the height of the spot through a low-pass of
 //   10 s, the position and the heading from the spot and the deck through critically damped filters of 0.5 rad/s.
 // Loops: height by the collective (w_z), position by the attitude (w_h, tilt up to 0.15 rad), attitude by the tilt of the
 //   tip-path plane (2.5 rad/s, up to 0.14 rad), heading by the tail rotor (1 rad/s); integrals trim out the wind and, slowly, the
-//   ground effect: the cushion is felt.
+//   ground effect: the cushion is felt. A rotor with blades pulls to one side and tips in the wind: the pilot holds that with a bank and a
+//   trim of the stick, known at the start, that follows with 5 s.
 // wheels: the contacts of the wheels with the deck (structure/coral_contact.h).
 // What came out is printed (touch-down: time, speed of the foot towards the deck, place, roll and pitch; largest wheel load).
 
@@ -100,6 +101,7 @@ namespace coral
         double zm_ = 0.0, zr_ = 0.0, vr_ = 0.0, iz_ = 0.0;      // mean height of the spot, reference height above it and its rate
         Vec3 xr_ = Vec3::Zero(), ur_ = Vec3::Zero(), ih_ = Vec3::Zero();
         double psi_ = 0.0, psid_ = 0.0;
+        double trim_f_ = 0.0, trim_l_ = 0.0;        // rotor with blades: the tilt against its steady moments
         double t_bad_ = -1.0e30, t_touch_ = -1.0, v_touch_ = 0.0, N_max_ = 0.0, t_rest_ = -1.0;
         bool told_ = false;
     };

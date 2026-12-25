@@ -78,6 +78,16 @@ namespace
         s.hub_k = it.get("hub_k", 0.0);
         s.fe = it.get("fe", 0.0);
         s.rho = rho_air;
+        if(it.has("flap_hinge") || it.has("flap_inertia"))
+        {
+            s.flap_e = it.need("flap_hinge");
+            s.flap_I = it.need("flap_inertia");
+            if(!(s.flap_I > 0.0)) it.fail("flap_inertia must be positive");
+            s.flap_S = it.get("flap_moment", -1.0);
+            s.flap_m = it.get("blade_mass", -1.0);
+            s.flap_k = it.get("flap_spring", 0.0);
+            if(it.has("hub_k")) it.fail("hub_k comes from the flap hinges, leave it out");
+        }
         const int i = it.find("deck");
         if(i >= 0)
         {

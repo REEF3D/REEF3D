@@ -976,6 +976,7 @@
           <File Name="coral/aqua/coral_net_shield.h"/>
           <File Name="coral/aqua/coral_screen.h"/>
           <File Name="coral/heli/coral_deck_pilot.h"/>
+          <File Name="coral/heli/coral_heli_blades.h"/>
           <File Name="coral/heli/coral_heli_rotor.h"/>
           <File Name="coral/heli/coral_oleo.h"/>
           <File Name="coral/aero/coral_lifting.h"/>
@@ -2831,6 +2832,7 @@
           <File Name="coral/aqua/coral_net_wall.cpp"/>
           <File Name="coral/aqua/coral_screen.cpp"/>
           <File Name="coral/heli/coral_deck_pilot.cpp"/>
+          <File Name="coral/heli/coral_heli_blades.cpp"/>
           <File Name="coral/heli/coral_heli_rotor.cpp"/>
           <File Name="coral/heli/coral_oleo.cpp"/>
           <File Name="coral/aero/coral_lifting.cpp"/>

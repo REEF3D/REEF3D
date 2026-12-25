@@ -7,6 +7,9 @@
 //   oleo at its extension stop
 //   air wake: interpolation, file, carried by the ship; the same inflow over the whole disc against a wind; an inflow that differs over
 //   the disc against a blade that flaps, integrated on its own
+//   blades: force and moment on a hub in any motion against the change of the momentum of the blades (no air); hover against the disc; the tilt
+//   that the pilot asks for and its hub moment; an upwash that differs over the disc; the sideways flapping of a rotor in a wind tunnel (Harris
+//   1972: 3.4 deg at an advance ratio of 0.08, 0.4 deg with a uniform inflow); step size; landing and restart
 //   landing: the pilot on a heaving deck; the ship carries the weight before, during and after the touch-down; restart
 // Build and run (from Regression/unit): ./coral_tests.sh, or this file against the CORAL objects
 // Architect: Hans Bihs
@@ -320,9 +323,19 @@ static std::string landing(double amp, double period, const std::string &pilot, 
     return s.str();
 }
 
-static void test_landing()
+static void test_landing(bool blades=false)
 {
-    std::cout<<"a landing on a deck that heaves 1 m in 9 s"<<std::endl;
+    std::cout<<"a landing on a deck that heaves 1 m in 9 s"<<(blades ? ", rotor with blades" : "")<<std::endl;
+    auto landing = [blades](double a, double T, const std::string &how)
+    {
+        std::string s = ::landing(a, T, how);
+        if(blades)
+        {
+            const size_t i = s.find("hub_k"), j = s.find(' ', i + 6);
+            s.replace(i, j - i, "flap_hinge 0.381 flap_inertia 2050 flap_moment 386 blade_mass 116");
+        }
+        return s;
+    };
     const double W = 9900.0*9.81;
     coral_case c;
     read(c, landing(1.0, 9.0, "hover 5 sink 1 go 15 flat_pitch -2"));
@@ -488,6 +501,163 @@ static void test_wake()
     std::remove(file.c_str());
 }
 
+static heli_blade_settings blade_data()
+{
+    heli_blade_settings s;
+    s.N = 4; s.R = 8.18; s.chord = 0.527; s.omega = 258.0*M_PI/30.0; s.twist = -16.0*M_PI/180.0;
+    s.e = 0.381; s.I = 2050.0; s.S = 386.0; s.m = 116.0;
+    return s;
+}
+
+static void test_blades()
+{
+    std::cout<<"blades"<<std::endl;
+    const double deg = M_PI/180.0;
+    const heli_blades::air still = [](const Vec3&, double) {return Vec3(0.0, 0.0, 0.0);};
+    // without air, a hub in any motion: force and moment against the momentum of the blades, by differences in time
+    {
+        heli_blade_settings s = blade_data();
+        s.rho = 1.0e-12; s.k = 3.0e4;
+        const heli_blades b(s);
+        const Vec3 g(0.0, 0.0, -9.81);
+        const Vec3 wb(0.3, -0.5, 0.2), ab(0.4, 0.7, -0.3);              // body frame: w = wb + ab t
+        auto rot = [&](double t) {const Vec3 q = wb*t + 0.5*ab*t*t; return Mat3(Eigen::AngleAxisd(q.norm(), q.normalized()).toRotationMatrix());};
+        // near t = 0.4 with the turning measured there, from differences of the rotation itself
+        const double t0 = 0.4, h = 1.0e-4;
+        auto pos = [&](double t) {return Vec3(1.0*std::sin(2.0*t), 0.7*std::cos(3.0*t), 2.0*t*t);};
+        auto spin = [&](double t) {const Mat3 W = (rot(t + h) - rot(t - h))/(2.0*h)*rot(t).transpose(); return Vec3(W(2,1), W(0,2), W(1,0));};
+        auto hub = [&](double t)
+        {
+            heli_hub k;
+            k.p = pos(t); k.v = (pos(t + h) - pos(t - h))/(2.0*h); k.a = (pos(t + h) - 2.0*pos(t) + pos(t - h))/(h*h);
+            k.w = spin(t); k.wd = (spin(t + h) - spin(t - h))/(2.0*h); k.g = g;
+            const Mat3 R = rot(t);
+            k.f = R.col(0); k.l = R.col(1); k.n = R.col(2);
+            return k;
+        };
+        heli_blade_state q;
+        q.t = t0; q.psi = 0.7;
+        for(int j=0; j<4; ++j) {q.b[j] = 0.05*(j + 1)*(j%2 ? 1 : -1); q.bd[j] = 1.0 - 0.6*j;}
+        const heli_blade_loads L = b.loads(q, hub(t0), 0.0, 0.0, 0.0, still);
+        // the blades as two masses each with the same m, S, I about the hinge
+        const double l = s.I/s.S, m1 = s.S/l;
+        const double d = 1.0e-4;
+        heli_blade_state q1 = b.advance(q, t0 + 1.0e-3*d, hub(t0), 0.0, 0.0, 0.0, still), q0 = q;
+        // backwards: the flap angles from the acceleration
+        for(int j=0; j<4; ++j)
+        {
+            const double dd = (q1.bd[j] - q.bd[j])/(1.0e-3*d);
+            q0.b[j] = q.b[j] - d*q.bd[j] + 0.5*d*d*dd;
+            q1.b[j] = q.b[j] + d*q.bd[j] + 0.5*d*d*dd;
+        }
+        q1.t = t0 + d; q0.t = t0 - d; q0.psi = q.psi - s.omega*d; q1.psi = q.psi + s.omega*d;
+        auto place = [&](const heli_blade_state &x, int j, double r)
+        {
+            const Mat3 R = rot(x.t);
+            const double p = x.psi + 0.5*M_PI*j;
+            const Vec3 er = R*Vec3(std::cos(p), std::sin(p), 0.0);
+            return Vec3(pos(x.t) + s.e*er + r*(std::cos(x.b[j])*er + std::sin(x.b[j])*R.col(2)));
+        };
+        Vec3 F = Vec3::Zero(), M = Vec3::Zero();
+        const Vec3 a = hub(t0).a;
+        for(int j=0; j<4; ++j)
+            for(int i=0; i<2; ++i)
+            {
+                const double r = i ? l : 0.0, mm = i ? m1 : s.m - m1;
+                const Vec3 ap = (place(q1, j, r) - 2.0*place(q, j, r) + place(q0, j, r))/(d*d);
+                F -= mm*(ap - a);
+                M -= mm*(place(q, j, r) - pos(t0)).cross(ap - g);
+            }
+        const Vec3 n = rot(t0).col(2);
+        M -= M.dot(n)*n;
+        check((L.F - F).norm() < 1e-3*F.norm() && (L.M - M).norm() < 1e-3*M.norm(),
+              fmt("no air, the hub in any motion: force %.0f N within %.1e, moment %.0f N m within %.1e of the change of momentum", F.norm(), (L.F - F).norm()/F.norm(), M.norm(), (L.M - M).norm()/M.norm()));
+    }
+    // hover: against the disc
+    model m; held(m, 100.0);
+    heli_rotor_settings s = ten_tonnes(100.0, -1.0);
+    heli_rotor disc(m, s, nullptr);
+    disc.initialize(m, 0.0);
+    s.flap_e = 0.381; s.flap_I = 2050.0; s.flap_S = 386.0; s.flap_m = 116.0;
+    heli_rotor r(m, s, nullptr);
+    r.initialize(m, 0.0);
+    const auto q = r.state(m, 0.0), p = disc.state(m, 0.0);
+    check(std::fabs(q.T/p.T - 1.0) < 1e-5 && std::fabs(q.vi/p.vi - 1.0) < 1e-3 && std::fabs(q.P/p.P - 1.0) < 0.01 && std::fabs(r.controls().theta - disc.controls().theta) < 0.2*deg,
+          fmt("hover: induced velocity %.2f m/s (disc %.2f), power %.0f kW (disc %.0f)", q.vi, p.vi, q.P/1e3, p.P/1e3));
+    double co, a, b;
+    r.blades()->disc(q.b, co, a, b);
+    // coning: thrust at 0.75 R or so against the centrifugal force
+    const double Om = s.omega, est = (9900.0*9.81/4.0*(0.73*8.18 - 0.381) - 386.0*9.81)/(2050.0*Om*Om*std::pow(r.blades()->flap_frequency(), 2));
+    check(std::fabs(co/est - 1.0) < 0.05, fmt("coning %.2f deg, by hand %.2f; flap frequency %.4f per turn", co/deg, est/deg, r.blades()->flap_frequency()));
+    // the pilot asks for 3 deg forward, 1 to the left
+    heli_controls c = r.controls();
+    c.fwd = 3.0*deg; c.left = 1.0*deg;
+    r.command = c;
+    double t = 0.0;
+    for(int i=0; i<600; ++i) {t += 0.005; r.commit(m, t, 0.005);}
+    const auto u = r.state(m, t);
+    const double K = r.blades()->hub_stiffness();
+    check(std::hypot(u.tf - c.fwd, u.tl - c.left) < 0.03*3.0*deg, fmt("tilt asked for 3 and 1 deg: %.2f and %.2f", u.tf/deg, u.tl/deg));
+    check(std::fabs(u.M(1)/(K*u.tf) - 1.0) < 0.15 && std::fabs(u.F(0)/(u.T*u.tf) - 1.0) < 0.05,
+          fmt("its hub moment %.0f N m (stiffness of the hinges %.0f), pull forward %.0f N (thrust times tilt %.0f)", u.M(1), K*u.tf, u.F(0), u.T*u.tf));
+    // hinges at the shaft: an upwash with a slope over the disc tilts it by slope over rotor speed
+    {
+        heli_blade_settings bs = blade_data();
+        bs.e = 0.0;
+        const heli_blades bl(bs);
+        heli_hub k;
+        k.g = Vec3(0, 0, -9.81);
+        const heli_blades::air up = [](const Vec3 &x, double) {return Vec3(0.0, 0.0, 0.7*x(0) - 0.42*x(1));};
+        heli_blade_state x;
+        x.v0 = 13.0;
+        for(int i=0; i<2000; ++i) {k.vG = x.v0; x = bl.advance(x, x.t + 0.005, k, 11.0*deg, 0.0, 0.0, up);}
+        bl.disc(x, co, a, b);
+        const double f = -0.42/bs.omega, l = -0.7/bs.omega;
+        check(std::hypot(a - f, b - l) < 0.02*std::hypot(f, l), fmt("an upwash that differs over the disc: tilt %.3f, %.3f deg, slope over rotor speed %.3f, %.3f", a/deg, b/deg, f/deg, l/deg));
+        // one step of 24 deg against 24 of 1 deg
+        heli_blade_state x1 = bl.advance(x, x.t + 24.0*deg/bs.omega, k, 13.0*deg, 0.02, 0.0, still), x2 = x;
+        for(int i=0; i<24; ++i) x2 = bl.advance(x2, x2.t + deg/bs.omega, k, 13.0*deg, 0.02, 0.0, still);
+        double e = 0.0;
+        for(int j=0; j<4; ++j) e = std::max(e, std::fabs(x1.b[j] - x2.b[j]));
+        check(e < 1e-5, fmt("steps of 6 deg against 1 deg: flap angles within %.1e deg", e/deg));
+    }
+    // a model rotor in a wind tunnel, no cyclic pitch, C_T/sigma 0.08, shaft 1 deg forward
+    {
+        heli_blade_settings h;
+        h.N = 4; h.R = 0.8321; h.chord = 0.05822; h.omega = 1574.0*M_PI/30.0; h.twist = -9.14*deg;
+        h.e = 0.01905; h.I = 0.03362; h.S = 0.0677; h.m = 0.25; h.cut = 0.192;
+        const heli_blades bl(h);
+        const double sg = 4*h.chord/(M_PI*h.R), A = M_PI*h.R*h.R, V = h.omega*h.R, T = 0.08*sg*h.rho*A*V*V;
+        heli_hub k;
+        k.g = Vec3(0, 0, -9.81);
+        k.n = Vec3(std::sin(deg), 0.0, std::cos(deg)); k.f = Vec3(std::cos(deg), 0.0, -std::sin(deg));
+        k.v = k.V = Vec3(0.08*V, 0.0, 0.0);
+        double th = 8.0*deg, Tm = 0.0;
+        heli_blade_state x;
+        x.v0 = 6.0;
+        const double turn = 2.0*M_PI/h.omega;
+        for(int it=0; it<12; ++it)
+        {
+            for(int i=0; i<300; ++i) x = bl.advance(x, x.t + turn/20, k, th, 0.0, 0.0, still);
+            Tm = a = b = 0.0;
+            for(int i=0; i<40; ++i)
+            {
+                x = bl.advance(x, x.t + turn/40, k, th, 0.0, 0.0, still);
+                double f, l;
+                bl.disc(x, co, f, l);
+                a += f/40; b += l/40;
+                Tm += bl.loads(x, k, th, 0.0, 0.0, still).T/40;
+            }
+            th += (T - Tm)/(0.6*h.rho*A*V*V*sg*h.a/6.0);
+        }
+        check(std::fabs(Tm/T - 1.0) < 1e-3 && -b/deg > 2.0 && -b/deg < 3.4, fmt("wind tunnel, advance ratio 0.08: disc %.2f deg to the advancing side; measured 3.4, uniform inflow 0.4; back %.2f deg", -b/deg, -a/deg));
+    }
+    // input
+    const std::string body = "body heli mass 9900 inertia 9000 58000 55000 cog 0 0 8.1\n";
+    check(throws(body + "heli_rotor r body heli hub 0 0 10 R 8.18 blades 2 chord 0.527 rpm 258 flap_hinge 0.3 flap_inertia 2000\n").find("3 to 8 blades") != std::string::npos, "two blades are refused");
+    check(throws(body + "heli_rotor r body heli hub 0 0 10 R 8.18 blades 4 chord 0.527 rpm 258 flap_hinge 0.3 flap_inertia 2000 hub_k 1e5\n").find("leave it out") != std::string::npos, "hub_k beside flap_hinge is refused");
+}
+
 static void test_quiet()
 {
     std::cout<<"waiting for a quiet deck"<<std::endl;
@@ -527,7 +697,9 @@ int main()
     test_oleo();
     test_topping();
     test_wake();
+    test_blades();
     test_landing();
+    test_landing(true);
     test_quiet();
     test_input();
     std::cout<<(nfail==0 ? "all passed" : "FAILED")<<std::endl;
