@@ -1445,10 +1445,10 @@ kernel void k_nhs_phi(constant sfl_par &P [[buffer(0)]],
                   const device float *rdy [[buffer(19)]], const device float *dpx [[buffer(20)]],
                   const device float *dpy [[buffer(21)]], const device uchar *wet [[buffer(22)]],
                   const device uchar *fl [[buffer(23)]], const device float *met [[buffer(24)]],
-                  const device float *cg [[buffer(25)]],
+                  const device float *cg [[buffer(25)]], const device float *sps [[buffer(26)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    nhs_phi(P,int(g.x),int(g.y),eta,el,dep,U,V,nu,nv,um1,vm1,act,wlh,wlq,whp,phi,lc0,cc,cst,rdx,rdy,dpx,dpy,wet,fl,met,cg);
+    nhs_phi(P,int(g.x),int(g.y),eta,el,dep,U,V,nu,nv,um1,vm1,act,wlh,wlq,whp,phi,lc0,cc,cst,rdx,rdy,dpx,dpy,wet,fl,met,cg,sps);
 }
 
 kernel void k_nhs_xcoef(constant sfl_par &P [[buffer(0)]],

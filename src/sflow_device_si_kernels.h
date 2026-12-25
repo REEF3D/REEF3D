@@ -4234,7 +4234,8 @@ SFL_INL void nhs_phi(const sfl_par P, int j, int i,
                      const device sfr *wlh, const device sfr *wlq, const device sfr *whp,
                      device sfr *phi, device sfr *lc0, device sfr *cc, device sfr *cst,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *dpx, const device sfr *dpy,
-                     const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *met, const device sfr *cg)
+                     const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *met, const device sfr *cg,
+                     const device sfr *sps)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -4277,6 +4278,19 @@ SFL_INL void nhs_phi(const sfl_par P, int j, int i,
     if(bdv==1)
     lc = hh*hh*hh*(((ie==1 ? sis_de(eta,el,q+nj,q)/dxe : 0.0f) - (iw==1 ? sis_de(eta,el,q,q-nj)/dxw : 0.0f))*rx
                  + ((jn==1 ? sis_de(eta,el,q+1,q)/dyn : 0.0f) - (js==1 ? sis_de(eta,el,q,q-1)/dys : 0.0f))*ry);
+
+    //  X 10 3: the level of the term with the ship pressure, eta + sps (nh_predictor); the differences of the two levels
+    //  are added before the Laplacian, which is zero under a ship at rest
+    if(bdv==1 && P.ship!=0)
+    {
+        const sfr de = ie==1 ? sis_de(eta,el,q+nj,q) + (sps[q+nj] - sps[q]) : 0.0f;
+        const sfr dw = iw==1 ? sis_de(eta,el,q,q-nj) + (sps[q] - sps[q-nj]) : 0.0f;
+        const sfr dn = jn==1 ? sis_de(eta,el,q+1,q) + (sps[q+1] - sps[q]) : 0.0f;
+        const sfr ds = js==1 ? sis_de(eta,el,q,q-1) + (sps[q] - sps[q-1]) : 0.0f;
+
+        lc = P.curv!=0 ? hh*hh*hh*(lE*de - lW*dw + lN*dn - lS*ds)
+                       : hh*hh*hh*((de/dxe - dw/dxw)*rx + (dn/dyn - ds/dys)*ry);
+    }
 
     const sfr us = (1.0f + P.r)*u - P.r*um1[q];
     const sfr vs = (1.0f + P.r)*v - P.r*vm1[q];
@@ -5247,7 +5261,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_WDREACH,sis_wd_reach(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_WDCOUNT,sis_wd_count(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(NHK_PRE,nhs_pre(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],b[19],b[20],f[21])) \
-    SFL_SI_LOOP(NHK_PHI,nhs_phi(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],b[22],f[23],f[24])) \
+    SFL_SI_LOOP(NHK_PHI,nhs_phi(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],b[22],f[23],f[24],f[25])) \
     SFL_SI_LOOP(NHK_XCOEF,nhs_xcoef(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],b[17],f[18],f[19],f[20],f[21])) \
     SFL_SI_LOOP(NHK_YCOEF,nhs_ycoef(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],b[17],f[18],f[19],f[20],f[21])) \
     SFL_SI_LOOP(NHK_MAT,nhs_mat(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \

@@ -32,6 +32,7 @@ Author: Hans Bihs
 //              - dt alpha_f [ (H_R P_R - H_L P_L) - qb_f (d_R - d_L) ] / dxp_f              (pressure, bed pressure)
 //              + dt alpha_f g B [ theta (L_R - L_L)^{n+1} + (1-theta) (L_R - L_L)^n ] / dxp_f  (A 220 3)
 //        qb_f = cb (P_L + P_R)/2 + alpha (H phi)_f / 4,  L = h^3 lap(eta),  B = (alpha - 1)/3
+//        (X 10 3: L^n and L^{n+1} with the level of the ship pressure, eta + sps, nh_predictor)
 //  mass  eta_i + theta dt div(q) = WL^n - d - (1-theta) dt div(q^n)                    (the row of si_eta2D)
 //  incompressibility (new velocities)
 //        div(q) + U* (2 d_x - H_x) + V* (2 d_y - H_y) + 2 W = 0,  W = (WH* + dt (cw P + H phi/4))/H,
@@ -239,7 +240,9 @@ void sflow_momentum_SI::nh_predictor(lexer *p, fdm2D *b, ghostcell *pgc)
     auto in = [&](int a, int c) { return p->flagslice4[id(a,c)]>0; };
 
     // L = h^3 lap(eta), compact, mirrored at the domain edges (b->eta: eta^n with the halo of the last step) and at a
-    // wall of dry land (A 221 2)
+    // wall of dry land (A 221 2). X 10 3: the term corrects the long-wave acceleration -g grad(eta), which holds the
+    // ship pressure as the level sps (si_assemble), so the level of the term is eta + sps, with sps at weight 1
+    // (Lc0 = (1-theta) h^3 lap(eta^n) + h^3 lap(sps)); with eta alone the hollow under a ship at rest is no steady state
     auto lo = [&](int a, int c) { return in(a,c) && !sflow_drywall::wall(p,a,c); };
 
     SLICELOOP4
@@ -271,6 +274,31 @@ void sflow_momentum_SI::nh_predictor(lexer *p, fdm2D *b, ghostcell *pgc)
             }
 
         Lc0(i,j) = h*h*h*lap;
+
+            if(ship)
+            {
+            double laps;
+
+                if(cv)
+                {
+                double cE,cW,cN,cS;
+                sflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+                laps = (lo(i+1,j) ? cE*(sps(i+1,j) - sps(i,j)) : 0.0) - (lo(i-1,j) ? cW*(sps(i,j) - sps(i-1,j)) : 0.0)
+                     + (lo(i,j+1) ? cN*(sps(i,j+1) - sps(i,j)) : 0.0) - (lo(i,j-1) ? cS*(sps(i,j) - sps(i,j-1)) : 0.0);
+                }
+
+                else
+                {
+                laps = ((lo(i+1,j) ? (sps(i+1,j) - sps(i,j))/p->DXP[IP] : 0.0)
+                      - (lo(i-1,j) ? (sps(i,j) - sps(i-1,j))/p->DXP[IM1] : 0.0))/p->DXN[IP];
+
+                if(yd)
+                laps += ((lo(i,j+1) ? (sps(i,j+1) - sps(i,j))/p->DYP[JP] : 0.0)
+                       - (lo(i,j-1) ? (sps(i,j) - sps(i,j-1))/p->DYP[JM1] : 0.0))/p->DYN[JP];
+                }
+
+            Lc0(i,j) = h*h*h*((1.0-theta)*lap + laps);
+            }
         }
     }
 
@@ -510,7 +538,7 @@ void sflow_momentum_SI::nh_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         {
         const double sb = s*g*Bdisp;
         cB = sb*theta;
-        c0 += sb*(1.0-theta)*(Lc0(a1,c1) - Lc0(a,c));
+        c0 += sb*(ship ? 1.0 : 1.0-theta)*(Lc0(a1,c1) - Lc0(a,c));   // (ship: the weights are in Lc0)
         }
     };
 
