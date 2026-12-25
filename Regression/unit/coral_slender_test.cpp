@@ -302,6 +302,77 @@ static void test_wall_pressure()
                                               "resultant of Archimedes (%.1e)", e_free, e_incl));
 }
 
+static double total_mass(const model &m)
+{
+    double s = 0.0;
+    for(const auto &b : m.bodies) s += b.mass;
+    for(const auto &q : m.point_masses) s += q.mass;
+    return s;
+}
+
+static void test_wall_pressure_flooded()
+{
+    std::cout<<"buoyancy on the wall: a flooded member open to the sea"<<std::endl;
+    const double A = 0.25*M_PI*36.0, Ai = 0.25*M_PI*5.88*5.88, rg = 1025.0*9.81, T = 9.0;
+    auto make = [&](coral_case &c, const std::string &geo, const std::string &opt)
+    {
+        c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 20\nwaves regular H 2 T 9\n"
+                      "section pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\n"
+                      "member mp " + geo + " section pile\n"
+                      "morison wave member mp Cd 0 Ca 1.0 n 4 " + opt + "\n");
+    };
+    const std::string soil = "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground",
+                      foot = "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground";
+    coral_case ws, wd, as, ad, wf, af, dry;
+    make(ws, soil, "wall_pressure flooded 5.88");
+    make(wd, soil, "wall_pressure");
+    make(as, soil, "flooded 5.88");
+    make(ad, soil, "");
+    make(wf, foot, "wall_pressure flooded 5.88");
+    make(af, foot, "flooded 5.88");
+    make(dry, foot, "");
+    // the inner water from the seabed (-20 m) to z = 0 only, not in the soil
+    const double mi = total_mass(ws.m) - total_mass(wd.m), mf = total_mass(wf.m) - total_mass(dry.m);
+    const double e_mass = std::fabs(mi - 1025.0*Ai*20.0)/(1025.0*Ai*20.0) + std::fabs(total_mass(as.m) - total_mass(ws.m))/mi
+                        + std::fabs(mf - 1025.0*Ai*10.0)/(1025.0*Ai*10.0);
+    member_morison *mws = find_member(ws.m), *mas = find_member(as.m), *mad = find_member(ad.m), *mwf = find_member(wf.m),
+                   *maf = find_member(af.m);
+    double e_soil = 0.0, e_arch = 0.0, e_foot = 0.0, e_fa = 0.0;
+    for(int i=0; i<24; ++i)
+    {
+        const double t = 10.0 + T*i/24.0, eta = ws.waves->elevation(0.0, 0.0, t);
+        Vec3 F, M, F2, M2;
+        // in the soil: the inner water's weight held by the soil plug, so the load carries it up: net 0 on the pile
+        mws->total(ws.m, t, F, M);
+        e_soil = std::max(e_soil, std::fabs(F(2) - rg*Ai*20.0)/(rg*A*20.0));
+        // Archimedes is the same flooded or not (the inner water weighs on the member through its mass)
+        mas->total(as.m, t, F, M);
+        mad->total(ad.m, t, F2, M2);
+        e_arch = std::max(e_arch, (F - F2).norm()/(rg*A*20.0));
+        // the foot in the water: the annulus (rho g (A - Ai) 10 m) and the inner water's weight; net with the inner water's
+        // weight the steel's buoyancy, as Archimedes (to the still water level)
+        mwf->total(wf.m, t, F, M);
+        maf->total(af.m, t, F2, M2);
+        e_foot = std::max(e_foot, std::fabs(F(2) - rg*(A - Ai)*10.0 - rg*Ai*10.0)/(rg*A*10.0));
+        e_fa = std::max(e_fa, std::fabs((F(2) - rg*Ai*10.0) - (F2(2) - rg*A*eta - rg*Ai*10.0))/(rg*A*10.0));
+    }
+    // in still water (no depth of CORAL's waves) the seabed given on the line
+    coral_case sw, sd;
+    sw.read_string("rho 1025\ngravity 0 0 -9.81\nsection pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\nmember mp " + soil +
+                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure flooded 5.88 seabed -20\n");
+    sd.read_string("rho 1025\ngravity 0 0 -9.81\nsection pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\nmember mp " + soil +
+                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure seabed -20\n");
+    Vec3 Fs, Ms;
+    find_member(sw.m)->total(sw.m, 0.0, Fs, Ms);
+    const double e_still = std::fabs(total_mass(sw.m) - total_mass(sd.m) - mi)/mi + std::fabs(Fs(2) - rg*Ai*20.0)/(rg*A*20.0);
+    check(e_mass < 1e-12, fmt("the inner water above the seabed only (%.1e)", e_mass));
+    check(e_still < 1e-12, fmt("in still water the seabed of the line: the same (%.1e)", e_still));
+    check(e_soil < 1e-12 && e_arch < 1e-12, fmt("a flooded pile in the soil weightless water inside (%.1e); Archimedes flooded or "
+                                                 "not the same load (%.1e)", e_soil, e_arch));
+    check(e_foot < 1e-12 && e_fa < 0.02, fmt("a flooded column with its foot in the water: the annulus (%.1e), net the steel's "
+                                             "buoyancy as Archimedes (%.1e)", e_foot, e_fa));
+}
+
 int main()
 {
     test_gradients();
@@ -309,6 +380,7 @@ int main()
     test_sampled();
     test_keyword();
     test_wall_pressure();
+    test_wall_pressure_flooded();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
