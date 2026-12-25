@@ -1846,8 +1846,9 @@ static void test_hull_slam()
         check(e < 1e-5 && std::fabs(C1/C2 - 1.0) < 1e-12 && C1 > 0.70 && C1 < 0.85 && v.added_mass(3.0) == v.added_mass(2.0) && v.added_mass(-1.0) == 0.0,
               fmt("added mass of the sections: half ellipses rho pi/2 b^2 within %.1e; a V twice as deep as its half breadth %.3f of it", e, C1));
     }
-    // a flared section slowed down below its draught in still water: d a33/dh V^2 less (m(h) - m(h0)) times the deceleration;
-    // never a pull, never more than without it; the mode's acceleration counts as the body's
+    // the added mass over that at the draught h0 times the rate of V: 0.7 of it below the draught, relief and pull when
+    // the entry slows down, a pull when the section is lifted out; all of it above, so that with the database's
+    // m(h0) dV/dt none is left in the air; the mode's acceleration counts as the body's
     {
         slam_section q;
         q.x = 0.0; q.y = 0.0; q.zk = -0.2; q.dx = 1.0;
@@ -1865,13 +1866,22 @@ static void test_hull_slam()
         m.bodies[0].x(2) = h0 - h;
         m.bodies[0].v(2) = -V;
         auto force = [&](double a, double ca) {m.bodies[0].vd(2) = a; m.ca(c0) = ca; return sl.line_force(m, 0.0)[0];};
-        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 3.0*dm) - 1.0),
-                                   std::fabs(force(2.0, 2.0)/(fv - 3.0*dm) - 1.0), std::fabs(force(-3.0, 0.0)/fv - 1.0), std::fabs(force(1000.0, 0.0))/fv});
-        // above its draught the database's added mass is too large while the section speeds up: relief as well
-        m.bodies[0].x(2) = 0.1;
-        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), f2 = force(-1.0, 0.0), d1 = rho*(q.added_mass(h0) - q.added_mass(0.1));
-        check(e < 1e-12 && std::fabs(f2/std::max(0.0, f1 - d1) - 1.0) < 1e-12 && f2 < f1,
-              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m, within %.1e; no pull, and no more than without the deceleration", fv - 3.0*dm, fv, e));
+        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 2.1*dm) - 1.0),
+                                   std::fabs(force(2.0, 2.0)/(fv - 2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(fv + 2.1*dm) - 1.0),
+                                   std::fabs(force(100.0, 0.0)/(fv - 70.0*dm) - 1.0)});
+        m.bodies[0].v(2) = V;                // lifted out, the lift slowing down and speeding up
+        const double e1 = std::max(std::fabs(force(3.0, 0.0)/(-2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(2.1*dm) - 1.0));
+        m.bodies[0].v(2) = -V;
+        m.bodies[0].x(2) = 0.1;              // 0.1 m deep, above the draught
+        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), d1 = rho*(q.added_mass(0.1) - q.added_mass(h0));
+        const double e2 = std::fabs(force(-1.0, 0.0)/(f1 + d1) - 1.0);
+        m.bodies[0].x(2) = 0.5;              // in the air, falling: the database's force taken off
+        const double e3 = std::fabs(force(-9.81, 0.0)/(-rho*q.added_mass(h0)*9.81) - 1.0);
+        m.bodies[0].x(2) = 0.0;              // at the draught: V^2 alone
+        const double e4 = std::fabs(force(5.0, 0.0)/(rho*M_PI*h0*V*V/(tb*tb)) - 1.0);
+        check(std::max({e, e1, e2, e3, e4}) < 1e-12 && fv - 70.0*dm < 0.0,
+              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m; ", fv - 2.1*dm, fv)
+              + fmt("lifted out %.1f N/m; in the air less the database's added mass; within %.1e", -2.1*dm, std::max({e, e1, e2, e3, e4})));
     }
     // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
     // a mode: Q = sum f dx u_z
@@ -1905,9 +1915,10 @@ static void test_hull_slam()
             if(in) ++nin;
             // the added mass between the heights of the section (levels of 0.05 m) linear
             const int j = (int)(h[k]/sec[k].z[1]);
-            const double mk = in ? sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j) : 0.0;
-            ef = std::max(ef, std::fabs(q[k] - (in ? std::max(0.0, rho*M_PI*h[k]*V[k]*V[k]/(tb*tb)
-                                                                  + std::min(0.0, rho*(mk - sec[k].added_mass(T))*A[k])) : 0.0)));
+            const double mk = h[k] <= 0.0 ? 0.0 : h[k] >= T ? sec[k].added_mass(T)
+                            : sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j);
+            const double hd = -sec[k].zk, m0 = sec[k].added_mass(hd);
+            ef = std::max(ef, std::fabs(q[k] - ((in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0) + (h[k] < hd ? 1.0 : 0.7)*rho*(mk - m0)*A[k])));
             Q += q[k]*sec[k].dx*uz[k];
         }
         VecX f = VecX::Zero(m.ndof());
@@ -1919,7 +1930,7 @@ static void test_hull_slam()
         check(ev < 1e-5 && ea < 2e-3*am && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
               && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
               fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s, ", ev) + fmt("its rate within %.1e of %.1f m/s2; ", ea, am)
-              + fmt("%.0f of 12 sections entering, the wedge's force on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
+              + fmt("%.0f of 12 sections entering, the wedge's force and the added mass' on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
     }
     // the keywords: the prism from an STL file, a bending mode on a modal structure
     {
