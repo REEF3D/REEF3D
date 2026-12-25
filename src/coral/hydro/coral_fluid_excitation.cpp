@@ -104,7 +104,7 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
             const double om = db.w[k];
             if(s_.harmonics == 0)
             {
-                H[b][0].col(k) = db.excitation(om, s_.heading).segment(6*b, 6)*std::conj(db.ref_phase(b, om, s_.heading));
+                H[b][0].col(k).head(6) = db.excitation(om, s_.heading).segment(6*b, 6)*std::conj(db.ref_phase(b, om, s_.heading));
                 continue;
             }
             if(fit)
@@ -112,7 +112,7 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 std::vector<Eigen::VectorXcd> xt(m);
                 for(int j=0; j<m; ++j) xt[j] = db.X[k][j].segment(6*b, 6)*std::conj(db.ref_phase(b, om, db.beta[j]));
                 const Eigen::MatrixXcd C = fit_headings(db, om, xt, captured_[b], peak, kpk, k);
-                for(int ch=0; ch<nch_; ++ch) H[b][ch].col(k) = C.row(ch).transpose();
+                for(int ch=0; ch<nch_; ++ch) H[b][ch].col(k).head(6) = C.row(ch).transpose();
                 continue;
             }
             // the harmonics c_n, |n| <= m/2, of X without the phase at the reference point
@@ -125,15 +125,15 @@ fluid_excitation::fluid_excitation(const hydro_db &db, const fluid_excitation_se
                 return Eigen::VectorXcd(c/(double)m);
             };
             const Eigen::VectorXcd c0 = cn(0), c1 = cn(1), cm1 = cn(-1);
-            H[b][0].col(k) = c0;
-            H[b][1].col(k) = (c1 + cm1)/wF[k];
-            H[b][2].col(k) = I*(c1 - cm1)/wF[k];
+            H[b][0].col(k).head(6) = c0;
+            H[b][1].col(k).head(6) = (c1 + cm1)/wF[k];
+            H[b][2].col(k).head(6) = I*(c1 - cm1)/wF[k];
             Eigen::VectorXcd c2 = Eigen::VectorXcd::Zero(6), cm2 = c2;
             if(s_.harmonics == 2)
             {
                 c2 = cn(2); cm2 = cn(-2);
-                H[b][3].col(k) = (c2 + cm2)*I/(kw[k]*wF[k]);
-                H[b][4].col(k) = -(c2 - cm2)/(kw[k]*wF[k]);
+                H[b][3].col(k).head(6) = (c2 + cm2)*I/(kw[k]*wF[k]);
+                H[b][4].col(k).head(6) = -(c2 - cm2)/(kw[k]*wF[k]);
             }
             // the share captured, at each DOF's largest |X|
             for(int d=0; d<6; ++d)
