@@ -1,0 +1,23 @@
+{
+ "description": "Surfers (Z 60 1, surfer.dat) on the waves of a coarse delta reef (contours at 50 deg to the crests, 1 m cells, symmetry line at y = 0) on 2 ranks: steady waves of 2.0 m and 8 s (B 92 70), breaking by the shock capturing (A 550 0). Two named surfers with log and figure, 40 waiting places for the rating: the window of the surface on every rank, white water, paddling, standing up, riding, the ends of the rides, rides and rating on rank 0. One-way: the flow is that of the case without surfers.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 420,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "surfer",
+  "mpi"
+ ],
+ "covers": [
+  "surfer_coupling: read, ini, gather, breakline, rides, states, rating",
+  "surfer_wave: splines, look, whitewater",
+  "surfer_board::step (planing, paddling, lean, flight), surfer_brain (see, decide, dream, steer)"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "geo.dat",
+  "surfer.dat"
+ ]
+}
