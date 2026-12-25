@@ -62,9 +62,15 @@ the spectrum E of SEASTATE becomes in a cell of the box, per frequency l,
 - waves of SEASTATE beyond G stay (other directions and frequencies,
   wind sea, incident waves that are higher than their mean at this part
   of the edge);
-- where E is lower than G (breaking, friction, lower incident waves)
-  E_K is lower by the same factor (in the code (E + e)/(G + e) with e
-  5 % of the incident energy: the ratio says nothing in a deep shadow);
+- where E is lower than G (breaking, friction, ice, lower incident
+  waves) E_K is lower by the same factor. In a deep shadow neither E nor
+  G has the diffracted waves, which came past the lit cells around it:
+  the factor is (E + e R)/(G + e), e 5 % of the incident energy, R the
+  factor of the surroundings (loss_...): the same expression with the
+  means over squares of the box, from the whole box (R = 1 above it) by
+  halves down to 1/64 of its longer side, linear between their centres.
+  In lit cells R does not matter, in the shadow the factor is that of
+  the nearest lit water at a like distance;
 - E = G: E_K alone.
 
 The energy of a component goes to its local direction of propagation (the
@@ -101,6 +107,10 @@ File (little endian), written by tools/fnpf_transfer.py:
   incident    the spectrum at the reference points, energy E_in(l,m)
               [m^2 s/rad^2]; covered: the part of it that K covers
   waves       the action density sum_nk |K_nk|^2 E_in of a cell
+  loss_start  the squares over the box, X0..X1, Y0..Y1 of its cells
+  loss_add    a cell of the rank into the squares
+  loss_finish the factor R of all cells from the squares, their sums over
+              the ranks in loss_sum. Without these three R = 1
   merge       the action density of a cell with the correction
 
 No lexer or MPI dependency (unit test Regression/unit/seastate_transfer_test.cpp).
@@ -127,6 +137,13 @@ public:
 
     // the waves of K in a cell of the box or of its ring; false where the file has none (land)
     bool waves(const seastate_grid &g, int i, int j, std::vector<float> &out) const;
+
+    // the loss of the surroundings: E and G of the cells (without the halo) into the squares; loss_sum is to be summed over
+    // the ranks between loss_add and loss_finish
+    void loss_start(const seastate_grid &g, double X0, double Y0, double X1, double Y1);
+    void loss_add(const seastate_grid &g, int i, int j, double area, const float *N, const float *G);
+    void loss_finish(const seastate_grid &g);
+    std::vector<double> loss_sum;       // per square: area, then per frequency min(E,G) and G times the area
 
     // N: the action density of SEASTATE in the cell, G: that of the waves K stands for; out: with the correction;
     // hlim: the largest Hs (0: no limit)
@@ -155,7 +172,12 @@ private:
     int ni = 0, nj = 0;
     std::vector<long> cell;             // cell -> slot, -1: not in the box
     std::vector<float> wc;              // weight of the slot
+    std::vector<double> xc, yc;         // centre of its cell
     std::vector<float> K2, Ct, St;      // nf*nd per slot: |K|^2, cosine and sine of the local direction
+
+    double lx = 0.0, ly = 0.0, ls = 0.0;    // the squares of the loss: corner, side of the finest
+    int ln = 0;                         // ln*ln of them, a power of 2
+    std::vector<float> lossr;           // R, nsig per slot
 
     struct part {int c; double e;};     // component and its energy density in sigma [m^2 s/rad]
     std::vector<std::vector<part>> pl;  // per frequency bin

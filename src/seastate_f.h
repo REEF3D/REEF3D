@@ -352,6 +352,7 @@ private:
     seastate_implicit *ptsolv = nullptr;
     sliceint4 *thold = nullptr;
     int tit = 0;                            // its iterations in the last step
+    double tbox[4] = {1.0e30,1.0e30,-1.0e30,-1.0e30};   // the cells of the box on this rank: x0, y0, x1, y1
 
     // Phase 6: diffraction (A 718), obstacles (A 722)
     void diffraction(lexer*, ghostcell*);

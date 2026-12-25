@@ -31,6 +31,9 @@ namespace
 {
     const double pi = 3.14159265358979323846;
 
+    // the share of the incident energy below which the loss of a cell is that of its surroundings
+    const double loss_eps = 0.05;
+
     template<class T> bool get(std::ifstream &in, T *v, size_t n)
     {
         in.read(reinterpret_cast<char*>(v),std::streamsize(n*sizeof(T)));
@@ -115,6 +118,9 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     nj = int(yf.size())-1;
     cell.assign(size_t(ni)*nj,-1);
     wc.clear();
+    xc.clear();
+    yc.clear();
+    lossr.clear();
     K2.clear();
     Ct.clear();
     St.clear();
@@ -146,6 +152,8 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     {
         cell[c] = long(wc.size());
         wc.push_back(0.0f);
+        xc.push_back(0.5*(xf[c/size_t(nj)]+xf[c/size_t(nj)+1]));
+        yc.push_back(0.5*(yf[c%size_t(nj)]+yf[c%size_t(nj)+1]));
         K2.resize(K2.size()+nc,0.0f);
         Ct.resize(Ct.size()+nc,0.0f);
         St.resize(St.size()+nc,0.0f);
@@ -452,6 +460,86 @@ bool seastate_transfer::waves(const seastate_grid &g, int i, int j, std::vector<
     return true;
 }
 
+void seastate_transfer::loss_start(const seastate_grid &g, double X0, double Y0, double X1, double Y1)
+{
+    ln = 64;
+    ls = std::max(std::max(X1-X0,Y1-Y0),1.0e-9)/double(ln);
+    lx = X0;
+    ly = Y0;
+    loss_sum.assign(size_t(ln)*ln*(1+2*g.nsig),0.0);
+}
+
+void seastate_transfer::loss_add(const seastate_grid &g, int i, int j, double area, const float *N, const float *G)
+{
+    const long s = slot(i,j);
+    if(s<0 || N==nullptr || G==nullptr)
+    return;
+
+    const int a = std::min(std::max(int((xc[s]-lx)/ls),0),ln-1), b = std::min(std::max(int((yc[s]-ly)/ls),0),ln-1);
+    double *q = &loss_sum[(size_t(a)*ln+b)*(1+2*g.nsig)];
+    q[0] += area;
+
+    for(int l=0; l<g.nsig; ++l)
+    {
+    double en = 0.0, eg = 0.0;
+        for(int m=0; m<g.ndir; ++m)
+        {
+        en += double(N[g.bin(l,m)])*g.dth[m];
+        eg += double(G[g.bin(l,m)])*g.dth[m];
+        }
+    q[1+2*l] += area*std::min(en,eg);
+    q[2+2*l] += area*eg;
+    }
+}
+
+void seastate_transfer::loss_finish(const seastate_grid &g)
+{
+    const int nv = 1+2*g.nsig;
+
+    // R at a point from the squares of a level (n*n, side d), linear between their centres
+    auto at = [&](const std::vector<double> &R, int n, double d, double X, double Y, int l)
+    {
+    const double u = std::min(std::max((X-lx)/d-0.5,0.0),double(n-1)), v = std::min(std::max((Y-ly)/d-0.5,0.0),double(n-1));
+    const int a = std::min(int(u),std::max(n-2,0)), b = std::min(int(v),std::max(n-2,0));
+    const int a1 = std::min(a+1,n-1), b1 = std::min(b+1,n-1);
+    const double fu = u-double(a), fv = v-double(b);
+    return (1.0-fu)*((1.0-fv)*R[(size_t(a)*n+b)*g.nsig+l] + fv*R[(size_t(a)*n+b1)*g.nsig+l])
+         + fu*((1.0-fv)*R[(size_t(a1)*n+b)*g.nsig+l] + fv*R[(size_t(a1)*n+b1)*g.nsig+l]);
+    };
+
+    // from the whole box down to the finest squares
+    std::vector<double> R, Rc, S;
+    int nc = 0;
+        for(int n=1; n<=ln; n*=2)
+        {
+        const int r = ln/n;
+        const double d = ls*double(r);
+        S.assign(size_t(n)*n*nv,0.0);
+            for(int a=0; a<ln; ++a)
+            for(int b=0; b<ln; ++b)
+            for(int v=0; v<nv; ++v)
+            S[(size_t(a/r)*n+b/r)*nv+v] += loss_sum[(size_t(a)*ln+b)*nv+v];
+
+        R.assign(size_t(n)*n*g.nsig,1.0);
+            for(int a=0; a<n; ++a)
+            for(int b=0; b<n; ++b)
+            for(int l=0; l<g.nsig; ++l)
+            {
+            const double *q = &S[(size_t(a)*n+b)*nv];
+            const double e = loss_eps*ecov[l]/g.sig[l];
+            const double Rl = nc>0 ? at(Rc,nc,2.0*d,lx+(double(a)+0.5)*d,ly+(double(b)+0.5)*d,l) : 1.0;
+            R[(size_t(a)*n+b)*g.nsig+l] = (q[0]>0.0 && e>0.0) ? (q[1+2*l]/q[0]+e*Rl)/(q[2+2*l]/q[0]+e) : Rl;
+            }
+        Rc = R;
+        nc = n;
+        }
+
+    lossr.resize(wc.size()*g.nsig);
+    for(size_t s=0; s<wc.size(); ++s)
+    for(int l=0; l<g.nsig; ++l)
+    lossr[s*g.nsig+l] = float(at(R,ln,ls,xc[s],yc[s],l));
+}
+
 void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float *N, const float *G, double hlim, std::vector<float> &out) const
 {
     out.assign(N,N+g.nbin);
@@ -478,8 +566,9 @@ void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float 
         eg += double(c[m])*g.dth[m];
         ep += std::max(double(n[m])-double(c[m]),0.0)*g.dth[m];
         }
-    const double eps = 0.05*ecov[l]/g.sig[l];
-    const double low = (eg>en) ? (en+eps)/(eg+eps) : 1.0;
+    const double eps = loss_eps*ecov[l]/g.sig[l];
+    const double R = lossr.empty() ? 1.0 : double(lossr[size_t(s)*g.nsig+l]);
+    const double low = (std::min(en,eg)+eps*R)/(eg+eps);
     const double more = (en>eg && ep>0.0) ? (en-eg)/ep : 0.0;
 
         for(int m=0; m<g.ndir; ++m)

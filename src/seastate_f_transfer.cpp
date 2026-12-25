@@ -60,6 +60,8 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
                  and the cells next to it have storage and are solved. In
                  a nonstationary run every step starts from the solution
                  of the last one
+                 The loss of the surroundings (loss_...) for the
+                 cells in the shadow follows
   spectrum       the spectrum that SEASTATE gives out for a cell (nesting
                  A 785, handover A 760, collocation A 787): corrected in
                  the box
@@ -144,7 +146,13 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     double nin = 0.0;
     SLICELOOP4
     if(ptrans->covers(i+m,j+mj))
+    {
     nin += 1.0;
+    tbox[0] = std::min(tbox[0],double(p->XN[IP]));
+    tbox[1] = std::min(tbox[1],double(p->YN[JP]));
+    tbox[2] = std::max(tbox[2],double(p->XN[IP1]));
+    tbox[3] = std::max(tbox[3],double(p->YN[JP1]));
+    }
     nin = pgc->globalsum(nin);
 
     HsN = new slice4(p);
@@ -195,6 +203,16 @@ void seastate_f::transfer(lexer *p, ghostcell *pgc)
     MPI_Allreduce(mine.data(),Ein.data(),g.nbin,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     ptrans->incident(g,Ein);
     companion(p,pgc);
+
+    // the loss of the surroundings for the cells in the shadow
+    ptrans->loss_start(g,-pgc->globalmax(-tbox[0]),-pgc->globalmax(-tbox[1]),pgc->globalmax(tbox[2]),pgc->globalmax(tbox[3]));
+    SLICELOOP4
+    if(e->wet(i,j)==1 && ptrans->covers(i+p->margin,j+p->jmargin))
+    ptrans->loss_add(g,i+p->margin,j+p->jmargin,(p->XN[IP1]-p->XN[IP])*(p->YN[JP1]-p->YN[JP]),e->N->spec(i,j),tG->spec(i,j));
+    std::vector<double> lsum(ptrans->loss_sum.size());
+    MPI_Allreduce(ptrans->loss_sum.data(),lsum.data(),int(lsum.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+    ptrans->loss_sum.swap(lsum);
+    ptrans->loss_finish(g);
 
     // the parameters of the cells of the box from the corrected spectra
     seastate_param sp;
