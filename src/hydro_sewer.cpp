@@ -1453,8 +1453,32 @@ bool hydro_sewer::substep(double dt, bool last)
             alone(i,r[i]);
         }
 
+        // a point without water gives none, however short the step: the sewer below a dry side pipe that rises and falls
+        // within the step. The faces that took from it shut and the system is solved again. With water in it a shorter
+        // step, and at the last halving the same
         if(!enough)
         {
+            bool shut = false;
+
+            for(face &f : faces)
+            {
+                const double Q = f.c0 + (f.a>=0 ? f.ca*x[f.a] : 0.0) - (f.b>=0 ? f.cb*x[f.b] : 0.0);
+                const int i = Q>0.0 ? f.a : f.b;
+
+                if(Q==0.0 || i<0 || solo[i]!=2 || r[i]>=-tol)
+                continue;
+
+                if(last || V[i] + (nid[i]>=0 ? dt*q[nid[i]] : 0.0)<=tol)
+                {
+                    f.c0 = f.ca = f.cb = 0.0;
+                    f.way = 0;
+                    shut = true;
+                }
+            }
+
+            if(shut && pass<19)
+            continue;
+
             if(!last)
             return false;
 

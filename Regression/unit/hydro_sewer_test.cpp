@@ -256,6 +256,19 @@ int main(int argc, char **argv)
     const double a=0.18*log(1+0.7*c*q0*1800/0.18);
     CHECK(fabs(s.links[0].caught/a-1)<2e-3&&fabs(s.links[0].Q/(q0*exp(-a/0.18))-1)<5e-3&&fabs(s.links[0].caught+s.links[0].passed-c*sum)<1e-12&&ok&&same,"leaves on a grate: %.4f m2 after 30 min (%.4f), %.2f of the discharge left, a restart is bitwise",s.links[0].caught,a,s.links[0].Q/q0); }
 
+  // 9g. a sewer with dry side pipes under pulses of inflow, long steps: it rises over the mouth of a side pipe and falls again
+  // within a step; a point without water gives none, the iteration ends (own random numbers: the same with every compiler)
+  { int stopped=0,nets=0; double err=0;
+    for(int s : {9,17,98,177,254,315}){ unsigned long long g=1000003ull*(s+1); auto U=[&]{ g=g*6364136223846793005ull+1442695040888963407ull; return (g>>33)/2147483648.0; };
+      HS h; string e; vector<string> nt; const char *f="hydro_sewer_9g.tmp"; { FILE *o=fopen(f,"w"); string p,x,q; char b[400]; double z=5; fprintf(o,"[OPTIONS]\nFLOW_UNITS CMS\n[JUNCTIONS]\n");
+        for(int k=0;k<6;++k){ const double zs=z+0.05+0.6*U(), L=15+50*U(), D=0.2+0.3*U(), Ls=8+40*U(), o2=0.05*U(), Ds=0.15+0.15*U(); fprintf(o,"M%d %.6f 3 0 0 0\nS%d %.6f 3 0 0 0\n",k,z,k,zs);
+          snprintf(b,400,"C%d M%d %s%.0d %.6f 0.013 0 0\nL%d S%d M%d %.6f 0.013 0 %.6f\n",k,k,k<5?"M":"O",k<5?k+1:0,L,k,k,k,Ls,o2); p+=b; snprintf(b,400,"C%d CIRCULAR %.6f 0 0 0\nL%d CIRCULAR %.6f 0 0 0\n",k,D,k,Ds); x+=b; z-=0.2*U()*L/30; }
+        fprintf(o,"[OUTFALLS]\nO %.6f FREE NO\n[CONDUITS]\n%s[XSECTIONS]\n%s",z,p.c_str(),x.c_str()); fclose(o); }
+      const bool in=h.read_inp(f,e,nt)&&h.ini(e); remove(f); ++nets; if(!in){ ++stopped; continue; }
+      const double dt=0.5+3*U(); for(int k=0;k<1500&&h.converged;++k){ for(int m=0;m<6;++m){ const double a=U(), w=U(); h.nodes[h.find_node("M"+to_string(m))].q=a<0.08?0.25*w:0; } h.step(dt); }
+      stopped+=!h.converged; err=max(err,fabs(h.error())); }
+    CHECK(stopped==0&&err<1e-10,"dry side pipes under pulses: %d of %d sewers stopped, volume error %.1e m3",stopped,nets,err); }
+
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)
   { HS s; s.velocity_head=false; string e; vector<string> notes; ifstream ref("hydro_sewer_test_swmm.txt");
