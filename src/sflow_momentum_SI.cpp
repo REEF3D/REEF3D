@@ -840,8 +840,9 @@ void sflow_momentum_SI::si_end_cells(lexer *p, fdm2D* b, ghostcell* pgc)
     // 8. WL, eta, wetting and drying
     eta_update(p,b,pgc);
 
-    // non-hydrostatic pressure: breaking persistence (A 248 1) with eta^{n+1} and eta^n, as the explicit stages
-    if(nh && p->A248==1)
+    // non-hydrostatic pressure: the breaking cells of the step for the output, their persistence (A 248 1) with eta^{n+1}
+    // and eta^n, as the explicit stages (without A 248 the output kept every cell that ever broke)
+    if(nh)
     pfsf->breaking_persist(p,b,pgc,b->eta,eta0,1.0);
 
     // 9.-10. cell momentum, relaxation zones, velocities, ghost cells
