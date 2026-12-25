@@ -1695,6 +1695,16 @@ static void test_fk_load()
         check(r[0] < 0.05 && std::fabs(r[0]/r[1] - 2.0) < 0.3, fmt("nonlinear minus linear force on the fixed box: %.4f of rho g a B L at a = %.3f m, %.4f at half of it (second order)", r[0], a, r[1]));
         const Vec6 Ft = fk->total(m, 0.4), Fd = fk->force(m, 0.4) - fk->linear_fk(0.4);
         check((Ft - Fd).norm() == 0.0, "linear_fk: the load is the integral minus the linear Froude-Krylov force");
+        // a body that has moved on: 'displaced' takes the linear force where it is now, that of the time shifted by its way
+        fs.displaced = true;
+        model md;
+        const auto fd = make(md, box_triangles(L, B, -T, T, 24), wf, fs);
+        const double d = 7.3;
+        md.bodies[0].x(0) += d;
+        const Vec6 F1 = fd->linear_fk(md, 0.9), F2 = fd->linear_fk(0.9 - k*d/w);
+        const Vec6 R = fd->total(md, 0.9) - Vec6((Vec6()<<0, 0, rho*g*L*B*T, 0, 0, 0).finished());
+        check((F1 - F2).norm() < 1e-9*F0 && R.head<3>().norm() < 0.05*F0, fmt("displaced: %.1e off the time shift, %.3f of rho g a B L left of the wave's force after %.1f m", (F1 - F2).norm()/F0, R.head<3>().norm()/F0, d));
+        fs.displaced = false;
         fs.linear_fk = false;
     }
     // 4. free in still water (gravity and this load alone): heave from 0.4 m keeps the period 2 pi sqrt(T/g) of the

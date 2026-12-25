@@ -552,6 +552,7 @@ void lifting_system::pressures(const model &m, double t, const result &r, std::v
         o.rest.assign(o.ns, Vec3::Zero());
         o.eta.clear();
         o.sgn = sf_[o.surface].sgn;
+        o.section_moment = friction;
         for(int k=0; k<o.ns; ++k) o.eta.push_back(0.5*(1.0 - std::cos(M_PI*(k + 0.5)/o.ns)));
     }
     for(const strip &s : st)

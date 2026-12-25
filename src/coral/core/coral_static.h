@@ -60,6 +60,9 @@ namespace coral
         // throughout, so that the loads see the rotor turning (its mean aerodynamic loads)
         std::vector<int> keep_rates;
         bool keep_rates_during = false;
+        // the bodies stay where they are, only the other degrees of freedom (the cloth of sails) find their equilibrium, moving
+        // along with the bodies (load::carry_along)
+        bool hold_bodies = false;
     };
 
     struct static_result

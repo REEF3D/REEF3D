@@ -341,8 +341,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         {
             run.static_ini = true;
             run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
-            if(it.t.size() > 1 && it.t[1]!="thrust")
-                it.fail("static takes nothing or thrust");
+            run.static_rig = it.t.size() > 1 && it.t[1]=="rig";
+            if(it.t.size() > 1 && it.t[1]!="thrust" && it.t[1]!="rig")
+                it.fail("static takes nothing, thrust or rig");
         }
         else if(k=="modes")
         {
@@ -2955,6 +2956,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fs.hydrostatic = !it.has("no_hydrostatics");
             fs.dynamic = !it.has("no_waves");
             fs.linear_fk = it.has("linear_fk");
+            fs.displaced = it.has("displaced");
+            if(fs.displaced && !fs.linear_fk) it.fail("fk displaced: goes with linear_fk");
             if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
             auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
             if(!fms.empty())
@@ -4633,6 +4636,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
 static_settings coral_case::static_settings_for(std::vector<std::string> *held)
 {
     static_settings s;
+    if(run.static_rig)
+    {
+        s.hold_bodies = s.keep_rates_during = true;
+        for(int b=0; b<m.nbody(); ++b) s.keep_rates.push_back(b);
+        return s;
+    }
     for(auto &[name, h] : rotors)
     {
         if(h.hub < 0 || !h.drive || m.body(h.hub).w.norm() == 0.0)

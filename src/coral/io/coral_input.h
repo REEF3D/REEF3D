@@ -374,7 +374,7 @@ Architect: Hans Bihs
 //        fitted per strip; else shares of B1, B2 by length over 'span <x0> <x1>') and, with 'mode ... modal <name>'
 //        (as fk), their own roll velocity p + sum dq_j/dt theta_xj(x_s): the torsion of a flexible hull is damped as
 //        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
-//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk] [no_stretching] [no_hydrostatics]
+//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced]] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
 //        [axis <z>]] ... [modal <name>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
@@ -382,6 +382,7 @@ Architect: Hans Bihs
 //        the body's initial position, water level z = 0 (.gdf, .dat, or .stl: all its triangles); speed: the waves at
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
+//        displaced: that linear force where the body is now, for 'hydro ... displaced_excitation': a boat that sails;
 //        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
 //        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
 //        generalized force on the modes (the still water's at rest taken off); channels <name>_Fx .. _Mz, _wet, _Q<j>)
@@ -686,9 +687,11 @@ Architect: Hans Bihs
 //        [sag <e>] [foot_fixed] [leech_fixed]
 //        (the sail with 'shape' as cloth, coral/sail/coral_sail_rig.h: without stress in the shape given, Et: stiffness times
 //        thickness; cells from foot to head and from luff to leech, default 12 x 8; luff on the body, or on a stay from tack to
-//        head with the pretension T; boom: a strut from tack to clew; battens: strips from luff to leech (EI [N m^2]),
+//        head with the pretension T; boom: a strut from tack to clew; battens: strips from luff to leech (EI [N m^2]), and a headboard
+//        on a head with a chord,
 //        without them the leech flutters in more than a light wind. The loads reach the body through luff, stay and sheets. 'static'
-//        starts from the sail at rest in the wind: its body must be held (ground, or a body with something that holds it))
+//        starts from the sail at rest in the wind: its body must be held (ground, or a body with something that holds it);
+//        'static rig' holds the bodies: a yacht under way)
 //   sail_sheet <name> sail <sail> body <b> to <x y z> EA <EA> [length <L> | length_file <file>] [mass <kg/m>]
 //        (a rope from the clew to a point of a body; unstretched length, default the distance; file: rows t L)
 //   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves]
@@ -798,11 +801,13 @@ Architect: Hans Bihs
 //        float_gain 1); channels <name>_wf (rpm), _T, _pitch (deg), _region, floating: _wplat (rpm), _vnac (m/s);
 //        coral/control/coral_turbine_controller.h)
 //   nets, collars, frame moorings, closed cages, longlines, biofouling, ...: coral_input_farm.h
-//   static [thrust]                              static equilibrium before the time integration; a rotor turning at
+//   static [thrust | rig]                        static equilibrium before the time integration; a rotor turning at
 //                                                its rpm is held by its drivetrain (a brake, no generator torque) and
 //                                                keeps its speed: without its aerodynamic loads (the structure settled
 //                                                under gravity and buoyancy, as OpenFAST starts), with thrust: with its
 //                                                loads at the initial speed and wind (the mean thrust: a shorter start)
+//                                                rig: the bodies stay at their place and speed (velocity ..), only the cloth, stays
+//                                                and sheets of sails find their rest (a yacht under way)
 //   modes <n> [damped]                           linear analysis: the first n modes (modes.dat, mode_shapes.dat)
 //   output vtp <dt>                              VTP of the structure (coral_vtp/)
 
@@ -854,6 +859,7 @@ namespace coral
         double vtp_dt = -1.0;         // < 0: no VTP output of the structure
         bool static_ini = false;      // static equilibrium before the time integration
         bool static_thrust = false;   // static thrust: a turning rotor's aerodynamic loads at its initial speed in it
+        bool static_rig = false;      // static rig: the bodies held at their place and speed, the cloth of the sails finds its rest
         int modes = 0;                // number of modes of the linear analysis (0: none)
         bool modes_damped = false;
         timeint_settings ti;

@@ -25,14 +25,16 @@ Architect: Hans Bihs
 //   foot   loose, or on the body; tack and head always on the body
 //   clew   held by sheets: ropes to a point of a body, whose length can follow a table; a boom from the tack to the clew: a
 //          strut that also carries compression
-//   battens  strips with bending stiffness from luff to leech, on the rows of the cloth nearest to an even spacing
+//   battens  strips with bending stiffness from luff to leech, on the rows of the cloth nearest to an even spacing; with battens
+//          also a head that has a chord on its headboard (its free corner would flap)
 // The wind: after every converged step (and in the iterations of a static solution) the lifting line takes over the shape and the
 // velocity of the cloth and gives, with the vortex lattice, the pressure for the step from there on:
 //     F = f - C (v - v0) - M a        per node,
 // f the forces of the panels of the lattice, given to the nodes of the cloth around them with their sum kept, and what is not a pressure (the suction on the luff, friction over the strip); C = pi rho U A n n^T the
 // change of the lift with the velocity normal to the cloth within the step (thin section; v0 the velocity that f knows);
 // M = rho c sqrt(1 - xi^2) A n n^T the mass of the air that moves with the cloth, that of a plate which moves as a whole across
-// its chord c. The air is about ten times as heavy as the cloth: M and C are implicit in CORAL's equations, only the change of
+// its chord c. A chord that turns at the rate w takes up M U w from the flow (at three quarters of the chord), as rigid sections do:
+// without it sails flog in wind above some 11 m/s. The air is about ten times as heavy as the cloth: M and C are implicit in CORAL's equations, only the change of
 // the quasi-steady pressure with the shape lags by a step.
 // Statics: the pressure and the shape by fixed-point iteration (load::static_refresh) with Aitken's relaxation.
 // Not in it: the weight of the hull's and rig's wind, seams, contact of the sail with shrouds or itself.

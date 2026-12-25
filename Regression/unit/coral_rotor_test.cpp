@@ -777,7 +777,7 @@ static void test_static_turning()
         try {coral_case k; make(k, om, st);} catch(const std::exception &e) {return std::string(e.what());}
         return std::string();
     };
-    check(err("static warm").find("static takes nothing or thrust") != std::string::npos, "static warm: error");
+    check(err("static warm").find("static takes nothing, thrust or rig") != std::string::npos, "static warm: error");
     std::remove("rotor_st_af.dat"); std::remove("rotor_st_blade.dat");
 }
 

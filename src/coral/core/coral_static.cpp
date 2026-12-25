@@ -39,7 +39,7 @@ namespace
     void set(model &m, const config &c, const VecX &dq, double s) {m.set_config(c, dq, s);}
 
     // residual for the configuration in the model and the scaled multipliers mu
-    void residual(model &m, double t, double scale, const VecX &mu, VecX &r, VecX &f, VecX &g, MatX &G, bool fd_only=false)
+    void residual(model &m, double t, double scale, const VecX &mu, VecX &r, VecX &f, VecX &g, MatX &G, bool hold, bool fd_only=false)
     {
         const int n = m.ndof(), nc = m.ncon();
         m.forces(t, f, fd_only);
@@ -51,6 +51,19 @@ namespace
             r.head(n) += scale*G.transpose()*mu;
             r.tail(nc) = scale*g;
         }
+        if(hold)
+        {
+            r.head(6*m.nbody()).setZero();
+            r.tail(nc).setZero();
+        }
+    }
+    // the bodies stay where they are: their rows and those of the constraints out of the system
+    void hold_bodies(const model &m, std::vector<triplet> &T)
+    {
+        const int nb = 6*m.nbody(), n = m.ndof(), N = n + m.ncon();
+        auto held = [&](int i) {return i < nb || i >= n;};
+        T.erase(std::remove_if(T.begin(), T.end(), [&](const triplet &q) {return held(q.row()) || held(q.col());}), T.end());
+        for(int i=0; i<N; ++i) if(held(i)) T.emplace_back(i, i, 1.0);
     }
 }
 
@@ -67,7 +80,7 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
     config c = save(m);
     const bool tang = m.has_tangents();
     const VecX zero = VecX::Zero(n);
-    residual(m, t, scale, mu, r, f, g, G);
+    residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
     double d0 = -1.0, dprev = 0.0;
     // thin shells: free on the water, nothing but round-off decides their place on it, and the round-off of the membrane
     // forces keeps the corrections from falling to tol; accepted when they stop falling below 1e-6 of the size
@@ -89,18 +102,19 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
         const int nb = m.nbody();
         fd_jacobian(m, T, r,
             [&](int col, double e) {dq(col) = e;},
-            [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, tang);},
+            [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, s.hold_bodies, tang);},
             [&](int col) {return s.fd_eps*(col < 6*nb ? ((col%6) < 3 ? std::max(1.0, std::fabs(c.x[col/6](col%6))) : 1.0)
                                                       : std::max(1.0, std::fabs(c.cq(col - 6*nb))));},
             true, tang);
         set(m, c, zero, 1.0);
-        residual(m, t, scale, mu, r, f, g, G);
+        residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
         if(tang)
             m.tangents(t, -1.0, 0.0, 0.0, T);
         for(int j=0; j<nc; ++j)
             for(int i=0; i<n; ++i)
                 if(G(j, i) != 0.0)
                     T.emplace_back(i, n + j, scale*G(j, i));
+        if(s.hold_bodies) hold_bodies(m, T);
         lu.compute(N, T);
         const VecX d = -lu.solve(r);
         if(!d.allFinite())
@@ -117,7 +131,7 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
             {
                 set(m, c, d.head(n), a);
                 VecX r1;
-                residual(m, t, scale, VecX(mu + a*d.tail(nc)), r1, f, g, G);
+                residual(m, t, scale, VecX(mu + a*d.tail(nc)), r1, f, g, G, s.hold_bodies);
                 const VecX db = lu.solve(r1);
                 ok = db.allFinite() && db.norm() <= (1.0 - 0.25*a)*dn;
                 if(!ok) a *= 0.5;
@@ -129,7 +143,7 @@ static bool newton(model &m, double t, const static_settings &s, bool damped, do
         mu += a*d.tail(nc);
         for(auto &b : m.bodies) b.R = orthonormalize(b.R);
         c = save(m);
-        residual(m, t, scale, mu, r, f, g, G);
+        residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
         ++res.iterations;
         double xmax = 0.0;
         for(const auto &b : m.bodies) xmax = std::max(xmax, b.x.cwiseAbs().maxCoeff());
@@ -183,7 +197,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
     std::vector<triplet> T;
     linear_solver lu;
     lu.dense_max = s.dense_max;
-    residual(m, t, scale, mu, r, f, g, G);
+    residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
     double e = norm(r), sigma = 100.0;
     const double e0 = std::max(e, 1.0e-30);
     int next = 20, still = 0;
@@ -194,18 +208,19 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
         VecX dq = zero;
         fd_jacobian(m, T, r,
             [&](int col, double h) {dq(col) = h;},
-            [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, tang);},
+            [&](VecX &rr) {set(m, c, dq, 1.0); VecX ff, gg; MatX GG; residual(m, t, scale, mu, rr, ff, gg, GG, s.hold_bodies, tang);},
             [&](int col) {return s.fd_eps*(col < 6*nb ? ((col%6) < 3 ? std::max(1.0, std::fabs(c.x[col/6](col%6))) : 1.0)
                                                       : std::max(1.0, std::fabs(c.cq(col - 6*nb))));},
             true, tang);
         set(m, c, zero, 1.0);
-        residual(m, t, scale, mu, r, f, g, G);
+        residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
         if(tang)
             m.tangents(t, -1.0, 0.0, 0.0, T);
         for(int j=0; j<nc; ++j)
             for(int i=0; i<n; ++i)
                 if(G(j, i) != 0.0)
                     T.emplace_back(i, n + j, scale*G(j, i));
+        if(s.hold_bodies) hold_bodies(m, T);
         const size_t nt = T.size();
         double en = 0.0;
         VecX r1;
@@ -220,7 +235,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
             {
                 set(m, c, d.head(n), 1.0);
                 const VecX mu1 = mu + d.tail(nc);
-                residual(m, t, scale, mu1, r1, f, g, G);
+                residual(m, t, scale, mu1, r1, f, g, G, s.hold_bodies);
                 en = norm(r1);
                 if(std::isfinite(en) && en < 20.0*e)
                 {
@@ -260,7 +275,7 @@ static bool relax(model &m, double t, const static_settings &s, double scale, Ve
                 return true;
             }
             set(m, here, zero, 1.0);
-            residual(m, t, scale, mu, r, f, g, G);
+            residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
         }
     }
     return false;
@@ -291,6 +306,8 @@ static static_result solve(model &m, double t, const static_settings &s)
     m.zero_rates();
     if(s.keep_rates_during)
         give_back();
+    if(s.hold_bodies)
+        for(const auto &l : m.load_list) l->carry_along(m);
     // loads with a state of their own (dynamic mooring lines) follow the trial configurations in their equilibrium
     m.static_begin(t);
     double msum = 0.0;
@@ -322,10 +339,12 @@ static static_result solve(model &m, double t, const static_settings &s)
     }
     VecX r, f, g;
     MatX G;
-    residual(m, t, scale, mu, r, f, g, G);
+    residual(m, t, scale, mu, r, f, g, G, s.hold_bodies);
     res.residual = n ? r.head(n).cwiseAbs().maxCoeff() : 0.0;
     m.static_end(t);
     give_back();
+    if(s.hold_bodies)
+        for(const auto &l : m.load_list) l->carry_along(m);
     return res;
 }
 

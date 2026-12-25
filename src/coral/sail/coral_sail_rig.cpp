@@ -34,6 +34,7 @@ sail_rig::sail_rig(net_system &net, const model &m, int body, const std::string 
     if(p.battens > p.rows - 1) throw std::runtime_error("sail_cloth " + name + ": more battens than rows of cloth");
     if(p.rows < 2 || p.cols < 2) throw std::runtime_error("sail_cloth " + name + ": at least 2 rows and 2 cols");
     const int R = p.rows, C = p.cols, M = C + 1;
+    net.set_carrier(body);
     Vec3 root, tip;
     sail_axis(shape, 0.25, root, tip);
     std::vector<double> eta;
@@ -94,16 +95,17 @@ sail_rig::sail_rig(net_system &net, const model &m, int body, const std::string 
         for(int r=0; r<=R; ++r) l.push_back(node(r, 0));
         net.add_rope_along(l, s, p.stay_T/p.stay_EA, name + "_stay");
     }
-    for(int b=1; b<=p.battens; ++b)
+    // the battens, and with them a head that has a chord on its headboard
+    for(int b=1; b<=(p.battens ? p.battens + 1 : 0); ++b)
     {
         const int r = (int)std::lround(double(b)*R/(p.battens + 1));
-        if(r < 1 || r > R-1 || node(r, 0)==node(r, C)) continue;
+        if(r < 1 || node(r, 0)==node(r, C)) continue;
         rope_props s;
         s.EI = p.batten_EI; s.mass = p.batten_mass; s.d = s.D = 0.0; s.beta = p.beta; s.compression = true;
         s.EA = 0.2*p.Et*(eta[1] - eta[0])*(tip - root).norm();       // along it soft against the cloth beside it
         std::vector<int> l;
         for(int c=0; c<=C; ++c) l.push_back(node(r, c));
-        net.add_rope_along(l, s, 0.0, name + "_batten" + std::to_string(b));
+        net.add_rope_along(l, s, 0.0, name + (r==R ? std::string("_headboard") : "_batten" + std::to_string(b)));
     }
     if(p.boom_EA > 0.0)
     {
@@ -279,6 +281,26 @@ void sail_rig::set_air(const model &m, double t, double rho, const sail_sheet &o
     load_.M.assign(nw, Mat3::Zero());
     load_.v.assign(nw, Vec3::Zero());
     const double C = M_PI*rho*U.norm();
+    // a chord that turns in the flow: the mass of the air beside it takes up U dv/dx, a force at mid-chord; the change of the velocity
+    // along the chord acts on the flow as camber, a couple that brings that force to three quarters of the chord (Theodorsen). The
+    // lattice has the couple of its own, the sections do not
+    std::vector<Vec3> turn(R + 1, Vec3::Zero());
+    const double big = *std::max_element(chord.begin(), chord.end());
+    if(!steady)
+        for(int r=0; r<=R; ++r)
+        {
+            if(chord[r] < 0.05*big) continue;
+            double um = 0.0, s2 = 0.0;
+            Vec3 vm = Vec3::Zero(), sv = Vec3::Zero();
+            for(int c=0; c<M; ++c) {um += u[r*M + c]/M; vm += v[r][c]/M;}
+            for(int c=0; c<M; ++c)
+            {
+                const double d = (u[r*M + c] - um)*chord[r];
+                s2 += d*d;
+                sv += d*(v[r][c] - vm);
+            }
+            if(s2 > 0.0) turn[r] = U.dot(x[r].back() - x[r].front())/chord[r]*sv/s2;
+        }
     for(size_t i=0; i<id_.size(); ++i)
     {
         const int k = wid_[i], r = (int)i/M, c = (int)i%M;
@@ -288,9 +310,10 @@ void sail_rig::set_air(const model &m, double t, double rho, const sail_sheet &o
         const double xi = 2.0*u[i] - 1.0;
         load_.v[k] = v[r][c];
         load_.C[k] = C*A[k]*n*n.transpose();
-        load_.M[k] = rho*chord[r]*std::sqrt(std::max(0.0, 1.0 - xi*xi))*A[k]*n*n.transpose();
+        const double ma = rho*chord[r]*std::sqrt(std::max(0.0, 1.0 - xi*xi))*A[k];
+        load_.M[k] = ma*n*n.transpose();
+        load_.f[k] -= ma*(o.section_moment ? 1.0 + 2.0*xi : 1.0)*turn[r].dot(n)*n;
     }
-    if(steady) for(Vec3 &q : load_.v) q.setZero();
     net_.set_wall_load(wall_, load_);
 }
 

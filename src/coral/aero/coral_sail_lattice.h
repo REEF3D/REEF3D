@@ -111,6 +111,7 @@ namespace coral
         std::vector<double> eta;
         std::vector<Vec3> rest;
         double sgn = 1.0;                                       // +1: from foot to head along the span s (upwards)
+        bool section_moment = false;                            // the moment of the strips is that of the sections, not the lattice's own
         double residual = 0.0;                                  // largest misfit of circulation and moment over the largest
     };
 }

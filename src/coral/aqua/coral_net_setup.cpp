@@ -525,6 +525,14 @@ void net_system::displace(model &m, const Vec3 &p, const Mat3 &R, const Vec3 &d)
         if(n.c >= 0) m.cq.segment<3>(n.c) = p + d + R*(n.x0 - p) - n.x0;
 }
 
+void net_system::carry_along(model &m) const
+{
+    if(carrier_ < 0) return;
+    const rigid_body &b = m.body(carrier_);
+    for(size_t i=0; i<node_.size(); ++i)
+        if(node_[i].body == -2 && node_[i].c >= 0) m.cv.segment<3>(node_[i].c) = b.point_velocity(b.to_body(position(m, (int)i)));
+}
+
 void net_system::initialize(const model &m, double t0)
 {
     if(!finished_) throw std::runtime_error("net " + name_ + ": finish() was not called");

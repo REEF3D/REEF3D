@@ -9,10 +9,11 @@ Sails of cloth: they take their shape from the wind, the cut, the stretch of the
   a `flexible_sail` of `aero/coral_sail_lattice`: after every converged step the lifting line takes over shape and velocity of the
   cloth and gives, with the vortex lattice, the pressure for the next step. The change of the lift with the velocity of the cloth and the
   mass of the air that moves with it (some ten times that of the cloth) are implicit in CORAL's equations, so the lag of one step
-  in the rest of the pressure stays stable. Static equilibrium: shape and pressure by fixed-point iteration (Aitken).
+  in the rest of the pressure stays stable. A turning chord meets the mass of the air (M U dv/dx), as with rigid sections. Static equilibrium: shape and pressure by fixed-point iteration (Aitken);
+  `static rig`: with the bodies held at their place and speed, for a yacht under way.
 
 Keywords `sail_cloth`, `sail_sheet`: `io/coral_input.h`. Unit test `Regression/unit/coral_sail_cloth_test.cpp`; validation "Sailing and
-Wind Propulsion" 06.
+Wind Propulsion" 06 and 07.
 
 ```
 lift_section soft polars 0 p00.txt 0.12 p12.txt 0.15 p15.txt flip

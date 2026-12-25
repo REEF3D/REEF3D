@@ -159,6 +159,9 @@ namespace coral
         // a rope that is eased or hauled in: its unstretched length from now on
         void set_rope_length(int part, double L);
         double rope_length(int part) const;
+        // the body whose velocity the free nodes get at the start (the sails of a yacht under way)
+        void set_carrier(int body) {carrier_ = body;}
+        void carry_along(model&) const override;
         // the inner nodes of a rope with slack start on its catenary in still water, on the seabed if its lower end is there
         void drape(int part);
         // a bar of its own (no intermediate nodes); returns the bar's index
@@ -296,6 +299,7 @@ namespace coral
         std::function<void(const std::string&)> message;                    // a rope that breaks
 
     private:
+        int carrier_ = -1;
         friend class net_shield;
         struct node_t
         {

@@ -2,7 +2,8 @@
 // at luff and leech without friction against thin airfoil theory of a membrane (Thwaites, Nielsen; solved here): lift, tension
 // and camber at two excess lengths; a main sail with boom, battens and sheet on a mast: the static shape is at rest in time, the
 // loads on mast and sheet are those of the air, with a polar those of the lifting line, the other tack is the mirror image,
-// hauling in; a jib on a stay; a sheet whose length follows a table; restart bit for bit; keywords.
+// hauling in; a jib on a stay; a sheet whose length follows a table; restart bit for bit; the start under way
+// ('static rig') against a sail standing in the apparent wind; a wide head in strong wind, pushed; keywords.
 // Architect: Hans Bihs
 #include"coral/sail/coral_sail_rig.h"
 #include"coral/core/coral_model.h"
@@ -239,6 +240,61 @@ static void test_jib()
     d.steps(60, 0.01);
     check(l && d.ok && (b.c.m.cq - d.c.m.cq).cwiseAbs().maxCoeff()==0.0, fmt("restart after 0.6 s, 0.6 s on: difference %.1e", (b.c.m.cq - d.c.m.cq).cwiseAbs().maxCoeff()));
 }
+// a body under way: found at rest with 'static rig', the sail has the same loads as on a body that stands in the apparent wind
+static void test_under_way()
+{
+    std::cout<<"under way, strong wind"<<std::endl;
+    auto in = [](bool way)
+    {
+        // true wind 6 m/s to (-1, 0.5), speed 3 m/s along x: apparent wind (-8.367, 2.683), 8.786 m/s from 17.79 deg
+        std::string s = "gravity off\nrho_air 1.2\nbody mast mass 1e9 inertia 1e9 1e9 1e9 velocity " + std::string(way ? "3" : "0") + " 0 0\nlift_section thin frictionless\n";
+        s += way ? "wind steady U 6 z_ref 10 direction 153.434949\n" : "wind steady U 8.7860726 z_ref 10 direction 162.216\n";
+        return s + "sail s body mast section thin shape coral_cloth_main.txt elements 12 panels 6\nsail_cloth s Et 3e5 mass 0.3 rows 8 cols 6 boom 3e6 6 battens 4 300\n"
+                   "sail_sheet r sail s body mast to -3.8 0.2 0.3 EA 3e5\nstatic rig\ntime dt 0.01 end 1\n";
+    };
+    double T[2], F[2], T1[2], x = 0.0;
+    bool ok = true;
+    for(int k=0; k<2; ++k)
+    {
+        run a(in(k==1), false);
+        const Vec3 x0 = a.c.m.body(0).x;
+        ok = ok && static_solve(a.c.m, 0.0, a.c.static_settings_for(nullptr)).converged && (a.c.m.body(0).x - x0).norm()==0.0 && a.c.m.body(0).v.x()==(k ? 3.0 : 0.0);
+        a.ti.initialize(a.c.m, 0.0);
+        T[k] = a.value("r_Ta");
+        F[k] = a.air().norm();
+        a.steps(100, 0.01);
+        ok = ok && a.ok;
+        T1[k] = a.value("r_Ta");
+        x = a.c.m.body(0).x.x();
+    }
+    check(ok && std::fabs(T[1]/T[0] - 1.0) < 1e-3 && std::fabs(F[1]/F[0] - 1.0) < 1e-3, fmt("static rig: sheet %.2f N under way, %.2f N standing in the apparent wind, air %.2f and %.2f N", T[1], T[0], F[1], F[0]));
+    check(ok && std::fabs(T1[1]/T[1] - 1.0) < 0.01 && std::fabs(T1[0]/T[0] - 1.0) < 0.01 && std::fabs(x - 3.0) < 1e-3, fmt("after 1 s and %.3f m: sheet %.2f N and %.2f N", x, T1[1], T1[0]));
+    // a head with a chord (headboard), in a wind in which the sail flogged without the force of the turning chord on the air's mass
+    std::ifstream f("/tmp/coral_cloth_main.txt");
+    std::ofstream g("/tmp/coral_cloth_wide.txt");
+    g.precision(12);
+    std::string l;
+    for(int i=0; std::getline(f, l); ++i)
+    {
+        std::istringstream q(l);
+        const double e = i/5.0, w = (4.0 - 2.9*e)/(4.0 - 3.9*e);
+        for(double a, b, c; q>>a>>b>>c;) g<<a*w<<" "<<b*w<<" "<<c<<" ";
+        g<<"\n";
+    }
+    g.close();
+    std::string w = deck(1.0, "length 1.25", "U 13");
+    w.replace(w.find("coral_cloth_main"), 16, "coral_cloth_wide");
+    w.replace(w.find("lift_section thin frictionless"), 30, "lift_section thin polar coral_cloth_polar.txt");
+    run b(w);
+    double lo = 1e30, hi = 0.0;
+    const double T0 = b.value("r_Ta");
+    // a push: the wind sees the sail moving
+    for(int i=0; i<(int)b.c.m.cv.size(); i+=3) b.c.m.cv(i + 1) = 0.5;
+    b.ti.initialize(b.c.m, 0.0);
+    b.steps(100, 0.01);
+    for(int i=0; i<100 && b.ok; ++i) {b.steps(1, 0.01); lo = std::min(lo, b.value("r_Ta")); hi = std::max(hi, b.value("r_Ta"));}
+    check(b.ok && lo > 0.98*T0 && hi < 1.02*T0, fmt("wide head, 13 m/s, pushed at 0.5 m/s: sheet %.0f N at rest, %.0f to %.0f N in the second after", T0, lo, hi));
+}
 static std::string error_of(const std::string &in)
 {
     std::ostringstream log;
@@ -268,6 +324,7 @@ int main()
     test_theory();
     test_main();
     test_jib();
+    test_under_way();
     test_input();
     std::cout<<(nfail ? "FAILED" : "all passed")<<std::endl;
     return nfail;
