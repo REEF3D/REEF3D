@@ -1,0 +1,8 @@
+# REEF3D::CORAL model for nhflow_2d_coral_fluid_body_x15_11: the box of nhflow_2d_6dof_box free in the plane, no added_mass: the
+# added mass of the hull on the grid comes from NHFLOW (X 15 11)
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.53
+joint pl planar ground box point 6.0 0.025 0.53 axis 0 1 0
+fluid_body box
