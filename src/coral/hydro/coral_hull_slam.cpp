@@ -179,12 +179,13 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
         const double h = eta - zk, V = deta - wk;
         if(hh) (*hh)[k] = h;
         if(VV) (*VV)[k] = V;
-        const bool in = V > 0.0 && h > 0.0;
-        if(!in && !AA) continue;
-        double c, dc;
-        sec_[k].breadth(set_.pileup*h, c, dc);
-        const double fv = in ? set_.rho*3.141592653589793*c*dc*set_.pileup*V*V : 0.0;
-        if(!(fv > 0.0) && !AA) continue;
+        double fv = 0.0;
+        if(V > 0.0 && h > 0.0)
+        {
+            double c, dc;
+            sec_[k].breadth(set_.pileup*h, c, dc);
+            fv = set_.rho*3.141592653589793*c*dc*set_.pileup*V*V;
+        }
         // the rate of V: the wave's, following the ship, less the section's acceleration
         double dV = -b.point_acceleration(s_[k])(2);
         for(int q=0; q<nm_; ++q) dV -= m.ca(c0_ + q)*uz_[q][k];
@@ -194,8 +195,9 @@ std::vector<double> hull_slam::line_force(const model &m, double t, std::vector<
             dV += (w_->elevation(xw + U*d2_, p(1), t + d2_) - 2.0*eta + w_->elevation(xw - U*d2_, p(1), t - d2_))/(d2_*d2_);
         }
         if(AA) (*AA)[k] = dV;
-        // the added mass over that at the draught, which the database holds: it only relieves
-        f[k] = std::max(0.0, fv + std::min(0.0, set_.rho*(mass(k, h) - m0_[k])*dV));
+        // the added mass over that at the draught, which the database holds; above the draught (and in the air) all of
+        // the database's that is not there is taken off, below it the pull that sections in CFD show
+        f[k] = fv + (h < -sec_[k].zk ? 1.0 : pull_)*set_.rho*(mass(k, h) - m0_[k])*dV;
     }
     return f;
 }
@@ -234,7 +236,7 @@ void hull_slam::channel_values(const model &m, double t, std::vector<double> &v)
         Fz += F;
         My += -(b.point(s_[k])(0) - b.x(0))*F;      // about the centre of gravity, (r x F)_y
         fmax = std::max(fmax, q[k]);
-        ++n;
+        if(q[k] > 0.0) ++n;
         for(int j=0; j<nm_; ++j) Q(j) += F*uz_[j][k];
     }
     v.push_back(Fz); v.push_back(My); v.push_back(fmax); v.push_back((double)n);
