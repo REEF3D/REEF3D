@@ -120,6 +120,10 @@ static void test_section()
     const double p0 = std::abs(section_waves(d).solve(3.2, 0.0).xi[2]);
     d.pitch_damping = 0.1;
     const double p1 = std::abs(section_waves(d).solve(3.2, 0.0).xi[2]);
+    d.heave_damping = 0.1;
+    const auto q0 = section_waves(pontoon()).solve(3.4, 0.0), q1 = section_waves(d).solve(3.4, 0.0);
+    check(std::abs(q1.xi[1]) < 0.75*std::abs(q0.xi[1]) && std::fabs(q1.Kt_held - q0.Kt_held) < 1.0e-12,
+          fmt("heave %.2f m/m, with a tenth of the critical damping %.2f; the body held still as before", std::abs(q0.xi[1]), std::abs(q1.xi[1])));
     check(p1 < 0.75*p0, fmt("pitch near its resonance %.2f, with a tenth of the critical damping %.2f rad/m", p0, p1));
 }
 
