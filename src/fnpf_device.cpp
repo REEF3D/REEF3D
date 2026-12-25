@@ -152,7 +152,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
     no(p->A343==3,"the rundown-only wetting and drying (A 343 3; the device has A 343 0, 1 and 2)");
     no(p->A343==1 && p->A337==0,"the legacy clamp of the static coastline (A 337 0)");
-    no(p->A343>=1 && p->A358!=0,"the coastline viscosity (A 358 1)");
     no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
     no(p->A343>=1 && p->A318!=0,"WENO-Z weights with the coastline (A 318 1, A 343 1, 2)");
     no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
@@ -522,12 +521,15 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     run(FNK_brk2,H);
 
     a[0] = int(offF[FA_BRK]); a[1] = int(offF[FA_VB]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_TX]); a[4] = int(offF[FA_TY]);
-    a[8] = (s==0 ? 1 : 0) + (p->A352==5 ? 2 : 0);
+    a[5] = cvis ? int(offF[FA_VC]) : -1;
+    a[8] = (s==0 ? 1 : 0) + (p->A352==5 ? 2 : 0) + (cvis && p->A343==1 && p->A337>=2 ? 4 : 0);
+    H.svw[0] = p->A346;
     H.ca = p->A365;
     H.cdt = wdc;
     H.g = fabs(p->W22);
     H.svb = PI;
     run(FNK_vb,H);
+    H.svw[0] = 0.0;
 
     ghosts(FA_VB,FI_G1,ng1);
     ghosts(FA_BRK,FI_GZ,ngz);
@@ -1283,6 +1285,9 @@ bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
     if(n>0 || lastchg>0)
     wd_local(p,now,chg);
 
+    if(n>0)
+    coast_floor(p);
+
     chg.swap(now);
 
     if(n>0 && ndry>0)
@@ -1604,6 +1609,8 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_TRG] = (th && l0b) ? NS : 0;
     len[FA_TTG] = len[FA_TA0] = len[FA_TA1] = (th && l0b) ? 2*NS : 0;
     len[FA_TCR] = (th && l0b) ? 3L*nx+1 : 0;
+    cvis = (brk && !hbrk && p->A343>=1 && p->A358==1 && p->A346>0.0);
+    len[FA_VC] = cvis ? NS : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
@@ -2210,6 +2217,24 @@ fnpf_device::~fnpf_device()
     delete hif;
 }
 
+// A 358 1 with A 350 1: the least breaking viscosity along the coastline by the CPU's routine; with A 343 2 after every
+// change of the wet flags
+void fnpf_device::coast_floor(lexer *p)
+{
+    if(!cvis || pfs==nullptr)
+    return;
+
+    slice4 f(p);
+
+    for(long q=0; q<NS; ++q)
+    f.V[q] = 0.0;
+
+    pfs->coast_floor(p,cc,pgcc,f);
+
+    for(long q=0; q<NS; ++q)
+    set(FA_VC,q,f.V[q]);
+}
+
 void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
 {
     pfs = f;
@@ -2228,6 +2253,8 @@ void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
 
     wd_mask(p,false);
     }
+
+    coast_floor(p);
 }
 
 std::string fnpf_device::name() const

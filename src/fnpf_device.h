@@ -104,6 +104,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
                 FA_EN,                          // breaking (A 350 1): eta of the time level (double-float),
+                FA_VC,                          // ... the least viscosity of the coastline (A 358 1, slice)
                 FA_BRK, FA_KX, FA_KY, FA_KD,    // the flags breaking, steepness x, y, depth (numbers, slices),
                 FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
                 FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
@@ -469,6 +470,7 @@ private:
     //  breaking A 350 4, 5 (crest tracking): the CPU's breaking on the host every stage, from the stage values of the
     //  device, the viscosity, the flags, the filtered stage values (and the pressure of A 350 5) back (breaking_host);
     //  the filters A 352 1 to 3 of A 350 1 on the host (filter_host: the few breaking cells, in the order of the CPU)
+    bool cvis=false;            // A 350 1 on the device with A 358 1: FA_VC
     bool hbrk=false;
     slice *hbe=nullptr, *hbf=nullptr, *hbn=nullptr;
 
@@ -501,6 +503,7 @@ private:
     //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet;
     //  wd_local: after a flag update only around the cells it changed (now) and those of the one before (last)
     void wd_mask(lexer*,bool cols);
+    void coast_floor(lexer*);
     void wd_local(lexer*,const std::vector<int> &now,const std::vector<int> &last);
     void wd_bytes0(lexer*);
     void wd_bytes(lexer*,int i,int j);

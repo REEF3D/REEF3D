@@ -328,6 +328,31 @@ void fnpf_breaking::coast_viscosity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     }
 }
 
+// the viscosity coast_viscosity gives where nothing breaks (FNPF on a device), the thin film of A337 2, 3 left out: it
+// goes with WL of the stage
+void fnpf_breaking::coast_floor(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f)
+{
+    const int a337 = p->A337;
+    p->A337 = MIN(a337,1);
+
+    SLICELOOP4
+    {
+    f(i,j) = c->vb(i,j);
+    c->vb(i,j) = 0.0;
+    }
+
+    coast_viscosity(p,c,pgc);
+
+    SLICELOOP4
+    {
+    const double v = c->vb(i,j);
+    c->vb(i,j) = f(i,j);
+    f(i,j) = v;
+    }
+
+    p->A337 = a337;
+}
+
 // A352 5 (A350 1, 4, 5): instead of the filter the breaking viscosity is raised to at least nu = dx c/(4 C), C = 0.5,
 // in the cells of the depth-induced criterion (flag 2: eta_t > A354 sqrt(g h), +-2 cells) and +-2 cells around them,
 // c the phase speed of the 2 dx wave in the local depth: a 2 dx spike decays by e while it travels half a cell,

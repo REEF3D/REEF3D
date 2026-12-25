@@ -2053,7 +2053,8 @@ FNK_INL int fnk_bz(const fnk_par P, const device sfr *F, const device fnk_u8 *B,
 }
 
 //  the breaking viscosity: a: [0] breaking, [1] vb (out), [2] WL, [3] the table of x, [4] of y; a[8]: 1 the first
-//  call of the step, 2 the zone viscosity (A 352 5); ca: A 365, cdt: the wetting criterion, g: |W 22|, svb: pi
+//  call of the step, 2 the zone viscosity (A 352 5), 4 the thin film of A 337 2, 3; a[5] the least vb of the coastline
+//  (A 358 1; -1: none); ca: A 365, cdt: the wetting criterion, g: |W 22|, svb: pi, svw0: A 346
 FNK_INL void fnk_vb(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int i = fnk_ci(P,g), j = fnk_cj(P,g);
@@ -2082,6 +2083,18 @@ FNK_INL void fnk_vb(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, dev
            || fnk_bk(P,F,i+1,j+1,zg)>0.0f || fnk_bk(P,F,i-2,j,zg)>0.0f || fnk_bk(P,F,i+2,j,zg)>0.0f
            || fnk_bk(P,F,i,j-2,zg)>0.0f || fnk_bk(P,F,i,j+2,zg)>0.0f))
         vb = 0.5f*P.ca;
+    }
+
+    // coast_viscosity (A 358 1)
+    if(P.a[5]>=0 && (fnk_wdb(P,B,q)&1)!=0)
+    {
+        const sfr vc = F[P.a[5]+q];
+
+        if(vc>vb)
+        vb = vc;
+
+        if((P.a[8]&4)!=0 && F[P.a[2]+q]<10.0f*P.cdt && P.svw0>vb)
+        vb = P.svw0;
     }
 
     // zone_viscosity: dx c / 2 of the 2 dx wave where the depth criterion holds within two cells
