@@ -34,6 +34,8 @@ Author: Hans Bihs
 #include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
 #include"sediment.h"
+#include"6DOF_void.h"
+#include"dem_void.h"
 
 momentum_forcing::momentum_forcing(lexer* p) : prodtree(nullptr), pfem(nullptr)
 {
@@ -46,6 +48,16 @@ momentum_forcing::~momentum_forcing()
 {
     delete prodtree;
     delete pfem;
+}
+
+bool momentum_forcing::quiet(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_FORCING_QUIET"); return !(e!=nullptr && e[0]=='0');}();
+
+    return on && dynamic_cast<sixdof_void*>(p6dof)!=nullptr && p->X310==0 && p->X320==0 && p->X340==0
+        && p->Z10==0 && p->Z20==0 && p->Z30==0 && !momentum_sink::any()
+        && (pdem==nullptr || dynamic_cast<dem_void*>(pdem)!=nullptr) && psed==nullptr && !amr_psed
+        && pgc->solid_forcing_idle(p,a);
 }
 
 void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, sixdof* p6dof, fsi* pfsi,
@@ -68,6 +80,12 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
         lap(0);
          
+        // nothing forces (REEF3D_FORCING_QUIET=0: the loops as before): the forces stay 0, the
+        // velocities are not touched
+        const bool idle = (quiet_pre>=0) ? (quiet_pre==1) : quiet(p,a,pgc,p6dof,pfsi);
+        quiet_pre = -1;
+
+        if(!idle)
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
         lap(1);
         
@@ -100,6 +118,8 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         }
         lap(2);
  
+        if(!idle)
+        {
         ULOOP
         {
         u(i,j,k) += alpha*p->dt*CPOR1*fx(i,j,k);
@@ -130,6 +150,8 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         p->fbmax = MAX(fabs(alpha*CPOR3*fz(i,j,k)), p->fbmax);
         }
         
+        }
+
         p->fbtime+=pgc->timer()-starttime;
         lap(3);
 

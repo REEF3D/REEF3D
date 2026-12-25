@@ -118,6 +118,7 @@ public:
     
 // Forcing CFD
     void solid_forcing(lexer*,fdm*,double,field&,field&,field&,field&,field&,field&);
+    bool solid_forcing_idle(lexer*,fdm*);   // solid_forcing would add no force, write no field, read no velocity
     void solid_forcing_ini(lexer*,fdm*);
     void solid_forcing_flag_update(lexer*,fdm*);
     bool geometry_changed(lexer*,fdm*);   // signs of solid/topo/fb changed since the last call (on any rank)

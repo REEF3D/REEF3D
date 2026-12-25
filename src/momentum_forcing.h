@@ -51,6 +51,15 @@ public:
 	void momentum_forcing_start(fdm*,lexer*,ghostcell*, sixdof*, fsi*,
                                 field&,field&,field&,field&,field&,field&,int,double,bool);
 
+    // Nothing forces the velocities in this call and nothing of the forcing reads them: no body, mooring,
+    // net or fish (momentum_sink), no structure, rod tree or FEM solid, no DEM and no particle sediment, and the solids and
+    // the bed leave every cell alone (ghostcell::solid_forcing_idle). momentum_forcing_start then adds
+    // no force: it leaves the velocities as they are and sets their ghost cells.
+    static bool quiet(lexer*, fdm*, ghostcell*, sixdof*, fsi*);
+    // what quiet() gave a caller that asked just before momentum_forcing_start (the fields it compares are not
+    // changed in between): taken by the next call in place of a second comparison; -1: not asked
+    int quiet_pre = -1;
+
     // DEM coupling, set by the CFD driver (shared by all momentum schemes)
     inline static dem *pdem = nullptr;
     inline static sediment *psed = nullptr;

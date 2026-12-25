@@ -50,6 +50,23 @@ struct solid_forcing_keep
 solid_forcing_keep sfc;
 }
 
+// The call that would follow adds no force, writes no field and reads no velocity: the level sets of
+// the solids and the bed and the Heaviside fields are those of the last call (as tested there), and no
+// cell has a weight of the forcing (no solid and no bed in the grid)
+bool ghostcell::solid_forcing_idle(lexer *p, fdm *a)
+{
+    const long ncell = long(p->imax)*p->jmax*p->kmax;
+    const size_t nb = size_t(ncell)*sizeof(double);
+    const bool cache = sfc.on && p->G1==0 && p->amr_patch==0 && (do_comms || p->mpi_size==1);
+
+    return cache && sfc.valid && sfc.fin && sfc.owner==a && long(sfc.solid.size())==ncell
+        && sfc.l1.empty() && sfc.l2.empty() && sfc.l3.empty()
+        && memcmp(sfc.solid.data(),a->solid.V,nb)==0 && memcmp(sfc.topo.data(),a->topo.V,nb)==0
+        && memcmp(sfc.h1.data(),a->fbh1.V,nb)==0 && memcmp(sfc.h2.data(),a->fbh2.V,nb)==0
+        && memcmp(sfc.h3.data(),a->fbh3.V,nb)==0 && memcmp(sfc.h4.data(),a->fbh4.V,nb)==0
+        && memcmp(sfc.h5.data(),a->fbh5.V,nb)==0;
+}
+
 void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field &vvel, field& wvel,
                               field& fx, field &fy, field &fz)
 {
