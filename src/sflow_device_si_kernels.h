@@ -1087,8 +1087,21 @@ SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, c
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
-    //  curvilinear grid: quad_calc_curv; the ghost cells outside the grid next to a cell of the fluid their velocity as
-    //  well (quad_calc_curv: the boundary cells of gcbsl4)
+    //  the ghost cells outside the grid next to a cell of the fluid: their velocity (quad_calc, quad_calc_curv: the
+    //  boundary cells of gcbsl4); phi reads them
+    if(int(fl[q])==1)
+    {
+        const int gq[4] = {q+nj, q-nj, q+1, q-1};
+
+        for(int m=0; m<4; ++m)
+        if(int(fl[gq[m]])==0)
+        {
+            ue[gq[m]] = U[gq[m]];
+            ve[gq[m]] = V[gq[m]];
+        }
+    }
+
+    //  curvilinear grid: quad_calc_curv
     if(P.curv!=0)
     {
         if(int(fl[q])==1 && int(act[q])==1)
@@ -1107,17 +1120,6 @@ SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, c
             ve[q] = V[q];
         }
 
-        if(int(fl[q])==1)
-        {
-            const int gq[4] = {q+nj, q-nj, q+1, q-1};
-
-            for(int m=0; m<4; ++m)
-            if(int(fl[gq[m]])==0)
-            {
-                ue[gq[m]] = U[gq[m]];
-                ve[gq[m]] = V[gq[m]];
-            }
-        }
         return;
     }
 

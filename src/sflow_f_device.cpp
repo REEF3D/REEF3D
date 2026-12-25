@@ -468,6 +468,10 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->WL,50 + p->F50);
     }
 
+    // the pressure of the ghost cells, for the nodes of the output at the walls
+    if(p->A220==2 || p->A220==3)
+    pgc->gcsl_start4(p,b->press,40);
+
     device_pulled = p->count;
 }
 
