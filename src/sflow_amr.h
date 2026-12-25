@@ -318,6 +318,8 @@ public:
     // and the budget volumes over the leaf cells after it
     void hydro_prepare(lexer*, fdm2D*, ghostcell*);
     void hydro_sinks(lexer*, fdm2D*, ghostcell*);
+    // X 10 3: the ship pressure of level 0 and the patches for the loads on the hull (sflow_amr_ship.cpp)
+    void ship_loads(lexer*, ghostcell*);
     double hydro_storage(lexer*, ghostcell*);
 
     // composite non-hydrostatic pressure, called by the level-0 sflow_pjm_lin after its assembly
@@ -479,6 +481,7 @@ private:
     void ship_fields_curv(sflow_amr_patch&, bool);
     void ship_pbh(sflow_amr_patch&);
     void ship_patches(bool);
+    slice4 *shp0 = nullptr;         // the pressure of level 0 with the mean of the patches, for the loads
     double fs0_at(sflow_amr_patch&, int, int);
     // G 40 with the body: a placed patch may lie on another rank than the level-0 cells below it.  The
     // level-0 level set of the bodies around the patches of this rank, with the level-0 cell centres,

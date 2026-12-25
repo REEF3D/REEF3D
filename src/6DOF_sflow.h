@@ -89,8 +89,12 @@ public:
     // bodies, for the SFLOW mesh refinement
     int objects() const {return number6DOF;}
     sixdof_obj_2D* object(int n) {return fb_obj[n];}
+    slice& press_level0() {return press;}
+    // ... the ship pressure for the loads (sflow_amr::ship_loads); nullptr: that of level 0
+    void loads_press(slice *f) {pload = f;}
 
 private:
+    slice *pload = nullptr;
 	
     // hires gradient
     double starttime;

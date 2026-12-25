@@ -210,6 +210,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         p->simtime+=p->dt;
 
         // ship waves (X 10 3): the loads on the hull and its squat
+        if(pamr!=nullptr)
+        pamr->ship_loads(p,pgc);
+
         p6dof->sflow_step_end(p,b,pgc);
 
         // REEF3D::CORAL (Z 40): structural model to simtime, the end of the step (the ship of X 10 3 may have taken it there)

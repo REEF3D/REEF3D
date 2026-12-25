@@ -74,6 +74,9 @@ public:
     static double cellwidth(lexer*, int, int);
 
     slice4 press, draft, press_n;
+    bool now = false;   // the body fields are those of the end of the last step (ship_loads), of the patch at nowi, nowj
+    int nowi = 0, nowj = 0;
+    slice4 press_r;     // the pressure with the mean of the finer patches (sflow_amr::ship_loads)
     bool mid = false;
 
     // body kinematics of level 0: u_fb(0..5), centre of gravity

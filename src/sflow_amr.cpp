@@ -261,6 +261,7 @@ sflow_amr::~sflow_amr()
     delete nhmg0;
     delete nhr0;
     delete sfs0;
+    delete shp0;
 }
 
 // --------------------------------------------------------------------- grids

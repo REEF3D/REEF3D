@@ -25,7 +25,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 
-sflow_amr_ship::sflow_amr_ship(lexer *p) : press(p), draft(p), press_n(p)
+sflow_amr_ship::sflow_amr_ship(lexer *p) : press(p), draft(p), press_n(p), press_r(p)
 {
     for(int n=0; n<6; ++n)
     u[n]=0.0;
@@ -710,9 +710,91 @@ void sflow_amr::ship_patches(bool withpress)
     zone_setup(p0);
 
     for(auto c : P)
-    ship_fields(*SP(c),withpress);
+    {
+        // the fields of the end of the last step (ship_loads) are those of the start of this one; a patch of the regrid
+        // in between has none. X 410 1 takes the water level, with the cells around the patch filled since
+        sflow_amr_ship *s = SP(c)->pship;
+        const bool keep = withpress && s->now && s->nowi==SP(c)->I0 && s->nowj==SP(c)->J0 && p0->X410==0;
+        s->now = false;
+
+        if(!keep)
+        ship_fields(*SP(c),withpress);
+    }
 
     tm[8] += MPI_Wtime()-t0;
+}
+
+// X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):
+// in the covered cells the mean of the patches, as their water level (restrict_level). The level is that of the hull on
+// the patch cells; with the pressure of the hull on the level-0 cells the difference at the outline was taken for a
+// sinkage and a force of a ship at rest
+void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
+{
+    if(shipmode!=3)
+    return;
+
+    // the loads are used in this step: printed (X 19) or given to CORAL (Z 40)
+    if(p->count%p->X19!=0 && p->Z40==0)
+    {
+    ship6->loads_press(nullptr);
+    return;
+    }
+
+    // the body at the end of the step on the patches
+    ship_patches(true);
+
+    if(shp0==nullptr)
+    shp0 = new slice4(p);
+
+    slice &f0 = ship6->press_level0();
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    (*shp0)(ii,jj) = f0(ii,jj);
+
+    // on the patches in their own field: the pressure of the patch stays as it is
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+
+        s->now = true;
+        s->nowi = SP(q)->I0;
+        s->nowj = SP(q)->J0;
+    }
+
+    for(int l=maxlev; l>=1; --l)
+    block_up(l,1,7030+l,
+             [&](reefamr_patch *q, int id, int k, double *v)
+             {
+                 sflow_amr_patch &c = *SP(q);
+                 lexer *pp = c.pp;
+                 const int nby = c.ny>>sy;
+                 const int i0 = EXT+2*(k/nby), j0 = EY+ychild(k%nby);
+                 double sp=0.0, sa=0.0;
+                 for(int a=0; a<2; ++a)
+                 for(int d=0; d<=sy; ++d)
+                 {
+                 const double A = (pp->geo_curv==1) ? pp->AREA2D[(i0+a-pp->imin)*pp->jmax + (j0+d-pp->jmin)] : 1.0;
+                 sp += A*c.pship->press_r(i0+a,j0+d);
+                 sa += A;
+                 }
+                 v[0] = sp/sa;
+             },
+             [&](const reefamr_block &B, int key, const double *v)
+             {
+                 if(B.g<0)
+                 (*shp0)(B.ic,B.jc) = v[0];
+
+                 else
+                 SP(P[B.g])->pship->press_r(B.ic,B.jc) = v[0];
+             });
+
+    pgc->gcsl_start4(p,*shp0,50);
+
+    ship6->loads_press(shp0);
 }
 
 // G 7 1: the level-0 body now (the triangles, the level set, u, c)
