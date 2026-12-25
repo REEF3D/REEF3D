@@ -131,15 +131,15 @@ public:
     // the stroke: its frequency [Hz], turning (the arms), rolling (the arms), the inclination of the trunk (hips, shoulders, trunk);
     // with the poses of the stroke found by CMA-ES for speed and the mouth above the water, from lying, upright and leaning back
     struct stroke_ {double f = 0.695, turn = 0.794, roll = 0.534, pitch[3] = {1.231,-0.092,0.087};} K;
-    // getting up: the most that hands and knees carry, as parts of the weight left by the buoyancy: upwards, sideways, the
-    // moment over the height of the body, the hands under the chest
-    double Uz = 0.6, Uh = 0.20, Ut = 0.10, Uc = 0.40;
+    // getting up: the most that hands and knees carry, as parts of the weight left by the buoyancy: upwards,
+    // sideways (a friction coefficient of 0.5 under them), the moment over the height of the body, the hands under the chest
+    double Uz = 0.6, Uh = 0.30, Ut = 0.15, Uc = 0.40;
     // afloat and upright: the moment of the sculling arms [Nm] at 75 kg and 1.75 m
     double Us = 60.0;
     // off the ground after [s] without load, or the balance farther than [legs]; standing again when so upright and with
     // this part of the weight on the feet; getting up with the hips lower than [legs] in water lower than [heights], given
     // up in water higher than [heights]; so much faster in water
-    struct afloat_ {double off = 0.28, reach = 1.2, up = 0.92, load = 0.10, low = 0.89, stand = 0.44, lift = 0.65, fast = 1.3,
+    struct afloat_ {double off = 0.28, reach = 1.2, up = 0.92, load = 0.10, low = 0.89, stand = 0.44, lift = 0.65, fast = 1.8,
     // still inclined after [s]: the knees drawn up to the hip and knee angles, until so upright (over a band); then from the
     // squat onto the feet when so upright in water lower than [heights]
         tuck = 0.43, tup = 0.95, tband = 0.164, thip = 1.86, tknee = 0.94, squat = 0.70, deep = 0.595;} aft;

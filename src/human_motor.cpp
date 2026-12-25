@@ -810,13 +810,16 @@ void human_motor::lifted(double h)
     // the legs stretched: heavier than the trunk with its lungs, they bring the body upright like a keel; the knees soft
     // (still inclined after a while, or low: the knees drawn up until the trunk is upright, then the feet down)
     const double lh = b->pos(2)-zg(b->pos(0),b->pos(1))-b->ankle_h;
-    const double tk = swim ? 0.0 : smooth((since()-aft.tuck)/0.2)*smooth((aft.tup-up)/aft.tband);
+    // (the feet far from under the hips: the knees bend more and bring them there)
+    const double aside = (0.5*(b->sole(0)+b->sole(1))-b->pos).head<2>().norm();
+    const double far = swim ? 0.0 : smooth((since()-aft.tuck-0.6)/0.4)*smooth((aside-0.30*b->leg)/(0.25*b->leg));
+    const double tk = swim ? 0.0 : std::max(far,smooth((since()-aft.tuck)/0.2)*smooth((aft.tup-up)/aft.tband));
     sph_ += h*0.8;
     if(sph_>=1.0) sph_ -= 1.0;
     for(int side=0; side<2; ++side)
     {
         const double q = std::sin(2.0*pi*(sph_+0.5*side));
-        leg(side,(0.12+0.10*q)*(1.0-tk)+aft.thip*tk,0.10,0.0,0.22+(aft.tknee-0.22)*tk,0.08+0.3*tk,0.0,400.0*s,h,8.0);
+        leg(side,(0.12+0.10*q)*(1.0-tk)+aft.thip*tk,0.10,0.0,0.22+(aft.tknee+1.2*far-0.22)*tk,0.08+0.3*tk,0.0,400.0*s,h,8.0);
         arm(side,0.35+0.25*q,0.75+0.15*std::sin(4.0*pi*sph_),0.0,0.7,70.0*s,h,6.0);
     }
     pose(HB::WAIST_P,0.05,500.0*s,h,4.0); pose(HB::WAIST_R,0.0,500.0*s,h,4.0); pose(HB::WAIST_Y,0.0,250.0*s,h,4.0);
@@ -1000,8 +1003,11 @@ void human_motor::getup(double h)
     if(sph_<T1) sph_ += hw;
     else
     {
-        const bool under = b->seg[HB::THORAX].R(2,2)>0.6 && (xi-0.5*(b->sole(0)+b->sole(1)).head<2>()).norm()<0.32*b->H/1.75
-                           && b->footload[0]+b->footload[1]>0.05*Nf;
+        // (crouched in water it carries the body and the feet have nothing to stand on: the legs go down until they do)
+        const bool hangs = waterdepth()>0.25*b->H;
+        const vec2 over = hangs ? vec2(b->com.head<2>()+0.3*b->vcom.head<2>()) : xi;
+        const bool under = b->seg[HB::THORAX].R(2,2)>0.6 && (over-0.5*(b->sole(0)+b->sole(1)).head<2>()).norm()<0.32*b->H/1.75
+                           && (hangs || b->footload[0]+b->footload[1]>0.05*Nf);
         sph_ = std::max(T1,sph_ + (under ? hw : -hw));
     }
     const double r = smooth((sph_-T1)/T2);

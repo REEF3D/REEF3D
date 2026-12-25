@@ -433,6 +433,13 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         }
     }
 
+    // one shoulder towards the wave: less of the body in its way, and the feet one behind the other along it
+    auto sideways = [&](double a)
+    {
+        const double d = std::remainder(a-b->heading(),2.0*pi), turn = pi/3.0;
+        return a+(d>0.0 ? -turn : turn);
+    };
+
     mot.brace = 0.0;
     if(front) {twave_ = t; wave_ = fdir.normalized();}
 
@@ -490,7 +497,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         mot.brace = 1.0;
         // (the backwash of a wave does not turn the person round: the next one comes from where the last one came)
         const vec2 f = front ? fdir : (t-twave_<12.0 ? wave_ : vec2(-uc_));
-        if(f.norm()>0.2) mot.hwant = std::atan2(f(1),f(0));
+        if(f.norm()>0.2) mot.hwant = sideways(std::atan2(f(1),f(0)));
         return;
     }
 
@@ -521,7 +528,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     {
         mot.vwant.setZero();
         mot.brace = t-twave_<12.0 || (U>0.4 && h_>0.2) ? 1.0 : 0.0;
-        if(t-twave_<12.0) mot.hwant = std::atan2(wave_(1),wave_(0));
+        if(t-twave_<12.0) mot.hwant = sideways(std::atan2(wave_(1),wave_(0)));
         else if(U>0.4 && h_>0.2) mot.hwant = std::atan2(-uc_(1),-uc_(0));
     }
 }
