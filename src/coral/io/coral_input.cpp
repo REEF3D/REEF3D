@@ -3556,6 +3556,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(sp.blade_elements < 0) it.fail("blade_elements must not be negative");
             sp.aero.rho = rho_air;
             sp.aero.skew = !it.has("no_skew");
+            sp.aero.bem.skew_loss = !it.has("skew_no_loss");
             sp.aero.bem.tip_loss = !it.has("no_tip_loss");
             sp.aero.bem.hub_loss = !it.has("no_hub_loss");
             sp.aero.bem.tangential = !it.has("no_tangential");

@@ -150,7 +150,19 @@ rotor_aero::hub_state rotor_aero::hub(const model &m, double t) const
     h.cross = Vec3::Zero();
     if(set_.skew)
     {
-        const Vec3 Vh = wind_->velocity(h.H, t) - hb.point_velocity(sH_);
+        // the relative inflow averaged over the stations, as AeroDyn's disk average over the blade nodes (the
+        // rotation's velocities cancel over the blades): in turbulence the wind at the hub alone skews the wake with
+        // every gust across it
+        Vec3 Vh = Vec3::Zero();
+        for(const aero_station &s : st_)
+        {
+            const rigid_body &b = m.body(s.body);
+            Vh += wind_->velocity(b.point(s.s), t) - b.point_velocity(s.s);
+        }
+        if(!st_.empty())
+            Vh /= double(st_.size());
+        else
+            Vh = wind_->velocity(h.H, t) - hb.point_velocity(sH_);
         const double vn = Vh.dot(h.e);
         const Vec3 c = Vh - vn*h.e;
         if(c.norm() > 1.0e-9*std::max(Vh.norm(), 1.0e-12))

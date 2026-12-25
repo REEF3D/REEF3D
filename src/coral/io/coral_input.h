@@ -762,7 +762,7 @@ Architect: Hans Bihs
 //        [azimuth <deg>] [ccw] [nacelle <body>] [rpm <rpm>] [pitch <deg> | pitch_file <t deg table>]
 //        [gearbox <N>] [gen_inertia <J_hss>] [shaft <k> <c>] [efficiency <eta>]
 //        [generator none | constant <T> | slip <slope> <rpm_sync> | k_omega2 <K> [<T_max>]]
-//        [no_skew] [no_tip_loss] [no_hub_loss] [no_tangential] [no_induction] [no_drag_induction]
+//        [no_skew | skew_no_loss] [no_tip_loss] [no_hub_loss] [no_tangential] [no_induction] [no_drag_induction]
 //        [dynamic_inflow [di_tau1 <s>] [di_k <k>]] [dynamic_stall oye | hgm [ds_T_f0 <T>] [ds_T_p <T>]]
 //        [tower <x y z base> <x y z top> <D_base> <D_top> [tower_body <b>]]
 //        [pitch_joints [pitch_freq <Hz>] [pitch_zeta <z>] [pitch_ki <kappa>]] [blade_elements <n> [blade_beta <s>] [ea_per_mass <EA/m>] [gj_factor <f>]]
@@ -774,7 +774,9 @@ Architect: Hans Bihs
 //        shaft (N m, rad/s; rpm_sync of the high-speed shaft), shaft torsion k [N m/rad], c [N m s/rad] on the
 //        low-speed shaft with the generator on a body of its own (gen_inertia: N^2 J_hss on the low-speed side, its
 //        gyroscopic moment that of J_hss turning N times faster); quasi-steady blade element momentum with
-//        Prandtl's tip and hub loss, Buhl's correction and the skewed wake; tower potential flow;
+//        Prandtl's tip and hub loss, Buhl's correction and the skewed wake (Pitt-Peters, the skew from the relative inflow
+//        averaged over the stations, the correction times the tip and hub loss as AeroDyn's BEM_Mod 2; skew_no_loss:
+//        without, as its BEM_Mod 1); tower potential flow;
 //        dynamic_inflow: Øye's filter of the induced velocities (tau1 from the mean induction and the hub wind, or
 //        di_tau1; k 0.6, or di_k; channel <name>_tau1); dynamic_stall: Øye's (T_f0 6) or the Beddoes-Leishman model of
 //        Hansen, Gaunaa and Madsen (A1, A2, b1, b2, T_f0, T_p from the airfoil file, else Jones' 0.165, 0.335, 0.0455, 0.3
