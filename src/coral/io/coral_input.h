@@ -391,6 +391,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz, _P; coral/hydro/coral_body_drag.h)
 //   line_type <name> d <d> mass <m/L> (EA <EA> | EA_curve <file>) [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>]
 //        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [MBR <R>] [BA_slack]
+//        [EI_stick <EI> M_slip <M> [M_slip_T <c>]]
 //        [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>] [Cl_il <Cl>] [viv_tau <t>]
 //        (properties of mooring lines for 'type' and 'section'; EA_curve: nonlinear elasticity of the dynamic line,
 //        a file of 'strain tension' per line (strains increasing from >= 0, '#' comments), linear in between and
@@ -403,9 +404,9 @@ Architect: Hans Bihs
 //        [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [BA_slack] [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>]
 //        [Cl_il <Cl>] [viv_tau <t>] (over those of the type, in all sections)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
-//        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
+//        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [EI_stick <EI> M_slip <M> [M_slip_T <c>]] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
 //        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...]
-//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c v>] [pretension <T> [pretension_end <a|b>]]
+//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v>] [pretension <T> [pretension_end <a|b>]]
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -419,6 +420,7 @@ Architect: Hans Bihs
 //        outputs: channels of the dynamic line at its nodes, p the node positions <name>_n<i>_x .. _z (i = 0 .. nseg,
 //        from end a), t the segment tensions with the axial damping <name>_T<j> (j = 0 .. nseg-1), c the
 //        curvatures [1/m] at the nodes <name>_c<i>, the largest <name>_cmax and its place <name>_cs (arc length from a),
+//        m the bending moments there <name>_m<i> [N m] (with the friction of the armour),
 //        v (viv coupled) the amplitudes of the vibration over d at the nodes, across the flow <name>_ay<i> and along it
 //        <name>_ax<i>, and the largest <name>_ay, <name>_ax)
 //        (sections: a line of several properties in order from a to b, e.g. chain-wire-chain: lines <name>.1 ..
@@ -431,7 +433,11 @@ Architect: Hans Bihs
 //        the bending goes on through the junctions of the sections of one line where both have EI (a cable with
 //        buoyancy modules; lines that meet at a 'point' are hinged there); bend_stiffener: a cone of the given length,
 //        diameters and modulus around the cable at a clamped end, EI + E pi/64 (D^4 - d^4), inside the first or last
-//        section (segments of a tenth of its length or so; its weight in water and drag are left out); MBR: the
+//        section (segments of a tenth of its length or so; its weight in water and drag are left out); EI_stick, M_slip,
+//        M_slip_T: stick and slip of the armour in bending, EI_stick while its wires stick to the core, EI once they
+//        slide, with the friction moment M_slip [N m] (pressure of the sheath) + M_slip_T [m] times the tension between
+//        them (a moment-curvature curve over the tension from a cross-section analysis or test; the loops of
+//        bending back and forth damp; no friction moment in the start shape; coral_mooring_armour.cpp); MBR: the
 //        smallest allowed bending radius, channel <name>_MBR: the largest curvature times MBR, over 1: too tight)
 //        (seabed: default the z of the ground end, the lower one if both ends are on the ground; a line between
 //        two bodies (shared line, bridle) has no seabed unless given; the dynamic line takes the wave kinematics at

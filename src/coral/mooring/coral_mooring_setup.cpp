@@ -139,6 +139,7 @@ int mooring_system::add_point(const std::string &name, const Vec3 &p, const moor
         stick_ = true;
     st_ = stick_t();
     vv_ = viv_t();
+    ar_ = armour_t();
     points_.push_back(P);
     pr.push_back(p);
     layout(lr, pr);
@@ -372,7 +373,15 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
         viv_ = true;
         viv2_ = viv2_ || p.viv_coupled;
     }
+    if(p.EI_stick > 0.0)
+    {
+        if(!(p.EI > 0.0) || p.EI_stick < p.EI || p.M_slip < 0.0 || p.M_slip_T < 0.0 || !(p.M_slip + p.M_slip_T > 0.0))
+            throw std::runtime_error("coral::mooring_system: line " + name + ": stick and slip of the armour needs EI > 0, EI_stick >= EI "
+                                     "and a friction moment M_slip or M_slip_T > 0");
+        armour_ = armour_ || p.EI_stick > p.EI;
+    }
     vv_ = viv_t();
+    ar_ = armour_t();
     L.dt = line_dt(L);
     // the ends: global positions
     const mooring_end *ends[2] = {&a, &b};
@@ -433,6 +442,7 @@ double mooring_system::line_dt(const line_t &L) const
     {
         double EIm = p.EI;
         for(double k : L.kn) EIm = std::max(EIm, 0.5*k*l_);     // bend stiffeners (the end nodes: half a segment)
+        EIm += std::max(0.0, p.EI_stick - p.EI);                // the armour while it sticks
         dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass/(2.0*EIm)));
     }
     const double mua = p.mu_axial >= 0.0 ? p.mu_axial : p.mu;
@@ -816,6 +826,7 @@ void mooring_system::settle(const model &m, double T)
     v_ = s.v;
     // the settled shape without stick-slip anchors (the nodes stick where they lie when the run starts)
     st_ = stick_t();
+    ar_ = armour_t();
     keep_converged();
     ++gen_;
     cvalid_ = false;
@@ -854,6 +865,9 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
             for(int i=0; i<=L.N; ++i)
                 c.push_back(L.name + "_c" + std::to_string(i));
         }
+        if(L.out_m)
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_m" + std::to_string(i));
     }
     for(const point_t &P : points_)
         if(!P.free_end)
@@ -891,9 +905,10 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
                 for(int i=0; i<=L.N; ++i)
                     v.push_back(have ? (*q)[L.off+i] : 0.0);
         }
-        if(L.p.MBR > 0.0 || L.out_c)
+        if(L.p.MBR > 0.0 || L.out_c || L.out_m)
         {
-            const std::vector<double> c = line_curvature((int)k);
+            std::vector<Vec3> dir;
+            const std::vector<double> c = line_curvature((int)k, L.out_m ? &dir : nullptr);
             const size_t im = std::max_element(c.begin(), c.end()) - c.begin();
             if(L.p.MBR > 0.0)
                 v.push_back(c[im]*L.p.MBR);
@@ -902,6 +917,12 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
                 v.push_back(c[im]);
                 v.push_back(L.l*im);
                 v.insert(v.end(), c.begin(), c.end());
+            }
+            if(L.out_m)
+            {
+                const std::vector<Vec3> mf = line_friction_moment((int)k);
+                for(int i=0; i<=L.N; ++i)
+                    v.push_back((line_EI(L, L.l*i)*c[i]*dir[i] + mf[i]).norm());
             }
         }
     }
@@ -947,6 +968,10 @@ void mooring_system::save_state(std::vector<double> &v) const
                 o.list(*q, [&](double x){o.d(x);});
         }
     }
+    // stick and slip of the armour
+    if(armour_)
+        for(const std::vector<Vec3> *q : {&ar_.t, &ar_.cp[0], &ar_.cp[1], &ar_.cp[2], &ar_.m})
+            o.list(*q, [&](const Vec3 &x){o.m(x);});
 }
 
 bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
@@ -1024,6 +1049,16 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
             in.ok = false;
         else
             viv_resize(V);
+    }
+    if(armour_ && in.ok)
+    {
+        const size_t n = r_.size();
+        for(std::vector<Vec3> *q : {&ar_.t, &ar_.cp[0], &ar_.cp[1], &ar_.cp[2], &ar_.m})
+        {
+            in.list(*q, [&](Vec3 &x){in.m(x);});
+            if(q->size() > n || q->size() != ar_.t.size())
+                in.ok = false;
+        }
     }
     started_ = true;
     ++gen_;

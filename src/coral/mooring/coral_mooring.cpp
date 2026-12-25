@@ -394,6 +394,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             B[i0] -= k0*dc;
             L.Mb[e] = k0*d.cross(ta);
         }
+        if(ac_ && p.EI_stick > p.EI)
+            armour_forces(L, s, upd);
         // the joints with the next sections (joint_forces)
         for(int e=0; e<2; ++e)
             if(L.joint[e])
@@ -442,7 +444,7 @@ void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, doubl
 {
     a.resize(r_.size());
     if(!joints_.empty())
-        joint_forces(s);
+        joint_forces(s, upd);
     for(const line_t &L : lines_)
         line_accel(L, s, t, a, extra, upd);
     // free points: own weight, buoyancy, drag, added mass, seabed; the attached line ends
@@ -521,7 +523,7 @@ void mooring_system::point_ends(state &s) const
 }
 
 void mooring_system::integrate(state &s, const std::vector<end_motion> &em, double t0, double t1, double extra, bool at_rest,
-                               stick_t *fs, viv_t *vf) const
+                               stick_t *fs, viv_t *vf, armour_t *af) const
 {
     const double T = t1 - t0;
     // the water: at rest (settling), exact, or from the converged nodes at t0 and t1
@@ -559,6 +561,13 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     vh_ = h;
     if(vf && viv_ && !at_rest && vf->phi.size()==(size_t)nn)
         vc_ = vf;
+    // stick and slip of the armour: none while settling
+    ac_ = nullptr;
+    if(af && armour_ && !at_rest)
+    {
+        armour_resize(*af, nn);
+        ac_ = af;
+    }
     state &s2 = ws_;
     s2 = s;
     std::vector<Vec3> rs(nn), vs(nn);
@@ -638,6 +647,7 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     accel(s, t1, k1, extra, true);
     sc_ = nullptr;
     vc_ = nullptr;
+    ac_ = nullptr;
 }
 
 void mooring_system::static_mode(const model &m, double t, bool on)
@@ -704,10 +714,12 @@ void mooring_system::eval(const model &m, double t, VecX &f) const
         state s{r_, v_};
         stick_t f = st_;
         viv_t vf = vv_;
-        integrate(s, em, t_, t, 0.0, false, &f, &vf);
+        armour_t af = ar_;
+        integrate(s, em, t_, t, 0.0, false, &f, &vf, &af);
         cs_ = std::move(s);
         cst_ = std::move(f);
         cvt_ = std::move(vf);
+        cat_ = std::move(af);
         cw_.resize(lines_.size());
         for(size_t k=0; k<lines_.size(); ++k)
         {
@@ -777,6 +789,7 @@ void mooring_system::commit(const model &m, double t, double)
         s = std::move(cs_);
         st_ = std::move(cst_);
         vv_ = std::move(cvt_);
+        ar_ = std::move(cat_);
         for(size_t k=0; k<lines_.size(); ++k)
         {
             const line_t &L = lines_[k];
@@ -789,7 +802,7 @@ void mooring_system::commit(const model &m, double t, double)
     else
     {
         s = state{r_, v_};
-        integrate(s, em, t_, t, 0.0, false, &st_, &vv_);
+        integrate(s, em, t_, t, 0.0, false, &st_, &vv_, &ar_);
     }
     ++commits_;
     for(size_t k=0; k<na; ++k)

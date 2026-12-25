@@ -2848,6 +2848,7 @@
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/coral_catenary.cpp"/>
           <File Name="coral/mooring/coral_mooring.cpp"/>
+          <File Name="coral/mooring/coral_mooring_armour.cpp"/>
           <File Name="coral/mooring/coral_mooring_cable.cpp"/>
           <File Name="coral/mooring/coral_mooring_friction.cpp"/>
           <File Name="coral/mooring/coral_mooring_setup.cpp"/>

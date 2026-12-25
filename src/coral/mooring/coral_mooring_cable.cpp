@@ -120,7 +120,7 @@ void mooring_system::set_bend_joint(int ka, int ea, int kb, int eb)
 
 // the joints' forces -d/dx [kj (1 - cos phi)] on the nodes next to the point (Jn) and, per line, on the point (Jp),
 // taken into the lines' bending forces (line_accel)
-void mooring_system::joint_forces(const state &s) const
+void mooring_system::joint_forces(const state &s, bool upd) const
 {
     for(const bend_joint &J : joints_)
     {
@@ -135,6 +135,12 @@ void mooring_system::joint_forces(const state &s) const
             const double c = ta.dot(tb);
             fa = (-bfac_*J.kj/la)*(tb - c*ta);
             fb = (bfac_*J.kj/lb)*(ta - c*tb);
+            if(ac_)
+            {
+                const Vec3 m = armour_joint(J, ta, tb, la, lb, upd);
+                fa -= (m - m.dot(ta)*ta)/la;
+                fb -= (m - m.dot(tb)*tb)/lb;
+            }
         }
         A.Jn[J.e[0]] = fa;
         A.Jp[J.e[0]] = -fa;

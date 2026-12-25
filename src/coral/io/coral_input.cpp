@@ -960,6 +960,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         p.mu_static = it.get("mu_static", p.mu_static); p.ks = it.get("ks", p.ks); p.cs = it.get("cs", p.cs);
         if(!(p.mu_static > 0.0)) it.fail("mu_static (static / kinetic friction) must be > 0");
         p.EI = it.get("EI", p.EI);
+        p.EI_stick = it.get("EI_stick", p.EI_stick); p.M_slip = it.get("M_slip", p.M_slip); p.M_slip_T = it.get("M_slip_T", p.M_slip_T);
+        if(p.EI_stick < 0.0 || (p.EI_stick > 0.0 && p.EI_stick < p.EI) || p.M_slip < 0.0 || p.M_slip_T < 0.0
+           || (p.EI_stick > 0.0 && (!(p.EI > 0.0) || !(p.M_slip + p.M_slip_T > 0.0))) || (!(p.EI_stick > 0.0) && p.M_slip + p.M_slip_T > 0.0))
+            it.fail("stick and slip of the armour: EI (all slipped) and EI_stick >= EI (none), the friction moment M_slip [N m] and, with the tension, M_slip_T [m]");
         p.MBR = it.get("MBR", p.MBR);
         if(p.MBR < 0.0) it.fail("MBR (smallest allowed bending radius) must be > 0");
         if(it.has("BA_slack")) p.BA_slack = true;
@@ -1185,13 +1189,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         try {sys.set_current_profile(z, u);}
         catch(const std::exception &x) {it.fail(x.what());}
     };
-    // outputs <flags>: node positions (p), segment tensions (t), curvatures (c) and VIV amplitudes (v) of the dynamic line
+    // outputs <flags>: node positions (p), segment tensions (t), curvatures (c), bending moments (m) and VIV amplitudes (v) of the dynamic line
     auto line_outputs = [&](const item &it, mooring_system &sys, int k0, int k1)
     {
         if(!it.has("outputs"))
             return;
         const std::string f = it.word("outputs");
-        if(f.find_first_not_of("ptcv") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures) and v (VIV amplitudes)");
+        if(f.find_first_not_of("ptcmv") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures), m (bending moments) and v (VIV amplitudes)");
         for(int k=k0; k<=k1; ++k) sys.set_line_outputs(k, f);
     };
     auto build_group = [&](moor_group &g)

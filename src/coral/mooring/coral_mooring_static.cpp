@@ -86,6 +86,7 @@ bool mooring_system::equilibrium_at(const model &m, double t, bool start_ends)
     for(auto &x : v_) x.setZero();
     // frictionless equilibrium (friction is indeterminate at rest): the nodes stick where they lie from the start
     st_ = stick_t();
+    ar_ = armour_t();
     ++gen_;
     cvalid_ = false;
     return ok;
