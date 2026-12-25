@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"patchBC_interface.h"
 
-nhflow_reconstruct_weno::nhflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC) : weno_nug_func(p), dfdx(p), dfdy(p)
+nhflow_reconstruct_weno::nhflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC) : weno_nug_func(p), dfdx(p), dfdy(p), share(p), share_n(p)
 {
     pBC = ppBC;
     // calloc (Darray_lazy): no memory while a run does not reconstruct with WENO (the semi-implicit step)
@@ -34,8 +34,10 @@ nhflow_reconstruct_weno::nhflow_reconstruct_weno(lexer* p, patchBC_interface *pp
     
     uf=vf=wf=0;
     
-    // nonlinear weights for all reconstruction paths (A527: 0 WENO-JS, 1 WENO-Z, 2 TENO5)
-    set_weno_weights(p->A527,p->A528);
+    // nonlinear weights for all reconstruction paths (A527: 0 WENO-JS, 1 WENO-Z, 2 TENO5, 3 TENO5 and WENO-Z blended)
+    // A 527 3: vertical reconstruction and semi-implicit step (no reconstruct_2D_x) with WENO-Z
+    blend = (p->A527==3 && p->A510<10);
+    set_weno_weights(p->A527==3 ? 1 : p->A527,p->A528);
 }
 
 nhflow_reconstruct_weno::~nhflow_reconstruct_weno()
@@ -43,11 +45,64 @@ nhflow_reconstruct_weno::~nhflow_reconstruct_weno()
     free(DFDX);
 }
 
-void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf*, slice& f, slice &fs, slice &fn)
+// ---------------------------------------------------------------------------
+// A 527 3: share of WENO-Z in the blend w = share*w_WENO-Z + (1-share)*w_TENO5.
+// TENO5 keeps the short waves of a coarse grid but overshoots at bores.
+//   0 where the water level steps by less than 10 % of the depth from one cell to the
+//     next, 1 above 20 %, linear between; next to dry cells the step is large: 1
+//   the maximum over 2 cells on each side, then a taper over 2 more
+// The strength of the front decides, not its shape: a steep wave with few cells per
+// length looks like a weak bore, and there TENO5 is wanted.
+// ---------------------------------------------------------------------------
+void nhflow_reconstruct_weno::front_share(lexer* p, ghostcell *pgc, fdm_nhf *d, slice &eta)
+{
+    const double step0 = 0.1, step1 = 0.2;
+    const int cells = 2, taper = 2;
+
+    auto step = [&](int di, int dj)
+    {
+        const double h = 0.5*(MAX(eta(i,j)+d->depth(i,j),p->A544) + MAX(eta(i+di,j+dj)+d->depth(i+di,j+dj),p->A544));
+        return MIN(MAX((fabs(eta(i+di,j+dj)-eta(i,j))/h - step0)/(step1-step0),0.0),1.0);
+    };
+
+    SLICELOOP4
+    {
+        share(i,j) = MAX(step(-1,0),step(1,0));
+
+        if(p->j_dir==1)
+        share(i,j) = MAX(share(i,j),MAX(step(0,-1),step(0,1)));
+    }
+    pgc->gcsl_start4(p,share,1);
+
+    for(int n=0; n<cells+taper; ++n)
+    {
+        const double drop = n<cells ? 0.0 : 1.0/double(taper+1);
+
+        SLICELOOP4
+        {
+        double s = MAX(share(i-1,j),share(i+1,j));
+
+        if(p->j_dir==1)
+        s = MAX(s,MAX(share(i,j-1),share(i,j+1)));
+
+        share_n(i,j) = MAX(share(i,j),s-drop);
+        }
+
+        SLICELOOP4
+        share(i,j) = share_n(i,j);
+
+        pgc->gcsl_start4(p,share,1);
+    }
+}
+
+void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf *d, slice& f, slice &fs, slice &fn)
 {
     uf=1;
     vf=0;
     wf=0;
+
+    if(blend)
+    front_share(p,pgc,d,f);
     
     SLICELOOP1
     {
@@ -74,6 +129,39 @@ void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf
             + w3x*(q2 + qfx[IP][uf][5][0]*(q3-q2) - qfx[IP][uf][5][1]*(q1-q2));
 	}
     
+    if(blend)
+    {
+    set_weno_weights(2,teno_ct);
+
+    SLICELOOP1
+    {
+    const double sh = MAX(share(i,j),share(i+1,j));
+
+        if(sh<1.0)
+        {
+        iqmin_sl(p,f);
+        is_min_x();
+        weight_min_x();
+
+        fs(i,j) = sh*fs(i,j) + (1.0-sh)*
+                ( w1x*(q4 + qfx[IP][uf][0][0]*(q3-q4) - qfx[IP][uf][0][1]*(q5-q4))
+                + w2x*(q3 + qfx[IP][uf][1][0]*(q4-q3) - qfx[IP][uf][1][1]*(q2-q3))
+                + w3x*(q2 + qfx[IP][uf][2][0]*(q1-q2) + qfx[IP][uf][2][1]*(q3-q2)));
+
+        iqmax_sl(p,f);
+        is_max_x();
+        weight_max_x();
+
+        fn(i,j) = sh*fn(i,j) + (1.0-sh)*
+                ( w1x*(q4 + qfx[IP][uf][3][0]*(q3-q4) + qfx[IP][uf][3][1]*(q5-q4))
+                + w2x*(q3 + qfx[IP][uf][4][0]*(q2-q3) - qfx[IP][uf][4][1]*(q4-q3))
+                + w3x*(q2 + qfx[IP][uf][5][0]*(q3-q2) - qfx[IP][uf][5][1]*(q1-q2)));
+        }
+    }
+
+    set_weno_weights(1,teno_ct);
+    }
+
     // wetting and drying: a stencil with a dry cell (eta = film - depth there, metres above the
     // water level on a bank) takes the limited slope of the wet cells instead (wetdry_x)
     wetdry_x(p,f,fs,fn);
@@ -111,6 +199,39 @@ void nhflow_reconstruct_weno::reconstruct_2D_y(lexer* p, ghostcell *pgc, fdm_nhf
             + w3y*(q2 + qfy[JP][vf][5][0]*(q3-q2) - qfy[JP][vf][5][1]*(q1-q2));
 	}
     
+    if(blend && p->j_dir==1)
+    {
+    set_weno_weights(2,teno_ct);
+
+    SLICELOOP2
+    {
+    const double sh = MAX(share(i,j),share(i,j+1));
+
+        if(sh<1.0)
+        {
+        jqmin_sl(p,f);
+        is_min_y();
+        weight_min_y();
+
+        fe(i,j) = sh*fe(i,j) + (1.0-sh)*
+                ( w1y*(q4 + qfy[JP][vf][0][0]*(q3-q4) - qfy[JP][vf][0][1]*(q5-q4))
+                + w2y*(q3 + qfy[JP][vf][1][0]*(q4-q3) - qfy[JP][vf][1][1]*(q2-q3))
+                + w3y*(q2 + qfy[JP][vf][2][0]*(q1-q2) + qfy[JP][vf][2][1]*(q3-q2)));
+
+        jqmax_sl(p,f);
+        is_max_y();
+        weight_max_y();
+
+        fw(i,j) = sh*fw(i,j) + (1.0-sh)*
+                ( w1y*(q4 + qfy[JP][vf][3][0]*(q3-q4) + qfy[JP][vf][3][1]*(q5-q4))
+                + w2y*(q3 + qfy[JP][vf][4][0]*(q2-q3) - qfy[JP][vf][4][1]*(q4-q3))
+                + w3y*(q2 + qfy[JP][vf][5][0]*(q3-q2) - qfy[JP][vf][5][1]*(q1-q2)));
+        }
+    }
+
+    set_weno_weights(1,teno_ct);
+    }
+
     if(p->j_dir==1)
     wetdry_y(p,f,fe,fw);
     
@@ -239,6 +360,30 @@ static inline __attribute__((always_inline)) void weno_face(const weno_coef &c, 
         + w3*(q2 + c.qf[5][0]*(q3-q2) - c.qf[5][1]*(q1-q2));
     }
 }
+
+// A 527 3, one column: WENO-Z for a share of 1, TENO5 for 0, else both, mixed (the same as mixed weights)
+static inline void weno_blend(const weno_coef &c, double epsilon, double psi, double ct, const double *F, long st, int kn, double sh,
+                      double *ts, double *tn)
+{
+    if(sh>=1.0)
+    {
+    for(int kk=0; kk<kn; ++kk)
+    weno_face<1>(c, epsilon, psi, ct, F+kk, st, ts[kk], tn[kk]);
+    return;
+    }
+
+    for(int kk=0; kk<kn; ++kk)
+    weno_face<2>(c, epsilon, psi, ct, F+kk, st, ts[kk], tn[kk]);
+
+    if(sh>0.0)
+    for(int kk=0; kk<kn; ++kk)
+    {
+    double fs,fn;
+    weno_face<1>(c, epsilon, psi, ct, F+kk, st, fs, fn);
+    ts[kk] = sh*fs + (1.0-sh)*ts[kk];
+    tn[kk] = sh*fn + (1.0-sh)*tn[kk];
+    }
+}
 }
 
 void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf *d, double *Fx, double *Fs, double *Fn)
@@ -270,7 +415,9 @@ void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf
             double ts[WCHUNK], tn[WCHUNK];
 
                 // weight type is fixed per run: branch per chunk, inner loops stay branch-free
-                if(wt_==0)
+                if(blend)
+                weno_blend(c, eps_, psi_, ct_, Fx+n0+k0, sti, kn, MAX(share(i,j),share(i+1,j)), ts, tn);
+                else if(wt_==0)
                 for(int kk=0; kk<kn; ++kk)
                 weno_face<0>(c, eps_, psi_, ct_, Fx+n0+k0+kk, sti, ts[kk], tn[kk]);
                 else if(wt_==1)
@@ -326,7 +473,9 @@ void nhflow_reconstruct_weno::reconstruct_3D_y(lexer* p, ghostcell *pgc, fdm_nhf
             double ts[WCHUNK], tn[WCHUNK];
 
                 // weight type is fixed per run: branch per chunk, inner loops stay branch-free
-                if(wt_==0)
+                if(blend)
+                weno_blend(c, eps_, psi_, ct_, Fy+n0+k0, stj, kn, MAX(share(i,j),share(i,j+1)), ts, tn);
+                else if(wt_==0)
                 for(int kk=0; kk<kn; ++kk)
                 weno_face<0>(c, eps_, psi_, ct_, Fy+n0+k0+kk, stj, ts[kk], tn[kk]);
                 else if(wt_==1)
