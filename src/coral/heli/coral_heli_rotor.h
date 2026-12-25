@@ -47,12 +47,17 @@ Architect: Hans Bihs
 //   first-order lag. The tilt turns the thrust and gives the hub moment hub_k times the tilt.
 // Descent: momentum theory without the vortex ring state: sink speeds up to about a quarter of v_i (a message beyond).
 // The wind (wind_inflow) at the hub; fe: drag area of the fuselage in it.
+// Air wake of the ship (air_wake, coral/wind/coral_air_wake.h): its mean over the disc is added to that wind. Its velocity along the
+//   thrust axis differs over the disc, w = w_0 + K_f x_f + K_l x_l (least squares, x_f forward, x_l to the left): a blade of a rotor
+//   that turns to the left (from above) flaps so that r dbeta/dt follows w, the disc tilts by K_l/W forward and -K_f/W to the left,
+//   a quarter of a turn after the gust; with it go the thrust and the hub moment. The fuselage has the wake at its cog.
 
 #ifndef CORAL_HELI_ROTOR_H_
 #define CORAL_HELI_ROTOR_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include"coral/wind/coral_air_wake.h"
 #include"coral/wind/coral_wind.h"
 #include<memory>
 #include<string>
@@ -75,6 +80,7 @@ namespace coral
         double fe = 0.0;                        // [m^2]
         double rho = 1.225;
         double tau_c = 0.1, tau_t = 0.1;        // lags of the collective, of the tilt and the tail rotor
+        const air_wake *wake = nullptr;         // of the ship, a load of the same model
 
         bool deck = false;
         int deck_body = -1;
@@ -115,6 +121,8 @@ namespace coral
             Vec3 tn = Vec3::UnitZ();            // thrust axis
             Vec3 pj = Vec3::Zero();             // centre of the footprint
             double Fj = 0.0;                    // the jet's force, all of it
+            Vec3 uw = Vec3::Zero();             // the wake's mean velocity over the disc
+            double tf = 0.0, tl = 0.0;          // the tilt of the disc by its differences, forward and to the left
         };
         result state(const model&, double t) const;
         // steady thrust and induced velocity at a collective, or the collective of a thrust; at the present place

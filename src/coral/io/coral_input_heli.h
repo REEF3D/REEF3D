@@ -23,7 +23,7 @@ Architect: Hans Bihs
 //
 //   heli_rotor <name> body <b> hub <x y z> R <R> blades <n> chord <c> rpm <rpm> [twist <deg>] [axis <x y z>] [forward <x y z>]
 //        [mass <kg>] [lift_slope <5.73>] [cd0 <0.01>] [tip_loss <0.97>] [hub_k <N m/rad>] [fe <m^2>]
-//        [deck <body> <x y z> size <L> <W> [normal <x y z>] [along <x y z>]]
+//        [deck <body> <x y z> size <L> <W> [normal <x y z>] [along <x y z>]] [wake <air_wake>]
 //        (the main rotor of a helicopter, body b, close above a deck: thrust by the blade element theory with a dynamic induced
 //        velocity, the ground effect of a deck that moves and ends, and the jet of the rotor as a load on the body of the deck;
 //        twist: over the radius, negative: washout; axis 0 0 1: the shaft; forward 1 0 0; mass: all-up mass that the thrust
@@ -31,7 +31,13 @@ Architect: Hans Bihs
 //        fuselage in the wind; deck: its centre, length along (1 0 0) and width, normal (0 0 1), rho_air, wind ...
 //        channels <name>_T _vi _kG (factor of the induced velocity through the disc) _P _theta _fwd _left [deg], with a deck _z (hub
 //        above it) _over_deck (part of the disc) _jet (force of the jet on the deck) _on_deck (part of the jet) _jet_x _jet_y (centre
-//        of that force from the deck's centre) _outwash (largest mean velocity along the deck); coral/heli/coral_heli_rotor.h)
+//        of that force from the deck's centre) _outwash (largest mean velocity along the deck), with a wake _wake_ahead _wake_left _wake_up (its
+//        mean over the disc [m/s]) _wake_tilt_fwd _wake_tilt_left [deg]; coral/heli/coral_heli_rotor.h)
+//   air_wake <name> body <ship> file <file> at <x y z> [along <x y z>] [up <x y z>] U <m/s> [start <s>] [taper <m>]
+//        (the difference between the wind around the ship and the undisturbed wind, from a resolved flow, carried along by the
+//        ship; at: the zero point of the file's grid, along (1 0 0), up (0 0 1): its directions; U: the wind speed at the height that
+//        the file is scaled with; start: seconds into the record, which repeats; taper: it fades out over the outer 2 m of the grid;
+//        a heli_rotor with 'wake <name>' behind this line is in it; format: coral/wind/coral_air_wake.h)
 //   oleo <name> a <body> <x y z> b <body> <x y z> F0 <N> gas <m> stroke <m> C <N s^2/m^2> [C_rebound <..>] [n <1.1>]
 //        [friction <N>] [k_stop <N/m>] [L0 <m>]
 //        (oleo-pneumatic strut: preload F0, height of the gas column (its volume over the pneumatic area), orifice C s'^2; the
@@ -60,7 +66,8 @@ namespace coral
 
     const std::set<std::string> &heli_keywords();
     // the item (one of heli_keywords) into the model
-    void build_heli(model&, const input_item&, std::shared_ptr<const wind_inflow> wind, double rho_air);
+    // dir: the folder of the input, for the files it names
+    void build_heli(model&, const input_item&, std::shared_ptr<const wind_inflow> wind, double rho_air, const std::string &dir=".");
 }
 
 #endif

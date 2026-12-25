@@ -4327,7 +4327,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(heli_keywords().count(k))
-            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air);      // coral_input_heli.h
+            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air, dir);      // coral_input_heli.h
         else if(k=="fluid_coupling")
         {
             fluid_order = (int)it.get("order", (double)fluid_order);

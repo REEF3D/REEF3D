@@ -954,6 +954,7 @@
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/README.md"/>
           <File Name="coral/wind/coral_wind.h"/>
+          <File Name="coral/wind/coral_air_wake.h"/>
           <File Name="coral/wind/coral_wind_grid.h"/>
           <File Name="coral/wind/coral_wind_probe.h"/>
         </VirtualDirectory>
@@ -2804,6 +2805,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Wind">
           <File Name="coral/wind/coral_wind.cpp"/>
+          <File Name="coral/wind/coral_air_wake.cpp"/>
           <File Name="coral/wind/coral_wind_grid.cpp"/>
           <File Name="coral/wind/coral_wind_probe.cpp"/>
         </VirtualDirectory>

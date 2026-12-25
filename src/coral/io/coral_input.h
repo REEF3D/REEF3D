@@ -680,7 +680,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz (global, about the body's cog), _drive, _side (forward, to port), _CL, _CD (across and
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
-//   heli_rotor, oleo, deck_pilot: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
+//   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
 //   lift_plane <air|water> <wall|free_surface|none> [<z>]
 //        (the plane that mirrors the surfaces of the medium, default the still water level as a wall for both; the deck
 //        as a wall for sails that stand on it; free_surface: images of the opposite sign, foils at high Froude number)

@@ -9,13 +9,14 @@ body of the resolved water (`fluid_body`, FNPF, NHFLOW or CFD): what the helicop
   induced velocity (Carpenter and Fridovich), solved with the step; ground effect by Hayden's fit for the part of the disc that is above
   the deck, less with wind across it; the air that a heaving deck pushes up; the jet: the momentum of the air as a pressure on
   the deck, a ring with its peak at 0.75 R, later than the thrust by the time the air takes, skewed by the wind, only where there
-  is deck; controls with their lags, hub moment
+  is deck; controls with their lags, hub moment; in the air wake of the ship (`air_wake`, `wind/`) its mean over the disc and the tilt of the
+  disc by its differences
 * `coral_oleo.h/.cpp`: `oleo`, an oleo-pneumatic strut (polytropic gas, orifice, snubber, seal friction, stops). The tyre is a
   `contact` (`structure/`), the axle a body on a prismatic joint
 * `coral_deck_pilot.h/.cpp`: `deck_pilot`: approach, hover over the spot, waiting for a quiet deck, descent, collective down when the wheels
   carry load; flies on the mean deck, not on its heave
 
-Keywords: `io/coral_input_heli.h`. Unit test `Regression/unit/coral_heli_test.cpp`, regression case `fnpf_3d_coral_deck_landing`, validation 80.
+Keywords: `io/coral_input_heli.h`. Unit test `Regression/unit/coral_heli_test.cpp`, regression case `fnpf_3d_coral_deck_landing` and `.._wake`, validation 80.
 
 ```
 body heli mass 9780 inertia 9000 58000 55000 cog 0 0 12
@@ -32,9 +33,11 @@ Time step 0.005 s while the wheels touch.
 
 ## Not in it
 
-* the air wake of the ship (hangar, superstructure): the wind is that of `wind`, without the ship in it
+* the air wake is one way: the rotor's jet does not change it, nor do the ship's motions unless they were in the flow computed;
+  one direction of the wind relative to the ship per file; without `air_wake` the wind is that of `wind`, without the ship in it
 * recirculation at a hangar wall, the fountain under the fuselage, the download on it, the vortex ring state
-* moments of the rotor from uneven inflow (a sloping deck, half a disc over the edge), blade flapping beyond a lag
+* moments of the rotor from uneven induced flow (a sloping deck, half a disc over the edge), blade flapping beyond a lag; of the wake's
+  gusts only the mean and the gradients over the disc
 * the jet beyond the edge of the deck: it does not press on the water
 * the deck's own flexibility
 

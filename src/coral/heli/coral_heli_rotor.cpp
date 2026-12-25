@@ -186,8 +186,26 @@ void heli_rotor::geometry(const model &m, double t, result &q, double &G0) const
     const rigid_body &b = m.body(s_.body);
     const heli_controls c = lagged(t);
     const Vec3 ph = b.point(sh_);
-    q.tn = b.R*(ax_ + c.fwd*fw_ + c.left*lf_).normalized();
-    Vec3 V = b.point_velocity(sh_);
+    if(s_.wake)
+    {
+        const Vec3 n0 = b.R*(ax_ + c.fwd*fw_ + c.left*lf_).normalized(), f0 = b.R*fw_, l0 = b.R*lf_;
+        const int nw = 12;
+        double wf = 0.0, wl = 0.0, rr = 0.0;
+        for(double r : qd_)
+            for(int k=0; k<nw; ++k)
+            {
+                const double psi = 2.0*M_PI*(k + 0.5)/nw, x = r*s_.R*std::cos(psi), y = r*s_.R*std::sin(psi);
+                const Vec3 u = s_.wake->velocity(m, ph + x*f0 + y*l0, t);
+                q.uw += u;
+                wf += u.dot(n0)*x; wl += u.dot(n0)*y;
+                rr += x*x;
+            }
+        q.uw /= double(qd_.size()*nw);
+        q.tf = wl/rr/s_.omega;
+        q.tl = -wf/rr/s_.omega;
+    }
+    q.tn = b.R*(ax_ + (c.fwd + q.tf)*fw_ + (c.left + q.tl)*lf_).normalized();
+    Vec3 V = b.point_velocity(sh_) - q.uw;
     if(wind_) V -= wind_->velocity(ph, t);
     q.f = 0.0; q.z = 0.0;
     q.pj = ph;
@@ -250,11 +268,12 @@ void heli_rotor::eval(const model &m, double t, VecX &f) const
     const rigid_body &b = m.body(s_.body);
     const Vec3 ph = b.point(sh_);
     m.add_force(f, s_.body, ph, q.T*q.tn);
-    m.add_moment(f, s_.body, s_.hub_k*(b.R*(c.fwd*lf_ - c.left*fw_)) + c.yaw*(b.R*ax_));
+    m.add_moment(f, s_.body, s_.hub_k*(b.R*((c.fwd + q.tf)*lf_ - (c.left + q.tl)*fw_)) + c.yaw*(b.R*ax_));
     if(s_.fe > 0.0)
     {
         Vec3 V = -b.v;
         if(wind_) V += wind_->velocity(b.x, t);
+        if(s_.wake) V += s_.wake->velocity(m, b.x, t);
         m.add_force(f, s_.body, b.x, 0.5*s_.rho*s_.fe*V.norm()*V);
     }
     if(s_.deck && q.z > 0.0 && q.Fj > 0.0)
@@ -348,6 +367,9 @@ void heli_rotor::channel_names(std::vector<std::string> &c) const
     if(s_.deck)
         for(const char *k : {"_z", "_over_deck", "_jet", "_on_deck", "_jet_x", "_jet_y", "_outwash"})
             c.push_back(name_ + k);
+    if(s_.wake)
+        for(const char *k : {"_wake_ahead", "_wake_left", "_wake_up", "_wake_tilt_fwd", "_wake_tilt_left"})
+            c.push_back(name_ + k);
 }
 
 void heli_rotor::channel_values(const model &m, double t, std::vector<double> &v) const
@@ -356,13 +378,20 @@ void heli_rotor::channel_values(const model &m, double t, std::vector<double> &v
     const heli_controls c = lagged(t);
     for(double x : {q.T, q.vi, q.kG, q.P, c.theta*180.0/M_PI, c.fwd*180.0/M_PI, c.left*180.0/M_PI})
         v.push_back(x);
-    if(!s_.deck)
-        return;
-    // the jet on the deck: force, and its centre from the deck's centre along the deck and across it
-    Vec3 jd;
-    const double on = on_deck(m, q, jd);
-    for(double x : {q.z, q.f, on*q.Fj, on, jd.dot(da_), jd.dot(db_), outwash(q.Fj, q.z)})
-        v.push_back(x);
+    if(s_.deck)
+    {
+        // the jet on the deck: force, and its centre from the deck's centre along the deck and across it
+        Vec3 jd;
+        const double on = on_deck(m, q, jd);
+        for(double x : {q.z, q.f, on*q.Fj, on, jd.dot(da_), jd.dot(db_), outwash(q.Fj, q.z)})
+            v.push_back(x);
+    }
+    if(s_.wake)
+    {
+        const Vec3 u = m.body(s_.body).R.transpose()*q.uw;
+        for(double x : {u.dot(fw_), u.dot(lf_), u.dot(ax_), q.tf*180.0/M_PI, q.tl*180.0/M_PI})
+            v.push_back(x);
+    }
 }
 
 void heli_rotor::save_state(std::vector<double> &v) const

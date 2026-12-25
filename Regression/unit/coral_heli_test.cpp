@@ -5,6 +5,8 @@
 //   deck that heaves under the rotor: more thrust when it comes up
 //   oleo: a drop test against an independent integration of the two-mass equations of NACA Report 1154
 //   oleo at its extension stop
+//   air wake: interpolation, file, carried by the ship; the same inflow over the whole disc against a wind; an inflow that differs over
+//   the disc against a blade that flaps, integrated on its own
 //   landing: the pilot on a heaving deck; the ship carries the weight before, during and after the touch-down; restart
 // Build and run (from Regression/unit): ./coral_tests.sh, or this file against the CORAL objects
 // Architect: Hans Bihs
@@ -15,6 +17,7 @@
 #include"coral/heli/coral_heli_rotor.h"
 #include"coral/heli/coral_oleo.h"
 #include"coral/io/coral_input.h"
+#include"coral/wind/coral_air_wake.h"
 #include<cmath>
 #include<cstdio>
 #include<functional>
@@ -363,6 +366,128 @@ static void test_landing()
     check(ok2 && e == 0.0, fmt("restart in the descent: difference at the end %.1e m", e));
 }
 
+// a wake with du = c + G x (over U_f), the same at nt times but for the factor 1 + 0.1 i
+static air_wake linear_wake(const Vec3 &c, const Mat3 &G, int nt=1)
+{
+    air_wake w("w");
+    w.nx = 21; w.ny = 17; w.nz = 11; w.nt = nt;
+    w.dx = 2.0; w.dy = 2.5; w.dz = 2.0; w.dt = 0.5; w.U_f = 10.0;
+    w.x0 = -20.0; w.y0 = -20.0; w.z0 = 0.0;
+    w.data.resize(size_t(3)*w.nx*w.ny*w.nz*nt);
+    size_t j = 0;
+    for(int l=0; l<nt; ++l)
+        for(int k=0; k<w.nz; ++k)
+            for(int i=0; i<w.ny; ++i)
+                for(int h=0; h<w.nx; ++h)
+                {
+                    const Vec3 u = (1.0 + 0.1*l)*(c + G*Vec3(w.x0 + h*w.dx, w.y0 + i*w.dy, w.z0 + k*w.dz));
+                    for(int d=0; d<3; ++d) w.data[j++] = float(u(d));
+                }
+    return w;
+}
+
+static void test_wake()
+{
+    std::cout<<"air wake of the ship"<<std::endl;
+    const double U = 14.0, deg = M_PI/180.0;
+    Mat3 G;
+    G << 0.01, -0.004, 0.02, 0.003, 0.002, -0.006, -0.012, 0.008, 0.005;
+    const Vec3 c0(-0.3, 0.1, -0.05);
+    // file, place, interpolation: a ship that has moved and turned carries it along
+    air_wake a = linear_wake(c0, G, 4);
+    std::string msg;
+    const std::string file = "/tmp/coral_heli_test.wake";
+    air_wake w("w");
+    const bool io = a.write(file, msg) && w.read(file, msg) && w.data == a.data && w.nt == 4 && w.U_f == 10.0;
+    model m;
+    rigid_body b;
+    b.name = "ship"; b.mass = 1e6; b.inertia = Mat3::Identity();
+    m.add_body(b);
+    const Vec3 along(std::cos(0.5), std::sin(0.5), 0.0);
+    w.place(m, 0, Vec3(1.0, 2.0, 3.0), along, Vec3::UnitZ(), U, 0.35, 0.0);
+    Mat3 Q;
+    Q.col(0) = along; Q.col(1) = Vec3::UnitZ().cross(along); Q.col(2) = Vec3::UnitZ();
+    rigid_body &s = m.bodies[0];
+    s.x = Vec3(5.0, -7.0, 1.0);
+    s.R = (Eigen::AngleAxisd(0.4, Vec3::UnitZ())*Eigen::AngleAxisd(0.2, Vec3::UnitX())).toRotationMatrix();
+    double e = 0.0;
+    for(int i=0; i<200; ++i)
+    {
+        const Vec3 q(-19.9 + 0.199*i, 19.9 - 0.198*i, 0.05 + 0.099*i);
+        const double t = 0.07*i, tau = std::fmod((t + 0.35)*U/10.0, 2.0)/0.5;
+        const double f = tau < 3.0 ? 1.0 + 0.1*tau : 1.3 - 0.3*(tau - 3.0);        // the last level goes over into the first
+        const Vec3 u = w.velocity(m, s.x + s.R*(Vec3(1.0, 2.0, 3.0) + Q*q), t), x = U*f*(s.R*Q*(c0 + G*q));
+        e = std::max(e, (u - x).norm());
+    }
+    check(io && e < 2e-5, fmt("file read back; a linear field on a ship that has moved and turned: within %.1e m/s", e));
+    w.place(m, 0, s.x, s.R.col(0), s.R.col(2), U, 0.0, 4.0);
+    check(w.velocity(m, s.x + s.R*Vec3(20.1, 0, 5), 0.0).norm() == 0.0 && std::fabs(w.velocity(m, s.x + s.R*Vec3(18, 0, 10), 0.0).norm()/U/(c0 + G*Vec3(18, 0, 10)).norm() - 0.5) < 1e-6,
+          "nothing beyond the grid, half of it 2 m inside with a taper of 4 m");
+
+    // the rotor: the same velocity all over the disc, as a wind of that velocity
+    struct breeze : wind_inflow
+    {
+        Vec3 u;
+        Vec3 velocity(const Vec3&, double) const override {return u;}
+        double hub_speed(double) const override {return u.norm();}
+    };
+    auto result = [&](const Vec3 &c, const Mat3 &g, std::shared_ptr<const wind_inflow> wind, bool with, double &Th)
+    {
+        model q; held(q, 10.0);
+        rigid_body sh; sh.name = "ship"; sh.mass = 1e6; sh.inertia = Mat3::Identity();
+        q.add_body(sh);
+        air_wake f = linear_wake(c, g);
+        f.place(q, 1, Vec3::Zero(), Vec3::UnitX(), Vec3::UnitZ(), U, 0.0, 0.0);
+        heli_rotor_settings st = ten_tonnes(10.0, -1.0);
+        st.hub_k = 2.1e5;
+        if(with) st.wake = &f;
+        heli_rotor r(q, st, wind);
+        r.set_steady(q, 0.0, 10.0*deg);
+        const auto o = r.state(q, 0.0);
+        VecX F = VecX::Zero(6*(int)q.bodies.size());
+        r.eval(q, 0.0, F);
+        Th = F(4);                                  // moment about the y axis of the fuselage
+        return o;
+    };
+    double M0, M1;
+    auto br = std::make_shared<breeze>();
+    br->u = Vec3(-8.0, 2.0, 0.6);
+    const auto q0 = result(Vec3::Zero(), Mat3::Zero(), br, false, M0), q1 = result(br->u/U, Mat3::Zero(), nullptr, true, M1);
+    check(std::fabs(q1.T/q0.T - 1.0) < 1e-6 && std::fabs(q1.tf) + std::fabs(q1.tl) < 1e-9, fmt("the same velocity all over the disc: thrust %.0f N, with a wind of it %.0f N", q1.T, q0.T));
+
+    // upwash that rises ahead and to the left: against a hinged blade in the time domain,
+    // beta'' + W^2 beta = n W int r (W r)(w - r beta')/(W R) dr: the forcing and the damping have the same weight over the radius
+    Mat3 K = Mat3::Zero();
+    K(2, 0) = 0.05; K(2, 1) = -0.03;                // [1/m] of U: 0.7 and -0.42 m/s per metre
+    const auto q2 = result(Vec3::Zero(), K, nullptr, true, M1);
+    const double W = 258.0*M_PI/30.0, n = 0.7*W, dt = 1e-5;
+    double be = 0.0, bd = 0.0, sf = 0.0, sl = 0.0, tt = 0.0;
+    const int N = int(std::lround(2.0*M_PI/W/dt)), rev = 40;
+    for(int i=0; i<rev*N; ++i)
+    {
+        const double psi = W*tt;                    // from ahead, to the left
+        const double slope = U*(0.05*std::cos(psi) - 0.03*std::sin(psi));
+        bd += dt*(n*(slope - bd) - W*W*be);
+        be += dt*bd;
+        tt += dt;
+        if(i >= (rev - 1)*N) {sf += -2.0*be*std::cos(W*tt)/N; sl += -2.0*be*std::sin(W*tt)/N;}   // the disc's tilt forward and to the left
+    }
+    check(std::hypot(q2.tf - sf, q2.tl - sl) < 0.01*std::hypot(sf, sl) && q2.tf < 0.0 && q2.tl < 0.0,
+          fmt("upwash ahead and to the right: tilt forward %.3f, to the left %.3f deg; blade in the time domain %.3f, %.3f", q2.tf/deg, q2.tl/deg, sf/deg, sl/deg));
+    // from the file of a case; it takes a rotor that comes after it
+    coral_case d;
+    const std::string bs = "body heli mass 9900 inertia 9000 58000 55000 cog 0 0 8.1\nbody ship mass 1e6 inertia 1e6 1e6 1e6\n";
+    const std::string ro = "heli_rotor r body heli hub 0 0 10 R 8.18 blades 4 chord 0.527 rpm 258 wake w\n";
+    a = linear_wake(Vec3(-0.5, 0.0, -0.1), Mat3::Zero());
+    a.write(file, msg);
+    read(d, bs + "air_wake w body ship file " + file + " at 0 0 0 U 10 taper 0\n" + ro);
+    const Vec3 uw = part<heli_rotor>(d, "r").state(d.m, 0.0).uw;
+    check((uw - Vec3(-5.0, 0.0, -1.0)).norm() < 1e-6, fmt("keyword air_wake: %.2f %.2f %.2f m/s over the disc", uw(0), uw(1), uw(2)));
+    check(throws(bs + ro).find("no air_wake 'w'") != std::string::npos, "a rotor in a wake that is not there");
+    check(throws(bs + "air_wake w body ship file /tmp/none.wake at 0 0 0 U 10\n").find("cannot open") != std::string::npos, "a file that is not there");
+    std::remove(file.c_str());
+}
+
 static void test_quiet()
 {
     std::cout<<"waiting for a quiet deck"<<std::endl;
@@ -401,6 +526,7 @@ int main()
     test_heaving_deck();
     test_oleo();
     test_topping();
+    test_wake();
     test_landing();
     test_quiet();
     test_input();
