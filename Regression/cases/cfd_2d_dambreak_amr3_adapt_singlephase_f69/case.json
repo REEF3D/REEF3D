@@ -5,7 +5,7 @@
  "ctrl_add": [
   "F 69 1"
  ],
- "description": "cfd_2d_dambreak_amr3_adapt_singlephase (two refined levels) with F 69 1: the fluxes of the fine faces at the edges of level 2 into level-1 cells, the restriction over two levels (validation CFD AMR speed/33).",
+ "description": "cfd_2d_dambreak_amr3_adapt_singlephase (two refined levels) with F 69 1: the fluxes of the fine faces at the edges of level 2 into level-1 cells, the restriction over two levels (validation CFD AMR speed/33). F 66, F 67, G 18 and G 19 are the defaults of F 41 1.",
  "tags": [
   "quick",
   "2d",

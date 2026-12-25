@@ -5,7 +5,7 @@
  "ctrl_add": [
   "G 40 3"
  ],
- "description": "cfd_2d_dambreak_amr_adapt_singlephase on 2 ranks with G 40 3 (the level-1 boxes cut at the rank boxes of level 0).",
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase on 2 ranks with G 40 3 (the level-1 boxes cut at the rank boxes of level 0). F 66, F 67, G 18 and G 19 are the defaults of F 41 1.",
  "tags": [
   "quick",
   "2d",
