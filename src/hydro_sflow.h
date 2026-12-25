@@ -227,6 +227,11 @@ private:
     double yc(lexer*, int, int) const;
     void load_record(lexer*, ghostcell*, int n, hydro_raster &dst);
 public:
+    // the cells this grid owns (sflow_amr::hydro_grids): the ring of the native grid around the blocks repeats cells of the
+    // blocks, and water given to it is overwritten. Empty: all cells
+    vector<char> owns;
+    bool own(lexer *p, int ii, int jj) const {return owns.empty() || owns[(ii-p->imin)*p->jmax + (jj-p->jmin)]!=0;}
+
     bool locate(lexer*, double x, double y, int &ci, int &cj);      // a point (model coordinates) in a fluid cell of this grid
 private:
     static double ga_step(double F0, double P, double Ksdt);

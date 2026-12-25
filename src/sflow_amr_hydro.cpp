@@ -110,6 +110,22 @@ void sflow_amr::hydro_grids(lexer *p, ghostcell *pgc, vector<pair<lexer*,fdm2D*>
         hydro_attach(id,pgc);
         g.push_back({SP(id)->pp,SP(id)->b});
     }
+
+    // multi-block: every cell of the basin belongs to one grid
+    auto mark = [&](int id, lexer *q, hydro_sflow *h)
+    {
+        h->owns.assign(size_t(q->imax)*q->jmax,0);
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        h->owns[(ii-q->imin)*q->jmax + (jj-q->jmin)] = rsi_own(id,ii,jj) ? 1 : 0;
+    };
+
+    if(nblk>0)
+    {
+        mark(-1,p,b0->hydro);
+        for(int id : lev[0])
+        mark(id,SP(id)->pp,SP(id)->b->hydro);
+    }
 }
 
 double sflow_amr::hydro_storage(lexer *p, ghostcell *pgc)

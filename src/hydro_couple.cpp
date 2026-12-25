@@ -74,7 +74,7 @@ double hydro_couple::yw(lexer *p, int ii, int jj) const
     return p->Yout(x,y);
 }
 
-// f(grid, lexer, fdm2D, hydro_sflow, q) for every fluid cell (i,j) of the grids of this rank, q its number over all grids
+// f(grid, lexer, fdm2D, hydro_sflow, q) for every fluid cell (i,j) that the grids of this rank own, q its number over all grids
 template<class F>
 void hydro_couple::cells(F f)
 {
@@ -85,6 +85,7 @@ void hydro_couple::cells(F f)
         fdm2D *b=gr[g].second;
         hydro_sflow &H=*b->hydro;
         SLICELOOP4
+        if(H.own(p,i,j))
         {
         f(int(g),p,b,H,q);
         ++q;

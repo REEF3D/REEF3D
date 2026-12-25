@@ -430,7 +430,7 @@ bool hydro_sflow::locate(lexer *p, double x, double y, int &ci, int &cj)
         return false;
     }
 
-    return p->flagslice4[(ci-p->imin)*p->jmax + (cj-p->jmin)]>0;
+    return p->flagslice4[(ci-p->imin)*p->jmax + (cj-p->jmin)]>0 && own(p,ci,cj);
 }
 
 void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
