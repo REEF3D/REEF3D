@@ -129,7 +129,7 @@ down counts as abstraction, what comes up as sources; the change of the
 cells is part of L (negative: water added). Level 0 only.
 
 Output (with any HYDRO key): REEF3D_SFLOW_VTP_FSF rain [mm/h], rain_depth
-[mm] (cumulative), infiltration [mm] (cumulative).
+[mm] (cumulative), infiltration [mm] (cumulative), with leaves (R 120) their cover [m2/m2].
 
 Checkpoints (P 48, I 45): the cumulative rain and infiltration and the
 budget.
@@ -171,7 +171,7 @@ public:
     // output (sflow_vtp_fsf)
     void offset_vtp(lexer*, int*, int&);
     void name_vtp(std::ostream&, int*, int&);
-    static void name_pvtp(std::ostream&);
+    void name_pvtp(std::ostream&) const;
     void print_vtp(lexer*, std::ostream&);
 
     // checkpoints

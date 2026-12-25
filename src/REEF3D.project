@@ -1153,6 +1153,7 @@
         <File Name="hydro_sewer.h"/>
         <File Name="hydro_sewer_lu.h"/>
         <File Name="hydro_sewer_section.h"/>
+        <File Name="hydro_sflow_leaves.h"/>
         <File Name="hydro_sflow_sewer.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">
@@ -3092,6 +3093,7 @@
         <File Name="hydro_sewer_lu.cpp"/>
         <File Name="hydro_sewer_rules.cpp"/>
         <File Name="hydro_sewer_section.cpp"/>
+        <File Name="hydro_sflow_leaves.cpp"/>
         <File Name="hydro_sflow_sewer.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">

@@ -352,12 +352,14 @@ void hydro_sewer::get_state(std::vector<double> &s) const
         s.push_back(lk.setting);
         s.push_back(lk.target);
         s.push_back(lk.tset);
+        s.push_back(lk.caught);
+        s.push_back(lk.passed);
     }
 }
 
 bool hydro_sewer::set_state(const std::vector<double> &s)
 {
-    if(s.size()!=10+2*(size_t)n+2*faces.size()+3*nodes.size()+7*links.size() || s[6]!=n || s[7]!=(double)faces.size()
+    if(s.size()!=10+2*(size_t)n+2*faces.size()+3*nodes.size()+9*links.size() || s[6]!=n || s[7]!=(double)faces.size()
     || s[8]!=(double)nodes.size() || s[9]!=(double)links.size())
     return false;
 
@@ -401,6 +403,8 @@ bool hydro_sewer::set_state(const std::vector<double> &s)
         lk.setting = s[m++];
         lk.target = s[m++];
         lk.tset = s[m++];
+        lk.caught = s[m++];
+        lk.passed = s[m++];
     }
     return true;
 }
@@ -501,6 +505,9 @@ void hydro_sewer::step(double dt)
 
     for(node &nd : nodes)
     nd.qin = 0.0;
+
+    for(link &lk : links)
+    lk.vol = 0.0;
 
     for(int k=0;k<m;++k)
     {
@@ -743,6 +750,19 @@ void hydro_sewer::coefficients_device(face &f)
     }
 }
 
+double hydro_sewer::free_share(const link &lk)
+{
+    return lk.plate>0.0 ? lk.least + (1.0-lk.least)*std::exp(-lk.caught/lk.plate) : 1.0;
+}
+
+void hydro_sewer::catch_leaves(int l, double area)
+{
+    link &lk = links[l];
+    const double k = lk.plate>0.0 ? lk.keep : 0.0;
+    lk.caught += k*area;
+    lk.passed += (1.0-k)*area;
+}
+
 // gully or manhole: the smaller of the weir over the rim and the orifice, a is the surface
 void hydro_sewer::coefficients_opening(face &f)
 {
@@ -769,15 +789,16 @@ void hydro_sewer::coefficients_opening(face &f)
     if(h<=dry)
     return;
 
+    const double open = free_share(lk);
     const bool drowned = low>lk.za;
     const double base = drowned ? low : lk.za, dh = std::max(up-base,0.02*h);
-    double qw = 2.0/3.0*lk.cw*lk.width*std::sqrt(2.0*g*h)*h;
+    double qw = 2.0/3.0*lk.cw*open*lk.width*std::sqrt(2.0*g*h)*h;
 
     if(drowned)
     qw *= std::pow(std::max(1.0-std::pow((low-lk.za)/h,1.5),0.03),0.385);
 
     // Q = K (up - base)
-    const double K = std::min(qw,lk.cd*lk.area*std::sqrt(2.0*g*dh))/dh;
+    const double K = std::min(qw,lk.cd*open*lk.area*std::sqrt(2.0*g*dh))/dh;
 
     if(drowned)
     f.ca = f.cb = K;
@@ -1599,6 +1620,7 @@ bool hydro_sewer::substep(double dt, bool last)
     {
         const face &f = faces[(lf0[l]+lf1[l])/2];
         links[l].Q = f.Q;
+        links[l].vol += dt*f.Q;
         links[l].u = f.u;
         links[l].Qmax = std::fabs(f.Q)>std::fabs(links[l].Qmax) ? f.Q : links[l].Qmax;
     }

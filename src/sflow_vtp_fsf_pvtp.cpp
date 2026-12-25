@@ -59,7 +59,7 @@ void sflow_vtp_fsf::pvtp(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence *p
     if(b->met!=nullptr)
         b->met->name_pvtp(result);
     if(b->hydro!=nullptr)
-        hydro_sflow::name_pvtp(result);
+        b->hydro->name_pvtp(result);
     if(b->slide!=nullptr)
         slide2D::name_pvtp(result);
     result<<"</PPointData>\n";

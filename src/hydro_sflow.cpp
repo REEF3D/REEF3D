@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"hydro_sflow.h"
 #include"hydro_sflow_sewer.h"
+#include"hydro_sflow_leaves.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -753,7 +754,7 @@ void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void hydro_sflow::offset_vtp(lexer *p, int *offset, int &n)
 {
-    for(int q=0; q<3; ++q)
+    for(int q=0; q<(sewer!=nullptr && sewer->leaves!=nullptr ? 4 : 3); ++q)
     {
     offset[n]=offset[n-1]+sizeof(float)*(p->pointnum2D)+sizeof(int);
     ++n;
@@ -768,13 +769,22 @@ void hydro_sflow::name_vtp(std::ostream &result, int *offset, int &n)
     ++n;
     result<<"<DataArray type=\"Float32\" Name=\"infiltration\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
     ++n;
+
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"leaves\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
+    ++n;
+    }
 }
 
-void hydro_sflow::name_pvtp(std::ostream &result)
+void hydro_sflow::name_pvtp(std::ostream &result) const
 {
     result<<"<PDataArray type=\"Float32\" Name=\"rain\"/>\n";
     result<<"<PDataArray type=\"Float32\" Name=\"rain_depth\"/>\n";
     result<<"<PDataArray type=\"Float32\" Name=\"infiltration\"/>\n";
+
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    result<<"<PDataArray type=\"Float32\" Name=\"leaves\"/>\n";
 }
 
 void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
@@ -796,12 +806,31 @@ void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
         result.write((char*)&ffn, sizeof(float));
         }
     }
+
+    // leaves on the ground and in motion
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+        iin=sizeof(float)*p->pointnum2D;
+        result.write((char*)&iin, sizeof(int));
+        TPSLICELOOP
+        {
+        ffn=float(p->sl_ipol4(sewer->leaves->G) + p->sl_ipol4(sewer->leaves->M));
+        result.write((char*)&ffn, sizeof(float));
+        }
+    }
 }
 
 void hydro_sflow::ckpt_fields(const function<void(const char*, char, double*)> &fd, const function<void(const char*, char, int*)> &fi)
 {
     fd("hydro_F",'S',F.V);
     fd("hydro_Rc",'S',Rc.V);
+
+    // leaves on the streets (R 120 1)
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+    fd("hydro_leaves_G",'S',sewer->leaves->G.V);
+    fd("hydro_leaves_M",'S',sewer->leaves->M.V);
+    }
 
     // coupled with the catchment model (R 100 2)
     if(cpl)

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"hydro_sflow_sewer.h"
+#include"hydro_sflow_leaves.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -35,6 +36,11 @@ Architect: Hans Bihs
 #include<sys/types.h>
 
 using namespace std;
+
+hydro_sflow_sewer::~hydro_sflow_sewer()
+{
+    delete leaves;
+}
 
 void hydro_sflow_sewer::stop(lexer *p, ghostcell *pgc, const string &msg) const
 {
@@ -125,6 +131,7 @@ void hydro_sflow_sewer::read_inlets(lexer *p, ghostcell *pgc)
 
     string line;
     int nl = 0;
+    double plate = 0.0, keep = 0.7, least = 0.0;
 
     while(getline(in,line))
     {
@@ -154,6 +161,13 @@ void hydro_sflow_sewer::read_inlets(lexer *p, ghostcell *pgc)
 
             if(q.blocked<0.0 || q.blocked>1.0)
             stop(p,pgc,where + "the blocked fraction is between 0 and 1");
+
+            q.plate = plate>0.0 ? plate : 2.0*q.A;
+            q.keep = keep;
+            q.least = least;
+
+            if(q.plate<q.A)
+            stop(p,pgc,where + "the grate is smaller than its open area");
 
             q.node = id=="*" ? -1 : net.find_node(id);
 
@@ -205,7 +219,59 @@ void hydro_sflow_sewer::read_inlets(lexer *p, ghostcell *pgc)
         }
 
         else
-        stop(p,pgc,where + "'" + kind + "', known are inlet and cover");
+        if(kind=="grate")
+        {
+            if(!(ls>>plate>>keep) || plate<0.0 || keep<0.0 || keep>1.0)
+            stop(p,pgc,where + "grate plate keep (least), plate >= 0 [m2], keep and least between 0 and 1");
+
+            if(!(ls>>least))
+            least = 0.0;
+
+            if(least<0.0 || least>1.0)
+            stop(p,pgc,where + "grate plate keep (least), plate >= 0 [m2], keep and least between 0 and 1");
+        }
+
+        else
+        if(kind=="leaves")
+        {
+            string v;
+            char *end = nullptr;
+
+            if(!(ls>>v))
+            stop(p,pgc,where + "leaves c or leaves file.asc");
+
+            cover0 = strtod(v.c_str(),&end);
+
+            if(*end!='\0')
+            {
+                cover0 = 0.0;
+                cover_file = v;
+            }
+
+            if(!(cover0>=0.0))
+            stop(p,pgc,where + "the cover with leaves is not negative");
+        }
+
+        else
+        if(kind=="lift")
+        {
+            if(!(ls>>ulift>>hlift) || ulift<0.0 || hlift<0.0)
+            stop(p,pgc,where + "lift u h, both >= 0");
+        }
+
+        else
+        if(kind=="tree")
+        {
+            tree t;
+
+            if(!(ls>>t.x>>t.y>>t.R>>t.c) || t.R<=0.0 || t.c<0.0)
+            stop(p,pgc,where + "tree x y R c, R > 0, c >= 0");
+
+            trees.push_back(t);
+        }
+
+        else
+        stop(p,pgc,where + "'" + kind + "', known are inlet, cover, grate, leaves, lift and tree");
     }
 }
 
@@ -300,8 +366,15 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         lk.area = q.A*(1.0-q.blocked);
         lk.cw = cover().cw;
         lk.cd = cover().cd;
+        lk.plate = q.plate;
+        lk.keep = q.keep;
+        lk.least = q.least;
+        gully_x.push_back(q.x);
+        gully_y.push_back(q.y);
+        gully.push_back((int)net.links.size());
         net.links.push_back(lk);
     }
+    Vin.assign(gully.size(),0.0);
 
     const int iok = net.ini(err) ? 1 : 0;
 
@@ -312,8 +385,9 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     stop(p,pgc,"R 120 1: no manhole, inlet or outfall lies in the grid (COORDINATES of hydro_sewer.inp are world coordinates)");
 
     const int ns = (int)surf.size();
-    buf.assign(3*ns,0.0);
-    dV.assign(ns+3,0.0);
+    buf.assign(4*ns,0.0);
+    dV.assign(3*ns+3,0.0);
+    drawn.assign(ns,0);
     avail.assign(cells.size(),0.0);
     net.t = p->simtime;
 
@@ -337,8 +411,42 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         ++below;
     }
 
+    // leaves on the ground
+    if(cover0>0.0 || !cover_file.empty() || !trees.empty())
+    {
+        hydro_raster map;
+        const int rok = cover_file.empty() || map.read(cover_file,err) ? 1 : 0;
+
+        if(pgc->globalimin(rok)==0)
+        stop(p,pgc,"leaves: " + err);
+
+        if(p->geo_curv==1)
+        stop(p,pgc,"leaves need a Cartesian grid");
+
+        vector<hydro_sflow_leaves::tree> tr;
+
+        for(const tree &t : trees)
+        tr.push_back({t.x,t.y,t.R,t.c});
+
+        leaves = new hydro_sflow_leaves(p);
+        leaves->ulift = ulift;
+        leaves->hlift = hlift;
+        leaves->ini(p,b,pgc,cover0,cover_file.empty() ? nullptr : &map,tr);
+        Lstart = Lground = leaves->total(p,pgc,leaves->G);
+    }
+
     if(p->mpirank==0)
     {
+        if(leaves!=nullptr)
+        {
+            cout<<"HYDRO sewer: "<<Lstart<<" m2 of leaves on the ground"<<endl;
+            mkdir("./REEF3D_SFLOW_Log",0777);
+
+            if(reefckpt_open(lout,"./REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat",p->I45))
+            lout<<"# REEF3D::HYDRO leaves, leaf area [m2]; error = sum - sum at the start; gullies: number with less than half and less than a fifth of the grate free"<<endl
+                <<"# time [s] \t ground \t moving \t on_grates \t into_pipes \t left_grid \t error \t half_blocked \t blocked"<<endl;
+        }
+
         cout<<"HYDRO sewer: "<<nn<<" nodes, "<<npipe<<" pipes, "<<net.unknowns()<<" heads; in the grid: "<<nman<<" manholes, "
             <<nin<<" inlets, "<<nout<<" outfalls"<<endl;
 
@@ -361,6 +469,18 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
     const int ns = (int)surf.size();
     const double wd = p->A244;
 
+    // the leaves with the water of the step
+    if(leaves!=nullptr)
+    {
+        vector<char> d((size_t)p->knox*p->knoy,0);
+
+        for(const cell &c : cells)
+        if(drawn[c.s])
+        d[(size_t)c.i*p->knoy+c.j] = 1;
+
+        leaves->step(p,b,pgc,d);
+    }
+
     // the water of the cells above A 244
     fill(buf.begin(),buf.end(),0.0);
 
@@ -371,8 +491,11 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
         buf[c.s] += c.A;
         buf[ns+c.s] += (wd+b->bed(c.i,c.j))*c.A;
         buf[2*ns+c.s] += avail[q];
+
+        if(leaves!=nullptr)
+        buf[3*ns+c.s] += leaves->M(c.i,c.j)*c.A;
     }
-    pgc->globalsum(buf.data(),3*ns);
+    pgc->globalsum(buf.data(),4*ns);
 
     if(p->mpirank==0)
     {
@@ -397,8 +520,14 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
         dV[ns] = up;
         dV[ns+1] = down;
         dV[ns+2] = net.converged ? 1.0 : 0.0;
+
+        for(size_t q=0;q<gully.size();++q)
+        Vin[q] += MAX(net.links[gully[q]].vol,0.0);
+
+        if(leaves!=nullptr)
+        leaves_down(ns);
     }
-    pgc->bcast_double(dV.data(),ns+3);
+    pgc->bcast_double(dV.data(),3*ns+3);
 
     if(dV[ns+2]<0.5)
     stop(p,pgc,"the iteration of the pipe network does not converge");
@@ -407,6 +536,20 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
     down = dV[ns+1];
     Vup += up;
     Vdown += down;
+
+    if(leaves!=nullptr)
+    {
+        // taken from the leaves in motion of the cells, given back over them
+        for(const cell &c : cells)
+        leaves->M(c.i,c.j) = leaves->M(c.i,c.j)*(1.0-dV[ns+3+c.s]) + dV[2*ns+3+c.s]/buf[c.s];
+
+        for(int s=0;s<ns;++s)
+        drawn[s] = dV[ns+3+s]>0.0 ? 1 : 0;
+
+        Lground = leaves->total(p,pgc,leaves->G);
+        Lmoving = leaves->total(p,pgc,leaves->M);
+        Lout = leaves->Lout;
+    }
 
     // back to the cells
     for(size_t q=0;q<cells.size();++q)
@@ -441,10 +584,73 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
     }
 }
 
+// rank 0: the leaves that go down the openings of every surface node with its water (dV[ns+3+s]: the share of its leaves in
+// motion), and those that come off the grates with rising water (dV[2 ns+3+s] [m2])
+void hydro_sflow_sewer::leaves_down(int ns)
+{
+    vector<int> node(net.nodes.size(),-1);
+    vector<double> down(ns,0.0);
+
+    for(int s=0;s<ns;++s)
+    {
+        node[surf[s]] = s;
+        dV[ns+3+s] = dV[2*ns+3+s] = 0.0;
+    }
+
+    for(hydro_sewer::link &lk : net.links)
+    if(lk.type==hydro_sewer::OPENING)
+    {
+        const int s = node[lk.a];
+
+        if(lk.vol>0.0)
+        down[s] += lk.vol;
+
+        if(lk.vol<0.0 && lk.caught>0.0)
+        {
+            dV[2*ns+3+s] += lk.caught;
+            lk.caught = 0.0;
+        }
+    }
+
+    for(int s=0;s<ns;++s)
+    if(down[s]>0.0)
+    dV[ns+3+s] = MIN(down[s]/MAX(buf[2*ns+s],1.0e-20),1.0);
+
+    for(size_t l=0;l<net.links.size();++l)
+    {
+        const hydro_sewer::link &lk = net.links[l];
+
+        if(lk.type==hydro_sewer::OPENING && lk.vol>0.0)
+        {
+            const int s = node[lk.a];
+            net.catch_leaves((int)l,dV[ns+3+s]*buf[3*ns+s]*lk.vol/down[s]);
+        }
+    }
+}
+
 void hydro_sflow_sewer::output(lexer *p, bool due)
 {
     if(p->mpirank!=0)
     return;
+
+    if(due && leaves!=nullptr)
+    {
+        double on = 0.0, in = 0.0;
+        int half = 0, shut = 0;
+
+        for(const hydro_sewer::link &lk : net.links)
+        if(lk.type==hydro_sewer::OPENING)
+        {
+            const double f = hydro_sewer::free_share(lk);
+            on += lk.caught;
+            in += lk.passed;
+            half += f<0.5 ? 1 : 0;
+            shut += f<0.2 ? 1 : 0;
+        }
+
+        lout<<setprecision(10)<<p->simtime<<" \t "<<Lground<<" \t "<<Lmoving<<" \t "<<on<<" \t "<<in<<" \t "<<Lout<<" \t "
+            <<Lground+Lmoving+on+in+Lout-Lstart<<" \t "<<half<<" \t "<<shut<<endl;
+    }
 
     if(due)
     {
@@ -466,6 +672,7 @@ void hydro_sflow_sewer::output(lexer *p, bool due)
     {
         print_vtk(p);
         print_nodes(p);
+        print_inlets(p);
 
         while(p->P182>0.0 && tvtk<=p->simtime+1.0e-9)
         tvtk += p->P182;
@@ -533,6 +740,21 @@ void hydro_sflow_sewer::print_nodes(lexer *p) const
      <<" \t "<<nd.etamax-nd.z<<" \t "<<nd.Vspill<<"\n";
 }
 
+void hydro_sflow_sewer::print_inlets(lexer *p) const
+{
+    ofstream f("./REEF3D_SFLOW_Sewer/REEF3D-SFLOW-Sewer-Inlets.dat");
+
+    f<<"# REEF3D::HYDRO sewer, t = "<<p->simtime<<" s; water that went down [m3], leaf area on the grate and gone into the pipe [m2], free share of the grate"<<endl;
+    f<<"# inlet \t x \t y \t node \t water \t leaves_on_grate \t leaves_into_pipe \t free"<<endl;
+
+    for(size_t q=0;q<gully.size();++q)
+    {
+        const hydro_sewer::link &lk = net.links[gully[q]];
+        f<<q+1<<" \t "<<setprecision(10)<<gully_x[q]<<" \t "<<gully_y[q]<<" \t "<<net.nodes[lk.b].id<<" \t "<<Vin[q]<<" \t "<<lk.caught
+         <<" \t "<<lk.passed<<" \t "<<hydro_sewer::free_share(lk)<<"\n";
+    }
+}
+
 void hydro_sflow_sewer::ckpt_state(ghostcell *pgc, vector<double> &v)
 {
     net.get_state(v);
@@ -540,15 +762,24 @@ void hydro_sflow_sewer::ckpt_state(ghostcell *pgc, vector<double> &v)
     v.push_back(Vup);
     v.push_back(tvtk);
     v.push_back(nvtk);
+    v.push_back(Lstart);
+    v.push_back(leaves!=nullptr ? leaves->Lout : 0.0);
+    v.insert(v.end(),Vin.begin(),Vin.end());
+
+    for(char c : drawn)
+    v.push_back(c);
+
     pgc->bcast_double(v.data(),(int)v.size());
 }
 
 bool hydro_sflow_sewer::ckpt_restore(const vector<double> &v)
 {
-    if(v.size()<4)
+    const size_t own = 6 + Vin.size() + drawn.size();
+
+    if(v.size()<own)
     return false;
 
-    const size_t m = v.size()-4;
+    const size_t m = v.size()-own;
 
     if(!net.set_state(vector<double>(v.begin(),v.begin()+m)))
     return false;
@@ -557,5 +788,16 @@ bool hydro_sflow_sewer::ckpt_restore(const vector<double> &v)
     Vup = v[m+1];
     tvtk = v[m+2];
     nvtk = (int)lround(v[m+3]);
+    Lstart = v[m+4];
+
+    if(leaves!=nullptr)
+    leaves->Lout = v[m+5];
+
+    for(size_t q=0;q<Vin.size();++q)
+    Vin[q] = v[m+6+q];
+
+    for(size_t s=0;s<drawn.size();++s)
+    drawn[s] = v[m+6+Vin.size()+s]>0.5 ? 1 : 0;
+
     return true;
 }

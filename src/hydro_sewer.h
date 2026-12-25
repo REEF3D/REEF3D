@@ -156,6 +156,12 @@ public:
         double area = 0.0, cw = 0.0;            // OPENING: open area [m2], weir coefficient
         double lid = 0.0;                       // OPENING: head that lifts the closed lid [m], 0 open. A lifted lid stays off
         bool shut = false;                      // OPENING: the lid is on
+        double plate = 0.0;                     // OPENING: area of the grate, bars and openings [m2], 0 no grate
+        double keep = 0.0;                      // OPENING: share of the leaves going down that stays on the grate
+        double least = 0.0;                     // OPENING: share of the openings that leaves do not shut (kerb inlet, loose leaves)
+        double caught = 0.0;                    // OPENING: leaf area on the grate [m2]
+        double passed = 0.0;                    // OPENING: leaf area that went into the pipes [m2]
+        double vol = 0.0;                       // volume from a to b in the last step() [m3], net
         weir_top top = OPEN;                    // WEIR, the height of the opening is sec.H
 
         curve_type law = ALL;                   // PUMP, OUTLET
@@ -248,6 +254,11 @@ public:
     int halved = 0;                             // steps divided because the iteration did not converge
     long solves = 0;
     bool converged = true;                      // false: a step ended above the tolerance (its error is in error())
+
+    // leaves on a grate: they fall on it at random and cover each other, the share least + (1-least) exp(-caught/plate)
+    // of the openings stays free; the rim and the open area shrink with it
+    static double free_share(const link &lk);
+    void catch_leaves(int l, double area);      // leaf area that goes down this opening
 
     int find_node(const std::string &id) const;
     int find_link(const std::string &id) const;
