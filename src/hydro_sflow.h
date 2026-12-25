@@ -143,10 +143,16 @@ public:
     virtual ~hydro_sflow();
 
     static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2 || p->R120>0);}
-    static bool wetting(lexer *p) {return p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0);}
+    // the treatment of thin sheet flow (wetting of a dry cell by its own depth, the faces with the depth above the higher
+    // bed, their predictors weighted by the water above it). Switched off by hydro_couple::ini where no water falls on the
+    // cells of the grid (no rain, no runoff, no gullies: rivers and outfalls into a sea or a lake): over the bed steps of
+    // a deep fjord the higher bed throttles the faces along the shore and sets off currents of several m/s there
+    static inline bool sheet = true;
+    static bool wetting(lexer *p) {return sheet && p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0);}
 
     // level 0: the inputs (collective), its grid, the storage at the start, the budget file
     void ini(lexer*, fdm2D*, ghostcell*);
+    void sewer_ini(lexer*, fdm2D*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&);
 
     // every grid: the rasters at its cells (roughness, soil) and the cells of the point sources (no communication)
     void grid_ini(lexer*, fdm2D*);
@@ -164,6 +170,8 @@ public:
     double grid_storage(lexer*, fdm2D*, const std::function<bool(int,int)>&);
     void step_volumes(lexer*, ghostcell*, double ve, double vi, double va, double store);    // level 0: the volumes of the step (qrain of step_rain or prepare)
     void boundary(double qin, double qout) {bq_in = qin; bq_out = qout; bq_set = true;}
+    void add_boundary(double qin, double qout) {bq_in += qin; bq_out += qout;}     // the blocks 1.. of a multi-block grid
+    void add_coupled() {qsrc += qcpl;}
 
     // K += S, all fluid cells (continuity of a stage)
     void mass_source(lexer*, fdm2D*, slice &K);

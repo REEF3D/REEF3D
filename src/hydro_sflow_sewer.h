@@ -25,8 +25,10 @@ Architect: Hans Bihs
 
 #include"hydro_sewer.h"
 #include"increment.h"
+#include<array>
 #include<fstream>
 #include<string>
+#include<utility>
 #include<vector>
 
 class lexer;
@@ -52,6 +54,10 @@ Input files in the case folder:
       tree  x y  R c                     more leaves within R [m] of a tree
       cover  node  D  m  [cw cd]         manhole with a cover of diameter D [m] and mass m [kg], 0: open.
                                          cw, cd: weir and orifice coefficient
+      river  node  cell  [share]         with the catchment model (R 100 2): the discharge of hydrology cell <cell> of
+                                         hydro_grid.dat, or this share of it (1), goes into the node instead of the next cell or
+                                         the grid: a river into the reach, lake or strait the network stands for, the runoff of
+                                         a district into its manholes. The shares of a cell add up to 1
   Inflows of the network file (roofs, foul water) go straight into the nodes
 
 Exchange, for the nodes whose coordinates lie in a fluid cell of the grid (the others are pipes only):
@@ -60,6 +66,7 @@ Exchange, for the nodes whose coordinates lie in a fluid cell of the grid (the o
              water then flows both ways. The rim is the bed of SFLOW. No water is lost at the ground level of the file
   gullies    as the file: the smaller of the weir over the rim and the orifice, in both directions
   outfalls   discharge into their cell and take its water level (the sea, a river); a stage of the network file is not used
+             an open channel (a river, a strait) into the cells within its width of the point
 Leaves (hydro_sflow_leaves.h, with a line leaves or tree) move with the water of SFLOW. At a gully the share of the leaves
 of its cell goes down that the water has that goes down; keep of it stays on the grate, the rest goes into the pipes. The
 leaf area on a grate, a, leaves the share exp(-a/plate) of its rim and openings free (with least: least + (1-least) exp): leaves fall at random and cover each
@@ -81,18 +88,26 @@ REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Sewer-Budget.dat (R 90). REEF3D_SFLOW_Sewer/
 times of SFLOW (P 181, P 182), the peaks of the nodes in REEF3D-SFLOW-Sewer-Nodes.dat, the water and the leaves of every
 gully in REEF3D-SFLOW-Sewer-Inlets.dat. The leaf area: REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat (R 90), its cover in
 the .vtp files (leaves)
-Not with mesh refinement, multi-block grids and the device (N 60: HYDRO is not on the device)
+Multi-block grids (G 50 1): the nodes lie in the cells of any block
+Not with mesh refinement and the device (N 60: HYDRO is not on the device); leaves only on one Cartesian grid
 --------------------------------------------------------------------*/
 
 class hydro_sflow_sewer : public increment
 {
 public:
     ~hydro_sflow_sewer();
-    void ini(lexer*, fdm2D*, ghostcell*);
+    void ini(lexer*, fdm2D*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&);     // the grids of this rank
 
-    // the exchange of the step, after the losses of hydro_sflow: b->WL, eta, UH, VH, WH and L (the losses of the step [m]);
-    // up, down: its volumes [m3] over all ranks
-    void step(lexer*, fdm2D*, ghostcell*, slice &L, double &up, double &down);
+    // the exchange of the step, after the losses of hydro_sflow: WL, eta, UH, VH, WH and hydro_sflow::L (the losses of the
+    // step [m]) of the grids; up, down: its volumes [m3] over all ranks
+    void step(lexer*, fdm2D*, ghostcell*, double &up, double &down);
+
+    // the catchment model (R 100 2): cells whose discharge goes into the network, their discharge times f from now on [m3/s]
+    bool takes(int cell) const;
+    int river_cell_max() const;
+    int openings() const {return nopen;}                // manholes and gullies in the grid
+    void rivers(const std::vector<double> &Q, double f);
+    std::array<double,5> volumes(ghostcell*) const;     // stored, own inflow, outflow, spill, net to the cells [m3], all ranks
     void output(lexer*, bool due);                      // rank 0
 
     // checkpoints: the state of rank 0 on every rank (collective)
@@ -104,7 +119,7 @@ public:
 private:
     struct cell
     {
-        int s, i, j;                                    // surface node of the coupling, cell of this rank
+        int s, g, i, j;                                 // surface node of the coupling, grid and cell of this rank
         double A;
     };
 
@@ -116,6 +131,7 @@ private:
     void print_nodes(lexer*) const;
     void print_inlets(lexer*) const;
 
+    std::vector<std::pair<lexer*,fdm2D*>> gr;
     hydro_sewer net;
     std::vector<int> surf;                              // node of the network of every surface node
     std::vector<cell> cells;
@@ -130,6 +146,14 @@ private:
     {
         double D = 0.6, m = 60.0, cw = 0.54, cd = 0.6;
     };
+    struct river
+    {
+        int node, cell;
+        double share;
+    };
+    std::vector<river> riv;
+    int nopen = 0;
+    double Vriver = 0.0;                                // cumulative [m3], in net.Vin
     std::vector<inlet> inlets;
     std::vector<cover> covers;                          // per node
 

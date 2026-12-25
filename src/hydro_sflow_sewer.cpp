@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"hydro_sflow_sewer.h"
 #include"hydro_sflow_leaves.h"
+#include"hydro_sflow.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -55,28 +56,49 @@ void hydro_sflow_sewer::stop(lexer *p, ghostcell *pgc, const string &msg) const
 int hydro_sflow_sewer::surface_node(lexer *p, ghostcell *pgc, double x, double y, double R)
 {
     const double xw = x, yw = y;
-    p->XYin(x,y);
 
-    vector<pair<int,int>> own;
+    vector<array<int,3>> own;           // grid, cell
     int ci,cj;
 
-    auto fluid = [&](int a, int c) { return p->flagslice4[(a-p->imin)*p->jmax + (c-p->jmin)]>0; };
+    auto fluid = [](lexer *q, int a, int c) { return q->flagslice4[(a-q->imin)*q->jmax + (c-q->jmin)]>0; };
 
-    if(p->geo_cell(x,y,ci,cj) && fluid(ci,cj))
-    own.push_back({ci,cj});
+    for(size_t g=0;g<gr.size() && own.empty();++g)
+    {
+        lexer *q = gr[g].first;
+        double xq = xw, yq = yw;
+        q->XYin(xq,yq);
+
+        if(gr.size()==1)
+        {
+            if(q->geo_cell(xq,yq,ci,cj) && fluid(q,ci,cj))
+            own.push_back({(int)g,ci,cj});
+        }
+
+        else
+        if(gr[g].second->hydro->locate(q,xq,yq,ci,cj))
+        own.push_back({(int)g,ci,cj});
+    }
 
     if(pgc->globalisum((int)own.size())==0)
     return -1;
 
     if(R>0.0)
-    for(int a=0;a<p->knox;++a)
-    for(int c=0;c<p->knoy;++c)
+    for(size_t g=0;g<gr.size();++g)
     {
-        const double xc = p->geo_curv==1 ? p->XC2D[(a-p->imin)*p->jmax + (c-p->jmin)] : p->XP[a+p->marge];
-        const double yc = p->geo_curv==1 ? p->YC2D[(a-p->imin)*p->jmax + (c-p->jmin)] : p->YP[c+p->marge];
+        lexer *q = gr[g].first;
+        double xq = xw, yq = yw;
+        q->XYin(xq,yq);
 
-        if((xc-x)*(xc-x)+(yc-y)*(yc-y)<=R*R && fluid(a,c) && find(own.begin(),own.end(),make_pair(a,c))==own.end())
-        own.push_back({a,c});
+        for(int a=0;a<q->knox;++a)
+        for(int c=0;c<q->knoy;++c)
+        {
+            const double xc = q->geo_curv==1 ? q->XC2D[(a-q->imin)*q->jmax + (c-q->jmin)] : q->XP[a+q->marge];
+            const double yc = q->geo_curv==1 ? q->YC2D[(a-q->imin)*q->jmax + (c-q->jmin)] : q->YP[c+q->marge];
+            const array<int,3> o = {(int)g,a,c};
+
+            if((xc-xq)*(xc-xq)+(yc-yq)*(yc-yq)<=R*R && fluid(q,a,c) && find(own.begin(),own.end(),o)==own.end())
+            own.push_back(o);
+        }
     }
 
     // the surface node that has one of the cells already
@@ -84,7 +106,7 @@ int hydro_sflow_sewer::surface_node(lexer *p, ghostcell *pgc, double x, double y
 
     for(const auto &o : own)
     for(const cell &c : cells)
-    if(c.i==o.first && c.j==o.second)
+    if(c.g==o[0] && c.i==o[1] && c.j==o[2])
     s = max(s,c.s);
 
     s = pgc->globalimax(s);
@@ -106,10 +128,10 @@ int hydro_sflow_sewer::surface_node(lexer *p, ghostcell *pgc, double x, double y
         bool there = false;
 
         for(const cell &c : cells)
-        there = there || (c.i==o.first && c.j==o.second);
+        there = there || (c.g==o[0] && c.i==o[1] && c.j==o[2]);
 
         if(!there)
-        cells.push_back({s,o.first,o.second,p->cellarea(o.first,o.second)});
+        cells.push_back({s,o[0],o[1],o[2],gr[o[0]].first->cellarea(o[1],o[2])});
     }
     return s;
 }
@@ -271,12 +293,86 @@ void hydro_sflow_sewer::read_inlets(lexer *p, ghostcell *pgc)
         }
 
         else
-        stop(p,pgc,where + "'" + kind + "', known are inlet, cover, grate, leaves, lift and tree");
+        if(kind=="river")
+        {
+            river q;
+
+            if(!(ls>>id>>q.cell) || q.cell<0)
+            stop(p,pgc,where + "river node cell [share], cell >= 0");
+
+            if(!(ls>>q.share))
+            q.share = 1.0;
+
+            if(q.share<=0.0 || q.share>1.0)
+            stop(p,pgc,where + "the share is above 0 and at most 1");
+
+            q.node = net.find_node(id);
+
+            if(q.node<0 || net.nodes[q.node].type==hydro_sewer::OUTFALL)
+            stop(p,pgc,where + "no manhole or basin '" + id + "' in the network");
+
+            if(p->R100!=2)
+            stop(p,pgc,where + "a river comes from the catchment model, R 100 2");
+
+            riv.push_back(q);
+        }
+
+        else
+        stop(p,pgc,where + "'" + kind + "', known are inlet, cover, grate, leaves, lift, tree and river");
+    }
+
+    for(const river &q : riv)
+    {
+        double s = 0.0;
+
+        for(const river &r : riv)
+        if(r.cell==q.cell)
+        s += r.share;
+
+        if(fabs(s-1.0)>1.0e-6)
+        stop(p,pgc,"hydro_sewer_inlets.dat: the shares of the river of cell " + to_string(q.cell) + " do not add up to 1");
     }
 }
 
-void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
+bool hydro_sflow_sewer::takes(int c) const
 {
+    for(const river &q : riv)
+    if(q.cell==c)
+    return true;
+
+    return false;
+}
+
+int hydro_sflow_sewer::river_cell_max() const
+{
+    int m = -1;
+
+    for(const river &q : riv)
+    m = max(m,q.cell);
+
+    return m;
+}
+
+void hydro_sflow_sewer::rivers(const vector<double> &Q, double f)
+{
+    for(const river &q : riv)
+    net.nodes[q.node].q = 0.0;
+
+    for(const river &q : riv)
+    net.nodes[q.node].q += f*q.share*Q[q.cell];
+}
+
+array<double,5> hydro_sflow_sewer::volumes(ghostcell *pgc) const
+{
+    array<double,5> v = {net.volume(),net.Vin-Vriver,net.Vout,net.Vspill,-net.Vsurf};
+    pgc->bcast_double(v.data(),5);
+    return v;
+}
+
+void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pair<lexer*,fdm2D*>> &grids)
+{
+    gr = grids;
+
     string err;
     vector<string> notes;
 
@@ -298,7 +394,16 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     for(int k=0;k<nn;++k)
     if(net.nodes[k].type==hydro_sewer::OUTFALL)
     {
-        const int s = surface_node(p,pgc,net.nodes[k].x,net.nodes[k].y,0.0);
+        // a river or a strait (an open section): the cells within its width of the mouth, one cell of a coarse grid next
+        // to shallows cannot take it without piling it up
+        double R = 0.0;
+
+        for(const hydro_sewer::link &lk : net.links)
+        if((lk.a==k || lk.b==k) && lk.type==hydro_sewer::PIPE
+        && (lk.sec.type==hydro_sewer_section::RECT_OPEN || lk.sec.type==hydro_sewer_section::TRAPEZOIDAL))
+        R = MAX(R,lk.sec.B + (lk.sec.s1 + lk.sec.s2)*lk.sec.H);
+
+        const int s = surface_node(p,pgc,net.nodes[k].x,net.nodes[k].y,R);
 
         if(s<0)
         continue;
@@ -375,6 +480,7 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         net.links.push_back(lk);
     }
     Vin.assign(gully.size(),0.0);
+    nopen = nman + nin;
 
     const int iok = net.ini(err) ? 1 : 0;
 
@@ -395,16 +501,21 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     for(const cell &c : cells)
     {
         buf[c.s] += c.A;
-        buf[ns+c.s] += b->bed(c.i,c.j)*c.A;
+        buf[ns+c.s] += gr[c.g].second->bed(c.i,c.j)*c.A;
     }
     pgc->globalsum(buf.data(),3*ns);
 
     int below = 0, npipe = 0;
+    string buried;
 
     for(const hydro_sewer::link &lk : net.links)
     {
         if(lk.type==hydro_sewer::PIPE)
         ++npipe;
+
+        for(int s=0;s<ns;++s)
+        if(lk.type==hydro_sewer::PIPE && ((lk.a==surf[s] && buf[ns+s]/buf[s]>lk.za+lk.sec.H) || (lk.b==surf[s] && buf[ns+s]/buf[s]>lk.zb+lk.sec.H)))
+        buried += " " + lk.id;
 
         for(int s=0;s<ns;++s)
         if(lk.type==hydro_sewer::OPENING && lk.a==surf[s] && buf[ns+s]/buf[s]<net.nodes[lk.b].z)
@@ -420,8 +531,8 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         if(pgc->globalimin(rok)==0)
         stop(p,pgc,"leaves: " + err);
 
-        if(p->geo_curv==1)
-        stop(p,pgc,"leaves need a Cartesian grid");
+        if(p->geo_curv==1 || pgc->globalimax((int)gr.size())>1)
+        stop(p,pgc,"leaves need one Cartesian grid");
 
         vector<hydro_sflow_leaves::tree> tr;
 
@@ -454,6 +565,9 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         cout<<"!!! HYDRO sewer: "<<below<<" manholes or inlets have the bed of SFLOW below the invert of their node: check the"
             <<" vertical datum"<<endl;
 
+        if(!buried.empty())
+        cout<<"!!! HYDRO sewer: the bed of SFLOW lies above the crown of the pipe at the outfall of"<<buried<<": is the outfall on land?"<<endl;
+
         mkdir("./REEF3D_SFLOW_Log",0777);
 
         if(reefckpt_open(bout,"./REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Sewer-Budget.dat",p->I45))
@@ -464,7 +578,7 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 }
 
-void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, double &up, double &down)
+void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, double &up, double &down)
 {
     const int ns = (int)surf.size();
     const double wd = p->A244;
@@ -487,9 +601,10 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
     for(size_t q=0;q<cells.size();++q)
     {
         const cell &c = cells[q];
-        avail[q] = MAX(b->WL(c.i,c.j)-wd,0.0)*c.A;
+        fdm2D *bg = gr[c.g].second;
+        avail[q] = MAX(bg->WL(c.i,c.j)-wd,0.0)*c.A;
         buf[c.s] += c.A;
-        buf[ns+c.s] += (wd+b->bed(c.i,c.j))*c.A;
+        buf[ns+c.s] += (wd+bg->bed(c.i,c.j))*c.A;
         buf[2*ns+c.s] += avail[q];
 
         if(leaves!=nullptr)
@@ -509,6 +624,17 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
 
         net.t = p->simtime;
         net.step(p->dt);
+
+        for(const river &q : riv)
+        {
+            bool first = true;
+
+            for(const river *r=&riv[0]; r!=&q; ++r)
+            first = first && r->node!=q.node;
+
+            if(first)
+            Vriver += net.nodes[q.node].q*p->dt;
+        }
 
         up = down = 0.0;
 
@@ -555,7 +681,9 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
     for(size_t q=0;q<cells.size();++q)
     {
         const cell &c = cells[q];
-        const double v = dV[c.s], WL0 = b->WL(c.i,c.j);
+        fdm2D *bg = gr[c.g].second;
+        slice &L = bg->hydro->L;
+        const double v = dV[c.s], WL0 = bg->WL(c.i,c.j);
 
         if(v==0.0)
         continue;
@@ -563,16 +691,16 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, slice &L, doubl
         // taken in proportion to the water of the cells, given as an even depth
         const double dh = v<0.0 ? MAX(v/buf[2*ns+c.s],-1.0)*avail[q]/c.A : v/buf[c.s];
 
-        b->WL(c.i,c.j) = WL0 + dh;
-        b->eta(c.i,c.j) = b->WL(c.i,c.j) - b->depth(c.i,c.j);
+        bg->WL(c.i,c.j) = WL0 + dh;
+        bg->eta(c.i,c.j) = bg->WL(c.i,c.j) - bg->depth(c.i,c.j);
         L(c.i,c.j) -= dh;
 
         if(dh<0.0)
         {
-            const double f = b->WL(c.i,c.j)/WL0;
-            b->UH(c.i,c.j) *= f;
-            b->VH(c.i,c.j) *= f;
-            b->WH(c.i,c.j) *= f;
+            const double f = bg->WL(c.i,c.j)/WL0;
+            bg->UH(c.i,c.j) *= f;
+            bg->VH(c.i,c.j) *= f;
+            bg->WH(c.i,c.j) *= f;
         }
     }
 
@@ -764,6 +892,7 @@ void hydro_sflow_sewer::ckpt_state(ghostcell *pgc, vector<double> &v)
     v.push_back(nvtk);
     v.push_back(Lstart);
     v.push_back(leaves!=nullptr ? leaves->Lout : 0.0);
+    v.push_back(Vriver);
     v.insert(v.end(),Vin.begin(),Vin.end());
 
     for(char c : drawn)
@@ -774,7 +903,7 @@ void hydro_sflow_sewer::ckpt_state(ghostcell *pgc, vector<double> &v)
 
 bool hydro_sflow_sewer::ckpt_restore(const vector<double> &v)
 {
-    const size_t own = 6 + Vin.size() + drawn.size();
+    const size_t own = 7 + Vin.size() + drawn.size();
 
     if(v.size()<own)
     return false;
@@ -789,15 +918,16 @@ bool hydro_sflow_sewer::ckpt_restore(const vector<double> &v)
     tvtk = v[m+2];
     nvtk = (int)lround(v[m+3]);
     Lstart = v[m+4];
+    Vriver = v[m+6];
 
     if(leaves!=nullptr)
     leaves->Lout = v[m+5];
 
     for(size_t q=0;q<Vin.size();++q)
-    Vin[q] = v[m+6+q];
+    Vin[q] = v[m+7+q];
 
     for(size_t s=0;s<drawn.size();++s)
-    drawn[s] = v[m+6+Vin.size()+s]>0.5 ? 1 : 0;
+    drawn[s] = v[m+7+Vin.size()+s]>0.5 ? 1 : 0;
 
     return true;
 }

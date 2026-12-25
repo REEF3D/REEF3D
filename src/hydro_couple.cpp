@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"hydro_couple.h"
 #include"hydro_core.h"
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -39,6 +40,9 @@ hydro_couple::hydro_couple(lexer *p, fdm2D *b, ghostcell *pgc) : hc(nullptr), t0
     Vqo0(0.0), Vleave(0.0), Vinfout(0.0), S0(0.0), Vadj(0.0), Vwarm(0.0), nexch(0), started(false), opened(false)
 {
     for(double &v : b0)
+    v=0.0;
+
+    for(double &v : n0)
     v=0.0;
 }
 
@@ -70,13 +74,33 @@ double hydro_couple::yw(lexer *p, int ii, int jj) const
     return p->Yout(x,y);
 }
 
-void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
+// f(grid, lexer, fdm2D, hydro_sflow, q) for every fluid cell (i,j) of the grids of this rank, q its number over all grids
+template<class F>
+void hydro_couple::cells(F f)
+{
+    int q=0;
+    for(size_t g=0; g<gr.size(); ++g)
+    {
+        lexer *p=gr[g].first;
+        fdm2D *b=gr[g].second;
+        hydro_sflow &H=*b->hydro;
+        SLICELOOP4
+        {
+        f(int(g),p,b,H,q);
+        ++q;
+        }
+    }
+}
+
+void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pair<lexer*,fdm2D*>> &grids)
 {
     if(p->mpirank==0)
     cout<<endl<<"REEF3D::HYDRO catchment model coupled with SFLOW (R 100 2)"<<endl;
 
     if(b->hydro==nullptr)
     stop(p,pgc,"no HYDRO object of SFLOW");
+
+    gr=grids;
 
     hc = new hydro_core(p,pgc);
     hc->ini(p,pgc);
@@ -94,7 +118,8 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         warm=0.0;
     }
     tnext=p->simtime+warm;
-    b->hydro->cpl=true;
+    for(auto &g : gr)
+    g.second->hydro->cpl=true;
 
     // overlap: the hydrology cell of every SFLOW cell
     vector<int> map(size_t(hc->ni)*hc->nj,-1);
@@ -103,7 +128,7 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     aov.assign(N,0.0);
     hcell.clear();
-    SLICELOOP4
+    cells([&](int, lexer *p, fdm2D*, hydro_sflow&, int)
     {
         const int II=int(floor((xw(p,i,j)-hc->x0)/hc->D)), JJ=int(floor((yw(p,i,j)-hc->y0)/hc->D));
         int h=-1;
@@ -113,7 +138,7 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         hcell.push_back(h);
         if(h>=0)
         aov[h]+=p->cellarea(i,j);
-    }
+    });
     MPI_Allreduce(MPI_IN_PLACE,aov.data(),N,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 
     int nov=0;
@@ -127,17 +152,21 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     // entry points: the first point of the flow path of a cell in a fluid SFLOW cell (any rank)
+    // a cell whose discharge goes into a node of the pipe network (R 120 1, line river) has no entry point
     vector<int> kf(N,INT_MAX), own(N,INT_MAX);
     vector<entry> cand;
+    hydro_sflow_sewer *net=b->hydro->sewer;
     for(int n=0; n<N; ++n)
-    for(int k=hc->poff[n]; k<hc->poff[n+1]; ++k)
+    for(int k=hc->poff[n]; k<hc->poff[n+1] && kf[n]==INT_MAX && !(net!=nullptr && net->takes(n)); ++k)
+    for(size_t g=0; g<gr.size(); ++g)
     {
-        const double xm=p->Xin(hc->px[k],hc->py[k]), ym=p->Yin(hc->px[k],hc->py[k]);
+        lexer *q=gr[g].first;
+        const double xm=q->Xin(hc->px[k],hc->py[k]), ym=q->Yin(hc->px[k],hc->py[k]);
         int ci, cj;
-        if(b->hydro->locate(p,xm,ym,ci,cj))
+        if(gr[g].second->hydro->locate(q,xm,ym,ci,cj))
         {
             kf[n]=k;
-            cand.push_back({n,ci,cj,p->cellarea(ci,cj)});
+            cand.push_back({n,int(g),ci,cj,q->cellarea(ci,cj)});
             break;
         }
     }
@@ -162,6 +191,20 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
             ++nent;
             emax=n;
         }
+
+        if(net!=nullptr && net->takes(n))
+        hc->enter[n]=1;
+    }
+
+    if(net!=nullptr && net->river_cell_max()>=N)
+    stop(p,pgc,"hydro_sewer_inlets.dat: a river line names a cell that hydro_grid.dat does not have");
+
+    // no water on the cells of the grid but at the mouths of the rivers: SFLOW without the treatment of sheet flow
+    if(p->R10==0 && p->R40==0 && nov==0 && (net==nullptr || net->openings()==0))
+    {
+        hydro_sflow::sheet=false;
+        if(p->mpirank==0)
+        cout<<"HYDRO coupling: no rain, runoff or gullies on the SFLOW cells, wetting and drying as without HYDRO"<<endl;
     }
 
     // return: the first cell at or below the hydrology cell of an SFLOW cell whose flow path does not enter SFLOW
@@ -176,8 +219,10 @@ void hydro_couple::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     ret = (emax>=0) ? hc->down[emax] : -1;
 
     // the infiltration of SFLOW so far
-    SLICELOOP4
-    b->hydro->Fp(i,j) = (1.0-b->hydro->sc(i,j))*b->hydro->F(i,j);
+    cells([&](int, lexer*, fdm2D*, hydro_sflow &H, int)
+    {
+        H.Fp(i,j) = (1.0-H.sc(i,j))*H.F(i,j);
+    });
 
     // river start state (R 109): the steady discharges of the coupled network, SFLOW with them for warm seconds
     if(warm>0.0 && p->I45!=1)
@@ -226,9 +271,12 @@ void hydro_couple::start_state(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // the steady sources, raised over the first half of the start state (step)
     Cw.clear();
-    SLICELOOP4
-    Cw.push_back(b->hydro->C(i,j));
+    cells([&](int, lexer*, fdm2D*, hydro_sflow &H, int)
+    {
+        Cw.push_back(H.C(i,j));
+    });
     qw=b->hydro->qcpl;
+    qwn=qe;
 }
 
 // the start of the coupled budget: the first exchange (after the river start state)
@@ -237,11 +285,11 @@ void hydro_couple::start_budget(lexer *p, fdm2D *b, ghostcell *pgc)
     hydro_sflow &H=*b->hydro;
 
     Vqo0=H.Vqo;
-    SLICELOOP4
+    cells([&](int, lexer*, fdm2D*, hydro_sflow &G, int)
     {
-    H.Bq(i,j)=0.0;
-    H.Fp(i,j)=(1.0-H.sc(i,j))*H.F(i,j);
-    }
+        G.Bq(i,j)=0.0;
+        G.Fp(i,j)=(1.0-G.sc(i,j))*G.F(i,j);
+    });
     fill(hc->qret.begin(),hc->qret.end(),0.0);
     fill(hc->addv.begin(),hc->addv.end(),0.0);
 
@@ -253,6 +301,14 @@ void hydro_couple::start_budget(lexer *p, fdm2D *b, ghostcell *pgc)
     b0[k]=v[k];
 
     S0=hc->total_storage(pgc)+H.Vstore;
+
+    if(H.sewer!=nullptr)
+    {
+        const array<double,5> s=H.sewer->volumes(pgc);
+        S0+=s[0];
+        for(int k=0; k<5; ++k)
+        n0[k]=s[k];
+    }
     started=true;
 
     if(p->mpirank==0 && warm>0.0)
@@ -273,10 +329,9 @@ void hydro_couple::exchange_in(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->A226==1)
     {
-        int q=0;
-        SLICELOOP4
+        cells([&](int, lexer*, fdm2D*, hydro_sflow &G, int q)
         {
-            const double v=H.Bq(i,j);
+            const double v=G.Bq(i,j);
             if(v!=0.0)
             {
                 if(rcell[q]>=0)
@@ -284,9 +339,8 @@ void hydro_couple::exchange_in(lexer *p, fdm2D *b, ghostcell *pgc)
                 else
                 out+=v;
             }
-            H.Bq(i,j)=0.0;
-            ++q;
-        }
+            G.Bq(i,j)=0.0;
+        });
         MPI_Allreduce(MPI_IN_PLACE,qret.data(),N,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
         Vleave+=pgc->globalsum(out);
 
@@ -303,20 +357,17 @@ void hydro_couple::exchange_in(lexer *p, fdm2D *b, ghostcell *pgc)
 
     fill(hc->addv.begin(),hc->addv.end(),0.0);
     out=0.0;
-    int q=0;
-    SLICELOOP4
+    cells([&](int, lexer *p, fdm2D*, hydro_sflow &G, int q)
     {
-        const double Fn=(1.0-H.sc(i,j))*H.F(i,j);
-        const double dv=(Fn-H.Fp(i,j))*p->cellarea(i,j);
-        H.Fp(i,j)=Fn;
+        const double Fn=(1.0-G.sc(i,j))*G.F(i,j);
+        const double dv=(Fn-G.Fp(i,j))*p->cellarea(i,j);
+        G.Fp(i,j)=Fn;
 
         if(hcell[q]>=0)
         hc->addv[hcell[q]]+=dv;
         else
         out+=dv;
-
-        ++q;
-    }
+    });
     MPI_Allreduce(MPI_IN_PLACE,hc->addv.data(),N,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     Vinfout+=pgc->globalsum(out);
 }
@@ -324,24 +375,26 @@ void hydro_couple::exchange_in(lexer *p, fdm2D *b, ghostcell *pgc)
 // HYDRO -> SFLOW: the source rates of the interval (qs runoff share, qe discharge of the entering cells) [m3/s]
 void hydro_couple::sources(lexer *p, fdm2D *b, ghostcell *pgc, const vector<double> &qs, const vector<double> &qe)
 {
-    slice4 &C=b->hydro->C;
-    int q=0;
     double v=0.0;
 
-    SLICELOOP4
+    cells([&](int, lexer*, fdm2D*, hydro_sflow &H, int q)
     {
         const int h=hcell[q];
-        C(i,j) = (h>=0 && aov[h]>0.0) ? qs[h]/aov[h] : 0.0;
-        ++q;
-    }
+        H.C(i,j) = (h>=0 && aov[h]>0.0) ? qs[h]/aov[h] : 0.0;
+    });
 
     for(const entry &e : ent)
-    C(e.ci,e.cj) += qe[e.n]/e.area;
+    gr[e.g].second->hydro->C(e.ci,e.cj) += qe[e.n]/e.area;
 
-    SLICELOOP4
-    v+=C(i,j)*p->cellarea(i,j);
+    cells([&](int, lexer *p, fdm2D*, hydro_sflow &H, int)
+    {
+        v+=H.C(i,j)*p->cellarea(i,j);
+    });
 
     b->hydro->qcpl=pgc->globalsum(v);
+
+    if(b->hydro->sewer!=nullptr)
+    b->hydro->sewer->rivers(qe,1.0);
 }
 
 void hydro_couple::budget(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -355,9 +408,19 @@ void hydro_couple::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 
     const double Sh=hc->total_storage(pgc);
     const hydro_sflow &H=*b->hydro;
-    const double Stot=Sh+H.Vstore+pend;
+    double Stot=Sh+H.Vstore+pend;
     const double rain=H.Vrain-b0[0], rec=H.Vcpl-b0[2], usr=H.Vsrc-b0[1]-rec, qi=H.Vqi-b0[3], ev=H.Vevap-b0[4], ab=H.Vabs-b0[5];
-    const double res=Stot-S0-(s[0]+s[2]+rain+usr+qi-s[1]-ev-ab-Vinfout-hc->Vout-Vleave);
+
+    // the pipe network (R 120 1): its water, its own inflow, outflow, spill and net flow to the cells, which is in the
+    // sources and the abstraction of SFLOW; what the rivers bring into it is in to_SFLOW
+    double own=0.0;
+    if(H.sewer!=nullptr)
+    {
+        const array<double,5> v=H.sewer->volumes(pgc);
+        Stot+=v[0];
+        own=(v[1]-n0[1])-(v[2]-n0[2])-(v[3]-n0[3])-(v[4]-n0[4]);
+    }
+    const double res=Stot-S0-(s[0]+s[2]+rain+usr+qi-s[1]-ev-ab-Vinfout-hc->Vout-Vleave+own);
 
     if(p->mpirank==0)
     {
@@ -391,13 +454,14 @@ void hydro_couple::step(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         const double PI=3.14159265358979323846;
         const double f = (p->simtime<0.5*warm) ? 0.5*(1.0-cos(PI*p->simtime/(0.5*warm))) : 1.0;
-        int q=0;
-        SLICELOOP4
+        cells([&](int, lexer*, fdm2D*, hydro_sflow &H, int q)
         {
-        b->hydro->C(i,j)=f*Cw[q];
-        ++q;
-        }
+            H.C(i,j)=f*Cw[q];
+        });
         b->hydro->qcpl=f*qw;
+
+        if(b->hydro->sewer!=nullptr)
+        b->hydro->sewer->rivers(qwn,f);
     }
 
     if(p->simtime>=tnext-1.0e-9*hc->dt)
@@ -439,7 +503,7 @@ void hydro_couple::final(lexer *p, fdm2D *b, ghostcell *pgc)
 }
 
 /*
-checkpoint (rank 0's blob): t0 tnext warm Vqo0 Vleave Vinfout S0 Vadj Vwarm b0[6] nexch started, then the
+checkpoint (rank 0's blob): t0 tnext warm Vqo0 Vleave Vinfout S0 Vadj Vwarm b0[6] nexch started n0[5], then the
 catchment model (hydro_core::ckpt_state)
 */
 void hydro_couple::ckpt_state(lexer *p, ghostcell *pgc, vector<double> &v)
@@ -451,12 +515,13 @@ void hydro_couple::ckpt_state(lexer *p, ghostcell *pgc, vector<double> &v)
     v.insert(v.end(),b0,b0+6);
     v.push_back(double(nexch));
     v.push_back(started ? 1.0 : 0.0);
+    v.insert(v.end(),n0,n0+5);
     v.insert(v.end(),hv.begin(),hv.end());
 }
 
 bool hydro_couple::ckpt_restore(lexer *p, fdm2D *b, const vector<double> &v)
 {
-    const size_t m=17;
+    const size_t m=22;
     if(v.size()<m)
     return false;
 
@@ -465,6 +530,8 @@ bool hydro_couple::ckpt_restore(lexer *p, fdm2D *b, const vector<double> &v)
     b0[k]=v[9+k];
     nexch=int(v[15]);
     started=(v[16]>0.5);
+    for(int k=0; k<5; ++k)
+    n0[k]=v[17+k];
 
     return hc->ckpt_restore(p,vector<double>(v.begin()+m,v.end()));
 }

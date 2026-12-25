@@ -322,6 +322,9 @@ public:
     void ship_loads(lexer*, ghostcell*);
     double hydro_storage(lexer*, ghostcell*);
 
+    // R 100 2: the native grid and the blocks 1.. of a multi-block grid on this rank, with their hydro_sflow
+    void hydro_grids(lexer*, ghostcell*, std::vector<std::pair<lexer*,fdm2D*>>&);
+
     // composite non-hydrostatic pressure, called by the level-0 sflow_pjm_lin after its assembly
     // (G 7 1: level 0 solves alone, the patches level by level in sflow_amr_sub.cpp)
     bool nh_patches() const { return maxlev>0 && patches_total>0 && nh==1 && sub==0; }

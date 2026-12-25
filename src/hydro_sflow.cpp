@@ -364,16 +364,6 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         cout<<"!!! HYDRO: with sediment (S 10) the roughness follows the sediment, not R 50"<<endl;
     }
 
-    // sewer network (R 120)
-    if(p->R120<0 || p->R120>1)
-    stop(p,pgc,"R 120 must be 0 or 1");
-
-    if(p->R120==1)
-    {
-    sewer = new hydro_sflow_sewer;
-    sewer->ini(p,b,pgc);
-    }
-
     Vstore0 = Vstore = grid_storage(p,b,[](int,int){return true;});
     Vstore0 = Vstore = pgc->globalsum(Vstore0);
     tnext = p->simtime;
@@ -388,6 +378,19 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         bout<<"# REEF3D::HYDRO volume budget, cumulative volumes [m3] since the start; residual = dS - (rain + sources - abstraction - evaporation - infiltration); error = residual - (inflow - outflow)"<<endl;
         bout<<"# time [s] \t rain \t sources \t abstraction \t evaporation \t infiltration \t storage \t dS \t residual \t inflow \t outflow \t error \t rain_rate [m3/s] \t wet_cells"<<endl;
         }
+    }
+}
+
+// the pipe network (R 120) on the cells of the grids of this rank (the blocks of a multi-block grid, the native one first)
+void hydro_sflow::sewer_ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pair<lexer*,fdm2D*>> &grids)
+{
+    if(p->R120<0 || p->R120>1)
+    stop(p,pgc,"R 120 must be 0 or 1");
+
+    if(p->R120==1)
+    {
+    sewer = new hydro_sflow_sewer;
+    sewer->ini(p,b,pgc,grids);
     }
 }
 
@@ -663,8 +666,12 @@ double hydro_sflow::grid_storage(lexer *p, fdm2D *b, const function<bool(int,int
 {
     double v = 0.0;
 
+    // without the treatment of sheet flow the film of the dry cells is none of the water: SFLOW puts it there before a
+    // step and takes it back after it (sflow_momentum_SI::si_restore)
+    const double film = sheet ? -1.0 : p->A244*(1.0+1.0e-9);
+
     SLICELOOP4
-    if(leaf(i,j))
+    if(leaf(i,j) && b->WL(i,j)>film)
     v += b->WL(i,j)*p->cellarea(i,j);
 
     return v;
@@ -709,7 +716,7 @@ void hydro_sflow::sinks(lexer *p, fdm2D *b, ghostcell *pgc)
     grid_sinks(p,b,p->dt,all,v);
 
     if(sewer!=nullptr)
-    sewer->step(p,b,pgc,L,up,down);
+    sewer->step(p,b,pgc,up,down);
 
     Vsrc += up;
     Vabs += down;
