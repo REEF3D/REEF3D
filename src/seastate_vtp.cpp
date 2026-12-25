@@ -25,8 +25,14 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"runlog.h"
-#include<sys/stat.h>
-#include<sys/types.h>
+#include"lagoon_output.h"
+#include"output_folder.h"
+#include<sstream>
+
+namespace
+{
+lagoon_surface *lagoon_seastate = nullptr;  // P 18
+}
 
 const char *seastate_vtp::scalar_name[seastate_vtp::nscalar] = {"Hs","Tm01","Tm-10","Tp","dir","spread","depth","wet"};
 
@@ -40,8 +46,6 @@ seastate_vtp::seastate_vtp(lexer *p, fdm_seastate *e, ghostcell *pgc, bool coupl
     p->printcount=0;
     }
 
-    if(p->mpirank==0)
-    mkdir("./REEF3D_SEASTATE_VTP",0777);
 }
 
 void seastate_vtp::start(lexer *p, fdm_seastate *e, ghostcell *pgc)
@@ -78,13 +82,12 @@ float seastate_vtp::node_wet(lexer *p, fdm_seastate *e, slice &f)
 
 // the appended data go into one buffer, written to the file at once (a write of every value took about 50 ms per
 // print of 90 000 cells)
-static inline void vtp_put(std::vector<char> &buf, const void *x, size_t n)
+static inline void vtp_put(std::string &buf, const void *x, size_t n)
 {
-    const char *c = (const char*)x;
-    buf.insert(buf.end(),c,c+n);
+    buf.append((const char*)x,n);
 }
 
-void seastate_vtp::write_scalar(lexer *p, fdm_seastate *e, slice &f, std::vector<char> &buf)
+void seastate_vtp::write_scalar(lexer *p, fdm_seastate *e, slice &f, std::string &buf)
 {
     iin=sizeof(float)*p->pointnum2D;
     vtp_put(buf,&iin,sizeof(int));
@@ -117,8 +120,12 @@ void seastate_vtp::print2D(lexer *p, fdm_seastate *e, ghostcell *pgc)
     for(size_t q=0; q<xfield.size(); ++q)
     pgc->gcsl_start4(p,*xfield[q],50);
 
-    if(p->mpirank==0)
+    const bool files = lagoon_output::vtu_files(p);  // P 18 1: the store instead (until it gives up)
+    if(p->mpirank==0 && files)
+    {
+    output_folder("./REEF3D_SEASTATE_VTP");  // the folder with the first file
     pvtp(p,num);
+    }
 
     // offsets
     n=0;
@@ -143,8 +150,8 @@ void seastate_vtp::print2D(lexer *p, fdm_seastate *e, ghostcell *pgc)
     ++n;
 
     sprintf(name,"./REEF3D_SEASTATE_VTP/REEF3D-SEASTATE-%08i-%06i.vtp",num,p->mpirank+1);
-    ofstream result;
-    result.open(name, ios::binary);
+    // the piece in memory: lagoon_surface::piece writes the file where it is wanted
+    std::ostringstream result(std::ios::out | std::ios::binary);
 
     vtp3D::beginning(p,result,p->pointnum2D,0,0,0,p->polygon_sum);
 
@@ -170,9 +177,9 @@ void seastate_vtp::print2D(lexer *p, fdm_seastate *e, ghostcell *pgc)
 
     //----------------------------------------------------------------------------
 
-    std::vector<char> buf;
+    std::string buf = result.str();     // the header, then the binary part
     const size_t nsc = size_t(nscalar) + xfield.size();
-    buf.reserve(4*size_t(p->pointnum2D)*(3 + nsc) + 16*size_t(p->polygon_sum) + 4*(4 + nsc));
+    buf.reserve(buf.size() + 256 + 4*size_t(p->pointnum2D)*(3 + nsc) + 16*size_t(p->polygon_sum) + 4*(4 + nsc));
 
     // XYZ: still water level
     iin=sizeof(float)*p->pointnum2D*3;
@@ -252,11 +259,21 @@ void seastate_vtp::print2D(lexer *p, fdm_seastate *e, ghostcell *pgc)
     vtp_put(buf,&iin,sizeof(int));
     }
 
-    result.write(buf.data(),std::streamsize(buf.size()));
+    {
+    std::ostringstream foot;
+    vtp3D::footer(foot);
+    buf += foot.str();
+    }
 
-    vtp3D::footer(result);
+    // P 18: the piece in the LAGOON store ./REEF3D_SEASTATE.lagoon (P 18 1: instead of the file, P 18 2: as well)
+    lagoon_surface::piece(p,pgc,lagoon_seastate,"SEASTATE","seastate","REEF3D_SEASTATE_VTP",name,num,buf);
 
-    result.close();
+    // the store gave up at this output: the piece is written, and the parallel file now, after it
+    if(p->mpirank==0 && !files && lagoon_output::vtu_files(p))
+    {
+    output_folder("./REEF3D_SEASTATE_VTP");
+    pvtp(p,num);
+    }
 
     if(own)
     ++ownprint;

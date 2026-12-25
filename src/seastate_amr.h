@@ -300,6 +300,7 @@ public:
     bool locate(double x, double y, lexer *&q, fdm_seastate *&ee, int &ci, int &cj);
 
     void print(lexer*, ghostcell*);
+    bool print_lagoon(lexer*, ghostcell*);      // P 18
     void convergence(lexer*, int iteration, double change, double percent);
     void log(lexer*, ghostcell*, int iterations);
 

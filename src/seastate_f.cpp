@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"seastate_grid.h"
 #include"seastate_store.h"
 #include"seastate_vtp.h"
+#include"lagoon_output.h"
 #include"seastate_exchange.h"
 #include"seastate_implicit.h"
 #include"seastate_device.h"
@@ -171,6 +172,7 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         if(pamr!=nullptr)
         pamr->log(p,pgc,iter_done);
         log_step(p);
+        lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
         preg->seastate_step(p,e,pgc);
         p->printouttime=pgc->timer()-ptime;
 
@@ -199,12 +201,15 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
             cout<<endl<<"EMERGENCY STOP  --  SEASTATE: wave height is NaN or the action density negative"<<endl<<endl;
 
             pprint->print2D(p,e,pgc);
+            lagoon_output::finish_all(p,pgc);
             pgc->final(true);
         }
 
         // Phase 18: checkpoint and rebalance (nonstationary), the load map (G 45)
         ckpt_step(p,pgc);
     }
+
+    lagoon_output::finish_all(p,pgc);  // the last outputs of the LAGOON store (P 18)
 
     if(p->mpirank==0)
     {
