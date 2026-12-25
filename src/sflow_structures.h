@@ -169,7 +169,8 @@ private:
         double cap = 0.0, zon = -1.0e20, zoff = -1.0e20;
         bool running = true;
         // step
-        double Q = 0.0, z1 = 0.0, z2 = 0.0;     // discharge [m3/s], levels
+        double Q = 0.0, z1 = -1.0e20, z2 = -1.0e20; // discharge [m3/s], levels (none before the first step: a breach
+                                                // that waits for a level below the datum)
         double Qs = 0.0, resp = 1.0;            // point structures: iterate, response of the level difference to Q
         double dz0 = 0.0, Q0 = 0.0;             // iterate before, for the secant
         bool have0 = false;

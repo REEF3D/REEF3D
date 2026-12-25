@@ -162,8 +162,9 @@ struct barrel
 
         if(box)
         {
+        // the crown wets over the last tenth of the height: at once, the discharge jumps where the barrel runs full
         A = B*h;
-        R = A/(B + 2.0*h + (h>=D ? B : 0.0));
+        R = A/(B + 2.0*h + B*std::max(h/D-0.9,0.0)*10.0);
         return;
         }
 
@@ -186,42 +187,43 @@ struct barrel
         if(h1<=0.0 || H<=T || H<=zo)
         return 0.0;
 
-        // inlet control
+        // inlet control: a weir, an orifice with the crown under water. Below, the orifice formula (head over the middle of
+        // the barrel) falls to zero at half the height; from h1 = D on the smaller one of the two is continuous
         const double b = full()/D;
         double Qi = 0.95*1.705*b*h1*std::sqrt(h1);
 
-        if(h1>0.5*D)
-        Qi = std::min(Qi,std::max(0.6*full()*std::sqrt(2.0*g*(h1-0.5*D)),0.0));
+        if(h1>D)
+        Qi = std::min(Qi,0.6*full()*std::sqrt(2.0*g*(h1-0.5*D)));
 
-        // outlet control: the level at the outlet is the tailwater, or half way between the critical depth and the crown
-        double Q = Qi, A, R;
+        // outlet control: the level at the outlet is the tailwater, or, with the inlet under water, up to half way between
+        // the critical depth and the crown. The largest discharge whose losses fit into the head, by bisection
+        const double s = std::min(std::max((h1-D)/(0.2*D),0.0),1.0);
 
-        for(int it=0; it<20; ++it)
+        auto fits = [&](double Q)
         {
-        const double dc = critical(Q);
-        const double zt = std::max(T, zo + (h1>D ? 0.5*(dc+D) : dc));
+            const double dc = critical(Q);
+            const double zt = std::max(T,zo + dc + 0.5*s*(D-dc));
 
             if(zt>=H)
-            {
-            Q *= 0.5;
-            continue;
-            }
+            return false;
 
-        const double dm = 0.5*(std::min(h1,D) + std::min(std::max(zt-zo,1.0e-6),D));
-        section(dm,A,R);
-        const double Qo = A*std::sqrt(2.0*g*(H-zt)/(1.0 + ke + 2.0*g*n*n*L/std::pow(R,4.0/3.0)));
-        const double Qn = 0.5*(Q + std::min(Qi,Qo));
+            double A, R;
+            section(0.5*(std::min(h1,D) + std::min(std::max(zt-zo,1.0e-6),D)),A,R);
+            return Q*Q*(1.0 + ke + 2.0*g*n*n*L/std::pow(R,4.0/3.0))<=2.0*g*A*A*(H-zt);
+        };
 
-            if(std::fabs(Qn-Q)<1.0e-9*(1.0+Q))
-            {
-            Q = Qn;
-            break;
-            }
+        if(fits(Qi))
+        return Qi;
 
-        Q = Qn;
+        double lo = 0.0, hi = Qi;
+
+        for(int it=0; it<50; ++it)
+        {
+        const double Q = 0.5*(lo+hi);
+        (fits(Q) ? lo : hi) = Q;
         }
 
-        return Q;
+        return lo;
     }
 
     double head(double H, double T, double zi, double zo) const
