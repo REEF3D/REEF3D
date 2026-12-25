@@ -104,11 +104,30 @@ double wave_lib_solitary_1st::wave_eta(lexer *p, double x, double y)
 	return eta;	
 }
 
+// velocity potential: the integral of wave_horzvel along x, zero in the water at rest ahead of the wave.  Behind
+// it the potential is lower by the same amount at all depths; B 137: by this amount for every wave of the train
+// that has passed
 double wave_lib_solitary_1st::wave_fi(lexer *p, double x, double y, double z)
 {
-    double fi=0.0;
+    double e,zd2,a2,a4,aval,t,fi;
     
-    return fi;
+    teta = -(wC*(soltime(p)) - (x - X0));
+    
+    e = wH/wdt;
+    zd2 = pow((wdt+z)/wdt,2.0);
+    aval = sqrt(0.75*wH/pow(wdt,3.0));
+    t = tanh(aval*teta);
+    
+    // u/wC = a2*sech^2 + a4*sech^4
+    a2 = e + 3.0*e*e*(1.0/6.0 - 0.5*zd2);
+    a4 = -e*e*(7.0/4.0 - (9.0/4.0)*zd2);
+    
+    fi = a2*(t-1.0) + a4*(t - t*t*t/3.0 - 2.0/3.0);
+    
+    if(p->B137>0.0)
+    fi -= floor(p->wavetime/p->B137)*(2.0*a2 + (4.0/3.0)*a4);
+    
+    return (wC/aval)*fi;
 }
 
 void wave_lib_solitary_1st::parameters(lexer *p, ghostcell *pgc)
