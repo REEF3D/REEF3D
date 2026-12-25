@@ -43,7 +43,8 @@ Architect: Hans Bihs
 // above twice. The legs leave at least 30 deg off the span. Both do nothing on a sail that works; without them short elements
 // can hold themselves (a knock-down, the wind along the mast). At other
 // surfaces the bound vortex has a core of 0.1 chord and the legs one of the longest element of their surface (at
-// least 0.1 chord): the sheet behind a sail stays smooth where it passes another one. Force per length: rho Gamma s x
+// least 0.1 chord; those of a rotor its radius): the sheet behind a sail stays smooth where it passes another one.
+// Force per length: rho Gamma s x
 // V + 1/2 rho c cd |V| V.
 // Behind stall (d cl/d alpha < 0) a lifting line with local sections has many solutions, with jumps from element to
 // element. The separation of a wing is not local: the loss of lift behind stall, cl_max - cl(alpha), is taken at the
@@ -56,7 +57,8 @@ Architect: Hans Bihs
 // Oye's lag, 6 c/(2 V) (coral_unsteady_aero.h).
 // Sections (lift_section): polars (coral_airfoil.h); rotor tables cl, cd [, cp] against the spin ratio; 'whole': the
 // coefficients are those of the whole surface (a wind tunnel's, a full-scale rotor's), with its induced drag and tip
-// loss in them: the surface then does not feel its own horseshoes, only those of the others; 'flip': a sail that
+// loss in them: the surface then does not feel its own horseshoes, only those of the others (the way to go for rotors:
+// from section data the separation at their ends and their end plates are missing, and the drag comes out too high); 'flip': a sail that
 // changes its camber with the tack (cl odd, cd even in alpha).
 // Plane z = z_p: the water surface or a deck as a wall (images of the horseshoes), a free surface at high Froude
 // number (images of the opposite sign, for foils close below it), or none. Legs then leave horizontally.

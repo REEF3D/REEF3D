@@ -470,6 +470,9 @@ void lifting_system::solve(const model &m, double t, result &r) const
             e.L = s.w[j];
             e.rb = 0.1*s.d.mean_chord();
             e.rc = std::max(e.rb, *std::max_element(s.w.begin(), s.w.end()));
+            // at others the tip vortices of a rotor have its radius as core: with the length of the elements a rotor in line
+            // behind another one felt them the more the finer the elements
+            if(e.rotor) e.rc = e.whole ? 0.5*e.c : std::max(0.5*e.c, e.rc);
             e.ro = e.rotor ? 0.25*e.c : 0.0;          // a rotor sheds a wake as thick as itself
             e.omega = e.rotor ? u[k] : 0.0;
             e.xc = -chord_dir(s, b.R, e.rotor ? 0.0 : u[k] + s.tw[j]);

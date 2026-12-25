@@ -3510,6 +3510,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 if(!lifting_section::read_rotor(path(it.word("rotor")), s, msg)) it.fail(msg);
                 if(it.has("flip")) it.fail("flip is for polars");
+                if(!it.has("whole") && m.msg)
+                    (*m.msg) << "CORAL: lift_section " << s.name << ": a rotor from section data: the separation at its ends and end "
+                             << "plates are not in it; with the coefficients of a whole rotor add 'whole'" << std::endl;
             }
             else
             {

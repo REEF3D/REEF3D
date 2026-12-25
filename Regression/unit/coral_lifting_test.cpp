@@ -408,6 +408,21 @@ static void test_rotor()
     const auto b = run(r, q);
     check(b.converged && std::fabs(b.s[0].F.x()/a.s[0].F.x() - 1.0) > 1e-3 && std::fabs((b.s[0].F.x() + b.s[1].F.x())/(2.0*a.s[0].F.x()) - 1.0) < 0.15,
           fmt("two rotors 7.5 D apart across the wind: %.4f and %.4f of the drive of one", b.s[0].F.x()/a.s[0].F.x(), b.s[1].F.x()/a.s[0].F.x()));
+    // one 3 D behind the other in the wind: its loads must not depend on the number of elements (the tip vortices of the first
+    // one pass through its ends)
+    double cd[2];
+    for(int k=0; k<2; ++k)
+    {
+        rig r2(Vec3(0, -U, 0));
+        lifting_system p(r2.w, rho, image_plane::wall, 0.0, "sails");
+        lifting_surface e = d; e.n = k ? 48 : 12;
+        p.add(r2.m, e);
+        e.name = "h"; e.root.y() -= 3.0*D; e.tip.y() -= 3.0*D;
+        p.add(r2.m, e);
+        const auto c = run(r2, p);
+        cd[k] = -c.s[1].F.y()/qS;
+    }
+    check(std::fabs(cd[0]/cd[1] - 1.0) < 0.01 && cd[1] > 1.3*1.4, fmt("in line 3 D behind another one: drag coefficient %.3f and %.3f with 12 and 48 elements (alone 1.4)", cd[0], cd[1]));
 }
 
 static void test_controls()
