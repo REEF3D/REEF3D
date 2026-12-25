@@ -490,7 +490,7 @@ void nhflow_device::si_begin(lexer *p)
     if(ne>0)
     edges(p);
 
-    if(hbc)
+    if(hbc && !hbc_done)
     hbc(0);
 
     // si_begin: the state of t^n (the momenta read in place: the state changes only in eta_update and cell_update, after
@@ -559,13 +559,16 @@ void nhflow_device::si_begin(lexer *p)
     // (fsfinflow_nhflow), the faces
     if(sbw>0)
     {
+        if(!hbc_done)
         si_copy(p,NS,{NA_SWLB,NA_WL, NA_SETB,NA_E0});
 
         if(ne>0)
         edgewl(NA_SETB,NA_SWLB);
 
-        if(hbc)
+        if(hbc && !hbc_done)
         hbc(1);
+
+        hbc_done = false;
 
         nhf_host_par K = H;
         K.n = int(sbw);

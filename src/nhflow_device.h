@@ -599,6 +599,7 @@ public:
     //  (si_begin: hbc(0) the ghost cells of the velocities after the edges, hbc(1) the ghost level after its copies); the
     //  faces of the in- and outflow as the CPU sets their type (bc_setup)
     std::function<void(int)> hbc;
+    bool hbc_done = false;     // both stages done before the step (nhflow_device_mb::step), SWLB and SETB with them
     bool hbc_faces = false;    // the cells of the time step (i0 i1 j0 j1, -1: knox, knoy): a block its own cells
     friend class nhflow_device_mb;
 private:

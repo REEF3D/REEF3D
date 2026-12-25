@@ -1166,9 +1166,15 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     dev[n]->riv_dt = pp->dt;
     }
 
-    // the state of t^n around the grids (the end of the previous step has it already; the check mode pushes the CPU's): the
-    // blocks and the ring, the patches coarse to fine (fill_stage), omega
+    // the state of t^n around the grids: the blocks and the ring, the patches coarse to fine (fill_stage), omega. Without
+    // patches the end of the previous step has done it: the device is idle here and the host reads and writes the shared
+    // memory without a wait (the check mode pushes the CPU's state: filled false)
+    if(filled && !lv)
+    host_bc_ahead();
+    else
     fill_state();
+
+    filled = false;
 
     if(lv)
     {
@@ -1264,6 +1270,7 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step), omega around the
     // patches, the cells of the patches filled from a sibling (fill_out)
     fill_state();
+    filled = true;
 
     if(lv)
     {
@@ -1500,6 +1507,30 @@ void nhflow_device_mb::tr_log(lexer *p)
     }
 }
 
+// the boundary values of the blocks with open faces before the first launch of the step: from the state of t^n in the shared
+// memory. SWLB and SETB, the copies of WL and eta that take the ghost level, are made here too (si_begin leaves them)
+void nhflow_device_mb::host_bc_ahead()
+{
+    for(hostbc &h : hb)
+    {
+        nhflow_device *x = dev[h.n];
+
+        if(x->ne>0 || x->sbw<=0 || x->hbc_done)
+        continue;
+
+        host_bc(h,0);
+
+        const size_t nb = size_t(x->NS)*(x->bits==64 ? 8 : 4);
+        char *F = (char*)x->F;
+        const long w = x->bits==64 ? 8 : 4;
+        std::memcpy(F+w*x->offF[NA_SWLB],F+w*x->offF[NA_WL],nb);
+        std::memcpy(F+w*x->offF[NA_SETB],F+w*x->offF[NA_E0],nb);
+
+        host_bc(h,1);
+        x->hbc_done = true;
+    }
+}
+
 // the boundary values of a block with open faces (nhflow_device::hbc), as nhflow_momentum_SI::si_begin forms them with
 // ioflow_amr_block: stage 0 the ghost cells of the state (discharge_nhflow, inflow_nhflow) and of the stage arrays
 // (rkinflow_nhflow), stage 1 the ghost level (fsfinflow_nhflow on a copy of WL, eta kept).  The columns of the faces from the
@@ -1606,6 +1637,8 @@ void nhflow_device_mb::host_bc(hostbc &h, int stage)
 
 void nhflow_device_mb::push(lexer *p)
 {
+    filled = false;
+
     for(size_t n=0; n<dev.size(); ++n)
     {
     dev[n]->push(lx[n],fd[n]);

@@ -222,6 +222,8 @@ private:
     };
     std::vector<hostbc> hb;
     void host_bc(hostbc&,int);
+    void host_bc_ahead();                   // the boundary values of all blocks before the first launch of the step
+    bool filled = false;                    // the cells around the grids hold the state since the end of the step before
     long nhbc = 0;
     double thbc = 0.0;
 
