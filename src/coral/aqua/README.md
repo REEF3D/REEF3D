@@ -78,6 +78,10 @@ different nets run on different threads (`core/coral_parallel.h`; the results do
   (`coral_net_shield.cpp`): it falls further than in calm water, as the mean drag is larger. The share of 0.4 in it comes from one pen
   resolved with NHFLOW in three sea states (validation 101), solidity 0.26, waves along the current. The mean loads need a few
   times half the size of the net over the current (50 s for a pen of 50 m in 0.5 m/s) before they stand
+* irregular waves: under a group of high waves the water flows back against them (`wave_field::set_return_flow`, on in models with
+  nets, finite depth). Without it the slow part of the load on a pen in a current is 1.3 to 1.4 times that of a pen resolved with
+  NHFLOW (validation 113). The flow is taken as uniform over the depth, for groups long against it; in deep water it stays nearer
+  to the surface and is stronger there
 * the collar does not lie in the wake of the net. The shelter of its two pipes (-0.4 of the drag of a single one in the lee) comes
   from 2D CFD of pipes held half in the water at 2 and 3 diameters (validation 108); at Reynolds numbers above some 2e5 the pipe in
   the lee may be drawn forward less. It applies to the mean load and to the drag, not to the inertia or to wind

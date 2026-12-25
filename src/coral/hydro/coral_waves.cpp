@@ -75,6 +75,38 @@ void wave_field::add_component(double a, double w, double beta, double phase)
     s_.ph.push_back(phase);
     s_.k.push_back(c.k);
     s_.q.push_back(depth_ <= 0.0 || c.k*depth_ > 20.0 ? 0.0 : std::exp(-2.0*c.k*depth_));
+    const double b = a*std::sqrt(return_coefficient(w, c.k, depth_, g_));
+    s_.b.push_back(b);
+    bx_ += b*b*std::cos(beta);
+    by_ += b*b*std::sin(beta);
+    set_return_flow(return_);
+}
+
+void wave_field::set_return_flow(bool on)
+{
+    return_ = on;
+    groups_ = on && depth_ > 0.0 && comp_.size() > 1;
+}
+
+// Under a group of high waves the water flows back below them, against the waves: they carry the volume M = g k a^2/(2 w)
+// per width in their crests, and the surface under the group lies lower, eta = -S/(gd - cg^2) with the radiation stress
+// S = g a^2/2 (2n - 1/2), so that the flux of the long wave that is bound to the group leaves (Longuet-Higgins & Stewart 1962)
+//   d U = cg eta - M = -d q a^2
+// for groups that are long against the depth, uniform over it. This is q. In shallow water (k d < 0.3) the group is nearly a
+// free long wave and the balance has no steady answer: gd - cg^2 is held at a tenth of gd.
+double wave_field::return_coefficient(double w, double k, double d, double g)
+{
+    if(d <= 0.0 || w <= 0.0) return 0.0;
+    const double x = std::min(2.0*k*d, 300.0), n = 0.5*(1.0 + x/std::sinh(x)), cg = n*w/k;
+    const double eta = -0.5*g*(2.0*n - 0.5)/std::max(g*d - cg*cg, 0.1*g*d);
+    return (0.5*g*k/w - cg*eta)/d;
+}
+
+// P: sum of a sqrt(q) exp(i theta), Q the same times the directions; |P|^2 is q a^2 of the envelope. Its mean over time is
+// left out: in the open sea there is none, and what a flume has is part of the current measured in it.
+Vec3 wave_field::return_flow(double pc, double ps, double xc, double xs, double yc, double ys) const
+{
+    return Vec3(bx_ - pc*xc - ps*xs, by_ - pc*yc - ps*ys, 0.0);
 }
 
 void wave_field::add_regular(double H, double T, double beta, double phase)
@@ -172,8 +204,10 @@ void wave_field::kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &
     p_rho = 0.0;
     const double z = std::min(p(2), 0.0);
     const double d = depth_;
-    for(const auto &c : comp_)
+    double g[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(size_t i=0; i<comp_.size(); ++i)
     {
+        const wave_component &c = comp_[i];
         const double cb = std::cos(c.beta), sb = std::sin(c.beta);
         const double th = c.w*t - c.k*(p(0)*cb + p(1)*sb) + c.phase;
         double fh, fv, fp;    // depth functions of the horizontal and vertical velocity, of the pressure
@@ -197,9 +231,12 @@ void wave_field::kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &
         du(1) += duh*sb;
         du(2) += -c.a*c.w*c.w*fv*cs;
         p_rho += g_*c.a*fp*cs;
+        const double bc = s_.b[i]*cs, bs = s_.b[i]*sn;
+        g[0] += bc; g[1] += bs; g[2] += bc*cb; g[3] += bs*cb; g[4] += bc*sb; g[5] += bs*sb;
     }
     const double r = ramp(t);
     u *= r;
+    if(groups_) u += r*r*return_flow(g[0], g[1], g[2], g[3], g[4], g[5]);
     du *= r;
     p_rho *= r;
 }
@@ -220,9 +257,10 @@ void wave_field::sample(const void*, int, const Vec3 *p, int n, double t, Vec3 *
         const double x = p[i](0), y = p[i](1), z = std::min(p[i](2), 0.0);
         const double *__restrict kx = s_.kx.data(), *__restrict ky = s_.ky.data(), *__restrict aw = s_.aw.data(), *__restrict aww = s_.aww.data();
         const double *__restrict ga = s_.ga.data(), *__restrict am = s_.a.data(), *__restrict kk = s_.k.data(), *__restrict qq = s_.q.data();
-        const double *__restrict cb = s_.cb.data(), *__restrict sb = s_.sb.data(), *__restrict t0 = th0.data();
+        const double *__restrict cb = s_.cb.data(), *__restrict sb = s_.sb.data(), *__restrict t0 = th0.data(), *__restrict bb = s_.b.data();
         constexpr int nb = 32;
         double S[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        double G[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
         for(int j0=0; j0<m; j0+=nb)
         {
             const int k = std::min(nb, m - j0);
@@ -273,9 +311,20 @@ void wave_field::sample(const void*, int, const Vec3 *p, int n, double t, Vec3 *
                 q0 += A[0][j]; q1 += A[1][j]; q2 += A[2][j]; q3 += A[3][j];
                 q4 += A[4][j]; q5 += A[5][j]; q6 += A[6][j]; q7 += A[7][j];
             }
+            if(groups_)
+            {
+                double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0, g5 = 0.0;
+                for(int j=0; j<k; ++j)
+                {
+                    const double bc = bb[j0+j]*cs[j], bs = bb[j0+j]*sn[j];
+                    g0 += bc; g1 += bs; g2 += bc*cb[j0+j]; g3 += bs*cb[j0+j]; g4 += bc*sb[j0+j]; g5 += bs*sb[j0+j];
+                }
+                G[0] += g0; G[1] += g1; G[2] += g2; G[3] += g3; G[4] += g4; G[5] += g5;
+            }
             S[0] += q0; S[1] += q1; S[2] += q2; S[3] += q3; S[4] += q4; S[5] += q5; S[6] += q6; S[7] += q7;
         }
         u[i] = r*Vec3(S[0], S[1], S[2]);
+        if(groups_) u[i] += r*r*return_flow(G[0], G[1], G[2], G[3], G[4], G[5]);
         du[i] = r*Vec3(S[3], S[4], S[5]);
         p_rho[i] = r*S[6];
         eta[i] = r*S[7];

@@ -419,6 +419,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     {
         waves = std::make_shared<wave_field>(wdepth, std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81);
         waves->set_ramp(wramp);
+        waves->set_return_flow(std::any_of(items.begin(), items.end(), [](const item &it) {return it.t[0]=="net";}));
         for(const item &it : wave_items)
         {
             const std::string &type = it.t[1];

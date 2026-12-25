@@ -74,6 +74,9 @@ Architect: Hans Bihs
 //                                                 from cos^s, |theta| <= 90 deg; the same frequencies, amplitudes and
 //                                                 phases as without spread)
 //   waves depth <d> | ramp <t>                    (apply to all components; depth <= 0: infinite)
+//        (periods and frequencies are those in the moving water. In a current U along the waves a wave of w0 at a fixed point,
+//        a gauge in a tank, has w = w0 - k U, w^2 = g k tanh(k d). With a net in the model irregular waves in finite depth
+//        have the return flow under their groups, hydro/coral_waves.h)
 //   hydro <name> <file <db> | wamit <root> ulen <L> | panel ...> bodies <b1> [<b2> ...] [state_space]
 //        [memory <T> <dt>] [taper] [no_radiation] [no_excitation] [displaced_excitation] [no_hydrostatics] [no_buoyancy]
 //        [damping <mode> <value>] [drag <mode> <value>] [volume <i> <V>] [ref <i> <x y z>]

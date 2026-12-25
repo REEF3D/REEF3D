@@ -27,6 +27,10 @@ Architect: Hans Bihs
 //   eta = a cos(theta),  theta = omega t - k (x cos(beta) + y sin(beta)) + phase
 // (the excitation of the hydrodynamic database refers to the wave elevation at the origin).
 // Above the still water level the kinematics of z = 0 are used.
+// With set_return_flow, two or more components, finite depth: under the groups of high waves the water flows back against them, a
+// slow part of the velocity that takes load off a net in a current where the waves put the most on it. It has no mean and
+// there is none in regular waves. The input file switches it on for models with nets; other models keep the linear waves, as
+// the codes they are compared with have them.
 
 #ifndef CORAL_WAVES_H_
 #define CORAL_WAVES_H_
@@ -106,6 +110,8 @@ namespace coral
         // smooth start: 0.5 (1 - cos(pi t / t_ramp)) for t < t_ramp
         void set_ramp(double t_ramp) {t_ramp_ = t_ramp;}
         double ramp(double t) const;
+        // the return flow under wave groups (off at first)
+        void set_return_flow(bool on);
 
         double elevation(double x, double y, double t) const override;
         // velocity u, acceleration du (local, linear), dynamic pressure / rho at the point p
@@ -126,13 +132,20 @@ namespace coral
         static double spectrum(wave_spectrum, double w, double Hs, double Tp, double gamma);
         // dispersion relation w^2 = g k tanh(k d)
         static double wavenumber(double w, double depth, double g);
+        // the flow below a group of waves of frequency w and amplitude a is -q a^2 (against the waves): q [1/(m s)]
+        static double return_coefficient(double w, double k, double depth, double g);
 
     private:
+        Vec3 return_flow(double pc, double ps, double xc, double xs, double yc, double ys) const;
+
         double depth_, g_;
         double t_ramp_ = 0.0;
         std::vector<wave_component> comp_;
-        // the components for sample(): wave number vector, a w, a w^2, g a, frequency, phase, wave number, e^(-2 k depth) (0: deep)
-        struct {std::vector<double> kx, ky, aw, aww, ga, a, w, ph, k, q, cb, sb;} s_;
+        // the components for sample(): wave number vector, a w, a w^2, g a, frequency, phase, wave number, e^(-2 k depth) (0: deep),
+        // direction, a sqrt(q) of the return flow
+        struct {std::vector<double> kx, ky, aw, aww, ga, a, w, ph, k, q, cb, sb, b;} s_;
+        double bx_ = 0.0, by_ = 0.0;   // mean of the return flow, that is left out
+        bool return_ = false, groups_ = false;   // the return flow is asked for; and there is one
     };
 }
 
