@@ -30,12 +30,13 @@ using namespace std;
 // Rigid ice floe: prism of thickness h over a convex planform.
 // Body frame: origin at the centre of mass (planform centroid, mid-thickness),
 // planform vertices bx,by counter-clockwise, bottom face at z_body = -h/2.
-// Obstacles (type 1) are fixed convex polygons that take part in contact only.
+// Obstacles (type 1) are convex polygons that take part in contact only, fixed or moving at a
+// constant velocity v (a hull moving through the ice).
 
 struct fnpf_ice_floe
 {
     int id = 0;
-    int type = 0;                   // 0: floe, 1: fixed obstacle (contact only, load logged), 2: removed,
+    int type = 0;                   // 0: floe, 1: obstacle (contact only, load logged, fixed or at constant v), 2: removed,
                                     // 3: spalled rubble, fixed, no contact, its lid fades out (A 402)
     double t0 = 0.0;                // rubble: time of spalling
     double fade = 1.0;              // rubble: lid factor 1 - (t - t0)/t_r
@@ -82,12 +83,25 @@ struct fnpf_ice_floe
     double alp1[3] = {0.0};
     double sigmax = 0.0;            // largest flexural stress of the last breaking check [Pa]
 
+    // ship hull (hull after an obstacle): draft Th > 0, stem angle to the horizontal, friction, heading
+    double Th = 0.0;
+    double phih = 0.0;
+    double muh = 0.0;
+    double hd[2] = {1.0,0.0};
+    double Fsub[2] = {0.0};         // submersion part of the ice load Fc
+
+    int frozen = 0;                 // part of the level ice sheet, held in place
+    int upright = 0;                // piece broken off the sheet: about as large as a cell, no roll and pitch
+    int seed = 0;                   // level ice: random sequence of the cracks
+
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
     double Vo = 0.0;                // overwash water on the top (A 414) [m^3]
     double hoe = 0.0;               // overwash depth that loads the floe: the part standing above the surrounding sea [m]
     double Afp = 0.0;               // loaded footprint area sum(phi*A) after the rescale (less than area when cut by the domain)
     double qo = 0.0;                // net overwash inflow of the step, RK-weighted [m^3/s]
     int ncontact = 0;
+    double Ngr = 0.0;               // planar floes: weight on the bed where the water is shallower than the draft [N]
+    double sf[3] = {0.0};           // planar floes: level of the surface at the centre of mass and its slopes in x and y
 };
 
 #endif

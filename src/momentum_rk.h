@@ -141,6 +141,8 @@ class pic;
 class cfd_singlephase;
 class rheology_cfd_wall;
 
+class idiff2_FS_device;
+
 class momentum_rk final : public momentum, public momentum_forcing, public bcmom
 {
 public:
@@ -236,6 +238,7 @@ private:
     void component_lowstorage(lexer*, fdm*, ghostcell*, vrans*, int, int);
 
     void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&);
+    bool sources_device(lexer*, fdm*, int, idiff2_FS_device*);
     void rhs(lexer*, fdm*, int);
     void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);
     void diffusion_start(lexer*, fdm*, ghostcell*, int, field&, field&, field&, field&, double);
@@ -248,6 +251,11 @@ private:
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
     bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
+    double apt[5] = {};     // REEF3D_CFD_DEVICE_TIME=1: the parts of amr_project_after
+    long apn = 0;
+    bool gdev = false;      // N 60: rhs() may leave gravity and W 29 to the predictor kernel (no sources in rhsvec, Fext)
+    bool fempty = false;    // N 60: the sources are in the predictor kernel, rhsvec and Fext are 0 (sources_device)
+    bool gleft = false;     // rhs() left them out of F of this component
 
     // stage fields
     field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s

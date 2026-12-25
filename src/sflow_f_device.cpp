@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
@@ -40,6 +41,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<iomanip>
 #include"reefrun_ckpt.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 namespace
 {
@@ -72,7 +74,12 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     b->met->provider()->update(p,pgc,p->simtime);
 
     string err;
-    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
+    // ... a first-order irregular wave: the device evaluates the targets itself
+    sflow_device_waves gwaves;
+    // (REEF3D_SFLOW_DEVICE_WAVES=0: on the host, for the comparison)
+    const char *gwenv = getenv("REEF3D_SFLOW_DEVICE_WAVES");
+    const bool gwon = gen && !(gwenv!=nullptr && atoi(gwenv)==0) && pflow->device_gen_waves(p,gwaves);
+    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0,0,0,gwon ? &gwaves : nullptr);
 
     if(!pdev->ok())
     {
@@ -92,7 +99,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)
-    pdev->set_gen(p,gi,gj,gw,gsw);
+    pdev->set_gen(p,gi,gj,gw,gsw,gwon ? &gwaves : nullptr);
 
     // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
     // U = w U towards still water); 1 outside the zones
@@ -467,7 +474,46 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->WL,50 + p->F50);
     }
 
+    // the pressure of the ghost cells, for the nodes of the output at the walls
+    if(p->A220==2 || p->A220==3)
+    pgc->gcsl_start4(p,b->press,40);
+
+    // wave breaking (A 246): the flags of the output (sflow_f::breaking_count)
+    if(pdev->breaking_on())
+    {
+    pdev->breaking_pull(b);
+    pgc->gcsl_start4(p,b->breaking_print,1);
+    }
+
     device_pulled = p->count;
+}
+
+// REEF3D::SEASTATE at the start of a step (seastate_sflow::start of the CPU step): when a wave step (A 750 1) or an exchange
+// with the wave model (A 750 2) is due, the fields of the end of the last step come from the devices; the wave fields go to
+// them when they changed (the first time those of the set-up)
+void sflow_f::device_waves(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(b->wave->step_due(p))
+    {
+        // the count of the state on the device (device_pull)
+        --p->count;
+        device_pull(p,b,pgc);
+
+        if(pdmb!=nullptr)
+        device_mb_pull(p,b,pgc);
+        ++p->count;
+
+        b->wave->start(p,b,pgc);
+    }
+
+    if(b->wave->updates()==device_waves_n)
+    return;
+
+    device_waves_n = b->wave->updates();
+    pdev->waves_set(p,b);
+
+    if(pdmb!=nullptr)
+    device_mb_waves_set(p,pgc);
 }
 
 void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
@@ -483,6 +529,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // the relaxation wave generation (B 98 2): the targets of the wave theory at the start of the step (as the CPU:
     // wavegen_2D_precalc before the step), to the device while it is idle
+    if(pdev->generation() && pdev->gen_waves_on())
+    pdev->gen_waves(p->simtime,pflow->device_gen_ramp(p));
+
+    else
     if(pdev->generation())
     {
         pflow->wavegen_2D_precalc(p,b,pgc);
@@ -490,6 +540,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         const double r = pflow->device_gen_targets(p,t);
         pdev->gen_targets(t,r);
     }
+
+    // REEF3D::SEASTATE (A 750): the wave step or the exchange when due, the wave fields to the devices
+    if(b->wave!=nullptr)
+    device_waves(p,b,pgc);
 
     // W 200: the wind stress and the air pressure gradient at the start of the step (met_forcing::update on the host, as
     // the CPU step: met_forcing::source_sflow), to the devices
@@ -513,6 +567,16 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         device_mb_met(p,pgc);
 
         dev_out.met+=pgc->timer()-mt0;
+    }
+
+    // the wave force on top of it, with the ramp of the step
+    if(b->wave!=nullptr)
+    {
+        const double r = b->wave->stokes_ramp(p);
+        pdev->waves_step(r);
+
+        if(pdmb!=nullptr)
+        device_mb_waves_step(p,r);
     }
 
     if(pdev->semi_implicit())
@@ -540,7 +604,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         pdev->set_outlevel(wsfout - p->wd);
     }
 
-    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
+    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step (A 246 2: before the step)
     if(p->X10==3)
     pdev->si_step(p,[&](){device_ship(p,b,pgc);});
 
@@ -621,7 +685,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     good = device_mb_timestep(p,pgc) && good;
 
     if(ship)
+    {
     pdev->set_ship(p,si0,si1,sj0,sj1,sv);
+    pdev->breaking_ship(p,b,si0,si1,sj0,sj1);
+    }
     }
     double mtime=pgc->timer()-temptime;
 
@@ -646,6 +713,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the explicit step with the non-hydrostatic pressure: the iterations of its last solve
     if(pdev->explicit_nh())
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
+
+    // breaking cells of the step (breaking_count)
+    if(pdev->breaking_on())
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
     }
 
     // the maxima of the run on the device: the step just made
@@ -692,6 +763,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     device_mb_outputs(p,b,pgc);
     }
 
+    // REEF3D::CORAL (Z 40): structural model to the end of the step (simtime), the water at its points from the device
+    if(pcoral!=nullptr)
+    pcoral->step_to(p,p->simtime);
+
     // printer
     double printstart=pgc->timer();
 
@@ -729,7 +804,10 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
     std::vector<double> v;
 
     if(p6dof->sflow_press_window(p,i0,i1,j0,j1,v))
+    {
     pdev->set_ship(p,i0,i1,j0,j1,v);
+    pdev->breaking_ship(p,b,i0,i1,j0,j1);
+    }
 }
 
 void sflow_f::device_end(lexer *p)

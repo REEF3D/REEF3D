@@ -1,0 +1,21 @@
+{
+ "description": "ship lock (lock.txt) with a barge in the chamber (X 15 11), free in heave and pitch, on cells of 2.5 m along and 0.4 m across the slits beside it: the level in the hull columns on stretched cells (nhflow_fsf_body::normal_width), the surface term of the continuity flux in the slits (nhflow_bodyflux.h), the volume correction of a closed chamber.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "lock"
+ ],
+ "covers": [
+  "nhflow_lock closed",
+  "nhflow_fsf_body::normal_width",
+  "nhflow_bodyflux::continuity_flux"
+ ],
+ "files": [
+  "lock.txt",
+  "y-spacing.dat"
+ ]
+}

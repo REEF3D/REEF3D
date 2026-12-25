@@ -1,0 +1,86 @@
+solid box
+ facet normal 0 0 -1
+  outer loop
+   vertex 6.7 0 0.4
+   vertex 7.5 0.05 0.4
+   vertex 7.5 0 0.4
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 6.7 0 0.4
+   vertex 6.7 0.05 0.4
+   vertex 7.5 0.05 0.4
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 6.7 0 0.6
+   vertex 7.5 0 0.6
+   vertex 7.5 0.05 0.6
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 6.7 0 0.6
+   vertex 7.5 0.05 0.6
+   vertex 6.7 0.05 0.6
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 6.7 0 0.4
+   vertex 7.5 0 0.4
+   vertex 7.5 0 0.6
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 6.7 0 0.4
+   vertex 7.5 0 0.6
+   vertex 6.7 0 0.6
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 7.5 0 0.4
+   vertex 7.5 0.05 0.4
+   vertex 7.5 0.05 0.6
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 7.5 0 0.4
+   vertex 7.5 0.05 0.6
+   vertex 7.5 0 0.6
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 7.5 0.05 0.4
+   vertex 6.7 0.05 0.4
+   vertex 6.7 0.05 0.6
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 7.5 0.05 0.4
+   vertex 6.7 0.05 0.6
+   vertex 7.5 0.05 0.6
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 6.7 0.05 0.4
+   vertex 6.7 0 0.4
+   vertex 6.7 0 0.6
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 6.7 0.05 0.4
+   vertex 6.7 0 0.6
+   vertex 6.7 0.05 0.6
+  endloop
+ endfacet
+endsolid box

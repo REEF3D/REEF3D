@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_mb_ship_loads",
+ "ctrl_add": [
+  "X 20 2",
+  "X 110 9.0 13.0 10.0 12.0 0.7 1.3"
+ ],
+ "description": "sflow_2d_mb_ship_loads with a second hull on another block (X 20 2, one box X 110 each).",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "ships",
+  "curvilinear",
+  "multiblock",
+  "amr"
+ ],
+ "covers": [
+  "own_cell on curvilinear blocks"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -77,9 +77,11 @@ Architect: Hans Bihs
 // ---------------------------------------------------------------------------
 
 #include"nhflow_momentum_SI.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"nhflow_ice.h"
 #include"6DOF.h"
 #include"vrans_definitions.h"
 #include<cmath>
@@ -424,6 +426,26 @@ void nhflow_momentum_SI::ship_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
     shL(i,j) = -ps/(p->W1*g);
     }
 
+    ship_faces(p,pgc);
+}
+
+void nhflow_momentum_SI::ice_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // the pressure of the floes p/(rho g) joins the level of the ship (none without a ship)
+    if(!shipon)
+    for(i=p->imin; i<p->imin+p->imax; ++i)
+    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    shL(i,j) = 0.0;
+
+    d->ice->step_SI(p,d,pgc,shL);
+
+    ship_faces(p,pgc);
+}
+
+void nhflow_momentum_SI::ship_faces(lexer *p, ghostcell *pgc)
+{
+    surfp = true;
+
     exchange4(p,pgc,shL);
 
     // the face gradients; none at a face to the outside of the domain
@@ -449,9 +471,9 @@ void nhflow_momentum_SI::ship_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
 }
 
 // ---------------------------------------------------------------------------
-// nets (X 320): the net elements (net_barQuasiStatic, net_barDyn, net_sheet) take the velocities of t^n at their
-// points, their forces are spread on the cells around them (net_interface::dlm_nhflow, Fext, Gext, Hext: the
-// acceleration times WL, a source of the conservative momentum, irhs). Once per step at its start: fixed nets without a
+// nets (X 320, on the net element of CORAL): they take the velocities of t^n at their points and move over the step, their
+// forces are spread on the cells around them (sink_step: momentum_sink::nhflow, Fext, Gext, Hext: the acceleration times
+// WL, a source of the conservative momentum, irhs). Once per step at its start: fixed nets without a
 // body (X 10 0, sixdof_void::start_nhflow) here, the nets of a floating body (X 10 1) with the body step (fb_step:
 // sixdof_obj_nhflow::externalForces_nhflow, with their loads on the body). irhs, jrhs and krhs take the forces out of
 // Fext, Gext, Hext in the first predictor stage: they are kept for the other stages (A 510 12/13) and the second pass
@@ -475,6 +497,17 @@ void nhflow_momentum_SI::net_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     p6dof->start_nhflow(p,d,pgc,0,d->U,d->V,d->W,fbFX.data(),fbFY.data(),fbFZ.data(),d->WL,fbfe,true);
+}
+
+// the forces that CORAL's nets and the fish put on the water (momentum_sink) on the sigma grid of t^n
+void nhflow_momentum_SI::sink_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    exchange4(p,pgc,d->WL);
+    exchange4(p,pgc,d->eta);
+
+    sigma_update(p,d,pgc,d->WL);
+
+    momentum_sink::nhflow(p,d,pgc);
 }
 
 void nhflow_momentum_SI::net_save(lexer *p, fdm_nhf *d)

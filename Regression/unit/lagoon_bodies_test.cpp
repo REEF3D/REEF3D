@@ -123,14 +123,32 @@ int main()
     check(slurp(set + "/body_0/vertices/zarr.json").find("\"shape\": [36, 3]")!=std::string::npos, "vertices once (36, 3)");
     check(exists(set + "/body_0/translation/c/0/0") && exists(set + "/body_0/triangles/c/0/0"), "chunks written");
 
-    // a body that changes shape: refused, and nothing more is written
+    // a body that is not where its motion puts it (a wave maker's flap): not rigid from now on, its vertices per
+    // output, those of the outputs before from the mesh and the motion; the other body stays rigid
     {
         std::vector<double> x(x0[0]);
         for(double &v : x) v *= 1.1;
         const double R[9] = {1,0,0, 0,1,0, 0,0,1}, c[3] = {0,0,0};
-        check(!writer.output(0, int(x.size()/3), x0[0].data(), x.data(), R, c, 4.0, 8) && !writer.usable(),
-              "a body off its rigid motion is refused (its VTP is written instead)");
-        check(slurp(set + "/time/zarr.json").find("\"shape\": [8]")!=std::string::npos, "still 8 outputs");
+        check(writer.output(0, int(x.size()/3), x0[0].data(), x.data(), R, c, 4.0, 8) && writer.usable(),
+              "a body off its rigid motion stays in the store");
+        check(writer.output(1, int(x0[1].size()/3), x0[1].data(), x0[1].data(), R, c, 4.0, 8), "the other body at rest");
+        check(slurp(set + "/time/zarr.json").find("\"shape\": [9]")!=std::string::npos, "9 outputs");
+        check(slurp(set + "/body_0/zarr.json").find("\"rigid\": false")!=std::string::npos
+              && slurp(set + "/body_1/zarr.json").find("\"rigid\": true")!=std::string::npos, "body 0 not rigid, body 1 rigid");
+        check(slurp(set + "/body_0/vertices/zarr.json").find("\"shape\": [9, 36, 3]")!=std::string::npos
+              && exists(set + "/body_0/vertices/c/0/0/0") && exists(set + "/body_0/vertices/c/8/0/0"),
+              "its vertices per output (9, 36, 3), from the first");
+        check(!exists(set + "/body_0/translation/zarr.json") && !exists(set + "/body_0/rotation/zarr.json"), "no motion of it left");
+        check(slurp(set + "/body_1/rotation/zarr.json").find("\"shape\": [9, 4]")!=std::string::npos, "the motion of body 1 goes on");
+    }
+
+    // another mesh than before: refused, and nothing more is written
+    {
+        const std::vector<double> x(x0[1].begin(), x0[1].begin() + 27);
+        const double R[9] = {1,0,0, 0,1,0, 0,0,1}, c[3] = {0,0,0};
+        check(!writer.output(1, 9, x.data(), x.data(), R, c, 4.5, 9) && !writer.usable(),
+              "a body with another mesh is refused (its VTP is written instead)");
+        check(slurp(set + "/time/zarr.json").find("\"shape\": [9]")!=std::string::npos, "still 9 outputs");
     }
 
     std::cout<<(nfail ? "FAILED" : "all passed")<<std::endl;

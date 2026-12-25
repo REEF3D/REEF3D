@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"matrix_diag.h"
 #include"matrix2D.h"
 #include<functional>
+#include<vector>
 
 class lexer;
 class ghostcell;
@@ -98,6 +99,12 @@ public:
     
     // FNPF ice floes (A 380), nullptr when off; read by the dynamic FSBC
     fnpf_ice *ice = nullptr;
+
+    // pressure on the free surface per column [Pa] ([IJ] as the slices), lidp + lidt*lidq, nullptr when off; read by the
+    // dynamic FSBC: the shells of REEF3D::CORAL on the water (coral.txt fluid_sheet, coral/reef3d/coral_sheet_fnpf.h).
+    // lidt: the time of the stage in the step, 0 .. 1 (fnpf_rk::stage_tendency)
+    double *lidp = nullptr, *lidq = nullptr;
+    double lidt = 0.0;
     
     // the 3D velocities for an output (volume, regression dump) when they are not stored: made from
     // Fi as the last velocity update made them (vel_state 0 none: zero, 1 velcalc_sig, 2 velcalc_sig
@@ -109,7 +116,9 @@ public:
     // state_fill(p,pgc,1) eta, (p,pgc,2) the slices of the state with sigma as the CPU step leaves them;
     // step_max: umax, vmax, wmax, viscmax of the step for the time step (false: not from a device)
     std::function<void(lexer*,ghostcell*,int)> state_fill;
+    // step_cells: i, j, WL of the cells that decide on the step of the cut-off mode (false: not from a device)
     std::function<bool(lexer*,double*)> step_max;
+    std::function<bool(lexer*,std::vector<double>&)> step_cells;
 
     // while a device holds the state: the slices, the potential and the 3D velocities only in the columns around
     // the points of the point outputs (P 65, P 85, P 88, P 140); false when it cannot (the printer then fills all).

@@ -1,0 +1,18 @@
+{
+ "description": "ship lock (lock.txt): a chamber filled from a basin through a valve, a culvert, a shaft, a manifold and 24 floor nozzles, and through an opening in the upper gate with a valve driven by the level difference of two gauges. The volume that enters equals the volume on the grid (REEF3D-NHFLOW-Lock.dat).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "3d",
+  "nhflow",
+  "lock"
+ ],
+ "covers": [
+  "nhflow_lock",
+  "nhflow_lock_read"
+ ],
+ "files": [
+  "lock.txt"
+ ]
+}

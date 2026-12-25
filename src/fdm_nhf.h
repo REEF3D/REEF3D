@@ -36,7 +36,9 @@ Author: Hans Bihs
 
 class lexer;
 class nhflow_thinbody;
+class nhflow_moving_wall;
 class nhflow_fsf_hull;
+class nhflow_ice;
 class nhflow_hullbody;
 class seastate_nhflow;
 class met_forcing;
@@ -102,11 +104,13 @@ public:
     double *FBUY = nullptr;     //   velocity of the body at the x and y faces (i+1/2,j,k), (i,j+1/2,k),
     double *FBWZ = nullptr;     //   its vertical velocity at the cell centres,
     int *FBNEAR = nullptr;      //   columns near the body; else unallocated
+    nhflow_moving_wall *wall = nullptr;    // thin walls coupled with the projection (cages and skirts of coral.txt)
     nhflow_thinbody *thinbody = nullptr;   // sharp thin bodies (membrane.dat 'mobility sharp'): wall fluxes, projection
                                            // right-hand side and hydrostatic head below closed floors, nhflow_thinbody.h
     slice4 *zeta = nullptr;     // X 13 2: level of the hydrostatic pressure terms (the piezometric head under a floating
-                                //         body, nhflow_fsf_hull), eta where nullptr
+                                //         body, nhflow_fsf_hull; ice floes A 380, nhflow_ice), eta where nullptr
     nhflow_fsf_hull *hull = nullptr;   // X 13 2: the hull as the top of the water columns (nhflow_fsf_hull.h)
+    nhflow_ice *ice = nullptr;          // ice floes (A 380, nhflow_ice.h)
     nhflow_hullbody *hullbody = nullptr;   // X 15 8: the hull as a sharp thin body (nhflow_hullbody.h)
     int solid_flux = 0;         // 1: no continuity flux through the faces of cells with p->DF < 0 (FEM structures, Z 30); 2: only p->DF == -1 (direct forcing solids, A 521 0)
     // the fields with nullptr below are allocated only for the options that read them (nhflow_memory.h)

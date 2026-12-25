@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"vrans_f.h"
 #include<cstdlib>
 #include"momentum_rk.h"
+#include<cstring>
 #include"lexer.h"
 #include"ckpt_registry.h"
 #include"fdm.h"
@@ -33,6 +34,7 @@ Author: Hans Bihs
 #include"convection.h"
 #include"godunov.h"
 #include"cfd_singlephase.h"
+#include"cfd_ice.h"
 #include"diffusion.h"
 #include"pressure.h"
 #include"6DOF.h"
@@ -56,6 +58,11 @@ Author: Hans Bihs
 #include"fluid_update_rheology.h"
 #include"fluid_update_void.h"
 #include"interface_width.h"
+#include"cfd_rowloop.h"
+#include"cfd_ghost_device.h"
+#include"kepsilon_void.h"
+#include"iowave.h"
+#include"ioflow_f.h"
 #include"heaviside.h"
 #include"cell_index.h"
 #include"pic.h"
@@ -368,6 +375,10 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
     {
         cfd_step_clock::lap(cfd_step_clock::BEGIN);
 
+        // ice floes (A 380): their loads on the surface of the step
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,0,1,0.0,1.0,a->u,a->v,a->w);
+
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
         cfd_step_clock::lap(cfd_step_clock::MOMENTUM);
 
@@ -397,6 +408,10 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
         // PIC (F 81 1, 2, F 76 1): the particles and their surface to the time of the stage
         if(ppic!=nullptr && stages==3 && s>0)
         ppic->stage(p,a,pgc,s,vel(a,0,s-1),vel(a,1,s-1),vel(a,2,s-1));
+
+        // ice floes (A 380): the floes of the stage and their loads on the new surface
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,s,stages,ssp_a[s],ssp_b[s],vel(a,0,s),vel(a,1,s),vel(a,2,s));
 
         amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
 
@@ -679,11 +694,47 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    // N 60, one step on one rank with the projection on the device and nothing that forces: the
+    // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
+    // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
+    // routines of the forcing and of the projection read. Not with a turbulence model or a porous
+    // medium, whose sources read the new velocities (REEF3D_CFD_DEVICE_HOLD=0: off)
+    static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
+    idiff2_FS_device *hd = nullptr;
+
+    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && p->T10==0 && p->B240==0
+       && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
+    hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+
+    if(hd!=nullptr)
+    {
+        // solids and a bed that do not move force the velocities where they are (idiff2_FS_device::force;
+        // REEF3D_CFD_DEVICE_FORCING=0: on the host, and nothing is held)
+        static const bool fon = [](){const char *e=getenv("REEF3D_CFD_DEVICE_FORCING"); return !(e!=nullptr && e[0]=='0');}();
+
+        quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
+
+        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
+        hd = nullptr;
+    }
+
+    if(hd!=nullptr)
+    hd->hold(true);
+
     // the velocities of the stage and the level sets are the same for the three components
     pconvec->hold(true);
     for(int c=0; c<3; ++c)
     component_ssp(p,a,pgc,pvrans,c,s);
     pconvec->hold(false);
+
+    // not all three are held (a system the solver of the host took): to the host
+    if(hd!=nullptr)
+    {
+        hd->hold(false);
+
+        if(!hd->held(velout(a,0,s).V,velout(a,1,s).V,velout(a,2,s).V))
+        hd->flush();
+    }
 
     if(pgod!=nullptr)
     pgod->consistent_set(nullptr,0.0);
@@ -757,8 +808,7 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
     {
         field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
-        LOOP
-        a->phi(i,j,k) = fout(i,j,k);
+        cfd_rows(p,3).copy(a->phi.V,fout.V);
         lap(0);
 
         pgc->start4(p,a->phi,gcval_phi);
@@ -840,11 +890,9 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     phiold_valid = 1.0;
     }
 
-    LOOP
-    {
-    (*ls)(i,j,k) = a->phi(i,j,k);
-    (*lsrk)(i,j,k) = a->phi(i,j,k);
-    }
+    const cfd_rows R(p,3);
+    R.copy(ls->V,a->phi.V);
+    R.copy(lsrk->V,a->phi.V);
 }
 
 // F 48: the mask of the narrow band for the transport that follows, from its input f
@@ -933,11 +981,9 @@ void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 
     if(s==0)
     {
-        LOOP
-        {
-        a->L(i,j,k)=0.0;
-        (*ls)(i,j,k)=a->phi(i,j,k);
-        }
+        const cfd_rows R(p,3);
+        R.set(a->L.V,0.0);
+        R.copy(ls->V,a->phi.V);
 
         // (the one-step scheme N 40 5: a->u is the projected u(n+1) here; N 40 6: phi(n+1) = phi(n)
         // + dt L(phi(n); u(n+1/2)) with the projected half-step velocity in urk2); N 63 2, 3: the
@@ -1294,10 +1340,32 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     }
 
     const bool pgdevice = pgskip;
+    const bool dkept = (dd!=nullptr && dd->explicit_held(c));
+    mom_lap(MT_PGRAD);
 
+    // velocities held on the device, and nothing but the wall law among the sources: the kernel of the predictor
+    // has it from a list of the faces, F and rhsvec of the host stay empty
+    const bool fdev = pgdevice && sources_device(p,a,c,dd);
+
+    if(!fdev)
 	sources(p,a,pgc,pvrans,c,uin);
     pgskip = false;
+    mom_lap(MT_SRC);
+
+    // gravity and W 29 in the predictor kernel too, where rhs() finds no other source: no loop over
+    // the cells for them (REEF3D_CFD_DEVICE_GRAVITY=0: the loop)
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+    gdev = (gd!=nullptr && gker);
+    gleft = false;
+    fempty = fdev;
 	rhs(p,a,c);
+    fempty = false;
+    gdev = false;
+    const bool gkernel = gleft;
+    const double gconst = (c==0) ? a->gi + p->W29_x : ((c==1) ? a->gj + p->W29_y : a->gk + p->W29_z);
+
+    if(gkernel)
+    dd->gravity(c,gconst);
     mom_lap(MT_RHS);
 
 	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
@@ -1314,7 +1382,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
         {
-        dd->predict_send(p,a,pgc,c,F,(imex && imex_use[s]) ? &DC(c) : nullptr);
+        dd->predict_send(p,a,pgc,c,fdev ? nullptr : &F,(imex && imex_use[s]) ? &DC(c) : nullptr,out);
         gd->keep_result(true);
         }
 
@@ -1327,11 +1395,18 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
         if(gd!=nullptr)
         {
-            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt);
+            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt,fdev);
 
             if(!devpred)
             {
-                // the predictor of the host: with the gradient the device was to make
+                // the predictor of the host: with the wall law and the gradient the device was to make
+                if(fdev)
+                {
+                pgskip = true;
+                sources(p,a,pgc,pvrans,c,uin);
+                pgskip = false;
+                }
+
                 if(pgdevice)
                 {
                     const bool pold = (pgold && phiold_valid>0.5);
@@ -1341,6 +1416,12 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
                     if(c==1) ppress->vpgrad(p,a,a->eta,a->eta_n);
                     if(c==2) ppress->wpgrad(p,a,a->eta,a->eta_n);
                     if(pold) std::swap(a->phi.V,frk1->V);
+                }
+
+                // and with gravity and W 29, which the kernel was to add
+                if(gkernel)
+                {
+                MOMRK_LOOP(c, F(i,j,k) += gconst; )
                 }
 
                 gd->fetch(p,a,c+1);
@@ -1381,31 +1462,35 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     if(pwall!=nullptr)
     pwall->implicit(p,a,c,bs,out,U,V,W);
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    if(!fdev || !devpred)
+    cfd_rows(p,c).set(F.V,0.0);
     mom_lap(MT_DRAG);
 
     // with the predictor of the device, D is in it: cleared only
-    if(devpred && imex && imex_use[s])
+    // (held on the device since the end of the step before: it is 0 on the host already)
+    if(devpred && imex && imex_use[s] && !dkept)
     {
-    field &D = DC(c);
+    double *D = DC(c).V;
+    const cfd_rows R(p,3);
 
-    ILOOP
-    JLOOP
-    KLOOP
-    D(i,j,k) = 0.0;
+    R.columns([&](int, int, long q){std::fill(D+q,D+q+R.nk,0.0);});
     }
 
     if(!devpred)
     imex_pre(p,a,c,s,out);
     diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
 
-	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    if(s==0)
+	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes: nothing to add to a solution
+    // the diffusion holds on the device, whose field on the host is not current either
+    idiff2_FS_device *hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+    const bool onhold = (hd!=nullptr && hd->holds(c,out.V));
+
+    if(s==0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += p->dt*cpor*F(i,j,k); )
     }
 
-    if(s>0)
+    if(s>0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
     }
@@ -1724,6 +1809,9 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // fluid, over their new density: (1/rho_new - 1/rho_old) grad p(n) is not a gradient, the projection
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
+    if(a->ice!=nullptr)
+    a->ice->source(p,a,c);
+
     const bool pold = (pgold && phiold_valid>0.5);
     auto pswap = [&](){ if(pold) std::swap(a->phi.V,frk1->V); };
 
@@ -1773,6 +1861,66 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     }
 }
 
+// every entry is 0 (either sign)
+static bool momrk_all_zero(const double *v, long nv)
+{
+    unsigned long long acc = 0;
+
+    for(long q=0; q<nv; ++q)
+    {
+    unsigned long long b;
+    memcpy(&b,v+q,sizeof(b));
+    acc |= b;
+    }
+
+    return (acc<<1)==0;
+}
+
+// N 60, velocities held on the device (idiff2_FS_device::hold): component c has no source but the wall law, and the
+// device has the list of its faces. The list is made again when the loops or the faces change.
+// REEF3D_CFD_DEVICE_WALL=0: the sources of the host
+bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_WALL"); return !(e!=nullptr && e[0]=='0');}();
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+
+    // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
+    // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
+    if(!on || !gker || dd==nullptr || !dd->holding_on() || dynamic_cast<kepsilon_void*>(pturb)==nullptr
+       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
+    return false;
+
+    // ice floes (A 380): the source of the lid pressure is made on the host (sources)
+    if(a->ice!=nullptr)
+    return false;
+
+    // external forces of the host (Fext): rhs() adds them to F
+    const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+
+    if(!momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax))
+    return false;
+
+    const long key = dd->walls_key(p,c);
+
+    if(!dd->walls_known(c,key))
+    {
+        cfd_wall_list L;
+        bool ok = wall_list(p,a,c,L);
+
+        if(ok)
+        ok = dd->walls_set(c,key,L);
+        else
+        dd->walls_none(c,key);
+
+        static bool said = false;
+        if(p->mpirank==0 && !said)
+        cout<<"N 60 "<<p->N60<<": the wall law of the momentum "<<(ok ? "in the predictor of the device" : "on the host")<<endl;
+        said = true;
+    }
+
+    return dd->walls_ok(c);
+}
+
 // gravity, external forces and the source terms collected in rhsvec, added to F, G, H
 // the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
 // gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
@@ -1781,6 +1929,27 @@ void momentum_rk::rhs(lexer *p, fdm *a, int c)
 {
 	n=0;
     const bool nog = (p->N54>0.0);
+
+    // N 60, the predictor on the device (gdev): with no source in rhsvec and no external force, what is
+    // added to F is gravity and W 29, the same in every cell. The kernel adds it (gleft), and the loop
+    // below, which would add it, take the largest acceleration and write the zeros again, is left out
+    if(gdev)
+    {
+        const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+        const double g = (c==0) ? a->gi : ((c==1) ? a->gj : a->gk);
+        const double w29 = (c==0) ? p->W29_x : ((c==1) ? p->W29_y : p->W29_z);
+        double &mx = (c==0) ? a->maxF : ((c==1) ? a->maxG : a->maxH);
+
+        // the entries of rhsvec the sources set to 0 before they wrote (NLOOP4), which hold those of the loop
+        const long nr = MIN(long(a->rhsvec.V.size()),long(p->sizeM4[1]));
+
+        if(fempty || (p->sizeM4[0]==0 && momrk_all_zero(a->rhsvec.V.data(),nr) && momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax)))
+        {
+            mx = MAX(nog ? fabs(0.0 + w29) : fabs(0.0 + g + w29),mx);
+            gleft = true;
+            return;
+        }
+    }
 
     if(c==0)
 	ULOOP
@@ -1882,14 +2051,65 @@ void momentum_rk::amr_projection(lexer *p, fdm *a, ghostcell *pgc, int s)
 // after the pressure correction: relaxation zones and the ghost cells of the velocities
 void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w)
 {
+    // REEF3D_CFD_DEVICE_TIME=1: line 'N 60 time after the projection'
+    const bool tm = cfd_device_clock::on();
+    double tl = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); apt[q]+=t-tl; tl=t;}};
+
+    // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
+    // zones on the device too where the flow has them as a kernel, then to the host
+    bool relaxed = false, ghosts = false;
+
+    if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+    {
+    relaxed = pflow->vel_relax_device(p,a,pgc,hd);
+    lap(0);
+    ghosts = hd->flush() && relaxed;
+    lap(1);
+    }
+
+    else
+    idiff2_FS_device::flush_held();
+
+    if(!relaxed)
+    {
 	pflow->u_relax(p,a,pgc,u);
 	pflow->v_relax(p,a,pgc,v);
 	pflow->w_relax(p,a,pgc,w);
-	pflow->p_relax(p,a,pgc,a->press);
+    }
+    lap(2);
 
+	pflow->p_relax(p,a,pgc,a->press);
+    lap(3);
+
+    // the kernel has set them (flush)
+    if(!ghosts)
+    {
 	pgc->start1(p,u,gcval_u);
 	pgc->start2(p,v,gcval_v);
 	pgc->start3(p,w,gcval_w);
+    }
+    lap(4);
+
+    if(tm)
+    {
+        ++apn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double s = double(apn);
+            cout<<"N 60 time after the projection: per step relaxation on the device "<<apt[0]/s<<" + read of the velocities "<<apt[1]/s
+                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s<<" s"<<endl;
+
+            for(int q=0; q<5; ++q)
+            apt[q] = 0.0;
+            apn = 0;
+        }
+    }
+
+    // the velocities of the device are no longer those of the host
+    if(psingle!=nullptr || ppic!=nullptr)
+    idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water
     if(ppic!=nullptr && ppic->singlephase())
@@ -1984,6 +2204,8 @@ void momentum_rk::imex_pre(lexer *p, fdm *a, int c, int s, field &f)
     if(!imex || !imex_use[s])
     return;
 
+    idiff2_FS_device::explicit_flush();
+
     field &D = DC(c);
 
     MOMRK_LOOP(c, f(i,j,k) += p->dt*D(i,j,k); )
@@ -2008,6 +2230,12 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
         if(c==1 && p->j_dir==0)
         continue;
 
+        // N 60, one step: left on the device for the predictor of the next step
+        if(stages==1 && !twoproj)
+        if(idiff2_FS_device *dd = dynamic_cast<idiff2_FS_device*>(pdiff))
+        if(dd->apply_hold(p,a,pgc,c,DC(c),ws,U,V,W))
+        continue;
+
         if(c==0)
         pdiff->apply_u(p,a,pgc,*Dtmp,U,V,W);
 
@@ -2020,7 +2248,7 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
     field &D = DC(c);
     field &T = *Dtmp;
 
-    MOMRK_LOOP(c, D(i,j,k) += ws*T(i,j,k); )
+    cfd_rows(p,c).add(D.V,ws,T.V);
     }
 }
 

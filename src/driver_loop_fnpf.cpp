@@ -97,7 +97,13 @@ void driver::loop_fnpf()
         pfice->prestep(p,c,pgc);
         
         // FNPF: single layer, or the two-layer internal wave model
-        if(piw==nullptr)
+        if(piw==nullptr && pcoral!=nullptr && pcoral->has_sheet())
+        {
+        // with shells on the free surface: the step repeated until they are at the height of the water (CORAL)
+        fnpf_prof::scope ps_(fnpf_prof::rk_total);
+        pcoral->sheet_step(p,pgc,[&](){ppfsg->start(p,c,pgc,plapsolv,pfsfdisc,pflow,preini);});
+        }
+        else if(piw==nullptr)
 		{fnpf_prof::scope ps_(fnpf_prof::rk_total); ppfsg->start(p,c,pgc,plapsolv,pfsfdisc,pflow,preini);}
         
         if(piw!=nullptr)

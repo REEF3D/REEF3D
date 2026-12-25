@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sflow_f.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"ghostcell.h"
 #include"6DOF.h"
 #include"iowave.h"
@@ -53,6 +54,7 @@ Author: Hans Bihs
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
 #include"nhflow_rankprof.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 sflow_f::sflow_f(lexer *p, fdm2D *b, ghostcell* pgc, patchBC_interface *ppBC)
 {
@@ -63,6 +65,7 @@ sflow_f::sflow_f(lexer *p, fdm2D *b, ghostcell* pgc, patchBC_interface *ppBC)
 
 sflow_f::~sflow_f()
 {
+    delete pcoral;
 }
 
 void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -88,6 +91,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     b->wave = new seastate_sflow(p,b,pgc);
     b->wave->ini(p,b,pgc);
+
+    // remote waves (A 750 2) on a multi-block grid: the wave fields of the blocks, then the set-up exchange
+    if(pamr!=nullptr)
+    b->wave->attach(p,b,pgc,pamr);
     }
 	
 	regression_dump rdump(p);
@@ -96,6 +103,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
     // SFLOW on a device (N 60): the state goes to the device, which runs the steps
     if(p->N60>0)
     device_ini(p,b,pgc);
+
+    // REEF3D::CORAL (Z 40 1): the CORAL model of coral.txt, in step with the fluid time
+    if(p->Z40>0)
+    coral_ini(p,b,pgc);
 
     // the memory the set-up has freed back to the system (sflow_memory.h)
     sflow_malloc_trim();
@@ -141,6 +152,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
             b->hydro->prepare(p,b,pgc);
         }
 
+        // ice floes (A 380): their state and footprints at t^n
+        if(b->ice!=nullptr)
+        b->ice->prestep(p,b,pgc);
+
         // momentum and free surface step
 		double temptime=pgc->timer();
 		pmom->start(p,b,pgc);
@@ -160,6 +175,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
         pmom->water_column(p,b);
         }
+
+        // ice floes: contact, breaking, output
+        if(b->ice!=nullptr)
+        b->ice->poststep(p,b,pgc);
 
         // turbulence
         pturb->start(p,b,pgc,pdiff,psolv,pflow);
@@ -186,11 +205,19 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         // timesave
         pturb->ktimesave(p,b,pgc);
         pturb->etimesave(p,b,pgc);
+
 		
         p->simtime+=p->dt;
 
         // ship waves (X 10 3): the loads on the hull and its squat
+        if(pamr!=nullptr)
+        pamr->ship_loads(p,pgc);
+
         p6dof->sflow_step_end(p,b,pgc);
+
+        // REEF3D::CORAL (Z 40): structural model to simtime, the end of the step (the ship of X 10 3 may have taken it there)
+        if(pcoral!=nullptr)
+        pcoral->step_to(p,p->simtime);
 
         // REEF3D::HYDRO: volume budget at the end of the step
         if(b->hydro!=nullptr)
@@ -198,6 +225,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
         // time step of the next step
         ptime->start(p,b,pgc);
+
+        if(b->ice!=nullptr)
+        b->ice->timestep(p,b,pgc);
 
         // two-layer landslide (W 150): at most W 159 slide sub-steps per water step
         if(b->slide!=nullptr && p->N48>0)

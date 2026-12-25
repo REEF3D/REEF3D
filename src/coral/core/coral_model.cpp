@@ -108,6 +108,14 @@ bool model::has_tangents() const
     return false;
 }
 
+bool model::changing_stiffness() const
+{
+    for(const auto &l : load_list)
+        if(l->changing_stiffness())
+            return true;
+    return false;
+}
+
 void model::tangents(double t, double cK, double cC, double cM, std::vector<triplet> &T) const
 {
     for(const auto &l : load_list)

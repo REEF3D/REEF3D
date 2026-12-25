@@ -1,5 +1,5 @@
 {
- "description": "3D floating thin-walled collar (STL torus shell, 1 cm wall on a 5 cm grid) with a net sheet hanging below it (X 320 4, a rigid net, OceanFarm cylinder with bottom, X 321/X 322), surge, heave and pitch free, 2 MPI ranks. The remeshed surface (X 185 4 default, X 186 2) loses 38 % of the volume and is rejected, the input triangles are split as with X 185 1 (6DOF_geometry_remesh, patch Aquaculture CFD/0001); net load moments r x F and the gravity force of the twines (coral_sixdof_net, patch Aquaculture CFD/0002). The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
+ "description": "3D floating thin-walled collar (STL torus shell, 1 cm wall on a 5 cm grid) with a net sheet hanging below it (X 320 4, a rigid net, a cylinder with bottom, X 321/X 322), surge, heave and pitch free, 2 MPI ranks. The remeshed surface (X 185 4 default, X 186 2) loses 38 % of the volume and is rejected, the input triangles are split as with X 185 1 (6DOF_geometry_remesh, patch Aquaculture CFD/0001); net load moments r x F and the gravity force of the twines (coral_sixdof_net, patch Aquaculture CFD/0002). The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "np": 2,
  "steps": 15,
  "files": [

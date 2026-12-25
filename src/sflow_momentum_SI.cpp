@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"geo_mesh.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"met_forcing.h"
 #include"seastate_sflow.h"
 #include"hydro_sflow.h"
@@ -281,6 +282,10 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     // the mean of the two goes with the gravity term (ship_level, si_assemble, cell_update)
     if(p->X10==3)
     ship_begin(p,b,pgc,true);
+
+    // ice floes (A 380): their pressure as that of the ship
+    else if(b->ice!=nullptr)
+    ship_level(p,b,pgc);
 
     si_begin(p,b,pgc);
 
@@ -835,8 +840,9 @@ void sflow_momentum_SI::si_end_cells(lexer *p, fdm2D* b, ghostcell* pgc)
     // 8. WL, eta, wetting and drying
     eta_update(p,b,pgc);
 
-    // non-hydrostatic pressure: breaking persistence (A 248 1) with eta^{n+1} and eta^n, as the explicit stages
-    if(nh && p->A248==1)
+    // non-hydrostatic pressure: the breaking cells of the step for the output, their persistence (A 248 1) with eta^{n+1}
+    // and eta^n, as the explicit stages (without A 248 the output kept every cell that ever broke)
+    if(nh)
     pfsf->breaking_persist(p,b,pgc,b->eta,eta0,1.0);
 
     // 9.-10. cell momentum, relaxation zones, velocities, ghost cells
@@ -1069,6 +1075,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     // drops, and uniform flow settles below the normal depth by up to 0.7 S dx/(2 h) where the friction dominates the
     // step (dt gamma >> 1: thin flow on floodplains, steep rivers, large time steps). Shoreline faces and
     // REEF3D::HYDRO (the depth of the higher bed) keep the depth of face_depth
+    // b->cl [m/s] is the linear drag of internal waves at a sill (HYDRO R 50 2/3): gamma = (c_f |u| + cl)/H
     double manning,cf,u,v,h;
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
@@ -1108,7 +1115,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     v = -0.5*(b->U(i,j) + b->U(i+1,j))*ny + 0.5*(b->V(i,j) + b->V(i+1,j))*nx;
     }
 
-    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
     }
 
     if(p->j_dir==1)
@@ -1128,7 +1135,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = -0.5*(b->U(i,j) + b->U(i,j+1))*ny + 0.5*(b->V(i,j) + b->V(i,j+1))*nx;
     }
 
-    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
     }
 
     SLICELOOP4
@@ -1141,7 +1148,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = b->U(i,j);
     v = b->V(i,j)*p->y_dir;
 
-    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*b->cl(i,j)/h);
     }
 }
 
@@ -1645,6 +1652,8 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,0,b->F);
     // S 98: the dispersion of the main-flow momentum by the spiral flow (sflow_momentum_func::spiral_source)
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,0);
@@ -1664,6 +1673,8 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,1,b->G);
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,1);
     jrhs(p,b);
@@ -3096,6 +3107,17 @@ void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     sps(ii,jj) = -sps(ii,jj)/(p->W1*g);
+
+    // ice floes (A 380): the floes to the end of the step, the level of their pressure p/(rho g)
+    if(b->ice!=nullptr)
+    {
+    if(!ship)
+    for(int n=0; n<p->imax*p->jmax; ++n)
+    sps.V[n] = 0.0;
+
+    b->ice->step_SI(p,b,pgc,sps);
+    ship = true;
+    }
 
     exchange4(p,pgc,sps);
 }

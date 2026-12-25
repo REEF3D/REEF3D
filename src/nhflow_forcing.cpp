@@ -21,15 +21,18 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_forcing.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"nhflow_geometry.h"
 #include"6DOF.h"
+#include"nhflow_moving_wall.h"
 #include"vrans.h"
-#include"rodtree_coupling.h"
-#include"fem_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"nhflow_hullbody.h"
 
 nhflow_forcing::nhflow_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_geometry(p,d,pgc), fe(p)
@@ -51,11 +54,11 @@ nhflow_forcing::nhflow_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_ge
     
     prodtree = nullptr;
     if(p->Z20>0)
-    prodtree = new rodtree_coupling(p,pgc);
+    prodtree = new coral_rodtree_link(p,pgc);
     
     pfem = nullptr;
     if(p->Z30>0)
-    pfem = new fem_coupling(p,pgc);
+    pfem = new coral_fem_link(p,pgc);
     
     if(p->F50==1)
 	gcval_eta = 51;
@@ -94,10 +97,14 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     if(pdem!=nullptr)
     pdem->forcing_nhflow(p,d,pgc,iter,alpha,UH,VH,WH,WL,finalize,false);
 
+    // nets and fish: their forces on the water (explicit NHFLOW; the semi-implicit step: nhflow_momentum_SI::sink_step)
+    if(momentum_sink::any() && p->amr_patch==0)
+    momentum_sink::nhflow(p,d,pgc);
+
     // nothing to force (no solids, floating bodies, DLM, 6DOF, moorings or nets): the remaining
     // halo updates of eta, WL, bed, U, V, W, UH, VH, WH would all be redundant
     // (bed only changes with sediment transport, hence the S10 guard)
-    if(forcing_flag==0 && solid_flag==0 && dlm_flag==0 && p->X10==0 && p->S10==0 && p->X310==0 && p->X320==0 && p->X330==0 && prodtree==nullptr && pfem==nullptr)
+    if(forcing_flag==0 && solid_flag==0 && dlm_flag==0 && p->X10==0 && p->S10==0 && p->X310==0 && p->X320==0 && p->X330==0 && prodtree==nullptr && pfem==nullptr && d->wall==nullptr && phuman==nullptr)
     return;
 
     starttime=pgc->timer();
@@ -240,10 +247,18 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     if(p->X330>0)
     p6dof->membrane_forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
     
+    // closed cages and skirts of coral.txt
+    if(d->wall!=nullptr)
+    d->wall->forcing(p,d,pgc,iter,alpha,UH,VH,WH,WL);
+    
     // flexible rod trees: sample, spread reaction, advance structure (final stage)
     if(prodtree!=nullptr)
     prodtree->start_nhflow(p,d,pgc,alpha,UH,VH,WH,WL,finalize);
     
+    // people in the flood: their force on the water
+    if(phuman!=nullptr)
+    phuman->forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+
     // FEM solid structures: surface direct forcing, fluid loads, advance solid (final stage)
     if(pfem!=nullptr)
     pfem->start_nhflow(p,d,pgc,alpha,UH,VH,WH,WL,solid_flag==1,forcing_flag==1,finalize);

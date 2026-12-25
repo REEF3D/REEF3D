@@ -132,10 +132,18 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         pgc->gcsl_start4(p,press_n,50);
     }
 
+    // external dynamics (REEF3D::CORAL): the ship is connected before its first step
+    if(finalize==1 && !ext_checked)
+    ext_connect(p,pgc);
+    
     if(finalize==1)
     for (int nb=0; nb<number6DOF;++nb)
     {
         // Advance body in time
+        if(ext_drives(nb))
+        ext_stage(p,nb);
+
+        else
         fb_obj[nb]->solve_eqmotion_oneway_onestep(p,pgc,finalize);
         
         // Update transformation matrices

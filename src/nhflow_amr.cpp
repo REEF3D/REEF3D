@@ -368,7 +368,7 @@ int nhflow_amr::keys_ok(lexer *p)
     // forcing of the water level at the solids (A 516 2/4: the slice lists of level 0)
     if(solids && (p->G7==1 || p->A516==2 || p->A516==4)) ok=0;
     if(p->A580==1) ok=0;
-    if(p->E10>0 || p->L10>0 || p->Z20>0 || p->Z30>0) ok=0;
+    if(p->E10>0 || p->L10>0 || p->Z20>0 || p->Z30>0 || p->Z50>0) ok=0;
     if(p->j_dir!=1 && (p->geo_mb>0 || p->geo_curv==1)) ok=0;     // 2D grid (one cell in y): Cartesian
 
     // X 15 8 / X 15 10 (hb): one body, the full projection (A 520 1), Cartesian grids (no multi-block or curvilinear

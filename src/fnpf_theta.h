@@ -123,6 +123,8 @@ using namespace std;
 // coastline, A 406 n: a failed step is repeated with half the step, at most n times (default 3, 0 off).
 // ---------------------------------------------------------------------------
 
+class fnpf_device;
+
 class fnpf_theta final : public fnpf_ini, public fnpf_sigma
 {
 public:
@@ -165,6 +167,7 @@ private:
     void corrector_state(lexer*, fdm_fnpf*, ghostcell*, ioflow*);
     // the relaxation of the zones as f -> R f + T (from f = 0 and f = 1), with the factors r^(dt/A 303)
     void relax_affine(lexer*, fdm_fnpf*, ghostcell*, ioflow*, int, slice&, slice&);
+    double relax_fac(lexer*, double, bool, int&);            // ... its exponent; 1: of the stages of RK3 steps
     void relax_scale(lexer*, double, slice&, slice&, bool);   // the strength per time of a relaxation (A 303, A 333)
     
     // A 306 1 (REEFMG): the Robin rows eliminated into the top Laplace rows, one solve per pass (N 44, or
@@ -227,6 +230,20 @@ private:
     slice4 kE1,kF1;               // tendencies of eta and Fifsf of the first corrector state (the body loads at t^n+1)
     slice4 cR,cT;                 // the coastline relaxation as f -> cR f + cT (relax_affine)
     fnpf_amr *pamr=nullptr;       // mesh refinement (G 1): the patches (fnpf_amr_theta.cpp)
+
+    // N 60: the step with the free surface on a device (fnpf_theta_device.cpp)
+    fnpf_device *pdev=nullptr;
+    bool dev_off=false;           // the case stays on the CPU step
+    bool device_step(lexer*, fdm_fnpf*, ghostcell*, solver*, ioflow*);
+    void step_device(lexer*, fdm_fnpf*, ghostcell*, ioflow*);          // N 60 1, 2: the whole step on the device
+    void device_state(lexer*, fdm_fnpf*, ghostcell*, int);             // ... the state for the host on demand
+    void device_fields(lexer*, fdm_fnpf*, ghostcell*);
+    void device_report(lexer*, ghostcell*);
+    void device_free();
+    bool dev_eta=true, dev_st=true, dev_fi=true;     // eta, the slices, the potential of this step are on the host
+    bool dev_done=false;
+    long dev_states=0, dev_fulls=0;
+    double dev_tstep=0.0, dev_thost=0.0, dev_tpull=0.0;
     
     double solvetime;
 };

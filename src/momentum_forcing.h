@@ -36,8 +36,8 @@ class sixdof;
 class vrans;
 class mooring;
 class fsi;
-class rodtree_coupling;
-class fem_coupling;
+class coral_rodtree_link;
+class coral_fem_link;
 class dem;
 class sediment;
 
@@ -51,6 +51,19 @@ public:
 	void momentum_forcing_start(fdm*,lexer*,ghostcell*, sixdof*, fsi*,
                                 field&,field&,field&,field&,field&,field&,int,double,bool);
 
+    // Nothing forces the velocities in this call and nothing of the forcing reads them: no body, mooring,
+    // net or fish (momentum_sink), no structure, rod tree or FEM solid, no DEM and no particle sediment, and the solids and
+    // the bed leave every cell alone (ghostcell::solid_forcing_idle). momentum_forcing_start then adds
+    // no force: it leaves the velocities as they are and sets their ghost cells.
+    static bool quiet(lexer*, fdm*, ghostcell*, sixdof*, fsi*);
+    // 1: quiet; 2: nothing but solids and a bed that do not move, whose forcing is u -= w u in a list of cells
+    // (solid_forcing_cells): velocities held on the device are forced there; 0: anything else
+    enum {FORCES=0, QUIET=1, STATIC=2};
+    int forcing_state(lexer*, fdm*, ghostcell*, sixdof*, fsi*);
+    // what forcing_state() gave a caller that asked just before momentum_forcing_start (the fields it compares are
+    // not changed in between): taken by the next call in place of a second comparison; -1: not asked
+    int quiet_pre = -1;
+
     // DEM coupling, set by the CFD driver (shared by all momentum schemes)
     inline static dem *pdem = nullptr;
     inline static sediment *psed = nullptr;
@@ -60,9 +73,13 @@ public:
 
     // the rod trees of level 0 (Z 20; nullptr before the first forcing), for the patches of the CFD
     // mesh refinement (cfd_amr::rod_sample, rod_forces)
-    rodtree_coupling* rodtrees() const {return prodtree;}
+    coral_rodtree_link* rodtrees() const {return prodtree;}
 
 private:
+    const std::vector<int> *scell[3] = {nullptr,nullptr,nullptr};     // the cells and weights of STATIC
+    const double *sweight[3] = {nullptr,nullptr,nullptr};
+    long sgen = 0;
+
 	double uplus,ks_plus,dist,ks,ustar;
 	int ii,jj,kk;
 	double value;
@@ -70,9 +87,9 @@ private:
     double starttime, endtime;
     
     // flexible rod trees (Z 20), created on first use
-    rodtree_coupling *prodtree;
+    coral_rodtree_link *prodtree;
 
     // FEM solid structures (Z 30), created on first use
-    fem_coupling *pfem;
+    coral_fem_link *pfem;
 };
 #endif

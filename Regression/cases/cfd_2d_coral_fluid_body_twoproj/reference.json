@@ -388,5 +388,5 @@
  ],
  "blessed_from": "/home/claude/reg/new/REEF3D",
  "date": "2026-11-10",
- "note": "OF1 patch 0004 on hans_dev 998a95b + 0001-0003: position Verlet for N 40 6, N 59 with bodies, CORAL stage times"
+ "note": "Cage CFD patch 0004 on hans_dev 998a95b + 0001-0003: position Verlet for N 40 6, N 59 with bodies, CORAL stage times"
 }

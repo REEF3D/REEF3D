@@ -869,6 +869,8 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
 {
     const bool lg = lagged;
     lagged = false;
+    const bool wm = warmed;
+    warmed = false;
 
     if(freeze)
     return;
@@ -884,6 +886,8 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
     double tw = 0.0, twd = wdir, us = 0.0;
     double zz0 = 0.0, zz0b = 0.0, chr = 0.0;
     int it = 0;
+    bool conv = false;
+    double hc = 0.0, hdc = wdir;        // the stress of the converged pass
 
     if(lg)
     {
@@ -906,7 +910,14 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
     double tlo = 0.0, glo = 0.0, thi = -1.0, ghi = 0.0;
     double tp = 0.0, gp = 0.0;
     int kept = 0;                   // Illinois: +1 the lower end kept last, -1 the upper end
-    bool conv = false;
+    bool nlo = false;               // 0109: a point below the root is known (g > 0 there)
+
+        // 0109: the start (warm())
+        if(wm)
+        {
+        tw = warmtw;
+        twd = warmtwd;
+        }
 
         for(it=0; it<prm.maxit; ++it)
         {
@@ -922,6 +933,8 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
             if(std::fabs(gv)<=prm.tol*std::max(us*us,1.0e-12))
             {
             conv = true;
+            hc = h;
+            hdc = hd;
             ++it;
             break;
             }
@@ -931,6 +944,7 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
             tlo = tw; glo = gv;
             if(kept==1 && thi>=0.0) ghi *= 0.5;
             kept = 1;
+            nlo = true;
             }
             else
             {
@@ -951,6 +965,19 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
                 if(gv>0.5*gp)
                 tn = std::max(tn,tw + 2.0*(tw-tp));
                 }
+            }
+            else if(!nlo && tw>0.0)
+            {
+            // 0109: started above the root (g < 0, no point below it yet): downwards as upwards from 0, to 0 at the least
+            tn = tw+gv;
+                if(tp>tw)
+                {
+                if(gv>gp)
+                tn = std::min(tn,tw - gv*(tw-tp)/(gv-gp));
+                if(gv<0.5*gp)
+                tn = std::min(tn,tw + 2.0*(tw-tp));
+                }
+            tn = std::max(tn,0.0);
             }
             else
             {
@@ -1014,9 +1041,18 @@ void seastate_st4::wind(const float *N, const double *row, const float *k, const
         }
     }
 
+    // 0109: converged: u* and z0 are those of the last pass, its cut-off and stress stand
     input(N,k,cg,us,zz0,wdir,prm.swell);
-    cutoff(N,us);
-    stress(N,k,us,zz0,wdir,tw,twd);
+        if(conv)
+        {
+        tw = hc;
+        twd = hdc;
+        }
+        else
+        {
+        cutoff(N,us);
+        stress(N,k,us,zz0,wdir,tw,twd);
+        }
 
     ust = us;
     z0 = zz0;

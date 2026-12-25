@@ -1,0 +1,31 @@
+[TITLE]
+;; A street basin of 100 m x 100 m on a trunk of three manholes: a storm into M1 puts it under pressure
+;; Architect: Hans Bihs
+[OPTIONS]
+FLOW_UNITS CMS
+[JUNCTIONS]
+M1  -2.0  2.0  0 0 0
+M2  -2.2  2.2  0 0 0
+M3  -2.4  2.4  0 0 0
+[OUTFALLS]
+O1  -3.0  FREE  NO
+[CONDUITS]
+P1  M1 M2  30  0.013  0 0
+P2  M2 M3  30  0.013  0 0
+P3  M3 O1  70  0.013  0 0
+[XSECTIONS]
+P1  CIRCULAR 0.4 0 0 0
+P2  CIRCULAR 0.4 0 0 0
+P3  CIRCULAR 0.3 0 0 0
+[INFLOWS]
+M1  FLOW  Q1  FLOW  1.0  1.0  0
+[TIMESERIES]
+Q1  0:00  0.0
+Q1  0:01  0.5
+Q1  0:03  0.5
+Q1  0:04  0.0
+[COORDINATES]
+M1  22  52
+M2  52  52
+M3  82  52
+O1  150 52

@@ -54,6 +54,11 @@ namespace coral
         virtual double hub_speed(double t) const = 0;
         // unit vector of the mean wind at p (the axis of the wakes); default: the horizontal direction of velocity()
         virtual Vec3 mean_direction(const Vec3 &p, double t) const;
+        // a medium with motions of its own at the points of a load (the waves at the foils, sampled by a resolved fluid at
+        // point index of owner): the velocity with them at p, and their acceleration du; default: velocity(), none.
+        // kinematics_source: whose points load::kinematics_points then has to give (nullptr: none)
+        virtual Vec3 velocity_at(const void*, int, const Vec3 &p, double t, Vec3 &du) const {du.setZero(); return velocity(p, t);}
+        virtual const void *kinematics_source() const {return nullptr;}
     };
 
     // IEC 61400-1 ed. 3 wind turbine class and the turbulence models

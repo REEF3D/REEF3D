@@ -294,6 +294,9 @@ public:
     // vegetation field (A 756 1): stems per m^2 per cell for the source terms
     void vegetation_field(slice *nv) {vN = nv;}
 
+    // ice floes (A 380): concentration, thickness and floe diameter of the ice of every cell
+    void ice_field(slice *c, slice *h, slice *D) {icC = c; icH = h; icD = D;}
+
     // surfbeat (A 775 2): Crank-Nicolson, second-order geographic fluxes (cell_surfbeat);
     // needs N0 (2 iterations) and 2 halo layers
     void second_order(bool s) {second = s;}
@@ -534,6 +537,7 @@ private:
     const vector<float> *Nbs[4], *Nbs0[4];
     slice *wU, *wD;
     slice *vN = nullptr;
+    slice *icC = nullptr, *icH = nullptr, *icD = nullptr;
     bool second;
     bool ranged = false;
     int ri0 = 0, ri1 = -1, rj0 = 0, rj1 = -1;
@@ -662,6 +666,7 @@ private:
     std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
     std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
     long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
+    bool jit = false;                           // 0107: no kept terms, the sweeps of the device evaluate P and D
     bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
                                                 // reads them, the pool only at the end of the iterations of a step)
     long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool
@@ -700,6 +705,23 @@ private:
     int ni = 0, nj = 0, imin = 0, jmin = 0;
     };
     std::shared_ptr<shared_lag> slag = std::make_shared<shared_lag>();
+    // 0109: ST4 (A 732 3, 4), per cell tau_w and its direction of the last evaluation of the cell in the time step key:
+    // the start of the fixed point of the next one in the same step (seastate_st4::warm, q[3], q[4] of the device). Not
+    // carried over a time step, so that a run from a checkpoint is the run without it
+    struct shared_warm
+    {
+    vector<float> tw, twd;
+    vector<double> key;
+    int ni = 0, nj = 0, imin = 0, jmin = 0;
+    };
+    std::shared_ptr<shared_warm> swarm = std::make_shared<shared_warm>();
+    long warm_cell(int ci, int cj) const
+    {
+    const shared_warm &W = *swarm;
+    if(W.tw.empty() || ci<W.imin || ci>=W.imin+W.ni || cj<W.jmin || cj>=W.jmin+W.nj)
+    return -1;
+    return long(ci-W.imin)*W.nj + (cj-W.jmin);
+    }
     bool lagon = false;
     long lag_cell(lexer*, int ci, int cj);      // the index of the cell in slag, -1: outside; the step turned over
     void lag_start(lexer*, int ci, int cj);     // before a compute() of the source terms of the cell

@@ -1,7 +1,8 @@
 {
  "base": "fnpf_3d_basin_slope",
  "ctrl_set": {
-  "A 310": "5"
+  "A 310": "5",
+  "N 55": "1.5"
  },
  "description": "fnpf_3d_basin_slope (irregular waves over a slope, relaxation generation and beach, one rank) with the theta-Robin time integration (A 310 5, REEFMG, the default step of N 48 1: the phase error N 55). The CPU partner of fnpf_3d_basin_slope_theta_robin_n60_3.",
  "tags": [

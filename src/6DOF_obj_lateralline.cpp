@@ -23,12 +23,14 @@ Architect: Hans Bihs
 #include"6DOF_obj_cfd.h"
 #include"6DOF_deform.h"
 #include"6DOF_output_dir.h"
+#include"fish_cage.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include"6DOF_brain.h"
 #include"output_folder.h"
+#include"concentration_io.h"
 #include<algorithm>
 
 //  Lateral line of a 6DOF body (X 194 id n d): the senses of a fish along its flanks. Probes sit a
@@ -172,6 +174,9 @@ void sixdof_obj_cfd::lateral_line(lexer *p, fdm *a, ghostcell *pgc)
 {
     const bool out = (p->count%p->X19==0);
     
+    if(brain_!=nullptr && brain_->has_nose())
+    nose(p,pgc);
+    
     // vision of the brain at its decision steps
     std::vector<double> vis;
     if(brain_due(p) && brain_->vision_range()>0.0)
@@ -257,6 +262,28 @@ void sixdof_obj_cfd::lateral_line(lexer *p, fdm *a, ghostcell *pgc)
     printll<<endl;
 }
 
+void sixdof_obj_cfd::nose(lexer *p, ghostcell *pgc)
+{
+    // two cells ahead of the snout, 0.06 L to both sides (the span of the head)
+    if(concentration_io::scent==nullptr)
+    return;
+    
+    const int la = fish_->lateral();
+    double c[2] = {0.0, 0.0};
+    
+    for(int q=0; q<2; ++q)
+    {
+        const Eigen::Vector3d X = c_ + (fish_->xhead() + 2.0*p->DXM)*R_.col(0) + (q==0 ? 0.06 : -0.06)*fish_->length()*R_.col(la);
+        const bool own = (X(0)>=p->originx && X(0)<p->endx) && (p->j_dir==0 || (X(1)>=p->originy && X(1)<p->endy))
+                      && (X(2)>=p->originz && X(2)<p->endz);
+        if(own)
+        c[q] = MAX(0.0, p->ccipol4(*concentration_io::scent, X(0), X(1), X(2)));
+        c[q] = pgc->globalsum(c[q]);
+    }
+    
+    brain_->smell(p->dt, c[0], c[1]);
+}
+
 std::vector<double> sixdof_obj_cfd::vision(lexer *p, fdm *a, ghostcell *pgc)
 {
     // rays from the head in the plane of the undulation: the distance to the walls of the domain
@@ -313,6 +340,10 @@ std::vector<double> sixdof_obj_cfd::vision(lexer *p, fdm *a, ghostcell *pgc)
             hit = pgc->globalmin(hit);
             dist[r] = std::min(dist[r], hit);
         }
+        
+        // the nets of a cage (REEF3D::CORAL, coral.txt fish)
+        if(fish_cage::instance()!=nullptr)
+        dist[r] = fish_cage::instance()->see(O.data(), e.data(), dist[r]);
     }
     
     return dist;

@@ -398,6 +398,17 @@ void seastate_source::hj_limits(int la, int lb)
     }
 }
 
+double seastate_source::ice_rate(double sig, double h, double D)
+{
+    // k_i h = 0.1274 (sig sqrt(h/g))^4.5
+    if(h<=0.0)
+    return 0.0;
+
+    const double k2 = 2.0*0.1274/h*std::pow(sig*std::sqrt(h/seastate_gravity),4.5);
+
+    return D>0.0 ? (1.0-std::exp(-k2*D))/D : k2;
+}
+
 void seastate_source::compute(const float *N, double depth, const float *k, const float *cg, double *P, double *D, int ma, int mb, int la, int lb)
 {
     const double pf = prm.brk_newton ? 1.0/capf : 1.0;        // the scaling of cap taken back
@@ -483,6 +494,27 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
         }
     }
 
+    // sea ice (A 380): what is in P and D so far, the wind input and (below) the whitecapping, acts on the open water
+    const bool iced = prm.ice && prm.icec>0.0 && prm.iceh>0.0;
+    auto icewater = [&]()
+    {
+        if(!iced)
+        return;
+
+        const double ow = std::max(0.0,1.0-prm.icec);
+
+        for(int l=fa; l<=fb; ++l)
+        for(int m=wa; m<=wb; ++m)
+        {
+        const int b = g.bin(l,m);
+        P[b] *= ow;
+        D[b] *= ow;
+        }
+    };
+
+    if(Etot<=0.0)
+    icewater();
+
     if(Etot>0.0)
     {
         // whitecapping (van der Westhuysen et al. 2007, SWAN SWCAP with IWCAP 7): saturation-based breaking
@@ -548,6 +580,8 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
             D[g.bin(l,m)] += w;
             }
         }
+
+        icewater();
 
         // depth-induced breaking, Roelvink (1993) for the wave groups of the surfbeat mode (XBeach 'roelvink2'):
         // Qb = 1 - exp(-(H/(gamma h))^n), D/E = 2 alpha f_rep Qb H/h, H = sqrt(8 E) of the instantaneous group
@@ -628,13 +662,46 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
     if(prm.vegetation>0 && depth>0.0 && prm.vn>0.0 && prm.vh>0.0 && Etot>0.0)
     vegetation(N,depth,k,D);
 
+    // sea ice: S = -c 2 k_i c_g E, k_i of the amplitude from the thickness (Rogers et al. 2021, Yu et al. 2022)
+    if(iced)
+    for(int l=fa; l<=fb; ++l)
+    {
+    const double w = prm.icec*ice_rate(g.sig[l],prm.iceh,prm.iced)*double(cg[l]);
+
+        for(int m=wa; m<=wb; ++m)
+        D[g.bin(l,m)] += w;
+
+        // the limiter belongs to the deep-water terms
+        if(prm.komen && prm.limiter>0.0 && prm.limiter_type==0)
+        dNmax[l] /= std::max(1.0-prm.icec,1.0e-6);
+    }
+
     split(N,P,D);
 
     // ST4 without wind (or calm): the whitecapping alone
     if(prm.st4 && !(prm.wind && prm.U10>0.0) && Etot>0.0)
     {
     st4s.calm();
-    st4s.add(N,k,cg,fa,fb,wa,wb,P,D);
+
+        if(!iced)
+        st4s.add(N,k,cg,fa,fb,wa,wb,P,D);
+
+        // sea ice: the whitecapping of the open water
+        else
+        {
+        icP.assign(nbin,0.0);
+        icD.assign(nbin,0.0);
+        st4s.add(N,k,cg,fa,fb,wa,wb,icP.data(),icD.data());
+
+        const double ow = std::max(0.0,1.0-prm.icec);
+        for(int l=fa; l<=fb; ++l)
+        for(int m=wa; m<=wb; ++m)
+        {
+        const int b = g.bin(l,m);
+        P[b] += ow*icP[b];
+        D[b] += ow*icD[b];
+        }
+        }
     }
 
     // A 769 1: the limiter of Hersbach and Janssen from u* and the reference frequency of this compute

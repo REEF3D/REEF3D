@@ -48,6 +48,7 @@ Author: Hans Bihs
 #include"cfd_device.h"
 #include"face_density.h"
 #include"pjm_corr_device.h"
+#include"idiff2_FS_device.h"
 
 namespace
 {
@@ -176,26 +177,42 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
 // the ghost cells of the velocities, and the projection of the host runs
 bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
 {
+    // velocities the diffusion holds on the device come to the host wherever the projection of the host runs
     if(pdevoff)
+    {
+    idiff2_FS_device::flush_held();
     return false;
+    }
 
     if(pdev==nullptr)
     {
         if(!pjm_corr_device::use(p,pd))
         {
         pdevoff = true;
+        idiff2_FS_device::flush_held();
         return false;
         }
 
         pdev = new pjm_corr_device(p);
     }
 
+    // velocities held on the device with their ghost cells: the kernel sets those of the projection too
+    // (pjm_corr_device::rows)
+    idiff2_FS_device *hd = idiff2_FS_device::holding(uvel.V,vvel.V,wvel.V);
+
+    if(hd==nullptr || !hd->device_ghosts() || pdev->check())
+    {
+    if(hd!=nullptr && hd->device_ghosts())
+    hd->flush();
+
     vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
+    }
     prj_lap(PT_SETUP);
 
     if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))
     {
     pdevoff = true;
+    idiff2_FS_device::flush_held();
     return false;
     }
     prj_lap(PT_MATRIX);
@@ -225,6 +242,7 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     if(!pdev->solve(p,a,pgc,uvel,vvel,wvel,alpha,it,rel))
     {
     pdevoff = true;
+    idiff2_FS_device::flush_held();
     return false;
     }
     prj_lap(PT_SOLVE);
@@ -531,6 +549,17 @@ bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&
     ry = facedens.ry.data();
     rz = facedens.rz.data();
     return true;
+}
+
+bool pjm_corr::device_projection(lexer *p)
+{
+    if(pdevoff)
+    return false;
+
+    if(pdev==nullptr)
+    return pjm_corr_device::use(p,pd);
+
+    return pdev->takes_held();
 }
 
 bool pjm_corr::pgrad_level_set(lexer *p)

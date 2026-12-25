@@ -1,0 +1,53 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: wakes between the panels of nets without a fluid grid: the current at a panel is reduced by every panel
+// it has passed upstream, r = prod (1 - 0.46 cd) (Loland 1991), of its own net and of the other nets of the model that
+// share the shield. The panels upstream are found along the direction of the current through the middle of the panel, on
+// the deformed nets, at the end of each step. The waves are not reduced: a net does not hold back the orbital motion in
+// this model. recovery > 0: the deficit fades with the distance as exp(-s/recovery) (0: it stays, as inside a pen).
+
+#ifndef CORAL_NET_SHIELD_H_
+#define CORAL_NET_SHIELD_H_
+
+#include"coral/core/coral_types.h"
+#include<vector>
+
+namespace coral
+{
+    class net_system;
+
+    class net_shield
+    {
+    public:
+        explicit net_shield(double recovery=0.0) : recovery_(recovery) {}
+        void add(net_system*);
+        void remove(net_system*);
+        // the wake factors of the panels of s at the converged positions of all nets
+        void update(net_system &s, double t) const;
+
+    private:
+        std::vector<net_system*> nets_;
+        double recovery_;
+    };
+}
+
+#endif

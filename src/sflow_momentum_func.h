@@ -125,7 +125,6 @@ protected:
     
     // bed friction factor of the stage (A 218 1), 1/(1 + dt gamma)
     slice4 fric;
-    int wbpatch;
     
 protected:
     // S 98 (sflow_momentum_SI::stage_rhs as well)

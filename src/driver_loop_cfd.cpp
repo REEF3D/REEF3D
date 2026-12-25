@@ -50,9 +50,11 @@ Author: Hans Bihs
 #include"wave_lib_fnpf_couple.h"
 #include"soil_stress.h"
 #include"rheology_cfd_3phase.h"
+#include"sound_cfd.h"
 #include"step_repeat.h"
 #include"6DOF_prof.h"
 #include"cfd_device.h"
+#include"cfd_ice.h"
 
 
 namespace
@@ -134,10 +136,12 @@ void driver::loop_cfd(fdm* a)
         else if(p->X10>0) refuse = "floating bodies X 10";
         else if(p->S10>0) refuse = "sediment S 10";
         else if(p->E10>0) refuse = "DEM E 10";
+        else if(p->A380>0) refuse = "ice floes A 380";
         else if(p->F81>0) refuse = "PIC F 81";
         else if(p->Z10>0 || p->Z30>0 || p->Z40>0) refuse = "FSI, FEM or CORAL";
         else if(p->W140>0) refuse = "the three-phase slide W 140";
         else if(p->S200>0) refuse = "the soil stress model S 200";
+        else if(p->W60>0) refuse = "the underwater sound W 60";
         }
         srep.begin(p,ckpt(),p->N66,p->N48>0,refuse);
         }
@@ -176,9 +180,13 @@ void driver::loop_cfd(fdm* a)
         pcfdamr->cpm_step(p,a,pgc);
         
         cfd_step_clock::lap(cfd_step_clock::TRANSPORT);
+        // N 60: the cells of the zones relaxed on the device where the flow has that (iowave_relax_device.cpp)
+        if(!pflow->vel_relax_start_device(p,a,pgc))
+        {
         pflow->u_relax(p,a,pgc,a->u);
         pflow->v_relax(p,a,pgc,a->v);
         pflow->w_relax(p,a,pgc,a->w);
+        }
         cfd_step_clock::lap(cfd_step_clock::RELAX);
         pfsf->update(p,a,pgc,a->phi);
         cfd_step_clock::lap(cfd_step_clock::FLUID);
@@ -186,12 +194,21 @@ void driver::loop_cfd(fdm* a)
         ppic->step_begin(p,a,pgc);   // PIC (F 81 2): the particle velocities to the water faces
         // F 41 2: the pressures of the closed air pockets from their volumes (cfd_pocket.h)
         cfd_pocket_update(p,a,pgc,pmom,pcfdamr);
+        // underwater sound (W 60) over the time step, before the bodies move and their brains hear it
+        if(psound!=nullptr)
+        psound->step(p,a,pgc);
         cfd_step_clock::lap(cfd_step_clock::PARTICLES);
+        // ice floes (A 380): their state and footprints at t^n
+        if(a->ice!=nullptr)
+        a->ice->prestep(p,a,pgc);
         if(pcfdamr!=nullptr)
         pcfdamr->step(p,a,pgc,pvrans,p6dof);
         else
         pmom->start(p,a,pgc,pvrans,p6dof); 
         cfd_step_clock::lap(cfd_step_clock::MOMOTHER);
+        // ice floes: contact, breaking, output
+        if(a->ice!=nullptr)
+        a->ice->poststep(p,a,pgc);
         pbench->start(p,a,pgc,pconvec);
 		
         //save previous timestep
@@ -216,6 +233,8 @@ void driver::loop_cfd(fdm* a)
 
         cfd_step_clock::lap(cfd_step_clock::SAVE);
         ptstep->start(a,p,pgc,pturb);
+        if(a->ice!=nullptr)
+        a->ice->timestep(p,a,pgc);
         cfd_step_clock::lap(cfd_step_clock::TIMESTEP);
 
         // floating bodies with free DOFs and the one-step scheme (N 40 5): the loads of p(n) answer
@@ -302,6 +321,10 @@ void driver::loop_cfd(fdm* a)
 	// the state at the end of the run (N 45, N 41, S 19), unless the last step wrote it: before the
 	// checkpoint, which keeps the output counters
 	pprint->print_end(p,a,pgc,pturb,pheat,pflow,pdata,pconc,pmp,psed);
+
+	// underwater sound (W 60): the levels and the map
+	if(psound!=nullptr)
+	psound->finish(p);
 
 	// a checkpoint at the end of the run (P 48): it can be continued with a later end (I 45 1)
 	ckpt().finish();

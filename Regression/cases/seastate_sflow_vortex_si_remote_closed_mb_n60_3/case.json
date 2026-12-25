@@ -1,0 +1,29 @@
+{
+ "base": "seastate_sflow_vortex_si_remote_closed_mb",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "seastate_sflow_vortex_si_remote_closed_mb",
+ "same_as_rtol": 0.0001,
+ "remote": {
+  "case": "seastate_remote_waves_vortex",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_vortex_si_remote_closed_mb with SFLOW on the reference device in double (N 60 3): remote waves on a multi-block grid (needs 0078 as well); within 0.0001 of the CPU run (needs the patch Metal GPU/SFLOW/0079).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): REEF3D::SEASTATE (A 750), remote waves on a multi-block grid (needs 0078 as well)"
+ ],
+ "architect": "Hans Bihs"
+}

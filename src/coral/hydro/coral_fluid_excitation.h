@@ -41,6 +41,14 @@ Architect: Hans Bihs
 // above is this fit at w0 = we, equally spaced headings around the circle). Any sector of headings (head to beam seas,
 // both sides) where w0(we) is unique (no following seas beyond tau = 1/4); the channels are turned into the ship's frame
 // by its course (velocity rotated by -course, the gradients by -2 course); the share of X held is reported.
+// line <L> <n>: a body as long as the waves or longer (a bridge pontoon, a barge: k L/2 > 2), whose X turns with the heading far
+// quicker than the harmonics |n| <= 2: the elevation and the horizontal velocity at n points on a line of length L through c
+// (n odd, the centre first), 3 n channels. A plane wave from b gives at the point p on the line e^{-i k p.(cos b, sin b)}
+// times (1, w F cos b, w F sin b) A; the channel coefficients c(w) are fitted to the database's X(w, beta) in least squares
+// over its headings (around the full circle, equally spaced, close enough for the lobes of X), damped (Tikhonov, 1 % of the
+// largest singular value: the points tell long waves apart badly, and the noise of the sampled channels must not grow). As for
+// the harmonics no heading is needed: any superposition of waves from any directions, and the waves may vary along the body.
+// The drift's D/r is fitted to the same channels.
 // Each channel's transfer function H(w) gives the kernel K(tau) = 1/pi int_0^inf Re[H(w) e^{i w tau}] dw, and
 // F(t) = sum_channels int K(tau) ch(t - tau) dtau. Below the database's lowest frequency w0, H goes linearly to its
 // limit at w = 0: the real part of the eta channel's heave, roll and pitch (the hydrostatic force of a long wave), zero
@@ -83,6 +91,9 @@ namespace coral
     {
         int harmonics = 2;          // 2: five channels, 1: eta, u, v; 0: eta alone with X(w, heading)
         double heading = 0.0;       // harmonics 0: the waves' direction [rad, global]
+        int line = 0;               // > 0: eta, u, v at this many points (odd) on a line through the centre (harmonics unused)
+        double line_length = 0.0;   // its length [m]
+        double line_angle = 0.0;    // its direction [rad, global]
         double z_sample = -1.0;     // depth of the velocity points [m] (<= 0, from the still water level)
         double spacing = 1.0;       // d of the stencil c +- d e_x, c +- d e_y [m]
         double dt = 0.05;           // step of the kernels and of the sampled channels [s]
@@ -149,6 +160,10 @@ namespace coral
         // captured, peak, kpk: the share of sum_beta |xt|^2 the fit holds, kept at each DOF's largest sum (frequency k)
         Eigen::MatrixXcd fit_headings(const hydro_db &db, double we, const std::vector<Eigen::VectorXcd> &xt, Vec6 &captured,
                                       Vec6 &peak, std::vector<int> &kpk, int k) const;
+        // line: the same for the points on the line, the transfers of eta, u, v at each of them, damped least squares
+        Eigen::MatrixXcd fit_line(const hydro_db &db, double om, const std::vector<Eigen::VectorXcd> &xt, Vec6 &captured,
+                                  Vec6 &peak) const;
+        Vec3 line_point(int p) const;               // point p of the line relative to the centre (0: the centre)
         void sample_to(const wave_kinematics &kin, const void *owner, long n) const;
         const VecX &f_grid(const wave_kinematics &kin, const void *owner, long j) const;
         // all rows (nrow_ per body) at t, of the waves at t - lag; empty before the kernels reach the start
@@ -168,7 +183,7 @@ namespace coral
         // the channels every dt from t0: sample n at t0 + n dt, kept from n0_ on; the force on the same grid
         double t0_ = 0.0;
         mutable long n0_ = 0;
-        mutable std::deque<VecX> ch_;               // 5 N (or nch N) values per sample
+        mutable std::deque<VecX> ch_;               // nch N values per sample
         mutable long j0_ = 0;
         mutable std::deque<VecX> fg_;               // the rows at t0 + j dt from j0_ on (computed lazily)
         mutable std::deque<bool> fok_;

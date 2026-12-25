@@ -67,6 +67,8 @@ std::vector<int> frame_builder::add_member(const member_spec &s)
         a.body = st[e]; a.p = pa;
         b.body = st[e+1]; b.p = pb;
         auto el = std::make_unique<beam_element>(m_, a, b, sec, s.orient, s.beta, s.name + ".e" + std::to_string(e));
+        if(s.viscous.any())
+            el->set_damping(s.viscous);
         const double L = el->length0();
         // lumped mass: half element per end, rotary inertia of the section and of the half element
         // (a rod of length L/2 about its end: m L^2/24 about the transverse axes)

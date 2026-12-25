@@ -1,0 +1,158 @@
+[TITLE]
+;; Second network of hydro_sewer_test.cpp: an egg-shaped sewer (CUSTOM), a pumping station with two pumps that start and stop by
+;; level, a basin with a throttle (OUTLET) and an overflow weir, a gate and an emptying pump under control rules, dry weather flow
+;; with an hourly pattern. Names in mixed case on purpose.
+;; Architect: Hans Bihs
+
+[OPTIONS]
+FLOW_UNITS           CMS
+INFILTRATION         HORTON
+FLOW_ROUTING         DYNWAVE
+LINK_OFFSETS         DEPTH
+MIN_SLOPE            0
+ALLOW_PONDING        NO
+START_DATE           06/29/2012
+START_TIME           06:30:00
+REPORT_START_DATE    06/29/2012
+REPORT_START_TIME    06:30:00
+END_DATE             06/29/2012
+END_TIME             14:30:00
+REPORT_STEP          00:01:00
+ROUTING_STEP         0.5
+INERTIAL_DAMPING     NONE
+NORMAL_FLOW_LIMITED  BOTH
+SURCHARGE_METHOD     SLOT
+VARIABLE_STEP        0
+LENGTHENING_STEP     0
+MIN_SURFAREA         1.167
+MAX_TRIALS           20
+HEAD_TOLERANCE       0.0001
+THREADS              1
+
+[JUNCTIONS]
+;;name  invert  maxdepth  inidepth  surdepth  ponded
+E1      12.00   4.0       0         0         0
+E2      11.60   4.0       0         0         0
+E3      11.20   4.0       0         0         0
+P1      12.50   3.0       0         0         0
+P2      12.10   3.0       0         0         0
+D1      9.40    4.0       0         0         0
+
+[OUTFALLS]
+O1      9.00    FREE                      NO
+O2      9.50    FREE                      NO
+
+[STORAGE]
+;;name  invert  maxdepth  inidepth  curve    values
+Well    7.00    6.0       0         TABULAR  WELL     0 0
+Basin   9.80    4.0       0         TABULAR  BASIN    0 0
+Tank    8.00    4.5       0         FUNCTIONAL 0 0 60 0 0
+
+[CONDUITS]
+;;name  from  to    length  n      in   out  initflow maxflow
+C1      E1    E2    100     0.013  0    0    0        0
+C2      E2    E3    100     0.013  0    0    0        0
+C3      E3    Basin 80      0.013  0    0.9  0        0
+C4      D1    O1    60      0.013  0    0    0        0
+C5      P2    P1    40      0.013  0.6  0    0        0
+C6      P1    E1    90      0.013  0    0    0        0
+
+[PUMPS]
+;;name  from  to    curve   status  start  stop
+Pa      Well  P2    PA      ON      1.2    0.4
+Pb      Well  P2    PB      OFF     1.6    0.7
+Pc      Tank  D1    PC      OFF     0      0
+
+[ORIFICES]
+;;name  from  to    type  crest  cd    gated
+Gate    Basin Tank  SIDE  0.1    0.65  NO  0
+
+[WEIRS]
+Over    Basin O2    TRANSVERSE  1.9  1.80  NO  0  0  NO
+
+[OUTLETS]
+;;name   from  to   offset  type           curve
+Throttle Basin D1   0       TABULAR/HEAD   THROTTLE  NO
+Drain    Tank  D1   2.7     FUNCTIONAL/DEPTH  0.9  1.5  NO
+
+[XSECTIONS]
+C1      CUSTOM       0.90  Egg  0  0  1
+C2      CUSTOM       0.90  Egg  0  0  1
+C3      CUSTOM       0.90  egg  0  0  1
+C4      CIRCULAR     0.50  0    0  0  1
+C5      CIRCULAR     0.40  0    0  0  1
+C6      CIRCULAR     0.40  0    0  0  1
+Gate    RECT_CLOSED  0.40  0.5  0  0
+Over    RECT_OPEN    0.80  2.0  0  0
+
+[CONTROLS]
+RULE FILL
+IF NODE Basin DEPTH > 1.2
+AND ORIFICE Gate TIMECLOSED > 0:05
+THEN ORIFICE Gate SETTING = 0.6
+PRIORITY 2
+
+RULE SHUT
+IF NODE Tank DEPTH > 3.0
+OR NODE Basin DEPTH < 0.6
+THEN ORIFICE Gate SETTING = 0
+PRIORITY 3
+
+RULE EMPTY
+IF NODE Basin DEPTH < 0.5
+AND SIMULATION TIME > 4
+AND NODE Tank HEAD > 8.3
+THEN PUMP Pc STATUS = ON
+ELSE PUMP Pc STATUS = OFF
+
+[CURVES]
+Egg       Shape    0      0
+Egg                0.05   0.24
+Egg                0.1    0.32
+Egg                0.2    0.42
+Egg                0.35   0.54
+Egg                0.5    0.63
+Egg                0.65   0.667
+Egg                0.8    0.60
+Egg                0.9    0.45
+Egg                0.96   0.29
+Egg                1      0
+PA        Pump4    0      0.020
+PA                 4      0.026
+PB        Pump2    1.0    0.015
+PB                 2.0    0.025
+PB                 5.0    0.035
+PC        Pump3    0      0.050
+PC                 1      0.045
+PC                 3      0.010
+PC                 4      0
+THROTTLE  Rating   0      0
+THROTTLE           0.3    0.03
+THROTTLE           0.8    0.05
+THROTTLE           3      0.06
+WELL      Storage  0      4
+WELL               6      8
+BASIN     Storage  0      10
+BASIN              0.5    120
+BASIN              4      150
+
+[PATTERNS]
+Day       HOURLY   0.4 0.3 0.3 0.3 0.4 0.6 1.0 1.5
+Day                1.8 1.6 1.3 1.2 1.2 1.2 1.1 1.0
+Day                1.0 1.1 1.4 1.5 1.3 1.0 0.7 0.5
+
+[DWF]
+Well    FLOW  0.012  "DAY"
+E2      FLOW  0.004  "day"
+
+[INFLOWS]
+;;node  FLOW  series  type  mfactor  sfactor  base
+E1      FLOW  STORM   FLOW  1.0  0.45
+E2      FLOW  STORM   FLOW  1.0  0.25
+Well    FLOW  STORM   FLOW  1.0  0.03
+
+[TIMESERIES]
+STORM  0:00 0   1:00 0   1:20 1   1:40 1   2:30 0.1   3:00 0
+
+[REPORT]
+CONTROLS   NO

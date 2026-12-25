@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 150,
+ "description": "The tank of cfd_2d_still_amr_top_step_band with the free surface tilted from 0.32 to 0.40 m (F 57): it sloshes through the lower top and the end of that top at the higher patch. The largest velocity of the 150 steps (3.8 s) is 0.37 m/s (one fine grid, dx 20 mm: 0.33 m/s); with the columns tied across the plane on top of each patch 2.3 m/s in the air under the lower top, and the 150 steps reach 1.5 s.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr_column.h: cfd_amr_column_shift, the weight between the fine cell under the plane on top of a patch and the coarse cell above it on both grids, from one height with the same fluid",
+  "cfd_amr::pr_hydro: the anchor of the columns of a patch from that weight (anchf), also under another patch of the level",
+  "cfd_amr::restrict_press_hydro: the same anchor",
+  "a free surface that is not level through the top of a patch and the end of that top at a higher patch"
+ ]
+}

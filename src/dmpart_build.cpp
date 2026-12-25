@@ -320,7 +320,7 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
     const int marge = increment::marge;
 
     index_lists bsurf, bpara[6], bparaco[6], bparaslice[4], bparacoslice[4];
-    bsurf.build(nsub,nsurf,[&](int r){return a->subgrid(surf[5*r],surf[5*r+1],surf[5*r+2]);});
+    bsurf.build(nsub,nsurf,[&](int r){const size_t q=5*size_t(r); return a->subgrid(surf[q],surf[q+1],surf[q+2]);});
 
     const int_table *parasf[6] = {&a->para1sf,&a->para2sf,&a->para3sf,&a->para4sf,&a->para5sf,&a->para6sf};
     const int_table *paraco[6] = {&a->para1co,&a->para2co,&a->para3co,&a->para4co,&a->para5co,&a->para6co};

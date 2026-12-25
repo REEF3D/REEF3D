@@ -280,21 +280,44 @@ void nhflow_amr::gauges(lexer *p, fdm_nhf *d, ghostcell *pgc)
         return (1.0-wx)*(1.0-wy)*f(a,b) + wx*(1.0-wy)*f(a+1,b) + (1.0-wx)*wy*f(a,b+1) + wx*wy*f(a+1,b+1);
     };
 
-    for(int k=0; k<ng; ++k)
+    // the cells of the gauges: the search over all cells of all grids for a new layout only
+    vector<lexer*> key(1,p);
+    for(auto q : P)
+    key.push_back(q->pp);
+    const size_t ngr = key.size();
+
+    if(gauge_layout!=layout_id || gauge_key!=key || gauge_i.size()!=ng*ngr)
     {
-        int ii,jj;
-        const double x = p->P51_x[k], y = p->P51_y[k];
-        if(find(p,0,NX0-1,0,NY0-1,x,y,ii,jj))
+        gauge_i.assign(ng*ngr,-1);
+        gauge_j.assign(ng*ngr,-1);
+
+        for(int k=0; k<ng; ++k)
+        for(size_t m=0; m<ngr; ++m)
         {
-            lv[k]=0.0;
-            val[k]=ipol(p,d->eta,ii,jj,x,y);
+            int ii,jj;
+            const double x = p->P51_x[k], y = p->P51_y[k];
+            const bool in = m==0 ? find(p,0,NX0-1,0,NY0-1,x,y,ii,jj)
+                                 : find(P[m-1]->pp,EXT,EXT+P[m-1]->nx-1,EY,EY+P[m-1]->ny-1,x,y,ii,jj);
+            if(in)
+            {
+                gauge_i[k*ngr+m]=ii;
+                gauge_j[k*ngr+m]=jj;
+            }
         }
-        for(auto q : P)
-        if(q->lev>lv[k] && find(q->pp,EXT,EXT+q->nx-1,EY,EY+q->ny-1,x,y,ii,jj))
-        {
-            lv[k]=q->lev;
-            val[k]=ipol(q->pp,NP(q)->d->eta,ii,jj,x,y);
-        }
+
+        gauge_key = key;
+        gauge_layout = layout_id;
+    }
+
+    for(int k=0; k<ng; ++k)
+    for(size_t m=0; m<ngr; ++m)
+    {
+        const int ii = gauge_i[k*ngr+m], jj = gauge_j[k*ngr+m];
+        const double lev = m==0 ? 0.0 : P[m-1]->lev;
+        if(ii<0 || lev<=lv[k])
+        continue;
+        lv[k]=lev;
+        val[k]=ipol(key[m],m==0 ? d->eta : NP(P[m-1])->d->eta,ii,jj,p->P51_x[k],p->P51_y[k]);
     }
 
     vector<double> lmax(ng);

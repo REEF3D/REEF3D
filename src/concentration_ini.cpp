@@ -136,8 +136,13 @@ void concentration_io::ini(lexer* p, fdm *a, ghostcell* pgc,concentration *pconc
     pgc->start4(p,C,80);
 	pupdate->start(p,a,pgc,a->u,a->v,a->w);
 
-    if(p->C30>0.0)
+    // the oxygen of the fish (C 30), or the sources of a scent
+    ifstream sf("scent_sources.dat");
+    if(p->C30>0.0 || sf.good())
     source_ini(p,pgc);
+
+    if(p->amr_patch==0)
+    scent = &C;
 }
 
 double concentration_io::fx(double x1, double z1, double x2, double z2, double x)

@@ -1,0 +1,22 @@
+{
+ "base": "seastate_sflow_setup_si",
+ "control_set": {
+  "B 10": "0.0 800.0 0.0 40.0 0.0 15.0",
+  "S 61": "200.0 800.0 -1.0 41.0 0.0 12.0"
+ },
+ "ctrl_add": [
+  "A 767 1"
+ ],
+ "description": "seastate_sflow_setup_si, 4 cells across and the source terms of SEASTATE evaluated once per iteration as on its device (A 767 1): the CPU run of _n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "wetdry"
+ ],
+ "covers": [
+  "seastate_sflow radiation stress in the semi-implicit step, drying cells"
+ ],
+ "architect": "Hans Bihs"
+}

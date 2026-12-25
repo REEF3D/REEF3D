@@ -144,6 +144,10 @@ namespace coral
         void initialize(const model&, double t0) override;
         void eval(const model&, double t, VecX &f) const override;
         void commit(const model&, double t, double dt) override;
+        // the static equilibrium: with static_loads the loads of the state (at rest, or of a turning rotor whose
+        // rates are kept, coral_static.h), else none (the structure settled under gravity, as OpenFAST starts)
+        void static_mode(const model&, double, bool on) override {static_ = on;}
+        bool static_loads = true;
         bool has_tangent() const override {return true;}
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
         void channel_names(std::vector<std::string>&) const override;
@@ -206,6 +210,7 @@ namespace coral
         // unsteady aerodynamics: the committed states at tc_ (started_ after initialize; before it, and without the
         // unsteady models, quasi-steady)
         bool started_ = false;
+        bool static_ = false;
         double tc_ = 0.0, tau1_ = 0.0;
         std::vector<inflow_state> di_;
         std::vector<stall_state> ds_;

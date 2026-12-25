@@ -74,6 +74,51 @@ void sflow_device::ex_ini(lexer *p,fdm2D *b)
         if(p->flagslice4[q-1]<0) xw[q]|=32;
     }
 
+    //  the cell a solid inside the grid copies its wet flag from
+    gs_ini(p);
+
+    for(long q=0;q<N;++q)
+    {
+        set(NHA_P,q,0.0);
+        set(NHA_PHI,q,0.0);
+        set(XNA_FDX,q,0.0);
+        set(XNA_FDY,q,0.0);
+    }
+
+    //  curvilinear grid: the Jacobian of the cell gradients and the face distances (sflow_curv::grad5, dnorm), the
+    //  non-orthogonal vectors of the x+ and y+ face of each cell (sflow_curv::kvec, for kflux)
+    if(p->geo_curv==1)
+    {
+        curv_cg(p);
+
+        for(long q=0;q<N;++q)
+        for(int k=0;k<4;++k)
+        set(XNA_KV,4*q+k,0.0);
+
+        for(int i=-2;i<nx+2;++i)
+        for(int j=-2;j<ny+2;++j)
+        {
+            const long q=(long)(i+3)*nj + j+3;
+            double kx,ky;
+            sflow_curv::kvec(p,1,i,j,kx,ky);
+            set(XNA_KV,4*q,std::isfinite(kx) ? kx : 0.0);
+            set(XNA_KV,4*q+1,std::isfinite(ky) ? ky : 0.0);
+            sflow_curv::kvec(p,2,i,j,kx,ky);
+            set(XNA_KV,4*q+2,std::isfinite(kx) ? kx : 0.0);
+            set(XNA_KV,4*q+3,std::isfinite(ky) ? ky : 0.0);
+        }
+    }
+
+    //  the relative tolerance of the pressure, as the semi-implicit step (sflow_device_si.cpp)
+    xtol=(bits==32) ? 1.0e-5 : 1.0e-12;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XSYNC"))
+    xsync=atoi(e)!=0;
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XTOL"))
+    xtol=atof(e);
+}
+
+void sflow_device::gs_ini(lexer *p)
+{
     //  the cell a solid inside the grid copies its wet flag from (gcsl_start4Vint: the cell of the last entry of the
     //  boundary list, then the corners: a cell with a solid in x and in y gives its flag to the diagonal solid)
     std::vector<double> gs((size_t)N,-1.0);
@@ -116,45 +161,6 @@ void sflow_device::ex_ini(lexer *p,fdm2D *b)
         const int i=int(q/nj)-3, j=int(q%nj)-3;
         set(XNA_GS,q,(i>=0 && i<nx && j>=0 && j<ny) ? gs[(size_t)q] : -1.0);
     }
-
-    for(long q=0;q<N;++q)
-    {
-        set(NHA_P,q,0.0);
-        set(NHA_PHI,q,0.0);
-        set(XNA_FDX,q,0.0);
-        set(XNA_FDY,q,0.0);
-    }
-
-    //  curvilinear grid: the Jacobian of the cell gradients and the face distances (sflow_curv::grad5, dnorm), the
-    //  non-orthogonal vectors of the x+ and y+ face of each cell (sflow_curv::kvec, for kflux)
-    if(p->geo_curv==1)
-    {
-        curv_cg(p);
-
-        for(long q=0;q<N;++q)
-        for(int k=0;k<4;++k)
-        set(XNA_KV,4*q+k,0.0);
-
-        for(int i=-2;i<nx+2;++i)
-        for(int j=-2;j<ny+2;++j)
-        {
-            const long q=(long)(i+3)*nj + j+3;
-            double kx,ky;
-            sflow_curv::kvec(p,1,i,j,kx,ky);
-            set(XNA_KV,4*q,std::isfinite(kx) ? kx : 0.0);
-            set(XNA_KV,4*q+1,std::isfinite(ky) ? ky : 0.0);
-            sflow_curv::kvec(p,2,i,j,kx,ky);
-            set(XNA_KV,4*q+2,std::isfinite(kx) ? kx : 0.0);
-            set(XNA_KV,4*q+3,std::isfinite(ky) ? ky : 0.0);
-        }
-    }
-
-    //  the relative tolerance of the pressure, as the semi-implicit step (sflow_device_si.cpp)
-    xtol=(bits==32) ? 1.0e-5 : 1.0e-12;
-    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XSYNC"))
-    xsync=atoi(e)!=0;
-    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_XTOL"))
-    xtol=atof(e);
 }
 
 //  the state of the CPU: WH, W, the pressure
@@ -215,8 +221,8 @@ void sflow_device::ex_pre(int in)
 
     if(P.bdisp>0.0)
     {
-        {const int a[14]={E,L,SFA_DEP,W,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT};
-         launch(XK_ACT,a,11,ny,nx);}
+        {const int a[12]={E,L,SFA_DEP,W,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT,brk>0 ? XNA_BRK : SFA_FL};
+         launch(XK_ACT,a,12,ny,nx);}
         {const int a[10]={E,L,W,SFA_FL,SIA_DPX,SIA_DPY,XNA_GX,XNA_GY,shp(),SIA_CG}; launch(XK_GRAD,a,10,ny,nx);}
         ex_neu(XNA_GX);
         ex_neu(XNA_GY);
@@ -243,7 +249,7 @@ void sflow_device::ex_post(int in,int out)
     edges(out,2);
 
     //  the non-hydrostatic cells after the stage, Uest, phi
-    {const int a[14]={E,L,SFA_DEP,Wn,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT}; launch(XK_ACT,a,11,ny,nx);}
+    {const int a[12]={E,L,SFA_DEP,Wn,SFA_FL,XNA_GS,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,XNA_ACT,brk>0 ? XNA_BRK : SFA_FL}; launch(XK_ACT,a,12,ny,nx);}
     {const int a[16]={XNA_ACT,UH,VH,SFA_U,SFA_V,E,L,SFA_DEP,Wn,SFA_FL,NHA_P,SIA_DPX,SIA_DPY,XNA_UE,XNA_VE,SIA_CG};
      launch(XK_QUAD,a,16,ny,nx);}
     {const int a[16]={XNA_ACT,XNA_UE,XNA_VE,XNA_UN,XNA_VN,SFA_DEP,Wn,SFA_FL,SIA_DPX,SIA_DPY,SFA_RDX,SFA_RDY,NHA_PHI,SIA_CG};
@@ -453,8 +459,18 @@ void sflow_device::ex_save(bool back)
     for(int k=0;k<2;++k)
     {const int a[2]={back ? XNA_SW0+k : SFA_WET0+k,back ? SFA_WET0+k : XNA_SW0+k}; launch(XK_COPYB,a,2,nj,ni);}
 
+    //  wave breaking: the flags of the start of the step, the slot of the level of the last one (A 248 1)
+    if(brk>0)
+    {const int a[2]={back ? XNA_SBK : XNA_BRK,back ? XNA_BRK : XNA_SBK}; launch(XK_COPYB,a,2,nj,ni);}
+
     if(back)
-    wc=xwc;
+    {
+        wc=xwc;
+        P.bn=xbn;
+    }
     else
-    xwc=wc;
+    {
+        xwc=wc;
+        xbn=P.bn;
+    }
 }

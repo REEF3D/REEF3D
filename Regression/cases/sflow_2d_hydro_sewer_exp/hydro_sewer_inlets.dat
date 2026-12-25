@@ -1,0 +1,5 @@
+# gullies and covers of hydro_sewer.inp
+inlet  12.0 12.0  *   1.2 0.09
+inlet  47.0 52.0  M2  1.2 0.09  0.5
+inlet  87.0 87.0  M3  1.2 0.09
+cover  M2  0.6 60

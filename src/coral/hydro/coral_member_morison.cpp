@@ -121,6 +121,19 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
                 const double sw = s0 + (eta - z0)/(z1 - z0)*(s1 - s0);   // where the surface cuts the strip
                 if(z0 > eta) s0 = sw; else s1 = sw;
             }
+            // in the soil: no load below the seabed
+            const double zb = c_.seabed;
+            if(zb==zb)
+            {
+                const double za = pa(2) + s0*d(2), zc = pa(2) + s1*d(2);
+                if(za < zb && zc < zb)
+                    continue;
+                if(za < zb || zc < zb)
+                {
+                    const double sb = s0 + (zb - za)/(zc - za)*(s1 - s0);
+                    if(za < zb) s0 = sb; else s1 = sb;
+                }
+            }
             const double s = 0.5*(s0 + s1), L = Le*(s1 - s0);
             if(L <= 0.0)
                 continue;
@@ -145,9 +158,42 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
             const Vec3 ur = normal(uw + current_ - us);
             Vec3 f = L*(rho_*A*c_.Cm*normal(aw) - rho_*A*c_.Ca*normal(as) + 0.5*rho_*c_.Cd*c_.D*ur.norm()*ur + fx);
             if(c_.buoyancy)
-                f(2) += rho_*g_*A*L;
+            {
+                // Archimedes: rho g A per length upwards; wall_pressure: the pressure on the wall only, its component
+                // normal to the axis (the end faces below), so that the axial force is the wall's
+                if(c_.wall_pressure)
+                    f += rho_*g_*A*L*Vec3(Vec3::UnitZ() - e(2)*e);
+                else
+                    f(2) += rho_*g_*A*L;
+            }
             sink(el.first, el.second, s, p, f);
         }
+        // wall_pressure: the faces at the member's ends, where they are in the water (below the still water level, above
+        // the seabed): the hydrostatic pressure p = -rho g z, p A pushing into the member; at a node where two members
+        // meet they cancel. (The waves' dynamic pressure on the faces is not in it: a surface-piercing column with a
+        // free end takes rho g A (-z) where Archimedes with the wet length gives rho g A (eta - z).)
+        if(c_.buoyancy && c_.wall_pressure && ie < c_.inner_water.size() && c_.inner_water[ie] > 0.0)
+        {
+            // the inner water's weight (half on each node, as its mass) carried by the pressure under it
+            const double w = 0.5*c_.inner_water[ie]*g_;
+            sink(el.first, el.second, 0.0, pa, Vec3(0.0, 0.0, w));
+            sink(el.first, el.second, 1.0, pb, Vec3(0.0, 0.0, w));
+        }
+        if(c_.buoyancy && c_.wall_pressure)
+            for(int k=0; k<2; ++k)
+            {
+                if((k==0 && ie!=0) || (k==1 && ie!=elem_.size()-1))
+                    continue;
+                const Vec3 &pf = k==0 ? pa : pb;
+                const double zb = c_.seabed;
+                if(zb==zb && pf(2) <= zb + 1.0e-3*std::max(c_.D, 1.0))
+                    continue;
+                if(pf(2) >= 0.0)
+                    continue;
+                const double pr = -rho_*g_*pf(2);
+                const double Aend = A - 0.25*M_PI*c_.Din*c_.Din;     // a flooded member: the annulus
+                sink(el.first, el.second, (double)k, pf, Vec3((k==0 ? 1.0 : -1.0)*pr*Aend*e));
+            }
     }
     if(!points || !surface_point() || !waves_)
         return;

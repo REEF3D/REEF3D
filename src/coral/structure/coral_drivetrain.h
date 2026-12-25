@@ -31,6 +31,9 @@ Architect: Hans Bihs
 //   k_omega2      T_gen = K omega_hss^2 (omega_hss > 0), at most T_max   (region 2 of a variable-speed turbine)
 // The torque can be set from outside each step (controllers, 3.5: set_torque_command). Electric power
 // P = eta T_gen omega_hss.
+// In the static equilibrium with hold_in_static (a turning rotor, coral_static.h) the rotor is held: no generator
+// torque, a brake between the generator side and the nacelle, -k_b (angle - start angle), k_b = 100 k (1e10 N m/rad
+// for a rigid drivetrain).
 
 #ifndef CORAL_DRIVETRAIN_H_
 #define CORAL_DRIVETRAIN_H_
@@ -73,6 +76,11 @@ namespace coral
         double generator_torque(const model&) const;
         double shaft_torque(const model&) const;
         void set_torque_command(double T) {cmd_ = T;}
+        void static_mode(const model&, double t, bool on) override;
+        // in the static equilibrium: the rotor held (a stiff brake between the generator side and the nacelle about
+        // the shaft, from the start's angle; no generator torque), else the drivetrain as in time
+        bool hold_in_static = false;
+        double brake_torque(const model&) const;     // the brake's torque in the static equilibrium (0 else)
 
         drivetrain_settings settings;
 
@@ -80,6 +88,8 @@ namespace coral
         std::string name_;
         const joint *shaft_, *gen_;
         double cmd_ = 0.0;
+        bool static_ = false;
+        double ref_ = 0.0;
     };
 }
 

@@ -507,8 +507,9 @@ struct sdt_par
     int pool, st4, brkn, padi2;             // pool 1: the spectra and N_old of a cell read from the pools (sdt_nb); 2 (0096):
                                             // the spectra from the quadrant blocks of the sweeps (no N_old); st4 (0101): the
                                             // terms of ST4 (A 732 3, 4) on the device (sds_wind before sdt_cell, sdt_bins)
-    int wa, wn, padw0, padw1;               // 0104: wn > 0: only the kept terms of the directions wa .. wa + wn - 1 written
+    int wa, wn, jit, padw1;                 // 0104: wn > 0: only the kept terms of the directions wa .. wa + wn - 1 written
                                             // (a cell scaled in a later quadrant, the DIA of A 769 2 over all directions)
+                                            // 0107: jit: no kept terms, the sweeps evaluate P and D of their rows (sdw_jrow)
 };
 
 inline bool sdt_kw(const sdt_par P, int m)
@@ -593,6 +594,13 @@ inline void sdt_rows(const sdt_par P, int c, int l, const device float *Nall, co
     rows[c*P.nsig + l] = (s0+s1)+(s2+s3);
 }
 
+// 0106: the rows of cell c from the sums of the quadrant blocks (sdw_rsum), with P.pool 2
+inline void sdt_rsrows(const sdt_par P, int c, int l, const device int *cs, const device float *rs, device float *rows)
+{
+    const device float *r = rs + (cs[c]*P.nsig + l)*4;
+    rows[c*P.nsig + l] = (r[0]+r[1])+(r[2]+r[3]);
+}
+
 inline float sdt_qb(float Hrms, float Hm)
 {
     const float b = (Hm>0.0f && Hrms>=0.0f) ? Hrms/Hm : 0.0f;
@@ -610,17 +618,16 @@ inline float sdt_qb(float Hrms, float Hm)
     return q0 - b2*(q0-z)/(b2-z);
 }
 
-inline void sdt_cell(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
-                     const device float *depth, const device float *us, const device int *cs, const device float *tf,
-                     device float *cp, device float *rc, device int *slot, const device float *s4)
+// (0107: sdt_cellq writes the 16 floats of the cell to q and the 4 per frequency to r; sdt_cell to those of cell c)
+inline void sdt_cellq(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
+                      const device float *depth, const device float *us, const device int *cs, const device float *tf,
+                      device float *q, device float *r, device int *slot, const device float *s4)
 {
     const device float *row = rows + c*P.nsig;
     const device float *k = kc + c*P.nsig;
     const device float *cgc = cg + c*P.nsig;
     const device float *sig = tf + P.osig;
     const device float *dsig = tf + P.odsig;
-    device float *q = cp + c*16;
-    device float *r = rc + c*P.nsig*4;
     const float d = depth[c];
     const float ust = us[3*c];
     float etot = 0.0f, actot = 0.0f, etot1 = 0.0f, edrk = 0.0f, elast = 0.0f;
@@ -794,10 +801,20 @@ inline void sdt_cell(const sdt_par P, int c, const device float *rows, const dev
     q[5] = sbrd;
     q[6] = float(ismax);
     q[7] = etot>0.0f ? 1.0f : 0.0f;
+    // 0106: the factor of the interactions of the DIA of A 769 2 (as sdk_moments)
+    const float xk = sdk_max(0.75f*d*km,0.5f);
+    q[8] = (P.mp!=0 && km>0.0f) ? (1.0f + 5.5f/xk*(1.0f - 0.833f*xk)*sdk_exp(-1.25f*xk))/(P.grav*P.grav*P.grav*P.grav) : 0.0f;
     q[15] = 1.0f;                           // 0103: 1 over the scaling to the maximum energy (sdc_unscale)
 
     if(P.mp!=0)
     slot[c] = (cap==0 && etot>0.0f) ? cs[c] : -1;
+}
+
+inline void sdt_cell(const sdt_par P, int c, const device float *rows, const device float *kc, const device float *cg,
+                     const device float *depth, const device float *us, const device int *cs, const device float *tf,
+                     device float *cp, device float *rc, device int *slot, const device float *s4)
+{
+    sdt_cellq(P,c,rows,kc,cg,depth,us,cs,tf,cp + c*16,rc + c*P.nsig*4,slot,s4);
 }
 
 inline float sdt_sal(const sdt_par P, int l, int ismax, const device float *N, const device float *sig,
@@ -1273,7 +1290,7 @@ inline float sds_halphap(const sds_par S, const sdt_par T, const device float *s
 // the threadgroup memory of a cell in floats
 inline int sds_floats(const sds_par S)
 {
-    return 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
+    return 4*S.nsig + 2*S.ndir + 3*S.nsat + 1;         // 0109: + nsig, the renormalisation per frequency (sds_input)
 }
 
 // the weights of the saturation integral into the threadgroup memory (those of any direction: j = 0 .. nsat off it)
@@ -1398,8 +1415,11 @@ inline sds_wn sds_win(const sds_par S, const device float *st, float wdir, int W
 inline void sds_input(const sds_par S, const sdt_par T, const device float *st, const device float *Nc, const device float *qt,
                       const device float *k, const device float *cg, const device float *row, float us, float zz0, float cw,
                       float sw, const sds_wn wn, int sneg, const sds_sw sw4, float rnfac, int fin, const device int *col,
-                      device float *kp, threadgroup float *tg, int lane, int W)
+                      device float *kp, threadgroup float *tg, int lane, int W, int reuse)
 {
+    // 0109: reuse (with fin, after the fixed point has converged): u* and z0 are those of the pass before, so its sums
+    // over the directions (tg[3l..]) and its renormalisation (tgn[l]) are taken as they are, not added up again
+    threadgroup float *tgn = tg + 3*S.nsig + 2*S.ndir + 3*S.nsat + 1;
     const int ns = S.nsig, nd = S.ndir;
     const device float *sig = st + S.ofr, *dfim = st + S.ofr + 2*ns;
     const device float *cs = st + S.odir, *sn = st + S.odir + nd;
@@ -1441,7 +1461,14 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
 
         // no input in any direction (cos <= 1) or no energy: nothing to add up
         const bool on = zcn+ucnzalpd<0.0f && row[l]>0.0f;
-        if(on)
+        if(on && reuse!=0)
+        {
+        sx = tg[3*l];
+        sy = tg[3*l+1];
+        ws = tg[3*l+2];
+        gamn = tgn[l];
+        }
+        else if(on)
         {
         const bool win = cl*cw + sl*sw>=wn.cmin;
         const int m0 = win ? wn.m0 : 0, cnt = win ? wn.cnt : nd;
@@ -1509,6 +1536,7 @@ inline void sds_input(const sds_par S, const sdt_par T, const device float *st, 
     tg[3*l] = sx;
     tg[3*l+1] = sy;
     tg[3*l+2] = ws;
+    tgn[l] = gamn;
 
         if(S.shelter!=0)
         {
@@ -1757,6 +1785,9 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
                      const device float *cg, const device float *rows, device float *s4, device float *us,
                      device float *stail, const device int *col, device float *kept, threadgroup float *tg)
 {
+    // 0109: the fixed point starts from the root of the last evaluation of the cell in this time step (q[3], q[4]: tau_w
+    // and its direction, 0: none, < 0: never), as seastate_st4::wind after warm(), and leaves its root there for a
+    // second evaluation after the fill (a scaled cell). After it has converged the last pass is not repeated
     const int ns = S.nsig, nd = S.ndir;
     const device float *Nc = Nall + sdt_nb(T,c,cs,off);
     const device float *k = kc + c*ns;
@@ -1791,6 +1822,8 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     q[8] = 0.0f; q[9] = 0.0f; q[10] = 0.0f; q[11] = 0.0f; q[12] = 0.0f; q[13] = 0.0f;
     q[14] = float(ns);
     q[15] = 0.0f;
+    if(q[2]<0.5f && q[3]>0.0f)
+    q[3] = 0.0f;
     us[3*c] = 0.0f;
     stail[cs[c]] = float(ns);
     return;
@@ -1811,12 +1844,13 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     sds_cut cu;
     sds_tw tv;
     int it = 0;
+    int conv = 0;
 
     if(q[2]>0.5f)
     {
     // ecWAM (A 768 1): u* from tau_w of the last time step, the wave stress of the spectrum with it, u* from that stress
     tz = sds_taut(S,st,0,U10,wdir,q[3],q[4],q[5],halp,rnfac,lane,W);
-    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+    sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W,0);
     cu = sds_cutoff(S,st,row,tg,tz.us);
     tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
     tw = tv.tw;
@@ -1831,12 +1865,19 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     float tlo = 0.0f, glo = 0.0f, thi = -1.0f, ghi = 0.0f;
     float tp = 0.0f, gp = 0.0f;
     int kside = 0;                  // Illinois: +1 the lower end kept last, -1 the upper end
-    int conv = 0;
+    int nlo = 0;                    // 0109: a point below the root is known (g > 0 there)
+
+    // 0109: the start
+        if(q[3]>0.0f)
+        {
+        tw = q[3];
+        twd = q[4];
+        }
 
         for(it=0; it<S.maxit; ++it)
         {
         tz = sds_taut(S,st,it>0 ? 1 : 0,U10,wdir,tw,twd,tz.us,halp,rnfac,lane,W);
-        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W);
+        sds_input(S,T,st,Nc,qt,k,cgc,row,tz.us,tz.z0,cw,sw,wn,0,sw0,rnfac,0,col,kp,tg,lane,W,0);
         cu = sds_cutoff(S,st,row,tg,tz.us);
         tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,tz.us,tz.z0,cw,sw,rnfac,tg,lane,W);
         const float h = tv.tw;
@@ -1855,6 +1896,7 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
             tlo = tw; glo = gv;
             if(kside==1 && thi>=0.0f) ghi *= 0.5f;
             kside = 1;
+            nlo = 1;
             }
             else
             {
@@ -1874,6 +1916,19 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
                 if(gv>0.5f*gp)
                 tn = sdk_max(tn,tw + 2.0f*(tw-tp));
                 }
+            }
+            else if(nlo==0 && tw>0.0f)
+            {
+            // 0109: started above the root (g < 0, no point below it yet): downwards as upwards from 0, to 0 at the least
+            tn = tw+gv;
+                if(tp>tw)
+                {
+                if(gv>gp)
+                tn = sdk_min(tn,tw - gv*(tw-tp)/(gv-gp));
+                if(gv<0.5f*gp)
+                tn = sdk_min(tn,tw + 2.0f*(tw-tp));
+                }
+            tn = sdk_max(tn,0.0f);
             }
             else
             {
@@ -1900,9 +1955,13 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     if(S.swell!=0)
     sw0 = sds_swell(S,st,row,us0,tz.z0);
 
-    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W);
-    cu = sds_cutoff(S,st,row,tg,us0);
-    tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
+    // 0109: converged: u* and z0 are those of the last pass: its sums, cut-off and stress stand
+    sds_input(S,T,st,Nc,qt,k,cgc,row,us0,tz.z0,cw,sw,wn,S.swell,sw0,rnfac,1,col,kp,tg,lane,W,conv);
+        if(conv==0)
+        {
+        cu = sds_cutoff(S,st,row,tg,us0);
+        tv = sds_stress(S,T,st,Nc,qt,k,cu.lc,us0,tz.z0,cw,sw,rnfac,tg,lane,W);
+        }
 
     const int lt = (S.tail==0 || !(us0>0.0f)) ? ns : cu.lc+1;
     q[6] = 0.0f;
@@ -1914,6 +1973,12 @@ inline void sds_wind(const sds_par S, const sdt_par T, int c, int lane, int W, c
     q[13] = cu.fmws;
     q[14] = float(lt);
     q[15] = float(it);
+        // 0109: the root, for a second evaluation of the cell after the fill
+        if(q[2]<0.5f && q[3]>=0.0f)
+        {
+        q[3] = tv.tw;
+        q[4] = tv.twd;
+        }
     us[3*c] = us0;
     stail[cs[c]] = float(lt);
 }
@@ -1924,7 +1989,8 @@ struct sdw_par
     int width, q, ma, nq;
     int mlo, mhi, col0, refr;
     int lim, hasnup, cnt, off;
-    int act, snap, so, pad2;                // so: second-order geographic fluxes (A 796 2)
+    int act, snap, so, jit;                 // so: second-order geographic fluxes (A 796 2); 0107: jit: P and D of the
+                                            // row from the parameters of its cell (sdw_jrow), no kept terms
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
     int cur, fs, tail, pad7;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
@@ -1995,6 +2061,71 @@ inline void sdw_store(const sdw_par P, int s, int b, device float *Np, const dev
     Np[off[s] + b] = Nq[long(s)*P.nbin + sdw_qi(P,tab,l,m)];
 }
 
+// 0106: the sums of the rows of the quadrant blocks. rs holds per slot and frequency the sum of the spectrum over the
+// directions of each quadrant (4 floats; an empty quadrant 0), kept up to date by whatever writes the blocks: sdw_rsum
+// after the load from the pool (tab: after the entries of sdw_qi per direction its quadrant), sdw_solve and sdw_tail
+// for the rows of their quadrant, sdc_rs for a scaled cell, the host for the cells it solves. From them, without
+// another pass over the spectra: the rows of the fill (sdt_rsrows for sdt_rows; the directions are uniform, weight 1)
+// and Hs of the convergence test (sdh_rs for sdh_row). They differ from the sums of sdt_rows and sdh_row in the order
+// of the additions (the last digits of single precision)
+inline void sdw_rsum(const sdw_par P, int s, int l, const device float *Nq, const device float *tab, device float *rs)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *N = Nq + long(s)*long(P.nbin);
+    const int t = 10*P.ndir + 3*P.nsig;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    for(int m=0; m<P.ndir; ++m)
+    {
+    const int q = int(tab[t + m]);
+    const float v = N[sdw_qi(P,tab,l,m)];
+    if(q==0) a0 += v;
+    else if(q==1) a1 += v;
+    else if(q==2) a2 += v;
+    else if(q==3) a3 += v;
+    }
+    device float *r = rs + (s*P.nsig + l)*4;
+    r[0] = a0; r[1] = a1; r[2] = a2; r[3] = a3;
+}
+
+inline void sdh_rs(const sdw_par P, int s, int l, const device float *rs, const device float *hw, device float *part)
+{
+    if(s>=P.nslot || l>=P.nsig)
+    return;
+    const device float *r = rs + (s*P.nsig + l)*4;
+    float e1 = hw[l]*((r[0]+r[1])+(r[2]+r[3]));
+    e1 *= hw[2*P.nsig + P.ndir];
+    part[long(s)*long(P.nsig) + l] = e1*hw[P.nsig + l];
+}
+
+// a cell the maximum energy scaled by f (sdc_scale): the sums of its row l
+inline void sdc_rs(const sdw_par P, int s, int l, float f, device float *rs)
+{
+    if(!(f<1.0f))
+    return;
+    device float *r = rs + (s*P.nsig + l)*4;
+    r[0] *= f; r[1] *= f; r[2] *= f; r[3] *= f;
+}
+
+// 0106: act of a sweep (sdw_solve, sdw_tail) summed over the frequencies of slot s on the device: asum 3 floats per
+// slot (the change, the energy of the quadrant, the change of E_tot), read by the host in place of act
+inline void sdw_asum(const sdw_par P, int s, const device float *act, device float *asum)
+{
+    if(s>=P.nslot)
+    return;
+    const device float *x = act + long(s)*long(P.nsig)*3;
+    float a = 0.0f, e = 0.0f, d = 0.0f;
+    for(int l=0; l<P.nsig; ++l)
+    {
+    a += x[3*l];
+    e += x[3*l+1];
+    d += x[3*l+2];
+    }
+    asum[3*s] = a;
+    asum[3*s+1] = e;
+    asum[3*s+2] = d;
+}
+
 // 0099: currents and a depth changing in time (as seastate_implicit::cell). cu per slot: U, V, dU/dx, dU/dy, dV/dx,
 // dV/dy, dep = dd/dt + U dd/dx + V dd/dy, flags (1: refraction of the cell, kin; 2: frequency shift in the cell). With
 // P.cur the face velocities cg cos + U, cg sin + V (U, V of the faces: the mean of the cell and the wet neighbour) and
@@ -2013,6 +2144,102 @@ inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *
     return kl*Ar[s*ns + l]*u[6] - cg[s*ns + l]*kl*cr;
 }
 
+// 0107: no kept terms. Without the DIA, the triads and ST4 the terms sdt_bins keeps for a bin are functions of the bin
+// itself, of the 4 floats of its frequency (rc) and the 16 of its cell (cp) from sdt_cell, u* and the direction of the
+// wind: D is the same for all directions of a row, P is linear in the bin plus the linear growth. A sweep reads the bins
+// of its quadrant before it solves them, and they are those the fill saw (only the sweep of the quadrant writes them),
+// so with P.jit sdw_solve evaluates P and D of its row as sdt_bins would have kept them (the same operations in the same
+// order) and the kept terms are not written, kept or read.
+//   jx per slot (5 ints): the cell of the fill of this iteration (-1: none), then per quadrant e + 1 where the maximum
+//   energy (A 737 1) scaled the cell for this quadrant alone (mode 1): the terms of that sweep from the parameters of the
+//   scaled spectrum (jcp2, jrc2: 16 and 4 nsig floats per entry e of the cells to scale), as sdt_bins wrote them for the
+//   directions of the quadrant; 0: the parameters of the cell (jcp, jrc);
+//   sc per slot: the product of the factors that scaled the spectrum since these parameters were written (1: none). The
+//   kept terms of a later quadrant were those of the spectrum before the scaling: the bin over sc gives them again.
+struct sdw_jit
+{
+    float d, a0, fil, cinv;
+    float yc, w1, w2, sg;
+    float cw, sw, ust, sc;
+    int wind, lin, en, pad;
+};
+
+inline sdw_jit sdw_jrow(const sdt_par T, int l, float kl, const device float *us3, const device float *q, const device float *r,
+                        const device float *tf, float sc, int on)
+{
+    sdw_jit J;
+    const float ust = us3[0];
+    const float sg = tf[T.osig + l];
+    J.d = 0.0f; J.a0 = 0.0f; J.fil = 0.0f; J.cinv = 0.0f; J.yc = 0.0f; J.w1 = 0.0f; J.w2 = 0.0f;
+    J.sg = sg; J.cw = us3[1]; J.sw = us3[2]; J.ust = ust; J.sc = sc;
+    J.wind = 0; J.lin = 0; J.en = 0; J.pad = 0;
+    if(on==0)
+    return J;
+
+        // wind input (as sdt_bins)
+        if(T.wind!=0 && ust>0.0f)
+        {
+        const float spm = T.grav/(28.0f*ust);
+        const float ta = T.alin/(T.grav*T.grav*2.0f*T.pi);
+        const float argu = sdk_min(2.0f,spm/sg);
+        const float freq = sg/(2.0f*T.pi);
+        const float reduc = (freq>1.0f) ? 1.0f/(freq*freq*freq) : 1.0f;
+        const float u = ust*(kl/sg);
+        J.wind = 1;
+        J.fil = sdk_exp(-argu*argu*argu*argu);
+        J.cinv = kl/sg;
+        J.lin = (T.alin>0.0f && sg>=0.7f*spm) ? 1 : 0;
+        J.a0 = reduc*ta/sg;
+        J.yc = 0.04f*u*u + 0.00552f*u + 0.000052f;
+        }
+
+    // whitecapping, breaking, friction
+    float dd = 0.0f;
+        if(q[7]>0.0f)
+        {
+        J.en = 1;
+        dd += r[0];
+        dd += q[3];
+        dd += q[4] + q[5];
+        J.w1 = q[15]*r[1];
+        J.w2 = q[15]*q[5];
+        }
+    dd += r[2];
+    J.d = dd;
+    return J;
+}
+
+// P of the bin v in direction m (cosdif: the cosine of its angle to the wind)
+inline float sdw_jp(const sdt_par T, const sdw_jit J, float cosdif, float vn)
+{
+    const float v = J.sc!=1.0f ? vn/J.sc : vn;
+    float p = 0.0f;
+        if(J.wind!=0)
+        {
+            if(J.lin!=0 && cosdif>0.0f)
+            {
+            const float t = J.ust*cosdif;
+            p += J.a0*t*t*t*t*J.fil;
+            }
+
+            if(T.komen!=0 && T.westh==0)
+            p += sdk_max(0.0f,0.25f*T.rho*(28.0f*J.ust*J.cinv*cosdif - 1.0f))*J.sg*v;
+
+            if(T.westh!=0)
+            {
+            const float yan = J.yc*cosdif - 0.000302f;
+            p += sdk_max(0.0f,yan*J.sg)*v;
+            }
+        }
+
+        if(J.en!=0)
+        {
+        p += J.w1*v;
+        p += J.w2*v;
+        }
+    return p;
+}
+
 // 0099: with the frequency shift (P.fs, k_sweepf) the inflows from l-1 and l+1 take their values before the sweep of
 // the cell (Jacobi in the frequencies within a sweep of the device; Gauss-Seidel on the CPU, the same fixed point): Nsg
 // the rows of the quadrant of the cell before its solve (nq floats a frequency, the threadgroup memory of k_sweepf).
@@ -2020,7 +2247,10 @@ inline float sdw_csig(const sdw_par P, int s, int l, int m, const device float *
 inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const device float *N0pool, const device float *kept, const device float *cg, const device float *ks,
                       const device float *Ar, const device float *dd, const device int *nb, const device float *B,
                       const device float *hj, const device float *tab, const device float *nup, const device int *need,
-                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg)
+                      device float *act, const device float *Te, const device float *cu, const threadgroup float *Nsg,
+                      device float *rs, const sdt_par T, const device float *tf, const device float *jcp,
+                      const device float *jrc, const device float *jus, const device int *jx, const device float *jsc,
+                      const device float *jcp2, const device float *jrc2)
 {
     if(need[s]==0)
     return;
@@ -2077,6 +2307,18 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     float cpp = 0.0f, dpp = 0.0f;
     int ok = 1;
 
+    // 0107: P and D of the row from the parameters of its cell (no kept terms)
+    sdw_jit J;
+    if(P.jit!=0)
+    {
+    const int c = jx[5*s], e = jx[5*s + 1 + P.q] - 1;
+    const int cc = c>=0 ? c : 0;
+        if(e>=0)
+        J = sdw_jrow(T,l,ks[s*ns + l],jus + 3*cc,jcp2 + 16*e,jrc2 + (e*ns + l)*4,tf,1.0f,c>=0 ? 1 : 0);
+        else
+        J = sdw_jrow(T,l,ks[s*ns + l],jus + 3*cc,jcp + 16*cc,jrc + (cc*ns + l)*4,tf,jsc[s],c>=0 ? 1 : 0);
+    }
+
     for(int n=0; n<P.nq; ++n)
     {
     const int m = P.ma + n;
@@ -2118,11 +2360,12 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
         }
 
     const float di = P.rdt + ((cxe>0.0f ? cxe : 0.0f) - (cxw<0.0f ? cxw : 0.0f))*rdx
-                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + kd[n] + (ptp - ntm)*r + dsg;
+                   + ((cyn>0.0f ? cyn : 0.0f) - (cys<0.0f ? cys : 0.0f))*rdy + (P.jit!=0 ? J.d : kd[n]) + (ptp - ntm)*r + dsg;
 
     // the neighbours whose flux into the cell is zero (the downwind ones of the quadrant) are not read: their term
     // is +0 either way, so the result is the same, without their spectra from the main memory
-    float rh = P.rdt*N0[bl+n] + kp[n]
+    const float kpn = P.jit!=0 ? sdw_jp(T,J,tf[T.ocos+m]*J.cw + tf[T.osin+m]*J.sw,N[bl+n]) : kp[n];
+    float rh = P.rdt*N0[bl+n] + kpn
              + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
              + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
     rh += rsg;
@@ -2194,7 +2437,7 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     dp[n] = dpp;
     }
 
-    float so = 0.0f, da = 0.0f, ea = 0.0f, de = 0.0f;
+    float so = 0.0f, da = 0.0f, ea = 0.0f, de = 0.0f, sn = 0.0f;
 
     for(int n=P.nq-1; n>=0; --n)
     {
@@ -2214,11 +2457,15 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 
     v = ok!=0 ? v : 0.0f;
     N[bl+n] = v;
+    sn += v;
     const float wt = tab[7*nd + P.ma + n];
     da += (v>o ? v-o : o-v)*wt;
     ea += v*wt;
     de += (v-o)*wt;
     }
+
+    // 0106: the sum of the row over the directions of the quadrant (sdw_rsum)
+    rs[(s*ns + l)*4 + P.q] = sn;
 
     // A 782: the change and the energy of this frequency in the quadrant; A 737 1: the change of the total energy (the
     // weight of the frequency in E_tot, the tail included)
@@ -2237,7 +2484,7 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 // replaced; with the frequency shift the rows below take the values of before the solve from l+1 either way). The
 // change and the energy of the row (act) as sdw_solve
 inline void sdw_tail(const sdw_par P, int s, int l, int lt, device float *Npool, const device float *cg, const device float *ks,
-                     const device float *tab, const device int *need, device float *act)
+                     const device float *tab, const device int *need, device float *act, device float *rs)
 {
     if(need[s]==0 || l<lt || lt<1 || lt>=P.nsig)
     return;
@@ -2247,18 +2494,21 @@ inline void sdw_tail(const sdw_par P, int s, int l, int lt, device float *Npool,
     const float kc = ks[s*ns + lc], kl = ks[s*ns + l];
     const float r = kc*kc*kc*cg[s*ns + lc]/(kl*kl*kl*cg[s*ns + l])*(tab[8*nd + lc]/tab[8*nd + l]);
     const int bl = P.col0*ns + l*P.nq, bc = P.col0*ns + lc*P.nq;
-    float da = 0.0f, ea = 0.0f, de = 0.0f;
+    float da = 0.0f, ea = 0.0f, de = 0.0f, sn = 0.0f;
 
     for(int n=0; n<P.nq; ++n)
     {
     const float o = N[bl+n];
     const float v = r*N[bc+n];
     N[bl+n] = v;
+    sn += v;
     const float wt = tab[7*nd + P.ma + n];
     da += (v>o ? v-o : o-v)*wt;
     ea += v*wt;
     de += (v-o)*wt;
     }
+
+    rs[(s*ns + l)*4 + P.q] = sn;
 
     if(P.act!=0)
     {
@@ -2328,6 +2578,20 @@ inline void sdc_unscale(const sdt_par T, int c, device float *cp)
     cp[16*c+15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
 }
 
+// 0107 (no kept terms, T.jit): a cell scaled for the sweep of quadrant q alone (mode 1, entry e of the cells to scale):
+// the parameters of its scaled spectrum for that sweep (cp2, rc2 of the entry, marked in jx); those of the cell stay
+// for the later quadrants, as their kept terms did
+inline void sdc_cellalt(const sdt_par T, int e, int s, int c, int q, const device float *rows, const device float *kc,
+                        const device float *cg, const device float *depth, const device float *us, const device int *cs,
+                        const device float *tf, const device float *cp, device int *slot, const device float *s4,
+                        device int *jx, device float *cp2, device float *rc2)
+{
+    device float *a = cp2 + 16*e;
+    sdt_cellq(T,c,rows,kc,cg,depth,us,cs,tf,a,rc2 + e*T.nsig*4,slot,s4);
+    a[15] = (T.brkn!=0 && cp[16*c+14]>0.0f) ? 1.0f/cp[16*c+14] : 1.0f;
+    jx[5*s + 1 + q] = e + 1;
+}
+
 inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, device float *Nq, device float *Np,
                       const device int *off, const threadgroup float *tg)
 {
@@ -2375,232 +2639,218 @@ inline void sdt_add(const sdt_par P, int c, int m, const device int *cs, const d
 }
 
 
-// stage 8: the conservative DIA of A 769 2 of one cell in one threadgroup (sdm_*), the same arithmetic as sdk_moments,
+// stage 8: the conservative DIA of A 769 2 of one cell in one threadgroup (sdm_*), the same scheme as sdk_moments,
 // sdk_mp_all, sdk_mp_gather (both passes), sdk_mp_ratio and sdt_add, without the arrays W, G, L and R in the main
-// memory. The threadgroup memory of a cell (sdm_floats): Nt the spectrum (nbin), Rt the ratios of the second pass
-// (nbin), St two floats per half of every centre (4 nrow ndir), Et the energy of every row and the factor of the
-// interactions (nsig + 1). A half with s > 0 needs only s, one with s < 0 only its rates |s|/E+ and |s|/E- (as
-// sdk_mp_half): St holds (s, 0) for s > 0 and (-|s|/E+, |s|/E-) else. The phases, with a barrier after each:
-//   sdm_load (per bin, from the spectrum Nc of the cell), sdm_row (per frequency), sdm_cons (one item), sdm_s (per
-//   centre), sdm_pass1 (per bin: the
-//   first pass, the ratio and the loss rate into the kept terms), sdm_pass2 (per bin: the gain into the kept terms).
-// A cell without the conservative DIA (slot -1) is left out as a whole.
+// memory. 0106: with a third of the operations:
+//   - the threadgroup memory (sdm_floats) holds E = 2 pi sig N in rows -1 .. nrow-1+isp1, the tail included, and of
+//     each half (h) of every centre two floats a and b (planes 2h and 2h+1, rows -1 .. nrow-1); row -1 is zero, and
+//     without periodic directions one more column, also zero: a bin beyond the spectrum is a load of zero, no test. The
+//     rows and the wrapped directions of the sides of an interaction are worked out once per item (sdm_cols, sdm_rows)
+//   - a half with s > 0: a = cg2 s (cg2: the row constant of seastate_source::dia_mp) and b = 0, its sides gain
+//     awg rsg a; with s < 0: a = -|s|/E+ and b = |s|/E-, the rates of its sides; what the centre gains from side k,
+//     rate h_k E_k, is rsg E_k rate, since dsig is proportional to sig (rsg = 1/(2 pi sig) of the bin that gains)
+//   - what a centre itself gains and loses in the first pass comes with its interaction (sdm_own, kept by the item)
+//   - before the second pass every bin takes its ratio into E and into its a > 0 (sdm_fold)
+// The integral parameters of the cell come from sdt_cell (cp[8], the factor of the interactions). An item owns the
+// centres (l,m) and (l+nj,m), l < nj = sdm_nj(P), m < ndir. The phases, with a barrier after each: sdm_load, sdm_inter,
+// sdm_pass1 (the first pass, the ratio, the loss rate into the kept terms), sdm_fold, sdm_pass2 (the gain into the kept
+// terms). A cell without the conservative DIA (slot -1) is left out as a whole.
+inline int sdm_width(const sdk_par P)
+{
+    return P.per!=0 ? P.ndir : P.ndir+1;
+}
+
+inline int sdm_nj(const sdk_par P)
+{
+    return (P.nrow+1)/2;
+}
+
 inline int sdm_floats(const sdk_par P)
 {
-    return 2*P.nbin + 4*P.nrow*P.ndir + P.nsig + 1;
+    return ((P.nrow + P.isp1 + 1) + 4*(P.nrow + 1))*sdm_width(P);
 }
 
-// the DIA of a cell fits into the threadgroup memory of the GPU (32 kB; the reference device takes the same limit)
+// the DIA of a cell fits into the threadgroup memory of the GPU (32 kB; the reference device takes the same limit) and
+// the items of a cell into a threadgroup
 inline int sdm_fits(const sdk_par P)
 {
-    return sdm_floats(P)<=8192 ? 1 : 0;
+    return (sdm_floats(P)<=8192 && sdm_nj(P)*P.ndir<=1024) ? 1 : 0;
 }
 
-inline float sdm_e(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m)
+struct sdm_own
 {
-    if(l<0)
-    return 0.0f;
-
-    const int mm = sdk_dir(P,m);
-
-    if(mm<0)
-    return 0.0f;
-
-    const int lr = l<P.nsig ? l : P.nsig-1;
-    return fr[P.otps+l]*N[lr*P.ndir + mm];
-}
-
-inline float sdm_ep(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
-{
-    const int a1 = m + sg*P.idp1, a0 = m + sg*P.idp;
-    return P.awg[0]*sdm_e(P,N,fr,l+P.isp1,a1) + P.awg[1]*sdm_e(P,N,fr,l+P.isp1,a0)
-         + P.awg[2]*sdm_e(P,N,fr,l+P.isp,a1)  + P.awg[3]*sdm_e(P,N,fr,l+P.isp,a0);
-}
-
-inline float sdm_em(const sdk_par P, const threadgroup float *N, const device float *fr, int l, int m, int sg)
-{
-    const int b1 = m - sg*P.idm1, b0 = m - sg*P.idm;
-    return P.awg[4]*sdm_e(P,N,fr,l+P.ism1,b1) + P.awg[5]*sdm_e(P,N,fr,l+P.ism1,b0)
-         + P.awg[6]*sdm_e(P,N,fr,l+P.ism,b1)  + P.awg[7]*sdm_e(P,N,fr,l+P.ism,b0);
-}
-
-// (0104: Nc in rows or, T.pool 2, in the quadrant blocks of the sweeps)
-inline void sdm_load(const sdt_par T, int b, const device float *Nc, const device float *qt, threadgroup float *tg)
-{
-    const int l = b/T.ndir, m = b - l*T.ndir;
-    tg[b] = Nc[sdt_i0(T,qt,m) + l*sdt_st(T,qt,m)];
-}
-
-inline void sdm_row(const sdk_par P, int l, const device float *fr, threadgroup float *tg)
-{
-    const threadgroup float *Nl = tg + l*P.ndir;
-    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
-    int m = 0;
-
-    for(; m+4<=P.ndir; m+=4)
-    {
-    s0 += Nl[m];
-    s1 += Nl[m+1];
-    s2 += Nl[m+2];
-    s3 += Nl[m+3];
-    }
-    for(; m<P.ndir; ++m)
-    s0 += Nl[m];
-
-    tg[2*P.nbin + 4*P.nrow*P.ndir + l] = ((s0+s1)+(s2+s3))*fr[l];
-}
-
-inline void sdm_cons(const sdk_par P, int c, const device float *kc, const device float *depth, threadgroup float *tg)
-{
-    const threadgroup float *Et = tg + 2*P.nbin + 4*P.nrow*P.ndir;
-    const device float *k = kc + c*P.nsig;
-    float etot = 0.0f, edrk = 0.0f, elast = 0.0f;
-
-    for(int l=0; l<P.nsig; ++l)
-    {
-    const float el = Et[l];
-    etot += el;
-    edrk += el/sdk_sqrt(sdk_max(k[l],1.0e-12f));
-    elast = el;
-    }
-
-    etot += elast*P.tail_e;
-    edrk += elast*P.tail_k/sdk_sqrt(sdk_max(k[P.nsig-1],1.0e-12f));
-
-    float cn = 0.0f;
-
-    if(etot>0.0f && edrk>0.0f)
-    {
-    const float km = (etot/edrk)*(etot/edrk);
-    const float x = sdk_max(0.75f*depth[c]*km,0.5f);
-    cn = P.grav4inv*(1.0f + P.cs1/x*(1.0f - P.cs2*x)*sdk_exp(P.cs3*x));
-    }
-
-    tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig] = cn;
-}
-
-// both halves of centre i = l ndir + m (l < nrow), as sdk_mp_half: (s, 0) for s > 0, (-|s|/E+, |s|/E-) else
-inline void sdm_s(const sdk_par P, int i, const device float *fr, threadgroup float *tg)
-{
-    const threadgroup float *N = tg;
-    const int l = i/P.ndir, m = i - l*P.ndir;
-    const float cons = tg[2*P.nbin + 4*P.nrow*P.ndir + P.nsig];
-    threadgroup float *St = tg + 2*P.nbin;
-
-    for(int h=0; h<2; ++h)
-    {
-    const int sg = 1 - 2*h;
-    float a = 0.0f, b = 0.0f;
-    const float e00 = sdm_e(P,N,fr,l,m);
-
-        if(e00>0.0f)
-        {
-        const float ca = cons*fr[P.oaf+l];
-        const float ep = sdm_ep(P,N,fr,l,m,sg);
-        const float em = sdm_em(P,N,fr,l,m,sg);
-        const float saa = e00*(ep*P.dal1 + em*P.dal2);
-        const float s = ca*e00*(saa - ep*em*P.dal3);
-
-            if(s>0.0f)
-            a = s;
-            else
-            {
-            const float dm = s<0.0f ? -s : 0.0f;
-            a = -(ep>0.0f ? dm/ep : 0.0f);
-            b = em>0.0f ? dm/em : 0.0f;
-            }
-        }
-
-    St[4*i + 2*h] = a;
-    St[4*i + 2*h + 1] = b;
-    }
-}
-
-struct sdm_gl
-{
-    float g, lv;
+    float e, g, lv, r;
+    float a0, b0, a1, b1;
 };
 
-// the gain (and with gonly = 0 the loss rate) of bin l ndir + m, as sdk_mp_gather; gonly = 1: the ratios Rt
-inline sdm_gl sdm_gather(const sdk_par P, int l, int m, const device float *fr, const threadgroup float *tg, int gonly)
+// the columns of the directions m + idp1, m + idp, m - idp1, m - idp, m + idm1, m + idm, m - idm1, m - idm
+struct sdm_col
 {
-    const threadgroup float *N = tg;
-    const threadgroup float *Rt = tg + P.nbin;
-    const threadgroup float *St = tg + 2*P.nbin;
-    const float ec = sdm_e(P,N,fr,l,m);
-    sdm_gl r;
-    r.g = 0.0f;
-    r.lv = 0.0f;
+    int p1, p0, q1, q0, u1, u0, v1, v0;
+};
 
-    for(int h=0; h<2; ++h)
+inline int sdm_wrap(const sdk_par P, int m)
+{
+    const int mm = sdk_dir(P,m);
+    return mm<0 ? P.ndir : mm;
+}
+
+inline sdm_col sdm_cols(const sdk_par P, int m)
+{
+    sdm_col c;
+    c.p1 = sdm_wrap(P,m+P.idp1);
+    c.p0 = sdm_wrap(P,m+P.idp);
+    c.q1 = sdm_wrap(P,m-P.idp1);
+    c.q0 = sdm_wrap(P,m-P.idp);
+    c.u1 = sdm_wrap(P,m+P.idm1);
+    c.u0 = sdm_wrap(P,m+P.idm);
+    c.v1 = sdm_wrap(P,m-P.idm1);
+    c.v0 = sdm_wrap(P,m-P.idm);
+    return c;
+}
+
+// the first float of row l of a plane (l < 0: the zero row)
+inline int sdm_rw(int w, int l)
+{
+    return (l<0 ? 0 : l+1)*w;
+}
+
+// E of the rows j, j + nj, ... in direction m (0104: Nc in rows or, T.pool 2, in the quadrant blocks of the sweeps)
+inline void sdm_load(const sdk_par P, const sdt_par T, int j, int m, const device float *Nc, const device float *qt,
+                     const device float *fr, threadgroup float *tg)
+{
+    const int w = sdm_width(P), nj = sdm_nj(P), ne = P.nrow + P.isp1;
+    const int i0 = sdt_i0(T,qt,m), st = sdt_st(T,qt,m);
+    const int S0 = (ne+1)*w, sp = (P.nrow+1)*w;
+
+    for(int l=j; l<ne; l+=nj)
     {
-    const int sg = 1 - 2*h;
-    const float a = St[4*(l*P.ndir + m) + 2*h];
-
-        if(gonly==0 && a>0.0f && ec>0.0f)
-        r.lv += 2.0f*a/ec;
-
-    const float rp = a>0.0f ? 0.0f : -a;
-    const float rm = a>0.0f ? 0.0f : St[4*(l*P.ndir + m) + 2*h + 1];
-
-        if(rp>0.0f || rm>0.0f)
+    tg[(l+1)*w + m] = fr[P.otps+l]*Nc[i0 + (l<P.nsig ? l : P.nsig-1)*st];
+        if(P.per==0 && m==0)
         {
-            for(int k=0; k<8; ++k)
-            {
-            const int ls = l + sdk_row(P,k);
-
-                if(ls>=0 && ls<P.nsig)
-                {
-                const int ms = sdk_dir(P,m + (k<4 ? sg : -sg)*sdk_off(P,k));
-
-                    if(ms>=0)
-                    r.g += (k<4 ? rp : rm)*fr[P.omp+16*l+8+k]*sdm_e(P,N,fr,ls,ms)*(gonly!=0 ? Rt[ls*P.ndir+ms] : 1.0f);
-                }
-            }
-        }
-
-        for(int k=0; k<8; ++k)
-        {
-        const int lc = l - sdk_row(P,k);
-
-            if(lc>=0)
-            {
-            const int mc = sdk_dir(P,m - (k<4 ? sg : -sg)*sdk_off(P,k));
-
-                if(mc>=0)
-                {
-                const float ac = St[4*(lc*P.ndir + mc) + 2*h];
-
-                    if(ac>0.0f)
-                    {
-                    if(lc<P.nsig)
-                    r.g += fr[P.omp+16*lc+k]*ac*(gonly!=0 ? Rt[lc*P.ndir+mc] : 1.0f);
-                    }
-                    else if(gonly==0)
-                    r.lv += k<4 ? -ac : St[4*(lc*P.ndir + mc) + 2*h + 1];
-                }
-            }
+        tg[(l+1)*w + P.ndir] = 0.0f;
+            if(l<P.nrow)
+            for(int k=0; k<4; ++k)
+            tg[S0 + k*sp + (l+1)*w + P.ndir] = 0.0f;
         }
     }
 
+    if(j==0)
+    {
+    tg[m] = 0.0f;
+        for(int k=0; k<4; ++k)
+        tg[S0 + k*sp + m] = 0.0f;
+        if(P.per==0 && m==0)
+        {
+        tg[P.ndir] = 0.0f;
+            for(int k=0; k<4; ++k)
+            tg[S0 + k*sp + P.ndir] = 0.0f;
+        }
+    }
+}
+
+struct sdm_h
+{
+    float a, b, g, lv;
+};
+
+// one half of an interaction from E of its centre and of its sides (e1 .. e8 in the order of awg)
+inline sdm_h sdm_half(const sdk_par P, float e00, float ca, float cg2, float v1, float v0, float e1, float e2, float e3,
+                      float e4, float e5, float e6, float e7, float e8)
+{
+    sdm_h r;
+    const float ep = P.awg[0]*e1 + P.awg[1]*e2 + P.awg[2]*e3 + P.awg[3]*e4;
+    const float em = P.awg[4]*e5 + P.awg[5]*e6 + P.awg[6]*e7 + P.awg[7]*e8;
+    const float x = ca*(e00*(ep*P.dal1 + em*P.dal2) - ep*em*P.dal3);        // s/E of the centre
+    const float s = e00*x;
+    const float dm = s<0.0f ? -s : 0.0f;
+    const float rp = ep>0.0f ? dm/ep : 0.0f, rm = em>0.0f ? dm/em : 0.0f;
+    r.a = s>0.0f ? cg2*s : -rp;
+    r.b = rm;
+    r.g = rp*(v1*(e1+e2) + v0*(e3+e4)) + rm*((e5+e6) + (e7+e8));
+    r.lv = s>0.0f ? 2.0f*x : 0.0f;
     return r;
 }
 
-// the first pass of bin b of cell c (slot >= 0), the ratio of the second pass (sdk_mp_ratio) into Rt, and the loss
-// rate into the kept terms (sdt_add)
-inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device float *A,
-                      const device float *B, const device int *slot, device float *NS, const device int *cs,
-                      const device int *col, device float *kept, threadgroup float *tg)
+// both halves of centre (l,m)
+inline sdm_own sdm_inter(const sdk_par P, const sdm_col c, int l, int m, float cons, const device float *fr,
+                         threadgroup float *tg)
 {
-    const int l = b/P.ndir, m = b - l*P.ndir;
-    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,0);
+    sdm_own o;
+    o.e = 0.0f; o.g = 0.0f; o.lv = 0.0f; o.r = 1.0f;
+    o.a0 = 0.0f; o.b0 = 0.0f; o.a1 = 0.0f; o.b1 = 0.0f;
+    if(l>=P.nrow)
+    return o;
+
+    const int w = sdm_width(P);
+    const threadgroup float *Up1 = tg + sdm_rw(w,l+P.isp1);
+    const threadgroup float *Up = tg + sdm_rw(w,l+P.isp);
+    const threadgroup float *Dn1 = tg + sdm_rw(w,l+P.ism1);
+    const threadgroup float *Dn = tg + sdm_rw(w,l+P.ism);
+    // the rows of the tail give nothing
+    const float v1 = l+P.isp1<P.nsig ? 1.0f : 0.0f, v0 = l+P.isp<P.nsig ? 1.0f : 0.0f;
+    const float e00 = tg[(l+1)*w + m];
+    const float ca = e00>0.0f ? cons*fr[P.oaf+l] : 0.0f, cg2 = fr[P.omp+16*P.nrow+l];
+
+    const sdm_h x = sdm_half(P,e00,ca,cg2,v1,v0,Up1[c.p1],Up1[c.p0],Up[c.p1],Up[c.p0],Dn1[c.v1],Dn1[c.v0],Dn[c.v1],Dn[c.v0]);
+    const sdm_h y = sdm_half(P,e00,ca,cg2,v1,v0,Up1[c.q1],Up1[c.q0],Up[c.q1],Up[c.q0],Dn1[c.u1],Dn1[c.u0],Dn[c.u1],Dn[c.u0]);
+
+    const int sp = (P.nrow+1)*w;
+    threadgroup float *S = tg + (P.nrow+P.isp1+1)*w + (l+1)*w + m;
+    S[0] = x.a;
+    S[sp] = x.b;
+    S[2*sp] = y.a;
+    S[3*sp] = y.b;
+
+    o.e = e00;
+    o.g = x.g + y.g;
+    o.lv = x.lv + y.lv;
+    o.a0 = x.a; o.b0 = x.b; o.a1 = y.a; o.b1 = y.b;
+    return o;
+}
+
+inline float sdm_pos(float a)
+{
+    return sdk_max(a,0.0f);
+}
+
+// the first pass of bin (l,m) of cell c (slot s >= 0), the ratio of the second pass (sdk_mp_ratio) as r of the result, and the
+// loss rate into the kept terms (sdt_add)
+inline sdm_own sdm_pass1(const sdk_par P, const sdt_par T, const sdm_col x, int c, int l, int m, const device float *fr,
+                         const device float *A, const device float *B, int s, device float *NS, const device int *cs,
+                         const device int *col, device float *kept, const threadgroup float *tg, sdm_own o)
+{
+    if(l>=P.nsig)
+    return o;
+
+    const int w = sdm_width(P), sp = (P.nrow+1)*w;
+    const threadgroup float *S = tg + (P.nrow+P.isp1+1)*w;
+    const threadgroup float *Up1 = S + sdm_rw(w,l-P.isp1);
+    const threadgroup float *Up = S + sdm_rw(w,l-P.isp);
+    const threadgroup float *Dn1 = S + sdm_rw(w,l-P.ism1);
+    const threadgroup float *Dn = S + sdm_rw(w,l-P.ism);
+
+    // the bin as side 0 .. 3 (its centres below) of both halves, then as side 4 .. 7 (its centres above)
+    const float a1 = Up1[x.q1], a2 = Up1[x.q0], a3 = Up[x.q1], a4 = Up[x.q0];
+    const float c1 = Up1[2*sp+x.p1], c2 = Up1[2*sp+x.p0], c3 = Up[2*sp+x.p1], c4 = Up[2*sp+x.p0];
+    float g = P.awg[0]*(sdm_pos(a1) + sdm_pos(c1)) + P.awg[1]*(sdm_pos(a2) + sdm_pos(c2))
+            + P.awg[2]*(sdm_pos(a3) + sdm_pos(c3)) + P.awg[3]*(sdm_pos(a4) + sdm_pos(c4));
+    float lv = ((sdm_pos(-a1) + sdm_pos(-c1)) + (sdm_pos(-a2) + sdm_pos(-c2)))
+             + ((sdm_pos(-a3) + sdm_pos(-c3)) + (sdm_pos(-a4) + sdm_pos(-c4)));
+    g += P.awg[4]*(sdm_pos(Dn1[x.u1]) + sdm_pos(Dn1[2*sp+x.v1])) + P.awg[5]*(sdm_pos(Dn1[x.u0]) + sdm_pos(Dn1[2*sp+x.v0]))
+       + P.awg[6]*(sdm_pos(Dn[x.u1]) + sdm_pos(Dn[2*sp+x.v1])) + P.awg[7]*(sdm_pos(Dn[x.u0]) + sdm_pos(Dn[2*sp+x.v0]));
+    lv += ((Dn1[sp+x.u1] + Dn1[3*sp+x.v1]) + (Dn1[sp+x.u0] + Dn1[3*sp+x.v0]))
+        + ((Dn[sp+x.u1] + Dn[3*sp+x.v1]) + (Dn[sp+x.u0] + Dn[3*sp+x.v0]));
+    lv += o.lv;
+    const float rs = fr[P.ors+l];
+    g = (g + o.g)*rs;
+
+    const int b = l*P.ndir + m;
     const int q = c*P.nbin + b;
-    const int s = slot[c];
-    const float n = tg[b];
-    const float den = B[q] + gl.lv;
-    const float nstar = den>0.0f ? (A[q] + gl.g)/den : n;
+    const float n = o.e*rs;
+    const float den = B[q] + lv;
+    const float nstar = den>0.0f ? (A[q] + g)/den : n;
     const int qs = s*P.nbin + b;
-    float r = 1.0f;
 
     if(n>0.0f)
     {
@@ -2613,30 +2863,64 @@ inline void sdm_pass1(const sdk_par P, const sdt_par T, int c, int b, const devi
         cf = cf<0.25f ? 0.25f : (cf>4.0f ? 4.0f : cf);
         }
 
-    r = cf*nstar/n;
+    o.r = cf*nstar/n;
     }
 
     NS[qs] = nstar;
-    tg[P.nbin + b] = r;
 
     const int cl = col[m];
 
     if(cl>=0 && sdt_kw(T,m))
-    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += gl.lv;
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + (T.nsig + l)*col[P.ndir + m]] += lv;
+
+    return o;
 }
 
-// the second pass of bin b of cell c: the gain into the kept terms (sdt_add)
-inline void sdm_pass2(const sdk_par P, const sdt_par T, int c, int b, const device float *fr, const device int *cs,
-                      const device int *col, device float *kept, const threadgroup float *tg)
+// the ratio of bin (l,m) into its E (the rows beyond the spectrum: 0) and into what its interactions give
+inline void sdm_fold(const sdk_par P, int l, int m, const sdm_own o, threadgroup float *tg)
 {
-    const int l = b/P.ndir, m = b - l*P.ndir;
-    const int cl = col[m];
-
-    if(cl<0 || !sdt_kw(T,m))
+    if(l>=P.nrow)
     return;
 
-    const sdm_gl gl = sdm_gather(P,l,m,fr,tg,1);
-    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += gl.g;
+    const int w = sdm_width(P), i = (l+1)*w + m, S0 = (P.nrow+P.isp1+1)*w;
+    tg[i] = l<P.nsig ? o.e*o.r : 0.0f;
+    tg[S0 + i] = o.a0>0.0f ? o.a0*o.r : 0.0f;
+    tg[S0 + 2*(P.nrow+1)*w + i] = o.a1>0.0f ? o.a1*o.r : 0.0f;
+}
+
+// the second pass of bin (l,m) of cell c: the gain into the kept terms (sdt_add)
+inline void sdm_pass2(const sdk_par P, const sdt_par T, const sdm_col x, int c, int l, int m, const device float *fr,
+                      const device int *cs, const device int *col, device float *kept, const threadgroup float *tg,
+                      const sdm_own o)
+{
+    const int cl = col[m];
+
+    if(l>=P.nsig || cl<0 || !sdt_kw(T,m))
+    return;
+
+    const int w = sdm_width(P), s2 = 2*(P.nrow+1)*w;
+    const threadgroup float *S = tg + (P.nrow+P.isp1+1)*w;
+    const threadgroup float *Up1 = S + sdm_rw(w,l-P.isp1);
+    const threadgroup float *Up = S + sdm_rw(w,l-P.isp);
+    const threadgroup float *Dn1 = S + sdm_rw(w,l-P.ism1);
+    const threadgroup float *Dn = S + sdm_rw(w,l-P.ism);
+
+    float g = P.awg[0]*(Up1[x.q1] + Up1[s2+x.p1]) + P.awg[1]*(Up1[x.q0] + Up1[s2+x.p0])
+            + P.awg[2]*(Up[x.q1] + Up[s2+x.p1]) + P.awg[3]*(Up[x.q0] + Up[s2+x.p0])
+            + P.awg[4]*(Dn1[x.u1] + Dn1[s2+x.v1]) + P.awg[5]*(Dn1[x.u0] + Dn1[s2+x.v0])
+            + P.awg[6]*(Dn[x.u1] + Dn[s2+x.v1]) + P.awg[7]*(Dn[x.u0] + Dn[s2+x.v0]);
+
+    const threadgroup float *Eu1 = tg + sdm_rw(w,l+P.isp1);
+    const threadgroup float *Eu = tg + sdm_rw(w,l+P.isp);
+    const threadgroup float *Ed1 = tg + sdm_rw(w,l+P.ism1);
+    const threadgroup float *Ed = tg + sdm_rw(w,l+P.ism);
+
+    g += sdm_pos(-o.a0)*((Eu1[x.p1] + Eu1[x.p0]) + (Eu[x.p1] + Eu[x.p0]))
+       + o.b0*((Ed1[x.v1] + Ed1[x.v0]) + (Ed[x.v1] + Ed[x.v0]))
+       + sdm_pos(-o.a1)*((Eu1[x.q1] + Eu1[x.q0]) + (Eu[x.q1] + Eu[x.q0]))
+       + o.b1*((Ed1[x.u1] + Ed1[x.u0]) + (Ed[x.u1] + Ed[x.u0]));
+
+    kept[long(cs[c])*long(2*T.nsig*T.width) + cl + l*col[P.ndir + m]] += g*fr[P.ors+l];
 }
 
 )

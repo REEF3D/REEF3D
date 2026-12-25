@@ -1,0 +1,321 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"coral/reef3d/coral_sixdof_mooring.h"
+#include"coral/aqua/coral_hung.h"
+#include"coral/mooring/coral_catenary.h"
+#include"coral/mooring/coral_seabed.h"
+#include"6DOF_output_dir.h"
+#include"ghostcell.h"
+#include"lagoon_nets.h"
+#include"lexer.h"
+#include"output_folder.h"
+#include"reefckpt.h"
+#include"runlog.h"
+#include<cmath>
+#include<iostream>
+
+coral_sixdof_mooring::coral_sixdof_mooring(int number) : line(number) {}
+
+coral_sixdof_mooring::~coral_sixdof_mooring() = default;
+
+void coral_sixdof_mooring::create(lexer *p, ghostcell *pgc, std::vector<coral_sixdof_mooring*> &v)
+{
+    if(p->X310 == 0)
+        return;
+    pgc->bcast_int(&p->mooring_count, 1);
+    for(int i=0; i<p->mooring_count; ++i)
+    {
+        v.push_back(new coral_sixdof_mooring(i));
+        v.back()->initialize(p, pgc);
+    }
+}
+
+void coral_sixdof_mooring::initialize(lexer *p, ghostcell*)
+{
+    type_ = p->X310;
+    xa_ = Eigen::Vector3d(p->X311_xs[line], p->X311_ys[line], p->X311_zs[line]);
+    xf_ = Eigen::Vector3d(p->X311_xe[line], p->X311_ye[line], p->X311_ze[line]);
+    Fa_.setZero();
+    Ff_.setZero();
+    T_break_ = p->X314 > 0 ? p->X314_T[line] : 0.0;
+    t_break_ = p->X315 > 0 ? p->X315_t[line] : 0.0;
+
+    if(type_ == 4)
+    {
+        L_ = (xf_ - xa_).norm();
+        k_ = p->X312_k[line];
+        T0_ = p->X312_T0[line];
+    }
+    else
+    {
+        const double g = 9.81, rho = p->W1, rc = p->X311_rho_c[line], m = p->X311_w[line];
+        L_ = p->X311_l[line];
+        EA_ = p->X311_EA[line];
+        w_ = m*g*(rc - rho)/rc;
+        n_ = std::max(2, (int)p->X311_H[line]);
+        solve(p, 0.0);
+
+        if(type_ == 3)
+        {
+            // rope elements from the catenary, in a frame with the still water level at z = 0
+            zs_ = p->F60 > -1.0e19 ? p->F60 : 0.0;
+            const Eigen::Vector3d o(0.0, 0.0, zs_);
+            std::vector<Eigen::Vector3d> x;
+            std::vector<double> T;
+            type_ = 2;
+            shape(p, x, T);
+            type_ = 3;
+            rope_ = std::make_unique<coral::hung_system>(rho, g, "line " + std::to_string(line));
+            coral::net_system &s = rope_->net();
+            coral::rope_props r;
+            r.EA = EA_;
+            r.mass = m;
+            r.d = std::sqrt(4.0*m/(M_PI*rc));
+            r.D = p->X311_d[line];
+            // a chain in terms of its nominal diameter, as the earlier dynamic line had it
+            r.Cdn = 2.5;
+            r.Cdt = 0.5/M_PI;
+            r.Ca = 2.8*r.D*r.D/(r.d*r.d);
+            const int a = s.add_node(xa_ - o), b = s.add_node(xf_ - o);
+            rope_->support(a);
+            rope_->support(b);
+            const int first = s.nnodes();
+            s.add_rope(a, b, n_, r, L_, "line");
+            nodes_.assign(1, a);
+            for(int i=1; i<n_; ++i)
+            {
+                nodes_.push_back(first + i - 1);
+                s.set_start(first + i - 1, x[i] - o + Eigen::Vector3d(0.0, 0.0, 1.0e-3));
+            }
+            nodes_.push_back(b);
+            s.set_seabed(std::make_shared<coral::seabed_plane>(xa_(2) - zs_, 0.0, 0.0));
+            rope_->start(p->simtime, true);
+        }
+    }
+    solve(p, 0.0);
+
+    if(p->mpirank == 0)
+    {
+        char str[200];
+        snprintf(str, sizeof(str), "%s/REEF3D_6DOF_mooring_force_%i.dat", sixdof_output_dir(p), line);
+        output_folder_of(str);
+        if(reefckpt_open(out_, str, p->I45))
+            out_<<"time \t T \t T_anchor"<<std::endl;
+    }
+    if(p->I45 != 1)
+    {
+        log(p);
+        print(p);
+    }
+}
+
+void coral_sixdof_mooring::solve(lexer *p, double dt)
+{
+    const Eigen::Vector3d d = xf_ - xa_;
+    const double L = std::max(d.norm(), 1.0e-12);
+    if(type_ == 4)
+    {
+        T_ = Ta_ = std::max(T0_ + k_*(L - L_), 0.0);
+        Ff_ = -T_*d/L;
+        Fa_ = -Ff_;
+        return;
+    }
+    if(type_ == 3 && rope_)
+    {
+        const Eigen::Vector3d o(0.0, 0.0, zs_);
+        rope_->move({xa_ - o, xf_ - o});
+        rope_->advance(dt);
+        Fa_ = rope_->force(0);
+        Ff_ = rope_->force(1);
+        T_ = Ff_.norm();
+        Ta_ = Fa_.norm();
+        return;
+    }
+    // catenary in the vertical plane through both ends
+    coral::catenary_line c;
+    c.L = L_;
+    c.w = w_;
+    c.EA = EA_;
+    const double r = std::max(std::hypot(d(0), d(1)), 1.0e-9);
+    double H = HF_, V = VF_;
+    if(!coral::catenary_solve(c, r, d(2), H, V))
+    {
+        H = V = 0.0;
+        if(!coral::catenary_solve(c, r, d(2), H, V))
+        {
+            if(!told_ && p->mpirank == 0)
+                std::cout<<"mooring line "<<line<<": no catenary between its ends at t = "<<p->simtime<<" s, the last force is kept"<<std::endl;
+            told_ = true;
+            return;
+        }
+    }
+    HF_ = H;
+    VF_ = V;
+    double HA = 0.0, VA = 0.0;
+    coral::catenary_anchor(c, H, V, HA, VA);
+    Ff_ = Eigen::Vector3d(-H*d(0)/r, -H*d(1)/r, -V);
+    Fa_ = Eigen::Vector3d(HA*d(0)/r, HA*d(1)/r, VA);
+    T_ = std::hypot(H, V);
+    Ta_ = std::hypot(HA, VA);
+}
+
+void coral_sixdof_mooring::start(lexer *p, ghostcell*)
+{
+    if(p->count != count_)
+    {
+        // a new step: the last stage of the one before stands
+        if(count_ >= 0)
+            log(p);
+        if(rope_)
+            rope_->accept();
+        count_ = p->count;
+        print(p);
+    }
+    xf_ = Eigen::Vector3d(p->X311_xe[line], p->X311_ye[line], p->X311_ze[line]);
+    solve(p, p->dt);
+}
+
+void coral_sixdof_mooring::mooringForces(double &X, double &Y, double &Z)
+{
+    X = broken_ ? 0.0 : Ff_(0);
+    Y = broken_ ? 0.0 : Ff_(1);
+    Z = broken_ ? 0.0 : Ff_(2);
+}
+
+void coral_sixdof_mooring::log(lexer *p)
+{
+    // failure by tension or at a given time (X 314, X 315)
+    if(!broken_ && ((T_break_ > 0.0 && T_ >= T_break_) || (t_break_ > 0.0 && p->simtime >= t_break_)))
+    {
+        broken_ = true;
+        if(p->mpirank == 0)
+            std::cout<<"mooring line "<<line<<" fails at t = "<<p->simtime<<" s, tension "<<T_<<" N"<<std::endl;
+    }
+    if(p->mpirank == 0)
+        out_<<p->simtime<<" \t "<<(broken_ ? 0.0 : T_)<<" \t "<<(broken_ ? 0.0 : Ta_)<<std::endl;
+}
+
+void coral_sixdof_mooring::shape(lexer*, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const
+{
+    x.clear();
+    T.clear();
+    if(type_ == 4)
+    {
+        x = {xa_, xf_};
+        T = {T_, T_};
+    }
+    else if(type_ == 3)
+    {
+        const auto &q = rope_->net().converged();
+        for(int k : nodes_) x.push_back(q[k] + Eigen::Vector3d(0.0, 0.0, zs_));
+        for(int i=0; i<=n_; ++i)
+        {
+            const int a = std::max(i - 1, 0), b = std::min(i, n_ - 1);
+            T.push_back(0.5*(rope_->net().bar_tension(rope_->mbs(), a) + rope_->net().bar_tension(rope_->mbs(), b)));
+        }
+    }
+    else
+    {
+        coral::catenary_line c;
+        c.L = L_;
+        c.w = w_;
+        c.EA = EA_;
+        const Eigen::Vector3d d = xf_ - xa_;
+        const double r = std::max(std::hypot(d(0), d(1)), 1.0e-9);
+        for(int i=0; i<=n_; ++i)
+        {
+            double a = 0.0, z = 0.0;
+            const double s = L_*i/n_;
+            coral::catenary_profile(c, HF_, VF_, s, a, z);
+            x.push_back(xa_ + Eigen::Vector3d(a*d(0)/r, a*d(1)/r, z));
+            T.push_back(std::hypot(HF_, std::max(VF_ - w_*(L_ - s), 0.0)));
+        }
+    }
+}
+
+void coral_sixdof_mooring::print(lexer *p)
+{
+    if(p->mpirank != 0 || !((p->count%p->P20 == 0 && p->P30 < 0.0) || (p->simtime > printtime_ && p->P30 > 0.0) || p->count == 0))
+        return;
+    printtime_ += p->P30;
+    const int num = std::max(0, p->P15 == 2 ? p->count : p->printcount_sixdof);
+
+    std::vector<Eigen::Vector3d> x;
+    std::vector<double> T;
+    shape(p, x, T);
+    const int n = (int)x.size();
+
+    lagoon_line_points k;
+    for(int i=0; i<n; ++i)
+    {
+        for(int d=0; d<3; ++d) k.xyz.push_back(float(x[i](d)));
+        k.tension.push_back(float(T[i]));
+        if(i > 0) k.bars.insert(k.bars.end(), {i - 1, i});
+    }
+    // P 18 1: the store instead of the .vtk file
+    if(lagoon_moorings::output(p, line, num, std::move(k)) && p->P18 == 1)
+        return;
+
+    char name[200], sname[32];
+    snprintf(name, sizeof(name), "%s_Mooring/REEF3D-Mooring-%08i-%06i.vtk", sixdof_output_dir(p), line, num);
+    output_folder_of(name);
+    std::ofstream r(name, std::ios::binary);
+    r<<"# vtk DataFile Version 2.0\nMooring line "<<line<<"\nASCII \nDATASET POLYDATA\nPOINTS "<<n<<" float\n";
+    for(const auto &q : x) r<<q(0)<<" "<<q(1)<<" "<<q(2)<<"\n";
+    r<<"\nLINES "<<n-1<<" "<<3*(n-1)<<"\n";
+    for(int i=0; i+1<n; ++i) r<<"2 "<<i<<" "<<i+1<<"\n";
+    r<<"\nPOINT_DATA "<<n<<"\nSCALARS Tension float 1 \nLOOKUP_TABLE default\n";
+    for(double t : T) r<<t<<"\n";
+    r.close();
+    snprintf(sname, sizeof(sname), "mooring%i", line);
+    if(p->plog)
+        p->plog->written(p, num, sname, "mooring", name, 0);
+}
+
+void coral_sixdof_mooring::ckpt_state(std::vector<double> &v) const
+{
+    for(const Eigen::Vector3d *a : {&xf_, &Fa_, &Ff_}) v.insert(v.end(), a->data(), a->data() + 3);
+    v.insert(v.end(), {T_, Ta_, HF_, VF_, broken_ ? 1.0 : 0.0, printtime_, (double)count_});
+    if(rope_)
+    {
+        // the step before the checkpoint stands
+        rope_->accept();
+        rope_->save_state(v);
+    }
+}
+
+void coral_sixdof_mooring::ckpt_restore(const std::vector<double> &v, size_t &k)
+{
+    if(k + 16 > v.size())
+        return;
+    for(Eigen::Vector3d *a : {&xf_, &Fa_, &Ff_}) {*a = Eigen::Vector3d(v[k], v[k+1], v[k+2]); k += 3;}
+    T_ = v[k++];
+    Ta_ = v[k++];
+    HF_ = v[k++];
+    VF_ = v[k++];
+    broken_ = v[k++] > 0.5;
+    printtime_ = v[k++];
+    count_ = (int)v[k++];
+    if(rope_)
+        rope_->load_state(v, k);
+}

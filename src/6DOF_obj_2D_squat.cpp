@@ -42,6 +42,9 @@ Architect: Hans Bihs
 // place of eta (no rounding from the steep sides of the hull). A dry or solid neighbour (bank, quay, lock wall) takes
 // the value of the cell. The pressure and the level are those of the end of the step.
 //
+// Multi-block grids: the sums go over the cells of all blocks (sflow_hull_part, sflow_amr::ship_parts), the gradients at
+// the edge of a block with the level of the neighbour block.
+//
 // Squat: the pressure carries the weight of the ship, whatever the shape of the surface below it. The rigid hull floats
 // where its hydrostatic force and moments are those of zeta, rho g int (zeta - z_hull) (1, x, y) dA = 0 over the
 // waterplane: z_hull = s + a x + b y, the least-squares plane of zeta, x forward and y to port from the centre of
@@ -53,11 +56,36 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     return;
 
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,b,pgc,press);
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press));
+
+    // external dynamics (REEF3D::CORAL): the loads of the end of the step
+    if(pext!=nullptr)
+    ext_loads(p);
 }
 
-void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press)
+std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice &f)
 {
+    if(!hparts.empty())
+    return hparts;
+
+    sflow_hull_part g;
+    g.p = p;
+    g.b = b;
+    g.press = &f;
+    g.i0 = g.j0 = 0;
+    g.i1 = p->knox;
+    g.j1 = p->knoy;
+
+    return std::vector<sflow_hull_part>(1,g);
+}
+
+// the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; the least depth
+void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin)
+{
+    lexer *p = g.p;
+    fdm2D *b = g.b;
+    slice &press = *g.press;
+
     const double rg = p->W1*fabs(p->W22);
 
     // heading of the ship, x forward and y to port
@@ -72,28 +100,28 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
     auto zt = [&](int ii, int jj, double zc)
     {
         const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+
+        if(g.zeta!=nullptr)
+        return g.zeta[q]<0.5*sflow_hull_part::znone ? g.zeta[q] : zc;
+
         return (p->flagslice4[q]>0 && p->wet[q]==1) ? b->eta(ii,jj) + dr(ii,jj) : zc;
     };
 
-    // sums over the hull: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14
-    double s[15];
-    for(int q=0; q<15; ++q)
-    s[q] = 0.0;
-
-    double hmin = 1.0e20;
-
-    SLICELOOP4
+    for(i=g.i0; i<g.i1; ++i)
+    for(j=g.j0; j<g.j1; ++j)
+    PSLICECHECK4
     WETDRY
+    if(g.hide==nullptr || g.hide[IJ]!=1)
     {
         const double d = dr(i,j);
-        const double H = Hsolidface_2D(p,0,0);
+        const double H = g.H!=nullptr ? g.H[IJ] : Hsolidface_2D(p,0,0);
 
         if(d<=0.0 && H<=0.0)
         continue;
 
         const double dA = p->cellarea(i,j);
-        const double rx = p->pos_x() - c_(0);
-        const double ry = p->pos_y() - c_(1);
+        const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);
+        const double ry = (p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) - c_(1);
         const double z0 = b->eta(i,j) + d;
         const double zE = zt(i+1,j,z0), zW = zt(i-1,j,z0), zN = zt(i,j+1,z0), zS = zt(i,j-1,z0);
 
@@ -137,6 +165,24 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
         if(H>0.5)
         hmin = MIN(hmin,b->WL(i,j));
     }
+}
+
+void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflow_hull_part> &parts)
+{
+    // heading of the ship, x forward and y to port
+    const double hx = R_(0,0), hy = R_(1,0);
+    const double hn = sqrt(hx*hx + hy*hy);
+    const double cs = hn>1.0e-10 ? hx/hn : 1.0;
+    const double sn = hn>1.0e-10 ? hy/hn : 0.0;
+
+    double s[15];
+    for(int q=0; q<15; ++q)
+    s[q] = 0.0;
+
+    double hmin = 1.0e20;
+
+    for(const sflow_hull_part &g : parts)
+    squat_sum(g,s,hmin);
 
     for(int q=0; q<15; ++q)
     s[q] = pgc->globalsum(s[q]);

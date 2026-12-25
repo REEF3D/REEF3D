@@ -63,8 +63,10 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"cfd_ckpt.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"sediment.h"
 #include"cfd_amr.h"
+#include"sound_cfd.h"
 #include"6DOF.h"
 #include"coral/reef3d/coral_reef3d.h"
 
@@ -91,7 +93,7 @@ string driver::ckpt_unsupported()
         if(p->L10>0) return "NHFLOW Lagrangian particles are not in the checkpoints yet";
         if(p->Z30>0) return "FEM structures are not in the checkpoints yet";
         if(p->A750>0) return "SEASTATE is not in the checkpoints yet";
-        if(p->X330>0) return "membranes are not in the checkpoints yet";
+        if(p->X330>0 || d->wall!=nullptr) return "membranes are not in the checkpoints yet";
     }
     return "";
 }
@@ -173,12 +175,12 @@ reefrun_ckpt& driver::ckpt()
             ck.blob("sixdof_void",sd);
         }
 
-        // FNPF ice floes (A 380): global, rank 0's state
-        if(p->A10==3 && pfice!=nullptr)
+        // ice floes (A 380): global, rank 0's state
+        if(pfice!=nullptr)
         {
             vector<double> is;
             pfice->ckpt_state(is);
-            ck.blob("fnpf_ice",is);
+            ck.blob(p->A10==3 ? "fnpf_ice" : "ice",is);
         }
 
         // REEF3D::CORAL (the same on all ranks), its outputs on disk up to the checkpoint
@@ -215,6 +217,18 @@ reefrun_ckpt& driver::ckpt()
             pdem->ckpt_state(p,dg,dr);
             ck.blob("dem",dg);
             ck.rank_blob("dem_rank",dr);
+        }
+
+        // underwater sound (W 60)
+        if(psound!=nullptr)
+        psound->ckpt_write(ck);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        {
+            vector<double> hs;
+            phuman->ckpt_state(p,pgc,hs);
+            ck.blob("human",hs);
         }
 
         // the state of the boundary conditions (local to the rank)
@@ -349,9 +363,10 @@ reefrun_ckpt& driver::ckpt()
             return false;
         }
 
-        // FNPF ice floes (A 380)
-        if(p->A10==3 && pfice!=nullptr)
-        if(!ck.has("fnpf_ice") || !pfice->ckpt_restore(p,ck.get_blob("fnpf_ice")))
+        // ice floes (A 380)
+        const char *icen = p->A10==3 ? "fnpf_ice" : "ice";
+        if(pfice!=nullptr)
+        if(!ck.has(icen) || !pfice->ckpt_restore(p,ck.get_blob(icen)))
         {
             msg = "the checkpoint has no ice floe state that fits this run (A 380)";
             return false;
@@ -401,9 +416,24 @@ reefrun_ckpt& driver::ckpt()
             }
         }
 
+        // people in the flood (Z 50): applied at their first step
+        if(phuman!=nullptr)
+        {
+            if(!ck.has("human") || !phuman->ckpt_restore(p,pgc,ck.get_blob("human")))
+            {
+                msg = "the checkpoint has no persons that fit this run (Z 50, human.dat)";
+                return false;
+            }
+        }
+
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
+
+        // underwater sound (W 60)
+        if(psound!=nullptr)
+        psound->ckpt_read(p,ck);
+
         return ok;
     };
 

@@ -150,7 +150,12 @@ public:
     // us of the last time step of the cell instead of the fixed point; after wind(), tauw, tauwdir and ust are the state
     // for the next time step
     void lag(double tw, double twd, double us) {lagged = true; lagtw = tw; lagtwd = twd; lagus = us;}
-    void unlag() {lagged = false;}
+    void unlag() {lagged = false; warmed = false;}
+
+    // 0109: the next wind() starts its fixed point from tw (direction twd), the root of the last evaluation of the cell
+    // in this time step, instead of from 0 (tw <= 0: from 0). The root found is the same within the tolerance (prm.tol),
+    // in fewer passes over the spectrum
+    void warm(double tw, double twd) {warmed = tw>0.0; warmtw = tw; warmtwd = twd;}
 
     // P, D of the input, swell damping and whitecapping for the frequencies la..lb and directions ma..mb
     // (after wind() of the same cell)
@@ -201,6 +206,8 @@ private:
     double rnfac = 1.0, halp = 0.0;             // of the cell (wind())
     bool lagged = false;                        // lag(): the next wind() from the wave stress of the last time step
     double lagtw = 0.0, lagtwd = 0.0, lagus = 0.0;
+    bool warmed = false;                        // warm(): the start of the fixed point of the next wind()
+    double warmtw = 0.0, warmtwd = 0.0;
     int nwav_gc = 0;                            // gravity-capillary wave numbers (INITGC)
     double sqrtgosurft = 0.0, xlogkratiom1_gc = 0.0;
     std::vector<double> xk_gc, xkm_gc, omega_gc, cm_gc, omxkm3_gc, c2osqrtvg_gc, xkmsqrtvgoc2_gc, om3gmkm_gc, delkcc_gc_ns, delkcc_omxkm3_gc;

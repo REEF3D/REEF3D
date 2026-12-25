@@ -1,0 +1,22 @@
+{
+ "description": "REEF3D::HYDRO sewer network (R 120 1) under a flat closed basin with 0.05 m of water and rain, semi-implicit: gullies take water down, a storm in manhole M1 puts the trunk under pressure, the covers are thrown off and water comes up; the outfall lies outside the grid.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 240,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit"
+ ],
+ "covers": [
+  "hydro_sflow_sewer: gullies, covers, exchange with the semi-implicit scheme",
+  "the budget of the network REEF3D-SFLOW-Hydro-Sewer-Budget.dat"
+ ],
+ "files": [
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ]
+}

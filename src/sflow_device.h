@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef SFLOW_DEVICE_H_
 #define SFLOW_DEVICE_H_
 
+#include"sflow_device_waves.h"
 #include <string>
 #include <functional>
 #include <vector>
@@ -130,6 +131,12 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
+                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 4 numbers per cell (wave
+                                                    //     force x, y, div(M), roughness of the sea state), the mass source of the
+                                                    //     semi-implicit step, W 207 7: the table of the Charnock roughness
+                   SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
+                                                    //     the cells per component, 7 numbers per component, cos, sin of
+                                                    //     -w t - e of the step
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
@@ -161,6 +168,10 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
                    //  WH, W, P; the two wet flags
                    XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
+                   //  wave breaking (A 246 1/2, sflow_device_brk.cpp): the flags of the step, those of the output, the cells of
+                   //  a ship (X 10 3), the flags at the start of the step (ex_save); A 248 1: the level at the end of the last
+                   //  two explicit steps before the sweep (eta_n of the CPU), in turns
+                   XNA_BRK, XNA_BPR, XNA_BSH, XNA_SBK, XNA_BE0, XNA_BE1, XNA_BL0, XNA_BL1,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -172,7 +183,8 @@ struct sfl_host_par
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
-    int ngen=0, gsw=0;
+    int ngen=0, gsw=0, gwm=0, gwl=0;
+    double gwd=0.0;
     double gr=0.0;
     int io=0;
     int curv=0;
@@ -180,6 +192,10 @@ struct sfl_host_par
     int mw=0;
     int mev=0, mlaw=0, mnw=0, mcurv=0;
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
+    int wvf=0, mzf=0;
+    double wvr=0.0, mzc=0.0;
+    int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
+    double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -199,6 +215,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
+    Q.gwm=H.gwm; Q.gwl=H.gwl; Q.gwd=REAL(H.gwd); Q.gwpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.iopad=0;
     Q.curv=H.curv; Q.cvpad=0;
@@ -206,6 +223,9 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.mw=H.mw; Q.mwpad=0;
     Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
     Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
+    Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
+    Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
+    Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
 }
 
 class sflow_device_backend
@@ -263,7 +283,8 @@ public:
     //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
     //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the
     //  edge); the device's cell i is the lexer's cell i + tlo
-    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0);
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0,
+                 const sflow_device_waves *gw=nullptr);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -415,10 +436,16 @@ public:
 
     //  W 200: the wind stress and the air pressure gradient of the step from met_forcing (after met_forcing::update at
     //  the start of the step, on the host)
-    bool met_forcing_on() const {return P.mw!=0;}
+    bool met_forcing_on() const {return (P.mw&3)!=0;}
     void met_set(lexer*,fdm2D*);
     //  ... evaluated on the device from the file of W 200 2 (mev: sis_mcell, sis_mgrad); met_step instead of met_set
-    bool met_on_device() const {return P.mw!=0 && mev;}
+    bool met_on_device() const {return (P.mw&3)!=0 && mev;}
+
+    //  REEF3D::SEASTATE (A 750 1/2; sflow_device_seastate.cpp): the wave fields of the grid from the host after a wave step
+    //  or an exchange (the device idle), and every step, after the met forcing, the force with its ramp
+    bool waves_on() const {return P.wvf!=0;}
+    void waves_set(lexer*,fdm2D*);
+    void waves_step(double ramp);
     void met_ini(lexer*);
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
@@ -548,6 +575,7 @@ private:
     void counted_launch(const sfl_launch&);
     bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
+    double drho=0.0;              // ... the largest eigenvalue of their iteration (the Chebyshev weights with A 246 2)
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
@@ -599,12 +627,20 @@ private:
     //  momenta of the stage output (sfl_gen_mom); the semi-implicit step once per step (sis_gen_eta, sis_gen_mom)
     bool gen=false;
     int ngen=0;
+    int gwn=0;                    // ... the components of an irregular wave, 0: the targets come from the host
+    double gwts=0.0, gwte=1.0e20; // ... its time window
+    std::vector<double> gwe;      // ... w, e of the components
   public:
     void set_beach(lexer*,const std::vector<double>&);
     //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
-    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int);
+    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int,
+                 const sflow_device_waves *gw=nullptr);
     //  ... the targets of the step (4 numbers per cell) and the ramp; between steps (the device is idle)
     void gen_targets(const std::vector<double>&,double);
+    //  ... or a first-order irregular wave the device evaluates itself (sflow_device_waves.h; given to the constructor):
+    //  the time and the ramp of the step
+    bool gen_waves_on() const {return P.gwm>0;}
+    void gen_waves(double t,double ramp);
     bool generation() const {return gen;}
     //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
     //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::
@@ -637,6 +673,7 @@ private:
     std::function<void()> xmid;
     bool xredo=false;        // the step runs again with waits (a solve of it ended above the tolerance)
     int xwc=0;               // the wet flag array of the start of the step
+    int xbn=0;               // ... the slot of the level of the step before (A 248 1)
     long xredos=0;           // steps run again
     bool xsaved=false;       // the state of the start of the step is saved (the solves of the step may go without waits)
     bool ex_cg();
@@ -653,7 +690,21 @@ private:
     void ex_post(int in,int out);
     void ex_end();
     double ex_dtd();
+    //  wave breaking (A 246 1/2, A 248; sflow_device_brk.cpp)
+    int brk=0;               // A 246 1 or 2, 0: off
+    int bsb[4]={0,0,0,0};    // the box of the cells marked under the ship
+    void brk_ini(lexer*,fdm2D*);
+    void brk_push(lexer*,fdm2D*);
+    void brk_flag(int E,int L,int Eo,int Lo);   // the flags of the cells: the level E, L, the one the rise is from
+    void brk_end(int E,int L,int Eo,int Lo);    // the end of the step: the flags of the output, A 248
+    void brk_step_end();                        // ... of the explicit step
+    void si_brk();                              // the flags of the semi-implicit step
+    void gs_ini(lexer*);
   public:
+    bool breaking_on() const {return brk>0;}
+    long breaking_cells() const;                // the count of the screen (sflow_f::breaking_count)
+    void breaking_pull(fdm2D*) const;
+    void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hull, from its level set
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}

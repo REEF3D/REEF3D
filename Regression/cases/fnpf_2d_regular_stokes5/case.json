@@ -1,0 +1,11 @@
+{
+ "base": "fnpf_2d_regular",
+ "ctrl_set": {
+  "B 92": "5"
+ },
+ "steps": 600,
+ "description": "fnpf_2d_regular with fifth-order Stokes waves after Fenton (B 92 5), generated in the relaxation zone, without the space-time decomposition: the reference of fnpf_2d_regular_stokes5_b89.",
+ "tags": ["quick", "2d", "fnpf", "waves", "iowave", "stokes5"],
+ "covers": ["wave_lib_Stokes_5th::wave_fi in the FNPF relaxation zone"],
+ "architect": "Hans Bihs"
+}

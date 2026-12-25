@@ -58,6 +58,7 @@ class sflow_amr;
 class reefrun_ckpt;
 class sflow_device;
 class regression_dump;
+class coral_reef3d;
 
 using namespace std;
 
@@ -125,6 +126,10 @@ private:
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
+    int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)
+    void device_mb_waves_set(lexer*, ghostcell*);       // ... to the devices of the blocks, their force of the step
+    void device_mb_waves_step(lexer*, double ramp);
     void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
     void device_mb_max_step(lexer*, bool);
     void device_mb_max_pull();
@@ -160,6 +165,10 @@ private:
     sixdof *p6dof;
     sflow_amr *pamr = nullptr;
     sflow_release *prelease = nullptr;     // F 74: staged release of the material of F 73
+    coral_reef3d *pcoral = nullptr;    // REEF3D::CORAL (Z 40 1), sflow_f_coral.cpp
+    std::vector<double> coral_ckpt;    // its state from the checkpoint of a restart (I 45)
+    void coral_ini(lexer*, fdm2D*, ghostcell*);
+    void device_points(lexer*, fdm2D*, ghostcell*, const std::vector<double>&);   // the cells around CORAL's points
     hydro_couple *pcpl = nullptr;      // REEF3D::HYDRO catchment model coupled (R 100 2)
 	
 	double starttime, endtime;

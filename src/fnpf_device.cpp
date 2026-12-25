@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"reefmg_device.h"
 #include"ddweno_f_nug.h"
 #include"fnpf_sz_weights.h"
+#include"fnpf_timestep.h"
 #include"fnpf_sigma_col.h"
 #include<unistd.h>
 #include<cstdint>
@@ -135,7 +136,14 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     auto no = [&](bool cnd, const char *what){ if(cnd) w.push_back(what); };
 
     no(p->M10>1,"more than one rank (M 10)");
-    no(p->A310!=3,"a time scheme other than RK3 (A 310 3)");
+    no(p->A310!=3 && p->A310!=5,"a time scheme other than RK3 and theta-Robin (A 310 3, 5)");
+    no(p->A310==5 && p->knoz<4,"A 310 5 with fewer than 4 layers");
+    no(p->A310==5 && p->X10>0,"A 310 5 with resolved bodies (X 10)");
+    no(p->A310==5 && p->A343>0,"A 310 5 with wetting and drying (A 343)");
+    no(p->A310==5 && (p->B98>2 || p->B99>2),"A 310 5 with the wave generation or absorption at the faces (B 98 3, 4, B 99 3 to 7)");
+    no(p->A310==5 && p->A306==2,"A 310 5 with the direct solver (A 306 2)");
+    no(p->A310==5 && (p->A308>0.0 || p->A379_1!=0.0),"A 310 5 with A 308 or A 379");
+    no(p->A310==5 && p->A350>1,"A 310 5 with a breaking model other than A 350 1");
     no(p->A311!=4 && p->A311!=5,"a free-surface discretisation other than WENO5 (A 311 4, 5)");
     no(p->A312==3,"the fourth-order second derivatives of eta (A 312 3)");
     no(p->A314!=2,"the linear free-surface conditions (A 314 1)");
@@ -145,18 +153,19 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
     no(p->A343==3,"the rundown-only wetting and drying (A 343 3; the device has A 343 0, 1 and 2)");
     no(p->A343==1 && p->A337==0,"the legacy clamp of the static coastline (A 337 0)");
-    no(p->A343>=1 && p->A358!=0,"the coastline viscosity (A 358 1)");
     no(p->A343==1 && p->A326>0.0,"the coastline relaxation towards the running mean (A 326)");
     no(p->A343>=1 && p->A318!=0,"WENO-Z weights with the coastline (A 318 1, A 343 1, 2)");
     no(p->A343>=1 && p->wetfix!=nullptr,"wet flags fixed from outside (mesh refinement)");
     no(p->A370>0,"wind (A 370)");
     no(p->A380>0 || c->ice!=nullptr,"ice (A 380)");
+    no(c->lidp!=nullptr,"shells on the water (Z 40, fluid_sheet)");
     no(p->B95!=0.0,"relaxation targets at the stage times (B 95)");
     no(p->B98>4,"a wave generation other than the relaxation zone (B 98 2) and the inflow face (B 98 3, 4)");
     no((p->B98==3 || p->B98==4) && p->A329!=1,"the second-order wave maker condition (A 329 2)");
     no((p->B98==3 || p->B98==4) && c->Uin==nullptr,"the inflow face without Uin");
-    no(p->B99>2,"a beach other than the relaxation zone (B 99 1, 2)");
-    no(p->X10>0 && p->N60!=3 && (p->B98==3 || p->B98==4),"resolved bodies (X 10) with the inflow face (B 98 3, 4) and the solve on the device");
+    no(p->B99>2 && p->B99!=3 && p->B99!=4 && p->B99!=5 && p->B99!=7,"a beach other than the relaxation zone (B 99 1, 2) and the active beach (B 99 3 to 8)");
+    no(p->B99>2 && p->A329!=1,"the second-order condition at the active beach (A 329 2)");
+    no(p->B99>2 && c->Uin==nullptr,"the active beach without Uin");
     no(p->X10>0 && p->N60!=3 && p->A343==2,"resolved bodies (X 10) with dynamic wetting and drying (A 343 2) and the solve on the device");
     no(p->G1>0 || p->geo_mb>0,"mesh refinement and blocks (G 1, G 50 1)");
     no(p->Z30>0,"FEM structures (Z 30)");
@@ -165,7 +174,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
 
     if(p->N60!=3)
     {
-    no(p->j_dir==0,"a 2D grid (the REEFMG device solves 3D grids; N 60 3 runs it)");
     no(p->N10!=1,"a solver other than REEFMG (N 10 1)");
     no(p->N14!=32,"the V-cycle in double precision (N 14)");
     }
@@ -501,7 +509,9 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     H.cdt = p->A354;
     H.svb = balpha*p->dt;
     H.g = 9.81;
+    H.svw[0] = th_gamma;
     run(FNK_brk1,H);
+    H.svw[0] = 0.0;
 
     ghosts(FA_KX,FI_GZ,ngz);
     ghosts(FA_KY,FI_GZ,ngz);
@@ -512,12 +522,15 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     run(FNK_brk2,H);
 
     a[0] = int(offF[FA_BRK]); a[1] = int(offF[FA_VB]); a[2] = int(offF[FA_WL]); a[3] = int(offF[FA_TX]); a[4] = int(offF[FA_TY]);
-    a[8] = (s==0 ? 1 : 0) + (p->A352==5 ? 2 : 0);
+    a[5] = cvis ? int(offF[FA_VC]) : -1;
+    a[8] = (s==0 ? 1 : 0) + (p->A352==5 ? 2 : 0) + (cvis && p->A343==1 && p->A337>=2 ? 4 : 0);
+    H.svw[0] = p->A346;
     H.ca = p->A365;
     H.cdt = wdc;
     H.g = fabs(p->W22);
     H.svb = PI;
     run(FNK_vb,H);
+    H.svw[0] = 0.0;
 
     ghosts(FA_VB,FI_G1,ng1);
     ghosts(FA_BRK,FI_GZ,ngz);
@@ -750,7 +763,7 @@ void fnpf_device::inflow_host(lexer *p, int Eo, int Fo)
 
     inflow_zsn(p);
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -768,9 +781,50 @@ void fnpf_device::inflow_host(lexer *p, int Eo, int Fo)
         set(FA_UIO,long(k)*NS+q,val(FA_UIN,long(k)*NS+q));
     }
 
+    // B 99 3 to 8: the columns of the active beach (iowave::active_beach_fnpf). Uin of this stage for the bed ghost
+    // nodes too: it writes the ghost nodes of Fi before bedbc_sig reads them
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        for(int m=-1; m<=3; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        e.V[q] = vald(Eo,q);
+        f.V[q] = vald(Fo,q);
+        }
+    }
+
+    // B 98 8, B 99 8 (SIRW): the gauges in the tank
+    if(pfl->fnpf_edge_gauges())
+    ILOOP
+    JLOOP
+    e.V[IJ] = vald(Eo,IJ);
+
     pfl->inflow_fnpf(p,cc,pgcc,cc->Fi,cc->Uin,f,e);
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        for(int m=1; m<=3; ++m)
+        {
+        const long q = long(i+m-p->imin)*p->jmax + (j-p->jmin);
+        setd(Fo,q,f.V[q]);
+        }
+
+        const long q = IJ;
+        for(k=0; k<=nz; ++k)
+        {
+        const double u = p->flag7[FIJK]>0 ? cc->Uin[FIp1JK] : 0.0;
+        set(FA_UIN,long(k)*NS+q,u);
+        set(FA_UIO,long(k)*NS+q,u);
+        }
+    }
+
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -798,10 +852,13 @@ void fnpf_device::inflow_zsn(lexer *p)
     int i,j,k;
     const int marge = p->marge;
 
-    for(int n=0; n<p->gcslin_count; ++n)
+    const int nin = p->B98>2 ? p->gcslin_count : 0;
+    const int nout = p->B99>2 ? p->gcslout_count : 0;
+
+    for(int n=0; n<nin+nout; ++n)
     {
-        i = p->gcslin[n][0];
-        j = p->gcslin[n][1];
+        i = n<nin ? p->gcslin[n][0] : p->gcslout[n-nin][0];
+        j = n<nin ? p->gcslin[n][1] : p->gcslout[n-nin][1];
 
         const double wl = val(FA_WL,IJ), bd = cc->bed(i,j);
 
@@ -1229,6 +1286,9 @@ bool fnpf_device::wd_update(lexer *p, int Eo, int Fo)
     if(n>0 || lastchg>0)
     wd_local(p,now,chg);
 
+    if(n>0)
+    coast_floor(p);
+
     chg.swap(now);
 
     if(n>0 && ndry>0)
@@ -1452,6 +1512,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
     std::vector<int> gz, g1;
     brk = (p->A350>=1 && p->A350<=5);
+    th = (p->A310==5);
     hbrk = (p->A350>=2 && p->A350<=5);
 
     if(brk && (!probe(p,pgc,50,gz,err) || !probe(p,pgc,1,g1,err)))
@@ -1538,7 +1599,24 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WT] = wv!=nullptr ? 2L*wv->M : 0;
     len[FA_WCS] = len[FA_WSS] = wv!=nullptr ? ngw*wv->M : 0;
     len[FA_WK] = 2*ngw;
-    len[FA_EN] = len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
+    len[FA_EN] = (brk || th) ? 2*NS : 0;
+    len[FA_J0] = len[FA_J1] = brk ? 2*NS : 0;
+    for(int m=FA_TWN; m<=FA_TRE; ++m)
+    len[m] = th ? NS : 0;
+    len[FA_TTE] = len[FA_TR0] = len[FA_TRS] = th ? 2*NS : 0;
+    len[FA_TRF] = th ? NS : 0;
+    len[FA_TTF] = len[FA_TGA] = len[FA_TBD] = len[FA_TCH] = th ? 2*NS : 0;
+    len[FA_TXO] = (th && l0b) ? long(nz)*NS : 0;
+    len[FA_TRG] = (th && l0b) ? NS : 0;
+    len[FA_TTG] = len[FA_TA0] = len[FA_TA1] = (th && l0b) ? 2*NS : 0;
+    len[FA_TCR] = (th && l0b) ? 3L*nx+1 : 0;
+    cvis = (brk && !hbrk && p->A343>=1 && p->A358==1 && p->A346>0.0);
+    len[FA_VC] = cvis ? NS : 0;
+
+    // the time step of the cut-off mode: RK3 with N 48 2, A 310 5 with the step on the device. Not with the moving
+    // coastline and with resolved bodies
+    nrate = ((th ? l0b : fnpf_timestep::rule(p)==2) && p->A343!=2 && p->X10==0) ? fnpf_timestep::dtn_table(p,nullptr,rlq0,rdlq) : 0;
+    len[FA_TSD] = nrate>0 ? 3L*nx+2L*ny+nrate+2 : 0;
     len[FA_BRK] = len[FA_KX] = len[FA_KY] = len[FA_KD] = len[FA_VB] = brk ? NS : 0;
     len[FA_RM] = brk ? 2L*nx : 0;
     len[FA_VM] = 3L*nx;
@@ -1559,7 +1637,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_WDK] = wd ? 7 : 0;
     len[FA_WCN] = dyn ? nx : 0;
     len[FA_PA] = p->A350==5 ? NS : 0;
-    inflow = (p->B98==3 || p->B98==4);
+    inflow = (p->B98==3 || p->B98==4 || p->B99>2);
     len[FA_UIN] = len[FA_UIO] = inflow ? NS*long(nz+1) : 0;
     len[FA_MSB] = inflow ? NS : 0;
     len[FA_DL] = len[FA_NW] = len[FA_CF] = wd ? NS : 0;
@@ -1903,6 +1981,20 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     set(FA_SZW,m,wz[m]);
     }
 
+    // the time step of the cut-off mode; A 310 5: the maps of the zones are 1 and 0 outside
+    rate_ini(p);
+
+    if(th && l0b)
+    for(long q=0; q<NS; ++q)
+    {
+    set(FA_TRE,q,1.0);
+    set(FA_TRF,q,1.0);
+    set(FA_TRG,q,1.0);
+    setd(FA_TTE,q,0.0);
+    setd(FA_TTF,q,0.0);
+    setd(FA_TTG,q,0.0);
+    }
+
     // the depth and its slopes, the walls, the horizontal couplings of the columns
     hst.assign(size_t(nx)*size_t(ny)*5,0.0);
 
@@ -1927,7 +2019,7 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
     // B 98 3, 4: the columns of the inflow face (ghostcell::fivec: bc 1 at i-1 next to a wall)
     if(inflow)
-    for(int n=0; n<p->gcslin_count; ++n)
+    for(int n=0; p->B98>2 && n<p->gcslin_count; ++n)
     {
         i = p->gcslin[n][0];
         j = p->gcslin[n][1];
@@ -1936,6 +2028,19 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
 
         if((B[offB[FB_WALL]+q]&1)!=0 && c->bc(i-1,j)==1)
         B[offB[FB_WALL]+q] |= 16;
+    }
+
+    // B 99 3 to 8: the columns of the active beach (bc 2 at i+1 next to a wall)
+    if(inflow)
+    for(int n=0; p->B99>2 && n<p->gcslout_count; ++n)
+    {
+        i = p->gcslout[n][0];
+        j = p->gcslout[n][1];
+
+        const long q = IJ;
+
+        if((B[offB[FB_WALL]+q]&2)!=0 && c->bc(i+1,j)==2)
+        B[offB[FB_WALL]+q] |= 32;
     }
 
     // the static coastline (A 343 1, fnpf_fsfbc_wd): the bytes of the cells (fnk_wdb), the factors of the coastline
@@ -2132,6 +2237,24 @@ fnpf_device::~fnpf_device()
     delete hif;
 }
 
+// A 358 1 with A 350 1: the least breaking viscosity along the coastline by the CPU's routine; with A 343 2 after every
+// change of the wet flags
+void fnpf_device::coast_floor(lexer *p)
+{
+    if(!cvis || pfs==nullptr)
+    return;
+
+    slice4 f(p);
+
+    for(long q=0; q<NS; ++q)
+    f.V[q] = 0.0;
+
+    pfs->coast_floor(p,cc,pgcc,f);
+
+    for(long q=0; q<NS; ++q)
+    set(FA_VC,q,f.V[q]);
+}
+
 void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
 {
     pfs = f;
@@ -2150,6 +2273,8 @@ void fnpf_device::set_fsf(lexer *p, fnpf_fsf *f)
 
     wd_mask(p,false);
     }
+
+    coast_floor(p);
 }
 
 std::string fnpf_device::name() const
@@ -2659,6 +2784,7 @@ void fnpf_device::stage(lexer *p, int s)
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
     a[13] = inflow ? int(offF[FA_UIN]) : -1; a[14] = inflow ? int(offF[FA_MSB]) : -1;
     a[15] = a430 ? int(offF[FA_BS]) : -1;
+    a[16] = -1;
     H.svc = bs_ref;
     run(FNK_rhs,H);
 
@@ -2887,7 +3013,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     if(!sync())
     return false;
 
-    const double tol = (a430 && st_cur>=0) ? stage_tolerance(p) : p->N44;
+    const double tol = th_tol!=0.0 ? th_tol : ((a430 && st_cur>=0) ? stage_tolerance(p) : p->N44);
 
     if(coarsen)
     rmg->coarsen(rmglev);
@@ -2910,7 +3036,8 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     }
 
     const int sw = p->N19>0 ? p->N19 : 2;
-    const int ncyc = p->N17>0 ? p->N17 : 2;
+    // N 17 0: two V-cycles per application; one for A 310 5, whose passes take the residual down by A 307 only
+    const int ncyc = p->N17>0 ? p->N17 : (p->A310==5 ? 1 : 2);
     double rel = 1.0, bn = 0.0;
 
     // the scalars of the outer BiCGStab on the device, one wait per solve (REEFMG_DF_GPU=0: on the host, a wait at
@@ -2920,7 +3047,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     const double t0 = wtime();
     const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn)
                          : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn);
-    const double r0 = rmg->start_residual();
+    const double r0 = rmg->outer_start_residual();
     const long vc = long(ncyc)*long(rmg->applications());
 
     std::string err;
@@ -2949,6 +3076,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
 
     ++solves;
     iters += it;
+    last_it = it;
     worst = MAX(worst,rel);
 
     // per stage: the start residual |r0| / |b| (its logarithm summed: the geometric mean) and the V-cycles
@@ -3018,6 +3146,81 @@ void fnpf_device::velocities(lexer *p)
     H.n = H.knox;
     a[0] = int(offF[FA_US]); a[1] = int(offF[FA_VS]); a[2] = int(offF[FA_WS]); a[3] = int(offF[FA_VM]);
     run(FNK_vrow,H);
+
+    // the cells of the time step of the cut-off mode
+    if(nrate>0)
+    {
+    const int nx = H0->knox, ny = H0->knoy, o = int(offF[FA_TSD]);
+
+    fnk_host_par R = *H0;
+    int *b = R.a;
+    b[0] = int(offF[FA_VM]);
+    b[1] = o; b[2] = o+nx; b[3] = o+2*nx; b[4] = o+2*nx+ny; b[5] = o+2*nx+2*ny; b[6] = nrate;
+    b[7] = o+2*nx+2*ny+nrate; b[8] = b[7]+2; b[9] = int(offF[FA_WL]);
+    b[10] = p->j_dir==1 ? 0 : MAX(0,5-p->origin_i);
+    R.g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
+    R.svw[0] = rlq0; R.svw[1] = rdlq;
+
+    R.sv = 1; R.n = 1;
+    run(FNK_rate,R);
+
+    R.sv = 2; R.n = nx;
+    run(FNK_rate,R);
+    }
+}
+
+// the tables of fnk_rate: the symbols of the horizontal Laplacian at the cut-off mode, the discrete operator
+void fnpf_device::rate_ini(lexer *p)
+{
+    if(nrate<=0)
+    return;
+
+    const long nx = H0->knox, ny = H0->knoy;
+    std::vector<double> t;
+    fnpf_timestep::dtn_table(p,&t,rlq0,rdlq);
+
+    for(int i=0; i<nx; ++i)
+    {
+    set(FA_TSD,i,fnpf_timestep::symbol_x(p,i));
+    set(FA_TSD,nx+i,PI/p->DXN[i+p->marge]);
+    }
+
+    const bool ydir = (p->j_dir==1 && p->knoy>1);
+
+    for(int j=0; j<ny; ++j)
+    {
+    set(FA_TSD,2*nx+j,fnpf_timestep::symbol_y(p,j));
+    set(FA_TSD,2*nx+ny+j,ydir ? PI/p->DYN[j+p->marge] : 0.0);
+    }
+
+    for(int n=0; n<nrate; ++n)
+    set(FA_TSD,2*nx+2*ny+n,t[n]);
+
+    for(int i=0; i<nx; ++i)
+    set(FA_TSD,2*nx+2*ny+nrate+2+i,-1.0);
+}
+
+bool fnpf_device::step_cells(lexer *p, std::vector<double> &cl)
+{
+    if(nrate<=0)
+    return false;
+
+    const long nx = H0->knox, ny = H0->knoy;
+    cl.clear();
+
+    for(int i=0; i<nx; ++i)
+    {
+        const int j = int(val(FA_TSD,2*nx+2*ny+nrate+2+i));
+
+        if(j<0)
+        continue;
+
+        cl.push_back(double(i));
+        cl.push_back(double(j));
+        cl.push_back(val(FA_WL,IJ));
+    }
+
+    return !cl.empty();
 }
 
 // fnpf_timestep::start: the largest surface velocities (in a 2D run without the first five columns), the viscosity
@@ -3195,7 +3398,7 @@ void fnpf_device::surface_vel(lexer *p, int s, fdm_fnpf *c, const signed char *m
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
-    a[11] = -1;
+    a[11] = inflow ? int(offF[FA_UIN]) : -1;
     run(FNK_vels,H);
     sync();
 
@@ -3230,7 +3433,7 @@ void fnpf_device::psi_data(lexer *p, int s, slice &D, const double *v, const sig
     a[0] = l0(RMG_DX,FA_X); a[1] = int(offF[s==0 ? FA_F0 : (s==1 ? FA_F1 : FA_F2)]); a[2] = int(offF[FA_CS]); a[3] = int(offF[FA_FZ]);
     a[4] = int(offF[FA_US]); a[5] = int(offF[FA_VS]); a[6] = int(offF[FA_WS]);
     a[7] = int(offF[FA_TX]); a[8] = int(offF[FA_TY]); a[9] = int(offB[FB_WALL]); a[10] = int(offF[FA_ZT]);
-    a[11] = -1;
+    a[11] = inflow ? int(offF[FA_UIN]) : -1;
     run(FNK_vels,H);
 
     // the last launch that reads the table is done (the solves since)
@@ -3360,7 +3563,7 @@ bool fnpf_device::psi_solve(lexer *p, fdm_fnpf *c, double *f, const slice &D, co
     a[0] = l0(RMG_DX,FA_X); a[1] = l0(RMG_DB,FA_R); a[2] = int(offF[FA_PD]); a[3] = int(offF[FA_BG]); a[4] = int(offF[FA_CS]);
     a[5] = l0(RMG_MC,FA_MC); a[6] = l0(RMG_MCL,FA_MC); a[7] = l0(RMG_ML,FA_ML); a[8] = l0(RMG_MLL,FA_ML);
     a[9] = int(offF[FA_TX]); a[10] = int(offF[FA_TY]); a[11] = int(offB[FB_WALL]); a[12] = int(offF[FA_ZK]);
-    a[13] = -1; a[14] = -1; a[15] = -1;
+    a[13] = inflow ? -2 : -1; a[14] = -1; a[15] = -1; a[16] = -1;
     run(FNK_rhs,H);
 
     if(!sync())

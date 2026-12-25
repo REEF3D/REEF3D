@@ -8,14 +8,20 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 * `coral_hydro_db.h/.cpp`: hydrodynamic database (C, A(w), B(w), A_inf, X(w, beta), mean drift D(w, beta), reference points, volume): CORAL text format (read/write), WAMIT reader (.1, .3, .hst, .12d: the difference-frequency QTF for pairs of headings and its diagonal, the mean drift); the QTF T(w1, w2, beta1, beta2); the excitation and the QTFs interpolated in frequency and heading with the incident wave's phase at each body's reference point taken out and put back (bodies away from the origin, farms); headings around the full circle interpolated periodically; `placed`: a database turned about z and moved (one hull's database for many boats, `hydro ... file <db> at <x y z> rotz <deg>`); forward speed (a ship's database from coral_panel_rankine: encounter frequencies, `speed`, `damping_inf` B_inf, `restoring_speed` C_speed; `omega0(we, beta)` the wave's own frequency, the reference phase with its wave number; headings of a sector taken to its nearer end)
 * `coral_radiation.h/.cpp`: retardation function K(t) (exact for B piecewise linear), A_inf from Ogilvie's relation, state-space realization of K (eigensystem realization, diagonal form, exact step for a linear velocity); with forward speed K from B - B_inf and Ogilvie's A_inf with the C_speed/w^2 part; `ogilvie_fit`: A_inf and C_speed together by least squares over tau = U w/g > tau_min
 * `coral_fluid_excitation.h/.cpp`: the excitation of a database's bodies from a wave field known at points (the resolved fluid sampled at the bodies, one-way): X(w, beta) expanded in the heading harmonics |n| <= 2 and driven by five channels at the body (elevation, horizontal velocity, the velocity gradients u_x - v_y and u_y + v_x from a stencil), so no wave direction is needed (standing and short-crested waves); or one heading with the elevation alone. Impulse-response kernels, not causal: the force follows the fluid by a lag of tau_c + dt (`hydro ... excitation fluid`). With `slow_drift newman` also the slowly varying drift from the same channels: the database's mean drift D(w, beta) split as r(w) times D/r, two filtered signals and their Hilbert transforms, Re(Z+ conj Z-) (Newman's approximation, exact mean drift, no sum-frequency part; `drift_tau` cuts the drift kernels); a forward-speed database: the channels at the points moving with the ship at its speed along `course` (the encounter frequency of the database), turned into the ship's frame; one heading: the elevation alone, X at it; several headings (`seakeeping ... encounter ... headings`, any sector between head and beam seas on both sides): the channel coefficients fitted in least squares over the headings with each channel's transfer at the wave's own frequency w0(we, beta) (short-crested seas at speed)
+* `coral_hull_flow.h/.cpp`: long waves on a moored ship (`hull_flow`): the primary wave of a passing ship, harbour oscillations, infragravity waves, currents, strip by strip along the hull from the undisturbed water (the resolved fluid without the ship in it, passing ships, waves); see "Moored ships" below
+* `coral_passing_ship.h/.cpp`: the flow of ships passing at constant speed without a fluid grid (`passing_ship`): slender-body theory in water of finite depth, subcritical, with quays as mirror images (`flow_wall`)
+* `coral_ship_sections.h/.cpp`: section areas, breadths and centroids of a hull along its length, from a mesh or from length, beam, draft and block coefficient
 * `coral_float_point.h/.cpp`: a point riding on the water surface at fixed x, y (a cleat on a floating pontoon) for the moving end of a spring: the elevation from the sampled fluid or CORAL's waves, as late as the bodies with `excitation fluid`, exactly or followed like a critically damped oscillator (`float [follow <T>]`)
 * `coral_hydro_load.h/.cpp`: Cummins equation for the database bodies: buoyancy, hydrostatics, excitation (from the wave components or, `excitation fluid`, from the sampled fluid), radiation (convolution or state-space), linear and quadratic damping, mean and slowly varying drift (`slow_drift`: Newman's approximation, the full QTF, the QTF with the database's mean drift on its diagonal), wave drift damping by Aranha's formula (`drift_damping`); forward speed: the frame moves with the ship (the components arrive at w - k U cos beta), -B_inf xi' - C_speed xi, A_inf fitted to the database, C_speed fitted with it over tau = U w/g > 0.5 (`fit_restoring <tau_min>` changes the limit, `fit_restoring 0` keeps the database's C_speed; the model's A(w) then within 1 - 8 % of the database's instead of 8 - 45 %; KCS and Wigley time-domain motions within 3 % of the frequency domain, validation/14_kcs_time_domain), the added resistance as the mean (or Newman's) drift (`seakeeping ... drift far|near|uniform` chooses which, coral/panel/README.md)
 * `coral_morison.h/.cpp`: Morison members on rigid bodies (strip theory, relative velocity, current, added mass of the member)
+* `coral_hull_calm.h/.cpp`: the calm-water loads of a hull that travels (`hull_calm`), in the horizontal axes of the body: resistance from a table U R (e.g. of `resistance ... save` and a friction line), cross-flow drag along the hull with sway and yaw, the Munk moment or the side force of the hull as a slender wing (`side`), wind drag (`windage`); for ships and sailing boats without a resolved fluid
 * `coral_body_drag.h/.cpp`: quadratic (viscous) damping of a body (`drag`): diagonal coefficients, or rho Cd A / 2 along an axis (the drag a potential-flow solver such as FNPF leaves out)
 * `coral_roll_damping.h/.cpp`: viscous roll damping of a ship (`roll_damping`), the part a potential-flow database leaves out: M = -(B1 p + B2 |p| p) about the body's x axis, the coefficients given or from Ikeda's component method (friction, eddy, lift, bilge keels; see "Roll damping" below); in strips with their own velocities on a flexible hull (the modes' torsion)
 * `coral_hull_slam.h/.cpp`: slamming of a ship's sections by the momentum theory (`hull_slam`; below)
 * `coral_fk_load.h/.cpp`: body-nonlinear Froude-Krylov and hydrostatic loads (`fk`): the undisturbed waves' and the hydrostatic pressure integrated over the instantaneous wetted surface of a triangulated hull, beside the linear radiation and diffraction of a database (see "Body-nonlinear Froude-Krylov" below)
 * `coral_fluid_load.h/.cpp`: loads of a resolved fluid (REEF3D, `fluid_body`) on rigid bodies: force and moment per body sampled at the fluid time levels, a polynomial in time through the last samples (a provisional sample of the next fluid stage turns the extrapolation into an interpolation, the predictor), the instantaneous added mass implicit on the accelerations of the current state; the artificial added mass with compensation for a fluid without its own (NHFLOW); one-way: the load acts at a point of the body (the REEF3D CoG, `set_attachment`) without added mass
+* `coral_sheet_flow.h/.cpp`: linear potential flow under a thin sheet on the still water surface: the operator S from the surface potential of the facets to their vertical velocity (|k| tanh |k|h; doublet panels in closed form, images of the bed; 3D and 2D); its inverse is the added mass at infinite frequency (strip rho pi a^2/2, disc 4/3 rho a^3)
+* `coral_sheet_fluid.h/.cpp`: the water under shells that float on it (`fluid_sheet`; floating solar, mats, very large floating structures): with FNPF coupled two ways and strongly, else hydrostatic pressure and added mass. The interface pressure acts on the fluid with the weights of CORAL's generalized-alpha scheme and the added mass is implicit in CORAL's equations of motion; the fluid step is repeated until water and shell are at the same height. No growth for structural masses from 0 to 100 times the added mass, any stiffness (mode analysis; unit test `coral_sheet_test`: 1e-3 .. 10 times the added mass, D over eight decades, at most 2.7 passes per step on average)
 * `coral_member_morison.h/.cpp`: Morison loads distributed along flexible members (frame nodes or superelement nodes through `point_set`), relative motion, current, buoyancy of the submerged strips, wet part of the strip cut by the surface; the slender-body models for steep waves and ringing (`model`: the particle acceleration, the axial divergence, Rainey's point force at the surface, Kristiansen and Faltinsen's scattering force at z = 0), the gradients of a sampled fluid from a stencil of points around each strip and waterline point
 * `coral_member_slam.h/.cpp`: slamming of breaking waves on a flexible member (`slam`): the line force rho R V^2 Cs(V t/R) over the curling part of the crest (lambda eta_b below the crest eta_b), Cs of Wienke and Oumeraci, Goda / von Karman, Campbell and Weynberg (DNV) or a custom fitted coefficient; one impact per crest, triggered by the resolved fluid's breaking flag at the member, the kinematic criterion |u_h|/c or given times; impact velocity from the crest velocity
 * `coral_sampled_kinematics.h/.cpp`: wave kinematics sampled by a resolved fluid (`fluid_kinematics`): the loads that use it (Morison on bodies and members, dynamic mooring lines) name their points (`load::kinematics_points`: strip centres, line nodes), the fluid fills velocity and elevation (and its breaking flag) at these points once per fluid time level, CORAL interpolates in time (Lagrange through the last 2 or 3 levels; the acceleration is the time derivative of the same polynomial); points outside the fluid domain and the times before the first sample use the `wave_field` of the input; the points collected with the time of the sample (points moving in time); a point that has just entered the fluid domain interpolates over its levels inside only
@@ -24,6 +30,7 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 
 ## Planned
 
+* moored ships: current coefficients (OCIMF), the ship's own disturbance in heave and surge by frequency
 * `excitation fluid`: the bodies acting back on the fluid (a surface pressure patch per body, or a porous drag zone); the drift damping and a QTF beyond Newman's approximation from the sampled field
 * full difference- and sum-frequency QTFs (the mean drift and Newman's approximation are in `hydro_db` and `hydro_load`)
 * MacCamy–Fuchs correction, marine growth
@@ -35,6 +42,36 @@ Engineering hydrodynamic loads (no resolved fluid needed).
 ## May include from
 
 `core`
+
+## Moored ships (`hull_flow`, `passing_ship`)
+
+```
+hydro h panel <hull> ... quay <y> frequencies 0.05 0.74 10 depth <h> bodies ship no_excitation memory 120 0.1 taper     (added mass, damping, hydrostatics)
+passing_ship <name> length <L> beam <B> draft <T> cb <Cb> from <x> <y> heading <deg> speed <V> depth <h>     (or: fluid_kinematics)
+flow_wall <x> <y> normal <nx> <ny>
+hull_flow <name> body ship mesh <hull> hydro h [Cd <c>] [Cf <c>]
+hawser <name> a ship <chock> b ground <bollard> curve <file> relative MBL <T> pretension <T> brake <T>
+fender <name> at <x y z> direction <n> height <H> ship ship cone <R> loss <l> friction <mu>
+```
+
+The loads (formulas in `coral_hull_flow.h`): the undisturbed pressure on the sections, plus the ship's own disturbance as the
+radiation force of the ship moving against the water (relative motion), with the added mass at the lowest frequency of the
+database and, for a database of five frequencies or more, its damping (memory). Needs waves long against the beam;
+everything is linear in the wave but the drag. Roll is the weakest (constant A42: 25 - 30 % low, 25 - 40 deg early from
+1.5 L down). The surge and heave disturbance is not frequency dependent; no loads from
+the ship's position (the stations stay at the berth), no wind.
+
+The database: give the radiation a memory of the ship's scale (`hydro ... memory 120 0.1`; the default 20 s is cut off in the
+middle of a 230 m ship's memory and its ripples drive the heave unstable). Beside a solid quay (`quay <y>`) the water in the gap
+resonates (KCS, 1.3 m off the quay in 17 m: 0.8 rad/s, added mass of both signs): end the frequencies below the resonance and
+add `taper` (K(t) (1 - t/T), damping nowhere negative, A_inf fitted).
+
+Measured (unit test `coral_berth_test`; CORAL validation 66 - 68):
+
+| check | result |
+|---|---|
+| box hull, L/B 7.5, depth/draft 1.5, against the panel solver's excitation, amplitude and phase | waves of 3 and 6 L: surge, heave, pitch, yaw, sway within 15 %, roll 30 %; sway with the memory within 9 % and 2 deg down to 1.5 L, 6 - 28 % at 1 L (without it 41 - 71 % and 32 - 41 deg) |
+| passing ship in deep water against Wang's (1975) integrals over the whole passage | surge and sway within 0.3 % of the peaks |
 
 ## Generalized (flexible) modes
 
@@ -140,7 +177,14 @@ rate of change of the added mass as it enters the water,
     f = d a33/dh V^2  for V > 0,   a33 = rho pi/2 c(p h)^2,   h = eta - z_keel,   V = D eta/Dt - w_section,
 
 c the half breadth at the height above the keel (the widest so far), p the pile-up factor (1: von Karman; `wagner`:
-pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The term a33 dV/dt is the database's; wall-sided
+pi/2). A wedge of deadrise beta: f = rho pi p^2 h V^2/tan^2 beta. The database holds the added mass times dV/dt for the
+section at its draught h0 in still water; what the immersed flare adds to it relieves the section when the entry slows down:
+
+    f = max(0, d a33/dh V^2 + min(0, (m(h) - m(h0)) dV/dt)),   m(h) = C rho pi/2 c(h)^2,
+
+C the coefficient of the Lewis form with the breadth, depth and area of the immersed section (0.75 - 0.8 for the bow of a
+cargo ship). The force stays between 0 and that without the term. It needs a database with the added mass at the draught
+(`hydro ...`) beside it; no keyword. Wall-sided
 sections at their draught get no force; a flat bottom (an impulse in this theory) none either. The force acts upward
 at the keel point of the section, and with modes on the modal coordinates, Q_j = sum f dx u_jz: the excitation of
 whipping. The bending moment: `modal ... moment <name> <x> <EI>` (the modes' EI times curvature).
@@ -154,7 +198,9 @@ Measured (unit tests `test_fk_modes`, `test_hull_slam`; fnpf-coral validation/19
 | the modes' force in waves of 1 and 2 mm: without `linear_fk`; with it | 16.66, 33.33 N (linear); 0.0035, 0.0142 N (second order) |
 | sections of a V-bottomed prism: keel, half breadth z/tan(beta) | 1e-16 |
 | wedge entering still water at 2 m/s, keel 0.2 m deep, against rho pi p^2 h V^2 L/tan^2 beta (p = 1 and pi/2) | 2e-16; none leaving or with the chine wet |
-| head waves at 3 m/s: V against the rate of h following the ship | 3e-6 m/s |
+| head waves at 3 m/s: V against the rate of h following the ship; its rate dV/dt | 3e-6 m/s; 8e-4 of the largest |
+| added mass of half ellipses against rho pi/2 b^2 | 5e-8 |
+| bow sections of a 110 m cargo ship, five slams of a storm (5 - 9 m/s), against 2D REEF3D CFD (validation/86): peak of the slam force with the database's added mass; rms error over the peak | 0.95 - 1.15 of CFD, 0.24; without the term 1.09 - 1.32 and up to 0.36 s late, 0.38; with `wagner` more than 3 |
 | flexible Wigley III, Fn 0.3, w0 4.0: a = 2 mm, `fk` on the mode against the linear run (heave, pitch, mode) | 0.2, 0.1, 0.4 % |
 | a = 0.02 m: sagging moment; second harmonic of the mode (2 w_e near its wet frequency) | 1.56 of the linear one; 39 % of the first |
 | a = 0.04 m (the bow leaves the water): slamming force; the mode's vibration above 3 w_e with and without it | 62 N per impact (weight 763 N); rms 5.1 against 2.3 N m per metre |
@@ -197,3 +243,32 @@ Measured (unit test `test_fk_load`; fnpf-coral validation/17_kcs_nonlinear_fk):
 Cost: 49 536 triangles (the KCS STL), one wave component: 27 ms per step (6000 steps in 165 s); it grows with the number
 of triangles times the number of wave components. Limits: the incident wave only (the diffracted and radiated waves do
 not change the wetted surface); linear waves stretched, not a nonlinear wave theory; no water on deck.
+
+## Excitation of bodies as long as the waves (`excitation fluid line`)
+
+```
+hydro <name> file <db> [at <x y z>] [rotz <deg>] bodies <b> excitation fluid line <L> <n> [<deg>] [slow_drift newman] ...
+```
+
+The five channels at one point (`harmonics 2`) hold the heading harmonics |n| <= 2 of X. That is enough for a body short against
+the waves. A bridge pontoon 53 m long in waves of 47 m has k L/2 of 3.5, its X turns with the heading far quicker, and the force
+comes out wrong by its own size, although the share of X captured *at its peak* (long waves) is printed as 0.96. `line` samples the
+elevation and the horizontal velocity at n points (odd, the reference point first) on a line of length L through the reference
+point, `deg` from the database's x axis and turned with it, and fits the 3 n channels to X(w, beta) over all headings of the
+database (damped least squares, 1 % of the largest singular value). No wave direction is needed, and the waves may change along the
+body: the pontoon lies partly in the lee of a headland. The database needs headings that resolve the lobes of X (10 degrees
+for the pontoon), and the points should lie within half of the shortest wave that matters.
+
+Measured, pontoon 53 m x 14.9 m x 5 m, JONSWAP Hs 2.1 m, Tp 5.5 s, cos^8 spreading; the pontoon turned by 30 degrees; rms error
+of the force over its rms, along fixed axes, against the same wave components through the database:
+
+| mean direction | channels | Fx | Fy | Fz | Mx | My | Mz |
+|---|---|---|---|---|---|---|---|
+| 25 deg off the long axis | `harmonics 2` | 1.48 | 0.86 | 0.31 | 0.32 | 0.35 | 0.39 |
+| | `line 48 5` | 0.17 | 0.07 | 0.03 | 0.04 | 0.04 | 0.11 |
+| | `line 48 7` | 0.07 | 0.04 | 0.03 | 0.04 | 0.04 | 0.05 |
+| | `line 50 9` | 0.04 | 0.03 | 0.03 | 0.02 | 0.02 | 0.03 |
+| 30 deg to its other side | `harmonics 2` | 0.63 | 1.16 | 0.21 | 0.40 | 0.44 | 0.36 |
+| | `line 48 7` | 0.04 | 0.05 | 0.01 | 0.02 | 0.02 | 0.06 |
+
+Unit test: `test_fluid_excitation_line` in `coral_hydro_test`. Not with a forward-speed database.

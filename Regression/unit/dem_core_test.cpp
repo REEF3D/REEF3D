@@ -371,7 +371,7 @@ static void test_shapes()
         const dem_shape &S = c.shapes[ellipsoid(c,a,b,d)];
         double V = 4.0/3.0*PI*a*b*d;
         double Ix = V*(b*b+d*d)/5.0, Iz = V*(a*a+b*b)/5.0;
-        check(std::fabs(S.volume/V-1.0)<0.01 && std::fabs(S.inertia_unit(0)/Ix-1.0)<0.02 && std::fabs(S.inertia_unit(2)/Iz-1.0)<0.02,
+        check(std::fabs(S.volume/V-1.0)<1.0e-12 && std::fabs(S.inertia_unit(0)/Ix-1.0)<1.0e-12 && std::fabs(S.inertia_unit(2)/Iz-1.0)<1.0e-12,
               "ellipsoid: V/V_exact = "+str(S.volume/V)+", I/I_exact = "+str(S.inertia_unit(0)/Ix)+", "+str(S.inertia_unit(2)/Iz));
         double s1=S.sdf(dem_vec(a,0.0,0.0)), s2=S.sdf(dem_vec(0.0,0.0,d)), s0=S.sdf(dem_vec::Zero());
         dem_vec g = S.sdf_grad(dem_vec(0.0,0.0,1.2*d));

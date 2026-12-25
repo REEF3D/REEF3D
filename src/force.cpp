@@ -27,7 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"amr_grid_lookup.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -165,7 +165,7 @@ void force::rod_force(lexer *p)
     Fxr=Fyr=Fzr=0.0;
     nroot=0;
     
-    const rodtree_coupling *rc = rodtree_coupling::active();
+    const coral_rodtree_link *rc = coral_rodtree_link::active();
     
     if(p->Z20==0 || rc==nullptr)
     return;
@@ -199,7 +199,5 @@ void force::start(lexer *p, fdm *a, ghostcell *pgc)
         
         print_force(p,a,pgc);
         }
-    
-    pgc->start4(p,a->press,gcval_press);
 } 
 

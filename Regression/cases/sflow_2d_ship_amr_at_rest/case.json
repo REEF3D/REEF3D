@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_ship_volume_amr",
+ "files": [
+  "floating.stl"
+ ],
+ "ctrl_set": {
+  "X 210": "0.0 0 0.0"
+ },
+ "steps": 100,
+ "description": "sflow_2d_ship_volume_amr with the barge at rest (X 210 0): the patches start from the equilibrium depression of their own hull (X 207 0, X 402 1), so the water stays at rest to round-off and sinkage and loads are zero.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "amr",
+  "well_balanced"
+ ],
+ "covers": [
+  "sflow_amr::ship_ini_level",
+  "sflow_amr::ship_loads"
+ ],
+ "check_atol": 1e-09,
+ "architect": "Hans Bihs"
+}

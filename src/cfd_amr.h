@@ -642,8 +642,7 @@ private:
     void body_loads(int s, double t, bool fin);
     void body_end();
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
-    // the nets (X 320, of the bodies or fixed): their forces on the fluid on every patch, G 7 0
-    sixdof *nets6 = nullptr;
+    // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();
     // flexible rod trees (Z 20, G 7 0): sampled on the finest grid that holds a point, their reaction
     // on the faces of the patches as well (rod_sample before, rod_forces after the momentum of level 0)

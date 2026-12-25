@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"6DOF_brain.h"
 #include"6DOF_brain_link.h"
 #include"output_folder.h"
+#include"sound_cfd.h"
 #include<cstdio>
 
 //  Prescribed deformation of a 6DOF body (X 195): undulatory swimming. The deformation acts on the
@@ -390,6 +391,43 @@ void sixdof_obj::brain_setup(lexer *p)
     brain_ = new sixdof_brain(p->X193_U[nb], p->X193_b[nb], p->X193_D[nb], p->X193_the[nb], f0, fish_->length(), p->W1,
                               std::max(tramp, 0.5/f0), fish_->lateral(), tp, s0, kturn, tauu, taud, nu, nd, ssd, tc, kap, cdg);
     
+    // it hears the underwater sound (W 60): an ear at its head
+    if(sound_cfd::inst!=nullptr)
+    {
+        if(ear_n_<0)
+        ear_n_ = sound_cfd::inst->add_ear();
+        brain_->set_ear(sound_cfd::inst->flee_lo(), sound_cfd::inst->flee_hi());
+        ear_place();
+    }
+    
+    // its nose (X 212 id c_th)
+    for(int n=0; n<p->X212; ++n)
+    if(p->X212_id[n]==n6DOF && p->X212_c[n]>0.0)
+    {
+        if(p->C10==0 || p->C30>0.0)
+        {
+            if(p->mpirank==0)
+            cout<<"6DOF body "<<n6DOF<<": the nose (X 212) needs the concentration (C 10) as its scent, without the oxygen (C 30)"<<endl;
+            exit(1);
+        }
+        brain_->set_nose(p->X212_c[n]);
+    }
+    
+    // a learnt goal (X 213 id l), its genes from fish_brain_<id>.dat
+    for(int n=0; n<p->X213; ++n)
+    if(p->X213_id[n]==n6DOF)
+    {
+        std::vector<double> genes;
+        std::string msg;
+        if(!sixdof_brain_net::read("fish_brain_" + std::to_string(n6DOF) + ".dat", genes, msg))
+        {
+            if(p->mpirank==0)
+            cout<<"6DOF body "<<n6DOF<<": the learnt goal (X 213): "<<msg<<endl;
+            exit(1);
+        }
+        brain_->set_net(genes, p->X213_l[n]>0.0, 1ULL + n6DOF);
+    }
+    
     // the largest frequency of the brain fixes the step of the recoil quadrature
     fish_->set_fcap(brain_->fmax());
     fish_->set_gait(gait_in_);
@@ -414,11 +452,12 @@ void sixdof_obj::brain_setup(lexer *p)
         }
         
         char hello[1024];
-        snprintf(hello,sizeof(hello),"{\"hello\":1,\"body\":%d,\"L\":%.17g,\"f0\":%.17g,\"rho\":%.17g,\"U_des\":%.17g,\"b_max\":%.17g,\"D\":%.17g,\"th_esc\":%.17g,\"t_start\":%.17g,\"twoD\":%d,\"s0\":%.17g,\"k_turn\":%.17g,\"tau_u\":%.17g,\"tau_d\":%.17g,\"n_u\":%.17g,\"n_d\":%.17g,\"s_sd\":%.17g,\"tau_c\":%.17g,\"kappa\":%.17g,\"C_d\":%.17g}",
+        snprintf(hello,sizeof(hello),"{\"hello\":1,\"body\":%d,\"L\":%.17g,\"f0\":%.17g,\"rho\":%.17g,\"U_des\":%.17g,\"b_max\":%.17g,\"D\":%.17g,\"th_esc\":%.17g,\"t_start\":%.17g,\"twoD\":%d,\"s0\":%.17g,\"k_turn\":%.17g,\"tau_u\":%.17g,\"tau_d\":%.17g,\"n_u\":%.17g,\"n_d\":%.17g,\"s_sd\":%.17g,\"tau_c\":%.17g,\"kappa\":%.17g,\"C_d\":%.17g,\"c_th\":%.17g,\"flee_lo\":%.17g,\"flee_hi\":%.17g}",
                  n6DOF, fish_->length(), f0, p->W1, p->X193_U[nb], p->X193_b[nb], p->X193_D[nb], p->X193_the[nb], std::max(tramp, 0.5/f0), fish_->lateral()==2 ? 1 : 0,
                  brain_->stride_prior(), brain_->turn_rate(), brain_->speed_time_up(), brain_->speed_time_down(),
                  brain_->speed_beats_up(), brain_->speed_beats_down(), brain_->stride_spread(),
-                 brain_->coast_prior(), brain_->probe_factor(), brain_->glide_drag());
+                 brain_->coast_prior(), brain_->probe_factor(), brain_->glide_drag(), brain_->nose_level(),
+                 brain_->has_ear() ? sound_cfd::inst->flee_lo() : 0.0, brain_->has_ear() ? sound_cfd::inst->flee_hi() : 0.0);
         
         if(!brain_link_->exchange(hello, in, 60.0))
         {
@@ -440,6 +479,12 @@ void sixdof_obj::brain_setup(lexer *p)
         cout<<"; coasting time "<<brain_->coast_prior()<<" s (X 204)";
         if(brain_->glide_drag()>0.0)
         cout<<"; the glide by the drag law, C_d "<<brain_->glide_drag()<<" (X 209)";
+        if(brain_->has_net())
+        cout<<"; a learnt goal, fish_brain_"<<n6DOF<<".dat (X 213)"<<(brain_->net().learns() ? ", learning on" : "");
+        if(brain_->has_nose())
+        cout<<"; it smells above "<<brain_->nose_level()<<" (X 212)";
+        if(brain_->has_ear())
+        cout<<"; it hears (W 60), flees above "<<sound_cfd::inst->flee_lo()<<" m/s2 below 20 Hz"<<(sound_cfd::inst->flee_hi()>0.0 ? " or " + std::to_string(sound_cfd::inst->flee_hi()) + " in 20-380 Hz" : std::string());
         cout<<endl;
         
         char str[1000];
@@ -448,10 +493,20 @@ void sixdof_obj::brain_setup(lexer *p)
         output_folder_of(str);
         if(reefckpt_open(printbrain,str,p->I45))
         printbrain<<"time \t target_x \t target_y \t target_z \t dist [m] \t bearing [deg] \t U [m/s] \t f [Hz] \t a \t b"
-                  <<" \t dp_head/q \t p_head/q \t d_vision/L \t mode (0 target, 1 avoid, 2 escape, 3 at target, 4 external, 5 glide, 6 brake)"
+                  <<" \t dp_head/q \t p_head/q \t d_vision/L \t mode (0 target, 1 avoid, 2 escape, 3 at target, 4 external, 5 glide, 6 brake"
+                  <<(brain_->has_ear() ? ", 7 flight from a sound" : "")<<(brain_->has_nose() ? ", 8 up the scent, 9 casting for it" : "")<<(brain_->has_net() ? ", 10 a learnt goal" : "")<<")"
                   <<" \t stride [L] \t current_x \t current_y \t current_z [m/s] \t U_water [m/s]"
-                  <<" \t U_probe [m/s] (the head probes, B1; 0: none) \t slip"<<endl;
+                  <<" \t U_probe [m/s] (the head probes, B1; 0: none) \t slip"
+                  <<(brain_->has_ear() ? " \t a_20 \t a_380 [m/s2] (the ear: the largest particle acceleration below 20 Hz and in 20-380 Hz)" : "")
+                  <<(brain_->has_nose() ? " \t c+ \t c- (the nostrils, + on the side of the lateral axis)" : "")<<endl;
     }
+}
+
+void sixdof_obj::ear_place()
+{
+    // the ear: 0.15 L behind the snout, on the axis of the body
+    const Eigen::Vector3d x = c_ + (fish_->xhead() - 0.15*fish_->length())*R_.col(0);
+    sound_cfd::inst->move_ear(ear_n_, x(0), x(1), x(2));
 }
 
 bool sixdof_obj::brain_due(lexer *p) const
@@ -470,6 +525,8 @@ void sixdof_obj::brain_update(lexer *p, ghostcell *pgc, const std::vector<double
     const Eigen::Vector3d ax = R_.col(0), lat = R_.col(la);
     const Eigen::Vector3d U(p->ufbi, p->vfbi, p->wfbi);
     brain_->sense(p->dt, ax, lat, c_, U, pr, ll_s_, ll_side_, ua);
+    if(ear_n_>=0)
+    ear_place();
     
     const double tn = p->simtime + p->dt;
     
@@ -483,6 +540,13 @@ void sixdof_obj::brain_update(lexer *p, ghostcell *pgc, const std::vector<double
     return;
     
     fish_->set_time(tn);
+    
+    // what the ear heard since the last decision
+    if(ear_n_>=0)
+    {
+        const sound_ear::heard h = sound_cfd::inst->ear(ear_n_).take();
+        brain_->hear(h.lo, h.hi, Eigen::Vector3d(h.dir[0],h.dir[1],h.dir[2]));
+    }
     
     if(!esc)
     d = brain_->decide(tn, fish_->frequency(), fish_->amp_factor(), fish_->bias(), vis);
@@ -519,6 +583,17 @@ void sixdof_obj::brain_update(lexer *p, ghostcell *pgc, const std::vector<double
             vec("ray_angles",sixdof_brain::rays().data(),sixdof_brain::rays().size());
             vec("ll_p",q.llp.data(),q.llp.size());
             vec("ll_ua",q.llua.data(),q.llua.size());
+            if(brain_->has_nose())
+            {
+                num("c_p",q.cp);
+                num("c_m",q.cm);
+            }
+            if(brain_->has_ear())
+            {
+                num("a_lo",q.hlo);
+                num("a_hi",q.hhi);
+                vec("sound_dir",q.hdir.data(),3);
+            }
             vec("ll_s",brain_->ll_s().data(),brain_->ll_s().size());
             std::vector<double> sd(brain_->ll_side().begin(), brain_->ll_side().end());
             vec("ll_side",sd.data(),sd.size());
@@ -588,6 +663,11 @@ void sixdof_obj::brain_update(lexer *p, ghostcell *pgc, const std::vector<double
         const sixdof_brain::record &r = brain_->last();
         printbrain<<r.t<<" \t "<<r.tx<<" \t "<<r.ty<<" \t "<<r.tz<<" \t "<<r.dist<<" \t "<<r.psi*(180.0/PI)<<" \t "<<r.U
                   <<" \t "<<r.Ff<<" \t "<<r.Fa<<" \t "<<r.Fb<<" \t "<<r.dpl<<" \t "<<r.phd<<" \t "<<r.dvis<<" \t "<<r.mode
-                  <<" \t "<<r.s<<" \t "<<r.cx<<" \t "<<r.cy<<" \t "<<r.cz<<" \t "<<r.Uw<<" \t "<<r.wa<<" \t "<<r.slip<<endl;
+                  <<" \t "<<r.s<<" \t "<<r.cx<<" \t "<<r.cy<<" \t "<<r.cz<<" \t "<<r.Uw<<" \t "<<r.wa<<" \t "<<r.slip;
+        if(brain_->has_ear())
+        printbrain<<" \t "<<r.hlo<<" \t "<<r.hhi;
+        if(brain_->has_nose())
+        printbrain<<" \t "<<r.cp<<" \t "<<r.cm;
+        printbrain<<endl;
     }
 }

@@ -136,6 +136,12 @@ in brackets):
                    S_u(sig, z) sqrt(mu_0(z)) dz, S_u = (sig cosh(kz)/
                    sinh(kd))^2 E, mu_0 = int S_u dsig, Simpson with 20
                    intervals                                         -> D
+  sea ice          (A 380, ice floes; concentration c, thickness h of the
+                   cell) c 2 k_i c_g, k_i = 0.1274/h (sig sqrt(h/g))^4.5
+                   (Rogers et al. 2021, Yu et al. 2022), floes of
+                   diameter D below the cell size (1 - exp(-2 k_i D))/D
+                   for 2 k_i, the waves at their front; the wind input
+                   and the whitecapping times 1 - c                  -> D
   triads           LTA of Eldeberky (1996), as the original SWAN LTA
                    (SWLTA): alpha_EB 0.05, sum frequencies below 2.5
                    sig_01, Madsen and Sorensen (1993) interaction
@@ -192,7 +198,10 @@ struct seastate_source_param
     int vegetation = 0;                  // 1 Dalrymple / Suzuki et al. (2011), 2 per frequency, Jacobsen et al. (2019)
     double vh = 0.0, vd = 0.0, vn = 0.0, vcd = 1.0;     // height [m], stem diameter [m], stems per m^2, drag coefficient
 
-    bool any() const {return wind || komen || dia || breaking || friction || triads || vegetation>0;}
+    bool ice = false;                    // ice floes (A 380): dissipation under the ice, wind input and whitecapping on the open water
+    double icec = 0.0, iceh = 0.0, iced = 0.0;  // concentration, thickness [m] and floe diameter [m] of the cell (0: floes larger than the cell)
+
+    bool any() const {return wind || komen || dia || breaking || friction || triads || vegetation>0 || ice;}
 };
 
 class seastate_source
@@ -207,6 +216,11 @@ public:
 
     // vegetation field (A 756 1): stems per m^2 of the cell before compute
     void set_vegetation(double nv) {prm.vn = nv;}
+
+    // ice floes (A 380): concentration, thickness and floe diameter of the cell before compute
+    void set_ice(double c, double h, double D) {prm.icec = c; prm.iceh = h; prm.iced = D;}
+    // energy attenuation of the ice per wave path [1/m]: 2 k_i, for floes of diameter D (1 - exp(-2 k_i D))/D
+    static double ice_rate(double sig, double h, double D);
 
     // the parameters of another source object of the same grid (Phase 12: the copies kept for the threads)
     void sync_param(const seastate_source &o) {prm = o.prm;}
@@ -282,6 +296,8 @@ public:
     // (ecWAM); lag_tauw(), lag_tauwdir(), lag_ustar(): the state after compute() for the next time step (0 without wind)
     bool lags() const {return prm.st4 && prm.wind;}
     void lag(double tw, double twd, double us) {if(prm.st4) st4s.lag(tw,twd,us);}
+    // 0109: the start of the fixed point of ST4 in the next compute() (seastate_st4::warm)
+    void warm(double tw, double twd) {if(prm.st4) st4s.warm(tw,twd);}
     double lag_tauw() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.tauw : 0.0;}
     double lag_tauwdir() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.tauwdir : 0.0;}
     double lag_ustar() const {return (prm.st4 && prm.wind && prm.U10>0.0 && !st4s.calmed) ? st4s.ust : 0.0;}
@@ -301,6 +317,7 @@ private:
     const float *xS = nullptr, *xL = nullptr;
     int mp_l0 = 0, mp_l1 = -1, mp_m0 = 0, mp_m1 = -1;   // A 769 2: the centres of the last dia()
     std::vector<double> rsg;            // 1/(2 pi sig)
+    std::vector<double> icP, icD;       // ice with ST4 and no wind: the whitecapping of the open water
     std::vector<double> nmaxk;          // prm.flmax: N_max per frequency (as seastate_st4)
     mutable std::vector<int> mpW;       // A 769 2: the bin direction of each padded direction, -1 none
     mutable std::vector<double> mpR, mpG, mpL, mpA;   // A 769 2: padded rows of the ratios, gains and loss rates; rates

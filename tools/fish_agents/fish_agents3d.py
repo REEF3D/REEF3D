@@ -43,7 +43,9 @@
 #    "flow": {..., "ramp": [[t, s], ...], "inside": 0.6}   (optional: the flow scaled by s(t), linear in t, and by
 #         "inside" within the nets: the current damped by the net and the fish, 20 % by a bare net, up to 50 % in a
 #         stocked cage, Hvas et al. 2021; 40 cm/s inside against 70 cm/s outside, Johansson et al. 2014)
-#    "physiology": {"W": 2500, "T": 12} or {"ucrit": 1.0}, and the constants of tools/fish_physiology/physiology.py
+#    "physiology": {"W": 2500, "T": 12} or {"ucrit": 1.0}, and the constants of tools/fish_physiology/physiology.py;
+#         with W and T the maximum metabolic rate MMR, and so the oxygen the fish take, by their size and temperature
+#         ("mmr_model": "size", the default; "gs" Groettum & Sigholt 1998; "fixed" 520, before patch 0057; or "MMR")
 #         (optional): the oxygen debt and the fatigue of each fish from its speed through the water; an exhausted fish
 #         swims no faster than its aerobic limit until it has recovered
 #    "stages": {"U_pref": [0.30, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": 0, "delta": 0.05,
@@ -93,6 +95,14 @@
 #         to half its width) as far as its net lets it, the more the more hypoxic it is (within "tau", 60 s);
 #         the tracks get the oxygen at each fish (O2), welfare_metrics() the time below 60 and 50 %.
 #         The school does not slow: its circling speed in a cage is set by the turns (0.25-0.27 m/s whatever U)
+#    "sound": {"pile": [x, y, z], "t0": 60, "dt": 1.5, "n": 400, "r1": 16, "SEL1": 177, "peak1": 208, "a_lo1": 0.0015, "a_hi1": 9,
+#         "N": 15, "N_lo": 20, "flee_lo": 0.01, "flee_hi": 0}   (optional): the blows of a pile driver, one every dt s: the
+#         sound exposure level [dB re 1 uPa2 s] and the peak [dB re 1 uPa] of one blow at the range r1 and the largest particle
+#         acceleration there [m/s2] below 20 Hz and in 20-380 Hz (from the underwater sound of REEF3D, W 60:
+#         REEF3D_sound_probes.dat), falling by N log10(r/r1) dB (N_lo: the infrasound). The fish hear it (the ear of 6DOF_brain): they
+#         flee from the infrasound above flee_lo (or from the audible band above flee_hi, 0: not); sound_metrics(): the
+#         cumulative exposure of each fish against the guidelines for fish with a swim bladder that is not used for
+#         hearing (Popper et al. 2014: 186 dB hearing loss for a time, 203 injury that heals, 210 mortal injury), the share that fled
 #    with "physiology" the cost of swimming is that of the gait: the demand at the speed the gait would hold,
 #         s f a L (no faster than the fish can swim), and SMR with the tail still (a glide, a brake)
 # Output: the tracks (t id x y z heading_deg U f a b mode) every out_dt, with "physiology" also (stage F MO2 U_crit
@@ -290,6 +300,27 @@ def ray_lengths3(px, py, pz, dx, dy, box, walls, circles):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+def sound_at(sn, x, y, z):
+    """one blow at a point: SEL, peak [dB], the particle acceleration below 20 Hz and in 20-380 Hz, the direction"""
+    d = np.array([x - sn["pile"][0], y - sn["pile"][1], z - sn["pile"][2]], float)
+    r = max(float(np.linalg.norm(d)), 1.0)
+    q = math.log10(r / sn["r1"])
+    N, Nl = sn.get("N", 15.0), sn.get("N_lo", 20.0)
+    return (sn["SEL1"] - N * q, sn["peak1"] - N * q, sn["a_lo1"] * 10.0 ** (-Nl * q / 20.0), sn["a_hi1"] * 10.0 ** (-N * q / 20.0), d / r)
+
+
+def sound_metrics(fish, sn):
+    """the cumulative sound exposure level of the fish [dB re 1 uPa2 s] and the shares above the guidelines; the fish that
+    fled at least once, and the mean time in flight"""
+    L = np.array([10.0 * math.log10(max(f.sel, 1e-30)) for f in fish])
+    out = {"SELcum_mean": float(L.mean()), "SELcum_max": float(L.max()), "peak_max": float(max(f.peak for f in fish))}
+    for lim in (186, 203, 210):
+        out["above_%d" % lim] = float((L > lim).mean())
+    out["fled"] = float(np.mean([f.flight > 0.0 for f in fish])); out["flight_s"] = float(np.mean([f.flight for f in fish]))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
 class Fish3:
     def __init__(self, i, x, y, z, h, target, body, brain, t_start):
         self.i, self.x, self.y, self.z, self.h = i, x, y, z, h
@@ -316,6 +347,7 @@ class Fish3:
         self.escape = None                    # the end of an escape from the net
         self.on_net = False; self.net_t = 0.0; self.net_n = 0
         self.Uc = 0.0
+        self.sel = 0.0; self.peak = 0.0; self.flight = 0.0; self.ear = [0.0, 0.0, np.zeros(3)]     # what it heard ("sound")
 
 
 SCHOOL = {"U": 0.15, "dir": 1, "d_sep": 0.7, "d_ali": 2.0, "d_coh": 3.0, "w_path": 1.0, "w_band": 1.0,
@@ -675,10 +707,12 @@ def run(case):
     if "physiology" in case:
         pc = dict(case["physiology"])
         uc = pc.pop("ucrit", None)
+        Wp, Tp = pc.pop("W", None), pc.pop("T", None)
+        mm = pc.pop("mmr_model", "size")
         if uc is None:
-            uc = float(phy.ucrit(pc.pop("W", 1000.0), pc.pop("T", 10.0)))
-        else:
-            pc.pop("W", None); pc.pop("T", None)
+            uc = float(phy.ucrit(1000.0 if Wp is None else Wp, 10.0 if Tp is None else Tp))
+        if "MMR" not in pc and Wp is not None and Tp is not None:   # the level of the oxygen uptake by size (patch 0057)
+            pc["MMR"] = float(phy.mmr(Wp, Tp, mm, pc.get("r_s")))
         ph = phy.Physiology(n, uc, seed=case.get("seed", 1), **pc)
         if "stages" in case and school is not None:
             stg = dict({"U_pref": [0.3, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": None, "delta": 0.05,
@@ -709,6 +743,10 @@ def run(case):
         oblk = {} if fc.get("oxygen_every") else None       # per window of "oxygen_every": (the points, the samples)
         for f in fish:
             f.Uw_prev = 0.0
+    sn = case.get("sound")
+    if sn is not None:
+        for f in fish:
+            f.pr["flee_lo"], f.pr["flee_hi"] = sn.get("flee_lo", 0.01), sn.get("flee_hi", 0.0)
     live = open(case["tracks_live"], "w") if case.get("tracks_live") else None   # the tracks as they are made
     step = 0
     while t < T - 1e-9:
@@ -838,6 +876,17 @@ def run(case):
             if stg is not None:
                 stage_step(fish, stg, ph, cur, U_pref, L)
         t += dt
+        if sn is not None:
+            # a blow within this step
+            nb = math.floor((t - sn["t0"]) / sn["dt"])
+            blow = 0 <= nb < sn["n"] and nb != math.floor((t - dt - sn["t0"]) / sn["dt"])
+            for f in fish:
+                if blow:
+                    sl, pk, al, ah, dr = sound_at(sn, f.x, f.y, f.z)
+                    f.sel += 10.0 ** (0.1 * sl); f.peak = max(f.peak, pk)
+                    f.ear = [max(f.ear[0], al), max(f.ear[1], ah), dr]
+                if f.mode == 7:
+                    f.flight += dt
         for k, f in enumerate(fish):
             if t < f.next:
                 continue
@@ -848,6 +897,9 @@ def run(case):
             sv = {"t": t, "f": f.g["f"][0], "a": f.g["a"][0], "b": f.g["b"][0], "pos": [f.x, f.y, f.z],
                   "axis": [ex, ey, 0.0], "lat": [-ey, ex, 0.0], "U": f.acc_U / max(1, f.acc_n),
                   "stride": f.st.get("kx", [0.5])[0], "target": list(T_), "rays": rays, "ray_angles": ANG}
+            if sn is not None:
+                sv["a_lo"], sv["a_hi"], sv["sound_dir"] = f.ear[0], f.ear[1], [float(q) for q in f.ear[2]]
+                f.ear = [0.0, 0.0, np.zeros(3)]
             d = bs.rules(sv, f.st, f.pr)
             ts = d.get("ts", 0.0) or 0.5 / max(f.g["f"][0], 0.1)
             for key in "fab":
@@ -924,6 +976,9 @@ def main():
         if "physiology" in case:
             m["welfare"] = welfare_metrics(rows, a.after, net, fish)
             print("welfare after %.0f s: %s" % (a.after, json.dumps(m["welfare"])))
+        if "sound" in case:
+            m["sound"] = sound_metrics(fish, case["sound"])
+            print("sound: %s" % json.dumps(m["sound"]))
         if a.summary:
             json.dump(m, open(a.summary, "w"), indent=1)
         print("%d fish, %.1f s, after %.0f s: nearest neighbour %.2f m (10-90 %%: %.2f-%.2f), polarisation %.2f, milling %s, "

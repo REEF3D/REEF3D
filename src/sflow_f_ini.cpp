@@ -33,6 +33,7 @@ Author: Hans Bihs
 #endif
 #include"sflow_etimestep.h"
 #include"sflow_eta.h"
+#include"sflow_ice.h"
 #include"sflow_potential.h"
 #include"sflow_momentum.h"
 #include"sflow_vtp_fsf.h"
@@ -243,6 +244,15 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     p6dof->sflow_window(p,true);
 
     p6dof->initialize(p, b, pgc);
+
+    // ice floes (A 380): read, place at the equilibrium draft, depress eta under the footprints
+    if(p->A380>0)
+    {
+    sflow_ice::check(p,pgc);
+    b->ice = new sflow_ice(p,b,pgc);
+    b->ice->ini(p,b,pgc);
+    }
+
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     
     ini_wl(p,b,pgc);
@@ -252,7 +262,10 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
 
     //roughness ini
     SLICELOOP4
+    {
     b->ks(i,j) = p->B50;
+    b->cl(i,j) = 0.0;
+    }
     
     // a roughness without bed friction (A 218 0): B 50 then acts only in the turbulence models and the sediment
     if(p->mpirank==0 && p->A218==0 && p->B50!=0.0001)
@@ -263,22 +276,25 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // REEF3D::HYDRO (R 10 - R 50): the level-0 object with the inputs of all grids (the patches and blocks: sflow_amr_hydro.cpp)
     if(hydro_sflow::active(p))
     {
-    b->hydro = new hydro_sflow(p,b,pgc);
-    b->hydro->ini(p,b,pgc);
-    }
-
-    // REEF3D::HYDRO catchment model coupled with SFLOW (R 100 2): before a restart reads its state
-    if(p->R100==2)
-    {
-        if(pamr!=nullptr)
+        if((p->R120>0 || p->R100==2) && pamr!=nullptr && (p->G1>0 || p->geo_mb==0))
         {
             if(p->mpirank==0)
-            cout<<"!!! HYDRO: R 100 2 with mesh refinement or multi-block grids is not available yet !!!"<<endl;
+            cout<<"!!! HYDRO: the pipe network (R 120 1) and the catchment model (R 100 2) with mesh refinement are not available yet !!!"<<endl;
             pgc->final(true);
         }
 
+    b->hydro = new hydro_sflow(p,b,pgc);
+    b->hydro->ini(p,b,pgc);
+
+        if(pamr==nullptr)
+        b->hydro->sewer_ini(p,b,pgc,{{p,b}});
+    }
+
+    // REEF3D::HYDRO catchment model coupled with SFLOW (R 100 2): before a restart reads its state
+    if(p->R100==2 && pamr==nullptr)
+    {
     pcpl = new hydro_couple(p,b,pgc);
-    pcpl->ini(p,b,pgc);
+    pcpl->ini(p,b,pgc,{{p,b}});
     }
 
     //sediment ini
@@ -288,6 +304,25 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     if(pamr!=nullptr)
     {
     pamr->ini(p,b,pgc);
+
+    // REEF3D::HYDRO on a multi-block grid: the pipe network and the catchment model on the cells of all blocks
+    if(b->hydro!=nullptr && (p->R120>0 || p->R100==2))
+    {
+        vector<pair<lexer*,fdm2D*>> grids;
+        pamr->hydro_grids(p,pgc,grids);
+        b->hydro->sewer_ini(p,b,pgc,grids);
+
+        if(p->R100==2)
+        {
+        pcpl = new hydro_couple(p,b,pgc);
+        pcpl->ini(p,b,pgc,grids);
+        }
+
+        // the water of all blocks at the start (hydro_sflow::ini has that of the native grid)
+        b->hydro->Vstore0 = b->hydro->Vstore = pamr->hydro_storage(p,pgc);
+        b->hydro->store0_leaf = true;
+    }
+
     pprint->amr_columns(pamr);      // the wave gauges and probes on the finest grid
     pamr->max_attach(p,pprint->maxima());   // multi-block: the maxima of the run on the blocks (P 112, P 115)
     pamr->sed_attach(psed);

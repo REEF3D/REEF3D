@@ -56,8 +56,9 @@ class fdm_nhf;
 class fdm_fnpf;
 class ghostcell;
 class reinidisc;
-class mooring;
+class coral_sixdof_mooring;
 class net_interface;
+class coral_membranes;
 class sixdof_motionext;
 class sixdof_deform;
 class sixdof_brain;
@@ -182,6 +183,12 @@ public:
     double amr_c(int n) const {return c_(n);}
     double amr_ramp_draft(lexer *p) {return ramp_draft(p);}
 
+    // ship waves with the STL hull (X 411 2, 6DOF_obj_ray2D.cpp): the draft as the volume of the hull on the cells, on
+    // the grid of the lexer (level 0 and the patches of sflow_amr)
+    static bool volume_draft(lexer*);
+    void hull_volume(lexer*, double wl, int a0, int a1, int b0, int b1, int num, const int *list, slice &d);
+    double volume_sign = 0.0;
+
     // the hull triangles (X 185) are sized for the horizontal spacing times amr_hfac: the finest
     // level of a refinement zone around the body (set before the initialisation)
     double &amr_hfac;   // = geom.amr_hfac
@@ -194,6 +201,7 @@ protected:
     void ini_fbvel(lexer*, ghostcell*);
     void maxvel(lexer*, ghostcell*);
     
+    void ini_mooring(lexer*, ghostcell*);
     void mooringForces(lexer*,  ghostcell*, double);
     void update_forces(lexer*);
     
@@ -247,6 +255,7 @@ protected:
     const double epsi; 
     
     net_interface *pnetinter;
+    coral_membranes *pmembranes = nullptr;   // impermeable membranes (X 330)
     
     int reiniter;
     
@@ -360,7 +369,7 @@ protected:
 
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
-	vector<mooring*> pmooring;
+	vector<coral_sixdof_mooring*> pmooring;
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
     
     // Net Forces
@@ -539,6 +548,8 @@ protected:
                       const std::vector<double>* =nullptr);
     sixdof_brain_link *brain_link_ = nullptr;        // external brain (X 191), rank 0
     bool brain_due(lexer*) const;
+    int ear_n_ = -1;                                 // its ear in the underwater sound (W 60)
+    void ear_place();
     ofstream printbrain;
 };
 

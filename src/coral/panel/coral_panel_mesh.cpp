@@ -92,7 +92,9 @@ void panel_mesh::append(const panel_mesh &m, int body, double scale, double rotz
             const Vec3 x = scale*q.v[i];
             v.push_back(Vec3(c*x(0) - s*x(1), s*x(0) + c*x(1), x(2)) + shift);
         }
+        const size_t n0 = p.size();
         add(v, body, q.lid);
+        for(size_t k = n0; k < p.size(); ++k) p[k].gap = q.gap;
     }
 }
 
@@ -534,7 +536,7 @@ void panel_mesh::write_vtk(const std::string &file) const
     f<<"CELL_DATA "<<p.size()<<"\nSCALARS body int 1\nLOOKUP_TABLE default\n";
     for(const panel &q : p) f<<q.body<<"\n";
     f<<"SCALARS lid int 1\nLOOKUP_TABLE default\n";
-    for(const panel &q : p) f<<(q.lid ? 1 : 0)<<"\n";
+    for(const panel &q : p) f<<(q.gap >= 0.0 ? 2 : (q.lid ? 1 : 0))<<"\n";
 }
 
 int panel_mesh::add_lid(double z, double h)
@@ -616,6 +618,73 @@ int panel_mesh::add_lid(double z, double h)
             }
     }
     return added;
+}
+
+int panel_mesh::add_gap_lid(double x0, double x1, double y0, double y1, double eps, int nx, int ny)
+{
+    if(!(x1 > x0) || !(y1 > y0) || eps < 0.0)
+        throw std::runtime_error("coral::panel_mesh: gap lid: x0 < x1, y0 < y1, epsilon >= 0");
+    // the waterlines of all bodies: panel edges with both ends at z = 0
+    std::vector<std::vector<std::array<double,4>>> seg(nbody());
+    for(const panel &q : p)
+    {
+        if(q.lid) continue;
+        const double tol = 1e-6*(1.0 + q.size);
+        for(int k = 0; k < q.nv; ++k)
+        {
+            const Vec3 &a = q.v[k], &c = q.v[(k + 1) % q.nv];
+            if(std::fabs(a(2)) < tol && std::fabs(c(2)) < tol && (c - a).norm() > tol)
+                seg[q.body].push_back({a(0), a(1), c(0), c(1)});
+        }
+    }
+    auto wet = [&seg](double x, double y)
+    {
+        for(const auto &b : seg)
+        {
+            bool in = false;
+            for(const auto &s : b)
+                if((s[1] > y) != (s[3] > y) && x < s[0] + (y - s[1])*(s[2] - s[0])/(s[3] - s[1]))
+                    in = !in;
+            if(in) return false;
+        }
+        return true;
+    };
+    const double Lx = x1 - x0, Ly = y1 - y0, hs = std::min(Lx, Ly)/4.0;
+    const bool sx = std::fabs(x0 + x1) < 1e-9*Lx, sy = std::fabs(y0 + y1) < 1e-9*Ly;
+    if(nx <= 0) nx = Lx <= Ly ? 4 : (int)std::ceil(Lx/std::min(3.0*hs, 0.25*Lx) - 1e-9);
+    if(ny <= 0) ny = Ly < Lx ? 4 : (int)std::ceil(Ly/std::min(3.0*hs, 0.25*Ly) - 1e-9);
+    if(sx && nx % 2) ++nx;
+    if(sy && ny % 2) ++ny;
+    const double dx = Lx/nx, dy = Ly/ny;
+    int added = 0;
+    for(int i = 0; i < nx; ++i)
+        for(int j = 0; j < ny; ++j)
+        {
+            // a rectangle symmetric about a plane is built symmetric to the last digit
+            const double xc = sx ? (i - 0.5*(nx - 1))*dx : x0 + (i + 0.5)*dx, yc = sy ? (j - 0.5*(ny - 1))*dy : y0 + (j + 0.5)*dy;
+            if(!wet(xc, yc)) continue;
+            std::vector<Vec3> v;
+            const double cx[4] = {-0.5, 0.5, 0.5, -0.5}, cy[4] = {-0.5, -0.5, 0.5, 0.5};
+            for(int k = 0; k < 4; ++k)
+            {
+                // a corner on a waterline counts as outside
+                double f = 1.0;
+                while(f > 0.05 && !wet(xc + 0.999*f*cx[k]*dx, yc + 0.999*f*cy[k]*dy)) f *= 0.8;
+                v.push_back(Vec3(xc + f*cx[k]*dx, yc + f*cy[k]*dy, 0.0));
+            }
+            const size_t n0 = p.size();
+            add(v, 0, true);
+            for(size_t k = n0; k < p.size(); ++k) p[k].gap = eps;
+            added += (int)(p.size() - n0);
+        }
+    return added;
+}
+
+bool panel_mesh::has_gap_lid() const
+{
+    for(const panel &q : p)
+        if(q.gap >= 0.0) return true;
+    return false;
 }
 
 }

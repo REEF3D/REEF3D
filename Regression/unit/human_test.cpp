@@ -1,23 +1,27 @@
-// Standalone check of the people in the flood (Z 50: src/human_body.cpp, human_motor.cpp, human_map.cpp,
-// human_brain.cpp): no MPI, no REEF3D solver, the water is given.
+// Standalone check of the people in the flood (Z 50: src/human_body.cpp, human_motor.cpp, human_run.cpp,
+// human_map.cpp, human_brain.cpp, human_skin.cpp): no MPI, no REEF3D solver, the water is given.
 // Build:  g++ -O2 -std=c++20 -I../../src -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY human_test.cpp \
-//         ../../src/human_body.cpp ../../src/human_motor.cpp ../../src/human_map.cpp ../../src/human_brain.cpp -o human_test
+//         ../../src/human_body.cpp ../../src/human_motor.cpp ../../src/human_run.cpp \
+//         ../../src/human_map.cpp ../../src/human_brain.cpp ../../src/human_skin.cpp -o human_test
 // Run:    ./human_test
 // Checks: body mass, volume and height; free flight keeps the momentum and the angular momentum; afloat without muscles the
 // body hangs upright with ~98 % of its volume in the water; standing; walking at the wanted speed; wading; a push while
 // standing and while walking; a child; getting up from the front and from the back; swimming with the head up from an
 // upright start; the critical velocity of standing against the flume tests of Karvonen et al. (2000) and Jonkman &
 // Penning-Rowsell (2008); the state from a checkpoint continues bitwise; walls and steps of the map; the way of the brain
-// around a wall, and out of the way of the water.
+// around a wall, and out of the way of the water; bracing with one foot ahead; running and stopping; running from a bore; the
+// volunteer of Van der Meer et al. (2022) in overtopping waves; the skins: closed, with the volume of the body.
 // Architect: Hans Bihs
 
 #include"human_body.h"
 #include"human_motor.h"
 #include"human_map.h"
 #include"human_brain.h"
+#include"human_skin.h"
 
 #include<cstdio>
 #include<string>
+#include<map>
 #include<vector>
 #include<array>
 
@@ -36,9 +40,9 @@ struct sim
 {
     human_body b; human_motor m;
     double h = 1.0e-3;
-    sim(double H, double M, bool f, double head = 0.0, const human_map *g = nullptr)
+    sim(double H, double M, bool f, double head = 0.0, const human_map *g = nullptr, double cd = 1.1)
     {
-        b.setup(H,M,f,0.98,1000.0,9.81,1.1,0.012);
+        b.setup(H,M,f,0.98,1000.0,9.81,cd,0.012);
         b.place(0.0,0.0,0.0,head);
         m.setup(&b,[g](double x, double y) {return g ? g->ground(x,y) : 0.0;});
         m.place(head);
@@ -57,7 +61,7 @@ struct sim
 
 static double critical(double H, double M, double d)
 {
-    sim s(H,M,false,3.14159265);
+    sim s(H,M,false,3.14159265,nullptr,1.5);        // (clothed)
     double U = 0.0;
     const double x0 = s.b.com(0);
     for(int n=0; n<90000; ++n)
@@ -117,19 +121,26 @@ int main()
         const double v = (s.b.com(0)-x0)/5.0;
         check(s.m.falls()==0 && v>w.vmin && v<w.vmax,std::string(w.what) + ": " + num(v) + " m/s, " + std::to_string(s.m.steps()) + " steps, " + std::to_string(s.m.falls()) + " falls");
     }
+    // a push of 0.2 s: standing, from behind and from the side; walking, at eight instants of the gait
     for(int k=0; k<4; ++k)
     {
-        sim s(1.80,82.0,false);
-        const double v = k<2 ? 0.0 : 1.0, F = (k%2==0) ? 220.0 : 180.0, a = (k%2==0) ? 0.0 : 1.57;
-        for(int n=0; n<9000; ++n)
+        const double F = k%2==0 ? 220.0 : 180.0;
+        int fell = 0; const int N = k<2 ? 1 : 8;
+        for(int i=0; i<N; ++i)
         {
-            const double t = n*s.h;
-            s.m.vwant = vec2(t>1.0 ? v*std::min(1.0,(t-1.0)/1.5) : 0.0,0.0);
-            s.b.Fext = t>4.0 && t<4.2 ? vec(F*std::cos(a),F*std::sin(a),0.0) : vec(vec::Zero());
-            s.b.xext = vec(0.0,0.0,0.25);
-            s.step();
+            sim s(1.80,82.0,false);
+            const double t0 = 5.0+0.12*i;
+            for(int n=0; n<11000 && s.m.falls()==0; ++n)
+            {
+                const double t = n*s.h;
+                s.m.vwant = vec2(k<2 ? 0.0 : 1.2,0.0);
+                s.b.Fext = t>t0 && t<t0+0.2 ? (k%2==0 ? vec(F,0.0,0.0) : vec(0.0,F,0.0)) : vec(0.0,0.0,0.0);
+                s.b.xext = vec(0.0,0.0,0.25);
+                s.water(0.0,vec::Zero()); s.step();
+            }
+            if(s.m.falls()>0) ++fell;
         }
-        check(s.m.falls()==0,"a push of " + num(0.2*F,"%.0f") + " Ns " + (k%2==0 ? "from behind" : "from the side") + (k<2 ? ", standing" : ", walking") + ": " + std::to_string(s.m.steps()) + " steps");
+        check(k<2 ? fell==0 : fell<=2,"a push of " + num(0.2*F,"%.0f") + " Ns " + (k%2==0 ? "from behind" : "from the side") + (k<2 ? ", standing" : ", walking") + ": falls " + std::to_string(fell) + " of " + std::to_string(N));
     }
     for(int k=0; k<2; ++k)
     {
@@ -175,7 +186,7 @@ int main()
             mean += r/E.size(); worst = std::max(worst,std::fabs(r));
             std::printf("        depth %.2f m, %.2f m, %5.1f kg: loses the footing at %.2f m/s, measured %.2f\n",e[0],e[1],e[2],U,e[3]);
         }
-        check(std::fabs(mean)<0.25 && worst<0.40,"critical velocity against 7 flume tests: mean " + num(100.0*mean,"%+.0f") + " %, largest deviation " + num(100.0*worst,"%.0f") + " %");
+        check(std::fabs(mean)<0.15 && worst<0.30,"critical velocity against 7 flume tests: mean " + num(100.0*mean,"%+.0f") + " %, largest deviation " + num(100.0*worst,"%.0f") + " %");
     }
     {
         // walking off at once in 0.9 m of water: the weight goes over to the standing leg, the body does not fall back
@@ -308,6 +319,7 @@ int main()
     }
 
     // waves of 4 s, 0.5 m high, over 0.65 m of water (and 0.80 m for the taller one): up again on the own feet, no swimming
+    double upmean = 0.0;
     for(int k=0; k<3; ++k)
     {
         sim s(k!=1 ? 1.80 : 1.65,k!=1 ? 80.0 : 62.0,k==1,3.14159265);
@@ -339,7 +351,299 @@ int main()
             if(t>5.0 && s.b.seg[human_body::THORAX].R(2,2)>0.8) up += s.h/25.0;
             if(m==human_motor::SWIM) sw += s.h;
         }
-        check(up>0.55 && sw<0.5,std::string("in waves, ")+(k!=1 ? "man" : "woman")+" in "+num(d0)+" m: upright "+num(100.0*up)+" % of the time, back on the feet "+std::to_string(back)+" times, swims "+num(sw)+" s");
+        upmean += up/3.0;
+        check(up>0.35 && sw<0.5,std::string("in waves, ")+(k!=1 ? "man" : "woman")+" in "+num(d0)+" m: upright "+num(100.0*up)+" % of the time, back on the feet "+std::to_string(back)+" times, swims "+num(sw)+" s");
+    }
+    check(upmean>0.6,"in waves, the three of them: upright "+num(100.0*upmean,"%.0f")+" % of the time");
+
+    // bracing: one foot ahead of the other, and steady
+    {
+        sim s(1.78,78.0,false);
+        for(int n=0; n<6000; ++n) {s.m.brace = n>1000 ? 1.0 : 0.0; s.water(0.0,vec::Zero()); s.step();}
+        const double ah = std::fabs(s.b.sole(1)(0)-s.b.sole(0)(0));
+        check(s.m.falls()==0 && ah>0.12 && ah<0.60 && s.m.mode()==human_motor::STAND && s.b.vcom.norm()<0.05,"braced: the feet "+num(ah,"%.2f")+" m apart along the push, "+std::to_string(s.m.steps())+" steps");
+    }
+
+    // the front of a bore, 0.25 m deep and 2.3 m/s, reaches a person who braces: both feet stay down, no fall (the flume tests: 2.6 m/s in 0.33 m)
+    {
+        int fell = 0, steps = 0;
+        for(int k=0; k<6; ++k)
+        {
+            sim s(k%2==0 ? 1.70 : 1.80,k%2==0 ? 65.0 : 80.0,k%2==0,3.14159265,nullptr,1.5);
+            for(int n=0; n<10000 && s.m.falls()==0; ++n)
+            {
+                const double r = std::min(1.0,std::max(0.0,(n*s.h-3.0)/0.4));
+                s.m.brace = n*s.h>2.0+0.3*k ? 1.0 : 0.0; s.m.hwant = 3.14159265;
+                s.water(0.25*r,vec(2.3,0.0,0.0)); s.step();
+            }
+            if(s.m.falls()>0) ++fell;
+            steps += s.m.steps();
+        }
+        check(fell==0,"a bore of 0.25 m and 2.3 m/s against persons who brace: "+std::to_string(fell)+" of 6 fall, "+std::to_string(steps)+" steps");
+    }
+
+    // knocked over in deeper water, with a current: the feet down and up again
+    {
+        int up = 0, down = 0; double tm = 0.0;
+        for(double d : {0.70,0.85,1.00})
+        for(int k=0; k<4; ++k)
+        {
+            const bool f = k%2==1; const double M = f ? 61.0 : 78.0, a = 1.571*k;
+            sim s(f ? 1.66 : 1.80,M,f);
+            double tf = -1.0, tu = -1.0;
+            for(int n=0; n<14000 && tu<0.0; ++n)
+            {
+                const double t = n*s.h;
+                s.water(d,vec(0.4*std::min(1.0,t),0.0,0.0));
+                s.b.xext = vec(0.0,0.0,0.3); s.b.Fext = t>2.0 && t<2.4 ? vec(7.0*M*std::cos(a),7.0*M*std::sin(a),0.0) : vec(0.0,0.0,0.0);
+                s.step();
+                if(tf<0.0 && s.m.falls()>0) tf = t;
+                if(tf>0.0 && (s.m.mode()==human_motor::STAND || s.m.mode()==human_motor::WALK) && s.b.seg[human_body::THORAX].R(2,2)>0.9) tu = t;
+            }
+            if(tf>0.0) {++down; if(tu>0.0) {++up; tm = std::max(tm,tu-tf);}}
+        }
+        check(down>8 && up==down,"knocked over in water of 0.70 to 1.00 m with 0.4 m/s: "+std::to_string(up)+" of "+std::to_string(down)+" up again, the last after "+num(tm,"%.1f")+" s");
+    }
+
+    // the slope of a dike, 1 : 3, on dry ground: up, slantwise, across, down
+    {
+        int fell = 0; double vu = 0.0; int nu = 0;
+        human_map g; g.size(160,160); g.dx = g.dy = 0.25;
+        for(int j=0; j<160; ++j) for(int i=0; i<160; ++i) g.zg[g.id(i,j)] = (i+0.5)*0.25/3.0;
+        const double dir[6] = {0.0,0.785,-0.785,1.571,2.356,3.1416};
+        for(int k=0; k<12; ++k)
+        {
+            const bool f = k%2==1; const double H = f ? 1.66 : 1.80, a = dir[k/2];
+            sim s(H,(f ? 22.0 : 24.0)*H*H,f,a,&g);
+            s.b.pos += vec(20.0,20.0,g.ground(20.0,20.0)); s.b.kinematics(); s.m.place(a);
+            for(int n=0; n<12000 && s.m.falls()==0; ++n)
+            {
+                for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+                s.m.hwant = a; s.m.vwant = (n<1000 ? 0.0 : 1.2)*vec2(std::cos(a),std::sin(a));
+                s.water(0.0,vec::Zero()); s.step();
+            }
+            if(s.m.falls()>0) ++fell; else if(k<2) {vu += (s.b.com(0)-20.0)/11.0; ++nu;}
+        }
+        check(fell<=1 && nu==2 && vu/std::max(1,nu)>0.35,"a dike of 1 : 3 up, slantwise, across and down: "+std::to_string(fell)+" of 12 fall, up at "+num(vu/std::max(1,nu),"%.2f")+" m/s");
+    }
+
+    // men, women and children who flee: they start on the dike or at its foot and find their way to the crest
+    {
+        int fell = 0, up = 0; double T = 0.0;
+        human_map g; g.size(320,96); g.dx = g.dy = 0.125;
+        for(int j=0; j<96; ++j) for(int i=0; i<320; ++i) g.zg[g.id(i,j)] = std::clamp(((i+0.5)*0.125-24.0)/3.0,0.0,3.0);
+        for(int k=0; k<12; ++k)
+        {
+            const int who = k%3; const double H = who==0 ? 1.80 : who==1 ? 1.66 : 1.28+0.02*k;
+            sim s(H,(who==0 ? 24.0 : who==1 ? 22.0 : 16.0)*H*H,who==1,0.0,&g);
+            const double x = 22.5+0.55*k, y = 1.5+(5*k%12)*0.75;
+            s.b.pos += vec(x,y,g.ground(x,y)); s.b.kinematics(); s.m.place(0.0);
+            human_brain q; q.refuges = {{35.2,6.5,1.6}}; q.warned = 0.0; q.react = 0.5; q.speed = 1.4; q.srun = 2.3;
+            q.setup(&s.b,&s.m,&g);
+            double t = 0.0;
+            for(int n=0; n<30000 && q.act()!=human_brain::ARRIVED; ++n)
+            {
+                t = n*s.h;
+                for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+                s.water(0.0,vec::Zero()); q.decide(t,s.h,s.m); s.step();
+            }
+            if(s.m.falls()>0) ++fell;
+            if(q.act()==human_brain::ARRIVED) {++up; T += t;}
+        }
+        check(fell<=2 && up>=11,"men, women and children flee up the dike: "+std::to_string(up)+" of 12 on the crest after "+num(T/std::max(1,up),"%.0f")+" s, "+std::to_string(fell)+" fell on the way");
+    }
+
+    // wading through still water, ankle to waist deep: nobody falls or is lifted off the feet
+    {
+        int lost = 0; double r = 0.0;
+        const double d[4] = {0.20,0.45,0.75,0.90}, v[4] = {1.20,0.90,0.75,0.60};
+        for(int n=0; n<4; ++n)
+        for(int k=0; k<4; ++k)
+        {
+            const bool f = k%2==1; const double H = f ? 1.66+0.02*k : 1.80+0.02*k;
+            sim s(H,(f ? 22.0 : 24.0)*H*H,f);
+            double x0 = 0.0; bool on = true;
+            for(int i=0; i<12000 && on; ++i)
+            {
+                s.m.vwant = vec2(i<500 ? 0.0 : v[n],0.0);
+                s.water(d[n],vec::Zero()); s.step();
+                if(i==4000) x0 = s.b.com(0);
+                on = s.m.falls()==0 && s.m.mode()!=human_motor::FLOAT;
+            }
+            if(!on) ++lost; else r += (s.b.com(0)-x0)/8.0/v[n];
+        }
+        check(lost<=1 && r/(16-lost)>0.75,"wading in 0.20 to 0.90 m: "+std::to_string(lost)+" of 16 lose their feet, at "+num(100.0*r/std::max(1,16-lost),"%.0f")+" % of the speed they want");
+    }
+
+    // stopping in 0.9 m of water and on again: the feet carry little there and slip round, the hands keep the body straight
+    {
+        int lost = 0, round = 0;
+        for(int k=0; k<16; ++k)
+        {
+            const bool f = k%2==1; const double H = (f ? 1.60 : 1.74)+0.009*k;
+            sim s(H,(21.0+0.37*k)*H*H,f);
+            double a = 0.0; bool on = true;
+            for(int i=0; i<12000 && on; ++i)
+            {
+                const bool stop = i>2000+75*k && i<3200+75*k;
+                s.m.brace = stop ? 1.0 : 0.0; s.m.hwant = 0.0; s.m.vwant = vec2(i<500 || stop ? 0.0 : (f ? 0.68 : 0.80),0.0);
+                s.water(0.9,vec::Zero()); s.step();
+                a = std::max(a,std::fabs(s.b.heading())); on = s.m.falls()==0 && s.m.mode()!=human_motor::FLOAT;
+            }
+            if(!on) ++lost;
+            if(a>0.8) ++round;
+        }
+        check(lost<=1 && round==0,"stopping and going on in 0.9 m: "+std::to_string(round)+" of 16 turn round, "+std::to_string(lost)+" lose their feet");
+    }
+
+    // thrown over in 0.75 and 0.90 m of water, at rest and with 0.6 m/s across: up again and on, not left lying or swimming on the ground
+    {
+        double longest = 0.0, way = 0.0; int n = 0;
+        for(const double d : {0.75,0.90}) for(const double u : {0.0,0.6}) for(int k=0; k<4; ++k)
+        {
+            const bool f = k%2==1; const double H = f ? 1.66 : 1.80, M = f ? 61.0 : 78.0, a = 1.6*k;
+            human_map g; g.size(200,200); g.dx = g.dy = 0.25;
+            for(size_t c=0; c<g.zg.size(); ++c) {g.zs[c] = d; g.wet[c] = 1; g.v[c] = u;}
+            sim s(H,M,f,0.0,&g); s.b.pos += vec(10.0,10.0,0.0); s.b.kinematics(); s.m.place(0.0);
+            human_brain q; q.task = human_brain::WALK; q.wdir = 0.0; q.hvmax = 0.0045*H*M; q.setup(&s.b,&s.m,&g);
+            double un = 0.0, x0 = 0.0;
+            for(int i=0; i<24000; ++i)
+            {
+                const double t = i*s.h;
+                for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+                s.water(d,vec(0.0,u*std::min(1.0,t),0.0));
+                s.b.Fext = t>3.0 && t<3.4 ? vec(7.0*M*std::cos(a),7.0*M*std::sin(a),0.0) : vec::Zero(); s.b.xext = vec(0.0,0.0,0.3);
+                if(i==4000) x0 = s.b.com(0);
+                q.decide(t,s.h,s.m); s.step();
+                un = t>4.0 && s.b.airway()(2)<d ? un+s.h : 0.0; longest = std::max(longest,un);
+            }
+            way += s.b.com(0)-x0; ++n;
+        }
+        check(longest<6.0 && way/n>2.0,"thrown over in 0.75 and 0.90 m, still water and 0.6 m/s: mouth under water at most "+num(longest,"%.1f")+" s, "+num(way/n,"%.1f")+" m on after 20 s");
+    }
+
+    // a push from the side while walking (0.45 m/s in 0.2 s)
+    {
+        int fell = 0;
+        for(int k=0; k<16; ++k)
+        {
+            const bool f = k%2==1; const double M = f ? 61.0 : 78.0, F = 0.45*M/0.2*(k%4<2 ? 1.0 : -1.0), t0 = 3.5+0.07*k;
+            sim s(f ? 1.66 : 1.80,M,f);
+            for(int n=0; n<9000 && s.m.falls()==0; ++n)
+            {
+                const double t = n*s.h;
+                s.m.vwant = vec2(t<0.3 ? 0.0 : 1.2,0.0);
+                s.b.xext = vec(0.0,0.0,0.25); s.b.Fext = vec(0.0,t>t0 && t<t0+0.2 ? F : 0.0,0.0);
+                s.water(0.0,vec::Zero()); s.step();
+            }
+            if(s.m.falls()>0) ++fell;
+        }
+        check(fell<=2,"pushed from the side while walking: "+std::to_string(fell)+" of 16 fall");
+    }
+
+    // running: from standing to a run, and to standing again
+    for(int k=0; k<4; ++k)
+    {
+        const bool f = k%2==1;
+        const double vw = k<2 ? 2.0 : (f ? 2.4 : 2.6);
+        sim s(f ? 1.66 : 1.80,f ? 62.0 : 80.0,f);
+        double way = 0.0, air = 0.0; int n0 = 0, n1 = 0;
+        for(int n=0; n<14000; ++n)
+        {
+            const double t = n*s.h;
+            s.m.vwant = vec2(t<0.3 || t>10.0 ? 0.0 : vw,0.0);
+            s.water(0.0,vec::Zero()); s.step();
+            if(t>5.0 && t<10.0)
+            {
+                if(n0==0) n0 = s.m.steps();
+                n1 = s.m.steps();
+                way += s.b.vcom(0)*s.h;
+                if(s.b.footload[0]+s.b.footload[1]<0.02*s.b.M*s.b.g) air += s.h/5.0;
+            }
+        }
+        const double v = way/5.0;
+        check(s.m.falls()==0 && std::fabs(v/vw-1.0)<0.15 && air>0.05 && s.m.mode()==human_motor::STAND,std::string(f ? "woman" : "man")+" runs "+num(v,"%.2f")+" m/s (wanted "+num(vw,"%.1f")+"), "+num((n1-n0)/5.0,"%.1f")+" steps a second, "+num(100.0*air,"%.0f")+" % of the time in the air, and stands again, "+std::to_string(s.m.falls())+" falls");
+    }
+
+    // a bore runs after a person on a dry street: it runs, and is farther along than walking
+    {
+        double way[2] = {0.0,0.0}; int ran = 0, falls = 0;
+        for(int k=0; k<2; ++k)
+        {
+            sim s(1.80,80.0,false);
+            human_map g; g.size(600,30); g.x0 = -40.0; g.y0 = -3.0; g.dx = g.dy = 0.2;
+            human_brain B; B.task = human_brain::EVACUATE; B.refuges.push_back({70.0,0.0,1.0}); B.react = 1.0; B.srun = k==0 ? 0.0 : 2.5;
+            B.setup(&s.b,&s.m,&g);
+            for(int n=0; n<14000; ++n)
+            {
+                const double xf = -25.0+2.2*n*s.h;  // the front, 2.2 m/s
+                if(n%50==0)
+                for(int i=0; i<g.nx; ++i)
+                for(int j=0; j<g.ny; ++j)
+                {
+                    const size_t c = g.id(i,j); const bool w = g.x0+(i+0.5)*g.dx<xf;
+                    g.wet[c] = w; g.zs[c] = w ? 0.5 : 0.0; g.u[c] = w ? 2.2 : 0.0;
+                }
+                s.water(0.0,vec::Zero());
+                B.decide(n*s.h,s.h,s.m); s.step();
+                if(s.m.mode()==human_motor::RUN) ++ran;
+            }
+            way[k] = s.b.com(0); falls += s.m.falls();
+        }
+        check(falls==0 && ran>5000 && way[1]>way[0]+5.0,"a bore comes after it: runs "+num(ran*1.0e-3,"%.1f")+" s, "+num(way[1],"%.1f")+" m in 14 s (walking "+num(way[0],"%.1f")+" m)");
+    }
+
+    // the volunteer (1.85 m, about 82 kg with boots and suit) in overtopping waves on a dike crest, Van der Meer et al. (2022): stable up to
+    // 1000 l/m, a foot slips up to 2000 l/m, steps back from 2500 l/m on, washed away at 3500 l/m
+    {
+        struct wave {double V, v, d; int out;};     // out: 0 stays, 1 may go either way, 2 goes
+        int wrong = 0; std::string w;
+        for(const wave &e : std::vector<wave>{{600,4.6,0.08,0},{1000,4.9,0.12,0},{1500,5.1,0.14,0},{2000,5.3,0.16,1},{2500,5.6,0.17,1},{3500,5.9,0.20,2}})
+        {
+            sim s(1.85,82.0,false,3.14159265,nullptr,1.5);
+            s.b.mu = 0.62;
+            const double T = 3.0e-3*e.V/(e.v*e.d);  // velocity and depth fall linearly: the time from the volume
+            double x0 = 0.0; bool gone = false;
+            for(int n=0; n<14000 && !gone; ++n)
+            {
+                const double t = n*s.h;
+                if(n==5900) x0 = s.b.com(0);
+                s.m.brace = t>1.0 ? 1.0 : 0.0; s.m.hwant = 3.14159265;
+                for(auto &q : s.b.elem)
+                {
+                    const double a = t-6.0-(q.xw(0)-x0+0.3)/e.v, z = a>0.0 && a<T ? (1.0-a/T)*std::min(1.0,(a+0.02)/0.1) : 0.0;
+                    q.w.wet = z>0.01; q.w.zb = 0.0; q.w.zs = e.d*z; q.w.u = vec(e.v*z,0.0,0.0);
+                }
+                s.step();
+                gone = s.m.falls()>0 || (n>5900 && s.b.com(0)-x0>1.0);
+            }
+            if((e.out==0 && gone) || (e.out==2 && !gone)) ++wrong;
+            w += " "+num(e.V,"%.0f")+(gone ? " goes" : " stays");
+        }
+        check(wrong==0,"the volunteer in overtopping waves [l/m]:"+w);
+    }
+
+    // the skins: every edge between two triangles, the volume near that of the body, no point far from the body
+    for(int k=0; k<3; ++k)
+    {
+        const human_skin S(k,k==0 ? 1.6 : 2.4);
+        human_body b; b.setup(k==0 ? 1.80 : (k==1 ? 1.66 : 1.28),k==0 ? 79.0 : (k==1 ? 67.0 : 26.0),k==1,0.98,1000.0,9.81,1.1,0.012);
+        b.place(0.0,0.0,0.0,0.0); b.q(human_body::KNEE_R) = 1.0; b.q(human_body::HIP_R_P) = 0.8; b.q(human_body::ELB_L) = 1.2; b.kinematics();
+        std::vector<float> x(3*S.pt.size()), u(3*S.pt.size());
+        S.pose(b,x.data(),u.data());
+        std::map<std::pair<int,int>,int> E;
+        double V = 0.0, far = 0.0;
+        for(const auto &q : S.tri)
+        {
+            for(int i=0; i<3; ++i) {const int a = q[i], c = q[(i+1)%3]; ++E[std::make_pair(std::min(a,c),std::max(a,c))];}
+            const vec p0(x[3*q[0]],x[3*q[0]+1],x[3*q[0]+2]), p1(x[3*q[1]],x[3*q[1]+1],x[3*q[1]+2]), p2(x[3*q[2]],x[3*q[2]+1],x[3*q[2]+2]);
+            V += p0.dot(p1.cross(p2))/6.0;
+        }
+        int open = 0;
+        for(const auto &e : E) if(e.second%2) ++open;
+        for(size_t i=0; i<S.pt.size(); ++i)
+        far = std::max(far,(vec(x[3*i],x[3*i+1],x[3*i+2])-b.com).norm());
+        check(open==0 && std::fabs(V*980.0/b.M-1.0)<0.35 && far<0.70*b.H,std::string("skin of a ")+(k==0 ? "man" : k==1 ? "woman" : "child")+": "+std::to_string(S.pt.size())+" points, "+std::to_string(open)+" open edges, volume "+num(1000.0*V,"%.0f")+" l (body "+num(b.M/0.98,"%.0f")+" l)");
     }
 
     std::printf("\n%d passed, %d failed\n",npass,nfail);

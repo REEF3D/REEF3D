@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"seastate_forcing.h"
 #include"seastate_amr.h"
 #include"seastate_bathy.h"
+#include"seastate_ice.h"
 #include"slice4.h"
 #include"regression_dump.h"
 #include"lexer.h"
@@ -94,6 +95,12 @@ seastate_f::~seastate_f()
     delete e;
 }
 
+void seastate_f::ice_attach(ice_waves *pi)
+{
+    pice = pi;
+    psolv->ice_field(&pi->c,&pi->h,&pi->D);
+}
+
 void seastate_f::start(lexer *p, ghostcell *pgc)
 {
     const double t0 = pgc->timer();
@@ -136,6 +143,10 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         }
 
         step(p,pgc);
+
+        // ice floes (A 380): over the wave step
+        if(pfloes!=nullptr)
+        pfloes->step(p,pgc,dtw);
 
         p->simtime+=p->dt;
 
@@ -404,6 +415,10 @@ void seastate_f::step_coupled(lexer *p, ghostcell *pgc, double dt)
     surfbeat_step(p,pgc);
 
     parameters(p,pgc);
+
+    // ice floes of the host: wave momentum and Stokes drift
+    if(pice!=nullptr)
+    pice->update(p);
 
     log_step(p);
 

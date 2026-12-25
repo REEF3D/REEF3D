@@ -104,6 +104,7 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_WC, FA_WT,                   // the wave theory on the device (fnk_wave): the constants of the components,
                 FA_WCS, FA_WSS, FA_WK,          // cos, sin of - w t - e; cos, sin of the phases; the factors of the columns
                 FA_EN,                          // breaking (A 350 1): eta of the time level (double-float),
+                FA_VC,                          // ... the least viscosity of the coastline (A 358 1, slice)
                 FA_BRK, FA_KX, FA_KY, FA_KD,    // the flags breaking, steepness x, y, depth (numbers, slices),
                 FA_VB, FA_RM,                   // the breaking viscosity; per row its largest value and the breaking cells
                 FA_J0, FA_J1,                   // the sweeps of the damping (double-float slices)
@@ -122,6 +123,21 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_PB,                          // ... Fi kept during the psi solves (the layout of level 0, double-float),
                 FA_PV,                          // ... the velocity of the body for that value (fnk_psid, double-float),
                 FA_PS,                          // ... the last solution of every kind of psi solve (1 + 6 per body)
+                FA_TWN, FA_TNE, FA_TNF,         // A 310 5 (fnpf_theta, fnk_th): w^n, Ne, Nf of the step,
+                FA_TNEO, FA_TNFO, FA_TEKO, FA_TFKO, // ... Ne, Nf, ek, fk of the step before,
+                FA_TNEM, FA_TNFM, FA_TNEP, FA_TNFP, // ... N at t^n+1/2 of this pass and of the pass before,
+                FA_TRE,                         // ... the factor of the zones of eta (f -> R f + T),
+                FA_TTE, FA_TR0, FA_TRS,         // ... their source T, R0 and Rs of the Robin rows (double-float)
+                FA_TRF, FA_TTF,                 // ... the zones of Fifsf in the Robin rows: factor, source (double-float),
+                FA_TGA, FA_TBD,                 // ... A/D and B/D of the Robin rows (double-float, fnk_rob),
+                FA_TCH, FA_TXO,                 // ... the change of a pass per column (2), Fi of the pass before (a float per cell),
+                FA_TRG, FA_TTG,                 // ... the zones of Fifsf of the predicted state: factor, source (double-float),
+                FA_TA0, FA_TA1,                 // ... the sweeps of precond_adv (fnk_adv, 2 per column),
+                FA_TCR,                         // ... per row the surface Courant number, the change and the size of a
+                                                // pass (2), and the largest Courant number (fnk_adr)
+                FA_TSD,                         // the time step of the cut-off mode (fnk_rate): kx^2, pi/dx of the
+                                                // rows, ky^2, pi/dy of the columns, the table of the discrete
+                                                // Dirichlet-to-Neumann operator, umax and vmax, the cell of every row
                 FA_N};
 
 //  arrays of bytes
@@ -215,6 +231,41 @@ public:
     bool solve_x(lexer*,bool coarsen);
     //  Fz of the stage values from the solved Fi (queued)
     void fz(int s);
+
+    // A 310 5 (fnpf_theta::device_step, fnpf_device_theta.cpp): the parts of the theta-Robin step
+    bool theta() const {return th;}
+    void th_damp(lexer*);
+    void th_tend(int E);
+    void th_predict(lexer*,double ab0,double ab1,double TL,double BL);
+    void th_eta(lexer*,int out,double TL);
+    void th_disc(int E,int F);
+    void th_corr(lexer*,int E);
+    void th_rs(lexer*,double TL);
+    void th_end(lexer*);
+    void th_break(lexer*);
+    void th_grid(lexer*,int E,int F);
+    // ... the Robin problem of a pass on the device (N 60 1, 2): the sigma grid of E, the rows, the right-hand side
+    // with Fifsf = F, the solve (tol < 0: relative to the start residual) and Fs, w from it; the change of the pass
+    // relative to the size, < 0: the solve failed. beta: that of the Fifsf update
+    double th_robin(lexer*,int pass,int E,int F,double beta,double tol);
+    // ... the consistency solve (Dirichlet with Fifsf of F0, the grid of th_grid)
+    bool th_dirichlet(lexer*);
+    int last_iterations() const {return last_it;}
+    // ... the zones of the step as affine maps f -> R f + T (fnpf_theta::relax_affine) from the targets and weights that
+    // zones() has set (queued): of eta and in the Robin rows with the strength s of A 303 (rk3: of RK3 steps,
+    // fnpf_theta::relax_scale), of Fifsf of the predicted state per step
+    void th_zones(double s,bool rk3);
+    // ... the zones of the predicted state (eta, Fifsf), its ghost cells and those of Rs (queued)
+    void th_pred_zones();
+    // ... precond_adv of the change of N in a corrector pass, where the surface Courant number is above 0.5 (queued);
+    // after the wait of the pass (th_robin) th_courant() is that number
+    void th_adv(lexer*);
+    double th_courant() const {return th_cs;}
+    // ... the launches so far start on the device
+    void flush() {be->flush();}
+    // fnpf_timestep, the rules of the cut-off mode: i, j and WL of the cell with the largest rate of every row
+    // (false: not from the device)
+    bool step_cells(lexer*,std::vector<double>&);
     //  the surface velocities at the end of the step (queued)
     void velocities(lexer*);
 
@@ -231,6 +282,7 @@ public:
     //  a slice of the device (every entry, the ghost cells too) to the host and back; df: the state in double-float
     void slice_to_host(int a,bool df,slice &f) const;
     void slice_to_device(int a,bool df,const slice &f);
+    double slice_value(int a,bool df,long q) const {return df ? vald(a,q) : val(a,q);}
 
     //  X 10 with the solve on the device (N 60 1, 2): the bodies (fnpf_6DOF) stay on the host with its state over
     //  the whole grid; a column with a body node or a body face is an irregular column of level 0 whose rows and
@@ -322,6 +374,15 @@ public:
     const std::string& failure() const {return fail;}
 
 private:
+    bool th=false;               // A 310 5
+    double th_gamma=0.0;         // ... gamma of the breaking by eta > gamma h during th_break
+    double th_tol=0.0;           // ... the tolerance of the solve of a pass (solve_x), 0: that of the stage solves
+    double th_cs=-1.0;           // ... the largest surface Courant number of the last corrector pass (-1: none yet)
+    bool th_adv_on=false;        // ... that of the pass under way is computed (th_adv)
+    int nrate=0;                 // entries of the table of fnk_rate (0: the cells of the time step are not on the device)
+    double rlq0=0.0, rdlq=1.0;   // ... its first entry and spacing
+    void rate_ini(lexer*);
+    int last_it=0;               // the iterations of the last solve
     void run(int kernel,fnk_host_par &H);
     void columns(fnk_host_par &H);
     //  an array of level 0 in the parameters of a launch
@@ -416,6 +477,7 @@ private:
     //  breaking A 350 4, 5 (crest tracking): the CPU's breaking on the host every stage, from the stage values of the
     //  device, the viscosity, the flags, the filtered stage values (and the pressure of A 350 5) back (breaking_host);
     //  the filters A 352 1 to 3 of A 350 1 on the host (filter_host: the few breaking cells, in the order of the CPU)
+    bool cvis=false;            // A 350 1 on the device with A 358 1: FA_VC
     bool hbrk=false;
     slice *hbe=nullptr, *hbf=nullptr, *hbn=nullptr;
 
@@ -448,6 +510,7 @@ private:
     //  the bytes of the cells, the dry list, the walls, the couplings and the activity of the columns from p->wet;
     //  wd_local: after a flag update only around the cells it changed (now) and those of the one before (last)
     void wd_mask(lexer*,bool cols);
+    void coast_floor(lexer*);
     void wd_local(lexer*,const std::vector<int> &now,const std::vector<int> &last);
     void wd_bytes0(lexer*);
     void wd_bytes(lexer*,int i,int j);

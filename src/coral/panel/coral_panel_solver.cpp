@@ -21,12 +21,14 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/panel/coral_panel_solver.h"
+#include"coral/panel/coral_panel_control.h"
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_hmatrix.h"
 #include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
 #include<cmath>
+#include<fstream>
 #include<iostream>
 #include<map>
 #include<memory>
@@ -81,6 +83,45 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
     if((o.c_ext.size() && (o.c_ext.rows() != 6*nb || o.c_ext.cols() != 6*nb)) || (o.b_ext.size() && (o.b_ext.rows() != 6*nb || o.b_ext.cols() != 6*nb)))
         throw std::runtime_error("coral::panel_solver: c_ext and b_ext must be 6 nbody x 6 nbody");
 
+    // the damping lid
+    gap_R.assign(N, 0.0);
+    for(int i = 0; i < N; ++i)
+    {
+        const panel &q = m.p[i];
+        if(q.gap < 0.0) continue;
+        gap.push_back(i);
+        absorbs = absorbs || q.gap > 0.0;
+        // int ln R dA about the centroid, over the triangles (c, v_k, v_k+1): int (r^2/2 ln r - r^2/4) dtheta, theta along the edge
+        static const double gx[4] = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
+        static const double gw[4] = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
+        double s = 0.0;
+        for(int k = 0; k < q.nv; ++k)
+        {
+            const Vec3 a = q.v[k] - q.c, b = q.v[(k + 1) % q.nv] - q.c, e = b - a;
+            const double cr = std::fabs(a(0)*b(1) - a(1)*b(0));       // = r^2 dtheta/ds with s from 0 to 1
+            const int ns = 8;
+            for(int t = 0; t < ns; ++t)
+                for(int g = 0; g < 4; ++g)
+                {
+                    const double r2 = (a + e*((t + 0.5*(gx[g] + 1.0))/ns)).squaredNorm();
+                    s += 0.5*gw[g]/ns*cr*(0.25*std::log(r2) - 0.25);
+                }
+        }
+        gap_R[i] = std::exp(s/q.area);
+    }
+    if(!gap.empty())
+    {
+        Vec3 c = Vec3::Zero();
+        double A = 0.0, d0 = 1e300;
+        for(int i : gap) {c += m.p[i].area*m.p[i].c; A += m.p[i].area;}
+        c /= A;
+        for(int i : gap) d0 = std::min(d0, (m.p[i].c - c).norm());
+        for(int i : gap)
+            if((m.p[i].c - c).norm() <= d0 + 1e-6*std::sqrt(m.p[i].area)) gap_mid.push_back(i);
+        if(o.solver == 1 || o.interaction || o.qtf_potential)
+            throw std::runtime_error("coral::panel_solver: a gap lid not with solver iterative, interaction or qtf_potential");
+    }
+
     // symmetry about y = 0 (and then also about x = 0): every panel has its mirror image (same body kind, area), none
     // in the plane
     rows.clear();
@@ -113,7 +154,7 @@ panel_solver::panel_solver(const panel_mesh &mesh, const panel_options &opt) : m
             if(found < 0) return false;
             const panel &r = m.p[found];
             Vec3 nm = q.n; nm(ax) = -nm(ax);
-            if(r.lid != q.lid || std::fabs(r.area - q.area) > 1e-6*q.area || (r.n - nm).norm() > 1e-6)
+            if(r.lid != q.lid || r.gap != q.gap || std::fabs(r.area - q.area) > 1e-6*q.area || (r.n - nm).norm() > 1e-6)
                 return false;
             mp[i] = found;
         }
@@ -557,6 +598,8 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
             gGt << -gG(0), -gG(1), gG(2);
         }
     };
+    // a panel's own wave part: from its centroid; on the free surface (gap lid) at the distance of its mean
+    auto own = [&](int i) {return m.p[i].gap < 0.0 ? m.p[i].c : Vec3(m.p[i].c + Vec3(gap_R[i], 0.0, 0.0));};
     auto rs = [&](int a, int j) {return Sr(a, j) + Si(a, j) + (fd ? Sb(a, j) : 0.0);};
     auto rd = [&](int a, int j) {return Dr(a, j) + Di(a, j) + (fd ? Db(a, j) : 0.0);};
     if(!sym)
@@ -571,7 +614,7 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
             {
                 const panel &pj = m.p[j];
                 cplx G; Eigen::Vector3cd gG, gGt;
-                green(pi_.c, pj.c, G, gG, gGt);
+                green(pi_.c, i == j ? own(i) : pj.c, G, gG, gGt);
                 S(i, j) = c4*(rs(i, j) + pj.area*G);
                 D(i, j) = c4*(rd(i, j) + pj.area*pi_.n.cast<cplx>().dot(gG));
                 if(j != i)
@@ -593,7 +636,7 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
             {
                 const panel &pj = m.p[j];
                 cplx G; Eigen::Vector3cd gG, gGt;
-                green(pi_.c, pj.c, G, gG, gGt);
+                green(pi_.c, rows[a] == j ? own(j) : pj.c, G, gG, gGt);
                 S(a, j) = c4*(rs(a, j) + pj.area*G);
                 D(a, j) = c4*(rd(a, j) + pj.area*pi_.n.cast<cplx>().dot(gG));
             }
@@ -615,7 +658,7 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
                 const int j = rows[b], jm = mir[j];
                 const panel &pj = m.p[j], &pjm = m.p[jm];
                 cplx G1, G2; Eigen::Vector3cd g1, g1t, g2, g2t;
-                green(pi_.c, pj.c, G1, g1, g1t);
+                green(pi_.c, i == j ? own(i) : pj.c, G1, g1, g1t);
                 green(pi_.c, pjm.c, G2, g2, g2t);
                 S(a, j) = c4*(rs(a, j) + pj.area*G1);
                 D(a, j) = c4*(rd(a, j) + pj.area*pi_.n.cast<cplx>().dot(g1));
@@ -632,7 +675,15 @@ void panel_solver::influence(double omega, const fd_green *fg, Eigen::MatrixXcd 
             }
         }
     }
-
+    // the rows of the damping lid: sigma + i eps K S sigma
+    if(!gap.empty())
+        for(int a = 0; a < nrow; ++a)
+        {
+            const double eps = m.p[rows[a]].gap;
+            if(eps < 0.0) continue;
+            D.row(a) = cplx(0.0, eps*K)*S.row(a);
+            D(a, rows[a]) += 1.0;
+        }
 }
 
 void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
@@ -666,6 +717,12 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
         for(int i = 0; i < N; ++i)
         {
             const Vec3 &c = m.p[i].c, &n = m.p[i].n;
+            if(m.p[i].gap >= 0.0)
+            {
+                phiI(i, h) = -I*o.g/omega*std::exp(I*kw*(c(0)*cb + c(1)*sb));
+                rhs(i, nr + h) = cplx(0.0, -m.p[i].gap*K)*phiI(i, h);
+                continue;
+            }
             if(m.p[i].lid)
             {
                 phiI(i, h) = 0.0;
@@ -708,6 +765,50 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
     phi_dif = phi.rightCols(nh);
     if(o.drift > 0)
         drift(omega, kw, fg.get(), sigma, phi, phiI, db, k);
+    // the elevation in the gap: eta = i w/g phi
+    if(!gap.empty())
+        for(int h = 0; h < nh; ++h)
+        {
+            gap_elevation e;
+            e.w = omega; e.beta = o.beta[h];
+            const int ns = o.drift == 2 ? 2 : 1;
+            for(int s = 0; s < ns; ++s)
+            {
+                auto eta = [&](int i) -> cplx
+                {
+                    cplx p = phiI(i, h) + phi(i, nr + h);
+                    if(s == 1) p -= I*omega*(phi.row(i).head(6*nb)*rao.col(h))(0);
+                    return I*omega/o.g*p;
+                };
+                double A = 0.0;
+                cplx mid = 0.0;
+                for(int i : gap)
+                {
+                    const double a = std::abs(eta(i));
+                    e.mean[s] += a*m.p[i].area; e.max[s] = std::max(e.max[s], a); A += m.p[i].area;
+                }
+                for(int i : gap_mid) mid += eta(i)/(double)gap_mid.size();
+                e.mean[s] /= A;
+                e.mid[s] = std::abs(mid);
+            }
+            gap_eta.push_back(e);
+        }
+}
+
+void panel_solver::write_gap(const std::string &file) const
+{
+    std::ofstream f(file);
+    if(!f) throw std::runtime_error("coral::panel_solver: cannot write " + file);
+    const int ns = o.drift == 2 ? 2 : 1;
+    f<<"# elevation on the gap lid per unit wave amplitude (|eta|): the mean over the lid, the largest, at its middle; the hulls held"
+     <<(ns == 2 ? ", then the hulls in their motions" : "")<<"\n# w [rad/s]  heading [deg]  mean  max  middle"
+     <<(ns == 2 ? "  mean_free  max_free  middle_free" : "")<<"\n";
+    for(const gap_elevation &e : gap_eta)
+    {
+        f<<e.w<<" "<<e.beta*180.0/pi;
+        for(int s = 0; s < ns; ++s) f<<" "<<e.mean[s]<<" "<<e.max[s]<<" "<<e.mid[s];
+        f<<"\n";
+    }
 }
 
 void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eigen::MatrixXcd &sigma,
@@ -764,6 +865,62 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
         return std::exp(kk*z)*(1.0 + std::exp(-2.0*kk*(z + h)))/(1.0 + std::exp(-2.0*kk*h));
     };
     const double cph = omega/kk;
+    // the damping lid dphi/dz = K (1 + i eps) phi is a pressure p = rho w eps phi on the free surface eta = i w/g phi (to
+    // the first order in eps): <p grad eta> per area on the water, and its moment about z (r from the reference point)
+    auto lid_force = [&](double K_, double eps, const cplx &p, const Eigen::Vector3cd &v, const Vec3 &r) -> Vec3
+    {
+        const double f = -0.5*o.rho*K_*eps, fx = f*(std::conj(p)*v(0)).imag(), fy = f*(std::conj(p)*v(1)).imag();
+        return Vec3(fx, fy, r(0)*fy - r(1)*fx);
+    };
+
+    // the total first-order potential (incident, diffraction, radiation with the motions) and its gradient at points of the
+    // water, [a nh + heading]
+    auto field_at = [&](const std::vector<control_point> &pts, std::vector<cplx> &pv, std::vector<Eigen::Vector3cd> &gvv)
+    {
+        const int np_ = (int)pts.size();
+        pv.assign((size_t)np_*nh, 0.0);
+        gvv.assign((size_t)np_*nh, Eigen::Vector3cd::Zero());
+#pragma omp parallel for schedule(dynamic, 8)
+        for(int a = 0; a < np_; ++a)
+        {
+            const Vec3 &x = pts[a].x;
+            const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
+            std::vector<cplx> p0(nh, 0.0);
+            std::vector<Eigen::Vector3cd> g0(nh, Eigen::Vector3cd::Zero());
+            for(int j = 0; j < N; ++j)
+            {
+                const panel &q = m.p[j];
+                double s1, s2, s3 = 0.0; Vec3 g1, g2, g3 = Vec3::Zero();
+                rankine_panel(q, x, false, s1, g1);
+                rankine_panel(q, xm, false, s2, g2);
+                g2(2) = -g2(2);
+                if(fd) {rankine_panel(q, xb, false, s3, g3); g3(2) = -g3(2);}
+                cplx G; Eigen::Vector3cd gW;
+                if(fd) fg->eval(x, q.c, G, gW);
+                else wave_inf(K, x, q.c, G, gW);
+                const cplx pt = s1 + s2 + s3 + q.area*G;
+                const Eigen::Vector3cd gt = (g1 + g2 + g3).cast<cplx>() + q.area*gW;
+                for(int hh = 0; hh < nh; ++hh)
+                {
+                    p0[hh] += c4*st(j, hh)*pt;
+                    g0[hh] += c4*st(j, hh)*gt;
+                }
+            }
+            for(int hh = 0; hh < nh; ++hh)
+            {
+                const double cb = std::cos(o.beta[hh]), sb = std::sin(o.beta[hh]);
+                double tz = 1.0;
+                if(fd)
+                {
+                    const double e1 = std::exp(-2.0*kk*(x(2) + h));
+                    tz = (1.0 - e1)/(1.0 + e1);
+                }
+                const cplx pI = -I*o.g/omega*fz(x(2))*std::exp(I*kk*(x(0)*cb + x(1)*sb));
+                pv[(size_t)a*nh + hh] = p0[hh] + pI;
+                gvv[(size_t)a*nh + hh] = g0[hh] + Eigen::Vector3cd(I*kk*cb*pI, I*kk*sb*pI, kk*tz*pI);
+            }
+        }
+    };
 
     drift_far = Eigen::MatrixXd::Zero(2, nh);
     drift_near = Eigen::MatrixXd::Zero(6*nb, nh);
@@ -799,10 +956,29 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             const double fac = 0.5*o.rho*o.g*Cgr/cph;
             // without external damping no energy is absorbed: the interaction term equals minus the scattered energy
             // exactly; using that is more accurate where the drift is a small difference of the two (long waves)
-            const double cr = o.b_ext.size() ? cross : -s2;
+            const double cr = o.b_ext.size() || absorbs ? cross : -s2;
             drift_far(0, j) = -fac*(cr*cb + sx);
             drift_far(1, j) = -fac*(cr*sb + sy);
-            energy_balance[j] = s2 > 0.0 ? (cross + s2)/s2 : 0.0;
+            // what the damping lid absorbs, in the units of s2
+            double lost = 0.0;
+            for(int i : gap)
+                lost += K*omega*m.p[i].gap*m.p[i].area*std::norm(phiI(i, j) + ps(i, j))/(o.g*Cgr);
+            energy_balance[j] = s2 > 0.0 ? (cross + s2 + lost)/s2 : 0.0;
+        }
+        // the bodies' share: with a damping lid the momentum balance of the water holds the lid's force too
+        if(absorbs)
+        {
+            const std::vector<control_point> lp = lid_points(m, nullptr);
+            std::vector<cplx> pv;
+            std::vector<Eigen::Vector3cd> gvv;
+            field_at(lp, pv, gvv);
+            for(size_t a = 0; a < lp.size(); ++a)
+                for(int j = 0; j < nh; ++j)
+                {
+                    const Vec3 f = lid_force(K, lp[a].eps, pv[a*nh + j], gvv[a*nh + j], lp[a].x)*lp[a].w;
+                    drift_far(0, j) += f(0);
+                    drift_far(1, j) += f(1);
+                }
         }
     }
     if(o.drift > 0)
@@ -993,13 +1169,13 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             double zb = zmin - mg;
             const bool bed = fd && zb <= -h;
             if(bed) zb = -h;
+            // another body inside the cylinder: a surface fitted to the body (coral_panel_control.h)
+            bool fitted = false;
             for(const panel &q : m.p)
-                if(q.body != b)
+                if(q.body != b && !q.lid)
                     for(int e = 0; e < q.nv; ++e)
                         if(std::hypot(q.v[e](0) - cx, q.v[e](1) - cy) < R && q.v[e](2) > zb)
-                            throw std::runtime_error("coral::panel_solver: the control surface of body " + std::to_string(b + 1)
-                                + " (radius " + std::to_string(R) + " m) reaches body " + std::to_string(q.body + 1)
-                                + "; a smaller drift_control factor, or drift_method near");
+                            fitted = true;
             // the points: wall (theta, z), disk (theta, r), waterline (theta); weights include the surface element
             const double ds = std::min(0.5*mg, lam/8.0);
             const int nt = std::max(32, 4*(int)std::ceil(2.0*pi*R/ds/4.0));
@@ -1008,9 +1184,14 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
             std::vector<double> zq, wz, rq, wr;
             gauss(zb, 0.0, std::min(mg, 2.0/kk), zq, wz);
             if(!bed) gauss(0.0, R, deep ? mg : std::min(mg, 2.0*ds), rq, wr);
-            struct cpt {Vec3 x, n; double w; int kind;};     // kind 0 wall or disk, 1 waterline
-            std::vector<cpt> pts;
-            for(int t = 0; t < nt; ++t)
+            std::vector<control_point> pts;
+            plan_polygon ol;
+            if(fitted)
+            {
+                ol = control_outline(m, b, mg);
+                pts = control_points(m, ol, zb, bed, kk);
+            }
+            for(int t = 0; t < nt && !fitted; ++t)
             {
                 const double th = 2.0*pi*(t + 0.5)/nt, ct_ = std::cos(th), st_ = std::sin(th);
                 const Vec3 nn(ct_, st_, 0.0);
@@ -1019,7 +1200,7 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                 pts.push_back({Vec3(cx + R*ct_, cy + R*st_, 0.0), nn, 2.0*pi/nt*R, 1});
             }
             // the disk in rings, the number of points on each in proportion to its radius
-            for(size_t a = 0; a < rq.size(); ++a)
+            for(size_t a = 0; a < rq.size() && !fitted; ++a)
             {
                 const int nr_ = std::max(8, (int)std::ceil(ntd*rq[a]/R));
                 for(int t = 0; t < nr_; ++t)
@@ -1029,53 +1210,23 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                                    2.0*pi/nr_*rq[a]*wr[a], 0});
                 }
             }
-            const int np_ = (int)pts.size();
-            std::vector<cplx> pv((size_t)np_*nh);
-            std::vector<Eigen::Vector3cd> gvv((size_t)np_*nh);
-#pragma omp parallel for schedule(dynamic, 8)
-            for(int a = 0; a < np_; ++a)
+            // the damping lids inside: their pressure on the sloping free surface is a force on the water
+            if(absorbs)
             {
-                const Vec3 &x = pts[a].x;
-                const Vec3 xm(x(0), x(1), -x(2)), xb(x(0), x(1), -2.0*h - x(2));
-                std::vector<cplx> p0(nh, 0.0);
-                std::vector<Eigen::Vector3cd> g0(nh, Eigen::Vector3cd::Zero());
-                for(int j = 0; j < N; ++j)
-                {
-                    const panel &q = m.p[j];
-                    double s1, s2, s3 = 0.0; Vec3 g1, g2, g3 = Vec3::Zero();
-                    rankine_panel(q, x, false, s1, g1);
-                    rankine_panel(q, xm, false, s2, g2);
-                    g2(2) = -g2(2);
-                    if(fd) {rankine_panel(q, xb, false, s3, g3); g3(2) = -g3(2);}
-                    cplx G; Eigen::Vector3cd gW;
-                    if(fd) fg->eval(x, q.c, G, gW);
-                    else wave_inf(K, x, q.c, G, gW);
-                    const cplx pt = s1 + s2 + s3 + q.area*G;
-                    const Eigen::Vector3cd gt = (g1 + g2 + g3).cast<cplx>() + q.area*gW;
-                    for(int hh = 0; hh < nh; ++hh)
-                    {
-                        p0[hh] += c4*st(j, hh)*pt;
-                        g0[hh] += c4*st(j, hh)*gt;
-                    }
-                }
-                for(int hh = 0; hh < nh; ++hh)
-                {
-                    const double cb = std::cos(o.beta[hh]), sb = std::sin(o.beta[hh]);
-                    double tz = 1.0;
-                    if(fd)
-                    {
-                        const double e1 = std::exp(-2.0*kk*(x(2) + h));
-                        tz = (1.0 - e1)/(1.0 + e1);
-                    }
-                    const cplx pI = -I*o.g/omega*fz(x(2))*std::exp(I*kk*(x(0)*cb + x(1)*sb));
-                    pv[(size_t)a*nh + hh] = p0[hh] + pI;
-                    gvv[(size_t)a*nh + hh] = g0[hh] + Eigen::Vector3cd(I*kk*cb*pI, I*kk*sb*pI, kk*tz*pI);
-                }
+                if(!fitted)
+                    for(int t = 0; t < 180; ++t)
+                        ol.push_back({cx + R*std::cos(2.0*pi*t/180), cy + R*std::sin(2.0*pi*t/180)});
+                const std::vector<control_point> lp = lid_points(m, &ol);
+                pts.insert(pts.end(), lp.begin(), lp.end());
             }
+            const int np_ = (int)pts.size();
+            std::vector<cplx> pv;
+            std::vector<Eigen::Vector3cd> gvv;
+            field_at(pts, pv, gvv);
             const Vec3 &rf = o.ref[b];
             for(int a = 0; a < np_; ++a)
             {
-                const cpt &c = pts[a];
+                const control_point &c = pts[a];
                 const double rxn = (c.x(0) - rf(0))*c.n(1) - (c.x(1) - rf(1))*c.n(0);
                 for(int hh = 0; hh < nh; ++hh)
                 {
@@ -1088,6 +1239,12 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                         continue;
                     }
                     const Eigen::Vector3cd &v = gvv[(size_t)a*nh + hh];
+                    if(c.kind == 2)
+                    {
+                        const Vec3 f = lid_force(K, c.eps, pv[(size_t)a*nh + hh], v, c.x - rf)*c.w;
+                        for(int d = 0; d < 3; ++d) drift_ctrl(3*b + d, hh) += f(d);
+                        continue;
+                    }
                     const cplx vn = v(0)*c.n(0) + v(1)*c.n(1) + v(2)*c.n(2);
                     const double sc = 0.25*o.rho*v.squaredNorm();
                     const cplx rv = (c.x(0) - rf(0))*v(1) - (c.x(1) - rf(1))*v(0);
@@ -1112,6 +1269,18 @@ void panel_solver::drift(double omega, double kw, const fd_green *fg, const Eige
                               << drift_ctrl(3*b + 1, j) << " " << drift_ctrl(3*b + 2, j);
                 std::cout << std::endl;
             }
+    // several bodies: the far field of all together, against which their sums are checked
+    if(o.verbose && nb > 1 && (o.drift_method == 2 || o.drift_method == 4))
+        for(int j = 0; j < nh; ++j)
+        {
+            double n[2] = {0.0, 0.0}, c[2] = {0.0, 0.0};
+            for(int b = 0; b < nb; ++b)
+                for(int d = 0; d < 2; ++d) {n[d] += drift_near(6*b + d, j); c[d] += drift_ctrl(3*b + d, j);}
+            std::cout << "CORAL panel: drift w " << omega << " heading " << j + 1 << " all bodies: far " << drift_far(0, j) << " "
+                      << drift_far(1, j) << ", near " << n[0] << " " << n[1];
+            if(o.drift_method == 4) std::cout << ", control " << c[0] << " " << c[1];
+            std::cout << std::endl;
+        }
     // stored: heave, roll and pitch from the near field; surge, sway (and yaw) from the control surface if computed,
     // else from the far field for one body (surge, sway; yaw near field), else from the near field
     for(int j = 0; j < nh; ++j)
@@ -1183,6 +1352,9 @@ void panel_solver::solve_ainf(hydro_db &db)
             }
         }
     }
+    // phi = 0 at z = 0: the damping lid drops out
+    for(int a = 0; a < (int)rows.size(); ++a)
+        if(m.p[rows[a]].gap >= 0.0) {S.row(a).setZero(); D.row(a).setZero(); D(a, rows[a]) = 1.0;}
     Eigen::MatrixXd sigma, phi;
     solve_system(S, D, nj, sigma, phi);
     Eigen::MatrixXd nA = nj;

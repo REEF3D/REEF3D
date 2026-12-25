@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"sflow_ice.h"
+#include"seastate_ice.h"
 #include"patchBC_codes.h"
 #include"seastate_sflow.h"
 #include"seastate_remote.h"
@@ -30,6 +32,7 @@ Architect: Hans Bihs
 #include"met_forcing.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"sflow_amr.h"
 #include<cmath>
 
 seastate_sflow::seastate_sflow(lexer *p, fdm2D *b, ghostcell *pgc) : seastate_coupling(p)
@@ -41,13 +44,13 @@ void seastate_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // mesh refinement (G 1): the coupling acts on level 0 (the environment from the restricted fields); the patches
     // take the wave force, div(M) and Hs, Tp from their parents (sflow_amr::wave_sync, sflow_amr_wave.cpp)
 
-    // curvilinear grids: the remote waves map at the physical cell centres (seastate_coupling_grids.cpp); the blocks of
-    // a multi-block grid get no wave fields yet, the in-process waves would run on the logical box
-    if((p->geo_mb>0 && p->A750>0) || (p->geo_curv==1 && p->A750==1))
+    // curvilinear and multi-block grids: the remote waves map at the physical cell centres (seastate_coupling_grids.cpp),
+    // on a multi-block grid every block with its own fields (attach); the in-process waves would run on the logical box
+    if((p->geo_mb>0 || p->geo_curv==1) && p->A750==1)
     {
         if(p->mpirank==0)
-        cout<<endl<<"SEASTATE input error  --  "<<(p->geo_mb>0 ? "A 750 with SFLOW on a multi-block grid (G 50 1) is not available yet"
-                                                              : "A 750 1 with SFLOW on a curvilinear grid (G 50): use the remote waves (A 750 2)")<<endl<<endl;
+        cout<<endl<<"SEASTATE input error  --  A 750 1 with SFLOW on a curvilinear or multi-block grid (G 50): use the remote waves (A 750 2,"
+            <<" SEASTATE on its own grid in the same MPI job)"<<endl<<endl;
 
         pgc->final(true);
     }
@@ -70,9 +73,17 @@ void seastate_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     seastate_remote::link = this;
 
+        // multi-block grid: the set-up exchange after the blocks are built (attach)
+        if(p->geo_mb>0)
+        {
+        pending = true;
+        return;
+        }
+
         if(p->geo_curv==1)
         {
-        std::vector<seastate_host_grid> G = {{p,&b->eta,&b->WL,&b->U,&b->V,this}};
+        std::vector<seastate_host_grid> G;
+        host_grids(p,b,G);
         remote_ini_grids(p,pgc,G);
         return;
         }
@@ -83,10 +94,70 @@ void seastate_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     ini_wave(p,pgc,"SFLOW");
 
+    // ice floes (A 380): their ice in the spectra, the momentum of the waves on them
+    if(b->ice!=nullptr && p->A770!=1)
+    {
+    b->ice->attach_waves(p,pwave);
+    pwave->ice_attach(b->ice->waves());
+    b->ice->wave_fields(p);
+    b->ice->waves()->update(p);
+    }
+
     forces(p,pgc,b->U,b->V);
 
     if(p->P10>0)
     pwave->printer()->print2D(p,pwave->e,pgc);
+}
+
+void seastate_sflow::attach(lexer *p, fdm2D *b, ghostcell *pgc, sflow_amr *amr)
+{
+    if(!pending || amr==nullptr)
+    return;
+
+    pamr = amr;
+
+    // the wave fields of the blocks: a seastate_sflow per block (no wave model), with the wave-dependent drag of the
+    // met forcing of the block (W 207 7)
+    std::vector<std::pair<lexer*,fdm2D*>> B;
+    pamr->wave_grids(B);
+
+    for(auto &g : B)
+    {
+    lexer *pp = g.first;
+    fdm2D *bb = g.second;
+
+        if(bb->wave==nullptr)
+        {
+        bb->wave = new seastate_sflow(pp,bb,pgc);
+
+            if(p->W207==7 && p->W200>0 && bb->met!=nullptr)
+            {
+            bb->met->waves(pp,&bb->wave->Hsw,&bb->wave->Tpw,&bb->WL);
+            bb->wave->pmetw = bb->met;
+            }
+        }
+    }
+
+    std::vector<seastate_host_grid> G;
+    host_grids(p,b,G);
+    remote_ini_grids(p,pgc,G);
+
+    pending = false;
+}
+
+void seastate_sflow::host_grids(lexer *p, fdm2D *b, std::vector<seastate_host_grid> &G)
+{
+    G.clear();
+    G.push_back({p,&b->eta,&b->WL,&b->U,&b->V,this});
+
+    if(pamr==nullptr)
+    return;
+
+    std::vector<std::pair<lexer*,fdm2D*>> B;
+    pamr->wave_grids(B);
+
+    for(auto &g : B)
+    G.push_back({g.first,&g.second->eta,&g.second->WL,&g.second->U,&g.second->V,g.second->wave});
 }
 
 void seastate_sflow::start(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -95,13 +166,17 @@ void seastate_sflow::start(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(remote)
     {
-        if(hgrids)
+        if(!(p->simtime < tnext - 1.0e-9*p->A706))
         {
-        std::vector<seastate_host_grid> G = {{p,&b->eta,&b->WL,&b->U,&b->V,this}};
-        remote_step_grids(p,pgc,G,false);
+            if(hgrids)
+            {
+            std::vector<seastate_host_grid> G;
+            host_grids(p,b,G);
+            remote_step_grids(p,pgc,G,false);
+            }
+            else
+            remote_step(p,pgc,b->eta,b->WL,b->U,b->V,false);
         }
-        else
-        remote_step(p,pgc,b->eta,b->WL,b->U,b->V,false);
     return;
     }
 
@@ -109,6 +184,9 @@ void seastate_sflow::start(lexer *p, fdm2D *b, ghostcell *pgc)
     return;
 
     environment(p,b->eta,b->WL,b->U,b->V);
+
+    if(b->ice!=nullptr)
+    b->ice->wave_fields(p);
 
     wave_step(p,pgc,dt);
 

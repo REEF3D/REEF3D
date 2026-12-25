@@ -1,0 +1,15 @@
+# lock chamber 40 x 8 m filled from a basin and from the upper reach through floor nozzles
+# Architect: Hans Bihs
+reservoir basin level 6.0 area 200
+reservoir upper level 8.0 area 0
+manifold cul 4 36 pieces 8 area 1.2
+junction shaft
+valve V schedule 0 0 1 0 6 1
+valve G gauges 2 4 38 4 difference 0.05 rate 0.05 start 4
+culvert C1 from basin to shaft area 1.0 length 20 loss 1.2 valve V
+culvert C2 from shaft to cul@12 area 1.0 length 10 loss 0.4
+ports N at cul nozzles 6 4 8 2 2 3 diameter 0.2 zeta 1.7 length 1
+ports H at upper opening 0.5 0.5 2 6 0.5 1.5 area 1.0 zeta 1.6 length 3 direction 1 0 0 valve G
+gauge 1 4
+gauge 39 4
+output 0.2

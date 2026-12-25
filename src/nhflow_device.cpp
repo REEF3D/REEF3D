@@ -221,6 +221,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0 || p->A588>0 || p->A589>0 || p->A590>0
        || (p->A580==1 && p->gridgeo!=nullptr) || p->A599==1,"direct forcing solids (A 580-590, A 599)");
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
+    no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
     // the curvilinear grid (G 50): the explicit hydrostatic step on one block
     no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
@@ -232,6 +233,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
     no(p->E10>0,"DEM (E 10)");
+    no(p->Z60>0,"surfers (Z 60)");
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
     no(p->W200>0,"atmospheric forcing (W 200)");
@@ -240,6 +242,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
     no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
+    no(p->A380>0,"ice floes (A 380)");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
     // met_forcing with the Coriolis force only (W 211 without W 200): on the device
     no(d->wave!=nullptr || (d->met!=nullptr && (d->met->wind || d->met->pressure)) || d->slide!=nullptr || d->thinbody!=nullptr,
@@ -839,6 +842,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         std::string e;
         rmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
 
+        if(rmg!=nullptr)
+        rmg->use_buffer(be->bytes_buffer(),rmgoff);
+
         if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
         {
         delete rmg;
@@ -866,8 +872,6 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
         }
 
-        if(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr)
-        qshare = be->share_queue();
         }
     }
 
@@ -880,6 +884,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         std::string e;
         srmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
+
+        if(srmg!=nullptr)
+        srmg->use_buffer(be->bytes_buffer(),srmgoff);
 
         if(srmg!=nullptr && !srmg->build(sdesc,0,0,true,B+srmgoff,e))
         {
@@ -930,6 +937,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         }
         }
     }
+
+    // one queue for the step and the solves, where every REEFMG device of this grid binds the buffer of B itself
+    if(one_queue() && (rmg!=nullptr || srmg!=nullptr) && (rmg==nullptr || rmg->one_buffer()) && (srmg==nullptr || srmg->one_buffer()))
+    qshare = be->share_queue();
 
     // the lists
     for(int g=0; g<NG_N; ++g)
@@ -2375,6 +2386,18 @@ void nhflow_device::ghosts(const int *g, const int *a, int m)
     }
 
     send();
+}
+
+bool nhflow_device::one_queue()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE"))!=0;
+    return on;
+}
+
+bool nhflow_device::early()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_EARLY")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_EARLY"))!=0;
+    return on;
 }
 
 // before a solve on the REEFMG device: with one queue for both the launches so far are committed and the solve follows

@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -49,9 +50,11 @@ Author: Hans Bihs
 #include"lagoon_output.h"
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
+#include"surfer_coupling.h"
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
 #include"6DOF_prof.h"
+#include"nhflow_ice.h"
 
 void driver::loop_nhflow()
 {
@@ -114,7 +117,15 @@ void driver::loop_nhflow()
 
         // DEM
         pdem->start_nhflow(p,d,pgc);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        phuman->start_nhflow(p,d,pgc);
         
+        // ice floes (A 380): their state and footprints at t^n
+        if(d->ice!=nullptr)
+        d->ice->prestep(p,d,pgc);
+
         // FEM strong coupling (Z 30): the momentum step is repeated until the motion of the
         // rigid bodies converges (no repetition without it)
         pnhfdf->fem_step_begin(p,d,pgc);
@@ -125,6 +136,10 @@ void driver::loop_nhflow()
         }
         while(pnhfdf->fem_step_redo(p,d,pgc));
 
+        // ice floes: contact, breaking, output
+        if(d->ice!=nullptr)
+        d->ice->poststep(p,d,pgc);
+
         //save previous timestep
         pnhfturb->ktimesave(p,d,pgc);
         pnhfturb->etimesave(p,d,pgc);
@@ -132,6 +147,10 @@ void driver::loop_nhflow()
         // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
         if(pcoral!=nullptr)
         pcoral->step(p,pgc);
+
+        // surfers (Z 60): on the waves of this step
+        if(psurf!=nullptr)
+        psurf->start_nhflow(p,d,pgc);
 
         //timestep control
         p->simtime+=p->dt;
@@ -145,6 +164,9 @@ void driver::loop_nhflow()
         
         pnhfstep->start(p,d,pgc);
         
+        if(d->ice!=nullptr)
+        d->ice->timestep(p,d,pgc);
+
         // printer
         pprint->start(p,d,pgc,pflow,pnhfturb,psed);
         lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)

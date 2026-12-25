@@ -52,6 +52,10 @@ Architect: Hans Bihs
 //   its attached-flow response follows Theodorsen's function; AeroDyn's DEFAULT is 0.3, 0.7, 0.14, 0.53), T_f0 3,
 //   T_p0 1.7 (AeroDyn's defaults), or the values of the airfoil file.
 //
+// A polar whose lift is the same at every angle (a cylinder) has no lift slope and no separation point: dynamic stall is
+// off there and the coefficients are the static ones, as AeroDyn ("polar has constant data"). Before, the slope fell
+// back to 2 pi and the root cylinders of the NREL 5 MW took a lift coefficient of up to 2.8 at 30 - 40 deg.
+//
 // Time integration: every state is a first-order lag dy/dt = (u - y)/tau. A step from the committed state at t0 to
 // t1 = t0 + dt takes u linear in time between its values at t0 and t1 and integrates exactly (lag_step):
 //   y1 = u1 + (y0 - u0) E - (u1 - u0) tau/dt (1 - E),  E = exp(-dt/tau)
@@ -107,6 +111,7 @@ namespace coral
         stall_polar(const airfoil&, double re, const dynamic_stall_settings&);
 
         double alpha0 = 0.0, cl_alpha = 2.0*3.14159265358979323846;
+        bool off = false;       // a polar of constant lift (a cylinder): no dynamic stall, the static coefficients (as AeroDyn)
         double A1 = 0.165, A2 = 0.335, b1 = 0.0455, b2 = 0.3, T_f0 = 3.0, T_p = 1.7;
         airfoil_coef stat(double alpha) const;          // the static coefficients
         double f_st(double alpha) const;

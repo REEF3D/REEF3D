@@ -1,0 +1,21 @@
+{
+ "description": "sflow_1d_si_seiche with the explicit scheme (A 210 3) and the linear drag of internal waves at a sill (R 50 2, drag.asc, cl = 0.02 m/s, h = 10 m): the seiche decays with exp(-cl t/(2 h)), 1.00e-3 1/s (measured 1.00e-3; without the drag 0.0).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 600,
+ "files": [
+  "drag.asc"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "closed"
+ ],
+ "covers": [
+  "R 50 2 raster of the linear drag",
+  "sflow_rough_manning"
+ ],
+ "architect": "Hans Bihs"
+}

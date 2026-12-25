@@ -319,7 +319,7 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             at = fs*p.rho*A*ll*p.Cat;
             // vortex-induced vibration: the cross-flow lift at the inner nodes
             if(viv && side == 0.0)
-                F += viv_lift(L, o + node, vx, q, vrn, fs*ll, upd);
+                F += p.viv_coupled ? viv_coupled(L, o + node, vx, q, vrn, fs*ll, upd) : viv_lift(L, o + node, vx, q, vrn, fs*ll, upd);
         }
         // seabed: penalty and damping normal to it, friction (seabed_friction); a surface or the fluid's bed:
         // along its normal n, the penetration (zb - z) n_z, the friction in its tangent plane
@@ -361,7 +361,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
     {
         std::vector<Vec3> &B = L.B;
         B.assign(N+1, Vec3::Zero());
-        const double k = p.EI/l_;
+        const double k = bfac_*p.EI/l_;
+        const bool var = !L.kn.empty();         // bend stiffeners: a spring per node
         for(int i=1; i<N; ++i)
         {
             const Vec3 a = R(i) - R(i-1), b = R(i+1) - R(i);
@@ -371,9 +372,10 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             const Vec3 ta = a/la, tb = b/lb;
             const double c = ta.dot(tb);
             const Vec3 dca = (tb - c*ta)/la, dcb = (ta - c*tb)/lb;
-            B[i-1] -= k*dca;
-            B[i] += k*(dca - dcb);
-            B[i+1] += k*dcb;
+            const double ki = var ? bfac_*L.kn[i] : k;
+            B[i-1] -= ki*dca;
+            B[i] += ki*(dca - dcb);
+            B[i+1] += ki*dcb;
         }
         for(int e=0; e<2; ++e)
         {
@@ -386,12 +388,21 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             if(la <= 0.0)
                 continue;
             const Vec3 ta = a/la, &d = L.cd[e];
-            const double c = d.dot(ta), k0 = 2.0*k;
+            const double c = d.dot(ta), k0 = var ? bfac_*L.kn[i0] : 2.0*k;
             const Vec3 dc = (d - c*ta)/la;
             B[i1] += k0*dc;
             B[i0] -= k0*dc;
             L.Mb[e] = k0*d.cross(ta);
         }
+        if(ac_ && p.EI_stick > p.EI)
+            armour_forces(L, s, upd);
+        // the joints with the next sections (joint_forces)
+        for(int e=0; e<2; ++e)
+            if(L.joint[e])
+            {
+                B[e==0 ? 1 : N-1] += L.Jn[e];
+                B[e==0 ? 0 : N] += L.Jp[e];
+            }
     }
     const double mi = p.mass*l_;
     double an, at;
@@ -432,6 +443,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
 void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, double extra, bool upd) const
 {
     a.resize(r_.size());
+    if(!joints_.empty())
+        joint_forces(s, upd);
     for(const line_t &L : lines_)
         line_accel(L, s, t, a, extra, upd);
     // free points: own weight, buoyancy, drag, added mass, seabed; the attached line ends
@@ -510,7 +523,7 @@ void mooring_system::point_ends(state &s) const
 }
 
 void mooring_system::integrate(state &s, const std::vector<end_motion> &em, double t0, double t1, double extra, bool at_rest,
-                               stick_t *fs, viv_t *vf) const
+                               stick_t *fs, viv_t *vf, armour_t *af) const
 {
     const double T = t1 - t0;
     // the water: at rest (settling), exact, or from the converged nodes at t0 and t1
@@ -548,6 +561,13 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     vh_ = h;
     if(vf && viv_ && !at_rest && vf->phi.size()==(size_t)nn)
         vc_ = vf;
+    // stick and slip of the armour: none while settling
+    ac_ = nullptr;
+    if(af && armour_ && !at_rest)
+    {
+        armour_resize(*af, nn);
+        ac_ = af;
+    }
     state &s2 = ws_;
     s2 = s;
     std::vector<Vec3> rs(nn), vs(nn);
@@ -627,6 +647,7 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     accel(s, t1, k1, extra, true);
     sc_ = nullptr;
     vc_ = nullptr;
+    ac_ = nullptr;
 }
 
 void mooring_system::static_mode(const model &m, double t, bool on)
@@ -693,9 +714,12 @@ void mooring_system::eval(const model &m, double t, VecX &f) const
         state s{r_, v_};
         stick_t f = st_;
         viv_t vf = vv_;
-        integrate(s, em, t_, t, 0.0, false, &f, &vf);
+        armour_t af = ar_;
+        integrate(s, em, t_, t, 0.0, false, &f, &vf, &af);
         cs_ = std::move(s);
         cst_ = std::move(f);
+        cvt_ = std::move(vf);
+        cat_ = std::move(af);
         cw_.resize(lines_.size());
         for(size_t k=0; k<lines_.size(); ++k)
         {
@@ -764,6 +788,8 @@ void mooring_system::commit(const model &m, double t, double)
     {
         s = std::move(cs_);
         st_ = std::move(cst_);
+        vv_ = std::move(cvt_);
+        ar_ = std::move(cat_);
         for(size_t k=0; k<lines_.size(); ++k)
         {
             const line_t &L = lines_[k];
@@ -776,7 +802,7 @@ void mooring_system::commit(const model &m, double t, double)
     else
     {
         s = state{r_, v_};
-        integrate(s, em, t_, t, 0.0, false, &st_, &vv_);
+        integrate(s, em, t_, t, 0.0, false, &st_, &vv_, &ar_);
     }
     ++commits_;
     for(size_t k=0; k<na; ++k)

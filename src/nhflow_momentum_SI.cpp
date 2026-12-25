@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"si_eta2D.h"
 #include"bc_zone.h"
 #include"geo_mesh.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
@@ -60,6 +61,7 @@ Architect: Hans Bihs
 #include"nhflow_tracer_SI.h"
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
+#include"nhflow_ice.h"
 #include<cstring>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -674,7 +676,7 @@ void nhflow_momentum_SI::check(lexer *p)
     if(p->X13>2)
     msg("X 13 other than 0 or 1 is");
 
-    // nets (X 320): the forces of the net elements on the fluid (net_interface::dlm_nhflow, Fext) once per step at its
+    // nets (X 320): the forces of the net elements on the fluid (momentum_sink::nhflow, Fext) once per step at its
     // start with the velocities of t^n, in every predictor stage and pass (net_step); on a floating body with its
     // loads (X 10 1), fixed nets without a body (X 10 0)
 
@@ -811,15 +813,25 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     if(shipon)
     ship_step(p,d,pgc);
 
+    // ice floes (A 380): the floes to t^{n+1}, the level of their pressure
+    if(d->ice!=nullptr)
+    ice_step(p,d,pgc);
+
     // nets (X 320): the forces of the net elements with the velocities of t^n (on a floating body from fb_step), kept
     // for every predictor stage and pass
     if(netson)
     {
     if(!fbon && !shipon)
     net_step(p,d,pgc);
-
-    net_save(p,d);
     }
+
+    // the nets of CORAL (Z 40) and the fish: the mean forces of the last step on the water, once per step as well
+    sinkon = momentum_sink::any() && d->Fext!=nullptr;
+    if(sinkon)
+    sink_step(p,d,pgc);
+
+    if(netson || sinkon)
+    net_save(p,d);
 
     si_begin(p,d,pgc,S);
 
@@ -2385,7 +2397,7 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     const double alpha = 1.0-a;
 
     // nets (X 320): the forces of the step in every stage and pass (irhs, jrhs, krhs take them out of Fext, Gext, Hext)
-    if(netson)
+    if(netson || sinkon)
     net_restore(p,d);
 
     // sources (as the explicit stage, without the pressure terms and the bed friction)
@@ -2396,6 +2408,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->F,0,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->u_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,0,d->F);
     irhs(p,d,pgc);
 
     if(FSx!=nullptr)
@@ -2409,6 +2423,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->G,1,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->v_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,1,d->G);
     jrhs(p,d,pgc);
 
     if(FSy!=nullptr)
@@ -3423,7 +3439,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         alx(i,j) += p->DZN[KP]*Rx[PIJK];
         }
 
-        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
         K = dissipation(p,qxn(i,j),Hx(i,j),dn);
 
@@ -3545,7 +3561,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         aly(i,j) += p->DZN[KP]*Ry[PIJK];
         }
 
-        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
         K = dissipation(p,qyn(i,j),Hy(i,j),dn);
 
@@ -3773,7 +3789,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hx(i,j)>0.0)
         {
         G1 = (etaI(i+1,j) - etaI(i,j))/fdn(p,1,i,j) + cx0(i,j);
-        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -3804,7 +3820,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hy(i,j)>0.0)
         {
         G1 = (etaI(i,j+1) - etaI(i,j))/fdn(p,2,i,j) + cy0(i,j);
-        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -4156,9 +4172,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         wsum = MAX(we + ww + wx1,1.0);
 
         gu = (dt*g*(ww*Hx(i-1,j)*(theta*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (hoX ? cx0(i-1,j) : 0.0)) + (1.0-theta)*gx0(i-1,j)
-                            + (shipon ? shx(i-1,j) : 0.0))
+                            + (surfp ? shx(i-1,j) : 0.0))
                   + we*Hx(i,j)*(theta*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (hoX ? cx0(i,j) : 0.0)) + (1.0-theta)*gx0(i,j)
-                                + (shipon ? shx(i,j) : 0.0)))
+                                + (surfp ? shx(i,j) : 0.0)))
               + (wx1>0.0 ? wx1*wfor(FSx,Bx) : 0.0))/wsum;
         gv = 0.0;
 
@@ -4170,9 +4186,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             wsum = MAX(we + ww + wy1,1.0);
 
             gv = (dt*g*(ww*Hy(i,j-1)*(theta*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (hoX ? cy0(i,j-1) : 0.0)) + (1.0-theta)*gy0(i,j-1)
-                                + (shipon ? shy(i,j-1) : 0.0))
+                                + (surfp ? shy(i,j-1) : 0.0))
                       + we*Hy(i,j)*(theta*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (hoX ? cy0(i,j) : 0.0)) + (1.0-theta)*gy0(i,j)
-                                    + (shipon ? shy(i,j) : 0.0)))
+                                    + (surfp ? shy(i,j) : 0.0)))
                   + (wy1>0.0 ? wy1*wfor(FSy,By) : 0.0))/wsum;
             }
 

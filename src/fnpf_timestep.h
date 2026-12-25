@@ -48,6 +48,9 @@ public:
     // N 48 2: frequency of the grid cut-off mode with the discrete Dirichlet-to-Neumann operator of the sigma grid,
     // kh2 the symbol of the horizontal cds2 Laplacian at the Nyquist mode, h the water depth
     static double omega_discrete(lexer*, double kh2, double h);
+    static int dtn_table(lexer*, std::vector<double>*, double&, double&); // its table: entries, first log10(q), spacing
+    static double symbol_x(lexer*, int i);                 // kh2 = symbol_x + symbol_y of a cell
+    static double symbol_y(lexer*, int j);
     static double rk_limit(lexer*);                        // linear stability bound of the RK scheme on the imaginary axis
     static void dtn_table_ini(lexer*);                     // the table g(kH) of the discrete DtN (once, printed on rank 0)
     
@@ -58,6 +61,7 @@ public:
     static double theta_step(lexer*, double);               // theta-Robin, N 48 1: the step of the accuracy target N 55
 
 private:
+    double cutoff_step(lexer*, double wl);                 // cell i,j: the stability step of the cut-off mode at N 47 1
     static double dtn_discrete(lexer*, double q);          // dimensionless discrete DtN g(q) = H D, q = kH
     static double dtn_lookup(double q);
     static int sz_weights(lexer*, double*);                // weights of the free-surface sz stencil (A311)

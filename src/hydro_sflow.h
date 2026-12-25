@@ -35,6 +35,7 @@ Architect: Hans Bihs
 class fdm2D;
 class ghostcell;
 class slice;
+class hydro_sflow_sewer;
 
 /*--------------------------------------------------------------------
 REEF3D::HYDRO, milestone M1: rain-on-grid, point sources, open-water
@@ -122,8 +123,13 @@ C of the catchment (runoff of the cells under the grid, discharge of the
 flow paths that enter it) are added to S; they count as sources in the
 budget (Vcpl: their part). Rain R 10 on top of it would count twice.
 
+Sewer network (R 120 1, hydro_sflow_sewer.h): gullies, manholes and outfalls
+exchange water with a pipe network after the losses of the step. What goes
+down counts as abstraction, what comes up as sources; the change of the
+cells is part of L (negative: water added). Level 0 only.
+
 Output (with any HYDRO key): REEF3D_SFLOW_VTP_FSF rain [mm/h], rain_depth
-[mm] (cumulative), infiltration [mm] (cumulative).
+[mm] (cumulative), infiltration [mm] (cumulative), with leaves (R 120) their cover [m2/m2].
 
 Checkpoints (P 48, I 45): the cumulative rain and infiltration and the
 budget.
@@ -134,13 +140,19 @@ class hydro_sflow : public increment
 public:
     // level 0 (lv0 nullptr) or another grid with the inputs of level 0
     hydro_sflow(lexer*, fdm2D*, ghostcell*, const hydro_sflow *lv0=nullptr);
-    virtual ~hydro_sflow() = default;
+    virtual ~hydro_sflow();
 
-    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2);}
-    static bool wetting(lexer *p) {return p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2);}
+    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2 || p->R120>0);}
+    // the treatment of thin sheet flow (wetting of a dry cell by its own depth, the faces with the depth above the higher
+    // bed, their predictors weighted by the water above it). Switched off by hydro_couple::ini where no water falls on the
+    // cells of the grid (no rain, no runoff, no gullies: rivers and outfalls into a sea or a lake): over the bed steps of
+    // a deep fjord the higher bed throttles the faces along the shore and sets off currents of several m/s there
+    static inline bool sheet = true;
+    static bool wetting(lexer *p) {return sheet && p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0);}
 
     // level 0: the inputs (collective), its grid, the storage at the start, the budget file
     void ini(lexer*, fdm2D*, ghostcell*);
+    void sewer_ini(lexer*, fdm2D*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&);
 
     // every grid: the rasters at its cells (roughness, soil) and the cells of the point sources (no communication)
     void grid_ini(lexer*, fdm2D*);
@@ -158,6 +170,8 @@ public:
     double grid_storage(lexer*, fdm2D*, const std::function<bool(int,int)>&);
     void step_volumes(lexer*, ghostcell*, double ve, double vi, double va, double store);    // level 0: the volumes of the step (qrain of step_rain or prepare)
     void boundary(double qin, double qout) {bq_in = qin; bq_out = qout; bq_set = true;}
+    void add_boundary(double qin, double qout) {bq_in += qin; bq_out += qout;}     // the blocks 1.. of a multi-block grid
+    void add_coupled() {qsrc += qcpl;}
 
     // K += S, all fluid cells (continuity of a stage)
     void mass_source(lexer*, fdm2D*, slice &K);
@@ -165,7 +179,7 @@ public:
     // output (sflow_vtp_fsf)
     void offset_vtp(lexer*, int*, int&);
     void name_vtp(std::ostream&, int*, int&);
-    static void name_pvtp(std::ostream&);
+    void name_pvtp(std::ostream&) const;
     void print_vtp(lexer*, std::ostream&);
 
     // checkpoints
@@ -185,6 +199,7 @@ public:
     slice4 Bq;      // R 100 2: outflow over the open boundary faces of a cell since the last exchange [m3] (semi-implicit)
     slice4 Fp;      // R 100 2: (1 - sealed) F at the last exchange [m]
     bool cpl = false;
+    hydro_sflow_sewer *sewer = nullptr;     // R 120 1, level 0
     double qcpl = 0.0, Vcpl = 0.0;  // R 100 2: its global rate [m3/s] (part of the sources) and cumulative volume [m3]
 
     // budget, cumulative volumes [m3] since the start (the same on all ranks)
@@ -212,6 +227,11 @@ private:
     double yc(lexer*, int, int) const;
     void load_record(lexer*, ghostcell*, int n, hydro_raster &dst);
 public:
+    // the cells this grid owns (sflow_amr::hydro_grids): the ring of the native grid around the blocks repeats cells of the
+    // blocks, and water given to it is overwritten. Empty: all cells
+    vector<char> owns;
+    bool own(lexer *p, int ii, int jj) const {return owns.empty() || owns[(ii-p->imin)*p->jmax + (jj-p->jmin)]!=0;}
+
     bool locate(lexer*, double x, double y, int &ci, int &cj);      // a point (model coordinates) in a fluid cell of this grid
 private:
     static double ga_step(double F0, double P, double Ksdt);
@@ -231,7 +251,8 @@ private:
     int rk = -2;                            // record in ra (-2: none)
     double rw = 0.0;                        // R 10 3: time weight of rb, R 10 1/2: the rate [m/s]
     bool rlin = false;
-    hydro_raster rman, rinf, rks, rpsi, rdth, rseal;
+    hydro_raster rdrg, rman, rinf, rks, rpsi, rdth, rseal;
+    bool hdrg = false;      // R 50 2/3: linear drag of internal waves at a sill, drag.asc [m/s]
     bool hman = false, hinf = false, hks = false, hpsi = false, hdth = false, hseal = false;
 
     double qrain = 0.0, qsrc = 0.0;         // global rates of the step [m3/s]

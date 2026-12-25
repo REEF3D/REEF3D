@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 60,
+ "ctrl_set": {
+  "A 210": "12",
+  "A 220": "3"
+ },
+ "description": "sflow_2d_ships_meeting with the semi-implicit non-hydrostatic step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "semi_implicit"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -82,6 +82,16 @@ namespace coral
         // advance from t to t+h; on return the model holds the state at t+h.
         // false if Newton did not converge (the model is then back at t).
         bool step(model&, double t, double h);
+        // the same step in two parts, for a coupling that repeats it with other loads: solve() leaves the model at the
+        // solution at t+h without committing it; then accept() commits the step (step() = solve() and accept()), or
+        // retry() puts the model back to t, the next solve() starting from this solution and its Jacobian
+        bool solve(model&, double t, double h);
+        void accept(model&, double t, double h);
+        void retry(model&);
+        // a jump of the loads between two steps (a force that is constant over each step of a fluid solver): da, the jump
+        // of the accelerations, M^-1 df, enters the accelerations of the start of the next step, so that a free mass
+        // takes exactly the impulse df h. For models without constraints
+        void jump(model&, const VecX &da);
         // why the last step failed (empty after a step that converged): per Newton attempt the iterations,
         // the increments of the accelerations against the thresholds, and the reason (no convergence,
         // non-finite residual with its degree of freedom, non-finite increment)
@@ -115,6 +125,8 @@ namespace coral
         void residual_initial(model&, double t0, const VecX &c, const VecX &u, VecX &r, bool fd_only=false);
         void build_jacobian(model&, double t1, double h, const VecX &u, const VecX &r, bool initial, const VecX &c);
 
+        void weights(const model&, double t);
+
         timeint_settings set_;
         double am_, af_, gam_, beta_;
         double scale_ = 1.0;           // multiplier scaling (typical mass)
@@ -123,12 +135,16 @@ namespace coral
         std::vector<Mat3> Rn_;
         VecX cqn_;                     // generalized coordinates at t_n
         VecX nun_, dnun_, an_, lam_;
-        std::vector<Eigen::Triplet<double>> T_;
+        std::vector<Eigen::Triplet<double>> T_, Tfd_;      // the Jacobian; its finite differences alone (models with nets)
+        bool fd_ok_ = false;
+        double fd_h_ = 0.0;
         linear_solver lu_;
         bool jac_ok_ = false;
         double jac_h_ = 0.0;
 
-        VecX f_, in_, g_;
+        VecX u_;                       // the solution of solve() (accelerations, multipliers)
+        bool warm_ = false;            // the next solve() starts from u_
+        VecX f_, in_, g_, wr_;
         MatX G_;
         std::string fail_;
     };

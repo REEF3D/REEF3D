@@ -34,6 +34,7 @@ class fdm_nhf;
 class ghostcell;
 class slice;
 class fdm;
+class sixdof_external;
 
 using namespace std;
 
@@ -88,8 +89,16 @@ public:
     // bodies, for the SFLOW mesh refinement
     int objects() const {return number6DOF;}
     sixdof_obj_2D* object(int n) {return fb_obj[n];}
+    slice& press_level0() {return press;}
+    // ... the ship pressure for the loads (sflow_amr::ship_loads); nullptr: that of level 0
+    void loads_press(slice *f) {pload = f;}
+    // ... multi-block grids: the grids with the cells of the hull (sflow_amr::ship_parts); empty: level 0
+    std::vector<sflow_hull_part>& loads_parts() {return hparts;}
 
 private:
+    slice *pload = nullptr;
+    std::vector<sflow_hull_part> hparts;
+    std::vector<sflow_hull_part> hull_parts(lexer*, fdm2D*, slice&);
 	
     // hires gradient
     double starttime;
@@ -106,6 +115,16 @@ private:
     bool mid = false;
     bool win = false;           // SFLOW on a device: the window around the hull (sflow_window)
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
+
+    // external dynamics of the ship (REEF3D::CORAL, Z 40, fluid_body): 6DOF_sflow_external.cpp
+    void ext_connect(lexer*, ghostcell*);
+    bool ext_drives(int) const;
+    void ext_stage(lexer*, int);
+    void ext_loads(lexer*);
+    sixdof_external *pext = nullptr;
+    bool ext_checked = false;
+    double ext_time = 0.0;      // the time CORAL has reached (one-way)
+    std::vector<double> ext_mass;
 
 
 };

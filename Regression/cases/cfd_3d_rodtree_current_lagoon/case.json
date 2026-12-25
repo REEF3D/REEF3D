@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_rodtree_current",
+ "ctrl_set": {
+  "P 18": "2",
+  "Z 21": "0.05"
+ },
+ "same_as": "cfd_3d_rodtree_current",
+ "tags": [
+  "3d",
+  "rodtree",
+  "current",
+  "lagoon"
+ ],
+ "description": "cfd_3d_rodtree_current with its rods every 0.05 s as .vtp files and in the LAGOON store (P 18 2): the particle set reef3d_rods, a line per rod with radius and velocity, colony, hydro_force, submerged and polyp_extension; the run bitwise that of the case without the store (needs patch LAGOON/0044).",
+ "covers": [
+  "rodtree_coupling::store"
+ ],
+ "files_present": [
+  "REEF3D_RodTree/*.vtp",
+  "REEF3D_CFD.lagoon/particles/reef3d_rods/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

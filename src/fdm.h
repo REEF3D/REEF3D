@@ -47,6 +47,7 @@ Author: Hans Bihs
 #include<vector>
 
 class lexer;
+class cfd_ice;
 
 using namespace std;
 
@@ -128,6 +129,9 @@ public:
     
     slice4 bed;
     
+    // ice floes (A 380, cfd_ice.h)
+    cfd_ice *ice = nullptr;
+
 	vec rhsvec;
 
 	matrix_diag M;

@@ -36,6 +36,8 @@ reefmg_device::reefmg_device()
 {
     const char *vf=std::getenv("REEFMG_DEVICE_FLUSH");
     if(vf && vf[0]) vflush=std::atoi(vf);
+    const char *ka=std::getenv("REEFMG_DEVICE_KAHEAD");
+    if(ka && ka[0]) kahead=std::atoi(ka);
     const char *e=std::getenv("REEFMG_DEVICE_TAIL");
     if(e && e[0]) tailcols=std::atol(e);
     const char *g=std::getenv("REEFMG_DF_ITEMS");
@@ -455,11 +457,21 @@ bool reefmg_device::gated()
 
 //  krylov() with the scalars and the stop on the device (see reefmg_device.h): x in RMG_U, s and r in RMG_KR,
 //  the shadow residual RMG_F
-double reefmg_device::start_residual()
+double reefmg_device::krylov_start()
 {
     if(desc.empty() || !desc[0].kry)
     return 0.0;
     return (double)((const float*)arr(0,RMG_KD))[2*RMG_DOTG+rmg_kern::RMG_KS_BN];
+}
+
+const float* reefmg_device::krylov_done()
+{
+    return (const float*)arr(0,RMG_KD)+2*RMG_DOTG+rmg_kern::RMG_KS_DONE;
+}
+
+const float* reefmg_device::krylov_norm()
+{
+    return (const float*)arr(0,RMG_KD)+2*RMG_DOTG+rmg_kern::RMG_KS_RN;
 }
 
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
@@ -482,6 +494,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
     int nb=std::max(kbatch,1);
     int it=0;
     float rn=0.0f, bn=0.0f;
+    long mlast=0, mprev=0;      // the marks of the last iteration queued and of the one before
 
     while(true)
     {
@@ -513,8 +526,15 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_kred(RMG_KOP_S,first,0.0f,0.0f,false);
 
             //  z = V s, t = A z, omega = (t,s) / (t,t)
+            //  (with kahead the command buffer goes at the end of the iteration, not after this V-cycle too)
             kgate=RMG_KS_RUN2;
+            {
+            const int vf=vflush;
+            if(kahead!=0)
+            vflush=0;
             kprecond(R,Z,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+            vflush=vf;
+            }
             k_apply(0,-1,Z,T);
             k_dot2(0,T,T,T,R);
             kgate=-1;
@@ -527,6 +547,35 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             k_axpy3k_dot(0,R,T,T,H,RMG_KS_CR);
             kgate=-1;
             k_kred(RMG_KOP_R,0,0.0f,0.0f,true);
+
+            if(kahead!=0)
+            {
+            mprev=mlast;
+            mlast=mark();
+            }
+        }
+
+        //  while the last iteration runs: the residual after the one before it. If its mean reduction does not take it
+        //  below the stop, one more iteration right away, so the device does not idle for a wait. A wrong guess costs
+        //  a gated iteration or a wait, never the result: the stop is the device's (the scalars read here may be those
+        //  of the iteration that runs)
+        if(kahead!=0 && q>=2 && q<maxit)
+        {
+            wait_mark(mprev);
+            const float d1=ks[RMG_KS_DONE], i1=ks[RMG_KS_IT], b1=ks[RMG_KS_BN];
+            const double r1=(b1>0.0f)? (double)ks[RMG_KS_RN]/(double)b1 : 0.0;
+
+            if(d1==0.0f && i1>=1.0f && r1>0.0 && r1<1.0 && r1*std::pow(r1,1.0/(double)i1)>(double)ks[RMG_KS_TOL])
+            {
+                nb=1;
+                continue;
+            }
+        }
+
+        if(kafter)
+        {
+            flush();
+            kafter();
         }
 
         std::string err;

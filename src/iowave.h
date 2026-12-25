@@ -89,6 +89,8 @@ public:
     void v_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void w_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void p_relax(lexer*,fdm*,ghostcell*,field&) override final;
+    bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) override final;   // iowave_relax_device.cpp
+    bool vel_relax_start_device(lexer*,fdm*,ghostcell*) override final;   // iowave_relax_device.cpp
 	void phi_relax(lexer*,ghostcell*,field&) override final;
     void vof_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void turb_relax(lexer*,fdm*,ghostcell*,field&) override final;
@@ -176,6 +178,7 @@ public:
     // FNPF
     void wavegen_precalc_fnpf(lexer*,fdm_fnpf*,ghostcell*) override final;
     void inflow_fnpf(lexer*,fdm_fnpf*,ghostcell*,double*,double*,slice&,slice&) override final;
+    bool fnpf_edge_gauges() const override final {return sirw_in.on || sirw_out.on;}
     void fnpf_precalc_relax(lexer*,ghostcell*);
     void fnpf_precalc_relax_ini(lexer*,ghostcell*);
     void fnpf_precalc_dirichlet(lexer*,ghostcell*);
@@ -359,6 +362,11 @@ private:
     double pc2D_time=0.0;
     const lexer *pc2D_p=nullptr;
     std::vector<double> pc2D_bed;
+    // SFLOW: per generation-zone column the first column with the same wave (a plane wave: the same xgen) and bed, whose
+    // values it takes (gen_rep_build); empty: every column for itself
+    std::vector<int> gen_rep;
+    std::vector<double> gen_rep_u, gen_rep_v, gen_rep_w;
+    void gen_rep_build(lexer*,fdm2D*);
     
     // tidal / current background (B 510-514, B 523; NHFLOW): background index of the
     // generation and beach zone of each column (IJ), -1: none; still water depth per column
@@ -448,6 +456,12 @@ private:
     // generation or beach zone, in ILOOP / JLOOP order, so the count sequence is unchanged
     std::vector<int> zc_i, zc_j;
     bool zc_built=false;
+    struct iowave_relax_dev *rdv=nullptr;   // the relaxation of held velocities on the device (iowave_relax_device.cpp)
+    bool velpre_valid=true;                 // uval, vval, wval hold the wave theory of this step (false: the device has it)
+    void wavegen_precalc_relax_vel(lexer*,ghostcell*);
+    bool relax_dev_open(lexer*);
+    bool relax_dev_wave(lexer*,ghostcell*);
+    void relax_dev_launch(lexer*,int,long,long);
     void zonecol_build(lexer*);
     void cfd_genzone_build(lexer*,ghostcell*);
     
@@ -461,6 +475,8 @@ public:
     bool device_beach(lexer*) override final;
     bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) override final;
     double device_gen_targets(lexer*,std::vector<double>&) override final;
+    bool device_gen_waves(lexer*,sflow_device_waves&) override final;
+    double device_gen_ramp(lexer*) override final;
     void device_background(lexer*) override final;
     bool device_edge_level(lexer*,int,int,int,double&) override final;
 private:

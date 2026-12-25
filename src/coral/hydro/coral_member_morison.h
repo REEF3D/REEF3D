@@ -23,7 +23,10 @@ Architect: Hans Bihs
 // superelement members on recovered node motion), strip theory per element between two material points
 // of a point_set. Per unit length, normal to the current element axis:
 //   f = rho A Cm a_w - rho A Ca a_s + 1/2 rho Cd D |u_r| u_r,   A = pi D^2/4,  u_r = u_w + U_c - u_s
-// plus the buoyancy rho g A (upwards) of the submerged strips. Positions, velocities and accelerations of
+// plus the buoyancy rho g A (upwards) of the submerged strips; below the seabed (member_morison_coef::seabed) no load.
+// wall_pressure: the buoyancy as the pressure on the wall, rho g A (e_z - (e_z.e) e) per length of the wet strips, and the
+// hydrostatic pressure on the member's end faces below the still water level and above the seabed, -rho g z A into the
+// member (member_morison_coef::wall_pressure). Positions, velocities and accelerations of
 // a strip are interpolated linearly between the element ends; its force goes back to the two ends with
 // the same weights. Wave kinematics from the wave_field (linear, z = 0 kinematics above the still water
 // level); only the parts of the strips below the instantaneous elevation carry load (a strip cut by the
@@ -51,6 +54,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_points.h"
 #include"coral/hydro/coral_waves.h"
+#include<limits>
 #include<memory>
 #include<string>
 #include<utility>
@@ -71,6 +75,19 @@ namespace coral
         slender_model model = slender_model::morison;
         double step = -1.0;        // stencil step of a sampled fluid's gradients (< 0: D/2)
         bool plane = false;        // a 2D fluid: no gradients across the plane (y)
+        // z of the seabed (NaN: none): the parts of the members below it carry no load
+        double seabed = std::numeric_limits<double>::quiet_NaN();
+        // the buoyancy as the hydrostatic pressure on the wall (its component normal to the axis) and on the end faces
+        // of the member in the water (below the still water level, above the seabed), instead of rho g A per length upwards: the
+        // same resultant on a closed member, but the axial force the wall carries (a closed brace compressed by the
+        // pressure on its ends; a pile in the soil has no face under it, so no buoyancy), as HydroDyn
+        bool wall_pressure = false;
+        // a flooded member: its inner diameter, and the inner water's mass per element (kg; below the still water level,
+        // above the seabed). With wall_pressure the member is open to the sea: the end faces are the wall's annuli, and the
+        // water inside stands on the pressure under it (on the soil plug in a pile), so it weighs nothing on the member;
+        // its mass moves with it
+        double Din = 0.0;
+        std::vector<double> inner_water;
     };
 
     class member_morison : public load

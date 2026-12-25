@@ -35,8 +35,9 @@ class sixdof;
 class mooring;
 class fsi;
 class dem;
-class rodtree_coupling;
-class fem_coupling;
+class human_coupling;
+class coral_rodtree_link;
+class coral_fem_link;
 class nhflow_pressure;
 class solver;
 class ioflow;
@@ -73,6 +74,9 @@ public:
 
     // DEM coupling, set by the NHFLOW driver
     dem *pdem = nullptr;
+
+    // people in the flood (Z 50), set by the NHFLOW driver
+    human_coupling *phuman = nullptr;
     
     // DLM
     void dlm_forcing(lexer*, fdm_nhf*, ghostcell*, double, double*, double*, double*, slice&);
@@ -108,10 +112,10 @@ private:
     int gcval_uh, gcval_vh, gcval_wh;
     
     // flexible rod trees (Z 20)
-    rodtree_coupling *prodtree;
+    coral_rodtree_link *prodtree;
 
     // FEM solid structures (Z 30)
-    fem_coupling *pfem;
+    coral_fem_link *pfem;
 };
 
 #endif

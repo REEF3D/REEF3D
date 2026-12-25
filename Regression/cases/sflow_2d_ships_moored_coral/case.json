@@ -1,0 +1,24 @@
+{
+ "description": "A ship passes a moored one: ship 0 with a prescribed motion, ship 1 on springs in REEF3D::CORAL (fluid_body ship n 1, two-way).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 250,
+ "files": [
+  "floating.stl",
+  "floating-1.stl",
+  "6DOF_motion.dat",
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "ships",
+  "coral"
+ ],
+ "covers": [
+  "6DOF_sflow_external with several ships"
+ ],
+ "architect": "Hans Bihs"
+}

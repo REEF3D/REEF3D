@@ -397,7 +397,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
     
         // X 402 1: the long-wave acceleration -g grad(zeta) includes the hull pressure head
         // (Ld holds zeta here, it is overwritten below)
-        const double psw = (p->X10==3 && p->X402==1)?1.0:0.0;
+        const double psw = (b->pbhon==1)?1.0:0.0;
         
         for(i=p->imin; i<p->imin+p->imax; ++i)
         for(j=p->jmin; j<p->jmin+p->jmax; ++j)
@@ -463,7 +463,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
         SLICELOOP4
         {
         // X 402 1: the long-wave acceleration -g grad(zeta) includes the hull pressure head
-        const double ps = (p->X10==3 && p->X402==1)?1.0:0.0;
+        const double ps = (b->pbhon==1)?1.0:0.0;
         // a dry cell holds its bed level as eta: the level of the cell itself in its place (no slope towards the land;
         // with the bed level of dry land 2 m above the water in front of 10 m deep water the term raised the water
         // at rest by 0.7 m at the land)

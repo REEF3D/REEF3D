@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include<algorithm>
 #include<cmath>
 #include<limits>
+#include<ostream>
 #include<set>
 
 namespace coral
@@ -85,6 +86,7 @@ bool mooring_system::equilibrium_at(const model &m, double t, bool start_ends)
     for(auto &x : v_) x.setZero();
     // frictionless equilibrium (friction is indeterminate at rest): the nodes stick where they lie from the start
     st_ = stick_t();
+    ar_ = armour_t();
     ++gen_;
     cvalid_ = false;
     return ok;
@@ -118,7 +120,11 @@ bool mooring_system::equilibrium_lines(const model &m, double t)
         {
             double n = 0.0;
             for(int i=1; i<N; ++i)
+            {
+                if(!out[o+i].allFinite())
+                    return 1.0e300;
                 n = std::max(n, out[o+i].norm());
+            }
             return n;
         };
         // nodes on the seabed start at the depth the penalty lets them sink (contact active: Newton sees its
@@ -369,6 +375,12 @@ bool mooring_system::equilibrium_system(const model &m, double t)
             if(L.p.EI > 0.0 && i+2 <= L.N)
                 link(a, node_of[L.off + i + 2]);
         }
+    // bending through the joints of the sections: the turning angle at the point joins the nodes next to it
+    for(const bend_joint &J : joints_)
+    {
+        const line_t &A = lines_[J.k[0]], &B = lines_[J.k[1]];
+        link(A.off + (J.e[0]==0 ? 1 : A.N-1), B.off + (J.e[1]==0 ? 1 : B.N-1));
+    }
     // seabed contact: start at the penalty depth (see equilibrium_lines)
     for(const line_t &L : lines_)
     {
@@ -424,7 +436,11 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     {
         double n = 0.0;
         for(int i : free_)
+        {
+            if(!out[i].allFinite())
+                return 1.0e300;
             n = std::max(n, out[i].norm());
+        }
         return n;
     };
     double lmin = 1.0e300;
@@ -434,24 +450,9 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     const double eps = 1.0e-7*std::max(lmin, 1.0e-3);
     std::vector<Eigen::Triplet<double>> J, Jl;
     linear_solver ls;
-    auto newton = [&](bool watchdog) -> bool
-    {
-    bool ok = false;
-    // two stages: slack segments resist compression with 1 % of EA (the start shapes have chords shorter
-    // than the segments: without it the points float on slack segments, the Jacobian is singular), then
-    // the line law itself from there
-    for(int stage=0; stage<2; ++stage)
-    {
-    creg_ = stage==0 ? 0.01 : 0.0;
-    double r = resid(s, a), lam = -1.0;
-    ok = rmax(a) <= tol;
-    // watchdog (if asked): up to 5 full Newton steps in a row may raise the residual (stiff axial springs that
-    // the linearized step stretches, e.g. a bending beam starting straight); the best state is kept
-    state sbest = s;
-    std::vector<Vec3> abest = a;
-    double rbest = r;
-    int nonmono = 0;
-    for(int it=0; it<300 && !ok; ++it)
+    // the Jacobian d a_i / d x_j (J) at the state s with the accelerations a, by coloured finite differences; returns the
+    // scale of its diagonal
+    auto jacobian = [&]() -> double
     {
         J.clear();
         double dmax = 1.0;
@@ -479,6 +480,80 @@ bool mooring_system::equilibrium_system(const model &m, double t)
                     }
                 }
             }
+        return dmax;
+    };
+    // pseudo-transient continuation: (J - lam I) dx = -a, implicit steps of the overdamped motion, lam falling with the
+    // residual (which may rise on the way: a cable that unrolls onto its seabed, buoyancy sections that turn over) and with
+    // every step that does not raise it (a cable that a current across it carries metres to the side under an even load),
+    // no node moving more than a quarter of the shortest segment per step
+    auto continuation = [&](int nmax) -> bool
+    {
+        double tro = tol;
+        for(const line_t &L : lines_)
+            tro = std::max(tro, roundoff(L));
+        double r = resid(s, a), lam = -1.0;
+        for(int it=0; it<nmax; ++it)
+        {
+            if(rmax(a) <= tro)
+                return true;
+            jacobian();
+            if(lam < 0.0)
+                lam = 4.0*rmax(a)/lmin;
+            VecX rhs(3*nf), dx;
+            for(int i=0; i<nf; ++i)
+                rhs.segment<3>(3*i) = -a[free_[i]];
+            bool moved = false;
+            for(int k=0; k<40 && !moved; ++k)
+            {
+                Jl = J;
+                for(int q=0; q<3*nf; ++q)
+                    Jl.emplace_back(q, q, -lam);
+                dx.resize(0);
+                if(ls.compute(3*nf, Jl))
+                    dx = ls.solve(rhs);
+                if(dx.size()==3*nf && dx.allFinite() && dx.lpNorm<Eigen::Infinity>() <= 0.25*lmin)
+                {
+                    st = s;
+                    for(int i=0; i<nf; ++i)
+                        st.r[free_[i]] += dx.segment<3>(3*i);
+                    const double rn = resid(st, ap);
+                    if(rn < 1.0e299)
+                    {
+                        s = st;
+                        a = ap;
+                        lam *= std::clamp((rn <= 1.02*r ? 0.7 : 1.0)*std::sqrt(rn/r), 0.25, 1.5);
+                        r = rn;
+                        moved = true;
+                        continue;
+                    }
+                }
+                lam *= 3.0;
+            }
+            if(!moved)
+                return false;
+        }
+        return rmax(a) <= tro;
+    };
+    auto newton = [&](bool watchdog) -> bool
+    {
+    bool ok = false;
+    // two stages: slack segments resist compression with 1 % of EA (the start shapes have chords shorter
+    // than the segments: without it the points float on slack segments, the Jacobian is singular), then
+    // the line law itself from there
+    for(int stage=0; stage<2; ++stage)
+    {
+    creg_ = stage==0 ? 0.01 : 0.0;
+    double r = resid(s, a), lam = -1.0;
+    ok = rmax(a) <= tol;
+    // watchdog (if asked): up to 5 full Newton steps in a row may raise the residual (stiff axial springs that
+    // the linearized step stretches, e.g. a bending beam starting straight); the best state is kept
+    state sbest = s;
+    std::vector<Vec3> abest = a;
+    double rbest = r;
+    int nonmono = 0;
+    for(int it=0; it<300 && !ok; ++it)
+    {
+        const double dmax = jacobian();
         if(lam < 0.0)
             lam = 1.0e-10*dmax;
         bool moved = false;
@@ -564,11 +639,17 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         const int n = (int)std::ceil(T_relax/chunk);
         for(int c=0; c<n; ++c)
         {
+            const state s0 = s;
             integrate(s, em, tt, tt + chunk, 0.0, true);
             tt += chunk;
             double ke = 0.0;
             for(int i : free_)
                 ke += mw[i]*s.v[i].squaredNorm();
+            if(!std::isfinite(ke))
+            {
+                s = s0;
+                break;
+            }
             if(ke < ke0)
                 for(int i : free_)
                     s.v[i].setZero();
@@ -586,7 +667,30 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     // Newton without the watchdog first (it can throw a nearly converged system far off, e.g. a bridle node
     // on two taut legs), then with it from the best state; with bending the other way round
     auto newton2 = [&]() {return newton(bend) || newton(!bend);};
-    bool ok = newton2();
+    bool ok = false;
+    // a cable of several sections (weight, buoyancy modules): its start shape, the catenary of the mean weight, is far
+    // off; first as a chain from the catenaries of the sections, then with the bending raised in steps
+    // (once: a static solution that moves the bodies starts from the shape it has)
+    if(cable_started_)
+        ok = newton(false) || newton(true);
+    if(!ok && !joints_.empty())
+    {
+        const state s0 = s;
+        point_statics(m);
+        s.r = r_;
+        ok = true;
+        for(double b : {0.0, 0.01, 0.1, 1.0})
+        {
+            bfac_ = b;
+            ok = continuation(1000) || newton(true);
+            if(!ok) break;
+        }
+        bfac_ = 1.0;
+        cable_started_ = ok;
+        if(!ok)
+            s = s0;
+    }
+    ok = ok || newton2();
     for(double T_relax : {2.0, 30.0})
     {
         if(ok)
@@ -596,6 +700,8 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     }
     // not converged (neutral directions, e.g. a line lying slack on a seabed without friction): the relaxed
     // shape, closer to the equilibrium than the start
+    if(!ok && !joints_.empty() && msg_)
+        (*msg_)<<"CORAL: warning: mooring system "<<name_<<": the static start of the cable did not converge, the run starts from its relaxed shape"<<std::endl;
     point_ends(s);
     r_ = s.r;
     return ok;

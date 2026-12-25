@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_irregular_nh",
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "steps": 100,
+ "description": "sflow_2d_irregular_nh with the semi-implicit step A 210 12, 100 steps.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "semi_implicit"
+ ],
+ "covers": [
+  "short-crested irregular waves with the semi-implicit step"
+ ],
+ "architect": "Hans Bihs"
+}

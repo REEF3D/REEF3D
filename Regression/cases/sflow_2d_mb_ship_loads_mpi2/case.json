@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_mb_ship_loads",
+ "np": 2,
+ "description": "sflow_2d_mb_ship_loads on two ranks.",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "6dof",
+  "ship",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::ship_parts, the blocks on two ranks"
+ ],
+ "architect": "Hans Bihs"
+}

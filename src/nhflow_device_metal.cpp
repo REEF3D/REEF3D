@@ -577,6 +577,8 @@ NHF_KERNELS(NHF_NAME)
 
         double busy() const override {return gpu;}
 
+        void* bytes_buffer() override {return bb;}
+
         //  the queue of the REEFMG devices in place of the own one, if both are on the same MTLDevice: the command
         //  buffers of the step and of a solve then run in the order of their commits
         bool share_queue() override

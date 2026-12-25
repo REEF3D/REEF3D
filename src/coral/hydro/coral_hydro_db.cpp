@@ -557,6 +557,10 @@ void hydro_db::read(const std::string &file)
         body = bi;
         mode = mi;
     }
+    // the interpolation between the headings brackets the wave's direction: a list out of order gave the forces of another
+    for(int j=1; j<nheading(); ++j)
+        if(!(beta[j] > beta[j-1]))
+            throw std::runtime_error("coral::hydro_db: " + file + ": headings must be ascending");
     check();
 }
 

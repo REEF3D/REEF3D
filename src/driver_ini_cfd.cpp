@@ -19,6 +19,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 --------------------------------------------------------------------*/
 
+#include"cfd_ice.h"
 #include"driver.h"
 #include"ghostcell.h"
 #include"lexer.h"
@@ -35,9 +36,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"field_header.h"
 #include"heat_header.h"
 #include"concentration_header.h"
+#include"sound_cfd.h"
 #include"benchmark_header.h"
 #include"6DOF_header.h"
-#include"FSI_header.h"
+#include"fsi_interface.h"
 #include"waves_header.h"
 #include"6DOF_cfd.h"
 #include"6DOF_obj.h"
@@ -51,8 +53,8 @@ void driver::driver_ini_cfd()
     
     p->count=0;
 
-    p->cellnumtot=pgc->globalisum(p->cellnum);
-    p->pointnumtot=pgc->globalisum(p->pointnum);
+    p->cellnumtot=(long long)(pgc->globalsum(double(p->cellnum))+0.5);
+    p->pointnumtot=(long long)(pgc->globalsum(double(p->pointnum))+0.5);
 
     if(p->mpirank==0)
     cout<<"number of cells: "<<p->cellnumtot<<endl;
@@ -75,6 +77,10 @@ void driver::driver_ini_cfd()
     b6->object(nb)->amr_hfac = 1.0/double(1<<MAX(p->G1,0));
     b6->object(nb)->amr_vfac = b6->object(nb)->amr_hfac;
     }
+    
+    // underwater sound (W 60): before the bodies, whose brains hear it
+    if(p->W60>0)
+    psound = new sound_cfd(p,a,pgc);
     
     p6dof->initialize(p, a, pgc);
      
@@ -183,6 +189,17 @@ void driver::driver_ini_cfd()
         pfsf->update(p,a,pgc,a->phi);        
     }
 
+    // ice floes (A 380): read, place at the equilibrium draft, depress the free surface under the footprints
+    if(p->A380>0)
+    {
+    cfd_ice::check(p,pgc);
+    a->ice = new cfd_ice(p,a,pgc);
+    pfice = a->ice;
+    a->ice->ini(p,a,pgc);
+    preini->start(a,p,a->phi,pgc,pflow);
+    pfsf->update(p,a,pgc,a->phi);
+    }
+
 	pini->iniphi_io(a,p,pgc);
 	pflow->discharge(p,a,pgc);
 	pflow->inflow(p,a,pgc,a->u,a->v,a->w);
@@ -264,6 +281,9 @@ void driver::driver_ini_cfd()
     pturb->ktimesave(p,a,pgc);
     pturb->etimesave(p,a,pgc);
     }
+
+    if(a->ice!=nullptr)
+    a->ice->timestep(p,a,pgc);
 
     // the flags of the direct forcing (DF, DF1-3) before the first step: momentum_forcing_start sets
     // them after the first diffusion, and until then the implicit diffusion (D 22 1) found DF = 0, did

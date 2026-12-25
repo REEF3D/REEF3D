@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_irregular_nh",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_irregular_nh",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_irregular_nh on the reference device in single precision (N 60 2): the device evaluates the wave theory of the generation zone itself; within 0.001 of the CPU run (needs the patch Metal GPU/SFLOW/0077).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): irregular waves on the device (sis_gwave), explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

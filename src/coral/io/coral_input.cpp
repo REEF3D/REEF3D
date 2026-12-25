@@ -21,11 +21,17 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/io/coral_input.h"
+#include"coral/io/coral_input_item.h"
+#include"coral/io/coral_input_farm.h"
+#include"coral/io/coral_input_heli.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
 #include"coral/core/coral_rotation.h"
 #include"coral/structure/coral_spring.h"
+#include"coral/structure/coral_contact.h"
+#include"coral/structure/coral_winch.h"
+#include"coral/structure/coral_mass_transfer.h"
 #include"coral/structure/coral_linear6.h"
 #include"coral/structure/coral_frame.h"
 #include"coral/structure/coral_superelement.h"
@@ -38,6 +44,11 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_rankine.h"
+#include"coral/panel/coral_panel_quay.h"
+#include"coral/hydro/coral_hull_flow.h"
+#include"coral/hydro/coral_passing_ship.h"
+#include"coral/structure/coral_fender.h"
+#include"coral/structure/coral_hawser.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_strip_hydro.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -63,7 +74,14 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/aero/coral_wake.h"
+#include"coral/aqua/coral_net.h"
+#include"coral/aero/coral_lifting.h"
+#include"coral/hydro/coral_hull_calm.h"
+#include"coral/aero/coral_hull_wind.h"
 #include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_shell.h"
+#include"coral/structure/coral_shell_mesh.h"
+#include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
 #include"coral/control/coral_turbine_controller.h"
@@ -84,80 +102,51 @@ namespace coral
 
 namespace
 {
-    // one input line: keyword, then words and key-value pairs
-    struct item
+    std::string read_text(const std::string &file)
     {
-        int line = 0;
-        std::vector<std::string> t;
-        int first = 1;      // first word searched for keys: 2 after the name of a named item (a name may be a key)
+        std::ifstream in(file);
+        if(!in)
+            throw std::runtime_error("CORAL input: cannot open " + file);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    }
+}
 
-        [[noreturn]] void fail(const std::string &msg) const
+namespace
+{
+    // the water of the foils: a current and the waves
+    class water_inflow : public uniform_inflow
+    {
+    public:
+        water_inflow(const Vec3 &U, std::shared_ptr<const wave_kinematics> w) : uniform_inflow(U), w_(std::move(w)) {}
+        Vec3 velocity_at(const void *owner, int i, const Vec3 &p, double t, Vec3 &du) const override
         {
-            throw std::runtime_error("CORAL input, line " + std::to_string(line) + " (" + t[0] + "): " + msg);
+            Vec3 u;
+            double q;
+            w_->kinematics_at(owner, i, p, t, u, du, q);
+            return u + velocity(p, t);
         }
-        int find(const std::string &key, int from=-1) const
-        {
-            for(int i=(from < 0 ? first : from); i<(int)t.size(); ++i)
-                if(t[i]==key)
-                    return i;
-            return -1;
-        }
-        bool has(const std::string &key) const {return find(key) >= 0;}
-        double num(int i) const
-        {
-            if(i >= (int)t.size()) fail("value missing at the end of the line");
-            try {size_t n; const double v = std::stod(t[i], &n); if(n != t[i].size()) throw 0; return v;}
-            catch(...) {fail("'" + t[i] + "' is not a number");}
-        }
-        double get(const std::string &key, double def) const
-        {
-            const int i = find(key);
-            return i < 0 ? def : num(i+1);
-        }
-        double need(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return num(i+1);
-        }
-        Vec3 vec(int i) const {return Vec3(num(i), num(i+1), num(i+2));}
-        Vec3 vec(const std::string &key, const Vec3 &def) const
-        {
-            const int i = find(key);
-            return i < 0 ? def : vec(i+1);
-        }
-        Vec3 need_vec(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return vec(i+1);
-        }
-        std::string word(int i) const
-        {
-            if(i >= (int)t.size()) fail("word missing at the end of the line");
-            return t[i];
-        }
-        std::string word(const std::string &key) const
-        {
-            const int i = find(key);
-            if(i < 0) fail("'" + key + "' is required");
-            return word(i+1);
-        }
+        const void *kinematics_source() const override {return w_.get();}
+
+    private:
+        std::shared_ptr<const wave_kinematics> w_;
     };
 }
 
 void coral_case::read(const std::string &file)
 {
-    std::ifstream in(file);
-    if(!in)
-        throw std::runtime_error("CORAL input: cannot open " + file);
-    std::stringstream ss;
-    ss << in.rdbuf();
+    const std::string text = read_text(file);
     const size_t slash = file.find_last_of('/');
-    read_string(ss.str(), slash==std::string::npos ? "." : file.substr(0, slash));
+    read_string(text, slash==std::string::npos ? "." : file.substr(0, slash));
 }
 
-void coral_case::read_string(const std::string &text, const std::string &dir)
+std::vector<std::pair<int, std::vector<std::string>>> coral_case::split_file(const std::string &file)
+{
+    return split(read_text(file));
+}
+
+std::vector<std::pair<int, std::vector<std::string>>> coral_case::split(const std::string &text)
 {
     std::vector<std::pair<int, std::vector<std::string>>> lines;
     std::istringstream in(text);
@@ -181,20 +170,30 @@ void coral_case::read_string(const std::string &text, const std::string &dir)
         if(!t.empty()) lines.push_back({start, t});
         acc.clear();
     }
-    parse(lines, dir);
+    return lines;
 }
 
-void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>>> &lines, const std::string &dir)
+void coral_case::read_string(const std::string &text, const std::string &dir)
 {
+    parse(split(text), dir);
+}
+
+void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>>> &input, const std::string &dir)
+{
+    // collars, frame moorings, longlines, ... written out in the general keywords (coral_input_farm.h)
+    const input_lines lines = expand_farm(input);
+    using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "linear6", "force", "drag", "roll_damping", "fk", "modal",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "transfer", "linear6", "force", "drag", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam"};
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
+        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
-        if(!l.second.empty() && named.count(l.second[0]))
+        const std::string w0 = l.second.empty() ? std::string() : l.second[0];
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || heli_keywords().count(w0))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -206,6 +205,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         return b;
     };
     const double deg = M_PI/180.0;
+    // a word of the line (after the name) that is neither a number, a known key, nor the word that follows one of worded:
+    // a misspelt key would otherwise pass unseen
+    auto only_known = [&](const item &it, const std::set<std::string> &worded, const std::set<std::string> &keys)
+    {
+        for(int i=2; i<(int)it.t.size(); ++i)
+        {
+            const std::string &w = it.t[i];
+            if(worded.count(w)) {++i; continue;}
+            if(keys.count(w)) continue;
+            bool number = true;
+            try {size_t n; std::stod(w, &n); number = n==w.size();} catch(...) {number = false;}
+            if(!number) it.fail("unknown word '" + w + "'");
+        }
+    };
 
     // pass 1: settings, waves, bodies
     std::vector<std::pair<int, Vec3>> offsets;    // initial displacement of bodies, applied after the set-up
@@ -215,6 +228,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<std::pair<mooring_system*, double>> settles;
     std::map<std::string, beam_section> sections;
     bool gravity_on = true;
+    bool rho_inf_given = false;
+    bool tol_given = false;
     int fluid_kin_order = -1;            // fluid_kinematics: order of the time polynomial, -1: not used
     double wdepth = -1.0, wramp = 0.0;
     std::vector<item> wave_items, wind_items;
@@ -252,7 +267,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.t_end = it.need("end");
             run.t_start = it.get("start", 0.0);
             run.ti.rho_inf = it.get("rho_inf", run.ti.rho_inf);
+            rho_inf_given = it.has("rho_inf");
             run.ti.tol = it.get("tol", run.ti.tol);
+            tol_given = it.has("tol");
             run.ti.full_newton = it.has("full_newton");
         }
         else if(k=="output")
@@ -289,8 +306,42 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(run.stats_only.empty()) it.fail("only needs at least one column prefix or pattern");
             }
         }
+        else if(k=="cable_fatigue")
+        {
+            if(it.t.size() < 3)
+                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> [kM <Pa/(N m)>] log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]");
+            cable_component c;
+            c.lines = it.t[1];
+            c.name = it.t[2];
+            c.kT = it.need("kT");
+            c.kC = it.need("kC");
+            c.kM = it.get("kM", 0.0);
+            c.sn.a = std::pow(10.0, it.need("log_a"));
+            c.sn.m = it.need("m");
+            c.sn.m2 = it.get("m2", 0.0);
+            c.sn.N_knee = it.get("N_knee", 0.0);
+            c.sn.ref = 1.0e6;
+            c.n = (int)it.get("points", c.n);
+            if(c.kT < 0.0 || c.kC < 0.0 || c.kM < 0.0) it.fail("cable_fatigue: kT, kC and kM must not be negative");
+            if(!(c.sn.m > 0.0)) it.fail("cable_fatigue: m must be > 0");
+            if((c.sn.m2 > 0.0) != (c.sn.N_knee > 0.0)) it.fail("cable_fatigue: m2 and N_knee go together");
+            if(c.n < 4) it.fail("cable_fatigue: at least 4 points");
+            run.fatigue.push_back(c);
+        }
+        else if(k=="cable_fatigue_output")
+        {
+            if(it.has("file")) run.fatigue_file = it.word("file");
+            run.fatigue_from = it.get("from", std::nan(""));
+            run.fatigue_every = it.get("every", run.fatigue_every);
+            if(run.fatigue_every <= 0.0) it.fail("cable_fatigue_output: every must be > 0");
+        }
         else if(k=="static")
+        {
             run.static_ini = true;
+            run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
+            if(it.t.size() > 1 && it.t[1]!="thrust")
+                it.fail("static takes nothing or thrust");
+        }
         else if(k=="modes")
         {
             run.modes = (int)it.num(1);
@@ -328,10 +379,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             b.name = it.word(1);
             if(m.find_body(b.name) >= 0) it.fail("body '" + b.name + "' defined twice");
             b.mass = it.need("mass");
+            if(!(b.mass >= 0.0)) it.fail("the mass must not be negative");
             const int ii = it.find("inertia");
             if(ii >= 0)
             {
                 b.inertia = it.vec(ii+1).asDiagonal();
+                if(!(b.inertia.diagonal().minCoeff() >= 0.0)) it.fail("moments of inertia must not be negative");
                 if(ii+6 < (int)it.t.size())
                 {
                     bool more = true;
@@ -585,6 +638,130 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             catch(const std::exception &e) {it.fail(e.what());}
         }
+        // shells and plates (their nodes are bodies), and the water under them
+        for(const item &it : items)
+        {
+            if(it.t[0] != "shell") continue;
+            shell_spec sp;
+            sp.name = it.word(1);
+            if(shells.count(sp.name)) it.fail("shell '" + sp.name + "' defined twice");
+            const std::string type = it.word(2);
+            const auto bound = [&](int i, double open) {return it.word(i)=="*" ? open : it.num(i);};
+            const auto box = [&](int i)
+            {
+                shell_box b;
+                for(int q=0; q<3; ++q)
+                {
+                    b.lo(q) = bound(i + 2*q, -1.0e30);
+                    b.hi(q) = bound(i + 2*q + 1, 1.0e30);
+                }
+                return b;
+            };
+            const auto after = [&](const char *key)
+            {
+                const int i = it.find(key);
+                if(i < 0) it.fail(std::string("'") + key + "' is required");
+                return i + 1;
+            };
+            std::vector<std::pair<std::string, Vec3>> sensors;
+            try
+            {
+                if(type=="plate")
+                {
+                    const int s = after("size"), c = after("cells");
+                    sp.mesh = shell_mesh::plate(it.vec(3), Vec3(it.num(s), 0.0, 0.0), Vec3(0.0, it.num(s+1), 0.0), (int)it.num(c), (int)it.num(c+1));
+                }
+                else if(type=="cylinder")
+                {
+                    const int z = after("z"), c = after("cells");
+                    const double z0 = it.num(z);
+                    const int nr = (int)it.get("bottom", 0.0);
+                    if(it.has("bottom") && nr < 1) it.fail("bottom <nr>: at least one ring");
+                    sp.mesh = shell_mesh::cylinder(it.num(3), it.num(4), it.need("radius"), z0, it.num(z+1), (int)it.num(c), (int)it.num(c+1), nr, it.get("tip", z0));
+                }
+                else if(type=="mesh")
+                {
+                    sp.mesh = shell_mesh::read(path(it.word(3)));
+                    sp.mesh.transform(it.get("scale", 1.0), matrix_from_euler(Vec3(0.0, 0.0, it.get("rotz", 0.0)*deg)), it.vec("at", Vec3::Zero()));
+                }
+                else
+                    it.fail("plate, cylinder or mesh expected");
+                if(it.has("E"))
+                {
+                    if(it.has("Cm") || it.has("D")) it.fail("either E, nu, t and rho, or Cm, D and mass");
+                    sp.section = shell_section::isotropic(it.need("E"), it.need("nu"), it.need("t"), it.need("rho"));
+                }
+                else
+                {
+                    sp.section.Cm = it.need("Cm");
+                    sp.section.D = it.need("D");
+                    sp.section.m = it.need("mass");
+                    sp.section.nu = it.get("nu", 0.3);
+                    sp.section.t = it.get("t", 0.0);
+                }
+                if(!(sp.section.Cm > 0.0) || !(sp.section.D > 0.0) || !(sp.section.m > 0.0) || sp.section.nu < 0.0 || sp.section.nu >= 0.5)
+                    it.fail("stiffnesses and mass > 0, 0 <= nu < 0.5 needed");
+                sp.section.fabric = it.has("fabric");
+                sp.section.T0 = it.get("pretension", 0.0);
+                if(!(std::fabs(sp.section.T0) < 0.2*sp.section.Cm)) it.fail("pretension [N/m]: small against the membrane stiffness");
+                sp.beta = it.get("beta", 0.0);
+                for(int i=it.find("clamp"); i>=0; i=it.find("clamp", i+1))
+                    sp.clamp.push_back(box(i+1));
+                for(int i=it.find("support"); i>=0; i=it.find("support", i+1))
+                {
+                    const std::string d = it.word(i+1);
+                    if(d.empty() || d.find_first_not_of("xyz") != std::string::npos) it.fail("support: the displacements held, e.g. z or xyz");
+                    sp.support.push_back({box(i+2), {d.find('x')!=std::string::npos, d.find('y')!=std::string::npos, d.find('z')!=std::string::npos}});
+                }
+                for(int i=it.find("attach"); i>=0; i=it.find("attach", i+1))
+                    sp.attach.push_back({box(i+2), body_of(it, it.word(i+1))});
+                for(int i=it.find("node"); i>=0; i=it.find("node", i+1))
+                    sp.alias.emplace_back(it.word(i+1), it.vec(i+2));
+                shell &sh = add_shell(m, sp);
+                for(int i=it.find("sensor"); i>=0; i=it.find("sensor", i+1))
+                    sh.sensor(it.word(i+1), it.vec(i+2));
+                shells[sp.name] = &sh;
+            }
+            catch(const std::exception &e)
+            {
+                if(std::string(e.what()).rfind("CORAL input", 0)==0) throw;
+                it.fail(e.what());
+            }
+        }
+        for(const item &it : items)
+        {
+            if(it.t[0] != "fluid_sheet") continue;
+            if(sheet) it.fail("one fluid_sheet (it can hold several shells)");
+            const int i0 = it.find("shell");
+            if(i0 < 0) it.fail("'shell' is required");
+            std::vector<sheet_fluid::facet> fc;
+            double off = 0.0;
+            std::set<std::string> used;
+            for(int i=i0+1; i<(int)it.t.size() && it.t[i]!="offset" && it.t[i]!="tol" && it.t[i]!="passes"; ++i)
+            {
+                if(!shells.count(it.t[i])) it.fail("unknown shell '" + it.t[i] + "'");
+                if(!used.insert(it.t[i]).second) it.fail("shell '" + it.t[i] + "' given twice");
+                const shell &s = *shells[it.t[i]];
+                for(int c=0; c<s.ncell(); ++c)
+                {
+                    sheet_fluid::facet f;
+                    for(int q : s.cell(c)) f.push_back({s.node(q).body, s.node(q).s});
+                    fc.push_back(f);
+                }
+                off = std::max(off, 0.5*s.section().t);
+            }
+            sheet_tol = it.get("tol", sheet_tol);
+            sheet_passes = (int)it.get("passes", sheet_passes);
+            if(sheet_tol <= 0.0 || sheet_passes < 1) it.fail("tol > 0 and passes >= 1 needed");
+            try
+            {
+                sheet = &static_cast<sheet_fluid&>(m.add_load(std::make_unique<sheet_fluid>(m, fc, rho, it.get("offset", off), wdepth, false, it.word(1))));
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+            // the heights agree with the water to sheet_tol only: no need for Newton to go to round-off in every pass
+            if(!tol_given)
+                run.ti.tol = 1.0e-10;
+        }
         for(const item &it : items)
         {
             if(it.t[0] != "point_mass") continue;
@@ -737,6 +914,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         if(rows.empty()) it.fail(file + " has no data");
         return rows;
     };
+    // the ends of 'a <body> <x y z> b <body> <x y z>': the key b after a's body, which may be called b
+    auto find_b = [](const item &it, int ia)
+    {
+        const int i = ia >= 0 ? it.find("b", ia+2) : -1;
+        return i >= 0 ? i : it.find("b");
+    };
+    // a force curve of two columns (compression or strain, force)
+    auto curve_file = [&](const item &it, const std::string &key)
+    {
+        std::vector<double> x, y;
+        for(const auto &r : read_table(it, it.word(key), 2)) {x.push_back(r[0]); y.push_back(r[1]);}
+        try {return force_curve(x, y);}
+        catch(const std::exception &e) {it.fail(key + ": " + e.what());}
+    };
     // line types: properties of mooring lines for 'type' and 'section'
     std::map<std::string, mooring_props> line_types;
     auto read_props = [&](const item &it, mooring_props p, bool need)
@@ -771,7 +962,21 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         p.mu_static = it.get("mu_static", p.mu_static); p.ks = it.get("ks", p.ks); p.cs = it.get("cs", p.cs);
         if(!(p.mu_static > 0.0)) it.fail("mu_static (static / kinetic friction) must be > 0");
         p.EI = it.get("EI", p.EI);
+        p.EI_stick = it.get("EI_stick", p.EI_stick); p.M_slip = it.get("M_slip", p.M_slip); p.M_slip_T = it.get("M_slip_T", p.M_slip_T);
+        if(p.EI_stick < 0.0 || (p.EI_stick > 0.0 && p.EI_stick < p.EI) || p.M_slip < 0.0 || p.M_slip_T < 0.0
+           || (p.EI_stick > 0.0 && (!(p.EI > 0.0) || !(p.M_slip + p.M_slip_T > 0.0))) || (!(p.EI_stick > 0.0) && p.M_slip + p.M_slip_T > 0.0))
+            it.fail("stick and slip of the armour: EI (all slipped) and EI_stick >= EI (none), the friction moment M_slip [N m] and, with the tension, M_slip_T [m]");
+        p.MBR = it.get("MBR", p.MBR);
+        if(p.MBR < 0.0) it.fail("MBR (smallest allowed bending radius) must be > 0");
         if(it.has("BA_slack")) p.BA_slack = true;
+        // viv coupled: the coupled cross-flow and in-line model with its own coefficients, over which those given go
+        if(it.has("viv"))
+        {
+            if(it.word("viv") != "coupled") it.fail("viv coupled (the coupled cross-flow and in-line model; the cross-flow model of MoorDyn: Cl alone)");
+            p.set_viv_coupled();
+        }
+        p.Cl_il = it.get("Cl_il", p.Cl_il);
+        if(p.Cl_il < 0.0 || (it.has("Cl_il") && !p.viv_coupled)) it.fail("Cl_il >= 0, with viv coupled");
         p.Cl = it.get("Cl", p.Cl); p.cF = it.get("cF", p.cF); p.dF = it.get("dF", p.dF);
         p.viv_tau = it.get("viv_tau", p.viv_tau);
         if(p.Cl < 0.0 || (p.Cl > 0.0 && !(p.cF > 0.0)) || p.dF < 0.0 || p.viv_tau == 0.0)
@@ -801,7 +1006,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         std::vector<line_section> v;
         for(int i=it.find("section"); i >= 0; i=it.find("section", i+1))
         {
-            line_section q{line_type(it, it.word(i+1)), (int)it.num(i+3)};
+            // the properties given on the line itself go over those of the types, in all its sections
+            line_section q{read_props(it, line_type(it, it.word(i+1)), false), (int)it.num(i+3)};
             q.p.L = it.num(i+2);
             if(q.p.L <= 0.0 || q.nseg < 1) it.fail("section: length > 0 and at least one segment");
             v.push_back(q);
@@ -939,6 +1145,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             catch(const std::exception &x) {it.fail(x.what());}
         }
     };
+    // bend stiffeners at the clamped ends: bend_stiffener_a <length> <D_root> <D_tip> <E>, bend_stiffener_b ...
+    auto stiffeners = [&](const item &it, mooring_system &sys, int ka, int kb)
+    {
+        for(int e=0; e<2; ++e)
+        {
+            const int i = it.find(e==0 ? "bend_stiffener_a" : "bend_stiffener_b");
+            if(i < 0)
+                continue;
+            bend_stiffener b;
+            b.L = it.num(i+1); b.D0 = it.num(i+2); b.D1 = it.num(i+3); b.E = it.num(i+4);
+            try {sys.set_bend_stiffener(e==0 ? ka : kb, e, b);}
+            catch(const std::exception &x) {it.fail(x.what());}
+        }
+    };
     // failure of a dynamic line: break_time <t>, break_tension <T>, break_end <a|b>
     auto line_break = [&](const item &it, bool &any)
     {
@@ -971,13 +1191,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         try {sys.set_current_profile(z, u);}
         catch(const std::exception &x) {it.fail(x.what());}
     };
-    // outputs <flags>: node positions (p) and segment tensions (t) of the dynamic line
+    // outputs <flags>: node positions (p), segment tensions (t), curvatures (c), bending moments (m) and VIV amplitudes (v) of the dynamic line
     auto line_outputs = [&](const item &it, mooring_system &sys, int k0, int k1)
     {
         if(!it.has("outputs"))
             return;
         const std::string f = it.word("outputs");
-        if(f.find_first_not_of("pt") != std::string::npos) it.fail("outputs: the flags are p (node positions) and t (segment tensions)");
+        if(f.find_first_not_of("ptcmv") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures), m (bending moments) and v (VIV amplitudes)");
         for(int k=k0; k<=k1; ++k) sys.set_line_outputs(k, f);
     };
     auto build_group = [&](moor_group &g)
@@ -1060,8 +1280,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     last = sys->add_line(m, it.word(1) + "." + std::to_string(q+1), ends[q], ends[q+1], sec[q].p, sec[q].nseg, zbed);
                     if(it.has("seabed")) sys->set_line_flat(last);
                     if(q==0) first = last;
+                    // the bending of a cable goes on through the junction
+                    if(q > 0 && sec[q-1].p.EI > 0.0 && sec[q].p.EI > 0.0)
+                    {
+                        sys->set_bend_joint(last-1, 1, last, 0);
+                        sys->set_messages(msg_out);
+                    }
                 }
                 clamps(it, *sys, first, last);
+                stiffeners(it, *sys, first, last);
                 line_outputs(it, *sys, first, last);
                 // a failure of the line: of the section at that end (the tension: at either end)
                 bool any = false;
@@ -1090,6 +1317,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 if(it.has("seabed")) sys->set_line_flat(q);
                 clamps(it, *sys, q, q);
+                stiffeners(it, *sys, q, q);
                 line_outputs(it, *sys, q, q);
                 bool any = false;
                 const mooring_break b = line_break(it, any);
@@ -1110,9 +1338,85 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         g.built = true;
     };
 
+    // the flow of passing ships (coral_passing_ship.h): all of them in one field, for hull_flow
+    auto sections_of_hull = [&](const item &it, int n) -> ship_sections
+    {
+        // 'mesh <file> [scale <s>]' (bow along +x, amidships at x = 0, still water level z = 0), or 'length beam draft [cb]'
+        try
+        {
+            if(!it.has("mesh"))
+                return ship_sections::simple(it.need("length"), it.need("beam"), it.need("draft"), it.get("cb", 0.8), n);
+            panel_mesh pm;
+            pm.append(panel_mesh::read(path(it.word("mesh"))), 0, it.get("scale", 1.0));
+            ship_sections s;
+            for(const auto &q : pm.sections(0, n))
+            {
+                s.x.push_back(q[0]);
+                s.b.push_back(q[1]);
+                s.S.push_back(q[3]);
+                // the centroid by Morrish's rule from the fullness of the section
+                s.z.push_back(q[1]*q[2] > 0.0 ? -q[2]*(1.0/6.0 + q[3]/(3.0*q[1]*q[2])) : 0.0);
+                s.draft = std::max(s.draft, q[2]);
+            }
+            s.dx = s.x[1] - s.x[0];
+            return s;
+        }
+        catch(const std::runtime_error &e) {it.fail(e.what());}
+    };
+    std::shared_ptr<passing_ship_flow> passing, passing_waves;      // without and with the waves of the case
+    {
+        double h = wdepth;
+        for(const item &it : items)
+            if(it.t[0]=="passing_ship" && it.has("depth")) h = it.need("depth");
+        for(const item &it : items)
+        {
+            if(it.t[0] != "passing_ship") continue;
+            if(!passing)
+            {
+                const double g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
+                if(!(h > 0.0)) it.fail("the water depth is required ('depth <h>' or 'waves depth <h>')");
+                passing = std::make_shared<passing_ship_flow>(h, g);
+                passing_waves = std::make_shared<passing_ship_flow>(h, g, waves);
+            }
+            passing_ship s;
+            s.name = it.word(1);
+            s.hull = sections_of_hull(it, (int)it.get("stations", 40));
+            const int i = it.find("from");
+            if(i < 0) it.fail("'from <x> <y>' (amidships at t0) is required");
+            s.p0 = Vec3(it.num(i+1), it.num(i+2), 0.0);
+            s.t0 = it.get("t0", run.t_start);
+            s.heading = it.get("heading", 0.0)*deg;
+            s.speed = it.need("speed");
+            try
+            {
+                passing->add_ship(s);
+                passing_waves->add_ship(s);
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        for(const item &it : items)
+        {
+            if(it.t[0] != "flow_wall") continue;
+            if(!passing) it.fail("flow_wall goes with passing_ship");
+            flow_wall w;
+            w.p = Vec3(it.num(1), it.num(2), 0.0);
+            const int i = it.find("normal");
+            if(i < 0) it.fail("flow_wall <x> <y> normal <nx> <ny>");
+            w.n = Vec3(it.num(i+1), it.num(i+2), 0.0);
+            try
+            {
+                passing->add_wall(w);
+                passing_waves->add_wall(w);
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+    }
+
     // pass 3: loads in file order
     std::map<std::string, const hydro_load*> hydros;
     std::map<std::string, std::shared_ptr<const hydro_db>> db_files;   // each database file read once (many boats, one hull)
+    std::map<std::string, lifting_section> lift_sections;
+    lifting_system *lifting[2] = {nullptr, nullptr};                     // the sails in the air, the foils in the water
     std::map<std::string, const modal_structure*> modals;               // the modal structures by name
     // the generalized modes of a line: 'mode shapes <mode_shapes.dat> <q> [nodes <prefix>]' or 'mode bending <n> <x0> <x1>
     // [axis <z>]' (coral_panel_modes.h; as in the database), the coordinates of 'modal <name>': returns the first
@@ -1227,6 +1531,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(int k=0; k<nw; ++k) po.w.push_back(nw == 1 ? w0 : w0 + (w1 - w0)*k/(nw - 1));
                 const int ih = it.find("headings");
                 if(ih >= 0) for(int k=ih+1; isnum(k); ++k) po.beta.push_back(it.num(k)*M_PI/180.0);
+                // ascending, as the interpolation between them needs it
+                std::sort(po.beta.begin(), po.beta.end());
+                for(size_t k=1; k<po.beta.size(); ++k) if(po.beta[k] - po.beta[k-1] < 1.0e-9) it.fail("headings: a heading twice");
                 // the linear systems: dense LU or iterative (hierarchical matrices with ACA, GMRES)
                 if(it.has("solver"))
                 {
@@ -1368,10 +1675,37 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     po.mode_mass = it.num(i+1); po.mode_zg = it.num(i+2);
                     if(!(po.mode_mass > 0.0) || po.modes.empty()) it.fail("mode_weight <mass> <zg>: a positive mass, with modes");
                 }
+                // the damping lids between the hulls: 'gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]'
+                struct gap_rect {double r[5]; int nx = 0, ny = 0;};
+                std::vector<gap_rect> gaps;
+                for(int i=it.find("gap_lid"); i>=0; i=it.find("gap_lid", i+1))
+                {
+                    gap_rect q;
+                    for(int j=0; j<5; ++j) q.r[j] = it.num(i+1+j);
+                    if(isnum(i+6)) {q.nx = (int)it.num(i+6); q.ny = (int)it.num(i+7);}
+                    gaps.push_back(q);
+                }
+                if(it.has("gap_elevation") && gaps.empty()) it.fail("gap_elevation needs a gap_lid (epsilon 0: no damping)");
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
-                if(it.has("lid")) pm.add_lid();
-                if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
-                try {*db = panel_solver(pm, po).solve();}
+                // beside a solid quay along x at y = quay (coral_panel_quay.h)
+                const bool quay = it.has("quay");
+                if(quay && !gaps.empty()) it.fail("quay and gap_lid: not together");
+                try
+                {
+                    if(it.has("lid") && !quay) pm.add_lid();
+                    for(const gap_rect &q : gaps)
+                        if(pm.add_gap_lid(q.r[0], q.r[1], q.r[2], q.r[3], q.r[4], q.nx, q.ny) == 0)
+                            throw std::runtime_error("gap_lid: no free surface in this rectangle");
+                    if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
+                    if(quay)
+                        *db = solve_beside_quay(pm, po, it.need("quay"), it.has("lid"));
+                    else
+                    {
+                        panel_solver ps(pm, po);
+                        *db = ps.solve();
+                        if(it.has("gap_elevation")) ps.write_gap(path(it.word("gap_elevation")));
+                    }
+                }
                 catch(const std::exception &e) {it.fail(e.what());}
                 if(it.has("save")) db->write(path(it.word("save")));
             }
@@ -1398,6 +1732,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             s.state_space = it.has("state_space");
             s.radiation = !it.has("no_radiation");
             s.excitation = !it.has("no_excitation");
+            s.displaced_excitation = it.has("displaced_excitation");
             s.hydrostatics = !it.has("no_hydrostatics");
             s.buoyancy = !it.has("no_buoyancy");
             if(it.has("slow_drift"))
@@ -1426,6 +1761,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(s.drift_damping && !db->has_drift) it.fail("drift_damping: the database has no drift forces");
             const int im = it.find("memory");
             if(im >= 0) {s.t_memory = it.num(im+1); s.dt_memory = it.num(im+2);}
+            s.taper_memory = it.has("taper");
             {
                 const int ifr = it.find("fit_restoring");
                 if(ifr >= 0)
@@ -1467,6 +1803,22 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(fes.harmonics == 0) it.fail("heading and harmonics exclude each other");
                     fes.harmonics = (int)it.need("harmonics");
                     if(fes.harmonics < 1 || fes.harmonics > 2) it.fail("harmonics 1 or 2");
+                }
+                if(it.has("line"))
+                {
+                    if(it.has("heading") || it.has("harmonics")) it.fail("line excludes heading and harmonics");
+                    // line <L> <n> [<deg>]: the direction in the database's frame, turned with it (rotz)
+                    const int il = it.find("line");
+                    fes.line_length = it.num(il+1);
+                    fes.line = (int)it.num(il+2);
+                    double a = 0.0;
+                    if(il + 3 < (int)it.t.size())
+                    {
+                        char *e; const double v = std::strtod(it.t[il+3].c_str(), &e);
+                        if(*e == 0) a = v;
+                    }
+                    if(fes.line < 3 || fes.line%2 == 0 || !(fes.line_length > 0.0)) it.fail("line <length> <number of points, odd, >= 3> [<deg>]");
+                    fes.line_angle = (a + (it.has("panel") ? 0.0 : it.get("rotz", 0.0)))*M_PI/180.0;
                 }
                 fes.lag = it.get("lag", -1.0);
                 fes.z_sample = it.get("sample_depth", fes.z_sample);
@@ -1840,11 +2192,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k=="spring")
         {
-            const int ia = it.find("a"), ib = it.find("b");
+            const int ia = it.find("a"), ib = find_b(it, ia);
             if(ia < 0 || ib < 0) it.fail("'a <body> <x y z>' and 'b <body> <x y z>' are required");
             const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
+            const bool curved = it.has("EA_curve");
+            if(curved && (it.has("k") || it.has("T0"))) it.fail("EA_curve takes the place of k and T0");
             auto &sp = static_cast<spring_damper&>(m.add_load(std::make_unique<spring_damper>(m, a, it.vec(ia+2), b, it.vec(ib+2),
-                                                   it.need("k"), it.get("c", 0.0), it.get("L0", -1.0), it.get("T0", 0.0),
+                                                   curved ? 0.0 : it.need("k"), it.get("c", 0.0), it.get("L0", -1.0), it.get("T0", 0.0),
                                                    it.has("tension_only"), it.word(1))));
             if(it.has("break_tension"))
             {
@@ -1852,6 +2206,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(!(Tb > 0.0)) it.fail("break_tension must be > 0");
                 sp.set_break_tension(Tb);
             }
+            if(it.has("break_time")) sp.set_break_time(it.need("break_time"));
+            if(curved) sp.set_curve(curve_file(it, "EA_curve"));
             if(it.has("float"))
             {
                 // end b on a floating pontoon: z of b is its height above the water surface (hydro/coral_float_point.h)
@@ -1867,6 +2223,319 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 floats.push_back(&fp);
                 sp.set_moving_b(&fp);
             }
+        }
+        else if(k=="contact")
+        {
+            // unilateral contact: fender, deck support, mating cone (structure/coral_contact.h)
+            const int ia = it.find("a"), ib = find_b(it, ia), ip = it.find("plane"), ic = it.find("cone");
+            if(ia < 0 || ib < 0 || (ip < 0) == (ic < 0))
+                it.fail("contact <name> a <body> <x y z> b <body> (plane <x y z> normal <nx ny nz> | cone <x y z> axis <ax ay az> ...) ...");
+            contact_surface s;
+            contact_law c;
+            c.r = it.get("radius", 0.0);
+            if(ip >= 0)
+            {
+                s.p = it.vec(ip+1);
+                s.n = it.need_vec("normal");
+                if(it.has("size"))
+                {
+                    const int i = it.find("size");
+                    s.length = it.num(i+1); s.width = it.num(i+2);
+                    if(!(s.length > 0.0) || !(s.width > 0.0)) it.fail("size <length> <width>: both > 0");
+                    s.along = it.need_vec("along");
+                }
+            }
+            else
+            {
+                s.kind = contact_surface::cone;
+                s.p = it.vec(ic+1);
+                s.n = it.vec("axis", Vec3::UnitZ());
+                s.R_seat = it.need("seat_radius");
+                s.angle = it.need("angle")*deg;
+                s.height = it.need("height");
+            }
+            auto law = [&](const std::string &kk, const std::string &kc, const force_curve *def)
+            {
+                if(it.has(kk) && it.has(kc)) it.fail(kk + " and " + kc + " exclude each other");
+                if(it.has(kc)) return curve_file(it, kc);
+                if(!it.has(kk) && def) return *def;
+                const double kv = it.need(kk), ex = it.get("exponent", 1.0);
+                try {return force_curve(kv, ex);}
+                catch(const std::runtime_error &e) {it.fail(e.what());}
+            };
+            c.f = law("k", "curve", nullptr);
+            c.f_seat = ic >= 0 ? law("seat_k", "seat_curve", &c.f) : force_curve();
+            c.chi = it.get("chi", 0.0);
+            c.mu = it.get("mu", 0.0);
+            c.kt = it.get("kt", -1.0);
+            c.ct = it.get("ct", -1.0);
+            const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
+            const Vec3 pa = it.vec(ia+2);
+            try {m.add_load(std::make_unique<contact_load>(m, a, pa, b, s, c, it.word(1)));}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="winch")
+        {
+            // a wire on a winch: hoisting, constant tension, heave compensation (structure/coral_winch.h)
+            const int ia = it.find("a"), ib = find_b(it, ia);
+            if(ia < 0 || ib < 0) it.fail("'a <body> <x y z>' and 'b <body> <x y z>' are required");
+            winch_settings w;
+            w.EA = it.need("EA");
+            w.k_a = it.get("k_a", 0.0);
+            w.c = it.get("c", 0.0);
+            w.L0 = it.get("L0", -1.0);
+            w.T0 = it.get("T0", 0.0);
+            if(it.has("L0") && it.has("T0")) it.fail("L0 and T0 exclude each other");
+            // from, until, ramp, tau right after the key they belong to
+            auto options = [&](int i, double *from, double *until, double *ramp, double *tau)
+            {
+                for(; i+1 < (int)it.t.size(); i += 2)
+                {
+                    if(it.t[i]=="from" && from) *from = it.num(i+1);
+                    else if(it.t[i]=="until" && until) *until = it.num(i+1);
+                    else if(it.t[i]=="ramp" && ramp) *ramp = it.num(i+1);
+                    else if(it.t[i]=="tau" && tau) *tau = it.num(i+1);
+                    else break;
+                }
+                return i;
+            };
+            for(int i=it.find("hoist"); i>=0; i=it.find("hoist", i+1))
+            {
+                if(i+1 < (int)it.t.size() && it.t[i+1]=="file")
+                {
+                    if(!w.t_table.empty()) it.fail("hoist file: one table per winch");
+                    for(const auto &r : read_table(it, it.word(i+2), 2)) {w.t_table.push_back(r[0]); w.h_table.push_back(r[1]);}
+                    continue;
+                }
+                winch_settings::run r;
+                r.v = it.num(i+1);
+                r.t0 = run.t_start;
+                options(i+2, &r.t0, &r.t1, &r.ramp, nullptr);
+                w.hoist.push_back(r);
+            }
+            {
+                const int i = it.find("tension");
+                if(i >= 0)
+                {
+                    w.T_set = it.num(i+1);
+                    if(w.T_set < 0.0) it.fail("tension must not be negative");
+                    options(i+2, &w.ct_from, &w.ct_until, nullptr, nullptr);
+                }
+            }
+            {
+                const int i = it.find("compensate");
+                if(i >= 0)
+                {
+                    w.ahc = it.num(i+1);
+                    if(!(w.ahc > 0.0)) it.fail("compensate <efficiency>: > 0 (1: ideal)");
+                    const int j = options(i+2, &w.ahc_from, &w.ahc_until, nullptr, &w.ahc_tau);
+                    if(j < (int)it.t.size() && it.t[j]=="to") {w.ref = body_of(it, it.word(j+1)); w.p_ref = it.vec(j+2);}
+                }
+            }
+            w.v_max = it.get("v_max", w.v_max);
+            if(!(w.v_max > 0.0)) it.fail("v_max must be > 0");
+            w.T_break = it.get("break_tension", 0.0);
+            w.t_break = it.get("break_time", w.t_break);
+            const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
+            const Vec3 pa = it.vec(ia+2), pb = it.vec(ib+2);
+            try {m.add_load(std::make_unique<winch>(m, a, pa, b, pb, w, it.word(1)));}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="transfer")
+        {
+            // mass from one body to another in time: cargo, ballast (structure/coral_mass_transfer.h)
+            const int ia = it.find("from"), ib = it.find("to");
+            if(ia < 0 || ib < 0) it.fail("'from <body> <x y z>' and 'to <body> <x y z>' are required (ground: from or to outside)");
+            std::vector<double> tt, mt;
+            if(it.has("file"))
+                for(const auto &r : read_table(it, it.word("file"), 2)) {tt.push_back(r[0]); mt.push_back(r[1]);}
+            else
+            {
+                const double t0 = it.get("start", run.t_start), T = it.need("duration");
+                if(!(T > 0.0)) it.fail("duration must be > 0");
+                tt = {t0, t0 + T};
+                mt = {0.0, it.need("mass")};
+            }
+            const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
+            const Vec3 pa = a < 0 ? Vec3(0, 0, 0) : it.vec(ia+2), pb = b < 0 ? Vec3(0, 0, 0) : it.vec(ib+2);
+            try {m.add_load(std::make_unique<mass_transfer>(m, a, pa, b, pb, tt, mt, it.word(1)));}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="hawser")
+        {
+            // a berthed ship's mooring line on a winch (structure/coral_hawser.h)
+            const int ia = it.find("a"), ib = it.find("b");
+            if(ia < 0 || ib < 0) it.fail("'a <body> <x y z>' (the chock) and 'b <body|ground> <x y z>' (the bollard) are required");
+            const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));
+            hawser_settings s;
+            const double MBL = it.get("MBL", 0.0);
+            auto curve_of = [&](const std::string &kc, const std::string &ke, const std::string &kr)
+            {
+                // a stiffness, or a table strain, tension (the tension per MBL with 'relative')
+                if(!it.has(kc)) return rope_curve::linear(it.need(ke));
+                rope_curve c;
+                const bool rel = it.has(kr);
+                if(rel && !(MBL > 0.0)) it.fail(kr + " needs MBL");
+                for(const auto &r : read_table(it, it.word(kc), 2))
+                {
+                    if(c.e.empty() && r[0] == 0.0 && r[1] == 0.0) continue;
+                    c.e.push_back(r[0]);
+                    c.T.push_back(rel ? r[1]*MBL : r[1]);
+                }
+                return c;
+            };
+            s.line = curve_of("curve", "EA", "relative");
+            s.L_tail = it.get("tail", 0.0);
+            if(s.L_tail > 0.0) s.tail = curve_of("tail_curve", "tail_EA", "relative");
+            s.L_inboard = it.get("inboard", 0.0);
+            s.c = it.get("c", 0.0);
+            s.T_pre = it.get("pretension", 0.0);
+            if(it.has("L0"))
+            {
+                if(it.has("pretension")) it.fail("L0 or pretension, not both");
+                s.L0 = it.need("L0");
+                if(!(s.L0 > 0.0)) it.fail("L0 must be > 0");
+            }
+            if(!it.has("no_break")) s.T_break = MBL;
+            s.T_brake = it.get("brake", 0.0);
+            s.T_set = it.get("constant_tension", 0.0);
+            s.band = it.get("band", s.band);
+            const int iv = it.find("winch_speed");
+            if(iv >= 0) {s.v_in = it.num(iv+1); s.v_out = it.num(iv+2);}
+            try {m.add_load(std::make_unique<hawser>(m, a, it.vec(ia+2), b, it.vec(ib+2), s, it.word(1)));}
+            catch(const std::runtime_error &e) {it.fail(e.what());}
+        }
+        else if(k=="fender")
+        {
+            // a fender between the quay (or a body) and the flat side of a ship (structure/coral_fender.h)
+            const int b = body_of(it, it.word("ship")), a = it.has("on") ? body_of(it, it.word("on")) : -1;
+            const Vec3 P = it.need_vec("at"), n = it.need_vec("direction");
+            if(!(n.norm() > 0.0)) it.fail("direction must not be zero");
+            fender_settings s;
+            s.height = it.need("height");
+            if((int)it.has("cone") + (int)it.has("curve") + (int)it.has("linear") != 1)
+                it.fail("one of 'cone <rated reaction>', 'curve <file>' (deflection, reaction) and 'linear <k>'");
+            if(it.has("cone")) s.cone(it.need("cone"));
+            else if(it.has("linear")) s.linear(it.need("linear"));
+            else
+                for(const auto &r : read_table(it, it.word("curve"), 2))
+                {
+                    if(s.d.empty() && r[0] == 0.0 && r[1] == 0.0) continue;
+                    s.d.push_back(r[0]);
+                    s.R.push_back(r[1]);
+                }
+            s.d_rated = it.get("rated_deflection", s.d_rated);
+            s.loss = it.get("loss", 0.0);
+            s.mu = it.get("friction", 0.0);
+            s.k_shear = it.get("shear", s.d.empty() ? 0.0 : 0.2*s.R[0]/s.d[0]);
+            s.diameter = it.get("diameter", 0.0);
+            try {m.add_load(std::make_unique<fender>(m, a, P, n, b, it.vec("side", P + s.height*n.normalized()), s, it.word(1)));}
+            catch(const std::runtime_error &e) {it.fail(e.what());}
+        }
+        else if(k=="hull_flow")
+        {
+            // the loads of long waves, passing ships and currents on a moored ship (hydro/coral_hull_flow.h)
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground has no hull");
+            const ship_sections h = sections_of_hull(it, (int)it.get("stations", 40));
+            hull_flow_settings s;
+            s.rho = rho;
+            s.g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
+            const rigid_body &rb = m.body(b);
+            Vec3 o(rb.x(0), rb.x(1), 0.0);
+            const int io = it.find("at");
+            if(io >= 0) o = Vec3(it.num(io+1), it.num(io+2), 0.0);
+            const double head = it.has("heading") ? it.need("heading")*deg : std::atan2(rb.R(1,0), rb.R(0,0));
+            const int ic = it.find("added_mass");
+            if(ic >= 0)
+            {
+                s.c22 = it.num(ic+1);
+                s.c11 = it.get("added_mass_surge", 0.0);
+            }
+            else if(it.has("hydro"))
+            {
+                // the added mass of the ship at the lowest frequency of its database
+                const std::string hn = it.word("hydro");
+                if(!hydros.count(hn))
+                {
+                    if(check_only) continue;
+                    it.fail("unknown hydro '" + hn + "' (the hydro line must come first)");
+                }
+                const hydro_load *hl = hydros[hn];
+                std::vector<int> cb;
+                hl->coupled_bodies(cb);
+                const int q = int(std::find(cb.begin(), cb.end(), b) - cb.begin());
+                if(q >= (int)cb.size()) it.fail("the hydro '" + hn + "' does not hold this body");
+                const hydro_db &d = hl->database();
+                const Mat3 A = d.A.front().block<3,3>(6*q, 6*q);
+                const Vec3 ex(std::cos(head), std::sin(head), 0.0), ey(-std::sin(head), std::cos(head), 0.0);
+                s.c11 = std::max(0.0, ex.dot(A*ex)/(d.rho*h.volume()));
+                s.c22 = std::max(0.0, ey.dot(A*ey)/(d.rho*h.volume()));
+                // yaw about amidships and the height of the sway added mass, from the reference point of the database
+                Mat3 Q;
+                Q.col(0) = ex; Q.col(1) = ey; Q.col(2) = Vec3::UnitZ();
+                const Mat3 A11 = Q.transpose()*A*Q, A21 = Q.transpose()*d.A.front().block<3,3>(6*q + 3, 6*q)*Q,
+                           A22 = Q.transpose()*d.A.front().block<3,3>(6*q + 3, 6*q + 3)*Q;
+                const Vec3 r = Q.transpose()*(d.body[q].ref - o);          // from amidships at the water line
+                double Sx2 = 0.0;
+                for(int i=0; i<h.size(); ++i) Sx2 += h.S[i]*h.x[i]*h.x[i]*h.dx;
+                if(A11(1,1) > 0.0)
+                {
+                    s.c66 = std::max(0.0, (A22(2,2) + 2.0*r(0)*A21(2,1) + r(0)*r(0)*A11(1,1))/(d.rho*Sx2));
+                    s.z22 = std::min(-1.0e-6, std::max(-h.draft, r(2) - A21(0,1)/A11(1,1)));
+                }
+                (*msg_out) << "CORAL: hull_flow " << it.word(1) << ": added mass coefficients of " << hn << " at " << d.w.front()
+                           << " rad/s: surge " << s.c11 << ", sway " << s.c22 << " (at z " << s.z22 << " m), yaw " << s.c66 << std::endl;
+            }
+            else
+                it.fail("'hydro <hydro>' or 'added_mass <c22> [added_mass_surge <c11>]' is required");
+            s.Cd = it.get("Cd", s.Cd);
+            s.Cf = it.get("Cf", s.Cf);
+            // with enough frequencies in the database: the sway disturbance follows the frequency (relative motion)
+            double ainf = 1.0;
+            std::vector<double> Ks;
+            double dtk = 0.1;                                       // finer at model scale
+            if(it.has("hydro") && !it.has("no_memory"))
+            {
+                const hydro_load *hl = hydros[it.word("hydro")];
+                std::vector<int> cb;
+                hl->coupled_bodies(cb);
+                const int q = int(std::find(cb.begin(), cb.end(), b) - cb.begin());
+                const hydro_db &d = hl->database();
+                const Vec3 ey(-std::sin(head), std::cos(head), 0.0);
+                auto e22 = [&](const MatX &M) {return ey.dot(M.block<3,3>(6*q, 6*q)*ey);};
+                if(d.nfreq() >= 5 && !d.has_speed() && e22(d.A.front()) > 0.0)
+                {
+                    dtk = std::min(dtk, 0.3/d.w.back());
+                    retardation K;
+                    K.compute(d, it.get("memory", 60.0), dtk);
+                    const double A0 = e22(d.A.front()), w0 = d.w.front(), tm = K.tmax();
+                    double I = 0.0;
+                    for(int i=0; i<K.nsample(); ++i)
+                    {
+                        // a cosine taper over the last fifth
+                        const double t = i*dtk, x = (t - 0.8*tm)/(0.2*tm);
+                        Ks.push_back(e22(K.sample(i))/A0*(x > 0.0 ? 0.5*(1.0 + std::cos(M_PI*std::min(x, 1.0))) : 1.0));
+                        I += (i == 0 ? 0.5 : 1.0)*Ks.back()*std::sin(w0*t)/w0*dtk;
+                    }
+                    // A_inf so that the long waves get the added mass of the lowest frequency: A(w0) = A_inf - 1/w0 int K sin
+                    ainf = 1.0 + I;
+                    (*msg_out) << "CORAL: hull_flow " << it.word(1) << ": sway added mass at high frequency " << ainf*s.c22
+                               << " (the database's A_inf " << (d.has_ainf ? e22(d.Ainf)/(d.rho*h.volume()) : 0.0) << "), memory " << tm << " s" << std::endl;
+                }
+            }
+            // the water: the resolved fluid, else the passing ships (with_waves: and the waves of the case), else the waves
+            std::shared_ptr<const wave_kinematics> src;
+            if(fluid_kin) src = fluid_kin;
+            else if(passing) src = it.has("with_waves") ? passing_waves : passing;
+            else src = waves;
+            if(!src) it.fail("needs fluid_kinematics (the resolved fluid), a passing_ship or waves");
+            try
+            {
+                auto &hf = static_cast<hull_flow&>(m.add_load(std::make_unique<hull_flow>(m, b, h, o, head, src, s, it.word(1))));
+                if(!Ks.empty()) hf.set_memory(ainf, Ks, dtk);
+            }
+            catch(const std::runtime_error &e) {it.fail(e.what());}
         }
         else if(k=="shape")
         {
@@ -2314,6 +2983,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if((bathy || fluid_bed) && !it.has("seabed"))
                     l->set_seabed(bathy, fluid_bed);
                 clamps(it, *l, 0, 0);
+                stiffeners(it, *l, 0, 0);
                 bool any = false;
                 const mooring_break b = line_break(it, any);
                 if(any) l->set_break(0, b);
@@ -2330,6 +3000,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             auto pf = std::make_unique<point_force>(m, b, it.vec("point", m.body(b).x), it.vec("F", Vec3::Zero()),
                                                     it.vec("M", Vec3::Zero()), it.get("ramp", 0.0), it.word(1));
             pf->until = it.get("until", pf->until);
+            if(it.has("file"))
+            {
+                // F and M in time: 't Fx Fy Fz Mx My Mz' (global), zero outside the table
+                std::vector<double> tt;
+                std::vector<Vec3> Ft, Mt;
+                for(const auto &r : read_table(it, it.word("file"), 7))
+                {
+                    if(!tt.empty() && r[0] <= tt.back()) it.fail(it.word("file") + ": the times must increase");
+                    tt.push_back(r[0]);
+                    Ft.emplace_back(r[1], r[2], r[3]);
+                    Mt.emplace_back(r[4], r[5], r[6]);
+                }
+                pf->set_table(tt, Ft, Mt, it.get("scale", 1.0));
+            }
             m.add_load(std::move(pf));
         }
         else if(k=="morison" && it.has("member"))
@@ -2354,6 +3038,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             c.step = it.get("step", -1.0);
             c.plane = it.has("plane");
+            // the seabed of CORAL's waves (finite depth): no load in the soil
+            if(waves && waves->depth() > 0.0)
+                c.seabed = -waves->depth();
+            c.seabed = it.get("seabed", c.seabed);      // given: with REEF3D's waves or in still water (no depth here)
+            c.wall_pressure = it.has("wall_pressure");
             std::shared_ptr<const point_set> pts;
             std::vector<std::pair<int,int>> elems;
             const double g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
@@ -2375,13 +3064,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(it.has("flooded"))
                 {
                     const double Din = it.need("flooded"), Ai = 0.25*M_PI*Din*Din;
+                    c.Din = Din;
+                    c.inner_water.assign(n, 0.0);
                     for(int i=0; i<n; ++i)
                     {
                         const Vec3 pa = ms.p1 + (double)i/n*(ms.p2 - ms.p1), pb = ms.p1 + (double)(i+1)/n*(ms.p2 - ms.p1);
+                        // the part of the element below the still water level and above the seabed
+                        const double za = pa(2), zb = pb(2), lo = c.seabed==c.seabed ? c.seabed : -1.0e30;
                         double f = 0.0;
-                        if(pa(2) <= 0.0 && pb(2) <= 0.0) f = 1.0;
-                        else if(pa(2) < 0.0 || pb(2) < 0.0) f = -std::min(pa(2), pb(2))/std::fabs(pb(2) - pa(2));
+                        if(za != zb)
+                            f = std::max(0.0, std::min(0.0, std::max(za, zb)) - std::max(lo, std::min(za, zb)))/std::fabs(zb - za);
+                        else if(za <= 0.0 && za >= lo)
+                            f = 1.0;
                         const double mw = 0.5*rho*Ai*(pb - pa).norm()*f;
+                        c.inner_water[i] = 2.0*mw;
                         for(int e=0; e<2; ++e)
                         {
                             const int b = st[i+e];
@@ -2884,6 +3580,293 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int b = it.has("body") ? body_of(it, it.word("body")) : -1;
             m.add_load(std::make_unique<wind_probe>(m, wakes ? wakes->inflow(-1) : wind, b, it.vec(2), it.word(1)));
         }
+        else if(k=="lift_section")
+        {
+            {
+                item w = it;                // without the files of 'polars'
+                const int ip = w.find("polars");
+                if(ip >= 0) while(ip < (int)w.t.size() && w.t[ip]!="flip" && w.t[ip]!="whole") w.t.erase(w.t.begin() + ip);
+                only_known(w, {"polar", "rotor"}, {"whole", "flip"});
+            }
+            // the section (or the whole surface) of sails and foils (coral_lifting.h)
+            lifting_section s;
+            s.name = it.word(1);
+            if(lift_sections.count(s.name)) it.fail("lift_section '" + s.name + "' defined twice");
+            std::string msg;
+            if(it.has("rotor"))
+            {
+                if(!lifting_section::read_rotor(path(it.word("rotor")), s, msg)) it.fail(msg);
+                if(it.has("flip")) it.fail("flip is for polars");
+                if(!it.has("whole") && m.msg)
+                    (*m.msg) << "CORAL: lift_section " << s.name << ": a rotor from section data: the separation at its ends and end "
+                             << "plates are not in it; with the coefficients of a whole rotor add 'whole'" << std::endl;
+            }
+            else
+            {
+                double e = 0.0;
+                const int ip = it.find("polars");
+                if(ip >= 0)
+                {
+                    // the polars of a family of sections: <camber> <file> ...
+                    if(it.has("polar")) it.fail("either polar or polars");
+                    if(it.has("whole")) it.fail("polars are for sections, not for a whole sail");
+                    for(int i=ip+1; i<(int)it.t.size() && it.t[i]!="flip" && it.t[i]!="whole"; i+=2)
+                    {
+                        lifting_section q;
+                        const double h = it.num(i);
+                        if(!airfoil::read(path(it.word(i+1)), q.af, msg)) it.fail(msg);
+                        if(q.af.tables.size() != 1) it.fail("polars: files with one table");
+                        if(!s.family.empty() && h <= s.family.back().first) it.fail("polars <camber> <file> ...: the cambers must increase");
+                        const double x = q.complete();
+                        if(x > 0.0) e = e > 0.0 ? std::min(e, x) : x;
+                        s.family.push_back({h, q.af});
+                    }
+                    if(s.family.empty()) it.fail("polars <camber> <file> [<camber> <file> ...]");
+                    s.af = s.family.front().second;
+                }
+                else
+                {
+                    if(!airfoil::read(path(it.word("polar")), s.af, msg)) it.fail(msg);
+                    e = s.complete();
+                }
+                if(e > 0.0 && m.msg)
+                    (*m.msg) << "CORAL: lift_section " << s.name << ": the polar ends at " << e/deg
+                             << " deg; from its ends on it goes over to a flat plate" << std::endl;
+            }
+            s.whole = it.has("whole");
+            s.flip = it.has("flip");
+            lift_sections[s.name] = s;
+        }
+        else if(k=="sail" || k=="foil")
+        {
+            // a lifting surface in the wind (sail) or in the water (foil); all of one medium in one lifting line system
+            const bool air = k=="sail";
+            only_known(it, {"body", "section", "planform", "control_file", "shape"},
+                       {"root", "tip", "chord", "twist", "elements", "angle", "incidence", "rpm", "spin", "rate", "limit", "helm", "Ki",
+                        "current", "pivot", "quasi_steady", "no_waves", "panels"});
+            if(air && !wind) it.fail("sail needs a wind inflow (wind ...)");
+            lifting_surface d;
+            d.name = it.word(1);
+            d.body = body_of(it, it.word("body"));
+            const std::string sec = it.word("section");
+            if(!lift_sections.count(sec)) it.fail("unknown lift_section '" + sec + "' (its line must come first)");
+            d.section = lift_sections[sec];
+            const bool rot = d.section.rotor;
+            const bool soft = it.has("shape");
+            if(!soft && !d.section.family.empty()) it.fail("lift_section '" + sec + "' has polars for cambers: they need a sail with 'shape'");
+            if(soft)
+            {
+                // a soft sail by its sections: root, tip and planform follow from them
+                if(!air) it.fail("shape is for sails");
+                if(rot || d.section.whole) it.fail("shape is for a sail with a polar of its sections");
+                for(const char *q : {"root", "tip", "chord", "twist", "planform"})
+                    if(it.has(q)) it.fail(std::string("shape gives the planform: no '") + q + "'");
+                std::string msg;
+                if(!read_sail_sections(path(it.word("shape")), d.shape, msg)) it.fail(msg);
+                d.panels = (int)it.get("panels", 10.0);
+                if(d.panels < 2 || d.panels > 60) it.fail("panels: 2 to 60");
+            }
+            else
+            {
+                if(it.has("panels")) it.fail("panels go with 'shape'");
+                d.root = it.need_vec("root");
+                d.tip = it.need_vec("tip");
+            }
+            d.n = (int)it.get("elements", 20.0);
+            if(d.n < 1 || d.n > 400) it.fail("elements: 1 to 400");
+            d.pivot = it.get("pivot", 0.25);
+            if(rot && it.has("pivot")) it.fail("pivot is for sections with a polar");
+            d.unsteady = !it.has("quasi_steady");
+            if(air && (it.has("helm") || it.has("Ki") || it.has("current") || it.has("no_waves")))
+                it.fail("helm, Ki, current and no_waves are for foils");
+            d.nu = air ? 1.5e-5 : 1.19e-6;
+            if(soft) {}
+            else if(it.has("planform"))
+            {
+                // rows: fraction of the span from the root, chord, [twist deg]
+                std::ifstream in(path(it.word("planform")));
+                if(!in) it.fail("cannot open " + it.word("planform"));
+                std::string raw;
+                while(std::getline(in, raw))
+                {
+                    raw = raw.substr(0, raw.find('#'));
+                    std::istringstream ws(raw);
+                    double e, c, w = 0.0;
+                    if(!(ws >> e)) continue;
+                    if(!(ws >> c)) it.fail("planform: rows of fraction, chord [, twist]");
+                    ws >> w;
+                    d.eta.push_back(e); d.chord.push_back(c); d.twist.push_back(w*deg);
+                }
+            }
+            else
+            {
+                const int ic = it.find("chord");
+                if(ic < 0) it.fail("'chord <root> [<tip>]' (rotor: the diameter) or 'planform <file>' is required");
+                const double cr = it.num(ic+1);
+                double ct = cr;
+                if(ic+2 < (int)it.t.size()) {try {size_t n; const double v = std::stod(it.t[ic+2], &n); if(n==it.t[ic+2].size()) ct = v;} catch(...) {}}
+                d.eta = {0.0, 1.0}; d.chord = {cr, ct}; d.twist = {0.0, it.get("twist", 0.0)*deg};
+            }
+            lifting_control &c = d.control;
+            const double unit = rot ? M_PI/30.0 : deg;
+            int nc = 0;
+            for(const char *q : {"angle", "rpm", "control_file", "incidence", "spin", "helm"})
+                if(it.has(q)) ++nc;
+            if(nc > 1) it.fail("one control: angle, incidence, helm (rotor: rpm, spin) or control_file");
+            if(rot && (it.has("angle") || it.has("incidence") || it.has("helm"))) it.fail("a rotor takes rpm, spin or control_file");
+            if(!rot && (it.has("rpm") || it.has("spin"))) it.fail("rpm and spin are for rotors");
+            if(it.has("control_file"))
+            {
+                c.kind = lifting_control::table;
+                std::string msg;
+                if(!joint_force::read_table(path(it.word("control_file")), c.t, c.v, msg)) it.fail(msg);
+                for(double &x : c.v) x *= unit;
+            }
+            else if(it.has("incidence")) {c.kind = lifting_control::incidence; c.value = it.need("incidence")*deg;}
+            else if(it.has("spin")) {c.kind = lifting_control::spin; c.value = it.need("spin");}
+            else if(it.has("helm"))
+            {
+                const int ih = it.find("helm");
+                c.kind = lifting_control::helm;
+                c.value = it.num(ih+1)*deg;
+                c.Kp = it.num(ih+2);
+                c.Kd = it.num(ih+3);
+                c.Ki = it.get("Ki", 0.0);
+            }
+            else c.value = it.get(rot ? "rpm" : "angle", 0.0)*unit;
+            c.rate = it.get("rate", 0.0)*unit;
+            c.limit = it.get("limit", 0.0)*unit;
+            if(c.rate < 0.0 || c.limit < 0.0) it.fail("rate and limit must not be negative");
+            lifting_system *&sys = lifting[air ? 0 : 1];
+            if(!sys)
+            {
+                // the plane of the medium: 'lift_plane air|water ...', default the still water level as a wall
+                image_plane pl = image_plane::wall;
+                double zp = 0.0;
+                for(const item &o : items)
+                    if(o.t[0]=="lift_plane" && o.word(1)==(air ? "air" : "water"))
+                    {
+                        const std::string w = o.word(2);
+                        if(w=="none") pl = image_plane::none;
+                        else if(w=="wall") pl = image_plane::wall;
+                        else if(w=="free_surface") pl = image_plane::free_surface;
+                        else o.fail("lift_plane <air|water> <wall|free_surface|none> [<z>]");
+                        if(o.t.size() > 3) zp = o.num(3);
+                    }
+                std::shared_ptr<const wind_inflow> flow = wakes ? wakes->inflow(-1) : wind;
+                if(!air)
+                {
+                    Vec3 U = Vec3::Zero();
+                    for(const item &o : items)
+                        if(o.t[0]=="foil" && o.has("current"))
+                        {
+                            const int iu = o.find("current");
+                            U = Vec3(o.num(iu+1), o.num(iu+2), 0.0);
+                        }
+                    // with the orbital velocity of the waves (or the resolved fluid at the elements)
+                    bool still = !kin;
+                    for(const item &o : items)
+                        if(o.t[0]=="foil" && o.has("no_waves")) still = true;
+                    if(still) flow = std::make_shared<uniform_inflow>(U);
+                    else flow = std::make_shared<water_inflow>(U, kin);
+                }
+                sys = &static_cast<lifting_system&>(m.add_load(std::make_unique<lifting_system>(flow, air ? rho_air : rho, pl, zp,
+                                                                                                 air ? "sails" : "foils")));
+            }
+            try {sys->add(m, d);}
+            catch(const std::exception &e) {it.fail(e.what());}
+        }
+        else if(k=="lift_plane")
+        {
+            if(it.word(1)!="air" && it.word(1)!="water") it.fail("lift_plane <air|water> <wall|free_surface|none> [<z>]");
+            it.word(2);
+        }
+        else if(k=="hull_calm")
+        {
+            // resistance, cross-flow drag and Munk moment of a travelling hull (coral_hull_calm.h)
+            only_known(it, {"body", "resistance"}, {"point", "crossflow", "munk", "current", "side", "windage"});
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground does not travel");
+            hull_calm_settings s;
+            s.point = it.vec("point", m.body(b).x);
+            s.rho = rho;
+            if(it.has("resistance"))
+            {
+                std::string msg;
+                if(!joint_force::read_table(path(it.word("resistance")), s.U, s.R, msg)) it.fail(msg);
+                if(s.U.empty() || s.U.front() < 0.0) it.fail("resistance: rows U R with U >= 0");
+            }
+            const int ix = it.find("crossflow");
+            if(ix >= 0)
+            {
+                s.Cd = it.num(ix+1); s.draught = it.num(ix+2); s.x0 = it.num(ix+3); s.x1 = it.num(ix+4);
+                if(s.x1 <= s.x0) it.fail("crossflow <Cd> <draught> <x0> <x1>, x0 < x1");
+            }
+            s.dm = it.get("munk", 0.0);
+            const int is = it.find("side");
+            if(is >= 0)
+            {
+                s.side_T = it.num(is+1); s.side_x = it.num(is+2);
+                if(!(s.side_T > 0.0)) it.fail("side <draught> <x>: the draught must be positive");
+                if(it.has("munk")) it.fail("either side or munk: the side force has the yaw moment of the hull");
+            }
+            const int iw = it.find("windage");
+            if(iw >= 0)
+            {
+                if(!wind) it.fail("windage needs a wind inflow (wind ...)");
+                s.CdAx = it.num(iw+1); s.CdAy = it.num(iw+2);
+                if(!(s.CdAx >= 0.0 && s.CdAy >= 0.0)) it.fail("windage <CdA ahead> <CdA abeam> <x y z>: the areas must not be negative");
+                s.wind_point = it.vec(iw+3);
+                {
+                    std::shared_ptr<const wind_inflow> w = wind;
+                    s.wind = [w](const Vec3 &p, double t) -> Vec3 {return w->velocity(p, t);};
+                }
+                s.rho_air = rho_air;
+            }
+            const int iu = it.find("current");
+            if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
+            m.add_load(std::make_unique<hull_calm>(m, b, s, it.word(1)));
+        }
+        else if(k=="hull_wind")
+        {
+            // the wind on hull and superstructure (coral_hull_wind.h)
+            if(!wind) it.fail("hull_wind needs a wind inflow (wind ...)");
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("the ground feels no wind");
+            hull_wind_settings s;
+            s.point = it.vec("point", Vec3(m.body(b).x(0), m.body(b).x(1), 0.0));
+            s.L = it.need("length"); s.AF = it.need("area_front"); s.AL = it.need("area_side");
+            if(s.L <= 0.0 || s.AF <= 0.0 || s.AL <= 0.0) it.fail("length, area_front and area_side > 0");
+            const int ic = it.find("centroid");
+            if(ic >= 0) {s.sL = it.num(ic+1); s.sH = it.num(ic+2);}
+            s.z = it.get("height", s.z);
+            s.rho = rho_air;
+            if(it.has("type") == it.has("coefficients")) it.fail("either type <ship> or coefficients <file>");
+            if(it.has("type"))
+            {
+                if(!hull_wind_type(it.word("type"), s))
+                    it.fail("unknown type '" + it.word("type") + "' (car_carrier, cargo_loaded, container_loaded, ferry, gas_tanker, "
+                            "supply_vessel, tanker_loaded, tanker_ballast)");
+            }
+            else
+            {
+                std::ifstream in(path(it.word("coefficients")));
+                if(!in) it.fail("cannot open '" + it.word("coefficients") + "'");
+                std::string line;
+                while(std::getline(in, line))
+                {
+                    const size_t i0 = line.find_first_not_of(" \t\r");
+                    if(i0==std::string::npos || line[i0]=='#') continue;
+                    std::istringstream ls(line);
+                    double e, x, y, n;
+                    if(!(ls >> e >> x >> y >> n)) it.fail("coefficients: rows angle CX CY CN");
+                    if(!s.eps.empty() && e*deg <= s.eps.back()) it.fail("coefficients: the angles must increase");
+                    s.eps.push_back(e*deg); s.CX.push_back(x); s.CY.push_back(y); s.CN.push_back(n);
+                }
+                if(s.eps.size() < 2 || s.eps.front() > 1.0e-9 || s.eps.back() < M_PI - 1.0e-6) it.fail("coefficients: angles from 0 to 180 deg");
+            }
+            m.add_load(std::make_unique<hull_wind>(m, b, wind, s, it.word(1)));
+        }
         else if(k=="resistance" || k=="seakeeping")
         {
             // the steady wave resistance of a hull in calm water (Michell, Dawson; coral_panel_resistance.h), written at once
@@ -3337,19 +4320,45 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             catch(const std::exception &e) {it.fail(e.what());}
         }
+        else if(heli_keywords().count(k))
+            build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air);      // coral_input_heli.h
         else if(k=="fluid_coupling")
         {
             fluid_order = (int)it.get("order", (double)fluid_order);
             if(fluid_order < 0 || fluid_order > 2) it.fail("order must be 0, 1 or 2");
             if(it.has("no_predictor")) fluid_predictor = false;
+            if(it.has("no_net_reaction")) net_reaction = false;
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
-        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="waves" && k!="body" && k!="joint"
+        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
-                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake")
+                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
+                && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall" && !farm_keywords().count(k))
             it.fail("unknown keyword");
+    }
+    // nets, ropes, collars and what belongs to them
+    {
+        farm_context fc;
+        fc.stations = &stations;
+        fc.kin = kin;
+        fc.bathymetry = bathy;
+        fc.fluid_bed = fluid_bed;
+        fc.rho = rho;
+        fc.g = m.gravity.norm();
+        fc.dir = dir;
+        fc.msg = msg_out;
+        build_farm(*this, items, fc);
+        // nets and ropes: their light nodes on stiff twines vibrate far above what the time step resolves, and the
+        // geometry couples these vibrations to the motion of the net. With the default damping of the time integration
+        // they grow at large time steps, with 0.4 they die out; what the step resolves keeps second order
+        if(!nets.empty() && !rho_inf_given) run.ti.rho_inf = 0.4;
+        // fabric as a wall of the resolved water weighs next to nothing against it: the pressures would alternate from
+        // step to step with (minus) the spectral radius
+        if(!walls.empty() && !rho_inf_given) run.ti.rho_inf = 0.0;
+        // and the step is repeated until its velocities agree with the water's to 1 %: no need for round-off in each
+        if(!walls.empty() && !tol_given) run.ti.tol = 1.0e-6;
     }
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they
     // need: the bodies of different hulls move with the waves of the same time
@@ -3380,6 +4389,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // takes the waves or the fluid, the model lag seconds late is the model in time, shifted
     if(std::isnan(run.stats_from))
         run.stats_from = run.t_start;
+    if(std::isnan(run.fatigue_from))
+        run.fatigue_from = run.t_start;
+    if(!run.fatigue.empty())
+        cable_fatigue().open(run.fatigue_file, m, run.fatigue, run.fatigue_from, run.fatigue_every, 0.0);     // the names
     run.out_shift = 0.0;
     {
         std::vector<hydro_load*> fe;
@@ -3392,8 +4405,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 else if(why.empty()) why = "hydro " + h->name() + " takes the waves of CORAL's time";
             }
             else if(!dynamic_cast<const spring_damper*>(l.get()) && !dynamic_cast<const gravity_load*>(l.get())
-                    && !dynamic_cast<const float_point*>(l.get()) && why.empty())
-                why = "load " + l->name() + " is not a hydro load with excitation fluid, a spring, a float or gravity";
+                    && !dynamic_cast<const contact_load*>(l.get()) && !dynamic_cast<const hawser*>(l.get())
+                    && !dynamic_cast<const fender*>(l.get()) && !dynamic_cast<const float_point*>(l.get()) && why.empty())
+                why = "load " + l->name() + " is not a hydro load with excitation fluid, a spring, a contact, a hawser, a fender, a float or gravity";
         }
         if(!fe.empty())
         {
@@ -3466,8 +4480,33 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             b.v = pose_R*b.v;
             b.vd = pose_R*b.vd;
         }
+    if(pose_on)
+        for(const net_system *s : nets) s->displace(m, pose_p, pose_R, pose_d);
     for(const auto &st : settles)
         st.first->settle(m, st.second);
+}
+
+static_settings coral_case::static_settings_for(std::vector<std::string> *held)
+{
+    static_settings s;
+    for(auto &[name, h] : rotors)
+    {
+        if(h.hub < 0 || !h.drive || m.body(h.hub).w.norm() == 0.0)
+            continue;
+        h.drive->hold_in_static = true;
+        if(h.aero)
+            h.aero->static_loads = run.static_thrust;
+        s.keep_rates.push_back(h.hub);
+        if(h.gen >= 0) s.keep_rates.push_back(h.gen);
+        for(int b : h.pitch_bodies) s.keep_rates.push_back(b);
+        for(const auto &blade : h.blade_nodes)
+            for(int b : blade) s.keep_rates.push_back(b);
+        s.keep_rates_during = run.static_thrust;
+        if(held) held->push_back(name);
+    }
+    std::sort(s.keep_rates.begin(), s.keep_rates.end());
+    s.keep_rates.erase(std::unique(s.keep_rates.begin(), s.keep_rates.end()), s.keep_rates.end());
+    return s;
 }
 
 }

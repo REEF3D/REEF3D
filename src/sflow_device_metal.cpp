@@ -36,10 +36,14 @@ Architect: Hans Bihs
 //  - Launches are queued into one compute encoder of serial dispatch type
 //    and committed at sync(): a time step is one command buffer and one
 //    wait.
-//  - Fast math is switched off when the kernels are compiled: the two-float
-//    sum of eta does not survive it, and the results would differ from the
-//    reference device.  REEF3D_SFLOW_DEVICE_FASTMATH=1 leaves it on (about
-//    1.4 times faster in the micro-benchmark; for timing only).
+//  - The kernels are compiled without fast math: the two-float sum of eta
+//    does not survive it.  The exception are the face kernels of the
+//    explicit step (k_xface, k_yface), taken from a second compilation with
+//    fast math: 1.17 to 1.24 times faster per step on the M3 Max, as close
+//    to the CPU as without (validation 66 of the Metal GPU work).
+//    REEF3D_SFLOW_DEVICE_FASTMATH=0: no fast math in any kernel (the numbers
+//    of the reference device in single precision); 1: in all kernels (for
+//    timing only).
 
 #include "sflow_device.h"
 
@@ -64,6 +68,8 @@ namespace
 typedef float sfr;
 typedef uchar sfl_u8;
 inline float sfl_sqrt(float x){return sqrt(x);}
+inline float sfl_exp(float x){return exp(x);}
+inline float sfl_log(float x){return log(x);}
 inline float sfl_cbrt(float x){return pow(x,1.0f/3.0f);}
 )MSL";
 
@@ -117,9 +123,10 @@ kernel void k_eta(constant sfl_par &P [[buffer(0)]],
                   const device float *KL [[buffer(10)]],
                   const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
                   const device float *met [[buffer(13)]],
+                  const device float *wvf [[buffer(14)]], 
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_eta(P,int(g.x),int(g.y),eta0,el0,etas,els,etao,elo,wet,FEx,FEy,KL,rdx,rdy,met);
+    sfl_eta(P,int(g.x),int(g.y),eta0,el0,etas,els,etao,elo,wet,FEx,FEy,KL,rdx,rdy,met,wvf);
 }
 
 kernel void k_wetdry_a(constant sfl_par &P [[buffer(0)]],
@@ -349,9 +356,10 @@ kernel void k_sis_rhs(constant sfl_par &P [[buffer(0)]],
                   device float *bd [[buffer(11)]], const device float *rdx [[buffer(12)]],
                   const device float *rdy [[buffer(13)]], const device float *edx [[buffer(14)]],
                   const device float *edy [[buffer(15)]], const device float *met [[buffer(16)]],
+                  const device float *wvs [[buffer(17)]], 
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,bd,rdx,rdy,edx,edy,met);
+    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,bd,rdx,rdy,edx,edy,met,wvs);
 }
 
 kernel void k_sis_xqnew(constant sfl_par &P [[buffer(0)]],
@@ -384,9 +392,10 @@ kernel void k_sis_eta(constant sfl_par &P [[buffer(0)]],
                   device float *elo [[buffer(9)]], device float *deta [[buffer(10)]],
                   const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
                   const device float *met [[buffer(13)]],
+                  const device float *wvs [[buffer(14)]], 
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_eta(P,int(g.x),int(g.y),eta,el,dep,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,met);
+    sis_eta(P,int(g.x),int(g.y),eta,el,dep,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,met,wvs);
 }
 
 kernel void k_sis_xmom(constant sfl_par &P [[buffer(0)]],
@@ -699,9 +708,10 @@ kernel void k_sis_mcell(constant sfl_par &P [[buffer(0)]],
                   const device float *st [[buffer(1)]], const device float *r0 [[buffer(2)]],
                   const device float *r1 [[buffer(3)]], device float *fc [[buffer(4)]],
                   device float *muv [[buffer(5)]],
+                  const device float *wvf [[buffer(6)]], const device float *z0c [[buffer(7)]], 
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_mcell(P,int(g.x),int(g.y),st,r0,r1,fc,muv);
+    sis_mcell(P,int(g.x),int(g.y),st,r0,r1,fc,muv,wvf,z0c);
 }
 
 kernel void k_sis_mgrad(constant sfl_par &P [[buffer(0)]],
@@ -809,6 +819,44 @@ kernel void k_sis_guess(constant sfl_par &P [[buffer(0)]],
     sis_guess(P,int(g.x),int(g.y),d,eta,el,dep,wet);
 }
 
+kernel void k_sfx_wvf(constant sfl_par &P [[buffer(0)]],
+                  device float *fc [[buffer(1)]], const device float *wvf [[buffer(2)]],
+                  const device uchar *wet [[buffer(3)]], device float *wvs [[buffer(4)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_wvf(P,int(g.x),int(g.y),fc,wvf,wet,wvs);
+}
+
+kernel void k_sis_gwave(constant sfl_par &P [[buffer(0)]],
+                  device float *gen [[buffer(1)]], const device float *dep [[buffer(2)]],
+                  const device float *ph [[buffer(3)]], const device float *cp [[buffer(4)]],
+                  const device float *tm [[buffer(5)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_gwave(P,int(g.x),gen,dep,ph,cp,tm);
+}
+
+kernel void k_sfx_brk(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *eo [[buffer(4)]],
+                  const device float *lo [[buffer(5)]], const device uchar *fl [[buffer(6)]],
+                  const device float *gs [[buffer(7)]], const device uchar *bsh [[buffer(8)]],
+                  device uchar *brk [[buffer(9)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_brk(P,int(g.x),int(g.y),eta,el,dep,eo,lo,fl,gs,bsh,brk);
+}
+
+kernel void k_sfx_brkend(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *eo [[buffer(4)]],
+                  const device float *lo [[buffer(5)]], device uchar *brk [[buffer(6)]],
+                  device uchar *bpr [[buffer(7)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_brkend(P,int(g.x),int(g.y),eta,el,dep,eo,lo,brk,bpr);
+}
+
 kernel void k_sis_wd_back(constant sfl_par &P [[buffer(0)]],
                   device float *pw [[buffer(1)]], const device float *pw0 [[buffer(2)]],
                   uint2 g [[thread_position_in_grid]])
@@ -898,10 +946,10 @@ kernel void k_sfx_act(constant sfl_par &P [[buffer(0)]],
                   const device uchar *fl [[buffer(5)]], const device float *gs [[buffer(6)]],
                   const device float *dpx [[buffer(7)]], const device float *dpy [[buffer(8)]],
                   const device float *rdx [[buffer(9)]], const device float *rdy [[buffer(10)]],
-                  device uchar *act [[buffer(11)]],
+                  device uchar *act [[buffer(11)]], const device uchar *brk [[buffer(12)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfx_act(P,int(g.x),int(g.y),eta,el,dep,wet,fl,gs,dpx,dpy,rdx,rdy,act);
+    sfx_act(P,int(g.x),int(g.y),eta,el,dep,wet,fl,gs,dpx,dpy,rdx,rdy,act,brk);
 }
 
 kernel void k_sfx_grad(constant sfl_par &P [[buffer(0)]],
@@ -1397,10 +1445,10 @@ kernel void k_nhs_phi(constant sfl_par &P [[buffer(0)]],
                   const device float *rdy [[buffer(19)]], const device float *dpx [[buffer(20)]],
                   const device float *dpy [[buffer(21)]], const device uchar *wet [[buffer(22)]],
                   const device uchar *fl [[buffer(23)]], const device float *met [[buffer(24)]],
-                  const device float *cg [[buffer(25)]],
+                  const device float *cg [[buffer(25)]], const device float *sps [[buffer(26)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    nhs_phi(P,int(g.x),int(g.y),eta,el,dep,U,V,nu,nv,um1,vm1,act,wlh,wlq,whp,phi,lc0,cc,cst,rdx,rdy,dpx,dpy,wet,fl,met,cg);
+    nhs_phi(P,int(g.x),int(g.y),eta,el,dep,U,V,nu,nv,um1,vm1,act,wlh,wlq,whp,phi,lc0,cc,cst,rdx,rdy,dpx,dpy,wet,fl,met,cg,sps);
 }
 
 kernel void k_nhs_xcoef(constant sfl_par &P [[buffer(0)]],
@@ -1692,9 +1740,10 @@ kernel void k_sis_dset(constant sfl_par &P [[buffer(0)]],
                   device float *cw [[buffer(13)]], device float *cn [[buffer(14)]],
                   device float *cs [[buffer(15)]], device float *dg [[buffer(16)]],
                   device float *rh [[buffer(17)]], device float *f0 [[buffer(18)]],
+                  const device uchar *brk [[buffer(19)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0);
+    sis_dset(P,int(g.x),int(g.y),eta,el,dep,wet,fl,U,V,rdx,rdy,dpx,dpy,ce,cw,cn,cs,dg,rh,f0,brk);
 }
 
 kernel void k_sis_djac(constant sfl_par &P [[buffer(0)]],
@@ -1848,6 +1897,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
             const char *fm=getenv("REEF3D_SFLOW_DEVICE_FASTMATH");
             fast=(fm && fm[0]=='1');
+            fluxfast=(fm==nullptr || fm[0]=='2');
             msg<void>(opts,SFL_SEL("setFastMathEnabled:"),(bool)fast);
             obj e=nullptr;
             obj lib=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
@@ -1858,10 +1908,32 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 return;
             }
 
+            //  The default (REEF3D_SFLOW_DEVICE_FASTMATH unset or 2; 0: no fast math in any kernel, the numbers of the
+            //  reference device in single precision): the same text compiled a second time with fast math, for the face kernels
+            //  of the explicit step only (k_xface, k_yface: the WENO states and the HLL fluxes, most of the arithmetic of
+            //  a stage); the level of the cells (the two-float sum), the momenta, wetting and drying and the solves stay
+            //  without it
+            obj libf=nullptr;
+            if(fluxfast)
+            {
+                obj optf=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
+                msg<void>(optf,SFL_SEL("setFastMathEnabled:"),(bool)true);
+                obj ef=nullptr;
+                libf=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),optf,&ef);
+                release(optf);
+                if(!libf)
+                {
+                    err="Metal kernel compilation (fast math) failed: "+describe(ef);
+                    release(lib);
+                    return;
+                }
+            }
+
             good=true;
             for(int k=0;k<SIK_N && good;++k)
             {
-                obj fn=msg<obj>(lib,SFL_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
+                const bool ff=(libf!=nullptr && (k==SFK_XFACE || k==SFK_YFACE));
+                obj fn=msg<obj>(ff ? libf : lib,SFL_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
                 if(!fn)
                 {
                     err=std::string("Metal kernel ")+ps_names[k]+" not found";
@@ -1878,6 +1950,8 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 }
             }
             release(lib);
+            if(libf)
+            release(libf);
         }
 
         ~sflow_device_metal() override
@@ -1901,7 +1975,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::string name() const override
         {
             pool p;
-            return "Metal GPU "+cstr(msg<obj>(dev,SFL_SEL("name")))+(fast? " (fast math)" : "");
+            return "Metal GPU "+cstr(msg<obj>(dev,SFL_SEL("name")))+(fast? " (fast math)" : (fluxfast? " (fast math in the face kernels)" : ""));
         }
 
         int bits() const override {return 32;}
@@ -2199,7 +2273,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
         const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();
         obj ps[SIK_N]={};
-        bool good=false, fast=false, failed=false;
+        bool good=false, fast=false, fluxfast=false, failed=false;
         const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();
         std::string err, fail;
         double gpu=0.0;

@@ -445,9 +445,23 @@ NHF_INL void nhk_kbz(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device in
     ((device float*)(B + P.a[10]))[g] = 0.0f;
 }
 
+//  a launch queued behind the solve it follows (ti[1] 1): it runs only if the solve has stopped (the scalar "done" of
+//  reefmg_device::krylov_gpu, byte offset a[19] in B, is not 0) with a finite residual (a[20]); the host sends it again after
+//  more iterations
+NHF_INL bool nhf_kgo(NHF_TP P, const device nhf_u8 *B)
+{
+    if(P.ti[1]!=1)
+    return true;
+    const float rn = *((const device float*)(B + P.a[20]));
+    return *((const device float*)(B + P.a[19]))!=0.0f && rn>=0.0f && rn<1.0e30f;
+}
+
 //  ... the correction of the solve, level 0 u (byte offset a[4] in B), added to eta of the own cells (the entries of nhk_krows)
 NHF_INL void nhk_kupd(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
+    if(!nhf_kgo(P,B))
+    return;
+
     const device int *e = I + P.a[0] + 4*g;
     const device int *t = I + P.a[3] + 8*e[0];
     F[t[0]+e[1]] += sfr(((const device float*)(B + P.a[4]))[e[2]]);
@@ -458,6 +472,9 @@ NHF_INL void nhk_kupd(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device i
 //  nhk_krows: a[0], a[3]; the pattern a[2])
 NHF_INL void nhk_kwd(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
+    if(!nhf_kgo(P,B))
+    return;
+
     const device int *e = I + P.a[0] + 4*g;
     const device int *t = I + P.a[3] + 8*e[0];
     const int q = e[1], st = t[6];

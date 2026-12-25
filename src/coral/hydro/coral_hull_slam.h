@@ -22,12 +22,20 @@ Architect: Hans Bihs
 // REEF3D::CORAL: slamming of a ship's hull by the momentum theory of the sections (von Karman 1929; with a pile-up
 // factor Wagner's): the part of the vertical force on a section that entering water gives beyond the linear radiation
 // and the Froude-Krylov pressure, the rate of change of its added mass,
-//   f(x, t) = d a33/dh V^2      for V > 0 (entering), per length,     a33(h) = rho pi/2 c(p h)^2,
+//   f(x, t) = max(0, d a33/dh V^2 + min(0, (m(h) - m(h0)) dV/dt))   for V > 0 (entering), per length,
+//   a33(h) = rho pi/2 c(p h)^2,
 // h the submergence of the section's keel below the incident wave elevation, V = D eta/Dt - w the relative velocity
 // (the elevation's rate following the ship at speed U, the section's vertical velocity), c(z) the half breadth of the
 // section at the height z above its keel (the widest so far: a bulb counts with its breadth), p the pile-up factor
 // (1: von Karman, the undisturbed waterline; pi/2: Wagner's for a wedge). For a wedge of deadrise beta,
-// f = rho pi p^2 h V^2/tan^2 beta. The term a33 dV/dt is the added mass of the database; on wall-sided sections at their
+// f = rho pi p^2 h V^2/tan^2 beta.
+// The second term: the momentum of the added mass changes with dV/dt as well. The database holds that force for the
+// section at its draught h0 in still water, m(h0) dV/dt; the water caught above it (the flare immersed) is not in it. A
+// bow that is slowed down while its flare enters is relieved by it: without it the force is too high and too late.
+// m(h) = C rho pi/2 c(h)^2 with the coefficient C of the Lewis form of the immersed section (its breadth, depth and
+// area, infinite frequency): a deep narrow V carries less than the flat plate of its breadth. The term only relieves
+// (the force stays between 0 and d a33/dh V^2): the pull after the largest force is that of the database.
+// On wall-sided sections at their
 // draught the force vanishes (dc/dz = 0), on a flared bow it is the flare slamming force. A flat bottom (c jumping to
 // its breadth at the keel) gives an impulse in this theory, which is not modelled: no force from it.
 // The force acts upward at the keel point of each section on the body; with generalized modes (set_modes) also on the
@@ -62,6 +70,9 @@ namespace coral
         std::vector<double> z, c;              // heights above the keel (ascending from 0) and half breadths
         // the half breadth and its slope at the height h above the keel (constant above the last height)
         void breadth(double h, double &cc, double &dc) const;
+        // the added mass per length over rho at infinite frequency, the section immersed to the height h above its keel
+        // (C pi/2 c^2, C of the Lewis form of the same breadth, depth and area; constant above the last height)
+        double added_mass(double h) const;
     };
 
     class hull_slam : public load
@@ -80,8 +91,9 @@ namespace coral
         void set_modes(const model&, const std::vector<std::vector<double>> &uz, int coord0);
         void eval(const model&, double t, VecX &f) const override;
 
-        // the force per length on each section [N/m] (h, V: the submergence and the relative velocity, if given)
-        std::vector<double> line_force(const model&, double t, std::vector<double> *h=nullptr, std::vector<double> *V=nullptr) const;
+        // the force per length on each section [N/m] (h, V, dV: the submergence, the relative velocity and its rate, if given)
+        std::vector<double> line_force(const model&, double t, std::vector<double> *h=nullptr, std::vector<double> *V=nullptr,
+                                       std::vector<double> *dV=nullptr) const;
         const std::vector<slam_section> &sec() const {return sec_;}
 
         void channel_names(std::vector<std::string> &c) const override;
@@ -92,6 +104,10 @@ namespace coral
         int b_;
         std::vector<slam_section> sec_;
         std::vector<Vec3> s_;                  // the keel points, body frame
+        std::vector<std::vector<double>> ma_;  // the added mass over rho at the heights of the section
+        std::vector<double> m0_;               // and at its draught in still water (the hull at the body's initial position)
+        double mass(size_t k, double h) const; // ma_ at the height h
+        double d2_ = 1.0e-3;                   // the step of the second difference for the rate of V [s]
         std::shared_ptr<const wave_kinematics> w_;
         hull_slam_settings set_;
         int nm_ = 0, c0_ = -1;

@@ -79,12 +79,14 @@ fdm2D::fdm2D(lexer *p)
             xvec(p),rhsvec(p),M(p),
             test(p),pbh(p),Hs(p),fs(p),
             fx(p),fy(p),fz(p),
-            breaking(p),breaking_print(p),vb(p),
+            breaking(p),breaking_print(p),vb(p),cl(p),
             wet1(p),deep1(p),wet2(p),deep2(p),
             nodeval(p),
             cmu(0.09),
             ks(p),spiral(p)
 {
+    pbhon = (p->X10==3 && p->X402==1) ? 1 : 0;
+
 
 	inverse=1.0/p->DXM;
 

@@ -102,7 +102,7 @@ private:
     double Fxv,Fyv,Fzv;
     double dn,un;
     
-    // rod trees (Z 20): the loads of the colonies rooted in the box (rodtree_coupling::root_force_box)
+    // rod trees (Z 20): the loads of the colonies rooted in the box (coral_rodtree_link::root_force_box)
     double Fxr,Fyr,Fzr;
     int nroot;
     bool rodmsg;

@@ -1,0 +1,16 @@
+{
+ "description": "FNPF: third-order solitary wave (B 92 10, H 0.05 m on 0.5 m) generated in a relaxation zone, along a level flume, active beach (B 99 4): the velocity potential of the solitary wave (0 before: a quarter of the height).",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 700,
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "iowave",
+  "fnpf"
+ ],
+ "covers": [
+  "wave_lib_solitary_3rd::wave_fi"
+ ]
+}

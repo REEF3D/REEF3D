@@ -25,7 +25,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 
-sflow_amr_ship::sflow_amr_ship(lexer *p) : press(p), draft(p), press_n(p)
+sflow_amr_ship::sflow_amr_ship(lexer *p) : press(p), draft(p), press_n(p), press_r(p)
 {
     for(int n=0; n<6; ++n)
     u[n]=0.0;
@@ -354,6 +354,21 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
         }
     }
 
+    // X 411 2: the draft as the volume of the hulls on the patch cells, as on level 0 (the level set above needs the
+    // draft at the centres)
+    const bool volume = sixdof_obj::volume_draft(p0);
+    if(volume)
+    {
+        for(int ii=i0; ii<i1; ++ii)
+        for(int jj=j0; jj<j1; ++jj)
+        s->draft(ii,jj) = 0.0;
+
+        for(int nb=0; nb<ship6->objects(); ++nb)
+        {
+            ship6->object(nb)->hull_volume(pp,p0->wd,i0,i1,j0,j1,int(ztri[nb].size()),ztri[nb].data(),s->draft);
+        }
+    }
+
     if(!withpress)
     return;
 
@@ -412,7 +427,8 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
                 if(fbval>-0.6*(1.0/2.0)*(pp->DXN[IP] + pp->DYN[JP]))
                 etaval = ipol(bp->eta,xc,yc);
             }
-            pr = -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
+            pr = volume ? -fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+H*etaval)*ramp
+                        : -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
         }
 
         s->press(ii,jj) = pr;
@@ -694,9 +710,205 @@ void sflow_amr::ship_patches(bool withpress)
     zone_setup(p0);
 
     for(auto c : P)
-    ship_fields(*SP(c),withpress);
+    {
+        // the fields of the end of the last step (ship_loads) are those of the start of this one; a patch of the regrid
+        // in between has none. X 410 1 takes the water level, with the cells around the patch filled since
+        sflow_amr_ship *s = SP(c)->pship;
+        const bool keep = withpress && s->now && s->nowi==SP(c)->I0 && s->nowj==SP(c)->J0 && p0->X410==0;
+        s->now = false;
+
+        if(!keep)
+        ship_fields(*SP(c),withpress);
+    }
 
     tm[8] += MPI_Wtime()-t0;
+}
+
+// X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):
+// in the covered cells the mean of the patches, as their water level (restrict_level). The level is that of the hull on
+// the patch cells; with the pressure of the hull on the level-0 cells the difference at the outline was taken for a
+// sinkage and a force of a ship at rest
+void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
+{
+    if(shipmode!=3)
+    return;
+
+    // the loads are used in this step: printed (X 19) or given to CORAL (Z 40)
+    if(p->count%p->X19!=0 && p->Z40==0)
+    {
+    ship6->loads_press(nullptr);
+    ship_parts(pgc,false);
+    return;
+    }
+
+    // the body at the end of the step on the patches
+    ship_patches(true);
+
+    if(shp0==nullptr)
+    shp0 = new slice4(p);
+
+    slice &f0 = ship6->press_level0();
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    (*shp0)(ii,jj) = f0(ii,jj);
+
+    // on the patches in their own field: the pressure of the patch stays as it is
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+
+        s->now = true;
+        s->nowi = SP(q)->I0;
+        s->nowj = SP(q)->J0;
+    }
+
+    for(int l=maxlev; l>=1; --l)
+    block_up(l,1,7030+l,
+             [&](reefamr_patch *q, int id, int k, double *v)
+             {
+                 sflow_amr_patch &c = *SP(q);
+                 lexer *pp = c.pp;
+                 const int nby = c.ny>>sy;
+                 const int i0 = EXT+2*(k/nby), j0 = EY+ychild(k%nby);
+                 double sp=0.0, sa=0.0;
+                 for(int a=0; a<2; ++a)
+                 for(int d=0; d<=sy; ++d)
+                 {
+                 const double A = (pp->geo_curv==1) ? pp->AREA2D[(i0+a-pp->imin)*pp->jmax + (j0+d-pp->jmin)] : 1.0;
+                 sp += A*c.pship->press_r(i0+a,j0+d);
+                 sa += A;
+                 }
+                 v[0] = sp/sa;
+             },
+             [&](const reefamr_block &B, int key, const double *v)
+             {
+                 if(B.g<0)
+                 (*shp0)(B.ic,B.jc) = v[0];
+
+                 else
+                 SP(P[B.g])->pship->press_r(B.ic,B.jc) = v[0];
+             });
+
+    pgc->gcsl_start4(p,*shp0,50);
+
+    ship6->loads_press(shp0);
+
+    ship_parts(pgc,true);
+}
+
+// multi-block: the cells of the hull are those of all blocks. The native grid without its ring, the cells of which are
+// those of the neighbour blocks, and the own cells of the blocks 1.. of this rank. Before the first step the pressure
+// alone (the mass of the ship for the external dynamics); level: eta + draft too, in the cells around a block that of the
+// neighbour block, for the gradients
+void sflow_amr::ship_parts(ghostcell *pgc, bool level)
+{
+    if(nblk==0 || shipmode!=3)
+    return;
+
+    const double none = sflow_hull_part::znone;
+    const double rg = p0->W1*fabs(p0->W22);
+    vector<sflow_hull_part> &G = ship6->loads_parts();
+    G.clear();
+
+    auto cell = [](lexer *q, int ii, int jj) {return (ii-q->imin)*q->jmax + (jj-q->jmin);};
+
+    sflow_hull_part g;
+    g.p = p0;
+    g.b = b0;
+    g.press = level ? static_cast<slice*>(shp0) : &ship6->press_level0();
+    g.i0 = g.j0 = 0;
+    g.i1 = p0->knox;
+    g.j1 = p0->knoy;
+    g.hide = nring.data();
+    G.push_back(g);
+
+    for(int n : lev[0])
+    {
+        sflow_amr_patch &c = *SP(n);
+        g.p = c.pp;
+        g.b = c.b;
+        g.press = level ? &c.pship->press_r : &c.pship->press;
+        g.i0 = EXT;
+        g.i1 = EXT+c.nx;
+        g.j0 = EY;
+        g.j1 = EY+c.ny;
+        g.hide = nullptr;
+        G.push_back(g);
+    }
+
+    if(!level)
+    return;
+
+    // eta + draft in the own cells
+    if(shz0==nullptr)
+    shz0 = new slice4(p0);
+
+    shzb.resize(G.size()-1);
+    shhb.resize(G.size()-1);
+    vector<double*> Z(1,shz0->V);
+    vector<int> part(P.size(),-1);
+
+    for(size_t m=1; m<G.size(); ++m)
+    {
+        shzb[m-1].resize((size_t)G[m].p->imax*G[m].p->jmax);
+        shhb[m-1].assign((size_t)G[m].p->imax*G[m].p->jmax,0.0);
+        Z.push_back(shzb[m-1].data());
+        part[lev[0][m-1]] = int(m);
+    }
+
+    for(size_t m=0; m<G.size(); ++m)
+    {
+        sflow_hull_part &q = G[m];
+        lexer *pp = q.p;
+        const long N = (long)pp->imax*pp->jmax;
+
+        for(long k=0; k<N; ++k)
+        Z[m][k] = none;
+
+        for(i=q.i0; i<q.i1; ++i)
+        for(j=q.j0; j<q.j1; ++j)
+        {
+            const int k = cell(pp,i,j);
+
+            if(m>0)
+            shhb[m-1][k] = SP(lev[0][m-1])->pship->Hsolid(pp,q.b->fs);
+
+            if(pp->flagslice4[k]>0 && pp->wet[k]==1)
+            Z[m][k] = q.b->eta(i,j) - (*q.press)(i,j)/rg;
+        }
+
+        q.zeta = Z[m];
+        q.H = m>0 ? shhb[m-1].data() : nullptr;
+    }
+
+    // ... and in the cells around the blocks, the ring and the halo of the native grid
+    fill_run0(1,7050,
+              [&](const reefamr_fill &f, double *v)
+              {
+                  if(f.kind==0)
+                  v[0] = Z[f.g<0 ? 0 : part[f.g]][cell(f.g<0 ? p0 : P[f.g]->pp,f.si,f.sj)];
+
+                  else
+                  v[0] = none;
+              },
+              [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+              {
+                  Z[part[id]][cell(q->pp,f.di,f.dj)] = w[0];
+              },
+              [&](const reefamr_fill &f, const double *w)
+              {
+                  Z[0][cell(p0,f.di,f.dj)] = w[0];
+              });
+
+    if(p0->mpi_size>1)
+    {
+        pgc->gcslparax(p0,*shz0,4);
+        pgc->gcslparacox(p0,*shz0,10);
+    }
 }
 
 // G 7 1: the level-0 body now (the triangles, the level set, u, c)

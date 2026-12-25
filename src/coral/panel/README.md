@@ -9,7 +9,9 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 |---|---|
 | `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together; used by `solver iterative` of the Rankine method, of Dawson's method and of the zero-speed solver |
 | `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output; `sections`: transverse cuts of a body (breadth, draught, area at n stations) for Ikeda's roll damping (hydro/, `roll_damping ... ikeda mesh`): a box exactly, Wigley 60 x 12 within 1 % |
+| `coral_panel_control` | the control surface of the drift fitted to a hull close to others: a convex outline (12 half planes about the narrowest rectangle, cut half way to each neighbour), wall, bottom and waterline points with elements sized by the distance from the panels; the damping lid's part inside |
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
+| `coral_panel_quay` | a hull beside a solid quay (`quay <y>`): the body and its mirror image as one problem, reduced to the body: added mass and damping beside the wall, the excitation with the reflected wave; damping against Haskind's relation over the half plane within 3.4 % (hemisphere, 324 panels, 5 m off the quay) |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
 | `coral_panel_forward` | `panel_solver::seakeeping`: a ship advancing in regular waves, radiation and diffraction at the encounter frequency with the m-terms of the uniform stream, motions, Maruo's added resistance with the forward-speed Kochin function |
@@ -27,6 +29,7 @@ hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of 
              [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf]]
       [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
       [gmres_maxit <n>]
+      [gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]] ... [gap_elevation <file>]
       [slow_drift <mean|newman|qtf|qtf_mean>] [drift_damping] [the hydro options]
 ```
 
@@ -48,7 +51,11 @@ so that later runs read it with `file`. The depth comes from `depth` or `waves d
   vertical cylinder about each body (radius `drift_control` times the body's largest horizontal radius, default 1.2,
   closed by a disk below the body or by the sea bed), surge, sway and the yaw moment about the reference point, per
   body. The field there is smooth and the result does not depend on the radius; for one body it equals the momentum
-  flux of the far field. The cylinder of a body must not reach another body. `all`: far, near and control (stored).
+  flux of the far field. Where the cylinder would reach
+  another body (ships side by side) the surface is fitted to the hull at the distance (`drift_control` - 1) times the
+  radius and passes half way between the two (`coral_panel_control.h`; the outlines in the plan must not overlap): the
+  sum over the bodies is the far field's on every mesh, and the force on each converges much faster than by pressure
+  integration (validation 74). `all`: far, near and control (stored).
 
 WAMIT databases (`wamit <root>`) read the mean drift from `root.12d` (the diagonal of the difference-frequency QTF)
 when it is there.
@@ -92,6 +99,38 @@ hull within 0.1 %).
 varying drift by Newman's approximation, `slow_drift qtf` by the full QTF, `slow_drift qtf_mean` by the QTF with its
 diagonal shifted to the stored mean drift (far field or control surface). `drift_damping`: wave drift damping by
 Aranha's formula from D(w, beta).
+
+## Hulls side by side: the damping lid in the gap
+
+Between two hulls side by side (ship-to-ship transfer, a barge beside a crane vessel) and in a moonpool the water resonates; potential
+flow has only the radiation to limit it and gives elevations, second-order forces and radiation memories far too large.
+`gap_lid <x0> <x1> <y0> <y1> <epsilon>` lays source panels on the free surface of a rectangle outside of the waterlines (may repeat;
+nx x ny cells, default 4 across and up to three times as long along the gap), where
+
+    dphi/dz = w^2/g (1 + i epsilon) phi     (exp(-i w t); epsilon > 0 takes energy out; 0: no damping, the elevation only).
+
+With the free-surface Green function only the source's own jump is left on z = 0: sigma + i epsilon K S sigma = -i epsilon K phi_I, so
+the lid costs its panels and nothing else. `gap_elevation` writes |eta| per frequency and heading: the mean over the lid, the largest,
+at its middle (hulls held; with `drift free` also in their motions). Not with `solver iterative`, `interaction`, `qtf_potential` and the
+control-surface drift (several bodies then take the near field); with a lid the far-field drift takes the interaction term itself.
+
+epsilon comes from measurements or CFD and grows with the wave height (quadratic losses at the bilges). Measured
+(unit test `coral_multibody_test`; validation 60, two barges 2.47 x 0.6 x 0.18 m in beam seas):
+
+| check | result |
+|---|---|
+| epsilon 0 against no lid: A, B, A_inf | round-off |
+| energy: incident = scattered + absorbed by the lid, infinite and finite depth, epsilon 0.1 | 0.8 % of the scattered energy (0.13 % without lid; 0.5 % with the hull twice as fine) |
+| A, B, without lid, two barges, against Capytaine 3.1 on the same panels, six frequencies through the resonance | sway, heave, roll: A within 0.8 % of the row's largest, A33 and B33 within 0.5 % away from the resonance, 1.4 and 2.8 % on it |
+| first three gap resonances, gaps 0.116, 0.2, 0.3 m, against the panel results of the literature (J. Zhejiang Univ. Sci. A, doi 10.1631/jzus.A1500017) | within 0.6 % |
+| elevation in the middle of the gap (0.12 m) at the first resonance, epsilon 0, 0.008, 0.016, 0.032, 0.064 | 6.2, 4.4, 3.4, 2.4, 1.5; the CFD of Feng et al. (2017) for square bilges: 4.5 at H 0.01 m, 2.1 at H 0.05 m, so epsilon about 0.008 and 0.04 |
+| time domain against the frequency domain, two ships 4.5 m apart (validation 61) | epsilon 0.03: 16 of 18 responses within 2.3 %, the two smallest 6 and 11 %; without damping up to 24 % (the memory of the gap modes is longer than the frequency step resolves) |
+
+The mean drift of each hull is a small difference of large forces near the gap resonance, and pressure integration converges
+slowly: two ships of 450 panels, sway of both together against the far field: 9 % high in beam seas, 50 - 100 % in quartering seas
+at 0.7 - 0.9 rad/s; with 1200 panels 6 % and 35 - 40 %. `drift_method control`, the default, has the far field's sum on every mesh.
+The lid is a pressure on the sloping free surface, a horizontal force on the water: the far field and the control surface hold it, so
+that both give the force on the hulls.
 
 ## Wave resistance
 

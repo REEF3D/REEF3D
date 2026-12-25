@@ -578,7 +578,7 @@ void control::ini_default()
 	B98=0;          // int type of wave generation
 	B99=0;			// int type of numerical beach
 	B100=0;         // int CFD relaxation wave generation (B 98 2): 0 wall at the inlet face as before; 1 the wave flux through the inlet face in the water, balanced by the air (net flux 0): no pressure of the order rho u L/dt at the inlet; 2 the wave flux in the water, the air part of the face closed (net inflow, needs an open boundary such as an open top, B 441 + B 412)
-	B101=-1;       // int ramp function wave generation: 0 off, 1 over B102 wave periods, 2 over B102 s; not given (-1): FNPF (A 10 3) starting from rest (no I 12, I 30, I 40, I 45) with wave generation (B 90 > 0) ramps over B102 wave periods as 1, otherwise 0
+	B101=-1;       // int ramp function wave generation: 0 off, 1 over B102 wave periods, 2 over B102 s; not given (-1): FNPF (A 10 3) starting from rest (no I 12, I 30, I 40; a restart I 45 as its run) with wave generation (B 90 > 0) ramps over B102 wave periods as 1, otherwise 0
 	B102=1.0;        // double factor ramp function wave generation
     B105=0;            // int wave generation origin changed
  	B105_1=0.0;        // double wave generation direction and line origin in Cartesian coordianate system
@@ -1059,7 +1059,7 @@ void control::ini_default()
     N22=0;         //  int precondioner switch SFLOW
     N15=-1;        //  int REEFMG coarse-grid agglomeration on several ranks: 0 off, 1 on (-1: not set, becomes 1 for CFD and 0 otherwise, lexer_read; the CFD pressure then keeps the iterations of one rank, also the level-0 multigrid of the CFD mesh refinement, G 1)
     N16=1;         //  int REEFMG device: 0 CPU; 1 (default) the Metal GPU where it pays: on an Apple Silicon Mac, for the uniform 3D solver on grids from 1,250,000 cells (FNPF) or 2,500,000 cells (NHFLOW, CFD), else the CPU without a message (SFLOW's 2D solver and the level-0 multigrids of the mesh refinement stay on the CPU); 2 Metal with the Krylov solve on the GPU; 3 reference device; 4 reference with the Krylov solve; 5 Metal GPU whatever the solver and the size of the grid
-    N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1)
+    N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1; FNPF with A 310 5 and N 60: 0: 1)
     N19=0;         //  int REEFMG device: pre- and post-smoothing sweeps, 0: 2
     N21=0;         //  int REEFMG device: precision of the smoother coefficients, 16 (0: 16) or 32
     N27=0;         //  int FNPF Laplace, REEFMG: 1 the products with the exact operator matrix-free in the regular columns (the 7-point operator, A 328 0), 2 as 1 and compared with the stored rows in every solve; 0 the stored rows
@@ -1080,7 +1080,7 @@ void control::ini_default()
     N50=1;          // int adaptive timestepping method
     N59=0;          // int CFD N 40 5, 6 with the level set: 1 the momentum per volume rho u carried with the mass flux (godunov), 2 as 1 with the face density of the mass flux from the level set at the half step of its transport, 3 as 2 with the face density above that of the upwind control volume carrying the velocity of the receiving control volume (air flowing into a face the level set makes heavier no longer gives the water its velocity), 0 the velocity
     N62=40000;      // int SEASTATE with N 60: the sweeps on the device from this number of wet cells on (default 40000; 0 always; stage 3 of Dropbox Metal GPU/HANDOFF_11_SEASTATE_device.md: on the M3 Max the sweeps of 91 358 wet cells were 3.8 times faster on the GPU, those of 14 830 not faster). Below it, and where the device sweep does not cover the case, the sweeps stay on the CPU
-    N69=0;          // int SEASTATE with the sweeps on the device (N 60, N 62): 1 all quadrants at the same time (one dispatch per diagonal step for all of them; the inflow at the theta ends of a quadrant from the spectrum of the cell before the sweep), 0 one quadrant after the other as the CPU
+    N69=-1;         // int SEASTATE with the sweeps on the device (N 60, N 62): -1 (not given) 1 with the conservative DIA (A 769 2), else 0; 1 all quadrants at the same time (one dispatch per diagonal step for all of them; the inflow at the theta ends of a quadrant from the spectrum of the cell before the sweep), 0 one quadrant after the other as the CPU
     N60=0;          // int the CPU or a device, for every model: 0 (default) the CPU; 1 the Metal GPU of an Apple Silicon Mac; 2 the reference device (the kernels of the device in loops on the CPU, single precision, for testing on any machine); 3 the reference device in double (the numbers of the CPU code to round-off). SFLOW: the step on the device (sflow_device.h); NHFLOW: the step on the device, a case it cannot run stays on the CPU step with the reason printed (nhflow_device.h); SEASTATE: the source terms of all cells on the device (with ST4 or vegetation the DIA quadruplets alone; without the DIA where there is wind input), from N 62 wet cells on also the sweeps (first order, one rank, no currents, obstacles, diffraction or A 737 1) (2 and 3: the reference device in single precision), else the CPU with the reason printed; FNPF: the time step of a wave basin on the device on one rank (A 310 3, A 311 4, A 343 0, relaxation zones, all columns wet, no breaking or A 350 1 without the filter A 352 1-3, no bodies, no mesh refinement; 2: single precision with the state in double-float; 3: the CPU step to round-off, the solve on the host), a case it cannot run stays on the CPU step with the reason printed (fnpf_device.h); CFD: the Godunov convection of the one-step schemes N 40 5, 6 with its loops as kernels on the reference device (2, 3; no Metal backend yet), not with N 59, N 65 or the mesh refinement. N 60 1 also takes the parts of a CPU step that have a device to the GPU whatever the size of the grid: the reinitialisation of the level set (F 49 3) and the REEFMG preconditioner (N 16 5). Replaces A 270, A 300, A 500, A 759 and N 68
     N63=0;          // int CFD N 40 5, 6: the convection of the level set, 0 Godunov (as the momentum), 1 the scheme of F 35 in one forward-Euler step with the projected velocity, 2 in SSP-RK2 stages, 3 in SSP-RK3 stages (the velocity held fixed)
     N64=0;          // int FNPF time step N 48 1 (theta-Robin A 310 5): 1 the step ignores the coastline bound (A 343 >= 1): at most 4 x the RK3 step (N 48 2, N 47 0.75) as without a coastline; 0 at most 1 x with a coastline
@@ -1305,7 +1305,7 @@ void control::ini_default()
     R33=0;              // int HYDRO infiltration parameters from rasters: R 30 1 inf_rate.asc, R 30 2 ga_ks.asc ga_psi.asc ga_dtheta.asc
     R34=0.0;            // double HYDRO sealed fraction of every cell [0..1]
     R35=0;              // int HYDRO sealed fraction from sealed.asc
-    R50=0;              // int HYDRO roughness raster: 1 Manning n from manning.asc
+    R50=0;              // int HYDRO roughness rasters: 1 Manning n from manning.asc, 2 linear drag of internal waves at a sill from drag.asc [m/s], 3 both
     R90=60.0;           // double HYDRO volume budget output interval [s], <= 0: every step
     R100=0;             // int HYDRO catchment model from hydro_grid.dat (DIVEMesh W 10): 0 off, 1 catchment model only, 2 coupled with SFLOW
     R101=3600.0;        // double HYDRO catchment model time step [s]
@@ -1317,6 +1317,7 @@ void control::ini_default()
     R107=0;             // int HYDRO catchment model: write the state REEF3D_HYDRO/hydro_state.dat at the end
     R108=0;             // int HYDRO catchment model: start from hydro_state.dat (hot start)
     R110=0;             // int HYDRO catchment model: reservoirs from hydro_reservoir.dat
+    R120=0;             // int HYDRO sewer network coupled with SFLOW: hydro_sewer.inp, hydro_sewer_inlets.dat
     R109=0.0;           // double HYDRO coupled (R 100 2, R 108 1): SFLOW time of the river start state [s], 0 none
     Q10=0;              // int particle sediment model (S 10>0): 0 Eulerian bedload/exner, 1 CPM explicit Euler, 2 CPM RK2
     Q11=1;              // int particle movement model: 1 plain (empirical threshold), 2 MP-PIC
@@ -1631,6 +1632,7 @@ void control::ini_default()
 	W35=-1.0;		// double compensation layer width
 	W36=101325.0;	// double reference pressure
     W41=0;         // int velocity source phase 1
+    W60=0;         // int underwater sound on/off (CFD): linear acoustics on a grid and with time steps of its own, the sources (tones, pulses, pile driving, forces of structures), the grid, the sea bed and the hydrophones in sound_sources.dat (sound_field.h); the bodies with a brain (X 193) hear it
     W50=0.0;        // double air inflow
     W50_air=0;      // int air inflow switch
     W90=0;           // int non-newtownian flow
@@ -1866,6 +1868,8 @@ void control::ini_default()
     X204=0;     // int deforming body (X 195): its coasting time, for the brain (X 193) (X 204 id tau_c), number of entries: the prior of the time [s] with which the speed of the body decays when its tail is still (default 2 s; the brain learns it from its glides); with X 202 the water that passed the body at rest at the start decays with it (the 2D swimmer about 11 s, the 3D salmon at L/80 at least 9 s, validations 13, 26)
     X208=0;     // int deforming body (X 195) with a lateral line (X 194): the speed through the water that the head probes (s/L < 0.1) give the brain (X 193) (X 208 id kappa), number of entries: the probes read kappa times the speed of the body through the water along its axis (default 1: the 2D swimmer, 0.98-1.03, validation 29); 0: the brain does not use them
     X209=0;     // int deforming body (X 195): the drag law of its glide, for the brain (X 193) (X 209 id C_d), number of entries: with the tail still the speed decays as dU/dt = -C_d U|U|/L (the prior of the drag coefficient, learnt from the glides; the 2D swimmer 0.46, validation 30), the coasting distance of the brain is that to rest with the drag turning linear below its slowest swimming speed, and X 204 is then only the decay of the water that passed the body at the start; 0 (default): the exponential glide with the coasting time of X 204
+    X212=0;     // int deforming body (X 195): the nose of its brain (X 193) (X 212 id c_th), number of entries: it follows the scent (the concentration C 10, sources in scent_sources.dat) upstream where it smells more than c_th, and casts across the current for it where it has lost it
+    X213=0;     // int deforming body (X 195): a learnt goal in its brain (X 193) (X 213 id l), number of entries: a small network with the weights of fish_brain_<id>.dat (evolved with tools/fish_learning) sets the wanted velocity in place of the target, the nose and the ear; l 1: it goes on learning while it swims, 0: not
     X194=0;     // int lateral line of a 6DOF body (X 194 id n d), number of entries: probes d [m] (0: one cell) outside the hull on both sides of n stations along the body axis, pressure and velocity relative to the hull, CFD
     X199=0;     // int deforming bodies (X 195): gait control (X 199 id t f a b t_s), number of entries: from time t the targets frequency f [Hz], amplitude factor a, curvature bias b (curvature times L, > 0 tail towards the lateral axis), settling time t_s [s] (0: half a tail beat)
     X198=0;     // int CFD: fluid-momentum coupling of the bodies (X 198 1 c): the rigid-body motion fitted to the predicted velocity in the hull region gives the loads, no added-mass stabilisation (X 197) needed; neutrally buoyant or heavier bodies; c relaxation of the fluid momentum (default 1); X 198 2 c: with the SSP Runge-Kutta stages (CFD mesh refinement) the bodies are fitted again to the projected velocity after each projection, the hulls forced and projected again (one more pressure solve per stage)
@@ -1889,31 +1893,31 @@ void control::ini_default()
     X242_y=0.0;     // double delta x for motion file
     X242_z=0.0;     // double delta x for motion file
     X243=0.0;     // double delta CoG for motion file
-    X310=0;     // int mooring model
+    X310=0;     // int mooring lines of the 6DOF bodies on the elements of REEF3D::CORAL: 1, 2 elastic catenary, 3 dynamic line (implicit), 4 spring
     X311=0;     // int number of simple taut mooring lines
     X312=0;     // int number of springs
     X313=0;     // int initial rotation of mooring end points with 6DOF body
     X314=0;     // int breaking mooring lines due to tension
     X315=0;     // int breaking mooring lines due to time
-    X320=0;     // int net model
+    X320=0;     // int nets on the net element of REEF3D::CORAL: 2, 3 rigid cylinder, wall, 4 rigid sheets of a cage, 12, 13, 14 flexible cylinder, wall, cone
     X321=0;     // int number of nets
     X323_m=X323_d=X323_l=0.0;   // double dynamic net sinker properties
-    X325_dt=0.001;   // double dynamic net time step
+    X325_dt=0.001;   // double not used any more (was the sub-step of the dynamic nets; the nets are in the implicit time integration)
     X324=0;     // int number of nets
-    X326=2;     // int dynamic nets: 1 the stiffness of a bar that of the twines it stands for (the tensions meet the bars' lengths, a folded screen's solidity held at 0.45, the sub-step below the explicit drag limit), 0 that of one twine; 2 (default) as 1 with the drag on the knots implicit in their velocity (no drag limit of the sub-step) and a sparse LU for the tensions
-    X328=1;     // int dynamic nets: the lift coefficients of the screen model, 1 those of Martin, Kamath and Bihs (2020) (b2 1.22905, b4 0.11155, b6 0), 0 the earlier set (b2 1.45, b4 0.05369, b6 0.000367)
-    X327=1;     // int dynamic nets: the force on the fluid, 1 the reaction of the knots' drag spread over the net's meshes as a sheet, 2 the same at the knots (patch 0050), 0 a screen model on the net's triangles
+    X326=2;     // int not used any more (a bar stands for the twines of its share of the net)
+    X328=1;     // int nets: the lift coefficients of the screen model, 1 b2 1.229, b4 0.112 (Kristiansen and Faltinsen 2012; Martin, Kamath and Bihs 2020), 0 a set with more lift (b2 1.45, b4 0.054)
+    X327=1;     // int not used any more (the force on the water is spread over the panels of the net)
     X330=0;     // int impermeable membranes, geometry in membrane.dat
     X340=0;     // int the forces of a school of fish on the water, from fish_forces.dat
     X350=0;     // int ship module, parameters in ship.dat
-	X325_relX=X325_relY=X325_relZ=0.0; // double dynamic net relaxation factors: linear damping -rel*xdot [N s/m] of every knot (0: off; was 0.01, which damped light nets in waves)
+	X325_relX=X325_relY=X325_relZ=0.0; // double not used any more (was a linear damping of the knots)
 	X400=0;         // sflow external pressure term
     X401_p0=0.0;    // sflow external pressure term p0
     X401_cl=2.0;    // sflow external pressure term cl
     X401_cb=16.0;   // sflow external pressure term cb
     X401_a=16.0;    // sflow external pressure term a
     X410=0;         // int etaval for draft
-    X411=0;         // int STL draft (X 400 10) extended outside the hull outline over the smoothing width X 41: no pressure jump at the hull side
+    X411=2;         // int STL draft (X 400 10): 2 the volume of the hull on the cell over its area (quadratic B-spline weights): the displacement does not depend on the position on the grid, no waves from passing the grid lines (Cartesian grids; else as 0); 0 at the cell centre; 1 at the cell centre, continued outside the hull outline over the smoothing width X 41: no pressure jump at the hull side
     X402=1;         // int sflow pressure patch (X 10 3): 1 well-balanced, the pressure head is part of the HLL hydrostatic flux; 0 cell-centred source (before)
     X500=0;         // int PTO: 0 off, 1 explicit, 2 linearly implicit coupling
     X501=0;         // int PTO joint attachment point given
@@ -1958,11 +1962,13 @@ void control::ini_default()
 	Z10=0;		// int turn FSI on
     Z11=0;      // int number of FSI beams (counted in read_control)
     Z12_ckx=Z12_cky=Z12_ckz=Z12_cdx=Z12_cdy=Z12_cdz=0.0;   // double fsi beam structural damping coefficients
+    Z60=0;          // int surfers on the waves of NHFLOW: 1 riders with a planing board that read the wave face and choose their line, rating of the break, input surfer.dat
     Z20=0;          // int flexible rod trees (soft corals, vegetation), 1: unresolved coupling, input rodtree.dat
     Z21=0.0;        // double rod-tree VTP print interval [s], 0: off
+    Z50=0;          // int people in the flood (NHFLOW): 1 articulated persons with motor control and brain, two-way coupled, input human.dat
     Z30=0;          // int FEM solid structures (elastic, plastic, concrete damage, collapse), 1: coupling with CFD or NHFLOW, input fem.dat
     Z31=0.0;        // double FEM VTU print interval [s], 0: off
-    Z40=0;          // int REEF3D::CORAL structural solver, 1: run the CORAL model of coral.txt with the fluid solver (CFD, NHFLOW, FNPF)
+    Z40=0;          // int REEF3D::CORAL structural solver, 1: run the CORAL model of coral.txt with the fluid solver (CFD, NHFLOW, FNPF, SFLOW)
     
     // values of keys that also set their switch (read only with it): defined for the broadcast of
     // the control parameters to the other ranks (controlfill_send)

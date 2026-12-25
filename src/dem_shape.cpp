@@ -166,6 +166,16 @@ void dem_shape::build_ellipsoid(double a, double b, double c, int res)
     finish_mesh_shape(false);
     type = DEM_ELLIPSOID;
     dim = dem_vec(a,b,c);
+
+    // mass properties of the ellipsoid itself, not of the mesh inside it (its volume is 0.71 % low): contact
+    // and forcing use the exact surface. Surface area: Thomsen's formula (within 1.1 %, exact for a sphere)
+    volume = 4.0/3.0*dem_pi*a*b*c;
+    inertia_unit = volume/5.0*dem_vec(b*b+c*c,a*a+c*c,a*a+b*b);
+    const double pt = 1.6075;
+    area = 4.0*dem_pi*pow((pow(a*b,pt) + pow(a*c,pt) + pow(b*c,pt))/3.0,1.0/pt);
+    rbound = std::max(a,std::max(b,c));
+    deq = pow(6.0*volume/dem_pi,1.0/3.0);
+    sphericity = std::min(1.0,pow(dem_pi,1.0/3.0)*pow(6.0*volume,2.0/3.0)/area);
     // the level set of the ellipsoid is analytic (ellipsoid_closest), no grid
 }
 

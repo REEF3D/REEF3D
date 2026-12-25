@@ -950,6 +950,9 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     wU = o.wU;
     wD = o.wD;
     vN = o.vN;
+    icC = o.icC;
+    icH = o.icH;
+    icD = o.icD;
     second = o.second;
     ranged = o.ranged;
     ri0 = o.ri0; ri1 = o.ri1; rj0 = o.rj0; rj1 = o.rj1;
@@ -976,6 +979,7 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     sr = o.sr;
     sact = o.sact;
     slag = o.slag;
+    swarm = o.swarm;
     lagon = o.lagon;
     sonce = o.sonce;
     suse = o.suse;
@@ -1050,9 +1054,10 @@ void seastate_implicit::device_setup(fdm_seastate *e)
         if(!dv.terms(g,src->param(),c.width,col.data(),err))
         stop(err);
 
+        // (0107: the kept terms of the device from its first fill that keeps them, device_fill)
         if(!c.PD.empty())
         std::copy(c.PD.begin(),c.PD.end(),dv.kept());
-        c.pd = dv.kept();
+        c.pd = nullptr;
         std::vector<float>().swap(c.PD);
         }
     }
@@ -1199,6 +1204,11 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
             q4[0] = sp.wind ? float(U10) : 0.0f;
             q4[1] = float(wd);
             q4[2] = 0.0f;
+            // 0109: the root of the last evaluation of the cell in this time step (as lag_start)
+            const long wc = warm_cell(ci,cj);
+            const bool ww = wc>=0 && swarm->key[wc]==lag_key;
+            q4[3] = wc<0 ? -1.0f : (ww ? swarm->tw[wc] : 0.0f);         // < 0: never from a root of before
+            q4[4] = ww ? swarm->twd[wc] : 0.0f;
                 if(lagon && src->lags())
                 {
                 const long lc = lag_cell(p,ci,cj);
@@ -1220,6 +1230,8 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
 
     if(!dv.fill(na,float(rdt),err))
     stop(err);
+    // 0107: the kept terms are allocated by the first fill that keeps them (none where the sweeps evaluate the terms)
+    c.pd = dv.has_kept() ? dv.kept() : nullptr;
 
     const float *cp = dv.cell_par();
     const float *q4 = dv.st4();
@@ -1228,6 +1240,18 @@ void seastate_implicit::device_fill(lexer *p, fdm_seastate *e, const seastate_st
         {
         const int s = c.act[n];
         const int fl = int(cp[16*n+1]);
+            // 0109: ST4, the root of this evaluation (as lag_end)
+            if(sp.st4)
+            {
+            const long wc = warm_cell(c.ci[s],c.cj[s]);
+                if(wc>=0)
+                {
+                const bool w = q4[16*n]>0.0f && q4[16*n+6]<0.5f;
+                swarm->tw[wc] = w ? q4[16*n+10] : 0.0f;
+                swarm->twd[wc] = w ? q4[16*n+11] : 0.0f;
+                swarm->key[wc] = lag_key;
+                }
+            }
             // 0101: ST4, A 768 1: the state the cell leaves for the next time step (as lag_end)
             if(sp.st4 && lagon && src->lags())
             {
@@ -1329,6 +1353,9 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
 
     if(vN!=nullptr)
     src->set_vegetation((*vN)(ic,jc));
+
+    if(icC!=nullptr)
+    src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
 
     // the maximum energy would scale the spectrum: evaluated by the solve of the cell
     if(src->cap_needed(N,d))
@@ -1633,6 +1660,16 @@ double seastate_implicit::lag_key = 0.0;
 
 void seastate_implicit::lagging(bool on, lexer *p)
 {
+    // 0109: ST4 with wind: the root of the last evaluation per cell (REEF3D_SEASTATE_ST4_COLD in the environment:
+    // every fixed point from 0 as before, for a comparison)
+    if((p->A732==3 || p->A732==4) && p->A730>0 && swarm->tw.empty() && std::getenv("REEF3D_SEASTATE_ST4_COLD")==nullptr)
+    {
+    shared_warm &W = *swarm;
+    W.ni = p->imax; W.nj = p->jmax; W.imin = p->imin; W.jmin = p->jmin;
+    const size_t n = size_t(W.ni)*W.nj;
+    W.tw.assign(n,0.0f); W.twd.assign(n,0.0f);
+    W.key.assign(n,-1.0e300);
+    }
     lagon = on;
     shared_lag &L = *slag;
     if(!on || !L.tw.empty())
@@ -1668,6 +1705,13 @@ long seastate_implicit::lag_cell(lexer *p, int ci, int cj)
 
 void seastate_implicit::lag_start(lexer *p, int ci, int cj)
 {
+    // 0109: the fixed point of ST4 from the root of the last evaluation of the cell in this time step
+    if(src!=nullptr)
+    {
+    const long w = warm_cell(ci,cj);
+    if(w>=0)
+    src->warm(swarm->key[w]==lag_key ? double(swarm->tw[w]) : 0.0,double(swarm->twd[w]));
+    }
     if(!lagon || src==nullptr || !src->lags())
     return;
     const long c = lag_cell(p,ci,cj);
@@ -1677,6 +1721,16 @@ void seastate_implicit::lag_start(lexer *p, int ci, int cj)
 
 void seastate_implicit::lag_end(lexer *p, int ci, int cj)
 {
+    if(src!=nullptr)
+    {
+    const long w = warm_cell(ci,cj);
+        if(w>=0)
+        {
+        swarm->tw[w] = float(src->lag_tauw());
+        swarm->twd[w] = float(src->lag_tauwdir());
+        swarm->key[w] = lag_key;
+        }
+    }
     if(!lagon || src==nullptr || !src->lags())
     return;
     const long c = lag_cell(p,ci,cj);
@@ -2267,6 +2321,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
     // vegetation field: the stems of the cell
     if(src!=nullptr && vN!=nullptr)
     src->set_vegetation((*vN)(ic,jc));
+
+    // ice floes: the ice of the cell
+    if(src!=nullptr && icC!=nullptr)
+    src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
 
     // directions solved per frequency: the whole quadrant, or (spectral sparsity, A 795) the window
     // of the bins that can hold energy

@@ -38,7 +38,8 @@ Architect: Hans Bihs
 // into the line), waves and current (uniform and a profile over the height), seabed contact (penalty kb [Pa/m],
 // damping cb [Pa s/m], Coulomb friction mu across and mu_axial along the line with the regularization
 // velocity v_eps, or stick-slip), optionally cross-flow vortex-induced vibration (mooring_props::Cl: the lift of
-// Thorsen's synchronization model at the inner nodes, its shedding phases advanced with the nodes, as MoorDyn v2).
+// Thorsen's synchronization model at the inner nodes, its shedding phases advanced with the nodes, as MoorDyn v2;
+// or coupled across and along the flow, viv_coupled), bending (EI; cables: coral_mooring_cable.cpp).
 // The inner nodes are advanced with an explicit Runge-Kutta scheme (RK4) and sub-steps inside the step of the
 // multibody system, the end points moving on cubic Hermite curves from the converged to the trial positions and velocities of the
 // attachment points; eval() integrates from the converged line state (cached per trial state), commit()
@@ -110,7 +111,12 @@ namespace coral
         double mu_static = 1.0;            // static / kinetic friction (stick-slip)
         double ks = -1.0, cs = -1.0;       // shear stiffness [Pa/m] and damping [Pa s/m] of the stick (< 0: kb, cb)
         double rho = 1025.0;
-        double EI = 0.0;             // bending stiffness of the dynamic line [N m^2] (0: none, a cable or chain)
+        double EI = 0.0;             // bending stiffness of the dynamic line [N m^2] (0: none, a rope or chain)
+        // stick and slip of the helical layers (armour) in bending (coral_mooring_armour.cpp): below the slip the cable bends
+        // with EI_stick (0: no such friction, EI alone), beyond with EI and the friction moment M_slip + M_slip_T T (T: the
+        // tension; [N m], [m])
+        double EI_stick = 0.0, M_slip = 0.0, M_slip_T = 0.0;
+        double MBR = 0.0;            // smallest allowed bending radius [m] (0: not given): channel <line>_MBR
         // axial damping law of the dynamic line: false (default): T = max(0, EA e + BA de/dt) while a segment is
         // taut, a slack segment carries nothing (a chain or rope never pushes); true: T = max(0, EA e) + BA de/dt in
         // every segment, also slack and compressed ones (MoorDyn's and MoorDyn-F's law: the damping pushes)
@@ -123,6 +129,13 @@ namespace coral
         // the shedding at the node, d / (cF |v|) each), so the shedding locks in to a vibration within the
         // frequency band cF +- dF. Cl 0: none
         double Cl = 0.0, cF = 0.18, dF = 0.08, viv_tau = -1.0;
+        // coupled cross-flow and in-line vibration (viv_coupled, coral_mooring_viv.cpp) instead: the lift Cl grows
+        // with the amplitude of the vibration, a force Cl_il along the flow at twice the shedding of the cross-flow
+        // force, the Strouhal number from the local Reynolds number, the drag amplified by the vibration
+        bool viv_coupled = false;
+        double Cl_il = 0.6;
+        // the coefficients of the coupled model, calibrated on forced-vibration tests of rigid cylinders
+        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.19; dF = 0.07; Cl_il = 0.6;}
         // nonlinear elasticity of the dynamic line (MoorDyn's stress-strain table): the tension at the strains
         // EA_strain (increasing, from 0), linear in between and beyond the last point with the last slope (MoorDyn
         // holds the last tension there); empty: EA. The quasi-static line, the catenary start and BA < 0 take
@@ -216,6 +229,11 @@ namespace coral
         double mu_static = 1.0, ks = -1.0, cs = -1.0;     // seabed friction as for the lines (isotropic)
     };
 
+    // a bend stiffener at a clamped end of a line with bending (coral_mooring_cable.cpp): a cone of length L from the
+    // diameter D0 at the end to D1, of the modulus E, around the cable: EI(s) = EI + E pi/64 (D(s)^4 - d^4) over the
+    // arc length s < L from the end. Its weight in water and drag are left out (polyurethane nearly floats)
+    struct bend_stiffener {double L = 0.0, D0 = 0.0, D1 = 0.0, E = 0.0;};
+
     // failure of a line: at a time or when the tension of an end segment (with BA) reaches T; the end lets go
     // of its body or point and becomes a free end (a point without mass of its own)
     struct mooring_break
@@ -260,13 +278,33 @@ namespace coral
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
         void set_clamp(int k, int e, const model&, const Vec3 &d=Vec3::Zero());
+        // a bend stiffener at the clamped end e of line k (after set_clamp)
+        void set_bend_stiffener(int k, int e, const bend_stiffener&);
+        // bending continuous through the point where end ea of line ka and end eb of line kb meet (the sections of one
+        // cable; without it the lines are hinged there): the energy k (1 - cos phi) of the turning angle phi between
+        // their end segments, 1/k the bending flexibility of the two half segments
+        void set_bend_joint(int ka, int ea, int kb, int eb);
+        // the curvatures [1/m] of the converged line k at its nodes (0 .. N): the turning angle over the length it
+        // belongs to (a clamped end: against the clamp direction; a joint: from its moment; hinged ends 0); dir: the unit
+        // vectors towards the centre of curvature (zero where straight), tan: the tangents from end a to end b
+        std::vector<double> line_curvature(int k, std::vector<Vec3> *dir=nullptr, std::vector<Vec3> *tan=nullptr) const;
+        // the friction moments [N m] of the armour of the converged line k at its nodes (EI_stick; towards the centre of the
+        // curvature that they work against)
+        std::vector<Vec3> line_friction_moment(int k) const;
         void set_point_flat(int j) {points_[j].surf = points_[j].fbed = false;}
         // failure of line k (checked at each converged step; channel <line>_broken)
         void set_break(int k, const mooring_break &b) {lines_[k].brk = b; lines_[k].has_break = true;}
         // output of line k at its nodes (MoorDyn's line outputs): 'p' the node positions (channels <line>_n<i>_x, _y,
-        // _z, i = 0 .. N), 't' the segment tensions with the axial damping (<line>_T<j>, j = 0 .. N-1, from end a)
+        // _z, i = 0 .. N), 't' the segment tensions with the axial damping (<line>_T<j>, j = 0 .. N-1, from end a), 'c'
+        // the curvatures at the nodes (<line>_c<i>, line_curvature) and the largest one with its place (<line>_cmax,
+        // <line>_cs: the arc length from end a), 'm' the bending moments there (<line>_m<i>, with that of the armour's
+        // friction), 'v' (coupled VIV) the amplitudes of the vibration over the diameter
+        // across and along the flow at the nodes (<line>_ay<i>, _ax<i>) and their largest values (<line>_ay, _ax)
         void set_line_outputs(int k, const std::string &flags) {lines_[k].out_p = flags.find('p') != std::string::npos;
-                                                                 lines_[k].out_t = flags.find('t') != std::string::npos;}
+                                                                 lines_[k].out_t = flags.find('t') != std::string::npos;
+                                                                 lines_[k].out_c = flags.find('c') != std::string::npos;
+                                                                 lines_[k].out_m = flags.find('m') != std::string::npos;
+                                                                 lines_[k].out_v = flags.find('v') != std::string::npos;}
         bool line_broken(int k) const {return lines_[k].broken >= 0;}
         double line_break_time(int k) const {return lines_[k].t_broken;}
 
@@ -336,7 +374,14 @@ namespace coral
         // vortex-induced vibration: per node the shedding phase phi, the mean squares of the cross-flow velocity and
         // acceleration, the last acceleration; work: the stage phases, the phase rates of the stages (outside state
         // for the same reason as stick_t)
-        struct viv_t {std::vector<double> phi, y2, a2; std::vector<Vec3> acc; std::vector<double> ps, pd, d[3];};
+        struct viv_t {std::vector<double> phi, y2, a2; std::vector<Vec3> acc; std::vector<double> ps, pd, d[3];
+                      // coupled model: the slow velocity of the node (vibration filtered out), the phase of the in-line
+                      // force, the mean squares of the in-line velocity and acceleration, the amplitudes over the
+                      // diameter; work as above
+                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];};
+        // stick and slip of the armour: per node the tangent (zero: not started), the curvatures at which the three
+        // sliders rest, the friction moment at the end of the last sub-step (outside state for the same reason)
+        struct armour_t {std::vector<Vec3> t, cp[3], m;};
         struct line_t
         {
             std::string name;
@@ -354,7 +399,7 @@ namespace coral
             double dt = 0.0;
             mooring_break brk;
             bool has_break = false;
-            bool out_p = false, out_t = false;     // node outputs: positions, segment tensions
+            bool out_p = false, out_t = false, out_c = false, out_m = false, out_v = false;     // node outputs: positions, segment tensions, curvatures, bending moments, VIV amplitudes
             int broken = -1;           // the end that let go, -1: intact
             double t_broken = std::numeric_limits<double>::quiet_NaN();
             std::vector<Vec3> Tc;      // converged segment tensions
@@ -366,7 +411,12 @@ namespace coral
             mutable Vec3 cd[2];                             // work: clamp directions (global) of the stage
             mutable Vec3 Mb[2] = {Vec3::Zero(), Vec3::Zero()};   // work: bending moments on the bodies
             mutable std::vector<Vec3> B;                    // work: bending forces
+            bend_stiffener bs[2];      // bend stiffeners at the ends (L 0: none)
+            std::vector<double> kn;    // bending springs [N m] of the nodes 0 .. N with a bend stiffener (empty: EI/l, 2 EI/l at the ends)
+            bool joint[2] = {false, false};                 // bending continuous through the point at the end
+            mutable Vec3 Jn[2] = {Vec3::Zero(), Vec3::Zero()}, Jp[2] = {Vec3::Zero(), Vec3::Zero()};     // work: the joint's force on the node next to the end and on the end
         };
+        struct bend_joint {int k[2], e[2]; double kj;};     // two line ends in one point, the bending spring [N m]
         struct point_t
         {
             std::string name;
@@ -415,6 +465,9 @@ namespace coral
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration
         // advance by the sub-step vh_
         Vec3 viv_lift(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl, bool upd) const;
+        // the coupled model: the forces across and along the flow and the added mean drag
+        Vec3 viv_coupled(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl, bool upd) const;
+        void viv_resize(viv_t&) const;
         // the phases of the VIV nodes for Runge-Kutta stage k (-1: the start of the sub-step, else phi + c d[k]), the
         // rates of stage k kept; the step of the phases over h (RK4)
         void viv_stage(int k, double c) const;
@@ -426,12 +479,25 @@ namespace coral
         void point_ends(state&) const;
         // from the converged state at t0 to t1 with the body ends on Hermite curves (motion per attachment)
         // fs: the stick-slip anchors carried along (nullptr: no stick friction, e.g. settling)
-        // vf: the VIV phases carried along (nullptr: none)
+        // vf: the VIV phases carried along (nullptr: none); af: the armour's sliders (nullptr: no friction moment)
         void integrate(state&, const std::vector<end_motion>&, double t0, double t1, double extra, bool at_rest=false,
-                       stick_t *fs=nullptr, viv_t *vf=nullptr) const;
+                       stick_t *fs=nullptr, viv_t *vf=nullptr, armour_t *af=nullptr) const;
         // keep the segment tensions and end forces of the converged state; throws if it is not finite
         void keep_converged();
         void update_dt();
+        // bending (coral_mooring_cable.cpp): EI at the arc length s from end a, the flexibility of the piece s0 .. s1,
+        // the springs of the nodes of a line with bend stiffeners, the springs of the joints, their forces
+        double line_EI(const line_t&, double s) const;
+        double bend_flexibility(const line_t&, double s0, double s1) const;
+        void update_bending(line_t&);
+        void update_joints();
+        void joint_forces(const state&, bool upd) const;
+        // stick and slip of the armour (coral_mooring_armour.cpp): the friction moment at node i, those of a line and of a
+        // joint into the bending forces
+        Vec3 armour_moment(int i, const Vec3 &ta, const Vec3 &tb, double len, double K, double Mf, bool upd) const;
+        void armour_forces(const line_t&, const state&, bool upd) const;
+        Vec3 armour_joint(const bend_joint&, const Vec3 &t0, const Vec3 &t1, double l0, double l1, bool upd) const;
+        void armour_resize(armour_t&, size_t n) const;
         // explicit sub-step of a line (axial, seabed, damping, bending, friction)
         double line_dt(const line_t&) const;
         // the unstretched length of line k: segment length, BA of a damping ratio, sub-step
@@ -463,6 +529,8 @@ namespace coral
         std::vector<line_t> lines_;
         std::vector<point_t> points_;
         std::vector<attach_t> att_;
+        std::vector<bend_joint> joints_;
+        bool cable_started_ = false;   // the static shape of a cable of several sections was found once
         std::vector<int> free_;        // the nodes advanced by the scheme: inner nodes of the lines, then the points
 
         // converged state: all nodes at t_
@@ -472,8 +540,12 @@ namespace coral
         mutable stick_t *sc_ = nullptr;     // the anchors of the running integration (nullptr: none)
         viv_t vv_;                     // vortex-induced vibration (converged)
         bool viv_ = false;             // a line with Cl > 0
+        bool viv2_ = false;            // a line with the coupled model
         mutable viv_t *vc_ = nullptr;  // the phases of the running integration (nullptr: none)
         mutable double vh_ = 0.0;      // the sub-step
+        armour_t ar_;                  // stick and slip of the armour (converged)
+        bool armour_ = false;          // a line with EI_stick > EI
+        mutable armour_t *ac_ = nullptr;    // the sliders of the running integration (nullptr: none)
         double t_ = 0.0;
         long gen_ = 0;                 // changes with the converged state
         bool static_start_ = true;     // initialize(): static equilibrium first (once)
@@ -489,6 +561,7 @@ namespace coral
         mutable int kmode_ = 0;        // 0: no waves, 1: exact, 2: linear between kin_[0] and kin_[1], 3: at rest (kin_[0] surface)
         mutable double kt0_ = 0.0, kt1_ = 0.0;
         mutable double creg_ = 0.0;    // static solve: compression stiffness of slack segments (fraction of EA)
+        mutable double bfac_ = 1.0;    // static solve: fraction of the bending stiffness (cables start as chains)
 
         // work arrays
         mutable std::vector<Vec3> w_[4];
@@ -500,6 +573,8 @@ namespace coral
         struct line_work {std::vector<Vec3> T; Vec3 F[2]; Mat3 M[2]; Vec3 cd[2];};
         mutable state cs_;
         mutable stick_t cst_;
+        mutable viv_t cvt_;
+        mutable armour_t cat_;
         mutable std::vector<line_work> cw_;
         mutable double ct_ = -1.0e300;
         mutable std::vector<Vec3> cr_, cv_, cF_, cMb_;
