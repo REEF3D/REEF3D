@@ -107,13 +107,13 @@ void fsf_vtp::print(lexer* p, fdm* a)
     result.write((char*)&iin, sizeof(int));
     for(n=0;n<vertice_num;++n)
     {
-        ffn=float(p->ccipol1(a->u,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
+        ffn=float(p->ccipol1_print(a->u,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
         result.write((char*)&ffn, sizeof(float));
 
-        ffn=float(p->ccipol2(a->v,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
+        ffn=float(p->ccipol2_print(a->v,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
         result.write((char*)&ffn, sizeof(float));
 
-        ffn=float(p->ccipol3(a->w,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
+        ffn=float(p->ccipol3_print(a->w,ccpt[n][0],ccpt[n][1],ccpt[n][2]));
         result.write((char*)&ffn, sizeof(float));
     }
 
