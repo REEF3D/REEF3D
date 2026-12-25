@@ -269,11 +269,11 @@ static void test_wall_pressure()
     };
     double e_soil = 0.0, e_arch = 0.0, e_free = 0.0, e_incl = 0.0;
     coral_case ws, as, wf, af, wi, ai;
-    make(ws, "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground", "wall_pressure");
+    make(ws, "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground", "wall_pressure Cp_end 0");
     make(as, "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground", "");
-    make(wf, "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground", "wall_pressure");
+    make(wf, "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground", "wall_pressure Cp_end 0");
     make(af, "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground", "");
-    make(wi, "p1 -8 0 -12 p2 8 0 -6 n 16 orient 0 0 1 end1 ground end2 ground", "wall_pressure");
+    make(wi, "p1 -8 0 -12 p2 8 0 -6 n 16 orient 0 0 1 end1 ground end2 ground", "wall_pressure Cp_end 0");
     make(ai, "p1 -8 0 -12 p2 8 0 -6 n 16 orient 0 0 1 end1 ground end2 ground", "");
     member_morison *mws = find_member(ws.m), *mas = find_member(as.m), *mwf = find_member(wf.m), *maf = find_member(af.m),
                    *mwi = find_member(wi.m), *mai = find_member(ai.m);
@@ -324,11 +324,11 @@ static void test_wall_pressure_flooded()
     const std::string soil = "p1 0 0 -30 p2 0 0 10 n 40 orient 1 0 0 end1 ground",
                       foot = "p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground";
     coral_case ws, wd, as, ad, wf, af, dry;
-    make(ws, soil, "wall_pressure flooded 5.88");
-    make(wd, soil, "wall_pressure");
+    make(ws, soil, "wall_pressure Cp_end 0 flooded 5.88");
+    make(wd, soil, "wall_pressure Cp_end 0");
     make(as, soil, "flooded 5.88");
     make(ad, soil, "");
-    make(wf, foot, "wall_pressure flooded 5.88");
+    make(wf, foot, "wall_pressure Cp_end 0 flooded 5.88");
     make(af, foot, "flooded 5.88");
     make(dry, foot, "");
     // the inner water from the seabed (-20 m) to z = 0 only, not in the soil
@@ -359,9 +359,9 @@ static void test_wall_pressure_flooded()
     // in still water (no depth of CORAL's waves) the seabed given on the line
     coral_case sw, sd;
     sw.read_string("rho 1025\ngravity 0 0 -9.81\nsection pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\nmember mp " + soil +
-                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure flooded 5.88 seabed -20\n");
+                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure Cp_end 0 flooded 5.88 seabed -20\n");
     sd.read_string("rho 1025\ngravity 0 0 -9.81\nsection pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\nmember mp " + soil +
-                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure seabed -20\n");
+                   " section pile\nmorison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure Cp_end 0 seabed -20\n");
     Vec3 Fs, Ms;
     find_member(sw.m)->total(sw.m, 0.0, Fs, Ms);
     const double e_still = std::fabs(total_mass(sw.m) - total_mass(sd.m) - mi)/mi + std::fabs(Fs(2) - rg*Ai*20.0)/(rg*A*20.0);
@@ -373,6 +373,42 @@ static void test_wall_pressure_flooded()
                                              "buoyancy as Archimedes (%.1e)", e_foot, e_fa));
 }
 
+// the waves' dynamic pressure on an end face in the water (Cp_end, HydroDyn's AxCp): a column with its foot at -10 m
+// takes rho A p_dyn(foot) on top of the hydrostatic rho g A 10 m; Cp_end 0 the hydrostatic part alone
+static void test_end_pressure()
+{
+    std::cout<<"wall pressure: the waves' dynamic pressure on the end faces"<<std::endl;
+    const double A = 0.25*M_PI*36.0;
+    auto make = [&](coral_case &c, const std::string &opt)
+    {
+        c.read_string("rho 1025\ngravity 0 0 -9.81\nwaves depth 20\nwaves regular H 2 T 9\n"
+                      "section pile tube D 6 t 0.06 E 2.1e11 G 8.08e10 rho 7850\n"
+                      "member mp p1 0 0 -10 p2 0 0 10 n 20 orient 1 0 0 end2 ground section pile\n"
+                      "morison wave member mp Cd 0 Ca 1.0 n 4 wall_pressure " + opt + "\n");
+    };
+    coral_case c1, c0, ch;
+    make(c1, "");
+    make(c0, "Cp_end 0");
+    make(ch, "Cp_end 0.5");
+    member_morison *m1 = find_member(c1.m), *m0 = find_member(c0.m), *mh = find_member(ch.m);
+    double e = 0.0, eh = 0.0, amp = 0.0;
+    for(int i=0; i<24; ++i)
+    {
+        const double t = 10.0 + 9.0*i/24.0;
+        Vec3 F1, M1, F0, M0, Fh, Mh, u, du;
+        double prho = 0.0;
+        c1.waves->kinematics(Vec3(0.0, 0.0, -10.0), t, u, du, prho);
+        m1->total(c1.m, t, F1, M1); m0->total(c0.m, t, F0, M0); mh->total(ch.m, t, Fh, Mh);
+        const double dp = 1025.0*A*prho;
+        amp = std::max(amp, std::fabs(dp));
+        e = std::max(e, std::fabs(F1(2) - F0(2) - dp));
+        eh = std::max(eh, std::fabs(Fh(2) - F0(2) - 0.5*dp));
+    }
+    check(amp > 0.02*1025.0*9.81*A*10.0 && e < 1e-9*amp && eh < 1e-9*amp,
+          fmt("foot at -10 m: rho A p_dyn up to %.0f kN on top of the hydrostatic %.0f kN (%.1e); Cp_end 0.5 half (%.1e)",
+              amp/1e3, 1025.0*9.81*A*10.0/1e3, e/amp, eh/amp));
+}
+
 int main()
 {
     test_gradients();
@@ -381,6 +417,7 @@ int main()
     test_keyword();
     test_wall_pressure();
     test_wall_pressure_flooded();
+    test_end_pressure();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
