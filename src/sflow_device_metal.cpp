@@ -40,6 +40,8 @@ Architect: Hans Bihs
 //    sum of eta does not survive it, and the results would differ from the
 //    reference device.  REEF3D_SFLOW_DEVICE_FASTMATH=1 leaves it on (about
 //    1.4 times faster in the micro-benchmark; for timing only).
+//    REEF3D_SFLOW_DEVICE_FASTMATH=2: fast math for the face kernels of the
+//    explicit step only (k_xface, k_yface), all other kernels without.
 
 #include "sflow_device.h"
 
@@ -1848,6 +1850,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
             obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
             const char *fm=getenv("REEF3D_SFLOW_DEVICE_FASTMATH");
             fast=(fm && fm[0]=='1');
+            fluxfast=(fm && fm[0]=='2');
             msg<void>(opts,SFL_SEL("setFastMathEnabled:"),(bool)fast);
             obj e=nullptr;
             obj lib=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
@@ -1858,10 +1861,31 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 return;
             }
 
+            //  REEF3D_SFLOW_DEVICE_FASTMATH=2: the same text compiled a second time with fast math, for the face kernels
+            //  of the explicit step only (k_xface, k_yface: the WENO states and the HLL fluxes, most of the arithmetic of
+            //  a stage); the level of the cells (the two-float sum), the momenta, wetting and drying and the solves stay
+            //  without it
+            obj libf=nullptr;
+            if(fluxfast)
+            {
+                obj optf=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),SFL_SEL("alloc")),SFL_SEL("init"));
+                msg<void>(optf,SFL_SEL("setFastMathEnabled:"),(bool)true);
+                obj ef=nullptr;
+                libf=msg<obj>(dev,SFL_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),optf,&ef);
+                release(optf);
+                if(!libf)
+                {
+                    err="Metal kernel compilation (fast math) failed: "+describe(ef);
+                    release(lib);
+                    return;
+                }
+            }
+
             good=true;
             for(int k=0;k<SIK_N && good;++k)
             {
-                obj fn=msg<obj>(lib,SFL_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
+                const bool ff=(libf!=nullptr && (k==SFK_XFACE || k==SFK_YFACE));
+                obj fn=msg<obj>(ff ? libf : lib,SFL_SEL("newFunctionWithName:"),nsstring(ps_names[k]));
                 if(!fn)
                 {
                     err=std::string("Metal kernel ")+ps_names[k]+" not found";
@@ -1878,6 +1902,8 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
                 }
             }
             release(lib);
+            if(libf)
+            release(libf);
         }
 
         ~sflow_device_metal() override
@@ -1901,7 +1927,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         std::string name() const override
         {
             pool p;
-            return "Metal GPU "+cstr(msg<obj>(dev,SFL_SEL("name")))+(fast? " (fast math)" : "");
+            return "Metal GPU "+cstr(msg<obj>(dev,SFL_SEL("name")))+(fast? " (fast math)" : (fluxfast? " (fast math in the face kernels)" : ""));
         }
 
         int bits() const override {return 32;}
@@ -2199,7 +2225,7 @@ kernel void k_sis_dfin(constant sfl_par &P [[buffer(0)]],
         //  the grids side by side (REEF3D_SFLOW_DEVICE_MBCONC=0: one after the other in a serial encoder)
         const bool conc=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_MBCONC"); return e==nullptr || atoi(e)>0;}();
         obj ps[SIK_N]={};
-        bool good=false, fast=false, failed=false;
+        bool good=false, fast=false, fluxfast=false, failed=false;
         const bool spin=[](){const char *e=getenv("REEF3D_SFLOW_DEVICE_SPIN"); return e==nullptr || atoi(e)>0;}();
         std::string err, fail;
         double gpu=0.0;
