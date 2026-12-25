@@ -76,9 +76,8 @@ Architect: Hans Bihs
 //                                      Wall fluxes at the blocked faces, wall velocity at the blocked links in the
 //                                      projection, cut cells below/above a floor, hydrostatic head below closed floors
 //                                      from the outer free surface (no floorpressure); see nhflow_thinbody.h.
-//                                      A 520 1, projections 1, structure fixed, rigid or flexible (flexible: staggered
-//                                      coupling with an added mass, see addedmass, bending, smoothing). Loads: pressure
-//                                      jump across the blocked links (no shear)
+//                                      A 520 1, projections 1, structure fixed, rigid or flexible (see coupling, bending,
+//                                      smoothing). Loads: pressure jump across the blocked links (no shear)
 //   poisson     0|1                    membrane mobility in the pressure Poisson equation; default 1
 //                                      (0 only to demonstrate the splitting leakage of the projection)
 //
@@ -101,8 +100,8 @@ Architect: Hans Bihs
 //                                      smooth at the cell scale), 0 otherwise
 //   sinker      w                      submerged weight along the floor edge [N/m]; default 0
 //   attach      z                      nodes at or above z are attached; default the top edge z_top
-//   addedmass   m_a                    mobility sharp, structure flexible: added mass per area [kg/m^2] of the
-//                                      staggered coupling (the fabric is integrated with m + m_a against the load of
+//   addedmass   m_a                    mobility sharp, structure flexible, coupling staggered: added mass per area [kg/m^2]
+//                                      of the coupling (the fabric is integrated with m + m_a against the load of
 //                                      the last fluid step; stable for m_a above the added mass of the water, which
 //                                      is ~ rho times the bag size); default 2 rho (L + H), L the radius (cylinder) or
 //                                      half the smaller width (box), H the depth of the bag bottom below the still
@@ -128,13 +127,18 @@ Architect: Hans Bihs
 //                                      50); IQN-ILS (coral_membrane_coupling.cpp). staggered: the structure is
 //                                      advanced once per time step with the implicit porous damper (stable, but an
 //                                      extra inertia ~ rho R_n dt per area makes the dynamics depend on dt; not for
-//                                      a freely floating collar)
-//   couplingtol rtol [atol]            iterated: relative tolerance, absolute tolerance [m/s] (default 1e-5, rms)
+//                                      a freely floating collar). Mobility sharp: iterated has no artificial inertia
+//                                      either, 2 - 3 projections per stage; staggered: the added mass (addedmass), slow
+//                                      dynamics, unstable where the water carries more
+//   couplingtol rtol [atol]            iterated: relative tolerance, absolute tolerance [m/s] (default 1e-5, rms).
+//                                      Mobility sharp: against the change of the velocities in the stage (5e-2),
+//                                      atol as a pressure on the fabric [Pa] (1e-2)
 //   couplingiter n                     iterated: maximum iterations per stage (default 50)
 //   couplingreuse n                    iterated: converged stages whose secant information is reused (default 8)
 //   couplingrelax w                    iterated: relaxation of the first iteration without history (default 0.5)
 //   couplingrobin f                    iterated: scale of the Robin preconditioner (default 16); the converged
-//                                      solution does not depend on it, the tolerances are divided by f
+//                                      solution does not depend on it, the tolerances are divided by f. Mobility sharp:
+//                                      part of addedmass (default 0.5), no division
 //   couplingcolumns n                  iterated: maximum number of IQN-ILS columns (default 100)
 //   couplingfilter eps                 iterated: IQN-ILS QR filter (default 1e-2)
 //   couplingqn ils|imvj                iterated: quasi-Newton update, IQN-ILS with reused columns (default) or
@@ -428,7 +432,7 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
             else
             error=true;
             
-            if(mp.back().crtol<=0.0 || mp.back().citer<1)
+            if((mp.back().crtol<=0.0 && mp.back().crtol!=-1.0) || mp.back().citer<1)
             error=true;
         }
         else if(key=="couplingtol")
@@ -508,25 +512,6 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         MPI_Abort(pgc->mpi_comm,1);
     }
 
-    // mobility field for the pressure Poisson equation, 1 away from membranes
-    if(d->MBETA==nullptr)
-    p->Darray(d->MBETA,p->imax*p->jmax*(p->kmax+2));
-
-    if(d->MCHI==nullptr)
-    p->Darray(d->MCHI,p->imax*p->jmax*(p->kmax+2));
-
-    if(d->MRCX==nullptr)
-    p->Darray(d->MRCX,p->imax*p->jmax*(p->kmax+2));
-
-    if(d->MRCY==nullptr)
-    p->Darray(d->MRCY,p->imax*p->jmax*(p->kmax+2));
-
-    for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
-    {
-    d->MBETA[qn]=1.0;
-    d->MCHI[qn]=0.0;
-    }
-
     // link mode: Rhie-Chow flux of the single projection (the converged wide divergence would average the cell
     // velocities across the blocked links)
     bool link=false, sharp=false;
@@ -545,15 +530,8 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         mp[m].projections=1;
     }
     
-    if(link)
-    {
-        p->Darray(d->MBX,p->imax*p->jmax*(p->kmax+2));
-        p->Darray(d->MBY,p->imax*p->jmax*(p->kmax+2));
-        p->Darray(d->MBZ,p->imax*p->jmax*(p->kmax+2));
-        
-        for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
-        d->MBX[qn]=d->MBY[qn]=d->MBZ[qn]=1.0;
-    }
+    // mobility field for the pressure Poisson equation, 1 away from membranes
+    coral_thin_wall::grid_fields(p,d,link);
     
     for(size_t m=0; m<mp.size(); ++m)
     d->MPROJ = MAX(d->MPROJ, mp[m].projections);
@@ -587,31 +565,12 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 void coral_membranes::links(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
 {
-    // 1. mobility field beta (also builds the membrane cell maps for this stage)
-    for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
-    d->MBETA[qn]=1.0;
-    
-    if(d->MBX!=nullptr)
-    for(int qn=0; qn<p->imax*p->jmax*(p->kmax+2); ++qn)
-    d->MBX[qn]=d->MBY[qn]=d->MBZ[qn]=1.0;
-    
-    if(d->thinbody!=nullptr)
-    d->thinbody->begin(p);
-
-    for(auto &m : pmem)
-    m->mobility_nhflow(p,d,pgc,alpha);
-
-    pgc->start4V(p,d->MBETA,1);
-    
-    if(d->MBX!=nullptr)
+    // mobility field beta, blocked links (also builds the membrane cell maps for this stage)
+    coral_thin_wall::grid_links(p,d,pgc,[&]()
     {
-    pgc->start4V(p,d->MBX,1);
-    pgc->start4V(p,d->MBY,1);
-    pgc->start4V(p,d->MBZ,1);
-    }
-    
-    if(d->thinbody!=nullptr)
-    d->thinbody->finish(p,d,pgc);
+        for(auto &m : pmem)
+        m->mobility_nhflow(p,d,pgc,alpha);
+    });
 }
 
 void coral_membranes::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha,
@@ -738,6 +697,13 @@ void coral_membranes::reforce(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha
     // strong coupling: forcing update for the node velocities of the next iteration
     for(auto &m : pmem)
     m->reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    
+    // mobility sharp: the wall velocities at the borders of the subdomains and of the floors, the cut cells
+    if(d->thinbody!=nullptr)
+    {
+        d->thinbody->refresh(p,pgc);
+        d->thinbody->cut_forcing(p,d,UH,VH,WH,WL);
+    }
 }
 
 bool coral_membranes::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)

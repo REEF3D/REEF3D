@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"coral/reef3d/coral_membrane.h"
+#include"coral/reef3d/coral_thin_wall.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -60,32 +60,31 @@ Architect: Hans Bihs
 // (2 % of the smallest cell size) beyond the membrane; a node whose two cells lie on the other side (a fold thinner than
 // a cell) takes their side.
 
-void coral_membrane::link_ini(lexer *p)
+void coral_thin_wall::link_ini(lexer *p)
 {
-    // edge -> triangles (the topology of the mesh does not change)
-    etri_.assign(edge_.size(),{-1,-1});
-
-    for(size_t t=0; t<tri_.size(); ++t)
-    for(int q=0; q<3; ++q)
-    {
-        const int e = tedge_[t][q];
-
-        if(etri_[e][0]<0)
-        etri_[e][0]=t;
-        else
-        etri_[e][1]=t;
-    }
-
-    if(prm.link==2 && tb_!=nullptr)
+    if(wp_.link==2 && tb_!=nullptr)
     sideC_ = tb_->sideC;
     else
     p->Darray(sideC_,p->imax*p->jmax*(p->kmax+2));
     sideN_.assign(p->imax*p->jmax*p->kmaxF,0);
+    
+    freeN_.assign(x_.size(),0);
+    for(size_t e=0; e<edge_.size(); ++e)
+    if(etri_[e][1]<0)
+    freeN_[edge_[e][0]] = freeN_[edge_[e][1]] = 1;
 
     pseudonormals();
+    
+    // the links of the initial state: fabric at rest
+    if(wp_.work)
+    {
+        neighbours();
+        vector<Eigen::Vector3d> v(x_.size(),Eigen::Vector3d::Zero());
+        seen(v);
+    }
 }
 
-void coral_membrane::pseudonormals()
+void coral_thin_wall::pseudonormals()
 {
     vpn_.assign(x_.size(),Eigen::Vector3d::Zero());
     epn_.assign(edge_.size(),Eigen::Vector3d::Zero());
@@ -115,12 +114,12 @@ void coral_membrane::pseudonormals()
     v.normalize();
 }
 
-int coral_membrane::side_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
+int coral_thin_wall::side_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
 {
     return sdist_of(P,t,u,v,w)>=0.0 ? 1 : -1;
 }
 
-double coral_membrane::sdist_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
+double coral_thin_wall::sdist_of(const Eigen::Vector3d &P, int t, double u, double v, double w) const
 {
     // closest point u a + v b + w c on triangle t; signed distance along the normal of the feature it lies on
     const Eigen::Vector3d C = u*x_[tri_[t][0]] + v*x_[tri_[t][1]] + w*x_[tri_[t][2]];
@@ -138,16 +137,58 @@ double coral_membrane::sdist_of(const Eigen::Vector3d &P, int t, double u, doubl
     return (P-C).dot(N);
 }
 
-int coral_membrane::side_near(const Eigen::Vector3d &P, const cellentry &e) const
+bool coral_thin_wall::beyond(const Eigen::Vector3d &P, int t, double u, double v, double w) const
+{
+    // the closest point u a + v b + w c lies on a free edge of the wall and P not above or below the triangle there
+    const double eps = 1.0e-9;
+    const double c[3] = {u,v,w};
+    bool edge=false;
+    
+    for(int q=0; q<3 && !edge; ++q)
+    {
+        // edge q: from vertex q to q+1, the opposite weight 0; a vertex: any of its edges in this triangle or another one
+        if(c[(q+2)%3]<eps && etri_[tedge_[t][q]][1]<0)
+        edge = true;
+        
+        if(c[q]>1.0-2.0*eps && freeN_[tri_[t][q]])
+        edge = true;
+    }
+    
+    if(!edge)
+    return false;
+    
+    const Eigen::Vector3d d = P - (u*x_[tri_[t][0]] + v*x_[tri_[t][1]] + w*x_[tri_[t][2]]);
+    const double dn = d.dot(tn_[t]);
+    
+    return (d - dn*tn_[t]).norm() > 1.0e-6*wp_.h + 1.0e-3*fabs(dn);
+}
+
+bool coral_thin_wall::beyond_near(const Eigen::Vector3d &P, const cellentry &e) const
+{
+    double u, v, w;
+    const int t = nearest(P,e,u,v,w);
+    return beyond(P,t,u,v,w);
+}
+
+int coral_thin_wall::side_near(const Eigen::Vector3d &P, const cellentry &e) const
 {
     return sdist_near(P,e)>=0.0 ? 1 : -1;
 }
 
-double coral_membrane::sdist_near(const Eigen::Vector3d &P, const cellentry &e) const
+double coral_thin_wall::sdist_near(const Eigen::Vector3d &P, const cellentry &e) const
+{
+    double u, v, w;
+    const int t = nearest(P,e,u,v,w);
+    return sdist_of(P,t,u,v,w);
+}
+
+int coral_thin_wall::nearest(const Eigen::Vector3d &P, const cellentry &e, double &ub, double &vb, double &wb) const
 {
     // a point next to a layer cell (its nodes): closest among the triangles closest to the cell
-    double dbest=1.0e20, ub=1.0, vb=0.0, wb=0.0, u, v, w;
+    double dbest=1.0e20, u, v, w;
     int tb=e.tc;
+    ub=1.0;
+    vb=wb=0.0;
 
     auto test = [&](int t)
     {
@@ -165,17 +206,17 @@ double coral_membrane::sdist_near(const Eigen::Vector3d &P, const cellentry &e) 
     for(int r=0; r<e.ns; ++r)
     test(e.t[r]);
 
-    return sdist_of(P,tb,ub,vb,wb);
+    return tb;
 }
 
-void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
+void coral_thin_wall::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
 {
-    if(moving())
+    if(wp_.moving)
     pseudonormals();
 
     // moving sharp membrane: a point changes its side only when it is more than hyst_ beyond the membrane (no
     // flickering of cells and nodes that sit on the moving fabric); memory of the sides of the last stage
-    const bool hyst = prm.link==2 && moving();
+    const bool hyst = wp_.link==2 && wp_.moving;
     
     if(hyst)
     {
@@ -222,6 +263,11 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         i=e.i; j=e.j; k=e.k;
 
         const Eigen::Vector3d P(p->XP[IP], p->YP[JP], p->ZSP[IJK]);
+        
+        // past a free edge of an open wall: no side
+        if(wp_.open && beyond(P,e.tc,e.w0,e.w1,e.w2))
+        continue;
+        
         sideC_[IJK] = hyst ? keep(sdist_of(P,e.tc,e.w0,e.w1,e.w2),hC_[IJK]) : side_of(P,e.tc,e.w0,e.w1,e.w2);
         sideCq_.push_back(IJK);
 
@@ -233,6 +279,10 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
             continue;
 
             const Eigen::Vector3d N(p->XP[IP], p->YP[JP], p->ZSN[qf]);
+            
+            if(wp_.open && beyond_near(N,e))
+            continue;
+            
             sideN_[qf] = hyst ? keep(sdist_near(N,e),hN_[qf]) : side_near(N,e);
             sideNq_.push_back(qf);
         }
@@ -240,7 +290,7 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
 
     // nodes inside a fold thinner than a cell: a node whose two cells (k-1, k of its column) lie both on the other side
     // would be a pressure node enclosed by the membrane (no open link, a pressure spike); it takes the side of its cells
-    if(prm.link==2)
+    if(wp_.link==2)
     for(int qf : sideNq_)
     {
         const int ii = qf/(p->jmax*p->kmaxF), rem = qf - ii*p->jmax*p->kmaxF;
@@ -261,16 +311,16 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
     pgc->start4V(p,sideC_,1);
     
     // sharp mode: node sides to the thin-body service (cell pressure next to the floor)
-    if(prm.link==2 && tb_!=nullptr)
+    if(wp_.link==2 && tb_!=nullptr)
     for(int q : sideNq_)
     tb_->sideN[q] = sideN_[q];
 
     // blocked links: porous-jump mobility 1/(1 + a R_n/l)
     blocked_.clear();
 
-    auto beta = [&](double l) {return 1.0/(1.0 + a*prm.Rn/MAX(l,1.0e-20));};
+    auto beta = [&](double l) {return 1.0/(1.0 + a*wp_.Rn/MAX(l,1.0e-20));};
     
-    const bool sharp = prm.link==2 && tb_!=nullptr;
+    const bool sharp = wp_.link==2 && tb_!=nullptr;
 
     for(const auto &e : cells_)
     {
@@ -300,7 +350,7 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
             const double b = beta(p->DXP[IP]);
             d->MBX[IJK] = MIN(d->MBX[IJK],b);
             bmin = MIN(bmin,b);
-            blocked_.push_back({i,j,k,0,e.tc,{e.w0,e.w1,e.w2}});
+            blocked_.push_back({i,j,k,0,e.tc,{e.w0,e.w1,e.w2},s<0.0 ? 1.0 : -1.0});
             
             if(sharp)
             {
@@ -332,7 +382,7 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
                 const double b = beta(p->DYP[JP]);
                 d->MBY[IJK] = MIN(d->MBY[IJK],b);
                 bmin = MIN(bmin,b);
-                blocked_.push_back({i,j,k,1,e.tc,{e.w0,e.w1,e.w2}});
+                blocked_.push_back({i,j,k,1,e.tc,{e.w0,e.w1,e.w2},s<0.0 ? 1.0 : -1.0});
                 
                 if(sharp)
                 {
@@ -366,7 +416,7 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
                 const double b = beta(p->DZN[KP]*d->WL(i,j));
                 d->MBZ[IJK] = MIN(d->MBZ[IJK],b);
                 bmin = MIN(bmin,b);
-                blocked_.push_back({i,j,k,2,e.tc,{e.w0,e.w1,e.w2}});
+                blocked_.push_back({i,j,k,2,e.tc,{e.w0,e.w1,e.w2},sideN_[qf]<0 ? 1.0 : -1.0});
                 
                 if(sharp)
                 {
@@ -379,18 +429,26 @@ void coral_membrane::link_mobility(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         // cells next to a blocked link: face corrections, Rhie-Chow continuity flux (nhflow_membrane_beta.h)
         d->MBETA[IJK] = MIN(d->MBETA[IJK],bmin);
     }
+    
+    // the wall velocities the loads are the partners of
+    if(wp_.work)
+    {
+        sharp_weights(p,d,pgc);
+        sharp_walls(p,xdot_);
+    }
 }
 
-void coral_membrane::link_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
+void coral_thin_wall::link_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
                               const function<void(int,const double*,const Eigen::Vector3d&)> &add)
 {
     // sharp mode: total pressure jump across the blocked links, no layer forcing
-    if(prm.link==2 && tb_!=nullptr)
+    if(wp_.link==2 && tb_!=nullptr)
     {
         for(const auto &b : blocked_)
         {
             Eigen::Vector3d f = Eigen::Vector3d::Zero();
-            f(b.dir) = tb_->link_force(p,d,b.dir,b.i,b.j,b.k);
+            // (iterated coupling: the force in the power balance of the projection, whose loads on the nodes are sharp_loads)
+            f(b.dir) = wp_.work ? tb_->link_work(p,d,b.dir,b.i,b.j,b.k) : tb_->link_force(p,d,b.dir,b.i,b.j,b.k);
             add(b.t,b.w,f);
         }
         return;

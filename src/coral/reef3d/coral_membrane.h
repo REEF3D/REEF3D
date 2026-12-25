@@ -44,7 +44,7 @@ Architect: Hans Bihs
 //    nhflow_pjm(_corr), nhflow_membrane_beta.h): in the matrix per face, in the collocated correction
 //    as the distance-weighted mean of the two compact face gradients with their face mobilities.
 //    A 520 2 (incremental): the old pressure gradient of the predictor is taken out before the forcing
-//    and put back through the same operator (net_interface::membrane_pgrad), so P^n and the increment
+//    and put back through the same operator (coral_membranes::pgrad), so P^n and the increment
 //    act like one full pressure. Optional further projection passes per stage (projections n).
 //
 // 3. Free surface. At faces next to the membrane or below the bag floor the continuity flux uses the
@@ -77,7 +77,7 @@ Architect: Hans Bihs
 //    isotropic, so the layer fluid can not be moved along the membrane by pressure.
 //
 //    Mobility sharp: the load is the pressure jump across the blocked links alone, without the damper of a porous
-//    layer. The staggered step integrates the fabric with an added mass m_a per area (membrane.dat 'addedmass',
+//    layer. 'coupling staggered': the staggered step integrates the fabric with an added mass m_a per area (membrane.dat 'addedmass',
 //    default 2 rho (L + H)): (m + m_a) v^{n+1} = m v^n + m_a v_f + dt F, stable for m_a above the added mass of the
 //    water (without it the light fabric oscillates with a growth factor m_f/m per step); the extra inertia slows the
 //    dynamics, not the equilibrium. A weak bending stiffness (hinges, 'bending') and a smoothed geometry for the fluid
@@ -90,6 +90,8 @@ Architect: Hans Bihs
 //    and drops out at convergence; IQN-ILS accelerates the fixed point (coral_iqn_ils.h). No artificial inertia.
 //    Defaults: membrane mesh 1.5 delta (shorter structural modes are not seen by the layer and stall the iteration),
 //    Robin matrix x16 with the tolerances / 16.
+//    Mobility sharp: the wall velocities of the blocked links are the unknowns' image, the loads its exact transpose, no
+//    added mass (coral_thin_wall_work.cpp): about 2 projections per stage, 1.4 times the staggered scheme.
 //
 // 8. Current. In a steady current at low Froude number use the HLLC flux (A 511 2): HLL dissipates the shear at the
 //    edge of the frozen membrane layer with the gravity wave speed, and the thick, friction-like wake gave drag
@@ -98,7 +100,7 @@ Architect: Hans Bihs
 //    a lower resistance (1e3) and compression 0.001 (the iterated coupling does not converge for wrinkling fabric).
 //    Shapes: box, cylinder, cylcone (cylinder on a cone; the cone is the floor, sloped floor in the static pressure).
 
-#include"increment.h"
+#include"coral/reef3d/coral_thin_wall.h"
 #include"vtp3D.h"
 #include<vector>
 #include<array>
@@ -163,13 +165,13 @@ struct coral_membrane_param
     // fluid-structure coupling of a flexible membrane
     int coupling=-1;                        // 0 staggered (once per step, implicit porous damper), 1 iterated per stage,
                                             // -1 not given: iterated for a flexible membrane
-    double crtol=1.0e-3;                    // iterated: relative tolerance of the node velocities
-    double catol=1.0e-5;                    //           absolute tolerance [m/s] (rms)
+    double crtol=-1.0;                      // iterated: relative tolerance of the node velocities
+    double catol=-1.0;                      //           absolute tolerance [m/s] (rms), sharp: [Pa]
     int citer=50;                           //           maximum iterations per stage
     int creuse=8;                           //           IQN-ILS: converged stages kept for the next ones
     double crelax=0.5;                      //           relaxation of the first iteration without history
     int clog=0;                             //           1: residual of every iteration on screen
-    double crobin=16.0;                     //           scale of the Robin matrix (local layer response)
+    double crobin=-1.0;                     //           scale of the Robin matrix (local layer response)
     int ccols=100;                          //           IQN-ILS: maximum number of columns
     double cfilt=1.0e-2;                    //           IQN-ILS: QR filter (drop columns nearly dependent on newer ones)
     int cqn=0;                              //           quasi-Newton: 0 IQN-ILS, 1 IQN-IMVJ
@@ -184,7 +186,7 @@ struct coral_membrane_param
     vector<array<double,5> > moor;          // mooring springs: anchor x y z, stiffness [N/m], pretension [N]
 };
 
-class coral_membrane final : public increment, private vtp3D
+class coral_membrane final : public coral_thin_wall, private vtp3D
 {
 public:
     coral_membrane(int, const coral_membrane_param&);
@@ -222,7 +224,6 @@ private:
     // geometry
     void mesh(lexer*);
     void merge_nodes();
-    void update_geometry();
     void add_panel(const Eigen::Vector3d&, const Eigen::Vector3d&, const Eigen::Vector3d&, int, int, const Eigen::Vector3d&, int);
     void add_cylinder_wall(int, int, double);
     void add_disk(int, int, double, double);
@@ -230,14 +231,7 @@ private:
     bool inside_footprint(double, double, double) const;
     bool outside_footprint(double, double, double) const;
 
-    // cell map
-    void build_map(lexer*, fdm_nhf*, ghostcell*);
-    static Eigen::Vector3d closest_point(const Eigen::Vector3d&, const Eigen::Vector3d&, const Eigen::Vector3d&,
-                                         const Eigen::Vector3d&, double&, double&, double&);
-    Eigen::Vector3d membrane_vel(int, double, double, double) const;
-    Eigen::Vector3d membrane_vel(const vector<Eigen::Vector3d>&, int, const double*) const;
     void compute_loads(lexer*, fdm_nhf*, ghostcell*, slice&);
-    double indicator(double) const;
     double dindicator(double) const;
     double smoothstep(double) const;
     double footprint_distance(double, double, double&, double&) const;
@@ -295,63 +289,14 @@ private:
     coral_membrane_param prm;
 
     // triangulation
-    vector<Eigen::Vector3d> x_, xdot_;
-    vector<array<int,3> > tri_;
-    vector<Eigen::Vector3d> tn_, tc_;       // outward unit normal, centroid
-    vector<Eigen::Vector3d> tn0_;           // outward unit normal of the undeformed mesh (orientation classes)
-    vector<double> ta_;                     // area
     vector<int> ttag_;                      // 0: wall, 1: floor
     double Afloor;
 
     // smeared layer
-    double delta, Kn, Kt;
-    double rmap_=-1.0;                      // radius of the cell map (delta; link mode: at least the longest link)
-
-    struct cellentry
-    {
-        int i,j,k;
-        int ns;             // distinct surface orientations within delta (up to 3)
-        int t[3];           // closest triangle of each orientation
-        double dd[3], H[3];
-        double bw[3][3];    // barycentric weights of the closest point on t[r]
-        double Hmax;
-        int tc;             // closest triangle overall
-        double dc, Hc;
-        double w0,w1,w2;    // barycentric weights of the closest point on tc
-    };
-    vector<cellentry> cells_;
-    vector<int> slot_;
-    vector<double> xc_, yc_;                // local cell centres for the bounding box search
-
-    // link mode (coral_membrane_link.cpp): cell centres and nodes on either side of the membrane, link mobilities,
-    // loads from the forcing impulse and the pressure difference across the blocked links
-    void link_ini(lexer*);
-    void pseudonormals();
-    int side_of(const Eigen::Vector3d&, int, double, double, double) const;
-    int side_near(const Eigen::Vector3d&, const cellentry&) const;
-    void link_mobility(lexer*, fdm_nhf*, ghostcell*, double);
-    void link_loads(lexer*, fdm_nhf*, ghostcell*, slice&, const function<void(int,const double*,const Eigen::Vector3d&)>&);
-    double *sideC_=nullptr;                 // side of the cell centres in the layer: +1 outside, -1 inside, 0 not set
-    vector<signed char> sideN_;             // side of the nodes (FIJK) in the layer
-    vector<int> sideCq_, sideNq_;           // indices set in this stage
-    vector<Eigen::Vector3d> vpn_, epn_;     // angle-weighted vertex and edge pseudo normals
-    vector<array<int,2> > etri_;            // triangles of each edge (-1: boundary edge)
-    vector<Eigen::Vector3d> fimp_;          // per layer cell: force of the forcing on the membrane in this stage [N]
-    double sdist_of(const Eigen::Vector3d&, int, double, double, double) const;
-    double sdist_near(const Eigen::Vector3d&, const cellentry&) const;
-    vector<signed char> hC_, hN_;           // moving sharp membrane: sides of the last stage (hysteresis)
-    vector<int> hCq_, hNq_;
-    double hyst_=0.0;                       // hysteresis distance of a side change [m]
-    struct blockedlink {int i,j,k,dir,t; double w[3];};
-    vector<blockedlink> blocked_;           // links crossing the membrane in this stage
-public:
-    nhflow_thinbody *tb_=nullptr;           // sharp mode: thin-body service (blocked links, wall fluxes)
-private:
-
+    double Kn, Kt;
 
     // loads
     vector<double> tf_;                     // 3 per triangle, reaction on the membrane [N]
-    vector<double> nf_;                     // 3 per node, reaction on the membrane [N]
     double Fx,Fy,Fz,Fzfloor,Qleak,urelmax;
     double dh, etaref;                      // eta_in - eta_out and eta_out used for the static floor pressure
     vector<double> etab_;                   // averaged free surface (floorpressure 3)
@@ -365,28 +310,18 @@ private:
     vector<double> zf_, zfx_, zfy_;         // floor height per column and its slope
 
     // structure
-    vector<Eigen::Vector3d> x0_;            // initial node positions
     vector<Eigen::Vector3d> vs_;            // structural node velocity
     vector<Eigen::Vector3d> xan_;           // attached node positions at the start of the step
     vector<Eigen::Vector3d> rb_;            // node positions in the body frame
     vector<Eigen::Vector3d> nn_;            // node normals
-    vector<array<int,2> > edge_;
     vector<double> L0_, ke_, ce_;
     vector<double> an_, mn_, ws_;           // node area, mass, sinker weight
-    vector<char> att_;                      // attached to the floating body (or fixed)
     vector<int> grp_;                       // representative node of the group (2D: the node pairs across the slice)
     vector<vector<int> > gm_;               // groups of free nodes, moving together
-    vector<array<int,3> > tedge_;           // edges of each triangle
     vector<int> flo_;                       // floor nodes
-    vector<char> cornerE_, cornerN_;        // edges between panels of different orientation (floor edge, box corners), their nodes
     vector<array<int,4> > hinge_;           // bending: edge nodes 0, 1 and the opposite vertices 2, 3 of the two triangles
     vector<array<double,4> > hK_;           // bending: cotangent weights of the hinge (Bergou et al. 2006)
     vector<double> hc_;                     // bending: EI 3/(A_1 + A_2)
-    vector<vector<int> > nbr_;              // node neighbours (edges)
-    vector<Eigen::Vector3d> xst_, vst_;     // structure positions and velocities while x_, xdot_ hold the smoothed geometry
-    bool fluidgeo_=false;                   //   of the fluid (mobility sharp, flexible)
-    void smooth_geometry();
-    void restore_geometry();
     int nsub_=0;
     double Tmax_=0.0, vmax_=0.0;
 
@@ -412,8 +347,8 @@ private:
     vector<Eigen::Vector3d> xk_, vsk_;      // structure after the last converged stage
     vector<Eigen::Vector3d> xbase_, vbase_; // base state of the current stage, (1-alpha) n + alpha k
     vector<Eigen::Vector3d> xdotf_;         // node velocities of the forcing of this stage
+    Eigen::VectorXd xst0_;                  // mobility sharp: the velocities at the start of the iterations of the stage
     vector<Eigen::Vector3d> xr_, vr_;       // structure result of the current iteration
-    vector<Eigen::Matrix3d> Cr_;            // Robin matrix per node: local response of the layer fluid
     class coral_iqn_ils *pqn_=nullptr;
     bool pending_=false;                    // converged stage result waiting for reaction_nhflow
     int citstep_=0, citmax_=0, cwarn_=0;

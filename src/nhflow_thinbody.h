@@ -116,6 +116,9 @@ public:
     void begin(lexer*);
     void finish(lexer*, fdm_nhf*, ghostcell*);
     
+    // new wall velocities ux, uy, uz on the same blocked links (iterated coupling within a stage)
+    void refresh(lexer*, ghostcell*);
+    
     double *sideC;              // side of the cell centre, written by the clients
     const double *solidC = nullptr; // cut faces (X 15 10, nhflow_hullbody): 1 for a cell with no open face (no water, it
                                 // moves with the body)
@@ -200,6 +203,8 @@ public:
     //   head        the free surface of the column where its top is open, the outer level eta_L where the body
     //               covers it, weighted with the open fraction of the top (head())
     bool cutmode = false;
+    bool linear = false;                    // cut_forcing: the normal velocity of the cells at a wall linear between the wall and
+                                            //   the next cell (walls of slack fabric, coral_thin_wall)
     double *axl=nullptr,*axh=nullptr,*ayl=nullptr,*ayh=nullptr,*azc=nullptr,*azn=nullptr;
     void enable_cut(lexer*);
     // after the pressure solve: the nodes with (almost) no water get the pressure of their neighbours with water
@@ -289,6 +294,9 @@ public:
     
     // loads: force on the body [N] of the blocked link dir (0 x, 1 y, 2 vertical) of cell (i,j,k), in +dir
     double link_force(lexer*, fdm_nhf*, int, int, int, int);
+    // the same as the partner of the wall velocity in the power of the discrete projection (iterated coupling of flexible bodies)
+    double link_work(lexer*, fdm_nhf*, int, int, int, int);
+    double link_area(lexer*, fdm_nhf*, int, int, int, int);     // of its face [m2]
     
     // hydrostatic head of a cell: eta, below a closed floor eta_L
     double head(lexer*, fdm_nhf*, int, int, int);
@@ -319,6 +327,9 @@ public:
     double inner_volume_local(lexer*, fdm_nhf*, const std::function<bool(double,double)>&);
     
     // water volume on the inner side of the body (region of the free surface of the column and lower cells), all ranks
+    // the free surface of the column lies inside the body; the cell lies below a floor or lean of it (the other region)
+    bool inside_column(int i, int j) {return rt(i,j)>0.5;}
+    bool below(lexer *p, int i, int j, int k) const {return low[(i-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + k-p->kmin]>0.5;}
     double inner_volume(lexer*, fdm_nhf*);
     
 private:
@@ -332,6 +343,7 @@ private:
     int ncell;
     
     double *low;                // 1: lower cell (below a closed floor)
+    void floor_velocity(lexer*);
     double *pw;                 // weight of node k in the cell pressure (pcell), 0.5 away from the body
     double *side0;              // sideC of the previous stage
     double *tu,*tv;             // scratch: limited velocities of the cells next to blocked faces
@@ -340,6 +352,7 @@ private:
     slice4 fp;                  // 1: column with lower cells (footprint of a closed floor)
     slice4 cbx,cby;             // 1: column with a blocked link to its +x / +y neighbour
     slice4 phi,rL,Hx,Hy;        // rigid lid below closed floors: potential, lower outflow, open lower layer depth
+    slice4 lfree;               // lid potential: 1 in groups of columns without an open face to the outside
     slice4 cr,cd,cq;            // conjugate gradients of the lid potential: residual, direction, operator x direction
     slice4 rt;                  // region of the column's free surface: 1 inside the body, 0 outside (top_region)
     slice4 wf;                  // vertical wall velocity of the floor above the lower cells of a footprint column

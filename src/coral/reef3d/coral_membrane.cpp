@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"slice.h"
 #include"coral/reef3d/coral_iqn_ils.h"
+#include"nhflow_thinbody.h"
 #include<mpi.h>
 #include<sys/stat.h>
 #include<fstream>
@@ -35,7 +36,7 @@ Architect: Hans Bihs
 #include<cmath>
 
 coral_membrane::coral_membrane(int num, const coral_membrane_param &mp) : nMem(num), prm(mp), Afloor(0.0),
-                           delta(0.0), Kn(0.0), Kt(0.0), Fx(0.0), Fy(0.0), Fz(0.0), Fzfloor(0.0), Qleak(0.0), urelmax(0.0), dh(0.0), etaref(0.0),
+                           Kn(0.0), Kt(0.0), Fx(0.0), Fy(0.0), Fz(0.0), Fzfloor(0.0), Qleak(0.0), urelmax(0.0), dh(0.0), etaref(0.0),
                            printtime(0.0), printcount(0), outdir("./REEF3D_NHFLOW_Membrane"), vtpdir("./REEF3D_NHFLOW_Membrane_VTP")
 {
 }
@@ -62,10 +63,10 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
     
     // default coupling of a flexible membrane: iterated. The staggered scheme gives the fabric an extra inertia
-    // ~ rho R_n dt per area, so its dynamics depend on the time step; it stays available as 'coupling staggered'
-    // (mobility sharp: staggered, see below)
+    // ~ rho R_n dt per area, so its dynamics depend on the time step (mobility sharp: the added mass addedmass); it stays
+    // available as 'coupling staggered'
     if(prm.coupling<0)
-    prm.coupling = (prm.structure==2 && prm.link!=2) ? 1 : 0;
+    prm.coupling = prm.structure==2 && prm.link!=1 ? 1 : 0;
     
     if(prm.coupling==1 && prm.structure!=2 && p->mpirank==0)
     cout<<"Membrane "<<nMem<<": coupling iterated applies to flexible membranes only, ignored"<<endl;
@@ -82,12 +83,22 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(prm.Rt<0.0)
     prm.Rt = (moving() && prm.link==0) ? prm.Rn : 0.0;
     
-    if(prm.link>=1 && iterated())
+    if(prm.link==1 && iterated())
     {
         if(p->mpirank==0)
-        cout<<"\n!!! X 330 membrane "<<nMem<<": mobility link/sharp with coupling iterated is not implemented, use coupling staggered !!!\n"<<endl;
+        cout<<"\n!!! X 330 membrane "<<nMem<<": mobility link with coupling iterated is not implemented, use coupling staggered !!!\n"<<endl;
         MPI_Abort(pgc->mpi_comm,1);
     }
+    
+    // defaults of the iterated coupling
+    if(prm.crobin<0.0)
+    prm.crobin = prm.link==2 ? 0.5 : 16.0;
+    
+    if(prm.crtol<0.0)
+    prm.crtol = prm.link==2 ? 5.0e-2 : 1.0e-3;
+    
+    if(prm.catol<0.0)
+    prm.catol = prm.link==2 ? 1.0e-2 : 1.0e-5;
     
     // sharp mode: the blocked links carry the membrane alone (no layer forcing), leakage (dp/rho)/R_n
     if(prm.link==2)
@@ -118,7 +129,11 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(prm.smooth<0)
             prm.smooth = 2;
             
-            if(p->mpirank==0)
+            if(p->mpirank==0 && iterated())
+            cout<<"Membrane "<<nMem<<": mobility sharp, flexible: iterated coupling (Robin matrix "<<prm.crobin*prm.ma<<" kg/m^2 / dt)"
+                <<", geometry of the fluid smoothed with "<<prm.smooth<<" passes"<<endl;
+            
+            if(p->mpirank==0 && !iterated())
             cout<<"Membrane "<<nMem<<": mobility sharp, flexible: staggered coupling with an added mass of "<<prm.ma<<" kg/m^2"
                 <<", geometry of the fluid smoothed with "<<prm.smooth<<" passes"<<endl;
         }
@@ -155,27 +170,8 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // default layer half width: 1.5 times the largest cell size in any direction,
     // so that the layer is at least ~3 cells thick across walls (dx) and floor (sigma layers)
-    double dmax=0.0, hmin=1.0e20;
-
-    for(i=0; i<p->knox; ++i)
-    {
-        dmax = MAX(dmax, p->DXN[IP]);
-        hmin = MIN(hmin, p->DXN[IP]);
-    }
-
-    if(p->j_dir==1)
-    for(j=0; j<p->knoy; ++j)
-    {
-        dmax = MAX(dmax, p->DYN[JP]);
-        hmin = MIN(hmin, p->DYN[JP]);
-    }
-
-    LOOP
-    if(p->wet[IJ]==1)
-    dmax = MAX(dmax, p->DZN[KP]*d->WL(i,j));
-
-    dmax = pgc->globalmax(dmax);
-    hmin = pgc->globalmin(hmin);
+    double dmax, hmin, hhmax;
+    cell_sizes(p,d,pgc,dmax,hmin,hhmax);
 
     delta = prm.delta>0.0 ? prm.delta : 1.5*dmax;
 
@@ -184,16 +180,8 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // strong coupling: elements as large as the coupling layer (1.5 delta); shorter structural modes are not seen by the
     // smeared layer, are nearly free and make the coupled fixed point slow to converge (3D: 7 instead of > 100 iterations)
     // mobility sharp, moving: the largest horizontal cell size (the loads come from the links between cell centres)
-    double hhmax=0.0;
-    for(i=0; i<p->knox; ++i)
-    hhmax = MAX(hhmax, p->DXN[IP]);
-    if(p->j_dir==1)
-    for(j=0; j<p->knoy; ++j)
-    hhmax = MAX(hhmax, p->DYN[JP]);
-    hhmax = pgc->globalmax(hhmax);
-    
     if(prm.h<=0.0)
-    prm.h = iterated() ? 1.5*delta : (moving() ? (prm.link==2 ? hhmax : dmax) : hmin);
+    prm.h = (iterated() && prm.link!=2) ? 1.5*delta : (moving() ? (prm.link==2 ? hhmax : dmax) : hmin);
     
     // hysteresis of the sides of a moving sharp membrane
     hyst_ = 0.02*hmin;
@@ -220,21 +208,17 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         prm.fill = 0.0;
     }
     
+    wp_ = {prm.link, prm.Rn, prm.smooth, moving(), iterated(), prm.h, prm.crobin*prm.ma};
+    
+    if(prm.structure!=2)
+    wp_.smooth = 0;
+    
     ini_structure(p,pgc);
     
     if(prm.link>=1)
     link_ini(p);
 
-    // cell map storage
-    slot_.assign(p->imax*p->jmax*(p->kmax+2),-1);
-
-    xc_.resize(p->knox);
-    for(i=0; i<p->knox; ++i)
-    xc_[i] = p->XP[IP];
-
-    yc_.resize(p->knoy);
-    for(j=0; j<p->knoy; ++j)
-    yc_[j] = p->YP[JP];
+    cell_centres(p);
 
     tf_.assign(3*tri_.size(),0.0);
     nf_.assign(3*x_.size(),0.0);
@@ -287,7 +271,8 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         ts<<"# time  eta_in  eta_out  dh  Q_leak[m3/s]  Fx  Fy  Fz  Fz_floor  Fz_floor_hydrostatic(-rho g dh A)  max|u_n,rel|_layer  max|U|  water_volume"
             <<"  Fx_body  Fy_body  Fz_body  floor_z_mean  floor_z_min  max|u_node|  max_tension[N/m]"
             <<(iterated() ? "  coupling_iterations  coupling_residual" : "")
-            <<(prm.link==2 ? "  water_volume_inside" : "");
+            <<(prm.link==2 ? "  water_volume_inside" : "")
+            <<(prm.link==2 && iterated() ? "  Fx_grid  Fy_grid  Fz_grid" : "");
         
         if(collar())
         {
@@ -537,28 +522,6 @@ void coral_membrane::merge_nodes()
     t[q] = newid[t[q]];
 }
 
-void coral_membrane::update_geometry()
-{
-    // normals, centroids and areas of the (moved) triangles; the vertex order keeps the outward orientation
-    for(size_t t=0; t<tri_.size(); ++t)
-    {
-        const Eigen::Vector3d &a = x_[tri_[t][0]];
-        const Eigen::Vector3d &b = x_[tri_[t][1]];
-        const Eigen::Vector3d &c = x_[tri_[t][2]];
-        
-        Eigen::Vector3d n = (b-a).cross(c-a);
-        const double A2 = n.norm();
-        
-        if(A2>1.0e-20)
-        {
-        tn_[t] = n/A2;
-        ta_[t] = 0.5*A2;
-        }
-        
-        tc_[t] = (a+b+c)/3.0;
-    }
-}
-
 bool coral_membrane::inside_footprint(double xp, double yp, double margin) const
 {
     xp -= offx_;
@@ -609,12 +572,26 @@ void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     return;
     
     double A=0.0, gx, gy;
+    bool all=false;         // mobility sharp, a bag of a few cells: all columns with their free surface inside
     
-    SLICELOOP4
-    if(p->wet[IJ]==1 && footprint_distance(p->XP[IP],p->YP[JP],gx,gy)>2.0*delta)
-    A += p->DXN[IP]*p->DYN[JP];
+    auto interior = [&](int i, int j)
+    {
+        return all ? tb_->inside_column(i,j) : footprint_distance(p->XP[IP],p->YP[JP],gx,gy)>2.0*delta;
+    };
     
-    A = pgc->globalsum(A);
+    for(int pass=0; pass<2 && A<=0.0; ++pass)
+    {
+        all = pass==1;
+        
+        if(all && (prm.link!=2 || tb_==nullptr))
+        break;
+        
+        SLICELOOP4
+        if(p->wet[IJ]==1 && interior(i,j))
+        A += p->DXN[IP]*p->DYN[JP];
+        
+        A = pgc->globalsum(A);
+    }
     
     if(A<=0.0)
     return;
@@ -623,7 +600,7 @@ void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double de = dV/A;
     
     SLICELOOP4
-    if(p->wet[IJ]==1 && footprint_distance(p->XP[IP],p->YP[JP],gx,gy)>2.0*delta)
+    if(p->wet[IJ]==1 && interior(i,j))
     {
         const double WLo = d->WL(i,j);
         const double f = (WLo - de)/WLo;
@@ -689,82 +666,6 @@ void coral_membrane::fill_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // cell map: cells within delta of the triangulation
 // ---------------------------------------------------------------------------------------------
 
-Eigen::Vector3d coral_membrane::closest_point(const Eigen::Vector3d &P, const Eigen::Vector3d &a, const Eigen::Vector3d &b,
-                                            const Eigen::Vector3d &c, double &u, double &v, double &w)
-{
-    // closest point on triangle abc to P, barycentric weights (u,v,w) for (a,b,c); Ericson, RTCD 5.1.5
-    const Eigen::Vector3d ab = b-a, ac = c-a, ap = P-a;
-    const double d1 = ab.dot(ap), d2 = ac.dot(ap);
-    if(d1<=0.0 && d2<=0.0) {u=1.0; v=0.0; w=0.0; return a;}
-
-    const Eigen::Vector3d bp = P-b;
-    const double d3 = ab.dot(bp), d4 = ac.dot(bp);
-    if(d3>=0.0 && d4<=d3) {u=0.0; v=1.0; w=0.0; return b;}
-
-    const double vc = d1*d4 - d3*d2;
-    if(vc<=0.0 && d1>=0.0 && d3<=0.0)
-    {
-        const double t = d1/(d1-d3);
-        u=1.0-t; v=t; w=0.0;
-        return a + t*ab;
-    }
-
-    const Eigen::Vector3d cp = P-c;
-    const double d5 = ab.dot(cp), d6 = ac.dot(cp);
-    if(d6>=0.0 && d5<=d6) {u=0.0; v=0.0; w=1.0; return c;}
-
-    const double vb = d5*d2 - d1*d6;
-    if(vb<=0.0 && d2>=0.0 && d6<=0.0)
-    {
-        const double t = d2/(d2-d6);
-        u=1.0-t; v=0.0; w=t;
-        return a + t*ac;
-    }
-
-    const double va = d3*d6 - d5*d4;
-    if(va<=0.0 && (d4-d3)>=0.0 && (d5-d6)>=0.0)
-    {
-        const double t = (d4-d3)/((d4-d3)+(d5-d6));
-        u=0.0; v=1.0-t; w=t;
-        return b + t*(c-b);
-    }
-
-    const double denom = 1.0/(va+vb+vc);
-    v = vb*denom;
-    w = vc*denom;
-    u = 1.0-v-w;
-    return a + ab*v + ac*w;
-}
-
-double coral_membrane::indicator(double dist) const
-{
-    // plateau of full resistance for dist < delta/2, cosine taper to zero at dist = delta.
-    // With a uniform resistance across most of the layer the pressure (and free surface) drop over
-    // the membrane is a linear ramp over the layer, which the wide collocated gradients of the
-    // pressure correction and the compact hydrostatic gradient see alike. A peaked indicator
-    // concentrates the jump in one cell, where the two gradients disagree and drive a spurious
-    // circulation under the bag floor.
-    const double h = 0.5*delta;
-    
-    if(dist<=h)
-    return 1.0;
-    
-    if(dist>=delta)
-    return 0.0;
-    
-    return 0.5*(1.0 + cos(PI*(dist-h)/h));
-}
-
-Eigen::Vector3d coral_membrane::membrane_vel(int t, double w0, double w1, double w2) const
-{
-    return w0*xdot_[tri_[t][0]] + w1*xdot_[tri_[t][1]] + w2*xdot_[tri_[t][2]];
-}
-
-Eigen::Vector3d coral_membrane::membrane_vel(const vector<Eigen::Vector3d> &v, int t, const double *w) const
-{
-    return w[0]*v[tri_[t][0]] + w[1]*v[tri_[t][1]] + w[2]*v[tri_[t][2]];
-}
-
 void coral_membrane::layer_matrix(const cellentry &e, const vector<Eigen::Vector3d> &v, Eigen::Matrix3d &A, Eigen::Vector3d &b) const
 {
     // resistance of a layer cell, f = -(A u - b): each surface orientation with the velocity of its own closest
@@ -784,193 +685,6 @@ void coral_membrane::layer_matrix(const cellentry &e, const vector<Eigen::Vector
         
         A += Pr;
         b += Pr*membrane_vel(v,e.t[r],e.bw[r]);
-    }
-}
-
-void coral_membrane::build_map(lexer *p, fdm_nhf *d, ghostcell *pgc)
-{
-    // The sigma grid moves with the free surface, so the map is rebuilt in every stage.
-    // Cost ~ (triangles) x (cells in the delta-expanded bounding box of a triangle).
-    cells_.clear();
-
-    const double rm = rmap_>0.0 ? rmap_ : delta;
-    const double xs = p->XN[0+marge]-rm;
-    const double xe = p->XN[p->knox+marge]+rm;
-    const double ys = p->YN[0+marge]-rm;
-    const double ye = p->YN[p->knoy+marge]+rm;
-
-    // normals closer than this are treated as the same surface
-    const double samenormal = 0.9;
-
-    double u,v,w;
-
-    for(size_t t=0; t<tri_.size(); ++t)
-    {
-        const Eigen::Vector3d &a = x_[tri_[t][0]];
-        const Eigen::Vector3d &b = x_[tri_[t][1]];
-        const Eigen::Vector3d &c = x_[tri_[t][2]];
-
-        const double bxmin = min(a(0),min(b(0),c(0)))-rm;
-        const double bxmax = max(a(0),max(b(0),c(0)))+rm;
-        const double bymin = min(a(1),min(b(1),c(1)))-rm;
-        const double bymax = max(a(1),max(b(1),c(1)))+rm;
-        const double bzmin = min(a(2),min(b(2),c(2)))-rm;
-        const double bzmax = max(a(2),max(b(2),c(2)))+rm;
-
-        if(bxmax<xs || bxmin>xe)
-        continue;
-
-        if(p->j_dir==1 && (bymax<ys || bymin>ye))
-        continue;
-
-        const int ia = lower_bound(xc_.begin(),xc_.end(),bxmin) - xc_.begin();
-        const int ib = int(upper_bound(xc_.begin(),xc_.end(),bxmax) - xc_.begin()) - 1;
-
-        int ja=0, jb=0;
-        if(p->j_dir==1)
-        {
-        ja = lower_bound(yc_.begin(),yc_.end(),bymin) - yc_.begin();
-        jb = int(upper_bound(yc_.begin(),yc_.end(),bymax) - yc_.begin()) - 1;
-        }
-
-        for(i=ia; i<=ib; ++i)
-        for(j=ja; j<=jb; ++j)
-        {
-            if(p->wet[IJ]==0)
-            continue;
-
-            for(k=0; k<p->knoz; ++k)
-            {
-                if(p->flag4[IJK]<=0)
-                continue;
-
-                // inside a floating body (X 10, level set FB < 0): the direct forcing of the body sets the velocity
-                // there and the part of the membrane inside the body (the edge clamped in the collar) is carried by
-                // it. A membrane resistance in these cells acts against the body forcing: the projected velocity
-                // differs from the body velocity before the reforcing, the layer turns that into a load K (u - u_m)
-                // on the attached nodes, which goes to the body (3D ring collar: diverged in the first steps)
-                if(p->X10>0 && d->FB[IJK]<0.0)
-                continue;
-
-                const double zp = p->ZSP[IJK];
-
-                if(zp<bzmin || zp>bzmax)
-                continue;
-
-                const Eigen::Vector3d P(p->XP[IP], p->YP[JP], zp);
-                const Eigen::Vector3d C = closest_point(P,a,b,c,u,v,w);
-                const double dist = (P-C).norm();
-
-                if(dist>=rm)
-                continue;
-                
-                // moving membrane, beyond a corner edge (the cell projects outside the triangle across an edge
-                // to a panel of different orientation): the panel ends there. The layers of the two panels meet
-                // on the inner side of the corner and seal it; on the outer side the water has to pass freely
-                // below the edge of a moving floor, the rounded outer layer would have to be dragged along.
-                // A fixed membrane keeps the rounded corner (it steadies the wall columns below the floor edge).
-                if(moving() && !cornerE_.empty() && prm.link==0)
-                {
-                    const Eigen::Vector3d dP = P-C;
-                    const Eigen::Vector3d dtan = dP - dP.dot(tn_[t])*tn_[t];
-                    
-                    if(dtan.norm()>1.0e-6*delta)
-                    {
-                        const double eps = 1.0e-9;
-                        int q=-1, vtx=-1;
-                        
-                        if(u<eps && v<eps)      vtx = tri_[t][2];
-                        else if(v<eps && w<eps) vtx = tri_[t][0];
-                        else if(u<eps && w<eps) vtx = tri_[t][1];
-                        else if(w<eps)          q = 0;
-                        else if(u<eps)          q = 1;
-                        else if(v<eps)          q = 2;
-                        
-                        if((vtx>=0 && cornerN_[vtx]) || (q>=0 && cornerE_[tedge_[t][q]]))
-                        continue;
-                    }
-                }
-
-                int &s = slot_[IJK];
-
-                if(s<0)
-                {
-                    s = cells_.size();
-                    cellentry e;
-                    e.i=i; e.j=j; e.k=k;
-                    e.ns=1;
-                    e.t[0]=t; e.dd[0]=dist; e.H[0]=0.0;
-                    e.bw[0][0]=u; e.bw[0][1]=v; e.bw[0][2]=w;
-                    e.tc=t; e.w0=u; e.w1=v; e.w2=w;
-                    e.dc=dist;
-                    cells_.push_back(e);
-                    continue;
-                }
-
-                cellentry &e = cells_[s];
-
-                // closest triangle overall: membrane velocity and tangential resistance
-                if(dist<e.dc)
-                {
-                    e.dc=dist; e.tc=t; e.w0=u; e.w1=v; e.w2=w;
-                }
-
-                // closest triangle of each distinct surface orientation (up to three: walls meeting
-                // the floor at the bottom corners of a box need all three normals)
-                // (orientation of the panel in the undeformed mesh: wrinkles of a flexible membrane must not split
-                // a wall into several orientations, which would switch the resistance of its cells)
-                int q=-1;
-                for(int r=0; r<e.ns; ++r)
-                if(fabs(tn0_[t].dot(tn0_[e.t[r]]))>=samenormal)
-                q=r;
-
-                if(q>=0)
-                {
-                    if(dist<e.dd[q])
-                    {
-                        e.t[q]=t;
-                        e.dd[q]=dist;
-                        e.bw[q][0]=u; e.bw[q][1]=v; e.bw[q][2]=w;
-                    }
-                }
-                else if(e.ns<3)
-                {
-                    e.t[e.ns]=t;
-                    e.dd[e.ns]=dist;
-                    e.bw[e.ns][0]=u; e.bw[e.ns][1]=v; e.bw[e.ns][2]=w;
-                    ++e.ns;
-                }
-                else
-                {
-                    int f=0;
-                    for(int r=1; r<3; ++r)
-                    if(e.dd[r]>e.dd[f])
-                    f=r;
-
-                    if(dist<e.dd[f])
-                    {
-                        e.t[f]=t;
-                        e.dd[f]=dist;
-                        e.bw[f][0]=u; e.bw[f][1]=v; e.bw[f][2]=w;
-                    }
-                }
-            }
-        }
-    }
-
-    for(auto &e : cells_)
-    {
-        i=e.i; j=e.j; k=e.k;
-        slot_[IJK] = -1;
-
-        e.Hmax=0.0;
-        for(int r=0; r<e.ns; ++r)
-        {
-            e.H[r] = indicator(e.dd[r]);
-            e.Hmax = MAX(e.Hmax,e.H[r]);
-        }
-        
-        e.Hc = indicator(e.dc);
     }
 }
 
@@ -1205,6 +919,9 @@ void coral_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
 
     MPI_Allreduce(MPI_IN_PLACE,tf_.data(),(int)tf_.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     MPI_Allreduce(MPI_IN_PLACE,nf_.data(),(int)nf_.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+    
+    if(prm.link==2 && iterated())
+    sharp_loads(p,d,pgc);
 
     Qleak = pgc->globalsum(Q);
     urelmax = pgc->globalmax(urm);
@@ -1219,6 +936,18 @@ void coral_membrane::compute_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
 
         if(ttag_[t]==1)
         Fzfloor += tf_[3*t+2];
+    }
+    
+    // the force the fabric gets; that on the steps of the grid is lf_
+    if(prm.link==2 && iterated())
+    {
+        Fx=Fy=Fz=0.0;
+        for(size_t q=0; q<nf_.size(); q+=3)
+        {
+            Fx += nf_[q];
+            Fy += nf_[q+1];
+            Fz += nf_[q+2];
+        }
     }
 }
 
@@ -1244,73 +973,9 @@ void coral_membrane::kinematics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     update_geometry();
     floor_geometry(p);
-}
-
-void coral_membrane::smooth_geometry()
-{
-    // displacement d = x - x0 and velocity of the free nodes, smooth passes d_i <- (d_i + mean_j d_j)/2 (removes the mode
-    // of wavelength two elements, keeps the rest shape): folds and wrinkles at the scale of a cell would split the sharp
-    // walls into pockets; the structure keeps its own positions (restore_geometry before its step)
-    if(prm.link!=2 || prm.structure!=2 || prm.smooth<=0)
-    return;
     
-    const size_t nn = x_.size();
-    
-    if(nbr_.empty())
-    {
-        nbr_.assign(nn,vector<int>());
-        for(const auto &e : edge_)
-        {
-            nbr_[e[0]].push_back(e[1]);
-            nbr_[e[1]].push_back(e[0]);
-        }
-    }
-    
-    xst_ = x_;
-    vst_ = xdot_;
-    fluidgeo_ = true;
-    
-    vector<Eigen::Vector3d> dx(nn);
-    
-    for(size_t q=0; q<nn; ++q)
-    dx[q] = x_[q] - x0_[q];
-    
-    for(int it=0; it<prm.smooth; ++it)
-    {
-        vector<Eigen::Vector3d> dn = dx, wn = xdot_;
-        
-        for(size_t q=0; q<nn; ++q)
-        if(!att_[q] && !nbr_[q].empty())
-        {
-            Eigen::Vector3d md = Eigen::Vector3d::Zero(), mw = Eigen::Vector3d::Zero();
-            
-            for(int r : nbr_[q])
-            {
-                md += dx[r];
-                mw += xdot_[r];
-            }
-            
-            dn[q] = 0.5*(dx[q] + md/double(nbr_[q].size()));
-            wn[q] = 0.5*(xdot_[q] + mw/double(nbr_[q].size()));
-        }
-        
-        dx = dn;
-        xdot_ = wn;
-    }
-    
-    for(size_t q=0; q<nn; ++q)
-    x_[q] = x0_[q] + dx[q];
-}
-
-void coral_membrane::restore_geometry()
-{
-    if(!fluidgeo_)
-    return;
-    
-    x_ = xst_;
-    xdot_ = vst_;
-    fluidgeo_ = false;
-    update_geometry();
+    if(prm.link==2 && iterated())
+    seen(fluidgeo_ ? vst_ : xdot_);
 }
 
 void coral_membrane::floor_geometry(lexer *p)

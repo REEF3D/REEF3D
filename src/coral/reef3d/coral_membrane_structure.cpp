@@ -81,37 +81,16 @@ void coral_membrane::ini_structure(lexer *p, ghostcell *pgc)
     an_[tri_[t][q]] += ta_[t]/3.0;
     
     // edges, adjacent area, wall/floor adjacency
-    map<pair<int,int>,int> eid;
-    vector<double> eA;
-    vector<array<int,2> > etag;
+    edges();
     
-    edge_.clear();
-    tedge_.assign(tri_.size(),{-1,-1,-1});
+    vector<double> eA(edge_.size(),0.0);
+    vector<array<int,2> > etag(edge_.size(),{0,0});
     
     for(size_t t=0; t<tri_.size(); ++t)
     for(int q=0; q<3; ++q)
     {
-        int a = tri_[t][q], b = tri_[t][(q+1)%3];
-        if(a>b)
-        swap(a,b);
-        
-        auto it = eid.find({a,b});
-        int e;
-        
-        if(it==eid.end())
-        {
-            e = edge_.size();
-            eid[{a,b}] = e;
-            edge_.push_back({a,b});
-            eA.push_back(0.0);
-            etag.push_back({0,0});
-        }
-        else
-        e = it->second;
-        
-        eA[e] += ta_[t];
-        etag[e][ttag_[t]] += 1;
-        tedge_[t][q] = e;
+        eA[tedge_[t][q]] += ta_[t];
+        etag[tedge_[t][q]][ttag_[t]] += 1;
     }
     
     // corner edges: between two triangles of clearly different orientation (floor edge, vertical box corners)
@@ -206,6 +185,9 @@ void coral_membrane::ini_structure(lexer *p, ghostcell *pgc)
             grp_[q] = it->second;
         }
     }
+    
+    if(p->j_dir==0)
+    same_ = grp_;
     
     {
         map<int,int> gi;
@@ -577,6 +559,9 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
     {
         gid[q] = g;
         Mg[g] += mn_[q]*Eigen::Matrix3d::Identity() + h*Cq[q];
+        
+        if(!Ms_.empty())
+        Mg[g] += Ms_[q];
     }
     
     // attached nodes: from xa0 to xa1 over the step
@@ -629,7 +614,12 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
             
             Eigen::Vector3d b = Eigen::Vector3d::Zero();
             for(int q : gm_[g])
-            b += mn_[q]*vs_[q] + h*Fc[q];
+            {
+                b += mn_[q]*vs_[q] + h*Fc[q];
+                
+                if(!Ms_.empty())
+                b += Ms_[q]*vs_[q];
+            }
             
             rhs.segment<3>(3*g) += b;
             
@@ -908,6 +898,9 @@ void coral_membrane::attach_response(lexer *p, double dt, const vector<Eigen::Ma
     {
         gid[q] = g;
         Mg[g] += mn_[q]*Eigen::Matrix3d::Identity() + h*Cq[q];
+        
+        if(!Ms_.empty())
+        Mg[g] += Ms_[q];
     }
     
     typedef Eigen::Triplet<double> Trip;

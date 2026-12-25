@@ -1077,6 +1077,7 @@
           <File Name="coral/reef3d/coral_sixdof_mooring.h"/>
           <File Name="coral/reef3d/coral_sixdof_net.h"/>
           <File Name="coral/reef3d/coral_strips.h"/>
+          <File Name="coral/reef3d/coral_thin_wall.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="App">
           <File Name="coral/app/README.md"/>
@@ -2882,7 +2883,6 @@
           <File Name="coral/reef3d/coral_membrane.cpp"/>
           <File Name="coral/reef3d/coral_membrane_collar.cpp"/>
           <File Name="coral/reef3d/coral_membrane_coupling.cpp"/>
-          <File Name="coral/reef3d/coral_membrane_link.cpp"/>
           <File Name="coral/reef3d/coral_membrane_print.cpp"/>
           <File Name="coral/reef3d/coral_membrane_structure.cpp"/>
           <File Name="coral/reef3d/coral_membranes.cpp"/>
@@ -2898,6 +2898,9 @@
           <File Name="coral/reef3d/coral_rodtree_nhflow.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_pto.cpp"/>
           <File Name="coral/reef3d/coral_strips.cpp"/>
+          <File Name="coral/reef3d/coral_thin_wall.cpp"/>
+          <File Name="coral/reef3d/coral_thin_wall_link.cpp"/>
+          <File Name="coral/reef3d/coral_thin_wall_work.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_mooring.cpp"/>
           <File Name="coral/reef3d/coral_sixdof_net.cpp"/>
           <File Name="coral/reef3d/coral_sheet_fnpf.cpp"/>

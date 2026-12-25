@@ -95,6 +95,9 @@ void coral_membrane::print_timeseries(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(prm.link==2)
         ts<<" "<<vin;
         
+        if(prm.link==2 && iterated())
+        ts<<" "<<lf_(0)<<" "<<lf_(1)<<" "<<lf_(2);
+        
         if(collar())
         {
             Eigen::Vector3d c = Eigen::Vector3d::Zero();

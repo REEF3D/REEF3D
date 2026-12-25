@@ -57,6 +57,13 @@ void coral_membrane::reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double
     if(!iterated())
     return;
 
+    // sharp: the wall velocities of the blocked links; the cut cells follow for all membranes (coral_membranes::reforce)
+    if(prm.link==2)
+    {
+        sharp_walls(p,xdot_);
+        return;
+    }
+
     const double a = alpha*p->dt;
     const Eigen::Matrix3d I = Eigen::Matrix3d::Identity();
 
@@ -109,12 +116,20 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     compute_loads(p,d,pgc,WL);
 
     // structure: backward Euler of the stage from the base state, attached nodes to their current position
+    // (sharp: x_, xdot_ hold what the fluid sees, the smoothed geometry and velocity)
+    const bool sharp = prm.link==2;
     const vector<Eigen::Vector3d> xg = x_, vg = vs_;
+    vector<Eigen::Vector3d> xe = xg;
+    
+    if(sharp)
+    for(size_t q=0; q<nn; ++q)
+    if(att_[q])
+    xe[q] = attached_position(q);
 
     x_ = xbase_;
     vs_ = vbase_;
 
-    structure_solve(p,h,1,Cr_,xdot_,xbase_,xg,true);
+    structure_solve(p,h,1,Cr_,sharp ? vit_ : xdot_,xbase_,xe,true);
 
     xr_ = x_;
     vr_ = vs_;
@@ -123,15 +138,36 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
 
     // fixed point on the free node velocities
     Eigen::VectorXd xin, xout;
+    if(sharp)
+    {
+        // the velocities the water sees, P v (coral_thin_wall_work.cpp); the residual against their change in the stage
+        vector<Eigen::Vector3d> a(nn), b(nn);
+        for(size_t q=0; q<nn; ++q)
+        {
+            a[q] = vit_[q];
+            b[q] = P_[q]*vr_[q];
+        }
+        group_vector(a,xin,p->j_dir==0);
+        group_vector(b,xout,p->j_dir==0);
+        
+        if(it==0)
+        xst0_ = xin;
+    }
+    else
+    {
     group_vector(xdot_,xin,p->j_dir==0);
     group_vector(vr_,xout,p->j_dir==0);
+    }
 
     const double rn = (xout - xin).norm();
-    const double on = xout.norm();
+    const double on = sharp ? (xout - xst0_).norm() : xout.norm();
     const double sn = sqrt(double(MAX(1,(int)xin.size())));
     // the unconverged Robin term C (v~ - v) acts on the structure as a spurious force; with the Robin matrix scaled
     // by f the velocity tolerance is scaled by 1/f, so that this force error does not depend on f
-    const double rtol = prm.crtol/prm.crobin, atol = prm.catol/prm.crobin;
+    // sharp: against the change of the velocities; the absolute tolerance is the pressure this term may leave on the fabric
+    // (a slack bag moves under loads of 1 Pa)
+    const double rtol = sharp ? prm.crtol : prm.crtol/prm.crobin;
+    const double atol = sharp ? prm.catol*h/MAX(prm.crobin*prm.ma,1.0e-20) : prm.catol/prm.crobin;
     bool conv = rn <= rtol*on + atol*sn;
     
     // the structure is replicated on all ranks; agree on the decision, so that rounding differences of the reductions
@@ -180,6 +216,20 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     pqn_->restart();
     
     const Eigen::VectorXd xnext = pqn_->next(xin,xout);
+    
+    if(sharp)
+    {
+        group_scatter(xnext,vit_);
+        
+        
+        vector<Eigen::Vector3d> vs = vit_;
+        smooth(vs,false);
+        
+        for(size_t q=0; q<nn; ++q)
+        if(!att_[q])
+        xdot_[q] = vs[q];
+    }
+    else
     group_scatter(xnext,xdot_);
 
     return false;
@@ -218,6 +268,11 @@ void coral_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alph
         vbase_[q] = (1.0-alpha)*vsn_[q] + alpha*vsk_[q];
     }
 
+    if(prm.link==2)
+    {
+        sharp_robin(p,alpha*p->dt);
+    }
+    else
     robin_matrix(p,pgc,alpha,WL);
     
     // new base geometry, step and Robin matrix: the structure matrix is factorised again in the first iteration
@@ -230,6 +285,7 @@ void coral_membrane::stage_commit(lexer *p)
 {
     // converged structure of the stage: new positions and velocities, geometry, load on the floating body
     pending_ = false;
+    fluidgeo_ = false;
 
     x_ = xr_;
     vs_ = vr_;

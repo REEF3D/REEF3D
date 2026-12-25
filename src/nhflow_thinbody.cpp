@@ -29,7 +29,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<vector>
 
-nhflow_thinbody::nhflow_thinbody(lexer *p, fdm_nhf *d, ghostcell *ppgc) : etaL(p), fp(p), cbx(p), cby(p), phi(p), rL(p), Hx(p), Hy(p), cr(p), cd(p), cq(p), wf(p), cz(p), atop(p), rt(p), first(true), nlowg(0), nlow(0)
+nhflow_thinbody::nhflow_thinbody(lexer *p, fdm_nhf *d, ghostcell *ppgc) : etaL(p), fp(p), cbx(p), cby(p), phi(p), rL(p), Hx(p), Hy(p), lfree(p), cr(p), cd(p), cq(p), wf(p), cz(p), atop(p), rt(p), first(true), nlowg(0), nlow(0)
 {
     pgc = ppgc;
     ncell = p->imax*p->jmax*(p->kmax+2);
@@ -158,30 +158,7 @@ void nhflow_thinbody::finish(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nlow = n;
     nlowg = pgc->globalisum(n);
     
-    // vertical wall velocity of the floor above the lower cells of a column (the vertical node link at the topmost floor
-    // crossing, cell just below or just above it): with the normal wall velocities, the inflow through the cut face of the
-    // column (the blocked side faces of the lower cells carry their own wall fluxes)
-    ILOOP
-    JLOOP
-    {
-        wf(i,j) = 0.0;
-        
-        if(fp(i,j)<0.5)
-        continue;
-        
-        for(k=p->knoz-2; k>=0; --k)
-        if(fz[IJK]>0.5)
-        {
-            if(bz[IJK]>0.5)
-            wf(i,j) = uz[IJK];
-            else
-            if(bz[IJKp1]>0.5)
-            wf(i,j) = uz[IJKp1];
-            break;
-        }
-    }
-    
-    pgc->gcsl_start4(p,wf,1);
+    floor_velocity(p);
     
     // columns with a blocked link to their +x / +y neighbour (at any level)
     SLICELOOP4
@@ -226,6 +203,43 @@ void nhflow_thinbody::finish(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->gcsl_start4(p,fp,1);
     
     top_region(p,d);
+}
+
+void nhflow_thinbody::floor_velocity(lexer *p)
+{
+    // vertical wall velocity of the floor above the lower cells of a column (the vertical node link at the topmost floor
+    // crossing, cell just below or just above it): with the normal wall velocities, the inflow through the cut face of the
+    // column (the blocked side faces of the lower cells carry their own wall fluxes)
+    ILOOP
+    JLOOP
+    {
+        wf(i,j) = 0.0;
+        
+        if(fp(i,j)<0.5)
+        continue;
+        
+        for(k=p->knoz-2; k>=0; --k)
+        if(fz[IJK]>0.5)
+        {
+            if(bz[IJK]>0.5)
+            wf(i,j) = uz[IJK];
+            else
+            if(bz[IJKp1]>0.5)
+            wf(i,j) = uz[IJKp1];
+            break;
+        }
+    }
+    
+    pgc->gcsl_start4(p,wf,1);
+}
+
+void nhflow_thinbody::refresh(lexer *p, ghostcell *pgc)
+{
+    pgc->start4V(p,ux,1);
+    pgc->start4V(p,uy,1);
+    pgc->start4V(p,uz,1);
+    
+    floor_velocity(p);
 }
 
 void nhflow_thinbody::wall_faces(lexer *p, int i, int j, int k, int *w) const
@@ -965,6 +979,17 @@ void nhflow_thinbody::cut_forcing(lexer *p, fdm_nhf *d, double *UH, double *VH, 
     // velocity on the other side of the cell (monotone). The projection reaches this component only through the open
     // face (half of the wide gradient), a mode with the cell flowing into the body is not controlled and can grow
     // (flexible bag, a lower cell below a dented floor: 0.25 -> 11 m/s within 0.7 s)
+    // linear: the component is taken from the wall velocity uw at the blocked face and the velocity un of the next cell,
+    // linear in between, u = (2 uw + un)/3. Within the bounds the mode is still there: it fed slack fabric in still water, a
+    // patch and the water at it speeded up together within a second, the more the smaller the time step
+    auto wall_cell = [&](double a, double b, double u, bool ba, bool bb)
+    {
+        if(!linear)
+        return MAX(MIN(a,b), MIN(MAX(a,b), u));
+        
+        return ba && bb ? 0.5*(a+b) : (ba ? (2.0*a+b)/3.0 : (2.0*b+a)/3.0);
+    };
+    
     pgc->start4V(p,d->U,10);
     pgc->start4V(p,d->V,11);
     
@@ -975,7 +1000,7 @@ void nhflow_thinbody::cut_forcing(lexer *p, fdm_nhf *d, double *UH, double *VH, 
         {
             const double uw = bx[Im1JK]>0.5 ? ux[Im1JK] : d->U[Im1JK];
             const double ue = bx[IJK]>0.5   ? ux[IJK]   : d->U[Ip1JK];
-            const double u = MAX(MIN(uw,ue), MIN(MAX(uw,ue), d->U[IJK]));
+            const double u = wall_cell(uw,ue,d->U[IJK],bx[Im1JK]>0.5,bx[IJK]>0.5);
             
             UH[IJK] += (u - d->U[IJK])*WL(i,j);
             tu[IJK] = u;
@@ -989,7 +1014,7 @@ void nhflow_thinbody::cut_forcing(lexer *p, fdm_nhf *d, double *UH, double *VH, 
             {
                 const double vs = by[IJm1K]>0.5 ? uy[IJm1K] : d->V[IJm1K];
                 const double vn = by[IJK]>0.5   ? uy[IJK]   : d->V[IJp1K];
-                const double v = MAX(MIN(vs,vn), MIN(MAX(vs,vn), d->V[IJK]));
+                const double v = wall_cell(vs,vn,d->V[IJK],by[IJm1K]>0.5,by[IJK]>0.5);
                 
                 VH[IJK] += (v - d->V[IJK])*WL(i,j);
                 tv[IJK] = v;
@@ -1161,6 +1186,34 @@ void nhflow_thinbody::lid_correction(lexer *p, fdm_nhf *d, double *Fx, double *F
     auto ph = [&](int ii, int jj) {return fp(ii,jj)>0.5 ? phi(ii,jj) : 0.0;};
     auto act = [&](int ii, int jj) {return fp(ii,jj)>0.5 && p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==1;};
     
+    // groups of footprint columns without an open lower face to a column outside of the footprint (pockets of a folded
+    // fabric): their potential has no reference value and their imbalance no way out, the system is singular and the
+    // conjugate gradients ran away. free = 1: not connected to the outside; a small diagonal term sets the value there,
+    // the part of the imbalance that can not leave stays with the free surface of the columns
+    
+    SLICELOOP4
+    lfree(i,j) = act(i,j) ? 1.0 : 0.0;
+    
+    for(bool more=true; more; )
+    {
+        pgc->gcsl_start4(p,lfree,1);
+        
+        int ch=0;
+        
+        for(int sweep=0; sweep<2; ++sweep)
+        for(int ii=sweep==0 ? 0 : p->knox-1; sweep==0 ? ii<p->knox : ii>=0; sweep==0 ? ++ii : --ii)
+        for(int jj=sweep==0 ? 0 : p->knoy-1; sweep==0 ? jj<p->knoy : jj>=0; sweep==0 ? ++jj : --jj)
+        if(lfree(ii,jj)>0.5
+           && ((Hx(ii,jj)>0.0 && lfree(ii+1,jj)<0.5) || (Hx(ii-1,jj)>0.0 && lfree(ii-1,jj)<0.5)
+           || (p->j_dir==1 && ((Hy(ii,jj)>0.0 && lfree(ii,jj+1)<0.5) || (Hy(ii,jj-1)>0.0 && lfree(ii,jj-1)<0.5)))))
+        {
+            lfree(ii,jj) = 0.0;
+            ++ch;
+        }
+        
+        more = pgc->globalisum(ch)>0;
+    }
+    
     // A s = sa s - sum a_nb s_nb on the active columns (s = 0 elsewhere)
     auto apply = [&](slice4 &s, slice4 &As)
     {
@@ -1177,7 +1230,7 @@ void nhflow_thinbody::lid_correction(lexer *p, fdm_nhf *d, double *Fx, double *F
             const double aw = Hx(i-1,j)/(p->DXP[IM1]*p->DXN[IP]);
             const double an = p->j_dir==1 ? Hy(i,j)/(p->DYP[JP]*p->DYN[JP]) : 0.0;
             const double as = p->j_dir==1 ? Hy(i,j-1)/(p->DYP[JM1]*p->DYN[JP]) : 0.0;
-            const double sa = ae+aw+an+as;
+            const double sa = lfree(i,j)>0.5 ? 1.000001*(ae+aw+an+as) : ae+aw+an+as;
             
             auto sv = [&](int ii, int jj) {return act(ii,jj) ? s(ii,jj) : 0.0;};
             
@@ -1808,4 +1861,36 @@ void nhflow_thinbody::extend_pressure(lexer *p, fdm_nhf *d, ghostcell *pgc, doub
         
         pgc->start7P(p,P,540);
     }
+}
+
+double nhflow_thinbody::link_work(lexer *p, fdm_nhf *d, int dir, int i, int j, int k)
+{
+    // The force that belongs to the wall velocity of a blocked link in the power balance of the discrete projection: the
+    // wall velocity u of a horizontal link enters the divergence (projection_rhs) of the nodes k and k+1 of its two
+    // columns with the weights 1-fac and fac; times the volumes DX DY DZP D of the node rows (which make the pressure
+    // matrix symmetric) the coefficient of u in - sum P div(U) dV is
+    //     (0.5 (P_k + P_k+1)_a - 0.5 (P_k + P_k+1)_b) DY DZN_k D,
+    // the mean of both nodes of the layer, also where one of them lies on the other side of the body (link_force takes the
+    // node on the own side there: the better local pressure, but another power). Vertical links: as link_force.
+    if(dir==2)
+    return link_force(p,d,dir,i,j,k);
+    
+    const double rg = p->W1*fabs(p->W22);
+    const double *P = d->P;
+    const int ib = dir==0 ? i+1 : i, jb = dir==1 ? j+1 : j;
+    const int fa = (i-p->imin)*p->jmax*p->kmaxF + (j-p->jmin)*p->kmaxF + k-p->kmin;
+    const int fb = (ib-p->imin)*p->jmax*p->kmaxF + (jb-p->jmin)*p->kmaxF + k-p->kmin;
+    
+    return (rg*(head(p,d,i,j,k) - head(p,d,ib,jb,k)) + 0.5*(P[fa]+P[fa+1]) - 0.5*(P[fb]+P[fb+1]))*link_area(p,d,dir,i,j,k);
+}
+
+double nhflow_thinbody::link_area(lexer *p, fdm_nhf *d, int dir, int i, int j, int k)
+{
+    if(dir==2)
+    return p->DXN[IP]*p->DYN[JP];
+    
+    const int ib = dir==0 ? i+1 : i, jb = dir==1 ? j+1 : j;
+    const double D = 0.5*(d->eta(i,j)+d->depth(i,j) + d->eta(ib,jb)+d->depth(ib,jb));
+    
+    return (dir==0 ? p->DYN[JP] : p->DXN[IP])*p->DZN[KP]*D;
 }
