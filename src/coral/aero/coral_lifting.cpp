@@ -477,6 +477,13 @@ void lifting_system::solve(const model &m, double t, result &r) const
             // the filament runs from the upper to the lower node (vorticity against s: lift along s x V)
             const int hi = s.sgn > 0.0 ? j + 1 : j, lo = s.sgn > 0.0 ? j : j + 1;
             e.a = nd[hi]; e.b = nd[lo]; e.ua = ul[hi]; e.ub = ul[lo];
+            if(s.d.pivot != 0.25 && !e.rotor)
+            {
+                // with a chord or a twist that varies along the axis the quarter-chord line is curved: its point goes onto
+                // the straight bound vortex of the element, next to which it would feel a velocity without bound
+                const Vec3 ab = e.b - e.a;
+                e.P = e.a + std::clamp((e.P - e.a).dot(ab)/std::max(ab.squaredNorm(), 1.0e-18), 0.0, 1.0)*ab;
+            }
             e.Q = e.rotor ? e.P : Vec3(e.P + 0.5*e.c*e.xc);
             e.f = e.wa = e.wb = 1.0;
             if(plane_ != image_plane::none)

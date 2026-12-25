@@ -646,6 +646,22 @@ static void test_pivot()
     check((h.second - q.second - dx).norm() < 1e-12, "square sail on its middle: the quarter-chord line moves with the angle");
     check((h.first.F - q.first.F).norm() < 1e-9*q.first.F.norm(), "the same force");
     check(std::fabs(h.first.M.z() - q.first.M.z() - (dx.x()*q.first.F.y() - dx.y()*q.first.F.x())) < 1e-9*q.first.F.norm(), "its moment about the mast");
+    // a square sail with kinks in its planform and twist, on its middle: the quarter-chord line is a polygon; close to the same
+    // sail turned about its quarter-chord line, and independent of the elements
+    double CL[4];
+    for(int k=0; k<4; ++k)
+    {
+        rig r(Vec3(-10, 0, 0));
+        lifting_system s(r.w, 1.2, image_plane::wall, 0.0, "sails");
+        lifting_surface d = wing("s", Vec3(0, 0, 7.5), Vec3(-0.4, 0, 41), 1.0, k==3 ? 14 : 10 << k, thin(0.01), a);
+        d.eta = {0, 0.24, 0.57, 1}; d.chord = {19.7, 19.7, 17.2, 10.7}; d.twist = {0, -2*D2R, -5*D2R, -8*D2R};
+        d.pivot = k==3 ? 0.25 : 0.5;
+        s.add(r.m, d);
+        const lifting_system::result q = run(r, s);
+        CL[k] = q.converged ? q.s[0].CL : -1.0e9;
+    }
+    check(std::fabs(CL[0]/CL[2] - 1.0) < 0.02 && std::fabs(CL[1]/CL[2] - 1.0) < 0.01 && std::fabs(CL[1]/CL[3] - 1.0) < 0.05,
+          fmt("tapered and twisted: CL %.4f, %.4f, %.4f with 10, 20, 40 elements (about the quarter chord %.4f)", CL[0], CL[1], CL[2], CL[3]));
 }
 
 // sails in any state: knocked down, the wind along the mast, tumbling: the forces stay finite and of the size of the dynamic
