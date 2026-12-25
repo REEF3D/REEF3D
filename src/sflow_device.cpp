@@ -903,6 +903,10 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mode=(bits==32) ? 3 : 2;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MODE"))
     P.mode=atoi(e);
+    //  the WENO states of a face with a dry cell computed although not used, as before (sfl_face; for timing)
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_DRYSKIP"))
+    if(atoi(e)==0)
+    P.mode|=4;
     P.a243=p->A243;
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;

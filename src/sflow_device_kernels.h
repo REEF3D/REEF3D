@@ -360,26 +360,13 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     const int wL = int(wet[q]), wR = int(wet[q4]);
     const int ww = wL*wR;
 
-    const int cl = sfl_code(wet,flg,q,st);
-    const int cr = sfl_code(wet,flg,q4,st);
-
     //  face states (both cells wet); X 402 1: the surface of the pressure head zeta = eta - pbh (sps = -pbh), the
-    //  level of the face from it with the pressure head of the face ps (sflow_momentum_func::reconstruct)
+    //  level of the face from it with the pressure head of the face ps (sflow_momentum_func::reconstruct).  A face
+    //  with a dry cell takes none of them (below): its WENO states are left out, on dry land and at the fronts
+    //  (P.mode bit 2, REEF3D_SFLOW_DEVICE_DRYSKIP 0: computed and thrown away as before; the same numbers)
     const int xs = P.xps;
     const sfr ps = xs!=0 ? -0.5f*(sp[q] + sp[q4]) : 0.0f;
-    sfr el = xs!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
-                   : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
-    sfr er = xs!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
-                   : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
-    sfr ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr ml = sfl_weno_l(mn[q1],mn[q2],mn[q],mn[q4],mn[q5],c,o,cs,cl,P.psi);
-    sfr mr = sfl_weno_r(mn[q2],mn[q],mn[q4],mn[q5],mn[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr tl = sfl_weno_l(mt[q1],mt[q2],mt[q],mt[q4],mt[q5],c,o,cs,cl,P.psi);
-    sfr tr = sfl_weno_r(mt[q2],mt[q],mt[q4],mt[q5],mt[q6],c,o+18*cs,cs,cr,P.psi);
+    sfr el = 0.0f, er = 0.0f, ul = 0.0f, ur = 0.0f, ml = 0.0f, mr = 0.0f, tl = 0.0f, tr = 0.0f;
 
     //  curvilinear grid (sflow_curv::normal, normal_velocities): the unit normal of the face (mo 0: an i-face, SX1 SY1
     //  LEN1; 3: a j-face, SX2 SY2 LEN2), cn its component along the face direction of the row, ct the other one; the
@@ -391,12 +378,35 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
         const sfr fsx = met[7*q+mo], fsy = met[7*q+mo+1], fln = met[7*q+mo+2];
         nxf = fln>0.0f ? fsx/fln : nxf;
         nyf = fln>0.0f ? fsy/fln : nyf;
+    }
 
-        const sfr vl = sfl_weno_l(ot[q1],ot[q2],ot[q],ot[q4],ot[q5],c,o,cs,cl,P.psi);
-        const sfr vr = sfl_weno_r(ot[q2],ot[q],ot[q4],ot[q5],ot[q6],c,o+18*cs,cs,cr,P.psi);
+    if(ww==1 || (P.mode&4)!=0)
+    {
+        const int cl = sfl_code(wet,flg,q,st);
+        const int cr = sfl_code(wet,flg,q4,st);
 
-        ul = mo==0 ? ul*nxf + vl*nyf : vl*nxf + ul*nyf;
-        ur = mo==0 ? ur*nxf + vr*nyf : vr*nxf + ur*nyf;
+        el = xs!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
+                   : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
+        er = xs!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
+                   : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
+
+        ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
+        ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
+
+        ml = sfl_weno_l(mn[q1],mn[q2],mn[q],mn[q4],mn[q5],c,o,cs,cl,P.psi);
+        mr = sfl_weno_r(mn[q2],mn[q],mn[q4],mn[q5],mn[q6],c,o+18*cs,cs,cr,P.psi);
+
+        tl = sfl_weno_l(mt[q1],mt[q2],mt[q],mt[q4],mt[q5],c,o,cs,cl,P.psi);
+        tr = sfl_weno_r(mt[q2],mt[q],mt[q4],mt[q5],mt[q6],c,o+18*cs,cs,cr,P.psi);
+
+        if(P.curv!=0)
+        {
+            const sfr vl = sfl_weno_l(ot[q1],ot[q2],ot[q],ot[q4],ot[q5],c,o,cs,cl,P.psi);
+            const sfr vr = sfl_weno_r(ot[q2],ot[q],ot[q4],ot[q5],ot[q6],c,o+18*cs,cs,cr,P.psi);
+
+            ul = mo==0 ? ul*nxf + vl*nyf : vl*nxf + ul*nyf;
+            ur = mo==0 ? ur*nxf + vr*nyf : vr*nxf + ur*nyf;
+        }
     }
     const sfr cn = mo==0 ? nxf : nyf, ct = mo==0 ? nyf : nxf;
 
