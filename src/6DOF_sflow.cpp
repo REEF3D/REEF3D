@@ -27,7 +27,7 @@ Authors: Hans Bihs, Tobias Martin
 #include<cstdio>
 #include<string>
    
-sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p)
+sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), press_l(p)
 {
     if(p->mpirank==0)
     cout<<"6DOF startup ..."<<endl;
@@ -151,6 +151,12 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         else
         pgc->gcsl_start4(p,press_n,50);
     }
+
+    // the explicit step: the pressure that acted in this step, for the loads (press_loads)
+    if(finalize==1 && !mid && !win)
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    press_n(ii,jj) = press(ii,jj);
 
     // external dynamics (REEF3D::CORAL): the ship is connected before its first step
     if(finalize==1 && !ext_checked)

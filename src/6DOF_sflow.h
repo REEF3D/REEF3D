@@ -90,6 +90,9 @@ public:
     int objects() const {return number6DOF;}
     sixdof_obj_2D* object(int n) {return fb_obj[n];}
     slice& press_level0() {return press;}
+    // ... the pressure for the loads at the end of the step (6DOF_obj_2D_squat.cpp)
+    slice& press_loads(lexer*);
+    bool midpoint() const {return mid;}
     // ... the ship pressure for the loads (sflow_amr::ship_loads); nullptr: that of level 0
     void loads_press(slice *f) {pload = f;}
     // ... multi-block grids: the grids with the cells of the hull (sflow_amr::ship_parts); empty: level 0
@@ -112,6 +115,7 @@ private:
 
     slice4 press;
     slice4 press_n;     // A 210 12/13 (sflow_midpoint): the pressure of the start of the step
+    slice4 press_l;     // the pressure for the loads (press_loads)
     bool mid = false;
     bool win = false;           // SFLOW on a device: the window around the hull (sflow_window)
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before

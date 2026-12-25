@@ -896,6 +896,8 @@ void sflow_amr::ship_ini_level(ghostcell *pgc, int l)
 // level 0 consistent with the patches
 void sflow_amr::regrid_finish(ghostcell *pgc, int old_total)
 {
+    sh_regrid = true;
+
     fsrc.g = fdst.g = -99;
     profile_layout();
 
@@ -2890,6 +2892,15 @@ void sflow_amr::step_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     // body on the patches: X 10 3 updates the ship pressure once per step (as level 0),
     // X 10 2 moves the body in every stage
     ship_patches(shipmode==3);
+
+    // the ship at the start of the step, for the loads after a regrid (ship_loads)
+    if(shipmode==3 && regrid_int>0 && patches_total>0)
+    {
+    ship_save(sh_old);
+    sh_count = p->count;
+    sub_t0 = p->simtime;
+    sub_dt0 = p->dt;
+    }
 }
 
 void sflow_amr::stage_begin(lexer *p, fdm2D *b, ghostcell *pgc, int s)

@@ -759,13 +759,45 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
     return;
     }
 
+    // the explicit step: the mean of the pressure that acted in the step and the one of its end (sixdof_sflow::press_loads)
+    bool mean = !ship6->midpoint();
+
+    // the patches of a regrid at the end of this step have no pressure yet: that of their last step, from the ship at its
+    // start and end (every rank: placed patches)
+    if(mean && sh_regrid)
+    {
+        double fr = 1.0;
+
+        if(sh_count==p->count)
+        for(int l=1; l<=maxlev; ++l)
+        {
+        fr /= sub==1 ? double(msub[l]) : 1.0;
+        ship_level(l,sub_t0 + (1.0-fr)*sub_dt0,true);
+        }
+
+        else
+        mean = false;
+    }
+
+    sh_regrid = false;
+
+    if(mean)
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+    }
+
     // the body at the end of the step on the patches
     ship_patches(true);
 
     if(shp0==nullptr)
     shp0 = new slice4(p);
 
-    slice &f0 = ship6->press_level0();
+    slice &f0 = ship6->press_loads(p);
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     (*shp0)(ii,jj) = f0(ii,jj);
@@ -777,7 +809,7 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
         lexer *pp = SP(q)->pp;
         for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
         for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
-        s->press_r(ii,jj) = s->press(ii,jj);
+        s->press_r(ii,jj) = mean ? 0.5*(s->press_r(ii,jj) + s->press(ii,jj)) : s->press(ii,jj);
 
         s->now = true;
         s->nowi = SP(q)->I0;
@@ -1005,7 +1037,10 @@ void sflow_amr::ship_level(int l, double t, bool withpress)
 
     zone_setup(p0);
     for(int n : lev[l])
+    {
     ship_fields(*SP(n),withpress);
+    SP(n)->pship->now = false;     // not the end of the step (ship_patches)
+    }
 
     if(ti)
     {

@@ -508,6 +508,8 @@ private:
     vector<shipsave> sh_old, sh_new;
     double ship_th = -1.0;          // weight of the end of the level-0 step, < 0: the current body
     double sub_t0 = 0.0, sub_dt0 = 1.0;
+    int sh_count = -1;                  // the step sh_old is the start of (ship_loads)
+    bool sh_regrid = false;             // the patches changed since the last loads: those of the regrid have no pressure
     void ship_save(vector<shipsave>&);
     void ship_put(const vector<shipsave>&, const vector<shipsave>*, double);
     void ship_level(int, double, bool);

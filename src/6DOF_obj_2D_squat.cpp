@@ -42,6 +42,12 @@ Architect: Hans Bihs
 // place of eta (no rounding from the steep sides of the hull). A dry or solid neighbour (bank, quay, lock wall) takes
 // the value of the cell. The pressure and the level are those of the end of the step.
 //
+// The explicit step (A 210 2/3) holds the pressure of its start, so the water sees the ship where it was half a step ago:
+// at the end of the step the level belongs to the mean of the pressures of the start and the end (press_loads). With the
+// pressure of the end the ship was U dt/2 ahead of its own hollow, a drag rho g U dt/2 int (d d/dx)^2 dA that at a steep
+// side does not fall with the cell size (the barge of validation 62: about 13 N at dx 0.1 and 0.05 m, zero in theory). The
+// semi-implicit step (A 210 11/12/13) takes the mean pressure itself: the pressure of the end.
+//
 // Multi-block grids: the sums go over the cells of all blocks (sflow_hull_part, sflow_amr::ship_parts), the gradients at
 // the edge of a block with the level of the neighbour block.
 //
@@ -61,11 +67,23 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     hull_boxes(p);
 
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press));
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p)));
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
     if(pext!=nullptr)
     ext_loads(p);
+}
+
+slice& sixdof_sflow::press_loads(lexer *p)
+{
+    if(mid || win)
+    return press;
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    press_l(ii,jj) = 0.5*(press_n(ii,jj) + press(ii,jj));
+
+    return press_l;
 }
 
 std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice &f)
