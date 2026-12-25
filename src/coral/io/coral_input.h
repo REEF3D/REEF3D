@@ -482,8 +482,11 @@ Architect: Hans Bihs
 //        time unless exact_kinematics; drag_only: the drag of the members and ends only, beside a potential-flow
 //        model as HydroDyn's PropPot members; coral/hydro/coral_strip_hydro.h)
 //   morison <name> member <m> [D <D>] [Cd <c>] [Ca <c>] [Cm <c>] [n <strips per element>] [current <u v w>]
-//        [no_buoyancy] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
-//        (distributed on a frame or superelement member, buoyancy of the submerged strips; D defaults to
+//        [no_buoyancy] [wall_pressure] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
+//        (distributed on a frame or superelement member, buoyancy of the submerged strips, rho g A per length upwards;
+//        wall_pressure: the buoyancy as the pressure on the wall and on the member's end faces in the water, the same
+//        resultant but the wall's axial force (a closed brace compressed by the pressure on its ends, a pile in the
+//        soil without buoyancy), as HydroDyn; with the waves' finite depth no load below the seabed; D defaults to
 //        the section's; flooded: the inner water below z = 0 as node mass, frame members only; model: the
 //        slender-body load for steep waves and ringing, lagrangian the particle acceleration, extended with
 //        the axial divergence, rainey with Rainey's point force at the surface, kf with Kristiansen and

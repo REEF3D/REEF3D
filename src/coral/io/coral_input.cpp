@@ -2969,6 +2969,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             c.step = it.get("step", -1.0);
             c.plane = it.has("plane");
+            // the seabed of CORAL's waves (finite depth): no load in the soil
+            if(waves && waves->depth() > 0.0)
+                c.seabed = -waves->depth();
+            c.wall_pressure = it.has("wall_pressure");
             std::shared_ptr<const point_set> pts;
             std::vector<std::pair<int,int>> elems;
             const double g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
