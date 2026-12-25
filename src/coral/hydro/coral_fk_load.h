@@ -67,6 +67,8 @@ namespace coral
         bool hydrostatic = true;      // the hydrostatic pressure -rho g z
         bool dynamic = true;          // the waves' dynamic pressure
         bool linear_fk = false;       // subtract the linear Froude-Krylov force on the mean wetted surface
+        bool displaced = false;       // that force where the body is now (its horizontal displacement), as hydro ... displaced_excitation:
+                                      // for a boat that sails; without it a body that stays about its place
     };
 
     class fk_load : public load
@@ -97,6 +99,8 @@ namespace coral
         Vec6 force(const model&, double t, double *wet=nullptr) const;
         // the linear Froude-Krylov force on the mean wetted surface, moment about the initial centre of gravity
         Vec6 linear_fk(double t) const;
+        // the same, with 'displaced' at the body's present horizontal position (the moment about its centre of gravity)
+        Vec6 linear_fk(const model&, double t) const;
         // the load of eval: force - linear_fk (if set)
         Vec6 total(const model&, double t) const;
 
@@ -107,7 +111,8 @@ namespace coral
         // -int p n dS and its moment about x0 over the triangles cut at f = z - eta = 0 (eta: the waves, or 0 with linear)
         // (then the modes' generalized forces; q: the modes' amplitudes, the surface deformed, or null)
         VecX integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
-                       bool linear, double *wet, const VecX *q=nullptr) const;
+                       bool linear, double *wet, const VecX *q=nullptr, const Vec3 &shift=Vec3::Zero()) const;
+        Vec3 shift(const model&) const;
         // force and moment, then the modes' generalized forces, of eval
         VecX all(const model&, double t, double *wet=nullptr) const;
 

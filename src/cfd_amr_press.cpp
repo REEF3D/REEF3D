@@ -49,6 +49,7 @@ Architect: Hans Bihs
 #include<limits>
 #include"definitions.h"
 #include"forcing_share.h"
+#include"cfd_amr_column.h"
 
 using PRS = amr_phase<cfd_amr::PR_NPART>;
 
@@ -1633,6 +1634,41 @@ void cfd_amr::pr_hydro(int lsub)
         a.second += 1;
     }
 
+    // The plane on top of a patch inside the interface band of the coarser grid: that anchor ties the
+    // two columns with the weight of one face, and what the two grids differ by above the plane (the
+    // band of the coarser grid, at twice the width) went into the pressure of the patch.  A patch alone
+    // takes that as a constant.  A patch with another patch of its level on a part of its top (two
+    // boxes with their tops at different heights, the patches around a rising body) has no such faces
+    // under the other patch, and the two patches do not share one constant: still water 2.1 m/s with
+    // the surface two coarse cells under the lower top, 0.3 to 1.0 m/s with it closer or through it.
+    // There the two columns hang on one height at which both grids have the same fluid
+    // (cfd_amr_column.h): the fine cells under the plane of every patch (anchf), also under another
+    // patch, less the weight T between them and the coarse cell above, on both grids.  With one fluid
+    // from the fine cell to the coarse cell the anchor above is that weight and is kept.
+    std::unordered_map<unsigned long long,std::pair<double,int>> anchf;
+    const bool colabs = (p0->G17==1 && p0->G9==1 && zgrav && rr[2]==2 && rr[0]==2);
+    if(colabs)
+    for(int l=1; l<=maxlev; ++l)
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        lexer *pp = c->pp;
+        field &pf = lsf(id);
+        const int kt = pp->knoz-1;
+        const long long K = floor_div(c->hi[2]+1,rr[2]);
+        for(int i=0; i<pp->knox; ++i)
+        for(int j=0; j<pp->knoy; ++j)
+        {
+            if(pp->flag4[cell_index(pp,i,j,kt)]<=0)
+            continue;
+            const long long I = floor_div(c->lo[0]+i,rr[0]), J = floor_div(c->lo[1]+j,rr[1]);
+            const double Hf = heaviside(pf(i,j,kt),interface_width(pp,pf,i,j,kt));
+            auto &a = anchf[((unsigned long long)l<<56) | ((unsigned long long)(I+64)<<38) | ((unsigned long long)(J+64)<<20) | (unsigned long long)(K+64)];
+            a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge];
+            a.second += 1;
+        }
+    }
+
     auto column = [&](int gg, int i, int j, int ktop, int kc, double &val) -> bool
     {
         lexer *q = glex(gg);
@@ -1662,11 +1698,31 @@ void cfd_amr::pr_hydro(int lsub)
                 auto start = [&](int ii, int jj, double &h0, double &h1) -> bool
                 {
                     auto ia = anch.find(akey(gg,ii,jj,ktop));
-                    if(ia==anch.end())
-                    return false;
                     h0 = g*rho(phi(ii,jj,ktop-1),interface_width(q,phi,ii,jj,ktop-1))*0.5*q->DZN[ktop-1+marge];
-                    h1 = ia->second.first/double(ia->second.second)
-                       + g*rho(0.5*(phi(ii,jj,ktop-1)+phi(ii,jj,ktop)),interface_width_face(q,phi,ii,jj,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
+                    const double fc = g*rho(0.5*(phi(ii,jj,ktop-1)+phi(ii,jj,ktop)),interface_width_face(q,phi,ii,jj,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
+                    double base = 0.0;
+                    bool have = false;
+                    // one reference for both grids (anchf); its share wgt against the anchor of the
+                    // face (where there is none: the start at the plane)
+                    if(colabs)
+                    {
+                        auto ib = anchf.find(akey(gg,ii,jj,ktop));
+                        double T, wgt;
+                        bool same;
+                        if(ib!=anchf.end() && cfd_amr_column_shift(q,phi,ii,jj,ktop,g,T,same,wgt) && !(same && ia!=anch.end()))
+                        {
+                            const double other = (ia!=anch.end()) ? ia->second.first/double(ia->second.second) : h0-fc;
+                            base = other + wgt*(ib->second.first/double(ib->second.second) - T - other);
+                            have = true;
+                        }
+                    }
+                    if(!have)
+                    {
+                        if(ia==anch.end())
+                        return false;
+                        base = ia->second.first/double(ia->second.second);
+                    }
+                    h1 = base + fc;
                     return true;
                 };
                 double h0,h1;

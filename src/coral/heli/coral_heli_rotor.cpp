@@ -86,6 +86,19 @@ heli_rotor::heli_rotor(const model &m, const heli_rotor_settings &s, std::shared
         sum += w;
     }
     for(double &w : qw_) w /= sum;
+    if(s_.flap_I > 0.0)
+    {
+        heli_blade_settings q;
+        q.N = s_.blades; q.R = s_.R; q.chord = s_.chord; q.omega = s_.omega; q.twist = s_.twist;
+        q.a = s_.a; q.cd0 = s_.cd0; q.B = s_.B; q.rho = s_.rho;
+        q.e = s_.flap_e; q.I = s_.flap_I; q.k = s_.flap_k;
+        const double l = s_.R - s_.flap_e;
+        q.S = s_.flap_S > 0.0 ? s_.flap_S : 1.5*q.I/l;
+        q.m = s_.flap_m > 0.0 ? s_.flap_m : 3.0*q.I/(l*l);
+        try {blades_ = std::make_shared<heli_blades>(q);}
+        catch(const std::exception &x) {fail(x.what());}
+        s_.hub_k = blades_->hub_stiffness();
+    }
     const int nd = 6;                       // the disc: rings of equal area
     for(int i=0; i<nd; ++i)
         qd_.push_back(std::sqrt((i + 0.5)/nd));
@@ -115,11 +128,11 @@ double heli_rotor::dT_dtheta() const
 heli_controls heli_rotor::lagged(double t) const
 {
     const double h = std::max(t - t_, 0.0);
-    const double ec = std::exp(-h/s_.tau_c), et = std::exp(-h/s_.tau_t);
+    const double ec = std::exp(-h/(blades_ ? s_.tau_s : s_.tau_c)), et = std::exp(-h/s_.tau_t), es = blades_ ? ec : et;
     heli_controls c;
     c.theta = command.theta + (c_.theta - command.theta)*ec;
-    c.fwd = command.fwd + (c_.fwd - command.fwd)*et;
-    c.left = command.left + (c_.left - command.left)*et;
+    c.fwd = command.fwd + (c_.fwd - command.fwd)*es;
+    c.left = command.left + (c_.left - command.left)*es;
     c.yaw = command.yaw + (c_.yaw - command.yaw)*et;
     return c;
 }
@@ -184,8 +197,13 @@ void heli_rotor::inflow(double theta, double Vn, double Vt, double G0, double h,
 void heli_rotor::geometry(const model &m, double t, result &q, double &G0) const
 {
     const rigid_body &b = m.body(s_.body);
-    const heli_controls c = lagged(t);
+    heli_controls c = lagged(t);
     const Vec3 ph = b.point(sh_);
+    if(blades_)
+    {
+        double co;
+        blades_->disc(b_, co, c.fwd, c.left);           // at the end of the last step
+    }
     if(s_.wake)
     {
         const Vec3 n0 = b.R*(ax_ + c.fwd*fw_ + c.left*lf_).normalized(), f0 = b.R*fw_, l0 = b.R*lf_;
@@ -201,8 +219,11 @@ void heli_rotor::geometry(const model &m, double t, result &q, double &G0) const
                 rr += x*x;
             }
         q.uw /= double(qd_.size()*nw);
-        q.tf = wl/rr/s_.omega;
-        q.tl = -wf/rr/s_.omega;
+        if(!blades_)
+        {
+            q.tf = wl/rr/s_.omega;
+            q.tl = -wf/rr/s_.omega;
+        }
     }
     q.tn = b.R*(ax_ + (c.fwd + q.tf)*fw_ + (c.left + q.tl)*lf_).normalized();
     Vec3 V = b.point_velocity(sh_) - q.uw;
@@ -229,8 +250,10 @@ void heli_rotor::geometry(const model &m, double t, result &q, double &G0) const
             G0 = q.f*std::max(0.0, 0.0379*4.0*s_.R*s_.R/(zz*zz) - 0.0074);
             const double w = d.point_velocity(d.to_body(ph - q.z*n)).dot(n);
             V -= q.f*w*(1.0 - q.z/std::sqrt(q.z*q.z + s_.deck_L*s_.deck_W/M_PI))*n;
+            q.up = q.f*w*(1.0 - q.z/std::sqrt(q.z*q.z + s_.deck_L*s_.deck_W/M_PI))*n;
         }
     }
+    q.V = V;
     q.Vn = V.dot(q.tn);
     q.Vt = (V - q.Vn*q.tn).norm();
     // where the wake meets the deck
@@ -254,6 +277,23 @@ heli_rotor::result heli_rotor::state(const model &m, double t) const
     geometry(m, t, q, G0);
     const heli_controls c = lagged(t);
     const double h = std::max(t - t_, 0.0);
+    if(blades_)
+    {
+        const heli_hub k = hub(m, q, G0);
+        const heli_blades::air u = air_at(m, q);
+        double tc, ts;
+        blades_->cyclic(c.fwd, c.left, tc, ts);
+        tc += tc0_; ts += ts0_;
+        q.b = blades_->advance(b_, t, k, c.theta, tc, ts, u);
+        const heli_blade_loads l = blades_->loads(q.b, k, c.theta, tc, ts, u);
+        q.F = l.F; q.M = l.M; q.T = l.T; q.kG = l.kG; q.alpha = l.alpha;
+        q.vi = std::max(q.b.v0, 0.0);
+        q.P = l.Q*s_.omega + 0.15*q.T*q.kG*q.vi;
+        double co;
+        blades_->disc(q.b, co, q.tf, q.tl);
+        q.Fj = (Fj_ + h/tau_j_*std::max(q.T, 0.0))/(1.0 + h/tau_j_);
+        return q;
+    }
     inflow(c.theta, q.Vn, q.Vt, G0, h, q.vi, q.T, q.kG);
     const double Vtip = s_.omega*s_.R, mu = q.Vt/Vtip;
     q.P = 1.15*q.T*q.kG*q.vi + q.T*q.Vn + s_.rho*A_*Vtip*Vtip*Vtip*sigma_*s_.cd0/8.0*(1.0 + 4.6*mu*mu);
@@ -267,8 +307,16 @@ void heli_rotor::eval(const model &m, double t, VecX &f) const
     const heli_controls c = lagged(t);
     const rigid_body &b = m.body(s_.body);
     const Vec3 ph = b.point(sh_);
-    m.add_force(f, s_.body, ph, q.T*q.tn);
-    m.add_moment(f, s_.body, s_.hub_k*(b.R*((c.fwd + q.tf)*lf_ - (c.left + q.tl)*fw_)) + c.yaw*(b.R*ax_));
+    if(blades_)
+    {
+        m.add_force(f, s_.body, ph, q.F);
+        m.add_moment(f, s_.body, q.M + c.yaw*(b.R*ax_));
+    }
+    else
+    {
+        m.add_force(f, s_.body, ph, q.T*q.tn);
+        m.add_moment(f, s_.body, s_.hub_k*(b.R*((c.fwd + q.tf)*lf_ - (c.left + q.tl)*fw_)) + c.yaw*(b.R*ax_));
+    }
     if(s_.fe > 0.0)
     {
         Vec3 V = -b.v;
@@ -307,8 +355,84 @@ double heli_rotor::on_deck(const model &m, const result &q, Vec3 &pc) const
     return on;
 }
 
+heli_hub heli_rotor::hub(const model &m, const result &q, double G0) const
+{
+    const rigid_body &b = m.body(s_.body);
+    heli_hub k;
+    k.p = b.point(sh_); k.v = b.point_velocity(sh_); k.a = b.point_acceleration(sh_);
+    k.w = b.omega_global(); k.wd = b.R*b.wd; k.g = m.gravity;
+    k.f = b.R*fw_; k.l = b.R*lf_; k.n = b.R*ax_;
+    k.V = q.V;
+    k.G0 = G0; k.vG = std::max(b_.v0, 0.0);
+    return k;
+}
+
+heli_blades::air heli_rotor::air_at(const model &m, const result &q) const
+{
+    const Vec3 up = q.up;
+    return [this, &m, up](const Vec3 &p, double t)
+    {
+        Vec3 u = up;
+        if(wind_) u += wind_->velocity(p, t);
+        if(s_.wake) u += s_.wake->velocity(m, p, t);
+        return u;
+    };
+}
+
+double heli_rotor::settle(const model &m, double t, double theta, heli_blade_state &s, double &tc, double &ts) const
+{
+    result q;
+    double G0, T = 0.0;
+    geometry(m, t, q, G0);
+    const heli_blades::air now = air_at(m, q);
+    const heli_blades::air u = [&](const Vec3 &p, double) {return now(p, t);};      // the air of this moment
+    heli_hub k = hub(m, q, G0);
+    const double turn = 2.0*M_PI/s_.omega;
+    for(int it=0; it<6; ++it)
+    {
+        const double T1 = it ? 6.0*turn : 15.0*turn;
+        s.t = 0.0;
+        while(s.t < T1 - 1.0e-9) {k.vG = std::max(s.v0, 0.0); s = blades_->advance(s, s.t + 0.05*turn, k, theta, tc, ts, u);}
+        double co, a, b, fa = 0.0, fb = 0.0;
+        const int n = 40;
+        T = 0.0;
+        for(int i=0; i<n; ++i)
+        {
+            k.vG = std::max(s.v0, 0.0);
+            s = blades_->advance(s, s.t + turn/n, k, theta, tc, ts, u);
+            T += blades_->loads(s, k, theta, tc, ts, u).T/n;
+            blades_->disc(s, co, a, b);
+            fa += a/n; fb += b/n;
+        }
+        if(std::hypot(fa, fb) < 1.0e-6) break;
+        double dc, ds;
+        blades_->cyclic(-fa, -fb, dc, ds);
+        tc += dc; ts += ds;
+    }
+    s.t = t;
+    return T;
+}
+
 double heli_rotor::trim(const model &m, double t, double T) const
 {
+    if(blades_)
+    {
+        heli_rotor one(*this);              // the disc: a first guess
+        one.blades_.reset();
+        double th = one.trim(m, t, T), tc = 0.0, ts = 0.0, th0 = 0.0, T0 = 0.0;
+        heli_blade_state s;
+        s.v0 = std::sqrt(std::max(T, 0.0)/(2.0*s_.rho*A_));
+        for(int it=0; it<12; ++it)
+        {
+            const double Tt = settle(m, t, th, s, tc, ts);
+            if(std::fabs(Tt - T) < 1.0e-7*std::max(std::fabs(T), 1.0)) break;
+            double d = it ? (Tt - T0)/(th - th0) : 0.5*dT_dtheta();
+            if(!(d > 0.1*dT_dtheta())) d = 0.5*dT_dtheta();
+            th0 = th; T0 = Tt;
+            th = std::clamp(th + std::clamp((T - Tt)/d, -0.1, 0.1), -0.2, 0.8);
+        }
+        return th;
+    }
     result q;
     double G0;
     geometry(m, t, q, G0);
@@ -327,10 +451,23 @@ void heli_rotor::set_steady(const model &m, double t, double theta)
 {
     c_.theta = command.theta = theta;
     t_ = t;
+    if(blades_)
+    {
+        heli_blade_state s;
+        s.v0 = std::max(vi_, 5.0);
+        tc0_ = ts0_ = 0.0;
+        settle(m, t, theta, s, tc0_, ts0_);
+        b_ = s;
+    }
     result q;
     double G0, v, T, kG;
     geometry(m, t, q, G0);
     inflow(theta, q.Vn, q.Vt, G0, -1.0, v, T, kG);
+    if(blades_)
+    {
+        const result b = state(m, t);
+        v = b.vi; T = b.T;
+    }
     vi_ = v;
     Fj_ = std::max(T, 0.0);
     tau_j_ = std::clamp(q.z/(1.5*std::max(vi_, 0.1)), 0.05, 2.0);
@@ -349,6 +486,7 @@ void heli_rotor::commit(const model &m, double t, double)
     const heli_controls c = lagged(t);
     vi_ = q.vi;
     Fj_ = q.Fj;
+    if(blades_) b_ = q.b;
     c_ = c;
     t_ = t;
     tau_j_ = std::clamp(q.z/(1.5*std::max(vi_, 0.1)), 0.05, 2.0);
@@ -370,6 +508,9 @@ void heli_rotor::channel_names(std::vector<std::string> &c) const
     if(s_.wake)
         for(const char *k : {"_wake_ahead", "_wake_left", "_wake_up", "_wake_tilt_fwd", "_wake_tilt_left"})
             c.push_back(name_ + k);
+    if(blades_)
+        for(const char *k : {"_coning", "_disc_fwd", "_disc_left", "_blade1", "_M_right", "_M_down", "_alpha"})
+            c.push_back(name_ + k);
 }
 
 void heli_rotor::channel_values(const model &m, double t, std::vector<double> &v) const
@@ -389,7 +530,17 @@ void heli_rotor::channel_values(const model &m, double t, std::vector<double> &v
     if(s_.wake)
     {
         const Vec3 u = m.body(s_.body).R.transpose()*q.uw;
-        for(double x : {u.dot(fw_), u.dot(lf_), u.dot(ax_), q.tf*180.0/M_PI, q.tl*180.0/M_PI})
+        const double w = blades_ ? 0.0 : 180.0/M_PI;
+        for(double x : {u.dot(fw_), u.dot(lf_), u.dot(ax_), q.tf*w, q.tl*w})
+            v.push_back(x);
+    }
+    if(blades_)
+    {
+        const Vec3 M = m.body(s_.body).R.transpose()*q.M;
+        double co, a, b;
+        blades_->disc(q.b, co, a, b);
+        const double d = 180.0/M_PI;
+        for(double x : {co*d, a*d, b*d, q.b.b[0]*d, M.dot(fw_), M.dot(lf_), q.alpha*d})
             v.push_back(x);
     }
 }
@@ -399,6 +550,11 @@ void heli_rotor::save_state(std::vector<double> &v) const
     state_out o{v};
     for(const heli_controls *c : {&command, &c_}) {o.d(c->theta); o.d(c->fwd); o.d(c->left); o.d(c->yaw);}
     o.d(t_); o.d(vi_); o.d(Fj_); o.d(tau_j_); o.d(mass_); o.b(told_);
+    if(blades_)
+    {
+        for(int j=0; j<s_.blades; ++j) {o.d(b_.b[j]); o.d(b_.bd[j]);}
+        o.d(b_.t); o.d(b_.psi); o.d(b_.v0); o.d(b_.vf); o.d(b_.vl); o.d(tc0_); o.d(ts0_);
+    }
 }
 
 bool heli_rotor::load_state(const std::vector<double> &v, size_t &k)
@@ -406,6 +562,11 @@ bool heli_rotor::load_state(const std::vector<double> &v, size_t &k)
     state_in in{v, k};
     for(heli_controls *c : {&command, &c_}) {in.d(c->theta); in.d(c->fwd); in.d(c->left); in.d(c->yaw);}
     in.d(t_); in.d(vi_); in.d(Fj_); in.d(tau_j_); in.d(mass_); in.b(told_);
+    if(blades_)
+    {
+        for(int j=0; j<s_.blades; ++j) {in.d(b_.b[j]); in.d(b_.bd[j]);}
+        in.d(b_.t); in.d(b_.psi); in.d(b_.v0); in.d(b_.vf); in.d(b_.vl); in.d(tc0_); in.d(ts0_);
+    }
     k = in.k;
     return in.ok;
 }

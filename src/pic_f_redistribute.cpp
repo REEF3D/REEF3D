@@ -141,7 +141,7 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
         for(const auto &q : P)
         images(q.x,q.y,q.z,true);
 
-        for(size_t m=0; m+2<H.size(); m+=3)
+        for(size_t m=0; m+NH<=H.size(); m+=NH)
         images(H[m],H[m+1],H[m+2],false);
 
         const int nq = int(Q.size()/3);

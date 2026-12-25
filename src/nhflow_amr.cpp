@@ -677,6 +677,10 @@ void nhflow_amr::build_lexer3D(nhflow_amr_patch &c)
     pp->Darray(pp->ZSP,n3);
     pp->Darray(pp->bed,nsl);
     pp->Darray(pp->WL,nsl);
+    // sediment (S 134 1, sediment_f::active_solid_nhflow): no solids on the patches and blocks, the bed is the erodible bed
+    pp->Darray(pp->solidbed,nsl);
+    for(int q=0; q<nsl; ++q)
+    pp->solidbed[q] = -1.0e10;
     // sediment (S 10): the erodible-bed flag of the columns (sediment_f::active_nhflow sets it)
     pp->Iarray(pp->DFBED,nsl);
     for(int q=0; q<nsl; ++q)
@@ -846,6 +850,7 @@ void nhflow_amr::free_lexer3D(nhflow_amr_patch &c)
     pp->del_Darray(pp->ZSN,pp->imax*pp->jmax*(pp->kmax+1));
     pp->del_Darray(pp->ZSP,n3);
     pp->del_Darray(pp->bed,nsl);
+    pp->del_Darray(pp->solidbed,nsl);
     pp->del_Darray(pp->WL,nsl);
     pp->del_Iarray(pp->DFBED,nsl);
     pp->del_Iarray(pp->gcb4,MAX(pp->gcb4_count,1),6);

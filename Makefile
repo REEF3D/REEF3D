@@ -19,7 +19,7 @@ PCH          ?= 1
 LTO          ?= 1
 
 # ── configuration from the goal ───────────────────────────────────────────────
-CONFIG       := $(firstword $(filter release all dev debug coral,$(MAKECMDGOALS)))
+CONFIG       := $(firstword $(filter release all dev debug coral,$(MAKECMDGOALS:coral_fmu=coral)))
 ifeq ($(CONFIG),)
 CONFIG       := release
 endif
@@ -155,7 +155,7 @@ endif
 $(VERSION_OBJS): $(VERSION_STAMP)
 $(VERSION_OBJS): CXXFLAGS += -DVERSION=\"$(GIT_VERSION)\" -DBRANCH=\"$(GIT_BRANCH)\"
 
-.PHONY: all clean debug dev info release coral
+.PHONY: all clean debug dev info release coral coral_fmu
 
 .DEFAULT_GOAL := release
 
@@ -206,10 +206,24 @@ coral: $(CORAL_APP)
 
 $(CORAL_APP): $(CORAL_OBJECTS)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS) -pthread
+
+# the library of the FMUs that CORAL <input> fmu <file> writes (src/coral/app/coral_fmu.cpp), beside the executable
+CORAL_FMU     := $(APP_DIR)/libcoral_fmu$(if $(filter Darwin,$(shell uname -s)),.dylib,.so)
+CORAL_FMU_OBJ := $(patsubst %.cpp,$(OBJ_DIR)/fmu/%.o,$(filter-out src/coral/app/coral_main.cpp,$(CORAL_SRC)))
+
+coral_fmu: $(CORAL_FMU)
+
+$(CORAL_FMU): $(CORAL_FMU_OBJ)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -shared -o $@ $^ $(OMPLIBS) $(DL_LIBS) -pthread
+
+$(OBJ_DIR)/fmu/%.o: %.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(INCLUDE) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
 ifeq ($(CONFIG),coral)
--include $(CORAL_OBJECTS:.o=.d)
+-include $(CORAL_OBJECTS:.o=.d) $(CORAL_FMU_OBJ:.o=.d)
 else
 -include $(DEPENDENCIES)
 endif

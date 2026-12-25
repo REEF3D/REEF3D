@@ -93,6 +93,9 @@ namespace coral
         // after a static solution: what the load holds fixed during it (the wakes between nets) at the new configuration;
         // true if that has changed, then the solution is repeated
         virtual bool static_refresh(const model&, double) {return false;}
+        // nodes that belong to a moving body (the cloth of a sail) get its velocity where they are
+        virtual void carry_along(model&) const {}
+        virtual int static_repeats() const {return 8;}       // at most so often
 
         // bodies whose state changes the forces of the load on each other
         virtual coupling_kind coupling() const {return coupling_kind::global;}
@@ -107,6 +110,12 @@ namespace coral
         // the stiffness changes much from step to step (ropes and twines that go slack and taut): the time integrator then
         // starts every step with a new Jacobian instead of the one of the last step
         virtual bool changing_stiffness() const {return false;}
+        // 0: one after the other; > 0: eval() and tangent() of different loads may run at the same time (they change nothing but
+        // what belongs to the load itself): 1 short ones, several per thread (beams), 2 long ones (nets)
+        virtual int threading() const {return 0;}
+        // with a load of changing stiffness: Newton's method starts with the line search on the increment (fabric, whose
+        // wrinkling is not convex in a time step, says false: the search is its last attempt)
+        virtual bool search_first() const {return true;}
 
         // thin shells: the solvers try a damped Newton after a full one that failed. newton_mode(true) before the Newton
         // iterations of a step or of the static equilibrium, false after them: tangent() may then depend on the state of

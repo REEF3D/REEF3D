@@ -1,0 +1,34 @@
+# CORAL model of fnpf_3d_coral_deck_landing_blades (after validation 80): a helicopter lands on a frigate in a seaway: the ship in REEF3D::FNPF (two-way), everything above the water in CORAL; with the air wake of the ship and the four blades of the rotor
+# Architect: Hans Bihs
+time dt 0.005 end 1100
+output dt 0.05 file landing.dat
+rho 1025
+fluid_coupling origin 240 120 60
+body ship mass 3615805.9 inertia 6.9564462e+08 1.8928924e+09 2.4915162e+09 1.036847e+09 0 0 cog 1.97881 -1.14246 1.5
+fluid_body ship own_mass
+# viscous roll damping, linear and quadratic part (fitted to Ikeda's method with bilge keels), about the ship's own axis
+roll_damping roll body ship linear 2.522e6 quadratic 4.365e7 axis -0.866025 0.5 0
+# keeps her place: soft horizontal springs, about 80 s in surge and sway
+spring fp a ground -165.574 3.21797 0 b ship -38.9711 22.5 0 k 1.2e4 T0 2e5
+spring fs a ground -85.5737 141.782 0 b ship -38.9711 22.5 0 k 1.2e4 T0 2e5
+spring ap a ground 85.5737 -141.782 0 b ship 38.9711 -22.5 0 k 1.2e4 T0 2e5
+spring as a ground 165.574 -3.21797 0 b ship 38.9711 -22.5 0 k 1.2e4 T0 2e5
+wind steady U 8 z_ref 10 direction 0 shear 0.12
+air_wake aw body ship file deck.wake at 0 0 0 along -0.866025 0.5 0 U 8 start 0.3 taper 2
+# helicopter 9900 kg: fuselage and three wheels on oleo struts
+body heli mass 9780 inertia 21250 45750 55000 21217.622 0 0 cog 34.8662 -20.13 7.73
+body w_left mass 40 inertia 2 2 2 cog 33.007 -20.6501 6.03
+joint j_left prismatic heli w_left point 33.007 -20.6501 6.03 axis 0 0 1
+oleo o_left a heli 33.007 -20.6501 7.03 b w_left 33.007 -20.6501 6.03 F0 12000 gas 0.322 stroke 0.3 C 2.2e4 C_rebound 6e4 friction 500
+contact t_left a w_left 33.007 -20.6501 6.03 b ship plane 34.641 -20 5 normal 0 0 1 size 22 12 along -0.866025 0.5 0 radius 0.33 k 7e5 exponent 1.1 chi 0.15 mu 0.6 kt 3e5
+body w_right mass 40 inertia 2 2 2 cog 34.387 -18.2599 6.03
+joint j_right prismatic heli w_right point 34.387 -18.2599 6.03 axis 0 0 1
+oleo o_right a heli 34.387 -18.2599 7.03 b w_right 34.387 -18.2599 6.03 F0 12000 gas 0.322 stroke 0.3 C 2.2e4 C_rebound 6e4 friction 500
+contact t_right a w_right 34.387 -18.2599 6.03 b ship plane 34.641 -20 5 normal 0 0 1 size 22 12 along -0.866025 0.5 0 radius 0.33 k 7e5 exponent 1.1 chi 0.15 mu 0.6 kt 3e5
+body w_tail mass 40 inertia 2 2 2 cog 37.88 -21.87 6.03
+joint j_tail prismatic heli w_tail point 37.88 -21.87 6.03 axis 0 0 1
+oleo o_tail a heli 37.88 -21.87 7.03 b w_tail 37.88 -21.87 6.03 F0 10000 gas 0.34 stroke 0.3 C 2.2e4 C_rebound 6e4 friction 500
+contact t_tail a w_tail 37.88 -21.87 6.03 b ship plane 34.641 -20 5 normal 0 0 1 size 22 12 along -0.866025 0.5 0 radius 0.33 k 7e5 exponent 1.1 chi 0.15 mu 0.6 kt 3e5
+heli_rotor mr body heli hub 34.8662 -20.13 9.6 R 8.18 blades 4 chord 0.527 rpm 258 twist -16 mass 9900 flap_hinge 0.381 flap_inertia 2050 flap_moment 386 blade_mass 116 fe 3 forward -0.866025 0.5 0 \
+  deck ship 34.641 -20 5 size 22 12 along -0.866025 0.5 0 wake aw
+deck_pilot pilot rotor mr foot 35.0913 -20.26 5.7 spot 34.641 -20 5 wheels t_left t_right t_tail hover 0.7 sink 1 go 0 flat_pitch 0 quiet 3 1.5 0.6 0.1

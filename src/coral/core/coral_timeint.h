@@ -82,6 +82,10 @@ namespace coral
         // advance from t to t+h; on return the model holds the state at t+h.
         // false if Newton did not converge (the model is then back at t).
         bool step(model&, double t, double h);
+        // the same, in sub-steps where Newton does not converge over h: down to h/64, on from the last sub-step that
+        // converged (it is committed: the histories of the loads must not see its time again). false if h/64 fails too
+        // (the model is then at that last sub-step)
+        bool advance(model&, double t, double h);
         // the same step in two parts, for a coupling that repeats it with other loads: solve() leaves the model at the
         // solution at t+h without committing it; then accept() commits the step (step() = solve() and accept()), or
         // retry() puts the model back to t, the next solve() starting from this solution and its Jacobian
@@ -135,7 +139,7 @@ namespace coral
         std::vector<Mat3> Rn_;
         VecX cqn_;                     // generalized coordinates at t_n
         VecX nun_, dnun_, an_, lam_;
-        std::vector<Eigen::Triplet<double>> T_, Tfd_;      // the Jacobian; its finite differences alone (models with nets)
+        std::vector<Eigen::Triplet<double>> T_, Tfd_, K_;  // the Jacobian; its finite differences alone (models with nets), its stiffness
         bool fd_ok_ = false;
         double fd_h_ = 0.0;
         linear_solver lu_;

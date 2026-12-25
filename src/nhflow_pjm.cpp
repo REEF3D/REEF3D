@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"nhflow_membrane_beta.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_lock.h"
 #include"ghostcell.h"
 #include"nhflow_poisson.h"
 #include"nhflow_pjm_ho.h"
@@ -221,7 +222,7 @@ void nhflow_pjm::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double *P, d
 {
     LOOP
     WETDRYDEEP
-	WH[IJK] -= MBETAVAL*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr ? d->thinbody->ik(IJK) : 1.0)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+	WH[IJK] -= nhflow_bodyflux::mobility_w(p,d,MBETAVAL)*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr ? d->thinbody->ik(IJK) : 1.0)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 
 void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V, double *W, double alpha)
@@ -237,6 +238,7 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     ++n;
     }
 
+    const bool bf = nhflow_bodyflux::active(p,d);
     const bool ho = nhflow_pjm_ho::active(p,d);
     
     n=0;
@@ -281,9 +283,15 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
                                 + dWdz)/(alpha*p->dt);
         else
         {
+        // beside a body (X 15 11) the difference of the two face velocities (means of two cells) over the width of the
+        // cell, the divergence of the continuity flux there. The central difference is the same on cells of one size
+        // only: in the columns of a hull next to narrower cells (the slits of a lock) the two differed, and the level of
+        // the hull columns, set to that of the water around them, made or lost the difference
+        const bool fv = bf && nhflow_bodyflux::near(p,d,i,j);
+        
         // fourth-order horizontal divergence (nhflow_pjm_ho.h)
-        double dUdx = (U2-U1)/(p->DXP[IP] + p->DXP[IM1]);
-        double dVdy = (V2-V1)/(p->DYP[JP] + p->DYP[JM1]);
+        double dUdx = (U2-U1)/(fv ? 2.0*p->DXN[IP] : p->DXP[IP] + p->DXP[IM1]);
+        double dVdy = (V2-V1)/(fv ? 2.0*p->DYN[JP] : p->DYP[JP] + p->DYP[JM1]);
         
         if(ho)
         {
@@ -317,6 +325,10 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     if(nhflow_bodyflux::active(p,d))
     nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->projection(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm::upgrad(lexer*p, fdm_nhf *d, slice &WL)

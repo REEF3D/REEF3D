@@ -1,0 +1,16 @@
+{
+ "description": "CFD closed tank, dam break over a sand bed with bed load and suspended load, the bed updated every 10 flow steps (S 44 10, S 15 4): the bed takes the exchange of all flow steps, bed and suspended load balance within 0.04 % of the suspended volume (7 % before).",
+ "solver": "cfd",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "suspended",
+  "closed"
+ ],
+ "covers": [
+  "suspended_IM1::exchange_sum, bed_rate, bed_done"
+ ]
+}

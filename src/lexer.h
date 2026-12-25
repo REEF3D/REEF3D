@@ -126,7 +126,7 @@ public:
     double *geobed;                 // geodat bed level of the grid file (G 10)
     geo_mesh *gridgeo;              // solids and topography of the grid file (geometry core)
     double *data;
-	double *topobed,*solidbed,*bed,*depth,*WL;
+	double *topobed,*solidbed=nullptr,*bed,*depth,*WL;   // solidbed: none on the 2D patches of the mesh refinement
     int *wet,*wet_n;
     int *deep;
     int *wetfix = nullptr;          // mesh refinement (NHFLOW G 30): flag a cell keeps through wetdry, -1 none

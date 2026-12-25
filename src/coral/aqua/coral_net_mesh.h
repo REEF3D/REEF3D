@@ -28,7 +28,7 @@ Architect: Hans Bihs
 //   sheet     a plane net from the corner p0 along e1 (width, n1 panels) and e2 (depth, n2 panels)
 //   circular  a ring of nc nodes and radius R at the top z_top, down to z_bottom (nz panels, radius R_bottom there), then a
 //             cone (or a flat floor, z_apex = z_bottom) of nr rings of panels to the apex on the axis; open below without
-//             a bottom (nr = 0)
+//             a bottom (nr = 0); then also z_bottom >= z_top with R_bottom < R: the ring of a bird net
 //   box       a rectangular pen Lx x Ly about the centre, nx x ny x nz panels, with a floor or open below
 // Every builder names its node rows: top (the row that hangs on the collar), bottom (the row of the bottom ring, or the
 // lower edge of a sheet) and centre (the apex or the middle of the floor, -1 without).

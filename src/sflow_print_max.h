@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"increment.h"
 #include"vtp3D.h"
 #include"lexer.h"
+#include"lagoon_output.h"
 #include<functional>
 #include<fstream>
 
@@ -68,6 +69,11 @@ emergency stop and at the end of the run:
   REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX-points.dat (P 115 x y): the values of
      the cell holding each point, one line per point (high-water marks)
 
+  P 18: the set sflow_maxima of the LAGOON store ./REEF3D_SFLOW.lagoon (the
+     cell values of all grids, the bed and the highest water surface as
+     elevation; the newest maxima alone), with P 18 1 instead of the .vtp,
+     .pvtp, .vts and .vtm files
+
 The fields are in the checkpoints (P 48): a continued run (I 45) carries
 them on, on any decomposition.
 --------------------------------------------------------------------*/
@@ -102,6 +108,7 @@ public:
     // e, x, y, t)
     const char *hide = nullptr;
     std::function<void(lexer*, ghostcell*, bool, bool)> also_write;      // the wind and pressure fields written
+    std::function<void(lexer*, std::vector<lagoon_amr::grid>&, bool, bool)> also_store;  // P 18: the blocks of the rank
     std::function<bool(double, double, double*)> also_point;
     std::function<void(double&, double&, double&, double&)> also_emax;
 
@@ -111,11 +118,17 @@ public:
     static void outvalues(const double *m, bool started, double *v);
     static double unset() {return -1.0e30;}
 
+    // P 18: the values of cell n (x fastest) of a grid of the store: v the output values, the bed, the highest water
+    // surface; the fields per cell
+    static void store_cell(lagoon_amr::grid &g, long n, const double *v, double bed, double wd, bool wind, bool pressure);
+    static int store_count(bool wind, bool pressure, bool curvilinear);
+
 private:
     void start_window(lexer*, fdm2D*, ghostcell*);
     void cellvalues(lexer*, fdm2D*, int, double*);
     void write_vtp(lexer*, fdm2D*, ghostcell*);
     void write_pvtp(lexer*);
+    bool store(lexer*, fdm2D*, ghostcell*);     // P 18
     void write_points(lexer*, fdm2D*, ghostcell*);
     bool wet(lexer*, fdm2D*);
 

@@ -67,6 +67,7 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
             q.y = p->j_dir==1 ? p->YN[JP] + (double(qj)+0.5+oy)/double(npd)*p->DYN[JP] : p->YP[JP];
             q.z = p->ZN[KP] + (double(qk)+0.5+oz)/double(npd)*p->DZN[KP];
             q.u = q.v = q.w = 0.0;
+            q.vol = cellvolume(p,i,j,k)/double(npc);
             q.id = double(id);
 
             if(ipol(p,a->phi,4,q.x,q.y,q.z)<=0.0)
@@ -91,6 +92,12 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
     if(maxid>2147483647.0)
     cout<<"PIC: the particle ids exceed 2^31, the id in the output (int32) is not unique"<<endl;
     }
+}
+
+// the volume of a cell (2D: its area)
+double pic_f::cellvolume(lexer *p, int ci, int cj, int ck) const
+{
+    return p->DXN[ci+marge]*p->DZN[ck+marge]*(p->j_dir==1 ? p->DYN[cj+marge] : 1.0);
 }
 
 double pic_f::hash_uniform(uint64_t id, uint64_t c)

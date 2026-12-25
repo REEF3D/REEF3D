@@ -78,6 +78,9 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     // relax  *******
 	prelax->start(p,pgc,s);
     
+    // suspended load: the mean exchange rate since the last bed update (S 62 1)
+    psusp->bed_rate(p,pgc,s);
+
     for(int qqn=0;qqn<p->S27;++qqn)
     {
     // Exner *******
@@ -91,6 +94,11 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     p->sedtime+=p->dtsed;
     }
     
+    psusp->bed_done(p,s);
+
+    // no sediment from below the grid
+    rigid_bed(p,pgc,a->bed);
+
     // relax  *******
 	prelax->start(p,pgc,s);
     

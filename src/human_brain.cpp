@@ -262,11 +262,11 @@ void human_brain::route()
             }
             if(near_[a] || near_[c]) w *= 2.5;
             if(sk==1) w += 6.0;
-            // uphill
-            const double sl = std::max(0.0,double(rz_[c]-rz_[a]))/L;
-            w *= 1.0 + 2.0*std::min(sl,0.6);
-            // too steep to walk on safely, up or down
-            if(sk==0 && std::fabs(rz_[c]-rz_[a])>0.25*L) w *= 6.0;
+            // slower uphill and downhill, as the motor walks there: 0.8 m/s at 1 : 4, 0.5 m/s at 1 : 3
+            const double sl = std::fabs(rz_[c]-rz_[a])/L;
+            w *= 1.0 + 6.8*clamp(sl-0.12,0.0,0.5);
+            // too steep to walk on
+            if(sk==0 && sl>0.42) w *= 6.0;
             // low ground is where the water will be: ground below the level seen counts more
             if(zmax_>-1.0e19 && h<0.05) w *= 1.0 + 0.6*clamp((zmax_-rz_[a])/0.5,0.0,1.0);
 
@@ -433,6 +433,13 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         }
     }
 
+    // one shoulder towards the wave: less of the body in its way, and the feet one behind the other along it
+    auto sideways = [&](double a)
+    {
+        const double d = std::remainder(a-b->heading(),2.0*pi), turn = pi/3.0;
+        return a+(d>0.0 ? -turn : turn);
+    };
+
     mot.brace = 0.0;
     if(front) {twave_ = t; wave_ = fdir.normalized();}
 
@@ -443,8 +450,10 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     {
         act_ = DOWNED;
         mot.vwant.setZero();
-        mot.swim = mot.swim ? (h_>0.42*b->H && (going || hm_>0.58*b->H)) : (tdeep_>2.5 || (going && hm_>0.50*b->H) || (hm_>0.50*b->H && hvm>0.7*hvmax));
-        mot.rise = !mot.swim && hvm<0.7*hvmax;
+        // (up where a person can stand: swimming in water to the hips the legs kick the ground and the head stays under)
+        mot.swim = mot.swim ? (h_>0.42*b->H && (going || hm_>0.58*b->H) && (hm_>0.54*b->H || hvm>1.1*hvmax))
+                            : (tdeep_>2.5 || (going && hm_>0.60*b->H) || (hm_>0.50*b->H && hvm>1.1*hvmax));
+        mot.rise = !mot.swim && hvm<1.1*hvmax;
         if(going) mot.hwant = std::atan2(dir_(1),dir_(0));
         return;
     }
@@ -453,8 +462,10 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     // too deep for longer than a wave: the feet do not find the ground again
     // (who wants to get somewhere swims as soon as the water carries it, and until it can walk)
     if(!sw && (tdeep_>2.5 || (afloat && hm_>(going ? 0.58 : 0.66)*b->H))) sw = true;
-    if(sw && (h_<0.42*b->H || (!going && hm_<0.58*b->H))) sw = false;
+    if(sw && (h_<0.42*b->H || (!going && hm_<0.58*b->H) || (hm_<0.54*b->H && hvm<1.1*hvmax))) sw = false;
     mot.swim = sw;
+    // afloat, the feet lost, and the water no longer too fast: up again (what was decided while down does not hold any more)
+    if(mode==human_motor::FLOAT && !sw && hvm<1.1*hvmax) mot.rise = true;
 
     if(sw)
     {
@@ -490,7 +501,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         mot.brace = 1.0;
         // (the backwash of a wave does not turn the person round: the next one comes from where the last one came)
         const vec2 f = front ? fdir : (t-twave_<12.0 ? wave_ : vec2(-uc_));
-        if(f.norm()>0.2) mot.hwant = std::atan2(f(1),f(0));
+        if(f.norm()>0.2) mot.hwant = sideways(std::atan2(f(1),f(0)));
         return;
     }
 
@@ -521,7 +532,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     {
         mot.vwant.setZero();
         mot.brace = t-twave_<12.0 || (U>0.4 && h_>0.2) ? 1.0 : 0.0;
-        if(t-twave_<12.0) mot.hwant = std::atan2(wave_(1),wave_(0));
+        if(t-twave_<12.0) mot.hwant = sideways(std::atan2(wave_(1),wave_(0)));
         else if(U>0.4 && h_>0.2) mot.hwant = std::atan2(-uc_(1),-uc_(0));
     }
 }

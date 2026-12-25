@@ -99,12 +99,12 @@ void human_motor::run(double h)
         // landed on the other foot
         fly_ = false; ts_ = 0.0; ++nstep_;
         vtd_ = b->vcom(2); ztd_ = C(2);
-        // slow enough to walk again
-        if(vc<R.vwalk*sl)
+        // slow enough to walk again (the body, too, not only what it wants)
+        if(vc<R.vwalk*sl && (vavg_<1.8*sl || vc<0.6*sl))
         {
             vcmd_ = std::min(vc,1.3*sl)*fx;
             set_mode(WALK);
-            vint_ = 0.0;
+            vint_ = 0.0; offn_ = 3.0;
             zref_ = C(2);
             start_step(1-stance_);
             balance(h);
@@ -151,7 +151,7 @@ void human_motor::run(double h)
         F[s](2) = Fz;
         F[s](0) = (Fz*(c(0)-pc(0)) - Td(1))/z;
         F[s](1) = (Fz*(c(1)-pc(1)) + Td(0))/z;
-        const double fh = std::hypot(F[s](0),F[s](1)), fm = 0.9*b->mu*Fz;
+        const double fh = std::hypot(F[s](0),F[s](1)), fm = 0.9*std::min(0.5,b->grip())*Fz;
         if(fh>fm) {F[s](0) *= fm/fh; F[s](1) *= fm/fh;}
         Tz[s] = Td(2);
 
@@ -215,7 +215,11 @@ void human_motor::run(double h)
         pose(HB::NECK_P,-0.08,80.0*s,h,3.0); pose(HB::NECK_R,0.0,80.0*s,h,3.0); pose(HB::NECK_Y,0.0,40.0*s,h,3.0);
         const double hr = b->q(HB::HIP_R_P), hl = b->q(HB::HIP_L_P);
         for(int side=0; side<2; ++side)
-        arm(side,R.arm*(side==0 ? hl-hr : hr-hl)-0.10,0.15,0.0,1.35,60.0*s,h,9.0);
+    {
+        // the hands from the hip up to the chest and towards the middle: the elbow closes in front and opens behind
+        const double sw = R.arm*(side==0 ? hl-hr : hr-hl);
+        arm(side,sw-0.22,0.13,-0.40-0.25*sw,clamp(1.62+0.55*sw,1.0,2.1),60.0*s,h,9.0);
+    }
     }
     feedforward(h,F,p,Tz,st);
     for(int side=0; side<2; ++side)

@@ -34,6 +34,14 @@ Author: Hans Bihs
 #include"sflow_curv.h"
 #include"gcsl_side.h"
 
+// the jump of the depth at a face in the mass flux. Under the rigid hull (X 402 2) the states hold the pressure head, whose
+// jump is (h + lid)/h times that of the water level (sixdof_sflow::sflow_hull_rigid)
+static inline double lid_jump(double dl, double dr, double lf)
+{
+    const double h = 0.5*(dl+dr);
+    return (dr-dl)*h/MAX(h+lf,1.0e-20);
+}
+
 sflow_HLL::sflow_HLL(lexer *p, ghostcell *ppgc, patchBC_interface *ppBC) 
 {
     pgc = ppgc;
@@ -173,7 +181,7 @@ void sflow_HLL::aij_E(lexer *p, fdm2D *b)
     else
     {
     pflux->start_E(p,b,pgc);
-    HLL(p,b,b->Ds,b->Dn,b->De,b->Dw,b->FEx,b->FEy);
+    HLL(p,b,b->Ds,b->Dn,b->De,b->Dw,b->FEx,b->FEy,b->lid.get());
     }
     
     // no mass flux into or out of dry cells
@@ -257,6 +265,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     const bool wb = (b->pbhon==1);
     const bool bq = (p->A220==4);
     const double *const pbh = b->pbh.V;
+    const double *const lid = b->lid!=nullptr ? b->lid->V : nullptr;
     
     // x-faces
     if(ipol!=2 || p->j_dir==1)
@@ -307,7 +316,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         
         for(int q=q0; q<q0+ny; ++q)
         if(flag[q]>0)
-        F[q] = sflow_hll_face(Ss[q],Sn[q],UHs[q],UHn[q],Ds[q],Dn[q]);
+        F[q] = sflow_hll_face(Ss[q],Sn[q],UHs[q],UHn[q],Ds[q],lid!=nullptr ? Ds[q] + lid_jump(Ds[q],Dn[q],0.5*(lid[q]+lid[q+nj])) : Dn[q]);
         }
         
         else
@@ -368,7 +377,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
         
         for(int q=q0; q<q0+je; ++q)
         if(flag[q]>0)
-        F[q] = sflow_hll_face(Se[q],Sw[q],VHe[q],VHw[q],De[q],Dw[q]);
+        F[q] = sflow_hll_face(Se[q],Sw[q],VHe[q],VHw[q],De[q],lid!=nullptr ? De[q] + lid_jump(De[q],Dw[q],0.5*(lid[q]+lid[q+1])) : Dw[q]);
         }
         
         else
@@ -384,7 +393,7 @@ void sflow_HLL::flux_HLL(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy)
     }
 }
 
-void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &Qw, slice &Fx, slice &Fy)
+void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &Qw, slice &Fx, slice &Fy, slice *hl)
 {    
     const int nj = p->jmax;
     
@@ -417,7 +426,7 @@ void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &
         double den = sr-sl;
         den = fabs(den)>1.0e-10?den:1.0e10;
         
-        F[q] = (sr*Fs[q] - sl*Fn[q] + sr*sl*(qn[q] - qs[q]))/den;
+        F[q] = (sr*Fs[q] - sl*Fn[q] + sr*sl*(hl!=nullptr ? lid_jump(qs[q],qn[q],0.5*(hl->V[q]+hl->V[q+nj])) : qn[q] - qs[q]))/den;
         }
         }
     }
@@ -453,7 +462,7 @@ void sflow_HLL::HLL(lexer *p, fdm2D *b, slice &Qs, slice &Qn, slice &Qe, slice &
         double den = sr-sl;
         den = fabs(den)>1.0e-10?den:1.0e10;
         
-        F[q] = (sr*Fe[q] - sl*Fw[q] + sr*sl*(qw[q] - qe[q]))/den;
+        F[q] = (sr*Fe[q] - sl*Fw[q] + sr*sl*(hl!=nullptr ? lid_jump(qe[q],qw[q],0.5*(hl->V[q]+hl->V[q+1])) : qw[q] - qe[q]))/den;
         }
         }
     }

@@ -138,8 +138,17 @@ list(FILTER CORAL_APP_SOURCES EXCLUDE REGEX "/src/coral/reef3d/")
 add_executable(CORAL EXCLUDE_FROM_ALL ${CORAL_APP_SOURCES})
 set_target_properties(CORAL PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
 target_include_directories(CORAL PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(CORAL PRIVATE Eigen3::Eigen ${CMAKE_DL_LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(CORAL PRIVATE Eigen3::Eigen Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_features(CORAL PRIVATE cxx_std_20)
+# the library of the FMUs that CORAL <input> fmu <file> writes, beside the executable
+set(CORAL_FMU_SOURCES ${CORAL_APP_SOURCES})
+list(FILTER CORAL_FMU_SOURCES EXCLUDE REGEX "coral_main.cpp$")
+add_library(coral_fmu SHARED EXCLUDE_FROM_ALL ${CORAL_FMU_SOURCES})
+set_target_properties(coral_fmu PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin" CXX_VISIBILITY_PRESET hidden)
+target_include_directories(coral_fmu PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(coral_fmu PRIVATE Eigen3::Eigen Threads::Threads ${CMAKE_DL_LIBS})
+target_compile_features(coral_fmu PRIVATE cxx_std_20)
 
 set_target_properties(REEF3D PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")

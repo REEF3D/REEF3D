@@ -104,4 +104,8 @@ void seastate_f::parameters(lexer *p, ghostcell *pgc)
     hsmax  = pgc->globalmax(hmax);
     nmin   = pgc->globalmin(vmin);
     hsmean = cells_active>0.0 ? pgc->globalsum(hssum)/cells_active : 0.0;
+
+    // diffraction from an FNPF transfer function (A 718 3): the parameters in its box, Hs max and mean
+    if(ptrans!=nullptr)
+    transfer(p,pgc);
 }

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_parallel.h"
 #include"coral/core/coral_state.h"
 #include"coral/core/coral_rotation.h"
 #include<algorithm>
@@ -92,12 +93,51 @@ int model::add_coordinates(int n, const std::string &name)
     return k;
 }
 
+namespace
+{
+    // the loads of a list that can run at the same time, in portions for the threads: the long ones by themselves, the short
+    // ones in up to 16 groups; the others are left to the caller (the portions do not depend on the number of threads)
+    struct portions
+    {
+        std::vector<const load*> rest;
+        std::vector<std::vector<const load*>> part;
+        template<class Take> portions(const std::vector<std::unique_ptr<load>> &list, Take take)
+        {
+            std::vector<const load*> small;
+            int big = 0;
+            for(const auto &l : list) if(take(*l) && l->threading() == 2) ++big;
+            for(const auto &l : list)
+            {
+                if(!take(*l)) continue;
+                const int w = big > 1 ? l->threading() : 0;
+                if(w == 0) rest.push_back(l.get());
+                else if(w == 1) small.push_back(l.get());
+                else part.push_back({l.get()});
+            }
+            const size_t n = std::max<size_t>(8, (small.size() + 15)/16);
+            for(size_t i=0; i<small.size(); i+=n)
+                part.emplace_back(small.begin() + i, small.begin() + std::min(i + n, small.size()));
+        }
+    };
+}
+
 void model::forces(double t, VecX &f, bool fd_only) const
 {
     f.setZero(ndof());
-    for(const auto &l : load_list)
-        if(!fd_only || !l->has_tangent())
-            l->eval(*this, t, f);
+    const portions q(load_list, [&](const load &l) {return !fd_only || !l.has_tangent();});
+    for(const load *l : q.rest) l->eval(*this, t, f);
+    if(q.part.empty())
+        return;
+    // added up in their order: the sum does not depend on the number of threads
+    static thread_local std::vector<VecX> store;                        // (their memory is kept)
+    std::vector<VecX> &g = store;
+    if(g.size() < q.part.size()) g.resize(q.part.size());
+    parallel_for((int)q.part.size(), [&](int i)
+    {
+        g[i].setZero(ndof());
+        for(const load *l : q.part[i]) l->eval(*this, t, g[i]);
+    });
+    for(size_t i=0; i<q.part.size(); ++i) f += g[i];
 }
 
 bool model::has_tangents() const
@@ -118,9 +158,16 @@ bool model::changing_stiffness() const
 
 void model::tangents(double t, double cK, double cC, double cM, std::vector<triplet> &T) const
 {
-    for(const auto &l : load_list)
-        if(l->has_tangent())
-            l->tangent(*this, t, cK, cC, cM, T);
+    const portions q(load_list, [](const load &l) {return l.has_tangent();});
+    for(const load *l : q.rest) l->tangent(*this, t, cK, cC, cM, T);
+    if(q.part.empty())
+        return;
+    static thread_local std::vector<std::vector<triplet>> store;      // (their memory is kept)
+    std::vector<std::vector<triplet>> &S = store;
+    if(S.size() < q.part.size()) S.resize(q.part.size());
+    for(auto &p : S) p.clear();
+    parallel_for((int)q.part.size(), [&](int i) {for(const load *l : q.part[i]) l->tangent(*this, t, cK, cC, cM, S[i]);});
+    for(const auto &p : S) T.insert(T.end(), p.begin(), p.end());
 }
 
 model::config model::save_config() const

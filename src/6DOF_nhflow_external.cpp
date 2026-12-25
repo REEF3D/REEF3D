@@ -32,8 +32,12 @@ Architect: Hans Bihs
 // t^n + dt and the external solver steps to t^n + dt, interpolating the loads. Without the predictor it
 // steps at the start of the first stage, extrapolating from the committed samples. The later stages take
 // the external solver's motion within the step. The loads at the end of the step are committed.
-// NHFLOW has no instantaneous added mass: light bodies need the artificial added mass of the external
-// solver (fluid_body ... added_mass).
+// Added mass: the loads contain the reaction of the water to the acceleration of the body in the projection. With the
+// body in the projection (X 15 11, explicit schemes A 510 2, 3) that is all of it, and the added mass of the hull on
+// the grid is known (6DOF_obj_nhflow_addedmass.cpp): the external solver gets the loads without the reaction and the
+// added mass, as from FNPF, and has it implicit in its equations of motion. With the other forcings NHFLOW has no
+// instantaneous added mass: light bodies need the artificial added mass of the external solver (fluid_body ...
+// added_mass).
 // One-way (fluid_body ... one_way, fluid_member): the kernel moves the body (fixed with X 11 0, or
 // prescribed), the loads at the end of the step go to the external solver.
 // Both: the loads of the initialisation (X 10 1) are the first committed sample. The PTO (X 500) and
@@ -52,6 +56,12 @@ Architect: Hans Bihs
 bool sixdof_nhflow::ext_drives(int nb) const
 {
     return pext!=nullptr && pext->drives(nb) && !pext->one_way(nb);
+}
+
+bool sixdof_nhflow::ext_implicit(lexer *p) const
+{
+    // the added mass of the hull on the grid goes to the external solver (sixdof_nhflow::added_mass_nhflow)
+    return ext_twoway && p->X15==11 && p->X10==1 && p->X16==0 && p->A520>0 && (p->A510==2 || p->A510==3);
 }
 
 double sixdof_nhflow::ext_node(lexer *p, int iter) const
@@ -133,6 +143,9 @@ void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
         if(!pext->predictor())
         cout<<"6DOF NHFLOW: WARNING without the predictor the loads are extrapolated over the step; the NHFLOW loads react strongly to the body acceleration and the coupling can become unstable"<<endl;
 
+        if(ext_implicit(p))
+        cout<<"6DOF NHFLOW: the external dynamics takes the added mass of the hull on the grid (X 15 11)"<<endl;
+
         if(p->X500>0)
         cout<<"6DOF NHFLOW: the PTO X 500 is not used with external dynamics (PTO in the external model)"<<endl;
 
@@ -176,6 +189,10 @@ void sixdof_nhflow::ext_stage(lexer *p, int iter)
         Eigen::Vector3d xc, v, w;
         Eigen::Matrix3d R;
 
+        // the velocity at the start of the step, for the accelerations in the projections of its stages
+        if(iter==0 && ext_implicit(p))
+        fb_obj[nb]->external_stage_velocity(p,-1,fb_obj[nb]->rb.p/fb_obj[nb]->rb.mass,fb_obj[nb]->rb.R*(fb_obj[nb]->rb.I.inverse()*fb_obj[nb]->rb.h));
+
         if(iter==0 && pc)
         pext->predict(nb,ts,xc,R,v,w);
 
@@ -183,6 +200,9 @@ void sixdof_nhflow::ext_stage(lexer *p, int iter)
         pext->state(nb,ts,xc,R,v,w);
 
         fb_obj[nb]->external_set_state(xc,R,v,w);
+
+        if(ext_implicit(p))
+        fb_obj[nb]->external_stage_velocity(p,iter,v,w);
     }
 }
 
@@ -191,9 +211,17 @@ void sixdof_nhflow::ext_loads(lexer *p, double t, bool provisional)
     std::vector<sixdof_external::vec6> F(number6DOF);
     std::vector<sixdof_external::mat6> A;
 
+    const bool implicit = ext_implicit(p);
+
+    if(implicit)
+    A.assign(number6DOF*number6DOF,sixdof_external::mat6::Zero());
+
     for(int nb=0; nb<number6DOF; ++nb)
     {
     fb_obj[nb]->external_fluid_load(p,F[nb]);
+
+    if(implicit && ext_drives(nb) && fb_obj[nb]->external_implicit())
+    fb_obj[nb]->external_load_implicit(F[nb],A[nb*number6DOF+nb]);
 
     // the strips of the distributed loads (committed loads only)
     if(!provisional && fb_obj[nb]->external_strips_on())

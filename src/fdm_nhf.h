@@ -43,6 +43,7 @@ class nhflow_hullbody;
 class seastate_nhflow;
 class met_forcing;
 class slide2D;
+class nhflow_lock;
 
 using namespace std;
 
@@ -96,6 +97,9 @@ public:
     double *MCHI = nullptr;     // fraction of the prescribed static pressure below membrane floors (X 330)
     double *MRCX = nullptr;     // membrane (X 330): face correction velocities of the last projection,
     double *MRCY = nullptr;     //                   Rhie-Chow continuity flux next to the membrane
+    double *ETAH = nullptr;     // 6DOF X 15 11 (nhflow_bodyflux.h): water level of the hydrostatic terms of the stage,
+    double *MRGX = nullptr;     //   its part of the face correction velocities (MRCX, MRCY hold that of d->P)
+    double *MRGY = nullptr;
     int MPROJ = 1;              // membrane (X 330): projections per stage (membrane.dat: projections)
     double *MBX = nullptr;      // membrane (X 330), 'mobility link': mobility of the link cell (i,j,k) -> (i+1,j,k),
     double *MBY = nullptr;      //   (i,j,k) -> (i,j+1,k) and of the vertical link node k -> k+1 through cell k;
@@ -161,6 +165,7 @@ public:
     // REEF3D atmospheric forcing (W 200) of this grid, owned by the momentum class (output)
     met_forcing *met = nullptr;
     slide2D *slide = nullptr;   // two-layer landslide: the slide layer under the water (W 150)
+    nhflow_lock *lock = nullptr;    // ship lock: filling system and gates (lock.txt, nhflow_lock.h)
 };
 
 #endif

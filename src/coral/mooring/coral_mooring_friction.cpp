@@ -26,6 +26,7 @@ Architect: Hans Bihs
 // the compiler's inlining of the small vector operations changes (several times slower).
 
 #include"coral/mooring/coral_mooring.h"
+#include<algorithm>
 #include<cmath>
 #include<limits>
 
@@ -140,13 +141,32 @@ Vec3 mooring_system::stick_friction(int i, const Vec3 &x, const Vec3 &vx, const 
         }
         else if(slide)
         {
-            an = ks*A > 0.0 ? Vec3(x + F/(ks*A)) : x;
+            const Vec3 a1 = ks*A > 0.0 ? Vec3(x + F/(ks*A)) : x;
+            const double ds = (a1 - an).norm();
+            sc_->path[i] += ds;
+            sc_->work[i] += Fn*ds;
+            an = a1;
             sl = 1;
         }
         else
             sl = 0;
     }
     return F;
+}
+
+Vec3 mooring_system::near_bed(const line_t &L, int i, const Vec3 &x, const Vec3 &q, const Vec3 &vrn, double sl, double &shed) const
+{
+    const mooring_props &p = L.p;
+    double zs = L.zbed;
+    Vec3 nb = Vec3::UnitZ();
+    if(L.surf || L.fbed)
+        seabed_at(i, x, L.surf, L.fbed, zs, nb);
+    const double e = (x(2) - zs)*nb(2)/p.d;
+    shed = std::clamp((e - 0.2)/0.2, 0.0, 1.0);
+    if(e >= 0.3)
+        return Vec3::Zero();
+    const Vec3 n = nb - nb.dot(q)*q;
+    return (0.5*p.rho*p.d*sl*p.Cl_bed*std::min(1.0, 1.0 - e/0.3)*vrn.squaredNorm())*n;
 }
 
 }

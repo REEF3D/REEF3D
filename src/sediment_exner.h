@@ -99,6 +99,7 @@ private:
     void qb_inflow_vec(lexer*,sediment_fdm*);
     void dry_deposit(lexer*,sediment_fdm*);
     
+    void rate_check(lexer*,ghostcell*,sediment_fdm*);
     double ramp_dt(lexer*);
     double ramp_morph(lexer*);   // S 105: sin^2 ramp of the morphological factor after the sediment start
     void  non_equillibrium_solve(lexer*,ghostcell*,sediment_fdm*);
@@ -145,8 +146,8 @@ public:
 private:
     int p_S95=0;
 
-    void filter(lexer*,ghostcell*,slice&,int,int);
-    void filter_curv(lexer*,ghostcell*,slice&,int,int);     // curvilinear grid (G 50)   
+    void filter(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);
+    void filter_curv(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);     // curvilinear grid (G 50)
     topo_relax *prelax;
     sediment_exnerdisc *pdx;
     solver2D *psolv;

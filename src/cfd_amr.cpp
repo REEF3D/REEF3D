@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cell_index.h"
 #include"cfd_amr.h"
+#include"cfd_amr_column.h"
 #include"cfd_gravitywave_dt.h"
 #include"reef3d_mpmd.h"
 #include"patchBC_codes.h"
@@ -2147,13 +2148,18 @@ void cfd_amr::restrict_press_hydro(int l)
                     if(p0->G17==1)
                     {
                         const double hold = hc;
-                        double A = 0.0;
-                        int na = 0;
+                        double A = 0.0, Af = 0.0;
+                        int na = 0, nf = 0;
                         const cfd_amr_cf *F0 = nullptr;
                         for(int a=0; a<rr[0]; ++a)
                         for(int b=0; b<rr[1]; ++b)
                         {
                             const int fi = P[0]*rr[0]+a-c->lo[0], fj = P[1]*rr[1]+b-c->lo[1], fk = pp->knoz-1;
+                            if(pp->flag4[cell_index(pp,fi,fj,fk)]>0)
+                            {
+                                Af += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge];
+                                ++nf;
+                            }
                             auto it = topf.find((long long)fi*1048576 + fj);
                             if(it==topf.end())
                             continue;
@@ -2161,12 +2167,27 @@ void cfd_amr::restrict_press_hydro(int l)
                             A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - g*F0->rog*F0->dist;
                             ++na;
                         }
-                        if(na==nch && F0!=nullptr)
+                        // the plane inside the interface band of the coarser grid, or under another
+                        // patch of the level: one reference for both grids, as pr_hydro
+                        double T, wgt = 0.0;
+                        bool same;
+                        const bool nat = (na==nch && F0!=nullptr);
+                        const bool abs1 = (p0->G9==1 && rr[0]==2 && nf==nch && cfd_amr_column_shift(q,ac->phi,i,j,k+1,g,T,same,wgt) && !(same && nat));
+                        if(abs1 && (wgt>=1.0 || !nat))
+                        {
+                            const double habs = Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge];
+                            hc = hold + wgt*(habs-hold);
+                            if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
+                            hc = hold;
+                        }
+                        else if(nat)
                         {
                             lexer *qa = glex(F0->gc);
                             fdm *aa = gfd(F0->gc);
                             const int *ci = F0->ci;
                             hc = A/double(na) + g*rho(qa,0.5*(aa->phi(ci[0],ci[1],ci[2]-1)+aa->phi(ci[0],ci[1],ci[2])),interface_width_face(qa,aa->phi,ci[0],ci[1],ci[2]-1,0,0,1))*qa->DZP[ci[2]-1+marge];
+                            if(abs1)
+                            hc += wgt*(Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge] - hc);
                             if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
                             hc = hold;
                         }

@@ -36,13 +36,16 @@ void sixdof_obj_2D::updateForcing_box(lexer *p, ghostcell *pgc, slice &press)
     cb = p->X401_cb;
 
    
-    Ls = p->X110_xe[0] - p->X110_xs[0];
-    Bs = p->X110_ye[0] - p->X110_ys[0];
+    // several ships (X 20): one box each
+    const int nq = n6DOF<p->X110 ? n6DOF : 0;
+
+    Ls = p->X110_xe[nq] - p->X110_xs[nq];
+    Bs = p->X110_ye[nq] - p->X110_ys[nq];
 
 	WSLICELOOP4
     {
-        xpos = p->pos_x() - p->xg;
-        ypos = p->pos_y() - p->yg;
+        xpos = p->pos_x() - c_(0);
+        ypos = p->pos_y() - c_(1);
         H = Hsolidface_2D(p,0,0);
         
         if (xpos <= Ls/2.0 && xpos >= -Ls/2.0 && ypos <= Bs/2.0 && ypos >= -Bs/2.0)

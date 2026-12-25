@@ -419,6 +419,7 @@ public:
     void si_maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
 private:
     void run(int kernel,nhf_host_par &H);
+    static int gate_now;                    // the gate of the launches queued now (nhf_par::gate), 0 none
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
     void columns(nhf_host_par &H);
     template<class R> void put(int a,const double *v,long n);

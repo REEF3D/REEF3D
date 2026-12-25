@@ -61,6 +61,8 @@ void control::ini_default()
     A234=1;      // int SFLOW semi-implicit with the non-hydrostatic pressure (A 220 2/3), coupled eta-P solve: the preconditioner (its matrices and multigrid levels) is set up again after at most this many steps; 1 every step. Earlier when the non-hydrostatic cells change, the time step changes by more than a quarter, a cell dries, or the solve needs two iterations more than with the new preconditioner
     A231=0.0;    // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off
     A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
+    A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
+    A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
     A235=-1.0;   // double SFLOW semi-implicit: flow Courant number of the step, dt max(|u|/dx + |v|/dy); not given (< 0): 0.8 N 47 (A 210 11), 2 N 47 (A 210 12/13)
     A251=0;    // double fsf-slope in x-dir
     A260=0;      // int turbulence model
@@ -465,7 +467,7 @@ void control::ini_default()
     A715_th1=0.0;     // double fine direction sector from this direction ... [deg], ccw from +x
     A715_th2=0.0;     // double ... counter-clockwise to this direction [deg]
     A715_k=1;         // int ... the A 703 directions with centres in the sector divided into this many bins each (1 off)
-    A718=0;           // int diffraction (phase-decoupled, Holthuijsen et al. 2003): 0 off, 1 from the total energy (as SWAN), 2 per frequency
+    A718=0;           // int diffraction (phase-decoupled, Holthuijsen et al. 2003): 0 off, 1 from the total energy (as SWAN), 2 per frequency, 3 from an FNPF transfer function (seastate-transfer.r3k)
     A719=0;           // int diffraction: smoothing steps of the energy (0: 0.4 (L/dx)^2 from the mean wavelength and the smallest cell)
     A723_kr=0.0;      // double reflecting coasts (A 723 Kr pown): wave-height reflection coefficient of the faces to land (0: off)
     A723_pown=0.0;    // double reflecting coasts: 0 specular, > 0 diffuse with cos^pown around the specular direction (as SWAN RDIFF)
@@ -851,7 +853,7 @@ void control::ini_default()
     F76=1;             // int PIC (F 81 1, 2): 1 the particles and their free surface move in the stages of the SSP-RK3 step (N 40 3, 13, 23), 0 once per step with u(n+1)
     F77=1;             // int PIC velocity transfer (F 81 1, 2): 0 FLIP/PIC (F 82), 1 APIC, 2 FLIP/PIC (F 82) with the affine velocities of APIC
     F78=30;            // int PIC redistribution of the particles every F78 steps at CFL 0.25 (adaptive time step: every F78 0.25/N47 steps, the same interval in time; 0: off)
-    F86=1;             // int PIC particles kept in the water every F86 steps (0: off)
+    F86=1;             // int PIC particles kept in the water of the relaxation zones every F86 steps (0: off); elsewhere the volume correction (pic_f_volume.cpp) keeps their density, their number does not change
     F87=-1.0;          // double PIC output interval in seconds; <= 0: with the CFD output (P 30, P 20)
     F79=0.1;           // double PIC redistribution step (particle spacings per unit of the neighbour push)
     F85=0;             // int convection scheme VOF
@@ -1090,7 +1092,7 @@ void control::ini_default()
     N52=0.0;        // double FNPF time step accuracy cap: shortest relevant wave period T_min [s], 0 off
     N53=40.0;       // double FNPF time step accuracy cap: time steps per T_min, dt <= N52/N53
     N54=0.0;        // double CFD time step: 0 the acceleration term with gravity; > 0 gravity out of the acceleration term (the projection balances it) and the gravity-wave limit omega_max dt <= N54
-    N55=1.5;        // double FNPF time step of theta-Robin (A 310 5, N 48 1): phase-speed error [%] of the reference wave (N 52, or the period of the wave input)
+    N55=0.5;        // double FNPF time step of theta-Robin (A 310 5, N 48 1): phase-speed error [%] of the reference wave (N 52, or the period of the wave input)
     N57=0.0;        // double CFD time step with the level set: 0 off; > 0 the criterion N 47 over the water and a band of N57 cells into the air, the air beyond the band with the stability limit N 58
     N58=0.9;        // double CFD time step, N 57 > 0: Courant number of the air beyond the band, dt <= N58/max(|u|/dx + |v|/dy + |w|/dz)
 	N61=500.0;      // double stopping criteria velocities
@@ -1368,6 +1370,7 @@ void control::ini_default()
     Q90=0;              // int bedload layer: bed slope of the Shields vector, 0 central difference, 1 the difference to the column the bed shear stress points to (the grain climbs or descends to that column; damps the unevenness of the bed level from column to column)
     Q91=0.0;            // double CPM with Q 67: the grains below the mobile surface layer sleep where the yield ratio of their column is at most Q 91 (0.5 as tested; at most 0.95, where the jam weight is 1), as without Q 67; 0: every grain is updated in every sub-step
     Q92=1.0e20;         // double CPM: brink level [m] at an outflow (C 1x 2): the grains of the end column below it are held, above it they leave over the brink (the sand slide Q 75 and the hops of the layer carry them out); 1e20: the whole end column is held, the bed there stays at its initial level
+    Q93=0;              // int CPM: open bed at an outflow (C 1x 2), 1: the end column is not held and the bed there follows the column upstream of it (the bed continues beyond the domain: the grains leave across the outflow at the rate the flow carries them, no sill and no brink; Q 92 is not used); 0: Q 92
     Q70=0.0;            // double seepage (Q 69): excess pore pressure [Pa] at the bottom of the domain (upflow tests), 0: closed bottom
     Q72=2;              // int bedload layer: passes of a 1-2-1 filter over the columns of the bed level seen by the fluid, 0: off
     Q74=0;              // int bedload layer: 1 grains of the bed not released into the suspension see no resolved flow and no dispersion
@@ -1920,7 +1923,7 @@ void control::ini_default()
     X401_a=16.0;    // sflow external pressure term a
     X410=0;         // int etaval for draft
     X411=2;         // int STL draft (X 400 10): 2 the volume of the hull on the cell over its area (quadratic B-spline weights): the displacement does not depend on the position on the grid, no waves from passing the grid lines (Cartesian grids; else as 0); 0 at the cell centre; 1 at the cell centre, continued outside the hull outline over the smoothing width X 41: no pressure jump at the hull side
-    X402=1;         // int sflow pressure patch (X 10 3): 1 well-balanced, the pressure head is part of the HLL hydrostatic flux; 0 cell-centred source (before)
+    X402=1;         // int sflow pressure patch (X 10 3): 1 well-balanced, the pressure head is part of the HLL hydrostatic flux; 2 the same with the hull rigid on the water (6DOF_sflow_rigid.cpp; explicit step); 3 as 2 with the cross flow below the hull (6DOF_sflow_cross.cpp); 0 cell-centred source (before)
     X500=0;         // int PTO: 0 off, 1 explicit, 2 linearly implicit coupling
     X501=0;         // int PTO joint attachment point given
     X501_ax=X501_ay=0.0; // double PTO joint axis

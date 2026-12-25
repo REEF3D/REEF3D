@@ -99,6 +99,17 @@ void drivetrain::eval(const model &m, double, VecX &f) const
     }
     else
         shaft_->add_axial_torque(m, Tl, f);
+
+    // the generator's gyroscopic moment: J_gen (N omega + omega_n . e) about the shaft, not N^2 J_gen (omega + omega_n . e)
+    const double N = settings.N;
+    if(settings.J_gen > 0.0 && N != 1.0 && shaft_->body_a >= 0)
+    {
+        const joint *j = gen_ ? gen_ : shaft_;
+        const Vec3 e = shaft_->axis(m);
+        const Vec3 wn = m.body(shaft_->body_a).omega_global();
+        const double dh = settings.J_gen*((N*N - N)*j->rotation_rate(m) + (N*N - 1.0)*wn.dot(e));
+        m.add_moment(f, j->body_b, dh*wn.cross(e));
+    }
 }
 
 void drivetrain::channel_names(std::vector<std::string> &c) const

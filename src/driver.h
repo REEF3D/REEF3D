@@ -167,7 +167,7 @@ public:
 	fdm* a;
     fdm2D* b;
     fdm_fnpf *c;
-    fdm_nhf *d;
+    fdm_nhf *d = nullptr;     // built after the check of the checkpoints (P 48) in the constructor
 	lexer* p;
 	momentum* pmom;
 	ioflow* pflow;

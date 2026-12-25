@@ -44,11 +44,21 @@ double hull_calm::resistance(double u) const
     return sg*(R[k] + (a - U[k])/(U[k+1] - U[k])*(R[k+1] - R[k]));
 }
 
-hull_calm::result hull_calm::loads(const model &m) const
+Vec3 hull_calm::current(double t) const
+{
+    const std::vector<double> &T = set_.ct;
+    if(T.empty()) return set_.current;
+    if(t <= T.front()) return set_.cu.front();
+    if(t >= T.back()) return set_.cu.back();
+    const int k = (int)(std::upper_bound(T.begin(), T.end(), t) - T.begin()) - 1;
+    return set_.cu[k] + (t - T[k])/(T[k+1] - T[k])*(set_.cu[k+1] - set_.cu[k]);
+}
+
+hull_calm::result hull_calm::loads(const model &m, double t) const
 {
     const rigid_body &b = m.body(b_);
     const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
-    const Vec3 V = b.point_velocity(s_) - set_.current;
+    const Vec3 V = b.point_velocity(s_) - current(t);
     result q;
     q.u = c*V.x() + s*V.y();
     q.v = -s*V.x() + c*V.y();
@@ -88,7 +98,7 @@ void hull_calm::eval(const model &m, double t, VecX &f) const
 {
     const rigid_body &b = m.body(b_);
     const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
-    const result q = loads(m);
+    const result q = loads(m, t);
     const Vec3 P = b.point(s_);
     m.add_force(f, b_, P, Vec3(c*q.X, s*q.X, 0.0));
     // the cross-flow drag and the side force at half their draughts
@@ -111,7 +121,7 @@ void hull_calm::channel_names(std::vector<std::string> &c) const
 
 void hull_calm::channel_values(const model &m, double t, std::vector<double> &v) const
 {
-    const result q = loads(m);
+    const result q = loads(m, t);
     // leeway: positive when the hull drifts to port
     for(double x : {q.u, q.v, std::atan2(q.v, q.u)*180.0/M_PI, q.X, q.Y, q.N})
         v.push_back(x);

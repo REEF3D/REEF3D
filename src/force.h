@@ -76,6 +76,7 @@ private:
 	
 	
     void force_calc(lexer*,fdm*,ghostcell*);
+    double press_fluid(lexer*,fdm*,double,double,double);   // the pressure at a point from the cells in the fluid
     void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px
     
     const amr_grid_lookup *amr = nullptr;

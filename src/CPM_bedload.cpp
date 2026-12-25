@@ -517,8 +517,10 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     
     // the brink at an outflow (Q 92): the end column of the bed and the brink level beyond it are a pair, at the
     // distance of half a column; the grains that slide over the brink leave the domain
-    const bool bW = out_side[0]==1 && p->nb1<0 && perx!=1;
-    const bool bE = out_side[3]==1 && p->nb4<0 && perx!=1;
+    // with the open bed (Q 93 1) there is no brink: the end of the domain is a wall for the slide, the bed beyond it
+    // is taken at the level of the end column
+    const bool bW = out_side[0]==1 && p->nb1<0 && perx!=1 && p->Q93!=1;
+    const bool bE = out_side[3]==1 && p->nb4<0 && perx!=1 && p->Q93!=1;
     auto over = [&](int ii, int jj) { return zs[G(ii,jj)] - p->Q92 > p->Q75*0.5*p->DXN[ii+marge]; };
     
     // no pair above the angle of repose in any subdomain: nothing slides (a pair across a side is seen by both

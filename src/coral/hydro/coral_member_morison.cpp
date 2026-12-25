@@ -169,9 +169,8 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
             sink(el.first, el.second, s, p, f);
         }
         // wall_pressure: the faces at the member's ends, where they are in the water (below the still water level, above
-        // the seabed): the hydrostatic pressure p = -rho g z, p A pushing into the member; at a node where two members
-        // meet they cancel. (The waves' dynamic pressure on the faces is not in it: a surface-piercing column with a
-        // free end takes rho g A (-z) where Archimedes with the wet length gives rho g A (eta - z).)
+        // the seabed): the hydrostatic pressure p = -rho g z and Cp_end times the waves' dynamic pressure (HydroDyn's
+        // AxCp), p A pushing into the member; at a node where two members meet they cancel
         if(c_.buoyancy && c_.wall_pressure && ie < c_.inner_water.size() && c_.inner_water[ie] > 0.0)
         {
             // the inner water's weight (half on each node, as its mass) carried by the pressure under it
@@ -188,9 +187,19 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
                 const double zb = c_.seabed;
                 if(zb==zb && pf(2) <= zb + 1.0e-3*std::max(c_.D, 1.0))
                     continue;
-                if(pf(2) >= 0.0)
+                // an end at the still water level (a pile whose loads stop there, its structure going on above) has no
+                // face in the water: the same band as at the seabed, also for the waves' dynamic pressure, which is
+                // largest there
+                if(pf(2) >= -1.0e-3*std::max(c_.D, 1.0))
                     continue;
-                const double pr = -rho_*g_*pf(2);
+                double pr = -rho_*g_*pf(2);
+                if(c_.Cp_end != 0.0 && waves_)
+                {
+                    Vec3 uf, af;
+                    double prho = 0.0;
+                    waves_->kinematics(pf, t, uf, af, prho);
+                    pr += c_.Cp_end*rho_*prho;
+                }
                 const double Aend = A - 0.25*M_PI*c_.Din*c_.Din;     // a flooded member: the annulus
                 sink(el.first, el.second, (double)k, pf, Vec3((k==0 ? 1.0 : -1.0)*pr*Aend*e));
             }

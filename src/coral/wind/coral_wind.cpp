@@ -260,8 +260,17 @@ bool wind_field::read_uniform(const std::string &file, std::vector<series_row> &
             msg = file + " line " + std::to_string(n) + ": the times must increase";
             return false;
         }
-        // InflowWind: direction positive clockwise from above; CORAL counterclockwise
-        rows.push_back(series_row{v[0], v[1], -v[2]*M_PI/180.0, v[3], v[5], v[4], v[6], v[7]});
+        for(double q : v)
+            if(!std::isfinite(q))
+            {
+                msg = file + " line " + std::to_string(n) + ": not a finite number";
+                return false;
+            }
+        // InflowWind: direction positive clockwise from above; CORAL counterclockwise. Between two rows the wind turns the
+        // short way round (a measured direction that goes from 350 to 10 deg turns by 20 deg, not by 340)
+        double dir = -v[2]*M_PI/180.0;
+        if(!rows.empty()) dir = rows.back().dir + std::remainder(dir - rows.back().dir, 2.0*M_PI);
+        rows.push_back(series_row{v[0], v[1], dir, v[3], v[5], v[4], v[6], v[7]});
     }
     if(rows.empty())
     {

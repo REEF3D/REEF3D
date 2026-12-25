@@ -50,7 +50,9 @@ class lagoon_bodies;
 //  the initialisation are the first committed sample; per step the first stage takes predict() (or,
 //  without predictor, advance(t0, t1) and state()), the loads at its end go over as provisional at
 //  t0 + dt, then advance(t0, t1); the later stages take state(); the loads at the end of the step are
-//  committed at t1. NHFLOW has no instantaneous added mass (A empty), its loads contain the reaction of
+//  committed at t1. With X 15 11 (explicit schemes) the loads are without the reaction of the body
+//  accelerations and A is the added mass of the hull on the grid, as FNPF. With the other forcings NHFLOW
+//  has no instantaneous added mass (A empty), its loads contain the reaction of
 //  the body accelerations (CORAL: artificial added mass, fluid_body ... added_mass). X 13 and the
 //  subcycling of the mesh refinement (G 7 1): the same calls, each finest step is a fluid step; coarser
 //  levels take predict() for their copies of the bodies.
@@ -65,8 +67,8 @@ class lagoon_bodies;
 //  n from the accelerations of body m, index n*N + m (empty: none, or unchanged).
 //  Bodies are numbered as the solver's 6DOF objects (0 .. N-1). Every rank makes the same calls with the
 //  same (reduced) loads and gets the same states; the external solver needs no communication.
-//  FNPF hands over the loads without the acceleration part and with A; NHFLOW with the acceleration part
-//  and without A.
+//  FNPF and NHFLOW with X 15 11 hand over the loads without the acceleration part and with A; NHFLOW with the
+//  other forcings with the acceleration part and without A.
 //
 //  One-way bodies (one_way): the fluid solver keeps moving them itself (fixed, prescribed motion or its
 //  own dynamics) and only hands over their loads, once per fluid step (FNPF and CFD: first stage, at t0;

@@ -330,6 +330,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->ice!=nullptr)
     b->ice->stage(p,b,pgc,UHs,VHs);
 
+    // ship waves (X 10 3) with X 402 2: the rigid hull at the stage input
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
     reconstruct(p,b,pgc,WLs,UHs,VHs,WHs);
     
     // FSF flux
@@ -347,6 +350,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WLs);
     p6dof->isource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,0);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,0,b->F);
     if(b->wave!=nullptr)
@@ -369,6 +373,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WLs);
     p6dof->jsource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,1);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,1,b->G);
     if(b->wave!=nullptr)
@@ -448,6 +453,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ship waves (X 10 3) with X 402 3: the cross flow below the hull
+    p6dof->sflow_hull_cross(p,b,pgc,WLo,UHo,VHo,a,iter,finalize);
+
     // rheology core: implicit basal friction on the stage momenta
     prheo->implicit(p,b,pgc,UHo,VHo,WLo,alpha,finalize);
     

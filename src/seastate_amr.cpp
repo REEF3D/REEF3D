@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"seastate_amr.h"
+#include"lagoon_output.h"
 #include"reef3d_mpmd.h"
 #include"seastate_grid.h"
 #include"seastate_store.h"
@@ -182,6 +183,11 @@ void seastate_amr::ini(lexer *p, ghostcell *pgc, const level0 &l0)
     // water width (A 762): the shortest wet run through each level-0 cell along x, y and the two diagonals
     if(p->A762>0)
     water_width(wet0,p->DXM,p->DXM);
+
+    // the coast test of level 0 (A 792) reaches up to 3 cells into the halo; beyond the first layer the halo of a
+    // rank boundary is not marked wet (flagslice4), so it takes the flags of the whole domain
+    if(p->A792>1)
+    wet0g = wet0;
     }
 
     cov0 = new sliceint4(p);
@@ -462,7 +468,8 @@ void seastate_amr::tag(int l, vector<unsigned char> &M)
             const int I = a+gi0, J = b+gj0;
             if(I<0 || I>=gnx || J<0 || J>=gny)
             continue;
-            if(e->wet(a,b)!=1)
+            // level 0: the global flags (the halo of the rank boundaries is wet only in its first layer)
+            if(l==0 && !wet0g.empty() ? wet0g[size_t(I)*GNY+J]!=1 : e->wet(a,b)!=1)
             return true;
             }
         }
@@ -2871,9 +2878,63 @@ void seastate_amr::work_columns(lexer *p, vector<double> &col, bool reset)
     }
 }
 
+// P 18: the patches of this rank as their .vtr files have them, gathered into the LAGOON store (the AMR set
+// seastate_amr of ./REEF3D_SEASTATE.lagoon); true when the output is there
+bool seastate_amr::print_lagoon(lexer *p, ghostcell *pgc)
+{
+    static lagoon_amr_output *writer = nullptr;
+    if(writer==nullptr)
+    writer = new lagoon_amr_output("SEASTATE",{{"Hs",false},{"Tm01",false},{"Tp",false},{"dir",false},{"spread",false},{"depth",false},
+                                               {"wet",true},{"covered",true}});
+
+    const int m = marge;
+    vector<lagoon_amr::grid> grids;
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+    seastate_amr_patch *c = SP(id);
+    lexer *pp = c->pp;
+    fdm_seastate *e = c->e;
+
+    lagoon_amr::grid g;
+    g.level = c->lev;
+    g.nx = c->nx;
+    g.ny = c->ny;
+    for(int ii=EXT; ii<=EXT+c->nx; ++ii)
+    g.x.push_back(pp->XN[ii+m]);
+    for(int jj=EXT; jj<=EXT+c->ny; ++jj)
+    g.y.push_back(pp->YN[jj+m]);
+
+    auto field = [&](auto value)
+    {
+        for(int jj=EXT; jj<EXT+c->ny; ++jj)
+        for(int ii=EXT; ii<EXT+c->nx; ++ii)
+        g.values.push_back(double(value(ii,jj)));
+    };
+    slice *f[6] = {&e->Hs,&e->Tm01,&e->Tp,&e->dir,&e->spread,&e->depth};
+    for(int k=0; k<6; ++k)
+    field([&](int ii, int jj) { return (*f[k])(ii,jj); });
+    field([&](int ii, int jj) { return e->wet(ii,jj); });
+    field([&](int ii, int jj) { return (*c->cov)(ii,jj); });
+    grids.push_back(std::move(g));
+    }
+
+    return writer->write(p,pgc,grids,printcount_amr);
+}
+
 // ASCII VTR per patch (interior cells, cell data), a .vtm per print with all patches of all ranks
 void seastate_amr::print(lexer *p, ghostcell *pgc)
 {
+    // P 18: the patches in the LAGOON store; P 18 1: instead of the .vtr and .vtm files
+    bool stored = false;
+    if(p->P18>0)
+    stored = print_lagoon(p,pgc);
+
+    if(!lagoon_amr_output::files_needed(p,stored))
+    {
+    ++printcount_amr;
+    return;
+    }
+
     const int num = printcount_amr;
     const int m = marge;
 

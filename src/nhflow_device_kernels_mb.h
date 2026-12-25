@@ -567,6 +567,10 @@ NHF_INL void nhk_kcnt(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device i
 //  ... their sums (one work item) into a[17] in F
 NHF_INL void nhk_ksum(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
+    // behind a solve that has not stopped the counts stay as the host set them
+    if(!nhf_kgo(P,B))
+    return;
+
     sfr c = 0.0f, u = 0.0f;
     for(int m=0; m<P.a[18]; ++m)
     {

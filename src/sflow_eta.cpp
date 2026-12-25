@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"patchBC_interface.h"
 #include"sflow_breaking_kb.h"
+#include"sflow_subgrid.h"
 
 sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p)
 {   
@@ -300,6 +301,17 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     
     pgc->gcsl_start4(p,b->depth,50);
     
+    // subgrid bathymetry (A 237 1): the level of the water in the cell; the outflow level acts at the face (sflow_momentum_SI)
+    if(b->sg!=nullptr)
+    {
+    b->sg->from_WL(p,b,WL,b->eta);
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,WL,gcval_eta);
+    wetdry(p,b,pgc,WL);
+    b->sg->maximum(p,b);
+    return;
+    }
+    
     // the water column is kept: eta follows the bed
     SLICELOOP4
     b->eta(i,j) = WL(i,j) - b->depth(i,j);
@@ -337,7 +349,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
     continue;
     
-    if(p->wet[IJ]==1)
+    // a free outfall of the semi-implicit step (the level at or below the bed of the boundary cell): the cell keeps its
+    // water (waterlevel2D)
+    if(p->wet[IJ]==1 && (p->A226!=1 || wsfout - b->bed(i,j) > p->A244))
     b->eta(i,j) = wsfout-p->wd;
     }
     

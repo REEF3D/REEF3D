@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"amr_grid_lookup.h"
 #include"sediment_f.h"
 #include"slice4.h"
+#include"lagoon_store.h"
 #include<vector>
 #include<fstream>
 #include<unordered_map>
@@ -484,6 +485,9 @@ private:
     void ship_fields_curv(sflow_amr_patch&, bool);
     void ship_pbh(sflow_amr_patch&);
     void ship_patches(bool);
+    void ship_press_up(lexer*, ghostcell*);
+    slice& ship_rigid_press(lexer*, ghostcell*);
+    void ship_cross(lexer*, ghostcell*, int);
     void ship_ini_level(ghostcell*, int);
     slice4 *shp0 = nullptr;         // the pressure of level 0 with the mean of the patches, for the loads
     // multi-block: the grids with the cells of the hull (sflow_hull_part), eta + draft of the native grid and of the
@@ -507,6 +511,8 @@ private:
     vector<shipsave> sh_old, sh_new;
     double ship_th = -1.0;          // weight of the end of the level-0 step, < 0: the current body
     double sub_t0 = 0.0, sub_dt0 = 1.0;
+    int sh_count = -1;                  // the step sh_old is the start of (ship_loads)
+    bool sh_regrid = false;             // the patches changed since the last loads: those of the regrid have no pressure
     void ship_save(vector<shipsave>&);
     void ship_put(const vector<shipsave>&, const vector<shipsave>*, double);
     void ship_level(int, double, bool);
@@ -663,11 +669,14 @@ private:
     void write_vtr(lexer*, sflow_amr_patch&, int);
     void write_vtr0(lexer*, fdm2D*);
     bool print_lagoon(lexer*, fdm2D*, ghostcell*);
+    int cover0(int ii, int jj);                 // curvilinear: 0 a leaf cell, 1 under a patch, 2 in the ring of block 0
+    int cover(reefamr_patch *q, int ii, int jj);
     void gauges(lexer*, fdm2D*, ghostcell*);
     void locate_gauges(lexer*);
     bool find_cell(lexer*, int, int, int, int, double, double, int&, int&);     // the cell of a point in a grid
     int locate_point(lexer*, double, double, int&, int&);                       // ... in the finest grid: -1 level 0, patch, -2
     void max_write(lexer*, ghostcell*, bool, bool);
+    void max_store(lexer*, vector<lagoon_amr::grid>&, bool, bool);              // P 18
     bool max_point(lexer*, double, double, double*);
     void max_emax(lexer*, double&, double&, double&, double&);
     vector<int> gk_g, gk_i, gk_j;       // the grid and the cell of every gauge (locate_gauges)

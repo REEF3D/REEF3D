@@ -512,14 +512,15 @@ void sixdof_obj_2D::geometry_parameters_2D(lexer *p, ghostcell *pgc)
             zmax = MAX(zmax,MAX3(z0,z1,z2));
 		}
         
-        if(p->X23!=1)
+        // several ships (X 20): X 23 is the centre of gravity of the first, the others have the middle of the hull
+        if(p->X23!=1 || n6DOF>0)
 		{
 			c_(0) = xmin + 0.5*(xmax-xmin); 
 			c_(1) = ymin + 0.5*(ymax-ymin); 
 			c_(2) = zmin + 0.5*(zmax-zmin); 
 		}
 
-		if(p->X23==1)
+		if(p->X23==1 && n6DOF==0)
 		{
 			c_(0) = p->X23_x; 
 			c_(1) = p->X23_y; 

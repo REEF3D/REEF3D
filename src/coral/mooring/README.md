@@ -10,7 +10,8 @@ Mooring lines and cables.
 * cables of several sections, bend stiffeners, curvature (`coral_mooring_cable.cpp`): the bending goes on through the
   points where the sections of one line with `EI` meet (`set_bend_joint`: a spring of the two half segments' flexibility in
   series; lines joined at a `point` of their own stay hinged); a conical bend stiffener at a clamped end
-  (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node); the curvatures at
+  (`bend_stiffener_a|b <length> <D_root> <D_tip> <E>`: EI + E pi/64 (D^4 - d^4), a spring per node), or on both sides of a
+  junction (`bend_stiffener_p<i>`), on which other lines can end (`b <line>.p<i>`: a hold-back tether clamped to a cable); the curvatures at
   the nodes (`outputs c`) and the largest one times the smallest allowed bending radius (`MBR`, channel `<line>_MBR`, over
   1: too tight); the directions of the curvature and the line (`line_curvature`) for the fatigue around the cross-section
   (`io/coral_cable_fatigue.h`: `cable_fatigue`)
@@ -24,6 +25,7 @@ Mooring lines and cables.
   `kM` of `cable_fatigue`. Data: the moment over the curvature at several tensions of a cross-section analysis or test, `EI`
   its slope at large curvature, the friction moment where that straight line meets the axis, `EI_stick` the first slope
 * bathymetry (`coral_seabed.h/.cpp`: plane, grid of heights; or the resolved fluid's bed at the nodes)
+* a cable beside a monopile: the flow around the pile (`pile_flow`, `hydro/coral_pile_flow.h`), the lift and the missing vortex shedding near the bed (`near_bed`), the path slid on the bed and the contact force times it, for the wear (`outputs s`)
 * line failure (`mooring_break`: at a time or a tension of an end segment; the end lets go of its body or point and moves free, checkpoints replay the failures)
 * the seabed of a line (`default_seabed`): at its ground end (the lower of two); lines between two bodies (shared lines, bridles) have none unless given
 * `coral_mooring.h/.cpp`: quasi-static line (`mooring_qs`) and the mooring system (`mooring_system`: dynamic lumped-mass lines whose ends sit on bodies or on free points — bridle nodes, clump weights, buoys — advanced together; `mooring_line`: a system of one line; dynamics in `coral_mooring.cpp`, set-up, outputs and checkpoints in `coral_mooring_setup.cpp`) with the dynamic lines (axial stiffness and damping: only while a segment is taut, or with `BA_slack` in every segment as MoorDyn, normal and tangential drag and added mass, waves and current (kinematics at the converged nodes at both ends of a step, linear in between; `exact_kinematics` at every stage), smooth free-surface crossing (submerged fraction per node), seabed contact and friction (across and along the line, elliptic limit; stick-slip: anchors on shear springs up to the static limit, sliding at the kinetic one, a line on a slope stays put; or the regularized Coulomb law with `v_eps`; the anchors in `coral_mooring_friction.cpp`), cross-flow vortex-induced vibration with `Cl` > 0 (Thorsen's synchronization model as MoorDyn v2: lift at the inner nodes, the shedding phases advanced with the RK4 stages; `coral_mooring_viv.cpp`), explicit RK4 sub-steps inside the multibody step with the ends on Hermite curves, the end nodes' mass and added mass carried by the bodies, start from the catenary, settling in the water at rest, stop with the line's name when unstable)
@@ -58,7 +60,7 @@ still water, currents and waves (CORAL's wave field at MoorDyn's nodes); against
 jumper of Lowe and Langley (2006, top tension in motion and waves) and the chain of Azcona et al. (2017, measured
 static tension, the ratios of the dynamic peaks); `Regression/unit/coral_moordyn_test.cpp` checks CORAL against
 the stored MoorDyn time series and the published values. `Regression/unit/coral_cable_test.cpp`: cantilevers of two sections and with a bend
-stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form, the armour's stick and slip in a bending bench (loops, their energy, restart,
+stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form, a tether on a junction, the armour's stick and slip in a bending bench (loops, their energy, restart,
 bending around, the limit over the tension); CORAL/validation 85: the bench against the finite elements of a 66 kV cable. Known differences:
 MoorDyn's seabed damping also pulls a node that rises from the seabed (CORAL's contact only pushes: snap loads of
 a chain lifting off differ a little), MoorDyn's points take their whole volume above the free surface (CORAL: the

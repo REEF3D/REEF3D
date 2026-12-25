@@ -60,6 +60,9 @@ public:
     double ipol1_print(field&);
     double ipol2_print(field&);
     double ipol3_print(field&);
+    double ccipol1_print(field&,double,double,double);
+    double ccipol2_print(field&,double,double,double);
+    double ccipol3_print(field&,double,double,double);
     double ipol2(field&);
     double ipol3(field&);
     double ipol4(field&);    

@@ -43,6 +43,8 @@ Architect: Hans Bihs
 // suction at the luff, friction) is not a pressure on the cloth.
 // A sail with a section that flips is on the other tack its mirror image, with twist and sheet angle.
 // Positive pressure difference: towards the side s x x_c, the lee side for positive angles of attack.
+// Sails of cloth (flexible_sail): the grid follows the cloth after every converged step, with the velocity of the cloth in the
+// flow at the points of the lattice.
 // Not in it: the suction peak at the luff in the wake of a mast, separation bubbles, friction along the cloth.
 
 #ifndef CORAL_SAIL_LATTICE_H_
@@ -54,6 +56,7 @@ Architect: Hans Bihs
 
 namespace coral
 {
+    class model;
     typedef std::vector<std::vector<Vec3>> sail_sections;       // foot to head, each from luff to leech (3 points or more)
 
     // rows of x y z x y z ..., one section per row; '#' starts comments
@@ -75,7 +78,24 @@ namespace coral
     };
     // the quarter-chord line of the sections (at 'pivot' of the chord instead)
     void sail_axis(const sail_sections&, double pivot, Vec3 &root, Vec3 &tip);
-    sail_cloth make_cloth(const sail_sections&, const Vec3 &root, const Vec3 &tip, const std::vector<double> &eta, int nc);
+    // the fractions of the span of the sections, 0 .. 1, by their quarter-chord points
+    std::vector<double> sail_stations(const sail_sections&);
+    // moving: the rows of a cloth that flogs may fold; their points then keep 2 % of the chord between them
+    sail_cloth make_cloth(const sail_sections&, const Vec3 &root, const Vec3 &tip, const std::vector<double> &eta, int nc, bool moving=false);
+
+    // a sail of cloth: gives its shape and motion to the lifting line after every converged step and takes the pressure
+    // (coral/sail/coral_sail_rig.h)
+    struct sail_sheet;
+    class flexible_sail
+    {
+    public:
+        virtual ~flexible_sail() = default;
+        virtual void rows(const model&, sail_sections &x, sail_sections &v) const = 0;      // foot to head, luff to leech, global
+        // the pressure of the converged state at t, for the step from there on; steady: in the iterations of a static solution
+        virtual void set_air(const model&, double t, double rho, const sail_sheet&, const Vec3 &U, bool steady) = 0;
+        virtual void save_state(std::vector<double>&) const = 0;
+        virtual bool load_state(const std::vector<double>&, size_t &k) = 0;
+    };
 
     // a sail with the pressure over it
     struct sail_sheet
@@ -86,6 +106,12 @@ namespace coral
         std::vector<double> area, dp;                           // pressure difference along the normal [Pa]
         std::vector<Vec3> force;                                // on the vortices, without friction: all, with the suction at the edges
         std::vector<double> gamma;                              // the vortices of the panels
+        // per strip: its middle as a fraction of the span (sail_stations), and the force that is not a pressure on the cloth
+        // (the suction at the luff, friction, the flow along the span)
+        std::vector<double> eta;
+        std::vector<Vec3> rest;
+        double sgn = 1.0;                                       // +1: from foot to head along the span s (upwards)
+        bool section_moment = false;                            // the moment of the strips is that of the sections, not the lattice's own
         double residual = 0.0;                                  // largest misfit of circulation and moment over the largest
     };
 }

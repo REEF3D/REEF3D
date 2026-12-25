@@ -113,12 +113,8 @@ void time_series::open(const std::string &file, const model &m, bool append, con
     out_<<"\n";
 }
 
-void time_series::write(const model &m, double t)
+void column_values(const model &m, double t, std::vector<double> &v)
 {
-    if(t - shift_ < t0_ - 1.0e-9*std::max(1.0, std::fabs(t0_)))
-        return;
-    std::vector<double> v;
-    v.push_back(t - shift_);
     for(const auto &b : m.bodies)
     {
         const Vec3 e = euler_from_matrix(b.R)*180.0/M_PI;
@@ -130,6 +126,15 @@ void time_series::write(const model &m, double t)
     }
     for(const auto &l : m.load_list)
         l->channel_values(m, t, v);
+}
+
+void time_series::write(const model &m, double t)
+{
+    if(t - shift_ < t0_ - 1.0e-9*std::max(1.0, std::fabs(t0_)))
+        return;
+    std::vector<double> v;
+    v.push_back(t - shift_);
+    column_values(m, t, v);
     char buf[32];
     for(size_t i=0; i<v.size(); ++i)
     {

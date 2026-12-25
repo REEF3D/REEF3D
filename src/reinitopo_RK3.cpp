@@ -28,6 +28,8 @@ Author: Hans Bihs
 #include"convection.h"
 #include"ioflow.h"
 #include"reinidisc_f.h"
+#include"reini_fsm.h"
+#include<vector>
 
 // topo and solid level set reinitialisation (name: "topo" or "solid", used in the start message)
 reinitopo_RK3::reinitopo_RK3(lexer* p, const char *name) : f(p),frk1(p),frk2(p),L(p),dt(p),name(name)
@@ -66,9 +68,22 @@ void reinitopo_RK3::start(lexer* p, fdm* a, ghostcell* pgc, field &f)
 	{
     if(p->mpirank==0)
 	cout<<"initializing "<<name<<"..."<<endl<<endl;
-	reiniter=2*int(p->maxlength/(p->F43*p->DXM));
     gcval=gcval_initopo;
 	pgc->start4a(p,f,gcval);
+
+        // the signed distance by fast sweeping, then a few iterations of the PDE (a pseudo time of about
+        // 5 cells), as the free surface in reini_RK3; on a patch of the mesh refinement (no exchange) the
+        // PDE alone, until it has crossed the domain twice.  The iterations smooth the distance next to the
+        // surface: with the sweeping alone the flow past a circular pier was not symmetric
+        // (cfd_3d_pier_komega: a side force of 4 % of the drag)
+        if(p->amr_patch==0)
+        {
+            sweep(p,a,pgc,f);
+            pgc->start4a(p,f,gcval);
+            reiniter=MAX(10,int(ceil(5.0/p->F43)));
+        }
+        else
+        reiniter=2*int(p->maxlength/(p->F43*p->DXM));
 	}
 
 	if(p->count>0)
@@ -102,6 +117,34 @@ void reinitopo_RK3::start(lexer* p, fdm* a, ghostcell* pgc, field &f)
 
 	pgc->start4a(p,f,gcval);
 	}
+}
+
+// The fast sweeping (reini_fsm.cpp).  The cells with a change of sign to a face neighbour keep their value
+// exactly, as in the PDE (reinidisc_f, fixed_interface): the distance to the surface that the grid was
+// made with stays, also next to edges and corners
+void reinitopo_RK3::sweep(lexer* p, fdm* a, ghostcell* pgc, field &f)
+{
+    const int sI = p->jmax*p->kmax, sJ = p->kmax;
+    std::vector<int> cell;
+    std::vector<double> val;
+
+    LOOP
+    {
+        const double *const F = f.V + (IJK);
+        const bool out = F[0]>=0.0;
+
+        if((F[sI]>=0.0)!=out || (F[-sI]>=0.0)!=out || (F[1]>=0.0)!=out || (F[-1]>=0.0)!=out
+        || (p->j_dir==1 && ((F[sJ]>=0.0)!=out || (F[-sJ]>=0.0)!=out)))
+        {
+            cell.push_back(IJK);
+            val.push_back(F[0]);
+        }
+    }
+
+    reini_fsm(p,a,pgc,f);
+
+    for(size_t q=0; q<cell.size(); ++q)
+    f.V[cell[q]] = val[q];
 }
 
 void reinitopo_RK3::step(lexer* p, fdm *a)

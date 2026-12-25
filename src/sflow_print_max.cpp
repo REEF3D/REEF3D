@@ -27,11 +27,10 @@ Architect: Hans Bihs
 #include"slice4.h"
 #include"met_forcing.h"
 #include"runlog.h"
+#include"output_folder.h"
 #include<cmath>
 #include<limits>
 #include<iomanip>
-#include<sys/stat.h>
-#include<sys/types.h>
 
 namespace
 {
@@ -58,9 +57,6 @@ sflow_print_max::sflow_print_max(lexer *p, fdm2D *b, ghostcell *pgc)
     // all fields, also without wind and pressure: the same checkpoint for every W 200
     for(int k=0; k<nfield; ++k)
     mx[k] = new slice4(p);
-
-    if(p->mpirank==0)
-    mkdir("./REEF3D_SFLOW_MAX",0777);
 
     // P 115: the cell of each point (a fluid cell of this rank); a curvilinear grid: the cell whose quadrilateral
     // holds it
@@ -308,13 +304,22 @@ void sflow_print_max::write(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->P112>0)
     {
-    write_vtp(p,b,pgc);
+        // P 18: the maxima in the LAGOON store; P 18 1: instead of the files
+        bool stored = false;
+        if(p->P18>0)
+        stored = store(p,b,pgc);
 
-        if(p->mpirank==0)
-        write_pvtp(p);
+        if(lagoon_amr_output::files_needed(p,stored))
+        {
+        output_folder("./REEF3D_SFLOW_MAX");    // the folder with the first file
+        write_vtp(p,b,pgc);
 
-        if(also_write)
-        also_write(p,pgc,has_wind,has_pressure);
+            if(p->mpirank==0)
+            write_pvtp(p);
+
+            if(also_write)
+            also_write(p,pgc,has_wind,has_pressure);
+        }
     }
 
     if(p->P115>0)
@@ -344,6 +349,86 @@ void sflow_print_max::write(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->mpirank==0 && gmax>0.5*unset_value)
     cout<<"SFLOW maxima: highest water level "<<setprecision(4)<<gmax<<" m at x = "<<setprecision(9)<<xm<<" y = "<<ym<<", t = "<<tm<<" s"<<endl;
+}
+
+void sflow_print_max::store_cell(lagoon_amr::grid &g, long n, const double *v, double bed, double wd, bool wind, bool pressure)
+{
+    // the values of a cell (NaN: none) in the order of store_fields: the maxima, the bed, the highest water surface
+    // (the bed where the cell was never wet)
+    const long nc = long(g.nx)*g.ny;
+    int f = 0;
+    for(int k=0; k<nfield; ++k)
+    if(k<WIND || (k==WIND && wind) || (k==PA && pressure))
+    g.values[size_t(f++)*nc + n] = v[k];
+    g.values[size_t(f++)*nc + n] = bed;
+    g.values[size_t(f++)*nc + n] = std::isnan(v[ETA]) ? bed : v[ETA] + wd;
+}
+
+int sflow_print_max::store_count(bool wind, bool pressure, bool curvilinear)
+{
+    return WIND + (wind?1:0) + (pressure?1:0) + 2 + (curvilinear?1:0);
+}
+
+// P 18: the maxima of the run so far as cell values of the native grid (and of the blocks of a multi-block grid,
+// also_store), gathered into the LAGOON store: the set sflow_maxima, which holds the newest maxima alone, as the files do
+bool sflow_print_max::store(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const bool cv = (p->geo_curv==1);
+
+    static lagoon_amr_output *writer = nullptr;
+    if(writer==nullptr)
+    {
+        std::vector<lagoon_amr::field> fields;
+        for(int k=0; k<nfield; ++k)
+        if(k<WIND || (k==WIND && has_wind) || (k==PA && has_pressure))
+        fields.push_back({fname[k],false});
+        fields.push_back({"bed",false});
+        fields.push_back({"elevation",false});
+        if(cv)
+        fields.push_back({"covered",true});
+        writer = new lagoon_amr_output("SFLOW",fields,"maxima","REEF3D_SFLOW_MAX",true);
+    }
+
+    std::vector<lagoon_amr::grid> grids(1);
+    lagoon_amr::grid &g = grids[0];
+    g.nx = p->knox;
+    g.ny = p->knoy;
+    g.curvilinear = cv;
+    if(cv)
+    for(int jj=0; jj<=p->knoy; ++jj)
+    for(int ii=0; ii<=p->knox; ++ii)
+    {
+        g.x.push_back(p->XN2D[p->nij(ii,jj)]);
+        g.y.push_back(p->YN2D[p->nij(ii,jj)]);
+    }
+    else
+    {
+        for(int ii=0; ii<=p->knox; ++ii)
+        g.x.push_back(p->XN[ii+marge]);
+        for(int jj=0; jj<=p->knoy; ++jj)
+        g.y.push_back(p->YN[jj+marge]);
+    }
+
+    const long nc = long(g.nx)*g.ny;
+    g.values.assign(size_t(store_count(has_wind,has_pressure,cv))*nc,0.0);
+    SLICEBASELOOP
+    {
+        double m[nfield], v[nfield];
+        for(int k=0; k<nfield; ++k)
+        m[k] = (*mx[k])(i,j);
+
+        const bool ring = (hide!=nullptr && hide[IJ]==1);
+        outvalues(m, started && p->flagslice4[IJ]>0 && !ring, v);
+        const long n = long(j)*g.nx + i;
+        store_cell(g,n,v,b->bed(i,j),p->wd,has_wind,has_pressure);
+        if(cv)
+        g.values[g.values.size() - nc + n] = ring ? 2.0 : 0.0;
+    }
+
+    if(also_store)
+    also_store(p,grids,has_wind,has_pressure);
+
+    return writer->write(p,pgc,grids,0);
 }
 
 void sflow_print_max::write_vtp(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -492,6 +577,7 @@ void sflow_print_max::write_points(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->mpirank==0)
     {
+    output_folder("./REEF3D_SFLOW_MAX");
     result.open("./REEF3D_SFLOW_MAX/REEF3D-SFLOW-MAX-points.dat");
     result<<"# REEF3D::SFLOW maxima at the points P 115 (the cell holding the point), t = "<<setprecision(9)<<p->simtime
           <<" s, from t = "<<p->P113<<" s (P 113), flooding depth "<<p->P114<<" m (P 114); nan: no value"<<endl;

@@ -23,6 +23,7 @@ Architect: Hans Bihs
 
 #include"coral/loadcase/coral_ns9415.h"
 #include"coral/aqua/coral_screen.h"
+#include"coral/core/coral_version.h"
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_farm.h"
 #include"coral/io/coral_input_item.h"
@@ -44,6 +45,7 @@ using item = input_item;
 
 ns9415::ns9415(const std::string &file)
 {
+    site_ = file;
     const size_t cut = file.find_last_of('/');
     const std::string dir = cut == std::string::npos ? "" : file.substr(0, cut + 1);
     std::vector<item> comps, fats;
@@ -69,6 +71,8 @@ ns9415::ns9415(const std::string &file)
             pair("Hs", s.Hs);
             pair("Tp", s.Tp);
             pair("Vc", s.Vc);
+            s.Vw[0] = s.Vw[1] = 0.0;
+            if(it.has("Vw")) pair("Vw", s.Vw);
             sector_.push_back(s);
         }
         else if(k == "waves")
@@ -80,6 +84,7 @@ ns9415::ns9415(const std::string &file)
             gamma_ = it.get("gamma", gamma_);
             if(irregular_) {duration_ = it.need("duration"); seeds_ = (int)it.need("seeds");}
         }
+        else if(k == "wind") {wind_z_ = it.get("z_ref", wind_z_); wind_a_ = it.get("shear", wind_a_);}
         else if(k == "time") {dt_ = it.need("dt"); ramp_ = it.get("ramp", ramp_);}
         else if(k == "fouling") foul_ = it.num(1);
         else if(k == "accident") accident_.insert(accident_.end(), it.t.begin() + 1, it.t.end());
@@ -152,6 +157,7 @@ std::vector<ns9415::load_case> ns9415::cases() const
             c.Hs = s.Hs[k];
             c.Tp = s.Tp[k];
             c.Vc = s.Vc[1-k];
+            c.Vw = s.Vw[k];
             char b[64];
             std::snprintf(b, sizeof(b), "%d_%03d", k+1, (int)std::lround(std::fmod(s.dir + 360.0, 360.0)));
             c.name = b;
@@ -190,9 +196,15 @@ std::string ns9415::input(const load_case &c) const
 {
     std::ostringstream s;
     s<<std::setprecision(10)<<"# "<<c.name<<": "<<c.type<<", waves Hs "<<c.Hs<<" m Tp "<<c.Tp<<" s to "<<c.dir<<" deg, current "<<c.Vc<<" m/s to "<<c.cdir
-     <<" deg"<<(c.fails.empty() ? "" : ", " + c.fails + " fails")<<"\n";
+     <<" deg"<<(c.Vw > 0.0 ? ", wind " + std::to_string(c.Vw) + " m/s with the waves" : "")<<(c.fails.empty() ? "" : ", " + c.fails + " fails")<<"\n";
     bool failed = c.fails.empty(), stat = false;
-    for(const auto &l : expand_farm(coral_case::split_file(base_)))
+    // the wind first: the collars then get the parts above the water
+    input_lines lines;
+    for(auto &l : coral_case::split_file(base_)) if(l.second[0] != "wind") lines.push_back(l);
+    if(c.Vw > 0.0)
+        lines.push_back({0, {"wind", "steady", "U", std::to_string(c.Vw), "z_ref", std::to_string(wind_z_), "shear", std::to_string(wind_a_), "direction",
+                             std::to_string(c.dir)}});
+    for(const auto &l : expand_farm(lines))
     {
         std::vector<std::string> t = l.second;
         if(t[0] == "current" || t[0] == "waves" || t[0] == "time") {if(t[0] == "waves" && t.size() > 1 && t[1] == "depth") for(size_t i=0; i<t.size(); ++i) s<<t[i]<<(i+1 < t.size() ? " " : "\n"); continue;}
@@ -233,7 +245,7 @@ void ns9415::generate(const std::string &folder, std::ostream &log) const
 {
     mkdir(folder.c_str(), 0777);
     std::ofstream list(folder + "/cases.txt"), run(folder + "/run.sh");
-    list<<"# name type waves_to[deg] current_to[deg] Hs[m] Tp[s] Vc[m/s] fails share\n";
+    list<<"# name type waves_to[deg] current_to[deg] Hs[m] Tp[s] Vc[m/s] fails share Vw[m/s]\n";
     run<<"#!/bin/sh\n# all cases, JOBS at a time (default 4): ./run.sh [CORAL executable]\ncd \"$(dirname \"$0\")\"\nC=$(command -v \"${1:-CORAL}\")\n"
        <<"case $C in /*) ;; *) C=$PWD/$C ;; esac\ngrep -v '^#' cases.txt | cut -d' ' -f1 | xargs -P \"${JOBS:-4}\" -I{} sh -c 'cd {} && \"'\"$C\"'\" coral.txt > log.txt 2>&1 && echo {} done || echo {} FAILED'\n";
     const auto v = cases();
@@ -241,14 +253,14 @@ void ns9415::generate(const std::string &folder, std::ostream &log) const
     {
         mkdir((folder + "/" + c.name).c_str(), 0777);
         std::ofstream(folder + "/" + c.name + "/coral.txt")<<input(c);
-        list<<c.name<<" "<<c.type<<" "<<c.dir<<" "<<c.cdir<<" "<<c.Hs<<" "<<c.Tp<<" "<<c.Vc<<" "<<(c.fails.empty() ? "-" : c.fails)<<" "<<c.share<<"\n";
+        list<<c.name<<" "<<c.type<<" "<<c.dir<<" "<<c.cdir<<" "<<c.Hs<<" "<<c.Tp<<" "<<c.Vc<<" "<<(c.fails.empty() ? "-" : c.fails)<<" "<<c.share<<" "<<c.Vw<<"\n";
     }
     run.close();
     chmod((folder + "/run.sh").c_str(), 0755);
     log<<"NS 9415: "<<v.size()<<" cases in "<<folder<<" (cases.txt), run.sh runs them"<<std::endl;
 }
 
-void ns9415::check(const std::string &folder, std::vector<row> &rows, std::vector<life> &lives, std::ostream &log) const
+void ns9415::check(const std::string &folder, std::vector<row> &rows, std::vector<life> &lives, std::ostream &log, std::vector<row> *all) const
 {
     rows.clear();
     lives.clear();
@@ -266,7 +278,9 @@ void ns9415::check(const std::string &folder, std::vector<row> &rows, std::vecto
             const load_case &c = v[i+s];
             const result_series r = result_series::read(folder + "/" + c.name + "/coral_results.dat");
             const double t0 = t_end(c) - (irregular_ ? duration_ : periods_*c.Tp), t1 = r.col[0].empty() ? 0.0 : r.col[0].back();
-            if(t1 < t_end(c) - 1.5*dt_) throw std::runtime_error("NS 9415: " + c.name + " ended at t = " + std::to_string(t1) + " s");
+            const size_t nt = r.col[0].size();
+            const double each = nt > 1 ? r.col[0][nt-1] - r.col[0][nt-2] : 0.0;           // the interval of the output
+            if(t1 < t_end(c) - 1.5*std::max(dt_, each)) throw std::runtime_error("NS 9415: " + c.name + " ended at t = " + std::to_string(t1) + " s");
             for(size_t k=0; k<comp_.size(); ++k)
             {
                 const auto cols = r.match(comp_[k].channel);
@@ -296,10 +310,20 @@ void ns9415::check(const std::string &folder, std::vector<row> &rows, std::vecto
                     const gumbel g = gumbel::fit(mx[k]);
                     log<<"  "<<name<<" "<<comp_[k].name<<": mean of the maxima "<<F<<" N, Gumbel 90 % "<<g.quantile(0.9)<<" N"<<std::endl;
                 }
+                row q;
+                q.component = comp_[k].name;
+                q.type = c.type;
+                q.worst = name;
+                auto ends = [&](const std::string &e) {const std::string &n = comp_[k].channel; return n.size() >= e.size() && n.compare(n.size() - e.size(), e.size(), e) == 0;};
+                if(ends("_stress")) {q.unit = "MPa"; q.scale = 1.0e-6;}
+                if(ends("_buckling")) {q.unit = "-"; q.scale = 1.0;}
+                q.F = F;
+                q.capacity = comp_[k].capacity;
+                q.gf = c.type == "ALS" ? 1.0 : gf_;
+                q.gm = c.type == "ALS" ? std::max(1.0, comp_[k].gm/als_) : comp_[k].gm;
+                if(all) all->push_back(q);
                 row &w = worst[{(int)k, c.type}];
-                if(w.component.empty() || F > w.F)
-                    w = {comp_[k].name, c.type, name, F, comp_[k].capacity, c.type == "ALS" ? 1.0 : gf_,
-                         c.type == "ALS" ? std::max(1.0, comp_[k].gm/als_) : comp_[k].gm};
+                if(w.component.empty() || F > w.F) w = q;
             }
         i += ns;
     }
@@ -314,17 +338,75 @@ void ns9415::check(const std::string &folder, std::vector<row> &rows, std::vecto
         log<<"NS 9415: the shares of the states add up to "<<share<<", the rest of the time counts as calm"<<std::endl;
 }
 
+std::string ns9415::report(const std::vector<row> &rows, const std::vector<row> &all, const std::vector<life> &lives) const
+{
+    std::ostringstream s;
+    s<<std::fixed<<std::setprecision(2);
+    auto cut = [](const std::string &f) {const size_t k = f.find_last_of('/'); return k == std::string::npos ? f : f.substr(k + 1);};
+    s<<"# Load cases after NS 9415\n\nSite `"<<cut(site_)<<"`, farm `"<<cut(base_)<<"`, "<<banner()<<".\n\n"
+     <<"The factors below are those of the site file or CORAL's defaults, which come from a published summary of the standard. They are to be\n"
+     <<"checked against NS 9415:2021 before these results are used for a certificate.\n\n"
+     <<"## Site\n\n| to [deg] | Hs 50 / 10 years [m] | Tp [s] | current 50 / 10 [m/s] | to [deg] | wind 50 / 10 [m/s] |\n|---|---|---|---|---|---|\n";
+    bool wind = false;
+    for(const sector_t &q : sector_)
+    {
+        wind = wind || q.Vw[0] > 0.0;
+        s<<"| "<<q.dir<<" | "<<q.Hs[0]<<" / "<<q.Hs[1]<<" | "<<q.Tp[0]<<" / "<<q.Tp[1]<<" | "<<q.Vc[0]<<" / "<<q.Vc[1]<<" | "<<q.cdir<<" | "
+         <<(q.Vw[0] > 0.0 ? std::to_string(q.Vw[0]).substr(0, 5) + " / " + std::to_string(q.Vw[1]).substr(0, 5) : "none")<<" |\n";
+    }
+    s<<"\nCases: waves"<<(wind ? " and wind" : "")<<" of 50 years with the current of 10, and the current of 50 years with the waves"<<(wind ? " and wind" : "")
+     <<" of 10, for every sector.\n";
+    if(irregular_) s<<"Irregular waves (JONSWAP, gamma "<<gamma_<<"), "<<seeds_<<" x "<<duration_<<" s after a ramp of "<<ramp_<<" s; the mean of the maxima of the seeds counts.\n";
+    else s<<"Regular waves with H = "<<hfac_<<" Hs, "<<periods_<<" periods after a ramp of "<<ramp_<<" s; the maximum after the ramp counts.\n";
+    s<<"Marine growth: the solidity of the nets times "<<foul_<<".\n";
+    if(!accident_.empty())
+    {
+        s<<"Accident: every case once more with the failure of";
+        for(const std::string &a : accident_) s<<" "<<a;
+        s<<".\n";
+    }
+    s<<"\n## Governing cases\n\nUtilisation = F gamma_f gamma_m / capacity.\n\n"
+     <<"| component | state | governing case | F | gamma_f | gamma_m | capacity | utilisation |\n|---|---|---|---|---|---|---|---|\n";
+    for(const row &r : rows)
+        s<<"| "<<r.component<<" | "<<r.type<<" | "<<r.worst<<" | "<<r.F*r.scale<<" "<<r.unit<<" | "<<r.gf<<" | "<<r.gm<<" | "<<r.capacity*r.scale<<" "<<r.unit
+         <<" | "<<(r.utilisation() > 1.0 ? "**" : "")<<r.utilisation()<<(r.utilisation() > 1.0 ? " exceeded**" : "")<<" |\n";
+    if(!lives.empty())
+    {
+        s<<"\n## Fatigue\n\nRainflow counting, Miner's sum over "<<state_.size()<<" sea states.\n\n| component | life [years] | required |\n|---|---|---|\n";
+        for(const life &l : lives)
+        {
+            s<<"| "<<l.component<<" | ";
+            if(l.years > 1.0e6) s<<"> 1e6"; else s<<l.years;
+            s<<" | "<<l.required<<(l.years < l.required ? " **too short**" : "")<<" |\n";
+        }
+    }
+    s<<"\n## All cases\n\nUtilisation per component.\n\n| case |";
+    std::vector<std::string> names;
+    for(const component_t &c : comp_) {s<<" "<<c.name<<" |"; names.push_back(c.name);}
+    s<<"\n|---|";
+    for(size_t i=0; i<names.size(); ++i) s<<"---|";
+    s<<"\n";
+    for(size_t i=0; i<all.size(); i+=names.size())
+    {
+        s<<"| "<<all[i].worst<<" |";
+        for(size_t k=0; k<names.size() && i+k<all.size(); ++k) s<<" "<<all[i+k].utilisation()<<" |";
+        s<<"\n";
+    }
+    return s.str();
+}
+
 void ns9415::evaluate(const std::string &folder, std::ostream &log) const
 {
-    std::vector<row> rows;
+    std::vector<row> rows, all;
     std::vector<life> lives;
-    check(folder, rows, lives, log);
+    check(folder, rows, lives, log, &all);
+    std::ofstream(folder + "/ns9415_report.md")<<report(rows, all, lives);
     std::ostringstream s;
     s<<std::left<<"NS 9415 load cases: "<<cases().size()<<" runs\n\n"<<std::setw(22)<<"component"<<std::setw(6)<<"state"<<std::setw(26)<<"governing case"<<std::right
-     <<std::setw(12)<<"F [kN]"<<std::setw(8)<<"g_f"<<std::setw(8)<<"g_m"<<std::setw(14)<<"capacity [kN]"<<std::setw(13)<<"utilisation"<<"\n";
+     <<std::setw(12)<<"F"<<std::setw(8)<<"g_f"<<std::setw(8)<<"g_m"<<std::setw(14)<<"capacity"<<std::setw(6)<<""<<std::setw(13)<<"utilisation"<<"\n";
     for(const row &r : rows)
-        s<<std::left<<std::setw(22)<<r.component<<std::setw(6)<<r.type<<std::setw(26)<<r.worst<<std::right<<std::fixed<<std::setprecision(3)<<std::setw(12)<<r.F*1.0e-3
-         <<std::setprecision(2)<<std::setw(8)<<r.gf<<std::setw(8)<<r.gm<<std::setw(14)<<r.capacity*1.0e-3<<std::setw(13)<<r.utilisation()
+        s<<std::left<<std::setw(22)<<r.component<<std::setw(6)<<r.type<<std::setw(26)<<r.worst<<std::right<<std::fixed<<std::setprecision(3)<<std::setw(12)<<r.F*r.scale
+         <<std::setprecision(2)<<std::setw(8)<<r.gf<<std::setw(8)<<r.gm<<std::setw(14)<<r.capacity*r.scale<<" "<<std::left<<std::setw(5)<<r.unit<<std::right<<std::setw(13)<<r.utilisation()
          <<(r.utilisation() > 1.0 ? "  exceeded" : "")<<"\n";
     if(!lives.empty())
     {

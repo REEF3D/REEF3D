@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_fsf_body.h"
+#include"nhflow_bodyflux.h"
 #include"reefckpt.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -53,6 +54,7 @@ Author: Hans Bihs
 //               never changed), 1 for a top cell half a forcing width inside. The ramp keeps the level continuous
 //               when the hull moves across a column. The columns with 0 < Hb < 1 are the transition columns
 //               at the waterline of the hull: their change is the upper bound of the change of real water.
+//               X 15 11: no transition columns, Hb = 1 where the top cell is all body, else 0.
 //   solve       SOR over the list of footprint columns, warm started (columns entering the footprint start
 //               from their current level), finite volume Laplacian (non-uniform grids), the SOR factor from
 //               the footprint size. Without a footprint on more than one rank the sweeps run without
@@ -147,6 +149,9 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         phitop(i,j) = d->FB[IJK];
     }
 
+    if(p->X15==11)
+    pgc->gcsl_start4(p,phitop,1);
+
     // footprint: smoothed Heaviside of the top-cell distance
     fi.clear();
     fj.clear();
@@ -170,13 +175,23 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
 
             // ramp over half the forcing width: the first column inside the hull is (nearly) fully treated,
             // also where the top cell centre is less than a forcing width above the keel
-            // X 15 11: a column belongs to the body where the centre of its top cell is inside the hull, fully from
-            // half a cell inside (the top cell is all body: no water in the column above the hull)
-            const double dr = p->X15==11 ? 0.5*psi/p->A526 : 0.5*psi;
+            // X 15 11: only the columns whose top cell is all body (from half a cell inside the hull, or a closed link).
+            // A column that the hull covers in part has water at its surface, with the level of the continuity over its
+            // open part (nhflow_bodyflux::level_rate): no ramp, which took water from the weather side of the hull and
+            // gave it back all around it (through a wall down to the bed 23 % of the wave height got to the lee side)
+            const bool x11 = p->X15==11;
+            // the cell size along the normal of the hull side: with the mean of DXN and DYN the columns along the sides
+            // of a long ship on cells of dx >> dy, inside the hull with their whole width, were ramp columns
+            const double dr = x11 ? 0.5*normal_width(p,phitop) : 0.5*psi;
             const double phi = -phitop(i,j);
+            
+            k = p->knoz-1;
 
-            if(phi >= dr)
+            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && d->MBZ[IJK]<=nhflow_bodyflux::bopen))
             Hb(i,j) = 1.0;
+            
+            else if(x11)
+            continue;
 
             else if(phi > 0.0)
             {
@@ -230,7 +245,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         dVcore += (e1 - e0)*dA;
 
         else
-        dVe += (e1 - e0)*dA*(p->X15==11 ? 1.0 - Hb(i,j) : 1.0);    // X 15 11: the part of the column top that is water
+        dVe += (e1 - e0)*dA;
 
         set_level(p,d,WL,e1,alpha);
     }
@@ -268,6 +283,22 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
     pgc->gcsl_start4(p,d->detadt,1);
 
     tstep += pgc->timer() - starttime;
+}
+
+double nhflow_fsf_body::normal_width(lexer *p, slice &phi)
+{
+    // width of the column (i,j) along the horizontal gradient of phi, (|gx| dx + |gy| dy)/(|gx| + |gy|)
+    // on square cells the cell size in all directions
+    if(p->j_dir==0)
+    return p->DXN[IP];
+
+    const double gx = fabs((phi(i+1,j) - phi(i-1,j))/(p->DXP[IP] + p->DXP[IM1]));
+    const double gy = fabs((phi(i,j+1) - phi(i,j-1))/(p->DYP[JP] + p->DYP[JM1]));
+
+    if(gx+gy<1.0e-10)
+    return 0.5*(p->DXN[IP] + p->DYN[JP]);
+
+    return (gx*p->DXN[IP] + gy*p->DYN[JP])/(gx+gy);
 }
 
 void nhflow_fsf_body::set_level(lexer *p, fdm_nhf *d, slice &WL, double e1, double alpha)
@@ -336,8 +367,8 @@ int nhflow_fsf_body::gsum_i(ghostcell *pgc, int v)
 
 void nhflow_fsf_body::solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // harmonic extension of eta over the footprint (SOR, warm start). Converged on the residual
-    // |mean of the neighbours - value| < 1e-6 DXM; the halo is exchanged every sweep only when the
+    // harmonic extension of eta over the footprint (red-black SOR, warm start). Converged on the residual
+    // |mean of the neighbours - value| < 1e-6 DXM; the halo is exchanged after each colour only when the
     // footprint spans ranks
     const int nf = int(fi.size());
     const int nrank = patch ? 1 : pgc->globalisum(nf>0 ? 1 : 0);
@@ -377,32 +408,41 @@ void nhflow_fsf_body::solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         double rmax = 0.0;
 
-        for(int n=0; n<nf; ++n)
+        // red-black, the colour from the global index, with a halo exchange after each colour: the same iteration
+        // on every partition. A sweep in the order of the list with one exchange per sweep is Jacobi across the
+        // rank boundaries, and over-relaxed (omega up to 1.9) it diverges when a large footprint spans two ranks
+        for(int colour=0; colour<2; ++colour)
         {
-            i = fi[n];
-            j = fj[n];
-
-            double s=0.0, ws=0.0;
-
-            add(i+1,j,1.0/(p->DXN[IP]*p->DXP[IP]),s,ws);
-            add(i-1,j,1.0/(p->DXN[IP]*p->DXP[IM1]),s,ws);
-
-            if(p->j_dir==1)
+            for(int n=0; n<nf; ++n)
             {
-            add(i,j+1,1.0/(p->DYN[JP]*p->DYP[JP]),s,ws);
-            add(i,j-1,1.0/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                i = fi[n];
+                j = fj[n];
+
+                if(((i+p->origin_i + j+p->origin_j)&1)!=colour)
+                continue;
+
+                double s=0.0, ws=0.0;
+
+                add(i+1,j,1.0/(p->DXN[IP]*p->DXP[IP]),s,ws);
+                add(i-1,j,1.0/(p->DXN[IP]*p->DXP[IM1]),s,ws);
+
+                if(p->j_dir==1)
+                {
+                add(i,j+1,1.0/(p->DYN[JP]*p->DYP[JP]),s,ws);
+                add(i,j-1,1.0/(p->DYN[JP]*p->DYP[JM1]),s,ws);
+                }
+
+                if(ws>0.0)
+                {
+                const double res = s/ws - etaext(i,j);
+                etaext(i,j) += omega*res;
+                rmax = MAX(rmax,fabs(res));
+                }
             }
 
-            if(ws>0.0)
-            {
-            const double res = s/ws - etaext(i,j);
-            etaext(i,j) += omega*res;
-            rmax = MAX(rmax,fabs(res));
-            }
+            if(nrank>1)
+            pgc->gcsl_start4(p,etaext,1);
         }
-
-        if(nrank>1)
-        pgc->gcsl_start4(p,etaext,1);
 
         if((it+1)%ncheck==0)
         {

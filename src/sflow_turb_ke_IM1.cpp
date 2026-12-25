@@ -244,8 +244,8 @@ void sflow_turb_ke_IM1::Pk_update(lexer* p, fdm2D *b, ghostcell *pgc)
     {
     dudx=dvdy=dudy=dvdx=0.0;
 
-    dudx = (b->P(i,j) - b->P(i-1,j))/(p->DXM);
-    dvdy = (b->Q(i,j) - b->Q(i,j-1))/(p->DXM);
+    dudx = (b->P(i,j) - b->P(i-1,j))/p->DXN[IP];
+    dvdy = (b->Q(i,j) - b->Q(i,j-1))/p->DYN[JP];
     
     
     // cross derivatives: walls (free-slip in SFLOW momentum), open boundaries and dry neighbours
@@ -253,12 +253,12 @@ void sflow_turb_ke_IM1::Pk_update(lexer* p, fdm2D *b, ghostcell *pgc)
     uc = 0.5*(b->P(i,j)+b->P(i-1,j));
     up = (p->flagslice4[IJp1]<0 || p->wet[IJp1]==0) ? uc : 0.5*(b->P(i,j+1)+b->P(i-1,j+1));
     um = (p->flagslice4[IJm1]<0 || p->wet[IJm1]==0) ? uc : 0.5*(b->P(i,j-1)+b->P(i-1,j-1));
-    dudy = (up - um)/(2.0*p->DXM)*p->y_dir;
+    dudy = (up - um)/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
     
     vc = 0.5*(b->Q(i,j)+b->Q(i,j-1));
     vp = (p->flagslice4[Ip1J]<0 || p->wet[Ip1J]==0) ? vc : 0.5*(b->Q(i+1,j)+b->Q(i+1,j-1));
     vm = (p->flagslice4[Im1J]<0 || p->wet[Im1J]==0) ? vc : 0.5*(b->Q(i-1,j)+b->Q(i-1,j-1));
-    dvdx = (vp - vm)/(2.0*p->DXM)*p->y_dir;
+    dvdx = (vp - vm)/(p->DXP[IP] + p->DXP[IM1])*p->y_dir;
     
     dvdy *= p->y_dir;
 

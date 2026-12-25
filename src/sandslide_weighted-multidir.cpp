@@ -135,6 +135,7 @@ void sandslide_weighted_multidir::compute_fh(lexer *p, ghostcell *pgc, sediment_
     
     SEDSLICELOOP
     SLIDE_DONOR
+    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
     {
         double z0 = s->bedzh(i,j);
         
@@ -216,6 +217,7 @@ void sandslide_weighted_multidir::compute_fh_curv(lexer *p, ghostcell *pgc, sedi
     
     SEDSLICELOOP
     SLIDE_DONOR
+    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
     {
         double z0 = s->bedzh(i,j);
         

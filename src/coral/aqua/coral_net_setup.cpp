@@ -221,6 +221,52 @@ void net_system::drape(int k)
     }
 }
 
+int net_system::add_rope_along(const std::vector<int> &nodes, const rope_props &p, double strain, const std::string &name)
+{
+    if(nodes.size() < 2) throw std::runtime_error("rope " + name + ": at least two nodes");
+    if(!(p.EA > 0.0) || p.mass < 0.0 || strain <= -1.0) throw std::runtime_error("rope " + name + ": EA > 0, mass >= 0, strain > -1");
+    part_t q;
+    q.name = name;
+    q.k = kind::rope;
+    q.p0 = q.p1 = (int)panel_.size();
+    q.c0 = q.c1 = (int)cloth_.size();
+    q.b0 = (int)bar_.size();
+    const int ip = (int)part_.size();
+    double L = 0.0;
+    for(size_t i=0; i+1<nodes.size(); ++i)
+    {
+        bar_t r;
+        r.a = nodes[i];
+        r.b = nodes[i+1];
+        r.part = ip;
+        r.L0 = (node_[r.b].x0 - node_[r.a].x0).norm()/(1.0 + strain);
+        if(!(r.L0 > 0.0)) throw std::runtime_error("rope " + name + ": two nodes at the same place");
+        rope_bar(r, p);
+        r.mass = p.mass*r.L0;
+        bar_.push_back(r);
+        L += r.L0;
+    }
+    q.b1 = (int)bar_.size();
+    if(p.EI > 0.0)
+        for(int i=q.b0; i+1<q.b1; ++i) bend_.push_back({bar_[i].a, bar_[i].b, bar_[i+1].b, p.EI*(q.b1 - q.b0)/L});
+    part_.push_back(q);
+    return ip;
+}
+
+double net_system::rope_length(int part) const
+{
+    double L = 0.0;
+    for(int i=part_[part].b0; i<part_[part].b1; ++i) L += bar_[i].L0;
+    return L;
+}
+
+void net_system::set_rope_length(int part, double L)
+{
+    if(!(L > 0.0)) throw std::runtime_error("rope " + part_[part].name + ": its length must be positive");
+    const double f = L/rope_length(part);
+    for(int i=part_[part].b0; i<part_[part].b1; ++i) bar_[i].L0 *= f;
+}
+
 int net_system::add_bar(int a, int b, const rope_props &p, double L0)
 {
     // in the part made last (a net with ropes sewn on it), or a part of its own
@@ -479,6 +525,14 @@ void net_system::displace(model &m, const Vec3 &p, const Mat3 &R, const Vec3 &d)
         if(n.c >= 0) m.cq.segment<3>(n.c) = p + d + R*(n.x0 - p) - n.x0;
 }
 
+void net_system::carry_along(model &m) const
+{
+    if(carrier_ < 0) return;
+    const rigid_body &b = m.body(carrier_);
+    for(size_t i=0; i<node_.size(); ++i)
+        if(node_[i].body == -2 && node_[i].c >= 0) m.cv.segment<3>(node_[i].c) = b.point_velocity(b.to_body(position(m, (int)i)));
+}
+
 void net_system::initialize(const model &m, double t0)
 {
     if(!finished_) throw std::runtime_error("net " + name_ + ": finish() was not called");
@@ -590,6 +644,13 @@ double net_system::part_max_tension(const model &m, int k) const
     return T;
 }
 
+Vec3 net_system::wind_force(const model &m, double t) const
+{
+    state(m);
+    assemble(t, nullptr, nullptr, nullptr, false);
+    return Fw_;
+}
+
 Vec3 net_system::part_force(const model &m, double t, int k) const
 {
     state(m);
@@ -681,6 +742,10 @@ void net_system::channel_names(std::vector<std::string> &c) const
         c.push_back(part_[b.part].name + "_level");
         c.push_back(part_[b.part].name + "_Vwater");
     }
+    for(const part_t &q : part_)
+        if(q.fish > 0.0) for(const char *d : {"_water", "_density", "_crowding"}) c.push_back(q.name + d);
+    for(const part_t &q : part_) if(!q.haul.empty()) c.push_back(q.name + "_length");
+    if(wind_) for(const char *d : {"_wind_Fx", "_wind_Fy"}) c.push_back(name_ + d);
 }
 
 void net_system::channel_values(const model &m, double t, std::vector<double> &c) const
@@ -688,6 +753,7 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
     state(m);
     assemble(t, nullptr, nullptr, nullptr, false, true);
     const std::vector<Vec3> R = react_;
+    const Vec3 Fw = Fw_;
     for(size_t k=0; k<part_.size(); ++k)
     {
         const part_t &q = part_[k];
@@ -749,6 +815,16 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
         c.push_back(b.z0 + m.cq(b.c));
         c.push_back(b.Vw);
     }
+    for(size_t k=0; k<part_.size(); ++k)
+        if(part_[k].fish > 0.0)
+        {
+            const double V = water_volume((int)k, x_);
+            c.push_back(V);
+            c.push_back(part_[k].fish/std::max(V, 1.0e-6));
+            c.push_back(part_[k].p);
+        }
+    for(size_t k=0; k<part_.size(); ++k) if(!part_[k].haul.empty()) c.push_back(rope_length((int)k));
+    if(wind_) {c.push_back(Fw(0)); c.push_back(Fw(1));}
 }
 
 // ---- restart
@@ -759,6 +835,12 @@ void net_system::save_state(std::vector<double> &v) const
     o.list(xc_, [&](const Vec3 &x) {for(int k=0; k<3; ++k) o.d(x(k));});
     o.vd(sh_);
     o.vd(cd_);
+    o.vd(mean_);
+    o.vd(bl_);
+    o.vd(cdw_);
+    o.vd(gain_);
+    o.vd(shc_);
+    o.vd(cdc_);
     o.vd(Sn_);
     o.vd(df_);
     o.vd(mf_);
@@ -779,6 +861,11 @@ void net_system::save_state(std::vector<double> &v) const
     });
     o.list(side_, [&](int k) {o.i(k);});
     o.list(bags_, [&](const bag_t &b) {o.d(b.Vw); o.d(b.Aw); o.d(b.last_eta);});
+    for(const part_t &q : part_)
+    {
+        if(!q.haul.empty()) for(int i=q.b0; i<q.b1; ++i) o.d(bar_[i].L0);
+        if(q.fish > 0.0) o.d(q.p);
+    }
 }
 
 bool net_system::load_state(const std::vector<double> &v, size_t &k)
@@ -788,6 +875,12 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     in.list(xc_, [&](Vec3 &x) {for(int q=0; q<3; ++q) in.d(x(q));});
     in.vd(sh_);
     in.vd(cd_);
+    in.vd(mean_);
+    in.vd(bl_);
+    in.vd(cdw_);
+    in.vd(gain_);
+    in.vd(shc_);
+    in.vd(cdc_);
     in.vd(Sn_);
     in.vd(df_);
     in.vd(mf_);
@@ -808,11 +901,19 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     });
     in.list(side_, [&](int &q) {in.i(q);});
     in.list(bags_, [&](bag_t &b) {in.d(b.Vw); in.d(b.Aw); in.d(b.last_eta);});
+    // of the ropes that are hauled and the fish, only where there are any
+    for(part_t &q : part_)
+    {
+        if(!q.haul.empty()) for(int i=q.b0; i<q.b1; ++i) in.d(bar_[i].L0);
+        if(q.fish > 0.0) in.d(q.p);
+    }
     k = in.k;
     ++gen_;
     if(!in.ok || xc_.size() != nn || bar_.size() != nb || bags_.size() != ng || Sn_.size() != panel_.size())
         return false;
     lump();
+    for(auto &b : blocks_) b.reset();
+    tt_ = std::numeric_limits<double>::quiet_NaN();
     return true;
 }
 

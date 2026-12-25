@@ -856,6 +856,13 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
             for(int i=0; i<=L.N; ++i)
                 c.push_back(L.name + "_ax" + std::to_string(i));
         }
+        if(L.out_s)
+        {
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_s" + std::to_string(i));
+            for(int i=0; i<=L.N; ++i)
+                c.push_back(L.name + "_w" + std::to_string(i));
+        }
         if(L.p.MBR > 0.0)
             c.push_back(L.name + "_MBR");
         if(L.out_c)
@@ -905,6 +912,13 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
                 for(int i=0; i<=L.N; ++i)
                     v.push_back(have ? (*q)[L.off+i] : 0.0);
         }
+        if(L.out_s)
+        {
+            for(int i=0; i<=L.N; ++i)
+                v.push_back(slid((int)k, i));
+            for(int i=0; i<=L.N; ++i)
+                v.push_back(slid_work((int)k, i));
+        }
         if(L.p.MBR > 0.0 || L.out_c || L.out_m)
         {
             std::vector<Vec3> dir;
@@ -953,6 +967,8 @@ void mooring_system::save_state(std::vector<double> &v) const
     {
         o.list(st_.a, [&](const Vec3 &x){o.m(x);});
         o.list(st_.slip, [&](signed char c){o.i((int)c);});
+        o.list(st_.path, [&](double x){o.d(x);});
+        o.list(st_.work, [&](double x){o.d(x);});
     }
     // vortex-induced vibration: the phases, mean squares and accelerations
     if(viv_)
@@ -1023,7 +1039,9 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
     {
         in.list(st_.a, [&](Vec3 &x){in.m(x);});
         in.list(st_.slip, [&](signed char &c){int q = 0; in.i(q); c = (signed char)q;});
-        if(st_.a.size() != st_.slip.size() || st_.a.size() > r_.size())
+        in.list(st_.path, [&](double &x){in.d(x);});
+        in.list(st_.work, [&](double &x){in.d(x);});
+        if(st_.a.size() != st_.slip.size() || st_.a.size() != st_.path.size() || st_.a.size() != st_.work.size() || st_.a.size() > r_.size())
             in.ok = false;
     }
     if(viv_ && in.ok)

@@ -135,7 +135,10 @@ public:
     std::vector<contact> cp;
 
     // whole body
-    double H, M, volume, rho, g, cd, ct, mu = 0.5, leg;
+    double H, M, volume, rho, g, cd, ct, leg;
+    double mu = 0.5, mudry = 0.7;                  // friction in the water, on dry ground
+    double grip(int s) const;                      // at a segment, as the ground there is covered by water or not
+    double grip() const {return std::min(grip(FOOT_R),grip(FOOT_L));}
     vec com, vcom, hang;                           // centre of mass, its velocity, the angular momentum about it
     vec Fw, Mw, Fb;                                // the force of the water without and of the buoyancy (vertical), moment about com
     vec Tcom;

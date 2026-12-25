@@ -107,7 +107,8 @@ namespace coral
         struct series_row {double t, U, dir, w, alpha, hshear, vshear, gust;};
         void set_series(const std::vector<series_row> &rows, double L_ref);
         // InflowWind's uniform wind file (.hh/.wnd): t U dir(deg, positive clockwise from above) [w] [h-shear]
-        // [alpha] [lin. v-shear] [gust] [upflow]; comment lines start with '!' or '#'
+        // [alpha] [lin. v-shear] [gust] [upflow]; comment lines start with '!' or '#'; the direction turns the short
+        // way round from row to row
         static bool read_uniform(const std::string &file, std::vector<series_row> &rows, std::string &msg);
 
         void set_event(iec_event e, const iec_turbine &tc, double t0) {event_ = e; iec_ = tc; t_event_ = t0;}

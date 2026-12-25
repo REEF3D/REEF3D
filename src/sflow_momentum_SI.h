@@ -34,6 +34,7 @@ Author: Hans Bihs
 
 class si_eta2D;
 class sflow_amr;
+class sflow_structures;
 struct sflow_si_nh_lu;
 
 using namespace std;
@@ -136,6 +137,7 @@ public:
         // system (A 220 2/3), so that a restart continues the run
         fd("momentum_SI_qxN",'S',qxN.V); fd("momentum_SI_qyN",'S',qyN.V); fd("momentum_SI_Hxo",'S',Hxo.V);
         fd("momentum_SI_Hyo",'S',Hyo.V); fd("momentum_SI_qxo",'S',qxo.V); fd("momentum_SI_qyo",'S',qyo.V);
+        fd("momentum_SI_qxd",'S',qxd.V); fd("momentum_SI_qyd",'S',qyd.V);
         fd("momentum_SI_WLo",'S',WLo.V); fd("momentum_SI_Unm1",'S',Unm1.V); fd("momentum_SI_Vnm1",'S',Vnm1.V);
         fd("momentum_SI_AWo",'S',AWo.V); fd("momentum_SI_nEb",'S',nEb.V); fd("momentum_SI_nEo",'S',nEo.V);
         fd("momentum_SI_nPo",'S',nPo.V); fd("momentum_SI_dNx",'S',dNx.V); fd("momentum_SI_dNy",'S',dNy.V);
@@ -192,6 +194,7 @@ private:
         int i,j;        // interior cell
         int cs;         // side: 1 x-, 2 y+, 3 y-, 4 x+
         int type;       // bc_type
+        bool section;   // inflow of a river section (ioflow, B 60)
         int fi,fj;      // face index (x-face for cs 1/4, y-face for cs 2/3)
         int gi,gj;      // first ghost cell
         double s;       // inward normal in the face direction (+1 / -1)
@@ -204,6 +207,17 @@ private:
     };
 
     void face_depth(lexer*, fdm2D*, ghostcell*);
+    // subgrid bathymetry (A 237 1, sflow_subgrid.h), hydraulic structures (A 238 1, sflow_structures.h)
+    void face_depth_sub(lexer*, fdm2D*, ghostcell*);
+    void friction_sub(lexer*, fdm2D*);
+    double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl);
+    void sub_velocity(lexer*, fdm2D*, ghostcell*);
+    double sub_edge(lexer*, const bc_face&);
+    void sub_inflow(lexer*, fdm2D*, ghostcell*);
+    void sub_faces(lexer*, fdm2D*, ghostcell*);
+    void cell_update_sub(lexer*, fdm2D*, ghostcell*);
+    void eta_iterate(lexer*, fdm2D*, ghostcell*);
+    sflow_structures *pstruc = nullptr;   // of src_setup
     bool dry_source(lexer*, fdm2D*, int, int);
     void face_weights(lexer*, fdm2D*, int, int, int, double&, double&);    // REEF3D::HYDRO: the cell weights of the face predictor
     void friction(lexer*, fdm2D*);
@@ -253,6 +267,7 @@ private:
     slice4 tU, tV, tUH, tVH;
     // A 233 1: eta^n of the step before and its time, for the start value of the eta solve (eta_guess)
     slice4 etaP;
+    slice4 owe;     // A 237 1: the negative rest of the volume of drained cells (eta_update)
     double etaP_time, etaP_dt;
     bool etaP_ok;
     void eta_guess(lexer*);
@@ -312,8 +327,9 @@ private:
     // the source term of the BCG face values (A 210 11) and of the stage acceleration (A 210 12/13) at t^n:
     // src_setup (the cells the slopes may use, bcA; the open sides, wall_sides; eta^n and the non-hydrostatic increment
     // of the neighbouring ranks), then src_cell
-    void src_setup(lexer*, ghostcell*);
+    void src_setup(lexer*, ghostcell*, sflow_structures*);
     bool src_ok(int, int);
+    bool src_ok(int, int, int side);
     double src_lev(int, int);
     double src_nh(lexer*, int, int, int);
     double src_nlev(lexer*, int, int, int);
@@ -393,8 +409,8 @@ private:
     // a step of the bed steeper than this per cell (|d_R - d_L| > nh_steep dx) is a wall for the non-hydrostatic pressure
     // terms of the face and for the bed slope of the constraint (sflow_momentum_SI_nh.cpp, nh_assemble)
     static constexpr double nh_steep = 2.0;
-    slice1 qxN, Hxo, qxo, qxa, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
-    slice2 qyN, Hyo, qyo, qya, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
+    slice1 qxN, Hxo, qxo, qxa, qxd, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
+    slice2 qyN, Hyo, qyo, qya, qyd, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
     slice4 phiN, WHp, Lc0, Unm1, Vnm1, WLh, WLo, AWo, WLq;
     slice4 nPW, nEb, nEo, nPo, nU, nV, nUs, nVs, nA, nsx, nsy, nE, nP, nL, nZ, nAE, nAP, nBE, nBP;   // scratch of the solve
     slice4 nGx, nGy;    // curvilinear grid: the depth gradient of the cells (bed acceleration phi)

@@ -804,8 +804,19 @@ void driver::logic_cfd()
         cout<<"F 41 2: single-phase level set, the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
     }
 
+    // F 81 1, as F 41 1: the air takes the density and viscosity of the water. The faces of the water
+    // at the surface have then the density of the water in the projection and the pressure gradient; the
+    // smoothed Heaviside of density_f gave them less, down to that of the air: the pressure of the
+    // whole water was that of 0.36 cells less of it (a floating body sat too deep by it), and the
+    // water at the surface was too light in the waves
+    if(p->F81==1)
+    {
+    p->W3 = p->W1;
+    p->W4 = p->W2;
+    }
+
     if(p->F81>0)
-    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc);
+    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
     else
     ppic = new pic_void();
     momentum_rk::ppic = ppic;

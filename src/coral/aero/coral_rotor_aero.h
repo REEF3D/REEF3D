@@ -31,9 +31,11 @@ Architect: Hans Bihs
 //   pitch joints)
 //   V  = u_wind(P, t) + u_tower(P) - v_P,  Vx = V.n,  Vy = -V.t,  r = distance of P from the shaft axis
 //   bem_solve (coral_bem.h) with R and R_hub in the rotor plane (cone included)
-//   skewed wake (Pitt-Peters, as AeroDyn's SkewMod 1): gamma = angle between the shaft axis and the inflow at the hub,
-//   chi = (0.6 a + 1) gamma, the induction a (1 + 15 pi/32 (r/R) tan(chi/2) cos psi), psi the azimuth of the station
-//   from the downwind side of the cross flow
+//   skewed wake (Pitt-Peters, as AeroDyn's SkewMod 1): gamma = angle between the shaft axis and the relative inflow
+//   averaged over the stations (wind - velocity of the station, as AeroDyn's disk average over the blade nodes),
+//   chi = (0.6 a + 1) gamma, the induction a (1 + F 15 pi/32 (r/R) tan(chi/2) cos psi), psi the azimuth of the station
+//   from the downwind side of the cross flow, F the tip and hub loss (AeroDyn's BEM_Mod 2; bem.skew_loss false: without
+//   F, as BEM_Mod 1)
 //   loads: F = w (fn n + ft t), M = w mz (t x n) at P (mz nose-up positive), w the station's share of the span
 // A station at the tip or at the hub of the set-up geometry keeps r = R_tip or R_hub (F = 0 of the tip or hub loss:
 // coral_bem.h), whatever rounding in the turned frames or the blade's deflection does to its radius.

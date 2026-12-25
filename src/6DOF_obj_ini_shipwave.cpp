@@ -97,7 +97,8 @@ void sixdof_obj_2D::initialize_shipwave(lexer *p, ghostcell *pgc, slice &eta, sl
     {
     H = volume_draft(p) ? 1.0 : Hsolidface_2D(p,0,0);
     
-    eta(i,j) = -H*draft(i,j);
+    // several ships (X 20): the hollows of all hulls
+    eta(i,j) = (n6DOF>0 ? eta(i,j) : 0.0) - H*draft(i,j);
     WL(i,j) = MAX(eta(i,j) + p->wd - p->bed[IJ],0.0);
     }
 }

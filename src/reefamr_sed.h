@@ -127,7 +127,7 @@ void reefamr_sed_filter(R &amr, reefamr_sedgrids &G, int tag)
         }
     };
 
-    each([&](int t) { X[t]->mask(G.L[t],G.mask[t]); });
+    each([&](int t) { X[t]->mask(G.L[t],G.S[t]->s,G.mask[t]); });
     amr.xslice(1,tag,[&](int g, int k) -> slice* { return &X[g+1]->m; });
     each([&](int t) { X[t]->weights(G.L[t]); });
 

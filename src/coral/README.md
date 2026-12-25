@@ -21,14 +21,15 @@ Architect: Hans Bihs
 | `aero/` | airfoil polars, blade element momentum with corrections, dynamic inflow, dynamic stall, tower and nacelle influence; later vortex wake |
 | `control/` | wind turbine controller (torque, pitch, peak shaving, floating feedback, individual pitch), pitch and yaw actuators, brakes, faults, tuned mass dampers, wave energy controllers |
 | `hydro/` | engineering hydrodynamics: hydrostatics, Cummins equation and radiation state-space models, wave excitation, drift forces, Morison, MacCamy–Fuchs, slamming, nonlinear Froude–Krylov loads, long waves and passing ships on a moored hull, the hydrodynamic database |
-| `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers) |
+| `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers); linear waves at floating breakwaters (2D sections) and in the plan of a harbour |
 | `mooring/` | quasi-static and dynamic lines, seabed contact and friction, buoys, clump weights, anchors, winches |
 | `pto/` | power take-offs in joints or between two points: linear, Coulomb, end stops, losses, hydraulic (cylinder, valves, accumulators, motor), electrical generator (gear, efficiency map, permanent-magnet machine), wave energy controllers (latching, declutching, tuned, gain schedule, user library, MPC), prescribed joint motion and force |
 | `soil/` | foundations: p-y, t-z and Q-z springs, apparent fixity, 6x6 foundation matrices |
 | `ice/` | ice loads on structures |
 | `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
 | `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
-| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling |
+| `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
+| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |
@@ -44,7 +45,7 @@ Each folder has a README with its scope and planned content.
                |                     |
    io/   loadcase/   post/  <--------+
                |
-  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ pto/ soil/ ice/ aqua/ heli/ solid/
+  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ pto/ soil/ ice/ aqua/ heli/ solid/ sail/
                |
              core/
 ```
@@ -57,8 +58,9 @@ A folder includes only from itself and the folders below it:
 | `structure`, `solid`, `wind`, `control`, `hydro` | `core` |
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
-| `aqua` | `core`, `structure`, `hydro`, `mooring` |
+| `aqua` | `core`, `structure`, `hydro`, `mooring`, `wind` |
 | `heli` | `core`, `structure`, `wind` |
+| `sail` | `core`, `structure`, `wind`, `aero`, `hydro`, `mooring`, `aqua` |
 | `aero` | `core`, `structure`, `wind` |
 | `panel` | `core`, `hydro` |
 | `io` | all physics folders |

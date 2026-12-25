@@ -163,7 +163,10 @@ void sflow_amr::sub_begin(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // moving body: the level-0 body at the start of the step (sflow_amr_ship.cpp)
     if(shipmode>0)
+    {
     ship_save(sh_old);
+    sh_count = p->count;
+    }
     ++sub_steps[0];
 
     tm[2] += MPI_Wtime()-t0;

@@ -59,13 +59,18 @@ void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
         i=p->gcslout[n][0];
         j=p->gcslout[n][1];
         
-            // the boundary cell and its ghost cells across the side of the outflow (x+, x-, y+, y-)
+            // the boundary cell and its ghost cells across the side of the outflow (x+, x-, y+, y-); a free outfall
+            // of the semi-implicit step (the level at or below the bed of the boundary cell): the ghost cells only, the
+            // cell keeps its water and the flow leaves over the brink (sflow_momentum_SI::bc_setup, si_outfall)
             if(p->wet[IJ]==1)
             {
             const gcsl_side sd(p->gcslout[n][3]);
             
-            eta(i,j)   = wsfout-p->wd;
-            b->hp(i,j) = MAX(wsfout - b->bed(i,j),0.0);
+                if(p->A226!=1 || wsfout - b->bed(i,j) > p->A244)
+                {
+                eta(i,j)   = wsfout-p->wd;
+                b->hp(i,j) = MAX(wsfout - b->bed(i,j),0.0);
+                }
             
                 for(int q=1;q<=3;++q)
                 {

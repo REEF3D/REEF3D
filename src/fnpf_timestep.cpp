@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include<cstdlib>
 #include"fnpf_timestep.h"
 #include<iomanip>
 #include"lexer.h"
@@ -125,6 +126,24 @@ double fnpf_timestep::theta_error(lexer *p, double dt, double cu, double T)
     const double phi = 2.0*asin(s);
     
     return fabs(1.0 - phi/W);
+}
+
+// A 310 5, the breaking where the surface stands higher than gamma times the still-water depth (fnfp_breaking_baquet_wd,
+// fnpf_device::th_break). gamma goes with the step: a smaller step has sharper crests and more cells above the same
+// gamma. A calibration against the wave heights of RK3 behind a shelf edge (FNPF_device validation 24 and 33, one case),
+// not a model of the breaker: 0.36 at N 55 1.5, 0.40 at N 55 0.5; between them linear in sqrt(N 55), which goes as the
+// step, constant outside. The environment variable REEF3D_FNPF_THETA_GAMMA sets another gamma, 0 switches it off
+double fnpf_timestep::theta_gamma(lexer *p)
+{
+    static const char *env = getenv("REEF3D_FNPF_THETA_GAMMA");
+
+    if(env!=nullptr)
+    return atof(env);
+
+    const double s0 = sqrt(0.5), s1 = sqrt(1.5);
+    const double f = (s1 - sqrt(MAX(p->N55,0.0)))/(s1 - s0);
+
+    return 0.36 + 0.04*MIN(MAX(f,0.0),1.0);
 }
 
 double fnpf_timestep::theta_step(lexer *p, double cu)

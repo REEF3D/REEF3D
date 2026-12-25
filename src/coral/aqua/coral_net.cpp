@@ -97,6 +97,7 @@ Vec3 net_system::current_at(double z, double t) const
     }
     if(ramp_ > 0.0 && t < ramp_)
         u *= 0.5*(1.0 - std::cos(M_PI*std::max(t, 0.0)/ramp_));
+    if(live_) u += *live_;
     return u;
 }
 
@@ -142,20 +143,23 @@ const net_system::water_t &net_system::water(double t) const
         return w;
     w.gen = gen_;
     w.t = t;
-    int q = 0;                         // index of the point for a sampled source, in the order of kinematics_points
+    // all points at once, in the order of kinematics_points
+    std::vector<Vec3> all;
+    for(int k=0; k<(int)panel_.size(); ++k) panel_points(k, xc_, all);
+    for(int b : rope_) all.push_back(0.5*(xc_[bar_[b].a] + xc_[bar_[b].b]));
+    for(const cloth_t &c : cloth_) all.push_back((xc_[c.n[0]] + xc_[c.n[1]] + xc_[c.n[2]])/3.0);
+    for(int i : own_) all.push_back(xc_[i]);
+    std::vector<Vec3> wu(all.size(), Vec3::Zero()), wa(all.size(), Vec3::Zero());
+    std::vector<double> wp(all.size(), 0.0), we(all.size(), 0.0);
+    if(waves_) waves_->sample(this, 0, all.data(), (int)all.size(), t, wu.data(), wa.data(), wp.data(), we.data());
+    int q = 0;                         // the next point
     double pr = 0.0;                   // dynamic pressure over rho at the point last asked for
-    auto at = [&](const Vec3 &p, Vec3 &u, Vec3 &a, double &eta)
+    auto at = [&](Vec3 &u, Vec3 &a, double &eta)
     {
-        pr = 0.0;
-        u.setZero();
-        a.setZero();
-        eta = 0.0;
-        if(waves_)
-        {
-            eta = waves_->elevation_at(this, q, p, t);
-            waves_->kinematics_at(this, q, p, t, u, a, pr);
-        }
-        ++q;
+        u = wu[q];
+        a = wa[q];
+        eta = we[q];
+        pr = wp[q++];
     };
     const size_t np = panel_.size();
     w.up.resize(np); w.ap.resize(np); w.ep.resize(np);
@@ -168,7 +172,7 @@ const net_system::water_t &net_system::water(double t) const
         double es = 0.0, e;
         for(const Vec3 &p : pts)
         {
-            at(p, uu, aa, e);
+            at(uu, aa, e);
             us += uu;
             as += aa;
             es += e;
@@ -176,7 +180,7 @@ const net_system::water_t &net_system::water(double t) const
         }
         const double f = 1.0/pts.size();
         // the wake of the panels upstream acts on the current
-        w.up[k] = f*(us + (k < sh_.size() ? sh_[k] : 1.0)*cs);
+        w.up[k] = f*(us + (k < sh_.size() ? sh_[k] : 1.0)*(k < bl_.size() ? bl_[k] : 1.0)*cs);
         w.ap[k] = f*as;
         w.ep[k] = f*es;
     }
@@ -184,7 +188,7 @@ const net_system::water_t &net_system::water(double t) const
     for(size_t k=0; k<rope_.size(); ++k)
     {
         const Vec3 p = 0.5*(xc_[bar_[rope_[k]].a] + xc_[bar_[rope_[k]].b]);
-        at(p, w.ur[k], w.ar[k], w.er[k]);
+        at(w.ur[k], w.ar[k], w.er[k]);
         w.ur[k] += current_at(p(2), t);
     }
     w.uc.resize(cloth_.size()); w.ac.resize(cloth_.size()); w.ec.resize(cloth_.size());
@@ -192,7 +196,7 @@ const net_system::water_t &net_system::water(double t) const
     for(size_t k=0; k<cloth_.size(); ++k)
     {
         const Vec3 p = (xc_[cloth_[k].n[0]] + xc_[cloth_[k].n[1]] + xc_[cloth_[k].n[2]])/3.0;
-        at(p, w.uc[k], w.ac[k], w.ec[k]);
+        at(w.uc[k], w.ac[k], w.ec[k]);
         // outside pressure: the dynamic pressure of the waves on the hydrostatic one below z = 0; a source without one: the
         // hydrostatic pressure under the free surface
         w.pc[k] = pr != 0.0 ? pr/g_ : w.ec[k];
@@ -201,8 +205,26 @@ const net_system::water_t &net_system::water(double t) const
     w.un.resize(own_.size()); w.an.resize(own_.size()); w.en.resize(own_.size());
     for(size_t k=0; k<own_.size(); ++k)
     {
-        at(xc_[own_[k]], w.un[k], w.an[k], w.en[k]);
+        at(w.un[k], w.an[k], w.en[k]);
         w.un[k] += current_at(xc_[own_[k]](2), t);
+    }
+    if(wind_)
+    {
+        w.wp.resize(np);
+        for(size_t k=0; k<np; ++k)
+        {
+            Vec3 c = Vec3::Zero();
+            for(int i=0; i<panel_[k].np; ++i) c += xc_[panel_[k].n[i]]/panel_[k].np;
+            c(2) = std::max(c(2) - w.ep[k], 0.05);         // the height over the water
+            w.wp[k] = wind_->velocity(c, t);
+        }
+        w.wr.resize(rope_.size());
+        for(size_t k=0; k<rope_.size(); ++k)
+        {
+            Vec3 c = 0.5*(xc_[bar_[rope_[k]].a] + xc_[bar_[rope_[k]].b]);
+            c(2) = std::max(c(2) - w.er[k], 0.05);
+            w.wr[k] = wind_->velocity(c, t);
+        }
     }
     // the free surface and the fluid's acceleration at the nodes: the mean of the panels, ropes and cloths beside them
     w.eta.assign(node_.size(), 0.0);
@@ -341,6 +363,26 @@ void net_system::bend_forces(net_blocks *K) const
     }
 }
 
+// the screen of a panel with its present solidity and twine
+screen_props net_system::panel_screen(int k) const
+{
+    screen_props s = nprop_[panel_[k].prop].screen;
+    s.Sn = Sn_[k];
+    s.d = df_[k];
+    s.Cd_scale *= part_[panel_[k].part].drag;
+    return s;
+}
+
+// the undisturbed current with the force of the velocity u past a panel, for coefficients that are measured against the
+// undisturbed current: the mean flow is slowed down by the net, which these coefficients hold, the orbital motion and the
+// net's own motion in waves are not (block_current)
+Vec3 net_system::towed_velocity(int k, const Vec3 &u) const
+{
+    if(k >= (int)gain_.size() || gain_[k] == 0.0) return u;
+    const double *q = &mean_[5*k];
+    return u + gain_[k]*(u - Vec3(q[1], q[2], q[3])/q[4]);
+}
+
 void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bool react) const
 {
     cd_.resize(panel_.size());
@@ -367,22 +409,36 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
             z1 = std::max(z1, z);
         }
         const double f = wet(w.ep[k], zc, std::max(0.5*(z1 - z0), 1.0e-3 + 0.05*std::sqrt(p.A0)));
-        screen_props s = nprop_[p.prop].screen;
-        s.Sn = Sn_[k];
-        s.d = df_[k];
-        if(f <= 0.0 && !K && !C)
+        const screen_props s = panel_screen((int)k);
+        const bool air = wind_ && f < 1.0;
+        if(f <= 0.0 && !air && !K && !C)
         {
             cd_[k] = 0.0;
             continue;
         }
-        Mat3 Fu, Fa;
-        const Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, u, two_way_, Fu, Fa)
-                                   : screen_force(s, rho_, nu, a, p.A0, u, two_way_, &cd_[k]));
-        for(int i=0; i<p.np; ++i) F_[n[i]] += wq*F;
+        Mat3 Fu = Mat3::Zero(), Fa = Mat3::Zero();
+        const Vec3 ut = towed_velocity((int)k, u);
+        Vec3 F = f*((K || C) ? screen_force(s, rho_, nu, a, p.A0, ut, two_way_, Fu, Fa)
+                             : screen_force(s, rho_, nu, a, p.A0, ut, two_way_, &cd_[k]));
+        if(k < gain_.size()) Fu *= 1.0 + gain_[k];
+        if(f <= 0.0 && !K && !C) cd_[k] = 0.0;
         if(react) react_[k] += F;
+        if(K || C) {Fu *= f; Fa *= f;}
+        if(air)
+        {
+            // the part above the water in the wind (kinematic viscosity of air 1.48e-5 m^2/s)
+            const Vec3 ua = u - w.up[k] + w.wp[k];
+            Mat3 Gu, Ga;
+            const Vec3 A = (1.0 - f)*((K || C) ? screen_force(s, rho_a_, 1.48e-5, a, p.A0, ua, false, Gu, Ga)
+                                               : screen_force(s, rho_a_, 1.48e-5, a, p.A0, ua, false));
+            F += A;
+            Fw_ += A;
+            if(K || C) {Fu += (1.0 - f)*Gu; Fa += (1.0 - f)*Ga;}
+        }
+        for(int i=0; i<p.np; ++i) F_[n[i]] += wq*F;
         if(K)
         {
-            const Mat3 A13 = 0.5*f*Fa*skew(d13), A02 = 0.5*f*Fa*skew(d02);
+            const Mat3 A13 = 0.5*Fa*skew(d13), A02 = 0.5*Fa*skew(d02);
             for(int i=0; i<p.np; ++i)
             {
                 K->add(n[i], n[0], wq*A13);
@@ -394,7 +450,7 @@ void net_system::panel_forces(const water_t &w, net_blocks *K, net_blocks *C, bo
         if(C)
             for(int i=0; i<p.np; ++i)
                 for(int j=0; j<p.np; ++j)
-                    C->add(n[i], n[j], -wt[i]*wt[j]*f*Fu);
+                    C->add(n[i], n[j], -wt[i]*wt[j]*Fu);
     }
 }
 
@@ -404,9 +460,24 @@ void net_system::rope_forces(const water_t &w, net_blocks *K, net_blocks *C, boo
     {
         const bar_t &b = bar_[rope_[r]];
         const Vec3 d = x_[b.b] - x_[b.a];
-        const Vec3 u = w.ur[r] - 0.5*(v_[b.a] + v_[b.b]);
+        const Vec3 vb = 0.5*(v_[b.a] + v_[b.b]);
+        const Vec3 u = w.ur[r] - vb;
         const double z = 0.5*(x_[b.a](2) + x_[b.b](2));
         const double f = wet(w.er[r], z, std::max(0.5*std::fabs(d(2)), 0.5*b.D + 1.0e-3));
+        // the part above the water in the wind
+        if(wind_ && f < 1.0 && d.norm() > 1.0e-12)
+        {
+            const Vec3 e = d.normalized(), ua = w.wr[r] - vb, un = ua - ua.dot(e)*e;
+            const double k = 0.5*rho_a_*b.D*d.norm()*(1.0 - f)*b.Cdn, n = un.norm();
+            const Vec3 A = (k*n)*un;
+            Fw_ += A;
+            for(int i : {b.a, b.b}) F_[i] += 0.5*A;
+            if(C && n > 1.0e-12)
+            {
+                const Mat3 G = -0.25*k*(n*(Mat3::Identity() - e*e.transpose()) + un*un.transpose()/n);
+                for(int i : {b.a, b.b}) {C->add(i, b.a, G); C->add(i, b.b, G);}
+            }
+        }
         // the drag on the length d in the relative velocity u: normal and tangential
         auto drag = [&](const Vec3 &uu, const Vec3 &dd)
         {
@@ -420,12 +491,19 @@ void net_system::rope_forces(const water_t &w, net_blocks *K, net_blocks *C, boo
         F_[b.b] += 0.5*F;
         if(react) react_[panel_.size() + r] += F;
         if(!K && !C) continue;
-        Mat3 Fu, Fd;
-        const double hu = 1.0e-5*std::max(u.norm(), 1.0e-3), hd = 1.0e-5*std::max(d.norm(), 1.0e-6);
-        for(int k=0; k<3; ++k)
+        Mat3 Fu = Mat3::Zero(), Fd = Mat3::Zero();
+        const double L = d.norm();
+        if(L > 1.0e-12)
         {
-            Fu.col(k) = (drag(u + hu*Vec3::Unit(k), d) - drag(u - hu*Vec3::Unit(k), d))/(2.0*hu);
-            Fd.col(k) = (drag(u, d + hd*Vec3::Unit(k)) - drag(u, d - hd*Vec3::Unit(k)))/(2.0*hd);
+            const Vec3 e = d/L, un = u - u.dot(e)*e;
+            const double s = u.dot(e), n = un.norm(), q = 0.5*rho_*b.D*L*f, ct = M_PI*b.Cdt;
+            const Mat3 P = Mat3::Identity() - e*e.transpose();
+            Mat3 N = n*Mat3::Identity();
+            if(n > 1.0e-12) N += un*un.transpose()/n;
+            Fu = q*(b.Cdn*N*P + 2.0*ct*std::fabs(s)*e*e.transpose());
+            Fd = F*e.transpose()/L
+               + (q/L)*(ct*(2.0*std::fabs(s)*e*u.transpose() + s*std::fabs(s)*Mat3::Identity())
+                        - b.Cdn*N*(e*u.transpose() + s*Mat3::Identity()))*P;
         }
         for(int i : {b.a, b.b})
         {
@@ -473,6 +551,7 @@ void net_system::assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M,
 {
     const water_t &w = water(t);
     F_.assign(node_.size(), Vec3::Zero());
+    Fw_.setZero();
     if(react) react_.assign(panel_.size() + rope_.size() + cloth_.size() + own_.size(), Vec3::Zero());
     if(!(M && !K && !C))
     {
@@ -485,6 +564,7 @@ void net_system::assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M,
     }
     node_forces(w, K, C, M, inertia, react);
     if(!walls_.empty()) wall_forces(C, M, inertia);
+    if(!(M && !K && !C)) crowd_forces(w, K);
 }
 
 void net_system::spread(const model &m, VecX &f) const
@@ -508,14 +588,31 @@ void net_system::eval(const model &m, double t, VecX &f) const
 void net_system::tangent(const model &m, double t, double cK, double cC, double cM, std::vector<triplet> &T) const
 {
     state(m);
-    net_blocks K, C, M;
+    for(auto &b : blocks_) if(!b) b = std::make_shared<net_blocks>();
+    net_blocks &K = *blocks_[0], &C = *blocks_[1], &M = *blocks_[2];
     const bool k = cK != 0.0, c = cC != 0.0, a = cM != 0.0;
-    assemble(t, k ? &K : nullptr, c ? &C : nullptr, a ? &M : nullptr, true);
-    if(!bags_.empty())
+    const bool cloth = !bags_.empty() || !cloth_.empty();      // (their tangents depend on the iterations before)
+    if(cloth || !(tt_ == t && gt_ == gen_ && xt_ == x_ && vt_ == v_ && at_ == a_))
     {
-        fcoord_.assign(m.ncoord(), 0.0);
-        bag_forces(water(t), m, k ? &K : nullptr, c ? &C : nullptr, a ? &M : nullptr);
+        K.begin();
+        C.begin();
+        M.begin();
+        net_blocks *q[3] = {k || !cloth ? &K : nullptr, c || !cloth ? &C : nullptr, a || !cloth ? &M : nullptr};
+        assemble(t, q[0], q[1], q[2], true);
+        if(!bags_.empty())
+        {
+            fcoord_.assign(m.ncoord(), 0.0);
+            bag_forces(water(t), m, q[0], q[1], q[2]);
+        }
+        tt_ = t;
+        gt_ = gen_;
+        xt_ = x_;
+        vt_ = v_;
+        at_ = a_;
+        Ft_ = F_;
     }
+    else
+        F_ = Ft_;
     // a node on a body: x = X + R s, dx = dX - R [s] dtheta (body frame); a force F there: F, s x R^T F
     std::vector<Mat3> B(node_.size());
     for(size_t i=0; i<node_.size(); ++i)
@@ -598,10 +695,15 @@ double net_system::potential(const model &m) const
 void net_system::commit(const model &m, double t, double dt)
 {
     state(m);
+    if(shield_ && waves_ && !two_way_) block_current(t, dt);
     xc_ = x_;
     ++gen_;
+    // the pairs of nodes are collected anew in every step (contacts come and go), so that a restarted run finds the same ones
+    for(auto &b : blocks_) b.reset();
     if(!touch_.empty() || Fc_max_ > 0.0) contact_results(dt);
     find_contacts();
+    haul(t, dt);
+    crowd_pressure(dt);
     if(two_way_)
     {
         // the momentum given to the water in this step, at the converged state

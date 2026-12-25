@@ -143,6 +143,9 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     

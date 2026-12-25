@@ -64,6 +64,18 @@ namespace coral
         virtual double elevation_at(const void*, int, const Vec3 &p, double t) const {return elevation(p(0), p(1), t);}
         virtual void kinematics_at(const void*, int, const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &p_rho) const
         {kinematics(p, t, u, du, p_rho);}
+        // both at the points first .. first + n - 1 of owner; eta: elevation (a batch: wave_field evaluates it several times
+        // faster than point by point)
+        virtual void sample(const void *owner, int first, const Vec3 *p, int n, double t, Vec3 *u, Vec3 *du, double *p_rho,
+                            double *eta) const
+        {
+            for(int i=0; i<n; ++i)
+            {
+                p_rho[i] = 0.0;
+                eta[i] = elevation_at(owner, first + i, p[i], t);
+                kinematics_at(owner, first + i, p[i], t, u[i], du[i], p_rho[i]);
+            }
+        }
         // z of the bed under point index of owner (a resolved fluid's bed); NaN: not known
         virtual double bed_at(const void*, int, const Vec3&) const {return std::numeric_limits<double>::quiet_NaN();}
         // the resolved fluid flags breaking at point index of owner (REEF3D::FNPF's breaking model); false: not known
@@ -98,6 +110,8 @@ namespace coral
         double elevation(double x, double y, double t) const override;
         // velocity u, acceleration du (local, linear), dynamic pressure / rho at the point p
         void kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &p_rho) const override;
+        void sample(const void *owner, int first, const Vec3 *p, int n, double t, Vec3 *u, Vec3 *du, double *p_rho,
+                    double *eta) const override;
         // linear: the gradients of the components (at z = 0 above the still water level, like the kinematics)
         bool has_gradients() const override {return true;}
         void gradients(const Vec3 &p, double t, Mat3 &G, Vec3 &slope) const override;
@@ -117,6 +131,8 @@ namespace coral
         double depth_, g_;
         double t_ramp_ = 0.0;
         std::vector<wave_component> comp_;
+        // the components for sample(): wave number vector, a w, a w^2, g a, frequency, phase, wave number, e^(-2 k depth) (0: deep)
+        struct {std::vector<double> kx, ky, aw, aww, ga, a, w, ph, k, q, cb, sb;} s_;
     };
 }
 

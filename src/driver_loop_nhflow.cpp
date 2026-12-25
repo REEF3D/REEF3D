@@ -41,6 +41,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
+#include"nhflow_lock.h"
 #include"seastate_nhflow.h"
 #include"nhflow_amr.h"
 #include"nhflow_longrun.h"
@@ -112,6 +113,10 @@ void driver::loop_nhflow()
         
         pnhfsf->depth_update(p,d,pgc,pflow);
         
+        // ship lock (lock.txt): valves, network of the filling system, gates
+        if(d->lock!=nullptr)
+        d->lock->step(p,d,pgc);
+        
         // Lagrangian particles: release, velocity at t^n
         pnhfpart->step_begin(p,d,pgc);
 
@@ -154,6 +159,9 @@ void driver::loop_nhflow()
 
         //timestep control
         p->simtime+=p->dt;
+
+        if(d->lock!=nullptr)
+        d->lock->print(p,d,pgc,false);
 
         // long-run statistics (P 160), weight dt of the step just done
         if(plongrun!=nullptr)

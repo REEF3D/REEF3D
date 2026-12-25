@@ -177,9 +177,10 @@ struct sfl_par
     sfr gwd, gwpad;      // ... the still water depth
     int curv, cvpad;     // a curvilinear grid (G 50): the faces in the frame of their normals, the metric of the cells
                          // and faces in met (7 numbers per cell: SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D, sflow_curv)
-    int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
+    int io, fall;        // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
                          // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
-                         // waterlevel2D)
+                         // waterlevel2D); fall 1: the semi-implicit step, a cell of an outflow side whose bed is at or
+                         // above that level (depth at most A 244) is a free outfall and keeps its level (sfl_outlevel)
     int tg, nlv;         // the kernels of one group of work items (sfl_launch::one): the work items of the group (1 on
                          // the host; the backend sets it), the levels of the coarse part of a V cycle in one launch
     int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and

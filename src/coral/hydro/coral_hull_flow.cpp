@@ -45,29 +45,12 @@ hull_flow::hull_flow(const model &m, int body, const ship_sections &h, const Vec
           sn, c, 0.0,
           0.0, 0.0, 1.0;
     so_ = m.body(body).to_body(o_);
-    // a22 = rho S (p + q x^2) with the sums c22 int S and c66 int S x^2, nowhere below zero
-    double S0 = 0.0, S2 = 0.0, S4 = 0.0;
+    // the ship's disturbance like the section: c22 rho S for the force, c66 rho S for the moment
     for(int i=0; i<h_.size(); ++i)
     {
-        const double x2 = h_.x[i]*h_.x[i];
-        S0 += h_.S[i];
-        S2 += h_.S[i]*x2;
-        S4 += h_.S[i]*x2*x2;
+        a22_.push_back(s_.c22*s_.rho*h_.S[i]);
+        a66_.push_back((s_.c66 >= 0.0 ? s_.c66 : s_.c22)*s_.rho*h_.S[i]);
     }
-    double p = s_.c22, q = 0.0;
-    if(s_.c66 >= 0.0)
-    {
-        q = (s_.c66 - s_.c22)*S2/(S4 - S2*S2/S0);
-        p = s_.c22 - q*S2/S0;
-    }
-    double sum = 0.0;
-    for(int i=0; i<h_.size(); ++i)
-    {
-        a22_.push_back(s_.rho*h_.S[i]*std::max(0.0, p + q*h_.x[i]*h_.x[i]));
-        sum += a22_.back();
-    }
-    if(sum > 0.0)
-        for(double &a : a22_) a *= s_.rho*s_.c22*S0/sum;
     for(int i=0; i<h_.size(); ++i)
         p_.push_back(o_ + A_*Vec3(h_.x[i], 0.0, -0.5*h_.draft));
 }
@@ -199,7 +182,8 @@ Vec6 hull_flow::wave_load(double t) const
         // the pressure on the change of section over the strip; half the end sections close the hull at the ends
         const double Sa = i > 0 ? 0.5*(h_.S[i-1] + S) : 0.0, Sb = i+1 < n ? 0.5*(S + h_.S[i+1]) : 0.0;
         add(Vec3(x, 0.0, z), Vec3(rg*w[i].eta*(Sb - Sa) + s_.rho*s_.c11*S*dx*w[i].du(0), s_.rho*S*dx*ay, 0.0));
-        add(Vec3(x, 0.0, 0.0), Vec3(0.0, a22_[i]*dx*w[i].ad, 0.0));
+        F(1) += a22_[i]*dx*w[i].ad;
+        F(5) += x*a66_[i]*dx*w[i].ad;
         F(3) -= (s_.z22 > 0.0 ? z : s_.z22)*a22_[i]*dx*ay;                     // roll without the memory of the sway
         add(Vec3(x, 0.0, 0.0), Vec3(0.0, 0.0, rg*w[i].eta*h_.b[i]*dx));
         F(3) -= s_.rho*std::pow(h_.b[i], 3)/12.0*dx*ay;

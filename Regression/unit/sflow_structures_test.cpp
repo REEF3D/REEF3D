@@ -80,6 +80,23 @@ int main()
         CHECK(c.Q(1.0,2.0)==0.0,"the flap leaks");
     }
 
+    // culvert: the discharge grows with the level in front of it, also where the water passes half the height and the crown
+    // (0.0025: with little water a higher tailwater can widen the flow in the barrel)
+    for(int box=0; box<2; ++box)
+    {
+        barrel k;
+        k.box = box==1; k.D = 1.0; k.B = 2.0; k.z1 = 0.2; k.z2 = 0.1; k.L = 70.0;
+
+        for(double z2=0.0; z2<3.0; z2+=0.02)
+        for(double z1=0.0; z1<3.0; z1+=0.002)
+        {
+            const double q = k.Q(z1,z2);
+            CHECK(k.Q(z1+0.002,z2)-q>-1e-4,"culvert %d: falls with z1 at %g %g: %g",box,z1,z2,k.Q(z1+0.002,z2)-q);
+            CHECK(k.Q(z1,z2+0.002)-q<2.5e-3,"culvert %d: grows with z2 at %g %g: %g",box,z1,z2,k.Q(z1,z2+0.002)-q);
+            CHECK(std::fabs(k.Q(z1+1e-6,z2)-q)<1e-3*(1.0+std::fabs(q)),"culvert %d: jumps at %g %g",box,z1,z2);
+        }
+    }
+
     // tables
     std::mt19937 rng(1);
     std::uniform_real_distribution<double> U(-1.0,2.0);

@@ -273,7 +273,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     }
 
     // Phase 6: diffraction (A 718): Ca and its gradient per cell and frequency
-    if(p->A718>=1)
+    if(p->A718==1 || p->A718==2)
     {
     const int ns = e->grid->nsig;
     dca  = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
@@ -393,9 +393,16 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
             <<" sweeps from the halo of the last exchange. The composite sweep (A 797 1) is pipelined and gives the result of one rank"<<endl;
     }
 
+    // diffraction from an FNPF transfer function (A 718 3)
+    if(p->A718==3)
+    transfer_ini(p,pgc);
+
     parameters(p,pgc);
 
     pprint = new seastate_vtp(p,e,pgc,coupled);
+
+    if(ptrans!=nullptr)
+    pprint->add_field("Hs_SEASTATE",HsN);
 
     if(wmet!=nullptr)
     {
@@ -525,7 +532,7 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 732 3, 4: the saturation of the Ardhuin whitecapping needs uniform directions (no A 715, A 716)";
     else if(p->A758_n<0 || p->A758_m<0)
     msg = "A 758: the FAS period and the coarse iterations must not be negative";
-    else if(p->A758_n>0 && g1<1 && (p->A718>=1 || p->A754>0))
+    else if(p->A758_n>0 && g1<1 && (p->A718==1 || p->A718==2 || p->A754>0))
     msg = "A 758: the FAS coarse grid of a uniform grid (no G 1) is not available with diffraction (A 718) or vegetation (A 754)";
     else if(p->A758_n>0 && g1<1 && coupled)
     msg = "A 758: the FAS coarse grid of a uniform grid (no G 1) is not available in a coupled run";
@@ -682,8 +689,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 768: u* of A 732 3 and 4 must be 0 (the fixed point in every evaluation) or 1 (from the wave stress of the last time step, ecWAM)";
     else if(p->A799!=0 && p->A799!=1)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
-    else if(p->A718<0 || p->A718>2)
-    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy) or 2 (per frequency)";
+    else if(p->A718<0 || p->A718>3)
+    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency) or 3 (from an FNPF transfer function, seastate-transfer.r3k)";
+    else if(p->A718==3 && (coupled || g1>0))
+    msg = "A 718 3: the transfer function is for stand-alone runs (A 10 7) without mesh refinement (G 1)";
     else if(p->A718>=1 && p->A770==1)
     msg = "A 718: diffraction is not available with the surfbeat model (A 770 1)";
 
@@ -995,7 +1004,7 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
     if(p->A797==1 && g1>0) cout<<", not in the composite sweep (A 797 1)";
     cout<<endl;
     }
-    if(p->A718>=1)
+    if(p->A718==1 || p->A718==2)
     {
     cout<<"SEASTATE solver (Phase 6):";
     cout<<" diffraction"<<(p->A718==1 ? " (total energy, as SWAN)" : " (per frequency)")<<", smoothing "<<(p->A719>0 ? std::to_string(p->A719)+" steps" : std::string("from the wavelength"))<<" (A 718, A 719)";

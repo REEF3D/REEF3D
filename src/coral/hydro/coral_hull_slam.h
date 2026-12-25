@@ -20,24 +20,36 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: slamming of a ship's hull by the momentum theory of the sections (von Karman 1929; with a pile-up
-// factor Wagner's): the part of the vertical force on a section that entering water gives beyond the linear radiation
-// and the Froude-Krylov pressure, the rate of change of its added mass,
-//   f(x, t) = max(0, d a33/dh V^2 + min(0, (m(h) - m(h0)) dV/dt))   for V > 0 (entering), per length,
-//   a33(h) = rho pi/2 c(p h)^2,
+// factor Wagner's): the part of the vertical force on a section that its changing immersion gives beyond the linear
+// radiation and the Froude-Krylov pressure, the rate of change of its added mass, per length
+//   f(x, t) = d a33/dh V^2 [V > 0 and h > 0 only: entering] + r (m(h) - m(h0)) dV/dt,
+//   a33(h) = rho pi/2 c(p h)^2,   r = 1 above the draught h0 in still water (h < h0), 0.7 below it,
 // h the submergence of the section's keel below the incident wave elevation, V = D eta/Dt - w the relative velocity
 // (the elevation's rate following the ship at speed U, the section's vertical velocity), c(z) the half breadth of the
 // section at the height z above its keel (the widest so far: a bulb counts with its breadth), p the pile-up factor
 // (1: von Karman, the undisturbed waterline; pi/2: Wagner's for a wedge). For a wedge of deadrise beta,
 // f = rho pi p^2 h V^2/tan^2 beta.
 // The second term: the momentum of the added mass changes with dV/dt as well. The database holds that force for the
-// section at its draught h0 in still water, m(h0) dV/dt; the water caught above it (the flare immersed) is not in it. A
-// bow that is slowed down while its flare enters is relieved by it: without it the force is too high and too late.
+// section at its draught h0 in still water, m(h0) dV/dt, at all times:
+//   - a section above its draught has less, one in the air none (m = 0): what the database holds is taken off. A flat
+//     stern that comes down through the air would else be pushed up before it touches the water.
+//   - a section below it has more (the flare or the counter immersed). A bow that is slowed down while its flare enters
+//     is relieved by it, without it the force is too high and too late, and a section that is lifted out again is held
+//     back by the water: the force is a pull then. r: twelve bow and stern sections in 2D REEF3D CFD, moved as in
+//     waves, give 0.6 (bow, entering) to 0.75 (stern, lifted out) of the theory's, which keeps the free surface flat.
 // m(h) = C rho pi/2 c(h)^2 with the coefficient C of the Lewis form of the immersed section (its breadth, depth and
-// area, infinite frequency): a deep narrow V carries less than the flat plate of its breadth. The term only relieves
-// (the force stays between 0 and d a33/dh V^2): the pull after the largest force is that of the database.
+// area, infinite frequency): a deep narrow V carries less than the flat plate of its breadth.
 // On wall-sided sections at their
 // draught the force vanishes (dc/dz = 0), on a flared bow it is the flare slamming force. A flat bottom (c jumping to
 // its breadth at the keel) gives an impulse in this theory, which is not modelled: no force from it.
+// The sections are not alone: the water also goes along the hull, to the ends of the wetted length and from a part that
+// enters to one that rises. The force of the sections f is therefore exchanged between them (set_.exchange),
+//   q - d/dx(l^2 dq/dx) = f,   l = 0.85 c,   l dq/dn = -1.35 q at the ends of the wetted length,
+// c the half breadth at the water surface, over the sections that are in the water (the database's part, which is taken
+// off, over those at rest). Both numbers are from theory, not fitted: 0.85 from a cylinder whose cross motion varies as
+// cos kx (exact: K1(kc)/(kc (K0(kc) + K1(kc)/kc)), 0.59 at kc = 1), 1.35 from the added mass of rectangular plates (0.58, 0.76,
+// 0.83 of the strips' at length/breadth 1, 2, 3). 3D REEF3D CFD of a container ship's stern that falls on the water gives
+// 0.32 - 0.42 of the impulse of its sections in 2D CFD, the exchange 0.32 - 0.40 (its peak is 1.4 - 1.5 times too high).
 // The force acts upward at the keel point of each section on the body; with generalized modes (set_modes) also on the
 // modal coordinates, Q_j = sum f dx u_jz(x): the excitation of whipping; the sections' height and velocity then include
 // the modes' deflection.
@@ -61,6 +73,7 @@ namespace coral
         double speed = 0.0;           // the frame moves with the ship at U along +x
         double pileup = 1.0;          // 1: von Karman, pi/2: Wagner (wedge)
         double dt = 1.0e-3;           // the step of the central difference for D eta/Dt [s]
+        bool exchange = true;         // the exchange of the water along the hull; false: strips
     };
 
     struct slam_section
@@ -107,7 +120,11 @@ namespace coral
         std::vector<std::vector<double>> ma_;  // the added mass over rho at the heights of the section
         std::vector<double> m0_;               // and at its draught in still water (the hull at the body's initial position)
         double mass(size_t k, double h) const; // ma_ at the height h
+        std::vector<double> cr_;               // the half breadth at the water line at rest
+        void exchange(const std::vector<double> &c, std::vector<double> &f) const;   // along the wetted sections (c > 0)
+        double xl_ = 0.85, xg_ = 1.35;         // its length over the half breadth, and the loss at the ends (theory, above)
         double d2_ = 1.0e-3;                   // the step of the second difference for the rate of V [s]
+        double pull_ = 0.7;                    // the part of the added mass' force below the draught (from CFD, above)
         std::shared_ptr<const wave_kinematics> w_;
         hull_slam_settings set_;
         int nm_ = 0, c0_ = -1;

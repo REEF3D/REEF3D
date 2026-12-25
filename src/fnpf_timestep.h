@@ -58,6 +58,7 @@ public:
     static void accuracy_cap(lexer*);
     static double theta_tref(lexer*);                       // theta-Robin, N 48 1: period of the reference wave
     static double theta_error(lexer*, double, double, double); // theta-Robin, N 48 1: phase-speed error of theta-Robin
+    static double theta_gamma(lexer*);                      // theta-Robin: gamma of the breaking by eta > gamma h at N 55
     static double theta_step(lexer*, double);               // theta-Robin, N 48 1: the step of the accuracy target N 55
 
 private:

@@ -43,6 +43,8 @@ Architect: Hans Bihs
 // nodes    weights and buoys: mass, volume, drag area
 // contact  nodes on the seabed; nodes of a net against tubes (collar pipes, sinker tube, chains); chains against the
 //          outside of a net (coral_net_contact.cpp)
+// fish     crowded in a pen whose net is hauled in (coral_net_crowd.cpp): above the density at which they are packed they push
+//          the net outwards
 //
 // Water: velocity, acceleration and free surface at the panels, ropes and weights, at their converged positions at the
 // time of the evaluation (the nodes move little against a wave length within a step, as the mooring lines take it), plus
@@ -59,6 +61,7 @@ Architect: Hans Bihs
 #include"coral/aqua/coral_net_mesh.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_seabed.h"
+#include"coral/wind/coral_wind.h"
 #include<functional>
 #include<limits>
 #include<memory>
@@ -154,6 +157,28 @@ namespace coral
         int add_net(const net_mesh&, const net_props&, const std::string &name, int *node0=nullptr);
         // a rope between two nodes in n segments, unstretched length L (< 0: the distance); returns the part's index
         int add_rope(int a, int b, int n, const rope_props&, double L, const std::string &name);
+        // a rope along existing nodes, unstretched length: that of each segment over (1 + strain)
+        int add_rope_along(const std::vector<int> &nodes, const rope_props&, double strain, const std::string &name);
+        // a rope that is eased or hauled in: its unstretched length from now on
+        void set_rope_length(int part, double L);
+        double rope_length(int part) const;
+        // the body whose velocity the free nodes get at the start (the sails of a yacht under way)
+        void set_carrier(int body) {carrier_ = body;}
+        void carry_along(model&) const override;
+        // a rope hauled in (v > 0) or paid out from t0 to t1 [m/s], down to the length L_min; several intervals add up
+        void haul_rope(int part, double v, double t0, double t1, double L_min=0.1);
+        // the same with a speed that is set while the model runs
+        void set_haul_speed(int part, double v) {part_[part].haul_live = v;}
+        // fish of the mass M [kg] in the closed net part k: packed at the density rho_lim [kg/m^3] of the water in the net,
+        // above it they push the net under water outwards with the pressure K (rho/rho_lim - 1) [Pa]
+        void set_crowd(int part, double M, double rho_lim, double K);
+        double crowd_density(const model&, int part) const;
+        // the water in the pen: the volume between a closed net part and the free surface
+        double water_volume(const model&, int part) const;
+        // a factor on the drag and lift of a net part (marine growth that is estimated from measurements)
+        void set_drag_factor(int part, double f) {part_[part].drag = f;}
+        // a current that may change while the model runs, added to the current without its ramp
+        void set_live_current(std::shared_ptr<const Vec3> u) {live_ = std::move(u);}
         // the inner nodes of a rope with slack start on its catenary in still water, on the seabed if its lower end is there
         void drape(int part);
         // a bar of its own (no intermediate nodes); returns the bar's index
@@ -183,6 +208,10 @@ namespace coral
         void set_contact(const contact_props &c) {contact_ = c;}
         void set_fouling(int part, std::shared_ptr<const biofouling>);
         void set_shield(std::shared_ptr<net_shield>);
+        // the wind on panels and ropes above the water (jump nets, bird nets), with the laws of the water at the density and
+        // viscosity of air
+        void set_wind(std::shared_ptr<const wind_inflow> w, double rho_air) {wind_ = std::move(w); rho_a_ = rho_air;}
+        Vec3 wind_force(const model&, double t) const;
 
         // the enclosed water of a closed cage: cloth part k, the water level inside at the start (relative to the
         // free surface outside); filling: the water volume over the volume of the bag below that level
@@ -220,6 +249,8 @@ namespace coral
         void coupled_coordinates(std::vector<int>&) const override;
         bool has_tangent() const override {return true;}
         bool changing_stiffness() const override {return true;}
+        int threading() const override {return walls_.empty() ? 2 : 0;}
+        bool search_first() const override {return cloth_.empty();}
         void initialize(const model&, double t0) override;
         void eval(const model&, double t, VecX &f) const override;
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
@@ -286,11 +317,14 @@ namespace coral
         };
         const std::vector<bar_t> &bars() const {return bar_;}
         // drag coefficient of a panel at the last evaluation of the water (for the shield)
-        double panel_cd(int k) const {return k < (int)cd_.size() ? cd_[k] : 0.0;}
+        // (in waves with current: with the mean drag over the waves, block_current)
+        double panel_cd(int k) const {return k < (int)cdw_.size() ? cdw_[k] : k < (int)cd_.size() ? cd_[k] : 0.0;}
+        double calm_cd(int k) const {return k < (int)cdc_.size() ? cdc_[k] : k < (int)cd_.size() ? cd_[k] : 0.0;}
         const std::vector<Vec3> &converged() const {return xc_;}
         std::function<void(const std::string&)> message;                    // a rope that breaks
 
     private:
+        int carrier_ = -1;
         friend class net_shield;
         struct node_t
         {
@@ -314,6 +348,10 @@ namespace coral
             int p0 = 0, p1 = 0, b0 = 0, b1 = 0, c0 = 0, c1 = 0;     // panels, bars, cloths
             std::vector<int> top;
             double t_fail = std::numeric_limits<double>::infinity();     // the part parts at its end b
+            struct haul_t {double v, t0, t1;};
+            std::vector<haul_t> haul;
+            double haul_live = 0.0, L_min = 0.1, drag = 1.0;
+            double fish = 0.0, packed = 0.0, K = 0.0, p = 0.0;           // crowd: mass, density, modulus, present pressure
             bool closed = false;
             double sign = 1.0;
             std::shared_ptr<const biofouling> foul;
@@ -332,6 +370,7 @@ namespace coral
             std::vector<double> eta;                        // per node: free surface and fluid acceleration
             std::vector<Vec3> acc;
             std::vector<double> bed;                        // seabed under each node (-1e30: none)
+            std::vector<Vec3> wp, wr;                       // wind at the panels and rope bars (empty: none)
         };
         // a contact found at the last converged state: node i (or the point s on bar b) against the segment or panel
         struct touch_t {int type; int i, j; double s; double w[4]; Vec3 n; double r;};
@@ -341,6 +380,12 @@ namespace coral
         void panel_points(int k, const std::vector<Vec3> &x, std::vector<Vec3> &p) const;
         double tension(const bar_t&, double q, double *dT) const;
         // forces F_ of all nodes; with K, C, M (nullptr: not wanted) their derivatives; with inertia or without
+        // the stiffness, damping and mass of the last tangent() and the state they belong to: the time integration asks for the
+        // parts of one state in two calls
+        mutable std::shared_ptr<net_blocks> blocks_[3];
+        mutable std::vector<Vec3> xt_, vt_, at_, Ft_;
+        mutable double tt_ = std::numeric_limits<double>::quiet_NaN();
+        mutable long gt_ = -1;
         void assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M, bool inertia, bool react=false) const;
         void bar_forces(net_blocks *K, net_blocks *C) const;
         void panel_forces(const water_t&, net_blocks *K, net_blocks *C, bool react) const;
@@ -351,8 +396,15 @@ namespace coral
         void contact_forces(const water_t&, net_blocks *K, net_blocks *C) const;
         void node_forces(const water_t&, net_blocks *K, net_blocks *C, net_blocks *M, bool inertia, bool react) const;
         void wall_forces(net_blocks *C, net_blocks *M, bool inertia) const;
+        void crowd_forces(const water_t&, net_blocks *K) const;
+        double water_volume(int part, const std::vector<Vec3> &x) const;
+        void haul(double t, double dt);
+        void crowd_pressure(double dt);
         void find_contacts();
         void start_wakes(double t);
+        void block_current(double t, double dt);
+        screen_props panel_screen(int k) const;
+        Vec3 towed_velocity(int k, const Vec3 &u) const;
         void first_cd(double t);
         void contact_results(double dt);
         Vec3 touch_force(const touch_t&, const Vec3 &r, const Vec3 &w, const Vec3 &e, double *Fn, double *vt, Mat3 *Kr, Mat3 *Cr) const;
@@ -369,6 +421,9 @@ namespace coral
         std::string name_;
         std::shared_ptr<const wave_kinematics> waves_;
         double rho_, g_;
+        std::shared_ptr<const wind_inflow> wind_;
+        double rho_a_ = 1.225;
+        mutable Vec3 Fw_ = Vec3::Zero();                                     // force of the wind at the last assembly
         std::vector<node_t> node_;
         std::vector<panel_t> panel_;
         std::vector<bar_t> bar_;
@@ -398,12 +453,18 @@ namespace coral
         std::vector<double> cz_;
         std::vector<Vec3> cu_;
         double ramp_ = 0.0;
+        std::shared_ptr<const Vec3> live_;
         std::shared_ptr<const seabed_surface> bed_;
         bool fluid_bed_ = false;
         double bed_k_ = 1.0e5;         // stiffness of the seabed [Pa/m]
         std::shared_ptr<net_shield> shield_;
         std::vector<double> sh_static_;
         std::vector<double> sh_;       // wake factor of the current per panel
+        // the blockage of the current in waves: means over the waves per panel (force along the current, velocity past it 3, share under water),
+        // the share of the current that reaches the panel, the drag coefficient for its wake, the gain of the orbital velocity;
+        // empty without waves
+        std::vector<double> mean_, bl_, cdw_, gain_;
+        std::vector<double> shc_, cdc_;          // wake factor and drag coefficient of the current alone
         bool finished_ = false, static_ = false, two_way_ = false;
         int ns_ = 1;                   // points per direction on a panel
         long gen_ = 0;

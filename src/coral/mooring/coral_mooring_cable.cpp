@@ -88,8 +88,9 @@ void mooring_system::update_joints()
 void mooring_system::set_bend_stiffener(int k, int e, const bend_stiffener &b)
 {
     line_t &L = lines_[k];
-    if(!L.clamp[e])
-        throw std::runtime_error("coral::mooring_system: line " + L.name + ": a bend stiffener needs its end clamped");
+    if(!L.clamp[e] && !L.joint[e])
+        throw std::runtime_error("coral::mooring_system: line " + L.name + ": a bend stiffener needs its end clamped or its bending"
+                                 " continuous through the point there");
     if(!(L.p.EI > 0.0))
         throw std::runtime_error("coral::mooring_system: line " + L.name + ": a bend stiffener needs the bending stiffness EI of the cable");
     if(!(b.L > 0.0) || b.L > L.p.L || !(b.E > 0.0) || b.D1 < L.p.d || b.D0 < b.D1)

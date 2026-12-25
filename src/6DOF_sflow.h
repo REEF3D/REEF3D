@@ -27,6 +27,7 @@ Authors: Hans Bihs, Tobias Martin
 #include<vector>
 #include"increment.h"
 #include"6DOF_obj_2D.h"
+#include"6DOF_sflow_cross.h"
 
 class lexer;
 class fdm2D;
@@ -90,6 +91,9 @@ public:
     int objects() const {return number6DOF;}
     sixdof_obj_2D* object(int n) {return fb_obj[n];}
     slice& press_level0() {return press;}
+    // ... the pressure for the loads at the end of the step (6DOF_obj_2D_squat.cpp)
+    slice& press_loads(lexer*);
+    bool midpoint() const {return mid;}
     // ... the ship pressure for the loads (sflow_amr::ship_loads); nullptr: that of level 0
     void loads_press(slice *f) {pload = f;}
     // ... multi-block grids: the grids with the cells of the hull (sflow_amr::ship_parts); empty: level 0
@@ -112,11 +116,49 @@ private:
 
     slice4 press;
     slice4 press_n;     // A 210 12/13 (sflow_midpoint): the pressure of the start of the step
+    slice4 press_l;     // the pressure for the loads (press_loads)
     bool mid = false;
     bool win = false;           // SFLOW on a device: the window around the hull (sflow_window)
     int pw[4] = {0,0,0,0};      // ... the window of the pressure of the step before
 
     // external dynamics of the ship (REEF3D::CORAL, Z 40, fluid_body): 6DOF_sflow_external.cpp
+public:
+    // friction between hull and water (A 218 1): 6DOF_sflow_friction.cpp
+    void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    // the hull rigid on the water (X 402 2): 6DOF_sflow_rigid.cpp
+    void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
+    bool rigid() const {return rigid_on && !mid && !win;}
+    bool rigid_on = false;
+    static double rigid_k(double, double);                                      // the stiffness, draft and depth below it
+    void rigid_plane(lexer*, fdm2D*, ghostcell*, slice&, int, double*);         // the position of one hull
+    void rigid_head(lexer*, fdm2D*, slice&);
+    std::function<slice&()> rigid_press;    // mesh refinement: the pressure of level 0 with the mean of the patches
+    int hull_of(lexer*, double, double);    // the hull of a point
+    // the cross flow below the hull (X 402 3): 6DOF_sflow_cross.cpp
+    void sflow_hull_cross(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool) override final;
+    bool cross() const {return cross_on && rigid();}
+    bool cross_on = false;
+    bool cross_amr = false;     // mesh refinement: the stage of all grids (sflow_amr::stage_end)
+    // ... the impulses of the stations from the discharge of level 0, and their part on the discharge of one grid
+    void cross_stage(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool);
+    void cross_apply(lexer*, fdm2D*, slice&, slice&, slice&, bool);
+    // ... the stress over the density on the water of a cell of one grid (this one or a refined patch), pr the ship
+    // pressure of the grid; false: no hull on the cell
+    bool hull_stress(lexer*, fdm2D*, slice &pr, int, int, double&, double&);
+
+private:
+    // several ships (X 20, X 10 3)
+    void hull_forcing(int, lexer*, ghostcell*, slice&);     // the pressure of one hull, in press or (several) its own slice
+    void hull_sum(lexer*, ghostcell*);                      // ... press as their sum, the level set, the largest speed
+    void hull_boxes(lexer*);
+    std::vector<sflow_hull_box> hbox;
+    std::vector<double> rigid_c;    // X 402 2: the planes of the hulls, 3 per ship
+
+    void cross_ini(lexer*, int, double);
+    void cross_step(lexer*, fdm2D*, ghostcell*);
+    bool cr_ini = false;
+    std::vector<sflow_cross> cr;    // X 402 3: the stations of the hulls
+
     void ext_connect(lexer*, ghostcell*);
     bool ext_drives(int) const;
     void ext_stage(lexer*, int);

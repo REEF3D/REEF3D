@@ -37,25 +37,127 @@ Architect: Hans Bihs
 //     projection makes the water flow around the hull with the velocity of the hull at its faces, whatever the cell
 //     velocities next to it are, and no pressure is spent on water that the closed faces cannot let through,
 //   - in the continuity flux of the water level (nhflow_HLL::aij_E): no water moves through the hull, the columns
-//     next to it take the volume it displaces,
+//     next to it take the volume it displaces; between two columns with an open water surface with the surface term
+//     of the HLL flux,
 //   - and, with the same weights, in the momentum fluxes (nhflow_HLL, hll_sweep_x/y): b F_HLL + (1 - b) F_wall.
 //
 // Near the body (d->FBNEAR, the columns within nnear cells of a column with a cell of the body) the face velocity
 // of the open part gets the Rhie-Chow correction of the last projection (rcx, rcy): the mean of two cell velocities
 // does not see a pressure that alternates from column to column, which the faces of the body excite; such a
 // pressure then stays and drives the vertical velocity in alternate columns up and down.
+//
+// The pressure of this correction is the total one, d->P plus the hydrostatic part g eta of the water level that the
+// predictor of the stage used (d->ETAH; rc_level, rc_gravity). In deep water the two cancel below the waves. With d->P
+// alone, about -g eta there, the correction was a flux up the slope of the short waves, over the whole depth: negative
+// damping that grows with the depth and with dt. Beside a ship in a lock chamber the waves of the grid scale grew: from
+// about 25 m of water (forces of +-60 kN on a barge of 135 m), at N 47 0.75 but not at 0.3.
+//
+// The velocities U, V, W of a cut cell are those of its water, the open fractions belong to the fluxes. Hence
+//   - the pressure gradient acts on W of a cut cell in full (mobility_w): with W corrected by b times the gradient and
+//     its flux b W the projection got b^2 of the flux it asked for, every step anew, and took energy from the waves
+//     at the hull,
+//   - the water level of a column that the hull covers in part follows from the inflow over the open part of the column,
+//     without the body that leaves through its top (level_rate). With the whole column width the level followed the
+//     inflow only with the fraction b.
+// The Rhie-Chow correction at the faces of such a column has its open share as well (level_share), or the faster level made it
+// unstable in deep water. Reflection of waves of 7 s from a wall down to the bed (dx = 3 m), the wall on a cell face / a third /
+// half / two thirds of a cell into the cell: 0.94 / 0.79 / 0.63 / 0.76 before, now 0.94 / 0.94 / 0.94 / 0.83.
 
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"increment.h"
+#include"nhflow_drywall.h"
+#include"ghostcell.h"
+#include"slice.h"
+#include<cmath>
 
 namespace nhflow_bodyflux
 {
     const int nnear = 4;
+    const double bopen = 2.0e-4;   // links with less are closed (inside the body)
+    const double bshare = 0.2;     // least open part of a column in the water level (time step)
     
     inline bool active(lexer *p, const fdm_nhf *d)
     {
         return p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->MBX!=nullptr;
+    }
+    
+    // the columns with the fluxes at the faces of the body in their divergence (rhs)
+    inline bool near(lexer *p, const fdm_nhf *d, int i, int j)
+    {
+        const int *nb = d->FBNEAR;
+        
+        return nb[IJ]==1 || nb[Ip1J]==1 || nb[Im1J]==1 || nb[IJp1]==1 || nb[IJm1]==1;
+    }
+    
+    // the level of the hydrostatic terms at the input of the stage (nhflow_momentum_func::reconstruct)
+    inline void rc_level(lexer *p, fdm_nhf *d, slice &E)
+    {
+        const int n2 = p->imax*p->jmax;
+        
+        if(d->ETAH==nullptr)
+        p->Darray(d->ETAH,n2);
+        
+        for(int q=0; q<n2; ++q)
+        d->ETAH[q] = E.V[q];
+    }
+    
+    // the correction of the faces by the gradient of this level, a = alpha dt of the stage, after the forcing (it sets
+    // the open fractions of the links) and before the projection; not at a face to a dry column
+    inline void rc_gravity(lexer *p, fdm_nhf *d, ghostcell *pgc, double a)
+    {
+        if(d->ETAH==nullptr || d->MBX==nullptr)
+        return;
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        const double *E = d->ETAH;
+        const double ag = a*fabs(p->W22);
+        
+        if(d->MRGX==nullptr)
+        {
+        p->Darray(d->MRGX,p->imax*p->jmax*(p->kmax+2));
+        p->Darray(d->MRGY,p->imax*p->jmax*(p->kmax+2));
+        }
+        
+        LOOP
+        {
+        d->MRGX[IJK] = (p->wet[IJ]==1 && p->wet[Ip1J]==1) ? -ag*d->MBX[IJK]*(E[Ip1J] - E[IJ])/p->DXP[IP] : 0.0;
+        
+        if(p->j_dir==1)
+        d->MRGY[IJK] = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? -ag*d->MBY[IJK]*(E[IJp1] - E[IJ])/p->DYP[JP] : 0.0;
+        }
+        
+        pgc->start4V(p,d->MRGX,1);
+        
+        if(p->j_dir==1)
+        pgc->start4V(p,d->MRGY,1);
+    }
+    
+    // vertical mobility of the water in a cell: 1 in a cut cell, b of the link elsewhere (closed inside the body)
+    inline double mobility_w(lexer *p, const fdm_nhf *d, double b)
+    {
+        return (active(p,d) && d->thinbody==nullptr && b>bopen) ? 1.0 : b;
+    }
+    
+    // rate of the water level in a column with the top cell q from its net inflow K (per column area). The inflow raises
+    // the water over the open part b of the column and lets the body through the rest, K = b deta/dt + (1 - b) w_b
+    inline double level_rate(lexer *p, const fdm_nhf *d, int q, double K)
+    {
+        if(!active(p,d) || d->thinbody!=nullptr)
+        return K;
+        
+        const double b = d->MBZ[q];
+        
+        return (b>bopen && b<1.0) ? (K - (1.0 - b)*d->FBWZ[q])/MAX(b,bshare) : K;
+    }
+    
+    // share of the Rhie-Chow correction in the columns that the hull covers in part (their level reacts faster by 1/b)
+    inline double level_share(lexer *p, const fdm_nhf *d, int ii, int jj)
+    {
+        const double b = d->MBZ[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin];
+        
+        return b>bopen ? MAX(b,bshare) : 1.0;
     }
     
     // Rhie-Chow correction of the velocity at the x face (i+1/2,j,k) / y face (i,j+1/2,k): the correction of the face
@@ -68,11 +170,15 @@ namespace nhflow_bodyflux
         if(d->FBNEAR[IJ]==0 && d->FBNEAR[Ip1J]==0)
         return 0.0;
         
-        const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
-        const double dUi  = (dxc*d->MRCX[IJK]   + dxs*d->MRCX[Im1JK])/(dxc+dxs);
-        const double dUi1 = (dxn*d->MRCX[Ip1JK] + dxc*d->MRCX[IJK])/(dxn+dxc);
+        // no flux through the face to a dry column that is a wall (A 541, nhflow_drywall.h)
+        if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,Ip1J))
+        return 0.0;
         
-        return d->MRCX[IJK] - 0.5*(dUi + dUi1);
+        const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
+        auto rc = [&](const double *C)
+        {return C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
+        
+        return MIN(level_share(p,d,i,j),level_share(p,d,i+1,j))*(rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0));
     }
     
     inline double rcy(lexer *p, const fdm_nhf *d, int i, int j, int k)
@@ -82,11 +188,14 @@ namespace nhflow_bodyflux
         if(d->FBNEAR[IJ]==0 && d->FBNEAR[IJp1]==0)
         return 0.0;
         
-        const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
-        const double dVj  = (dyc*d->MRCY[IJK]   + dys*d->MRCY[IJm1K])/(dyc+dys);
-        const double dVj1 = (dyn*d->MRCY[IJp1K] + dyc*d->MRCY[IJK])/(dyn+dyc);
+        if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,IJp1))
+        return 0.0;
         
-        return d->MRCY[IJK] - 0.5*(dVj + dVj1);
+        const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
+        auto rc = [&](const double *C)
+        {return C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
+        
+        return MIN(level_share(p,d,i,j),level_share(p,d,i,j+1))*(rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0));
     }
     
     // Right-hand side of the Poisson equation (-div/(a dt), a dt = adt) for the cell velocities U, V, W: the change of
@@ -100,7 +209,6 @@ namespace nhflow_bodyflux
     {
         int i,j,k;
         const int marge = increment::marge;
-        const int *nb = d->FBNEAR;
         
         auto dx = [&](int qc, int qn, int qf, int di, int dk) 
         {return (1.0 - d->MBX[qf])*(ubx[qf] - 0.5*(U[qc] + U[qn])) + (rc ? d->MBX[qf]*rcx(p,d,i+di,j,k+dk) : 0.0);};
@@ -113,8 +221,7 @@ namespace nhflow_bodyflux
         int n=0;
         LOOP
         {
-            if(p->wet[IJ]==1 && p->deep[IJ]==1 && p->flag7[FIJK]>0 
-               && (nb[IJ]==1 || nb[Ip1J]==1 || nb[Im1J]==1 || nb[IJp1]==1 || nb[IJm1]==1))
+            if(p->wet[IJ]==1 && p->deep[IJ]==1 && p->flag7[FIJK]>0 && near(p,d,i,j))
             {
                 const bool bed = (k==0);
                 const double fac = p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]);
@@ -155,6 +262,34 @@ namespace nhflow_bodyflux
         VLOOP
         if(d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1)
         d->FEy[IJK] = 0.5*(d->De(i,j) + d->Dw(i,j))*(d->MBY[IJK]*(0.5*(d->V[IJK] + d->V[IJp1K]) + rcy(p,d,i,j,k)) + (1.0 - d->MBY[IJK])*d->FBUY[IJK]);
+        
+        // the surface term of the HLL flux at the faces between two columns with an open water surface: without it the
+        // face velocities of the projection leave the waves beside the hull undamped, and in the narrow slits between a
+        // ship and the walls of a lock chamber they kept growing (oscillating side forces of the size of the filling
+        // forces). Faces at columns whose top cell is in the hull keep the flux of the projection alone.
+        auto open = [&](int ii, int jj)
+        {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=1.0;};
+        
+        ULOOP
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && open(i,j) && open(i+1,j))
+        {
+            const double SL = d->Ss[IJK];
+            const double SR = d->Sn[IJK];
+            
+            if(SL<0.0 && SR>0.0)
+            d->FEx[IJK] += SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
+        }
+        
+        if(p->j_dir==1)
+        VLOOP
+        if((d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1) && open(i,j) && open(i,j+1))
+        {
+            const double SL = d->Se[IJK];
+            const double SR = d->Sw[IJK];
+            
+            if(SL<0.0 && SR>0.0)
+            d->FEy[IJK] += SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
+        }
     }
 }
 

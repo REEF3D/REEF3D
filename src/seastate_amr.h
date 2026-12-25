@@ -300,6 +300,7 @@ public:
     bool locate(double x, double y, lexer *&q, fdm_seastate *&ee, int &ci, int &cj);
 
     void print(lexer*, ghostcell*);
+    bool print_lagoon(lexer*, ghostcell*);      // P 18
     void convergence(lexer*, int iteration, double change, double percent);
     void log(lexer*, ghostcell*, int iterations);
 
@@ -442,6 +443,8 @@ private:
     int fills, sweeps;
     vector<double> bed0;                    // level-0 bed of the whole domain (global index I*GNY+J)
     vector<double> width0;                  // water width of the level-0 cells [m] (A 762)
+    vector<unsigned char> wet0g;            // level-0 wet flags of the whole domain (global index I*GNY+J): the coast
+                                            // test of A 792 across the rank boundaries
     seastate_store *fasT = nullptr, *fasN = nullptr, *fasR = nullptr, *fasC = nullptr;   // FAS: tau, restricted spectra, coarse and composite residual (level 0)
     double fas_change = 0.0;                // FAS: largest relative change of the coarse correction (log)
     void water_width(const vector<unsigned char> &wet0, double dx, double dy);

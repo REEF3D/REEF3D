@@ -565,7 +565,7 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
             const float d1=ks[RMG_KS_DONE], i1=ks[RMG_KS_IT], b1=ks[RMG_KS_BN];
             const double r1=(b1>0.0f)? (double)ks[RMG_KS_RN]/(double)b1 : 0.0;
 
-            if(d1==0.0f && i1>=1.0f && r1>0.0 && r1<1.0 && r1*std::pow(r1,1.0/(double)i1)>(double)ks[RMG_KS_TOL])
+            if(d1==0.0f && i1>=1.0f && r1>0.0 && r1<1.0 && r1*std::pow(r1,1.0/(double)i1)>kmargin*(double)ks[RMG_KS_TOL])
             {
                 nb=1;
                 continue;

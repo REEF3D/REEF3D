@@ -99,6 +99,10 @@ void control::ctrlrecv()
     dd++;
     A236 = ictrl[ii];
     ii++;
+    A237 = ictrl[ii];
+    ii++;
+    A238 = ictrl[ii];
+    ii++;
     A251 = ictrl[ii];
     ii++;
     A251_val = dctrl[dd];
@@ -2715,6 +2719,8 @@ void control::ctrlrecv()
     Q89 = dctrl[dd];
     dd++;
     Q90 = ictrl[ii];
+    ii++;
+    Q93 = ictrl[ii];
     ii++;
     Q91 = dctrl[dd];
     dd++;

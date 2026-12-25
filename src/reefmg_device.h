@@ -245,6 +245,10 @@ public:
     //  one buffer for both (use_buffer). An empty f: none
     void set_after(const std::function<void()> &f){kafter=f;}
 
+    //  krylov_gpu, kahead: one more iteration unless the residual expected after the last one is below m times the stop (1;
+    //  below 1 where a wait and the launches of set_after cost more than an iteration that is not needed: small systems)
+    void set_margin(double m){kmargin=m;}
+
     //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
     //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
     //  of its own around the same memory (build without this) the launches of the caller and of the solve are not
@@ -493,6 +497,7 @@ protected:
     //  krylov_gpu: the next iteration queued while the last one runs, if the residual of the one before and its mean
     //  reduction say that the last one does not reach the stop (REEFMG_DEVICE_KAHEAD=0: a wait first)
     int kahead=1;
+    double kmargin=1.0;         // see set_margin
     std::function<void()> kafter;   // see set_after
     void *extbuf=nullptr;       // see use_buffer
     long extoff=0;

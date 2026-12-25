@@ -46,9 +46,11 @@ class seastate_collocation;
 class seastate_fas2;
 class seastate_bathy;
 class slice4;
+class sliceint4;
 class seastate_obstacle;
 class seastate_ice;
 class ice_waves;
+class seastate_transfer;
 class regression_dump;
 class reefrun_ckpt;
 class reefckpt;
@@ -168,8 +170,9 @@ rebalance when the load max/mean of the ranks exceeds G 46 (checked every
 G 47 steps, stationary every G 47 iterations) and continues on the
 weighted partition (tools/reef3d_rebalance.sh, DIVEMesh M 50 1).
 
-Phase 6: phase-decoupled diffraction (A 718, A 719,
-seastate_f_diffraction.cpp), line obstacles (A 722) and, Phase 6b,
+Phase 6: phase-decoupled diffraction (A 718 1 and 2, A 719,
+seastate_f_diffraction.cpp), diffraction from an FNPF transfer function
+(A 718 3, seastate_f_transfer.cpp), line obstacles (A 722) and, Phase 6b,
 structures (A 725: d'Angremond, per frequency, porous; seastate_structure),
 diffuse reflection (A 726), reflecting coasts (A 723, A 724;
 seastate_obstacle), vegetation (A 754 - A 756, seastate_source), all of
@@ -333,6 +336,23 @@ private:
     // Phase 12: FAS on a uniform grid (A 758 without G 1): a V-cycle over coarse grids of 2 x 2 cells
     seastate_fas2 *pfas = nullptr;
     void transport_amr(lexer*, ghostcell*);
+
+    // diffraction from an FNPF transfer function (A 718 3, seastate_f_transfer.cpp)
+    void transfer_ini(lexer*, ghostcell*);
+    void transfer(lexer*, ghostcell*);
+    void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box
+    void transfer_report(lexer*);
+    const float *spectrum(lexer*, int ii, int jj);  // the spectrum given out for a cell: corrected in the box of A 718 3
+    seastate_transfer *ptrans = nullptr;
+    std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank
+    double tref_n = 0.0;                    // the number of reference points of all ranks
+    std::vector<float> tspec;               // the last corrected spectrum
+    slice4 *HsN = nullptr;                  // Hs of the solver, without the correction
+    seastate_store *tG = nullptr;           // the companion solution, its solver and the cells it does not solve
+    seastate_implicit *ptsolv = nullptr;
+    sliceint4 *thold = nullptr;
+    int tit = 0;                            // its iterations in the last step
+    double tbox[4] = {1.0e30,1.0e30,-1.0e30,-1.0e30};   // the cells of the box on this rank: x0, y0, x1, y1
 
     // Phase 6: diffraction (A 718), obstacles (A 722)
     void diffraction(lexer*, ghostcell*);

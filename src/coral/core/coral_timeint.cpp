@@ -164,7 +164,8 @@ void timeint::build_jacobian(model &m, double t1, double h, const VecX &u, const
         else residual(m, t1, h, uu, rr, tang);
     };
     // finite differences of the loads without an analytic tangent (and of inertia and constraints)
-    if(keep && fd_ok_ && fd_h_ == h)
+    const bool kept = keep && fd_ok_ && fd_h_ == h;
+    if(kept)
         T_ = Tfd_;
     else
     {
@@ -182,11 +183,11 @@ void timeint::build_jacobian(model &m, double t1, double h, const VecX &u, const
             fd_h_ = h;
         }
     }
-    // restore the work arrays of the unperturbed state (all loads)
+    // restore the work arrays of the unperturbed state (all loads), unless nothing has been perturbed
     VecX rr;
     if(initial)
         residual_initial(m, t1, c, u, rr);
-    else
+    else if(!kept)
         residual(m, t1, h, u, rr);
     // analytic tangents: d/d dnu of -F = -(cq dF/dq + cv dF/dnu + ca dF/dnu'), with dq/d dnu = beta h^2 c,
     // dnu/d dnu = gamma h c (c = (1 - alpha_f)/(1 - alpha_m)) and the loads see dnu itself as the
@@ -206,7 +207,8 @@ void timeint::build_jacobian(model &m, double t1, double h, const VecX &u, const
             std::vector<Mat3> Tr(nb);
             for(int i=0; i<nb; ++i)
                 Tr[i] = tangent_so3(dq.segment<3>(6*i+3));
-            std::vector<triplet> K;
+            std::vector<triplet> &K = K_;
+            K.clear();
             m.tangents(t1, cK, 0.0, 0.0, K);
             for(const auto &t : K)
             {
@@ -215,7 +217,7 @@ void timeint::build_jacobian(model &m, double t1, double h, const VecX &u, const
                 {
                     const int i = col/6, k = col%6 - 3;
                     for(int j=0; j<3; ++j)
-                        if(Tr[i](k, j) != 0.0)
+                        if(Tr[i](k, j) != 0.0 || lu_.blocks)       // (the block solver keeps its analysis)
                             T_.emplace_back(t.row(), 6*i+3+j, t.value()*Tr[i](k, j));
                 }
                 else
@@ -353,6 +355,22 @@ bool timeint::step(model &m, double t, double h)
     return true;
 }
 
+bool timeint::advance(model &m, double t, double h)
+{
+    if(step(m, t, h))
+        return true;
+    // in 64ths of h: i done, k the sub-step
+    const int n = 64;
+    for(int i=0, k=n/2; i<n;)
+    {
+        if(step(m, t + i*h/n, k*h/n))
+            i += k;
+        else if((k /= 2)==0)
+            return false;
+    }
+    return true;
+}
+
 void timeint::retry(model &m)
 {
     restore(m);
@@ -401,6 +419,7 @@ bool timeint::solve(model &m, double t, double h)
     const bool changing = m.changing_stiffness();
     // nets and ropes: few neighbours per node, the sparse factorization is the faster one much earlier
     lu_.dense_max = changing ? std::min(set_.dense_max, 60) : set_.dense_max;
+    lu_.blocks = changing && nc == 0;
     fail_.clear();
 
     // attempt 0: modified Newton (Jacobian kept while it converges fast), attempt 1: full Newton, attempt 2 (models that
@@ -423,10 +442,15 @@ bool timeint::solve(model &m, double t, double h)
     // nets, ropes and fabric in their attempt 2: full Newton with a line search along the increment du to du.r = 0. The
     // residual is the gradient of a convex energy (they only pull), so that this finds its way between slack and taut
     // where halving the step for a smaller residual runs in a circle
-    for(int attempt=0; attempt<(damp || changing ? 3 : 2); ++attempt)
+    bool search = changing && !damp && !warm_;
+    for(const auto &l : m.load_list)
+        search = search && l->search_first();
+    for(int round=0; round<(damp || changing ? 3 : 2); ++round)
     {
+        // nets and ropes: attempt 2 first, it needs half the iterations, then the others
+        const int attempt = search ? (round + 2)%3 : round;
         const bool full = set_.full_newton || attempt>=1;
-        if(attempt>=1)
+        if(round > 0)
         {
             if(set_.full_newton && attempt==1) continue;
             restore(m);
@@ -435,7 +459,7 @@ bool timeint::solve(model &m, double t, double h)
             ++stats.retries;
             for(const auto &l : m.load_list) l->newton_mode(true);      // forgets the iterates of the failed attempt
         }
-        if(attempt==0 && warm_ && u_.size()==n + nc)
+        if(round==0 && warm_ && u_.size()==n + nc)
             u = u_;
         else
         {
@@ -459,10 +483,12 @@ bool timeint::solve(model &m, double t, double h)
         std::vector<double> hist;
         const char *why = nullptr;
         int bad = -1;
+        bool known = false;        // r is that of u already (the last one of the line search)
         const int nit = (changing || attempt==2 ? 2 : 1)*set_.max_iter;
         for(int it=0; it<nit; ++it)
         {
-            residual(m, t1, h, u, r);
+            if(!known) residual(m, t1, h, u, r);
+            known = false;
             if(!r.allFinite())
             {
                 why = "non-finite residual";
@@ -505,7 +531,11 @@ bool timeint::solve(model &m, double t, double h)
                 {
                     residual(m, t1, h, u + a*du, r1);
                     const double g = r1.allFinite() ? du.dot(r1) : -g0*1.0e300;
-                    if(std::fabs(g) <= 0.3*std::fabs(g0) || (k == 0 && g*g0 > 0.0)) break;
+                    if(std::fabs(g) <= 0.3*std::fabs(g0) || (k == 0 && g*g0 > 0.0))
+                    {
+                        known = r1.allFinite();
+                        break;
+                    }
                     if(g*g0 > 0.0) {a0 = a; ga = g;}
                     else a1 = a;
                     // between the secant and the middle
@@ -514,9 +544,11 @@ bool timeint::solve(model &m, double t, double h)
                 }
                 const double dn = m.increment_norm(du.head(n));
                 u += a*du;
+                if(known) r = r1;
                 ++stats.iterations;
                 hist.push_back(dn);
-                if(converged(m, dn, h) || (it > 0 && stagnated(m, dn, h)))
+                // (full Newton: the next increment would be far smaller than this one)
+                if(converged(m, dn, h) || (it > 0 && a == 1.0 && stagnated(m, 0.03*dn, h)))
                 {
                     conv = true;
                     break;
@@ -593,7 +625,7 @@ bool timeint::solve(model &m, double t, double h)
             const double dconv = std::min(set_.tol*(1.0 + xmax)/(beta_*h*h*cf), set_.tol*(1.0 + vmax)/(gam_*h*cf));
             const double dstag = 1.0e-9*(1.0 + xmax)/(beta_*h*h*cf);
             char b[256];
-            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", attempt+1, attempt==2 ? (damp ? "damped" : "searching") : full ? "full" : "modified",
+            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", round+1, attempt==2 ? (damp ? "damped" : "searching") : full ? "full" : "modified",
                           (int)hist.size());
             fail_ += b;
             if(why)

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_amr_ship.h"
+#include"6DOF_sflow.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -103,6 +104,26 @@ bool sflow_amr_ship::sflow_press_step(lexer *p, slice &ps)
     return true;
 }
 
+void sflow_amr_ship::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
+{
+    if(p->X10!=3 || p->A218!=1 || (p->X400!=2 && p->X400!=10) || ship6==nullptr)
+    return;
+
+    double tx,ty;
+    slice &f = comp==0 ? (slice&)b->F : (slice&)b->G;
+
+    SLICELOOP4
+    WETDRY
+    if(ship6->hull_stress(p,b,press,i,j,tx,ty))
+    f(i,j) += comp==0 ? tx : ty;
+}
+
+void sflow_amr_ship::sflow_hull_rigid(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(ship6!=nullptr && ship6->rigid())
+    ship6->rigid_head(p,b,press);
+}
+
 // X 10 3: pressure of the moving body, as sixdof_sflow::isource2D/jsource2D
 void sflow_amr_ship::isource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -153,8 +174,8 @@ void sflow_amr_ship::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 // =====================================================================================
 
 #include"sflow_amr.h"
-#include"6DOF_sflow.h"
 #include"6DOF_obj.h"
+#include"sflow_momentum_RK3.h"
 #include<algorithm>
 #include<mpi.h>
 #include<cmath>
@@ -400,11 +421,20 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
         double pr = 0.0;
 
         if(p0->X400==2)
+        for(int nb=0; nb<ship6->objects(); ++nb)
         {
-            double Ls = p0->X110_xe[0] - p0->X110_xs[0];
-            double Bs = p0->X110_ye[0] - p0->X110_ys[0];
+            // several ships (X 20): one box each
+            if(ship6->objects()>1)
+            {
+            xpos = pp->XP[IP] - ship6->object(nb)->amr_c(0);
+            ypos = pp->YP[JP] - ship6->object(nb)->amr_c(1);
+            }
+
+            const int nq = nb<p0->X110 ? nb : 0;
+            double Ls = p0->X110_xe[nq] - p0->X110_xs[nq];
+            double Bs = p0->X110_ye[nq] - p0->X110_ys[nq];
             if(xpos<=Ls/2.0 && xpos>=-Ls/2.0 && ypos<=Bs/2.0 && ypos>=-Bs/2.0)
-            pr = -H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
+            pr -= H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
                    *exp(-p0->X401_a*pow(ypos/Bs,2.0))*ramp;
         }
 
@@ -451,7 +481,7 @@ void sflow_amr::ship_pbh(sflow_amr_patch &c)
 
     for(int ii=i0; ii<i1; ++ii)
     for(int jj=j0; jj<j1; ++jj)
-    bp->pbh(ii,jj) = (p0->X402==1) ? s->press(ii,jj)/rg : 0.0;
+    bp->pbh(ii,jj) = (p0->X402>=1) ? s->press(ii,jj)/rg : 0.0;
 }
 
 // curvilinear grid (G 50): ship_fields with the physical cell centres of the patch (XC2D, YC2D): the draft from
@@ -652,11 +682,20 @@ void sflow_amr::ship_fields_curv(sflow_amr_patch &c, bool withpress)
         double pr = 0.0;
 
         if(p0->X400==2)
+        for(int nb=0; nb<ship6->objects(); ++nb)
         {
-            double Ls = p0->X110_xe[0] - p0->X110_xs[0];
-            double Bs = p0->X110_ye[0] - p0->X110_ys[0];
+            // several ships (X 20): one box each
+            if(ship6->objects()>1)
+            {
+            xpos = pp->XC2D[q(ii,jj)] - ship6->object(nb)->amr_c(0);
+            ypos = pp->YC2D[q(ii,jj)] - ship6->object(nb)->amr_c(1);
+            }
+
+            const int nq = nb<p0->X110 ? nb : 0;
+            double Ls = p0->X110_xe[nq] - p0->X110_xs[nq];
+            double Bs = p0->X110_ye[nq] - p0->X110_ys[nq];
             if(xpos<=Ls/2.0 && xpos>=-Ls/2.0 && ypos<=Bs/2.0 && ypos>=-Bs/2.0)
-            pr = -H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
+            pr -= H*p0->X401_p0*(1.0 - p0->X401_cl*pow(xpos/Ls,4.0))*(1.0 - p0->X401_cb*pow(ypos/Bs,2.0))
                    *exp(-p0->X401_a*pow(ypos/Bs,2.0))*ramp;
         }
 
@@ -724,48 +763,9 @@ void sflow_amr::ship_patches(bool withpress)
     tm[8] += MPI_Wtime()-t0;
 }
 
-// X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):
-// in the covered cells the mean of the patches, as their water level (restrict_level). The level is that of the hull on
-// the patch cells; with the pressure of the hull on the level-0 cells the difference at the outline was taken for a
-// sinkage and a force of a ship at rest
-void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
+// the mean of the ship pressure of the patches (press_r) on the coarser grids and level 0 (shp0)
+void sflow_amr::ship_press_up(lexer *p, ghostcell *pgc)
 {
-    if(shipmode!=3)
-    return;
-
-    // the loads are used in this step: printed (X 19) or given to CORAL (Z 40)
-    if(p->count%p->X19!=0 && p->Z40==0)
-    {
-    ship6->loads_press(nullptr);
-    ship_parts(pgc,false);
-    return;
-    }
-
-    // the body at the end of the step on the patches
-    ship_patches(true);
-
-    if(shp0==nullptr)
-    shp0 = new slice4(p);
-
-    slice &f0 = ship6->press_level0();
-    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-    (*shp0)(ii,jj) = f0(ii,jj);
-
-    // on the patches in their own field: the pressure of the patch stays as it is
-    for(auto q : P)
-    {
-        sflow_amr_ship *s = SP(q)->pship;
-        lexer *pp = SP(q)->pp;
-        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
-        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
-        s->press_r(ii,jj) = s->press(ii,jj);
-
-        s->now = true;
-        s->nowi = SP(q)->I0;
-        s->nowj = SP(q)->J0;
-    }
-
     for(int l=maxlev; l>=1; --l)
     block_up(l,1,7030+l,
              [&](reefamr_patch *q, int id, int k, double *v)
@@ -794,6 +794,132 @@ void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
              });
 
     pgc->gcsl_start4(p,*shp0,50);
+}
+
+// X 402 2: the position of the rigid hull (sixdof_sflow::rigid_plane) needs draft and water level of the same cells: the
+// pressure of level 0 with the mean of the patches, whose water level it has
+slice& sflow_amr::ship_rigid_press(lexer *p, ghostcell *pgc)
+{
+    slice &f0 = ship6->press_level0();
+
+    if(patches_total==0 || maxlev<1)
+    return f0;
+
+    if(shp0==nullptr)
+    shp0 = new slice4(p);
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    (*shp0)(ii,jj) = f0(ii,jj);
+
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+    }
+
+    ship_press_up(p,pgc);
+
+    return *shp0;
+}
+
+// X 402 3: the cross flow below the hull (sixdof_sflow::cross_stage) after the stage s of all grids: the impulses from the
+// discharge of level 0, the mean of the patches, to the discharge of every grid
+void sflow_amr::ship_cross(lexer *p, ghostcell *pgc, int s)
+{
+    // sflow_momentum_RK3
+    const double a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+
+    slice *WLi,*UHi,*VHi,*WLo,*UHo,*VHo;
+    pmom0->stage_io(s,b0,WLi,UHi,VHi,WLo,UHo,VHo);
+    ship6->cross_stage(p,b0,pgc,*WLo,*UHo,*VHo,a,s,s==2);
+    ship6->cross_apply(p,b0,*WLo,*UHo,*VHo,true);
+
+    for(auto q : P)
+    {
+    SP(q)->pmom->stage_io(s,SP(q)->b,WLi,UHi,VHi,WLo,UHo,VHo);
+    ship6->cross_apply(SP(q)->pp,SP(q)->b,*WLo,*UHo,*VHo,true);
+    }
+}
+
+// X 10 3: the ship pressure on level 0 for the loads and the squat at the end of the step (sixdof_sflow::sflow_step_end):
+// in the covered cells the mean of the patches, as their water level (restrict_level). The level is that of the hull on
+// the patch cells; with the pressure of the hull on the level-0 cells the difference at the outline was taken for a
+// sinkage and a force of a ship at rest
+void sflow_amr::ship_loads(lexer *p, ghostcell *pgc)
+{
+    if(shipmode!=3)
+    return;
+
+    // the loads are used in this step: printed (X 19) or given to CORAL (Z 40)
+    if(p->count%p->X19!=0 && p->Z40==0)
+    {
+    ship6->loads_press(nullptr);
+    ship_parts(pgc,false);
+    return;
+    }
+
+    // the explicit step: the mean of the pressure that acted in the step and the one of its end (sixdof_sflow::press_loads)
+    bool mean = !ship6->midpoint();
+
+    // the patches of a regrid at the end of this step have no pressure yet: that of their last step, from the ship at its
+    // start and end (every rank: placed patches)
+    if(mean && sh_regrid)
+    {
+        double fr = 1.0;
+
+        if(sh_count==p->count)
+        for(int l=1; l<=maxlev; ++l)
+        {
+        fr /= sub==1 ? double(msub[l]) : 1.0;
+        ship_level(l,sub_t0 + (1.0-fr)*sub_dt0,true);
+        }
+
+        else
+        mean = false;
+    }
+
+    sh_regrid = false;
+
+    if(mean)
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = s->press(ii,jj);
+    }
+
+    // the body at the end of the step on the patches
+    ship_patches(true);
+
+    if(shp0==nullptr)
+    shp0 = new slice4(p);
+
+    slice &f0 = ship6->press_loads(p);
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    (*shp0)(ii,jj) = f0(ii,jj);
+
+    // on the patches in their own field: the pressure of the patch stays as it is
+    for(auto q : P)
+    {
+        sflow_amr_ship *s = SP(q)->pship;
+        lexer *pp = SP(q)->pp;
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        s->press_r(ii,jj) = mean ? 0.5*(s->press_r(ii,jj) + s->press(ii,jj)) : s->press(ii,jj);
+
+        s->now = true;
+        s->nowi = SP(q)->I0;
+        s->nowj = SP(q)->J0;
+    }
+
+    ship_press_up(p,pgc);
 
     ship6->loads_press(shp0);
 
@@ -987,7 +1113,10 @@ void sflow_amr::ship_level(int l, double t, bool withpress)
 
     zone_setup(p0);
     for(int n : lev[l])
+    {
     ship_fields(*SP(n),withpress);
+    SP(n)->pship->now = false;     // not the end of the step (ship_patches)
+    }
 
     if(ti)
     {

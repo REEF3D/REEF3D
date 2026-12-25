@@ -96,6 +96,9 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
+    if(p->X10==3 && p->A218==1 && p->mpirank==0)
+    cout<<"SFLOW on a device (N 60 "<<p->N60<<"): the friction (A 218 1) of the bed only, not that of the hull (6DOF_sflow_friction.cpp)"<<endl;
+
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)
@@ -454,6 +457,11 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         const int cs = p->gcslout[n][3];
 
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
+            continue;
+
+            // a free outfall of the semi-implicit step (the level at or below the bed of the cell): the cell keeps its
+            // water (sflow_eta::depth_update)
+            if(pdev->semi_implicit() && wsfout - b->bed(i,j) <= p->A244)
             continue;
 
             if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)

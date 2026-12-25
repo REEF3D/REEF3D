@@ -33,7 +33,12 @@ Architect: Hans Bihs
 //         the speed v_max; beyond it the wire stretches or slackens at that speed. Solved within the step (no lag)
 //       heave compensation from t_a until t_b:  ds/dt = eta (v_a - v_r)_z through a first-order lag tau, set at the end of each step
 //         for the next one, at most v_max: the vertical velocity of the tip is paid out, so the load stays where it is (r: ground), or moves with a point of the body r (landing on or
-//         lifting off a moving deck)
+//         lifting off a moving deck). A real compensator: the velocity delayed by `delay`, faded in and out over `ramp` (inside of
+//         the interval), a cylinder of the stroke `stroke` (+-stroke/2 of wire, then it stands at its end) that is led back
+//         to its middle with the time constant `centre`:  dx/dt = eta g(t) v(t - delay) - x/centre,  |x| <= stroke/2
+//   The wire's own weight w and mass m per length (wire_weight, wire_mass; an even wire that hangs, tension T_b at the load):
+//     T_b = (L - L_u - w L_u^2/(2 EA))/(L_u/EA + 1/k_a),  T_a = T_b + w L_u  at the tip, and the inertia of a linear
+//     element, m L_u/3 at each end and m L_u/6 between them: the natural period of DNV-RP-N103, 2 pi ((M + A + m L/3)/k)^(1/2)
 //   The wire is gone for good at break_time (a quick release) or when T reaches break_tension at the end of a step.
 
 #ifndef CORAL_WINCH_H_
@@ -41,7 +46,9 @@ Architect: Hans Bihs
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include<deque>
 #include<limits>
+#include<utility>
 #include<vector>
 
 namespace coral
@@ -59,6 +66,8 @@ namespace coral
         std::vector<double> t_table, h_table;       // length hoisted against time, linear, held outside
         double T_set = -1.0, ct_from = -never, ct_until = never, v_max = never;    // constant tension (T_set >= 0)
         double ahc = 0.0, ahc_from = -never, ahc_until = never, ahc_tau = 0.0;                   // compensation (eta > 0)
+        double ahc_ramp = 0.0, ahc_delay = 0.0, ahc_stroke = never, ahc_centre = never;
+        double wire_mass = 0.0, wire_weight = 0.0;                  // per length of the wire out [kg/m], [N/m]
         int ref = -1;                       // the body whose motion the load follows, at the global point p_ref (set-up)
         Vec3 p_ref = Vec3::Zero();
         double T_break = 0.0, t_break = never;
@@ -88,6 +97,9 @@ namespace coral
         double wire_out(const model&, double t) const;  // L_u
         double tension(const model&, double t) const;
         bool broken() const {return broken_;}
+        double compensated() const {return xc_;}        // wire paid out by the compensator
+        // a hoisting speed set while the model runs (> 0 shortens the wire), on top of the schedule
+        void set_live_speed(double v) {live_ = v;}
 
     private:
         double stiffness(double Lu) const;
@@ -95,12 +107,17 @@ namespace coral
         // the wire out at t for the distance L of the ends, its rate by the controllers, the tension without the damper
         void wire(double L, double t, double &Lu, double &rate, double &T) const;
         void set_rate(const model&, double t, double dt);
+        bool compensator() const;           // a compensation with a ramp, a delay, a stroke or a centring
+        bool hangs() const {return w_.wire_mass > 0.0 || w_.wire_weight > 0.0;}
 
         std::string name_;
         int a_, b_;
         Vec3 sa_, sb_, sr_;
         winch_settings w_;
         double s_ = 0.0, rate_ = 0.0, t_ = 0.0, vf_ = 0.0;      // s and its rate at the last step's end t_; filtered velocity
+        double xc_ = 0.0, rc_ = 0.0;                            // the compensator's wire and its rate (stroke, centre)
+        std::deque<std::pair<double,double>> past_;             // time and filtered velocity (delay)
+        double live_ = 0.0;
         bool filter_on_ = false;
         bool static_ = false;
         bool broken_ = false;

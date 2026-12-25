@@ -84,6 +84,7 @@ namespace coral
         void coupled_bodies(std::vector<int> &b) const override {b.push_back(ba_); b.push_back(bb_);}
         void eval(const model&, double t, VecX &f) const override;
         bool has_tangent() const override {return true;}
+        int threading() const override {return 1;}
         void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
         double potential(const model&) const override;
 

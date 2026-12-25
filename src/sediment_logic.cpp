@@ -248,6 +248,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
         if(p->S62==2 && p->A10==5 && p->S12>0)
         cout<<"NOTE S 62 2: the bed sees div(qbs) while the suspended solver still exchanges E - D with the water column, suspended sediment is counted twice; S 62 1 is the conservative coupling"<<endl;
         
+        if(p->S134==1 && p->A10==5 && ((p->G1>0 && (p->G10>0 || p->G20>0.0 || p->G22>0 || p->G12>0)) || p->geo_mb>0))
+        cout<<"NOTE S 134 1: the solids of the native grid are not erodible; the patches of the mesh refinement and the blocks have no solid surface, keep them away from rigid aprons and sills"<<endl;
+
         if(p->S80>0 && p->S85==1)
         cout<<"NOTE S 80 "<<p->S80<<" with S 85 1: the bed slope reduces the critical shear stress and scales the bedload (1-1.3 dz/ds), slope effect counted twice; S 85 0 uses the critical shear stress reduction only"<<endl;
     }
@@ -378,9 +381,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     if(p->S120>0)
     psusp2D = new sediment_susp2D(p);
     
-    // suspended load (SFLOW S 120, NHFLOW S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
+    // suspended load (SFLOW S 120, NHFLOW and CFD S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
     // last bed update
-    if((p->S120>0 || (p->A10==5 && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
+    if((p->S120>0 || ((p->A10==5 || p->A10==6) && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
     cout<<"NOTE suspended load: the bed takes S 35 dtsed/T of the suspended exchange of the flow time T since the last bed update; "
         <<"bed and suspended load conserve the sediment with S 15 4 or S 15 3, S 42 1, S 44 1 (and S 17 1, S 35 1)"<<endl;
 }

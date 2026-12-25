@@ -1,0 +1,25 @@
+# A yacht with sails of cloth as a two-way body of FNPF in oblique waves (Sailing and Wind Propulsion, validation 08). Architect: Hans Bihs
+rho 1025
+rho_air 1.225
+body yacht mass 5453.2 inertia 22000 38000 36000 cog 0.0535 0 -0.10 velocity 0 0 0
+lift_section soft polars 0 p00.txt 0.12 p12.txt 0.15 p15.txt flip
+lift_section foil polar foil.txt
+sail main body yacht section soft shape main.txt elements 16 panels 8
+sail jib body yacht section soft shape jib.txt elements 16 panels 8
+sail_cloth main Et 5e5 mass 0.35 rows 10 cols 8 boom 5e6 8 battens 4 200
+sail_cloth jib Et 5e5 mass 0.30 rows 10 cols 8 stay 5e6 9000 battens 4 100
+sail_sheet msheet sail main body yacht to -3.10 0.25 0.95 EA 5e5
+sail_sheet jsheet sail jib body yacht to 0.60 0.75 0.80 EA 5e5
+foil keel body yacht section foil root 0.6 0 -0.55 tip 0.3 0 -2.15 chord 1.7 1.0 elements 12
+foil rudder body yacht section foil root -4.3 0 -0.25 tip -4.4 0 -1.75 chord 0.6 0.4 elements 12 helm 0 1.6 1.8 Ki 0.08 limit 26 rate 35
+hull_calm hull body yacht point 0.0535 0 -0.2 resistance hull_friction.txt crossflow 0.6 0.45 -4.8 4.8
+# in REEF3D::FNPF
+static rig
+wind file wind.txt z_ref 10 log 0.0002
+fluid_body yacht own_mass
+fluid_coupling origin 0 0 6
+waves regular H 0.3 T 2.5 direction 132 phase 90
+waves depth 6
+force push body yacht point 0.0535 0 -0.25 F 3000 1000 0 ramp 1 until 6.5
+time dt 0.0125 end 1000
+output dt 0.05 file a.dat

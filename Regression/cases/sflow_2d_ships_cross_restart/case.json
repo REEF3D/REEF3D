@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_ships_cross_ckpt",
+ "same_as": "sflow_2d_ships_cross_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_ships_cross_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_add": [
+  "I 45 20"
+ ],
+ "description": "the restart of sflow_2d_ships_cross_ckpt from step 20 (I 45 20) with its outputs copied in: the sections and impulses of the stations from the checkpoint.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_cross::restore"
+ ],
+ "architect": "Hans Bihs"
+}

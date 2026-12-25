@@ -28,10 +28,17 @@ Architect: Hans Bihs
 //
 //   collar <name> center <x y z> (R <R> | box <Lx> <Ly>) n <segments> pipe <D> <t> [pipes <1|2>] [spacing <s>] [E <E>]
 //        [rho <rho>] [extra <kg/m>] [brackets <nb>] [bracket <D> <t>] [handrail <height> <D> <t>] [Cd <c>] [Cdt <c>]
-//        [Ca <c>] [beta <s>]
+//        [Ca <c>] [beta <s>] [no_shelter]
 //        floating collar: one or two concentric flexible pipes (HDPE: E 8e8 Pa, 953 kg/m^3; R or Lx, Ly: the axis of
 //        the inner one, spacing s to the outer) of n beam elements each, partly submerged (float_pipe); nb brackets
-//        join them (n a multiple of nb), posts carry the handrail; extra: walkway and fittings per length of pipe
+//        join them (n a multiple of nb), of two pipes the one in the lee is in the wake of the other (no_shelter: not),
+//        posts carry the handrail; extra: walkway and fittings per length of pipe
+//        With a wind (the wind lines of coral_input.h) the pipes above the water, brackets, posts and handrail take its drag,
+//        and the nets and ropes above the water as well (channels .._wind_Fx, .._wind_Fy)
+//   jump_net <name> type <net type> collar <collar> [n <nz>]        the net between the pipe and the handrail of a collar
+//   bird_net <name> type <net type> collar <collar> R <R> height <h> [n <nr>] [segments <k>] [pipe <D> <t>]
+//        the net over the pen: from the handrail of the collar up to the ring of radius R on a floating stand in its middle,
+//        at the height h above the pipes of the collar (stand: a collar <name>.stand of one pipe with k segments, 12)
 //   sinker_tube <name> center <x y z> (R <R> | box <Lx> <Ly>) n <segments> pipe <D> <t> [E] [rho] [extra <kg/m>] [dry]
 //        [Cd] [Cdt] [Ca] [beta]                    bottom ring, flooded unless dry; extra: chain or wire inside
 //   mooring_grid <name> cages <nx> <ny> center <x y> spacing <S> [spacing_y <S>] frame_depth <d> seabed <z>
@@ -55,15 +62,17 @@ Architect: Hans Bihs
 //   current <ux uy uz> [profile <file>] [ramp <t>]   of the nets, pipes and moorings of the farm (profile: lines z ux uy uz)
 //   water nu <nu>                                    kinematic viscosity (1.35e-6)
 //   net_type <name> d <twine> l <bar length> (EA <N> | E <Pa>) [Sn <Sn>] [rho <rho>] [k2 <k>] [beta <s>] [Ca <c>]
-//        [break <N>] [lift kristiansen|high] [Cd_scale <f>] [cd_max <c>] [Sn_max <Sn>] [sag <s>]
-//        d: twine diameter, l: half mesh; EA, break per twine; Sn: default of the square mesh, d/l (2 - d/l)
+//        [break <N>] [drag towed|kristiansen] [lift kristiansen|high] [Cd_scale <f>] [cd_max <c>] [Sn_max <Sn>] [sag <s>]
+//        d: twine diameter, l: half mesh; EA, break per twine; Sn: default of the square mesh, d/l (2 - d/l); drag: the
+//        coefficients (aqua/coral_screen.h), default towed: fitted to towing tests; lift: that of kristiansen
 //   rope_type <name> d <d> mass <kg/m> EA <N> [k2] [beta] [D <drag diameter>] [Cd <c>] [Cdt <c>] [Ca <c>] [break <N>]
 //        [contact <radius>] [compression] [EI <N m^2>]
 //   cloth_type <name> Et <N/m> mass <kg/m^2> [nu] [rho] [beta] [Cd] [Cdt] [Ca <m>] [sag] [break <N/m>]
 //   net <name> type <net type> <shape> [attach <ring> | attach body <b> | attach ground |
 //        attach frame <member prefix> [tol <r>]] [in <system>]
 //        [rigid] [no_wake] [wake_recovery <L>]
-//        shape: circular <x y> R <R> [R_bottom <R>] top <z> depth <h> [cone <h> <nr>] n <nc> <nz>
+//        shape: circular <x y> R <R> [R_bottom <R>] top <z> depth <h> [cone <h> <nr>] n <nc> <nz>   (depth <= 0: open, rising
+//               inwards)
 //             | box <x y> <Lx> <Ly> top <z> depth <h> n <nx> <ny> <nz> [open]
 //             | sheet <x y z> <e1x e1y e1z> <e2x e2y e2z> n <n1> <n2>     (corner, width and depth vectors; hung at e1)
 //        attach: the top row to the nearest nodes of a collar, a body, the ground (default); frame: every edge node within
@@ -98,8 +107,39 @@ Architect: Hans Bihs
 //        forces fish_forces.dat, X 340 1; their oxygen fish_oxygen.dat, C 30) move and deform with it. Fish with a brain
 //        (X 193) see all nets of the farm
 //   ballast <name> body <b> at <x y z> mass <kg> t0 <t> t1 <t>     water taken in (< 0: given off) between t0 and t1
-//   float_pipe <name> members <prefix> <n> [D <D>] [Cd] [Cdt] [Ca] [strips <n>]     water loads of pipes <prefix><k>
+//   float_pipe <name> members <prefix> <n> D <D> [beside <prefix>] [members <prefix> <n> D <D> ..] [Cd] [Cdt] [Ca] [Cda] [strips <n>]
+//        loads of the water, and of the wind (Cda) on the part above it, on the pipes <prefix><k>; beside: the pipes in
+//        whose wake they come (same number of members and elements), given on both sides
 //   pipe_ring <name> members <prefix> <n>          the ring of the members <prefix>0 .. <prefix>(n-1) as a name for nodes
+//   pipe_check <name> members <prefix> <n> [members ..] D <D> t <t> E <E>     channels <name>_stress [Pa], <name>_buckling: the
+//        largest stress of the pipes and their bending moment over that of their collapse (structure/coral_pipe_check.h);
+//        a collar writes <collar>_pipe for its pipes
+//
+// Operations at the pens:
+//   ship_side <name> ship <body> collar <collar> at <x y z> normal <nx ny nz> D <D> [size <L> <h>] [stiffness <N/m^2>]
+//        [damping <s/m>] [friction <mu>]           the pipes (diameter D) of a collar against the plane side of a ship through a
+//        point, normal towards the pen (aqua/coral_pen_ship.h). Its lines: hawser <name> a <ship> .. b <collar node> ..
+//   haul <rope> speed <m/s> from <t> until <t> [min <L>]       hauled in (< 0: paid out); several lines add up; channel
+//        <rope>_length
+//   crowd <net> mass <kg> [packed <kg/m^3>] [stiffness <Pa>]   the fish in a closed net: packed at 250 kg/m^3 of the water that
+//        is left in it, above it they push with 500 Pa (rho/packed - 1) (aqua/coral_net_crowd.cpp; both numbers are estimates);
+//        channels <net>_water [m^3] _density _crowding [Pa]
+//   feeding <name> net <net> rate <kg/s> sink <m/s> tau <s> [at <x y>] [ring <R0> <R1>] [fish <z1> <z2>] [from <t>] [until <t>]
+//        [diffusivity <m^2/s>] [parcels <per s>] [seed <n>]        pellets, eaten and lost feed (aqua/coral_feeder.h)
+//   rov <name> body <b> volume <m^3> CdA <x y z> added <x y z> thrust <surge sway heave yaw> [zb <m>] [turning <x y z>]
+//        [added_inertia <x y z>] [lag <s>] [wn <1/s>] [zeta <z>] [ff <f>] (way <t> <x y z> <heading> ... |
+//        inspect <net> [distance <m>] [depths <z1> <z2> <step>] [speed <m/s>] [from <t>] [outside])
+//        a vehicle (aqua/coral_rov.h); its tether: a rope with an end '<b> <x y z>'
+//
+// Values that may be set while the model runs, the inputs of an FMU (io/coral_fmu_export.h) and the unknowns of io/coral_live.h:
+//   input <name> current <ux uy uz>                a current along the vector [m/s], added to 'current'
+//   input <name> wind                              a factor on the wind of pipes, nets and ropes (1)
+//   input <name> force <body> <x y z> <dx dy dz>   a force along the direction at a point of a body [N]
+//   input <name> haul <rope or winch>              hauled in at this speed [m/s]
+//   input <name> drag <net>                        a factor on the drag and lift of a net (1)
+//   input <name> rov <rov> x|y|z|heading           the wanted position [m], heading [deg]
+//        each with [start <v>]
+//   estimate .., measure .., follow .., live ..    io/coral_live.h
 
 #ifndef CORAL_INPUT_FARM_H_
 #define CORAL_INPUT_FARM_H_
@@ -107,6 +147,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_input_item.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_seabed.h"
+#include"coral/wind/coral_wind.h"
 #include<map>
 #include<memory>
 #include<ostream>
@@ -134,6 +175,8 @@ namespace coral
         std::shared_ptr<const wave_kinematics> kin;
         std::shared_ptr<const seabed_surface> bathymetry;
         bool fluid_bed = false;
+        std::shared_ptr<const wind_inflow> wind;                         // on pipes, nets and ropes above the water
+        double rho_air = 1.225;
         double rho = 1025.0, g = 9.81;
         std::string dir = ".";
         std::ostream *msg = nullptr;

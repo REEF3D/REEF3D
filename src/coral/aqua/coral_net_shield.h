@@ -22,13 +22,15 @@ Architect: Hans Bihs
 // REEF3D::CORAL: wakes between the panels of nets without a fluid grid: the current at a panel is reduced by every panel
 // it has passed upstream, r = prod (1 - 0.46 cd) (Loland 1991), of its own net and of the other nets of the model that
 // share the shield. The panels upstream are found along the direction of the current through the middle of the panel, on
-// the deformed nets, at the end of each step. The waves are not reduced: a net does not hold back the orbital motion in
-// this model. recovery > 0: the deficit fades with the distance as exp(-s/recovery) (0: it stays, as inside a pen).
+// the deformed nets, at the end of each step. The orbital motion of waves is not reduced, but waves raise the mean drag, and with
+// it the share of the current that the nets hold back (net_system::block_current in coral_net_shield.cpp). recovery > 0: the
+// deficit fades with the distance as exp(-s/recovery) (0: it stays, as inside a pen).
 
 #ifndef CORAL_NET_SHIELD_H_
 #define CORAL_NET_SHIELD_H_
 
 #include"coral/core/coral_types.h"
+#include<functional>
 #include<vector>
 
 namespace coral
@@ -48,6 +50,10 @@ namespace coral
         std::vector<net_system*> nets_;
         double recovery_;
     };
+
+    // the share of the current that is left in a pen: the wake factor of the panels of its wall that the current meets from
+    // outside, weighted with their frontal area. current: at the height z
+    double pen_factor(const net_system&, int part, const std::function<Vec3(double z)> &current);
 }
 
 #endif

@@ -43,6 +43,7 @@ public:
 private:
 	reinidisc *prdisc;
 
+	void sweep(lexer*, fdm*, ghostcell*, field&);
 	void step(lexer*, fdm*);
     void time_preproc(lexer*);
 	

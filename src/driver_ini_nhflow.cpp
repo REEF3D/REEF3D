@@ -43,6 +43,7 @@ Author: Hans Bihs
 #include"vrans_header.h"
 #include"nhflow_header.h"
 #include"nhflow_thinbody.h"
+#include"nhflow_lock.h"
 #include"seastate_nhflow.h"
 #include"nhflow_ice.h"
 #include<sys/stat.h>
@@ -207,6 +208,15 @@ void driver::driver_ini_nhflow()
     
     // sediment ini
     psed->ini_nhflow(p,d,pgc);
+    
+    // ship lock: filling system and gates (lock.txt)
+    if(nhflow_lock::active(p,pgc))
+    {
+    d->lock = new nhflow_lock(p,d,pgc);
+    d->lock->ini(p,d,pgc);
+    pnhfsf->depth_update(p,d,pgc,pflow);
+    pnhfmom->inidisc(p,d,pgc,pnhfsf);
+    }
     
     // 6DOF ini
     p6dof->initialize(p, d, pgc);

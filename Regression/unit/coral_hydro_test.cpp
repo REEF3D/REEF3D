@@ -1695,6 +1695,16 @@ static void test_fk_load()
         check(r[0] < 0.05 && std::fabs(r[0]/r[1] - 2.0) < 0.3, fmt("nonlinear minus linear force on the fixed box: %.4f of rho g a B L at a = %.3f m, %.4f at half of it (second order)", r[0], a, r[1]));
         const Vec6 Ft = fk->total(m, 0.4), Fd = fk->force(m, 0.4) - fk->linear_fk(0.4);
         check((Ft - Fd).norm() == 0.0, "linear_fk: the load is the integral minus the linear Froude-Krylov force");
+        // a body that has moved on: 'displaced' takes the linear force where it is now, that of the time shifted by its way
+        fs.displaced = true;
+        model md;
+        const auto fd = make(md, box_triangles(L, B, -T, T, 24), wf, fs);
+        const double d = 7.3;
+        md.bodies[0].x(0) += d;
+        const Vec6 F1 = fd->linear_fk(md, 0.9), F2 = fd->linear_fk(0.9 - k*d/w);
+        const Vec6 R = fd->total(md, 0.9) - Vec6((Vec6()<<0, 0, rho*g*L*B*T, 0, 0, 0).finished());
+        check((F1 - F2).norm() < 1e-9*F0 && R.head<3>().norm() < 0.05*F0, fmt("displaced: %.1e off the time shift, %.3f of rho g a B L left of the wave's force after %.1f m", (F1 - F2).norm()/F0, R.head<3>().norm()/F0, d));
+        fs.displaced = false;
         fs.linear_fk = false;
     }
     // 4. free in still water (gravity and this load alone): heave from 0.4 m keeps the period 2 pi sqrt(T/g) of the
@@ -1792,7 +1802,7 @@ static void test_hull_slam()
         b.inertia = Vec3(1000.0, 1000.0, 1000.0).asDiagonal();
         m.add_body(b);
         hull_slam_settings hs;
-        hs.rho = rho; hs.pileup = p; hs.speed = U;
+        hs.rho = rho; hs.pileup = p; hs.speed = U; hs.exchange = false;
         return std::make_unique<hull_slam>(m, 0, sec, w, hs, "sl");
     };
     {
@@ -1836,8 +1846,9 @@ static void test_hull_slam()
         check(e < 1e-5 && std::fabs(C1/C2 - 1.0) < 1e-12 && C1 > 0.70 && C1 < 0.85 && v.added_mass(3.0) == v.added_mass(2.0) && v.added_mass(-1.0) == 0.0,
               fmt("added mass of the sections: half ellipses rho pi/2 b^2 within %.1e; a V twice as deep as its half breadth %.3f of it", e, C1));
     }
-    // a flared section slowed down below its draught in still water: d a33/dh V^2 less (m(h) - m(h0)) times the deceleration;
-    // never a pull, never more than without it; the mode's acceleration counts as the body's
+    // the added mass over that at the draught h0 times the rate of V: 0.7 of it below the draught, relief and pull when
+    // the entry slows down, a pull when the section is lifted out; all of it above, so that with the database's
+    // m(h0) dV/dt none is left in the air; the mode's acceleration counts as the body's
     {
         slam_section q;
         q.x = 0.0; q.y = 0.0; q.zk = -0.2; q.dx = 1.0;
@@ -1855,13 +1866,70 @@ static void test_hull_slam()
         m.bodies[0].x(2) = h0 - h;
         m.bodies[0].v(2) = -V;
         auto force = [&](double a, double ca) {m.bodies[0].vd(2) = a; m.ca(c0) = ca; return sl.line_force(m, 0.0)[0];};
-        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 3.0*dm) - 1.0),
-                                   std::fabs(force(2.0, 2.0)/(fv - 3.0*dm) - 1.0), std::fabs(force(-3.0, 0.0)/fv - 1.0), std::fabs(force(1000.0, 0.0))/fv});
-        // above its draught the database's added mass is too large while the section speeds up: relief as well
-        m.bodies[0].x(2) = 0.1;
-        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), f2 = force(-1.0, 0.0), d1 = rho*(q.added_mass(h0) - q.added_mass(0.1));
-        check(e < 1e-12 && std::fabs(f2/std::max(0.0, f1 - d1) - 1.0) < 1e-12 && f2 < f1,
-              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m, within %.1e; no pull, and no more than without the deceleration", fv - 3.0*dm, fv, e));
+        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 2.1*dm) - 1.0),
+                                   std::fabs(force(2.0, 2.0)/(fv - 2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(fv + 2.1*dm) - 1.0),
+                                   std::fabs(force(100.0, 0.0)/(fv - 70.0*dm) - 1.0)});
+        m.bodies[0].v(2) = V;                // lifted out, the lift slowing down and speeding up
+        const double e1 = std::max(std::fabs(force(3.0, 0.0)/(-2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(2.1*dm) - 1.0));
+        m.bodies[0].v(2) = -V;
+        m.bodies[0].x(2) = 0.1;              // 0.1 m deep, above the draught
+        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), d1 = rho*(q.added_mass(0.1) - q.added_mass(h0));
+        const double e2 = std::fabs(force(-1.0, 0.0)/(f1 + d1) - 1.0);
+        m.bodies[0].x(2) = 0.5;              // in the air, falling: the database's force taken off
+        const double e3 = std::fabs(force(-9.81, 0.0)/(-rho*q.added_mass(h0)*9.81) - 1.0);
+        m.bodies[0].x(2) = 0.0;              // at the draught: V^2 alone
+        const double e4 = std::fabs(force(5.0, 0.0)/(rho*M_PI*h0*V*V/(tb*tb)) - 1.0);
+        check(std::max({e, e1, e2, e3, e4}) < 1e-12 && fv - 70.0*dm < 0.0,
+              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m; ", fv - 2.1*dm, fv)
+              + fmt("lifted out %.1f N/m; in the air less the database's added mass; within %.1e", -2.1*dm, std::max({e, e1, e2, e3, e4})));
+    }
+    // the water along the hull: the added mass of rectangular plates and of a cylinder whose cross motion varies as cos kx,
+    // as in theory; a load up on every section stays one; two hulls' lengths apart do not feel each other; one section 2D
+    {
+        const int n = 400;
+        auto run = [&](double L, double kc, bool gap)
+        {
+            std::vector<slam_section> sc;
+            std::vector<double> uz;
+            for(int k = 0; k < n; ++k)
+            {
+                slam_section q;
+                q.dx = L/n; q.x = -0.5*L + (k + 0.5)*q.dx + (gap && k >= n/2 ? 5.0 : 0.0); q.zk = 0.5;     // half breadth 1, above the water at rest
+                q.z = {0.0, 0.5, 2.0}; q.c = {0.0, 1.0, 1.0};
+                sc.push_back(q);
+                uz.push_back(kc > 0.0 ? std::cos(kc*q.x) : 1.0);
+            }
+            model m;
+            rigid_body b;
+            m.add_body(b);
+            const int c0 = m.add_coordinates(1, "q");
+            hull_slam_settings hs;
+            hs.rho = rho;
+            hull_slam sl(m, 0, sc, nullptr, hs, "sl");
+            sl.set_modes(m, {uz}, c0);
+            m.bodies[0].x(2) = -1.5;
+            m.ca(c0) = -1.0;
+            std::vector<double> f = sl.line_force(m, 0.0);
+            for(double &q : f) q /= 0.7*rho*sc[0].added_mass(1.0);
+            return f;
+        };
+        double ep = 0.0, pmin = 1.0;
+        const double LB[3] = {1.0, 2.0, 3.0}, ref[3] = {0.579, 0.757, 0.830};
+        for(int i = 0; i < 3; ++i)
+        {
+            const std::vector<double> f = run(2.0*LB[i], 0.0, false);
+            double s = 0.0;
+            for(double q : f) {s += q/n; pmin = std::min(pmin, q);}
+            ep = std::max(ep, std::fabs(s - ref[i]));
+        }
+        double ew = 0.0;
+        const double KC[3] = {0.5, 1.0, 1.5}, cyl[3] = {0.782, 0.588, 0.464};       // K1(a)/(a (K0(a) + K1(a)/a)), a = kc
+        for(int i = 0; i < 3; ++i) ew = std::max(ew, std::fabs(run(16.0*M_PI/KC[i], KC[i], false)[n/2] - cyl[i]));
+        const std::vector<double> f1 = run(4.0, 0.0, true), f2 = run(2.0, 0.0, false);
+        const double eg = std::fabs(f1[0] - f1[n/2 - 1]) + std::fabs(f1[n/4] - f2[n/2]);
+        check(ep < 0.03 && ew < 0.09 && pmin > 0.0 && eg < 2e-3,
+              fmt("the water along the hull: rectangular plates (length/breadth 1, 2, 3) within %.3f of 0.58, 0.76, 0.83 of their strips, ", ep)
+              + fmt("a motion cos kx within %.3f of the exact cylinder; hulls apart by themselves", ew));
     }
     // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
     // a mode: Q = sum f dx u_z
@@ -1873,7 +1941,7 @@ static void test_hull_slam()
         m.add_body(b);
         const int c0 = m.add_coordinates(1, "q");
         hull_slam_settings hs;
-        hs.rho = rho; hs.speed = 3.0;
+        hs.rho = rho; hs.speed = 3.0; hs.exchange = false;      // the sections as strips
         hull_slam sl(m, 0, sec, w, hs, "sl");
         std::vector<double> uz;
         for(const slam_section &q : sec) uz.push_back(q.x*q.x/9.0);
@@ -1895,9 +1963,10 @@ static void test_hull_slam()
             if(in) ++nin;
             // the added mass between the heights of the section (levels of 0.05 m) linear
             const int j = (int)(h[k]/sec[k].z[1]);
-            const double mk = in ? sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j) : 0.0;
-            ef = std::max(ef, std::fabs(q[k] - (in ? std::max(0.0, rho*M_PI*h[k]*V[k]*V[k]/(tb*tb)
-                                                                  + std::min(0.0, rho*(mk - sec[k].added_mass(T))*A[k])) : 0.0)));
+            const double mk = h[k] <= 0.0 ? 0.0 : h[k] >= T ? sec[k].added_mass(T)
+                            : sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j);
+            const double hd = -sec[k].zk, m0 = sec[k].added_mass(hd);
+            ef = std::max(ef, std::fabs(q[k] - ((in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0) + (h[k] < hd ? 1.0 : 0.7)*rho*(mk - m0)*A[k])));
             Q += q[k]*sec[k].dx*uz[k];
         }
         VecX f = VecX::Zero(m.ndof());
@@ -1909,7 +1978,7 @@ static void test_hull_slam()
         check(ev < 1e-5 && ea < 2e-3*am && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
               && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
               fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s, ", ev) + fmt("its rate within %.1e of %.1f m/s2; ", ea, am)
-              + fmt("%.0f of 12 sections entering, the wedge's force on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
+              + fmt("%.0f of 12 sections entering, the wedge's force and the added mass' on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
     }
     // the keywords: the prism from an STL file, a bending mode on a modal structure
     {

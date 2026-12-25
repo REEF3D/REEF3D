@@ -175,8 +175,10 @@ void nhflow_komega_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_nh
     // VRANS: eddy viscosity treatment inside porous structures (B 295 2)
     pvrans->eddyv_func(p,d);
 
+    // no eddy viscosity in a solid and in a dry column: there k and omega (epsilon) are what the solver leaves of zero
+    // (1e-20), their quotient was up to 1e18 m2/s, and the momentum took it in the step in which the column got wet
     LOOP
-    if(p->DF[IJK]<0)
+    if(p->DF[IJK]<0 || p->wet[IJ]==0)
     {
     d->EV[IJK] = 0.0;
     d->EV0[IJK] = 0.0;

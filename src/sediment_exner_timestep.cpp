@@ -25,9 +25,43 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include<cmath>
+
+// a bed change rate that is not a number: the MAX of the time step passes over it (NaN > x is false), dtsed looks normal
+// and the NaN goes from the bed into the flow. The run stops at the end of the time step (driver::stop, sflow_f), the first
+// cell and what the rate is made of are printed.
+void sediment_exner::rate_check(lexer* p, ghostcell *pgc, sediment_fdm *s)
+{
+    int count=0;
+    double v[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+
+    SEDSLICELOOP
+    if(!std::isfinite(s->vz(i,j)))
+    {
+        if(count==0)
+        {
+        v[0]=p->pos_x(); v[1]=p->pos_y(); v[2]=s->bedzh(i,j); v[3]=s->qb(i,j);
+        v[4]=s->tau_eff(i,j); v[5]=s->P(i,j); v[6]=s->Q(i,j);
+        }
+    ++count;
+    }
+
+    const int sum = pgc->globalisum(count);
+
+    if(sum==0)
+    return;
+
+    if(count>0)
+    cout<<"!!! Exner: bed change rate is not a number in "<<count<<" cells of rank "<<p->mpirank<<", first at x "<<v[0]<<" y "<<v[1]
+        <<": bed "<<v[2]<<" qb "<<v[3]<<" tau "<<v[4]<<" P "<<v[5]<<" Q "<<v[6]<<" !!!"<<endl;
+
+    p->solver_error = MAX(p->solver_error,1);
+}
 
 void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
 {
+    rate_check(p,pgc,s);
+
     // curvilinear grid (G 50): sediment_curv.h
     if(p->geo_curv==1)
     {

@@ -39,6 +39,7 @@ Author: Hans Bihs
 #include"vrans_definitions.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_lock.h"
 
 #define WLVL (fabs(WL(i,j))>(p->A544)?WL(i,j):1.0e20)
 
@@ -206,6 +207,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     
     pgc->start7P(p,PCORR,gcval_press);
     
+    const bool bf = nhflow_bodyflux::active(p,d);
     const bool ho = nhflow_pjm_ho::active(p,d);
     
     n=0;
@@ -249,9 +251,15 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
                                 + dWdz)/(alpha*p->dt);
         else
         {
+        // beside a body (X 15 11) the difference of the two face velocities (means of two cells) over the width of the
+        // cell, the divergence of the continuity flux there. The central difference is the same on cells of one size
+        // only: in the columns of a hull next to narrower cells (the slits of a lock) the two differed, and the level of
+        // the hull columns, set to that of the water around them, made or lost the difference
+        const bool fv = bf && nhflow_bodyflux::near(p,d,i,j);
+        
         // fourth-order horizontal divergence (nhflow_pjm_ho.h)
-        double dUdx = (U2-U1)/(p->DXP[IP] + p->DXP[IM1]);
-        double dVdy = (V2-V1)/(p->DYP[JP] + p->DYP[JM1]);
+        double dUdx = (U2-U1)/(fv ? 2.0*p->DXN[IP] : p->DXP[IP] + p->DXP[IM1]);
+        double dVdy = (V2-V1)/(fv ? 2.0*p->DYN[JP] : p->DYP[JP] + p->DYP[JM1]);
         
         if(ho)
         {
@@ -284,6 +292,10 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     if(nhflow_bodyflux::active(p,d))
     nhflow_bodyflux::rhs(p,d,U,V,W,d->FBUX,d->FBUY,d->FBWZ,alpha*p->dt,true);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->projection(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
@@ -356,7 +368,7 @@ void nhflow_pjm_corr::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double 
 {
     LOOP
     WETDRYDEEP
-	WH[IJK] -= MBETAVAL*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr && d->thinbody->cutmode ? d->thinbody->ik(IJK) : 1.0)*((PCORR[FIJKp1]-PCORR[FIJK])/(p->DZN[KP]));
+	WH[IJK] -= nhflow_bodyflux::mobility_w(p,d,MBETAVAL)*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr && d->thinbody->cutmode ? d->thinbody->ik(IJK) : 1.0)*((PCORR[FIJKp1]-PCORR[FIJK])/(p->DZN[KP]));
 }
 
 void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
@@ -453,6 +465,6 @@ void nhflow_pjm_corr::wpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     LOOP
     WETDRYDEEP
-    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) && d->MBETA!=nullptr ? MBETAVAL : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0)) && d->MBETA!=nullptr ? nhflow_bodyflux::mobility_w(p,d,MBETAVAL) : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 

@@ -34,6 +34,16 @@ Architect: Hans Bihs
 // earlier.
 // Generalized modes of the database (flexible modes, hydro_db::nmode): xi continues with the model's generalized
 // coordinates from coord0, their forces go to these coordinates (A_inf, the memory and C couple them with the bodies).
+//
+// ship_axes: the database turns and moves with the body (a moored ship that swings round, a drifting one). The linear theory above
+// holds for small motions about the first position and heading; a ship that has yawed keeps the added mass, damping and roll
+// stiffness of her first axes and her roll can grow by itself. With ship_axes, psi the heading since the start, R = Rz(psi):
+//   v' = R^T v,   heel and trim from R^T Q (Q the rotation since the start), no restoring by surge, sway (and yaw but C66 psi)
+//   F  = R F',    F' = -C xi' - A_inf dv'/dt - int K(t - tau) v'(tau) dtau - r k x P - (0; v' x P)_yaw,   P = A(w_1) v'
+// dv'/dt = R^T a - r k x v', r the yaw rate: the inertia of the water carried with the ship (Kirchhoff), with the low-frequency
+// added mass, for the slow motion; the yaw moment -(A22 - A11) u v is Munk's (leave hull_calm's munk out).
+// Waves: X and D of the direction relative to the ship, every component with its phase at the ship's present place (hence also
+// its Doppler shift), both from the last step. One body, no forward speed; the drift: mean or Newman.
 
 #ifndef CORAL_HYDRO_LOAD_H_
 #define CORAL_HYDRO_LOAD_H_
@@ -44,6 +54,8 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
+#include<complex>
+#include<map>
 #include<memory>
 #include<string>
 #include<vector>
@@ -77,6 +89,7 @@ namespace coral
                                       // each component at its horizontal displacement, exp(-i k (cos beta dx + sin beta dy)),
                                       // as HydroDyn's ExctnDisp 1 (a large mean offset, a drifting barge)
         bool sum_frequency = false;   // the sum-frequency force of the database's QTF
+        bool ship_axes = false;       // the database turns and moves with the body (one body; see above)
     };
 
     class hydro_load : public load
@@ -140,6 +153,8 @@ namespace coral
         VecX drag_force(const model&) const;
 
         const MatX &ainf() const {return Ainf_;}
+        // the largest heading since the start [rad]: beyond some 10 deg the linear theory without ship_axes is off
+        double largest_heading() const {return psi_max_;}
         const hydro_db &database() const {return *db_;}
         const hydro_settings &settings() const {return set_;}
         const retardation &memory() const {return K_;}
@@ -147,6 +162,13 @@ namespace coral
 
     private:
         VecX memory_force(const VecX &v1, double t) const;
+        // ship_axes: the heading since the start, 6-vectors into the ship's axes (sgn -1) and back (+1), the waves' loads for
+        // the headings k dpsi, the excitation or Newman's sums at the committed place
+        double heading(const model&) const;
+        static VecX turn(const VecX &x, double psi, int sgn);
+        struct wave_loads {std::vector<VecXc> X; std::vector<VecX> D;};
+        const wave_loads &loads_at(int k) const;
+        std::complex<double> place(size_t c, double t) const;
 
         std::string name_;
         std::shared_ptr<const hydro_db> db_;
@@ -181,6 +203,11 @@ namespace coral
         VecX v_last_;
         double t_last_ = 0.0;
         bool started_ = false;
+        double psi_ = 0.0;                // ship_axes: heading and place at the last commit, the largest heading seen
+        Vec3 dx_ = Vec3::Zero();
+        double psi_max_ = 0.0;
+        MatX Alow_;
+        mutable std::map<int, wave_loads> wl_;
 
         // caches for the Newton iterations at one time
         mutable double cache_t_ = -1.0e300;

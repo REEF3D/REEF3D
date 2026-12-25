@@ -1,0 +1,15 @@
+# CORAL model of nhflow_2d_coral_lift: a box with a chamber that drains and a perforated box, lowered and lifted through the surface in the
+# waves behind a fixed box, a crane on the ground; the free surface at z = 0
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file lift.dat
+fluid_coupling origin 0 0 0.5
+fluid_kinematics
+body tub mass 0.08 inertia 1e-4 1e-4 1e-4 cog 6.8 0.025 0.03
+joint pt planar ground tub point 6.8 0.025 0.03 axis 0 1 0
+winch wt a ground 6.8 0.025 0.6 b tub 6.8 0.025 0.05 EA 200 T0 0.7848 c 0.2 hoist -0.12 from 0.1 until 0.9 ramp 0.1 hoist 0.15 from 0.9 until 1.7 ramp 0.1
+lifted lt body tub at 6.8 0.025 0.01 box 0.08 0.05 0.04 volume 1e-5 chamber holes 2e-4 area 0.0035 vent 5e-4 cushion 0.05 columns 3 1
+body load mass 0.06 inertia 1e-4 1e-4 1e-4 cog 7.2 0.025 0.045
+joint pl planar ground load point 7.2 0.025 0.045 axis 0 1 0
+winch wl a ground 7.2 0.025 0.6 b load 7.2 0.025 0.07 EA 200 T0 0.5886 c 0.2 hoist -0.12 from 0.1 until 1.6 ramp 0.1
+lifted ll body load at 7.2 0.025 0.02 box 0.1 0.05 0.05 volume 1e-5 perforation 0.2 columns 4 1

@@ -123,7 +123,9 @@ net_mesh net_mesh::sheet(const Vec3 &p0, const Vec3 &e1, const Vec3 &e2, int n1,
 net_mesh net_mesh::circular(const Vec3 &c, double R, double Rb, double z_top, double z_bottom, double z_apex, int nc, int nz, int nr)
 {
     if(nc < 3 || nz < 1 || nr < 0) throw std::runtime_error("circular net: nc >= 3, nz >= 1, nr >= 0");
-    if(!(z_bottom < z_top) || !(R > 0.0) || !(Rb > 0.0)) throw std::runtime_error("circular net: the bottom below the top, radii > 0");
+    // without a bottom also a net that rises inwards or lies flat (the ring of a bird net): its rows go inwards then
+    if(!(z_bottom < z_top) && !(nr == 0 && Rb < R)) throw std::runtime_error("circular net: the bottom below the top");
+    if(!(R > 0.0) || !(Rb > 0.0)) throw std::runtime_error("circular net: radii > 0");
     net_mesh m;
     m.ring = true;
     auto ring = [&](double r, double z)
