@@ -2748,6 +2748,7 @@
         <VirtualDirectory Name="Core">
           <File Name="coral/core/coral_constraint.cpp"/>
           <File Name="coral/core/coral_cycles.cpp"/>
+        <File Name="fnpf_ice_hull.cpp"/>
           <File Name="coral/core/coral_force.cpp"/>
           <File Name="coral/core/coral_gravity.cpp"/>
           <File Name="coral/core/coral_interface_qn.cpp"/>

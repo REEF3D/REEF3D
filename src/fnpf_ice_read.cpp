@@ -42,6 +42,10 @@ Author: Hans Bihs
 //   disp     dz roll pitch                     initial offset of the previous floe from equilibrium
 //   vel      u v                               initial drift velocity of the previous floe; after an obstacle
 //                                              its constant velocity: a hull moving through the ice (icebreaker)
+//   hull     T phi mu                          the previous obstacle is a ship with draft T, stem angle phi to the
+//                                              horizontal and hull-ice friction mu: it breaks level ice in bending
+//                                              and presses free ice under the hull (fnpf_ice_hull.cpp)
+//   sheet    xs xe ys ye h seed                level ice, frozen in place, breaks off in pieces at a hull
 //
 // 2D flume (j_dir 0): only rect is meaningful, yc and yaw are ignored, Ly is the floe width
 // the pressure acts on (per-unit-width results for Ly = 1).
@@ -102,6 +106,7 @@ void fnpf_ice::read_file(lexer *p)
     }
 
     double rho = 917.0;
+    vector<array<double,7>> sheets;     // made at the end, the piece size depends on the hull speed
     const double deg = PI/180.0;
     string line;
     int lnum=0;
@@ -228,11 +233,53 @@ void fnpf_ice::read_file(lexer *p)
         }
         }
         
+        else if((key=="hull" || key=="sheet") && planar==1)
+        cout<<mdl<<" ice: hull and sheet not with planar floes (A 381 0, SEASTATE), ignored, ice_floes.dat line "<<lnum<<endl;
+
+        else if(key=="hull")
+        {
+        double T=0.0,phi=0.0,mu=0.0;
+        ss>>T>>phi>>mu;
+
+        if(!floe.empty() && floe.back().type==1 && !is2D && T>0.0 && phi>0.0)
+        {
+        floe.back().Th   = T;
+        floe.back().phih = MIN(phi,85.0)*deg;
+        floe.back().muh  = MAX(mu,0.0);
+        }
+        else
+        cout<<mdl<<" ice: hull needs an obstacle before it, a 3D domain, T > 0 and phi > 0, ice_floes.dat line "<<lnum<<endl;
+        }
+
+        else if(key=="sheet")
+        {
+        array<double,7> s{};
+        for(int q=0;q<5;++q)
+        ss>>s[q];
+        s[5]=rho;
+        ss>>s[6];
+        sheets.push_back(s);
+        }
+
         else
         cout<<mdl<<" ice: unknown entry '"<<key<<"' in ice_floes.dat, line "<<lnum<<endl;
     }
 
     in.close();
+
+    for(auto &fl : floe)
+    if(fl.type==1 && fl.Th>0.0)
+    {
+    const double v = sqrt(fl.v[0]*fl.v[0] + fl.v[1]*fl.v[1]);
+    if(v>0.0)
+    {
+    fl.hd[0] = fl.v[0]/v;
+    fl.hd[1] = fl.v[1]/v;
+    }
+    }
+
+    for(auto &s : sheets)
+    sheet(p,s[0],s[1],s[2],s[3],s[4],s[5],int(s[6]));
 }
 
 void fnpf_ice::add_polygon(lexer *p, vector<double> &xs, vector<double> &ys, double h, int type)
@@ -565,6 +612,12 @@ void fnpf_ice::serialize_geometry(vector<double> &buf)
     for(int q=0;q<3;++q) buf.push_back(fl.x[q]);
     for(int q=0;q<4;++q) buf.push_back(fl.q[q]);
     for(int q=0;q<3;++q) buf.push_back(fl.v[q]);
+    buf.push_back(double(fl.frozen));
+    buf.push_back(fl.Th);
+    buf.push_back(fl.phih);
+    buf.push_back(fl.muh);
+    buf.push_back(fl.hd[0]);
+    buf.push_back(fl.hd[1]);
     }
 }
 
@@ -586,6 +639,12 @@ void fnpf_ice::deserialize_geometry(lexer *p, vector<double> &buf)
     for(int q=0;q<3;++q) fl.x[q]=buf[pos++];
     for(int q=0;q<4;++q) fl.q[q]=buf[pos++];
     for(int q=0;q<3;++q) fl.v[q]=buf[pos++];
+    fl.frozen = int(buf[pos++]);
+    fl.Th     = buf[pos++];
+    fl.phih   = buf[pos++];
+    fl.muh    = buf[pos++];
+    fl.hd[0]  = buf[pos++];
+    fl.hd[1]  = buf[pos++];
 
     // vertices are already centred and counter-clockwise, geometry() leaves them unchanged
     geometry(fl);

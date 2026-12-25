@@ -447,7 +447,7 @@ void fnpf_ice::breaking_decide(lexer *p)
     for(size_t f=0; f<nf; ++f)
     {
         fnpf_ice_floe &fl = floe[f];
-        if(fl.type!=0 || fl.Awet<=0.0)
+        if(fl.type!=0 || fl.frozen || fl.Awet<=0.0)
         continue;
         
         // planform at the centre of mass level, relative to it
@@ -582,7 +582,7 @@ void fnpf_ice::breaking_decide(lexer *p)
         
         const size_t f = it->second;
         fnpf_ice_floe &fl = floe[f];
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
         
         const cavg &ca = kv.second;
@@ -641,7 +641,7 @@ void fnpf_ice::breaking_decide(lexer *p)
             const size_t f = size_t(cmap[side==0 ? rc.a : rc.b]);
             const size_t o = size_t(cmap[side==0 ? rc.b : rc.a]);
             fnpf_ice_floe &fl = floe[f];
-            if(fl.type!=0 || ratio[f]>=1.0)
+            if(fl.type!=0 || fl.frozen || ratio[f]>=1.0)
             continue;
             
             const double L = (Lspall>0.0) ? Lspall : fl.h;

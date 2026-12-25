@@ -191,6 +191,14 @@ protected:
     void position_step(lexer*, double, double);     // x <- a x^n + b (x + dt v) and the orientation
     void velocity_step(lexer*, double, double);     // v <- a v^n + b (v + dt F/m) and the angular velocity
     void contact(lexer*);
+
+    // ship hull and level ice
+    void hull_loads(lexer*);
+    double hull_speed() const;
+    void sheet(lexer*, double, double, double, double, double, double, int);
+    void sheet_neighbours();
+    double wedge_angle(size_t, double, double);
+    vector<vector<int>> sheetnb;    // rank 0: frozen neighbour across each edge of a piece, -1: none
     void broadcast_state(lexer*, ghostcell*);
     static void get_state(const fnpf_ice_floe&, double*);
     static void set_state(fnpf_ice_floe&, const double*);

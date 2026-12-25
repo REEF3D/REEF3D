@@ -52,11 +52,18 @@ void fnpf_ice::print_ini(lexer *p)
     logout<<"# t id x y z roll pitch yaw u v w Fx_hyd Fy_hyd Fz_hyd Fx_c Fy_c A_wet sigma_f sigma_max h_over"<<endl;
     }
 
-    if(breakflag>0)
+    int nfrozen=0, nhull=0;
+    for(auto &fl : floe)
+    {
+    nfrozen += (fl.type==0 && fl.frozen);
+    nhull   += (fl.type==1 && fl.Th>0.0);
+    }
+
+    if(breakflag>0 || nfrozen>0)
     if(reefckpt_open(breakout,(pre+"breaking.dat").c_str(),p->I45))
     {
     breakout<<"# ice breaking events: mech 1 flexural (value, limit: stress, strength [Pa]), 2 contact splitting (force, splitting load [N]),"<<endl;
-    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble"<<endl;
+    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble; 4 level ice in bending at a hull (vertical load, bearing capacity [N])"<<endl;
     breakout<<"# t parent_id new_id mech value limit area_parent_piece area_new_piece"<<endl;
     }
     
@@ -76,6 +83,10 @@ void fnpf_ice::print_ini(lexer *p)
     for(auto &fl : floe)
     if(fl.type==1)
     obstout<<"  Fx_"<<fl.id<<" Fy_"<<fl.id;
+    if(nhull>0)
+    for(auto &fl : floe)
+    if(fl.type==1 && fl.Th>0.0)
+    obstout<<"  Fx_submersion_"<<fl.id<<" Fy_submersion_"<<fl.id;
     obstout<<endl;
     }
 }
@@ -94,6 +105,9 @@ void fnpf_ice::print(lexer *p)
     for(auto &fl : floe)
     if(fl.type==1)
     obstout<<" "<<fl.Fc[0]<<" "<<fl.Fc[1];
+    for(auto &fl : floe)
+    if(fl.type==1 && fl.Th>0.0)
+    obstout<<" "<<fl.Fsub[0]<<" "<<fl.Fsub[1];
     obstout<<endl;
     }
 
@@ -211,7 +225,7 @@ void fnpf_ice::print_vtp(lexer *p, int num)
                 {
                 xyz.push_back(float(fl.x[0]+fl.bx[q]));
                 xyz.push_back(float(fl.x[1]+fl.by[q]));
-                xyz.push_back(float(wd + (side==0 ? -2.0*hob : 2.0*hob)));
+                xyz.push_back(float(wd + (fl.Th>0.0 ? (side==0 ? -fl.Th : 0.5*fl.Th) : (side==0 ? -2.0*hob : 2.0*hob))));
                 }
             }
             // bottom (reversed, facing down), top, side quads
@@ -229,7 +243,7 @@ void fnpf_ice::print_vtp(lexer *p, int num)
             for(int k=0; k<nv+2; ++k)
             {
                 id.push_back(int32_t(fl.id));
-                type.push_back(int32_t(fl.type));
+                type.push_back(int32_t(fl.frozen && fl.type==0 ? 4 : fl.type));     // 4: level ice
                 speed.push_back(float(sqrt(fl.v[0]*fl.v[0]+fl.v[1]*fl.v[1]+fl.v[2]*fl.v[2])));
                 force.push_back(float(sqrt(fl.Fc[0]*fl.Fc[0]+fl.Fc[1]*fl.Fc[1])));
                 hover.push_back(float(fl.area>0.0 ? fl.Vo/fl.area : 0.0));
@@ -282,7 +296,7 @@ void fnpf_ice::print_vtp(lexer *p, int num)
                <<fl.x[2] + R[2][0]*fl.bx[q] + R[2][1]*fl.by[q] + R[2][2]*zb<<endl;
             }
             else
-            out<<fl.x[0]+fl.bx[q]<<" "<<fl.x[1]+fl.by[q]<<" "<<wd + (side==0 ? -2.0*hob : 2.0*hob)<<endl;
+            out<<fl.x[0]+fl.bx[q]<<" "<<fl.x[1]+fl.by[q]<<" "<<wd + (fl.Th>0.0 ? (side==0 ? -fl.Th : 0.5*fl.Th) : (side==0 ? -2.0*hob : 2.0*hob))<<endl;
         }
     }
     out<<"</DataArray>"<<endl;
@@ -297,7 +311,7 @@ void fnpf_ice::print_vtp(lexer *p, int num)
     out<<"<DataArray type=\"Int32\" Name=\"type\" format=\"ascii\">"<<endl;
     for(auto &fl : vis)
     for(size_t q=0; q<fl.bx.size()+2; ++q)
-    out<<fl.type<<endl;
+    out<<(fl.frozen && fl.type==0 ? 4 : fl.type)<<endl;
     out<<"</DataArray>"<<endl;
     out<<"<DataArray type=\"Float32\" Name=\"speed\" format=\"ascii\">"<<endl;
     for(auto &fl : vis)

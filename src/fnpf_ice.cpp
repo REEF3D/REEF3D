@@ -536,7 +536,7 @@ void fnpf_ice::broadcast_state(lexer *p, ghostcell *pgc)
     if(p->mpi_size<=1)
     return;
 
-    const int nv = 16;
+    const int nv = 17;
     vector<double> buf(nv*floe.size(),0.0);
 
     if(p->mpirank==0)
@@ -548,6 +548,7 @@ void fnpf_ice::broadcast_state(lexer *p, ghostcell *pgc)
         b[13] = fl.Fc[0];
         b[14] = fl.Fc[1];
         b[15] = double(fl.type);
+        b[16] = double(fl.frozen);
     }
 
     MPI_Bcast(buf.data(), int(buf.size()), MPI_DOUBLE, 0, pgc->mpi_comm);
@@ -561,6 +562,7 @@ void fnpf_ice::broadcast_state(lexer *p, ghostcell *pgc)
         fl.Fc[0] = b[13];
         fl.Fc[1] = b[14];
         fl.type  = int(b[15]);
+        fl.frozen = int(b[16]);
     }
 }
 
@@ -587,7 +589,7 @@ void fnpf_ice::set_state(fnpf_ice_floe &fl, const double *y)
 // restart continues bit for bit; the per-step quantities (footprint, stage loads) are rebuilt in prestep.
 namespace
 {
-    constexpr double ICE_CKPT_VERSION = 2.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0
+    constexpr double ICE_CKPT_VERSION = 3.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0; 3: ship hull, level ice
 }
 
 void fnpf_ice::ckpt_state(vector<double> &v) const
@@ -639,6 +641,12 @@ void fnpf_ice::ckpt_state(vector<double> &v) const
         v.push_back(fl.Fc[1]);
         v.push_back(double(fl.ncontact));
         v.push_back(fl.Vo);
+        v.push_back(double(fl.frozen));
+        v.push_back(fl.Th);
+        v.push_back(fl.phih);
+        v.push_back(fl.muh);
+        v.push_back(fl.hd[0]);
+        v.push_back(fl.hd[1]);
         v.push_back(double(fl.bx.size()));
         for(double b : fl.bx) v.push_back(b);
         for(double b : fl.by) v.push_back(b);
@@ -680,7 +688,7 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
     };
 
     const double version = get();
-    if((version!=ICE_CKPT_VERSION && version!=1.0) || !ok)
+    if((version!=ICE_CKPT_VERSION && version!=2.0 && version!=1.0) || !ok)
     return false;
 
     const int nf = int(get());
@@ -727,6 +735,15 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         fl.ncontact = int(get());
         fl.Vo = (version>=2.0) ? get() : 0.0;
         fl.hoe = (fl.area>0.0) ? fl.Vo/fl.area : 0.0;
+        if(version>=3.0)
+        {
+        fl.frozen = int(get());
+        fl.Th     = get();
+        fl.phih   = get();
+        fl.muh    = get();
+        fl.hd[0]  = get();
+        fl.hd[1]  = get();
+        }
         const int nv = int(get());
         if(!ok || nv<0 || pos+2*size_t(nv)>v.size())
         return false;
@@ -773,6 +790,7 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
     cforce.swap(cf);
     splits.clear();
     cmap.clear();
+    sheetnb.clear();
     cell.clear();
 
     for(auto &fl : floe)

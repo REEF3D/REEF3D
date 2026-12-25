@@ -83,6 +83,15 @@ struct fnpf_ice_floe
     double alp1[3] = {0.0};
     double sigmax = 0.0;            // largest flexural stress of the last breaking check [Pa]
 
+    // ship hull (hull after an obstacle): draft Th > 0, stem angle to the horizontal, friction, heading
+    double Th = 0.0;
+    double phih = 0.0;
+    double muh = 0.0;
+    double hd[2] = {1.0,0.0};
+    double Fsub[2] = {0.0};         // submersion part of the ice load Fc
+
+    int frozen = 0;                 // piece of the level ice sheet: held in place until it breaks off
+
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
     double Vo = 0.0;                // overwash water on the top (A 414) [m^3]
     double hoe = 0.0;               // overwash depth that loads the floe: the part standing above the surrounding sea [m]

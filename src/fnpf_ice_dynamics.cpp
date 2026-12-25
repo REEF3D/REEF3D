@@ -95,6 +95,14 @@ void fnpf_ice::derivative(const fnpf_ice_floe &fl, double *D) const
 
     solve3(I,rhs,&D[10]);
 
+    // level ice: held in the horizontal plane by the sheet
+    if(fl.frozen)
+    {
+    D[0] = D[1] = 0.0;
+    D[7] = D[8] = 0.0;
+    D[12] = 0.0;
+    }
+
     // 2D flume: surge, heave, pitch only
     if(is2D)
     {
@@ -329,9 +337,14 @@ void fnpf_ice::contact(lexer *p)
     cout<<mdl<<" ice: floe "<<fl.id<<" left the domain at t = "<<p->simtime+dt<<" and is removed"<<endl;
     }
 
+    // a hull with a sloping bow breaks level ice and presses free ice down, it is not part of the planar contact
+    if(sheetnb.empty())
+    sheet_neighbours();
+    hull_loads(p);
+
     cmap.clear();
     for(size_t n=0; n<floe.size(); ++n)
-    if(floe[n].type==0 || floe[n].type==1)
+    if(floe[n].type==0 || (floe[n].type==1 && floe[n].Th<=0.0))
     cmap.push_back(int(n));
     
     const vector<int> &map = cmap;
@@ -354,7 +367,7 @@ void fnpf_ice::contact(lexer *p)
         b.id = fl.id;
         b.h  = (fl.type==0) ? fl.h : 0.0;
 
-        if(fl.type==0)
+        if(fl.type==0 && fl.frozen==0)
         {
         b.im = 1.0/fl.mass;
         double Izz=0.0;
@@ -400,7 +413,7 @@ void fnpf_ice::contact(lexer *p)
         fl.Fc[1] = b.fy;
         fl.ncontact = b.ncontact;
 
-        if(fl.type!=0 || b.ncontact==0)
+        if(fl.type!=0 || fl.frozen || b.ncontact==0)
         continue;
 
         const double du = b.vx - fl.v[0];
