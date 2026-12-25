@@ -895,6 +895,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             else
                 it.fail("bathymetry plane <z0> [<sx> <sy>] | grid <file> | fluid");
         }
+    // a pile beside the dynamic mooring lines: the waves and the current go around it
+    std::shared_ptr<const pile_flow> pile;
+    for(const item &it : items)
+        if(it.t[0]=="pile_flow")
+        {
+            if(pile) it.fail("one pile_flow only");
+            if(!(it.num(3) > 0.0)) it.fail("pile_flow <x> <y> <D>: the diameter must be > 0");
+            pile = std::make_shared<pile_flow>(it.num(1), it.num(2), it.num(3));
+        }
     // a table file of numbers, ncol per line ('#' comments)
     auto read_table = [&](const item &it, const std::string &file, int ncol)
     {
@@ -972,6 +981,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         if(p.EI_stick < 0.0 || (p.EI_stick > 0.0 && p.EI_stick < p.EI) || p.M_slip < 0.0 || p.M_slip_T < 0.0
            || (p.EI_stick > 0.0 && (!(p.EI > 0.0) || !(p.M_slip + p.M_slip_T > 0.0))) || (!(p.EI_stick > 0.0) && p.M_slip + p.M_slip_T > 0.0))
             it.fail("stick and slip of the armour: EI (all slipped) and EI_stick >= EI (none), the friction moment M_slip [N m] and, with the tension, M_slip_T [m]");
+        p.Cl_bed = it.get("near_bed", p.Cl_bed);
+        if(p.Cl_bed < 0.0) it.fail("near_bed <Cl>: the lift coefficient of the cable on the bed must be >= 0");
         p.MBR = it.get("MBR", p.MBR);
         if(p.MBR < 0.0) it.fail("MBR (smallest allowed bending radius) must be > 0");
         if(it.has("BA_slack")) p.BA_slack = true;
@@ -1232,7 +1243,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         if(!it.has("outputs"))
             return;
         const std::string f = it.word("outputs");
-        if(f.find_first_not_of("ptcmv") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures), m (bending moments) and v (VIV amplitudes)");
+        if(f.find_first_not_of("ptcmvs") != std::string::npos) it.fail("outputs: the flags are p (node positions), t (segment tensions), c (curvatures), m (bending moments), v (VIV amplitudes) and s (sliding on the bed)");
         for(int k=k0; k<=k1; ++k) sys.set_line_outputs(k, f);
     };
     auto build_group = [&](moor_group &g)
@@ -1242,6 +1253,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         current_profile(first, *sys);
         if(bathy || fluid_bed)
             sys->set_seabed(bathy, fluid_bed);
+        sys->set_pile(pile);
         std::map<std::string, int> pidx;
         // the seabed of the group: the lowest ground end of its lines
         double zsys = -1.0e30;
@@ -3076,6 +3088,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 line_outputs(it, *l, 0, 0);
                 if((bathy || fluid_bed) && !it.has("seabed"))
                     l->set_seabed(bathy, fluid_bed);
+                l->set_pile(pile);
                 clamps(it, *l, 0, 0);
                 stiffeners(it, *l, 0, 0);
                 bool any = false;
@@ -4596,7 +4609,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
-                && k!="point" && k!="line_type" && k!="bathymetry" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
+                && k!="point" && k!="line_type" && k!="bathymetry" && k!="pile_flow" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
                 && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall" && !farm_keywords().count(k))
             it.fail("unknown keyword");
     }

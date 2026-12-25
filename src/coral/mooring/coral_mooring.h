@@ -66,6 +66,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_state.h"
 #include"coral/mooring/coral_catenary.h"
+#include"coral/hydro/coral_pile_flow.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_seabed.h"
 #include<algorithm>
@@ -136,6 +137,10 @@ namespace coral
         double Cl_il = 0.6;
         // the coefficients of the coupled model, calibrated on forced-vibration tests of rigid cylinders
         void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.19; dF = 0.07; Cl_il = 0.6;}
+        // a cable near the bed (> 0; near_bed): the mean lift 1/2 rho d Cl_bed |v|^2 off the bed on a cable that touches it, falling
+        // linearly to nothing at a gap of 0.3 d (the flow under it takes it away), and no vortex shedding with a gap below
+        // 0.2 d, all of it from 0.4 d (Bearman and Zdravkovich, J. Fluid Mech. 89, 1978: none below about 0.3 d)
+        double Cl_bed = 0.0;
         // nonlinear elasticity of the dynamic line (MoorDyn's stress-strain table): the tension at the strains
         // EA_strain (increasing, from 0), linear in between and beyond the last point with the last slope (MoorDyn
         // holds the last tension there); empty: EA. The quasi-static line, the catenary start and BA < 0 take
@@ -274,6 +279,8 @@ namespace coral
         // wave kinematics know it (wave_kinematics::bed_at), else the surface or the flat height (the lines and
         // points there and those added later); set_line_flat(k): line k keeps its flat seabed
         void set_seabed(std::shared_ptr<const seabed_surface> s, bool fluid_bed=false);
+        // a pile beside the lines: the waves and the current go around it (coral_pile_flow.h)
+        void set_pile(std::shared_ptr<const pile_flow> p) {pile_ = std::move(p);}
         void set_line_flat(int k) {lines_[k].surf = lines_[k].fbed = false;}
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
@@ -300,12 +307,23 @@ namespace coral
         // the curvatures at the nodes (<line>_c<i>, line_curvature) and the largest one with its place (<line>_cmax,
         // <line>_cs: the arc length from end a), 'm' the bending moments there (<line>_m<i>, with that of the armour's
         // friction), 'v' (coupled VIV) the amplitudes of the vibration over the diameter
-        // across and along the flow at the nodes (<line>_ay<i>, _ax<i>) and their largest values (<line>_ay, _ax)
+        // across and along the flow at the nodes (<line>_ay<i>, _ax<i>) and their largest values (<line>_ay, _ax), 's' (stick-
+        // slip friction) the path that the nodes slid on the bed (<line>_s<i> [m]) and the sum of the contact force times that
+        // path per length of line (<line>_w<i> [N]: times a wear rate [m^2/N] the area worn off the cross-section)
         void set_line_outputs(int k, const std::string &flags) {lines_[k].out_p = flags.find('p') != std::string::npos;
                                                                  lines_[k].out_t = flags.find('t') != std::string::npos;
                                                                  lines_[k].out_c = flags.find('c') != std::string::npos;
                                                                  lines_[k].out_m = flags.find('m') != std::string::npos;
-                                                                 lines_[k].out_v = flags.find('v') != std::string::npos;}
+                                                                 lines_[k].out_v = flags.find('v') != std::string::npos;
+                                                                 lines_[k].out_s = flags.find('s') != std::string::npos;}
+        // the path that node i of line k slid on the bed [m] and the contact force times it per length [N] (stick-slip friction)
+        double slid(int k, int i) const {const size_t n = lines_[k].off + i; return n < st_.path.size() ? st_.path[n] : 0.0;}
+        double slid_work(int k, int i) const
+        {
+            const line_t &L = lines_[k];
+            const size_t n = L.off + i;
+            return n < st_.work.size() ? st_.work[n]/(i==0 || i==L.N ? 0.5*L.l : L.l) : 0.0;
+        }
         bool line_broken(int k) const {return lines_[k].broken >= 0;}
         double line_break_time(int k) const {return lines_[k].t_broken;}
 
@@ -371,7 +389,8 @@ namespace coral
         struct state {std::vector<Vec3> r, v;};
         // stick-slip friction: the anchors of the nodes in contact (NaN: none) and their sliding flags. Not part of
         // state: a larger state changes the compiler's inlining in the sub-step loop (several times slower)
-        struct stick_t {std::vector<Vec3> a; std::vector<signed char> slip;};
+        // path, work: the path slid by the anchors and the sum of the normal force times it
+        struct stick_t {std::vector<Vec3> a; std::vector<signed char> slip; std::vector<double> path, work;};
         // vortex-induced vibration: per node the shedding phase phi, the mean squares of the cross-flow velocity and
         // acceleration, the last acceleration; work: the stage phases, the phase rates of the stages (outside state
         // for the same reason as stick_t)
@@ -400,7 +419,7 @@ namespace coral
             double dt = 0.0;
             mooring_break brk;
             bool has_break = false;
-            bool out_p = false, out_t = false, out_c = false, out_m = false, out_v = false;     // node outputs: positions, segment tensions, curvatures, bending moments, VIV amplitudes
+            bool out_p = false, out_t = false, out_c = false, out_m = false, out_v = false, out_s = false;     // node outputs: positions, segment tensions, curvatures, bending moments, VIV amplitudes, sliding
             int broken = -1;           // the end that let go, -1: intact
             double t_broken = std::numeric_limits<double>::quiet_NaN();
             std::vector<Vec3> Tc;      // converged segment tensions
@@ -462,6 +481,8 @@ namespace coral
         Vec3 seabed_friction(const line_t &L, int i, const Vec3 &x, const Vec3 &vx, const Vec3 &q, const Vec3 &nb,
                              double Fn, double ll, bool upd, bool &has, bool &contact) const;
         void lose_anchor(int i) const;
+        // near the bed (Cl_bed): the mean lift on node i of line L, shed: the share of the vortex shedding at its gap
+        Vec3 near_bed(const line_t &L, int i, const Vec3 &x, const Vec3 &q, const Vec3 &vrn, double sl, double &shed) const;
         // the cross-flow lift of inner node i of line L (vrn: the relative flow normal to the line, sl the submerged
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration
         // advance by the sub-step vh_
@@ -526,6 +547,7 @@ namespace coral
         Vec3 g_;
         double dt_ = 0.0, dt_set_ = 0.0;
         std::shared_ptr<const seabed_surface> sb_;
+        std::shared_ptr<const pile_flow> pile_;
         bool fbed_ = false;
         std::vector<line_t> lines_;
         std::vector<point_t> points_;

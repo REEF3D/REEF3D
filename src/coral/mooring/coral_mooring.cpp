@@ -305,12 +305,14 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
         if(fs > 0.0)
         {
             F -= fs*p.rho*A*ll*g;
-            const Vec3 uw = current_at(x(2)) + u;
+            Vec3 uw = current_at(x(2)) + u;
+            if(pile_)
+                pile_->around(x, uw, aw);
             const Vec3 vr = uw - vx;
             const double vq = vr.dot(q);
             const Vec3 vrt = vq*q, vrn = vr - vrt;
             F += fs*(0.5*p.rho*p.d*ll*p.Cdn*vrn.norm()*vrn + 0.5*p.rho*M_PI*p.d*ll*p.Cdt*std::fabs(vq)*vrt);
-            if(kmode_==1 || kmode_==2)
+            if(kmode_==1 || kmode_==2 || pile_)
             {
                 const Vec3 awt = aw.dot(q)*q, awn = aw - awt;
                 F += fs*p.rho*A*ll*((1.0 + p.Can)*awn + (1.0 + p.Cat)*awt);
@@ -318,8 +320,12 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             an = fs*p.rho*A*ll*p.Can;
             at = fs*p.rho*A*ll*p.Cat;
             // vortex-induced vibration: the cross-flow lift at the inner nodes
+            // (near the bed: the mean lift, and less or no shedding)
+            double shed = 1.0;
+            if(p.Cl_bed > 0.0)
+                F += near_bed(L, o + node, x, q, vrn, fs*ll, shed);
             if(viv && side == 0.0)
-                F += p.viv_coupled ? viv_coupled(L, o + node, vx, q, vrn, fs*ll, upd) : viv_lift(L, o + node, vx, q, vrn, fs*ll, upd);
+                F += shed*(p.viv_coupled ? viv_coupled(L, o + node, vx, q, vrn, fs*ll, upd) : viv_lift(L, o + node, vx, q, vrn, fs*ll, upd));
         }
         // seabed: penalty and damping normal to it, friction (seabed_friction); a surface or the fluid's bed:
         // along its normal n, the penetration (zb - z) n_z, the friction in its tangent plane
@@ -464,9 +470,12 @@ void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, doubl
         Mat3 M = (p.mass + fs*rho*p.volume*p.Ca)*Mat3::Identity();
         if(fs > 0.0)
         {
-            const Vec3 vr = current_at(x(2)) + u - vx;
+            Vec3 uw = current_at(x(2)) + u;
+            if(pile_)
+                pile_->around(x, uw, aw);
+            const Vec3 vr = uw - vx;
             F += fs*0.5*rho*p.CdA*vr.norm()*vr;
-            if(kmode_==1 || kmode_==2)
+            if(kmode_==1 || kmode_==2 || pile_)
                 F += fs*rho*p.volume*(1.0 + p.Ca)*aw;
         }
         // seabed: contact of the sphere of the contact radius (along the normal of a surface or the fluid's bed);
@@ -554,6 +563,8 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     {
         fs->a.resize(nn, Vec3::Constant(std::numeric_limits<double>::quiet_NaN()));
         fs->slip.resize(nn, 0);
+        fs->path.resize(nn, 0.0);
+        fs->work.resize(nn, 0.0);
         sc_ = fs;
     }
     // vortex-induced vibration: the phases advance with the nodes (RK4), none while settling

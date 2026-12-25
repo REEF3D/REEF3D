@@ -420,7 +420,7 @@ Architect: Hans Bihs
 //   line_type <name> d <d> mass <m/L> (EA <EA> | EA_curve <file>) [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>]
 //        [kb <k>] [cb <c>] [mu <mu>] [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [EI <EI>] [MBR <R>] [BA_slack]
 //        [EI_stick <EI> M_slip <M> [M_slip_T <c>]]
-//        [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>] [Cl_il <Cl>] [viv_tau <t>]
+//        [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>] [Cl_il <Cl>] [viv_tau <t>] [near_bed <Cl>]
 //        (properties of mooring lines for 'type' and 'section'; EA_curve: nonlinear elasticity of the dynamic line,
 //        a file of 'strain tension' per line (strains increasing from >= 0, '#' comments), linear in between and
 //        beyond the last point with its slope (MoorDyn's stress-strain table, which holds the last tension there);
@@ -430,11 +430,11 @@ Architect: Hans Bihs
 //        (L <L> d <d> mass <m/L> EA <EA> | type <line type> L <L> | section <line type> <L> <nseg> [section ...])
 //        [BA <BA>] [CB <CB>] [Cdn <c>] [Cdt <c>] [Can <c>] [Cat <c>] [kb <k>] [cb <c>] [mu <mu>]
 //        [mu_axial <mu>] [mu_static <r>] [ks <k>] [cs <c>] [v_eps <v>] [BA_slack] [viv coupled] [Cl <Cl>] [cF <cF>] [dF <dF>]
-//        [Cl_il <Cl>] [viv_tau <t>] (over those of the type, in all sections)
+//        [Cl_il <Cl>] [viv_tau <t>] [near_bed <Cl>] (over those of the type, in all sections)
 //        [nseg <n>] [seabed <z> | no_seabed] [dt_line <dt>] [settle <T>] [current <ux uy uz>] [exact_kinematics]
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [EI_stick <EI> M_slip <M> [M_slip_T <c>]] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
 //        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...] [bend_stiffener_p<i> ...]
-//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v>] [pretension <T> [pretension_end <a|b>]]
+//        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v s>] [pretension <T> [pretension_end <a|b>]]
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -450,7 +450,11 @@ Architect: Hans Bihs
 //        curvatures [1/m] at the nodes <name>_c<i>, the largest <name>_cmax and its place <name>_cs (arc length from a),
 //        m the bending moments there <name>_m<i> [N m] (with the friction of the armour),
 //        v (viv coupled) the amplitudes of the vibration over d at the nodes, across the flow <name>_ay<i> and along it
-//        <name>_ax<i>, and the largest <name>_ay, <name>_ax)
+//        <name>_ax<i>, and the largest <name>_ay, <name>_ax,
+//        s (stick-slip friction) the path slid on the bed <name>_s<i> [m] and the contact force times it per length <name>_w<i>
+//        [N] (times a wear rate [m^2/N] the area worn off the cross-section))
+//        (near_bed: a cable near the bed, the mean lift 1/2 rho d Cl v^2 off the bed while it touches it, none with a gap of
+//        0.3 d, and no vortex shedding with a gap below 0.2 d, all from 0.4 d)
 //        (sections: a line of several properties in order from a to b, e.g. chain-wire-chain: lines <name>.1 ..
 //        <name>.n joined at points <name>.p1 .. (no mass or volume of their own), started on the catenary of the
 //        whole line; another dynamic line can end there with 'a <name>.p<i>' or 'b <name>.p<i>' (a tether clamped to a
@@ -506,6 +510,10 @@ Architect: Hans Bihs
 //        dynamic line takes the free surface and kinematics of the waves of coral.txt, of the resolved fluid
 //        with fluid_kinematics, or else still water at z = 0 of CORAL's frame: with REEF3D set
 //        fluid_coupling origin 0 0 <F 60> or fluid_kinematics, CORAL warns otherwise)
+//   pile_flow <x> <y> <D>
+//        (a vertical pile, a monopile, beside the dynamic mooring lines: the waves and the current of coral.txt go around it
+//        as potential flow, up to twice as fast at its sides, hydro/coral_pile_flow.h; not with a resolved fluid that has the
+//        pile in it)
 //   bathymetry plane <z0> [<sx> <sy>] | grid <file> | fluid
 //        (the seabed of the dynamic mooring lines and points that have one, instead of their flat heights, except those
 //        with 'seabed <z>': the plane z0 + sx x + sy y, a grid of heights (header 'nx ny x0 y0 dx dy', then nx*ny heights,
