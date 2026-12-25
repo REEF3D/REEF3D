@@ -2287,15 +2287,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             w.L0 = it.get("L0", -1.0);
             w.T0 = it.get("T0", 0.0);
             if(it.has("L0") && it.has("T0")) it.fail("L0 and T0 exclude each other");
-            // from, until, ramp, tau right after the key they belong to
-            auto options = [&](int i, double *from, double *until, double *ramp, double *tau)
+            // from, until, ramp right after the key they belong to
+            auto options = [&](int i, double *from, double *until, double *ramp)
             {
                 for(; i+1 < (int)it.t.size(); i += 2)
                 {
                     if(it.t[i]=="from" && from) *from = it.num(i+1);
                     else if(it.t[i]=="until" && until) *until = it.num(i+1);
                     else if(it.t[i]=="ramp" && ramp) *ramp = it.num(i+1);
-                    else if(it.t[i]=="tau" && tau) *tau = it.num(i+1);
                     else break;
                 }
                 return i;
@@ -2311,7 +2310,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 winch_settings::run r;
                 r.v = it.num(i+1);
                 r.t0 = run.t_start;
-                options(i+2, &r.t0, &r.t1, &r.ramp, nullptr);
+                options(i+2, &r.t0, &r.t1, &r.ramp);
                 w.hoist.push_back(r);
             }
             {
@@ -2320,7 +2319,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 {
                     w.T_set = it.num(i+1);
                     if(w.T_set < 0.0) it.fail("tension must not be negative");
-                    options(i+2, &w.ct_from, &w.ct_until, nullptr, nullptr);
+                    options(i+2, &w.ct_from, &w.ct_until, nullptr);
                 }
             }
             {
@@ -2329,12 +2328,25 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 {
                     w.ahc = it.num(i+1);
                     if(!(w.ahc > 0.0)) it.fail("compensate <efficiency>: > 0 (1: ideal)");
-                    const int j = options(i+2, &w.ahc_from, &w.ahc_until, nullptr, &w.ahc_tau);
+                    int j = i + 2;
+                    for(; j+1 < (int)it.t.size(); j += 2)
+                    {
+                        if(it.t[j]=="from") w.ahc_from = it.num(j+1);
+                        else if(it.t[j]=="until") w.ahc_until = it.num(j+1);
+                        else if(it.t[j]=="tau") w.ahc_tau = it.num(j+1);
+                        else if(it.t[j]=="ramp") w.ahc_ramp = it.num(j+1);
+                        else if(it.t[j]=="delay") w.ahc_delay = it.num(j+1);
+                        else if(it.t[j]=="stroke") w.ahc_stroke = it.num(j+1);
+                        else if(it.t[j]=="centre") w.ahc_centre = it.num(j+1);
+                        else break;
+                    }
                     if(j < (int)it.t.size() && it.t[j]=="to") {w.ref = body_of(it, it.word(j+1)); w.p_ref = it.vec(j+2);}
                 }
             }
             w.v_max = it.get("v_max", w.v_max);
             if(!(w.v_max > 0.0)) it.fail("v_max must be > 0");
+            w.wire_mass = it.get("wire_mass", 0.0);
+            w.wire_weight = it.get("wire_weight", w.wire_mass*std::fabs(m.gravity(2)));
             w.T_break = it.get("break_tension", 0.0);
             w.t_break = it.get("break_time", w.t_break);
             const int a = body_of(it, it.word(ia+1)), b = body_of(it, it.word(ib+1));

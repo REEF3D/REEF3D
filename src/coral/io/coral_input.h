@@ -282,13 +282,18 @@ Architect: Hans Bihs
 //        _Ft, plane: _E (energy absorbed on the curve), cone: _seat_gap, _seat_N, _offset, _in (1: the pin inside))
 //   winch <name> a <body> <x y z> b <body> <x y z> EA <EA> [k_a <k>] [c <c>] [L0 <L> | T0 <T>]
 //        [hoist <v> [from <t>] [until <t>] [ramp <s>]] ... [hoist file <t h table>]
-//        [tension <T> [from <t>] [until <t>]] [compensate <eta> [from <t>] [until <t>] [tau <s>] [to <body> <x y z>]]
+//        [tension <T> [from <t>] [until <t>]] [compensate <eta> [from <t>] [until <t>] [tau <s>] [ramp <s>] [delay <s>]
+//        [stroke <m>] [centre <s>] [to <body> <x y z>]] [wire_mass <kg/m> [wire_weight <N/m>]]
 //        [v_max <v>] [break_tension <T>] [break_time <t>]
 //        (a wire from the winch or crane tip at a to the hook at b, pulling only, its stiffness with the length out, k_a in
 //        series (the crane); L0: the unstretched wire out at the start, or T0: from this tension (0) in the configuration of
 //        the input; hoist: speed (> 0 up) within an interval, may repeat, or a table of the length hoisted; tension: a
 //        constant-tension winch (exact up to the speed v_max); compensate: pays out eta times the vertical velocity
-//        of a (heave compensation), or of a relative to a point of another body (landing on a moving deck);
+//        of a (heave compensation), or of a relative to a point of another body (landing on a moving deck); ramp: fades it in and
+//        out inside of its interval, delay: of the measured velocity, stroke: of the compensator's cylinder (in wire, both
+//        ways together), centre: time constant that leads it back to the middle (then channel <name>_stroke); wire_mass,
+//        wire_weight: the wire's own mass, and its weight in water (default in air), for long wires (then channel
+//        <name>_tension_tip, _tension is that at the load);
 //        break_time: a quick release; channels <name>_length, _wire (unstretched, out), _tension; coral/structure/coral_winch.h)
 //   transfer <name> from <body|ground> [<x y z>] to <body|ground> [<x y z>] (mass <m> [start <t>] duration <T> | file <t m table>)
 //        (mass moved in time between points of two bodies, weight and inertia: cargo from ship to ship, ballast; ground: from or
