@@ -91,7 +91,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
 //  cells, ETA2 for the depth of the gravity term, EL2 for the last increment of the level.  After SIA_N: six arrays
 //  per coarse level of the eta solve (couplings, reaction, diagonal, solution, right-hand side)
 enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
-                   SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth
+                   SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth,
+                   SIA_QXD, SIA_QYD,                // ... rate of change of the discharge of the faces (sis_face_a)
                    SIA_KS,                          // roughness height (friction of the faces)
                    SIA_HX, SIA_HY, SIA_ALX, SIA_ALY, SIA_MFX, SIA_MFY, SIA_QXA, SIA_QYA, SIA_QXN, SIA_QYN,
                    SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,

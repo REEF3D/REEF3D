@@ -226,9 +226,10 @@ kernel void k_sis_xface_a(constant sfl_par &P [[buffer(0)]],
                   device float *qxn [[buffer(15)]], const device float *ed [[buffer(16)]],
                   const device uchar *fl [[buffer(17)]], const device float *U [[buffer(18)]],
                   const device float *vh [[buffer(19)]], const device float *met [[buffer(20)]],
+                  device float *qxd [[buffer(21)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_xface_a(P,int(g.x),int(g.y),eta,el,dep,wet,V,uh,ks,qx,hxo,qxo,hx,alx,mfx,qxa,qxn,ed,fl,U,vh,met);
+    sis_xface_a(P,int(g.x),int(g.y),eta,el,dep,wet,V,uh,ks,qx,hxo,qxo,hx,alx,mfx,qxa,qxn,ed,fl,U,vh,met,qxd);
 }
 
 kernel void k_sis_yface_a(constant sfl_par &P [[buffer(0)]],
@@ -242,9 +243,10 @@ kernel void k_sis_yface_a(constant sfl_par &P [[buffer(0)]],
                   device float *qyn [[buffer(15)]], const device float *ed [[buffer(16)]],
                   const device uchar *fl [[buffer(17)]], const device float *V [[buffer(18)]],
                   const device float *uh [[buffer(19)]], const device float *met [[buffer(20)]],
+                  device float *qyd [[buffer(21)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_yface_a(P,int(g.x),int(g.y),eta,el,dep,wet,U,vh,ks,qy,hyo,qyo,hy,aly,mfy,qya,qyn,ed,fl,V,uh,met);
+    sis_yface_a(P,int(g.x),int(g.y),eta,el,dep,wet,U,vh,ks,qy,hyo,qyo,hy,aly,mfy,qya,qyn,ed,fl,V,uh,met,qyd);
 }
 
 kernel void k_sis_cell_a(constant sfl_par &P [[buffer(0)]],

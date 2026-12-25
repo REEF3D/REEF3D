@@ -136,6 +136,7 @@ public:
         // system (A 220 2/3), so that a restart continues the run
         fd("momentum_SI_qxN",'S',qxN.V); fd("momentum_SI_qyN",'S',qyN.V); fd("momentum_SI_Hxo",'S',Hxo.V);
         fd("momentum_SI_Hyo",'S',Hyo.V); fd("momentum_SI_qxo",'S',qxo.V); fd("momentum_SI_qyo",'S',qyo.V);
+        fd("momentum_SI_qxd",'S',qxd.V); fd("momentum_SI_qyd",'S',qyd.V);
         fd("momentum_SI_WLo",'S',WLo.V); fd("momentum_SI_Unm1",'S',Unm1.V); fd("momentum_SI_Vnm1",'S',Vnm1.V);
         fd("momentum_SI_AWo",'S',AWo.V); fd("momentum_SI_nEb",'S',nEb.V); fd("momentum_SI_nEo",'S',nEo.V);
         fd("momentum_SI_nPo",'S',nPo.V); fd("momentum_SI_dNx",'S',dNx.V); fd("momentum_SI_dNy",'S',dNy.V);
@@ -393,8 +394,8 @@ private:
     // a step of the bed steeper than this per cell (|d_R - d_L| > nh_steep dx) is a wall for the non-hydrostatic pressure
     // terms of the face and for the bed slope of the constraint (sflow_momentum_SI_nh.cpp, nh_assemble)
     static constexpr double nh_steep = 2.0;
-    slice1 qxN, Hxo, qxo, qxa, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
-    slice2 qyN, Hyo, qyo, qya, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
+    slice1 qxN, Hxo, qxo, qxa, qxd, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
+    slice2 qyN, Hyo, qyo, qya, qyd, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
     slice4 phiN, WHp, Lc0, Unm1, Vnm1, WLh, WLo, AWo, WLq;
     slice4 nPW, nEb, nEo, nPo, nU, nV, nUs, nVs, nA, nsx, nsy, nE, nP, nL, nZ, nAE, nAP, nBE, nBP;   // scratch of the solve
     slice4 nGx, nGy;    // curvilinear grid: the depth gradient of the cells (bed acceleration phi)

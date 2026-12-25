@@ -813,12 +813,12 @@ void sflow_device::si_begin(lexer *p)
     {const int a[8]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC,SFA_FL}; launch(SIK_CLIFF,a,8,ny,nx);}
 
     //  1. faces and cells at t^n
-    {const int a[20]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL,
-                      SFA_U,SFA_VH0,SFA_MET};
-     launch(SIK_XFACE_A,a,20,ny,nx+1);}
-    {const int a[20]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL,
-                      SFA_V,SFA_UH0,SFA_MET};
-     launch(SIK_YFACE_A,a,20,ny+1,nx);}
+    {const int a[21]={E,L,SFA_DEP,W,SFA_V,SFA_UH0,SIA_KS,SIA_QX,SIA_HXO,SIA_QXO,SIA_HX,SIA_ALX,SIA_MFX,SIA_QXA,SIA_QXN,SIA_SEX,SFA_FL,
+                      SFA_U,SFA_VH0,SFA_MET,SIA_QXD};
+     launch(SIK_XFACE_A,a,21,ny,nx+1);}
+    {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL,
+                      SFA_V,SFA_UH0,SFA_MET,SIA_QYD};
+     launch(SIK_YFACE_A,a,21,ny+1,nx);}
     {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
                       SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET};
      launch(SIK_CELL_A,a,21,ny,nx);}

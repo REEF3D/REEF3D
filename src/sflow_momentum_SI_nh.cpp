@@ -124,10 +124,35 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
     //  - face and cell depth of the gravity and A 220 3 terms at t^{n+1/2} (theta 1/2)
     //  - depth of the pressure terms and of the constraint at t^{n+1} (P^{n+1} and the velocities of t^{n+1}); A 210 11:
     //    the pressure terms at t^{n+1/2}, as the gravity term (nh_assemble)
-    //  - discharge of the advection (predictor) at t^{n+1/2}
+    //  - discharge of the advection (predictor) at t^{n+1/2}; hydrostatic A 210 11: with a limited extrapolation (qlim)
     // the continuity equation keeps WL^n and q^n: the volume stays exact
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
     const double e1 = 1.0 + 0.5*r, e0 = 0.5*r;
+
+    // Hydrostatic A 210 11: a disturbance of the discharge that changes its sign from step to step comes out of the
+    // extrapolation twice as large, and theta 0.55 does not damp it: grid-scale noise in the jets behind a river barrage,
+    // 10 times that of RK2, which k-epsilon took for shear (k 460 m2/s2, 4 m of false backwater). So the rate of change
+    // of the last step w is limited with the one of the step before (qxd, qyd): 0 where the two differ in sign, at most
+    // twice the older one. Smooth changes and bores keep the second order: a dam break has the same error (without any
+    // extrapolation four times the error). With the non-hydrostatic pressure: not limited
+    const double rd = r/p->dt;
+    auto qlim = [&](double q, double qo, double &wo)
+    {
+    const double w = nh_first ? 0.0 : (q - qo)*rd;
+    double qh = nh_first ? q : e1*q - e0*qo;
+
+        if(!nh)
+        {
+        if(w*wo<=0.0)
+        qh = q;
+
+        else if(fabs(w)>2.0*fabs(wo))
+        qh = q + p->dt*wo;
+        }
+
+    wo = w;
+    return qh;
+    };
 
     SLICELOOP1
     {
@@ -138,7 +163,7 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
 
     Hxo(i,j) = h;
 
-    qxa(i,j) = nh_first ? qxn(i,j) : e1*qxn(i,j) - e0*qxo(i,j);
+    qxa(i,j) = qlim(qxn(i,j),qxo(i,j),qxd(i,j));
     qxo(i,j) = qxn(i,j);
     }
 
@@ -152,7 +177,7 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
 
     Hyo(i,j) = h;
 
-    qya(i,j) = nh_first ? qyn(i,j) : e1*qyn(i,j) - e0*qyo(i,j);
+    qya(i,j) = qlim(qyn(i,j),qyo(i,j),qyd(i,j));
     qyo(i,j) = qyn(i,j);
     }
 
