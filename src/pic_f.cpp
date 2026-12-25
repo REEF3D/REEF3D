@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"pic_gfm.h"
 #include<utility>
 #include"lexer.h"
 #include"fdm.h"
@@ -35,6 +36,7 @@ Architect: Hans Bihs
 #include"field1.h"
 #include"field2.h"
 #include"field3.h"
+#include"field4.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 #include<iostream>
@@ -138,6 +140,9 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
         wo = new field3(p);
     }
 
+    if(single && p->F41==2)
+    pocket_ini(p);
+
     if(p->mpirank==0)
     {
     mkdir("./REEF3D_CFD_PIC",0777);
@@ -157,6 +162,13 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
 
 pic_f::~pic_f()
 {
+    if(ppa!=nullptr)
+    pic_gfm_air_field(nullptr,ppa);
+
+    delete plab;
+    delete ppid;
+    delete ppa;
+
     if(logout.is_open())
     logout.close();
 }

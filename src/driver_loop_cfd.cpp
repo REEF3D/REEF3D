@@ -191,6 +191,7 @@ void driver::loop_cfd(fdm* a)
         pfsf->update(p,a,pgc,a->phi);
         cfd_step_clock::lap(cfd_step_clock::FLUID);
         pdem->start_cfd(p,a,pgc);
+        ppic->pockets(p,a,pgc);      // PIC with F 41 2: the closed air pockets, with the velocity of the projection
         ppic->step_begin(p,a,pgc);   // PIC (F 81 2): the particle velocities to the water faces
         // F 41 2: the pressures of the closed air pockets from their volumes (cfd_pocket.h)
         cfd_pocket_update(p,a,pgc,pmom,pcfdamr);

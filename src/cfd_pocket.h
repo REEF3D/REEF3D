@@ -32,7 +32,7 @@ class fdm;
 class ghostcell;
 class momentum;
 class cfd_amr;
-class cfd_singlephase;
+class field;
 
 // F 41 2: the single-phase level set (F 41 1) with the closed air pockets. The air that is not
 // connected to the atmosphere has a uniform pressure, adiabatic:
@@ -65,12 +65,29 @@ class cfd_singlephase;
 // between them, a shorter length and a larger true gain: the coupling is not implicit then
 // (validation 89, the bays of a deck).
 //
+// With the surface of the particles (F 81 1) the pressure of the pocket is
+//
+//   p = p_old + (p(V + th dt (2 Q - Q_old)) - p_old) / (1 + th G),   th = G / (1/2 + G),
+//
+// Q the flux of the water and G = gamma (p + p_ref) dt^2 A^2 / (rho V^2), about (omega dt)^2 of the pocket
+// as a spring for the water around it (moved over a length V / A): the pressure of the volume at a part
+// th of the coming step. Explicit for a pocket that is resolved in time (th -> 0: it oscillates without
+// damping and without growth), implicit and damped for a small one at a large step. With the factor above
+// the pressure is behind the volume, and a spring that lags gives energy to the water, 1 to 5 % per step for
+// omega dt from 0.4 to 0.6: the bubbles after a wave has broken rang up to 60 kPa. (With the level set
+// the lag filters the noise of the flux: a U-tube with N 40 5 oscillated by 1000 Pa without it, 170 Pa with
+// it.)
+//
 // The volume of a component for the labelling: the cells in the air with the fraction 1/2 - phi/h
 // (at most 1), and the cells in the water next to them with the same fraction, h the mean spacing.
 //
 // The pressure is the value at the surface in the ghost fluid method (pic_gfm_grad of the
 // pressure, the predictor) and the pressure of the cells in the air (presscorr); the projection
 // keeps it (its correction is 0 at the surface).
+//
+// PIC single phase (F 81 1 with F 41 2): the same, the air are the cells below the level set from which a
+// cell counts as water (pic_gfm_wet_level), the volume that of the surface of the particles
+// (pic_f_pocket.cpp).
 //
 // The log: REEF3D_Log/REEF3D_CFD_Pockets.dat, the number of pockets and the volume of the level set,
 // the volume and the pressure of the five largest per step.
@@ -82,7 +99,7 @@ struct cfd_pocket_grid
 {
     lexer *p;
     fdm *a;
-    cfd_singlephase *s;
+    field *lab,*pid,*pa;    // labels, pocket and its pressure per cell (cfd_singlephase, pic_f)
     std::vector<std::array<int,3>> cells;
 };
 
@@ -101,9 +118,12 @@ struct cfd_pocket_edge
 // refinement (cfd_amr::pocket_grids)
 void cfd_pocket_update(lexer*, fdm*, ghostcell*, momentum*, cfd_amr*);
 
+// one grid (level 0) with its fields lab, pid, pa: the level set without mesh refinement, PIC
+void cfd_pocket_single(lexer*, fdm*, ghostcell*, field &lab, field &pid, field &pa);
+
 // the labelling, the volumes and the pressures. exchange(k): the values of the ghost cells of all
 // grids from their neighbours (the other ranks, the sibling patches; not across the patch edges),
-// k 0 the labels (cfd_singlephase::lab), k 1 the pocket and its pressure (pid, pa)
+// k 0 the labels (lab), k 1 the pocket and its pressure (pid, pa)
 void cfd_pocket_core(lexer*, std::vector<cfd_pocket_grid>&, const std::vector<cfd_pocket_edge>&, const std::function<void(int)>&);
 
 #endif

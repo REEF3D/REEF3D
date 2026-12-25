@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"cfd_singlephase.h"
 #include"cfd_amr.h"
 #include"momentum_rk.h"
+#include"pic_gfm.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -43,10 +44,11 @@ Architect: Hans Bihs
 
 namespace
 {
-// a pocket of the last labelling: mass (its volume at p_ref), volume, pressure, volume of its level set
+// a pocket of the last labelling: mass (its volume at p_ref), volume, pressure, volume of its level set,
+// flux of the water out of it
 struct pocket
 {
-    double m, Vk, p, V;
+    double m, Vk, p, V, Q;
 };
 
 // the pockets of the last labelling (the same on all ranks), the step that followed it
@@ -102,10 +104,17 @@ void cfd_pocket_update(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, cfd_amr
     return;
     cfd_singlephase *s = m->single();
 
+    cfd_pocket_single(p,a,pgc,s->lab,s->pid,s->pa);
+}
+
+void cfd_pocket_single(lexer *p, fdm *a, ghostcell *pgc, field &lab, field &pid, field &pa)
+{
     std::vector<cfd_pocket_grid> G(1);
     G[0].p = p;
     G[0].a = a;
-    G[0].s = s;
+    G[0].lab = &lab;
+    G[0].pid = &pid;
+    G[0].pa = &pa;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
@@ -116,11 +125,11 @@ void cfd_pocket_update(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, cfd_amr
     const std::function<void(int)> ex = [&](int kind)
     {
         if(kind==0)
-        pgc->gcparax(p,s->lab,4);
+        pgc->gcparax(p,lab,4);
         else
         {
-            pgc->gcparax(p,s->pid,4);
-            pgc->gcparax(p,s->pa,4);
+            pgc->gcparax(p,pid,4);
+            pgc->gcparax(p,pa,4);
         }
     };
 
@@ -161,7 +170,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         lexer *p = G[g].p;
         node[g].assign((size_t)p->imax*p->jmax*p->kmax,-1);
         for(const auto &c : G[g].cells)
-        if(G[g].a->phi(c[0],c[1],c[2])<0.0)
+        if(G[g].a->phi(c[0],c[1],c[2])<pic_gfm_wet_level(p))
         node[g][cell_index(p,c[0],c[1],c[2])] = nn++;
     }
 
@@ -206,7 +215,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     for(int g=0; g<ng; ++g)
     {
         lexer *p = G[g].p;
-        field &L = G[g].s->lab;
+        field &L = (*G[g].lab);
         const int sz = p->imax*p->jmax*p->kmax;
         for(int q=0; q<sz; ++q)
         L.V[q] = -1.0;
@@ -223,7 +232,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     std::set<std::pair<long long,long long>> pairs;
     for(int g=0; g<ng; ++g)
     {
-        field &L = G[g].s->lab;
+        field &L = (*G[g].lab);
         for(const auto &c : G[g].cells)
         {
             const double l0 = L(c[0],c[1],c[2]);
@@ -282,8 +291,8 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     {
         lexer *p = G[g].p;
         fdm *a = G[g].a;
-        field &L = G[g].s->lab;
-        field &pid = G[g].s->pid;
+        field &L = (*G[g].lab);
+        field &pid = (*G[g].pid);
         field *vel[3] = {&a->u,&a->v,&a->w};
         for(const auto &c : G[g].cells)
         {
@@ -294,7 +303,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
             const double h = (jd==1) ? (w[0]+w[1]+w[2])/3.0 : 0.5*(w[0]+w[2]);
             const double dv = w[0]*w[1]*w[2];
 
-            if(ph<0.0)
+            if(ph<pic_gfm_wet_level(p))
             {
                 comp &C = S[rep((long long)L(i,j,k))];
                 const double fr = std::min(1.0,0.5-ph/h);
@@ -341,8 +350,8 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     // the faces at the patch edges between a cell in the air and one in the water
     for(const cfd_pocket_edge &e : E)
     {
-        const double l1 = G[e.g1].s->lab(e.c1[0],e.c1[1],e.c1[2]);
-        const double l2 = G[e.g2].s->lab(e.c2[0],e.c2[1],e.c2[2]);
+        const double l1 = (*G[e.g1].lab)(e.c1[0],e.c1[1],e.c1[2]);
+        const double l2 = (*G[e.g2].lab)(e.c2[0],e.c2[1],e.c2[2]);
         if(l1>=0.0 && l2==WATER)
         {
             comp &C = S[rep((long long)l1)];
@@ -433,7 +442,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         // the shares of the pockets of the last labelling; the air of the atmosphere (or of a pocket
         // no longer known) at p_ref, its volume scaled to the whole volume (with the cells in the
         // water at the surface). The cells that were in the water bring no air
-        double m = 0.0, Vk = 0.0, mp = 0.0;
+        double m = 0.0, Vk = 0.0, mp = 0.0, Qo = 0.0;
         bool old = false;
         for(const auto &o : C.ov)
         {
@@ -444,6 +453,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
                 m += s*it->second.m;
                 Vk += s*it->second.Vk;
                 mp += s*it->second.m*it->second.p;
+                Qo += s*it->second.Q;
                 old = true;
             }
             else
@@ -476,9 +486,20 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
             // for a large one (G0 << 1). (A larger factor, 4 G0 or adaptive, lags the pressure behind
             // the volume and drove the oscillations of the pockets under the deck of validation 89)
             const double p1 = mp/m;
-            const double pt = pref*(std::pow(m/Vk,gam) - 1.0);
-            const double Gl = gam*(p1+pref)*dt*dt*C.A*C.A/(2.0*row*Vk*Vk);
+            double pt = pref*(std::pow(m/Vk,gam) - 1.0);
+            double Gl = gam*(p1+pref)*dt*dt*C.A*C.A/(2.0*row*Vk*Vk);
             pr = p1 + (pt-p1)/(1.0+Gl);
+
+            // PIC single phase: the pressure of the coming step, from the volume at a part th of it, with the
+            // flux at its end (Q + the change of the last step), implicit in the pressure itself (cfd_pocket.h)
+            if(p0->F81==1)
+            {
+            Gl = gam*(p1+pref)*dt*dt*C.A*C.A/(row*Vk*Vk);
+            const double th = Gl/(0.5+Gl);
+            const double Vn = std::max(0.5*Vk,std::min(2.0*Vk, Vk + th*dt*(2.0*C.Q-Qo)));
+            pt = pref*(std::pow(m/Vn,gam) - 1.0);
+            pr = p1 + (pt-p1)/(1.0+th*Gl);
+            }
 
             if(rank==0 && std::getenv("REEF3D_POCKET_DIAG")!=nullptr)
             {
@@ -492,7 +513,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         const double id = stamp*1.0e6 + idx;
         idx += 1.0;
         pk[kv.first] = std::make_pair(id,pr);
-        now[id] = pocket{m,Vk,pr,C.V};
+        now[id] = pocket{m,Vk,pr,C.V,C.Q};
     }
     last.swap(now);
     dt_last = dt;
@@ -501,13 +522,13 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     for(int g=0; g<ng; ++g)
     {
         fdm *a = G[g].a;
-        field &L = G[g].s->lab;
-        field &pid = G[g].s->pid;
-        field &pa = G[g].s->pa;
+        field &L = (*G[g].lab);
+        field &pid = (*G[g].pid);
+        field &pa = (*G[g].pa);
         for(const auto &c : G[g].cells)
         {
             const int i = c[0], j = c[1], k = c[2];
-            if(a->phi(i,j,k)>=0.0)
+            if(a->phi(i,j,k)>=pic_gfm_wet_level(G[g].p))
             {
                 pid(i,j,k) = -2.0;
                 pa(i,j,k) = 0.0;

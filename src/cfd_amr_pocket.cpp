@@ -40,9 +40,12 @@ void cfd_amr::pocket_update(lexer *p, ghostcell *pgc)
         cfd_pocket_grid x;
         x.p = glex(g);
         x.a = gfd(g);
-        x.s = gmom(g)->single();
-        if(x.s==nullptr)
+        cfd_singlephase *sp = gmom(g)->single();
+        if(sp==nullptr)
         return;
+        x.lab = &sp->lab;
+        x.pid = &sp->pid;
+        x.pa = &sp->pa;
         const int jk = x.p->jmax*x.p->kmax;
         x.cells.reserve(lq[g+1].size());
         for(int qq : lq[g+1])
