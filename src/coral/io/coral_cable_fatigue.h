@@ -22,17 +22,20 @@ Architect: Hans Bihs
 // REEF3D::CORAL: fatigue of cables, risers and umbilicals (dynamic mooring lines) from tension and curvature.
 //
 // The stress in a component of the cross-section (the copper wires of a conductor, the wires of the armour, a sheath)
-//     sigma(theta) = kT T - kC c . e(theta)
+//     sigma(theta) = kT T - (kC c + kM m) . e(theta)
 // at n points around it: T the tension of the line at a node, c the curvature vector there (towards the centre of
-// curvature; the outer side of the bend is stretched), e(theta) = u cos(theta) + w sin(theta). kT [Pa/N] and kC [Pa m] are
-// the stress factors of the component (from a cross-section analysis; a solid pipe or wire bundle: 1/A and E r). u is the
+// curvature; the outer side of the bend is stretched), e(theta) = u cos(theta) + w sin(theta), m the friction
+// moment of the armour there (stick and slip: EI_stick of the line, coral_mooring_armour.cpp). kT [Pa/N] and kC [Pa m] are
+// the stress factors of the component (from a cross-section analysis; a solid pipe or wire bundle: 1/A and E r). kM
+// [Pa/(N m)]: the stress of the wires that stick over the friction moment, for n wires of the area A at the radius r at
+// full slip pi^2 / (4 n A r) (stuck, a fifth less); kC is then the local bending of the wires that slide. u is the
 // horizontal direction across the vertical plane of the cable made normal to its tangent, w = t x u: theta = 0 and 180
 // deg see the bending out of that plane, 90 and 270 deg the bending in it. The cable does not twist.
 //
 // The stresses are taken at every converged step, their cycles counted by rain flow (core/coral_cycles.h) and summed
 // after Miner with the S-N curve of the component (the range in MPa), so the waves, the motion of the floater and
-// vortex-induced vibration are counted in one signal. No mean stress correction; the friction between the layers
-// (stick and slip) only as far as it is in kC. Sections of one line (<name>.1, <name>.2, ...) go under its name.
+// vortex-induced vibration are counted in one signal. No mean stress correction; without kM the friction between the
+// layers is counted only as far as it is in kC. Sections of one line (<name>.1, <name>.2, ...) go under its name.
 //
 // The table: per line, node and component the tensions, curvatures, stresses, the point with the largest damage, the
 // life [years] there (without a design factor) and the damage per year at all points (sea states: their sum with the
@@ -56,7 +59,7 @@ namespace coral
     struct cable_component
     {
         std::string lines, name;
-        double kT = 0.0, kC = 0.0;      // [Pa/N], [Pa m]
+        double kT = 0.0, kC = 0.0, kM = 0.0;      // [Pa/N], [Pa m], [Pa/(N m)]
         sn_curve sn;                    // of the range in MPa (sn.ref 1e6)
         int n = 16;                     // points around the cross-section
     };

@@ -20,7 +20,8 @@ Mooring lines and cables.
   layer of helical wires (nothing to tune), with the curvature as a vector (bending in both planes), at the inner nodes, the
   clamped ends and the junctions of sections, kept in checkpoints. Loops of bending back and forth take out energy (up to
   4 M_f times the amplitude of the curvature per cycle and length), which holds small vibrations down; the cable starts
-  without friction moment. The line has no roll about its own axis. Moments with `outputs m`. Data: the moment over the curvature at several tensions of a cross-section analysis or test, `EI`
+  without friction moment. The line has no roll about its own axis. Moments with `outputs m`, the stress of the friction with
+  `kM` of `cable_fatigue`. Data: the moment over the curvature at several tensions of a cross-section analysis or test, `EI`
   its slope at large curvature, the friction moment where that straight line meets the axis, `EI_stick` the first slope
 * bathymetry (`coral_seabed.h/.cpp`: plane, grid of heights; or the resolved fluid's bed at the nodes)
 * line failure (`mooring_break`: at a time or a tension of an end segment; the end lets go of its body or point and moves free, checkpoints replay the failures)

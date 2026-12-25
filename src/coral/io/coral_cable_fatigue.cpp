@@ -48,6 +48,12 @@ namespace
             return n;
         return n.substr(0, p);
     }
+    std::string number(double x)
+    {
+        char b[40];
+        std::snprintf(b, sizeof(b), "%g", x);
+        return b;
+    }
     bool matches(const std::string &pattern, const std::string &name)
     {
         return pattern.find_first_of("*?") == std::string::npos ? pattern == name : column_selected(name, {pattern});
@@ -132,7 +138,7 @@ void cable_fatigue::sample(const model&, double t)
     t1_ = t;
     ++n_;
     std::vector<double> c, sig;
-    std::vector<Vec3> dir, tan;
+    std::vector<Vec3> dir, tan, mf;
     std::vector<double> cs, sn;
     int line = -1;
     const mooring_system *sys = nullptr;
@@ -145,6 +151,7 @@ void cable_fatigue::sample(const model&, double t)
             sys = q.sys;
             line = q.line;
             c = sys->line_curvature(line, &dir, &tan);
+            mf = sys->line_friction_moment(line);
         }
         const int N = sys->line_nseg(line);
         const double T = 0.5*(sys->line_tension(line, std::max(q.i - 1, 0)) + sys->line_tension(line, std::min(q.i, N - 1)));
@@ -161,6 +168,7 @@ void cable_fatigue::sample(const model&, double t)
         u.normalize();
         const Vec3 w = tg.cross(u);
         const double cu = c[q.i]*dir[q.i].dot(u), cw = c[q.i]*dir[q.i].dot(w);
+        const double mu = mf[q.i].dot(u), mw = mf[q.i].dot(w);
         q.T_mean += (T - q.T_mean)/(double)n_;
         q.c_mean += (c[q.i] - q.c_mean)/(double)n_;
         q.T_max = n_ == 1 ? T : std::max(q.T_max, T);
@@ -172,7 +180,7 @@ void cable_fatigue::sample(const model&, double t)
             for(int j=0; j<k.n; ++j)
             {
                 const double th = 2.0*M_PI*j/k.n;
-                const double s = k.kT*T - k.kC*(cu*std::cos(th) + cw*std::sin(th));
+                const double s = k.kT*T - (k.kC*cu + k.kM*mu)*std::cos(th) - (k.kC*cw + k.kM*mw)*std::sin(th);
                 point &p = P[j];
                 p.c.push(s, [&](double range, double, double count) {p.D += count/k.sn.cycles(range);});
                 const double d = s - p.mean;
@@ -232,7 +240,7 @@ void cable_fatigue::write() const
         std::ofstream o(tmp);
         o<<"# "<<banner()<<"\n# fatigue of cables from tension and curvature, "<<time()<<" s counted from t = "<<t0_ - shift_<<" s, "<<n_<<" samples\n";
         for(const auto &k : comp_)
-            o<<"# "<<k.lines<<" "<<k.name<<": kT "<<k.kT<<" Pa/N, kC "<<k.kC<<" Pa m, log_a "<<std::log10(k.sn.a)<<" m "<<k.sn.m
+            o<<"# "<<k.lines<<" "<<k.name<<": kT "<<k.kT<<" Pa/N, kC "<<k.kC<<" Pa m, "<<(k.kM > 0.0 ? "kM " + number(k.kM) + " Pa/(N m), " : std::string())<<"log_a "<<std::log10(k.sn.a)<<" m "<<k.sn.m
              <<(k.sn.m2 > 0.0 ? " m2 " + std::to_string(k.sn.m2) + " N_knee " + std::to_string(k.sn.N_knee) : std::string())<<"\n";
         o<<"# line component node s[m] T_mean[N] T_max[N] curv_mean[1/m] curv_max[1/m] sig_mean[MPa] sig_std[MPa] sig_min[MPa] sig_max[MPa]"
            " theta[deg] life[years] n damage_per_year(theta_j = 360 j/n, j = 0 .. n-1)\n";

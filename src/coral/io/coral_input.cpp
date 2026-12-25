@@ -308,19 +308,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="cable_fatigue")
         {
             if(it.t.size() < 3)
-                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]");
+                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> [kM <Pa/(N m)>] log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]");
             cable_component c;
             c.lines = it.t[1];
             c.name = it.t[2];
             c.kT = it.need("kT");
             c.kC = it.need("kC");
+            c.kM = it.get("kM", 0.0);
             c.sn.a = std::pow(10.0, it.need("log_a"));
             c.sn.m = it.need("m");
             c.sn.m2 = it.get("m2", 0.0);
             c.sn.N_knee = it.get("N_knee", 0.0);
             c.sn.ref = 1.0e6;
             c.n = (int)it.get("points", c.n);
-            if(c.kT < 0.0 || c.kC < 0.0) it.fail("cable_fatigue: kT and kC must not be negative");
+            if(c.kT < 0.0 || c.kC < 0.0 || c.kM < 0.0) it.fail("cable_fatigue: kT, kC and kM must not be negative");
             if(!(c.sn.m > 0.0)) it.fail("cable_fatigue: m must be > 0");
             if((c.sn.m2 > 0.0) != (c.sn.N_knee > 0.0)) it.fail("cable_fatigue: m2 and N_knee go together");
             if(c.n < 4) it.fail("cable_fatigue: at least 4 points");

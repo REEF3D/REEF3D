@@ -45,10 +45,11 @@ Architect: Hans Bihs
 //        per column (all, or those of only, as for output): number of samples, mean, standard deviation, min and max and
 //        their first times, sampled every step from t = from (the start; in the time of the output), angles unwrapped;
 //        written anew every s (60) of simulated time and at the end; kept in checkpoints
-//   cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]
+//   cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> [kM <Pa/(N m)>] log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]
 //        fatigue of the dynamic lines that match (a name, also of a line of sections; or a pattern with * ?) from tension
-//        and curvature: the stress kT T - kC c . e(theta) at n (16) points around the cross-section, rain flow at every
-//        step, Miner with N = 10^a R^-m (range R in MPa; slope m2 above N_knee). Several components (conductor, armour)
+//        and curvature: the stress kT T - (kC c + kM m) . e(theta) at n (16) points around the cross-section (c the
+//        curvature, m the friction moment of the armour, EI_stick of the line), rain flow at every step,
+//        Miner with N = 10^a R^-m (range R in MPa; slope m2 above N_knee). Several components (conductor, armour)
 //        by several statements (io/coral_cable_fatigue.h)
 //   cable_fatigue_output [file <file>] [from <t>] [every <s>]
 //        its table (cable_fatigue.dat): counted from t = from (the start), written anew every s (600) and at the end; kept
