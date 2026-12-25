@@ -2938,7 +2938,7 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     const double t0 = wtime();
     const int it = dfgpu ? rmg->outer_df_gpu(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn)
                          : rmg->outer_df(rmglev,sw,sw,p->N12==1 ? 1 : 0,16,ncyc,tol,p->N46,rel,bn);
-    const double r0 = rmg->start_residual();
+    const double r0 = rmg->outer_start_residual();
     const long vc = long(ncyc)*long(rmg->applications());
 
     std::string err;
