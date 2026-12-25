@@ -433,6 +433,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         }
     }
 
+    mot.brace = 0.0;
     if(front) {twave_ = t; wave_ = fdir.normalized();}
 
     const double use = m->lean/(b->sole_l+0.08);    // the part of the balance the push of the water takes
@@ -486,6 +487,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
             if(!front && t-twave_>12.0 && uc_.norm()>0.3) {twave_ = t; wave_ = -uc_.normalized();}
         }
         mot.vwant.setZero();
+        mot.brace = 1.0;
         // (the backwash of a wave does not turn the person round: the next one comes from where the last one came)
         const vec2 f = front ? fdir : (t-twave_<12.0 ? wave_ : vec2(-uc_));
         if(f.norm()>0.2) mot.hwant = std::atan2(f(1),f(0));
@@ -518,6 +520,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     else
     {
         mot.vwant.setZero();
+        mot.brace = t-twave_<12.0 || (U>0.4 && h_>0.2) ? 1.0 : 0.0;
         if(t-twave_<12.0) mot.hwant = std::atan2(wave_(1),wave_(0));
         else if(U>0.4 && h_>0.2) mot.hwant = std::atan2(-uc_(1),-uc_(0));
     }

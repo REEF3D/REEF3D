@@ -41,7 +41,8 @@ Architect: Hans Bihs
 //  The feet follow the slope of the ground, the pelvis sinks towards the landing, steep ground is walked slower.  A foot that
 //  touches the ground on its way goes on, higher; a balance lost backward is caught by a step back.
 //  Running: human_run.cpp.
-//  Falling: arms out, knees soft.  Getting up: the legs under the body, then straight; hands and knees on the ground are
+//  Bracing against the water: one foot ahead of the other.
+//  Falling: the arms fly out, then the hands go to the ground on the side of the fall, the legs give way.  Getting up: the legs under the body, then straight; hands and knees on the ground are
 //  not resolved, they are a support force and moment on pelvis and chest, limited to parts of the weight left by the
 //  buoyancy (Uz, Uh, Ut, Uc: chosen, not measured), so that a strong current keeps a person down.
 //  Swimming: breaststroke with the head up, the thrust is that of the hands, arms, legs and feet on the water.
@@ -65,6 +66,7 @@ public:
     vec2 vwant = vec2::Zero();
     double hwant = 0.0;
     bool swim = false, rise = true;
+    double brace = 0.0;                             // 1: the water pushes, or a wave comes: the feet one ahead of the other, the knees bent
 
     // before every sub-step
     void control(double h);
@@ -112,6 +114,8 @@ public:
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
     double Stp = 3.7;                               // slower on steep ground: per slope above 0.12
+    double Skr = 0.6;                               // the pelvis sinks for a step that saves the balance
+    double stag = 0.10, Kbr = 0.01;                 // bracing: a foot ahead [heights], the knees bent [legs]
     double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)
     double cross = 0.25;                            // a step across the leg that stands, at most [m], after a push to the outer side
     double careful = 0.2;                           // the least part of the careful gait (0 to 1)
@@ -191,6 +195,7 @@ private:
     double off_ = 0.0;                              // how far the balance was off its course lately
     double toff_ = 0.0;                             // how long the feet have carried nothing (afloat: something)
     double trip_ = 0.0;                             // the foot has touched the ground on its way
+    double br_ = 0.0; bool place_ = false;
     double vavg_ = 0.0, vint_ = 0.0;                // the speed over the last step, the correction of the step for it
     double cf_ = 0.0;                               // how careful the person walks now
     double tshift_ = 0.0;                           // time of the weight shift before the first step
