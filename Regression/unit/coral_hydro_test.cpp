@@ -17,6 +17,7 @@
 // acceleration-dependent loads).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_force.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_rotation.h"
@@ -2035,12 +2036,79 @@ static void test_modal()
     }
 }
 
+// the excitation at the displaced position (hydro ... displaced_excitation, HydroDyn's ExctnDisp 1): a body moved by dx
+// along the waves feels them k dx later in phase, F(t) = F_0(t - k dx/w), across them the same; a body at rest the same
+// as without; and a load replayed from a table (force ... file), linear in time and zero outside it
+static void test_displaced_excitation()
+{
+    std::cout<<"excitation at the displaced position, a load from a table"<<std::endl;
+    {
+        std::ofstream f1("/tmp/coral_disp.1"), f3("/tmp/coral_disp.3"), fh("/tmp/coral_disp.hst");
+        f1<<"  -1.0  1  1  0.9\n   0.0  1  1  0.5\n  -1.0  3  3  0.9\n   0.0  3  3  0.5\n";
+        for(double P : {16.0, 8.0, 4.0})
+        {
+            f1<<P<<"  1  1  0.6  0.2\n"<<P<<"  3  3  0.6  0.2\n";
+            for(double h : {0.0, 90.0})
+            {
+                f3<<P<<"  "<<h<<"  1  0.8  -30.0  "<<0.8*std::cos(-M_PI/6.0)<<"  "<<0.8*std::sin(-M_PI/6.0)<<"\n";
+                f3<<P<<"  "<<h<<"  3  1.0  20.0  "<<std::cos(M_PI/9.0)<<"  "<<std::sin(M_PI/9.0)<<"\n";
+            }
+        }
+        fh<<"  3  3  3.14\n";
+        std::ofstream ft("/tmp/coral_force_table.txt");
+        ft<<"# t Fx Fy Fz Mx My Mz\n0 0 0 0 0 0 0\n2 100 -50 20 1 2 3\n4 300 0 0 0 0 0\n";
+    }
+    auto make = [](coral_case &c, double dir, const std::string &opt)
+    {
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.05 end 1\nwaves depth 50\nwaves regular H 2 T 9 direction "
+                      + std::to_string(dir) + "\nbody b mass 1e6 inertia 1e8 1e8 1e8 cog 0 0 0\n"
+                      "hydro h wamit /tmp/coral_disp ulen 10 bodies b memory 20 0.05" + opt + "\n"
+                      "force f body b point 0 0 0 file /tmp/coral_force_table.txt scale 2\n", ".");
+    };
+    auto hl = [](const coral_case &c) {const hydro_load *h = nullptr;
+        for(const auto &l : c.m.load_list) if(auto p = dynamic_cast<const hydro_load*>(l.get())) h = p; return h;};
+    coral_case a, d, dy;
+    make(a, 0.0, "");
+    make(d, 0.0, " displaced_excitation");
+    make(dy, 90.0, " displaced_excitation");
+    const double w = 2.0*M_PI/9.0, k = wave_field::wavenumber(w, 50.0, 9.81), dx = 30.0;
+    double e_rest = 0.0, e_along = 0.0, e_across = 0.0, Fmax = 0.0;
+    for(int i=0; i<20; ++i)
+    {
+        const double t = 3.0 + 0.45*i;
+        e_rest = std::max(e_rest, (hl(d)->excitation_force(d.m, t) - hl(a)->excitation_force(t)).norm());
+        Fmax = std::max(Fmax, hl(a)->excitation_force(t).norm());
+    }
+    d.m.bodies[0].x += Vec3(dx, 0.0, 0.0);
+    coral_case dy2;                // across the waves, without: the reference
+    make(dy2, 90.0, "");
+    dy.m.bodies[0].x += Vec3(dx, 0.0, 0.0);
+    for(int i=0; i<20; ++i)
+    {
+        const double t = 3.0 + 0.45*i;
+        e_along = std::max(e_along, (hl(d)->excitation_force(d.m, t) - hl(a)->excitation_force(t - k*dx/w)).norm());
+        e_across = std::max(e_across, (hl(dy)->excitation_force(dy.m, t) - hl(dy2)->excitation_force(t)).norm());
+    }
+    check(Fmax > 0.0 && e_rest < 1e-9*Fmax && e_along < 1e-9*Fmax && e_across < 1e-9*Fmax,
+          fmt("displaced 30 m along the waves: k dx/w = %.2f s later (%.1e); across them (%.1e), at rest (%.1e) the same",
+              k*dx/w, e_along/Fmax, e_across/Fmax, e_rest/Fmax));
+    const point_force *pf = nullptr;
+    for(const auto &l : a.m.load_list) if(auto p = dynamic_cast<const point_force*>(l.get())) pf = p;
+    Vec3 F1, M1, F3, M3, F5, M5;
+    pf->table_at(1.0, F1, M1);
+    pf->table_at(3.0, F3, M3);
+    pf->table_at(5.0, F5, M5);
+    check((F1 - Vec3(100, -50, 20)).norm() < 1e-12 && (M1 - Vec3(1, 2, 3)).norm() < 1e-12 && (F3 - Vec3(400, -50, 20)).norm() < 1e-12
+          && F5.norm() + M5.norm() == 0.0, "force ... file: linear in time, the scale, zero outside the table");
+}
+
 int main()
 {
     test_waves();
     test_retardation();
     test_db_files();
     test_db_phase();
+    test_displaced_excitation();
     test_fluid_excitation();
     test_fluid_excitation_speed();
     test_fluid_drift();
