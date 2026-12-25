@@ -107,6 +107,12 @@ stall_polar::stall_polar(const airfoil &af, double re, const dynamic_stall_setti
     std::vector<double> cl(n);
     for(int i=0; i<n; ++i)
         cl[i] = af.coefficients(a_[i], re).cl;
+    // constant lift (a cylinder): no dynamic stall
+    if(n==0 || *std::max_element(cl.begin(), cl.end()) - *std::min_element(cl.begin(), cl.end()) < 1.0e-6)
+    {
+        off = true;
+        return;
+    }
     // the lift slope: the largest slope between -20 and 20 deg (or C_lalpha of the file)
     double sl = 0.0;
     for(int i=0; i+1<n; ++i)
@@ -181,6 +187,8 @@ double stall_Tu(const stall_input &in)
 stall_state stall_steady(const stall_polar &p, int model, const stall_input &in)
 {
     stall_state s;
+    if(p.off)
+        return s;
     const double Tu = stall_Tu(in);
     s.a34 = in.alpha + Tu*in.omega;
     if(model==1)
@@ -200,6 +208,8 @@ stall_state stall_steady(const stall_polar &p, int model, const stall_input &in)
 airfoil_coef stall_step(const stall_polar &p, int model, const stall_state &s0, const stall_input &in, double dt, stall_state &s)
 {
     s = s0;
+    if(p.off)
+        return p.stat(in.alpha);
     const double Tu = stall_Tu(in);
     const double a34 = in.alpha + Tu*in.omega;
     airfoil_coef c;
