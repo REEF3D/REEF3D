@@ -97,6 +97,21 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
     // Ex,Ey upwinded by the sign of Fx,Fy (zero gradient at zero speed) and used everywhere, also in the kinematic
     // FSBC (Exu = Ex, Eyu = Ey).
+    // With shells on the water (REEF3D::CORAL, fluid_sheet) a step is repeated until the water and the shells agree, so eta after
+    // the step has to be a smooth, falling function of their pressure. At the edge of a shell Fifsf and eta have a kink and the
+    // change of the upwind side at zero speed is a jump of deta/dt (kinematic FSBC): the passes went back and forth over it and
+    // what was left became noise of the pressure. There the two sides (m: from the left, p: from the right) are blended over
+    // speeds of the size of that jump, so that its slope stays below that of the pressure itself (both ~1/dx); where the flow is
+    // smooth the jump and with it the width vanish and the gradients are the upwinded ones.
+    const bool lid = c->lidp!=nullptr;
+    auto blend = [&](double vel, double dx, double w, double Fm, double Fp, double Em, double Ep, double &F, double &E)
+    {
+        const double e = 1.0e-4*sqrt(fabs(p->W22)*dx) + fabs(Fp*Ep - Fm*Em - w*(Ep*Ep - Em*Em));
+        const double s = vel/sqrt(vel*vel + e*e);
+        F = 0.5*((1.0 + s)*Fm + (1.0 - s)*Fp);
+        E = 0.5*((1.0 + s)*Em + (1.0 - s)*Ep);
+    };
+
     std::visit([&](auto &conv, auto &ddx)
     {
         // WENO5: face divided differences once per field and direction, inlined stencils
@@ -109,8 +124,14 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             {
                 const double uvel = (Fifsf(i+1,j) - Fifsf(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
 
-                c->Fx(i,j) = conv.dswenox_dq(*dqF,uvel);
-                c->Ex(i,j) = conv.dswenox_dq(*dqE,uvel);
+                if(lid)
+                    blend(uvel,p->DXP[IP],c->Fz(i,j),conv.dswenox_dq(*dqF,1.0),conv.dswenox_dq(*dqF,-1.0),
+                          conv.dswenox_dq(*dqE,1.0),conv.dswenox_dq(*dqE,-1.0),c->Fx(i,j),c->Ex(i,j));
+                else
+                {
+                    c->Fx(i,j) = conv.dswenox_dq(*dqF,uvel);
+                    c->Ex(i,j) = conv.dswenox_dq(*dqE,uvel);
+                }
                 c->Exu(i,j) = c->Ex(i,j);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
@@ -126,8 +147,14 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                 {
                     const double vvel = (Fifsf(i,j+1) - Fifsf(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
 
-                    c->Fy(i,j) = conv.dswenoy_dq(*dqF,vvel);
-                    c->Ey(i,j) = conv.dswenoy_dq(*dqE,vvel);
+                    if(lid)
+                        blend(vvel,p->DYP[JP],c->Fz(i,j),conv.dswenoy_dq(*dqF,1.0),conv.dswenoy_dq(*dqF,-1.0),
+                              conv.dswenoy_dq(*dqE,1.0),conv.dswenoy_dq(*dqE,-1.0),c->Fy(i,j),c->Ey(i,j));
+                    else
+                    {
+                        c->Fy(i,j) = conv.dswenoy_dq(*dqF,vvel);
+                        c->Ey(i,j) = conv.dswenoy_dq(*dqE,vvel);
+                    }
                     c->Eyu(i,j) = c->Ey(i,j);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
@@ -146,8 +173,14 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             {
                 ivel = (Fifsf(i+1,j) - Fifsf(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
 
-                c->Fx(i,j) = conv.sx(p,Fifsf,ivel);
-                c->Ex(i,j) = conv.sx(p,eta,ivel);
+                if(lid)
+                    blend(ivel,p->DXP[IP],c->Fz(i,j),conv.sx(p,Fifsf,1.0),conv.sx(p,Fifsf,-1.0),
+                          conv.sx(p,eta,1.0),conv.sx(p,eta,-1.0),c->Fx(i,j),c->Ex(i,j));
+                else
+                {
+                    c->Fx(i,j) = conv.sx(p,Fifsf,ivel);
+                    c->Ex(i,j) = conv.sx(p,eta,ivel);
+                }
                 c->Exu(i,j) = c->Ex(i,j);
 
                 c->Exx(i,j) = ddx.sxx(p,eta);
@@ -157,8 +190,14 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                 {
                     jvel = (Fifsf(i,j+1) - Fifsf(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
 
-                    c->Fy(i,j) = conv.sy(p,Fifsf,jvel);
-                    c->Ey(i,j) = conv.sy(p,eta,jvel);
+                    if(lid)
+                        blend(jvel,p->DYP[JP],c->Fz(i,j),conv.sy(p,Fifsf,1.0),conv.sy(p,Fifsf,-1.0),
+                              conv.sy(p,eta,1.0),conv.sy(p,eta,-1.0),c->Fy(i,j),c->Ey(i,j));
+                    else
+                    {
+                        c->Fy(i,j) = conv.sy(p,Fifsf,jvel);
+                        c->Ey(i,j) = conv.sy(p,eta,jvel);
+                    }
                     c->Eyu(i,j) = c->Ey(i,j);
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
