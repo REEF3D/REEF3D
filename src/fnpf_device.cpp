@@ -166,7 +166,6 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
 
     if(p->N60!=3)
     {
-    no(p->j_dir==0,"a 2D grid (the REEFMG device solves 3D grids; N 60 3 runs it)");
     no(p->N10!=1,"a solver other than REEFMG (N 10 1)");
     no(p->N14!=32,"the V-cycle in double precision (N 14)");
     }
