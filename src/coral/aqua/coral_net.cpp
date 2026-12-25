@@ -484,6 +484,7 @@ void net_system::assemble(double t, net_blocks *K, net_blocks *C, net_blocks *M,
         contact_forces(w, K, C);
     }
     node_forces(w, K, C, M, inertia, react);
+    if(!walls_.empty()) wall_forces(C, M, inertia);
 }
 
 void net_system::spread(const model &m, VecX &f) const

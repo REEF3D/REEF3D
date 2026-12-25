@@ -600,6 +600,9 @@ Vec3 net_system::part_force(const model &m, double t, int k) const
     for(size_t r=0; r<rope_.size(); ++r)
         if(rope_[r] >= q.b0 && rope_[r] < q.b1) F += react_[panel_.size() + r];
     for(int i=q.c0; i<q.c1; ++i) F += react_[panel_.size() + rope_.size() + i];
+    for(const wall_t &w : walls_)
+        if(w.part == k)
+            for(const Vec3 &f : w.load.f) F += f;
     return F;
 }
 
@@ -693,6 +696,9 @@ void net_system::channel_values(const model &m, double t, std::vector<double> &c
         for(size_t r=0; r<rope_.size(); ++r)
             if(rope_[r] >= q.b0 && rope_[r] < q.b1) F += R[panel_.size() + r];
         for(int i=q.c0; i<q.c1; ++i) F += R[panel_.size() + rope_.size() + i];
+        for(const wall_t &w : walls_)
+            if(w.part == (int)k)
+                for(const Vec3 &f : w.load.f) F += f;
         for(int i=0; i<3; ++i) c.push_back(F(i));
         if(q.k == kind::net)
         {

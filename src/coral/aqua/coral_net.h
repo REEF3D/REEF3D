@@ -122,6 +122,8 @@ namespace coral
         double Ca = 0.0;             // added mass normal to it: rho Ca per area times this length [m]
         double sag = 0.0;
         double T_break = 0.0;        // strength of the fabric [N/m]
+        double slack = 0.0;          // strain over which slack fabric becomes taut (0: at once)
+        double eta = 0.0;            // viscous membrane force eta dE/dt [N s/m], also in slack fabric
     };
 
     struct contact_props
@@ -190,6 +192,21 @@ namespace coral
         // first sloshing mode of the enclosed water as a mass on a spring (default on)
         void set_bag_sloshing(bool b) {bag_slosh_ = b;}
 
+        // cloth part k is a wall of the resolved water (coral_net_wall.cpp): no drag model, no model of enclosed water; its
+        // load comes from the fluid solver. Returns the index of the wall. Before finish()
+        int set_wall(int part);
+        struct wall_load
+        {
+            std::vector<Vec3> f;                    // per node of the wall [N]
+            std::vector<Mat3> C, M;                 // F = f - C (v - v0) - M a (empty: none)
+            std::vector<Vec3> v;                    // v0
+        };
+        int nwalls() const {return (int)walls_.size();}
+        const std::vector<int> &wall_nodes(int w) const {return walls_[w].node;}
+        const std::vector<std::array<int,3>> &wall_triangles(int w) const {return walls_[w].tri;}   // of wall_nodes, outward normals
+        int wall_part(int w) const {return walls_[w].part;}
+        void set_wall_load(int wall, const wall_load&);
+
         // the masses on the nodes, the coordinates in the model; once after the set-up
         void finish(model&);
 
@@ -251,6 +268,7 @@ namespace coral
         // undisturbed one from the momentum theory; no wake factors. spacing: points on a panel at most this far apart
         void set_two_way(bool on, double spacing);
         bool two_way() const {return two_way_;}
+        bool node_free(int i) const {return node_[i].body == -2;}
         // points and the force on the water there [N], the mean over the steps since the last call
         void take_reaction(const model&, std::vector<Vec3> &x, std::vector<Vec3> &F);
 
@@ -332,6 +350,7 @@ namespace coral
         void bag_forces(const water_t&, const model&, net_blocks *K, net_blocks *C, net_blocks *M) const;
         void contact_forces(const water_t&, net_blocks *K, net_blocks *C) const;
         void node_forces(const water_t&, net_blocks *K, net_blocks *C, net_blocks *M, bool inertia, bool react) const;
+        void wall_forces(net_blocks *C, net_blocks *M, bool inertia) const;
         void find_contacts();
         void start_wakes(double t);
         void first_cd(double t);
@@ -413,6 +432,8 @@ namespace coral
             std::vector<double> w;
         };
         std::vector<bag_t> bags_;
+        struct wall_t {int part = -1; std::vector<int> node; std::vector<std::array<int,3>> tri; wall_load load;};
+        std::vector<wall_t> walls_;
         bool bag_slosh_ = true;
 
         // work arrays of an evaluation

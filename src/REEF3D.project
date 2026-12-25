@@ -2783,6 +2783,7 @@
           <File Name="coral/aqua/coral_net_mesh.cpp"/>
           <File Name="coral/aqua/coral_net_setup.cpp"/>
           <File Name="coral/aqua/coral_net_shield.cpp"/>
+          <File Name="coral/aqua/coral_net_wall.cpp"/>
           <File Name="coral/aqua/coral_screen.cpp"/>
           <File Name="coral/aero/coral_lifting.cpp"/>
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>

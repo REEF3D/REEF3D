@@ -411,7 +411,8 @@ bool timeint::solve(model &m, double t, double h)
         damp = damp || l->damped_newton();
     // the Jacobian belongs to its step size; the many unknowns of shells in step with a fluid whose step changes a little
     // every time: kept within 5 % (Newton then converges with a factor of the same size, or it is built anew)
-    if((damp ? std::fabs(h - jac_h_) > 0.05*h : jac_h_!=h) || changing)
+    // nets and ropes: anew in every step, but not when a coupling repeats the step with other loads (retry)
+    if((damp ? std::fabs(h - jac_h_) > 0.05*h : jac_h_!=h) || (changing && !(warm_ && u_.size()==n + nc)))
         jac_ok_ = false;
     struct newton_scope
     {
@@ -419,7 +420,10 @@ bool timeint::solve(model &m, double t, double h)
         explicit newton_scope(const model &q) : m(q) {for(const auto &l : m.load_list) l->newton_mode(true);}
         ~newton_scope() {for(const auto &l : m.load_list) l->newton_mode(false);}
     } scope(m);
-    for(int attempt=0; attempt<(damp ? 3 : 2); ++attempt)
+    // nets, ropes and fabric in their attempt 2: full Newton with a line search along the increment du to du.r = 0. The
+    // residual is the gradient of a convex energy (they only pull), so that this finds its way between slack and taut
+    // where halving the step for a smaller residual runs in a circle
+    for(int attempt=0; attempt<(damp || changing ? 3 : 2); ++attempt)
     {
         const bool full = set_.full_newton || attempt>=1;
         if(attempt>=1)
@@ -449,6 +453,8 @@ bool timeint::solve(model &m, double t, double h)
         bool conv = false;
         double dprev = 0.0, rprev = 0.0, r0 = 0.0;
         VecX back;                 // u before the last increment (line search)
+        VecX best;                 // the iterate with the smallest increment dbest (attempt 2 of nets and fabric)
+        double dbest = 1.0e300;
         // for the message of a failed step: the increments, the reason and the degree of freedom
         std::vector<double> hist;
         const char *why = nullptr;
@@ -467,7 +473,7 @@ bool timeint::solve(model &m, double t, double h)
             }
             // twines and ropes that go slack and taut in turn: Newton's method runs in a cycle; the increment is halved
             // until the residual (weighted with the masses) falls
-            if(changing)
+            if(changing && !(attempt==2 && !damp))
             {
                 if(it == 0) weights(m, t1);
                 double rn = r.cwiseAbs2().dot(wr_);
@@ -489,6 +495,38 @@ bool timeint::solve(model &m, double t, double h)
             {
                 why = "non-finite increment (singular Jacobian)";
                 break;
+            }
+            if(attempt==2 && !damp)
+            {
+                const double g0 = du.dot(r);
+                VecX r1;
+                double a0 = 0.0, a1 = 1.0, ga = g0, a = 1.0;
+                for(int k=0; k<12; ++k)
+                {
+                    residual(m, t1, h, u + a*du, r1);
+                    const double g = r1.allFinite() ? du.dot(r1) : -g0*1.0e300;
+                    if(std::fabs(g) <= 0.3*std::fabs(g0) || (k == 0 && g*g0 > 0.0)) break;
+                    if(g*g0 > 0.0) {a0 = a; ga = g;}
+                    else a1 = a;
+                    // between the secant and the middle
+                    const double as = g*g0 > 0.0 ? 0.5*(a0 + a1) : a0 + (a1 - a0)*std::clamp(ga/(ga - g), 0.1, 0.5);
+                    a = as;
+                }
+                const double dn = m.increment_norm(du.head(n));
+                u += a*du;
+                ++stats.iterations;
+                hist.push_back(dn);
+                if(converged(m, dn, h) || (it > 0 && stagnated(m, dn, h)))
+                {
+                    conv = true;
+                    break;
+                }
+                if(dn < dbest)
+                {
+                    dbest = dn;
+                    best = u;
+                }
+                continue;
             }
             if(attempt==2)
             {
@@ -535,6 +573,13 @@ bool timeint::solve(model &m, double t, double h)
             }
             dprev = dn;
         }
+        // panels at the border of taut and wrinkled fabric can keep Newton in a small circle: its best iterate, when the
+        // positions change by less than 1e-7 of their size
+        if(!conv && dbest < 1.0e300 && stagnated(m, 0.01*dbest, h))
+        {
+            u = best;
+            conv = true;
+        }
         if(!conv)
         {
             // the thresholds of converged() and stagnated() on the increment of dnu, at the last trial state
@@ -548,7 +593,7 @@ bool timeint::solve(model &m, double t, double h)
             const double dconv = std::min(set_.tol*(1.0 + xmax)/(beta_*h*h*cf), set_.tol*(1.0 + vmax)/(gam_*h*cf));
             const double dstag = 1.0e-9*(1.0 + xmax)/(beta_*h*h*cf);
             char b[256];
-            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", attempt+1, attempt==2 ? "damped" : full ? "full" : "modified",
+            std::snprintf(b, sizeof(b), "    attempt %d (%s Newton): %d iterations, ", attempt+1, attempt==2 ? (damp ? "damped" : "searching") : full ? "full" : "modified",
                           (int)hist.size());
             fail_ += b;
             if(why)
