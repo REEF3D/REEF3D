@@ -69,6 +69,14 @@ namespace nhflow_bodyflux
         return p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->MBX!=nullptr;
     }
     
+    // the columns with the fluxes at the faces of the body in their divergence (rhs)
+    inline bool near(lexer *p, const fdm_nhf *d, int i, int j)
+    {
+        const int *nb = d->FBNEAR;
+        
+        return nb[IJ]==1 || nb[Ip1J]==1 || nb[Im1J]==1 || nb[IJp1]==1 || nb[IJm1]==1;
+    }
+    
     // the level of the hydrostatic terms at the input of the stage (nhflow_momentum_func::reconstruct)
     inline void rc_level(lexer *p, fdm_nhf *d, slice &E)
     {
@@ -162,7 +170,6 @@ namespace nhflow_bodyflux
     {
         int i,j,k;
         const int marge = increment::marge;
-        const int *nb = d->FBNEAR;
         
         auto dx = [&](int qc, int qn, int qf, int di, int dk) 
         {return (1.0 - d->MBX[qf])*(ubx[qf] - 0.5*(U[qc] + U[qn])) + (rc ? d->MBX[qf]*rcx(p,d,i+di,j,k+dk) : 0.0);};
@@ -175,8 +182,7 @@ namespace nhflow_bodyflux
         int n=0;
         LOOP
         {
-            if(p->wet[IJ]==1 && p->deep[IJ]==1 && p->flag7[FIJK]>0 
-               && (nb[IJ]==1 || nb[Ip1J]==1 || nb[Im1J]==1 || nb[IJp1]==1 || nb[IJm1]==1))
+            if(p->wet[IJ]==1 && p->deep[IJ]==1 && p->flag7[FIJK]>0 && near(p,d,i,j))
             {
                 const bool bed = (k==0);
                 const double fac = p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]);

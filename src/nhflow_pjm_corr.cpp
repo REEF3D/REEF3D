@@ -207,6 +207,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     
     pgc->start7P(p,PCORR,gcval_press);
     
+    const bool bf = nhflow_bodyflux::active(p,d);
     const bool ho = nhflow_pjm_ho::active(p,d);
     
     n=0;
@@ -250,9 +251,15 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
                                 + dWdz)/(alpha*p->dt);
         else
         {
+        // beside a body (X 15 11) the difference of the two face velocities (means of two cells) over the width of the
+        // cell, the divergence of the continuity flux there. The central difference is the same on cells of one size
+        // only: in the columns of a hull next to narrower cells (the slits of a lock) the two differed, and the level of
+        // the hull columns, set to that of the water around them, made or lost the difference
+        const bool fv = bf && nhflow_bodyflux::near(p,d,i,j);
+        
         // fourth-order horizontal divergence (nhflow_pjm_ho.h)
-        double dUdx = (U2-U1)/(p->DXP[IP] + p->DXP[IM1]);
-        double dVdy = (V2-V1)/(p->DYP[JP] + p->DYP[JM1]);
+        double dUdx = (U2-U1)/(fv ? 2.0*p->DXN[IP] : p->DXP[IP] + p->DXP[IM1]);
+        double dVdy = (V2-V1)/(fv ? 2.0*p->DYN[JP] : p->DYP[JP] + p->DYP[JM1]);
         
         if(ho)
         {
