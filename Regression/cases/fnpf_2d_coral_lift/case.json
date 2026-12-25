@@ -1,0 +1,11 @@
+{
+ "description": "REEF3D::CORAL lifts through the surface in FNPF 2D: a floating box (surge, heave, pitch, two-way) with a crane; a suction anchor (chamber with a vent) and a perforated box hang from it beside the box and go through the waves there (fluid_kinematics); heave compensation with ramp, delay, stroke and centring, a wire with its own mass; REEF3D_FNPF_6DOF and REEF3D_CORAL compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 200,
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt", "floating.stl"],
+ "tags": ["2d", "fnpf", "6dof", "floating", "coral", "lift"],
+ "covers": ["coral_lifted_object (chamber with a vent, slamming, added mass) on fluid_kinematics of FNPF", "coral_winch compensator (ramp, delay, stroke, centre), wire_mass"],
+ "architect": "Hans Bihs"
+}

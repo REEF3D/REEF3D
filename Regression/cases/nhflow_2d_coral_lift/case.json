@@ -1,0 +1,11 @@
+{
+ "description": "REEF3D::CORAL lifts through the surface in NHFLOW 2D: the box of nhflow_2d_6dof_box held fixed (X 11 0) in the wave tank, behind it a tub with a chamber and drain holes (down and up again) and a perforated box on the wires of a crane on the ground; the water beside the box sampled at their columns (fluid_kinematics); REEF3D_NHFLOW_6DOF and REEF3D_CORAL compared.",
+ "base": "nhflow_2d_6dof_box",
+ "ctrl_set": {"X 11": "0 0 0 0 0 0"},
+ "ctrl_add": ["Z 40 1"],
+ "steps": 300,
+ "files": ["coral.txt"],
+ "tags": ["2d", "nhflow", "6dof", "coral", "lift"],
+ "covers": ["coral_lifted_object (chamber with holes and vent, slamming, added mass) on fluid_kinematics of NHFLOW", "coral_winch hoist"],
+ "architect": "Hans Bihs"
+}
