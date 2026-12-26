@@ -1,0 +1,16 @@
+{
+ "description": "2D dam break of 2 m of water on cells of 2 m x 0.05 m (rivers, floods), single phase, N 40 5: the front runs 9 cells in 4 s. The cells ahead of the front on long cells keep their value in the reinitialisation (reini_RK3::front_mask). Before, the front stood still at x = 63 m and 8 % of the water was lost (validation CFD AMR speed/37).",
+ "np": 1,
+ "steps": 1500,
+ "tags": [
+  "2d",
+  "levelset",
+  "dambreak",
+  "singlephase"
+ ],
+ "covers": [
+  "reini_RK3::front_mask",
+  "F 40 3 on cells longer than high",
+  "F 41 1"
+ ]
+}
