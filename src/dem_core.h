@@ -361,7 +361,7 @@ public:
     double tol = 1.0e-4;
     double theta = 0.5;         // Moreau-Jean midpoint for contact activation
     double beta = 0.2;          // penetration stabilisation
-    double slop = 1.0e-5;       // allowed penetration [m]
+    double slop = 1.0e-5;       // allowed penetration [m], at most 1 % of the smallest bounding radius (initialize)
     double vstab_max = 0.5;     // max stabilisation velocity [m/s]
     double vrest = 1.0e-3;      // restitution threshold velocity
     double warmstart = 1.0;

@@ -64,6 +64,16 @@ void dem_core::initialize()
         B.vold = B.v;
         B.wold = B.w;
     }
+
+    // the allowed penetration follows the smallest moving particle below a bounding radius of 1 mm. The gaps
+    // within it count as contact, and as the tolerance for equal contact points: with 1e-5 m for all
+    // sizes, cubes of 0.1 mm came to rest up to 0.15 of their size above each other, and two of
+    // 0.05 mm on a slope sank into the floor by 0.67 of their size
+    double rmin = 1.0e20;
+    for(const auto &B : bodies)
+    if(!B.fixed)
+    rmin = std::min(rmin,shapes[B.shape].rbound);
+    slop = std::min(slop,1.0e-2*rmin);
 }
 
 double dem_core::kinetic_energy() const
