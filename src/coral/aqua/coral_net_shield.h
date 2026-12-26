@@ -23,8 +23,9 @@ Architect: Hans Bihs
 // it has passed upstream, r = prod (1 - 0.46 cd) (Loland 1991), of its own net and of the other nets of the model that
 // share the shield. The panels upstream are found along the direction of the current through the middle of the panel, on
 // the deformed nets, at the end of each step. The orbital motion of waves is not reduced, but waves raise the mean drag, and with
-// it the share of the current that the nets hold back (net_system::block_current in coral_net_shield.cpp). recovery > 0: the
-// deficit fades with the distance as exp(-s/recovery) (0: it stays, as inside a pen).
+// it the share of the current that the nets hold back (net_system::block_current in coral_net_shield.cpp). Behind the end
+// of a net its wake fades as exp(-s/L), s from that end on: L = 4 times the width of the net across the current, or recovery if
+// that is > 0. Inside a pen it stays.
 
 #ifndef CORAL_NET_SHIELD_H_
 #define CORAL_NET_SHIELD_H_

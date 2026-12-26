@@ -42,6 +42,10 @@ void net_shield::remove(net_system *s)
 
 namespace
 {
+    // The wake of a net fades over this many widths of the net behind it. Four pens of 50 m in a row, 100 m apart, resolved with
+    // NHFLOW (CORAL validation 114): 8 widths fit the loads in a current, 4 those of the second and third pen in waves with current.
+    // Taken is the shorter one: those runs have no turbulence in the inflow, and the loads in the lee err to the safe side.
+    constexpr double fade = 4.0;
     using Vec2 = Eigen::Vector2d;
     double cross(const Vec2 &a, const Vec2 &b) {return a(0)*b(1) - a(1)*b(0);}
     bool inside(const Vec2 &p, const Vec2 &a, const Vec2 &b, const Vec2 &c)
@@ -75,30 +79,44 @@ void net_shield::update(net_system &s, double t) const
     auto flat = [&](const Vec3 &x) {return Vec2(x.dot(e1), x.dot(e2));};
 
     // all panels in the plane across the current, sorted into cells of the size of the largest
-    struct shade {Vec2 q[4]; int np; double s, size, cd, cdc; const net_system *own; int k;};
+    // end, L: where its net ends along the current, and the length over which the wake fades behind that
+    struct shade {Vec2 q[4]; int np; double s, size, cd, cdc, end, L; const net_system *own; int k;};
     std::vector<shade> all;
     double cell = 1.0e-6;
     for(const net_system *n : nets_)
-        for(int k=0; k<(int)n->panel_.size(); ++k)
+        for(const auto &part : n->part_)
         {
-            const auto &p = n->panel_[k];
-            shade h;
-            h.np = p.np;
-            Vec3 c = Vec3::Zero();
-            for(int i=0; i<p.np; ++i)
+            const int first = (int)all.size();
+            double lo = 1.0e300, hi = -lo, end = hi;
+            for(int k=part.p0; k<part.p1; ++k)
             {
-                h.q[i] = flat(n->xc_[p.n[i]]);
-                c += n->xc_[p.n[i]]/p.np;
+                const auto &p = n->panel_[k];
+                shade h;
+                h.np = p.np;
+                Vec3 c = Vec3::Zero();
+                for(int i=0; i<p.np; ++i)
+                {
+                    h.q[i] = flat(n->xc_[p.n[i]]);
+                    c += n->xc_[p.n[i]]/p.np;
+                    lo = std::min(lo, h.q[i](0));
+                    hi = std::max(hi, h.q[i](0));
+                    end = std::max(end, n->xc_[p.n[i]].dot(e));
+                }
+                h.s = c.dot(e);
+                h.size = std::sqrt(p.A0);
+                h.cd = n->panel_cd(k);
+                h.cdc = n->calm_cd(k);
+                h.own = n;
+                h.k = k;
+                for(int i=0; i<p.np; ++i)
+                    for(int d=0; d<2; ++d) cell = std::max(cell, std::fabs(h.q[i](d) - h.q[(i+1)%p.np](d)));
+                all.push_back(h);
             }
-            h.s = c.dot(e);
-            h.size = std::sqrt(p.A0);
-            h.cd = n->panel_cd(k);
-            h.cdc = n->calm_cd(k);
-            h.own = n;
-            h.k = k;
-            for(int i=0; i<p.np; ++i)
-                for(int d=0; d<2; ++d) cell = std::max(cell, std::fabs(h.q[i](d) - h.q[(i+1)%p.np](d)));
-            all.push_back(h);
+            for(int j=first; j<(int)all.size(); ++j)
+            {
+                all[j].end = end;
+                all[j].L = recovery_ > 0.0 ? recovery_ : fade*(hi - lo);
+            }
         }
     auto key = [&](long i, long j) {return ((std::int64_t)i << 32) ^ (std::int64_t)(std::uint32_t)j;};
     std::unordered_map<std::int64_t, std::vector<int>> grid;
@@ -132,8 +150,8 @@ void net_shield::update(net_system &s, double t) const
                         const double ds = sc - h.s;
                         if((h.own == &s && h.k == k) || ds < 0.1*h.size) continue;
                         if(!inside(q, h.q[0], h.q[1], h.q[2]) && !(h.np==4 && inside(q, h.q[0], h.q[2], h.q[3]))) continue;
-                        const double f = wake_factor(h.cd), fc = wake_factor(h.cdc), y = recovery_ > 0.0 ? std::exp(-ds/recovery_) : 1.0;
-                        r *= recovery_ > 0.0 ? 1.0 - (1.0 - f)*y : f;
+                        const double f = wake_factor(h.cd), fc = wake_factor(h.cdc), y = sc > h.end ? std::exp(-(sc - h.end)/std::max(h.L, 1.0e-9)) : 1.0;
+                        r *= y < 1.0 ? 1.0 - (1.0 - f)*y : f;
                         rc *= 1.0 - (1.0 - fc)*y;
                     }
                 sum += r/9.0;

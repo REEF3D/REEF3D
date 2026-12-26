@@ -70,7 +70,7 @@ Architect: Hans Bihs
 //   cloth_type <name> Et <N/m> mass <kg/m^2> [nu] [rho] [beta] [Cd] [Cdt] [Ca <m>] [sag] [break <N/m>]
 //   net <name> type <net type> <shape> [attach <ring> | attach body <b> | attach ground |
 //        attach frame <member prefix> [tol <r>]] [in <system>]
-//        [rigid] [no_wake] [wake_recovery <L>]
+//        [rigid] [no_wake] [wake_recovery <L>]     (L: length over which the wake fades behind the net; default 4 widths of the net)
 //        shape: circular <x y> R <R> [R_bottom <R>] top <z> depth <h> [cone <h> <nr>] n <nc> <nz>   (depth <= 0: open, rising
 //               inwards)
 //             | box <x y> <Lx> <Ly> top <z> depth <h> n <nx> <ny> <nz> [open]
