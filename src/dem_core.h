@@ -375,6 +375,13 @@ public:
     int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
     int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
 
+    // the work of a step on several threads: parfor(n,f) calls f(0) .. f(n-1), in any order and at the same time, and returns when all
+    // are done (empty: one after the other, as in REEF3D, where every rank has its own core). The results do not depend on it.
+    // coloured: the sweeps go over groups of body pairs without a common movable body, so that the pairs of a group can be
+    // solved at the same time; another order of the contacts than without it, the same for any number of threads
+    std::function<void(int,const std::function<void(int)>&)> parfor;
+    bool coloured = false;
+
     // statistics of the last step
     // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
     // mass (added mass coefficient wetrest_ca) and reduced radius of the pair and the fluid at the
@@ -392,9 +399,6 @@ public:
 
     vector<dem_contact> contacts;
     vector<dem_contact> dropped;        // points left out by the manifold reduction (reduce, complete)
-    vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
-    vector<dem_vec> nodey;              // work: nodes in the frame of the other body
-    vector<char> nodeyset;
 
     // helpers for wall/other contact generators
     dem_vec node_world(const dem_body &B, const dem_vec &y) const {return B.x + B.R*y;}
@@ -402,9 +406,20 @@ public:
 private:
     void update_mass(double dt);
     void detect(double margin);
-    void narrow(int a, int b, double margin);
+    struct narrow_work
+    {
+        vector<double> edgephi,nodephi;     // level set along an edge and at the nodes
+        vector<dem_vec> nodey;              // nodes in the frame of the other body
+        vector<char> nodeyset;
+    };
+    narrow_work nwork;
+    void narrow(int a, int b, double margin, vector<dem_contact> &contacts, narrow_work &w);
+    void each(int n, const std::function<void(int)> &f) const;
     void planes_contacts(double margin);
     void reduce();
+    void reduce_pairs(size_t s, size_t send, vector<dem_contact> &out, vector<dem_contact> &left);
+    void colour();
+    vector<vector<vector<int>>> colours;        // per colour the contacts in pieces of some body pairs
     void prepare(double dt);
     void prepare_contact(int c, double dt, bool warm);
     bool complete(double dt);
@@ -420,24 +435,32 @@ private:
     {
         dem_contact &C = contacts[c];
         dem_body &A = bodies[C.a];
-        A.v += A.invm.cwiseProduct(Pw);
-        A.w += A.invI*(C.ra.cross(Pw));
+        if(!A.fixed)
+        {
+            A.v += A.invm.cwiseProduct(Pw);
+            A.w += A.invI*(C.ra.cross(Pw));
+        }
 
         if(C.b>=0)
         {
             dem_body &B = bodies[C.b];
-            B.v -= B.invm.cwiseProduct(Pw);
-            B.w -= B.invI*(C.rb.cross(Pw));
+            if(!B.fixed)
+            {
+                B.v -= B.invm.cwiseProduct(Pw);
+                B.w -= B.invI*(C.rb.cross(Pw));
+            }
         }
     }
     // angular impulse Mw on a, -Mw on b (rolling and twisting friction)
     inline void apply_moment(const dem_contact &C, const dem_vec &Mw)
     {
         dem_body &A = bodies[C.a];
+        if(!A.fixed)
         A.w += A.invI*Mw;
         if(C.b>=0)
         {
             dem_body &B = bodies[C.b];
+            if(!B.fixed)
             B.w -= B.invI*Mw;
         }
     }
@@ -445,6 +468,7 @@ private:
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
+    double sweep_all(const vector<int> &idx, bool reverse, bool full, bool pseudo);
     bool polish(const vector<int> &idx, double vtol);
     double margin_of(double vb) const;
     double pair_margin(int a, int b) const;

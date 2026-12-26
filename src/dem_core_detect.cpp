@@ -110,13 +110,33 @@ void dem_core::detect(double margin)
             break;
         }
 
-        for(size_t k=0; k<np; ++k)
+        // in pieces, whose contacts are put together in the order of the pairs
+        const int piece = parfor ? 64 : std::max(int(np),1), npc = (int(np)+piece-1)/piece;
+        if(npc<=1)
         {
-            int a = pairs[k].first, b = pairs[k].second;
-            double pm = pair_margin(a,b);
-            if(sg[k] < pm)
-            narrow(a,b,pm);
+            for(size_t k=0; k<np; ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                double pm = pair_margin(a,b);
+                if(sg[k] < pm)
+                narrow(a,b,pm,contacts,nwork);
+            }
+            return;
         }
+        vector<vector<dem_contact>> found(npc);
+        each(npc,[&](int q)
+        {
+            narrow_work w;
+            for(size_t k=size_t(q)*piece; k<std::min(np,size_t(q+1)*piece); ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                double pm = pair_margin(a,b);
+                if(sg[k] < pm)
+                narrow(a,b,pm,found[q],w);
+            }
+        });
+        for(auto &f : found)
+        contacts.insert(contacts.end(),f.begin(),f.end());
         return;
     }
 
@@ -143,7 +163,7 @@ void dem_core::detect(double margin)
             if(pairlist)
             pairs.push_back({a,b});
             else
-            narrow(a,b,margin);
+            narrow(a,b,margin,contacts,nwork);
         }
     };
 
@@ -304,8 +324,20 @@ void dem_core::detect(double margin)
     }
 }
 
-void dem_core::narrow(int a, int b, double margin)
+void dem_core::each(int n, const std::function<void(int)> &f) const
 {
+    if(parfor && n>1)
+    parfor(n,f);
+    else
+    for(int i=0; i<n; ++i)
+    f(i);
+}
+
+void dem_core::narrow(int a, int b, double margin, vector<dem_contact> &contacts, narrow_work &w)
+{
+    vector<double> &edgephi = w.edgephi, &nodephi = w.nodephi;
+    vector<dem_vec> &nodey = w.nodey;
+    vector<char> &nodeyset = w.nodeyset;
     const dem_body &A = bodies[a], &B = bodies[b];
     const dem_shape &SA = shapes[A.shape], &SB = shapes[B.shape];
 
@@ -1105,11 +1137,44 @@ void dem_core::reduce()
     vector<dem_contact> out;
     out.reserve(contacts.size());
 
-    size_t s=0;
-    while(s<contacts.size())
+    // in pieces of whole pairs, put together in their order
+    const size_t nc = contacts.size();
+    const size_t piece = parfor ? 512 : nc;
+    vector<size_t> start(1,0);
+    while(start.back()<nc)
+    {
+        size_t e = std::min(nc,start.back()+piece);
+        while(e<nc && lo(contacts[e])==lo(contacts[e-1]) && hi(contacts[e])==hi(contacts[e-1]))
+        ++e;
+        start.push_back(e);
+    }
+    if(start.size()<=2)
+    reduce_pairs(0,nc,out,dropped);
+    else
+    {
+        vector<vector<dem_contact>> part(start.size()-1), left(start.size()-1);
+        each(int(part.size()),[&](int q) {reduce_pairs(start[q],start[q+1],part[q],left[q]);});
+        for(size_t q=0; q<part.size(); ++q)
+        {
+            out.insert(out.end(),part[q].begin(),part[q].end());
+            dropped.insert(dropped.end(),left[q].begin(),left[q].end());
+        }
+    }
+
+    contacts.swap(out);
+}
+
+// the contacts s to send of whole body pairs, reduced, appended to out, the ones left out to left
+void dem_core::reduce_pairs(size_t s, size_t send, vector<dem_contact> &out, vector<dem_contact> &left)
+{
+    auto lo = [](const dem_contact &c) {return c.b>=0 ? std::min(c.a,c.b) : c.a;};
+    auto hi = [](const dem_contact &c) {return c.b>=0 ? std::max(c.a,c.b) : c.b;};
+    auto pn = [](const dem_contact &c) {return (c.b>=0 && c.a>c.b) ? dem_vec(-c.n) : c.n;};
+
+    while(s<send)
     {
         size_t e=s;
-        while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
+        while(e<send && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
         // the same contact point twice: from both sides of a pair (two curved bodies touch in one point,
@@ -1371,10 +1436,8 @@ void dem_core::reduce()
             std::sort(sel.begin(),sel.end());
             for(size_t c : mem)
             if(!std::binary_search(sel.begin(),sel.end(),c))
-            dropped.push_back(contacts[c]);
+            left.push_back(contacts[c]);
         }
         s=e;
     }
-
-    contacts.swap(out);
 }

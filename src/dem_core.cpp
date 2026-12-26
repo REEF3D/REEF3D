@@ -178,12 +178,19 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
     }
 
     prepare(dt);
+    colour();
     solve_checked(dt);
     int its = iterations, pol = polished;
     double pen = maxpen;
+    // (a large bed ends at the iteration limit: the few added points need only some more sweeps from there)
+    const int limit = maxiter;
     for(int round=0; round<4 && complete(dt); ++round)
     {
+        colour();
+        if(!colours.empty())
+        maxiter = std::max(20,limit/5);
         solve_checked(dt);
+        maxiter = limit;
         its += iterations;
         pol += polished;
     }
@@ -818,6 +825,80 @@ double dem_core::sweep_pseudo(const vector<int> &idx, bool reverse)
     return res;
 }
 
+// one sweep over all contacts of idx
+double dem_core::sweep_all(const vector<int> &idx, bool reverse, bool full, bool pseudo)
+{
+    if(colours.empty())
+    return pseudo ? sweep_pseudo(idx,reverse) : sweep(idx,reverse,full);
+
+    double res = 0.0;
+    vector<double> r;
+    const int nc = colours.size();
+    for(int k=0; k<nc; ++k)
+    {
+        const vector<vector<int>> &P = colours[reverse ? nc-1-k : k];
+        r.assign(P.size(),0.0);
+        auto f = [&](int q) {r[q] = pseudo ? sweep_pseudo(P[q],reverse) : sweep(P[q],reverse,full);};
+        each(int(P.size()),f);
+        for(double x : r)
+        res = std::max(res,x);
+    }
+    return res;
+}
+
+// groups of body pairs without a common movable body, each cut into pieces of some 60 contacts
+void dem_core::colour()
+{
+    colours.clear();
+    if(!coloured || contacts.size()<500 || (hk && hk->sync))
+    return;
+
+    vector<int> idx(contacts.size());
+    for(size_t c=0; c<idx.size(); ++c)
+    idx[c] = c;
+
+    const int nmax = 63;
+    vector<uint64_t> used(bodies.size(),0);
+    const size_t nc = idx.size();
+    for(size_t s=0; s<nc; )
+    {
+        const dem_contact &K = contacts[idx[s]];
+        size_t e = s+1;
+        while(e<nc && contacts[idx[e]].a+contacts[idx[e]].b==K.a+K.b
+              && std::min(contacts[idx[e]].a,contacts[idx[e]].b)==std::min(K.a,K.b))
+        ++e;
+        const bool ma = !bodies[K.a].fixed, mb = K.b>=0 && !bodies[K.b].fixed;
+        const uint64_t u = (ma ? used[K.a] : 0) | (mb ? used[K.b] : 0);
+        int c = 0;
+        while(c<nmax && (u>>c & 1))
+        ++c;
+        // (a body with more than 63 neighbours: the last group is one piece)
+        if(c<nmax)
+        {
+            if(ma) used[K.a] |= uint64_t(1)<<c;
+            if(mb) used[K.b] |= uint64_t(1)<<c;
+        }
+        if(int(colours.size())<=c)
+        colours.resize(c+1);
+        if(colours[c].empty() || (c<nmax && colours[c].back().size()>=60))
+        colours[c].emplace_back();
+        for(; s<e; ++s)
+        colours[c].back().push_back(idx[s]);
+    }
+
+    // the contacts in memory in the order of the sweeps
+    vector<dem_contact> ordered;
+    ordered.reserve(contacts.size());
+    for(auto &P : colours)
+    for(auto &q : P)
+    for(int &c : q)
+    {
+        ordered.push_back(contacts[c]);
+        c = int(ordered.size())-1;
+    }
+    contacts.swap(ordered);
+}
+
 void dem_core::solve(double dt)
 {
     iterations = 0;
@@ -897,7 +978,7 @@ void dem_core::solve(double dt)
             // the last two sweeps go over all contacts: a step that ends at the iteration limit must
             // not leave a contact unvisited whose gap the sweeps since its last visit have closed
             bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2 || stopat>=0;
-            double res = sweep(freec,rev,full);
+            double res = sweep_all(freec,rev,full,false);
             iterations = it+1;
             residual = res/vref;
             if(residual<tol && full)
@@ -975,7 +1056,7 @@ void dem_core::solve(double dt)
 
         if(!dist || decoupled)
         {
-            double res = sweep_pseudo(freec,rev);
+            double res = sweep_all(freec,rev,true,true);
             if(res<1.0e-3*vstab_max)
             break;
             continue;
@@ -1205,14 +1286,20 @@ void dem_core::apply_pseudo(int c, double Pn)
     dem_contact &C = contacts[c];
     dem_vec Pw = C.n*Pn;
     dem_body &A = bodies[C.a];
-    A.vp += A.invm.cwiseProduct(Pw);
-    A.wp += A.invI*(C.ra.cross(Pw));
+    if(!A.fixed)
+    {
+        A.vp += A.invm.cwiseProduct(Pw);
+        A.wp += A.invI*(C.ra.cross(Pw));
+    }
 
     if(C.b>=0)
     {
         dem_body &B = bodies[C.b];
-        B.vp -= B.invm.cwiseProduct(Pw);
-        B.wp -= B.invI*(C.rb.cross(Pw));
+        if(!B.fixed)
+        {
+            B.vp -= B.invm.cwiseProduct(Pw);
+            B.wp -= B.invI*(C.rb.cross(Pw));
+        }
     }
 }
 
