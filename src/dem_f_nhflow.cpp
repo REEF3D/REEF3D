@@ -751,6 +751,26 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
 // contacts with the NHFLOW bed and solid level set
 // ---------------------------------------------------------------------------------------------
 
+// lowest point of the bed (it may move, sediment transport), or of a wall plane of dem.txt under the
+// domain that lies lower and carries particles: far below it a particle is lost (outside)
+void dem_f::floor_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    double z = 1.0e30;
+    SLICELOOP4
+    z = std::min(z,double(d->bed(i,j)));
+    z = pgc->globalmin(z);
+
+    for(const auto &P : core.planes)
+    if(P.n(2)>0.1)
+    for(int c=0; c<4; ++c)
+    {
+        double x = c%2==0 ? p->global_xmin : p->global_xmax;
+        double y = c/2==0 ? p->global_ymin : p->global_ymax;
+        z = std::min(z,(P.d - P.n(0)*x - P.n(1)*y)/P.n(2));
+    }
+    zfloor = z;
+}
+
 double dem_f::wallphi_nhflow(lexer *p, fdm_nhf *d, double x, double y, double z)
 {
     // bed as a level set: vertical distance scaled by the slope

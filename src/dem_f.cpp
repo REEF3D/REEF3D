@@ -773,6 +773,7 @@ void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     double starttime = pgc->timer();
 
+    floor_nhflow(p,d,pgc);
     fluid_nhflow(p,d,pgc);
     internal_nhflow(p,d,pgc);
     set_loads(p,pgc);
@@ -1459,13 +1460,7 @@ void dem_f::release(lexer *p, ghostcell *pgc)
         if(!(trelease[B.id]>0.0) || trelease[B.id]>p->simtime+1.0e-9*std::max(p->dt,1.0e-12))
         continue;
 
-        double r = 2.0*core.shapes[B.shape].rbound;
-        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
-        if(solver==6)
-        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
-        if(p->j_dir==1)
-        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
-        if(out)
+        if(outside(p,B))
         continue;
 
         B.active = true;
@@ -1482,6 +1477,45 @@ void dem_f::release(lexer *p, ghostcell *pgc)
     cout<<"DEM: "<<int(count+0.5)<<" particles released at "<<p->simtime<<" s"<<endl;
 }
 
+// two bounding radii out of the domain. NHFLOW: also that far below the floor (floor_nhflow). There is no bed
+// beyond the open end of a flume, and a particle that had just passed it fell without an end: its
+// velocity set the number of DEM steps for all particles (63 after 1.5 s, up to the limit of 1000)
+bool dem_f::outside(lexer *p, const dem_body &B) const
+{
+    double r = 2.0*core.shapes[B.shape].rbound;
+    if(B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r)
+    return true;
+    if(p->j_dir==1 && (B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r))
+    return true;
+    if(solver==6)
+    return B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
+    return B.x(2)<zfloor-r;
+}
+
+// a particle whose state or load is not a finite number: the run stops and names it. Comparisons with NaN
+// are false, so such a particle was in no contact, never left the domain, and its reaction took the
+// NaN to the flow, while the DEM line of the log looked normal
+void dem_f::check_state(lexer *p, ghostcell *pgc, const string &when)
+{
+    int bad = 0;
+    for(const auto &B : core.bodies)
+    {
+        if(B.ghost || !B.active)
+        continue;
+        bool state = B.x.allFinite() && B.q.coeffs().allFinite() && B.v.allFinite() && B.w.allFinite();
+        bool load = B.F.allFinite() && B.T.allFinite() && B.uf.allFinite() && B.af.allFinite()
+                 && std::isfinite(B.K) && std::isfinite(B.Kr) && std::isfinite(B.madd);
+        if(state && load)
+        continue;
+        if(bad==0 && (B.tier==0 || p->mpirank==0))
+        cout<<endl<<"!!! EMERGENCY STOP  --  DEM: the "<<(state ? "fluid force" : "position or velocity")<<" of particle "<<B.id
+            <<" is not a finite number ("<<when<<", t "<<p->simtime<<" s, x "<<B.x.transpose()<<")  !!!"<<endl<<endl;
+        bad = 1;
+    }
+    if(pgc->globalimax(bad)>0)
+    pgc->final(true);
+}
+
 void dem_f::deactivate(lexer *p)
 {
     for(auto &B : core.bodies)
@@ -1489,14 +1523,7 @@ void dem_f::deactivate(lexer *p)
         if(!B.active || B.ghost)
         continue;
 
-        double r = 2.0*core.shapes[B.shape].rbound;
-        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
-        if(solver==6)
-        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
-        if(p->j_dir==1)
-        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
-
-        if(out)
+        if(outside(p,B))
         {
             B.active = false;
             B.v.setZero();
@@ -1692,6 +1719,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     }
 
     release(p,pgc);
+    check_state(p,pgc,"before the DEM step");
 
     nsub = substeps(p,pgc);
     maxiter_used = 0;
@@ -1705,6 +1733,8 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         contact_loads();
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
+
+    check_state(p,pgc,"after the DEM step");
 
     // hydrodynamic force over the step (drag and added mass evaluated with the new velocity)
     for(auto &B : core.bodies)

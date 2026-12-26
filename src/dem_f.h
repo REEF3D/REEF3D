@@ -126,6 +126,10 @@ private:
     void set_loads(lexer*, ghostcell*);
     void sync(lexer*, ghostcell*);
     void deactivate(lexer*);
+    bool outside(lexer*, const dem_body&) const;
+    void check_state(lexer*, ghostcell*, const string&);
+    void floor_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    double zfloor = -1.0e30;    // NHFLOW: lowest point of the bed and of the wall planes of dem.txt that carry
     // release times of dem.txt (by particle id, 0: from the start): a particle with a release time
     // waits inactive at its place and takes part from the first step that starts at or after that time
     void release(lexer*, ghostcell*);
