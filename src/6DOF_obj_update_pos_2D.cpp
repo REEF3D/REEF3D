@@ -62,6 +62,19 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     rbb = false;
     if(wwin && p->geo_curv!=1 && geom.deform==nullptr)
     {
+    // a ship that lies still (moored, X 11 0): its triangles, level set and draft are those of the step before (from the
+    // second step on, reini_2D)
+    if(still && !wfirst && p->wd==wds && R_==Rs && c_==cs)
+    {
+    rbb = true;
+    return;
+    }
+
+    still = p->count>0;
+    Rs = R_;
+    cs = c_;
+    wds = p->wd;
+
     const double psi = 1.0e-8*p->DXM;
     geom.transform_window(R_,c_,p->wd-psi,p->wd+psi,ship_threads(),rbx0,rbx1,rby0,rby1,rlw,rlz);
     rbb = true;

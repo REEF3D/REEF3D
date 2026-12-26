@@ -137,8 +137,8 @@ public:
     // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
     void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
     //  ... at the place the body has now, before the first step (a restart: the windows of the set-up are at its start)
-    void window_here(lexer *p) {rbb = false; ship_window(p);}
-    //  ... with the semi-implicit step (the threads of the ship, ship_threads)
+    void window_here(lexer *p) {rbb = false; still = false; ship_window(p);}
+    //  ... with the device idle meanwhile (the threads of the ship, ship_threads)
     void window_si(bool si) {wsi = si;}
     void window(int &i0, int &i1, int &j0, int &j1) const {i0 = wi0; i1 = wi1; j0 = wj0; j1 = wj1;}
     //  ... the cells the pressure of the hull can reach, at its place and the one of the step before: the window without the
@@ -171,6 +171,10 @@ protected:
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
     int wh[8] = {0,0,0,0,0,0,0,0};      // window_hull: now, the step before
+    bool still = false;                 // the pose of the last update_trimesh_2D
+    Eigen::Matrix3d Rs;
+    Eigen::Vector3d cs;
+    double wds = 0.0;
     std::vector<sflow_hull_box> boxes;
     std::ofstream printsquat;
     bool squat_ini = false;

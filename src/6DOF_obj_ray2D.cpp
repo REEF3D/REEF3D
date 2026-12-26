@@ -444,7 +444,7 @@ void sixdof_obj_2D::ray_pass(const std::function<void(int,int)> &f)
 
 //  the threads of the ship of the window (the transformation of the triangles, ray_cast_2D_z_window):
 //  REEF3D_SFLOW_SHIP_THREADS; default with the semi-implicit step the cores, at most 4 (more were slower on the M3 Max),
-//  with the explicit step one (the ship runs while the device runs the whole step; with more threads the M3 Max ran
+//  so too with the explicit step where the ship moves after its stages (X 402 2/3, A 218 1), otherwise one (the ship runs while the device runs the whole step; with more threads the M3 Max ran
 //  the ship and the step slower)
 int sixdof_obj_2D::ship_threads() const
 {

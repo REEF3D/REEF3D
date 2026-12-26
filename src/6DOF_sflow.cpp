@@ -133,7 +133,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
 {
     if(win)
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->window_si(mid);
+    fb_obj[nb]->window_si(mid || rigid_on || p->A218==1);
 
     // the semi-implicit step: the pressure of the start of the step, before the body moves to its end
     if(finalize==1 && mid)
