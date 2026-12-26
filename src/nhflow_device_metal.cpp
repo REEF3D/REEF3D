@@ -63,6 +63,7 @@ namespace
 #define NHF_INL inline
 #define NHF_RED 8
 #define NHF_TP constant nhf_par &
+#define NHF_GATED(P,F) ((P).gate>0 && ((F)[(P).gate]!=0 || (F)[(P).gate+1]!=0))
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}

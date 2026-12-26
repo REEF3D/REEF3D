@@ -183,6 +183,7 @@ struct nhf_par
 
 //  a launch queued behind an eta solve before the host knows whether the solve is the last one of its step: gate is the place
 //  in F of the counts of the wet pattern (the columns that changed, the dry ones not settled), nhflow_device_mb::gsolve
+//  (a preprocessor line does not get into nhf_kernel_source: nhf_metal_prelude has the same macro)
 #define NHF_GATED(P,F) ((P).gate>0 && ((F)[(P).gate]!=0 || (F)[(P).gate+1]!=0))
 
 NHF_INL int nhf_c(const nhf_par P, int i, int j, int k)
