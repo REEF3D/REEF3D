@@ -573,13 +573,16 @@ Architect: Hans Bihs
 //        time unless exact_kinematics; drag_only: the drag of the members and ends only, beside a potential-flow
 //        model as HydroDyn's PropPot members; coral/hydro/coral_strip_hydro.h)
 //   morison <name> member <m> [D <D>] [Cd <c>] [Ca <c>] [Cm <c>] [n <strips per element>] [current <u v w>]
-//        [no_buoyancy] [wall_pressure [Cp_end <c>]] [seabed <z>] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
+//        [no_buoyancy] [wall_pressure [Cp_end <c>] | end_pressure [Cp_end <c>]] [wet_to_swl] [seabed <z>] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
 //        (distributed on a frame or superelement member, buoyancy of the submerged strips, rho g A per length upwards;
 //        wall_pressure: the buoyancy as the pressure on the wall and on the member's end faces in the water, the same
 //        resultant but the wall's axial force (a closed brace compressed by the pressure on its ends, a pile in the
 //        soil without buoyancy), as HydroDyn, with the waves' dynamic pressure on the end faces times Cp_end (1,
-//        HydroDyn's AxCp); no load below the seabed, at z = -depth of CORAL's waves or at
-//        seabed <z> (with REEF3D's waves, in still water); D defaults to the section's; flooded: the inner water
+//        HydroDyn's AxCp); end_pressure: Archimedes' buoyancy and only the waves' dynamic pressure on the end faces
+//        (times Cp_end; HydroDyn's joint loads with AxCp, which wall_pressure has too); the faces are the member's ends in
+//        the water at the set-up; wet_to_swl: the strips wet up to z = 0, not to the elevation (HydroDyn's WaveStMod 0,
+//        no stretching: no load above the still water level, the buoyancy to it); no load below the seabed,
+//        at z = -depth of CORAL's waves or at seabed <z> (with REEF3D's waves, in still water); D defaults to the section's; flooded: the inner water
 //        below z = 0 (and above the seabed) as node mass, frame members only; with wall_pressure a flooded member
 //        is open to the sea, its end faces annuli and its inner water weightless on it (it stands on the pressure
 //        under it, in a pile on the soil plug); model: the
