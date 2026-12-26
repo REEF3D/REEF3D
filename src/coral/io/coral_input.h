@@ -137,9 +137,9 @@ Architect: Hans Bihs
 //   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] | box ...> [scale <s>] [rotz <deg>]
 //          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
-//          [free_surface <prefix>] [save <file>] [vtk <file>]
-//        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water, fixed
-//        sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
+//          [depth <h>] [tank <W>] [free_surface <prefix>] [save <file>] [vtk <file>]
+//        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water or over a flat
+//        bed (depth <h>), between the walls of a tank (tank <W>: y = +-W/2, method dawson), fixed sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
 //        thin-ship integral and Dawson's double-body linearised Rankine panel method (coral/panel/coral_panel_resistance.h).
 //        The mesh is the wetted hull below z = 0, symmetric about y = 0; length: the reference length of Fr (default the
 //        waterline length). fs_*: Dawson's free-surface grid (in L: 0.75 ahead, 1.5 behind, 0.6 wide; 24 panels per
@@ -172,7 +172,7 @@ Architect: Hans Bihs
 //        waterline <file>: the relative wave elevation at the waterline edges per unit wave amplitude (the whole one and
 //        the incident wave's alone, less the vertical motion), a block per frequency; with the near field, one heading.
 //        depth <h> (rankine): the water depth, for the whole calculation and the database (its depth <h>; use it with 'waves depth <h>');
-//        without it deep water, whatever 'waves depth' says. The speed below (g h)^(1/2); not with steady_wave (panel/README.md).
+//        without it deep water, whatever 'waves depth' says. The speed below (g h)^(1/2) (panel/README.md).
 //        near_body: the near-field added resistance (Raw_near) in the ship's axes, without the second derivatives of phi and of
 //        the steady flow on the hull (one ship, the double body without fades; panel/README.md).
 //        frequency_threads <n>: so many frequencies solved at once (default 1), the memory of n frequencies together.

@@ -19,8 +19,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
-// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water; sinkage and trim fixed, or
-// those of the running position: running_trim).
+// REEF3D::CORAL panel solver: the steady wave resistance, sinkage and trim of a ship in calm water (sinkage and trim fixed, or
+// those of the running position: running_trim), in deep water or over a flat sea bed (depth), in open water or between the walls
+// of a towing tank (tank).
 //
 // The ship advances at U along +x (bow at the largest x); in the ship's frame the flow is -U e_x. The hull mesh is the
 // wetted surface below z = 0 (panel_mesh, normals into the fluid), symmetric about y = 0. k0 = g/U^2, Fr = U/(g L)^(1/2).
@@ -56,6 +57,12 @@ Architect: Hans Bihs
 //   with its freeboard; the hull is rotated about y through the origin and raised (panel_mesh::below_water), and the
 //   residual (Fz + rho g V - m g, My - rho g V x_B + m g x_G) with V, x_B, Aw, Sx, Ixx of the hull as it floats there is
 //   driven to zero by the same matrix (Newton with the hydrostatic stiffness; each step one Dawson solution).
+//   Sea bed and walls (dphi/dn = 0): the images of the sources in them (coral_panel_images.h). The condition on z = 0 is the
+//   same; the double-body flow is that between the bed, the walls and their images, faster beside and below the hull, which
+//   is what sinks a ship in shallow and narrow water. Speeds below (g h)^(1/2) only. Between walls the free-surface grid ends
+//   at them. Michell's integral over a bed (Sretenskii 1937), k from the wave of the elementary direction,
+//     R = 2 rho g/pi int_k1^inf |P|^2 k/(k^2 - k0 k tanh k h)^(1/2) dk,  P = int int f_x cosh k(z + h)/cosh k h exp(i m x) dx dz,
+//   m^2 = k0 k tanh k h, k1 = k0 tanh k1 h the transverse wave; deep water: k = k0 l^2. Not between walls.
 //   The linear systems (solver): 0 the dense LU of the hull and free-surface sources; 1 iterative: the velocity of the
 //   unit sources as hierarchical matrices (coral_panel_hmatrix.h; hull at hull once, free surface at hull and all
 //   sources at the free-surface points per speed), the upwind difference as a sparse factor, GMRES with the sparse LU
@@ -80,6 +87,8 @@ namespace coral
         double rho = 1025.0;
         double g = 9.81;
         double L = 0.0;                    // reference length (<= 0: the waterline length of the mesh)
+        double depth = 0.0;                // a flat sea bed at z = -depth (<= 0: deep water); U below (g depth)^(1/2)
+        double tank = 0.0;                 // the walls of a tank at y = +-tank/2 (<= 0: none); then fs_width is not used, michell must be off
         std::vector<double> U;             // speeds [m/s]
         bool michell = true;
         bool dawson = true;

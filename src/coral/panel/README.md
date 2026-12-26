@@ -15,6 +15,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
 | `coral_panel_forward` | `panel_solver::seakeeping`: a ship advancing in regular waves, radiation and diffraction at the encounter frequency with the m-terms of the uniform stream, motions, Maruo's added resistance with the forward-speed Kochin function |
 | `coral_panel_rankine` | `rankine_seakeeping`: a ship advancing in regular waves by a Rankine panel method (hull and free-surface sources, double-body or uniform-stream linearisation, Dawson's grid and upwind difference), motions, Maruo's added resistance with the Kochin function by Green's identity, the near-field added resistance by pressure integration |
+| `coral_panel_images` | a Rankine source panel with its images in y = 0, z = 0, a flat sea bed and the two walls of a tank (`panel_images`): the steady flow and the seakeeping |
 | `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
 | `coral_panel_modes` | generalized modes (`flex_mode`): beam shapes (stations along x with the translation and rotation of the section) from a linear analysis' `mode_shapes.dat`, of a uniform free-free beam, or given; the displacement of a hull point and its gradient |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
@@ -219,7 +220,7 @@ difference 4 % of its largest value; 16 % when the lid was left out).
 resistance <name> panel <mesh | wigley <L> <B> <T> <nx> <nz> | box ... | sphere <R> <n> <m>> [scale <s>] [rotz <deg>] [at <x y z>]
            (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>]
-           [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]]
+           [running_trim [iterations <n>] [tolerance <t>] [mass <m>] [cog <x y z>]] [depth <h>] [tank <W>]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
            [gmres_maxit <n>]
            [free_surface <prefix>] [hull_pressure <prefix>] [save <file>] [vtk <file>]
@@ -325,8 +326,45 @@ resistance of the Wigley hull differs from the dense LU by 1.3e-6, with 1e-8 / 1
   24.9 s against 3.0 s. The gain grows with N: 2.6 times faster and 2.8 times less memory at N = 8780, 4.4 - 5.2 times
   and 4.6 times at N = 19000 - 20000.
 
-Not yet: transom sterns (the free-surface grid assumes a waterline closing at bow and stern), finite depth, the
-wave-cut analysis.
+### Shallow water and tank walls (`depth <h>`, `tank <W>`; coral 235)
+
+`resistance ... depth <h>` puts a flat sea bed at z = -h, `tank <W>` the walls of a towing tank at y = +-W/2: every source of the hull and
+of the free surface with its images (`coral_panel_images`; rows without end, the ones far away as line sources), so no flow through them. Sinkage,
+trim and `running_trim` (squat) follow from the pressure as before. Michell's integral becomes Sretenskii's,
+R = 2 rho g/pi int |P|^2 k/sqrt(k^2 - k0 k tanh kh) dk; not between walls (`tank` needs `method dawson`). With `tank` the free-surface grid ends at
+the walls (no `fs_width`). `seakeeping ... steady_wave` and `steady_surface` take their Dawson flow over the same bed. Without the two words
+nothing changes (deep-water files byte for byte). The speed must be below (g h)^(1/2). Take `fs_points 3`, see the DTC below.
+
+- Images: no flow through bed and walls to 4e-15 of the source's, the flux out of a length of the duct is the sources' (unit test).
+  100 m deep = deep water to 1.4e-7, walls 200 m apart = open water on the same grid to 1.2e-5, dense = iterative to 1e-9.
+- Sinkage [mm] of Wigley hulls (L 3 m, B 0.3 m) against Tuck's (1966) slender-ship theory for shallow water:
+
+  | draught, depth | U [m/s] (Fn_h) | Dawson | Tuck | deep water |
+  |---|---|---|---|---|
+  | 0.1, 0.15 m | 0.8 (0.66), 1.0 (0.82) | 3.84, 7.37 | 3.68, 7.64 | 0.81, - |
+  | 0.1, 0.3 m | 0.8 (0.47), 1.0 (0.58) | 1.81, 2.93 | 1.57, 2.66 | |
+  | 0.1875, 0.5 m | 1.2 (0.54), 1.6 (0.72), 1.8 (0.81), 2.0 (0.90) | 4.84, 10.3, 14.2, 24.0 | 4.17, 9.01, 13.5, 22.7 | 3.03, 6.05, -, 9.90 |
+  | the same, 6 m wide tank | 1.2, 1.6, 2.0 | 5.40, 11.6, 53.9 | 4.68, 10.6, 31.9 | |
+
+  (at 2.0 m/s in the tank the blockage is near critical, linear theory does not hold there)
+- Wave resistance of a thin hull (B 0.06 m), Dawson with the waterline term over Michell / Sretenskii, free-surface panels 0.025 -> 0.008 L: in 0.5 m
+  1.48 -> 1.21, 0.95 -> 1.04, 1.11 -> 1.05, 0.73 -> 0.83 at 1.4, 1.6, 1.8, 2.0 m/s; deep 1.58 -> 1.27, 0.83 -> 0.99, 1.44 -> 1.23, 0.92 -> 1.04.
+- DTC container ship 1:89.11 in a 7 m wide tank (Gourlay et al. 2019, 5th MASHCON; fnpf-coral validation/38_finite_depth/squat), `running_trim`,
+  100 stations, `fs_points 3`; sinkage at midship [mm, down], trim [mm/m, bow up]:
+
+  | U, h/T | measured | walls and bed | bed only |
+  |---|---|---|---|
+  | 0.327 m/s, 2.0 | 0.73, -0.04 | 0.75, -0.11 | 0.65, -0.10 |
+  | 0.327 m/s, 1.2 | 1.47, -0.03 | 1.41, -0.17 | 1.20, -0.16 |
+  | 0.872 m/s, 2.0 (mean in the waves of test CW3) | 7.05, -0.60 | 6.25, -1.06 | 5.26, -1.02 |
+
+  The walls (blockage 4 and 7 %) make 15 - 19 % of the sinkage. The bow goes down too much by 0.07 - 0.46 mm/m: the pressure recovers fully at the
+  stern of a potential flow, in the experiment not (likely, not checked). Third row: the experiment has the mean second-order force of the waves too.
+  At 0.327 m/s the transverse wave is 0.07 m long on a 4 m ship: 1 and 2 panels per wave give the same sinkage to 1 %, the double-body flow does it.
+  With the default `fs_points 4` the 0.872 m/s case does not converge (trim -0.04, 0.80, 1.39 mm/m on 8, 12, 16 panels per wave);
+  with 3 points it does (sinkage 5.96, 5.99, 5.99, 6.02 mm, trim -0.82, -0.89, -0.91, -0.92 on 8 - 24, fixed position).
+
+Not yet: transom sterns (the free-surface grid assumes a waterline closing at bow and stern), the wave-cut analysis.
 
 ## Forward speed in waves: motions and added resistance
 
@@ -1360,9 +1398,9 @@ near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. (The text
 high: it had one of its parts, column 27 of the save file, for the near field, column 25.)
 
 Limits: one hull and one wave length compared for the motions in shallow water. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
-earlier (nothing checked above Fn_h 0.69). Refused with `steady_wave` and `steady_surface`, whose steady wave is of deep water;
-sinkage and trim (squat) are not included: give the hull at its running position. `resistance` (Dawson, Michell) and
-`method encounter` remain deep water. A warning where the hull's bottom panels are longer than twice the gap to the bed.
+earlier (nothing checked above Fn_h 0.69). `steady_wave` and `steady_surface` have the same bed (coral 235; 50 m = deep water to 2e-4).
+Sinkage and trim (squat) are not included: give the hull at its running position (`resistance ... depth <h> running_trim`).
+`method encounter` remains deep water. A warning where the hull's bottom panels are longer than twice the gap to the bed.
 
 ### The near field with roll and yaw free (2026-12-24; coral 227)
 

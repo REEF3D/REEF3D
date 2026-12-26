@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_images.h"
 #include"coral/panel/coral_panel_hmatrix.h"
 #include<Eigen/Sparse>
 #include<algorithm>
@@ -113,24 +114,11 @@ namespace
         return s/att;
     }
 
-    // the gradient of int dS/r of panel q at x with its image about y = 0 (and about z = 0 with zimage): the image's field
-    // at x is the panel's at the mirrored point with the mirrored component of the gradient turned
-    Vec3 grad_images(const panel &q, const Vec3 &x, bool self, bool zimage)
+    // the gradient of int dS/r of panel q at x with its images about y = 0, about z = 0 (zimage), in the sea bed and in the walls
+    Vec3 grad_images(const resistance_options &o, const panel &q, const Vec3 &x, bool self, bool zimage)
     {
         double s;
-        Vec3 g, tot;
-        rankine_panel(q, x, self, s, g);
-        tot = g;
-        rankine_panel(q, Vec3(x(0), -x(1), x(2)), false, s, g);
-        tot += Vec3(g(0), -g(1), g(2));
-        if(zimage)
-        {
-            rankine_panel(q, Vec3(x(0), x(1), -x(2)), false, s, g);
-            tot += Vec3(g(0), g(1), -g(2));
-            rankine_panel(q, Vec3(x(0), -x(1), -x(2)), false, s, g);
-            tot += Vec3(g(0), -g(1), -g(2));
-        }
-        return tot;
+        return panel_images(q, x, self, 1, zimage ? 1 : 0, s, o.depth, o.tank);
     }
 
     // weights of the derivative at t[0] from the values at t[0 .. n-1] (Lagrange polynomial)
@@ -247,6 +235,55 @@ hull_waterline waterline(const panel_mesh &m)
     return w;
 }
 
+// the same over a sea bed (Sretenskii): k = k1 cosh^2 t, m from the dispersion relation
+static double michell_depth(const panel_mesh &m, double U, double Lx, const resistance_options &o)
+{
+    const double k0 = o.g/(U*U), h = o.depth;
+    if(!(k0*h > 1.0)) throw std::runtime_error("resistance: depth: the speed must be below (g depth)^(1/2) = " + std::to_string(std::sqrt(o.g*h)) + " m/s");
+    // the transverse wave k1 = k0 tanh k1 h (from above: the function is convex there)
+    double k1 = k0;
+    for(int it=0; it<200; ++it)
+    {
+        const double T = std::tanh(k1*h), d = (k1 - k0*T)/(1.0 - k0*h*(1.0 - T*T));
+        k1 -= d;
+        if(std::fabs(d) < 1.0e-14*k0) break;
+    }
+    // up to the factor -1/2: sum n_x int cosh k(z + h)/cosh k h exp(i m x) dS
+    auto P2 = [&](double k)
+    {
+        const double mx = std::sqrt(k0*k*std::tanh(k*h)), e = std::exp(-2.0*k*h);
+        const Vec3c a(cplx(0.0, mx), 0.0, k), b(cplx(0.0, mx), 0.0, -k);
+        cplx s = 0.0;
+        for(const panel &q : m.p)
+        {
+            if(q.lid || q.n(0) == 0.0) continue;
+            s += q.n(0)*panel_exp(q, a);
+            // exp(-k z - 2 k h) = exp(-k (z + 2 h)): the factor taken in while the exponent is still small
+            if(2.0*k*h < 60.0) s += q.n(0)*e*panel_exp(q, b);
+        }
+        return std::norm(0.5*s/(1.0 + e));
+    };
+    static const double gx[8] = {-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+                                  0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
+    static const double gw[8] = {0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+                                 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
+    const double tmax = std::acosh(std::max(o.lambda_max*std::sqrt(k0/k1), 1.0 + 1.0e-9));
+    // as in deep water: pieces of at most 0.1 in t and a quarter of the period in the wave number along x
+    const double dl = std::min(0.5, 0.25*2.0*M_PI/(std::sqrt(k0*k1)*Lx));
+    double sum = 0.0;
+    for(double ta = 0.0; ta < tmax; )
+    {
+        const double dt = std::min({0.1, dl/std::sinh(std::min(ta + 0.1, tmax)), tmax - ta});
+        for(int i=0; i<8; ++i)
+        {
+            const double t = ta + 0.5*dt*(gx[i] + 1.0), ch = std::cosh(t), k = k1*ch*ch;
+            sum += 0.5*dt*gw[i]*P2(k)*k/std::sqrt(k*(k - k0*std::tanh(k*h)))*2.0*k1*ch*std::sinh(t);
+        }
+        ta += dt;
+    }
+    return 2.0*o.rho*o.g/M_PI*sum;
+}
+
 double michell_resistance(const panel_mesh &m, double U, const resistance_options &o)
 {
     const double k0 = o.g/(U*U);
@@ -258,6 +295,8 @@ double michell_resistance(const panel_mesh &m, double U, const resistance_option
             xmax = std::max(xmax, q.v[k](0));
         }
     const double Lx = std::max(xmax - xmin, 1.0e-12);
+    if(o.tank > 0.0) throw std::runtime_error("resistance (Michell): not between the walls of a tank");
+    if(o.depth > 0.0) return michell_depth(m, U, Lx, o);
     // P(l) up to the factor -1/2: sum n_x int exp(a . x) dS
     auto P = [&](double l)
     {
@@ -306,6 +345,18 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
     nH = (int)hull.size();
     if(nH == 0 || nneg != nH)
         throw std::runtime_error("resistance (Dawson): the hull must be symmetric about y = 0 (both sides meshed)");
+    if(o.depth > 0.0 || o.tank > 0.0)
+    {
+        double zb = 0.0, yb = 0.0, sb = 0.0;
+        for(const panel &q : hull) for(int k=0; k<q.nv; ++k) {zb = std::min(zb, q.v[k](2)); yb = std::max(yb, q.v[k](1));}
+        for(const panel &q : hull) if(q.c(2) < 0.9*zb) sb = std::max(sb, q.size);
+        if(o.depth > 0.0 && !(zb > -o.depth))
+            throw std::runtime_error("resistance (Dawson): the hull touches the sea bed (depth " + std::to_string(o.depth) + " m, draught " + std::to_string(-zb) + " m)");
+        if(o.tank > 0.0 && !(yb < 0.5*o.tank)) throw std::runtime_error("resistance (Dawson): the hull is wider than the tank");
+        if(o.verbose && o.depth > 0.0 && sb > 2.0*(o.depth + zb))
+            std::printf("resistance (Dawson): note: panels of the hull's bottom (%.3g m) are larger than twice the water under the keel "
+                        "(%.3g m): a finer hull mesh\n", sb, o.depth + zb);
+    }
     const double f = -1.0/(4.0*M_PI);
     db_v.resize(nH);
     if(o.solver == 1)
@@ -318,7 +369,7 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
         for(int i=0; i<nH; ++i) {c[i] = hull[i].c; sz[i] = hull[i].size;}
         hh = std::make_shared<hmatrix>(c, c, sz, 3, [&](int i, int j, double *k)
         {
-            const Vec3 g = f*grad_images(hull[j], hull[i].c, i == j, true);
+            const Vec3 g = f*grad_images(o, hull[j], hull[i].c, i == j, true);
             k[0] = g(0); k[1] = g(1); k[2] = g(2);
         }, hm_options(o));
         std::vector<Eigen::Triplet<double>> mt;
@@ -351,7 +402,7 @@ dawson_solver::dawson_solver(const panel_mesh &m, const resistance_options &opt)
     for(int i=0; i<nH; ++i)
         for(int j=0; j<nH; ++j)
         {
-            const Vec3 g = f*grad_images(hull[j], hull[i].c, i == j, true);
+            const Vec3 g = f*grad_images(o, hull[j], hull[i].c, i == j, true);
             Hx(i, j) = g(0); Hy(i, j) = g(1); Hz(i, j) = g(2);
         }
     // the double-body flow per U = 1: dphi_db/dn = n_x
@@ -388,7 +439,7 @@ Vec3 dawson_solver::db_at(const Vec3 &x) const
 {
     const double f = -1.0/(4.0*M_PI);
     Vec3 v(-1.0, 0.0, 0.0);
-    for(int j=0; j<nH; ++j) v += f*sdb(j)*grad_images(hull[j], x, false, true);
+    for(int j=0; j<nH; ++j) v += f*sdb(j)*grad_images(o, hull[j], x, false, true);
     return v;
 }
 
@@ -397,8 +448,8 @@ Vec3 dawson_solver::nl_at(const Vec3 &x, int self) const
     const double f = -1.0/(4.0*M_PI);
     Vec3 v(-nl_U, 0.0, 0.0);
     const int nh = (int)nl_hull.size();
-    for(int j=0; j<nh; ++j) v += f*nl_sig(j)*grad_images(nl_hull[j], x, j == self, false);
-    for(size_t j=0; j<nl_src.size(); ++j) v += f*nl_sig(nh + j)*grad_images(nl_src[j], x, false, false);
+    for(int j=0; j<nh; ++j) v += f*nl_sig(j)*grad_images(o, nl_hull[j], x, j == self, false);
+    for(size_t j=0; j<nl_src.size(); ++j) v += f*nl_sig(nh + j)*grad_images(o, nl_src[j], x, false, false);
     return v;
 }
 
@@ -408,8 +459,8 @@ Vec3 dawson_solver::wave_velocity(const Vec3 &x) const
     if(sol_w.size() != nH + (int)fsp.size()) throw std::runtime_error("resistance (Dawson): the steady wave before a solution");
     const double f = -1.0/(4.0*M_PI);
     Vec3 v = Vec3::Zero();
-    for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(hull[j], x, false, true);
-    for(size_t j=0; j<fsp.size(); ++j) v += f*sol_w(nH + j)*grad_images(fsp[j], x, false, false);
+    for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(o, hull[j], x, false, true);
+    for(size_t j=0; j<fsp.size(); ++j) v += f*sol_w(nH + j)*grad_images(o, fsp[j], x, false, false);
     return v;
 }
 
@@ -669,8 +720,8 @@ void dawson_solver::wave_field()
     {
         const Vec3 &c = fsp[k].c;
         Vec3 v = Vec3::Zero();
-        for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(hull[j], c, false, true);
-        for(int j=0; j<nF; ++j) v += f*sol_w(nH + j)*grad_images(fsp[j], c, j == k, false);
+        for(int j=0; j<nH; ++j) v += f*sol_w(j)*grad_images(o, hull[j], c, false, true);
+        for(int j=0; j<nF; ++j) v += f*sol_w(nH + j)*grad_images(o, fsp[j], c, j == k, false);
         fs_wv3[k] = v;
         v(2) = 0.0;
         fs_wv[k] = v;
@@ -1150,7 +1201,7 @@ void dawson_solver::solve_nonlinear(double U, resistance_result &r)
         for(int i=0; i<nh; ++i)
         {
             const Vec3 &n = hc[i].n;
-            for(int j=0; j<Nc; ++j) A(i, j) = f*n.dot(grad_images(j < nh ? hc[j] : src[j - nh], hc[i].c, i == j, false));
+            for(int j=0; j<Nc; ++j) A(i, j) = f*n.dot(grad_images(o, j < nh ? hc[j] : src[j - nh], hc[i].c, i == j, false));
             b(i) = U*n(0);
         }
 #pragma omp parallel for schedule(dynamic, 8)
@@ -1159,7 +1210,7 @@ void dawson_solver::solve_nonlinear(double U, resistance_result &r)
             const Vec3 c = (S[k]/(2.0*P[k]) + a[k])*W[k];
             for(int j=0; j<Nc; ++j)
             {
-                const Vec3 v = f*grad_images(j < nh ? hc[j] : src[j - nh], X[k], false, false);
+                const Vec3 v = f*grad_images(o, j < nh ? hc[j] : src[j - nh], X[k], false, false);
                 Tm(k, j) = W[k].dot(v);
                 A(nh + k, j) = c.dot(v) + g*v(2);
             }
@@ -1298,13 +1349,15 @@ void dawson_solver::solve(double U, resistance_result &r)
 {
     const auto t0 = std::chrono::steady_clock::now();
     const double g = o.g, L = r.L;
-    const double lam0 = 2.0*M_PI*U*U/g;
+    if(o.depth > 0.0 && !(U*U < g*o.depth))
+        throw std::runtime_error("resistance (Dawson): depth: the speed must be below (g depth)^(1/2) = " + std::to_string(std::sqrt(g*o.depth)) + " m/s");
+    const double lam0 = 2.0*M_PI*U*U/g;                      // (over a bed the transverse wave is longer)
     const int np = std::min(8, std::max(2, o.fs_points));   // points of the upwind difference along the grid lines
     double dx = std::min(lam0/o.fs_per_wave, o.fs_dx_max*L);
     const double x0 = wl.xb + o.fs_up*L, x1 = wl.xs - o.fs_down*L;
     const int nx = std::max(4, (int)std::ceil((x0 - x1)/dx));
     dx = (x0 - x1)/nx;
-    const double W = o.fs_width*L;
+    const double W = o.tank > 0.0 ? 0.5*o.tank : o.fs_width*L;
     const double q = std::max(o.fs_growth, 1.0);
     const int ny = q > 1.0 + 1e-12 ? std::max(2, (int)std::ceil(std::log(1.0 + (q - 1.0)*W/dx)/std::log(q)))
                                    : std::max(2, (int)std::ceil(W/dx));
@@ -1356,12 +1409,12 @@ void dawson_solver::solve(double U, resistance_result &r)
         for(int k=0; k<nF; ++k) {cF[k] = fs[k].c; zF[k] = fs[k].size; cA[nH + k] = fs[k].c; zA[nH + k] = fs[k].size;}
         const hmatrix HHF(cH, cF, zF, 3, [&](int i, int j, double *k)
         {
-            const Vec3 v = f*grad_images(fs[j], hull[i].c, false, false);
+            const Vec3 v = f*grad_images(o, fs[j], hull[i].c, false, false);
             k[0] = v(0); k[1] = v(1); k[2] = v(2);
         }, hm_options(o));
         const hmatrix HF(cF, cA, zA, 3, [&](int i, int j, double *k)
         {
-            const Vec3 v = j < nH ? Vec3(f*grad_images(hull[j], fs[i].c, false, true)) : Vec3(f*grad_images(fs[j - nH], fs[i].c, j - nH == i, false));
+            const Vec3 v = j < nH ? Vec3(f*grad_images(o, hull[j], fs[i].c, false, true)) : Vec3(f*grad_images(o, fs[j - nH], fs[i].c, j - nH == i, false));
             k[0] = v(0); k[1] = v(1); k[2] = v(2);
         }, hm_options(o));
         const std::vector<int> c01 = {0, 1}, c012 = {0, 1, 2};
@@ -1461,7 +1514,7 @@ void dawson_solver::solve(double U, resistance_result &r)
         A.row(i).head(nH) = n(0)*Hx.row(i) + n(1)*Hy.row(i) + n(2)*Hz.row(i);
         for(int j=0; j<nF; ++j)
         {
-            const Vec3 v = f*grad_images(fs[j], hull[i].c, false, false);
+            const Vec3 v = f*grad_images(o, fs[j], hull[i].c, false, false);
             HFx(i, j) = v(0); HFy(i, j) = v(1); HFz(i, j) = v(2);
             A(i, nH + j) = n.dot(v);
         }
@@ -1475,12 +1528,12 @@ void dawson_solver::solve(double U, resistance_result &r)
         Eigen::VectorXd rx(N), ry(N), rz(N);
         for(int j=0; j<nH; ++j)
         {
-            const Vec3 v = f*grad_images(hull[j], c, false, true);
+            const Vec3 v = f*grad_images(o, hull[j], c, false, true);
             rx(j) = v(0); ry(j) = v(1); rz(j) = v(2);
         }
         for(int j=0; j<nF; ++j)
         {
-            const Vec3 v = f*grad_images(fs[j], c, j == k, false);
+            const Vec3 v = f*grad_images(o, fs[j], c, j == k, false);
             rx(nH + j) = v(0); ry(nH + j) = v(1); rz(nH + j) = v(2);
         }
         const double vx = U*(-1.0 + rx.head(nH).dot(sdb)), vy = U*ry.head(nH).dot(sdb);
@@ -1743,8 +1796,13 @@ void write_resistance(const std::string &file, const std::vector<resistance_resu
     std::ofstream out(file);
     if(!out) throw std::runtime_error("resistance: cannot write " + file);
     if(!r.empty())
+    {
         out<<"# CORAL wave resistance, L = "<<r[0].L<<" m, wetted surface S = "<<r[0].S<<" m^2, rho = "<<o.rho
-           <<" kg/m^3; Cw = R/(rho/2 U^2 S)\n";
+           <<" kg/m^3; Cw = R/(rho/2 U^2 S)";
+        if(o.depth > 0.0) out<<"; depth "<<o.depth<<" m";
+        if(o.tank > 0.0) out<<"; tank "<<o.tank<<" m wide";
+        out<<"\n";
+    }
     out<<"# U [m/s], Fr, R_Michell [N], Cw_Michell, R_Dawson [N] (hull pressure up to z = 0, the double-body part "
          "subtracted), Cw_Dawson, R_waterline [N] (rho g/2 oint zeta^2 n_x dl, not in R_Dawson), Cw_waterline, "
          "R_Dawson linearised pressure [N], R_double_body [N] (numerical), Fz_wave [N], Fz [N] (the whole dynamic pressure, > 0 up), "

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_images.h"
 #include"coral/panel/coral_panel_hmatrix.h"
 #include"coral/hydro/coral_waves.h"
 #include<Eigen/Sparse>
@@ -45,80 +46,6 @@ namespace
 {
     using cplx = std::complex<double>;
     const double f4 = -1.0/(4.0*M_PI);
-
-    // the same between z = 0 and a sea bed at z = -h, both with their images (images() below, pz +1 or -1): the source's rows
-    // zeta + 2 m h and -zeta + 2 m h, signs 1 and pz (pz -1: times (-1)^m). Three of each row over the panel, the others from the
-    // centroid (bed_images). pz +1: s is of no use (the sum diverges by a constant), the gradient is
-    Vec3 images_channel(const panel &q, const Vec3 &x, bool self, int py, int pz, double h, double &s)
-    {
-        s = 0.0;
-        Vec3 t = Vec3::Zero(), g;
-        double a;
-        for(int my = 1; my >= (py ? -1 : 1); my -= 2)
-        {
-            const Vec3 xm(x(0), my*x(1), x(2));
-            const double R = std::hypot(xm(0) - q.c(0), xm(1) - q.c(1));
-            for(int row = 0; row < 2; ++row)
-            {
-                // u = z -+ zeta - 2 m0 h within +-h; near z = 0 the two rows are each other's mirror images (m0 = 0)
-                const double sum = xm(2) + q.c(2);
-                const int m0 = row == 1 && sum < -h ? -1 : 0;
-                const double u = (row == 0 ? xm(2) - q.c(2) : sum) - 2.0*m0*h;
-                const double w0 = (my > 0 ? 1.0 : (double)py)*(row == 0 ? 1.0 : (double)pz)*(pz < 0 && m0 != 0 ? -1.0 : 1.0);
-                auto add = [&](double w, double v, const Vec3 &d) {s += w*v; t += w*Vec3(d(0), my*d(1), d(2));};
-                for(int m = -1; m <= 1; ++m)
-                {
-                    const double z = xm(2) - 2.0*(m0 + m)*h, w = pz < 0 && m != 0 ? -w0 : w0;
-                    rankine_panel(q, Vec3(xm(0), xm(1), row == 0 ? z : -z), self && my > 0 && row == 0 && m == 0, a, g);
-                    if(row == 1) g(2) = -g(2);
-                    add(w, a, g);
-                }
-                double sf, sr, su;
-                bed_images(R, u, h, pz < 0, sf, sr, su);
-                const double ir = R > 0.0 ? sr/R : 0.0;
-                add(w0*q.area, sf, Vec3(ir*(xm(0) - q.c(0)), ir*(xm(1) - q.c(1)), su));
-            }
-        }
-        return t;
-    }
-
-    // int dS/r of panel q and its gradient at x with the image about y = 0 of parity py (and about z = 0 of parity pz,
-    // 0: none; py 0: no image about y = 0 either): the image's field at x is the panel's at the mirrored point with the mirrored gradient.
-    // h > 0: over a sea bed at z = -h, dphi/dz = 0 there by the image about it (pz 0) or the images between the two planes
-    Vec3 images(const panel &q, const Vec3 &x, bool self, int py, int pz, double &s, double h)
-    {
-        if(h > 0.0 && pz) return images_channel(q, x, self, py, pz, h, s);
-        double a;
-        Vec3 g, t;
-        rankine_panel(q, x, self, s, t);
-        if(py)
-        {
-            rankine_panel(q, Vec3(x(0), -x(1), x(2)), false, a, g);
-            s += py*a; t += py*Vec3(g(0), -g(1), g(2));
-        }
-        if(pz)
-        {
-            rankine_panel(q, Vec3(x(0), x(1), -x(2)), false, a, g);
-            s += pz*a; t += pz*Vec3(g(0), g(1), -g(2));
-            if(py)
-            {
-                rankine_panel(q, Vec3(x(0), -x(1), -x(2)), false, a, g);
-                s += py*pz*a; t += py*pz*Vec3(g(0), -g(1), -g(2));
-            }
-        }
-        if(h > 0.0)
-        {
-            const double zb = -2.0*h - x(2);
-            rankine_panel(q, Vec3(x(0), x(1), zb), false, a, g);
-            s += a; t += Vec3(g(0), g(1), -g(2));
-            if(py)
-            {
-                rankine_panel(q, Vec3(x(0), -x(1), zb), false, a, g);
-                s += py*a; t += py*Vec3(g(0), -g(1), -g(2));
-            }
-        }
-        return t;
-    }
 
     // weights of the derivative at t[0] of the Lagrange polynomial through t[0..n-1]
     void fd_weights(const double *t, int n, double *w)
@@ -363,7 +290,6 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         double zb = 0.0;
         for(const panel &q : hull) for(int k = 0; k < q.nv; ++k) zb = std::min(zb, q.v[k](2));
         if(!(zb > -o.depth)) throw std::runtime_error("seakeeping (Rankine): the hull reaches the sea bed (depth " + std::to_string(o.depth) + " m)");
-        if(o.steady_wave > 0.0 || o.steady_surface) throw std::runtime_error("seakeeping (Rankine): depth: not with steady_wave or steady_surface (Dawson's steady wave is of deep water)");
         // the hull and its image about the bed are 2 (depth - draught) apart: panels of the bottom larger than that do not see it
         double sb = 0.0;
         for(const panel &q : hull) if(q.c(2) < 0.9*zb) sb = std::max(sb, q.size);
@@ -380,7 +306,7 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         for(int j = 0; j < nH; ++j)
         {
             double s;
-            A(i, j) = f4*hull[i].n.dot(images(hull[j], hull[i].c, i == j, whole ? 0 : 1, 1, s, o.depth));
+            A(i, j) = f4*hull[i].n.dot(panel_images(hull[j], hull[i].c, i == j, whole ? 0 : 1, 1, s, o.depth));
         }
     }
     sdb = A.partialPivLu().solve(b);
@@ -400,7 +326,7 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         if(whole || pair || nflex > 0) throw std::runtime_error("seakeeping (Rankine): steady_wave: one ship, rigid modes");
         if(!o.double_body) throw std::runtime_error("seakeeping (Rankine): steady_wave: not with the uniform stream (neumann_kelvin)");
         const double Us = o.steady_wave;
-        sw_ro.rho = o.rho; sw_ro.g = o.g; sw_ro.L = L; sw_ro.U = {Us};
+        sw_ro.rho = o.rho; sw_ro.g = o.g; sw_ro.L = L; sw_ro.U = {Us}; sw_ro.depth = o.depth;
         sw_ro.michell = false; sw_ro.dawson = true;
         sw_ro.fs_up = std::max(0.75, o.fs_up); sw_ro.fs_down = std::max(1.5, o.fs_down); sw_ro.fs_width = std::max(0.6, o.fs_width);
         sw_ro.fs_per_wave = o.sw_fs_per_wave; sw_ro.fs_points = o.sw_points;
@@ -601,7 +527,7 @@ Vec3 rankine_seakeeping::db_velocity(const Vec3 &x, int self) const
     Vec3 v(-1.0, 0.0, 0.0);
     double s;
     const std::vector<panel> &hr = hull0.empty() ? hull : hull0;
-    for(int j = 0; j < (int)hr.size(); ++j) v += f4*sdb(j)*images(hr[j], x, j == self, whole ? 0 : 1, 1, s, o.depth);
+    for(int j = 0; j < (int)hr.size(); ++j) v += f4*sdb(j)*panel_images(hr[j], x, j == self, whole ? 0 : 1, 1, s, o.depth);
     return v;
 }
 
@@ -754,7 +680,7 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
             for(int j = 0; j < nH; ++j)
             {
                 double sv;
-                const Vec3 gv = f4*images(hull[j], hull[i].c, i == j, p, -1, sv, o.depth);
+                const Vec3 gv = f4*panel_images(hull[j], hull[i].c, i == j, p, -1, sv, o.depth);
                 M(i, j) = hull[i].n.dot(gv);
                 S(i, j) = f4*sv;
                 if(o.direct_pressure) for(int k = 0; k < 3; ++k) G[k](i, j) = gv(k);
@@ -1818,7 +1744,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             auto kern = [&](const Vec3 &x, int j, bool self, double *k)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, self, p, 0, s, o.depth);
+                const Vec3 gv = f4*panel_images(j < nH ? hull[j] : fs[j - nH], x, self, p, 0, s, o.depth);
                 k[0] = f4*s; k[1] = gv(0); k[2] = gv(1); k[3] = gv(2);
             };
             HH = std::make_unique<hmatrix>(tH, sc, ssz, 4, [&](int i, int j, double *k) {kern(hull[i].c, j, i == j, k);}, ho);
@@ -1837,7 +1763,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, a == j, p, 0, s, o.depth);
+                const Vec3 gv = f4*panel_images(j < nH ? hull[j] : fs[j - nH], x, a == j, p, 0, s, o.depth);
                 if(a < nH)
                 {
                     Sh(a, j) = f4*s;
@@ -1869,7 +1795,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                Wx(e, j) = f4*images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s, o.depth)(0);
+                Wx(e, j) = f4*panel_images(j < nH ? hull[j] : fs[j - nH], hull[wl_p[e]].c, wl_p[e] == j, p, 0, s, o.depth)(0);
             }
         // kochin_strip: phi, phi_x, phi_z at its points
         Eigen::MatrixXd Kf(nKP, N), Kx(nKP, N), Kz(nKP, N);
@@ -1877,7 +1803,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             for(int j = 0; j < N; ++j)
             {
                 double s;
-                const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], fs[ks_pt[a]].c, nH + ks_pt[a] == j, p, 0, s, o.depth);
+                const Vec3 gv = f4*panel_images(j < nH ? hull[j] : fs[j - nH], fs[ks_pt[a]].c, nH + ks_pt[a] == j, p, 0, s, o.depth);
                 Kf(a, j) = f4*s; Kx(a, j) = gv(0); Kz(a, j) = gv(2);
             }
         if(o.verbose)
@@ -2182,7 +2108,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                     for(int j = 0; j < N; ++j)
                     {
                         double sv;
-                        const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv, o.depth);
+                        const Vec3 gv = f4*panel_images(j < nH ? hull[j] : fs[j - nH], x, false, p, 0, sv, o.depth);
                         for(int c = 0; c < nr + nw; ++c) gsum.col(c) += gv.cast<cplx>()*sigA(j, c);
                     }
                     goff[lv - 1][i] = gsum;
@@ -2203,7 +2129,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 for(int j = 0; j < N; ++j)
                 {
                     double sv;
-                    const Vec3 gv = f4*images(j < nH ? hull[j] : fs[j - nH], x, m == 0 && j == nH + k, p, 0, sv, o.depth);
+                    const Vec3 gv = f4*panel_images(j < nH ? hull[j] : fs[j - nH], x, m == 0 && j == nH + k, p, 0, sv, o.depth);
                     is(j) = f4*sv;
                     for(int d = 0; d < 3; ++d) ig[d](j) = gv(d);
                 }

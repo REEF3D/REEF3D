@@ -3754,6 +3754,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.rho = rho;
             ro.g = std::fabs(m.gravity(2));
             ro.L = it.get("length", 0.0);
+            // resistance: depth <h> a flat sea bed, tank <W> the walls of a tank of this width (Dawson's method alone, unless depth
+            // without tank)
+            if(k=="resistance")
+            {
+                ro.depth = it.get("depth", 0.0);
+                ro.tank = it.get("tank", 0.0);
+                if(it.has("depth") && !(ro.depth > 0.0)) it.fail("depth <h>: positive (deep water: leave it out)");
+                if(it.has("tank") && !(ro.tank > 0.0)) it.fail("tank <W>: positive (open water: leave it out)");
+                if(ro.tank > 0.0) ro.michell = false;
+                if(ro.tank > 0.0 && it.has("method") && it.word("method")!="dawson") it.fail("tank: method dawson");
+                if(ro.tank > 0.0 && it.has("fs_width")) it.fail("tank: the free surface ends at the walls, no fs_width");
+                if(!it.has("depth") && (waves ? waves->depth() : wdepth) > 0.0)
+                    std::printf("resistance %s: note: deep water; 'depth <h>' for the depth of the waves (%.4g m)\n", name.c_str(), waves ? waves->depth() : wdepth);
+            }
             auto isnum = [&it](int i){if(i >= (int)it.t.size()) return false; char *e; std::strtod(it.t[i].c_str(), &e); return *e == 0;};
             const bool fr = it.has("froude");
             const int iu = fr ? it.find("froude") : it.find("speeds");

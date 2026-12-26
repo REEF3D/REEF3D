@@ -112,8 +112,8 @@ namespace coral
         // flow, its m-terms and the limit of large frequency with the images between the bed and z = 0, the incident wave
         // cosh k0(z + h)/cosh k0 h with w0^2 = g k0 tanh k0 h, the wave systems of that depth for the grid and the radiation condition
         // (no waves ahead above encounter_waves::we_c), the far field by maruo_integral's finite-depth form, the control surface
-        // down to the bed. Speeds below (g depth)^(1/2); the steady flow is the double body's (no steady wave, sinkage or trim):
-        // for depth Froude numbers well below 1. Not with steady_wave, steady_surface
+        // down to the bed. Speeds below (g depth)^(1/2); the steady flow is the double body's, with steady_wave Dawson's of the
+        // same depth; sinkage and trim are the mesh's (resistance ... running_trim finds them): for depth Froude numbers well below 1
         double depth = -1.0;
         double fs_up = 0.3;                // free-surface grid ahead of the bow [L]
         double fs_down = 1.0;              // behind the stern [L]

@@ -668,6 +668,7 @@ void bed_images(double R, double u, double h, bool alternating, double &S, doubl
     if(X <= 1.5)
     {
         for(int m = 2; m <= 3; ++m) {const double w = alternating && m == 3 ? -1.0 : 1.0; point(m, w); point(-m, w);}
+        if(!alternating) s -= 11.0/6.0;                       // the constant of the other branch: sum 1/(2|m|) of m = +-1 to +-3
         const double *a = c[alternating];
         // 2 sum a_l r^l P_l/2^(l + 1)
         const double b0 = a[0], b2 = a[1]/4.0, b4 = a[2]/16.0, b6 = a[3]/64.0;
@@ -678,7 +679,7 @@ void bed_images(double R, double u, double h, bool alternating, double &S, doubl
     }
     else
     {
-        if(!alternating) {s -= std::log(X); sr -= 1.0/X;}
+        if(!alternating) {s -= std::log(0.25*X) + euler_gamma; sr -= 1.0/X;}
         const double p = alternating ? 0.5*M_PI : M_PI;
         for(int n = 1; n*p*X < 24.0; n += alternating ? 2 : 1)
         {

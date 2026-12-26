@@ -27,6 +27,7 @@ Architect: Hans Bihs
 // pattern, the resistance keyword).
 
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_images.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_modes.h"
@@ -3111,9 +3112,8 @@ static void test_rankine_depth_forms()
     int refused = 0;
     auto expect = [&](const std::function<void()> &f, const char *word) {try {f();} catch(const std::exception &e) {if(std::string(e.what()).find(word) != std::string::npos) ++refused;}};
     expect([&]() {rankine_options r = ro; r.depth = 0.18; rankine_seakeeping s(ship(0.0), r);}, "sea bed");
-    expect([&]() {rankine_options r = ro; r.steady_wave = 0.9; rankine_seakeeping s(ship(0.0), r);}, "steady_wave");
     expect([&]() {seakeeping_options s = so; s.U = 1.75; x.solve(s);}, "below (g depth)");
-    check(refused == 3, "  refused: a hull reaching the bed, steady_wave, a speed above (g h)^(1/2)");
+    check(refused == 2, "  refused: a hull reaching the bed, a speed above (g h)^(1/2)");
     // the keyword: the wave frequency of a wavelength at the depth, the depth in the table and in the database
     const std::string head = "rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 12 3 a2 0.2 speeds 0.9 wavelengths 1.2 1.2 1 cog 0 0 -0.04 "
                              "gyration 0.3 0.75 0.75 free 3 5 fs_per_wave 5 fs_dx_max 0.09 fs_growth 1.2 fs_wave 0.2 quiet save coral_rankine_depth_test.dat ";
@@ -3136,7 +3136,7 @@ static void test_rankine_depth_forms()
     expect([&]() {coral_case kc; kc.read_string(head + "method rankine depth 0\n", ".");}, "positive");
     std::snprintf(t, sizeof(t), "  keyword depth 0.3: w0 %.4f (%.4f), we %.4f, the table says so (%d), the database %.2f m; refused with method encounter and as 0%s%s", v[2], so.w0[0], v[3],
                   (int)said, dbd, msg.empty() ? "" : ": ", msg.c_str());
-    check(msg.empty() && said && dbd == 0.3 && std::fabs(v[2]/so.w0[0] - 1.0) < 1e-3 && std::fabs(v[3] - (v[2] + 0.9*wave_field::wavenumber(v[2], 0.3, g)) ) < 1e-3 && refused == 5, t);
+    check(msg.empty() && said && dbd == 0.3 && std::fabs(v[2]/so.w0[0] - 1.0) < 1e-3 && std::fabs(v[3] - (v[2] + 0.9*wave_field::wavenumber(v[2], 0.3, g)) ) < 1e-3 && refused == 4, t);
 }
 
 static void test_ships_roll_damping()
@@ -4348,6 +4348,165 @@ static void test_hull_cut()
     }
 }
 
+static void test_panel_images()
+{
+    // a source panel between the bed z = -h, z = 0 and the walls y = +-W/2: no flow through any of them, the gradient that of s,
+    // the flux along the duct, the limits
+    char t[300];
+    double ew = 0.0, eb = 0.0, ez = 0.0, eg = 0.0;
+    for(double h : {0.0, 0.3, 1.0, 6.0})
+        for(double W : {2.0, 7.0})
+            for(int c = 0; c < 5; ++c)
+            {
+                const int pz = c < 2 ? 0 : (c < 4 ? 1 : -1), py = c == 1 || c == 3 ? -1 : 1;
+                if(pz == 1 && py == -1 && h > 0.0) continue;
+                const double H = h > 0.0 ? h : 1.0, zq = pz == 0 ? 0.0 : -0.4*std::min(H, 0.5), dz = pz ? 0.02 : 0.0;
+                panel_mesh pm;
+                pm.add({Vec3(0.1, 0.3, zq), Vec3(0.16, 0.3, zq), Vec3(0.16, 0.35, zq - dz), Vec3(0.1, 0.35, zq - dz)}, 0);
+                const panel &q = pm.p[0];
+                double s, a, b;
+                for(int n = 0; n < 24; ++n)
+                {
+                    const double x = 3.0*std::sin(1.7*n), y = 0.5*W*std::fabs(std::sin(0.9*n + 0.2)), z = -H*std::fabs(std::cos(2.3*n));
+                    const double u = q.area/std::max(0.05, (Vec3(x, y, z) - q.c).squaredNorm()) + 2.0*q.area/(H*W);
+                    ew = std::max(ew, std::fabs(panel_images(q, Vec3(x, 0.5*W, z), false, py, pz, s, h, W)(1))/u);
+                    if(h > 0.0) eb = std::max(eb, std::fabs(panel_images(q, Vec3(x, y, -h), false, py, pz, s, h, W)(2))/u);
+                    if(pz)
+                    {
+                        const double w = panel_images(q, Vec3(x, y, 0.0), false, py, pz, s, h, W)(2);
+                        ez = std::max(ez, std::fabs(pz > 0 ? w : s)/u);
+                    }
+                    if(h > 0.0 && pz > 0) continue;
+                    const Vec3 X(x, y, z), g = panel_images(q, X, false, py, pz, s, h, W);
+                    for(int d = 0; d < 3; ++d)
+                    {
+                        Vec3 e = Vec3::Zero();
+                        e(d) = 1e-4;
+                        panel_images(q, X + e, false, py, pz, a, h, W);
+                        panel_images(q, X - e, false, py, pz, b, h, W);
+                        eg = std::max(eg, std::fabs((a - b)/2e-4 - g(d))/u);
+                    }
+                }
+            }
+    std::snprintf(t, sizeof(t), "images of a source panel in walls, bed and z = 0: flow through them %.1e, %.1e, %.1e of the source's; the gradient is that of s within %.1e", ew, eb, ez, eg);
+    check(ew < 1e-10 && eb < 1e-10 && ez < 1e-10 && eg < 1e-3, t);
+    panel_mesh pm;
+    pm.add({Vec3(0.0, 0.3, -0.1), Vec3(0.05, 0.3, -0.1), Vec3(0.05, 0.35, -0.12), Vec3(0.0, 0.35, -0.12)}, 0);
+    const panel &q = pm.p[0];
+    const double h = 0.5, W = 2.0;
+    const int n = 30;
+    double f = 0.0, s, e1 = 0.0, e2 = 0.0;
+    for(int x = 0; x < 2; ++x)
+        for(int a = 0; a < n; ++a)
+            for(int b = 0; b < n; ++b)
+                f += (x ? 1.0 : -1.0)*panel_images(q, Vec3(x ? 0.9 : -0.7, W*((a + 0.5)/n - 0.5), -h*(b + 0.5)/n), false, 1, 1, s, h, W)(0)*W*h/n/n;
+    for(double x : {0.3, 1.0, 2.0})
+        for(int pz : {1, -1})
+        {
+            const Vec3 X(x, 0.4, -0.2), a = panel_images(q, X, false, 1, pz, s, h, 400.0), b = panel_images(q, X, false, 1, pz, s, h);
+            const Vec3 c = panel_images(q, X, false, 1, pz, s, 0.0, 400.0), d = panel_images(q, X, false, 1, pz, s);
+            e1 = std::max(e1, (a - b).norm()/b.norm());
+            e2 = std::max(e2, (c - d).norm()/d.norm());
+        }
+    std::snprintf(t, sizeof(t), "  flux out of a length of the duct %.6f (panel, image in y = 0 and both in z = 0: -8 pi A = %.6f); walls 400 m apart against none: %.1e over the bed, %.1e deep",
+                  f, -8.0*M_PI*q.area, e1, e2);
+    check(std::fabs(f/(-8.0*M_PI*q.area) - 1.0) < 1e-5 && e1 < 1e-3 && e2 < 1e-3, t);
+}
+
+static void test_resistance_depth()
+{
+    // Dawson and Michell over a bed and between walls: the deep limit, Tuck's shallow-water sinkage, dense = iterative
+    const double L = 3.0, g = 9.81, rho = 1000.0, B = 0.3, D = 0.1;
+    panel_mesh m;
+    m.append(panel_mesh::wigley(L, B, D, 30, 5), 0, 1.0, 0.0, Vec3::Zero());
+    resistance_options o;
+    o.rho = rho; o.g = g; o.verbose = false; o.fs_per_wave = 8; o.fs_points = 3; o.fs_growth = 1.1;
+    auto run = [&](double U, double h, double W, int solver, bool michell = false)
+    {
+        resistance_options r = o;
+        r.U = {U}; r.depth = h; r.tank = W; r.solver = solver; r.michell = michell;
+        return ship_resistance(m, r)[0];
+    };
+    char t[400];
+    const resistance_result d = run(1.4, 0.0, 0.0, 0, true), d1 = run(1.4, 100.0, 0.0, 0, true), d2 = run(1.4, 0.0, 200.0, 0);
+    const double e1 = std::max({std::fabs(d1.dawson_p/d.dawson_p - 1.0), std::fabs(d1.sinkage/d.sinkage - 1.0), std::fabs(d1.michell/d.michell - 1.0)});
+    std::snprintf(t, sizeof(t), "resistance: 100 m deep = deep water within %.1e (Dawson, sinkage, Michell / Sretenskii)", e1);
+    check(e1 < 1e-4, t);
+    // between walls the grid reaches them: the open water's of the same width
+    resistance_options ow = o;
+    ow.U = {1.4}; ow.michell = false; ow.solver = 0; ow.fs_width = 100.0/L;
+    const resistance_result dw = ship_resistance(m, ow)[0];
+    const double e2 = std::max(std::fabs(d2.dawson_p/dw.dawson_p - 1.0), std::fabs(d2.sinkage/dw.sinkage - 1.0));
+    std::snprintf(t, sizeof(t), "  walls 200 m apart against open water on the same grid: %.1e", e2);
+    check(e2 < 2e-2, t);
+    // Tuck (1966): slender ship in shallow water, phi_x = U/(2 pi h beta) PV int S'(xi)/(x - xi) dxi, sinkage from the pressure on the
+    // waterplane; S = S0 (1 - s^2), b = B (1 - s^2), s = 2 x/L: phi_x = -2 U S0/(pi h beta L) (2 + s ln((1 - s)/(1 + s)))
+    const double U = 0.8, h = 0.15, S0 = 2.0/3.0*B*D, beta = std::sqrt(1.0 - U*U/(g*h));
+    double num = 0.0, den = 0.0;
+    const int n = 4000;
+    for(int i = 0; i < n; ++i)
+    {
+        const double s = -1.0 + 2.0*(i + 0.5)/n, b = 1.0 - s*s;
+        num += b*2.0*U*S0/(M_PI*h*beta*L)*(2.0 + s*std::log((1.0 - s)/(1.0 + s)));
+        den += b;
+    }
+    const double tuck = U/g*num/den, sk = -run(U, h, 0.0, 0).sinkage, dk = -run(U, 0.0, 0.0, 0).sinkage;
+    std::snprintf(t, sizeof(t), "  Wigley hull, draught 0.1 m, 0.8 m/s in 0.15 m of water: sinkage %.2f mm, Tuck's slender-ship theory %.2f mm (deep water %.2f mm)", 1e3*sk, 1e3*tuck, 1e3*dk);
+    check(std::fabs(sk/tuck - 1.0) < 0.12 && dk < 0.5*sk, t);
+    const resistance_result a = run(1.0, 0.2, 3.0, 0), b = run(1.0, 0.2, 3.0, 1), c = run(1.0, 0.2, 0.0, 0);
+    const double e3 = std::max(std::fabs(b.dawson_p/a.dawson_p - 1.0), std::fabs(b.sinkage/a.sinkage - 1.0));
+    std::snprintf(t, sizeof(t), "  0.2 m deep, 1 m/s: H-matrix and GMRES = dense LU within %.1e in a tank 3 m wide; sinkage %.2f mm there, %.2f mm without walls", e3, -1e3*a.sinkage, -1e3*c.sinkage);
+    check(e3 < 1e-3 && -a.sinkage > -1.05*c.sinkage, t);
+    int refused = 0;
+    auto expect = [&](const std::function<void()> &f, const char *word) {try {f();} catch(const std::exception &e) {if(std::string(e.what()).find(word) != std::string::npos) ++refused;}};
+    expect([&]() {run(1.0, 0.09, 0.0, 0);}, "sea bed");
+    expect([&]() {run(1.0, 0.0, 0.29, 0);}, "wider than the tank");
+    expect([&]() {run(1.45, 0.2, 0.0, 0);}, "below (g depth)");
+    expect([&]() {run(1.0, 0.0, 3.0, 0, true);}, "walls of a tank");
+    check(refused == 4, fmt("  refused: hull on the bed, wider than the tank, a speed above (g h)^(1/2), Michell in a tank (%.0f of 4)", refused));
+    // the steady wave as a base flow over the bed: no flow through hull and bed; the seakeeping with it
+    {
+        resistance_options r = o;
+        r.michell = false; r.depth = 0.3;
+        dawson_solver w(m, r);
+        resistance_result x;
+        x.L = L; x.S = waterline(m).S; x.U = 1.0;
+        w.solve(x.U, x);
+        w.wave_field();
+        double vn = 0.0, vm = 0.0, vb = 0.0;
+        size_t i = 0;
+        for(const panel &q : m.p)
+            if(q.c(1) > 0.0)
+            {
+                vn = std::max(vn, std::fabs(w.hull_wave[i].dot(q.n)));
+                vm = std::max(vm, w.hull_wave[i].norm());
+                ++i;
+            }
+        for(double y : {0.0, 0.2, 0.9}) for(double z : {-1.0, 0.4, 1.6}) vb = std::max(vb, std::fabs(w.wave_velocity(Vec3(z, y, -0.3))(2)));
+        std::snprintf(t, sizeof(t), "  the steady wave in 0.3 m, 1 m/s: velocity on the hull up to %.3f m/s, through the hull %.1e, through the bed %.1e", vm, vn, vb);
+        check(vn < 1e-8 && vb < 1e-8 && vm > 1e-3, t);
+    }
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, 0.0);
+    so.inertia = rho*m.hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 4};
+    so.U = 1.2;
+    auto sea = [&](double depth, bool surface)
+    {
+        rankine_options r;
+        r.rho = rho; r.g = g; r.depth = depth; r.verbose = false; r.fs_per_wave = 5; r.fs_growth = 1.2; r.fs_dx_max = 0.06;
+        r.steady_wave = so.U; r.sw_fs_per_wave = 8; r.steady_surface = surface;
+        const double k = 2.0*M_PI/(1.2*L);
+        so.w0 = {std::sqrt(g*k*(depth > 0.0 ? std::tanh(k*depth) : 1.0))};
+        rankine_seakeeping s(m, r);
+        return s.solve(so)[0];
+    };
+    const seakeeping_result p = sea(-1.0, false), p1 = sea(50.0, false), p2 = sea(0.3, false), p3 = sea(-1.0, true), p4 = sea(50.0, true);
+    const double e4 = (p1.xi - p.xi).norm()/p.xi.norm(), e5 = (p4.xi - p3.xi).norm()/p3.xi.norm();
+    std::snprintf(t, sizeof(t), "  seakeeping about it (steady_wave): 50 m = deep water within %.1e, with steady_surface %.1e; pitch in 0.3 m %.4f, deep %.4f", e4, e5, std::abs(p2.xi(4)), std::abs(p.xi(4)));
+    check(e4 < 1e-3 && e5 < 1e-3 && std::isfinite(std::abs(p2.xi(4))) && std::abs(p2.xi(4)) < std::abs(p.xi(4)), t);
+}
+
 int main()
 {
     test_special();
@@ -4376,6 +4535,8 @@ int main()
     test_rankine_depth_zero_speed();
     test_rankine_depth_speed();
     test_rankine_depth_forms();
+    test_panel_images();
+    test_resistance_depth();
     test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();
