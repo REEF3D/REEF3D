@@ -91,6 +91,9 @@ public:
     slice4 slX,slDx,slDy;   // sand slide (Q 75): exchange of the column values and of the rise beyond the sides
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
+    // the bed of the column (in,jn) at the level zn is the top of a solid body standing higher than the level zc of a
+    // neighbour column (a weir or a wall through the bed): a wall for the bed level filters, the slope and the slide
+    bool body_above(lexer*, fdm*, int in, int jn, double zn, double zc);
     // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
     // (topo_update, once per fluid step), per column: a sub-step sees the bed after the slides of the sub-steps before
     std::vector<double> bl_dz;

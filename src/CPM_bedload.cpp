@@ -199,6 +199,11 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         double zc = zbl(s,i,j);
         double zm = zb(i-1,j,okm);
         double zp = zb(i+1,j,okp);
+
+        // the top of a weir beside the column is a wall, no bed
+        okm = okm && !body_above(p,a,i-1,j,zm,zc);
+        okp = okp && !body_above(p,a,i+1,j,zp,zc);
+
         double dx = (okm ? p->DXP[IM1] : 0.0) + (okp ? p->DXP[IP] : 0.0);
 
         blGx(i,j) = dx>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dx : 0.0;
@@ -216,6 +221,9 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
                 double zm2 = zb(i,j-1,okm2);
                 double zp2 = zb(i,j+1,okp2);
                 
+                okm2 = okm2 && !body_above(p,a,i,j-1,zm2,zc);
+                okp2 = okp2 && !body_above(p,a,i,j+1,zp2,zc);
+
                 blGyp[c] = okp2 ? (zp2-zc)/p->DYP[JP] : 0.0;
                 blGym[c] = okm2 ? (zc-zm2)/p->DYP[JM1] : 0.0;
             }
@@ -227,6 +235,8 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         {
             zm = zb(i,j-1,okm);
             zp = zb(i,j+1,okp);
+            okm = okm && !body_above(p,a,i,j-1,zm,zc);
+            okp = okp && !body_above(p,a,i,j+1,zp,zc);
             double dy = (okm ? p->DYP[JM1] : 0.0) + (okp ? p->DYP[JP] : 0.0);
 
             blGy(i,j) = dy>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dy : 0.0;
@@ -498,18 +508,24 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     // the slope is taken from the bed level smoothed over the columns (two passes of a 1-2-1 filter, at a wall with
     // the end column repeated): between single columns the parcel noise alone makes slopes of 0.5 on 2.5 mm columns,
     // and the slide reshuffled hundreds of grains per step on a bed far below the angle of repose
+    // the top of a weir beside a column is a wall, as the end of the domain (body_above)
     std::vector<double> zs(zcg), tmp(zcg);
     
+    auto nbc = [&](bool in, int ii, int jj, size_t c)
+    {
+        return (in && !body_above(p,a,ii,jj,zcg[G(ii,jj)],zcg[c])) ? G(ii,jj) : c;
+    };
+
     for(int qn=0;qn<2;++qn)
     {
         for(i=0;i<p->knox;++i)
         for(j=0;j<nj;++j)
         {
             const size_t c = G(i,j);
-            double v = 0.25*zs[(i>0 || sW) ? G(i-1,j) : c] + 0.5*zs[c] + 0.25*zs[(i<p->knox-1 || sE) ? G(i+1,j) : c];
+            double v = 0.25*zs[nbc(i>0 || sW,i-1,j,c)] + 0.5*zs[c] + 0.25*zs[nbc(i<p->knox-1 || sE,i+1,j,c)];
             
             if(p->j_dir==1)
-            v = 0.5*(v + 0.25*zs[(j>0 || sS) ? G(i,j-1) : c] + 0.5*zs[c] + 0.25*zs[(j<nj-1 || sN) ? G(i,j+1) : c]);
+            v = 0.5*(v + 0.25*zs[nbc(j>0 || sS,i,j-1,c)] + 0.5*zs[c] + 0.25*zs[nbc(j<nj-1 || sN,i,j+1,c)]);
             
             tmp[c] = v;
         }
@@ -1459,4 +1475,21 @@ double CPM::zbl(sediment_fdm *s, int ic, int jc)
     const double dz = (ic>=0 && ic<bl_dz_nx && jc>=0 && jc<bl_dz_ny) ? bl_dz[size_t(ic)*bl_dz_ny + jc] : 0.0;
     
     return (zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc)) + dz;
+}
+
+// a column whose bed level is the top of a solid body (no bed grains: the top of a weir or of a wall through the bed)
+// and lies above the level of its neighbour is no bed for that neighbour. Taken as a bed, the top of a weir 30 mm
+// above the sand entered the 1-2-1 filters of the slide and of the level seen by the fluid and the slope of the
+// neighbouring columns: the slide emptied the column next to the weir down to the floor and piled its grains into the
+// next one, a groove of one column at the weir (TUM submerged weir, both sides of the weir within 5 min of bed time;
+// piano key weir, at the weir wall)
+bool CPM::body_above(lexer *p, fdm *a, int in, int jn, double zn, double zc)
+{
+    if(p->solidread<=0 || zn<=zc)
+    return false;
+
+    int kn = MAX(0, MIN(p->knoz-1, p->posc_k(zn)));
+    int kq = MAX(0, MIN(p->knoz-1, p->posc_k(zn - 1.0e-3*p->DZN[kn+marge])));
+
+    return a->solid(in,jn,kq)<0.0;
 }
