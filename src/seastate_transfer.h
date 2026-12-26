@@ -77,7 +77,8 @@ The energy of a component goes to its local direction of propagation (the
 energy flux of K, in the file). With depth-induced breaking (A 740 1)
 E_new is limited to Hs <= gamma d (A 741): a linear K does not know
 breaking. The weight w of the file (1 inside the box, falling to 0 at its
-edges, 0 on land) leads over to E.
+edges, 0 on land) leads over to the spectrum around the box (E, or with
+the corrected waves carried on: seastate_f::wake).
 
 The spectra of the solver are not changed: the correction acts on the
 wave parameters and spectra that SEASTATE gives out (seastate_f::
@@ -129,6 +130,8 @@ public:
     void incident(const seastate_grid &g, const std::vector<double> &Ein);
 
     bool covers(int i, int j) const {const long s = slot(i,j); return s>=0 && wc[size_t(s)]>0.0f;}
+    // the correction alone, no share of the spectrum around the box (the weight of the file is 1)
+    bool whole(int i, int j) const {const long s = slot(i,j); return s>=0 && wc[size_t(s)]>0.999f;}
 
     // the point lies between the first and the last point of the file
     bool inside(double X, double Y) const;
@@ -146,8 +149,8 @@ public:
     std::vector<double> loss_sum;       // per square: area, then per frequency min(E,G) and G times the area
 
     // N: the action density of SEASTATE in the cell, G: that of the waves K stands for; out: with the correction;
-    // hlim: the largest Hs (0: no limit)
-    void merge(const seastate_grid &g, int i, int j, const float *N, const float *G, double hlim, std::vector<float> &out) const;
+    // hlim: the largest Hs (0: no limit); Nout: the spectrum around the box, to which the weight of the file leads over
+    void merge(const seastate_grid &g, int i, int j, const float *N, const float *G, const float *Nout, double hlim, std::vector<float> &out) const;
 
     int cells() const {return int(wc.size());}
     double megabytes() const {return double(K2.size()+Ct.size()+St.size())*4.0/1048576.0;}

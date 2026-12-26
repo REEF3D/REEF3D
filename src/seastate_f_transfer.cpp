@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"seastate_param.h"
 #include"seastate_dispersion.h"
 #include"seastate_implicit.h"
+#include"seastate_source.h"
 #include"seastate_exchange.h"
 #include"sliceint4.h"
 #include"slice4.h"
@@ -62,9 +63,18 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
                  of the last one
                  The loss of the surroundings (loss_...) for the
                  cells in the shadow follows
+  wake           Phase 48: the corrected waves carried on around the box, a
+                 second solution of the run with all its terms: the cells
+                 of the box where the weight of the file is 1 are held at
+                 the corrected spectra, the others (the edges of the box,
+                 land and shallow cells without K, the sea around it) are
+                 solved. Stationary: from the spectra of the run until its
+                 Hs settles (A 708, A 709); nonstationary: a time level of
+                 its own, a step with every step of the run. Without the
+                 GSE closure (A 776), which would need its own state
   spectrum       the spectrum that SEASTATE gives out for a cell (nesting
                  A 785, handover A 760, collocation A 787): corrected in
-                 the box
+                 the box, that of wake around it
 --------------------------------------------------------------------*/
 
 void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
@@ -166,6 +176,44 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     if(pobs!=nullptr)
     ptsolv->obstacles(pobs);
 
+    // Phase 48: the waves around the box
+    whold = new sliceint4(p);
+    double nout = 0.0, nheld = 0.0;
+        IMALOOP
+        JMALOOP
+        (*whold)(i,j) = ptrans->whole(i+m,j+mj) ? 1 : 0;
+
+        SLICELOOP4
+        if(e->wet(i,j)==1)
+        {
+            if((*whold)(i,j)==1)
+            nheld += 1.0;
+            else
+            nout += 1.0;
+        }
+    nout = pgc->globalsum(nout);
+    nheld = pgc->globalsum(nheld);
+    const bool carry = nout>0.0 && nheld>0.0 && p->A776==0;
+
+        if(carry)
+        {
+        tW = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
+        tW->build(e->wet.V);
+            if(N0!=nullptr)
+            {
+            tW0 = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
+            tW0->build(e->wet.V);
+            }
+        pwsolv = new seastate_implicit(p,e);
+        if(psrc!=nullptr)
+        pwsrc = new seastate_source(*psrc);
+        pwsolv->active_set(active ? p->A782 : 0.0,p);
+        pwsolv->lagging(psolv->lagging(),p);
+        pwsolv->hold(whold);
+        if(kba)
+        pwsolv->pipeline(p,pgc);
+        }
+
     if(p->mpirank==0)
     {
     const double pi = 3.14159265358979323846;
@@ -179,6 +227,11 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     cout<<"Hs at most "<<setprecision(4)<<p->A741_gamma<<" d (A 741)"<<endl;
     else
     cout<<"no limit by breaking (A 740 0)"<<endl;
+    if(carry)
+    cout<<"SEASTATE diffraction (A 718 3): the corrected waves of "<<long(nheld+0.5)<<" cells carried on through the "<<long(nout+0.5)<<" wet cells around them"<<endl;
+    else if(nout>0.0)
+    cout<<"SEASTATE diffraction (A 718 3): the "<<long(nout+0.5)<<" wet cells around the box are not corrected"
+        <<(p->A776>0 ? " (the GSE closure A 776)" : " (no cell of the box with the full weight)")<<endl;
     cout.precision(pr);
     }
 }
@@ -214,7 +267,11 @@ void seastate_f::transfer(lexer *p, ghostcell *pgc)
     ptrans->loss_sum.swap(lsum);
     ptrans->loss_finish(g);
 
-    // the parameters of the cells of the box from the corrected spectra
+    // the corrected waves around the box
+    if(tW!=nullptr)
+    wake(p,pgc);
+
+    // the parameters of the cells from the corrected spectra
     seastate_param sp;
     double hm = 0.0, hs = 0.0;
 
@@ -223,7 +280,7 @@ void seastate_f::transfer(lexer *p, ghostcell *pgc)
     {
     (*HsN)(i,j) = e->Hs(i,j);
 
-        if(e->wet(i,j)==1 && ptrans->covers(i+p->margin,j+p->jmargin))
+        if(e->wet(i,j)==1 && (tW!=nullptr || ptrans->covers(i+p->margin,j+p->jmargin)))
         {
         sp.compute(g,spectrum(p,i,j));
         e->Hs(i,j)     = sp.Hs;
@@ -328,15 +385,110 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
     tit = it;
 }
 
+// the waves around the box: the solution of the run with the cells of the box held at the corrected spectra
+void seastate_f::wake(lexer *p, ghostcell *pgc)
+{
+    const seastate_grid &g = *e->grid;
+    const bool stationary = (p->A700==2);
+    const int nth = psolv->thread_count();
+    const bool first = !wset;
+
+    // nonstationary: the old time level of this solution, with the corrected spectra of the last step in the box
+    if(!stationary && !first && tW0!=nullptr)
+    tW0->copy_from(*tW,nth);
+
+    if(stationary || first)
+    tW->copy_from(*e->N,nth);
+    wset = true;
+
+    seastate_store *W = tW;
+    tW = nullptr;                   // spectrum(): the box alone
+        IMALOOP
+        JMALOOP
+        if((*whold)(i,j)==1 && e->wet(i,j)==1 && W->spec(i,j)!=nullptr)
+        {
+        const float *N = spectrum(p,i,j);
+        std::copy(N,N+g.nbin,W->spec(i,j));
+        }
+    tW = W;
+    wit_w = 0;
+
+    // at the start of the run: no step yet
+    if(p->count==0 || !(ptrans->mk>0.0))
+    return;
+
+    if(pwsrc!=nullptr)
+    pwsrc->sync_param(*psrc);
+    pwsolv->second_config(*psolv,pwsrc);
+    pwsolv->active_reset();
+
+    const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen && (p->A783==1 || p->A767==1)) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
+    const bool refraction = (p->A713==1), fshift = (p->A714==1);
+    seastate_store *Nk = e->N;
+    e->N = tW;
+    pex->start(p,pgc,*tW);
+
+    std::vector<double> h0;
+        if(stationary)
+        {
+        h0.assign(size_t(p->knox)*p->knoy,0.0);
+            SLICELOOP4
+            if(e->wet(i,j)==1)
+            h0[size_t(i)*p->knoy+j] = seastate_param::hs(g,tW->spec(i,j));
+        }
+
+        for(int it=0; it<iter_max; ++it)
+        {
+        pwsolv->iterate(p,pgc,e,pex,stationary ? nullptr : tW0,rdt,Nb,side,refraction,fshift);
+        ++wit_w;
+            if(!stationary)
+            continue;
+
+        // as the stationary iteration of the run (transport)
+        double hmax = 0.0, c = 0.0, nok = 0.0, nall = 0.0;
+        std::vector<double> h(h0.size(),0.0);
+            SLICELOOP4
+            if(e->wet(i,j)==1)
+            {
+            h[size_t(i)*p->knoy+j] = seastate_param::hs(g,tW->spec(i,j));
+            hmax = std::max(hmax,h[size_t(i)*p->knoy+j]);
+            }
+        const double floor = std::max(0.01*pgc->globalmax(hmax),1.0e-6);
+            SLICELOOP4
+            if(e->wet(i,j)==1 && (*whold)(i,j)==0)
+            {
+            const size_t n = size_t(i)*p->knoy+j;
+            const double d = std::fabs(h[n]-h0[n])/std::max(h[n],floor);
+            c = std::max(c,d);
+            nall += 1.0;
+            if(d<p->A708)
+            nok += 1.0;
+            }
+        h0.swap(h);
+        c = pgc->globalmax(c);
+        nok = pgc->globalsum(nok);
+        nall = pgc->globalsum(nall);
+        if(c<p->A708 || (p->A709<100.0 && 100.0*nok>=p->A709*nall))
+        break;
+        }
+
+    e->N = Nk;
+}
+
 // the spectrum of the cell as SEASTATE gives it out; the pointer holds until the next call
 const float *seastate_f::spectrum(lexer *p, int ii, int jj)
 {
     const float *N = e->N->spec(ii,jj);
 
-    if(ptrans==nullptr || N==nullptr || e->wet(ii,jj)!=1 || !ptrans->covers(ii+p->margin,jj+p->jmargin))
+    if(ptrans==nullptr || N==nullptr || e->wet(ii,jj)!=1)
     return N;
 
-    ptrans->merge(*e->grid,ii+p->margin,jj+p->jmargin,N,tG->spec(ii,jj),p->A740==1 ? p->A741_gamma*e->depth(ii,jj) : 0.0,tspec);
+    const float *W = tW!=nullptr ? tW->spec(ii,jj) : N;
+
+    if(!ptrans->covers(ii+p->margin,jj+p->jmargin))
+    return W;
+
+    ptrans->merge(*e->grid,ii+p->margin,jj+p->jmargin,N,tG->spec(ii,jj),W,p->A740==1 ? p->A741_gamma*e->depth(ii,jj) : 0.0,tspec);
     return tspec.data();
 }
 
@@ -350,6 +502,9 @@ void seastate_f::transfer_report(lexer *p)
     const streamsize pr = cout.precision();
     cout<<setprecision(4)<<"SEASTATE diffraction (A 718 3): Hs "<<4.0*std::sqrt(ptrans->mt)<<" m at the reference points, "<<100.0*share
         <<" % of the energy in the band and the directions of the transfer function (the rest is without it); the companion solution in the box: "
-        <<tit<<" iterations in the last step"<<endl;
+        <<tit<<" iterations in the last step";
+    if(tW!=nullptr)
+    cout<<"; the waves around the box: "<<wit_w<<" iterations";
+    cout<<endl;
     cout.precision(pr);
 }

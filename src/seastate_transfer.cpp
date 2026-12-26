@@ -540,13 +540,16 @@ void seastate_transfer::loss_finish(const seastate_grid &g)
     lossr[s*g.nsig+l] = float(at(R,ln,ls,xc[s],yc[s],l));
 }
 
-void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float *N, const float *G, double hlim, std::vector<float> &out) const
+void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float *N, const float *G, const float *Nout, double hlim, std::vector<float> &out) const
 {
-    out.assign(N,N+g.nbin);
-
     const long s = slot(i,j);
     if(!covers(i,j) || G==nullptr)
+    {
+    out.assign(Nout,Nout+g.nbin);
     return;
+    }
+
+    out.assign(N,N+g.nbin);
 
     const float w = wc[s];
 
@@ -594,8 +597,8 @@ void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float 
         v *= float(lim/m0);
     }
 
-    // the edge of the box: over to the spectrum of SEASTATE
+    // the edge of the box: over to the spectrum around it
     if(w<1.0f)
     for(int b=0; b<g.nbin; ++b)
-    out[b] = w*out[b] + (1.0f-w)*N[b];
+    out[b] = w*out[b] + (1.0f-w)*Nout[b];
 }

@@ -74,6 +74,11 @@ seastate_f::~seastate_f()
     delete tG;
     delete ptsolv;
     delete thold;
+    delete tW;
+    delete tW0;
+    delete pwsolv;
+    delete pwsrc;
+    delete whold;
     delete pamr;
     delete bathy;
     delete pprint;

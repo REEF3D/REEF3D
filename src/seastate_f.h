@@ -351,6 +351,15 @@ private:
     seastate_store *tG = nullptr;           // the companion solution, its solver and the cells it does not solve
     seastate_implicit *ptsolv = nullptr;
     sliceint4 *thold = nullptr;
+    // Phase 48: the corrected waves carried on around the box (wake): the spectra of the run with the cells of the box held
+    // at the corrected ones, their old time level, the solver with its own source terms, the cells held
+    void wake(lexer*, ghostcell*);
+    seastate_store *tW = nullptr, *tW0 = nullptr;
+    seastate_implicit *pwsolv = nullptr;
+    seastate_source *pwsrc = nullptr;
+    sliceint4 *whold = nullptr;
+    bool wset = false;                      // the spectra set from those of the run (nonstationary: once)
+    int wit_w = 0;                          // its iterations in the last step
     int tit = 0;                            // its iterations in the last step
     double tbox[4] = {1.0e30,1.0e30,-1.0e30,-1.0e30};   // the cells of the box on this rank: x0, y0, x1, y1
 
