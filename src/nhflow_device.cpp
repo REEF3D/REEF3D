@@ -1479,7 +1479,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(bits==64) put<double>(NA_FC,fc.data(),NS); else put<float>(NA_FC,fc.data(),NS);
     }
 
-    // the WENO coefficients of the faces of an index (weno_nug_func: staggering 1, the faces i+1/2): qf[6][2],
+    // the WENO coefficients of the faces of an index (weno_nug_func: set 0, cell values, the faces i+1/2
+    // on the grid lines, as nhflow_reconstruct_weno): qf[6][2],
     // isf[6][3], cf[6]
     {
     weno_nug_func wn(p);
@@ -1490,24 +1491,24 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int r=0; r<nx; ++r)
         for(int m=0; m<6; ++m)
         {
-        cx[36*r + 2*m]   = wn.qfx[r][1][m][0];
-        cx[36*r + 2*m+1] = wn.qfx[r][1][m][1];
-        cx[36*r + 12 + 3*m]   = wn.isfx[r][1][m][0];
-        cx[36*r + 12 + 3*m+1] = wn.isfx[r][1][m][1];
-        cx[36*r + 12 + 3*m+2] = wn.isfx[r][1][m][2];
-        cx[36*r + 30 + m] = wn.cfx[r][1][m];
+        cx[36*r + 2*m]   = wn.qfx[r][0][m][0];
+        cx[36*r + 2*m+1] = wn.qfx[r][0][m][1];
+        cx[36*r + 12 + 3*m]   = wn.isfx[r][0][m][0];
+        cx[36*r + 12 + 3*m+1] = wn.isfx[r][0][m][1];
+        cx[36*r + 12 + 3*m+2] = wn.isfx[r][0][m][2];
+        cx[36*r + 30 + m] = wn.cfx[r][0][m];
         }
 
         if(p->j_dir)
         for(int r=0; r<ny; ++r)
         for(int m=0; m<6; ++m)
         {
-        cy[36*r + 2*m]   = wn.qfy[r][1][m][0];
-        cy[36*r + 2*m+1] = wn.qfy[r][1][m][1];
-        cy[36*r + 12 + 3*m]   = wn.isfy[r][1][m][0];
-        cy[36*r + 12 + 3*m+1] = wn.isfy[r][1][m][1];
-        cy[36*r + 12 + 3*m+2] = wn.isfy[r][1][m][2];
-        cy[36*r + 30 + m] = wn.cfy[r][1][m];
+        cy[36*r + 2*m]   = wn.qfy[r][0][m][0];
+        cy[36*r + 2*m+1] = wn.qfy[r][0][m][1];
+        cy[36*r + 12 + 3*m]   = wn.isfy[r][0][m][0];
+        cy[36*r + 12 + 3*m+1] = wn.isfy[r][0][m][1];
+        cy[36*r + 12 + 3*m+2] = wn.isfy[r][0][m][2];
+        cy[36*r + 30 + m] = wn.cfy[r][0][m];
         }
 
     put1(NA_CX,cx.data(),long(cx.size()));
@@ -2720,6 +2721,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_DS]; a[7]=offF[NA_DN]; a[8]=offF[NA_DE]; a[9]=offF[NA_DW]; a[10]=offF[NA_CX]; a[11]=offF[NA_CY];
     a[12]=offF[NA_DXP]; a[13]=offF[NA_DYP]; a[14]=offB[NB_WET]; a[15]=offB[NB_FS1]; a[16]=offB[NB_FS2];
     a[17]=offF[NA_WL]; a[18]=offF[NA_DFX]; a[19]=offF[NA_DFXD]; a[20]=offF[NA_DFY]; a[21]=offF[NA_DFYD];
+    a[22]=offF[NA_DXN]; a[23]=offF[NA_DYN];
     run(NHK_etaface,K);
     }
 

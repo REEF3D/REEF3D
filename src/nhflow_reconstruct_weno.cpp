@@ -142,9 +142,16 @@ void nhflow_reconstruct_weno::front_share(lexer* p, ghostcell *pgc, fdm_nhf *d, 
     }
 }
 
+// The WENO coefficients of weno_nug_func come in two sets: [0] for values in the cells between the grid lines XN (YN, ZN), the
+// faces are the grid lines, and [1] for values in the cells of the staggered velocities, between the cell centres XP. All
+// variables of NHFLOW are cell values: uf = vf = wf = 0. With the set 1 in x and y (before) the reconstruction on a stretched
+// grid was that of a grid shifted by half a cell to one side: a wave symmetric about the middle of a symmetric basin lost its
+// symmetry (1 - 6 % of its height within 3 s on cells of 0.54 and 1.27 m). On a uniform grid both sets are the same. As in
+// the wetdry slopes below, where the distance from the centre to the face is half the width of the cell (before: half the
+// distance of the centres to the west)
 void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf *d, slice& f, slice &fs, slice &fn)
 {
-    uf=1;
+    uf=0;
     vf=0;
     wf=0;
 
@@ -222,7 +229,7 @@ void nhflow_reconstruct_weno::reconstruct_2D_x(lexer* p, ghostcell *pgc, fdm_nhf
 void nhflow_reconstruct_weno::reconstruct_2D_y(lexer* p, ghostcell *pgc, fdm_nhf*, slice& f, slice &fe, slice &fw)
 {
     uf=0;
-    vf=1;
+    vf=0;
     wf=0;
     
     if(p->j_dir==1)
@@ -441,7 +448,7 @@ static inline void weno_blend(const weno_coef &c, const lim_coef &l, double epsi
 
 void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf *d, double *Fx, double *Fs, double *Fn)
 {
-    uf=1;
+    uf=0;
     vf=0;
     wf=0;
 
@@ -500,7 +507,7 @@ void nhflow_reconstruct_weno::reconstruct_3D_x(lexer* p, ghostcell *pgc, fdm_nhf
 void nhflow_reconstruct_weno::reconstruct_3D_y(lexer* p, ghostcell *pgc, fdm_nhf *d, double *Fy, double *Fe, double *Fw)
 {
     uf=0;
-    vf=1;
+    vf=0;
     wf=0;
     
     if(p->j_dir==1)
@@ -737,10 +744,10 @@ void nhflow_reconstruct_weno::wetdry_x(lexer *p, slice &f, slice &fs, slice &fn)
     SLICELOOP1
     {
         if(!wetrun(i-2,i+2))
-        fs(i,j) = f(i,j) + 0.5*p->DXP[IM1]*slope_wd(p,f(i-1,j),f(i,j),f(i+1,j),p->DXP[IM1],p->DXP[IP],i,j);
+        fs(i,j) = f(i,j) + 0.5*p->DXN[IP]*slope_wd(p,f(i-1,j),f(i,j),f(i+1,j),p->DXP[IM1],p->DXP[IP],i,j);
 
         if(!wetrun(i-1,i+3))
-        fn(i,j) = f(i+1,j) - 0.5*p->DXP[IP]*slope_wd(p,f(i,j),f(i+1,j),f(i+2,j),p->DXP[IP],p->DXP[IP1],i+1,j);
+        fn(i,j) = f(i+1,j) - 0.5*p->DXN[IP1]*slope_wd(p,f(i,j),f(i+1,j),f(i+2,j),p->DXP[IP],p->DXP[IP1],i+1,j);
     }
 }
 
@@ -757,10 +764,10 @@ void nhflow_reconstruct_weno::wetdry_y(lexer *p, slice &f, slice &fe, slice &fw)
     SLICELOOP2
     {
         if(!wetrun(j-2,j+2))
-        fe(i,j) = f(i,j) + 0.5*p->DYP[JM1]*slope_wd(p,f(i,j-1),f(i,j),f(i,j+1),p->DYP[JM1],p->DYP[JP],i,j);
+        fe(i,j) = f(i,j) + 0.5*p->DYN[JP]*slope_wd(p,f(i,j-1),f(i,j),f(i,j+1),p->DYP[JM1],p->DYP[JP],i,j);
 
         if(!wetrun(j-1,j+3))
-        fw(i,j) = f(i,j+1) - 0.5*p->DYP[JP]*slope_wd(p,f(i,j),f(i,j+1),f(i,j+2),p->DYP[JP],p->DYP[JP1],i,j+1);
+        fw(i,j) = f(i,j+1) - 0.5*p->DYN[JP1]*slope_wd(p,f(i,j),f(i,j+1),f(i,j+2),p->DYP[JP],p->DYP[JP1],i,j+1);
     }
 }
 

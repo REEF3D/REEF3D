@@ -342,7 +342,7 @@ NHF_INL sfr nhf_slope_wd(const nhf_par P, const device nhf_u8 *wet, int q, sfr f
 //  eta at the faces of a column (2D): one work item per (i,j), i 0..knox-1, j 0..knoy-1
 //  a: eta, depth, ETAs, ETAn, ETAe, ETAw, Ds, Dn, De, Dw, CX, CY, DXP, DYP; b: wet, flagslice1, flagslice2; a[17] WL,
 //  [18] the still water depth of the x-faces, [19] the depth of the x-faces of the step (out: the depth of the wet side
-//  at a dry column, nhflow_fsf_f::wetdry_fluxes), [20], [21] of the y-faces
+//  at a dry column, nhflow_fsf_f::wetdry_fluxes), [20], [21] of the y-faces, [22] DXN, [23] DYN
 NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -353,6 +353,8 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
     const device sfr *dep = F + P.a[1];
     const device sfr *dxp = F + P.a[12];
     const device sfr *dyp = F + P.a[13];
+    const device sfr *dxn = F + P.a[22];
+    const device sfr *dyn = F + P.a[23];
     const device nhf_u8 *wet = B + P.a[14];
     const int sx = P.jmax;
 
@@ -365,10 +367,10 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         const int ip = i + P.mg;
 
         if(nhf_wetrun(wet,q,sx,-2,2)==0)
-        fs = eta[q] + 0.5f*dxp[ip-1]*nhf_slope_wd(P,wet,q,eta[q-sx],eta[q],eta[q+sx],dxp[ip-1],dxp[ip]);
+        fs = eta[q] + 0.5f*dxn[ip]*nhf_slope_wd(P,wet,q,eta[q-sx],eta[q],eta[q+sx],dxp[ip-1],dxp[ip]);
 
         if(nhf_wetrun(wet,q,sx,-1,3)==0)
-        fn = eta[q+sx] - 0.5f*dxp[ip]*nhf_slope_wd(P,wet,q+sx,eta[q],eta[q+sx],eta[q+2*sx],dxp[ip],dxp[ip+1]);
+        fn = eta[q+sx] - 0.5f*dxn[ip+1]*nhf_slope_wd(P,wet,q+sx,eta[q],eta[q+sx],eta[q+2*sx],dxp[ip],dxp[ip+1]);
 
         sfr Ds = nhf_max(fs + 0.5f*(dep[q+sx]+dep[q]), P.a544);
         sfr Dn = nhf_max(fn + 0.5f*(dep[q+sx]+dep[q]), P.a544);
@@ -417,10 +419,10 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         const int jp = j + P.mg;
 
         if(nhf_wetrun(wet,q,1,-2,2)==0)
-        fe = eta[q] + 0.5f*dyp[jp-1]*nhf_slope_wd(P,wet,q,eta[q-1],eta[q],eta[q+1],dyp[jp-1],dyp[jp]);
+        fe = eta[q] + 0.5f*dyn[jp]*nhf_slope_wd(P,wet,q,eta[q-1],eta[q],eta[q+1],dyp[jp-1],dyp[jp]);
 
         if(nhf_wetrun(wet,q,1,-1,3)==0)
-        fw = eta[q+1] - 0.5f*dyp[jp]*nhf_slope_wd(P,wet,q+1,eta[q],eta[q+1],eta[q+2],dyp[jp],dyp[jp+1]);
+        fw = eta[q+1] - 0.5f*dyn[jp+1]*nhf_slope_wd(P,wet,q+1,eta[q],eta[q+1],eta[q+2],dyp[jp],dyp[jp+1]);
 
         sfr De = nhf_max(fe + 0.5f*(dep[q+1]+dep[q]), P.a544);
         sfr Dw = nhf_max(fw + 0.5f*(dep[q+1]+dep[q]), P.a544);
