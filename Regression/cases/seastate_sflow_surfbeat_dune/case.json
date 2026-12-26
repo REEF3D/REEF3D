@@ -1,0 +1,25 @@
+{
+ "description": "Dune erosion under a storm surge, Delta Flume 2006 test T01 (measured initial profile, geo.dat): SEASTATE surfbeat (Hm0 1.5 m, Tp 4.9 s, Pierson-Moskowitz, roller, bound long wave) with SFLOW, Soulsby-van Rijn (S 11 6) and suspended load S 120 2, morphological factor 20 from 100 s, 240 s. The waves follow the run-up into cells that are dry at the start (surfbeat: spectral storage of all cells without solids), the dune face slumps with the wet and dry slopes 0.3 and 1.0 (S 110 1), bore-averaged breaking turbulence (S 118 1), the undertow of the swash over the wave height, the suspended load starts from equilibrium. Validation: Dropbox SFLOW XBeach/validation.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 3000,
+ "time": 240.0,
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "seastate",
+  "sediment",
+  "waves",
+  "suspended"
+ ],
+ "covers": [
+  "seastate_f::environment wet0 of the surfbeat in a host",
+  "sandslide_tan (wet and dry slope)",
+  "sediment_waves::bore_duration, roller thickness, stokes_depth",
+  "sediment_susp2D::start_load"
+ ],
+ "files": [
+  "geo.dat"
+ ]
+}
