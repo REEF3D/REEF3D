@@ -770,7 +770,7 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && p->F75!=0 && p->F75!=1,"F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
     removed_option(p,pgc,picfsf && p->F76!=0 && p->F76!=1,"F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
     removed_option(p,pgc,picfsf && (p->F77<0 || p->F77>2),"F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");
-    removed_option(p,pgc,picfsf && (p->N40==0 || p->N40==33),"F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 44).");
+    removed_option(p,pgc,picfsf && (p->N40==0 || p->N40==33),"F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 5, 12, 13, 22, 23, 24, 44).");
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
@@ -866,14 +866,15 @@ void driver::logic_cfd()
 	if(p->N40==0)
 	pmom = new momentum_void();
 
-    // the one-step schemes (N 40 5, 6): the level set or single phase flow, no VOF or particles yet;
+    // the one-step schemes (N 40 5, 6): the level set or single phase flow, no VOF yet; PIC (F 81) with N 40 5: the
+    // particles move with the projected velocity after the step (pic_f::start), as the level set does;
     // floating bodies (X 10 1, with their mooring lines X 310 and nets X 320): with N 40 6 the bodies
     // take position Verlet with the half step and the full step (sixdof_obj::rkmid), with
     // N 40 5 one semi-implicit Euler step (sixdof_rigidbody::step_symplectic)
-    if((p->N40==5 || p->N40==6) && (p->X10>1 || p->F80>0 || p->F81>0 || p->F300>0 || p->Z10>0 || p->E10>0))
+    if((p->N40==5 || p->N40==6) && (p->X10>1 || p->F80>0 || (p->F81>0 && p->N40==6) || p->F300>0 || p->Z10>0 || p->E10>0))
     {
         if(p->mpirank==0)
-        cout<<"N 40 "<<p->N40<<" (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1"<<endl;
+        cout<<"N 40 "<<p->N40<<" (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81; with N 40 5 it works), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1"<<endl;
 
         exit(1);
     }

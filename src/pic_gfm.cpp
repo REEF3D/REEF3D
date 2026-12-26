@@ -234,3 +234,13 @@ double pic_gfm_grad(lexer *p, fdm *a, field &pr, int i, int j, int k, int di, in
 
     return 0.0;
 }
+
+double pic_gfm_density(lexer *p, fdm *a, double x, double y, double z)
+{
+    const double ro = p->ccipol4a(a->ro,x,y,z);
+
+    if(!gfm_single(p))
+    return ro;
+
+    return ro*std::max(0.0,std::min(1.0,0.5 + p->ccipol4a(a->phi,x,y,z)/p->DXM));
+}

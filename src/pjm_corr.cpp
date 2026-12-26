@@ -318,7 +318,8 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
 void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
 {
-    // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface
+    // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface; X 49 as below, the
+    // open share of the face as in the matrix (poisson_pcorr)
     if(gfm_single(p))
     {
     ULOOP
@@ -326,7 +327,7 @@ void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
     {
     const double g = pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP]);
     if(g!=0.0)
-	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*g/pd->roface(p,a,1,0,0);
+	uvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,0) : 1.0)*alpha*p->dt*CPOR1*PORVAL1*g/pd->roface(p,a,1,0,0);
     }
     return;
     }
@@ -357,7 +358,7 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
     {
     const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP]);
     if(g!=0.0)
-	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*g/pd->roface(p,a,0,1,0);
+	vvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,1) : 1.0)*alpha*p->dt*CPOR2*PORVAL2*g/pd->roface(p,a,0,1,0);
     }
     return;
     }
@@ -388,7 +389,7 @@ void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
     {
     const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP]);
     if(g!=0.0)
-	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*g/pd->roface(p,a,0,0,1);
+	wvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,2) : 1.0)*alpha*p->dt*CPOR3*PORVAL3*g/pd->roface(p,a,0,0,1);
     }
     return;
     }

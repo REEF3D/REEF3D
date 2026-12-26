@@ -97,4 +97,10 @@ double pic_gfm_air(lexer*, int, int, int);
 // for the correction (pcorr) 0: the projection keeps it
 double pic_gfm_grad(lexer*, fdm*, field&, int, int, int, int, int, int, double);
 
+// the density of the fluid at a point, for the pressure gradient at the hull of a floating body (6DOF_obj_forces_stl,
+// 6DOF_obj_cfd_addedmass). Two phases: a->ro. Single phase (F 81 1): the air has the density of the water
+// there (W 3 = W 1) but no pressure, so a->ro gave the dry part of a hull the load of the water of the layer
+// between the hull and the probe point; here 0 in the air, over one cell across the surface
+double pic_gfm_density(lexer*, fdm*, double, double, double);
+
 #endif
