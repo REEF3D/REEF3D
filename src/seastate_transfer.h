@@ -159,6 +159,8 @@ public:
     double depth(int i, int j) const {const long s = slot(i,j); return (s>=0 && ver>1 && wc[size_t(s)]>0.0f) ? double(dK[size_t(s)]) : -1.0;}
 
     void incident(const seastate_grid &g, const std::vector<double> &Ein);
+    // Phase 50: the incident spectrum of another object of the same file (the patches of the mesh refinement)
+    void incident(const seastate_transfer &o) {pl = o.pl; covered = o.covered; ecov = o.ecov; mk = o.mk; mt = o.mt;}
 
     bool covers(int i, int j) const {const long s = slot(i,j); return s>=0 && wc[size_t(s)]>0.0f;}
     // the correction alone, no share of the spectrum around the box (the weight of the file is 1)
@@ -168,6 +170,8 @@ public:
     bool inside(double X, double Y) const;
     // the point lies offshore of the box (before its first row)
     bool offshore(double X, double Y) const;
+    // the point lies in the box or within d of it [m]
+    bool near(double X, double Y, double d) const;
 
     // the waves of K in a cell of the box or of its ring; false where the file has none (land)
     bool waves(const seastate_grid &g, int i, int j, std::vector<float> &out) const;
@@ -184,6 +188,7 @@ public:
     void merge(const seastate_grid &g, int i, int j, const float *N, const float *G, const float *Nout, double hlim, std::vector<float> &out) const;
 
     int cells() const {return int(wc.size());}
+    const std::string &name() const {return fname;}
     double megabytes() const {return double(K2.size()+Ct.size()+St.size())*4.0/1048576.0;}
 
     int ver = 1, nx = 0, ny = 0, nf = 0, nd = 0;

@@ -691,8 +691,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
     else if(p->A718<0 || p->A718>3)
     msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency) or 3 (from an FNPF transfer function, seastate-transfer.r3k)";
-    else if(p->A718==3 && (coupled || g1>0))
-    msg = "A 718 3: the transfer function is for stand-alone runs (A 10 7) without mesh refinement (G 1)";
+    else if(p->A718==3 && coupled)
+    msg = "A 718 3: the transfer function is for stand-alone runs (A 10 7)";
+    else if(p->A718==3 && g1>0 && (p->A700!=2 || p->A795>0.0))
+    msg = "A 718 3 with mesh refinement (G 1): stationary runs (A 700 2) without the spectral sparsity (A 795)";
     else if(p->A718>=1 && p->A770==1)
     msg = "A 718: diffraction is not available with the surfbeat model (A 770 1)";
 

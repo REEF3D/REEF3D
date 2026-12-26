@@ -573,7 +573,7 @@ void seastate_amr::regrid_static(ghostcell*)
         }
 
         // Phase 6b: diffraction (A 718)
-        if(p0->A718>=1)
+        if(p0->A718==1 || p0->A718==2)
         {
         c->dca  = new seastate_store(pp->imin,pp->jmin,pp->imax,pp->jmax,nsig,ptile);
         c->dcax = new seastate_store(pp->imin,pp->jmin,pp->imax,pp->jmax,nsig,ptile);

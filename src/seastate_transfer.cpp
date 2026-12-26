@@ -518,6 +518,13 @@ bool seastate_transfer::inside(double X, double Y) const
     return u>=0.0 && v>=0.0 && u<=double(nx-1) && v<=double(ny-1);
 }
 
+bool seastate_transfer::near(double X, double Y, double d) const
+{
+    const double ca = std::cos(alpha), sa = std::sin(alpha);
+    const double u = ca*(X-x0)+sa*(Y-y0), v = -sa*(X-x0)+ca*(Y-y0);
+    return u>=-d && v>=-d && u<=double(nx-1)*dx+d && v<=double(ny-1)*dy+d;
+}
+
 bool seastate_transfer::offshore(double X, double Y) const
 {
     return std::cos(alpha)*(X-x0)+std::sin(alpha)*(Y-y0)<0.0;

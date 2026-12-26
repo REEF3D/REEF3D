@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"seastate_dispersion.h"
 #include"seastate_implicit.h"
 #include"seastate_source.h"
+#include"seastate_amr.h"
 #include"seastate_exchange.h"
 #include"sliceint4.h"
 #include"slice4.h"
@@ -158,6 +159,10 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     ok = tlev[n]->map(xf,yf,use,ring,err);
     }
 
+    // Phase 50: the patches of the mesh refinement
+    if(ok && pamr!=nullptr && pamr->active())
+    ok = patches_ini(p,err);
+
     // the reference points: the cell of each on the rank that holds it
     double nref = 0.0;
     if(ok)
@@ -205,15 +210,17 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     nin = pgc->globalsum(nin);
 
     HsN = new slice4(p);
+    p0A740 = (p->A740==1);
+    p0A741 = p->A741_gamma;
 
     tG = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    tG->build(mask.data());
+    tG->build(tpat.empty() ? mask.data() : e->wet.V);
     ptsolv = new seastate_implicit(p,e);
     ptsolv->geographic_order(p->A796);
     ptsolv->threads(p->A798);
-    ptsolv->skip(thold);
     if(pobs!=nullptr)
     ptsolv->obstacles(pobs);
+    ptsolv->hold(thold);
 
     // Phase 48: the waves around the box
     whold = new sliceint4(p);
@@ -221,13 +228,14 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     transfer_hold(p);
 
         SLICELOOP4
-        if(e->wet(i,j)==1)
+        if(e->wet(i,j)==1 && (tpat.empty() || pamr->level0_covered(i,j)==0))
         {
             if((*whold)(i,j)==1)
             nheld += 1.0;
             else
             nout += 1.0;
         }
+    patches_count(nheld,nout);
     nout = pgc->globalsum(nout);
     nheld = pgc->globalsum(nheld);
     const bool carry = nout>0.0 && nheld>0.0 && p->A776==0;
@@ -250,6 +258,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         if(kba)
         pwsolv->pipeline(p,pgc);
         }
+    patches_stores(carry);
 
     if(p->mpirank==0)
     {
@@ -279,6 +288,8 @@ void seastate_f::transfer_hold(lexer *p)
     IMALOOP
     JMALOOP
     (*whold)(i,j) = ptrans->whole(i+p->margin,j+p->jmargin) ? 1 : 0;
+
+    patches_hold();
 }
 
 // the transfer function of the water level at the reference points (several files); at the start also the check of the
@@ -299,7 +310,9 @@ void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
     while(b+1<tlev.size() && tlev[b]->zlev<z)
     ++b;
     const seastate_transfer &A = *tlev[b-1], &B = *tlev[b];
-    ptrans->blend(A,B,std::min(std::max((z-A.zlev)/(B.zlev-A.zlev),0.0),1.0));
+    const double a = std::min(std::max((z-A.zlev)/(B.zlev-A.zlev),0.0),1.0);
+    ptrans->blend(A,B,a);
+    patches_level(p,b,a);
     tzl = z;
     if(whold!=nullptr)
     transfer_hold(p);
@@ -368,12 +381,15 @@ void seastate_f::transfer(lexer *p, ghostcell *pgc)
     // the loss of the surroundings for the cells in the shadow
     ptrans->loss_start(g,-pgc->globalmax(-tbox[0]),-pgc->globalmax(-tbox[1]),pgc->globalmax(tbox[2]),pgc->globalmax(tbox[3]));
     SLICELOOP4
-    if(e->wet(i,j)==1 && ptrans->covers(i+p->margin,j+p->jmargin))
+    if(e->wet(i,j)==1 && ptrans->covers(i+p->margin,j+p->jmargin) && (tpat.empty() || pamr->level0_covered(i,j)==0))
     ptrans->loss_add(g,i+p->margin,j+p->jmargin,(p->XN[IP1]-p->XN[IP])*(p->YN[JP1]-p->YN[JP]),e->N->spec(i,j),tG->spec(i,j));
+    const double lbox[4] = {-pgc->globalmax(-tbox[0]),-pgc->globalmax(-tbox[1]),pgc->globalmax(tbox[2]),pgc->globalmax(tbox[3])};
+    patches_loss_add(ptrans->loss_sum,lbox);
     std::vector<double> lsum(ptrans->loss_sum.size());
     MPI_Allreduce(ptrans->loss_sum.data(),lsum.data(),int(lsum.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     ptrans->loss_sum.swap(lsum);
     ptrans->loss_finish(g);
+    patches_loss_finish(ptrans->loss_sum,lbox);
 
     // the corrected waves around the box
     if(tW!=nullptr)
@@ -407,37 +423,20 @@ void seastate_f::transfer(lexer *p, ghostcell *pgc)
     hs += e->Hs(i,j);
     }
 
+    patches_parameters(hm);
     hsmax  = pgc->globalmax(hm);
     hsmean = cells_active>0.0 ? pgc->globalsum(hs)/cells_active : 0.0;
 }
 
-void seastate_f::companion(lexer *p, ghostcell *pgc)
+// the companion solution in a cell next to the box: the cell a, b of the map t, its group velocities c and the spectrum N
+// of the run
+void seastate_f::edge_waves(const seastate_transfer &t, const std::vector<float> &Nin, const std::vector<double> &c0, int a0, int b0,
+                            bool off, const float *c, const float *N, float *M) const
 {
     const seastate_grid &g = *e->grid;
-    std::vector<float> Nin(g.nbin), Ned;
-
-    // the part of the incident waves that K covers, at the depth of the generation zone
-    std::vector<double> c0(g.nsig,0.0);
-    for(int l=0; l<g.nsig; ++l)
-    {
-    if(ptrans->h0>0.0)
-    c0[l] = seastate_cg(g.sig[l],seastate_wavenumber(g.sig[l],ptrans->h0),ptrans->h0);
-    for(int m=0; m<g.ndir; ++m)
-    Nin[g.bin(l,m)] = float(ptrans->covered[size_t(l)*g.ndir+m]/g.sig[l]);
-    }
-
-    // around the box: the incident waves, offshore of it with the energy flux of the generation zone, else with at most
-    // the energy of K at the edge; where that is in the shadow (less than half of the incident energy, over from 75 to
-    // 25 %) at most the spectrum of the run
-    IMALOOP
-    JMALOOP
-    if((*thold)(i,j)==1 && e->wet(i,j)==1 && tG->spec(i,j)!=nullptr)
-    {
-    float *M = tG->spec(i,j);
-    const float *c = e->cg->spec(i,j), *N = e->N->spec(i,j);
-    const bool off = ptrans->offshore(p->XP[IP],p->YP[JP]);
+    std::vector<float> Ned;
     if(!off)
-    ptrans->waves(g,i+p->margin,j+p->jmargin,Ned);
+    t.waves(g,a0,b0,Ned);
 
         for(int l=0; l<g.nsig; ++l)
         {
@@ -463,21 +462,42 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
             M[g.bin(l,m)] = float(lit*a + (1.0-lit)*std::min(a,double(N[g.bin(l,m)])));
             }
         }
+}
+
+void seastate_f::companion(lexer *p, ghostcell *pgc)
+{
+    const seastate_grid &g = *e->grid;
+    std::vector<float> Nin(g.nbin);
+
+    // the part of the incident waves that K covers, at the depth of the generation zone
+    std::vector<double> c0(g.nsig,0.0);
+    for(int l=0; l<g.nsig; ++l)
+    {
+    if(ptrans->h0>0.0)
+    c0[l] = seastate_cg(g.sig[l],seastate_wavenumber(g.sig[l],ptrans->h0),ptrans->h0);
+    for(int m=0; m<g.ndir; ++m)
+    Nin[g.bin(l,m)] = float(ptrans->covered[size_t(l)*g.ndir+m]/g.sig[l]);
     }
 
-    // the transport of the run on the companion field (the spectra swapped), until its Hs settles
-    const bool refraction = (p->A713==1), fshift = (p->A714==1);
-    seastate_store *Nk = e->N;
-    e->N = tG;
-    pex->start(p,pgc,*tG);
+    // around the box: the incident waves, offshore of it with the energy flux of the generation zone, else with at most
+    // the energy of K at the edge; where that is in the shadow (less than half of the incident energy, over from 75 to
+    // 25 %) at most the spectrum of the run
+    IMALOOP
+    JMALOOP
+    if((*thold)(i,j)==1 && e->wet(i,j)==1 && tG->spec(i,j)!=nullptr)
+    edge_waves(*ptrans,Nin,c0,i+p->margin,j+p->jmargin,ptrans->offshore(p->XP[IP],p->YP[JP]),e->cg->spec(i,j),e->N->spec(i,j),tG->spec(i,j));
+    patches_edges(Nin,c0);
 
-    std::vector<double> h0(size_t(p->knox)*p->knoy,0.0);
+    // the transport of the run on the companion field (the spectra swapped), until its Hs settles
+    second_begin(p,pgc,0);
+
+    std::vector<double> h0(size_t(p->knox)*p->knoy,0.0), q0, q1;
     const double floor = std::max(0.04*std::sqrt(ptrans->mk),1.0e-6);
     double c = 1.0;
     int it = 0;
         for(it=0; it<60 && c>1.0e-5; ++it)
         {
-        ptsolv->iterate(p,pgc,e,pex,nullptr,0.0,Nin,side,refraction,fshift);
+        second_iterate(p,pgc,0,nullptr,0.0,Nin);
         c = 0.0;
             SLICELOOP4
             if((*thold)(i,j)==0 && e->wet(i,j)==1)
@@ -487,9 +507,16 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
             c = std::max(c,std::fabs(h-o)/std::max(h,floor));
             o = h;
             }
+
+        q1.clear();
+        patches_hs(0,q1);
+        q0.resize(q1.size(),0.0);
+            for(size_t n=0; n<q1.size(); ++n)
+            c = std::max(c,std::fabs(q1[n]-q0[n])/std::max(q1[n],floor));
+        q0.swap(q1);
         c = pgc->globalmax(c);
         }
-    e->N = Nk;
+    second_end(p,pgc,0);
     tit = it;
 }
 
@@ -519,35 +546,29 @@ void seastate_f::wake(lexer *p, ghostcell *pgc)
         std::copy(N,N+g.nbin,W->spec(i,j));
         }
     tW = W;
+    patches_held();
     wit_w = 0;
 
     // at the start of the run: no step yet
     if(p->count==0 || !(ptrans->mk>0.0))
     return;
 
-    if(pwsrc!=nullptr)
-    pwsrc->sync_param(*psrc);
-    pwsolv->second_config(*psolv,pwsrc);
-    pwsolv->active_reset();
-
     const double rdt = stationary ? ((psrc!=nullptr && psrc->param().komen && (p->A783==1 || p->A767==1)) ? 1.0/p->A706 : 0.0) : 1.0/dtw;
-    const bool refraction = (p->A713==1), fshift = (p->A714==1);
-    seastate_store *Nk = e->N;
-    e->N = tW;
-    pex->start(p,pgc,*tW);
+    second_begin(p,pgc,1);
 
-    std::vector<double> h0;
+    std::vector<double> h0, q0, q1;
         if(stationary)
         {
         h0.assign(size_t(p->knox)*p->knoy,0.0);
             SLICELOOP4
             if(e->wet(i,j)==1)
             h0[size_t(i)*p->knoy+j] = seastate_param::hs(g,tW->spec(i,j));
+        patches_hs(1,q0);
         }
 
         for(int it=0; it<iter_max; ++it)
         {
-        pwsolv->iterate(p,pgc,e,pex,stationary ? nullptr : tW0,rdt,Nb,side,refraction,fshift);
+        second_iterate(p,pgc,1,stationary ? nullptr : tW0,rdt,Nb);
         ++wit_w;
             if(!stationary)
             continue;
@@ -561,9 +582,22 @@ void seastate_f::wake(lexer *p, ghostcell *pgc)
             h[size_t(i)*p->knoy+j] = seastate_param::hs(g,tW->spec(i,j));
             hmax = std::max(hmax,h[size_t(i)*p->knoy+j]);
             }
+        q1.clear();
+        patches_hs(1,q1);
+            for(double v : q1)
+            hmax = std::max(hmax,v);
         const double floor = std::max(0.01*pgc->globalmax(hmax),1.0e-6);
+            for(size_t n=0; n<q1.size(); ++n)
+            {
+            const double d = std::fabs(q1[n]-q0[n])/std::max(q1[n],floor);
+            c = std::max(c,d);
+            nall += 1.0;
+            if(d<p->A708)
+            nok += 1.0;
+            }
+        q0.swap(q1);
             SLICELOOP4
-            if(e->wet(i,j)==1 && (*whold)(i,j)==0)
+            if(e->wet(i,j)==1 && (*whold)(i,j)==0 && (tpat.empty() || pamr->level0_covered(i,j)==0))
             {
             const size_t n = size_t(i)*p->knoy+j;
             const double d = std::fabs(h[n]-h0[n])/std::max(h[n],floor);
@@ -580,7 +614,7 @@ void seastate_f::wake(lexer *p, ghostcell *pgc)
         break;
         }
 
-    e->N = Nk;
+    second_end(p,pgc,1);
 }
 
 // the spectrum of the cell as SEASTATE gives it out; the pointer holds until the next call

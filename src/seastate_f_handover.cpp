@@ -137,7 +137,7 @@ void seastate_f::handover(lexer *p, ghostcell *pgc)
         continue;
         }
 
-    const float *N = ptrans!=nullptr ? spectrum(p,i,j) : ee->N->spec(i,j);
+    const float *N = ptrans!=nullptr ? (ee==e ? spectrum(p,i,j) : patches_spectrum(ee,i,j)) : ee->N->spec(i,j);
 
     seastate_param sp;
     sp.compute(g,N);

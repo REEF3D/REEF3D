@@ -1829,6 +1829,7 @@
           <File Name="seastate_f_diffraction.cpp"/>
           <File Name="seastate_transfer.cpp"/>
           <File Name="seastate_f_transfer.cpp"/>
+          <File Name="seastate_f_transfer_amr.cpp"/>
           <File Name="seastate_amr.cpp"/>
           <File Name="seastate_fas2.cpp"/>
         </VirtualDirectory>

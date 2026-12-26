@@ -349,6 +349,34 @@ private:
     double tzl = -1.0e30;                   // the water level of ptrans [m]
     void transfer_level(lexer*, ghostcell*, bool ini);
     void transfer_hold(lexer*);
+    void edge_waves(const seastate_transfer&, const std::vector<float> &Nin, const std::vector<double> &c0, int a, int b,
+                    bool off, const float *c, const float *N, float *M) const;
+    // Phase 50: the same on the patches of the mesh refinement (seastate_f_transfer_amr.cpp)
+    struct tpatch;
+    std::vector<tpatch*> tpat;
+    bool patches_ini(lexer*, std::string &err);
+    void patches_stores(bool carry);
+    void patches_delete();
+    void patches_level(lexer*, size_t b, double a);
+    void patches_hold();
+    void patches_edges(const std::vector<float> &Nin, const std::vector<double> &c0);
+    void patches_loss_add(std::vector<double> &sum, const double box[4]);
+    void patches_loss_finish(const std::vector<double> &sum, const double box[4]);
+    void patches_held();                    // the spectra of the run, those of the held cells corrected
+    void patches_parameters(double &hmax);
+    void patches_count(double &held, double &out);
+    const float *patches_spectrum(fdm_seastate*, int ii, int jj);
+    const float *patches_merge(tpatch&, int ii, int jj, bool carried);
+    // a second solution (which 0: the companion, 1: the waves around the box) on all grids: begin and end around the
+    // iterations, one iteration, Hs of the solved leaf cells of the patches appended
+    seastate_implicit *second_l0 = nullptr;
+    seastate_store *second_N = nullptr;
+    bool p0A740 = false;                    // A 740 1, A 741: the limit by breaking on the patches
+    double p0A741 = 0.0;
+    void second_begin(lexer*, ghostcell*, int which);
+    void second_end(lexer*, ghostcell*, int which);
+    void second_iterate(lexer*, ghostcell*, int which, const seastate_store *N0w, double rdt, const std::vector<float> &Nbw);
+    void patches_hs(int which, std::vector<double> &h);
     std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank
     double tref_n = 0.0;                    // the number of reference points of all ranks
     std::vector<float> tspec;               // the last corrected spectrum

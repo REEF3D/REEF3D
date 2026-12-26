@@ -80,6 +80,7 @@ seastate_f::~seastate_f()
     delete tW0;
     delete pwsolv;
     delete pwsrc;
+    patches_delete();
     delete whold;
     delete pamr;
     delete bathy;

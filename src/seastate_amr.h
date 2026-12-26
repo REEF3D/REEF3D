@@ -318,6 +318,9 @@ public:
     void work_fields();
     // the work of the patch cells added into the level-0 columns of this rank (col: i*knoy+j of level 0); reset: zero
     void work_columns(lexer*, vector<double> &col, bool reset);
+    // Phase 50: a second solution on the grids of the run (A 718 3, seastate_f_transfer_amr.cpp): the solver of level 0 for the
+    // next iterations, returns the present one; the spectra and the settings of the patches are exchanged by the caller
+    seastate_implicit *level0_solver(seastate_implicit *s) {seastate_implicit *o = L0.solv; L0.solv = s; return o;}
     int print_count() const {return printcount_amr;}
     void print_count(int n) {printcount_amr = n;}
     void flush_logs() {logout.flush(); convout.flush();}
