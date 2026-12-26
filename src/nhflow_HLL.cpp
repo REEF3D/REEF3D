@@ -162,6 +162,23 @@ inline double nhflow_bodyface_share(lexer *p, fdm_nhf *d, const double *fb, int 
     
     return (dir==0 ? gx*gx : gy*gy)/g2;
 }
+// X 15 11, normal momentum: the part of the closed area of a face of the body that has no closed area at the other face of
+// the cell of the water (cc, co: the closed fractions of the two faces). There the wall does not run on through the cell. If the
+// water leaves this part (rel > 0: its velocity away from the face, relative to the body), no water comes in behind it. The
+// momentum flux of this part is the pressure and the momentum of the wall, D u_b^2. Before, the share of a wall along the
+// stream gave the cell the momentum flux D u^2 of its own velocity here. The flux at the next face holds the mean with the
+// slower water in front, so the cell gained du/dt = (u^2 - u_n^2)/(2 dx): in one cut cell behind a closed one beside the stern of a
+// ship in a lock the velocity grew from 1.8 to 6.7 m/s in 1.3 s, 1/u linear in time, up to 15 m/s.
+inline double nhflow_bodyface_end(double Fw, double cc, double co, double rel, double D, double Pt, double ubf)
+{
+    if(rel<=0.0 || cc<=co || cc<1.0e-10)
+    return Fw;
+    
+    const double s = (cc-co)/cc;
+    
+    return (1.0-s)*Fw + s*(MAX(D,0.0)*ubf*ubf + Pt);
+}
+
 template<class FL, class FR, class DQ>
 inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, const double *fb=nullptr, int kind=-1, const double *phic=nullptr)
 {
@@ -214,8 +231,12 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, co
                 const bool left = fb[IJK]>=fb[Ip1JK];
                 const double sh = nhflow_bodyface_share(p,d,fb,left?i:i+1,j,k,0);
                 const double ub = sh*d->FBUX[IJK] + (1.0-sh)*(left ? d->Us[IJK] : d->Un[IJK]);
-                const double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],ub,d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                       : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->UHn[IJK],d->Un[IJK],ub,d->Dn(i,j),phic!=nullptr?phic[Ip1JK]:0.0);
+                double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],ub,d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
+                                 : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->UHn[IJK],d->Un[IJK],ub,d->Dn(i,j),phic!=nullptr?phic[Ip1JK]:0.0);
+                
+                if(kind==1)
+                Fw = left ? nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[Im1JK],d->FBUX[IJK]-d->Us[IJK],d->Ds(i,j),fl(i,j,k)-d->UHs[IJK]*d->Us[IJK],d->FBUX[IJK])
+                          : nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[Ip1JK],d->Un[IJK]-d->FBUX[IJK],d->Dn(i,j),fr(i,j,k)-d->UHn[IJK]*d->Un[IJK],d->FBUX[IJK]);
                 
                 F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
                 continue;
@@ -297,8 +318,12 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, co
                 const bool left = fb[IJK]>=fb[IJp1K];
                 const double sh = nhflow_bodyface_share(p,d,fb,i,left?j:j+1,k,1);
                 const double ub = sh*d->FBUY[IJK] + (1.0-sh)*(left ? d->Ve[IJK] : d->Vw[IJK]);
-                const double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],ub,d->De(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                       : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->VHw[IJK],d->Vw[IJK],ub,d->Dw(i,j),phic!=nullptr?phic[IJp1K]:0.0);
+                double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],ub,d->De(i,j),phic!=nullptr?phic[IJK]:0.0)
+                                 : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->VHw[IJK],d->Vw[IJK],ub,d->Dw(i,j),phic!=nullptr?phic[IJp1K]:0.0);
+                
+                if(kind==1)
+                Fw = left ? nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[IJm1K],d->FBUY[IJK]-d->Ve[IJK],d->De(i,j),fl(i,j,k)-d->VHe[IJK]*d->Ve[IJK],d->FBUY[IJK])
+                          : nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[IJp1K],d->Vw[IJK]-d->FBUY[IJK],d->Dw(i,j),fr(i,j,k)-d->VHw[IJK]*d->Vw[IJK],d->FBUY[IJK]);
                 
                 F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
                 continue;
