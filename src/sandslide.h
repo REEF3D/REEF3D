@@ -72,6 +72,20 @@ inline bool sandslide_fixed(lexer *p, int ii, int jj)
     return false;
 }
 
+// tan of the steepest stable slope between the cell and its neighbour. The angle of repose S 81/S 82; with the waves of
+// REEF3D::SEASTATE (S 110 1) the values of XBeach (Roelvink et al. 2009): 1.0 between dry cells (moist sand
+// stands steeper than its angle of repose), 0.3 as soon as one of the two cells is under more than 0.1 m of water. The
+// uprush of the single waves, which undercuts the dune foot, is not resolved: the dune face slumps when the long
+// waves reach it, and the surf zone takes the sand
+#define SLIDE_TAN(di,dj) (sandslide_tan(p,s,i,j,i+(di),j+(dj)))
+inline double sandslide_tan(lexer *p, sediment_fdm *s, int ii, int jj, int in, int jn)
+{
+    if(p->S110!=1)
+    return tan(s->phi(ii,jj));
+
+    return (MAX(s->waterlevel(ii,jj),s->waterlevel(in,jn))>0.1) ? 0.3 : 1.0;
+}
+
 // the column can give material
 inline bool sandslide_free(lexer *p, sediment_fdm *s, int ii, int jj)
 {
