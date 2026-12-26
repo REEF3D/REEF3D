@@ -1023,7 +1023,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         set(SFA_MET,7*q+6,p->AREA2D[q+qo]);
     }
 
-    //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
+    //  WENO coefficients of the faces (weno_nug_func, set 0: cell values; the order of sflow_weno5: left state, right state, each 9
     //  smoothness coefficients, 3 linear weights, 6 of the candidates), one array per coefficient; the walls and
     //  the halo take the nearest face, their values are not used
     {
@@ -1035,9 +1035,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             const int ip=std::min(std::max(n-3,0),nx-1) + io + mg;
             for(int s=0;s<2;++s)
             {
-                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][1][3*s+r][c]);
-                for(int r=0;r<3;++r) set(SFA_CX,(long)(18*s+9+r)*ni+n,T.cfx[ip][1][3*s+r]);
-                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CX,(long)(18*s+12+2*r+c)*ni+n,T.qfx[ip][1][3*s+r][c]);
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][0][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CX,(long)(18*s+9+r)*ni+n,T.cfx[ip][0][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CX,(long)(18*s+12+2*r+c)*ni+n,T.qfx[ip][0][3*s+r][c]);
             }
             set(SFA_RDX,n,1.0/p->DXN[ip]);
         }
@@ -1047,9 +1047,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             const int jp=std::min(std::max(n-3,0),ny-1) + mg;
             for(int s=0;s<2;++s)
             {
-                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CY,(long)(18*s+3*r+c)*nj+n,T.isfy[jp][1][3*s+r][c]);
-                for(int r=0;r<3;++r) set(SFA_CY,(long)(18*s+9+r)*nj+n,T.cfy[jp][1][3*s+r]);
-                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CY,(long)(18*s+12+2*r+c)*nj+n,T.qfy[jp][1][3*s+r][c]);
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CY,(long)(18*s+3*r+c)*nj+n,T.isfy[jp][0][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CY,(long)(18*s+9+r)*nj+n,T.cfy[jp][0][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CY,(long)(18*s+12+2*r+c)*nj+n,T.qfy[jp][0][3*s+r][c]);
             }
             set(SFA_RDY,n,1.0/p->DYN[jp]);
         }

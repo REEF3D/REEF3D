@@ -52,6 +52,9 @@ sflow_reconstruct_weno::~sflow_reconstruct_weno()
 {
 }
 
+// The coefficients are those of cell values, the faces on the grid lines (weno_nug_func: uf = vf = 0). uf = vf = 1 is
+// for the staggered velocities of CFD, its faces are the cell centres.
+//
 // The WENO5 reconstruction of one face value from the five cell values q1..q5: the smoothness indicators
 // (weno_nug_func::is_min_x), the nonlinear weights (weight_min_x; wt: 0 WENO-JS, 1 WENO-Z, 2 TENO5) and the
 // three candidate values, with the same operations in the same order. is: 3 x 3, cf: 3, qf: 3 x 2 coefficients
@@ -125,9 +128,9 @@ static inline __attribute__((always_inline)) void sflow_weno_row_x(const int n, 
                                double ****isf, double ***cf, double ****qf, const int ip,
                                const double psi, const double epsilon, const double ct)
 {
-    double **const is = isf[ip][1];
-    double **const q = qf[ip][1];
-    const double *const c = cf[ip][1];
+    double **const is = isf[ip][0];
+    double **const q = qf[ip][0];
+    const double *const c = cf[ip][0];
 
     const double a00=is[0][0], a01=is[0][1], a02=is[0][2], a10=is[1][0], a11=is[1][1], a12=is[1][2],
                  a20=is[2][0], a21=is[2][1], a22=is[2][2];
@@ -170,7 +173,7 @@ static inline __attribute__((always_inline)) void sflow_weno_row_y(const int n, 
     #undef YT
 }
 
-// The coefficients of the y-faces of the WENO tables (weno_nug_func: isfy, cfy, qfy of vf = 1), 36 per face in
+// The coefficients of the y-faces of the WENO tables (weno_nug_func: isfy, cfy, qfy of vf = 0), 36 per face in
 // the order of the arguments of sflow_weno5, left state then right state, one array per coefficient. The tables
 // are filled once (weno_nug_func::ini / own_ini) and never change.
 void sflow_reconstruct_weno::ytab_fill(lexer *p)
@@ -186,14 +189,14 @@ void sflow_reconstruct_weno::ytab_fill(lexer *p)
         {
             for(int a=0; a<3; ++a)
             for(int c=0; c<3; ++c)
-            ytab[size_t(18*s + 3*a + c)*ny + n] = isfy[jp][1][3*s+a][c];
+            ytab[size_t(18*s + 3*a + c)*ny + n] = isfy[jp][0][3*s+a][c];
 
             for(int a=0; a<3; ++a)
-            ytab[size_t(18*s + 9 + a)*ny + n] = cfy[jp][1][3*s+a];
+            ytab[size_t(18*s + 9 + a)*ny + n] = cfy[jp][0][3*s+a];
 
             for(int a=0; a<3; ++a)
             for(int c=0; c<2; ++c)
-            ytab[size_t(18*s + 12 + 2*a + c)*ny + n] = qfy[jp][1][3*s+a][c];
+            ytab[size_t(18*s + 12 + 2*a + c)*ny + n] = qfy[jp][0][3*s+a][c];
         }
     }
 }
@@ -352,7 +355,7 @@ void sflow_reconstruct_weno::blend_row(int n, const double *r2, const double *r3
 // reconstruction with weno_nug_func::is_min_x / weight_min_x.
 void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, slice& f, slice &fs, slice &fn)
 {
-    uf=1;
+    uf=0;
     vf=0;
     wf=0;
 
@@ -421,7 +424,7 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
         // dry cells in the stencils of the two cells of the face (prepare)
         const unsigned char *const dl = drx.data() + q0;
         const unsigned char *const dr = dl + nj;
-        double **const qf = qfx[ip][1];
+        double **const qf = qfx[ip][0];
 
         for(int jj=0; jj<ny; ++jj)
         if(flag[jj]>0)
@@ -454,7 +457,7 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
 void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, slice& f, slice &fe, slice &fw)
 {
     uf=0;
-    vf=1;
+    vf=0;
     wf=0;
 
     if(p->j_dir!=1)
@@ -535,7 +538,7 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
         for(int jj=0; jj<je; ++jj)
         if(flag[jj]>0)
         {
-        double **const qf = qfy[jj+marge][1];
+        double **const qf = qfy[jj+marge][0];
 
             if(dl[jj]==1)
             we[jj] = r[jj];
