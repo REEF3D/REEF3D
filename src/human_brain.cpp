@@ -525,6 +525,26 @@ void human_brain::decide(double t, double dt, human_motor &mot)
             w += std::min(k,0.8)*(r/d + (a>0.7 ? (r.dot(side)>=0.0 ? 1.0 : -1.0) : 0.0)*side);
         }
         if(w.norm()>sp) w *= sp/w.norm();
+        // nobody walks into a wall that is seen: slower towards it from an arm's length on, along it as before
+        for(int k=0; k<16; ++k)
+        {
+            const double an = k*0.39269908169872414;
+            const vec2 e(std::cos(an),std::sin(an));
+            if(g->slab && std::fabs(e(1))>1.0e-6) continue;
+            const double to = w.dot(e);
+            if(to<=0.0) continue;
+            const double ds = 0.4*std::min(g->dx,g->slab ? g->dx : g->dy);
+            double z0 = g->zg[a], d = 0.0;
+            bool wall = false;
+            while(d<1.0 && !wall)
+            {
+                d += ds;
+                const double z = g->zg[g->at(x(0)+d*e(0),x(1)+d*e(1))];
+                wall = std::fabs(z-z0)>human_map::hstep; z0 = z;
+            }
+            const double lim = std::max(-0.15,(d-0.20*b->H)/0.7);
+            if(wall && to>lim) w -= (to-lim)*e;
+        }
         mot.vwant = w;
         mot.hwant = w.norm()>0.15 ? std::atan2(w(1),w(0)) : std::atan2(dir_(1),dir_(0));
     }
