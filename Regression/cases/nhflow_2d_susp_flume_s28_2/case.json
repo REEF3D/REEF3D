@@ -1,0 +1,19 @@
+{
+ "description": "NHFLOW flume of van Rijn (h 0.39 m, U 0.51 m/s, sand 0.16 mm) with bedforms: S 28 2, total roughness B 50 0.025 m, grain roughness S 21 3.75 d50. The sediment takes the skin friction share (C/C')^2 of the bed shear stress; the reference level a = B 50 lies above the bottom cell (20 layers of 0.02 m).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "sediment",
+  "suspended",
+  "semi_implicit"
+ ],
+ "covers": [
+  "bedshear::skin_share and bedshear::taubed (NHFLOW) with S 28 2",
+  "bedconc_VR: reference level and Rouse number with the total roughness",
+  "nhflow_suspended_IM1::settling_fit: z = a above the bottom cell"
+ ]
+}
