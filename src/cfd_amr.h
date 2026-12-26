@@ -443,6 +443,8 @@ private:
     void restrict_vel(int s);
     void restrict_scalars(int s);
     void restrict_press_hydro(int l);   // G 29
+    void restrict_press_walls(int l);   // the cells cut by a solid, without G 29
+    bool press_walls() const;
 
     // stage parts
     void fill_stage_in(int l, int s);
