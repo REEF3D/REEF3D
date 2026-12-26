@@ -293,6 +293,11 @@ public:
     slice4 *pp_f = nullptr, *pp_fmax = nullptr, *pp_fmin = nullptr;
     double pp_t0 = -1.0, pp_tprint = -1.0e20;
     int pp_first = 1;
+
+    // NHFLOW: stable slope of a saturated, draining bed for the sand slide (sediment_drained_slope.cpp),
+    // ds_twet the time at which the column was last under water
+    void drained_slope_nhflow(lexer*,fdm_nhf*,ghostcell*);
+    std::vector<double> ds_twet;
     
     double starttime;
     

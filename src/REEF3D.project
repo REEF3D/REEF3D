@@ -3357,6 +3357,7 @@
           <File Name="sediment_io.cpp"/>
           <File Name="sediment_seepage.cpp"/>
           <File Name="sediment_porepressure.cpp"/>
+          <File Name="sediment_drained_slope.cpp"/>
         </VirtualDirectory>
       </VirtualDirectory>
       <VirtualDirectory Name="Heat Transfer">

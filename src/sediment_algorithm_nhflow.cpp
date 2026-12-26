@@ -145,6 +145,8 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     transport_direction(p,pgc,0);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     

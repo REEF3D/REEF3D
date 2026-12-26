@@ -129,6 +129,8 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     s->bedzh(i,j) += p->dtsed*s->vz(i,j);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
@@ -221,6 +223,8 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     pnhfsusp->bed_done(p,s);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
