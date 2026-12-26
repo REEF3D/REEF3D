@@ -952,6 +952,11 @@ void printer_CFD::amr_probes(const amr_grid_lookup *amr)
     
     for(int n=0;n<nforce;++n)
     pforce[n]->amr_level0(amr);
+
+    // the pieces of the surface again: the first output (driver_ini_cfd) comes before the solids of level 0
+    // take the exact distance (cfd_amr::level0_geometry), and the force kept the surface from before
+    // (1.2 mm under the top of a block on 10 mm cells)
+    force_ini_pending = true;
 }
 
 // checkpoints (P 48, I 45): the times of the next outputs of the windows P 35 and P 185 and the counters of the
