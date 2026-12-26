@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"sediment.h"
 #include"sflow_print_wsf.h"
+#include"gage_discharge_section.h"
 #include"sflow_print_wsf_theory.h"
 #include"sflow_print_wsfline.h"
 #include"sflow_print_wsfline_y.h"
@@ -64,6 +65,13 @@ sflow_vtp_fsf::sflow_vtp_fsf(lexer *p, fdm2D *b, ghostcell *pgc)
 
 
     pwsf = new sflow_print_wsf(p,b);
+
+    if(p->P167>0 && gage_discharge_section::available(p))
+    pdischarge = new gage_discharge_section(p,pgc,"SFLOW");
+
+    else
+    if(p->P167>0 && p->mpirank==0)
+    cout<<"!!! P 167: the discharge gauges are for a Cartesian grid of one block without mesh refinement; no gauges !!!"<<endl;
 
     pwsf_theory = new sflow_print_wsf_theory(p,b,pgc);
 
@@ -110,6 +118,10 @@ void sflow_vtp_fsf::start(lexer *p, fdm2D* b, ghostcell* pgc, ioflow *pflow, sfl
     // WSF Gages
     if(p->P51>0)
         pwsf->height_gauge(p,b,pgc,b->eta);
+
+    // discharge gauges: the face discharges of the continuity equation (the semi-implicit step fills FEx for them)
+    if(pdischarge!=nullptr)
+        pdischarge->start(p,pgc,[b](int ii, int jj){ return b->FEx(ii,jj); });
 
     if(p->P50>0)
         pwsf_theory->height_gauge(p,b,pgc,pflow);
@@ -637,6 +649,8 @@ void sflow_vtp_fsf::amr_columns(const amr_column_lookup *amr)
 void sflow_vtp_fsf::flush_outputs()
 {
     pwsf->flush_files();
+    if(pdischarge!=nullptr)
+    pdischarge->flush_files();
 }
 
 void sflow_vtp_fsf::finish(lexer *p, fdm2D *b, ghostcell *pgc)

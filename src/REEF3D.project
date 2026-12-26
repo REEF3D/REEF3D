@@ -202,6 +202,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Discharge">
             <File Name="gage_discharge_x.h"/>
+            <File Name="gage_discharge_section.h"/>
             <File Name="gage_discharge_window_x.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Data">
@@ -1942,6 +1943,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Discharge">
             <File Name="gage_discharge_x.cpp"/>
+            <File Name="gage_discharge_section.cpp"/>
             <File Name="gage_discharge-window_x.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Data">

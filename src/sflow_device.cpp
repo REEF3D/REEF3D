@@ -205,6 +205,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
     if(p->A380>0)
     return "ice floes (A 380)";
+    if(p->P167>0)
+    return "discharge gauges (P 167)";
     //  the semi-implicit step (sflow_device_si.cpp)
     const bool sim=(p->A226==1);
 

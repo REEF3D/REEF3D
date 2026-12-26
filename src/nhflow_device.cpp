@@ -241,6 +241,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P64>0 || p->P65>0 || p->P66>0,"pressure and velocity probes (P 64, P 65, P 66)");
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
+    no(p->P167>0,"discharge gauges (P 167)");
     no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
     no(p->A380>0,"ice floes (A 380)");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");

@@ -3065,6 +3065,11 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
     b->FEacc_step = p->count;
     }
 
+    // the discharge gauges (P 167): theta q + (1-theta) q^n
+    if(p->P167>0 && !patch)
+    SLICELOOP1
+    b->FEx(i,j) = theta*qx(i,j) + (1.0-theta)*qxn(i,j);
+
     // discharge over the open boundaries (theta weighted, inward positive)
     Qin = Qout = 0.0;
 
