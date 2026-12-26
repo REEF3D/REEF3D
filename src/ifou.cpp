@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"ifou.h"
 #include"lexer.h"
 #include"fdm.h"
+#include"air_skip.h"
 #include"flux_face_CDS2.h"
 #include"flux_face_CDS2_vrans.h"
 #include"flux_face_FOU.h"
@@ -100,7 +101,14 @@ void ifou::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, field& vvel,
 
     if(ipol==4)
     LOOP
+    {
+    if(AIRSKIP)
+    {
+    ++count;
+    continue;
+    }
     aij(p,a,b,4,uvel,vvel,wvel,p->DXN,p->DYN,p->DZN);
+    }
 
     if(ipol==5)
     LOOP

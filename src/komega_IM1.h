@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef KOMEGA_IM1_H_
 #define KOMEGA_IM1_H_
 
+#include<vector>
 #include"komega_func.h"
 #include"field4.h"
 
@@ -41,6 +42,7 @@ public:
     field4 kn,en;
     
 private:
+    std::vector<unsigned char> airm;    // the cells of the air (F 41, air_skip.h)
     int gcval_kin, gcval_eps;
     int count,q;
     double aii;

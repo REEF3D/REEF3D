@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"turb_single.h"
 #include"pic_gfm.h"
+#include"air_skip.h"
 #include"cell_index.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -33,6 +34,25 @@ bool turb_single(lexer *p)
 {
     return (p->F41==1 || p->F41==2) && p->F30>0;
 }
+
+// the cells of the air, left out of the convection, the diffusion and the sources of the model (air_skip.h):
+// turb_single_rows takes their rows, turb_single_extend their eddy viscosity. inside false: not those in the
+// solids of the direct forcing, whose eddy viscosity the extension leaves alone
+const unsigned char* turb_single_air(lexer *p, fdm *a, std::vector<unsigned char> &m, bool inside)
+{
+    if(!turb_single(p))
+    return nullptr;
+
+    const double wl = pic_gfm_wet41_level(p);
+    const size_t size = (size_t)p->imax*p->jmax*p->kmax;
+    m.resize(size);
+    for(size_t q=0; q<size; ++q)
+    m[q] = (a->phi.V[q]<wl && (inside || p->flagsf4[q]>0)) ? 1 : 0;
+
+    return m.data();
+}
+
+const unsigned char *air_skip = nullptr;
 
 void turb_single_rows(lexer *p, fdm *a, field &f)
 {
@@ -53,7 +73,8 @@ void turb_single_rows(lexer *p, fdm *a, field &f)
         if(a->phi(i,j,k)<wl)
         {
             a->M.n[n] = a->M.s[n] = a->M.e[n] = a->M.w[n] = a->M.t[n] = a->M.b[n] = 0.0;
-            a->rhsvec.V[n] = a->M.p[n]*f(i,j,k);
+            a->M.p[n] = 1.0;
+            a->rhsvec.V[n] = f(i,j,k);
         }
         ++n;
     }
@@ -126,10 +147,10 @@ void turb_single_extend(lexer *p, fdm *a, ghostcell *pgc, std::initializer_list<
         for(int q : set)
         mk.V[q] = 1.0;
 
-        // (a patch: no other rank or periodic side in its layers, the known cells around it are filled)
+        // from the neighbouring ranks and across periodic sides (a patch: the known cells around it are filled)
         if(p->amr_patch==0)
         for(field *f : fs)
-        pgc->start4(p,*f,gcv);
+        pic_gfm_exchange(p,pgc,*f,4);
     }
 
     for(int q : air)

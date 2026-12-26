@@ -264,6 +264,17 @@ public:
     template<class EV, class ST>
     void fill_run(int l, int nv, EV &&eval, ST &&store, int maxdepth=1<<20, bool siblings=false)
     {
+        // the only patch of its level has no siblings (across a periodic side it is its own)
+        if(siblings && per[0]==0 && per[1]==0)
+        {
+            int n = 0;
+            for(const r3gpatch &g : GP)
+            if(g.lev==l)
+            ++n;
+            if(n<2)
+            return;
+        }
+
         static const int o0[3] = {0,0,0};
         r3xplan &X = xp[l];
 

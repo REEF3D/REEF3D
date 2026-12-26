@@ -388,74 +388,70 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
         known[cell_index(p,i,j,k)] = 1;
     }
 
-    field &km = c==0 ? static_cast<field&>(km1) : (c==1 ? static_cast<field&>(km2) : static_cast<field&>(km3));
+    field &km = marks(c);
+    for(int n=0; n<size; ++n)
+    km.V[n] = known[n] ? 1.0 : 0.0;
+
+    // the faces of the grid still unknown, in the order of the loops
+    const long sj = p->kmax, si = (long)p->jmax*p->kmax;
+    std::vector<int> air;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const int q0 = cell_index(p,i,j,0);
+        for(int q=q0; q<q0+p->knoz; ++q)
+        if(!known[q])
+        air.push_back(q);
+    }
+
+    const long nb[6] = {-si,si,-1,1,-sj,sj};
+    const int nn = p->j_dir==1 ? 6 : 4;
+    std::vector<int> set,rest;
 
     for(int L=0; L<layers; ++L)
     {
-        std::vector<char> next = known;
+        set.clear();
+        rest.clear();
 
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
+        for(int q : air)
         {
-            const int f = cell_index(p,i,j,k);
-
-            if(known[f])
-            continue;
-
             double sum=0.0;
             int cnt=0;
-
-            auto add = [&](int si, int sj, int sk)
+            for(int n=0; n<nn; ++n)
+            if(known[q+nb[n]])
             {
-                const int g1 = cell_index(p,i+si,j+sj,k+sk);
-
-                if(!known[g1])
-                return;
-
-                sum += dst.V[g1];
+                sum += dst.V[q+nb[n]];
                 ++cnt;
-            };
-
-            add(-1,0,0); add(1,0,0);
-            add(0,0,-1); add(0,0,1);
-
-            if(p->j_dir==1)
-            {
-            add(0,-1,0); add(0,1,0);
             }
 
             if(cnt>0)
             {
-            dst.V[f] = sum/double(cnt);
-            next[f] = 1;
+            dst.V[q] = sum/double(cnt);
+            set.push_back(q);
             }
+            else
+            rest.push_back(q);
         }
 
-        known.swap(next);
+        for(int q : set)
+        {
+            known[q] = 1;
+            km.V[q] = 1.0;
+        }
+        air.swap(rest);
 
-        for(int n=0; n<size; ++n)
-        km.V[n] = known[n] ? 1.0 : 0.0;
-
+        // the values and the marks around the grid, from the neighbouring ranks and across periodic sides
+        // (the boundary values, start1 .. 3, once at the end: no face at a boundary is known)
         pic_gfm_exchange(p,pgc,km,c+1);
+        pic_gfm_exchange(p,pgc,dst,c+1);
 
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
-
-        if(c==0)
-        pgc->start1(p,dst,10);
-        if(c==1)
-        pgc->start2(p,dst,11);
-        if(c==2)
-        pgc->start3(p,dst,12);
     }
 
     // the air beyond the layers at rest
-    for(int i=0; i<p->knox; ++i)
-    for(int j=0; j<p->knoy; ++j)
-    for(int k=0; k<p->knoz; ++k)
-    if(!known[cell_index(p,i,j,k)])
-    dst.V[cell_index(p,i,j,k)] = 0.0;
+    for(int q : air)
+    dst.V[q] = 0.0;
 
     if(c==0)
     pgc->start1(p,dst,10);

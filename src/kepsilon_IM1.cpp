@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"convection.h"
 #include"turb_single.h"
+#include"air_skip.h"
 
 kepsilon_IM1::kepsilon_IM1(lexer* p, fdm* a, ghostcell *pgc) : kepsilon_func(p,a,pgc),kn(p),en(p)
 {
@@ -43,16 +44,22 @@ kepsilon_IM1::~kepsilon_IM1()
 
 void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,solver* psolv, ghostcell* pgc, ioflow* pflow, vrans *pvrans)
 {
+    // F 41: the terms of the equations in the water only
+    const unsigned char *const air = turb_single_air(p,a,airm,true);
+
     inflow_turb(p,a,pgc);   // discharge inflow k, eps/omega into the inflow ghost cells (B 60 >= 1)
 	wallf_update(p,a,pgc,wallf);
 
 // kin
     starttime=pgc->timer();
 	clearrhs(p,a);
+    {
+    const air_skip_scope as(air);
     pconvec->start(p,a,kin,4,a->u,a->v,a->w);
 	pdiff->idiff_scalar(p,a,pgc,psolv,kin,a->eddyv,ke_sigma_k,1.0);
 	kinsource(p,a,pvrans);
 	timesource(p,a,kn);
+    }
     bckeps_start(a,p,kin,eps,gcval_kin);
     bckin_matrix(a,p,kin,eps);
     turb_single_rows(p,a,kin);   // F 41: the air takes no part in the model
@@ -72,10 +79,13 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 // eps
     starttime=pgc->timer();
 	clearrhs(p,a);
+    {
+    const air_skip_scope as(air);
     pconvec->start(p,a,eps,4,a->u,a->v,a->w);
 	pdiff->idiff_scalar(p,a,pgc,psolv,eps,a->eddyv,ke_sigma_e,1.0);
 	epssource(p,a,pvrans);
 	timesource(p,a,en);
+    }
 	bckeps_start(a,p,kin,eps,gcval_eps);   // wall-function epsilon must act on M/rhs before the solve
     bceps_matrix(a,p,kin,eps);
     turb_single_rows(p,a,eps);
@@ -99,7 +109,10 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"epsiter: "<<p->epsiter<<"  epstime: "<<setprecision(3)<<p->epstime<<endl;
 
+    {
+    const air_skip_scope as(turb_single_air(p,a,airm,false));
 	eddyvisc(a,p,pgc,pvrans);
+    }
     pflow->turb_relax(p,a,pgc,a->eddyv);
 	pgc->start4(p,a->eddyv,24);
 

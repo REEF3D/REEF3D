@@ -110,6 +110,7 @@
         <File Name="bicgstab_ijk.h"/>
       </VirtualDirectory>
       <File Name="solver.h"/>
+      <File Name="solver_rows.h"/>
       <File Name="solver_print.h"/>
     </VirtualDirectory>
     <VirtualDirectory Name="Ghostcell">
@@ -253,6 +254,7 @@
             <File Name="les_io.h"/>
             <File Name="rans_io.h"/>
             <File Name="turb_single.h"/>
+            <File Name="air_skip.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="EARSM"/>
         </VirtualDirectory>

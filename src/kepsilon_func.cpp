@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"kepsilon_func.h"
 #include"ioflow.h"
 #include"ghostcell.h"
@@ -76,12 +77,14 @@ void  kepsilon_func::eddyvisc(fdm* a, lexer* p, ghostcell* pgc, vrans* pvrans)
     // T 34 0: no limiter (as komega_func; the limiter was always on in k-epsilon)
     if(p->T34==0)
 	LOOP
+    if(!AIRSKIP)
     a->eddyv(i,j,k) = MAX(p->cmu*MAX(kin(i,j,k)*kin(i,j,k)
 					  /((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0),
 					  0.0001*a->visc(i,j,k));
     
     if(p->T34!=0)
 	LOOP
+    if(!AIRSKIP)
     a->eddyv(i,j,k) = MAX(MIN(p->cmu*MAX(kin(i,j,k)*kin(i,j,k)
 					  /((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0),fabs(p->T31*kin(i,j,k))/(strainterm(p,a)+1.0e-20)),
 					  0.0001*a->visc(i,j,k));
@@ -90,6 +93,7 @@ void  kepsilon_func::eddyvisc(fdm* a, lexer* p, ghostcell* pgc, vrans* pvrans)
     // with the local cell size and C3 = T 23 (it used the mean cell size DXM of the grid and C3 = 1)
 	if(p->T10==21)
 	LOOP
+    if(!AIRSKIP)
     {
     const double dxm = (p->j_dir==0) ? pow(p->DXN[IP]*p->DZN[KP], (1.0/2.0)) : pow(p->DXN[IP]*p->DYN[JP]*p->DZN[KP], (1.0/3.0));
     
@@ -152,7 +156,7 @@ void  kepsilon_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
 
     LOOP
     {
-	if(wallf(i,j,k)==0)
+	if(!AIRSKIP && wallf(i,j,k)==0)
 	{
     // dissipation implicit as (eps/k) k (keeps k positive, as cmu omega k in k-omega)
     a->M.p[count] += MAX(eps(i,j,k),0.0)/(fabs(kin(i,j,k))>(1.0e-10)?(fabs(kin(i,j,k))):(1.0e20));
@@ -189,6 +193,12 @@ void  kepsilon_func::epssource(lexer *p, fdm* a, vrans* pvrans)
 
 	LOOP
 	{
+    if(AIRSKIP)
+    {
+    ++count;
+    continue;
+    }
+
     a->M.p[count] += ke_c_2e * MAX((eps(i,j,k))/(fabs(kin(i,j,k))>(1.0e-10)?(fabs(kin(i,j,k))):(1.0e20)),0.0);
 
     // production of eps c1 cmu k S^2, S^2 = 2 Sij Sij: the form with the unlimited nu_t = cmu k^2/eps. With the

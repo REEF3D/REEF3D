@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"iweno_hj_df_nug.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -306,6 +307,12 @@ void iweno_hj_df_nug::wenoloop4(lexer *p, fdm *a, field& f, int ipol, field& uve
 
 	LOOP
 	{
+        if(AIRSKIP)
+        {
+        ++count;
+        continue;
+        }
+
         pflux->u_flux(a,ipol,uvel,iadvec,ivel2);
         pflux->v_flux(a,ipol,vvel,jadvec,jvel2);
         pflux->w_flux(a,ipol,wvel,kadvec,kvel2);

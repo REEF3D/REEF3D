@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"idiff2.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -40,6 +41,12 @@ void idiff2::idiff_scalar(lexer* p, fdm* a, ghostcell *pgc, solver *psolv, field
 
 	LOOP
 	{
+    if(AIRSKIP)
+    {
+    ++count;
+    continue;
+    }
+
 	ev_ijk=eddyv(i,j,k);
 	visc_ijk=a->visc(i,j,k);
 

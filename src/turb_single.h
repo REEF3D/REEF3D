@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define TURB_SINGLE_H_
 
 #include<initializer_list>
+#include<vector>
 
 class lexer;
 class fdm;
@@ -45,5 +46,11 @@ void turb_single_rows(lexer*, fdm*, field&);
 // the values of the water extended into the air: 3 layers of cells, the mean of the known neighbours as
 // cfd_singlephase::extend for the velocities, 0 beyond
 void turb_single_extend(lexer*, fdm*, ghostcell*, std::initializer_list<field*>, int gcv=24);
+
+
+// the mask of the cells in the air for air_skip (air_skip.h; m: its storage), nullptr without the single phase.
+// inside: also those in the solids of the direct forcing (false for the eddy viscosity: the extension leaves
+// them alone)
+const unsigned char* turb_single_air(lexer*, fdm*, std::vector<unsigned char> &m, bool inside);
 
 #endif
