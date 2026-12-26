@@ -124,16 +124,6 @@ void sediment_waves::derived(lexer *p, ghostcell *pgc, sediment_fdm *s)
         Dbr(i,j) = 0.25*g/Tp(i,j)*exp(-(Hb/Hrms)*(Hb/Hrms))*(Hb*Hb + Hrms*Hrms);
         }
     
-        // stirring by breaking (S 118 1): turbulence at the bed
-        if(p->S118==1 && Hrms>0.0 && Dbr(i,j)>0.0)
-        {
-        const double x = MIN(h/Hrms,50.0);
-        kb(i,j) = pow(Dbr(i,j),2.0/3.0)/MAX(exp(x) - 1.0,1.0e-10);
-        }
-    
-    Ure(i,j) = sqrt(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j));
-    Uw(i,j)  = sqrt(2.0)*Ure(i,j);
-    
         // skewness and asymmetry (Ruessink et al. 2012)
         if(p->S116==1)
         {
@@ -151,7 +141,31 @@ void sediment_waves::derived(lexer *p, ghostcell *pgc, sediment_fdm *s)
             }
         }
     
-    ua(i,j) = p->S117*(Sk(i,j) - As(i,j))*Ure(i,j);
+        // stirring by breaking (S 118 1): turbulence at the bed
+        if(p->S118==1 && Hrms>0.0 && Dbr(i,j)>0.0)
+        {
+        // mixing length: the thickness of the roller, the root of its area A = 2 R T/c with the dissipation 2 g beta R/c
+        // of the roller energy R (Van Thiel de Vries 2009); without a roller the wave height
+        double L = Hrms;
+
+            if(Dr(i,j)>=0.0 && p->A749>0.0)
+            L = sqrt(Dbr(i,j)*((Tm10(i,j)>0.0) ? Tm10(i,j) : Tp(i,j))/(g*p->A749));
+
+        const double x = MIN(h/MAX(MIN(L,h),1.0e-6),50.0);
+        kb(i,j) = pow(Dbr(i,j),2.0/3.0)/(exp(x) - 1.0);
+        }
+
+    // the formulas over the wave cycle and the bed shear stress take the turbulence as its mean over the wave;
+    // the stirring of Soulsby-van Rijn (S 11 6) the turbulence under the front of the bore, where it reaches the
+    // bed: k_b T/T_bore, T_bore the time in which the front passes (Roelvink et al. 2009, Van Thiel de Vries 2009)
+    Uw(i,j)  = sqrt(2.0*(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j)));
+
+        if(kb(i,j)>0.0)
+        kb(i,j) /= bore_duration(sqrt(Sk(i,j)*Sk(i,j) + As(i,j)*As(i,j)));
+
+    Ure(i,j) = sqrt(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j));
+
+    ua(i,j) = p->S117*(Sk(i,j) - As(i,j))*Urms(i,j);
     }
     
     // 1D (one cell in y): the component of the wave direction along x
@@ -174,6 +188,19 @@ void sediment_waves::ruessink(double Ur, double &B, double &psi)
     
     B   = 0.857/(1.0 + exp((-0.471 - log10(Ur))/0.297));
     psi = (-90.0 + 90.0*tanh(0.815/pow(Ur,0.672)))*pi/180.0;
+}
+
+// Duration of the bore front as a share of the wave period: height of the wave over its steepest rise,
+// T_bore/T = (u_max - u_min)/(T max(du/dt)), for the wave shape of Abreu et al. (2010) with the nonlinearity r of
+// Ruessink et al. (2012): 1/pi for a sine, down to 0.14 in the inner surf zone. Not longer than a quarter of the period
+double sediment_waves::bore_duration(double B)
+{
+    const double pi = 3.14159265358979323846;
+    const double b = sqrt(2.0)*B/sqrt(9.0 + 2.0*B*B);
+    const double r = 2.0*b/(1.0 + b*b);
+
+    // u = f sin(wt)/(1 - r cos(wt)) for the sawtooth: range 2, steepest rise f/(1 - r) at wt = 0
+    return MIN(sqrt((1.0 - r)/(1.0 + r))/pi,0.25);
 }
 
 void sediment_waves::abreu(double B, double psi, int nph, double *u)
@@ -211,7 +238,7 @@ void sediment_waves::abreu(double B, double psi, int nph, double *u)
 void sediment_waves::cycle(lexer *p, int ii, int jj, int nph, double *uw)
 {
     const double pi = 3.14159265358979323846;
-    const double U = Ure(ii,jj);
+    const double U = Uw(ii,jj)/sqrt(2.0);
     const double B = sqrt(Sk(ii,jj)*Sk(ii,jj) + As(ii,jj)*As(ii,jj));
     
     if(p->S116==1 && B>1.0e-6)
