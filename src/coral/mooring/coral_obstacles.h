@@ -50,8 +50,9 @@ namespace coral
         virtual void find(const Vec3 &x, double r, double margin, std::vector<obstacle_contact>&) const = 0;
         // the height of the axis of a tube of radius r that lies on the bodies at (x, y); -1e30: none there
         virtual double top(double x, double y, double r) const = 0;
-        // the impulse P [N s] of a line on body id at xb over the converged step dt
-        virtual void push(int id, const Vec3 &P, const Vec3 &xb, double dt) = 0;
+        // the impulse P [N s] of a line on body id at xb over the converged step dt; c [N s/m]: how much the force there changes
+        // with the velocity of the body (damping + stiffness times dt), which the line has taken from the start of the step
+        virtual void push(int id, const Vec3 &P, const Vec3 &xb, double dt, double c) = 0;
     };
 }
 

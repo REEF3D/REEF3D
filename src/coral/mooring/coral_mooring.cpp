@@ -851,7 +851,7 @@ void mooring_system::commit(const model &m, double t, double)
     v_ = s.v;
     if(obst_)
         for(const obst_push &q : oc_.push)
-            obst_->push(q.id, q.P, q.x, t - t_);
+            obst_->push(q.id, q.P, q.x, t - t_, q.c);
     t_ = t;
     keep_converged();
     // failures: a line lets go at its time or when an end segment reaches its breaking tension

@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_version.h"
 #include"coral/io/coral_shape.h"
 #include"coral/mooring/coral_mooring.h"
+#include"coral/rock/coral_rock_bed.h"
 #include"coral/structure/coral_hawser.h"
 #include"coral/hydro/coral_morison.h"
 #include"coral/hydro/coral_member_morison.h"
@@ -96,6 +97,11 @@ coral_reef3d::coral_reef3d(lexer *p, ghostcell *pgc) : p_(p), pgc_(pgc)
     {
         fail(e.what());
     }
+    // every rank has all rocks, rank 0 writes them
+    if(p->mpirank!=0)
+        for(const auto &l : case_->m.load_list)
+            if(auto *r = dynamic_cast<coral::rock_bed*>(l.get()))
+                r->no_output();
     std::ostream &log = p->mpirank==0 ? std::cout : nullout;
     cp_ = std::make_unique<coral::coupling>(*case_, log, p->mpirank==0);
     log<<coral::banner()<<": "<<case_->m.nbody()<<" bodies, "<<case_->m.ncon()<<" constraint equations, "

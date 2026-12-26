@@ -187,7 +187,11 @@ void mooring_system::obstacles_keep(const state &s, double t, obst_t &o) const
     for(const obst_plane &c : ob_)
     {
         if(c.P.squaredNorm() > 0.0)
-            o.push.push_back({c.key[3], -c.P, c.xb});
+        {
+            const mooring_props &p = lines_[c.key[0]].p;
+            const double ks = p.ks >= 0.0 ? p.ks : p.kb, cs = p.cs >= 0.0 ? p.cs : p.cb;
+            o.push.push_back({c.key[3], -c.P, c.xb, (std::max(p.cb, cs) + std::max(p.kb, ks)*(t - ot_))*p.d*c.l});
+        }
         o.Fmax = std::max(o.Fmax, c.Fmax);
         if(!c.on)
             continue;

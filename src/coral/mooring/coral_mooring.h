@@ -413,7 +413,7 @@ namespace coral
         // that is kept from step to step, and the impulses of the step on the bodies
         using obst_key = std::array<int, 4>;
         struct obst_spring {Vec3 d = Vec3::Zero(); bool slip = false;};
-        struct obst_push {int id; Vec3 P, x;};
+        struct obst_push {int id; Vec3 P, x; double c;};
         struct obst_t {std::map<obst_key, obst_spring> spring; std::vector<obst_push> push; double Fmax = 0.0;};
         // a body near a contact point during the step: its surface as a plane that moves with it
         struct obst_plane

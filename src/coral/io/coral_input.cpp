@@ -920,13 +920,31 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             rp.rho = rho;
             rp.Cd = it.get("Cd", rp.Cd); rp.Cl = it.get("Cl", rp.Cl); rp.Ca = it.get("Ca", rp.Ca);
             rp.dt = it.get("dt", rp.dt);
+            if(it.has("dt") && !(rp.dt > 0.0)) it.fail("dt must be > 0");
             rp.iterations = (int)it.get("iterations", (double)rp.iterations);
             rp.frozen = it.has("frozen");
-            if(rp.Cd < 0.0 || rp.Cl < 0.0 || rp.Ca < 0.0 || !(rp.dt > 0.0) || rp.iterations < 1) it.fail("Cd, Cl, Ca must be >= 0, dt > 0, iterations >= 1");
+            if(rp.Cd < 0.0 || rp.Cl < 0.0 || rp.Ca < 0.0 || rp.iterations < 1) it.fail("Cd, Cl, Ca must be >= 0, iterations >= 1");
             double dl = 0.0;
             for(const item &q : items)
                 if(q.t[0]=="line_type" || q.t[0]=="mooring") dl = std::max(dl, q.get("d", 0.0));
             rp.reach = std::max(dl, 0.05);
+            // the seabed of the case under the rocks, if their file has none
+            for(const item &q : items)
+            {
+                if(q.t[0]=="bathymetry" && q.t.size() > 2 && q.t[1]=="plane")
+                {
+                    rp.floor = true;
+                    rp.z0 = q.num(2); rp.sx = q.t.size() > 3 ? q.num(3) : 0.0; rp.sy = q.t.size() > 4 ? q.num(4) : 0.0;
+                    break;
+                }
+                if(q.t[0]=="waves" && q.has("depth") && !rp.floor && q.get("depth", 0.0) > 0.0)
+                {
+                    rp.floor = true;
+                    rp.z0 = -q.get("depth", 0.0);
+                }
+            }
+            for(const item &q : items)
+                if(q.t[0]=="bathymetry" && q.t.size() > 1 && q.t[1]!="plane") rp.floor = false;
             try {rocks = std::make_unique<rock_bed>(it.word(1), path(it.word("file")), rp, m.gravity);}
             catch(const std::exception &e) {it.fail(e.what());}
             rocks->set_water(kin);

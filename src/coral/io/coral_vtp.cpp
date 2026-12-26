@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"coral/mooring/coral_mooring.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
+#include"coral/rock/coral_rock_bed.h"
 #include<algorithm>
 #include<array>
 #include<fstream>
@@ -165,6 +166,15 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
                 sail.insert(sail.end(), q.dp.begin(), q.dp.end());
             }
         }
+    // the rocks that are there
+    const size_t nsail = polys.size();
+    for(const auto &l : m.load_list)
+        if(const auto *rb = dynamic_cast<const rock_bed*>(l.get()))
+        {
+            std::vector<std::array<int,3>> s;
+            rb->surface(pts, s);
+            for(const auto &q : s) polys.push_back({q[0], q[1], q[2]});
+        }
     std::ofstream out(file);
     if(!out)
         return false;
@@ -191,7 +201,7 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     out<<"<CellData Scalars=\"kind\">\n<DataArray type=\"Int32\" Name=\"kind\" format=\"ascii\">\n";
     for(int i=0; i<nverts; ++i) out<<"0\n";
     for(int k : kind) out<<k<<"\n";
-    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : "8\n"));
+    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : (i < nsail ? "8\n" : "9\n")));
     out<<"</DataArray>\n";
     if(nshell > 0)
     {
@@ -233,6 +243,7 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
         out<<"<DataArray type=\"Float64\" Name=\"sail_pressure\" format=\"ascii\">\n";
         for(size_t i=0; i<nverts + lines.size() + nfab; ++i) out<<"0\n";
         for(double p : sail) out<<p<<"\n";
+        for(size_t i=nsail; i<polys.size(); ++i) out<<"0\n";
         out<<"</DataArray>\n";
     }
     out<<"</CellData>\n";

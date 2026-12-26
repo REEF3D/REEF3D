@@ -23,8 +23,10 @@ Architect: Hans Bihs
 
 #include"coral/rock/coral_rock_bed.h"
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_parallel.h"
 #include<algorithm>
 #include<cmath>
+#include<filesystem>
 #include<limits>
 #include<map>
 #include<random>
@@ -40,6 +42,8 @@ rock_bed::rock_bed(const std::string &name, const std::string &file, const rock_
     core_.tol = 1.0e-4;
     core_.maxiter = pr_.iterations;
     core_.polishevery = pr_.iterations>1000 ? core_.polishevery : 0;   // the exact solve of resting contacts seldom succeeds under waves, and is most of the time
+    core_.coloured = true;
+    core_.parfor = [](int n, const std::function<void(int)> &f) {parallel_for(n, f);};
     read(file);
     core_.initialize();
     const size_t n = core_.bodies.size();
@@ -49,11 +53,26 @@ rock_bed::rock_bed(const std::string &name, const std::string &file, const rock_
     du_.assign(n, Vec3::Zero());
     e_.assign(n, 0.0);
     p_.assign(n, 0.0);
+    s_.assign(n, 1.0);
+    c_.assign(n, 0.0);
+    cr_.assign(n, 0.0);
     ztop_.assign(n, 0.0);
     Fl_.assign(n, 0.0);
     x0_.resize(n);
+    kin_.assign(n, -1);
+    int nk = 0;
+    double dm = 0.0;
     for(size_t i=0; i<n; ++i)
+    {
         x0_[i] = core_.bodies[i].x;
+        dm += core_.shapes[core_.bodies[i].shape].deq/double(n);
+        if(!pr_.frozen && !core_.bodies[i].fixed) kin_[i] = nk++;
+    }
+    // of the size of the rocks (Froude): 0.05 s and 0.3 m/s for 0.35 m
+    const double g = std::max(gravity.norm(), 1.0e-3);
+    tex_ = 0.25*std::sqrt(dm/g);
+    vrest_ = 0.16*std::sqrt(g*dm);
+    if(!(pr_.dt > 0.0)) pr_.dt = 0.055*std::sqrt(dm/g);
     index_bodies();
 }
 
@@ -226,6 +245,21 @@ void rock_bed::read(const std::string &file)
         else fail("unknown keyword " + k);
     }
     if(pl.empty()) throw std::runtime_error("rocks: " + file + " has no particle");
+    if(pr_.frozen && *std::max_element(trel_.begin(), trel_.end()) > 0.0)
+        throw std::runtime_error("rocks: " + file + " drops rocks (release), frozen rocks cannot fall");
+    // something has to carry the rocks
+    bool up = pr_.frozen, moves = false;
+    for(const dem_plane &p : core_.planes) up = up || p.n(2) > 0.5;
+    for(const placed &p : pl) moves = moves || !p.B.fixed;
+    if(moves && !up)
+    {
+        if(!pr_.floor)
+            throw std::runtime_error("rocks: " + file + " has no wall that faces up (wall 0 0 1 0 0 <z>), and there is no 'bathymetry plane' or depth of the waves to take it from");
+        dem_plane p;
+        p.n = dem_vec(-pr_.sx, -pr_.sy, 1.0).normalized();
+        p.d = p.n.dot(dem_vec(0.0, 0.0, pr_.z0));
+        core_.planes.push_back(p);
+    }
     ln = 0;
     for(const auto &q : shapes)
     {
@@ -260,11 +294,47 @@ void rock_bed::read(const std::string &file)
 void rock_bed::release(double t)
 {
     for(size_t i=0; i<trel_.size(); ++i)
-        if(!core_.bodies[i].active && trel_[i] > 0.0 && trel_[i] <= t + 1.0e-9)
+        if(!core_.bodies[i].active && trel_[i] > 0.0 && trel_[i] <= t + 1.0e-9 && place_free((int)i))
         {
             core_.bodies[i].active = true;
             x0_[i] = core_.bodies[i].x;
+            // the next one sees it
+            const long c = cell(core_.bodies[i].x(0), core_.bodies[i].x(1));
+            if(c >= 0) cells_[c].push_back((int)i);
+            else index_bodies();
         }
+}
+
+// is the place of a rock that waits for its release free of the rocks that are there (up to 1 % of its size)?
+bool rock_bed::place_free(int i) const
+{
+    if(nx_ == 0) return true;
+    const dem_body &A = core_.bodies[i];
+    const dem_shape &S = core_.shapes[A.shape];
+    const dem_mat RA = A.q.toRotationMatrix();
+    const int m = (int)std::ceil((hc_ + S.rbound)/hc_);
+    const int i0 = (int)std::floor((A.x(0) - xc_)/hc_), j0 = (int)std::floor((A.x(1) - yc_)/hc_);
+    for(int j=std::max(0, j0-m); j<=std::min(ny_-1, j0+m); ++j)
+        for(int k=std::max(0, i0-m); k<=std::min(nx_-1, i0+m); ++k)
+            for(int b : cells_[(size_t)j*nx_ + k])
+            {
+                const dem_body &B = core_.bodies[b];
+                const dem_shape &T = core_.shapes[B.shape];
+                const double d = (A.x - B.x).norm(), tol = 0.01*std::min(S.deq, T.deq);
+                if(b == i || d >= S.rbound + T.rbound) continue;
+                if(S.type==DEM_SPHERE && T.type==DEM_SPHERE)
+                {
+                    if(d < S.rbound + T.rbound - tol) return false;
+                    continue;
+                }
+                const dem_mat RB = B.q.toRotationMatrix();
+                if(S.sdf(RA.transpose()*(B.x - A.x)) < 0.0 || T.sdf(RB.transpose()*(A.x - B.x)) < 0.0) return false;
+                for(const dem_vec &y : S.nodes)
+                    if(T.sdf(RB.transpose()*(A.x + RA*y - B.x)) < -tol) return false;
+                for(const dem_vec &y : T.nodes)
+                    if(S.sdf(RA.transpose()*(B.x + RB*y - A.x)) < -tol) return false;
+            }
+    return true;
 }
 
 long rock_bed::cell(double x, double y) const
@@ -366,17 +436,29 @@ double rock_bed::top(double x, double y, double r) const
     return -1.0e30;
 }
 
-void rock_bed::push(int id, const Vec3 &P, const Vec3 &xb, double)
+void rock_bed::push(int id, const Vec3 &P, const Vec3 &xb, double, double c)
 {
     if(id < 0 || id >= (int)J_.size()) return;
+    const Vec3 r = xb - core_.bodies[id].x;
     J_[id] += P;
-    H_[id] += (xb - core_.bodies[id].x).cross(P);
+    H_[id] += r.cross(P);
+    c_[id] += c;
+    cr_[id] += c*r.squaredNorm();
 }
 
 // what the water sees of each rock: the heights of the surface on a grid of d/4 from the points of the rocks' surfaces
-void rock_bed::exposure()
+void rock_bed::exposure(double t)
 {
     const size_t n = core_.bodies.size();
+    // the share of a rock (a sphere of its volume) under the water surface
+    for(size_t i=0; i<n; ++i)
+    {
+        const dem_body &B = core_.bodies[i];
+        if(kin_[i] < 0 || !B.active || !waves_) continue;
+        const double d = core_.shapes[B.shape].deq, eta = waves_->elevation_at(this, kin_[i], water_point((int)i), t);
+        const double h = std::clamp((eta - B.x(2))/d + 0.5, 0.0, 1.0);
+        s_[i] = h*h*(3.0 - 2.0*h);
+    }
     double dm = 0.0;
     size_t na = 0;
     double x0 = 1.0e30, x1 = -1.0e30, y0 = 1.0e30, y1 = -1.0e30;
@@ -387,7 +469,7 @@ void rock_bed::exposure()
         if(!B.active) continue;
         dm += core_.shapes[B.shape].deq;
         ++na;
-        rest[i] = B.v.norm() < 0.3;
+        rest[i] = B.v.norm() < vrest_;
         if(!rest[i]) continue;
         x0 = std::min(x0, B.x(0)); x1 = std::max(x1, B.x(0));
         y0 = std::min(y0, B.x(1)); y1 = std::max(y1, B.x(1));
@@ -398,8 +480,9 @@ void rock_bed::exposure()
     dm /= double(na);
     for(size_t i=0; i<n; ++i) ztop_[i] = core_.bodies[i].x(2) + 0.5*core_.shapes[core_.bodies[i].shape].deq;
     if(!(x1 >= x0)) return;
-    const double h = 0.25*dm;
+    // (cells of a quarter of a rock; larger ones if a rock has rolled far away)
     x0 -= dm; y0 -= dm;
+    const double h = std::max(0.25*dm, std::sqrt((x1 + dm - x0)*(y1 + dm - y0)/4.0e6));
     const int nx = (int)((x1 + dm - x0)/h) + 1, ny = (int)((y1 + dm - y0)/h) + 1;
     std::vector<double> z((size_t)nx*ny, -1.0e30);
     std::vector<int> who(z.size(), -1), mark(z.size(), -1);
@@ -459,11 +542,25 @@ void rock_bed::exposure()
     }
 }
 
+// where the water is taken: at the top of a rock of the bed, at the middle of one that falls
+Vec3 rock_bed::water_point(int i) const
+{
+    const dem_body &B = core_.bodies[i];
+    return Vec3(B.x(0), B.x(1), B.active && B.v.norm() < vrest_ ? std::max(ztop_[i], B.x(2)) : B.x(2));
+}
+
+void rock_bed::kinematics_points(const model&, const void *source, std::vector<Vec3> &pts) const
+{
+    if(waves_.get() != source) return;
+    for(size_t i=0; i<kin_.size(); ++i)
+        if(kin_[i] >= 0) pts.push_back(water_point((int)i));
+}
+
 void rock_bed::water_loads(double t)
 {
-    if(t - te_ > 0.05 - 1.0e-9)
+    if(t - te_ > tex_ - 1.0e-9)
     {
-        exposure();
+        exposure(t);
         te_ = t;
     }
     for(size_t i=0; i<core_.bodies.size(); ++i)
@@ -473,30 +570,30 @@ void rock_bed::water_loads(double t)
         const dem_shape &S = core_.shapes[B.shape];
         const double A = 0.25*M_PI*S.deq*S.deq;
         Vec3 u = Vec3::Zero(), du = Vec3::Zero();
-        const bool in = e_[i] > 0.0;
+        const double s = s_[i];
+        const bool in = e_[i]*s > 0.0;
         if(in)
         {
-            const bool rest = B.v.norm() < 0.3;
-            const Vec3 x(B.x(0), B.x(1), rest ? ztop_[i] : B.x(2));
+            const Vec3 x = water_point((int)i);
             if(waves_)
             {
                 double pr;
-                waves_->kinematics(x, t, u, du, pr);
+                waves_->kinematics_at(this, kin_[i], x, t, u, du, pr);
             }
             u += current_at(x(2));
             if(pile_) pile_->around(x, u, du);
         }
         u_[i] = u;
         du_[i] = du;
-        B.F = -pr_.rho*S.volume*core_.gravity + pr_.rho*S.volume*du;
+        B.F = s*pr_.rho*S.volume*(du - core_.gravity);
         B.T.setZero();
-        B.K = 0.5*pr_.rho*pr_.Cd*A*p_[i]*e_[i]*(u - B.v).norm();
+        B.K = 0.5*pr_.rho*pr_.Cd*A*p_[i]*e_[i]*s*(u - B.v).norm();
         B.Kr = 0.0;
         B.uf = u;
-        B.madd = pr_.rho*S.volume*pr_.Ca;
+        B.madd = s*pr_.rho*S.volume*pr_.Ca;
         B.af = du;
-        if(B.v.norm() < 0.3 && in)
-            B.F(2) += 0.5*pr_.rho*pr_.Cl*A*e_[i]*(u(0)*u(0) + u(1)*u(1));
+        if(B.v.norm() < vrest_ && in)
+            B.F(2) += 0.5*pr_.rho*pr_.Cl*A*e_[i]*s*(u(0)*u(0) + u(1)*u(1));
     }
 }
 
@@ -505,20 +602,40 @@ void rock_bed::initialize(const model&, double t0)
     release(t0);
     for(dem_body &B : core_.bodies) B.R = B.q.toRotationMatrix();
     index_bodies();
-    exposure();
+    exposure(t0);
     te_ = t0;
-    if(odt_ > 0.0)
-    {
-        out_.open(outfile_, std::ios::binary);
-        if(!out_) throw std::runtime_error("rocks: cannot write " + outfile_);
-        tout_ = t0;
-        write(t0);
-    }
+    tout_ = t0;
+    begun_ = restored_ = false;
 }
 
 void rock_bed::write(double t)
 {
     if(!(odt_ > 0.0) || t < tout_ - 1.0e-9) return;
+    if(!begun_)
+    {
+        // a restart: the outputs before it stay
+        const size_t rec = sizeof(double) + 7*sizeof(float)*core_.bodies.size();
+        std::uintmax_t keep = 0;
+        if(restored_)
+        {
+            std::error_code e;
+            const std::uintmax_t size = std::filesystem::file_size(outfile_, e);
+            std::ifstream in(outfile_, std::ios::binary);
+            if(!e && in)
+            {
+                double x;
+                keep = size - size%rec;
+                while(keep > 0 && in.seekg((std::streamoff)(keep - rec)) && in.read((char*)&x, sizeof(double)) && !(x < t - 1.0e-9)) keep -= rec;
+                if(!in) keep = 0;
+            }
+        }
+        std::error_code ec;
+        if(keep > 0) std::filesystem::resize_file(outfile_, keep, ec);
+        if(ec) keep = 0;
+        out_.open(outfile_, keep > 0 ? std::ios::binary | std::ios::app : std::ios::binary | std::ios::trunc);
+        if(!out_) throw std::runtime_error("rocks: cannot write " + outfile_);
+        begun_ = true;
+    }
     tout_ += odt_*std::max(1.0, std::floor((t - tout_)/odt_ + 1.0 + 1.0e-9));
     out_.write((const char*)&t, sizeof(double));
     std::vector<float> v;
@@ -537,6 +654,7 @@ void rock_bed::write(double t)
 
 void rock_bed::commit(const model&, double t, double dt)
 {
+    write(t - dt);                     // (the first one: the rocks as they start)
     Fline_ = 0.0;
     if(dt > 0.0)
         for(size_t i=0; i<J_.size(); ++i)
@@ -552,23 +670,54 @@ void rock_bed::commit(const model&, double t, double dt)
         for(size_t i=0; i<J_.size(); ++i)
             if(J_[i].squaredNorm() > 0.0)
             {
-                core_.bodies[i].F += J_[i]/dt;
-                core_.bodies[i].T += H_[i]/dt;
+                dem_body &B = core_.bodies[i];
+                B.F += J_[i]/dt;
+                B.T += H_[i]/dt;
+                // a rock that is light against the contact: the missing inertia (the force the line gives does not know how
+                // the rock gives way within the step)
+                const double mx = std::max(0.0, c_[i]*dt - 0.5*(B.m + B.madd));
+                if(mx > 0.0)
+                {
+                    B.af *= B.madd/(B.madd + mx);
+                    B.madd += mx;
+                }
+                B.Kr = std::max(0.0, cr_[i]*dt - 0.5*B.Ib.minCoeff())/dt;
             }
         // no rock moves more than a quarter of the smallest one per step
         const double v = core_.max_velocity() + core_.gravity.norm()*dt;
         const int n = std::max({1, (int)std::ceil(dt/pr_.dt - 1.0e-9), (int)std::ceil(v*dt/(0.25*core_.min_rbound()))});
         for(int k=0; k<n; ++k)
             core_.step(dt/n, nullptr);
-        for(dem_body &B : core_.bodies) B.R = B.q.toRotationMatrix();
+        for(size_t i=0; i<core_.bodies.size(); ++i)
+        {
+            dem_body &B = core_.bodies[i];
+            if(!(B.x.allFinite() && B.v.allFinite() && B.w.allFinite() && B.v.norm() < 1.0e3))
+                throw std::runtime_error("rocks " + name_ + ": rock " + std::to_string(i + 1) + " flies away at t = " + std::to_string(t)
+                                         + " s: take a smaller time step, or softer lines (kb, cb)");
+            B.R = B.q.toRotationMatrix();
+        }
         index_bodies();
     }
     for(size_t i=0; i<J_.size(); ++i)
     {
         J_[i].setZero();
         H_[i].setZero();
+        c_[i] = cr_[i] = 0.0;
     }
     write(t);
+}
+
+void rock_bed::surface(std::vector<Vec3> &pts, std::vector<std::array<int,3>> &tri) const
+{
+    for(const dem_body &B : core_.bodies)
+    {
+        if(!B.active) continue;
+        const dem_shape &S = core_.shapes[B.shape];
+        const dem_mat R = B.q.toRotationMatrix();
+        const int i0 = (int)pts.size();
+        for(const dem_vec &y : S.vert) pts.push_back(B.x + R*y);
+        for(size_t k=0; k+2<S.tri.size(); k+=3) tri.push_back({i0 + (int)S.tri[k], i0 + (int)S.tri[k+1], i0 + (int)S.tri[k+2]});
+    }
 }
 
 void rock_bed::channel_names(std::vector<std::string> &n) const
@@ -603,7 +752,7 @@ void rock_bed::save_state(std::vector<double> &v) const
         o.d(B.q.w()); o.d(B.q.x()); o.d(B.q.y()); o.d(B.q.z());
     });
     o.list(x0_, [&](const Vec3 &x){o.m(x);});
-    o.vd(e_); o.vd(p_); o.vd(ztop_); o.vd(Fl_);
+    o.vd(e_); o.vd(p_); o.vd(s_); o.vd(ztop_); o.vd(Fl_);
     o.d(te_); o.d(tout_); o.d(core_.cachedt);
     std::vector<double> c;
     core_.cache_state(c);
@@ -627,12 +776,20 @@ bool rock_bed::load_state(const std::vector<double> &v, size_t &k)
         B.wold = B.w;
     }
     in.list(x0_, [&](Vec3 &x){in.m(x);});
-    for(std::vector<double> *q : {&e_, &p_, &ztop_, &Fl_}) in.list(*q, [&](double &x){in.d(x);});
+    for(std::vector<double> *q : {&e_, &p_, &s_, &ztop_, &Fl_}) in.list(*q, [&](double &x){in.d(x);});
+    const double told = tout_;
     in.d(te_); in.d(tout_); in.d(core_.cachedt);
     std::vector<double> c;
     in.list(c, [&](double &x){in.d(x);});
     size_t m = 0;
     if(in.ok) core_.cache_restore(c, m);
+    // (a step that is repeated: the file is as it was unless the step has written to it)
+    if(!(begun_ && tout_ == told))
+    {
+        out_.close();
+        begun_ = false;
+        restored_ = true;
+    }
     index_bodies();
     k = in.k;
     return in.ok;
