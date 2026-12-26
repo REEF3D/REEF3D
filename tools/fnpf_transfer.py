@@ -182,7 +182,7 @@ def write(name, x0, y0, dx, dy, alpha, f0, df, th0, dth, h0, nd, ref, w, K2, th,
 def valid_height(d, wet, A, lam, dx):
     """the largest incoming Hs for which a linear K is taken as valid [m], 0: no limit. A shoal in open water that focuses
     the waves: behind it K overestimates the focus once they break over it. Measured (SEASTATE validation 90, 91): good with
-    6 Hs of water over the top, no gain with 2.2 Hs; taken: 3 Hs. A: the amplitude of the waves per point (rms of |K|)"""
+    6 Hs of water over the top, no gain with 2.2 Hs; taken: 3 Hs. A: the propagating amplitude per point (rms, from the energy flux)"""
     n = max(int(np.ceil(lam/dx)), 1)
     def grow(m, k):
         for _ in range(k):
@@ -252,7 +252,8 @@ def cmd_analyse(a):
     nx, ny = len(x)//nb, len(y)//nb
     bl = lambda q: q[..., :nx*nb, :ny*nb].reshape(q.shape[:-2] + (nx, nb, ny, nb)).sum((-3, -1))
     nw = np.maximum(bl(wet.astype("f4")), 1.0)
-    amp = np.sqrt(K2.mean(0))
+    # the propagating amplitude, from the energy flux: standing waves in front of a wall are high, but do not focus
+    amp = np.sqrt(np.sqrt(cx*cx + cy*cy).mean(0))
     lam0 = 2.0*np.pi/wavenumber(2.0*np.pi*float(np.median(f)), max(float(np.median(d[wet])), 0.1))
     hv = a.hsmax if a.hsmax is not None else valid_height(d, wet, amp, lam0, dx)
     K2, cx, cy, w, db = bl(K2)/nw, bl(cx)/nw, bl(cy)/nw, bl(w)/nw, bl(np.where(wet, d, 0.0))/nw
