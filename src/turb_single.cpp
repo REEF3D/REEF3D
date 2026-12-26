@@ -126,6 +126,8 @@ void turb_single_extend(lexer *p, fdm *a, ghostcell *pgc, std::initializer_list<
         for(int q : set)
         mk.V[q] = 1.0;
 
+        // (a patch: no other rank or periodic side in its layers, the known cells around it are filled)
+        if(p->amr_patch==0)
         for(field *f : fs)
         pgc->start4(p,*f,gcv);
     }

@@ -260,8 +260,9 @@ public:
     // fill: eval(kind, g, s, o, double *v) gives nv values for a local source (kind 0 copy,
     // kind 1 prolong; served items are kind 0), store(r3patch*, int id, const r3fill&, const
     // double*) puts them into the patch.  Collective: every rank calls it for every level.
+    // siblings: the copies from the grids of the same level alone
     template<class EV, class ST>
-    void fill_run(int l, int nv, EV &&eval, ST &&store, int maxdepth=1<<20)
+    void fill_run(int l, int nv, EV &&eval, ST &&store, int maxdepth=1<<20, bool siblings=false)
     {
         static const int o0[3] = {0,0,0};
         r3xplan &X = xp[l];
@@ -282,7 +283,7 @@ public:
             r3patch *c = P[id];
             for(const r3fill &f : c->fill)
             {
-                if(f.kind==3 || f.depth>maxdepth)
+                if(f.kind==3 || f.depth>maxdepth || (siblings && f.kind==1))
                 continue;
                 if(f.kind==2)
                 {

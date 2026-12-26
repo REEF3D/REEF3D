@@ -1099,12 +1099,6 @@ void cfd_amr::fill(int l, vector<fspec> &fs, bool siblings_only, int maxdepth)
                      v[m] = S(m,g).V[qs];
                      return;
                  }
-                 if(siblings_only)
-                 {
-                     for(int m=0; m<nv; ++m)
-                     v[m] = 0.0;
-                     return;
-                 }
                  const long st[3] = {(long)q->jmax*q->kmax, (long)q->kmax, 1};
                  const int rd[3] = {r0,r1,r2};
                  for(int m=0; m<nv; ++m)
@@ -1133,13 +1127,11 @@ void cfd_amr::fill(int l, vector<fspec> &fs, bool siblings_only, int maxdepth)
              },
              [&](r3patch *c, int id, const r3fill &f, const double *v)
              {
-                 if(siblings_only && f.kind==1)
-                 return;
                  const long qd = cell_index(c->pp,f.d[0],f.d[1],f.d[2]);
                  for(int m=0; m<nv; ++m)
                  D(m,id).V[qd] = v[m];
              },
-             maxdepth);
+             maxdepth,siblings_only);
 }
 
 void cfd_amr::fill_all(vector<fspec> &fs, int maxdepth)

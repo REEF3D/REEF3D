@@ -539,10 +539,11 @@ private:
     void advance(int l, double dtc, double tc);
     void patch_step(int l, double dt, double th0, double t);
     void save_old(int l);
-    void interp(int l, double th);
+    void interp(int l, double th, int only=-1);     // only: this field alone (a time level index)
     void fill_level(int l, double th);
     void restrict_sub(int l);
     double tin[3], tout[3];         // stage input and output times in units of the step
+    vector<vector<double>> th_in;   // per level and field: the time of tsf (interp; -1 none)
     vector<double> th_end;          // per level: end of its last step in the step of the coarser level
 
     // composite volume of the level set (F 46 2/3): leaf cells of all grids

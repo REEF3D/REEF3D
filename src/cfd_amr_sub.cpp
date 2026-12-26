@@ -133,9 +133,27 @@ void cfd_amr::save_old(int l)
     }
 }
 
-// the values of the grids of level l at the time th of their step (0 start, 1 end)
-void cfd_amr::interp(int l, double th)
+// the values of the grids of level l at the time th of their step (0 start, 1 end); only: one field.
+// A field that is at that time already is left (th_in: advance clears it when level l has made its step;
+// until the finer level has made its two steps and is restricted, nothing changes the fields of level l)
+void cfd_amr::interp(int l, double th, int only)
 {
+    if((int)th_in.size()<=l)
+    th_in.resize(l+1);
+    vector<double> &ti = th_in[l];
+    if(ti.empty())
+    ti.assign(gts(-1)->n,-1.0);
+
+    vector<int> fl;
+    for(int m=0; m<(int)ti.size(); ++m)
+    if((only<0 || m==only) && ti[m]!=th)
+    {
+        fl.push_back(m);
+        ti[m] = th;
+    }
+    if(fl.empty())
+    return;
+
     vector<int> gs;
     if(l==0)
     gs.push_back(-1);
@@ -146,11 +164,19 @@ void cfd_amr::interp(int l, double th)
     {
         if(gts(g)==nullptr)
         continue;
-        const size_t n = asize(glex(g));
-        for(int m=0; m<gts(g)->n; ++m)
+        const lexer *q0 = glex(g);
+        // 2D: the one plane of cells (no fill reads those beside it), column by column
+        const bool plane = q0->j_dir==0;
+        const int nb = plane ? q0->imax : 1;
+        const size_t st = plane ? (size_t)q0->jmax*q0->kmax : 0;
+        const size_t q1 = plane ? (size_t)(0-q0->jmin)*q0->kmax : 0;
+        const size_t n = plane ? q0->kmax : asize(q0);
+        for(int m : fl)
+        for(int b=0; b<nb; ++b)
         {
-            const double *o = gts(g)->o[m]->V, *c = stf(g,m).V;
-            double *t = gts(g)->t[m]->V;
+            const size_t a = q1 + b*st;
+            const double *o = gts(g)->o[m]->V+a, *c = stf(g,m).V+a;
+            double *t = gts(g)->t[m]->V+a;
             // the pressure of a step belongs to its middle: linear between the middles of the
             // steps (the start value at -1/2, the end value at 1/2), beyond the middle extrapolated;
             // in the first step the end value (the initial pressure is not that of a step).  The
@@ -164,7 +190,7 @@ void cfd_amr::interp(int l, double th)
             const double w = (m!=tl_press) ? th : (press_step ? th+0.5 : 1.0);
             if(m==tl_press && l>=1 && w>1.0)
             {
-                const double *ph = stf(g,tl_phi).V;
+                const double *ph = stf(g,tl_phi).V+a;
                 const double band = 3.0*interface_band(glex(g));
                 for(size_t q=0; q<n; ++q)
                 t[q] = o[q] + ((ph[q]<band) ? 1.0 : w)*(c[q]-o[q]);
@@ -576,7 +602,7 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
                     cfd_amr_scope ps(pgc,CP(id)->a,a0);
                     CP(id)->pmom->ls_rk_ghost(CP(id)->pp,pgc);
                 }
-                interp(l-1,th0 + 0.5*((nk==3) ? tin3[k] : tin2[k]));
+                interp(l-1,th0 + 0.5*((nk==3) ? tin3[k] : tin2[k]),tl_phi);
                 vector<fspec> fk;
                 fk.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_in(0) : tsf(g,tp); }});
                 fill(l,fk);
@@ -593,7 +619,7 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
         }
 
         // the coarser level at the end of the step again (the level set of the output)
-        interp(l-1,tho);
+        interp(l-1,tho,tl_phi);
     }
     else
     {
@@ -647,10 +673,16 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
 // steps of the finer levels; then level l restricted onto level l-1
 void cfd_amr::advance(int l, double dtc, double tc)
 {
+    // level l-1 has made its step
+    if((int)th_in.size()>=l)
+    th_in[l-1].clear();
+
     for(int m=0; m<2; ++m)
     {
         const double th0 = 0.5*m;
 
+        // (the second step: filled at that time after the first)
+        if(m==0)
         fill_level(l,th0);
         if(l<maxlev)
         save_old(l);
