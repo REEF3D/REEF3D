@@ -25,12 +25,34 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 
+// the level set of the solid at the node (i,j,k), the high corner of the cell: the mean of the cells around
+// it.  A node on the surface (a solid on the grid lines) is 0 up to the rounding: exactly 0 then, the side
+// of the fluid (reconstruct: >= 0).  The surface in a plane of cell faces lies in the cells on the side of
+// the solid, on every grid of the mesh refinement alike, and not in none of them or in both.
+// A cell outside the domain (in 2D the cells across y) counts as the nearest one inside: no surface is made
+// at the domain boundary, and a patch, whose cells there hold boundary values, sees what level 0 sees
+double force::node_ls(lexer *p, fdm *a, int i, int j, int k)
+{
+    const int x[3] = {i+p->origin_i,j+p->origin_j,k+p->origin_k};
+    const int o[3] = {p->origin_i,p->origin_j,p->origin_k};
+    const int g[3] = {p->gknox-1,p->gknoy-1,p->gknoz-1};
+    int c[3][2];
+    for(int d=0; d<3; ++d)
+    for(int s=0; s<2; ++s)
+    c[d][s] = MIN(MAX(x[d]+s,0),g[d]) - o[d];
+    
+    double v = 0.0;
+    for(int r=0; r<8; ++r)
+    v += 0.125*a->solid(c[0][r&1],c[1][(r>>1)&1],c[2][(r>>2)&1]);
+    
+    return fabs(v)<1.0e-9*p->DXM ? 0.0 : v;
+}
+
 void force::triangulation(lexer *p,fdm* a, ghostcell *pgc, field& f)
 {
     
     NDBASELOOP
-    eta(i,j,k) = 0.125*(a->solid(i,j,k) + a->solid(i+1,j,k) + a->solid(i,j+1,k) + a->solid(i+1,j+1,k)
-                      + a->solid(i,j,k+1) + a->solid(i+1,j,k+1) + a->solid(i,j+1,k+1) + a->solid(i+1,j+1,k+1));
+    eta(i,j,k) = node_ls(p,a,i,j,k);
 	
     NDBASELOOP
     vertice(i,j,k)=-1;
@@ -92,6 +114,7 @@ void force::triangulation(lexer *p,fdm* a, ghostcell *pgc, field& f)
     p->Iarray(confac,numtri);
     p->Iarray(numfac,numtri);
 	p->Iarray(numpt,numtri);
+    p->Iarray(factri,numtri);
     p->Darray(ccpt,numtri*4,3);
 
 

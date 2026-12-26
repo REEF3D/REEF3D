@@ -942,8 +942,8 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
 }
 
 // CFD mesh refinement: the point probes (P 61), pressure probes (P 64) and wave gauges (P 51) read
-// the finest grid at their position, the forces on the solids (P 81) integrate every piece of the
-// surface on the finest grid at its centre
+// the finest grid at their position, the forces on the solids (P 81) integrate the pieces of
+// the surface in the leaf cells of every grid
 void printer_CFD::amr_probes(const amr_grid_lookup *amr)
 {
     pprobe->amr = amr;
