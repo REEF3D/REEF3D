@@ -168,7 +168,8 @@ release all dev debug: $(OBJ_DIR)/$(TARGET)
 # These files have their own language flags and therefore do not use the precompiled header.
 WAVE_SIMD_OBJS := $(OBJ_DIR)/src/wave_lib_irregular_1st.o $(OBJ_DIR)/src/wave_lib_irregular_2nd_a.o $(OBJ_DIR)/src/wave_lib_irregular_2nd_b.o
 $(WAVE_SIMD_OBJS): PCH_FLAGS :=
-ifeq ($(shell uname -s),Linux)
+# x86-64 only: on ARM (aarch64) glibc has libmvec from 2.38 on
+ifeq ($(shell uname -s)-$(shell uname -m),Linux-x86_64)
 $(OBJ_DIR)/src/wave_lib_irregular_1st.o: CXXFLAGS += -fopenmp-simd -fno-math-errno -DREEF3D_SIMD_MATH
 LDFLAGS += -lmvec
 else
