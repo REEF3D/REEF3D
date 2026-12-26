@@ -3,7 +3,8 @@
 // uniform axial wind = the steady blade element momentum (rotor_steady) at any azimuth; cone (Vx and Vy of the coned
 // element); spin-up of the free rotor against J domega/dt = Q(omega) of the steady rotor; the k omega^2 generator
 // settles where Q(omega) = K omega^2; constant torque and the slip generator; torsion of the flexible drivetrain at
-// its natural frequency; yawed inflow with the skewed wake (yaw angle, larger induction downwind); tower potential
+// its natural frequency; yawed inflow with the skewed wake (yaw angle, larger induction downwind; the skew from the
+// inflow averaged over the stations, a cross flow only off the hub); tower potential
 // flow; mass and inertia of hub and blades (flexible: the table's integral, also with stations inside the
 // elements); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
 // channels; the gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs (analytic frequencies,
@@ -781,6 +782,51 @@ static void test_static_turning()
     std::remove("rotor_st_af.dat"); std::remove("rotor_st_blade.dat");
 }
 
+// a cross flow that grows with the square of the height above the hub: none at the hub, its mean over the rotor not
+class cross_curve : public wind_inflow
+{
+public:
+    double c = 2.0/(R*R);
+    Vec3 velocity(const Vec3 &p, double) const override {const double dz = p(2) - 90.0; return Vec3(U0, c*dz*dz, 0.0);}
+    double hub_speed(double) const override {return U0;}
+};
+
+static void test_skew_average()
+{
+    std::cout<<"the skewed wake from the inflow averaged over the stations (AeroDyn's disk average)"<<std::endl;
+    rotor_spec sp = design();
+    auto w = std::make_shared<cross_curve>();
+    model m;
+    const rotor_handles h = build_rotor(m, w, sp);
+    // blade 1 along +y, across the cross flow
+    m.bodies[h.hub].R = Eigen::AngleAxisd(-90.0*deg, Vec3::UnitX()).toRotationMatrix();
+    std::vector<station_load> L;
+    h.aero->station_loads(m, 0.0, L);
+    const auto &st = h.aero->stations();
+    Vec3 Va = Vec3::Zero();
+    for(const aero_station &s : st)
+        Va += w->velocity(m.body(s.body).point(s.s), 0.0) - m.body(s.body).point_velocity(s.s);
+    Va /= double(st.size());
+    const Vec3 e = sp.axis.normalized(), cr = (Va - Va.dot(e)*e).normalized();
+    const double gam = std::atan2((Va - Va.dot(e)*e).norm(), Va.dot(e));
+    const Vec3 Vh = w->velocity(sp.hub, 0.0) - m.body(h.hub).point_velocity(m.body(h.hub).to_body(sp.hub));
+    check(gam > 1.0*deg && (Vh - Vh.dot(e)*e).norm() < 1e-12,
+          fmt("no cross flow at the hub, its mean over the stations %.3f m/s: skew %.2f deg", (Va - Va.dot(e)*e).norm(), gam/deg));
+    const aero_station &s = st[20];
+    const Vec3 P = m.body(s.body).point(s.s), n = L[20].n, t = L[20].t;
+    const Vec3 V = w->velocity(P, 0.0) - m.body(s.body).point_velocity(s.s);
+    const Vec3 d = P - sp.hub, dr = d - d.dot(e)*e;
+    bem_element el;
+    el.r = dr.norm(); el.chord = s.chord; el.theta = L[20].theta; el.R = 40.0; el.R_hub = 2.0; el.B = 3;
+    el.af = &sp.airfoils[0];
+    const bem_result b0 = bem_solve(el, V.dot(n), -V.dot(t), 1.225, bem_options());
+    const double chi = (0.6*b0.a + 1)*gam;
+    const double K = 15*M_PI/32*(el.r/el.R)*std::tan(0.5*chi)*dr.dot(cr)/el.r;
+    const bem_result b = bem_solve(el, V.dot(n), -V.dot(t), 1.225, bem_options(), K);
+    check(std::fabs(dr.dot(cr)/el.r - 1.0) < 1e-9 && std::fabs(L[20].bem.a - b.a) < 1e-12 && std::fabs(b.a - b0.a) > 1e-3*b0.a,
+          fmt("blade 1 downwind of the mean cross flow: a %.5f with the averaged skew (%.5f without, as from the hub point)", b.a, b0.a));
+}
+
 int main()
 {
     test_steady();
@@ -788,6 +834,7 @@ int main()
     test_spinup();
     test_torsion();
     test_yaw_tower();
+    test_skew_average();
     test_pitch();
     test_flexible();
     test_gyroscopic();
