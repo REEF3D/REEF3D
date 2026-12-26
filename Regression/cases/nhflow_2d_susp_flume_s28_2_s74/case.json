@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_susp_flume_s28_2",
+ "ctrl_set": {},
+ "ctrl_add": [
+  "S 74 4.0 6.0 -1.0 2.0"
+ ],
+ "steps": 300,
+ "description": "nhflow_2d_susp_flume_s28_2 with a non-erodible zone S 74 from x = 4 to 6 m: no bed load and no pick-up of suspended load from the zone (deposition only).",
+ "tags": ["quick", "2d", "nhflow", "sediment", "suspended", "semi_implicit"],
+ "covers": ["sediment_f::no_pickup in the zones of S 74"]
+}
