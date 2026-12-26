@@ -323,7 +323,11 @@ void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
     {
     ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
-	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP]);
+    if(g!=0.0)
+	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*g/pd->roface(p,a,1,0,0);
+    }
     return;
     }
 
@@ -350,7 +354,11 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
     if(p->j_dir==1)
     VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
-	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP]);
+    if(g!=0.0)
+	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*g/pd->roface(p,a,0,1,0);
+    }
     return;
     }
 
@@ -377,7 +385,11 @@ void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
     {
     WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
-	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP]);
+    if(g!=0.0)
+	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*g/pd->roface(p,a,0,0,1);
+    }
     return;
     }
 
@@ -523,7 +535,11 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     if(gfm_single(p))
     {
     ULOOP
-    a->F(i,j,k) -= PORVAL1*pic_gfm_grad(p,a,a->press,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,1,0,0,p->DXP[IP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->F(i,j,k) -= PORVAL1*g/pd->roface(p,a,1,0,0);
+    }
     return;
     }
 
@@ -575,7 +591,11 @@ void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     {
     if(p->j_dir==1)
     VLOOP
-    a->G(i,j,k) -= PORVAL2*pic_gfm_grad(p,a,a->press,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,0,1,0,p->DYP[JP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->G(i,j,k) -= PORVAL2*g/pd->roface(p,a,0,1,0);
+    }
     return;
     }
 
@@ -593,7 +613,11 @@ void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     if(gfm_single(p))
     {
     WLOOP
-    a->H(i,j,k) -= PORVAL3*pic_gfm_grad(p,a,a->press,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,0,0,1,p->DZP[KP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->H(i,j,k) -= PORVAL3*g/pd->roface(p,a,0,0,1);
+    }
     return;
     }
 

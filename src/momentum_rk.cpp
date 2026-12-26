@@ -34,6 +34,7 @@ Author: Hans Bihs
 #include"convection.h"
 #include"godunov.h"
 #include"cfd_singlephase.h"
+#include"air_skip.h"
 #include"cfd_ice.h"
 #include"diffusion.h"
 #include"pressure.h"
@@ -77,6 +78,9 @@ Author: Hans Bihs
 #include"density_vof.h"
 #include"density_rheo.h"
 #include"rheology_cfd_wall.h"
+
+// F 41: the momentum is made in the water and this many cells into the air around it (component_ssp)
+static const int AIR_CELLS = 2;
 
 // loop over the cells of velocity component c (0 u, 1 v, 2 w); cpor is the porosity factor CPOR1/2/3
 #define MOMRK_LOOP(c, ...) \
@@ -1305,6 +1309,10 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     const double as=ssp_a[s];
     const double bs=ssp_b[s];
 
+    // F 41: the air further than AIR_CELLS from the water is left out, its faces keep u(s) (air_skip.h)
+    const unsigned char *const air = (psingle!=nullptr && !conservative && p->N60==0) ? psingle->air_faces(p,a,c,AIR_CELLS) : nullptr;
+    const air_skip_scope as_(air);
+
     // N 60: the convection stays on the device and the predictor is made there, into the first
     // iterate of the diffusion (idiff2_FS_device::predict); the host does nothing of it
     godunov_device *gd = (!conservative && devpred_ok(p,pvrans,s)) ? dynamic_cast<godunov_device*>(pconvec) : nullptr;
@@ -1482,6 +1490,12 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
     if(!devpred)
     imex_pre(p,a,c,s,out);
+
+    if(air!=nullptr)
+    {
+    MOMRK_LOOP(c, if(air[IJK]) out(i,j,k) = uin(i,j,k); )
+    }
+
     diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
 
 	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes: nothing to add to a solution
@@ -2239,6 +2253,9 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
         if(idiff2_FS_device *dd = dynamic_cast<idiff2_FS_device*>(pdiff))
         if(dd->apply_hold(p,a,pgc,c,DC(c),ws,U,V,W))
         continue;
+
+        // F 41: no diffusion in the air that the next predictor leaves out
+        const air_skip_scope as_((psingle!=nullptr && !conservative && p->N60==0) ? psingle->air_faces(p,a,c,AIR_CELLS) : nullptr);
 
         if(c==0)
         pdiff->apply_u(p,a,pgc,*Dtmp,U,V,W);

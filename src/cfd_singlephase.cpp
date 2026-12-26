@@ -583,3 +583,62 @@ void cfd_singlephase::ext_end(lexer *p, field &dst, int c)
     else if(km(i,j,k)<=0.5)
     dst(i,j,k) = 0.0;
 }
+
+// air_skip.h: the faces of component c between two cells in the air with no water within n cells (in a box of
+// cells) of either. With the velocity of the start of the stage (the extension) they enter the diffusion of
+// the faces nearer to the water, and the next extension writes them anew. around the grid: left out (no loop
+// goes there). n is at most 2: the level set is known in 3 cells around the grid. c = 0 first, then the others
+// with the same level set
+const unsigned char* cfd_singlephase::air_faces(lexer *p, fdm *a, int c, int n)
+{
+    const double wl = pic_gfm_wet41_level(p);
+    const long sJ = p->kmax, sI = (long)p->jmax*p->kmax, size = sI*p->imax;
+
+    // near: water within n cells, made for the first component and taken by the others (in 2D: the plane)
+    if(c==0)
+    {
+        const int j0 = p->j_dir==1 ? 0 : -p->jmin, j1 = p->j_dir==1 ? p->jmax : j0+1;
+        near.assign(size,0);
+        work.resize(size);
+
+        for(int i=0; i<p->imax; ++i)
+        for(int j=j0; j<j1; ++j)
+        {
+            const double *const f = a->phi.V + i*sI + j*sJ;
+            unsigned char *const m = near.data() + i*sI + j*sJ;
+            for(int k=0; k<p->kmax; ++k)
+            m[k] = f[k]>=wl ? 1 : 0;
+        }
+
+        const long st[3] = {1,sI,sJ};
+        for(int d=0; d<(p->j_dir==1 ? 3 : 2); ++d)
+        for(int it=0; it<n; ++it)
+        {
+            const long s = st[d];
+            const int i0 = d==1 ? 1 : 0, k0 = d==0 ? 1 : 0;
+            const int ja = d==2 ? 1 : j0, jb = d==2 ? p->jmax-1 : j1;
+            near.swap(work);
+            near = work;
+            for(int i=i0; i<p->imax-i0; ++i)
+            for(int j=ja; j<jb; ++j)
+            {
+                const unsigned char *const w = work.data() + i*sI + j*sJ;
+                unsigned char *const m = near.data() + i*sI + j*sJ;
+                for(int k=k0; k<p->kmax-k0; ++k)
+                m[k] = w[k] | w[k-s] | w[k+s];
+            }
+        }
+    }
+
+    const long s = c==0 ? sI : (c==1 ? sJ : 1);
+    skip.assign(size,1);
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const long q0 = cell_index(p,i,j,0);
+        for(long q=q0; q<q0+p->knoz; ++q)
+        skip[q] = (near[q] | near[q+s]) ? 0 : 1;
+    }
+
+    return skip.data();
+}

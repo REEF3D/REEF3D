@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"field4.h"
+#include<vector>
 
 class lexer;
 class fdm;
@@ -64,6 +65,10 @@ public:
     // extension of their level)
     void band(lexer*, fdm*, ghostcell*, field&, field&, field&);
 
+    // the faces in the air the momentum leaves out (air_skip.h): the mask of component c, no water within n
+    // cells (n <= 2)
+    const unsigned char* air_faces(lexer*, fdm*, int c, int n);
+
     // F 41 2: the closed air pockets (cfd_pocket.h). pid: the pocket of a cell in the air at the last
     // labelling (>= 0), -1 a cell of the atmosphere, -2 none (water, a covered or a solid cell); pa: the
     // pressure of the pocket of a cell in the air, 0 in the atmosphere (the value of the ghost fluid
@@ -77,6 +82,7 @@ private:
     field2 km2;
     field3 km3;
     field4 bq;      // F 67: the potential of the band
+    std::vector<unsigned char> near,work,skip;      // air_faces
     int fmarg;
 };
 

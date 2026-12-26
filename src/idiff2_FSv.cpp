@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"idiff2_FS.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -68,6 +69,14 @@ void idiff2_FS::assemble_v(lexer* p, fdm* a, ghostcell *pgc, field &v_in, field 
 
     VLOOP
     {
+    // the air of the single phase: the face keeps the velocity it has (air_skip.h)
+    if(AIRSKIP)
+    {
+    air_skip_row(a->M,&a->rhsvec.V[0],n,v_in(i,j,k));
+    ++n;
+    continue;
+    }
+
         
 	ev_ijk=ed(i,j,k);
 	ev_im_j_k=ed(i-1,j,k);
