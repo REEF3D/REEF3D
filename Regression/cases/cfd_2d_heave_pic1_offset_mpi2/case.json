@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_heave_pic2",
+ "ctrl_set": {
+  "F 81": "1",
+  "X 110": "0.9 1.1 0.0 0.02 0.455 0.605"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic",
+  "mpi"
+ ],
+ "description": "cfd_2d_heave_pic1_offset on 2 ranks, the subdomain boundary through the middle of the box.",
+ "covers": [
+  "pic_f::support: the cells the body reaches in the margin of the subdomain"
+ ],
+ "architect": "Hans Bihs",
+ "np": 2
+}

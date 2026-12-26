@@ -1,0 +1,12 @@
+{
+ "description": "sflow_2d_dam_blend on 2 ranks: the share of the limited value (cells around a front) crosses the rank boundary; the gauges of one rank to 1e-9 m (the pressure solver).",
+ "np": 2,
+ "tags": [
+  "2d",
+  "sflow",
+  "breaking",
+  "mpi",
+  "quick"
+ ],
+ "base": "sflow_2d_dam_blend"
+}

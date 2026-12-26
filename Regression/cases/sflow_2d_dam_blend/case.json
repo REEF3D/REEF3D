@@ -1,0 +1,16 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "2d",
+  "sflow",
+  "breaking",
+  "quick"
+ ],
+ "description": "TENO5, limited (van Leer) at fronts (A 213 3): a block of water of 1.2 x 1.1 m, 0.4 m high, falls into a basin with 0.1 m of water; bores in x and y, reflections. Non-hydrostatic: the limits for steep waves (slope 0.5 to 0.7).",
+ "covers": [
+  "sflow_reconstruct_weno::fronts",
+  "sflow_reconstruct_weno::blend_row, x- and y-faces"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_heave_pic2",
+ "ctrl_set": {
+  "F 81": "1",
+  "X 110": "0.9 1.1 0.0 0.02 0.455 0.605"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic"
+ ],
+ "description": "cfd_2d_heave_pic1 with the box a quarter of a cell higher, so that none of its faces lies on cell centres (there the level set of the body at the start is distorted, and with it the seeding, differently on 1 and 2 ranks).",
+ "covers": [
+  "pic_f::support: the kernel sums only around the body (PICFSF patch 0025)",
+  "SSP-RK3 with a floating body, X 197 1 by default with F 81 1, 2 (PICFSF patch 0026)"
+ ],
+ "architect": "Hans Bihs"
+}
