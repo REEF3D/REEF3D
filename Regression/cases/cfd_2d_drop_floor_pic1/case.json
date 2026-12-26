@@ -1,0 +1,14 @@
+{
+ "np": 1,
+ "steps": 260,
+ "description": "A drop of 3 x 3 cells (PIC single phase, F 81 1) falls on the edge of a block and from there on the dry floor. Particles that lie alone on the floor or the block keep no velocity into it (pic_f::drop_stop); before, it grew with gravity (4 m/s after 0.75 s) and the time step went down with it.",
+ "tags": [
+  "2d",
+  "cfd",
+  "pic"
+ ],
+ "covers": [
+  "pic_f::drop_stop, pic_f::ballistic"
+ ],
+ "architect": "Hans Bihs"
+}

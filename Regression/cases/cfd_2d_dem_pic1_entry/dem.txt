@@ -1,0 +1,5 @@
+material 1 2700 0.3 0.0
+wall_material 0.3 0.0
+shape 1 cylinder 0.01 0.004
+wall 0 0 1  0 0 0
+particle 1 1  0.05 0.002 0.095  90 0 0
