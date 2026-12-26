@@ -60,6 +60,7 @@ Author: Hans Bihs
 #include"nhflow_thinbody.h"
 #include"nhflow_drywall.h"
 #include"slice.h"
+#include"nhflow_bodyflux.h"
 
 // mobility of the vertical velocity correction in cell (i,j,k): compact difference of the nodes k, k+1,
 // exactly the vertical face of the Poisson matrix
@@ -381,9 +382,13 @@ inline void nhflow_membrane_rc_store(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     }
     
     pgc->start4V(p,d->MRCX,1);
+    nhflow_facecorr_wall(p,d->MRCX,1);
     
     if(p->j_dir==1)
+    {
     pgc->start4V(p,d->MRCY,1);
+    nhflow_facecorr_wall(p,d->MRCY,2);
+    }
 }
 
 // U = UH/WL after a correction, for a further projection pass within the stage

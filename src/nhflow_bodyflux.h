@@ -75,6 +75,50 @@ Architect: Hans Bihs
 #include"slice.h"
 #include<cmath>
 
+// The face corrections (d->MRCX, MRCY, MRGX, MRGY) belong to the faces i+1/2, j+1/2 of the cells, F of the cell in front of the
+// first one to the wall at the lower end. At a wall the correction is 0 and changes its sign behind it, then the Rhie-Chow
+// correction of the wall face is 0 as well. The exchange of the ghost cells mirrors F as a cell value: the wall at the lower
+// end of x and y had the correction of the first inner face, the one at the upper end 0. The flow around a hull differed at
+// the two walls of a lock chamber, one of the slits beside a ship in the middle carried 10 % more water than the other, and
+// the ship had a side force.
+inline void nhflow_facecorr_wall(lexer *p, double *F, int dir)
+{
+    int i,j,k;
+    const int marge = increment::marge;
+    
+    if(dir==1)
+    LOOP
+    {
+        if(p->flag4[Im1JK]<0 && p->IO[Im1JK]==0)
+        {
+        F[Im1JK] = 0.0;
+        F[Im2JK] = -F[IJK];
+        }
+        
+        if(p->flag4[Ip1JK]<0 && p->IO[Ip1JK]==0)
+        {
+        F[IJK] = 0.0;
+        F[Ip1JK] = -F[Im1JK];
+        }
+    }
+    
+    if(dir==2)
+    LOOP
+    {
+        if(p->flag4[IJm1K]<0)
+        {
+        F[IJm1K] = 0.0;
+        F[IJm2K] = -F[IJK];
+        }
+        
+        if(p->flag4[IJp1K]<0)
+        {
+        F[IJK] = 0.0;
+        F[IJp1K] = -F[IJm1K];
+        }
+    }
+}
+
 namespace nhflow_bodyflux
 {
     const int nnear = 4;
@@ -133,9 +177,13 @@ namespace nhflow_bodyflux
         }
         
         pgc->start4V(p,d->MRGX,1);
+        nhflow_facecorr_wall(p,d->MRGX,1);
         
         if(p->j_dir==1)
+        {
         pgc->start4V(p,d->MRGY,1);
+        nhflow_facecorr_wall(p,d->MRGY,2);
+        }
     }
     
     // vertical mobility of the water in a cell: 1 in a cut cell, b of the link elsewhere (closed inside the body)
