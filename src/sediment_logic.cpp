@@ -408,7 +408,8 @@ void sediment_f::check_sflow_waves(lexer *p)
     
     // NHFLOW: the formulas and wave parameters are averaged over the wave cycle, for NHFLOW as the current model of
     // phase-averaged waves (SEASTATE or prescribed); waves resolved by NHFLOW are already in its velocity
-    if(p->A10==5 && (p->S110>0 || (p->S11>=6 && p->S11<=9)) && (p->B90>0 || p->B98>=2))
+    // (B 90 1 with B 92 0 is a tide or a current at the open edges, B 510 to B 525, without waves: allowed)
+    if(p->A10==5 && (p->S110>0 || (p->S11>=6 && p->S11<=9)) && ((p->B90>0 && p->B92>0) || p->B98>=2))
     {
     if(p->mpirank==0)
     cout<<"!!! S 11 6-9 and S 110 with NHFLOW: for phase-averaged waves (A 750 1 or S 110 2), not with the waves "
