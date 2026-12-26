@@ -334,7 +334,11 @@ private:
     double src_lev(int, int);
     double src_nh(lexer*, int, int, int);
     double src_nlev(lexer*, int, int, int);
+    // REEF3D::HYDRO: the share of the level difference across the face to (an,cn) that acts on cell (a,c), (ao,co) opposite
+    double fall(lexer*,int,int,int,int,int,int);
+    double fall_lev(lexer*,int,int,int,int,int,int);
     double src_cell(lexer*, int, int, int);
+    bool fallb = false;     // REEF3D::HYDRO rain and point sources: the falls over bed steps (fall)
     bool tl12 = false;      // A 210 12/13 with the second-order time levels (not with REEF3D::HYDRO)
 
     // fast flow with the SSP-RK predictors (A 210 12/13, hydrostatic; A 236 1). The stages advect UH, VH with the

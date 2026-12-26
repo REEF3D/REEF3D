@@ -136,6 +136,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     // the step before in the later stages (stage_vel). Not with REEF3D::HYDRO rain and point sources (wetting): there
     // only with the non-hydrostatic pressure (the extrapolated levels give a larger volume residual on rain-fed sheet flow)
     tl12 = !onestep && !hydro_sflow::wetting(p);
+    fallb = hydro_sflow::wetting(p);
     tlev = (nh || onestep || tl12);
 
     // subgrid bathymetry (A 237 1): the momentum lives on the faces (sub_velocity), one stage for the sources
@@ -2323,6 +2324,45 @@ double sflow_momentum_SI::src_lev(int a, int c)
     return eta0(a,c) + (ship ? sps(a,c) : 0.0) + (hull ? he0(a,c) : 0.0);
 }
 
+double sflow_momentum_SI::fall(lexer *p, int a, int c, int an, int cn, int ao, int co)
+{
+    // REEF3D::HYDRO rain and point sources (R 10, R 40, R 100 2): water that falls over the bed step of a face into the
+    // cell (a,c), the level of the cell at or below the bed of the neighbour (an,cn): a roof, a quay or a bank above a
+    // pool. The step is a wall for the pool below: the drop times the depth of the whole pool (cell_update) is no force
+    // on it. It pushed the pool away from the wall (a plane with rain 4 m above a pool of 1 m: 0.2 - 0.3 m lower at the
+    // wall) and made it slosh, up to 0.7 m with small steps. On a slope the level of the neighbour (ao,co) on the other
+    // side lies below the bed of the cell and the drop is the slope that drives the sheet: 1; 0 where the other side
+    // stands as high as the cell; linear in between. Levels of t^n
+    if(!fallb)
+    return 1.0;
+
+    auto dep = [&](int ii, int jj) { return WL0(ii,jj) - eta0(ii,jj); };
+
+    const double h = WL0(a,c);
+
+    if(h<=p->A244 || eta0(a,c) + dep(an,cn) > 0.0)
+    return 1.0;
+
+    // a closed side holds the water like a wall
+    if(p->flagslice4[(ao-p->imin)*p->jmax + co-p->jmin]<=0)
+    return 0.0;
+
+    return 1.0 - MIN(MAX((eta0(ao,co) + dep(a,c))/h,0.0),1.0);
+}
+
+double sflow_momentum_SI::fall_lev(lexer *p, int a, int c, int an, int cn, int ao, int co)
+{
+    // the level of the neighbour (an,cn) as the gravity term of the cell (a,c) takes it (fall)
+    const double f = fall(p,a,c,an,cn,ao,co);
+    const double ln = src_lev(an,cn);
+
+    if(f==1.0)
+    return ln;
+
+    const double l0 = src_lev(a,c);
+    return l0 + f*(ln - l0);
+}
+
 double sflow_momentum_SI::src_nh(lexer *p, int dir, int a, int c)
 {
     // the non-hydrostatic part of the source term of the cell for U (dir 1) or V (dir 2)
@@ -2342,7 +2382,7 @@ double sflow_momentum_SI::src_nlev(lexer *p, int a, int c, int sd)
     const int so = sd==1 ? 2 : (sd==2 ? 1 : (sd==3 ? 4 : 3));
 
     if(src_ok(an,cn,sd))
-    return src_lev(an,cn);
+    return fall_lev(p,a,c,an,cn,ao,co);
 
     if(wall(p,a,c,sd)>0.5)
     return src_lev(a,c);
@@ -2373,7 +2413,7 @@ double sflow_momentum_SI::src_cell(lexer *p, int dir, int a, int c)
     if(dir==1)
     {
     const bool oe = src_ok(a+1,c,2), ow = src_ok(a-1,c,1), me = oe || w2>0.5, mw = ow || w1>0.5;
-    const double le = oe ? src_lev(a+1,c) : src_lev(a,c), lw = ow ? src_lev(a-1,c) : src_lev(a,c);
+    const double le = oe ? fall_lev(p,a,c,a+1,c,a-1,c) : src_lev(a,c), lw = ow ? fall_lev(p,a,c,a-1,c,a+1,c) : src_lev(a,c);
     if(me && mw) return s - g*(le - lw)/(p->DXP[a-1+marge] + p->DXP[a+marge]);
     if(oe) return s - g*(le - src_lev(a,c))/p->DXP[a+marge];
     if(ow) return s - g*(src_lev(a,c) - lw)/p->DXP[a-1+marge];
@@ -2381,7 +2421,7 @@ double sflow_momentum_SI::src_cell(lexer *p, int dir, int a, int c)
     }
 
     const bool on = src_ok(a,c+1,4), os = src_ok(a,c-1,3), mn = on || w2>0.5, ms = os || w1>0.5;
-    const double ln = on ? src_lev(a,c+1) : src_lev(a,c), ls = os ? src_lev(a,c-1) : src_lev(a,c);
+    const double ln = on ? fall_lev(p,a,c,a,c+1,a,c-1) : src_lev(a,c), ls = os ? fall_lev(p,a,c,a,c-1,a,c+1) : src_lev(a,c);
     if(mn && ms) return s - g*(ln - ls)/(p->DYP[c-1+marge] + p->DYP[c+marge]);
     if(on) return s - g*(ln - src_lev(a,c))/p->DYP[c+marge];
     if(os) return s - g*(src_lev(a,c) - ls)/p->DYP[c-1+marge];
@@ -3136,7 +3176,8 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // a face between two wet deep cells (mfx, mlflux_faces) with its own depth H_f, the mean of the two cells: the
         // mean of g H_f d_x eta of the faces conserves the momentum across a bore (a difference of g h^2/2)
-        const double hw = mfx(i-1,j)>0.5 ? Hx(i-1,j)/Hg(i,j) : 1.0, he = mfx(i,j)>0.5 ? Hx(i,j)/Hg(i,j) : 1.0;
+        // (REEF3D::HYDRO: water that falls over a bed step into the cell, fall)
+        const double hw = mfx(i-1,j)>0.5 ? Hx(i-1,j)/Hg(i,j) : fall(p,i,j,i-1,j,i+1,j), he = mfx(i,j)>0.5 ? Hx(i,j)/Hg(i,j) : fall(p,i,j,i+1,j,i-1,j);
 
         gn  = (ww*hw*gx0(i-1,j) + we*he*gx0(i,j))/wsum;
         gn1 = (ww*hw*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + cx0(i-1,j)) + we*he*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + cx0(i,j)))/wsum;
@@ -3170,7 +3211,7 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
             fw = wy*FSy(i,j);
             }
 
-            const double hs = mfy(i,j-1)>0.5 ? Hy(i,j-1)/Hg(i,j) : 1.0, hn = mfy(i,j)>0.5 ? Hy(i,j)/Hg(i,j) : 1.0;
+            const double hs = mfy(i,j-1)>0.5 ? Hy(i,j-1)/Hg(i,j) : fall(p,i,j,i,j-1,i,j+1), hn = mfy(i,j)>0.5 ? Hy(i,j)/Hg(i,j) : fall(p,i,j,i,j+1,i,j-1);
 
             gn  = (ww*hs*gy0(i,j-1) + we*hn*gy0(i,j))/wsum;
             gn1 = (ww*hs*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + cy0(i,j-1)) + we*hn*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + cy0(i,j)))/wsum;
@@ -3215,7 +3256,7 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
                 const bool wo = wf && (dir==1 ? o1 : o2) && Hg(i,j)>0.0;
                 // a face between two wet deep cells with its own depth (mlflux_faces), as the Cartesian grid
                 const double mf = dir==1 ? mfx(fi,fj) : mfy(fi,fj);
-                const double hr = (!wf && mf>0.5) ? H/Hg(i,j) : 1.0;
+                const double hr = wf ? 1.0 : (mf>0.5 ? H/Hg(i,j) : fall(p,i,j,oi,oj,2*i-oi,2*j-oj));
                 const double G = wf ? (wo ? (FSx(i,j)*nx + FSy(i,j)*ny)/(g*Hg(i,j)) : 0.0) : hr*(theta*G1 + (1.0-theta)*G0);
 
                 if(dir==1)
