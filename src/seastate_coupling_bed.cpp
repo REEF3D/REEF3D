@@ -51,7 +51,7 @@ void seastate_coupling::bed_waves(lexer *p, slice &Hs, slice &Tm10, slice &Tp, s
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
 
-    const float *N  = e->N->spec(i,j);
+    const float *N  = pwave->spectrum(p,i,j);
     const float *kc = e->kw->spec(i,j);
     const double d  = e->depth(i,j);
 

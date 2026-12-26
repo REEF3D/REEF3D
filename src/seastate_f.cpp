@@ -415,6 +415,9 @@ void seastate_f::step_coupled(lexer *p, ghostcell *pgc, double dt)
         if(s!=nullptr)
         for(int b=0; b<nbin; ++b)
         s[b] = 0.0f;
+
+        if(ptrans!=nullptr)
+        transfer_dry(i,j);
         }
 
     e->wet(i,j) = w;

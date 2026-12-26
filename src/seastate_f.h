@@ -210,6 +210,12 @@ public:
     void ice_attach(ice_waves*);
     ice_waves* ice() const {return pice;}
 
+    // the spectrum given out for a cell: that of the solver, with a transfer function (A 718 3) the corrected one, in its
+    // box and around it; the pointer holds until the next call
+    const float *spectrum(lexer*, int ii, int jj);
+    bool transferred() const {return ptrans!=nullptr;}
+    bool transferred(lexer*, int ii, int jj) const;     // the cell lies in the box
+
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
 
@@ -342,13 +348,15 @@ private:
     void transfer(lexer*, ghostcell*);
     void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box
     void transfer_report(lexer*);
-    const float *spectrum(lexer*, int ii, int jj);  // the spectrum given out for a cell: corrected in the box of A 718 3
     seastate_transfer *ptrans = nullptr;
     // Phase 49: the files of several water levels (more than one: ptrans is the transfer function between two of them)
     std::vector<seastate_transfer*> tlev;
     double tzl = -1.0e30;                   // the water level of ptrans [m]
+    double tzdm = 0.0;                      // mean depth of its box [m]
+    bool tzwarn = false;                    // the level has left the range of the files
     void transfer_level(lexer*, ghostcell*, bool ini);
     void transfer_hold(lexer*);
+    void transfer_dry(int ii, int jj);      // Phase 51: a cell that the host dries
     void edge_waves(const seastate_transfer&, const std::vector<float> &Nin, const std::vector<double> &c0, int a, int b,
                     bool off, const float *c, const float *N, float *M) const;
     // Phase 50: the same on the patches of the mesh refinement (seastate_f_transfer_amr.cpp)

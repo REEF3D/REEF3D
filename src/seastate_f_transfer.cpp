@@ -296,12 +296,13 @@ void seastate_f::transfer_hold(lexer *p)
 // level and of the depth of the FNPF run against those of this run
 void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
 {
-    if(tlev.empty() && (!ini || ptrans->ver<2))
+    if(tlev.empty() && ptrans->ver<2)
     return;
 
+    // Phase 51, coupled runs: the level of the host (the bed can have changed)
     double z = 0.0;
     for(size_t n=0; n<tref_i.size(); ++n)
-    z += e->bed(tref_i[n],tref_j[n]) + e->depth(tref_i[n],tref_j[n]);
+    z += (coupled && !ini) ? p->wd + e->eta(tref_i[n],tref_j[n]) : e->bed(tref_i[n],tref_j[n]) + e->depth(tref_i[n],tref_j[n]);
     z = pgc->globalsum(z)/tref_n;
 
     if(!tlev.empty() && std::fabs(z-tzl)>1.0e-3)
@@ -319,7 +320,18 @@ void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
     }
 
     if(!ini)
+    {
+    const double z0 = tlev.empty() ? ptrans->zlev : tlev.front()->zlev, z1 = tlev.empty() ? ptrans->zlev : tlev.back()->zlev;
+        if(!tzwarn && tzdm>0.0 && (z<z0-0.03*tzdm || z>z1+0.03*tzdm))
+        {
+        tzwarn = true;
+            if(p->mpirank==0)
+            cout<<endl<<"!!! SEASTATE A 718 3: at "<<tnew<<" s the water level at the reference points, "<<z<<" m, has left that of the FNPF run"
+                <<(tlev.empty() ? "" : "s")<<" by more than 3 % of the mean depth: from here on K of "<<(z<z0 ? z0 : z1)
+                <<" m (a further level as seastate-transfer-"<<(tlev.empty() ? 2 : int(tlev.size())+1)<<".r3k) !!!"<<endl<<endl;
+        }
     return;
+    }
 
     // the depth: mean of the box, the mean and the rms difference
     double q[4] = {0.0,0.0,0.0,0.0};
@@ -334,6 +346,8 @@ void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
     }
     for(double &v : q)
     v = pgc->globalsum(v);
+
+    tzdm = q[0]>0.0 ? q[1]/q[0] : 0.0;
 
     if(p->mpirank!=0 || !(q[0]>0.0))
     return;
@@ -632,6 +646,19 @@ const float *seastate_f::spectrum(lexer *p, int ii, int jj)
 
     ptrans->merge(*e->grid,ii+p->margin,jj+p->jmargin,N,tG->spec(ii,jj),W,p->A740==1 ? p->A741_gamma*e->depth(ii,jj) : 0.0,tspec);
     return tspec.data();
+}
+
+bool seastate_f::transferred(lexer *p, int ii, int jj) const
+{
+    return ptrans!=nullptr && ptrans->covers(ii+p->margin,jj+p->jmargin);
+}
+
+// a cell that the host dries loses the spectra of the two further solutions as well
+void seastate_f::transfer_dry(int ii, int jj)
+{
+    for(seastate_store *s : {tG,tW,tW0})
+    if(s!=nullptr && s->spec(ii,jj)!=nullptr)
+    std::fill(s->spec(ii,jj),s->spec(ii,jj)+e->grid->nbin,0.0f);
 }
 
 // at the end of the run: the share of the incident energy that the transfer function covers

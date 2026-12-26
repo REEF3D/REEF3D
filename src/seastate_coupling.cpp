@@ -89,10 +89,10 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     // NHFLOW wind A 570): the momentum the wind gives to the waves is then taken off the mean flow (the
     // wave-supported stress) and comes back through the dissipation, else a growing wind sea counts it twice;
     // without a wind stress on the host it stays out (the waves hand over only what they lose)
-    if(p->A751==2 && pwave->source()!=nullptr)
+    if((p->A751==2 || pwave->transferred()) && pwave->source()!=nullptr)
     {
     seastate_source_param prm = pwave->source()->param();
-    prm.wind = prm.wind && (remote ? host_wind : (p->W200>0 || p->A570>0));
+    prm.wind = prm.wind && (p->A751==1 || (remote ? host_wind : (p->W200>0 || p->A570>0)));
     // the net source: the DIA into S as usual (A 769 2 integrates it in the solver)
     prm.dia_mp = false;
 
@@ -248,6 +248,52 @@ double seastate_coupling::ddy(lexer *p, slice &f, int ii, int jj)
     return 0.0;
 }
 
+// The dissipation in the box of a transfer function (A 718 3): the corrected spectrum N follows from K and the losses of the
+// solution of the run N0, not from an energy balance of its own. Its waves lose what those of the run lose, per frequency
+// the net rate of N0, unless its own terms take more (the waves in the shadow of N0, a focus that breaks). S = P - D N
+void seastate_coupling::transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D)
+{
+    const seastate_grid &g = *pwave->e->grid;
+    P0.resize(g.nbin);
+    D0.resize(g.nbin);
+    pnet->compute(N0,d,kc,cc,P0.data(),D0.data());
+
+    std::vector<double> &s0 = Sl, &e0 = El;
+    s0.assign(g.nsig,0.0);
+    e0.assign(g.nsig,0.0);
+    double s=0.0, en=0.0, st=0.0, et=0.0;
+
+        for(int l=0; l<g.nsig; ++l)
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const int b = g.bin(l,m);
+        const double w = g.sig[l]*g.dsig[l]*g.wth[m];
+        s     += (P[b]-D[b]*double(N[b]))*w;
+        en    += double(N[b])*w;
+        s0[l] += (P0[b]-D0[b]*double(N0[b]))*w;
+        e0[l] += double(N0[b])*w;
+        }
+
+        for(int l=0; l<g.nsig; ++l)
+        {
+        st += s0[l];
+        et += e0[l];
+        }
+
+    if(!(en>0.0) || !(et>0.0) || s/en<=st/et)
+    return;
+
+        for(int l=0; l<g.nsig; ++l)
+        {
+        const double r = e0[l]>1.0e-3*et ? s0[l]/e0[l] : st/et;
+            for(int m=0; m<g.ndir; ++m)
+            {
+            P[g.bin(l,m)] = r*double(N[g.bin(l,m)]);
+            D[g.bin(l,m)] = 0.0;
+            }
+        }
+}
+
 void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
 {
     fdm_seastate *e = pwave->e;
@@ -255,6 +301,9 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     const seastate_roller *proll = pwave->roller();
     const double grav = seastate_gravity;
     const bool vf = (p->A751==2);
+    // Phase 51: with a transfer function (A 718 3) the force of A 751 1 in the wave pressure form (seastate_coupling.h)
+    const bool ks = !vf && pwave->transferred();
+    const bool terms = vf || ks;
 
     std::vector<double> P(g.nbin), D(g.nbin);
 
@@ -267,18 +316,21 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
 
-    const float *N  = e->N->spec(i,j);
+    const float *N  = pwave->spectrum(p,i,j);
     const float *kc = e->kw->spec(i,j);
     const float *cc = e->cg->spec(i,j);
     const double d  = e->depth(i,j);
 
-        if(vf && pnet!=nullptr)
+        if(terms && pnet!=nullptr)
         {
             // the wind of the cell (met forcing)
             if(pnet->param().wind && pwave->wind_speed()!=nullptr)
             pnet->set_wind((*pwave->wind_speed())(i,j),(*pwave->wind_direction())(i,j));
 
         pnet->compute(N,d,kc,cc,P.data(),D.data());
+
+            if(pwave->transferred(p,i,j))
+            transfer_net(N,e->N->spec(i,j),d,kc,cc,P,D);
         }
 
         for(int l=0; l<g.nsig; ++l)
@@ -308,7 +360,8 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
                 Sxy(i,j) += grav*E*n*cs*sn;
                 Syy(i,j) += grav*E*(n*(sn*sn+1.0)-0.5);
                 }
-                else
+
+                if(terms)
                 {
                 Q(i,j) += grav*E*(n-0.5);
                 B(i,j) += grav*E/sig*k*A;
@@ -364,7 +417,17 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         if(e->wet(i,j)==0)
         continue;
 
-        if(!vf)
+        if(ks)
+        {
+        const int ic=i, jc=j;
+        const double dQx = ddx(p,Q,ic,jc), dQy = ddy(p,Q,ic,jc);
+        i = ic;
+        j = jc;
+
+        Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx;
+        Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy;
+        }
+        else if(!vf)
         {
         Fw(i,j) = -(ddx(p,Sxx,i,j) + ddy(p,Sxy,i,j));
         Gw(i,j) = -(ddx(p,Sxy,i,j) + ddy(p,Syy,i,j));

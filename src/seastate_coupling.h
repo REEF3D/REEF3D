@@ -66,6 +66,18 @@ host's time scale.
              S_ij = g sum E [ n k_i k_j/k^2 + (n - 1/2) delta_ij ]
                   + g sum R k_i k_j/k^2                     (roller)
 
+           With a transfer function (A 718 3) the spectra hold waves
+           that cross and interfere (diffracted, reflected). The
+           stress of such a field is not the sum of the stresses of
+           its waves, and that sum drives circulations that are not
+           there. The force is then written as (Dingemans et al. 1987;
+           for one refracted wave the same as -dS_ij/dx_j)
+             F_i = -g sum S_N k_i + g sum N k sig/sinh(2kd) dd/dx_i
+                   - d/dx_i [g sum E (n - 1/2)]
+           (the terms of A 751 2, the wind input always in S_N): without
+           dissipation on a flat bed it is a gradient, balanced by the
+           water level
+
   A 751 2  vortex force (McWilliams et al. 2004, Smith 2006, depth-
            averaged), host velocity = Eulerian velocity u, the Stokes
            transport M enters the continuity:
@@ -237,6 +249,8 @@ protected:
     double ddy(lexer*, slice&, int, int);
 
     seastate_f *pwave;
+    void transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D);
+    std::vector<double> P0,D0,Sl,El;
     seastate_source *pnet;      // net source terms of the dissipation force (A 751 2)
 
     slice4 Fw,Gw,divM;          // wave force [m^2/s^2] and div(M) [m/s]
