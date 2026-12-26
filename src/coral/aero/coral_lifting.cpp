@@ -654,14 +654,24 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
     // geometry and undisturbed flow
     struct elem {Vec3 P, Q, a, b, ua, ub, s, xc, yc, V0, V0Q; double c, L, f, omega, rc, rb, ro, wa, wb; int is; bool rotor, whole; const lifting_section *sec; double nu;};
     std::vector<elem> E(N);
-    double side = 0.0;      // the side of the plane the surfaces are on: that of the largest part of their area
-    if(plane_ != image_plane::none)
-        for(const surf &s : sf_)
-            side += s.area*((m.body(s.d.body).point(s.centre).z() >= zp_) ? 1.0 : -1.0);
-    side = side >= 0.0 ? 1.0 : -1.0;
-    auto below = [&](const Vec3 &p) {return side*(p.z() - zp_);};    // > 0: in the medium
     double Vmax = 0.0;
     const bool waves = flow_->kinematics_source();
+    // the plane of each surface: in waves it goes up and down with the water at the surface's middle element
+    std::vector<double> zp(S, zp_);
+    if(waves && plane_ != image_plane::none)
+        for(int k=0; k<S; ++k)
+        {
+            const surf &s = sf_[k];
+            const int j = s.d.n/2;
+            const double z = flow_->surface_at(this, s.i0 + j, m.body(s.d.body).point(s.mid[j]), t);
+            if(std::isfinite(z)) zp[k] += z;
+        }
+    double side = 0.0;      // the side of the plane the surfaces are on: that of the largest part of their area; foils in waves: below
+    if(plane_ != image_plane::none && !waves)
+        for(const surf &s : sf_)
+            side += s.area*((m.body(s.d.body).point(s.centre).z() >= zp_) ? 1.0 : -1.0);
+    side = (side >= 0.0 && !waves) ? 1.0 : -1.0;
+    auto below = [&](const Vec3 &p, int k) {return side*(p.z() - zp[k]);};    // > 0: in the medium
     std::vector<double> u(S), AR(S);
     const bool lagged = started_ && t >= tc_;
     std::vector<Vec3> Fa(N, Vec3::Zero()), Ma(N, Vec3::Zero());
@@ -734,7 +744,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             {
                 // an element that crosses the plane is cut there: a node beyond it would put its leg's image on the
                 // points of the neighbours
-                const double h1 = below(e.a), h2 = below(e.b);
+                const double h1 = below(e.a, k), h2 = below(e.b, k);
                 const double f = (h1 >= 0.0 && h2 >= 0.0) ? 1.0 : (h1 <= 0.0 && h2 <= 0.0) ? 0.0 : std::max(h1, h2)/std::fabs(h1 - h2);
                 if(f < 0.03) e.f = 0.0;
                 else if(f < 1.0)
@@ -761,14 +771,14 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             for(int j=0; j<s.d.n; ++j)
             {
                 const elem &e = E[s.i0 + j];
-                const double q = std::min(below(e.a), below(e.b));
+                const double q = std::min(below(e.a, k), below(e.b, k));
                 if(e.f > 0.0 && q < h) {h = q; top = s.i0 + j;}
             }
             if(top >= 0)
             {
                 elem &e = E[top];
                 const double x = std::clamp(h/(0.15*std::max(e.c, 1.0e-9)), 0.0, 1.0), w = x*x*(3.0 - 2.0*x);
-                const double ha = below(e.a), hb = below(e.b);
+                const double ha = below(e.a, k), hb = below(e.b, k);
                 if(ha != hb) (ha < hb ? e.wa : e.wb) = w;
                 if(plane_==image_plane::wall) AR[k] *= 2.0 - w;
             }
@@ -858,7 +868,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         if(im != 0.0)
         {
             // (a heeled surface meets its image at an angle: the image's bound part with its core for the own surface too)
-            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp_ - p.z()), e.a, e.b, e.ua, e.ub, core, ci, e.wa, e.wb);
+            const Vec3 q = horseshoe_velocity(Vec3(p.x(), p.y(), 2.0*zp[e.is] - p.z()), e.a, e.b, e.ua, e.ub, core, ci, e.wa, e.wb);
             v += im*Vec3(q.x(), q.y(), -q.z());
         }
         return v;
@@ -1246,7 +1256,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
                 auto part = [&](double z) {return 0.5*(std::erf(c*(z2 - z)) - std::erf(c*(z1 - z)));};
                 double g = part((q0 - dev).dot(sz));
                 if(plane_ != image_plane::none)
-                    g += part((Vec3(E[i].P.x(), E[i].P.y(), 2.0*zp_ - E[i].P.z()) - p0 - dev).dot(sz));
+                    g += part((Vec3(E[i].P.x(), E[i].P.y(), 2.0*zp[E[j].is] - E[i].P.z()) - p0 - dev).dot(sz));
                 const double v = a*g*Us;
                 r.slow[i] -= v*us;
                 r.delay[i] += v*x/Us;

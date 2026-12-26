@@ -62,7 +62,8 @@ Architect: Hans Bihs
 // changes its camber with the tack (cl odd, cd even in alpha).
 // Plane z = z_p: the water surface or a deck as a wall (images of the horseshoes), a free surface at high Froude
 // number (images of the opposite sign, for foils close below it), or none. Legs then leave horizontally.
-// A surface that crosses the plane is cut there; the gap between its end and the plane closes over 0.15 chord.
+// A surface that crosses the plane is cut there; the gap between its end and the plane closes over 0.15 chord. Foils in
+// waves: each surface has its own plane, at the height of the water at its middle element (z_p is over the still water level).
 // pivot: root and tip are the line about which the surface turns, at this fraction of the chord (default 0.25, the
 // quarter-chord line itself; a square sail 0.5, a jib on its stay 0): the quarter-chord line then moves with the angle.
 // Controls (once per converged step, held during it): a fixed angle or one from a table; incidence: the sail trimmed

@@ -134,6 +134,7 @@ namespace
             return u + velocity(p, t);
         }
         const void *kinematics_source() const override {return w_.get();}
+        double surface_at(const void *owner, int i, const Vec3 &p, double t) const override {return w_->elevation_at(owner, i, p, t);}
 
     private:
         std::shared_ptr<const wave_kinematics> w_;

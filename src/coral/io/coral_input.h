@@ -67,7 +67,9 @@ Architect: Hans Bihs
 //        point <x y z> [axis <ax ay az>]
 //   waves regular H <H> T <T> [direction <deg>] [phase <deg>]
 //        (eta = a cos(w t - k x + phase). Beside a fluid_body in regular waves of FNPF (B 92) the foils still take the water's
-//        motion from here: 'phase 90' matches FNPF, whose waves are -a sin(w t - k x) from the point of B 105)
+//        motion from here: 'phase 90' matches FNPF, whose waves are -a sin(w t - k x) from the point of B 105. Irregular: the
+//        same components on both sides, 'waves component' here and waverecon.dat (B 92 51: a w phase direction, a cos(k x - w t
+//        - phase), without B 105 from the corner of the basin))
 //   waves component a <a> w <w> [direction <deg>] [phase <deg>]
 //   waves <jonswap|pm> Hs <Hs> Tp <Tp> [gamma <g>] [wmin <w>] [wmax <w>] [n <n>] [seed <s>] [direction <deg>]
 //        [spread <s>]                             (spread: each component its own direction about 'direction', drawn

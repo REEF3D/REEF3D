@@ -59,6 +59,8 @@ namespace coral
         // kinematics_source: whose points load::kinematics_points then has to give (nullptr: none)
         virtual Vec3 velocity_at(const void*, int, const Vec3 &p, double t, Vec3 &du) const {du.setZero(); return velocity(p, t);}
         virtual const void *kinematics_source() const {return nullptr;}
+        // height of the surface of such a medium over its still level at the point (the waves; default 0)
+        virtual double surface_at(const void*, int, const Vec3&, double) const {return 0.0;}
     };
 
     // IEC 61400-1 ed. 3 wind turbine class and the turbulence models
