@@ -139,7 +139,8 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
             || (y && ((out(i,j-1,k) && fabs(V(i,j-1,k))>0.0) || (out(i,j+1,k) && fabs(V(i,j,k))>0.0))))
             E[qq] = 1;
 
-            if(m->lvc_changed(qq))
+            // (not in the solids of the direct forcing: momentum_rk::levelset_volume_local)
+            if(q->flagsf4[qq]>0 && m->lvc_changed(qq))
             E[qq] = 1;
         }
         for(int it=0; it<4; ++it)

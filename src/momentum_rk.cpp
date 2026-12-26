@@ -269,6 +269,7 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     keepold = (phiold || pgold);
     phiold_valid = 0.0;
     ckid_phiold = keepold ? ckpt_registry::add_raw(p,&phiold_valid,1) : 0;
+    ckid_lvc = (p->F69>0 && p->G1==0) ? ckpt_registry::add_raw(p,&lvc_rest,1) : 0;
 
     if(imex)
     {
@@ -329,6 +330,8 @@ momentum_rk::~momentum_rk()
     ckpt_registry::remove(ckid_imex);
     if(keepold)
     ckpt_registry::remove(ckid_phiold);
+    if(ckid_lvc!=0)
+    ckpt_registry::remove(ckid_lvc);
     if(phiown)
     {
     delete ls;
@@ -1055,7 +1058,7 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     // (with the mesh refinement on every grid, for cfd_amr::lvc_correct; a patch takes it before its
     // relaxation, lvc_pre_relax)
     if(final && p->F69>0 && !lvc_r0_set)
-    levelset_h(p,fout,lvc_r0);
+    lvc_before(p,fout);
     lvc_r0_set = false;
 
     pflow->phi_relax(p,pgc,fout);
@@ -1067,7 +1070,15 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);
 
     if(final && p->F69>0)
-    levelset_h(p,fout,lvc_r1);
+    {
+        levelset_h(p,fout,lvc_r1);
+        // only where the level set itself was changed: on cells longer than high H depends on its slope as
+        // well (interface_width), and next to a wall that changed with the ghost cells. Those cells and
+        // 4 around them were left out, up to 70 % of the surface of a closed tank
+        for(size_t q=0; q<lvc_r1.size(); ++q)
+        if(fout.V[q]==lvc_p0[q])
+        lvc_r1[q] = lvc_r0[q];
+    }
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
     p->reini_iter = final ? p->F44 : MAX(p->F44-1,1);
@@ -1099,8 +1110,15 @@ void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
 // F 69 with the mesh refinement: H(phi) of the stage output before the relaxation of the patch
 void momentum_rk::lvc_pre_relax(lexer *p, field &f)
 {
-    levelset_h(p,f,lvc_r0);
+    lvc_before(p,f);
     lvc_r0_set = true;
+}
+
+// F 69: the level set and H(phi) before the relaxation zones, the boundary values and the solids
+void momentum_rk::lvc_before(lexer *p, field &f)
+{
+    levelset_h(p,f,lvc_r0);
+    lvc_p0.assign(f.V,f.V+lvc_r0.size());
 }
 
 // F 69: the water volume of a level set (as fluid_update_fsf: the fluid cells, not those of the solids of the direct forcing)
@@ -1135,7 +1153,7 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
     auto Hn = [&](int i, int j, int k) { return lvc_h[cell_index(p,i,j,k)]; };
 
     // the cells next to an open boundary (a face to a cell outside the domain with a velocity: in- and
-    // outflow) and those the relaxation zones, the boundary values or the solids changed, and 4 cells
+    // outflow) and those the relaxation zones or the boundary values changed, and 4 cells
     // around them, are left out of the defect and of the correction: the level set there follows the
     // boundary values of the ghost cells (an outflow level drawn down, an inflow level) or the zones,
     // which a conservative transport does not see
@@ -1151,10 +1169,12 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
         || (y && ((out(i,j-1,k) && fabs(V(i,j-1,k))>0.0) || (out(i,j+1,k) && fabs(V(i,j,k))>0.0))))
         ex[cell_index(p,i,j,k)] = 1;
 
-        // the cells whose level set the relaxation zones, the boundary values or the solids changed in
-        // this step: the zones generate and absorb the waves there
+        // the cells of the fluid whose level set the relaxation zones or the boundary values changed in this
+        // step: the zones generate and absorb the waves there. Not those in the solids of the direct forcing,
+        // whose level set is extended from the fluid in every step: the faces to them are closed below, and
+        // with 4 cells around a wall left out its water was not kept (a box in a tank: -4 %)
         const int q = cell_index(p,i,j,k);
-        if(!lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12)
+        if(fluid(i,j,k) && !lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12)
         ex[q] = 1;
     }
     for(int it=0; it<4; ++it)
@@ -1243,8 +1263,10 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
         wh[cell_index(p,i,j,k)] = MIN(kap*h,1.0)*h;
     }
 
-    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss
-    const double Vt0 = levelset_volume(p,pgc,f) + dVl;
+    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss, and what
+    // the last correction left (lvc_rest)
+    const double Vt0 = levelset_volume(p,pgc,f) + dVl + lvc_rest;
+    lvc_rest = 0.0;
     double lam = 0.0;
     for(int it=0; it<3; ++it)
     {
@@ -1282,6 +1304,10 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
     f(i,j,k) += lam*wh[cell_index(p,i,j,k)];
 
     pgc->start4(p,f,gcval_phi);
+
+    // on cells longer than high the width of the interface moves with the level set: what is missing now
+    // goes into the next step
+    lvc_rest = Vt0 - levelset_volume(p,pgc,f);
 }
 
 // REEF3D_CFD_DEVICE_TIME=1: where the time of the momentum of a step goes (rank 0, at the steps of P 12)

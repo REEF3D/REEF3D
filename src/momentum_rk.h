@@ -228,6 +228,9 @@ private:
     void levelset_volume_local(lexer*, fdm*, ghostcell*, field&);   // F 69: the local volume correction
     std::vector<double> lvc_h;   // F 69: H(phi) at the start of the step (all cells, with the margin)
     std::vector<double> lvc_r0, lvc_r1;   // F 69: H(phi) before and after the relaxation, the boundary values and the solids
+    std::vector<double> lvc_p0;  // F 69: the level set at lvc_r0
+    double lvc_rest = 0.0;       // F 69: the water the last correction left
+    void lvc_before(lexer*, field&);
     bool lvc_r0_set = false;     // F 69: lvc_r0 taken before the relaxation of the patch (lvc_pre_relax)
     void levelset_h(lexer*, field&, std::vector<double>&);
     double levelset_volume(lexer*, ghostcell*, field&);
@@ -316,6 +319,7 @@ private:
     bool keepold;       // phiold or pgold: frk1 kept
     double phiold_valid;
     unsigned long long ckid_phiold;
+    unsigned long long ckid_lvc = 0;      // F 69: lvc_rest
 
     // second-order implicit diffusion: implicit weight, accumulation weight of the solved D and
     // whether the accumulated correction is added, per stage
