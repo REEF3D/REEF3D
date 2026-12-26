@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"levelset_solid_extend.h"
 #include"field1.h"
 #include"field2.h"
 #include"field3.h"
@@ -368,7 +369,7 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
         continue;
         }
 
-        const bool out = p->X10>0 && std::min(a->fb(i,j,k),a->fb(i+di,j+dj,k))<p->DXM;
+        const bool out = (p->X10>0 || pic_dem_bodies(p)) && std::min(a->fb(i,j,k),a->fb(i+di,j+dj,k))<p->DXM;
         double s = 0.0;
 
         if(!(p->D1!=2 && fbh(i,j,k)>1.0e-6))

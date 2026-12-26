@@ -63,6 +63,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     solver = 0;
     coupling = p->E11;
     initialized = false;
+    started = false;
     nb = 0;
 
     infile = "dem.txt";
@@ -91,6 +92,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     Sy = nullptr;
     Sz = nullptr;
     ALPHA = nullptr;
+    ROW = nullptr;
     SX = SY = SZ = ALPHAV = nullptr;
     SD = UFB = VFB = WFB = ALPHAP = nullptr;
     multipoint = p->E26;
@@ -747,6 +749,12 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
         ini(p,pgc);
         ini_cfd(p,pgc);
         initialized = true;
+        started = false;
+    }
+
+    if(!started)
+    {
+        started = true;
         // a restart (I 45): the particles of the checkpoint, the outputs continue
         if(ckpt_pending)
         ckpt_apply(p,pgc);
@@ -765,6 +773,8 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
     wf = [&](dem_core &c, double margin, vector<dem_contact> &cts) {walls_cfd(p,a,pgc,margin,cts);};
 
     run_step(p,pgc,wf);
+
+    bodies_cfd(p,a,pgc);
 
     feedback_cfd(p,a,pgc);
 
@@ -1950,7 +1960,7 @@ void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
 void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
 {
     // a checkpoint before the first step: the particles of dem.txt are not set up yet
-    if(!initialized)
+    if(!started)
     {
         g.push_back(0.0);
         return;

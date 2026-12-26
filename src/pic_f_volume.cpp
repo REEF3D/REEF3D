@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"levelset_solid_extend.h"
 #include"poisson.h"
 #include"solver.h"
 #include"field1.h"
@@ -108,7 +109,7 @@ void pic_f::volume_support(lexer *p, fdm *a)
 // surroundings
 void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double> &r)
 {
-    if(vnorm.empty() || p->X10>0)
+    if(vnorm.empty() || p->X10>0 || pic_dem_bodies(p))
     volume_support(p,a);
 
     r.assign(vnorm.size(),0.0);
@@ -243,7 +244,7 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
         s = r[lid(p,i,j,k)] - 1.0;
 
         // next to a floating body
-        if(p->X10>0 && a->fb(i,j,k) < p->DXM)
+        if((p->X10>0 || pic_dem_bodies(p)) && a->fb(i,j,k) < p->DXM)
         s = 0.0;
 
         if(a->phi(i,j,k) < p->DXM)

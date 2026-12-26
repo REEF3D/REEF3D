@@ -96,6 +96,7 @@ public:
     virtual ~dem_f();
 
     void start_cfd(lexer*, fdm*, ghostcell*) override final;
+    void ini_bodies_cfd(lexer*, fdm*, ghostcell*) override final;
     void start_nhflow(lexer*, fdm_nhf*, ghostcell*) override final;
 
     void forcing_cfd(lexer*, fdm*, ghostcell*, int, double, field&, field&, field&, bool) override final;
@@ -231,6 +232,7 @@ private:
     int solver;                 // 6 CFD, 5 NHFLOW
     int coupling;
     bool initialized;
+    bool started;       // the first step has begun: checkpoint applied or first output written
     int nb;
 
     string infile;
@@ -245,6 +247,9 @@ private:
 
     // resolved: fluid momentum and angular momentum inside the particles (Kempe & Froehlich 2012)
     void internal_cfd(lexer*, fdm*, ghostcell*);
+    void bodies_cfd(lexer*, fdm*, ghostcell*);
+    field& density_cfd(lexer*, fdm*);
+    double bodydist(const dem_body&, const dem_vec&) const;
     void internal_nhflow(lexer*, fdm_nhf*, ghostcell*);
     double dt_old;
 
@@ -254,6 +259,8 @@ private:
     field2 *Sy;
     field3 *Sz;
     field4a *ALPHA;
+    std::vector<double> un[3];   // single phase: the velocity at the start of the step (internal_cfd)
+    field4a *ROW;       // single phase: the density of the water, 0 without water (density_cfd)
 
     // NHFLOW source arrays and solid fraction
     double *SX,*SY,*SZ,*ALPHAV;

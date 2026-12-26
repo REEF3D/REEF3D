@@ -208,7 +208,7 @@ void pic_f::support(lexer *p, fdm *a)
     const size_t g = size_t(gid(ci,cj,ck));
     char body = 0;
 
-    if(p->X10>0)
+    if(p->X10>0 || pic_dem_bodies(p))
     for(int ni=std::max(ci-1,-fm); ni<=std::min(ci+1,p->knox+fm-1) && !body; ++ni)
     for(int nj=std::max(cj-1,jlo); nj<=std::min(cj+1,jhi) && !body; ++nj)
     for(int nk=std::max(ck-1,-fm); nk<=std::min(ck+1,p->knoz+fm-1); ++nk)
@@ -335,7 +335,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
 {
     // floating bodies (X 10): the fluid around them changes
-    if(p->X10>0 && p->count>0)
+    if((p->X10>0 || pic_dem_bodies(p)) && p->count>0)
     support(p,a);
 
     const int n = p->knox*p->knoy*p->knoz;

@@ -30,7 +30,11 @@ class field;
 
 // The level set inside the solids of the direct forcing (S entities of the grid file, G 505 0) extrapolated
 // from the fluid: constant across, linear along z (X 48 2, the default; levelset_solid_extend.cpp);
-// X 48 3 inside the 6DOF bodies (X 10) as well
+// X 48 3 inside the 6DOF bodies (X 10) as well, and with PIC inside the resolved DEM bodies (pic_dem_bodies)
 void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval);
+
+// PIC (F 81 1, 2) with resolved DEM bodies (E 10, E 11 2 or 3): the particles of the water stay out of them, as out
+// of the 6DOF bodies; a->fb is their level set (dem_f::bodies_cfd)
+bool pic_dem_bodies(const lexer *p);
 
 #endif

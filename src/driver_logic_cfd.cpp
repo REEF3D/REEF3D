@@ -766,6 +766,8 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81!=0 && p->F81!=1 && p->F81!=2 && p->F81!=10,"F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
     removed_option(p,pgc,p->F81>0 && (p->F30<=0 || p->F80>0),"F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
 
+    removed_option(p,pgc,picfsf && p->X10>0 && p->E10>0 && p->E11>=2,"F 81 1/2: 6DOF bodies (X 10) together with resolved DEM bodies (E 11 2, 3) not with the free surface from the particles yet.");
+
     // with the mesh refinement (pic_f_amr.h)
     if(p->F81>0 && p->G1>0)
     if(const char *w = pic_f_amr::why(p))

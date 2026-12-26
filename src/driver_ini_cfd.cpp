@@ -38,6 +38,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"concentration_header.h"
 #include"sound_cfd.h"
 #include"benchmark_header.h"
+#include"dem.h"
 #include"6DOF_header.h"
 #include"fsi_interface.h"
 #include"waves_header.h"
@@ -268,7 +269,9 @@ void driver::driver_ini_cfd()
         cout<<"!!! W 140: the three-phase slide model runs on the base grid only, not with the mesh refinement !!!"<<endl;
     }
     
-    // PIC particles (F 81): seeded in the water, the free surface from them (F 81 1, 2), first output
+    // PIC particles (F 81): seeded in the water, the free surface from them (F 81 1, 2), first output;
+    // not in the resolved DEM bodies (E 10)
+    pdem->ini_bodies_cfd(p,a,pgc);
     ppic->ini(p,a,pgc);
 
     // the first output (not on a restart, I 45 1: the checkpoint is a state already printed)

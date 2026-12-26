@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"levelset_solid_extend.h"
 #include<algorithm>
 #include<cmath>
 
@@ -77,7 +78,7 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         slide(p,a,q,x0,y0,z0);
 
         // floating bodies (X 10): a body that moved onto the particle pushes it out
-        if(p->X10>0)
+        if(p->X10>0 || pic_dem_bodies(p))
         push_out(p,a,q);
 
         // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
@@ -188,7 +189,7 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
 
         slide(p,a,q,x0,y0,z0);
 
-        if(p->X10>0)
+        if(p->X10>0 || pic_dem_bodies(p))
         push_out(p,a,q);
         }
 
@@ -279,7 +280,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     if(intopo && ipol(p,a->topo,4,xp,yp,zp)<0.0)
     return true;
 
-    if(p->X10==1 && ipol(p,a->fb,4,xp,yp,zp)<0.0)
+    if((p->X10==1 || pic_dem_bodies(p)) && ipol(p,a->fb,4,xp,yp,zp)<0.0)
     return true;
 
     return false;

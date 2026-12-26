@@ -46,6 +46,9 @@ public:
     virtual void start_cfd(lexer*, fdm*, ghostcell*)=0;
     virtual void start_nhflow(lexer*, fdm_nhf*, ghostcell*)=0;
 
+    // PIC (F 81 1, 2): the level set a->fb of the resolved particles, before the water is seeded
+    virtual void ini_bodies_cfd(lexer*, fdm*, ghostcell*) {}
+
     // fluid forcing inside the momentum RK stages (resolved: direct forcing, unresolved: momentum source)
     virtual void forcing_cfd(lexer*, fdm*, ghostcell*, int, double, field&, field&, field&, bool)=0;
     virtual void forcing_nhflow(lexer*, fdm_nhf*, ghostcell*, int, double, double*, double*, double*, slice&, bool, bool)=0;
