@@ -49,6 +49,13 @@ private:
     class reinidisc_f *prdisc_band;     // prdisc, for the narrow band (F 48)
     std::vector<unsigned char> band, bandt;
 
+    // the cells ahead of a front on cells longer than high keep their value (reini_RK3.cpp)
+    static constexpr double LONG_CELL = 1.5;
+    int longcells = -1;                 // 1: the grid has such cells (-1 not looked at yet)
+    std::vector<unsigned char> keep;
+    bool long_cells(lexer*);
+    void front_mask(lexer*, field&, const unsigned char *m);
+
     // the reinitialisation on a device (F 49), reini_RK3_device.cpp
     struct reini_device_host *dh;
     int devtried;

@@ -147,10 +147,24 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
     if(nb)
     levelset_band_mask(p,f,p->F48,band,bandt);
 
+    // the cells ahead of a front on long cells keep their value (front_mask)
+    const unsigned char *m = nb ? band.data() : nullptr;
+    if(longcells<0)
+    {
+        longcells = long_cells(p) ? 1 : 0;
+        if(p->amr_patch==0)     // (the device takes a mask on all ranks or on none)
+        longcells = pgc->globalimax(longcells);
+    }
+    if(longcells==1 && p->count>0)
+    {
+        front_mask(p,f,m);
+        m = keep.data();
+    }
+
     // F 49: all pseudo-time steps on a device (reini_RK3_device.cpp); the first reinitialisation and
     // what the device does not take stay here
     if(p->F49>0 && p->count>0 && p->amr_patch==0)
-    if(device_start(p,a,pgc,f,nb ? band.data() : nullptr))
+    if(device_start(p,a,pgc,f,m))
     {
         p->reinitime+=pgc->timer()-starttime;
         return;
@@ -159,9 +173,7 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
     for(int q=0;q<reiniter;++q)
     {
         // the three stages, each in one pass: L and the update of a cell together (reinidisc_f::stage);
-        // nb: the cells of the narrow band only, the others keep their value
-        const unsigned char *m = nb ? band.data() : nullptr;
-
+        // m: the cells of the mask only (the narrow band, front_mask), the others keep their value
         // Step 1
         prdisc_band->stage(p,a,pgc,f,f,frk1,dt,0,m);
 
@@ -182,6 +194,58 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
 	ppicard->correct_ls(p,a,pgc,f);
 	
 	p->reinitime+=pgc->timer()-starttime;
+}
+
+// a cell longer than high somewhere on this grid (front_mask)
+bool reini_RK3::long_cells(lexer *p)
+{
+    BASELOOP
+    {
+        const double hx = p->DXN[IP], hz = p->DZN[KP];
+        const double hy = p->j_dir==1 ? p->DYN[JP] : hx;
+        if(MAX(MAX(hx,hy),hz) > LONG_CELL*MIN3(hx,hy,hz))
+        return true;
+    }
+    return false;
+}
+
+// The cells ahead of a front on cells longer than high (rivers, floods: dx 10 to 40 times dz). The level set of
+// such a cell is minus its distance to the front, up to a cell length. The transport raises it as the front
+// comes, but the time step is that of the short side, about 100 steps per cell length, and in every step the
+// reinitialisation set it back to that distance: a dam break on cells of 2 m x 0.05 m stood still and lost 8 %
+// of its water in 4 s (validation CFD AMR speed/37). These cells keep their value: the surface passes between
+// them and a neighbour in a long direction (more than LONG_CELL times the shortest side) and none in a short
+// one. A surface that crosses the short sides as well (waves, the body of a tongue) is reinitialised as before,
+// and on cells with sides of about the same length nothing changes.
+// The mask goes into keep (0: the value is kept), with that of the narrow band m
+void reini_RK3::front_mask(lexer *p, field &f, const unsigned char *m)
+{
+    const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
+    const size_t size = (size_t)p->imax*p->jmax*p->kmax;
+    if(m==nullptr)
+    keep.assign(size,1);
+    else
+    keep.assign(m,m+size);
+
+    BASELOOP
+    {
+        const double hx = p->DXN[IP], hz = p->DZN[KP];
+        const double hy = p->j_dir==1 ? p->DYN[JP] : MAX(hx,hz);
+        const double hl = LONG_CELL*MIN3(hx,hy,hz);
+        if(hx<=hl && hy<=hl && hz<=hl)
+        continue;
+
+        const double *const F = f.V + (IJK);
+        const bool w = F[0]>=0.0;
+        auto cross = [&](long st) { return (F[st]>=0.0)!=w || (F[-st]>=0.0)!=w; };
+
+        const bool cx = cross(sI), cy = p->j_dir==1 && cross(sJ), cz = cross(1);
+        const bool along  = (hx>hl && cx) || (hy>hl && cy) || (hz>hl && cz);
+        const bool across = (hx<=hl && cx) || (hy<=hl && cy) || (hz<=hl && cz);
+
+        if(along && !across)
+        keep[IJK] = 0;
+    }
 }
 
 // (levelset_band.h)
