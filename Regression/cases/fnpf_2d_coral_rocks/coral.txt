@@ -1,0 +1,16 @@
+# REEF3D::CORAL model for fnpf_2d_coral_rocks: the moored FNPF box of fnpf_2d_coral_mooring_system with a cable to the bed whose lower end lies
+# on movable rocks (REEF3D::DEM, dem.txt): stones, and light grains of 1050 kg/m3 that the waves roll; the water at the rocks is sampled from FNPF
+# Architect: Hans Bihs
+fluid_kinematics
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.5
+joint plane planar ground box point 6.0 0.025 0.5 axis 0 1 0
+bathymetry fluid
+rocks r file dem.txt output REEF3D_CORAL/rocks.bin 0.05
+line_type chain d 0.004027 mass 0.1 EA 10000.0 cb 2.0e4 mu 1.0 mu_axial 0.7 mu_static 1.3
+line_type cable d 0.006 mass 0.10 EA 500.0 EI 0.002 cb 1.0e4 MBR 0.05 viv coupled
+mooring fore dynamic a ground 3.6 0.025 0.02 b box 5.6 0.025 0.4 type chain L 2.05 nseg 10
+mooring aft dynamic a ground 8.4 0.025 0.02 b box 6.4 0.025 0.4 type chain L 2.05 nseg 10
+mooring umb dynamic a ground 7.4 0.025 0.02 b box 6.0 0.025 0.4 type cable L 1.7 nseg 34 current 0 0.02 0 outputs ps
+fluid_body box

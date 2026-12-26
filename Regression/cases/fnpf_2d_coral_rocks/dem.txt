@@ -1,0 +1,14 @@
+# stones and light grains on the bed of the flume (coral.txt: rocks). Architect: Hans Bihs
+material 1 2650 0.6 0.1
+material 2 1050 0.4 0.1
+wall_material 0.5 0.1
+wall 0 0 1 0 0 0
+wall 0 1 0 0 0 0
+wall 0 -1 0 0 0.05 0
+shape 1 ellipsoid 0.012 0.011 0.009
+shape 2 sphere 0.008
+sdf_resolution 24
+block 1 1 20 2 1 6.8 0.013 0.0121 0.026 0.024 0.024 1 5
+block 2 2 12 2 1 6.35 0.013 0.0085 0.03 0.024 0.024
+release 0.3 0.05 2
+block 1 1 4 2 1 7.0 0.013 0.08 0.05 0.024 0.024 1 6

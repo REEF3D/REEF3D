@@ -1,0 +1,35 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_mpi2",
+ "np": 2,
+ "steps": 200,
+ "control_add": [
+  "T 10 0.0250 0.0300 -0.1 0.1 -0.1 0.02150",
+  "T 10 0.0300 0.0350 -0.1 0.1 -0.1 0.02300",
+  "T 10 0.0350 0.0400 -0.1 0.1 -0.1 0.02450",
+  "T 10 0.0400 0.0450 -0.1 0.1 -0.1 0.02600",
+  "T 10 0.0450 0.0500 -0.1 0.1 -0.1 0.02750",
+  "T 10 0.0500 0.0550 -0.1 0.1 -0.1 0.02900",
+  "T 10 0.0550 0.0600 -0.1 0.1 -0.1 0.03050",
+  "T 10 0.0600 0.0650 -0.1 0.1 -0.1 0.03200",
+  "T 10 0.0650 0.0700 -0.1 0.1 -0.1 0.02900",
+  "T 10 0.0700 0.0750 -0.1 0.1 -0.1 0.02600",
+  "T 10 0.0750 0.0800 -0.1 0.1 -0.1 0.02300"
+ ],
+ "ctrl_set": {
+  "W 20": "2.0"
+ },
+ "ctrl_add": [
+  "Q 65 20.0"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cpm",
+  "mpi"
+ ],
+ "description": "the periodic channel of cfd_2d_cpm_bedload_layer_mpi2 (2 ranks, the side between them at x = 0.05 m) with a sand ridge of 12 mm: stoss face of 0.3 from x = 0.025 to 0.065 m across the side, lee face of 0.6; W 20 2 and the morphological factor Q 65 20: a hopping grain moves 2 to 3 mm per sub-step, and hops end in the other subdomain while the bed levels of the two columns at the side differ by 3 to 8 mm",
+ "covers": [
+  "CPM bedload_move: a hop that ends in a column of another subdomain is ended there (bedload_away, patch 0086), across the side between the subdomains and across the periodic end",
+  "the bed level of the column beyond the side (blZb of the neighbour) for a hopping grain on its way across"
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "description": "Closed square basin of 12.5 m, a hump of the water level in the middle, cells of 0.54 and 1.27 m (B 101 10, B 102 10) symmetric about the middle in x and y: the weights of the reconstruction (A 211 4) on a stretched grid. The level stays symmetric to rounding; with the weights of the staggered velocities (before) it differed by 1 to 7 % of its height.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "tags": ["2d", "sflow", "weno"],
+ "covers": ["sflow_reconstruct_weno::reconstruct_x", "sflow_reconstruct_weno::reconstruct_y", "weno_nug_func"],
+ "files": ["x-spacing.dat", "y-spacing.dat"],
+ "architect": "Hans Bihs"
+}

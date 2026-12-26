@@ -1,0 +1,20 @@
+{
+ "description": "Steep channel (400 m, slope 0.1, 50 m3/s from a point source, Fr 2.6) to the free outfall, explicit: supercritical flow leaves with the state of the cell, 2.16 m to the brink (3.0 m in the last cells before 0030). 3000 steps (about 290 s).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 3000,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_HLL::boundary brink_flux, supercritical branch"
+ ],
+ "architect": "Hans Bihs"
+}

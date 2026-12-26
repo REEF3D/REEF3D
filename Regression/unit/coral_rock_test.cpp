@@ -8,11 +8,14 @@
 // on the rock below it and on the floor under the rock, a rock that the cable pushes over the floor (threshold and momentum),
 // a cable on a moving rock (friction carries it along), a rock falling to its terminal velocity, a single rock in a current
 // (what it sees, when it slides), a rock dropped on a cable (impulse), the height on which a tube lies, frozen rocks, restart
-// bit for bit, the keywords.
+// bit for bit and its file of positions, pebbles that are light against the cable, rocks dropped at the same place, the samples of a
+// resolved fluid, the water surface, threads, the floor, the keywords.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
+#include"coral/core/coral_parallel.h"
 #include"coral/core/coral_state.h"
+#include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/io/coral_input.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/rock/coral_rock_bed.h"
@@ -289,12 +292,138 @@ static void test_restart()
     double e = a.size()==b.size() ? 0.0 : 1.0;
     for(size_t i=0; i<std::min(a.size(), b.size()); ++i) if(a[i]==a[i] || b[i]==b[i]) e = std::max(e, std::fabs(a[i] - b[i]));
     check(ok && e == 0.0, fmt("52 rocks and a cable: a restart goes on bit for bit (largest difference %.1e)", e));
-    C.read_string(head + "rocks r file " + dir + "/heap.txt frozen current 0.5 0.8 0\n" + cable("mu 0.4"), ".");
+    file("held.txt", "material 1 2650 0.6 0.1\nshape 1 ellipsoid 0.2 0.17 0.14\nblock 1 1 12 4 1 2.4 -0.75 -50.4 0.47 0.5 0.4 1 3\n");
+    C.read_string(head + "rocks r file " + dir + "/held.txt frozen current 0.5 0.8 0\n" + cable("mu 0.4"), ".");
     timeint tc(C.run.ti);
     tc.initialize(C.m, 0.0);
     const Vec3 x = load_of<rock_bed>(C)->dem().bodies[5].x;
     for(int i=0; i<100; ++i) tc.step(C.m, 0.005*i, 0.005);
     check(load_of<rock_bed>(C)->dem().bodies[5].x == x, "frozen rocks stay where they are");
+}
+
+static void test_light()
+{
+    std::cout<<"a cable on pebbles that are light against it"<<std::endl;
+    // pebbles of 10 cm (1.4 kg) under a cable of 105 kg/m with a step of 10 ms: before, they were shaken to 500 m/s
+    file("pebbles.txt", "material 1 2650 0.6 0.1\nwall_material 0.6 0.1\nshape 1 sphere 0.05\nwall 0 0 1 0 0 -10\nwall 0 1 0 0 -0.6 0\nwall 0 -1 0 0 0.6 0\nwall 1 0 0 0 0 0\nwall -1 0 0 4 0 0\n"
+         "block 1 1 37 10 2 0.06 -0.54 -9.945 0.105 0.105 0.1\n");
+    coral_case c;
+    c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.01 end 1\nwaves depth 10\npoint e 0 0 -9.6\npoint f 4 0 -9.6\nrocks r file " + dir + "/pebbles.txt\n"
+                  "mooring q dynamic a e b f no_seabed L 4.02 nseg 16 d 0.3 mass 105 EA 1e7 BA -0.3 EI 3e4 Cdn 1.2 Cdt 0.02 kb 1e6 cb 3e4 mu 0.35\n", ".");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    const rock_bed *r = load_of<rock_bed>(c);
+    double vm = 0.0;
+    for(int i=0; i<300; ++i)
+    {
+        ti.step(c.m, 0.01*i, 0.01);
+        vm = std::max(vm, r->dem().max_velocity());
+    }
+    const double z = load_of<mooring_system>(c)->line_nodes(0)[8](2);
+    check(vm < 3.0 && z > -9.9 && z < -9.6, fmt("no pebble faster than %.1f m/s in 3 s, the cable stays on them (axis at %.2f m)", vm, z));
+}
+
+static void test_release()
+{
+    std::cout<<"rocks dropped at the same place"<<std::endl;
+    file("same.txt", "material 1 2650 0.6 0.1\nwall_material 0.6 0.1\nshape 1 box 0.4 0.4 0.4\nwall 0 0 1 0 0 -50\nrelease 0.1\nparticle 1 1 0 0 -48\nparticle 1 1 0.1 0 -48\nparticle 1 1 0 0.1 -48.1\n");
+    coral_case c;
+    c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 50\nrocks r file " + dir + "/same.txt\n", ".");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    const rock_bed *r = load_of<rock_bed>(c);
+    double t[3] = {0, 0, 0}, pen = 0.0;
+    for(int i=0; i<800; ++i)
+    {
+        ti.step(c.m, 0.005*i, 0.005);
+        for(int k=0; k<3; ++k) if(t[k]==0.0 && r->dem().bodies[k].active) t[k] = 0.005*(i + 1);
+        pen = std::max(pen, r->dem().maxpen);
+    }
+    check(t[0] > 0.0 && t[1] > t[0] + 0.1 && t[2] > t[1] + 0.1 && pen < 0.006, fmt("the next one waits until the place is free: %.2f, %.2f, %.2f s; overlap up to %.1f mm", t[0], t[1], t[2], 1e3*pen));
+}
+
+static void test_fluid()
+{
+    std::cout<<"rocks in a resolved fluid and in the water surface"<<std::endl;
+    file("fl.txt", "material 1 2650 0.6 0\nwall_material 0.6 0\nshape 1 sphere 0.2\nwall 0 0 1 0 0 -2\nfixed 1 1 3 0 -1.8\nparticle 1 1 0 0 -1.8\nparticle 1 1 1 0 0\nparticle 1 1 2 0 0.5\n");
+    model m;
+    m.gravity = Vec3(0, 0, -g);
+    auto w = std::make_shared<sampled_kinematics>();
+    auto u = std::make_unique<rock_bed>("r", dir + "/fl.txt", rock_props(), Vec3(0, 0, -g));
+    rock_bed *r = u.get();
+    r->set_water(w);
+    m.add_load(std::move(u));
+    std::vector<Vec3> pts;
+    w->collect(m, pts, 0.0);
+    // (the point of a rock of the bed is its top, known from the first look at the bed)
+    r->initialize(m, 0.0);
+    for(int k=0; k<3; ++k)
+    {
+        w->collect(m, pts, 0.01*k);
+        w->add_sample(0.01*k, {Vec3(1.5 + 0.02*k, 0, 0), Vec3(9, 0, 0), Vec3(9, 0, 0)}, {0.0, 0.0, 0.0}, {1, 1, 1});
+    }
+    const size_t n = pts.size();
+    const Vec3 p = pts.empty() ? Vec3(Vec3::Zero()) : pts[0];
+    r->initialize(m, 0.02);
+    r->commit(m, 0.02, 0.005);
+    check(n == 3 && (p - Vec3(0, 0, -1.6)).norm() < 5.0e-3 && std::fabs(r->water(1)(0) - 1.54) < 1.0e-9,
+          fmt("the fluid is sampled at the top of every rock that can move (%.0f), a rock feels its velocity (%.2f m/s)", double(n), r->water(1)(0)));
+    check(r->submerged(1)==1.0 && std::fabs(r->submerged(2) - 0.5) < 1.0e-12 && r->submerged(3)==0.0, "a rock in the surface is half in the water, one above it not at all");
+    const double v = r->dem().bodies[3].v(2);
+    check(std::fabs(v + g*0.005) < 1.0e-9, fmt("in the air it falls with g (%.4f m/s after 5 ms)", v));
+}
+
+static void test_output()
+{
+    std::cout<<"the file of the positions"<<std::endl;
+    const std::string b = "rocks r file " + dir + "/heap.txt current 0.5 0.8 0 output " + dir;
+    auto text = [&](const std::string &f) {return "gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 50.6\n" + b + "/" + f + " 0.02\n";};
+    auto bytes = [&](const std::string &f) {std::ifstream i(dir + "/" + f, std::ios::binary); return std::string(std::istreambuf_iterator<char>(i), {});};
+    coral_case A, B, C;
+    A.read_string(text("a.bin"), ".");
+    B.read_string(text("b.bin"), ".");
+    C.read_string(text("b.bin"), ".");
+    timeint ta(A.run.ti), tb(B.run.ti), tc(C.run.ti);
+    ta.initialize(A.m, 0.0);
+    tb.initialize(B.m, 0.0);
+    tc.initialize(C.m, 0.0);
+    std::vector<double> v;
+    for(int i=0; i<200; ++i)
+    {
+        ta.step(A.m, 0.005*i, 0.005);
+        // the run that stops at 130, its checkpoint is from 100
+        if(i < 130) tb.step(B.m, 0.005*i, 0.005);
+        if(i == 99) load_of<rock_bed>(B)->save_state(v);
+    }
+    size_t k = 0;
+    const bool ok = load_of<rock_bed>(C)->load_state(v, k);
+    for(int i=100; i<200; ++i) tc.step(C.m, 0.005*i, 0.005);
+    const std::string a = bytes("a.bin"), c = bytes("b.bin");
+    check(ok && a == c && a.size() == 51*(8 + 28*52), fmt("a restart goes on in the file as if the run had not stopped (%.0f outputs of 52 rocks)", a.size()/(8.0 + 28*52)));
+}
+
+static void test_threads()
+{
+    std::cout<<"several threads"<<std::endl;
+    file("pile.txt", "material 1 2650 0.6 0.1\nwall_material 0.6 0.1\nshape 1 box 0.3 0.25 0.2\nwall 0 0 1 0 0 -50\nwall 1 0 0 0 0 0\nwall -1 0 0 2.6 0 0\nwall 0 1 0 0 0 0\nwall 0 -1 0 0 2.6 0\n"
+         "block 1 1 6 6 6 0.25 0.25 -49.8 0.42 0.42 0.4 1 3\n");
+    std::vector<double> v[2];
+    int nc = 0;
+    for(int k=0; k<2; ++k)
+    {
+        set_threads(k ? 3 : 1);
+        coral_case c;
+        c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 50\nrocks r file " + dir + "/pile.txt current 1 0 0\n", ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        for(int i=0; i<200; ++i) ti.step(c.m, 0.005*i, 0.005);
+        load_of<rock_bed>(c)->save_state(v[k]);
+        nc = load_of<rock_bed>(c)->dem().ncontacts;
+    }
+    set_threads(1);
+    bool same = v[0].size() == v[1].size();
+    for(size_t i=0; same && i<v[0].size(); ++i) same = v[0][i] == v[1][i];
+    check(same && nc > 500, fmt("216 rocks with %.0f contacts: the same bits with 1 and 3 threads", nc));
 }
 
 static void test_input()
@@ -306,11 +435,24 @@ static void test_input()
         catch(const std::exception &e) {return e.what();}
         return "";
     };
-    const std::string f = file("ok.txt", "material 1 2650 0.6 0\nshape 1 sphere 0.2\nparticle 1 1 0 0 0\n");
+    const std::string f = file("ok.txt", "material 1 2650 0.6 0\nwall 0 0 1 0 0 -1\nshape 1 sphere 0.2\nparticle 1 1 0 0 0\n");
     check(err("rocks r file " + f + "\n").empty() && !err("rocks r file " + f + "\nrocks s file " + f + "\n").empty() && !err("rocks r file " + dir + "/none.txt\n").empty()
           && !err("rocks r file " + f + " Cd -1\n").empty(), "two rock beds, a file that is not there, a negative drag refused");
     check(err("rocks r file " + file("bad.txt", "material 1 2650 0.6 0\nshape 1 sphere 0.2\nparticle 1 1 0 x 0\n") + "\n").find("line 3") != std::string::npos
           && !err("rocks r file " + file("bad2.txt", "material 1 2650 0.6 0\nshape 1 sphere 0.2\nparticle 2 1 0 0 0\n") + "\n").empty(), "an error in the file with its line, an unknown shape refused");
+    // the floor
+    const std::string n = file("nofloor.txt", "material 1 2650 0.6 0\nwall_material 0.6 0\nshape 1 box 0.4 0.4 0.2\nparticle 1 1 2 0 -9\n"), l = "rocks r file " + n + "\n";
+    const std::string d = file("late.txt", "material 1 2650 0.6 0\nshape 1 box 0.4 0.4 0.2\nrelease 1\nparticle 1 1 2 0 -9\n");
+    check(!err(l).empty() && err("waves depth 10\n" + l).empty() && err("bathymetry plane -10 0.1 0\n" + l).empty(), "rocks without a floor refused; with the depth of the waves or a plane as seabed they have one");
+    check(!err("waves depth 10\nrocks r file " + d + " frozen\n").empty(), "frozen rocks cannot be dropped");
+    coral_case c;
+    c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 10\nbathymetry plane -10 0.1 0\n" + l, ".");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    for(int i=0; i<600; ++i) ti.step(c.m, 0.005*i, 0.005);
+    const dem_body &b = load_of<rock_bed>(c)->dem().bodies[0];
+    const double h = (b.x(2) + 10.0 - 0.1*b.x(0))/std::sqrt(1.01);
+    check(std::fabs(h - 0.1) < 1.0e-4 && b.v.norm() < 1.0e-4, fmt("a box comes to rest on the slope, %.4f m over it", h));
 }
 
 int main()
@@ -325,6 +467,11 @@ int main()
     test_water();
     test_drop();
     test_restart();
+    test_output();
+    test_light();
+    test_release();
+    test_fluid();
+    test_threads();
     test_input();
     std::filesystem::remove_all(dir);
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : std::string("all passed"))<<std::endl;

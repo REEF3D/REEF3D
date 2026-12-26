@@ -1,0 +1,22 @@
+{
+ "base": "seastate_2d_phase50_transfer_amr",
+ "steps": 4,
+ "ctrl_set": {
+  "A 700": "1",
+  "A 706": "120.0",
+  "A 707": "4",
+  "N 41": "480.0",
+  "N 45": "4",
+  "P 181": "2"
+ },
+ "description": "seastate_2d_phase50_transfer_amr nonstationary (4 steps of 120 s from rest, settled cells A 782 by default): the waves around the box with a time level of their own on all grids.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "seastate_f_transfer_amr nonstationary (old time level, settled cells)"
+ ]
+}

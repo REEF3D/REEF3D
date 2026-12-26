@@ -1,0 +1,5 @@
+{"base": "nhflow_2d_x15_11_box_waves", "ctrl_set": {"X 110": "151.0 179.0 -1.0 4.0 53.5 65.0"},
+ "description": "nhflow_2d_x15_11_box_waves with a box of 28 m, its sides at one third of a cell: the top cells of the cut columns are open by less than one half, their level is that of the water around them. The water that this level adds or removes comes from the free column next to it (nhflow_fsf_body::cut_water).",
+ "tags": ["2d", "nhflow", "6dof", "waves"],
+ "covers": ["nhflow_fsf_body::cut_water", "nhflow_fsf_body::surface_open"],
+ "architect": "Hans Bihs"}
