@@ -73,8 +73,9 @@ void force::force_calc(lexer* p, fdm *a, ghostcell *pgc)
 // Now from the cells of the stencil in the fluid only (the solid and the bed positive, no wall cell), their
 // weights kept, and from their centre to the point with the weight of the fluid (rho g).  No fluid cell in
 // the stencil: as before
-double force::press_fluid(lexer *p, fdm *a, double xp, double yp, double zp)
+double force::press_fluid(lexer *p, fdm *a, double xp, double yp, double zp, bool &fluid)
 {
+    fluid = true;
     const int is = i, js = j, ks = k;
 
     i = p->posf_i(xp);
@@ -112,8 +113,14 @@ double force::press_fluid(lexer *p, fdm *a, double xp, double yp, double zp)
     j = js;
     k = ks;
 
-    if(nfluid==2*nb*2 || sw<1.0e-6)
+    if(nfluid==2*nb*2)
     return p->ccipol4a(a->press,xp,yp,zp);
+
+    if(sw<1.0e-6)
+    {
+        fluid = false;
+        return p->ccipol4a(a->press,xp,yp,zp);
+    }
 
     double val = sp/sw + sr/sw*(p->W20*(xp-sx/sw) + p->W22*(zp-sz/sw));
     if(p->j_dir==1)
@@ -128,7 +135,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
     double du,dv,dw,dn,un;
     double xloc,yloc,zloc;
 	double xlocvel,ylocvel,zlocvel;
-    double sgnx,sgny,sgnz;
+    double sgnx,sgny,sgnz,sgn;
     double xp1,xp2,yp1,yp2,zp1,zp2;
     
     for(n=0;n<polygon_num;++n)
@@ -234,17 +241,12 @@ void force::force_sum(lexer* p, fdm *a, double *F)
                 nz += xp2*yp3 - yp2*xp3;
             }
             
-            nx = fabs(nx);
-            ny = fabs(ny);
-            nz = fabs(nz);
-            
             norm = sqrt(nx*nx + ny*ny + nz*nz);
             
             nx/=norm>1.0e-20?norm:1.0e20;
             ny/=norm>1.0e-20?norm:1.0e20;
             nz/=norm>1.0e-20?norm:1.0e20;
             //----
-
             
             i = p->posc_i(xc);
             j = p->posc_j(yc);
@@ -254,9 +256,25 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             sgny = (a->solid(i,j+1,k)-a->solid(i,j-1,k))/(p->DYP[JM1] + p->DYP[JP]);
             sgnz = (a->solid(i,j,k+1)-a->solid(i,j,k-1))/(p->DZP[KM1] + p->DZP[KP]);
             
-            nx = nx*sgnx/fabs(fabs(sgnx)>1.0e-20?sgnx:1.0e20);
-            ny = ny*sgny/fabs(fabs(sgny)>1.0e-20?sgny:1.0e20);
-            nz = nz*sgnz/fabs(fabs(sgnz)>1.0e-20?sgnz:1.0e20);
+            // out of the solid: the normal as a whole along the gradient of the level set.  First each
+            // component took the sign of its own difference, and lost its value where that is 0: the pieces of
+            // the top of a block next to its corner slope, the differences in x of the cells under them are 0,
+            // and the side of the block was 1.2 mm of 153 mm short: the surface of the force did not close
+            sgn = nx*sgnx + ny*sgny + nz*sgnz;
+            
+            // no gradient along the normal (a wall of one cell): the level set on both sides of the piece
+            if(fabs(sgn)<1.0e-3)
+            {
+            const double hx = 0.5*nx*p->DXP[IP], hy = 0.5*ny*p->DYP[JP], hz = 0.5*nz*p->DZP[KP];
+            sgn = p->ccipol4a(a->solid,xc+hx,yc+hy,zc+hz) - p->ccipol4a(a->solid,xc-hx,yc-hy,zc-hz);
+            }
+            
+            if(sgn<0.0)
+            {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+            }
             
             
             xloc = xc + nx*p->DXP[IP]*p->P91;
@@ -281,7 +299,21 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             dv = (vval - un*ny)/dn;
             dw = (wval - un*nz)/dn;
             
-            pval =      press_fluid(p,a,xloc,yloc,zloc) - p->pressgage;
+            bool fluid;
+            pval = press_fluid(p,a,xloc,yloc,zloc,fluid);
+            
+            // no fluid around the sample point (the pieces that cut an edge or a corner of a body lie up to half
+            // a cell under its surface): further out along the normal, a quarter of a cell at a time, and
+            // from there back with the weight of the fluid.  With D 32 2 the closed cells hold no pressure (0
+            // Pa), and these pieces took none: a symmetric block in still water got a side force of 0.9 N
+            for(int m=1; m<=6 && !fluid; ++m)
+            {
+                const double hx = 0.25*m*nx*p->DXP[IP], hy = 0.25*m*ny*p->DYP[JP], hz = 0.25*m*nz*p->DZP[KP];
+                const double pm = press_fluid(p,a,xloc+hx,yloc+hy,zloc+hz,fluid);
+                if(fluid)
+                pval = pm - p->ccipol4a(a->ro,xloc+hx,yloc+hy,zloc+hz)*(p->W20*hx + p->W21*hy + p->W22*hz);
+            }
+            pval -= p->pressgage;
 
             if(hyd>0)
             {
