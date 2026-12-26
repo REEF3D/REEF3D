@@ -76,7 +76,7 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
 	SLICELOOP4
 	++p->cellnum2D;
 
-    p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
+    p->cellnumtot2D=pgc->globallsum(p->cellnum2D);
 
 
     if(p->mpirank==0)

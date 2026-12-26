@@ -175,6 +175,8 @@ public:
     double globalsum(double);
     void globalsum(double*,int);   // in-place elementwise sum over all ranks, one MPI_Allreduce
     int globalisum(int);
+    long long globallsum(long long);   // 64-bit sum (counts of cells and columns beyond INT_MAX)
+    void globalsum_n(double*,size_t);  // as globalsum(double*,int), in chunks: arrays longer than INT_MAX
     double globalmax(double);
     void globalmax(double*,int);   // in-place elementwise max over all ranks, one MPI_Allreduce
     double globalmin(double);

@@ -120,7 +120,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     SLICELOOP4
     ++p->cellnum2D;
 
-    p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
+    p->cellnumtot2D=pgc->globallsum(p->cellnum2D);
     }
     else
     {

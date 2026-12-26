@@ -27,29 +27,30 @@ namespace dmpart
 
 void decomp::nodecalc(lexer *p, dive *a)
 {
+    // all factorizations M 10 = i*j*k, i, j, k ascending as before; divisors only: the triple loop over
+    // 1..M 10 took O(M 10^3) (minutes for M 10 = 8192) and its product i*j*k overflowed int
+    const int M = p->M10;
+
     numfactor=0;
-
-    for(i=1;i<=p->M10;i++)
-    for(j=1;j<=p->M10;j++)
-    for(k=1;k<=p->M10;k++)
-    if(i*j*k==p->M10)
+    for(i=1;i<=M;i++)
+    if(M%i==0)
+    for(j=1;j<=M/i;j++)
+    if((M/i)%j==0)
     numfactor++;
-
 
     p->Iarray(a->mpx,numfactor+1);
     p->Iarray(a->mpy,numfactor+1);
     p->Iarray(a->mpz,numfactor+1);
 
     numfactor=0;
-
-    for(i=1;i<=p->M10;i++)
-    for(j=1;j<=p->M10;j++)
-    for(k=1;k<=p->M10;k++)
-    if(i*j*k==p->M10)
+    for(i=1;i<=M;i++)
+    if(M%i==0)
+    for(j=1;j<=M/i;j++)
+    if((M/i)%j==0)
     {
         a->mpx[numfactor]=i;
         a->mpy[numfactor]=j;
-        a->mpz[numfactor]=k;
+        a->mpz[numfactor]=M/(i*j);
         numfactor++;
     }
 }

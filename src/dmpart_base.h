@@ -165,6 +165,106 @@ public:
     vector<int> feld;
 };
 
+// the cell flags of the global grid (water, solid, boundary codes: -21 .. 21) in one byte per cell: the
+// decomposition only reads them, and on large grids (1.4e10 cells with the margins) 4 bytes per cell are
+// 55 GB per field on rank 0
+class flagfield : public increment
+{
+public:
+    explicit flagfield(lexer *p)
+    {
+        nj = size_t(p->knoy+2*yma);
+        nk = size_t(p->knoz+2*zma);
+        num = size_t(p->knox+2*xma)*nj*nk;
+    }
+    flagfield(const flagfield&) = delete;
+    flagfield& operator=(const flagfield&) = delete;
+
+    inline int operator()(int ii, int jj, int kk) const
+    {
+        return feld[((size_t)(ii+xma)*nj + (size_t)(jj+yma))*nk + (size_t)(kk+zma)];
+    }
+
+    size_t nj, nk, num;
+    vector<signed char> feld;
+};
+
+class flagfield2d : public increment
+{
+public:
+    explicit flagfield2d(lexer *p)
+    {
+        nj = size_t(p->knoy+2*yma);
+        num = size_t(p->knox+2*xma)*nj;
+    }
+    flagfield2d(const flagfield2d&) = delete;
+    flagfield2d& operator=(const flagfield2d&) = delete;
+
+    inline int operator()(int ii, int jj) const
+    {
+        return feld[(size_t)(ii+xma)*nj + (size_t)(jj+yma)];
+    }
+
+    size_t nj, num;
+    vector<signed char> feld;
+};
+
+// the subdomain of every cell (and column) of the tensor-product partition: computed from the cuts
+// xnode, ynode, znode instead of being stored per cell (4 bytes per cell on rank 0). As the partitions set
+// it: -1 outside the cells of the grid (the margins), else PARANUM; a column has the subdomain of its last
+// k-range. Indices within the margins, as the fields; the parts of PARANUM are looked up per direction.
+class submap : public increment
+{
+public:
+    explicit submap(lexer *p) : knox(p->knox), knoy(p->knoy), knoz(p->knoz)
+    {
+        pa.assign(size_t(knox+2*xma),off);
+        pb.assign(size_t(knoy+2*yma),off);
+        pc.assign(size_t(knoz+2*zma),off);
+    }
+    submap(const submap&) = delete;
+    submap& operator=(const submap&) = delete;
+
+    // the cuts of the partition: nodes[0..m]
+    void set(const int *xnode, const int *ynode, const int *znode, int mx, int my, int mz)
+    {
+        fill(pa,xnode,mx,knox,xma,my*mz,-my*mz);
+        fill(pb,ynode,my,knoy,yma,mz,-mz);
+        fill(pc,znode,mz,knoz,zma,1,0);
+        clast=off;
+        for(int cc=1; cc<=mz; ++cc)
+        if(znode[cc]>znode[cc-1] && znode[cc-1]<knoz && znode[cc]>0)
+        clast=cc;
+    }
+
+    inline int operator()(int i, int j, int k) const
+    {
+        const int v = pa[size_t(i+xma)] + pb[size_t(j+yma)] + pc[size_t(k+zma)];
+        return v<0 ? -1 : v;
+    }
+
+    inline int operator()(int i, int j) const
+    {
+        const int v = pa[size_t(i+xma)] + pb[size_t(j+yma)] + clast;
+        return v<0 ? -1 : v;
+    }
+
+private:
+    // the part of PARANUM = (aa-1)*my*mz + (bb-1)*mz + cc of each index: a*f + g for subdomain a, off outside
+    static void fill(vector<int> &v, const int *node, int m, int n, int ma, int f, int g)
+    {
+        v.assign(size_t(n+2*ma),off);
+        for(int a=1; a<=m; ++a)
+        for(int q=MAX(node[a-1],0); q<MIN(node[a],n); ++q)
+        v[size_t(q+ma)] = a*f + g;
+    }
+
+    static constexpr int off = -(1<<29);   // outside: the sum of the three parts stays negative
+    int knox, knoy, knoz;
+    int clast=off;
+    vector<int> pa, pb, pc;
+};
+
 class int_table
 {
 public:
@@ -192,7 +292,7 @@ private:
 class dive : public increment, public resize_class
 {
 public:
-    explicit dive(lexer *p) : flag(p), solid(p), subgrid(p), flagslice(p), subslice(p)
+    explicit dive(lexer *p) : flag(p), subgrid(p), flagslice(p), subslice(subgrid)
     {
         Darray(xorig,p->M10+10);
         Darray(yorig,p->M10+10);
@@ -222,8 +322,10 @@ public:
         Iarray(nbpara4,p->M10+1); Iarray(nbpara5,p->M10+1); Iarray(nbpara6,p->M10+1);
     }
 
-    intfield flag, solid, subgrid;
-    intfield2d flagslice, subslice;
+    flagfield flag;
+    submap subgrid;
+    flagfield2d flagslice;
+    submap &subslice;                   // the columns: the 2-index form of subgrid
 
     int knox=0, knoy=0, knoz=0;
     int i_dir=1, j_dir=1, k_dir=1;

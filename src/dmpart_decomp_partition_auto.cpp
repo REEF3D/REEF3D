@@ -333,8 +333,14 @@ void decomp::partition_auto(lexer* p, dive* a)
     reef3d_ctrl(a10,f60,hasf60);
     const bool columns = (a10==2 || a10==3 || a10==5);
 
-    std::vector<double> w((size_t)NX*NY*NZ,0.0);
-    auto W = [&](int ii, int jj, int kk) -> double& { return w[((size_t)ii*NY+jj)*NZ+kk]; };
+    // without splits in z (M 13 0) the columns are summed: the same subdomains, much less work; the column
+    // sums are formed directly, in the same order, without the weights of all cells (8 bytes per cell)
+    const int allow[3] = {p->M11, p->M12, p->M13};
+    const bool col = (allow[2]==0 && M[2]==1);
+    const int Ns[3] = {NX, NY, col ? 1 : NZ};
+
+    std::vector<double> w(col ? (size_t)NX*NY : (size_t)NX*NY*NZ,0.0);
+    auto W = [&](int ii, int jj, int kk) -> double& { return col ? w[(size_t)ii*NY+jj] : w[((size_t)ii*NY+jj)*NZ+kk]; };
 
     int ndry=0;
     if(columns)
@@ -350,24 +356,12 @@ void decomp::partition_auto(lexer* p, dive* a)
             if(dry)
             ++ndry;
             KLOOP
-            W(i,j,k) = (dry ? 0.1 : 1.0)/double(NZ);
+            W(i,j,k) += (dry ? 0.1 : 1.0)/double(NZ);
         }
     }
     else
     LOOP
-    W(i,j,k) = (a->flag(i,j,k)>0) ? 1.0 : 0.0;
-
-    // without splits in z (M 13 0) the columns are summed: the same subdomains, much less work
-    const int allow[3] = {p->M11, p->M12, p->M13};
-    const bool col = (allow[2]==0 && M[2]==1);
-    const int Ns[3] = {NX, NY, col ? 1 : NZ};
-    if(col)
-    {
-        std::vector<double> wc((size_t)NX*NY,0.0);
-        LOOP
-        wc[(size_t)i*NY+j] += W(i,j,k);
-        w.swap(wc);
-    }
+    W(i,j,k) += (a->flag(i,j,k)>0) ? 1.0 : 0.0;
 
     // ---- the lightest layout, taken when it is at least 5 % lighter than that of the least cut area
     std::vector<int> C[3];
@@ -425,17 +419,7 @@ void decomp::partition_auto(lexer* p, dive* a)
     for(bb=0;bb<=a->my;++bb)
     ddout<<"ynode: "<<a->ynode[bb]<<"  yorig: "<<a->yorig[bb]<<endl;
 
-    MALOOP
-    {
-        a->subgrid(i,j,k)=-1;
-        a->subslice(i,j)=-1;
-    }
-
-    NLOOP
-    SUBLOOP
-    {
-        a->subgrid(i,j,k)=PARANUM;
-        a->subslice(i,j)=PARANUM;
-    }
+    // the subdomain of every cell from the cuts (-1 outside the grid, PARANUM inside)
+    a->subgrid.set(a->xnode,a->ynode,a->znode,a->mx,a->my,a->mz);
 }
 }

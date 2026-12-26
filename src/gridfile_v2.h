@@ -62,6 +62,12 @@ Author: Hans Bihs
 #include<fstream>
 #include<iostream>
 #include<cstdlib>
+#include<climits>
+#include<limits>
+#include<sys/mman.h>
+#include<sys/stat.h>
+#include<fcntl.h>
+#include<unistd.h>
 
 namespace gridv2
 {
@@ -132,15 +138,23 @@ namespace gridv2
         // integer table of nrow x ncol, row-major result; false if the shape differs
         bool get_table(std::vector<int> &out, long long nrow, int ncol)
         {
+            return get_table_rows(out,nrow,ncol);
+        }
+
+        // as get_table; the row count of record is the int64 count stored with the table: a header count of
+        // -1 or INT_MAX (DIVEMesh writes min(count, INT_MAX) into the int32 header lists) takes it, nrow returns it
+        bool get_table_rows(std::vector<int> &out, long long &nrow, int ncol)
+        {
             const long long n = get_i64();
             const int c = get_int();
 
-            if(n!=nrow || c!=ncol)
+            if(c!=ncol || n<0 || (nrow>=0 && nrow!=INT_MAX && n!=nrow) || (nrow==INT_MAX && n<nrow))
             {
                 good = false;
                 return false;
             }
 
+            nrow = n;
             out.assign(size_t(nrow)*size_t(ncol),0);
 
             for(int cc=0; cc<ncol; ++cc)
@@ -162,6 +176,13 @@ namespace gridv2
         // run-length coded ints, expanded to num values
         bool get_rle(std::vector<int> &out, size_t num)
         {
+            return get_rle_as(out,num);
+        }
+
+        // the same into a narrower integer type (flags in one byte): false if a value does not fit
+        template<class T>
+        bool get_rle_as(std::vector<T> &out, size_t num)
+        {
             out.resize(num);
 
             const long long nrun = get_i64();
@@ -172,14 +193,14 @@ namespace gridv2
                 const int val = get_int();
                 const int len = get_int();
 
-                if(len<0 || q+size_t(len)>num)
+                if(len<0 || q+size_t(len)>num || val<int(std::numeric_limits<T>::min()) || val>int(std::numeric_limits<T>::max()))
                 {
                     good = false;
                     return false;
                 }
 
                 for(int l=0; l<len; ++l)
-                out[q++] = val;
+                out[q++] = T(val);
             }
 
             if(q!=num)
@@ -200,9 +221,58 @@ namespace gridv2
         std::string name;
         bool good = true;
 
+        // the bytes of the file: mapped read-only (large global grid files: the pages are file-backed and can
+        // be dropped by the system, instead of a copy in memory), else buf
+        const char *base = nullptr;
+        size_t nbytes = 0;
+        void *mapped = nullptr;
+        size_t mapsize = 0;
+
+        reader() = default;
+        reader(const reader&) = delete;
+        reader& operator=(const reader&) = delete;
+        ~reader() { release(); }
+
+        // frees the bytes of the file; sections found before are no longer valid
+        void release()
+        {
+            if(mapped!=nullptr)
+            munmap(mapped,mapsize);
+            mapped = nullptr;
+            mapsize = 0;
+            std::vector<char>().swap(buf);
+            base = nullptr;
+            nbytes = 0;
+            tag.clear();
+            off.clear();
+            len.clear();
+        }
+
         bool open(const char *fname, const char magic[8])
         {
+            release();
             name = fname;
+
+            const int fd = ::open(fname,O_RDONLY);
+            struct stat st;
+
+            if(fd>=0 && fstat(fd,&st)==0 && st.st_size>0)
+            {
+                void *m = mmap(nullptr,size_t(st.st_size),PROT_READ,MAP_PRIVATE,fd,0);
+
+                if(m!=MAP_FAILED)
+                {
+                    mapped = m;
+                    mapsize = size_t(st.st_size);
+                    base = static_cast<const char*>(m);
+                    nbytes = mapsize;
+                    ::close(fd);
+                    return parse(magic);
+                }
+            }
+
+            if(fd>=0)
+            ::close(fd);
 
             std::ifstream in(fname, std::ios_base::binary | std::ios_base::ate);
 
@@ -223,14 +293,19 @@ namespace gridv2
                 return false;
             }
 
+            base = buf.data();
+            nbytes = buf.size();
             return parse(magic);
         }
 
         // a grid file in memory (REEF3D M 40: built by dmpart from the global grid file)
         bool open_buffer(std::vector<char> &&b, const char *nm, const char magic[8])
         {
+            release();
             name = nm;
             buf = std::move(b);
+            base = buf.data();
+            nbytes = buf.size();
             return parse(magic);
         }
 
@@ -240,15 +315,15 @@ namespace gridv2
             off.clear();
             len.clear();
 
-            if(buf.size()<16 || std::memcmp(buf.data(),magic,8)!=0)
+            if(nbytes<16 || std::memcmp(base,magic,8)!=0)
             {
                 error = "DIVEMesh grid file " + name + " is not in grid format v2";
                 return false;
             }
 
             int ver=0, end=0;
-            std::memcpy(&ver,buf.data()+8,sizeof(int));
-            std::memcpy(&end,buf.data()+12,sizeof(int));
+            std::memcpy(&ver,base+8,sizeof(int));
+            std::memcpy(&end,base+12,sizeof(int));
 
             if(end!=endian)
             {
@@ -266,14 +341,14 @@ namespace gridv2
             size_t pos = 16;
             bool closed = false;
 
-            while(pos+12<=buf.size())
+            while(pos+12<=nbytes)
             {
-                std::string t(buf.data()+pos,4);
+                std::string t(base+pos,4);
                 int64_t nb=0;
-                std::memcpy(&nb,buf.data()+pos+4,sizeof(int64_t));
+                std::memcpy(&nb,base+pos+4,sizeof(int64_t));
                 pos += 12;
 
-                if(nb<0 || pos+size_t(nb)>buf.size())
+                if(nb<0 || pos+size_t(nb)>nbytes)
                 {
                     error = "DIVEMesh grid file " + name + " is truncated";
                     return false;
@@ -306,7 +381,7 @@ namespace gridv2
             for(size_t q=0; q<tag.size(); ++q)
             if(tag[q]==std::string(t,4))
             {
-                sc.data = buf.data()+off[q];
+                sc.data = base+off[q];
                 sc.size = len[q];
                 sc.pos = 0;
                 sc.good = true;

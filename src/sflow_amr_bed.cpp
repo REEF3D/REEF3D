@@ -403,7 +403,7 @@ void sflow_amr::fbed_geometry(lexer *p, ghostcell *pgc, vector<fbed_tile> &fb)
         for(int j=0; j<p->knoy; ++j)
         gb[(size_t)(i+p->origin_i)*p->gknoy + (j+p->origin_j)] = (G==nullptr) ? p->bed[(i-p->imin)*p->jmax + (j-p->jmin)]
                                                                                 : p->geobed[(i-p->imin)*p->jmax + (j-p->jmin)];
-        MPI_Allreduce(MPI_IN_PLACE,gb.data(),(int)gb.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+        pgc->globalsum_n(gb.data(),gb.size());
 
         for(int j=0; j<t.ny; ++j)
         for(int i=0; i<t.nx; ++i)

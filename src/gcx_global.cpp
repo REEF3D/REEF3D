@@ -40,6 +40,25 @@ void ghostcell::globalsum(double *vals, int num)
     MPI_Allreduce(MPI_IN_PLACE,vals,num,MPI_DOUBLE,MPI_SUM,mpi_comm);
 }
 
+// 64-bit sum of counts that can exceed INT_MAX on large grids (cells, columns)
+long long ghostcell::globallsum(long long sendlsum)
+{
+    if(local_red)
+    return sendlsum;
+    long long recvlsum=0;
+    MPI_Allreduce(&sendlsum,&recvlsum,1,MPI_LONG_LONG,MPI_SUM,mpi_comm);
+    return recvlsum;
+}
+
+// in-place elementwise sum over all ranks of mpi_comm (also with local reductions on) of arrays longer than
+// INT_MAX values: in chunks of 2^30 (the MPI count is int)
+void ghostcell::globalsum_n(double *vals, size_t num)
+{
+    const size_t chunk = size_t(1)<<30;
+    for(size_t off=0; off<num; off+=chunk)
+    MPI_Allreduce(MPI_IN_PLACE,vals+off,int(num-off<chunk ? num-off : chunk),MPI_DOUBLE,MPI_SUM,mpi_comm);
+}
+
 int ghostcell::globalisum(int sendisum)
 {
     if(local_red)

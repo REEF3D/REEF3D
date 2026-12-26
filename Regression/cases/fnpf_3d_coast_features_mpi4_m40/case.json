@@ -1,0 +1,9 @@
+{
+ "base": "fnpf_3d_coast_features_mpi4",
+ "control_set": {"M 50": "1"},
+ "ctrl_set": {"M 40": "1"},
+ "same_as": "fnpf_3d_coast_features_mpi4",
+ "description": "fnpf_3d_coast_features_mpi4 decomposed by REEF3D from the global grid of DIVEMesh (M 50 1, M 40 1), a 3D grid with geodat and a coastline on 4 ranks: bitwise the run on the grid files of DIVEMesh. Covers the streamed decomposition (one rank grid at a time, one-byte flags, the subdomains from the cuts, the surfaces counted in 64 bit)",
+ "tags": ["3d", "fnpf", "mpi", "capacity", "geodat", "coastline"],
+ "covers": ["dmpart::build_stream", "read_grid: rank grids sent one at a time"]
+}

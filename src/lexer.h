@@ -216,7 +216,8 @@ public:
 
     int slicenum,vec2Dlength;
 
-    int pointnum2D,cellnum2D,cellnumtot2D,polygon_sum;
+    int pointnum2D,cellnum2D,polygon_sum;
+    long long cellnumtot2D;             // global sum: beyond INT_MAX on large grids
 
     // SLICE ghostcell
     int gcbsl1_count,gcbsl2_count,gcbsl3_count,gcbsl4_count,gcbsl4a_count;
