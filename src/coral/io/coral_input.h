@@ -152,7 +152,7 @@ Architect: Hans Bihs
 //          [method <encounter | rankine>] [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>]
 //          [fs_growth <q>] [neumann_kelvin] [uniform_fade <x0> <x1>]... [fade_potential] [frequency_threads <n>] [waterline <file>] [radiation <auto | upwind | damping>] [damping_tau <t>] [beach_width <b>] [beach_strength <s>]
 //          [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1> [axis <z>]] ... [modal <name>]
-//          [depth <h>] [save <file>] [database <file>] [quiet]
+//          [depth <h>] [tank <W>] [save <file>] [database <file>] [quiet]
 //        motions and added resistance of a ship advancing along +x in regular waves of deep water or, with depth, over a flat
 //        sea bed (heading 180: head waves, the default), computed while the input is read and written to save (<name>_seakeeping.dat), per speed and wave
 //        frequency w0: radiation and diffraction at the encounter frequency with the zero-speed Green function, the
@@ -172,7 +172,8 @@ Architect: Hans Bihs
 //        waterline <file>: the relative wave elevation at the waterline edges per unit wave amplitude (the whole one and
 //        the incident wave's alone, less the vertical motion), a block per frequency; with the near field, one heading.
 //        depth <h> (rankine): the water depth, for the whole calculation and the database (its depth <h>; use it with 'waves depth <h>');
-//        without it deep water, whatever 'waves depth' says. The speed below (g h)^(1/2) (panel/README.md).
+//        without it deep water, whatever 'waves depth' says. The speed below (g h)^(1/2) (panel/README.md);
+//        tank <W> (rankine): the walls of a towing tank at y = +-W/2, head or following waves, near field only.
 //        near_body: the near-field added resistance (Raw_near) in the ship's axes, without the second derivatives of phi and of
 //        the steady flow on the hull (one ship, the double body without fades; panel/README.md).
 //        frequency_threads <n>: so many frequencies solved at once (default 1), the memory of n frequencies together.

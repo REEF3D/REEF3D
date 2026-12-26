@@ -4507,6 +4507,88 @@ static void test_resistance_depth()
     check(e4 < 1e-3 && e5 < 1e-3 && std::isfinite(std::abs(p2.xi(4))) && std::abs(p2.xi(4)) < std::abs(p.xi(4)), t);
 }
 
+static void test_rankine_tank()
+{
+    // a tank narrower than the wave: only the plane wave goes along it, so the energy a motion radiates is that of the force
+    // the head and the following wave exert (Haskind): B_jj = (|X_j(0)|^2 + |X_j(pi)|^2)/(4 rho g c_g W)
+    // (48 x 8 and 80 x 12 panels, free surface 0.0125 L: surge 5, 5 %, heave 3.5, 2.3 %, pitch 0.5, 0.2 % apart)
+    const double L = 3.0, g = 9.81, rho = 1000.0, h = 0.4, W = 2.0;
+    panel_mesh m;
+    m.append(panel_mesh::wigley(L, 0.3, 0.1875, 24, 5, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double k = 2.0*M_PI/(1.1*L), w0 = std::sqrt(g*k*std::tanh(k*h)), cg = 0.5*w0/k*(1.0 + 2.0*k*h/std::sinh(2.0*k*h));
+    rankine_options ro;
+    ro.rho = rho; ro.g = g; ro.depth = h; ro.tank = W; ro.verbose = false; ro.fs_up = ro.fs_down = 0.3; ro.fs_dx_max = 0.025;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = rho*m.hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 4};
+    so.w0 = {w0};
+    char t[400];
+    rankine_seakeeping rs(m, ro);
+    const seakeeping_result a = rs.solve(so)[0];
+    so.beta = 0.0;
+    const seakeeping_result b = rs.solve(so)[0];
+    so.beta = M_PI;
+    const double f = 1.0/(4.0*rho*g*cg*W);
+    const double b1 = f*(std::norm(a.X(0)) + std::norm(b.X(0))), b3 = f*(std::norm(a.X(2)) + std::norm(b.X(2))), b5 = f*(std::norm(a.X(4)) + std::norm(b.X(4)));
+    std::snprintf(t, sizeof(t), "tank 2 m wide, 0.4 m deep, wave 3.3 m, U 0: B11 %.1f, B33 %.1f, B55 %.1f; from the exciting forces of the two plane waves %.1f, %.1f, %.1f",
+                  a.B(0,0), a.B(2,2), a.B(4,4), b1, b3, b5);
+    check(std::fabs(a.B(0,0)/b1 - 1.0) < 0.09 && std::fabs(a.B(2,2)/b3 - 1.0) < 0.06 && std::fabs(a.B(4,4)/b5 - 1.0) < 0.03 && std::isnan(a.raw) && std::isnan(a.raw_fixed), t);
+    // near the cut-off of the third transverse mode in a wider tank (its wave along the tank 1.7 times the plane wave's): the motions
+    // do not depend on the undamped length before the damping zones
+    {
+        const double W3 = 6.0*M_PI/(0.81*k);
+        double v[2][2];
+        for(int e = 0; e < 2; ++e)
+        {
+            rankine_options r = ro;
+            r.tank = W3; r.fs_up = r.fs_down = e ? 0.9 : 0.3; r.fs_dx_max = 0.06; r.fs_per_wave = 10;
+            rankine_seakeeping s(m, r);
+            const seakeeping_result x = s.solve(so)[0];
+            v[e][0] = std::abs(x.xi(2)); v[e][1] = std::abs(x.xi(4));
+        }
+        std::snprintf(t, sizeof(t), "  %.1f m wide, near a cut-off: heave %.4f, %.4f, pitch %.4f, %.4f with 0.3 and 0.9 lengths before the damping zones", W3, v[0][0], v[1][0], v[0][1], v[1][1]);
+        check(std::fabs(v[0][0]/v[1][0] - 1.0) < 0.02 && std::fabs(v[0][1]/v[1][1] - 1.0) < 0.01, t);
+    }
+    // the drift force of the held hull: the reflected and transmitted waves' (Longuet-Higgins): R = rho g a^2/2 (1 + 2kh/sinh 2kh)/2 W (1 + |R|^2 - |T|^2);
+    // with 1 = |R|^2 + |T|^2 it lies between 0 and the total reflection
+    const double rmax = rho*g*0.5*(1.0 + 2.0*k*h/std::sinh(2.0*k*h))*W;
+    std::snprintf(t, sizeof(t), "  the near field's added resistance of the held hull %.0f N/m2 (total reflection %.0f)", a.raw_near_fixed, rmax);
+    check(a.raw_near_fixed > 0.0 && a.raw_near_fixed < rmax, t);
+    // at speed: walls 24 m apart against open water on a wide grid
+    so.U = 1.1; so.w0 = {w0};
+    auto at = [&](double tank, double width)
+    {
+        rankine_options r = ro;
+        r.tank = tank; r.fs_width = width; r.fs_growth = 1.1; r.fs_per_wave = 5; r.fs_dx_max = 0.05; r.fs_up = 0.3; r.fs_down = 0.8;
+        rankine_seakeeping s(m, r);
+        return s.solve(so)[0];
+    };
+    const seakeeping_result c = at(24.0, 0.6), d = at(0.0, 4.0), e = at(2.0, 0.6);
+    const double e1 = (c.xi - d.xi).norm()/d.xi.norm(), e2 = (e.xi - d.xi).norm()/d.xi.norm();
+    std::snprintf(t, sizeof(t), "  at 1.1 m/s walls 24 m apart against open water (grid to 12 m): motions %.1e, near field %.0f / %.0f; walls 2 m apart: motions %.1e", e1, c.raw_near, d.raw_near, e2);
+    check(e1 < 0.01 && std::fabs(c.raw_near/d.raw_near - 1.0) < 0.02 && e2 > 3.0*e1, t);
+    int refused = 0;
+    auto expect = [&](const std::function<void()> &q, const char *word) {try {q();} catch(const std::exception &ex) {if(std::string(ex.what()).find(word) != std::string::npos) ++refused;}};
+    expect([&]() {seakeeping_options s = so; s.beta = 2.5; rs.solve(s);}, "head or following");
+    expect([&]() {rankine_options r = ro; r.tank = 0.29; rankine_seakeeping s(m, r);}, "wider than the tank");
+    expect([&]() {rankine_options r = ro; r.control = 0.3; rankine_seakeeping s(m, r);}, "control surface");
+    const std::string head = "rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nseakeeping w panel wigley 3 0.3 0.1875 12 3 a2 0.2 speeds 0.9 wavelengths 1.2 1.2 1 cog 0 0 -0.04 "
+                             "gyration 0.3 0.75 0.75 free 3 5 fs_per_wave 5 fs_dx_max 0.09 quiet save coral_rankine_tank_test.dat ";
+    expect([&]() {coral_case kc; kc.read_string(head + "method encounter tank 3\n", ".");}, "method rankine");
+    expect([&]() {coral_case kc; kc.read_string(head + "method rankine tank 3 fs_width 1\n", ".");}, "no fs_width");
+    std::string msg, l;
+    try {coral_case kc; kc.read_string(head + "method rankine tank 3\n", ".");} catch(const std::exception &ex) {msg = ex.what();}
+    bool said = false;
+    {
+        std::ifstream fi("coral_rankine_tank_test.dat");
+        while(std::getline(fi, l)) said = said || (l[0] == '#' && l.find("tank 3 m") != std::string::npos);
+    }
+    std::remove("coral_rankine_tank_test.dat");
+    std::snprintf(t, sizeof(t), "  keyword tank 3: the table says so (%d); refused: oblique waves, a hull wider than the tank, the control surface, method encounter, fs_width (%d of 5)%s", (int)said, refused, msg.c_str());
+    check(said && msg.empty() && refused == 5, t);
+}
+
 int main()
 {
     test_special();
@@ -4537,6 +4619,7 @@ int main()
     test_rankine_depth_forms();
     test_panel_images();
     test_resistance_depth();
+    test_rankine_tank();
     test_ships_roll_damping();
     test_rankine_m_panel();
     test_rankine_fs_points();

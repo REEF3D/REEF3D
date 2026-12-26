@@ -80,6 +80,7 @@ Architect: Hans Bihs
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_rotor_tune.h"
 #include"coral/control/coral_turbine_controller.h"
+#include<cstring>
 #include<algorithm>
 #include<array>
 #include<cmath>
@@ -3981,9 +3982,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.g = ro.g;
                 rk.ref = ref0;
                 rk.depth = depth;
+                // tank <W>: the walls of a towing tank at y = +-W/2
+                rk.tank = it.get("tank", 0.0);
+                if(it.has("tank") && !(rk.tank > 0.0)) it.fail("tank <W>: positive (open water: leave it out)");
+                if(it.has("tank") && !rankine) it.fail("tank <W>: method rankine");
+                if(it.has("tank") && it.has("fs_width")) it.fail("tank: the free surface ends at the walls, no fs_width");
+                if(it.has("tank") && it.has("database") && !(it.has("drift") && it.word("drift")!="far")) it.fail("tank: no far field; drift near or uniform with the database");
                 rk.verbose = po.verbose;
                 rk.fs_up = it.get("fs_up", rk.fs_up);
                 rk.fs_down = it.get("fs_down", rk.fs_down);
+                // finite depth: wider by default, the waves of shallow water leave sideways faster (DTC, h/T 2, 0.872 m/s, lambda/L 0.55:
+                // zf 0.334 on 0.6 lengths, 0.307 on 1.0, 0.310 on 1.4)
+                if(depth > 0.0) rk.fs_width = 1.0;
                 rk.fs_width = it.get("fs_width", rk.fs_width);
                 rk.fs_per_wave = it.get("fs_per_wave", rk.fs_per_wave);
                 rk.fs_dx_max = it.get("fs_dx_max", rk.fs_dx_max);
@@ -4327,6 +4337,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     if(!f) it.fail("cannot write " + fn);
                     char dtext[48] = "";
                     if(depth > 0.0) std::snprintf(dtext, sizeof(dtext), "depth %.6g m, ", depth);
+                    if(rk.tank > 0.0) std::snprintf(dtext + std::strlen(dtext), sizeof(dtext) - std::strlen(dtext), "tank %.6g m, ", rk.tank);
                     std::fprintf(f, "# CORAL seakeeping: L %.6g m, heading %.6g deg, rho %.6g, %sreference point %.6g %.6g %.6g; per unit wave "
                                  "amplitude, exp(-i we t), phase against the wave at the origin [deg]\n# Fr lambda/L w0 we |xi1| |xi2| |xi3| |xi4| |xi5| |xi6| arg_xi3 arg_xi5 "
                                  "Raw[N/m2] Raw_fixed[N/m2] A33 B33 A55 B55 A35 B35 A53 B53 |X3| |X5| Raw_near Raw_near_fixed (Rankine: pressure integration) "

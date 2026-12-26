@@ -375,7 +375,7 @@ seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengt
            [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
-  rankine: [depth <h>] [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
+  rankine: [depth <h>] [tank <W>] [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
            [pair <d> [whole]] [ship2 <mesh> [scale <s>] at <x> <y> <z> gyration2 <kxx> <kyy> <kzz> [mass2 <m>] [cog2 <x> <y> <z>]] [control <c> [control_depth <f>]] [hull_pressure <prefix>] [equations <file>] [steady_restoring] [hull_flux] [restoring_add <C33> <C35> <C53> <C55>] [near_fade <x0> <x1>]... [hull_lift <b | auto> [x_p]] [radiation <auto|upwind|damping>] [damping_tau <t>] [beach_width <w>] [beach_strength <s>]
            [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_wave <f>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>] [fs_points <n>] [near_body] [wl_min_nh <v>] [wl_max_kz <v>] [kochin_strip [all]] [fs_dawson] [no_fs_phizz] [fs_cross]
            [solver <dense | iterative>] [aca_eps <e>] [aca_eta <h>] [aca_leaf <n>] [gmres_tol <t>] [gmres_restart <m>]
@@ -1401,6 +1401,55 @@ Limits: one hull and one wave length compared for the motions in shallow water. 
 earlier (nothing checked above Fn_h 0.69). `steady_wave` and `steady_surface` have the same bed (coral 235; 50 m = deep water to 2e-4).
 Sinkage and trim (squat) are not included: give the hull at its running position (`resistance ... depth <h> running_trim`).
 `method encounter` remains deep water. A warning where the hull's bottom panels are longer than twice the gap to the bed.
+
+### The walls of a towing tank (`tank <W>`; coral 236)
+
+`seakeeping ... method rankine tank <W>`: walls at y = +-W/2 by the images of every source in them (`coral_panel_images`, with `depth` too; the
+double body and the m-terms as well). The free-surface grid ends at the walls: no `fs_width`, no damping zone there, the rows as fine at the wall as the
+longest open-water wave needs. One ship on the centre line, head or following waves (oblique ones do not meet the walls' condition). The far
+field is Maruo's of open water and is not computed (nan in the file): the added resistance is `Raw_near`; with `database` say `drift near`. No `control`.
+
+- Damping zones at the two ends. A transverse mode (2 pi p/W) can make waves along the tank that are long or, relative to the ship, slow; a zone of one open-water
+  wave length throws them back. The zones are as wide, and as much weaker, as these waves need (`coral_panel_rankine.cpp`, `stretch`, from their relative
+  group velocities; at most 8 times; the log says how much). DTC, 7 m, zero speed, lambda 2.19 m, third mode 6.4 m long, za / zf with 0.3, 0.6, 1.0, 1.5 L
+  before the zones: 0.322, 0.323, 0.323, 0.321 / 0.500, 0.498, 0.500, 0.501 (zones 5.7 times as wide); 0.304 - 0.342 on zones two thirds of that.
+- *Energy.* In a tank narrower than the wave only the plane wave travels, so B_jj = (|X_j(0)|^2 + |X_j(pi)|^2)/(4 rho g c_g W). Wigley hull, W 2 m, 0.4 m deep,
+  lambda 3.3 m: surge, heave, pitch 3.6, 65.4, 91.7 against 3.9, 62.2, 90.7 from the forces (24 x 5 panels); 3.7, 63.8, 91.4 against 3.9, 62.4, 91.6 (80 x 12).
+- *Wide tank.* 24 m at 1.1 m/s = open water on a grid of 12 m: motions 7e-4, near field 1165 / 1167; 2 m wide: motions 30 % different.
+- Open water without the word: files byte for byte.
+- Cost: the influence matrix takes 4 - 10 times as long (rows of images), 12600 free-surface panels 26 s against 2.3 s; memory as in open water.
+
+DTC in its 7 m tank (fnpf-coral validation/38_finite_depth/dtc, lambda/L 0.55), za / zf as above:
+
+| | measured | open water | `tank 7` |
+|---|---|---|---|
+| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 54 / 0.526, 177 | 0.329, 41 / 0.498, 180 |
+| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.354, 52 / 0.454, 160 | 0.347, 28 / 0.455, 172 |
+| 0.872 m/s, h/T 2.0, running position | 0.282, 22 / 0.342, 133 | 0.283, 18 / 0.325, 119 | 0.272, 19 / 0.316, 117 |
+| 0.327 m/s, h/T 2.0 | not published | 0.250, 44 / 0.514, 149 | 0.338, 35 / 0.370, 154 |
+| 0.327 m/s, h/T 1.2 | not published | 0.301, 36 / 0.320, 136 | 0.299, 19 / 0.287, 150 |
+
+At 0.872 m/s the walls change the motions by 3 %, at the low speeds, where waves run ahead of the ship, by up to a third.
+Near-field added resistance at 0.872 m/s, 160 stations, 12 per wave, hull at rest position, h/T 2.0:
+
+| lambda/L | 0.45 | 0.55 | 0.65 | 0.75 | 0.85 | 0.95 | 1.05 | 1.2 |
+|---|---|---|---|---|---|---|---|---|
+| sigma, measured | | 2.3 | 3.0 | 4.6 | | 4.4 | 3.4 | 3.5 |
+| open water (grid 0.6 L wide) | 2.17 | 2.38 | 4.04 | 5.95 | 6.40 | 5.70 | 5.14 | 4.23 |
+| `tank 7` | 2.16 | 2.32 | 3.60 | 5.47 | 5.96 | 5.21 | 4.79 | 4.39 |
+
+Over the measured points computed/measured is 1.05 (factor 1.32) against 1.10 (1.36), 15 points with lambda/L to 1.5 (there 3.58 against 2.47 computed). At h/T 1.2 and lambda/L 0.95 the pitch has a peak in the tank (|xi5| L 4.4 - 4.7
+per amplitude, open water 3.1) and the near field there is uncertain: 5.6 with damping zones, 9.7 - 10.4 upwind.
+
+**The grid's width with `depth`** is 1.0 L now where `fs_width` is not given (0.6 L before, still so in deep water). DTC, 0.872 m/s, h/T 2, widths 0.6, 1.0, 1.4 L:
+zf 0.334, 0.307, 0.310 at lambda/L 0.55, 1.205, 1.239, 1.242 at 0.75, 1.813, 1.804, 1.830 at 0.95; near field 2.24, 2.22, 2.22 and 4.85, 4.94, 4.92 and
+5.42, 5.56, 5.59. So the motions of the table in "Finite depth" at 0.872 m/s are up to 8 % off by the grid (0.281, 12 / 0.345, 118 there, 0.283, 18 /
+0.325, 119 on 1.0 L); deep water changes by 1 - 3 % from 0.6 to 1.0 L (lambda/L 0.55 - 1.5).
+
+**Far field below near field** (validation/39_far_near_dtc): on the DTC the difference does not come from the meshes. Held, lambda/L 0.75, far / near 1.07 - 1.18 / 1.66 - 1.70 on
+hulls of 60 - 160 stations and 8 - 15 panels per wave; at zero speed 0.87 / 0.87. It is the fade at the bow: free far / near 3.66 / 5.07 with both fades, 4.22 / 5.33 with the
+bow's alone, 5.49 / 6.22 with the stern's alone, 6.20 / 6.53 with none, 2.86 / 4.60 with `neumann_kelvin`. A base flow that crosses the hull carries momentum the two
+formulas count differently. Without the fade both are further from the experiment (4.6): keep the fades and take the near field.
 
 ### The near field with roll and yaw free (2026-12-24; coral 227)
 

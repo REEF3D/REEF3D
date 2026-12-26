@@ -115,6 +115,11 @@ namespace coral
         // down to the bed. Speeds below (g depth)^(1/2); the steady flow is the double body's, with steady_wave Dawson's of the
         // same depth; sinkage and trim are the mesh's (resistance ... running_trim finds them): for depth Froude numbers well below 1
         double depth = -1.0;
+        // the walls of a towing tank at y = +-tank/2 (<= 0: open water): the images of every source in them (coral_panel_images.h),
+        // of the steady flow too; the free-surface grid ends at the walls (fs_width, fs_wave without effect), damping zones only at its
+        // two ends. One ship on the centre line, head or following waves. The far field (Maruo, open water) is not computed: raw,
+        // raw_fixed NaN, the added resistance is the near field's
+        double tank = 0.0;
         double fs_up = 0.3;                // free-surface grid ahead of the bow [L]
         double fs_down = 1.0;              // behind the stern [L]
         double fs_width = 0.6;             // from the centre plane [L]
