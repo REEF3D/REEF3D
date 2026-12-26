@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_blockform_quay",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "same_as": "nhflow_3d_si_blockform_quay",
+ "same_as_rtol": 1e-07,
+ "description": "nhflow_3d_si_blockform_quay on the reference device in double precision (N 60 3): step_depth in nhk_sfdep, nhk_smlf and nhk_sasm.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "nhf_sstep (nhflow_device_kernels_si.h)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_ships_cross_si_coral",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_ships_cross_si_coral",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_ships_cross_si_coral on the reference device in double precision (N 60 3): the largest time step of a ship moved by REEF3D::CORAL, within 1e-06 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships",
+  "coral",
+  "semi_implicit"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the ships of REEF3D::CORAL (Z 40)",
+  "SFLOW device path (N 60): sflow_device_hull.cpp, k_sis_hull, semi-implicit step (X 402 2/3)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,17 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "quick"
+ ],
+ "description": "Breaking viscosity A 550 1 with the implicit diffusion (A 512 2), non-hydrostatic, WENO-Z: a block of water of 1.2 x 1.1 m, 0.4 m high, falls into a basin with 0.1 m of water; bores in x and y.",
+ "covers": [
+  "nhflow_breaking::breaking_baquet",
+  "nhflow_idiff: diff_u, diff_v, diff_w with breaking viscosity"
+ ],
+ "architect": "Hans Bihs"
+}

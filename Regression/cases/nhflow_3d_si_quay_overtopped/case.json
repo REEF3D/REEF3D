@@ -1,0 +1,22 @@
+{
+ "description": "NHFLOW semi-implicit (A 510 11, hydrostatic): 600 m of the river of the BAW flood scenario (2350 m3/s, 5 m cells, 6 layers) along a quay of 13.5 m (bed step of 11.5 m, steeper than 1:2) that the water overtops by centimetres. With the mean depth of the two cells on the face over the step the thin cell lost more than its water per step and the explicit advection ran away (75 m/s from step 137); with step_depth (at most 1.5 times the water over the higher bed on steps steeper than 1:2) at most 3.5 m/s.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 160,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "hydrostatic",
+  "wetdry",
+  "river"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::step_depth",
+  "gage_discharge_section of NHFLOW (P 167)"
+ ],
+ "architect": "Hans Bihs"
+}

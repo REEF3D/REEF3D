@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_ships_cross",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_ships_cross",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_ships_cross on the reference device in double precision (N 60 3): the rigid hulls and the cross flow below them (X 402 3) in every stage of the explicit step, within 1e-06 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device_hull.cpp, explicit step (X 402 2/3)"
+ ],
+ "architect": "Hans Bihs"
+}

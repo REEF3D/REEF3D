@@ -1,0 +1,21 @@
+{
+ "base": "sflow_1d_hydro_plane_manning_si",
+ "steps": 600,
+ "ctrl_add": [
+  "P 51 205.0 1.0",
+  "P 51 215.0 1.0"
+ ],
+ "description": "sflow_1d_hydro_plane_manning_si for longer: rain on the plane falls over the edge into a pool of 4 m depth, A 210 13. The gravity term of the thin film's face over the edge acted on the whole depth of the pool and the pool sloshed (standard deviation of the level 0.1 m, up to 0.8 m with small steps); without it (sflow_momentum_SI::fall) the level stays calm (0.006 m).",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI::fall"
+ ],
+ "architect": "Hans Bihs"
+}

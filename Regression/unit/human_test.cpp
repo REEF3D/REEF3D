@@ -119,6 +119,70 @@ static void t_measured()
     }
 }
 
+// the whole body of a walker, on level ground, on slopes and in water: long steps, the feet side by side, the knee straight once in
+// a step, the shoulders calm, the arms at the sides (the ranges of people who walk, with some room)
+static void t_body()
+{
+    const struct {double H, M; bool f; double v, sl, d; const char *n;} P[7] = {{1.78,76.0,false,1.3,0.0,0.0,"on level ground"},{1.80,80.0,false,0.6,0.0,0.0,"slowly"},
+        {1.66,62.0,true,1.2,0.15,0.0,"up a slope of 0.15"},{1.78,76.0,false,1.3,1.0/3.0,0.0,"up a slope of 1:3"},{1.70,68.0,false,1.3,-0.15,0.0,"down a slope of 0.15"},
+        {1.35,30.0,false,1.1,0.2,0.0,"(a child) up a slope of 0.2"},{1.75,75.0,false,1.2,0.0,0.3,"in 0.3 m of water"}};
+    for(const auto &w : P)
+    {
+        human_map g; g.size(140,60); g.dx = g.dy = 0.25;
+        for(int j=0; j<60; ++j) for(int i=0; i<140; ++i) g.zg[g.id(i,j)] = 10.0+w.sl*(i+0.5)*0.25;
+        sim s(w.H,w.M,w.f,0.0,&g);
+        s.b.pos += vec(12.0,7.0,g.ground(12.0,7.0)); s.b.kinematics(); s.m.place(0.0);
+        std::vector<double> ys, st, fw, kn[2], ab;
+        double x0 = 0.0;
+        for(int n=0; n<9000 && s.m.falls()==0; ++n)
+        {
+            for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+            if(w.d>0.0) for(auto &e : s.b.elem) {e.w.wet = true; e.w.zb = g.ground(e.xw(0),e.xw(1)); e.w.zs = e.w.zb+w.d; e.w.u.setZero();}
+            s.m.vwant = vec2(n<400 ? 0.0 : w.v,0.0);
+            s.step();
+            if(n==4000) x0 = s.b.com(0);
+            if(n>=4000 && n%10==0)
+            {
+                const vec d = s.b.seg[human_body::FOOT_L].x-s.b.seg[human_body::FOOT_R].x;
+                const auto &R = s.b.seg[human_body::THORAX].R;
+                ys.push_back(57.3*std::atan2(R(1,0),R(0,0))); st.push_back(std::fabs(d(0))/s.b.leg); fw.push_back(d(1)/s.b.leg);
+                kn[0].push_back(57.3*s.b.q(human_body::KNEE_R)); kn[1].push_back(57.3*s.b.q(human_body::KNEE_L));
+                ab.push_back(57.3*0.5*(s.b.q(human_body::SHO_R_R)+s.b.q(human_body::SHO_L_R)));
+            }
+        }
+        if(s.m.falls()>0) {check(false,std::string("a walk ")+w.n+": a fall"); continue;}
+        auto at = [](std::vector<double> x, double q) {std::sort(x.begin(),x.end()); return x[size_t(q*(x.size()-1))];};
+        const double v = (s.b.com(0)-x0)/5.0, y = at(ys,0.97)-at(ys,0.03), L = at(st,0.95), f = at(fw,0.5), k = std::max(at(kn[0],0.03),at(kn[1],0.03)), a = at(ab,0.5);
+        check(v>0.5 && y<32.0 && L>(w.v<0.8 ? 0.42 : 0.48) && f>0.02 && f<0.20 && k<27.0 && a<22.0,std::string("a walk ")+w.n+": "+num(v,"%.2f")+" m/s, the feet "+num(L,"%.2f")+
+              " legs apart along and "+num(f,"%.2f")+" across, the knee down to "+num(k,"%.0f")+" deg, the shoulders turn over "+num(y,"%.0f")+" deg, the arms out by "+num(a,"%.0f")+" deg");
+    }
+}
+
+// turning round on the spot and going off, in water to the knees and to the thighs: how long until the body faces the way
+static void t_spin()
+{
+    for(double d : {0.0,0.37,0.60})
+    {
+        double sum = 0.0; int fell = 0;
+        for(int k=0; k<6; ++k)
+        {
+            const bool f = k%2==1;
+            const double H = (f ? 1.60 : 1.74)+0.02*k, hd = (k%4<2 ? 1.0 : -1.0)*(k%3==0 ? 2.7 : k%3==1 ? 1.9 : 1.2);
+            sim s(H,23.0*H*H,f,0.0,nullptr,1.5);
+            double tt = 12.0;
+            for(int n=0; n<12000 && s.m.falls()==0; ++n)
+            {
+                const bool go = n>1000;
+                s.m.hwant = go ? hd : 0.0; s.m.vwant = go ? vec2(1.1*std::cos(hd),1.1*std::sin(hd)) : vec2(0.0,0.0);
+                s.water(d,vec::Zero()); s.step();
+                if(go && std::fabs(std::remainder(s.b.heading()-hd,2.0*3.14159265358979))<0.35) {tt = 1.0e-3*n-1.0; break;}
+            }
+            sum += tt/6.0; fell += s.m.falls()>0;
+        }
+        check(fell<=1 && sum<4.5,"turning round, "+num(d,"%.2f")+" m of water: "+num(sum,"%.1f")+" s, "+std::to_string(fell)+" of 6 fall");
+    }
+}
+
 // turning by 90 degrees and stopping while walking: how long it takes, the feet not farther apart than in a long step
 static void t_turn()
 {
@@ -620,7 +684,7 @@ int main()
         const double vw = k<2 ? 2.0 : (f ? 2.4 : 2.6);
         sim s(f ? 1.66 : 1.80,f ? 62.0 : 80.0,f);
         double way = 0.0, air = 0.0; int n0 = 0, n1 = 0, nf = 0;
-        for(int n=0; n<14000; ++n)
+        for(int n=0; n<16000; ++n)
         {
             const double t = n*s.h;
             s.m.vwant = vec2(t<0.3 || t>10.0 ? 0.0 : vw,0.0);
@@ -698,6 +762,8 @@ int main()
     }
 
     t_measured();
+    t_body();
+    t_spin();
     t_turn();
 
     // the skins: every edge between two triangles, the volume near that of the body, no point far from the body

@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_ships_cross_ckpt",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_ships_cross_ckpt",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_ships_cross_ckpt on the reference device in double precision (N 60 3): the uninterrupted run of sflow_2d_ships_cross_n60_3_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device_hull.cpp, explicit step (X 402 2/3)"
+ ],
+ "architect": "Hans Bihs"
+}
