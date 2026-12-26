@@ -1543,6 +1543,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 // the CORAL panel solver: one 'panel <mesh>' per body, in the order of 'bodies'
                 panel_mesh pm;
                 int nbp = 0;
+                const double heel = it.get("heel", 0.0)*M_PI/180.0;      // the database of the heeled hull
+                double rise = 0.0;
+                if(heel != 0.0 && (map.size() > 1 || it.has("scale") || it.has("rotz") || it.has("at") || it.word("panel") == "sphere"
+                                   || it.word("panel") == "cylinder" || it.word("panel") == "box" || it.word("panel") == "wigley"))
+                    it.fail("heel: one body, its whole hull as an STL file in place (no scale, rotz, at)");
                 auto isnum = [&it](int i){if(i >= (int)it.t.size()) return false; char *e; std::strtod(it.t[i].c_str(), &e); return *e == 0;};
                 for(int i=it.find("panel"); i>=0; i=it.find("panel", i+1))
                 {
@@ -1556,7 +1561,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     else if(sh=="wigley") {one = panel_mesh::wigley(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4)); j += 5;}
                     else
                     {
-                        try {one = panel_mesh::read(path(sh));}
+                        try
+                        {
+                            const std::string ext = sh.size() > 4 ? sh.substr(sh.size() - 4) : "";
+                            if(heel == 0.0) one = panel_mesh::read(path(sh));
+                            else if(ext == ".stl" || ext == ".STL")
+                                one = panel_mesh::below_water(panel_mesh::heeled(panel_mesh::stl_triangles(path(sh)), m.body(map[0]).x, heel, rise));
+                            else throw std::runtime_error("heel needs the whole hull as an STL file");
+                        }
                         catch(const std::exception &e) {it.fail(e.what());}
                     }
                     double sc = 1.0, rz = 0.0;
@@ -1607,7 +1619,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 for(int i=0; i<(int)map.size(); ++i)
                 {
                     po.name.push_back(m.body(map[i]).name);
-                    po.ref.push_back(m.body(map[i]).x);
+                    po.ref.push_back(m.body(map[i]).x + Vec3(0.0, 0.0, rise));
                 }
                 for(int i=it.find("ref"); i>=0; i=it.find("ref", i+1))
                 {
@@ -1760,6 +1772,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     }
                 }
                 catch(const std::exception &e) {it.fail(e.what());}
+                if(heel != 0.0) db->body[0].ref.z() -= rise;       // a point of the body: her centre of gravity upright
                 if(it.has("save")) db->write(path(it.word("save")));
             }
             else if(it.has("wamit"))
@@ -3102,6 +3115,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(fs.displaced && !fs.linear_fk) it.fail("fk displaced: goes with linear_fk");
             if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
             auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
+            if(it.has("heel"))
+            {
+                if(!fs.linear_fk) it.fail("fk heel: goes with linear_fk");
+                if(!fms.empty()) it.fail("fk: heel or modes");
+                double rise = 0.0;
+                try
+                {
+                    const std::vector<std::array<Vec3,3>> h = panel_mesh::heeled(tri, m.body(b).x, it.need("heel")*M_PI/180.0, rise);
+                    fk->set_mean(h, m.body(b).x + Vec3(0.0, 0.0, rise));
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+            }
             if(!fms.empty())
             {
                 std::vector<std::vector<std::array<Vec3,3>>> mu;

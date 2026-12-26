@@ -118,9 +118,11 @@ Architect: Hans Bihs
 //        panel: the database from CORAL's panel solver (coral/panel/coral_panel_solver.h), one 'panel' per body:
 //          panel <mesh.gdf | mesh.dat | mesh.stl | sphere <R> <n> <m> | cylinder <R> <draft> <n> <m> <nr>
 //                | box <Lx> <Ly> <draft> <nx> <ny> <nz> | wigley <L> <B> <T> <nx> <nz>> [scale <s>] [rotz <deg>] [at <x y z>]
-//          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [quay <y>] [save <db>] [vtk <file>]
+//          frequencies <w_min> <w_max> <n> [headings <deg> ...] [depth <h>] [lid] [heel <deg>] [quay <y>] [save <db>] [vtk <file>]
 //          [gap_lid <x0> <x1> <y0> <y1> <epsilon> [<nx> <ny>]] ... [gap_elevation <file>]
-//          (quay: beside a solid vertical wall along x at y, by the bodies' mirror images; X with the reflected wave, per
+//          (heel: the hull (one STL file with its freeboard) at this roll angle, afloat with the same volume: the loads in her steady
+//          position, for a sailing boat or a ship with a list; at 20 deg every heave also rolls her, which the upright hull
+//          does not have; quay: beside a solid vertical wall along x at y, by the bodies' mirror images; X with the reflected wave, per
 //          unit incident amplitude; first order only; coral/panel/coral_panel_quay.h)
 //          [drift <fixed|free> [drift_method <far|near|both|control|all>] [drift_control <factor>]
 //                 [drift_stiffness <mode> <k>] [drift_mass <i> <m> <x y z> <Ixx Iyy Izz>] [qtf | qtf_potential
@@ -388,7 +390,7 @@ Architect: Hans Bihs
 //        fitted per strip; else shares of B1, B2 by length over 'span <x0> <x1>') and, with 'mode ... modal <name>'
 //        (as fk), their own roll velocity p + sum dq_j/dt theta_xj(x_s): the torsion of a flexible hull is damped as
 //        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
-//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced]] [no_stretching] [no_hydrostatics]
+//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced] [heel <deg>]] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
 //        [axis <z>]] ... [modal <name>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
@@ -397,6 +399,7 @@ Architect: Hans Bihs
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
 //        displaced: that linear force where the body is now, for 'hydro ... displaced_excitation': a boat that sails;
+//        heel: the mean wetted surface heeled by this roll angle, for a database of the heeled hull (hydro ... panel ... heel);
 //        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
 //        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
 //        generalized force on the modes (the still water's at rest taken off); channels <name>_Fx .. _Mz, _wet, _Q<j>)

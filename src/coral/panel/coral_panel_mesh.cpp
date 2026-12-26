@@ -249,6 +249,38 @@ panel_mesh panel_mesh::read_stl(const std::string &file)
     return below_water(stl_triangles(file));
 }
 
+std::vector<std::array<Vec3,3>> panel_mesh::heeled(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &cog, double roll, double &rise)
+{
+    const double c = std::cos(roll), s = std::sin(roll), V = below_water(tri).hydrostatics(0).volume;
+    std::vector<std::array<Vec3,3>> q = tri;
+    double lo = 1.0e30, hi = -1.0e30;
+    for(auto &t : q)
+        for(Vec3 &x : t)
+        {
+            const Vec3 r = x - cog;
+            x = cog + Vec3(r.x(), c*r.y() - s*r.z(), s*r.y() + c*r.z());
+            lo = std::min(lo, x.z()); hi = std::max(hi, x.z());
+        }
+    const auto moved = [&q](double z)
+    {
+        std::vector<std::array<Vec3,3>> w = q;
+        for(auto &t : w) for(Vec3 &x : t) x.z() += z;
+        return w;
+    };
+    // the volume falls with the rise: from the top at the water (all under) to the keel at the water (0)
+    double a = -hi, b = -lo;
+    if(!(V > 0.0) || below_water(moved(a)).hydrostatics(0).volume < V)
+        throw std::runtime_error("panel_mesh::heeled: the hull does not float upright at z = 0 (all of it, with its freeboard, is needed)");
+    for(int i=0; i<60 && b - a > 1.0e-7*(hi - lo); ++i)
+    {
+        const double z = 0.5*(a + b);
+        if(below_water(moved(z)).hydrostatics(0).volume > V) a = z;
+        else b = z;
+    }
+    rise = 0.5*(a + b);
+    return moved(rise);
+}
+
 panel_mesh panel_mesh::below_water(const std::vector<std::array<Vec3,3>> &tri)
 {
     // the part below z = 0 (Sutherland-Hodgman against z <= 0); triangles lying in the waterplane are dropped

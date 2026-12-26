@@ -97,7 +97,10 @@ namespace coral
         // force and moment about the body's centre of gravity (global): the integral over the wetted surface at the
         // body's position; wet (if given): the wetted area
         Vec6 force(const model&, double t, double *wet=nullptr) const;
-        // the linear Froude-Krylov force on the mean wetted surface, moment about the initial centre of gravity
+        // another mean wetted surface for linear_fk (global, the centre of gravity at x0): that of the database when it is of the
+        // heeled hull (a sailing boat)
+        void set_mean(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &x0) {mean_ = tri; xm_ = x0;}
+        // the linear Froude-Krylov force on the mean wetted surface, moment about the centre of gravity there
         Vec6 linear_fk(double t) const;
         // the same, with 'displaced' at the body's present horizontal position (the moment about its centre of gravity)
         Vec6 linear_fk(const model&, double t) const;
@@ -120,7 +123,7 @@ namespace coral
         int b_;
         std::vector<std::array<Vec3,3>> tri_;      // body frame
         std::vector<std::array<Vec3,3>> mean_;     // global, initial position
-        Vec3 x0_;
+        Vec3 x0_, xm_;                             // the initial centre of gravity, that of mean_
         Mat3 R0_ = Mat3::Identity();
         int nm_ = 0, c0_ = -1;
         std::vector<std::array<Eigen::Matrix<double,3,Eigen::Dynamic>,3>> mu_;    // per triangle and vertex: u_j, body axes

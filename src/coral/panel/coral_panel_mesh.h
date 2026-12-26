@@ -86,6 +86,9 @@ namespace coral
         static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
         // the part below z = 0 of triangles (cut at the still water level; triangles in the waterplane dropped)
         static panel_mesh below_water(const std::vector<std::array<Vec3,3>> &tri);
+        // a hull (all of its triangles, afloat upright at z = 0) heeled by roll [rad] about the x axis through cog and moved
+        // up or down by rise [m] so that it displaces the same volume
+        static std::vector<std::array<Vec3,3>> heeled(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &cog, double roll, double &rise);
         // shapes: n around, m along (meridian, height), panels sized evenly
         static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0
         static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);

@@ -34,7 +34,7 @@ fk_load::fk_load(const model &m, int body, const std::vector<std::array<Vec3,3>>
     : name_(name), b_(body), mean_(tri), w_(w), s_(s)
 {
     const rigid_body &b = m.body(body);
-    x0_ = b.x;
+    x0_ = xm_ = b.x;
     tri_.reserve(tri.size());
     for(const auto &q : tri)
         tri_.push_back({b.to_body(q[0]), b.to_body(q[1]), b.to_body(q[2])});
@@ -167,7 +167,7 @@ VecX fk_load::all(const model &m, double t, double *wet) const
     VecX F = integrate(tri_, &b.R, b.x, b.x, t, false, wet, nm_ > 0 ? &q : nullptr);
     if(nm_ > 0) F.tail(nm_) -= Q0_;
     if(nm_ > 0 && Kg_.rows() == nm_) F.tail(nm_) -= Kg_*q;
-    if(s_.linear_fk) F -= integrate(mean_, nullptr, x0_, x0_, t, true, nullptr, nullptr, shift(m));
+    if(s_.linear_fk) F -= integrate(mean_, nullptr, xm_, xm_, t, true, nullptr, nullptr, shift(m));
     return F;
 }
 
@@ -185,7 +185,7 @@ Vec6 fk_load::force(const model &m, double t, double *wet) const
 
 Vec6 fk_load::linear_fk(double t) const
 {
-    return integrate(mean_, nullptr, x0_, x0_, t, true, nullptr).head<6>();
+    return integrate(mean_, nullptr, xm_, xm_, t, true, nullptr).head<6>();
 }
 
 Vec3 fk_load::shift(const model &m) const
@@ -197,7 +197,7 @@ Vec3 fk_load::shift(const model &m) const
 
 Vec6 fk_load::linear_fk(const model &m, double t) const
 {
-    return integrate(mean_, nullptr, x0_, x0_, t, true, nullptr, nullptr, shift(m)).head<6>();
+    return integrate(mean_, nullptr, xm_, xm_, t, true, nullptr, nullptr, shift(m)).head<6>();
 }
 
 Vec6 fk_load::total(const model &m, double t) const
