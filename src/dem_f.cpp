@@ -32,6 +32,8 @@ Author: Hans Bihs
 #include<map>
 #include<set>
 #include<random>
+#include<tuple>
+#include<cstdlib>
 #include<sys/stat.h>
 #include<mpi.h>
 
@@ -39,6 +41,24 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
 {
     if(p->mpirank==0)
     cout<<"DEM startup ..."<<endl;
+
+    {
+        string msg;
+        if(p->E11<0 || p->E11>3)
+        msg = "E 11 (fluid coupling) is not 0, 1, 2 or 3";
+        else if(p->E13<1 || !(p->E14>0.0))
+        msg = "E 13 (iterations) or E 14 (tolerance) of the contact solver is not positive";
+        else if(!(p->E19>=0.0 && p->E19<=1.0))
+        msg = "E 19 (penetration stabilisation) is not between 0 and 1";
+        else if(!(p->E17>=0.0) || !(p->E34>=0.0))
+        msg = "E 17 (added mass) or E 34 (lift coefficient) is negative";
+        if(!msg.empty())
+        {
+            if(p->mpirank==0)
+            cout<<endl<<"DEM: error in ctrl.txt: "<<msg<<endl<<endl;
+            pgc->final(true);
+        }
+    }
 
     solver = 0;
     coupling = p->E11;
@@ -143,7 +163,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,shapespec> shapedef;
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
-    vector<int> bshape, bmat, brandom;
+    vector<int> bshape, bmat, brandom, bline;
     // release <t0> [<dt> [<n>]]: the particles of the following lines wait until t0, in groups of n
     // (in the order of the lines and of a block) every dt
     vector<double> brelease;
@@ -177,8 +197,57 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         return q;
     };
 
+    // every line is checked: the number of the values, that they are finite numbers, and their range. A
+    // comma in a number, a forgotten value or a misspelled keyword would otherwise give a case with
+    // zeros in the place of the values, or without the particles of that line
     string line;
     int lineno=0;
+    vector<string> tok;
+    auto stop = [&](const string &msg)
+    {
+        if(p->mpirank==0)
+        cout<<endl<<"DEM: error in "<<infile<<", line "<<lineno<<": "<<msg<<endl<<"     "<<line<<endl<<endl;
+        pgc->final(true);
+    };
+    auto num = [&](size_t k) -> double
+    {
+        const char *c = tok[k].c_str();
+        char *end = nullptr;
+        double v = strtod(c,&end);
+        if(end==c || *end!='\0' || !std::isfinite(v))
+        stop("'"+tok[k]+"' is not a number");
+        return v;
+    };
+    auto integer = [&](size_t k) -> int
+    {
+        double v = num(k);
+        if(v!=floor(v) || fabs(v)>2.0e9)
+        stop("'"+tok[k]+"' is not an integer");
+        return int(v);
+    };
+    // number of the values after the keyword: one of the allowed ones
+    auto count = [&](std::initializer_list<int> allowed, const string &usage)
+    {
+        for(int n : allowed)
+        if(int(tok.size())-1==n)
+        return;
+        stop(to_string(tok.size()-1)+" values, expected: "+usage);
+    };
+    auto readmat = [&](dem_material &m, size_t k)
+    {
+        m.friction = num(k);
+        m.restitution = num(k+1);
+        // optional: rolling and twisting friction
+        if(tok.size()>k+2)
+        m.rolling = num(k+2);
+        if(tok.size()>k+3)
+        m.twisting = num(k+3);
+        if(m.friction<0.0 || m.rolling<0.0 || m.twisting<0.0)
+        stop("negative friction coefficient");
+        if(m.restitution<0.0 || m.restitution>1.0)
+        stop("the restitution coefficient is not between 0 and 1");
+    };
+
     while(getline(in,line))
     {
         ++lineno;
@@ -187,70 +256,105 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         line = line.substr(0,hash);
 
         istringstream ss(line);
-        string key;
-        if(!(ss>>key))
+        tok.clear();
+        string word;
+        while(ss>>word)
+        tok.push_back(word);
+        if(tok.empty())
         continue;
+        const string &key = tok[0];
 
         if(key=="material")
         {
-            int id;
+            count({4,5,6},"material <id> <density> <friction> <restitution> [<rolling> [<twisting>]]");
+            int id = integer(1);
             dem_material m;
-            ss>>id>>m.rho>>m.friction>>m.restitution;
-            // optional: rolling and twisting friction
-            double val;
-            if(ss>>val)
-            m.rolling = val;
-            if(ss>>val)
-            m.twisting = val;
+            m.rho = num(2);
+            if(m.rho<=0.0)
+            stop("the density is not positive");
+            readmat(m,3);
+            if(matindex.count(id)>0)
+            stop("material "+tok[1]+" is defined twice");
             matindex[id] = core.mats.size();
             core.mats.push_back(m);
         }
         else if(key=="wall_material")
         {
-            ss>>core.wallmat.friction>>core.wallmat.restitution;
-            double val;
-            if(ss>>val)
-            core.wallmat.rolling = val;
-            if(ss>>val)
-            core.wallmat.twisting = val;
+            count({2,3,4},"wall_material <friction> <restitution> [<rolling> [<twisting>]]");
+            readmat(core.wallmat,1);
         }
 
         else if(key=="shape")
         {
-            int id;
+            if(tok.size()<3)
+            stop("expected: shape <id> <type> <dimensions>");
+            int id = integer(1);
             shapespec s;
-            ss>>id>>s.type;
+            s.type = tok[2];
             if(s.type=="stl")
             {
-                double scale=1.0;
-                ss>>s.file;
-                if(!(ss>>scale)) scale=1.0;
-                s.par.push_back(scale);
+                count({3,4},"shape <id> stl <file> [<scale>]");
+                s.file = tok[3];
+                s.par.push_back(tok.size()>4 ? num(4) : 1.0);
             }
             else
             {
-                double v;
-                while(ss>>v)
-                s.par.push_back(v);
+                if(s.type=="sphere")
+                count({3},"shape <id> sphere <radius>");
+                else if(s.type=="box")
+                count({5},"shape <id> box <lx> <ly> <lz>");
+                else if(s.type=="cylinder")
+                count({4},"shape <id> cylinder <radius> <length>");
+                else if(s.type=="ellipsoid")
+                count({5},"shape <id> ellipsoid <a> <b> <c>");
+                else
+                stop("unknown shape type '"+s.type+"'");
+                for(size_t k=3; k<tok.size(); ++k)
+                s.par.push_back(num(k));
             }
+            for(double v : s.par)
+            if(v<=0.0)
+            stop("the dimensions (scale) of a shape are not positive");
+            if(shapedef.count(id)>0)
+            stop("shape "+tok[1]+" is defined twice");
             shapedef[id] = s;
         }
         else if(key=="node_spacing")
-        ss>>node_spacing_factor;
+        {
+            count({1},"node_spacing <factor>");
+            node_spacing_factor = num(1);
+            if(node_spacing_factor<=0.0)
+            stop("the node spacing is not positive");
+        }
 
         else if(key=="sdf_resolution")
-        ss>>sdf_res;
+        {
+            count({1},"sdf_resolution <cells>");
+            sdf_res = integer(1);
+            if(sdf_res<1)
+            stop("the resolution is not positive");
+        }
 
         else if(key=="quadrature")
-        ss>>quad_res;
+        {
+            count({1},"quadrature <points>");
+            quad_res = integer(1);
+            if(quad_res<1)
+            stop("the number of points is not positive");
+        }
 
         else if(key=="grid_walls")
-        ss>>gridwalls;
+        {
+            count({1},"grid_walls <0|1>");
+            gridwalls = integer(1);
+        }
 
         else if(key=="wall")
         {
-            dem_vec n,x;
-            ss>>n(0)>>n(1)>>n(2)>>x(0)>>x(1)>>x(2);
+            count({6},"wall <nx> <ny> <nz> <x> <y> <z>");
+            dem_vec n(num(1),num(2),num(3)), x(num(4),num(5),num(6));
+            if(n.norm()<=1.0e-12)
+            stop("the normal of the wall is zero");
             dem_plane pl;
             pl.n = n.normalized();
             pl.d = pl.n.dot(x);
@@ -258,49 +362,48 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         }
         else if(key=="particle" || key=="fixed")
         {
-            int sid, mid;
+            // optional: angles, velocity, angular velocity (world frame); the velocities of a fixed
+            // particle are not used
+            count({5,8,11,14},key+" <shape> <material> <x> <y> <z> [<rx> <ry> <rz> [<u> <v> <w> [<wx> <wy> <wz>]]]");
             dem_body B;
-            double rx=0,ry=0,rz=0;
-            ss>>sid>>mid>>B.x(0)>>B.x(1)>>B.x(2);
-            if(ss>>rx>>ry>>rz)
-            {
-                if(key=="particle" && (ss>>B.v(0)>>B.v(1)>>B.v(2)))
-                {
-                    // optional angular velocity (world frame)
-                    double wx,wy,wz;
-                    if(ss>>wx>>wy>>wz)
-                    B.w = dem_vec(wx,wy,wz);
-                }
-            }
-            B.q = rotation(rx,ry,rz);
+            double val[14] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+            for(size_t k=3; k<tok.size(); ++k)
+            val[k-1] = num(k);
             B.fixed = (key=="fixed");
+            B.x = dem_vec(val[2],val[3],val[4]);
+            B.q = rotation(val[5],val[6],val[7]);
+            if(!B.fixed)
+            {
+                B.v = dem_vec(val[8],val[9],val[10]);
+                B.w = dem_vec(val[11],val[12],val[13]);
+            }
             brelease.push_back(release_time(B.fixed));
             bodies.push_back(B);
             brandom.push_back(0);
-            bshape.push_back(sid);
-            bmat.push_back(mid);
+            bshape.push_back(integer(1));
+            bmat.push_back(integer(2));
+            bline.push_back(lineno);
         }
         else if(key=="release")
         {
-            rel_t0 = 0.0;
-            rel_dt = 0.0;
-            rel_n = 1;
+            count({0,1,2,3},"release [<t0> [<dt> [<n>]]]");
+            rel_t0 = tok.size()>1 ? num(1) : 0.0;
+            rel_dt = tok.size()>2 ? num(2) : 0.0;
+            rel_n = tok.size()>3 ? integer(3) : 1;
             rel_count = 0;
-            if(ss>>rel_t0)
-            if(ss>>rel_dt)
-            ss>>rel_n;
+            if(rel_dt<0.0 || rel_n<1)
+            stop("the interval is negative or the group has no particle");
         }
         else if(key=="block")
         {
-            int sid, mid, nx, ny, nz, randrot=0;
-            unsigned int seed=1;
-            dem_vec x0, dx;
-            ss>>sid>>mid>>nx>>ny>>nz>>x0(0)>>x0(1)>>x0(2)>>dx(0)>>dx(1)>>dx(2);
-            if(ss>>randrot)
-            {
-                if(ss>>seed)
-                rng.seed(seed);
-            }
+            count({11,12,13},"block <shape> <material> <nx> <ny> <nz> <x> <y> <z> <dx> <dy> <dz> [<random rotation> [<seed>]]");
+            int sid = integer(1), mid = integer(2), nx = integer(3), ny = integer(4), nz = integer(5);
+            dem_vec x0(num(6),num(7),num(8)), dx(num(9),num(10),num(11));
+            int randrot = tok.size()>12 ? integer(12) : 0;
+            if(tok.size()>13)
+            rng.seed((unsigned int)(integer(13)));
+            if(nx<1 || ny<1 || nz<1)
+            stop("the block has no particles");
 
             for(int k=0; k<nz; ++k)
             for(int j=0; j<ny; ++j)
@@ -314,11 +417,15 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
                 bmat.push_back(mid);
+                bline.push_back(lineno);
             }
         }
-        else if(p->mpirank==0)
-        cout<<"DEM: unknown keyword '"<<key<<"' in line "<<lineno<<" of "<<infile<<endl;
+        else
+        stop("unknown keyword '"+key+"'");
     }
+
+    if(bodies.empty() && p->mpirank==0)
+    cout<<"DEM: warning, "<<infile<<" has no particles"<<endl;
 
     if(core.mats.empty())
     {
@@ -377,7 +484,8 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         if(shapeindex.find(bshape[n])==shapeindex.end() || matindex.find(bmat[n])==matindex.end())
         {
             if(p->mpirank==0)
-            cout<<"DEM: particle "<<n<<" refers to an undefined shape or material"<<endl;
+            cout<<"DEM: error in "<<infile<<", line "<<bline[n]<<": the particle refers to an undefined shape ("<<bshape[n]
+                <<") or material ("<<bmat[n]<<")"<<endl;
             pgc->final(true);
         }
         bodies[n].shape = shapeindex[bshape[n]];
@@ -390,6 +498,28 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         bodies[n].active = !(brelease[n]>0.0);
     }
     trelease = brelease;
+
+    // particles in the same place from the start (a line twice, a block with the spacing 0)
+    {
+        vector<int> order;
+        for(size_t n=0; n<bodies.size(); ++n)
+        if(bodies[n].active)
+        order.push_back(n);
+        auto xyz = [&](int n) {const dem_vec &x = bodies[n].x; return std::make_tuple(x(0),x(1),x(2));};
+        std::sort(order.begin(),order.end(),[&](int a, int b) {return xyz(a)<xyz(b);});
+        int twins=0, first=-1;
+        for(size_t k=1; k<order.size(); ++k)
+        {
+            int a = order[k-1], b = order[k];
+            if(xyz(a)!=xyz(b) || (bodies[a].fixed && bodies[b].fixed))
+            continue;
+            ++twins;
+            if(first<0)
+            first = std::max(a,b);
+        }
+        if(twins>0 && p->mpirank==0)
+        cout<<"DEM: warning, "<<twins<<" particles are in the place of another one (the first in line "<<bline[first]<<" of "<<infile<<")"<<endl;
+    }
 
     core.bodies = bodies;
 
