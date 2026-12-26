@@ -1,0 +1,16 @@
+{
+ "base": "cfd_2d_dambreak_flat_cells_f69",
+ "np": 2,
+ "steps": 600,
+ "description": "cfd_2d_dambreak_flat_cells_f69 on two ranks.",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "F 69 on cells longer than high, ranks"
+ ]
+}
