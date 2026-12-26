@@ -77,7 +77,10 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     adist = MIN(adist, 0.5*h);
 
     // reference concentration at z = a
-    ca = MIN( (0.015*d50*pow(Ti,1.5))/(pow(Ds,0.3)*adist), 0.05); // c_max = 0.05
+    // upper limit: 0.05 belongs to a reference height of about 1 cm. In NHFLOW a is 0.01 h or the grain roughness, a few mm
+    // in swash and thin overflow, and the sheet flow there carries much more sand: limit 0.30 (Garcia and Parker 1991)
+    const double cmax = p->A10==5 ? 0.30 : 0.05;
+    ca = MIN( (0.015*d50*pow(Ti,1.5))/(pow(Ds,0.3)*adist), cmax);
 
     // NHFLOW (ZP is sigma in [0,1]): the equilibrium concentration of the bottom cell is the mean of the Rouse
     // profile over the cell, c = c_a below z = a. The cell value of the suspended solve is a cell mean, and the
