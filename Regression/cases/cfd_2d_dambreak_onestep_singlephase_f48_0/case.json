@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_onestep_singlephase",
+ "np": 1,
+ "steps": 80,
+ "ctrl_add": [
+  "F 48 0"
+ ],
+ "description": "cfd_2d_dambreak_onestep_singlephase with the level set on all cells (F 48 0): the band F 48 6 is on by itself with F 41 1 without mesh refinement.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "F 48 0 with F 41 1"
+ ]
+}
