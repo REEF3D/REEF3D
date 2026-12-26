@@ -307,6 +307,21 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
     // the cell of a crossing is checked against its neighbours where IO is known
     const int off = g.interior ? 0 : 1;
 
+    // The solids and the topography of the grid file: a crossing on the boundary of the domain, or beyond it, is
+    // no surface, there is no fluid behind it.  The faces of a solid on the lower boundaries were left out by the
+    // check below (the ghost cells count as solid), those on the upper ones lie in the first ghost cell, where it
+    // is not made, or by round-off in the last cell: a solid over the width of the domain (all solids in 2D)
+    // had the distance to its side in some cells, half a cell of y, and its surface up to 0.09 cells too deep
+    double glo = -1.0e30, ghi = 1.0e30;
+    if(!g.interior)
+    {
+        const double lo[3] = {p->global_xmin,p->global_ymin,p->global_zmin};
+        const double hi[3] = {p->global_xmax,p->global_ymax,p->global_zmax};
+        const double eps = 1.0e-6*p->DXM;
+        glo = lo[dir] + eps;
+        ghi = hi[dir] - eps;
+    }
+
     const int d1 = (dir==0) ? 1 : 0;
     const int d2 = (dir==2) ? 1 : 2;
 
@@ -360,6 +375,9 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
             {
                 R = u*Ax + v*Bx + w*Cx;
 
+                if(R<=glo || R>=ghi)
+                distcheck=0;
+
                 i = cell(p,0,R,g);
 
                 const bool valid = (i>=g.is+off && i<g.ie-off) && (g.interior || (i+p->origin_i>=0 && i+p->origin_i<p->gknox));
@@ -382,6 +400,9 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
             {
                 R = u*Ay + v*By + w*Cy;
 
+                if(R<=glo || R>=ghi)
+                distcheck=0;
+
                 j = cell(p,1,R,g);
 
                 const bool valid = (j>=g.js+off && j<g.je-off) && (g.interior || (j+p->origin_j>=0 && j+p->origin_j<p->gknoy));
@@ -403,6 +424,9 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
             else
             {
                 R = u*Az + v*Bz + w*Cz;
+
+                if(R<=glo || R>=ghi)
+                distcheck=0;
 
                 k = cell(p,2,R,g);
 
