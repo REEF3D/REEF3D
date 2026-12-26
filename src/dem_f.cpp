@@ -634,6 +634,26 @@ void dem_f::ini(lexer *p, ghostcell *pgc)
         B.cpl.wprev = B.w;
     }
 
+    // NHFLOW, all particles resolved (E 11 2): the forcing band is 1.5 cells wide on both sides of the surface, and
+    // a particle of less than 2.5 cells is band only. Grains of 0.8 cells in a dam break of 2.8 m/s
+    // drove the flow to 12 m/s, of 2 cells to 4.1 m/s, from 2.5 cells on there is no effect. Such
+    // particles are coupled unresolved, as with E 11 3
+    if(solver==5 && coupling==2)
+    {
+        const double cells = 2.5;
+        int small=0;
+        for(auto &B : core.bodies)
+        if(core.shapes[B.shape].deq<cells*dxs)
+        ++small;
+        if(small>0)
+        {
+            coupling = 3;
+            hybrid_ratio = cells;
+            if(p->mpirank==0)
+            cout<<"DEM: "<<small<<" particles are smaller than "<<cells<<" cells, too small for the resolved coupling (E 11 2): unresolved as with E 11 3, E 12 "<<cells<<endl;
+        }
+    }
+
     // coupling mode per particle
     int nres=0;
     for(auto &B : core.bodies)
