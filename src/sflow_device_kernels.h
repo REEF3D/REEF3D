@@ -186,7 +186,8 @@ struct sfl_par
     int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
                          // on its coarsest level
     int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
-    int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient, from fc (SFA_FC: f,
+    int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient (bit 2: wvf, bit 3: the
+                         // friction of a hull, X 10 3 with A 218 1), from fc (SFA_FC: f,
                          // Tx, Ty, Gx, Gy per cell, set by the host at the start of every step: sflow_device::met_set)
     int mev, mlaw;       // ... 1: evaluated on the device from the file of W 200 2 (sis_mcell, sis_mgrad); the drag law
     int mnw, mcurv;      // ... the nodes of the window of a record; 1 the gradient on a curvilinear grid
@@ -811,7 +812,8 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 
     //  wind stress and air pressure gradient (W 200, met_forcing::source_sflow): Tx - WL Gx with the depth of the
     //  stage state; the Coriolis force: f VH, -f UH of the stage state
-    if((P.mw & 5)!=0)
+    //  (bit 3: the shear stress between a hull and the water below it, hull_fric)
+    if((P.mw & 13)!=0)
     {
         F += fc[5*q+1];
         G += fc[5*q+2];

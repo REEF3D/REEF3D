@@ -731,7 +731,8 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
     std::function<void()> mid=mid0;
 
     //  the viscosity of the breaking cells under a ship (A 246 2) is of its position at the end of the step
-    if(mid && P.nub>0.0)
+    //  ... and the friction of the hulls
+    if(mid && (P.nub>0.0 || hull_fric))
     {
         mid();
         mid=nullptr;
@@ -749,12 +750,19 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
             mid();
         }
 
+        if(hull_fric)
+        si_hull_fric(0);
+
         si_stage_b(0);
     }
     else
     for(int s=0;s<srk;++s)
     {
         si_stage_a(s);
+
+        if(hull_fric)
+        si_hull_fric(s);
+
         si_stage_b(s);
 
         if(s==0 && mid)

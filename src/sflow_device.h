@@ -733,6 +733,12 @@ private:
     std::function<void(int,int,double,bool)> hull_stage;
     std::function<bool()> hull_solve;
     std::function<void()> hull_end;
+    //  friction between hull and water (A 218 1): before the sources of stage s, the velocities of its state in the windows of
+    //  the host (hull_vel), the stress over the density from there (tx, ty; hull_friction: into SFA_FC beside the wind)
+    std::function<void(int)> hull_fric;
+    void hull_vel(lexer*,fdm2D*,const win&) const;
+    void si_hull_fric(int s);
+    void hull_friction(const std::vector<win>&,int s,const double *tx,const double *ty);
     //  the stage output lv: level and wet flags to b, depth and discharge
     void hull_get(lexer*,fdm2D*,const win&,int lv,double *WL,double *UH,double *VH) const;
     //  ... the discharge UH, VH back, the velocities with it
@@ -752,6 +758,7 @@ private:
   private:
     int hull=0;              // X 402 2/3
     bool hstore=false;
+    std::vector<double> hfc; // the stress of the wind in the cells of the hulls
     int hpred=0;             // the predicted iterations of the second solve
     int hstg=0;              // the stage of the explicit step
   public:

@@ -980,7 +980,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
-    P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0);
+    P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0) | ((p->X10==3 && p->A218==1) ? 8 : 0);
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
     //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
     {
@@ -1415,6 +1415,16 @@ void sflow_device::stage(int in,int out,double a)
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const int E=SFA_ETA0, L=SFA_EL0, UH=SFA_UH0, VH=SFA_VH0;
 
+    //  the friction of the hulls from the velocities of the stage state (the wind of the step is queued before the first stage;
+    //  the non-hydrostatic pressure changes the velocities after the wait of the stage)
+    if(hull_fric)
+    {
+        if((hstg==0 && P.mw!=8) || xnh)
+        wait();
+
+        hull_fric(hstg);
+    }
+
     //  the non-hydrostatic pressure: Un, Vn, the flux of WH, the dispersion term (sflow_device_ex.cpp)
     if(xnh)
     ex_pre(in);
@@ -1482,7 +1492,7 @@ void sflow_device::stage(int in,int out,double a)
     }
 
     //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
-    if(P.rig!=0 && hull_stage)
+    if(hull_stage)
     {
         wait();
         hull_stage(hstg,out,a,hstg==rk-1);
@@ -1520,8 +1530,8 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
 
-    //  (X 402 2/3: the ships move once all stages have had their pressure)
-    if(P.rig==0)
+    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity)
+    if(!hull_stage)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
@@ -1529,7 +1539,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 
     step_finish();
 
-    if(P.rig!=0)
+    if(hull_stage)
     xmid=mid;
 
     if(xmid)
@@ -1550,7 +1560,7 @@ void sflow_device::step_begin(lexer *p)
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
     //  tolerance
     xsaved=false;
-    if(xnh && !xsync && !xredo && !xhist.empty() && P.rig==0)
+    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage)
     {
         ex_save(false);
         xsaved=true;

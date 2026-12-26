@@ -31,6 +31,8 @@ Architect: Hans Bihs
 //  the device ends the step.  Semi-implicit step (A 210 11/12/13, A 220 0): the pressure head of the hulls while the device
 //  runs the predictor, a wait after the first solve and one after the momentum of the step.
 //
+//  Friction between hull and water (A 218 1, with any X 402): from the velocities of every stage, on the host as well.
+//
 //  Here: the windows between the arrays of the device, in its precision, and those of the host (the layout of the slices).
 
 #include"sflow_device.h"
@@ -245,4 +247,60 @@ void sflow_device::hull_put_si(const win &w,const double *WL,double *UH,double *
             Y[q-1]=R(double(Y[q-1]) + 0.5*dv);
         }
     });
+}
+
+//  friction between hull and water (A 218 1, sixdof_sflow::hull_stress): the velocities and wet flags of the stage state
+void sflow_device::hull_vel(lexer *p,fdm2D *b,const win &w) const
+{
+    with_bits(bits,[&](auto r)
+    {
+        typedef decltype(r) R;
+        const R *U=(const R*)(base+off[SFA_U]), *V=(const R*)(base+off[SFA_V]);
+        const unsigned char *wt=(const unsigned char*)(base+off[SFA_WET0+wc]);
+
+        hull_cells(w,nj,[&](long q)
+        {
+            b->U.V[q+qo]=U[q];
+            b->V.V[q+qo]=V[q];
+            p->wet[q+qo]=wt[q];
+        });
+    });
+}
+
+//  ... the stress in the sources of the stage, on top of the wind of the step (as its first stage finds it)
+void sflow_device::hull_friction(const std::vector<win> &w,int s,const double *tx,const double *ty)
+{
+    const bool wind=(P.mw&7)!=0;
+
+    if(hfc.empty())
+    hfc.assign(size_t(2*N),0.0);
+
+    with_bits(bits,[&](auto r)
+    {
+        typedef decltype(r) R;
+        R *F=(R*)(base+off[SFA_FC]);
+
+        if(wind && s==0)
+        for(const win &v : w)
+        hull_cells(v,nj,[&](long q)
+        {
+            hfc[2*q]=F[5*q+1];
+            hfc[2*q+1]=F[5*q+2];
+        });
+
+        for(const win &v : w)
+        hull_cells(v,nj,[&](long q)
+        {
+            F[5*q+1]=R(hfc[2*q] + tx[q+qo]);
+            F[5*q+2]=R(hfc[2*q+1] + ty[q+qo]);
+        });
+    });
+}
+
+void sflow_device::si_hull_fric(int s)
+{
+    if(s>0 || P.mw!=8)
+    wait();
+
+    hull_fric(s);
 }

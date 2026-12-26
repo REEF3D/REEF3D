@@ -56,6 +56,7 @@ struct sflow_f::device_hull
     slice4 WL, UH, VH;          // explicit step: the output of a stage
     slice4 k, zd, dr, e, s;     // semi-implicit step: sflow_momentum_SI::hull_level; s: sis_hull
     slice4 sps;                 // ... the level of the ship pressure of the step
+    bool rigid = false;         // X 402 2/3, else the friction A 218 1 only
     std::vector<sflow_device::win> w;
     void windows(sixdof *p6dof)
     {
@@ -118,9 +119,6 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     device_hull_ini(p,b,pgc);
-
-    if(p->X10==3 && p->A218==1 && p->mpirank==0)
-    cout<<"SFLOW on a device (N 60 "<<p->N60<<"): the friction (A 218 1) of the bed only, not that of the hull (6DOF_sflow_friction.cpp)"<<endl;
 
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
@@ -690,7 +688,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
-    if(pdhull!=nullptr)
+    if(pdhull!=nullptr && pdhull->rigid)
     device_hull_head(p,b,pgc);
 
     if(p->X10==3)
@@ -830,14 +828,14 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // X 402 2/3: the position of the hulls from the water at the start of the step (sflow_momentum_SI::ship_begin)
-    if(pdhull!=nullptr)
+    if(pdhull!=nullptr && pdhull->rigid)
     p6dof->sflow_hull_plane(p,b,pgc);
 
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
 
     device_press(p,b);
 
-    if(pdhull!=nullptr)
+    if(pdhull!=nullptr && pdhull->rigid)
     device_hull_level(p,b,true);
 }
 
@@ -872,16 +870,38 @@ void sflow_f::device_press(lexer *p, fdm2D *b)
 // X 402 2/3: the parts of the step on the host (sflow_device_hull.cpp)
 void sflow_f::device_hull_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    if(!p6dof->sflow_hull_on())
+    const bool rigid = p6dof->sflow_hull_on(), fric = p->X10==3 && p->A218==1;
+
+    if(!rigid && !fric)
     return;
 
     pdhull = new device_hull(p);
+    pdhull->rigid = rigid;
+
+    // friction between hull and water: before the sources of a stage (sixdof_sflow::sflow_hull_friction)
+    if(fric)
+    pdev->hull_fric = [=,this](int s)
+    {
+        device_hull &h = *pdhull;
+
+        if(s==0)
+        h.windows(p6dof);
+
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_vel(p,b,w);
+
+        p6dof->sflow_hull_shear(p,b,h.UH,h.VH);
+        pdev->hull_friction(h.w,s,h.UH.V,h.VH.V);
+    };
 
     if(!pdev->semi_implicit())
     {
     pdev->hull_stage = [=,this](int s, int lv, double a, bool last) {device_hull_stage(p,b,pgc,s,lv,a,last);};
     return;
     }
+
+    if(!rigid)
+    return;
 
     pdev->hull_storage(true);
 
@@ -988,6 +1008,9 @@ void sflow_f::device_hull_head(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_f::device_hull_stage(lexer *p, fdm2D *b, ghostcell *pgc, int s, int lv, double a, bool last)
 {
     device_hull &h = *pdhull;
+
+    if(!h.rigid)
+    return;
 
     for(const sflow_device::win &w : h.w)
     pdev->hull_get(p,b,w,lv,h.WL.V,h.UH.V,h.VH.V);

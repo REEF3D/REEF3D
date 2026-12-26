@@ -135,6 +135,7 @@ private:
 public:
     // friction between hull and water (A 218 1): 6DOF_sflow_friction.cpp
     void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    void sflow_hull_shear(lexer*, fdm2D*, slice&, slice&) override final;
     // the hull rigid on the water (X 402 2): 6DOF_sflow_rigid.cpp
     void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
     bool rigid() const {return rigid_on;}

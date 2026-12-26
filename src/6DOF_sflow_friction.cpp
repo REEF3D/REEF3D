@@ -55,6 +55,31 @@ void sixdof_sflow::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
     f(i,j) += comp==0 ? tx : ty;
 }
 
+void sixdof_sflow::sflow_hull_shear(lexer *p, fdm2D *b, slice &tx, slice &ty)
+{
+    // several ships: the rectangles at the place of the ships
+    if(number6DOF>1)
+    hull_boxes(p);
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    const sflow_cells w = cells_of(p,nb);
+
+        for(i=w.i0; i<w.i1; ++i)
+        for(j=w.j0; j<w.j1; ++j)
+        {
+        double sx = 0.0, sy = 0.0;
+
+            PSLICECHECK4
+            WETDRY
+            hull_stress(p,b,press,i,j,sx,sy);
+
+        tx(i,j) = sx;
+        ty(i,j) = sy;
+        }
+    }
+}
+
 int sixdof_sflow::hull_of(lexer *p, double x, double y)
 {
     if(hbox.empty())

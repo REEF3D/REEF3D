@@ -2532,7 +2532,7 @@ SFL_INL void sis_pred(const sfl_par P, int j, int i,
     const int w = int(wet[q]);
     const sfr rx = rdx[i+3], ry = rdy[j+3];
     sfr sx = 0.0f, sy = 0.0f;
-    if((P.mw & 5)!=0 && w==1)
+    if((P.mw & 13)!=0 && w==1)
     {
         sx += fc[5*q+1];
         sy += fc[5*q+2];

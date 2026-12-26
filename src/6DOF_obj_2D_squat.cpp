@@ -74,7 +74,7 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p),nb),p->A218==1 && !win ? this : nullptr);
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p),nb),p->A218==1 ? this : nullptr);
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
     if(pext!=nullptr)

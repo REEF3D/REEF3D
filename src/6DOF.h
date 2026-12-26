@@ -138,6 +138,8 @@ public:
     // ... the largest time step of a ship on external dynamics, semi-implicit step
     virtual double sflow_dt_cap() const {return 1.0e20;}
     virtual void sflow_hull_friction(lexer*, fdm2D*, int) {}
+    // ... SFLOW on a device: the stress over the density in the windows around the hulls
+    virtual void sflow_hull_shear(lexer*, fdm2D*, slice&, slice&) {}
     // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
     // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none
     virtual bool nhflow_press(lexer*, slice&) { return false; }
