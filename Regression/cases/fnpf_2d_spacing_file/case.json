@@ -1,0 +1,24 @@
+{
+ "base": "fnpf_2d_regular",
+ "control_set": {
+  "B 2": "345 1 10",
+  "B 10": "-10.0 30.0 0.0 0.1 0.0 2.0"
+ },
+ "control_add": [
+  "B 101 10"
+ ],
+ "files": [
+  "x-spacing.dat"
+ ],
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves"
+ ],
+ "description": "the waves of fnpf_2d_regular on a grid from a file (B 101 10, x-spacing.dat: shares of the length) in a domain that does not start at 0 (-10 to 30 m), cells of 0.08 m in the middle and 0.16 m at the ends. DIVEMesh without its patch 0022 ends this grid at x = 20 m.",
+ "covers": [
+  "DIVEMesh spacing files with xmin other than 0"
+ ]
+}
