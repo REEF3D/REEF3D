@@ -702,6 +702,89 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
         }
     };
     
+    // free outfall (F 50 2/3 with the level at or below the bed of the boundary cell; the ghost cells dry at their bed,
+    // ioflow_f::waterlevel2D): the flux over the brink instead of the ghost state. Subcritical towards the edge:
+    // critical flow for the specific energy of the cell, E = h + u^2/2g, depth h_b = 2E/3, velocity sqrt(g h_b);
+    // supercritical: the state of the cell (nothing comes back from the edge). Momentum: q u_b and the pre-balanced
+    // hydrostatic term of h_b. The same law as the semi-implicit step (sflow_momentum_SI::bc_setup, si_outfall)
+    auto brink_flux = [&](int ci, int cj, int side) -> bool
+    {
+    if(p->F50!=2 && p->F50!=3)
+    return false;
+    
+    if((side==4 && p->open_xp==1) || (side==3 && p->open_ym==1) || (side==2 && p->open_yp==1) || (side==1 && p->open_xm==1))
+    return false;
+    
+    const gcsl_side sd(side);
+    const int ig = sd.gi(ci), jg = sd.gj(cj);
+    
+    // a wet ghost cell: the level of the outflow above the bed, the flux of the ghost state
+    if(MAX(b->eta(ig,jg) + b->depth(ig,jg), 0.0) > p->A244)
+    return false;
+    
+    const double os = -double(sd.inward());
+    const double h = MAX(b->eta(ci,cj) + b->depth(ci,cj), 0.0);
+    const double un = os*(sd.xdir() ? b->U(ci,cj) : b->V(ci,cj));
+    double q=0.0, hb=0.0, ub=0.0;
+    
+        if(h>p->A244)
+        {
+        const double ue = MAX(un,0.0);
+        
+            if(ue*ue>g*h)
+            {
+            hb = h;
+            ub = ue;
+            }
+            
+            else
+            {
+            hb = 2.0*(h + 0.5*ue*ue/g)/3.0;
+            ub = sqrt(g*hb);
+            }
+        
+        q = hb*ub;
+        }
+    
+        if(sd.xdir())
+        {
+        const int fi = sd.fi(ci);
+        
+        if(ipol==1)
+        Fx(fi,cj) = q*ub + (hb>0.0 ? hsf(hb - b->dfx(fi,cj),b->pbh(ci,cj),0.5*(b->pbh(fi,cj)+b->pbh(fi+1,cj)),b->dfx(fi,cj))
+                                   : hsf(b->eta(ig,jg),b->pbh(ig,jg),0.5*(b->pbh(fi,cj)+b->pbh(fi+1,cj)),b->dfx(fi,cj)));
+        
+        if(ipol==2)
+        Fx(fi,cj) = os*q*b->V(ci,cj);
+        
+        if(ipol==3)
+        Fx(fi,cj) = os*q*b->W(ci,cj);
+        
+        if(ipol==4)
+        Fx(fi,cj) = os*q;
+        }
+        
+        if(!sd.xdir() && p->j_dir==1)
+        {
+        const int fj = sd.fj(cj);
+        
+        if(ipol==1)
+        Fy(ci,fj) = os*q*b->U(ci,cj);
+        
+        if(ipol==2)
+        Fy(ci,fj) = q*ub + (hb>0.0 ? hsf(hb - b->dfy(ci,fj),b->pbh(ci,cj),0.5*(b->pbh(ci,fj)+b->pbh(ci,fj+1)),b->dfy(ci,fj))
+                                   : hsf(b->eta(ig,jg),b->pbh(ig,jg),0.5*(b->pbh(ci,fj)+b->pbh(ci,fj+1)),b->dfy(ci,fj)));
+        
+        if(ipol==3)
+        Fy(ci,fj) = os*q*b->W(ci,cj);
+        
+        if(ipol==4)
+        Fy(ci,fj) = os*q;
+        }
+    
+    return true;
+    };
+    
     // inflow: ghost state from the ghost velocity and water level
     if(inflow==1)
     for(n=0;n<p->gcslin_count;n++)
@@ -715,6 +798,7 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
     // outflow
     if(outflow==1)
     for(n=0;n<p->gcslout_count;n++)
+    if(!brink_flux(p->gcslout[n][0],p->gcslout[n][1],p->gcslout[n][3]))
     side_flux(p->gcslout[n][0],p->gcslout[n][1],p->gcslout[n][3]);
     
     // REEF3D::SEASTATE surfbeat: long-wave boundary at x-, physical flux of the ghost state (A 770 1)

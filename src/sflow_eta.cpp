@@ -349,9 +349,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
     continue;
     
-    // a free outfall of the semi-implicit step (the level at or below the bed of the boundary cell): the cell keeps its
-    // water (waterlevel2D)
-    if(p->wet[IJ]==1 && (p->A226!=1 || wsfout - b->bed(i,j) > p->A244))
+    // a free outfall (the level at or below the bed of the boundary cell): the cell keeps its water (waterlevel2D; the
+    // explicit step on a curvilinear grid not yet)
+    if(p->wet[IJ]==1 && (wsfout - b->bed(i,j) > p->A244 || (p->A226!=1 && p->geo_curv==1)))
     b->eta(i,j) = wsfout-p->wd;
     }
     

@@ -60,13 +60,16 @@ void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
         j=p->gcslout[n][1];
         
             // the boundary cell and its ghost cells across the side of the outflow (x+, x-, y+, y-); a free outfall
-            // of the semi-implicit step (the level at or below the bed of the boundary cell): the ghost cells only, the
-            // cell keeps its water and the flow leaves over the brink (sflow_momentum_SI::bc_setup, si_outfall)
+            // (the level at or below the bed of the boundary cell): the ghost cells only, the cell keeps its water and
+            // the flow leaves over the brink (semi-implicit: sflow_momentum_SI::bc_setup, si_outfall; explicit: the
+            // brink flux of sflow_HLL::boundary into the dry ghost cells, whose level is held at their bed; not on a
+            // curvilinear grid yet: there the level as before)
             if(p->wet[IJ]==1)
             {
             const gcsl_side sd(p->gcslout[n][3]);
+            const bool fall = wsfout - b->bed(i,j) <= p->A244 && (p->A226==1 || p->geo_curv!=1);
             
-                if(p->A226!=1 || wsfout - b->bed(i,j) > p->A244)
+                if(!fall)
                 {
                 eta(i,j)   = wsfout-p->wd;
                 b->hp(i,j) = MAX(wsfout - b->bed(i,j),0.0);
@@ -74,7 +77,7 @@ void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
             
                 for(int q=1;q<=3;++q)
                 {
-                eta(sd.gi(i,q),sd.gj(j,q))   = wsfout-p->wd;
+                eta(sd.gi(i,q),sd.gj(j,q))   = (fall && p->A226!=1) ? MAX(wsfout,b->bed(i,j)) - p->wd : wsfout-p->wd;
                 b->hp(sd.gi(i,q),sd.gj(j,q)) = MAX(wsfout - b->bed(i,j),0.0);
                 }
             }
