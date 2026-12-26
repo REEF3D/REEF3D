@@ -79,7 +79,8 @@ using namespace std;
 //  plans and old_run of the core (restrict_sl/col, prolong_interior_sl/col, regrid_state), the
 //  hull triangles are taken by the rank of the finest grid at their centroid (owns_point).  A
 //  rectangle at a body is placed whole (place_whole_zones): the footprint extension and the
-//  interior fill of the body are local to a patch.
+//  interior fill of the body are local to a patch.  With a zone around the body (G 12) the patches
+//  are therefore always placed (G 40 0 as G 40 1).
 //
 //  Regridding (G 2 steps, default 4) with the zone around the body (G 12) or the solution-adaptive
 //  flags (tag): surface jump G 20, second difference G 21, the shoreline G 22 (with G 30 1) and the
@@ -278,6 +279,7 @@ protected:
     void regrid_state(ghostcell*, vector<reefamr_patch*>&) override;
     void regrid_finish(ghostcell*, int) override;
     void zone_bodies(vector<sixdof_obj*>&) override;
+    double zone_level(double,double,double,double) override;
     bool cell_unfit(int, int) override;
 
 private:

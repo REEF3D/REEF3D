@@ -2289,7 +2289,8 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         for(auto q : oldP)
         if(std::find(P.begin(),P.end(),q)==P.end())
         changed = true;
-        if(changed)
+        // the same number on all ranks (as fnpf_amr): the rows of a rank also change with the patches of the others
+        if(pgc->globalimax(changed ? 1 : 0)>0)
         ++layout_id;
     }
 

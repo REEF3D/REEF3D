@@ -216,7 +216,13 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     // several ranks (G 40 1): the patches are placed for the load of the ranks; parents and old
     // patches on other ranks are reached through the block plans and old_run of the core, the
     // hull triangles are taken by the rank of the finest grid at their centroid (owns_point)
-    q.place = (p->G40>=1 && p->mpi_size>1) ? (p->G40>=3 ? 1 : MIN(p->G40,2)) : 0;     // (G 40 3, the owner placement of CFD: as 1 here)
+    // a zone around a body (G 12): always placed. The surface under the hull (footprint) and its filters
+    // (X 17, X 47) are computed patch by patch; cut at a rank box (G 40 0) the two halves of a hull that
+    // sails across it drift apart there, and the potential under the hull runs away within a few steps
+    const int g40 = (q.zones && p->mpi_size>1) ? MAX(p->G40,1) : p->G40;
+    q.place = (g40>=1 && p->mpi_size>1) ? (g40>=3 ? 1 : MIN(g40,2)) : 0;     // (G 40 3, the owner placement of CFD: as 1 here)
+    if(p->mpirank==0 && g40!=p->G40)
+    cout<<"FNPF AMR: the patches around the body are kept whole and placed on the ranks (as G 40 1)"<<endl;
     q.rebalance = 0.1;
     q.place_whole_zones = true;
 
@@ -299,6 +305,23 @@ void fnpf_amr::zone_bodies(vector<sixdof_obj*> &obj)
 {
     if(body!=nullptr)
     body->amr_bodies(obj);
+}
+
+// the highest water level of level 0 at the body, its plan box with the margin of the zone (G 12)
+double fnpf_amr::zone_level(double x0, double x1, double y0, double y1)
+{
+    lexer *p = p0;
+    double zw = p->wd;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        const double x = p->XP[ii+marge], y = p->YP[jj+marge];
+        if(p->flagslice4[lij(p,ii,jj)]>0 && x>=x0-par.zr && x<=x1+par.zr && (p->j_dir==0 || (y>=y0-par.zr && y<=y1+par.zr)))
+        zw = MAX(zw,p->wd + c0->eta(ii,jj));
+    }
+
+    return pgc0->globalmax(zw);
 }
 
 fnpf_fsf* fnpf_amr::patch_fsf(int n)
@@ -1032,7 +1055,9 @@ void fnpf_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         for(auto q : oldP)
         if(std::find(P.begin(),P.end(),q)==P.end())
         changed = true;
-        if(changed)
+        // the same number on all ranks (placed patches: a rank whose own patches stay sees no change): the body
+        // grids follow it with an exchange that all ranks take part in (fnpf_6DOF::amr_grids)
+        if(pgc->globalimax(changed ? 1 : 0)>0)
         ++layout_id;
     }
 
