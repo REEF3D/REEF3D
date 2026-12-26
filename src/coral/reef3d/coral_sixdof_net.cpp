@@ -100,7 +100,8 @@ std::vector<std::unique_ptr<coral_sixdof_net>> coral_sixdof_net::create(lexer *p
         v.emplace_back(new coral_sixdof_net(p, n));
     }
     if(p->mpirank == 0 && !v.empty())
-        std::cout<<"X 320: "<<v.size()<<" net"<<(v.size() > 1 ? "s" : "")<<" on the net element of REEF3D::CORAL"<<std::endl;
+        std::cout<<"X 320: "<<v.size()<<" net"<<(v.size() > 1 ? "s" : "")<<" on the net element of REEF3D::CORAL, screen force "
+                 <<(p->X328 == 2 ? "of the towing tests" : "of Kristiansen and Faltinsen (2012)")<<std::endl;
     if(p->mpirank == 0 && (p->X325_relX > 0.0 || p->X325_relY > 0.0 || p->X325_relZ > 0.0))
         std::cout<<"X 320: the damping of the knots of X 325 is not used any more"<<std::endl;
     return v;
@@ -124,6 +125,7 @@ coral_sixdof_net::coral_sixdof_net(lexer *p, int n) : n_(n), o_(0.0, 0.0, p->F60
     q.screen.Sn = p->X321_Sn[n];
     q.screen.d = p->X321_d[n];
     q.screen.lift = p->X328 == 0 ? coral::screen_lift::high : coral::screen_lift::kristiansen;
+    if(p->X328 == 2) q.screen.law = coral::screen_law::towed;
     q.l = p->X321_lambda[n];
     q.rho_twine = p->X321_rho[n];
     // the elastic law of the earlier dynamic nets, T = 1160 e + 37300 e^2 [N] of one twine (Lader & Fredheim 2006)

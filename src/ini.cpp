@@ -1918,7 +1918,7 @@ void control::ini_default()
     X325_dt=0.001;   // double not used any more (was the sub-step of the dynamic nets; the nets are in the implicit time integration)
     X324=0;     // int number of nets
     X326=2;     // int not used any more (a bar stands for the twines of its share of the net)
-    X328=1;     // int nets: the lift coefficients of the screen model, 1 b2 1.229, b4 0.112 (Kristiansen and Faltinsen 2012; Martin, Kamath and Bihs 2020), 0 a set with more lift (b2 1.45, b4 0.054)
+    X328=1;     // int nets: the lift coefficients of the screen model, 1 b2 1.229, b4 0.112 (Kristiansen and Faltinsen 2012; Martin, Kamath and Bihs 2020), 0 a set with more lift (b2 1.45, b4 0.054); 2 the screen force fitted to towing tests, the default of coral.txt (coral_screen.h)
     X327=1;     // int not used any more (the force on the water is spread over the panels of the net)
     X330=0;     // int impermeable membranes, geometry in membrane.dat
     X340=0;     // int the forces of a school of fish on the water, from fish_forces.dat
