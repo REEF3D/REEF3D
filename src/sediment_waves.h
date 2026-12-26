@@ -84,6 +84,13 @@ current bed shear stress tau_c of S 16 (bedshear::taubed):
   with the vortex force (A 751 2) the host velocity;
   the bed load formulas S 11 1-5 see tau_m (S 115 1) or tau_max (S 115 2),
   the wave formulas S 11 6-9 (bedload_waves) use the wave fields directly.
+  The reference concentration of the suspended load of NHFLOW (S 12 1,
+  bedconc_VR) takes tau_max with every S 115: the waves lift the sand, the
+  current carries it. With tau_m no sand was suspended by waves on a current
+  below the threshold of motion.
+  The suspended load of NHFLOW is mixed by the waves after van Rijn (2007),
+  eps_w of Hs, Tp and the orbital velocity of the cells
+  (nhflow_suspended_IM1::wavemix): the flow does not contain these waves.
 NHFLOW (A 10 5) as the current model of phase-averaged waves (SEASTATE
 A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   the current is the velocity of the bottom sigma layer (s->P, s->Q);
@@ -125,6 +132,10 @@ public:
     // wave and current bed shear stress, after bedshear::taubed (tau_c in s->tau_eff)
     void bedshear(lexer*, ghostcell*, sediment_fdm*);
     
+    // tau_max of the last bedshear() for the reference concentration of the suspended load (bedconc_VR), with the
+    // factors that seepage and pore pressure (S 150, S 156) have put on tau_i since then
+    double stirring(lexer*, sediment_fdm*, int ii, int jj);
+
     // near-bed orbital velocity of the wave cycle of cell (ii,jj) at nph phases, along (ex,ey); zero mean, rms Urms_eff
     void cycle(lexer*, int ii, int jj, int nph, double *uw);
     
@@ -151,6 +162,7 @@ private:
     void seastate(lexer*, seastate_coupling*);
     void prescribed(lexer*, sediment_fdm*);
     void derived(lexer*, ghostcell*, sediment_fdm*);
+    double bedstress(lexer*, int ii, int jj);   // tau_m or tau_max (S 115) of the bed load
     
     int stamp;
 };

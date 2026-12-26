@@ -288,7 +288,7 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
         taumax(i,j) = sqrt(pow(taum(i,j) + tauw(i,j)*fabs(cphi),2.0) + pow(tauw(i,j)*sphi,2.0));
         }
     
-    const double tau = (p->S115==2 || p->S11>=6) ? taumax(i,j) : taum(i,j);
+    const double tau = bedstress(p,i,j);
     
     s->tau_eff(i,j) = tau;
     s->tau_i(i,j) = tau;
@@ -297,6 +297,18 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
     }
     
     pgc->gcsl_start4(p,s->tau_eff,1);
+}
+
+double sediment_waves::bedstress(lexer *p, int ii, int jj)
+{
+    return (p->S115==2 || p->S11>=6) ? taumax(ii,jj) : taum(ii,jj);
+}
+
+double sediment_waves::stirring(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    const double tau = bedstress(p,ii,jj);
+
+    return tau>1.0e-12 ? taumax(ii,jj)*s->tau_i(ii,jj)/tau : taumax(ii,jj);
 }
 
 void sediment_waves::eulerian(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)

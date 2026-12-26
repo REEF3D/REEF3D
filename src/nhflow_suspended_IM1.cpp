@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"solver.h"
 #include"sediment_fdm.h"
+#include"sediment_waves.h"
 #include"ckpt_registry.h"
 #include"nhflow_breaking_profile.h"
 
@@ -48,6 +49,7 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p)
     SLICEBASELOOP
     WEM(i,j)=WEV(i,j)=WUM(i,j)=WUV(i,j)=WVM(i,j)=WVV(i,j)=EWB(i,j)=EWX(i,j)=EWD(i,j)=0.0;
     wm_ini=0;
+    wmf=p->S147;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -65,7 +67,7 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     pconvec->wet_mask(WETS);
     drysave(p,d,s);
     clearrhs(p,d);
-    wavemix(p,d,pgc);
+    wavemix(p,d,pgc,s);
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
     pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
@@ -582,8 +584,15 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
     }
 }
 
-void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
 {
+    // phase-averaged waves (S 110): the flow does not contain them, their mixing comes from the wave parameters
+    if(s->pwave!=nullptr)
+    {
+    wavemix_mean(p,d,pgc,s);
+    return;
+    }
+
     // S 147: wave-related mixing of the suspended load after van Rijn (2007, J. Hydraul. Eng. 133(6), 668-689):
     // below delta_s the near-bed value, above 0.5 h the upper value, linear in between,
     //     eps_bed = 0.018 gamma_br delta_s U_d,   eps_max = 0.035 gamma_br h H/T,
@@ -670,10 +679,52 @@ void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->gcsl_start4(p,EWD,1);
 }
 
+/*--------------------------------------------------------------------
+Phase-averaged waves (S 110 1 SEASTATE, S 110 2 prescribed): the wave-related mixing of van Rijn (2007), the formulas of
+wavemix() with H = H_s and T = T_p of the cell and U_d = 2 U_rms, the peak orbital velocity of H_s. k_s is the roughness
+of the bedforms (S 28 2: ks_bed), else the bed roughness. Without it the sand lifted by the waves is mixed by the current
+only: flume tests of van Rijn et al. (1993), currents of 0.1 to 0.45 m/s with waves.
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::wavemix_mean(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
+{
+    sediment_waves *w = s->pwave;
+    const double hmin = MAX(p->A544, 1.0e-3);
+
+    wmf = p->S147>0.0 ? p->S147 : 1.0;
+
+    SLICELOOP4
+    {
+        const double h = d->WL(i,j);
+        const double H = w->Hs(i,j);
+        const double T = w->Tp(i,j)>0.0 ? w->Tp(i,j) : w->Tw(i,j);
+
+        EWB(i,j) = EWX(i,j) = EWD(i,j) = 0.0;
+
+        if(p->wet[IJ]!=1 || h<=hmin || !(H>0.0) || !(T>0.0))
+        continue;
+
+        const double Ud = 2.0*w->Ure(i,j);
+        const double ks = MAX(s->skin(i,j)<1.0 ? s->ks_bed(i,j) : s->ks_eff(i,j), 1.0e-6);
+        const double gbr = H/h>0.4 ? 1.0 + sqrt(MIN(H/h,1.0) - 0.4) : 1.0;
+        const double Ad = Ud*T/(2.0*PI);
+        const double dw = Ad>1.0e-6 ? 0.36*Ad*pow(Ad/ks,-0.25) : 0.0;
+        const double dls = MIN(MIN(MAX(2.0*gbr*dw, 0.05), 0.2), 0.5*h);
+
+        EWB(i,j) = 0.018*gbr*dls*Ud;
+        EWX(i,j) = 0.035*gbr*h*H/T;
+        EWD(i,j) = dls;
+    }
+
+    pgc->gcsl_start4(p,EWB,1);
+    pgc->gcsl_start4(p,EWX,1);
+    pgc->gcsl_start4(p,EWD,1);
+}
+
 double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
 {
     // the sediment diffusivity of a cell with the wave-related mixing of S 147: sqrt(e0^2 + (S 147 eps_w)^2)
-    if(p->S147<=0.0)
+    // (phase-averaged waves, S 110: factor 1)
+    if(wmf<=0.0)
     return e0;
     
     const double eb = EWB(a,b);
@@ -699,7 +750,7 @@ double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, dou
     else
     ew = eb + (ex - eb)*(z - ds)/(zh - ds);
     
-    ew *= p->S147;
+    ew *= wmf;
     
     return sqrt(e0*e0 + ew*ew);
 }
