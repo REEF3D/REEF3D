@@ -239,11 +239,23 @@ static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double 
     return 0.0;
     
     int kb = MAX(0,MIN(p->knoz-1, p->posc_k(zbed)));
+
+    // the wall of the fluid at the bed: the face under its first fluid cell (topo >= 0 at the centre), as the
+    // k-omega wall law and column_tau with wall 1; the bed level set inside a cell does not move it
+    int kf = kb;
+
+    while(kf>0 && a->topo(i,j,kf-1)>=0.0)
+    --kf;
+
+    while(kf+1<p->knoz && a->topo(i,j,kf)<0.0)
+    ++kf;
+
+    const double zw = p->ZN[kf+increment::marge];
     int k0 = -1;
     
-    // first fluid cell centre above the bed level
-    for(int k=kb;k<p->knoz;++k)
-    if(a->topo(i,j,k)>0.0 && a->phi(i,j,k)>=0.0 && !(p->solidread>0 && a->solid(i,j,k)<0.0))
+    // first fluid cell above that wall
+    for(int k=kf;k<p->knoz;++k)
+    if(a->topo(i,j,k)>=0.0 && a->phi(i,j,k)>=0.0 && !(p->solidread>0 && a->solid(i,j,k)<0.0))
     {
     k0=k;
     break;
@@ -252,7 +264,7 @@ static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double 
     if(k0<0)
     return 0.0;
     
-    double zref = zbed + zk;
+    double zref = zw + zk;
     
     // top of the fluid column: solid body or free surface, at most half way
     for(int kk=k0+1; kk<p->knoz; ++kk)
@@ -267,7 +279,7 @@ static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double 
         
         if(ztop<1.0e19)
         {
-        zref = MIN(zref, zbed + 0.5*(ztop - zbed));
+        zref = MIN(zref, zw + 0.5*(ztop - zw));
         break;
         }
     }
@@ -533,7 +545,8 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
     }
     
     // S 16 10: the bed shear stress of the CPM bedload layer (bedshear::column_tau): log law at the first cell
-    // centre at least half a cell above the bed level, or S 63 cells above it, and max(log law, 0.3 rho k) with
+    // centre at least half a cell above the bed level, or S 63 cells above it, the distance measured from the wall
+    // of the fluid at the bed (wall 1, as the CPM bedload layer with Q 79 1), and max(log law, 0.3 rho k) with
     // k of the first fluid cell (validation 16: in separated flow the log law gives a fraction of the skin friction);
     // S 16 11: the same with two velocity scales, sqrt(log law * 0.3 rho k), zero where the flow reattaches
     if(p->S16==10 || p->S16==11)
@@ -541,10 +554,10 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
         double tx=0.0, ty=0.0, hc=0.0;
         bool rest=false;
         
-        // S 99 z_k > 0: the k term with k at z_k above the bed level, the log law as before
+        // S 99 z_k > 0: the k term with k at z_k above the wall of the fluid at the bed, the log law as before
         if(p->S99>0.0)
         {
-            bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,0,density,tx,ty,hc,rest);
+            bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,0,density,tx,ty,hc,rest,1);
             
             double tau_log = sqrt(tx*tx + ty*ty);
             double kz = rest ? 0.0 : kin_height(p,a,pturb,i,j,s->bedzh(i,j),p->S99);
@@ -558,7 +571,7 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
         
         if(p->S99<=0.0)
         {
-        bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty,hc,rest);
+        bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty,hc,rest,1);
         
         tau_eff = sqrt(tx*tx + ty*ty);
         }
