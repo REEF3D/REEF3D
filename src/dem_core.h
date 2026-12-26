@@ -170,6 +170,12 @@ private:
     double gdx = 1.0;
     int gn[3] = {0,0,0};
     vector<float> sdfval;
+
+    // STL: the largest distance of the winding number from a whole number at the grid points, and where
+    // (body frame); values other than 0 and 1; centroid in the file
+    double winderr = 0.0;
+    bool windover = false;
+    dem_vec windpos = dem_vec::Zero(), com_file = dem_vec::Zero();
 };
 
 // per-particle data of the flow coupling (owned by the adapter, travels with the particle)
