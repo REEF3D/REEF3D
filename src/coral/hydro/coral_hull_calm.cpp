@@ -63,21 +63,47 @@ hull_calm::result hull_calm::loads(const model &m, double t) const
     q.u = c*V.x() + s*V.y();
     q.v = -s*V.x() + c*V.y();
     q.r = b.omega_global().z();
+    // the orbital motion of the waves across the hull at the sections, below the still water level
+    const int n = 20;
+    double vw[n] = {}, vs = 0.0;
+    if(set_.water)
+    {
+        const bool line = set_.x1 > set_.x0;
+        const Vec3 P = b.point(s_);
+        const double z = -0.5*std::max(set_.draught, set_.side_T);
+        const auto at = [&](double x, double &uw, double &w)
+        {
+            const Vec3 W = set_.water(Vec3(P.x() + c*x, P.y() + s*x, z), t);
+            uw = c*W.x() + s*W.y();
+            w = -s*W.x() + c*W.y();
+        };
+        double um = 0.0, vm = 0.0, uw;
+        for(int i=0; i<(line ? n : 1); ++i)
+        {
+            at(line ? set_.x0 + (i + 0.5)*(set_.x1 - set_.x0)/n : 0.0, uw, vw[i]);
+            um += uw; vm += vw[i];
+        }
+        if(line) {um /= n; vm /= n;}
+        if(set_.side_T > 0.0) at(set_.side_x, uw, vs);
+        q.u -= um;
+        q.v -= vm;
+        for(double &w : vw) w -= vm;     // from the mean, as q.v is relative to it
+        vs -= vm;
+    }
     q.X = -resistance(q.u);
     q.Y = q.N = 0.0;
     if(set_.Cd > 0.0 && set_.x1 > set_.x0)
     {
-        const int n = 20;
         const double dx = (set_.x1 - set_.x0)/n, K = 0.5*set_.rho*set_.Cd*set_.draught*dx;
         for(int i=0; i<n; ++i)
         {
-            const double x = set_.x0 + (i + 0.5)*dx, vx = q.v + q.r*x, dY = -K*std::fabs(vx)*vx;
+            const double x = set_.x0 + (i + 0.5)*dx, vx = q.v + q.r*x - vw[i], dY = -K*std::fabs(vx)*vx;
             q.Y += dY;
             q.N += x*dY;
         }
     }
     q.N -= set_.dm*q.u*q.v;
-    q.Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(q.u)*(q.v + q.r*set_.side_x);
+    q.Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(q.u)*(q.v + q.r*set_.side_x - vs);
     q.Y += q.Ys;
     q.N += set_.side_x*q.Ys;
     return q;

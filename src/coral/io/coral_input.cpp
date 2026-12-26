@@ -4192,6 +4192,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 s.rho_air = rho_air;
             }
+            if(waves && !fluid_kin)
+            {
+                std::shared_ptr<const wave_kinematics> w = waves;
+                s.water = [w](const Vec3 &p, double t) -> Vec3
+                {
+                    Vec3 u, du;
+                    double q;
+                    w->kinematics(p, t, u, du, q);
+                    return u;
+                };
+            }
             const int iu = it.find("current");
             if(iu >= 0) s.current = Vec3(it.num(iu+1), it.num(iu+2), 0.0);
             if(it.has("current_file"))

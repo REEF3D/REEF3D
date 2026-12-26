@@ -32,6 +32,9 @@ Architect: Hans Bihs
 //               hulls whose sails need more side force than keel and rudder give (square riggers, wind-assisted ships)
 //   Munk        N = -dm u v,  dm = A22 - A11: the destabilising yaw moment of a slender body at an angle of leeway;
 //               leave it out where a resolved fluid or a database at speed has it
+//   in waves    u and v(x) are relative to the orbital motion of the undisturbed waves at half the draught, u its mean over the
+//               hull: long waves carry the hull with them, and against still water she would pay for that motion in the steep
+//               resistance curve, the cross-flow drag and Munk's moment. Short waves average out over her length
 //   wind drag   of the hull, the superstructure, masts and rigging: 1/2 rho_a |W| (CdAx W_x, CdAy W_y) at a point fixed to
 //               the body, W the horizontal wind relative to it, CdAx and CdAy the drag areas ahead and abeam
 
@@ -59,6 +62,7 @@ namespace coral
         double rho_air = 1.225;
         double rho = 1025.0;
         Vec3 current = Vec3::Zero();
+        std::function<Vec3(const Vec3&, double)> water;          // orbital velocity of the waves at a point and time
         std::vector<double> ct;                  // the current in time (mean over the draught), linear, constant beyond the ends
         std::vector<Vec3> cu;
     };

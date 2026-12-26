@@ -764,7 +764,8 @@ Architect: Hans Bihs
 //   hull_calm <name> body <b> [point <x y z>] [resistance <U R table>] [crossflow <Cd> <draught> <x0> <x1>]
 //        [munk <A22 - A11> | side <draught> <x>] [windage <CdA ahead> <CdA abeam> <x y z>]
 //        [current <Ux Uy> | current_file <file>]     (file: rows t Ux Uy, the mean over the draught)
-//        (the calm-water loads of a hull that travels, coral/hydro/coral_hull_calm.h: resistance at the point (default the
+//        (the calm-water loads of a hull that travels, coral/hydro/coral_hull_calm.h; with waves relative to their orbital
+//        motion: resistance at the point (default the
 //        cog) along the body's heading, cross-flow drag of the hull between x0 and x1 from the point, the Munk moment; side:
 //        the side force of the hull at an angle of leeway as a slender wing, 1/2 rho pi T^2 u v at x from the point (ahead of
 //        midships, an estimate is 0.15 of the length), instead of munk; windage: the wind's drag on hull, superstructure and rigging,
