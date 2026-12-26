@@ -78,6 +78,8 @@ void pic_gfm_matrix(lexer*, fdm*);
 // theta of the ghost fluid method: the distance from the cell centre in the water (level set fin)
 // to the surface, in the spacing to the centre in the air (fout), at least PIC_GFM_THETA
 double pic_gfm_theta(double fin, double fout);
+// the same with the limit of the single phase of the run (F 81 1: 1e-3, pic_gfm_water)
+double pic_gfm_theta(lexer*, double fin, double fout);
 
 // the composite projection of the mesh refinement (cfd_amr, F 41 1): the faces at the patch edges
 // are assembled by the composite operator, with the ghost fluid method across them there.

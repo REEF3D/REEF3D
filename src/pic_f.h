@@ -27,6 +27,8 @@ Architect: Hans Bihs
 #include"increment.h"
 #include<cstdint>
 #include<fstream>
+#include<functional>
+#include<utility>
 #include<vector>
 
 // one particle; plain doubles, sent between the ranks as they are
@@ -55,8 +57,12 @@ class solver;
 
 class pic_f : public pic, public increment
 {
+    friend class pic_f_amr;   // the particles on all grids of the mesh refinement (pic_f_amr.h)
+
 public:
     pic_f(lexer*, fdm*, ghostcell*, reini*, ioflow*, heat*, concentration*, poisson*, solver*);
+    // a patch of the mesh refinement (G 1): the domain and the settings of level 0 (pic_f_amr.cpp)
+    pic_f(lexer*, pic_f*, reini*, ioflow*);
     virtual ~pic_f();
 
     void ini(lexer*, fdm*, ghostcell*) override;
@@ -80,6 +86,7 @@ private:
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);
     bool domain(lexer*, double&, double&, double&);
+    void stage_move(lexer*, fdm*, int);
     void slide(lexer*, fdm*, pic_data&, double, double, double);
     void push_out(lexer*, fdm*, pic_data&);
 
@@ -103,6 +110,10 @@ private:
     // the free surface from the particles (pic_f_phi.cpp; F 81 1, 2)
     void phi_ini(lexer*, fdm*, ghostcell*);
     void phi_build(lexer*, fdm*, ghostcell*, bool stage=false);
+    void phi_band(lexer*, fdm*, ghostcell*);            // phi in the band of the surface from the water fraction
+    void phi_rest(lexer*, fdm*, ghostcell*, bool);      // the signed distance, the relaxation, density and viscosity
+    void phi_water(lexer*, fdm*);                       // F 81 1: density and viscosity of the water everywhere
+    std::vector<char> sband;                            // the cells of the band (phi_band)
     void redistance(lexer*, fdm*, const std::vector<char>&);
     void support(lexer*, fdm*);
     void fraction_table(lexer*);
@@ -116,19 +127,38 @@ private:
     void column_momentum(lexer*, fdm*, ghostcell*);
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
+    void ext_known(lexer*, fdm*, field&, field&, int, bool, bool);   // the parts of extend
+    void ext_layer(lexer*, field&, int, int, bool);
+    void ext_carried(lexer*, fdm*, field&, int, bool);
+    void ext_rest(lexer*, field&, int);
+    field& marks(int);          // of component c: the marks, the velocity of the water extended (uw, vw, ww), that of the start of the step
+    field& ext(int);
+    field& old(int);
+    void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);
+    void p2g(lexer*, fdm*, int, const std::vector<double>&);         // the parts of step_begin
+    void excess_begin(lexer*, fdm*, int);
+    void swap_xn();
+    void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,bool)>&);
 
     // the redistribution of the particles (pic_f_redistribute.cpp; F 78, F 79)
     void redistribute(lexer*, fdm*, ghostcell*);
+    void redist_begin(lexer*, fdm*);                    // its parts
+    void redist_iter(lexer*, fdm*, const std::vector<double>&);
+    void redist_end(lexer*);
+    std::vector<char> rmobile;
+    std::vector<double> rx0;
 
     // the volume of the water: the density of the particles 1 in the water (pic_f_volume.cpp)
     void volume_support(lexer*, fdm*);
     void volume_density(lexer*, fdm*, ghostcell*, std::vector<double>&);
     void volume_correct(lexer*, fdm*, ghostcell*);
+    void volume_source(lexer*, fdm*, const std::vector<double>&);    // its parts
+    void volume_move(lexer*, fdm*);
     std::vector<double> vnorm;            // per cell: the water of the seeding around its centre (weights x volume)
     static constexpr double VRATE = 0.5;  // largest density error taken out in a step
 
@@ -154,6 +184,12 @@ private:
     double print_interval(lexer*) const;
 
     std::vector<pic_data> P;
+
+    // the mesh refinement (pic_f_amr.cpp): the particles of the other grids around this one, in place of the
+    // halo; a patch: the faces around it are known where the coarser level has them (ext_known)
+    bool amr = false;
+    bool patch = false;
+    std::vector<double> gh;
 
     double xloc_s,xloc_e,yloc_s,yloc_e,zloc_s,zloc_e;   // the subdomain
     double xglo_s,xglo_e,yglo_s,yglo_e,zglo_s,zglo_e;   // the domain

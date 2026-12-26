@@ -201,6 +201,17 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     print(p,pgc);
 }
 
+// the positions at the start of the step and those now
+void pic_f::swap_xn()
+{
+    for(auto &q : P)
+    {
+    std::swap(q.x,q.xn[0]);
+    std::swap(q.y,q.xn[1]);
+    std::swap(q.z,q.xn[2]);
+    }
+}
+
 void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 {
 
@@ -216,21 +227,9 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     // that was at the faces then (no convection on the grid)
     if(flipmode && staged)
     {
-        for(auto &q : P)
-        {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
-        }
-
+        swap_xn();
         g2p(p,a);
-
-        for(auto &q : P)
-        {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
-        }
+        swap_xn();
     }
     else
     if(flipmode)

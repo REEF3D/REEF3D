@@ -27,6 +27,7 @@ class lexer;
 class fdm;
 class ghostcell;
 class field;
+class cfd_amr;
 
 // Particle-in-cell free surface flow for CFD (F 81; PICIN: Kelly et al. 2015, Chen et al. 2018)
 // F 81 1: single-phase (water particles, p = 0 at the free surface)
@@ -78,6 +79,9 @@ public:
     // air take the velocity of the water extended into them (momentum_rk::amr_project_after)
     virtual bool singlephase() const { return false; }
     virtual void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&) {}
+
+    // the mesh refinement (G 1), after its patches are made: the particles onto them (pic_f_amr.h)
+    virtual void refinement(lexer*, fdm*, ghostcell*, cfd_amr*) {}
 
     // F 81 1 with F 41 2: the pressures of the closed air pockets, before step_begin (pic_f_pocket.cpp)
     virtual void pockets(lexer*, fdm*, ghostcell*) {}

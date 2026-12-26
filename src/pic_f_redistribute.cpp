@@ -48,6 +48,49 @@ Architect: Hans Bihs
 void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 {
     const int iters = 4;
+    std::vector<double> H;
+
+    redist_begin(p,a);
+
+    for(int it=0; it<iters; ++it)
+    {
+        halo(p,pgc,H);
+        redist_iter(p,a,H);
+    }
+
+    redist_end(p);
+
+    xchange(p,pgc);
+}
+
+// the particles that may move, and the positions before
+void pic_f::redist_begin(lexer *p, fdm *a)
+{
+    const bool d3 = p->j_dir==1;
+
+    // the particles that may move: deeper than a cell under the surface
+    const size_t np = P.size();
+    rmobile.assign(np,0);
+    rx0.resize(3*np);
+
+    for(size_t m=0; m<np; ++m)
+    {
+        const pic_data &q = P[m];
+        const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+        const int cj = d3 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+        const double h = crad[lid(p,ci,cj,ck)]/2.0;
+
+        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s;
+        rx0[3*m] = q.x;
+        rx0[3*m+1] = q.y;
+        rx0[3*m+2] = q.z;
+    }
+}
+
+// one iteration, H: the particles around this grid (pic_f::halo)
+void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
+{
     const double beta = p->F79;
     const double kre = 2.0;
     const bool d3 = p->j_dir==1;
@@ -66,202 +109,188 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
         return (ci*ny + cj)*nz + ck;
     };
 
-    // the particles that may move: deeper than a cell under the surface
     const size_t np = P.size();
-    std::vector<char> mobile(np,0);
-    std::vector<double> x0(3*np);
+    std::vector<double> Q, QV, dx(3*np);
+    std::vector<int> head, next;
+
+    // the neighbours: own, halo and the mirror images across the walls of the domain
+    Q.clear();
+    QV.clear();
+
+    // (the mesh refinement: with their volumes, there are particles of two sizes at a patch edge)
+    auto add = [&](double x, double y, double z, double vol)
+    {
+        Q.push_back(x);
+        Q.push_back(y);
+        Q.push_back(z);
+        if(amr)
+        QV.push_back(vol);
+    };
+
+    // self: the particle itself is in the list already, only its images are added
+    auto images = [&](double x, double y, double z, double vol, bool self)
+    {
+        const double bx = 3.0*p->DXM, by = 3.0*p->DXM, bz = 3.0*p->DXM;
+        double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
+        int mx=1, my=1, mz=1;
+
+        if(x-xglo_s<bx)
+        xs[mx++] = 2.0*xglo_s - x;
+        else if(xglo_e-x<bx)
+        xs[mx++] = 2.0*xglo_e - x;
+
+        if(d3)
+        {
+        if(y-yglo_s<by)
+        ys[my++] = 2.0*yglo_s - y;
+        else if(yglo_e-y<by)
+        ys[my++] = 2.0*yglo_e - y;
+        }
+
+        if(z-zglo_s<bz)
+        zs[mz++] = 2.0*zglo_s - z;
+        else if(zglo_e-z<bz)
+        zs[mz++] = 2.0*zglo_e - z;
+
+        for(int a1=0; a1<mx; ++a1)
+        for(int a2=0; a2<my; ++a2)
+        for(int a3=0; a3<mz; ++a3)
+        if(!self || a1+a2+a3>0)
+        add(xs[a1],ys[a2],zs[a3],vol);
+    };
+
+    // the own particles first: Q[3 m] is particle m
+    for(const auto &q : P)
+    add(q.x,q.y,q.z,q.vol);
+
+    for(const auto &q : P)
+    images(q.x,q.y,q.z,q.vol,true);
+
+    for(size_t m=0; m+NH<=H.size(); m+=NH)
+    images(H[m],H[m+1],H[m+2],H[m+3],false);
+
+    const int nq = int(Q.size()/3);
+    head.assign(size_t(nx)*ny*nz,-1);
+    next.assign(nq,-1);
+
+    for(int n=0; n<nq; ++n)
+    {
+        const int b = bin(Q[3*n],Q[3*n+1],Q[3*n+2]);
+        next[n] = head[b];
+        head[b] = n;
+    }
 
     for(size_t m=0; m<np; ++m)
     {
+        dx[3*m] = dx[3*m+1] = dx[3*m+2] = 0.0;
+
+        if(!rmobile[m])
+        continue;
+
         const pic_data &q = P[m];
-        const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
-        const int cj = d3 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
-        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
-        const double h = crad[lid(p,ci,cj,ck)]/2.0;
+        const int ci = cell(p->XN,p->knox,q.x);
+        const int cj = d3 ? cell(p->YN,p->knoy,q.y) : 0;
+        const int ck = cell(p->ZN,p->knoz,q.z);
+        const int cic = std::min(std::max(ci,0),p->knox-1);
+        const int cjc = std::min(std::max(cj,0),p->knoy-1);
+        const int ckc = std::min(std::max(ck,0),p->knoz-1);
+        const double s = crad[lid(p,cic,cjc,ckc)]/2.0/double(npd);
+        const double re = kre*s;
+        const double vs = amr ? cellvolume(p,cic,cjc,ckc)/double(npc) : 1.0;
+        const double re2 = re*re;
+        double f[3] = {0.0,0.0,0.0};
 
-        mobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s;
-        x0[3*m] = q.x;
-        x0[3*m+1] = q.y;
-        x0[3*m+2] = q.z;
+        for(int bi=std::max(ci-ns,-fm); bi<=std::min(ci+ns,p->knox+fm-1); ++bi)
+        for(int bj=(d3 ? std::max(cj-ns,-fm) : 0); bj<=(d3 ? std::min(cj+ns,p->knoy+fm-1) : 0); ++bj)
+        for(int bk=std::max(ck-ns,-fm); bk<=std::min(ck+ns,p->knoz+fm-1); ++bk)
+        for(int n=head[((bi+fm)*ny + (d3 ? bj+fm : 0))*nz + bk+fm]; n>=0; n=next[n])
+        {
+            if(n==int(m))
+            continue;
+
+            const double rx = Q[3*n]-q.x;
+            const double ry = d3 ? Q[3*n+1]-q.y : 0.0;
+            const double rz = Q[3*n+2]-q.z;
+            const double r2 = rx*rx + ry*ry + rz*rz;
+
+            if(r2>=re2 || r2<1.0e-24*re2)
+            continue;
+
+            const double r = std::sqrt(r2);
+            const double w = kernel(r2,re2)/r*(amr ? QV[n]/vs : 1.0);
+
+            f[0] += w*rx;
+            f[1] += w*ry;
+            f[2] += w*rz;
+        }
+
+        // the solids (a->solid, a->topo) repel as the walls do: the mirror image of the particle
+        // across the surface. Without it the particles near the 1:35 slope of the breaker were
+        // pushed into the gap the seeding leaves above it and lined the slope, with an empty
+        // band of half a cell above.
+        {
+            double fs, gn[3];
+            if(solid_distance(p,a,q.x,q.y,q.z,fs,gn) && fs>0.0 && 2.0*fs<re)
+            {
+            const double r2 = 4.0*fs*fs;
+            const double w = kernel(r2,re2)/(2.0*fs);
+
+            f[0] -= w*2.0*fs*gn[0];
+            f[1] -= w*2.0*fs*gn[1];
+            f[2] -= w*2.0*fs*gn[2];
+            }
+        }
+
+        double d[3] = {-beta*s*f[0], -beta*s*f[1], -beta*s*f[2]};
+        const double dn = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+        const double dmax = 0.25*s;
+
+        if(dn>dmax)
+        for(int c=0; c<3; ++c)
+        d[c] *= dmax/dn;
+
+        dx[3*m] = d[0];
+        dx[3*m+1] = d3 ? d[1] : 0.0;
+        dx[3*m+2] = d[2];
     }
 
-    std::vector<double> Q, H, dx(3*np);
-    std::vector<int> head, next;
-
-    for(int it=0; it<iters; ++it)
+    // all at once; not into solids, bodies or out of the domain
+    for(size_t m=0; m<np; ++m)
     {
-        halo(p,pgc,H);
+        if(dx[3*m]==0.0 && dx[3*m+1]==0.0 && dx[3*m+2]==0.0)
+        continue;
 
-        // the neighbours: own, halo and the mirror images across the walls of the domain
-        Q.clear();
+        pic_data &q = P[m];
+        const double x = q.x + dx[3*m], y = q.y + dx[3*m+1], z = q.z + dx[3*m+2];
 
-        auto add = [&](double x, double y, double z)
-        {
-            Q.push_back(x);
-            Q.push_back(y);
-            Q.push_back(z);
-        };
+        if(x<=xglo_s || x>=xglo_e || z<=zglo_s || z>=zglo_e || (d3 && (y<=yglo_s || y>=yglo_e)))
+        continue;
 
-        // self: the particle itself is in the list already, only its images are added
-        auto images = [&](double x, double y, double z, bool self)
-        {
-            const double bx = 3.0*p->DXM, by = 3.0*p->DXM, bz = 3.0*p->DXM;
-            double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
-            int mx=1, my=1, mz=1;
+        if(blocked(p,a,x,y,z))
+        continue;
 
-            if(x-xglo_s<bx)
-            xs[mx++] = 2.0*xglo_s - x;
-            else if(xglo_e-x<bx)
-            xs[mx++] = 2.0*xglo_e - x;
-
-            if(d3)
-            {
-            if(y-yglo_s<by)
-            ys[my++] = 2.0*yglo_s - y;
-            else if(yglo_e-y<by)
-            ys[my++] = 2.0*yglo_e - y;
-            }
-
-            if(z-zglo_s<bz)
-            zs[mz++] = 2.0*zglo_s - z;
-            else if(zglo_e-z<bz)
-            zs[mz++] = 2.0*zglo_e - z;
-
-            for(int a1=0; a1<mx; ++a1)
-            for(int a2=0; a2<my; ++a2)
-            for(int a3=0; a3<mz; ++a3)
-            if(!self || a1+a2+a3>0)
-            add(xs[a1],ys[a2],zs[a3]);
-        };
-
-        // the own particles first: Q[3 m] is particle m
-        for(const auto &q : P)
-        add(q.x,q.y,q.z);
-
-        for(const auto &q : P)
-        images(q.x,q.y,q.z,true);
-
-        for(size_t m=0; m+NH<=H.size(); m+=NH)
-        images(H[m],H[m+1],H[m+2],false);
-
-        const int nq = int(Q.size()/3);
-        head.assign(size_t(nx)*ny*nz,-1);
-        next.assign(nq,-1);
-
-        for(int n=0; n<nq; ++n)
-        {
-            const int b = bin(Q[3*n],Q[3*n+1],Q[3*n+2]);
-            next[n] = head[b];
-            head[b] = n;
-        }
-
-        for(size_t m=0; m<np; ++m)
-        {
-            dx[3*m] = dx[3*m+1] = dx[3*m+2] = 0.0;
-
-            if(!mobile[m])
-            continue;
-
-            const pic_data &q = P[m];
-            const int ci = cell(p->XN,p->knox,q.x);
-            const int cj = d3 ? cell(p->YN,p->knoy,q.y) : 0;
-            const int ck = cell(p->ZN,p->knoz,q.z);
-            const int cic = std::min(std::max(ci,0),p->knox-1);
-            const int cjc = std::min(std::max(cj,0),p->knoy-1);
-            const int ckc = std::min(std::max(ck,0),p->knoz-1);
-            const double s = crad[lid(p,cic,cjc,ckc)]/2.0/double(npd);
-            const double re = kre*s;
-            const double re2 = re*re;
-            double f[3] = {0.0,0.0,0.0};
-
-            for(int bi=std::max(ci-ns,-fm); bi<=std::min(ci+ns,p->knox+fm-1); ++bi)
-            for(int bj=(d3 ? std::max(cj-ns,-fm) : 0); bj<=(d3 ? std::min(cj+ns,p->knoy+fm-1) : 0); ++bj)
-            for(int bk=std::max(ck-ns,-fm); bk<=std::min(ck+ns,p->knoz+fm-1); ++bk)
-            for(int n=head[((bi+fm)*ny + (d3 ? bj+fm : 0))*nz + bk+fm]; n>=0; n=next[n])
-            {
-                if(n==int(m))
-                continue;
-
-                const double rx = Q[3*n]-q.x;
-                const double ry = d3 ? Q[3*n+1]-q.y : 0.0;
-                const double rz = Q[3*n+2]-q.z;
-                const double r2 = rx*rx + ry*ry + rz*rz;
-
-                if(r2>=re2 || r2<1.0e-24*re2)
-                continue;
-
-                const double r = std::sqrt(r2);
-                const double w = kernel(r2,re2)/r;
-
-                f[0] += w*rx;
-                f[1] += w*ry;
-                f[2] += w*rz;
-            }
-
-            // the solids (a->solid, a->topo) repel as the walls do: the mirror image of the particle
-            // across the surface. Without it the particles near the 1:35 slope of the breaker were
-            // pushed into the gap the seeding leaves above it and lined the slope, with an empty
-            // band of half a cell above.
-            {
-                double fs, gn[3];
-                if(solid_distance(p,a,q.x,q.y,q.z,fs,gn) && fs>0.0 && 2.0*fs<re)
-                {
-                const double r2 = 4.0*fs*fs;
-                const double w = kernel(r2,re2)/(2.0*fs);
-
-                f[0] -= w*2.0*fs*gn[0];
-                f[1] -= w*2.0*fs*gn[1];
-                f[2] -= w*2.0*fs*gn[2];
-                }
-            }
-
-            double d[3] = {-beta*s*f[0], -beta*s*f[1], -beta*s*f[2]};
-            const double dn = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
-            const double dmax = 0.25*s;
-
-            if(dn>dmax)
-            for(int c=0; c<3; ++c)
-            d[c] *= dmax/dn;
-
-            dx[3*m] = d[0];
-            dx[3*m+1] = d3 ? d[1] : 0.0;
-            dx[3*m+2] = d[2];
-        }
-
-        // all at once; not into solids, bodies or out of the domain
-        for(size_t m=0; m<np; ++m)
-        {
-            if(dx[3*m]==0.0 && dx[3*m+1]==0.0 && dx[3*m+2]==0.0)
-            continue;
-
-            pic_data &q = P[m];
-            const double x = q.x + dx[3*m], y = q.y + dx[3*m+1], z = q.z + dx[3*m+2];
-
-            if(x<=xglo_s || x>=xglo_e || z<=zglo_s || z>=zglo_e || (d3 && (y<=yglo_s || y>=yglo_e)))
-            continue;
-
-            if(blocked(p,a,x,y,z))
-            continue;
-
-            q.x = x;
-            q.y = y;
-            q.z = z;
-        }
+        q.x = x;
+        q.y = y;
+        q.z = z;
     }
+}
+
+void pic_f::redist_end(lexer *p)
+{
+    const bool d3 = p->j_dir==1;
+    const size_t np = P.size();
 
     // F 81 1, 2: the change of the water velocity between the old and the new position
     for(size_t m=0; m<np; ++m)
     {
         pic_data &q = P[m];
 
-        if(!flipmode || (q.x==x0[3*m] && q.y==x0[3*m+1] && q.z==x0[3*m+2]))
+        if(!flipmode || (q.x==rx0[3*m] && q.y==rx0[3*m+1] && q.z==rx0[3*m+2]))
         continue;
 
-        q.u += ipol(p,*uw,1,q.x,q.y,q.z) - ipol(p,*uw,1,x0[3*m],x0[3*m+1],x0[3*m+2]);
+        q.u += ipol(p,*uw,1,q.x,q.y,q.z) - ipol(p,*uw,1,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
         if(d3)
-        q.v += ipol(p,*vw,2,q.x,q.y,q.z) - ipol(p,*vw,2,x0[3*m],x0[3*m+1],x0[3*m+2]);
-        q.w += ipol(p,*ww,3,q.x,q.y,q.z) - ipol(p,*ww,3,x0[3*m],x0[3*m+1],x0[3*m+2]);
+        q.v += ipol(p,*vw,2,q.x,q.y,q.z) - ipol(p,*vw,2,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
+        q.w += ipol(p,*ww,3,q.x,q.y,q.z) - ipol(p,*ww,3,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
     }
-
-    xchange(p,pgc);
 }

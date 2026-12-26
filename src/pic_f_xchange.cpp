@@ -126,6 +126,13 @@ void pic_f::xchange(lexer *p, ghostcell *pgc)
 // too. H: x y z and the volume of each, with vel also u v w and the gradients of APIC.
 void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
 {
+    // the mesh refinement: collected from all grids before (pic_f_amr::ghosts)
+    if(amr)
+    {
+    H = gh;
+    return;
+    }
+
     const int band = 3;
     const int st = vel ? NH+12 : NH;
     H.clear();

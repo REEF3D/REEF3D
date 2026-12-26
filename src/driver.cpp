@@ -38,6 +38,7 @@ Author: Hans Bihs
 #include"seastate_f.h"
 #include"met_provider.h"
 #include"cfd_amr.h"
+#include"pic.h"
 #include"reefcouple.h"
 #include"seastate_remote.h"
 #include"coral/reef3d/coral_reef3d.h"
@@ -334,6 +335,7 @@ void driver::cfd_driver()
         pcfdamr = new cfd_amr(p,a,pgc,pmom,ppress,ppois,pflow,pvrans,pfsi,pini,pturb,p6dof);
         pcfdamr->scalar_objects(pheat,pconc);
         pcfdamr->ini(p,a,pgc);
+        ppic->refinement(p,a,pgc,pcfdamr);
         pprint->amr_probes(pcfdamr);
     }
 

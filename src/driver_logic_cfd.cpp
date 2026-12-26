@@ -43,6 +43,7 @@ Author: Hans Bihs
 #include"vrans_header.h"
 #include"waves_header.h"
 #include"pic_f.h"
+#include"pic_f_amr.h"
 #include"pic_void.h"
 #include"pic_gfm.h"
 
@@ -764,7 +765,12 @@ void driver::logic_cfd()
     const bool picfsf = (p->F81==1 || p->F81==2);
     removed_option(p,pgc,p->F81!=0 && p->F81!=1 && p->F81!=2 && p->F81!=10,"F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
     removed_option(p,pgc,p->F81>0 && (p->F30<=0 || p->F80>0),"F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
-    removed_option(p,pgc,p->F81>0 && p->G1>0,"F 81: PIC is not available with the mesh refinement (G 1) yet.");
+
+    // with the mesh refinement (pic_f_amr.h)
+    if(p->F81>0 && p->G1>0)
+    if(const char *w = pic_f_amr::why(p))
+    removed_option(p,pgc,true,(std::string("F 81: PIC with the mesh refinement (G 1) needs ")+w+".").c_str());
+
     removed_option(p,pgc,p->F81>0 && p->F83<1,"F 83: PIC needs at least 1 particle per cell and direction.");
     removed_option(p,pgc,picfsf && p->B90>0 && ((p->B98!=0 && p->B98!=2) || (p->B99!=0 && p->B99!=1 && p->B99!=2)),"F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
     removed_option(p,pgc,p->F81==1 && p->F75!=0 && p->F75!=1,"F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
@@ -789,8 +795,9 @@ void driver::logic_cfd()
     p->F66 = on ? 0.05 : 0.0;
     if(p->F67<0)
     p->F67 = on ? 2 : 0;
+    // (G 18 with the single phase of PIC, F 81 1, as well)
     if(p->G18<0)
-    p->G18 = on ? 1 : 0;
+    p->G18 = (on || p->F81==1) ? 1 : 0;
     if(p->G19<0)
     p->G19 = on ? 1 : 0;
     // the level set in a narrow band (below), not with the mesh refinement: at the patch edges the surface
@@ -849,7 +856,14 @@ void driver::logic_cfd()
     }
 
     if(p->F81>0)
-    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
+    {
+    pic_f *ppart = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
+
+    if(p->G1>0)
+    ppic = new pic_f_amr(ppart,preini,pflow);
+    else
+    ppic = ppart;
+    }
     else
     ppic = new pic_void();
     momentum_rk::ppic = ppic;
@@ -954,7 +968,7 @@ void driver::logic_cfd()
     p->G17 = 1;
     p->G9 = 1;
     p->G29 = 1;
-    if(p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc))
+    if(p->F30<=0 || p->F80>0 || p->F41>0 || p->F81>0 || !cfd_amr::scope(p,pgc))
     p->G9 = p->G29 = 0;
     if(p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || p->G7!=0)
     p->G29 = 0;

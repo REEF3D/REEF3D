@@ -1169,6 +1169,7 @@
         <File Name="pic.h"/>
         <File Name="pic_void.h"/>
         <File Name="pic_f.h"/>
+        <File Name="pic_f_amr.h"/>
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
         <File Name="cfd_pocket.h"/>
@@ -3096,6 +3097,8 @@
         <File Name="pic_f_relax.cpp"/>
         <File Name="pic_f_inflow.cpp"/>
         <File Name="pic_f_volume.cpp"/>
+        <File Name="pic_f_amr.cpp"/>
+        <File Name="pic_f_amr_particles.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="CPM">
         <VirtualDirectory Name="Bedload">

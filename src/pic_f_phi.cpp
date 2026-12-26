@@ -326,6 +326,14 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 {
     const double starttime = pgc->timer();
 
+    phi_band(p,a,pgc);
+    phi_rest(p,a,pgc,stage);
+
+    phitime += pgc->timer() - starttime;
+}
+
+void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
+{
     // floating bodies (X 10): the fluid around them changes
     if(p->X10>0 && p->count>0)
     support(p,a);
@@ -451,7 +459,8 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     images(H[m],H[m+1],H[m+2],H[m+3]);
 
     // the new level set: near the surface from the water fraction, the old one extended elsewhere
-    std::vector<char> inband(n,0);
+    std::vector<char> &inband = sband;
+    inband.assign(n,0);
 
     for(int ci=0; ci<p->knox; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
@@ -486,11 +495,14 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         inband[l] = 1;
         }
     }
+}
 
+void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
+{
     pgc->start4(p,a->phi,gcval_phi);
 
     // the signed distance in the band from the zero of h d(c) (pic_f_redist.cpp)
-    redistance(p,a,inband);
+    redistance(p,a,sband);
     pgc->start4(p,a->phi,gcval_phi);
 
     // the relaxation zones of the waves (B 98 2, B 99 1, 2): phi relaxed towards that of the waves,
@@ -534,15 +546,16 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     // F 81 1, single phase: those of the water everywhere (the air is not in the momentum; the
     // pressure is 0 at the surface, pic_gfm.cpp)
     if(single)
+    phi_water(p,a);
+}
+
+void pic_f::phi_water(lexer *p, fdm *a)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+
+    for(int n=0; n<size; ++n)
     {
-        const int size = p->imax*p->jmax*p->kmax;
-
-        for(int n=0; n<size; ++n)
-        {
-        a->ro.V[n] = p->W1;
-        a->visc.V[n] = p->W2;
-        }
+    a->ro.V[n] = p->W1;
+    a->visc.V[n] = p->W2;
     }
-
-    phitime += pgc->timer() - starttime;
 }

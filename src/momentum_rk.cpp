@@ -192,6 +192,14 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     ls_gamma[0]=8.0/15.0;   ls_gamma[1]=5.0/12.0;    ls_gamma[2]=3.0/4.0;
     ls_zeta[0] =0.0;        ls_zeta[1] =-17.0/60.0;  ls_zeta[2] =-5.0/12.0;
 
+    // PIC with the mesh refinement (pic_f_amr): phi comes from the particles in the stages, the level set
+    // of the stages the refinement asks for (amr_phi_in, amr_phi_out) is a->phi
+    if(!levelset && p->F81==1 && p->G1>0)
+    {
+    ls = frk1 = frk2 = &a->phi;
+    phiown = false;
+    }
+
     // level set inside the stages
     if(levelset)
     {
@@ -321,9 +329,12 @@ momentum_rk::~momentum_rk()
     ckpt_registry::remove(ckid_imex);
     if(keepold)
     ckpt_registry::remove(ckid_phiold);
+    if(phiown)
+    {
     delete ls;
     delete frk1;
     delete frk2;
+    }
     delete lsrk;
     delete ur;
     delete vr;

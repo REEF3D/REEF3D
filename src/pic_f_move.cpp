@@ -113,6 +113,23 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
     extend(p,a,pgc,W,*ww,2,3,single);
     wall_velocity(p,a,pgc);
 
+    stage_move(p,a,s);
+
+    xchange(p,pgc);
+
+    if(s<3)
+    phi_build(p,a,pgc,true);
+
+    if(s==3)
+    {
+    lost = (long long)pgc->globalsum(double(lost));
+    lost_total += lost;
+    staged = true;
+    }
+}
+
+void pic_f::stage_move(lexer *p, fdm *a, int s)
+{
     const double dt = p->dt;
     const double c0 = s==1 ? 0.0 : (s==2 ? 0.75 : 1.0/3.0);   // weight of xn
 
@@ -176,18 +193,6 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
         }
 
         ++n;
-    }
-
-    xchange(p,pgc);
-
-    if(s<3)
-    phi_build(p,a,pgc,true);
-
-    if(s==3)
-    {
-    lost = (long long)pgc->globalsum(double(lost));
-    lost_total += lost;
-    staged = true;
     }
 }
 

@@ -177,41 +177,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     if(!single)
     pic_gfm_matrix(p,a);
 
-    // within 3 cells of the inflow with particles (B 60) or of an outflow
-    auto open_end = [&](int ci, int cj, int ck)
-    {
-        if(inflowsrc && ci+p->origin_i<3)
-        return true;
-
-        return ci+p->origin_i>=p->gknox-3 && xloc_e==xglo_e
-            && p->flag1[(p->knox-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]==OUTFLOW_FLAG;
-    };
-
-    n=0;
-    LOOP
-    {
-        double s = 0.0;
-
-        const bool open = a->M.n[n]!=0.0 || a->M.s[n]!=0.0 || a->M.w[n]!=0.0 || a->M.e[n]!=0.0
-                       || a->M.t[n]!=0.0 || a->M.b[n]!=0.0;
-
-        if(open && pic_gfm_water(p,a,i,j,k) && !inzone(p,p->XP[IP],p->YP[JP]) && !open_end(i,j,k))
-        {
-        s = r[lid(p,i,j,k)] - 1.0;
-
-        // next to a floating body
-        if(p->X10>0 && a->fb(i,j,k) < p->DXM)
-        s = 0.0;
-
-        if(a->phi(i,j,k) < p->DXM)
-        s = std::max(s,0.0);
-
-        s = std::max(-VRATE,std::min(VRATE,s));
-        }
-
-        a->rhsvec.V[n] = s;
-        ++n;
-    }
+    volume_source(p,a,r);
 
     const double N44 = p->N44;
     const int iter = p->solveriter;
@@ -246,6 +212,54 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     extend(p,a,pgc,*vo,*vo,1,3,true);
     extend(p,a,pgc,*wo,*wo,2,3,true);
 
+    volume_move(p,a);
+
+    xchange(p,pgc);
+}
+
+// the right-hand side, r - 1 in the cells of the water (rhsvec in the order of LOOP), with the matrix in a->M
+void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
+{
+    // within 3 cells of the inflow with particles (B 60) or of an outflow
+    auto open_end = [&](int ci, int cj, int ck)
+    {
+        if(inflowsrc && ci+p->origin_i<3)
+        return true;
+
+        return ci+p->origin_i>=p->gknox-3 && xloc_e==xglo_e
+            && p->flag1[(p->knox-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]==OUTFLOW_FLAG;
+    };
+
+    int n=0;
+    LOOP
+    {
+        double s = 0.0;
+
+        const bool open = a->M.n[n]!=0.0 || a->M.s[n]!=0.0 || a->M.w[n]!=0.0 || a->M.e[n]!=0.0
+                       || a->M.t[n]!=0.0 || a->M.b[n]!=0.0;
+
+        if(open && pic_gfm_water(p,a,i,j,k) && !inzone(p,p->XP[IP],p->YP[JP]) && !open_end(i,j,k))
+        {
+        s = r[lid(p,i,j,k)] - 1.0;
+
+        // next to a floating body
+        if(p->X10>0 && a->fb(i,j,k) < p->DXM)
+        s = 0.0;
+
+        if(a->phi(i,j,k) < p->DXM)
+        s = std::max(s,0.0);
+
+        s = std::max(-VRATE,std::min(VRATE,s));
+        }
+
+        a->rhsvec.V[n] = s;
+        ++n;
+    }
+}
+
+// the particles by the displacement in uo, vo, wo
+void pic_f::volume_move(lexer *p, fdm *a)
+{
     for(auto &t : P)
     {
         if(t.x<xglo_s)
@@ -276,6 +290,4 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
         t.v += ipol(p,*vw,2,x,y,z) - ipol(p,*vw,2,x0,y0,z0);
         t.w += ipol(p,*ww,3,x,y,z) - ipol(p,*ww,3,x0,y0,z0);
     }
-
-    xchange(p,pgc);
 }

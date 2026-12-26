@@ -276,6 +276,7 @@ private:
     int stages;
     bool twoproj;       // N 40 6: one step with two projections (step_twoproj)
     bool levelset;
+    bool phiown = true;         // ls, frk1, frk2 are fields of this object; false: a->phi (PIC with the mesh refinement)
     bool conservative;
     std::vector<double> csave;   // the right-hand side before the convection (PIC, F 81 2)
 

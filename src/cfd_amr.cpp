@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cell_index.h"
 #include"cfd_amr.h"
+#include"pic_f_amr.h"
 #include"cfd_amr_column.h"
 #include"cfd_gravitywave_dt.h"
 #include"reef3d_mpmd.h"
@@ -734,6 +735,9 @@ void free_lexer_cells(lexer *q)
 // boundary lists and slices of the lexer are left)
 void cfd_amr::free_patch(cfd_amr_patch *c)
 {
+    if(pic!=nullptr)
+    pic->drop(c);
+
     delete c->ts;
     for(field4 *f : c->kv)
     delete f;
@@ -2357,7 +2361,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     const double t0 = MPI_Wtime();
 
     // composite volume of the level set at the start of the step (F 46 2, 3)
-    if(p->F46==2 || p->F46==3)
+    // (not with PIC: the particles keep the water)
+    if((p->F46==2 || p->F46==3) && pic==nullptr)
     {
         double V, dV;
         volume(V,dV);
@@ -2416,6 +2421,19 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     {
         lbar();
         double ta = MPI_Wtime();
+
+        // PIC (F 81 1): the particles and their surface to the time of the stage, phi of all grids from them
+        if(pic!=nullptr)
+        {
+            if(s>0)
+            pic->stage(s);
+
+            for(int l=1; l<=maxlev; ++l)
+            fill_stage_in(l,s);
+
+            tm[0] += MPI_Wtime()-ta;
+            return;
+        }
 
         // N 63 2, 3 (the one-step schemes): the SSP-RK stages of the level set on all grids in step,
         // the cells around the patches of every stage from the coarser level at the same stage
@@ -2663,6 +2681,15 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         end_block(s);
     }
 
+    // PIC: the particles to the end of the step; the rest of their step and the regrid follow after it
+    // (pic_f_amr::start)
+    if(pic!=nullptr)
+    {
+        const double ta = MPI_Wtime();
+        pic->stage(3);
+        tm[0] += MPI_Wtime()-ta;
+    }
+
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
 
@@ -2670,6 +2697,7 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
+    if(pic==nullptr)
     volume_correct(p,pgc);
 
     if(turb)
@@ -2681,9 +2709,23 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     }
 
     // adaptive refinement: regrid every G 2 steps
+    if(pic==nullptr)
+    {
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);
     replace_static(p,pgc);
+    }
 
     tm[7] += MPI_Wtime()-t0;
+}
+
+bool cfd_amr::pic_regrid(lexer *p, ghostcell *pgc)
+{
+    if(!(adapt && p->G2>0 && p->count%p->G2==0))
+    return false;
+
+    const long n = nregrid;
+    regrid(p,pgc);
+
+    return nregrid!=n;
 }

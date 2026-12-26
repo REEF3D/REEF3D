@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include"momentum_rk.h"
 #include"pjm_corr.h"
 #include"pic_gfm.h"
+#include"pic_f_amr.h"
 #include"cfd_singlephase.h"
 #include<set>
 #include<array>
@@ -1492,7 +1493,7 @@ void cfd_amr::pr_weights()
         phs += F.sw[m]*gfd(F.sg[m])->phi.V[F.sq[m]];
 
         // (F 66: a cell counts as water from the level of its grid, pic_gfm_water)
-        const double wf = pic_gfm_wet41_level(CP(F.pid)->pp), wc = pic_gfm_wet41_level(glex(F.gc));
+        const double wf = pic_gfm_wet_level(CP(F.pid)->pp), wc = pic_gfm_wet_level(glex(F.gc));
         F.fw = phf>=wf;
         F.cw = gfd(F.gc)->phi.V[F.qc]>=wc;
 
@@ -1515,7 +1516,7 @@ void cfd_amr::pr_weights()
                     if(phm>=wc)
                     continue;
                     // x_m = x_C (1 - 1/theta)
-                    F.sw[0] += F.sw[m]*(1.0 - 1.0/pic_gfm_theta(phC,phm));
+                    F.sw[0] += F.sw[m]*(1.0 - 1.0/pic_gfm_theta(p0,phC,phm));
                     F.sw[m] = 0.0;
                 }
             }
@@ -1542,7 +1543,7 @@ void cfd_amr::pr_weights()
                     // the line from the neighbour (at sb) to the surface (theta from it towards the
                     // coarse cell), at the offset tdel of the fine cell
                     const double a = F.tdel[tb]/double(sb);
-                    const double wv = MAX(0.0,1.0 - (1.0-a)/pic_gfm_theta(fc.V[F.sq[mb]],phC));
+                    const double wv = MAX(0.0,1.0 - (1.0-a)/pic_gfm_theta(p0,fc.V[F.sq[mb]],phC));
                     for(int m=0; m<F.ns; ++m)
                     F.sw[m] = 0.0;
                     F.sw[mb] = wv;
@@ -1555,11 +1556,11 @@ void cfd_amr::pr_weights()
         if(phf>=wf)
         {
             F.gs = 0.0;
-            F.gf = 1.0/pic_gfm_theta(phf,phs);
+            F.gf = 1.0/pic_gfm_theta(p0,phf,phs);
         }
         else if(phs>=wc)
         {
-            F.gs = 1.0/pic_gfm_theta(phs,phf);
+            F.gs = 1.0/pic_gfm_theta(p0,phs,phf);
             F.gf = 0.0;
         }
         else
@@ -2150,14 +2151,14 @@ void cfd_amr::pr_predict(int s)
                 const double am = (F.dir>0) ? pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]) : pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]);
                 const double al = (F.dir>0) ? pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]) : pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]);
                 const double dx = dp[F.d][Lc+marge];
-                const double wm = pic_gfm_wet41_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir>0) ? qc : qp);
+                const double wm = pic_gfm_wet_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet_level((F.dir>0) ? qc : qp);
                 double g = 0.0;
                 if(fm>=wm && fl>=wl)
                 g = (pl-pm)/dx;
                 else if(fm>=wm)
-                g = (al-pm)/(pic_gfm_theta(fm,fl)*dx);
+                g = (al-pm)/(pic_gfm_theta(p0,fm,fl)*dx);
                 else if(fl>=wl)
-                g = (pl-am)/(pic_gfm_theta(fl,fm)*dx);
+                g = (pl-am)/(pic_gfm_theta(p0,fl,fm)*dx);
                 Gc = g/roc;
 
                 if(F.gs!=1.0 || F.gf!=1.0)
@@ -3603,7 +3604,7 @@ bool cfd_amr::ws_restore(int s)
 }
 
 // the projection of stage s on all grids
-void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
+void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<void()> *src)
 {
     PRS ps_(prc,PR_ASSEMBLY,true);
     const double alpha = mom0->amr_alpha(s);
@@ -3611,8 +3612,20 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 
     // the stage velocities of the patches of the same level next to each other, then the faces at
     // the patch edges
+    if(src==nullptr)
+    {
     fill_vel_after(s);
     pr_predict(s);
+    }
+
+    // a right-hand side of its own: from rest, the weights of the faces at the patch edges alone
+    else
+    {
+    pr_apertures();
+    pr_weights();
+    for(cfd_amr_cf &F : cf)
+    F.ustar = 0.0;
+    }
 
     field &u0 = mom0->amr_velout(a0,0,s), &v0 = mom0->amr_velout(a0,1,s), &w0 = mom0->amr_velout(a0,2,s);
 
@@ -3669,6 +3682,9 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     }
     pic_gfm_keep(nullptr);
 
+    if(src!=nullptr)
+    (*src)();
+
     pr_matrix(s);
 
     // right-hand side into NS, A x0 into NVV (x0 = 0: pcorr cleared by pjm_corr::rhs)
@@ -3683,7 +3699,7 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     }
 
     // x0: the solution of this stage in the last step (ws_restore)
-    const bool ws_x0 = ws_restore(s);
+    const bool ws_x0 = src==nullptr && ws_restore(s);
 
     pr_apply(-1,NVV);
 
@@ -3721,6 +3737,7 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
         PRS pk_(prc,PR_KRYLOV);
         it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
     }
+    if(src==nullptr)
     ws_save(s,std::isfinite(rn) && std::isfinite(bn));
 
     pr_warn(p,"composite projection",it,p->N44,bn,rn);
@@ -3749,6 +3766,14 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     fill_vel_after(s);
     pr_correct(s);
 
+    if(src!=nullptr)
+    {
+    restrict_vel(s);
+    cf_coarse_faces(s);
+    p->poissontime += MPI_Wtime()-t0;
+    return;
+    }
+
     mom0->amr_project_after(p,a0,pgc,u0,v0,w0);
     for(int id=0; id<npat; ++id)
     {
@@ -3761,6 +3786,10 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 
     // F 41 1, 2: the velocity of the water extended into the air on the patches, level by level
     single_extend(pgc,s);
+
+    // F 81 1: on all grids, with the velocities of the particles
+    if(pic!=nullptr)
+    pic->air(s);
 
     restrict_vel(s);
     cf_coarse_faces(s);
@@ -3900,14 +3929,14 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
             const double pm = (F.dir>0) ? pP : pC, fm = (F.dir>0) ? phP : phC;
             const double pl = (F.dir>0) ? pC : pP, fl = (F.dir>0) ? phC : phP;
             const double dx = dp[F.d][Lc+marge];
-            const double wm = pic_gfm_wet41_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir>0) ? qc : qp);
+            const double wm = pic_gfm_wet_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet_level((F.dir>0) ? qc : qp);
             double g = 0.0;
             if(fm>=wm && fl>=wl)
             g = (pl-pm)/dx;
             else if(fm>=wm)
-            g = -pm/(pic_gfm_theta(fm,fl)*dx);
+            g = -pm/(pic_gfm_theta(p0,fm,fl)*dx);
             else if(fl>=wl)
-            g = pl/(pic_gfm_theta(fl,fm)*dx);
+            g = pl/(pic_gfm_theta(p0,fl,fm)*dx);
             Gc = g/roc;
 
             if(F.gs!=1.0 || F.gf!=1.0)

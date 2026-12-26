@@ -79,6 +79,11 @@ double pic_gfm_theta(double fin, double fout)
     return theta(fin,fout);
 }
 
+double pic_gfm_theta(lexer *p, double fin, double fout)
+{
+    return theta(p,fin,fout);
+}
+
 void pic_gfm_keep(const std::function<bool(lexer*,int,int,int,int)> *keep)
 {
     gfm_keep = keep;
