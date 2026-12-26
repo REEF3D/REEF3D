@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_beam_modes.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_rotation.h"
 #include<cmath>
@@ -54,6 +55,17 @@ beam_section beam_section::blend(const beam_section &a, const beam_section &b, d
     r.GAy = mix(a.GAy, b.GAy); r.GAz = mix(a.GAz, b.GAz); r.m = mix(a.m, b.m);
     r.rIx = mix(a.rIx, b.rIx); r.rIy = mix(a.rIy, b.rIy); r.rIz = mix(a.rIz, b.rIz); r.D = mix(a.D, b.D);
     return r;
+}
+
+// lumped mass: half element per end, rotary inertia of the section and of the half element
+// (a rod of length L/2 about its end: m L^2/24 about the transverse axes)
+void beam_section::lumped(double L, double &mh, Mat3 &J) const
+{
+    mh = 0.5*m*L;
+    J.setZero();
+    J(0,0) = 0.5*rIx*L;
+    J(1,1) = 0.5*rIy*L + mh*L*L/24.0;
+    J(2,2) = 0.5*rIz*L + mh*L*L/24.0;
 }
 
 beam_element::beam_element(const model &m, const beam_end &a, const beam_end &b, const beam_section &s,
@@ -291,7 +303,9 @@ Eigen::Matrix<double,7,12> beam_element::strain_matrix(const model &m) const
 void beam_element::end_loads(const model &m, Vec3 &Fa, Vec3 &Ma, Vec3 &Fb, Vec3 &Mb) const
 {
     const rigid_body &A = m.body(ba_), &B = m.body(bb_);
-    const Vec12 g = element_force(A.x, A.R, B.x, B.R, rates(m));
+    Vec12 g = element_force(A.x, A.R, B.x, B.R, rates(m));
+    if(modal_)
+        g -= strain_matrix(m).transpose()*modal_->element_forces(m, modal_e_);
     // the generalized moments are about the body's reference point, in the body frame
     Fa = g.segment<3>(0);
     Fb = g.segment<3>(6);

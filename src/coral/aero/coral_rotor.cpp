@@ -220,6 +220,18 @@ rotor_handles build_rotor(model &m, std::shared_ptr<const wind_inflow> wind, con
             }
         }
         fb.finish();
+        if(!sp.blade_zeta.empty())
+            for(int k=0; k<sp.B; ++k)
+            {
+                const std::string bn = sp.name + "_b" + std::to_string(k + 1);
+                std::vector<beam_element*> el;
+                for(int q=0; q<n; ++q)
+                    for(auto &l : m.load_list)
+                        if(l->name()==bn + "e" + std::to_string(q) + ".e0")
+                            el.push_back(dynamic_cast<beam_element*>(l.get()));
+                h.blade_damping.push_back(&static_cast<beam_modal_damping&>(
+                    m.add_load(std::make_unique<beam_modal_damping>(m, el, std::vector<int>{root[k]}, sp.blade_zeta, bn + "_damping"))));
+            }
         for(int k=0; k<sp.B; ++k)
             for(size_t q=1; q<nodes[k].size(); ++q)
                 spin(nodes[k][q]);

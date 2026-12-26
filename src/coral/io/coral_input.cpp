@@ -86,6 +86,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hull_calm.h"
 #include"coral/aero/coral_hull_wind.h"
 #include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_beam_modes.h"
 #include"coral/structure/coral_shell.h"
 #include"coral/structure/coral_shell_mesh.h"
 #include"coral/hydro/coral_sheet_fluid.h"
@@ -196,7 +197,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
-        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag"};
+        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "modal_damping"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -3752,6 +3753,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             sp.pitch_ki = it.get("pitch_ki", sp.pitch_ki);
             sp.blade_elements = (int)it.get("blade_elements", 0.0);
             sp.blade_beta = it.get("blade_beta", sp.blade_beta);
+            if(const int iz = it.find("blade_zeta"); iz >= 0)
+            {
+                for(int j=iz+1; j<(int)it.t.size(); ++j)
+                {
+                    char *e; const double x = std::strtod(it.t[j].c_str(), &e);
+                    if(*e != 0 || e == it.t[j].c_str()) break;
+                    sp.blade_zeta.push_back(x);
+                }
+                if(sp.blade_zeta.empty()) it.fail("blade_zeta: the damping ratios of the blade's first modes");
+                if(it.has("blade_beta")) it.fail("blade_zeta or blade_beta, not both");
+                if(sp.blade_elements < 1) it.fail("blade_zeta needs flexible blades (blade_elements)");
+            }
             sp.ea_per_mass = it.get("ea_per_mass", sp.ea_per_mass);
             sp.gj_factor = it.get("gj_factor", sp.gj_factor);
             if(sp.blade_elements < 0) it.fail("blade_elements must not be negative");
@@ -3908,6 +3921,56 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 };
             }
             m.add_load(std::make_unique<controller_load>(cs, f, it.word(1)));
+        }
+        else if(k=="modal_damping")
+        {
+            // a chain of frame members (a tower) damped mode by mode (coral_beam_modes.h)
+            const int im = it.find("members"), iz = it.find("zeta");
+            if(im < 0 || iz < 0) it.fail("'members <m1> ...' and 'zeta <z1> ...' are required");
+            static const std::set<std::string> stop = {"members", "zeta", "tip_mass", "beta"};
+            std::vector<beam_element*> el;
+            std::vector<int> held;
+            int tip = -1, foot = -1;
+            bool ground = false;
+            for(int i=im+1; i<(int)it.t.size() && !stop.count(it.t[i]); ++i)
+            {
+                const std::string &mem = it.t[i];
+                if(super_of.count(mem)) it.fail("member '" + mem + "' belongs to a superelement: its zeta damps it mode by mode");
+                if(!stations.count(mem)) it.fail("unknown member '" + mem + "'");
+                const member_spec &ms = frame_specs[mem];
+                if(ms.beta > 0.0) it.fail("member '" + mem + "' has a beta of its own: leave it out (the modes above get 2 zeta_n/w_n, or this item's beta)");
+                const std::vector<int> &st = stations[mem];
+                if(ms.body1 > -1) held.push_back(ms.body1);
+                if(ms.body2 > -1) held.push_back(ms.body2);
+                ground = ground || ms.body1==-1 || ms.body2==-1;
+                if(foot < 0) foot = st.front();
+                tip = st.back();
+                for(size_t e=0; e+1<st.size(); ++e)
+                    for(const auto &l : m.load_list)
+                        if(l->name()==mem + ".e" + std::to_string(e))
+                            if(auto *b = dynamic_cast<beam_element*>(l.get()))
+                            {
+                                if(b->modal_damped()) it.fail("member '" + mem + "' is damped twice");
+                                el.push_back(b);
+                                break;
+                            }
+            }
+            if(held.empty() && !ground) held.push_back(foot);     // a tower on a node of the frame under it
+            std::vector<double> z;
+            for(int i=iz+1; i<(int)it.t.size() && !stop.count(it.t[i]); ++i) z.push_back(it.num(i));
+            try
+            {
+                const auto &md = static_cast<const beam_modal_damping&>(m.add_load(std::make_unique<beam_modal_damping>(m, el, held, z,
+                    it.word(1), it.get("tip_mass", 0.0), tip, it.get("beta", -1.0))));
+                std::cout<<"modal_damping "<<it.word(1)<<":";
+                for(size_t j=0; j<z.size(); ++j) std::cout<<" "<<md.frequencies()[j]<<" Hz "<<100.0*z[j]<<" %"<<(j+1<z.size() ? "," : "");
+                std::cout<<"; above beta "<<md.beta()<<" s"<<std::endl;
+            }
+            catch(const std::exception &e)
+            {
+                if(std::string(e.what()).rfind("CORAL input", 0)==0) throw;
+                it.fail(e.what());
+            }
         }
         else if(k=="beam_sensor")
         {

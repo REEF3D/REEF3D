@@ -613,6 +613,14 @@ Architect: Hans Bihs
 //        [end1 <body|ground>] [end2 <body|ground>]
 //        (co-rotational beam elements on nodes "<name>:0" .. "<name>:n", usable as bodies by the items
 //        below; members meeting at a point share the node; end1/end2 put an end on a body or the ground)
+//   modal_damping <name> members <m1> [<m2> ...] zeta <z1> [<z2> ...] [tip_mass <m>] [beta <b>]
+//        (damping of a chain of frame members, a tower, mode by mode instead of their beta: the first n modes of the
+//        chain held where it stands on a body or the ground, else at its first node (the set-up, at rest, without gravity) get the ratios z1
+//        .. zn, a round tower's modes in pairs; the modes above beta K with b, default 2 zn/wn, carrying on from the
+//        last. tip_mass: a mass on the last node of the last member in these modes (the nacelle and rotor, for ratios of
+//        the tower with them); without it the modes are the tower's alone, whatever sits on it, as ElastoDyn's TwrFADmp and TwrSSDmp, and
+//        the turbine's modes get less, about z f/f0. A rigid motion of the chain gives no force;
+//        coral/structure/coral_beam_modes.h)
 //   point_mass <body> mass <m> [inertia <Ixx Iyy Izz>] [at <x y z>]
 //        (added to a body, e.g. a node; with at: rigidly attached at that global point)
 //   shell <name> plate <x0 y0 z0> size <Lx> <Ly> cells <nx> <ny> | cylinder <xc yc> radius <R> z <z0> <z1> cells <nc> <nz>
@@ -818,7 +826,7 @@ Architect: Hans Bihs
 //        [no_skew | skew_no_loss] [no_tip_loss] [no_hub_loss] [no_tangential] [no_induction] [no_drag_induction]
 //        [dynamic_inflow [di_tau1 <s>] [di_k <k>]] [dynamic_stall oye | hgm [ds_T_f0 <T>] [ds_T_p <T>]]
 //        [tower <x y z base> <x y z top> <D_base> <D_top> [tower_body <b>]]
-//        [pitch_joints [pitch_freq <Hz>] [pitch_zeta <z>] [pitch_ki <kappa>]] [blade_elements <n> [blade_beta <s>] [ea_per_mass <EA/m>] [gj_factor <f>]]
+//        [pitch_joints [pitch_freq <Hz>] [pitch_zeta <z>] [pitch_ki <kappa>]] [blade_elements <n> [blade_beta <s> | blade_zeta <z1> [<z2> ...]] [ea_per_mass <EA/m>] [gj_factor <f>]]
 //        (wind turbine rotor: hub (body <name>_hub, <name>_gen with the shaft torsion) turning in the revolute joint
 //        <name>_shaft on the nacelle (default the ground) about the axis
 //        pointing downwind, clockwise looking downwind unless ccw; blade 1 up at azimuth 0; the stations of AeroDyn's
@@ -841,8 +849,11 @@ Architect: Hans Bihs
 //        (pitch_ki: the integral gain kappa omega k, default 0.2, so the blade holds its command under the steady
 //        aerodynamic moment; 0: none, the blade then sits off its command by that moment over the actuator's
 //        stiffness; channels <name>_pitch_cmd, _pitch_b<k>, _pitch_b<k>_T); blade_elements n: flexible blades of n co-rotational beam elements from the
-//        structural table (structure is then required; EA = ea_per_mass m (2e7), GJ = gj_factor EI_flap (0.3), damping
-//        blade_beta (0.0022 s)), nodes <name>_b<k>e<i>:1; coral/aero/coral_rotor.h)
+//        structural table (lumped mass: the NREL 5 MW blade's first flap, first edge and second flap modes come 1.4, 2.4
+//        and 4.2 % low with 12 elements, 0.3, 0.3 and 1 % with 24, below 0.3 % with 48; structure is then required; EA = ea_per_mass m (2e7), GJ = gj_factor EI_flap (0.3), damping
+//        blade_beta (0.0022 s), or mode by mode the ratios blade_zeta of a blade's first modes at rest in the order of
+//        their frequencies, flap 1, edge 1, flap 2, ... (ElastoDyn's BldFlDmp, BldEdDmp/100; modal_damping below)),
+//        nodes <name>_b<k>e<i>:1; coral/aero/coral_rotor.h)
 //   controller <name> rotor <rotor> [tune (P_rated <W> | P_electrical <W>) rpm_rated <rpm> [omega_n <rad/s>] [zeta <z>] [write <file>]]
 //        [K <N m s^2>] [rpm_cutin <rpm>] [rpm_rgn2 <rpm>] [rpm_rated_torque <rpm>] [P_rated <W> | P_electrical <W>] [slip <%>] [T_max <N m>]
 //        [T_rate <N m/s>] [T_rgn3 <N m>] [pitch_rgn3 <deg>] [rpm_ref <rpm>] [KP <s>] [KI <->] [theta_K <deg>] [theta_min <deg>]

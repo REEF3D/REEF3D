@@ -940,6 +940,7 @@
         <VirtualDirectory Name="Structure">
           <File Name="coral/structure/README.md"/>
           <File Name="coral/structure/coral_beam.h"/>
+          <File Name="coral/structure/coral_beam_modes.h"/>
           <File Name="coral/structure/coral_frame.h"/>
           <File Name="coral/structure/coral_linear6.h"/>
           <File Name="coral/structure/coral_modal.h"/>
@@ -2835,6 +2836,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Structure">
           <File Name="coral/structure/coral_beam.cpp"/>
+          <File Name="coral/structure/coral_beam_modes.cpp"/>
           <File Name="coral/structure/coral_frame.cpp"/>
           <File Name="coral/structure/coral_linear6.cpp"/>
           <File Name="coral/structure/coral_modal.cpp"/>
