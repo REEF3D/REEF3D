@@ -344,6 +344,11 @@ private:
     void transfer_report(lexer*);
     const float *spectrum(lexer*, int ii, int jj);  // the spectrum given out for a cell: corrected in the box of A 718 3
     seastate_transfer *ptrans = nullptr;
+    // Phase 49: the files of several water levels (more than one: ptrans is the transfer function between two of them)
+    std::vector<seastate_transfer*> tlev;
+    double tzl = -1.0e30;                   // the water level of ptrans [m]
+    void transfer_level(lexer*, ghostcell*, bool ini);
+    void transfer_hold(lexer*);
     std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank
     double tref_n = 0.0;                    // the number of reference points of all ranks
     std::vector<float> tspec;               // the last corrected spectrum

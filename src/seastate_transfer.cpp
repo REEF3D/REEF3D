@@ -34,6 +34,9 @@ namespace
     // the share of the incident energy below which the loss of a cell is that of its surroundings
     const double loss_eps = 0.05;
 
+    // 1-|j|^2 up to which a component of version 2 is one wave: the mean over a cell of a curved wave stays a little below 1
+    const double one_wave = 0.06;
+
     template<class T> bool get(std::ifstream &in, T *v, size_t n)
     {
         in.read(reinterpret_cast<char*>(v),std::streamsize(n*sizeof(T)));
@@ -56,11 +59,13 @@ bool seastate_transfer::open(const std::string &name, std::string &err)
     int32_t h[6];
     double v[10];
 
-    if(!get(in,tag,4) || std::memcmp(tag,"R3KT",4)!=0 || !get(in,h,6) || h[0]!=1)
+    if(!get(in,tag,4) || std::memcmp(tag,"R3KT",4)!=0 || !get(in,h,6) || h[0]<1 || h[0]>2)
     {
-    err = name+" is not a transfer function file of version 1";
+    err = name+" is not a transfer function file of version 1 or 2";
     return false;
     }
+
+    ver = h[0];
 
     nx = h[1];
     ny = h[2];
@@ -83,6 +88,19 @@ bool seastate_transfer::open(const std::string &name, std::string &err)
     return false;
     }
 
+    zlev = hsmax = 0.0;
+    if(ver>1)
+    {
+        double q[2];
+        if(!get(in,q,2) || !std::isfinite(q[0]) || !(q[1]>=0.0))
+        {
+        err = name+": the water level or the largest Hs is out of range";
+        return false;
+        }
+    zlev = q[0];
+    hsmax = q[1];
+    }
+
     std::vector<double> r(size_t(nref)*2);
     if(!get(in,r.data(),r.size()))
     {
@@ -100,7 +118,7 @@ bool seastate_transfer::open(const std::string &name, std::string &err)
 
     data = in.tellg();
     in.seekg(0,std::ios::end);
-    const std::streamoff need = data + std::streamoff(nx)*ny*(1+2*std::streamoff(nf)*nd)*4;
+    const std::streamoff need = data + std::streamoff(nx)*ny*(ver+(ver+1)*std::streamoff(nf)*nd)*4;
 
     if(std::streamoff(in.tellg())!=need)
     {
@@ -124,8 +142,9 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     K2.clear();
     Ct.clear();
     St.clear();
+    dK.clear();
 
-    const size_t nc = size_t(nf)*nd, rec = 1+2*nc;
+    const size_t nc = size_t(nf)*nd, rec = size_t(ver)+size_t(ver+1)*nc;
     const double ca = std::cos(alpha), sa = std::sin(alpha);
 
     std::ifstream in(fname,std::ios::binary);
@@ -152,6 +171,7 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     {
         cell[c] = long(wc.size());
         wc.push_back(0.0f);
+        dK.push_back(0.0f);
         xc.push_back(0.5*(xf[c/size_t(nj)]+xf[c/size_t(nj)+1]));
         yc.push_back(0.5*(yf[c%size_t(nj)]+yf[c%size_t(nj)+1]));
         K2.resize(K2.size()+nc,0.0f);
@@ -163,8 +183,21 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     {
         const float w = q[0]*f;
         wc[s] += w;
-        const float *k = q+1, *t = q+1+nc;
+        const float *k = q+ver, *t = k+nc;
         float *a = &K2[size_t(s)*nc], *b = &Ct[size_t(s)*nc], *d = &St[size_t(s)*nc];
+            if(ver>1)
+            {
+            const float *u = t+nc;
+            dK[s] += w*q[1];
+                for(size_t c=0; c<nc; ++c)
+                {
+                const float e = w*k[c];
+                a[c] += e;
+                b[c] += e*t[c];
+                d[c] += e*u[c];
+                }
+            return;
+            }
         for(size_t c=0; c<nc; ++c)
         {
         const float e = w*k[c];
@@ -300,7 +333,19 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     }
 
     // sums -> means, the direction as a unit vector
-    for(size_t s=0; s<wc.size(); ++s)
+    for(size_t s=0; s<wc.size() && ver>1; ++s)
+    {
+    dK[s] /= wc[s];
+        for(size_t c=s*nc; c<(s+1)*nc; ++c)
+        {
+        const float r = K2[c]>0.0f ? 1.0f/std::max(K2[c],std::sqrt(Ct[c]*Ct[c]+St[c]*St[c])) : 0.0f;
+        K2[c] /= wc[s];
+        Ct[c] *= r;
+        St[c] *= r;
+        }
+    }
+
+    for(size_t s=0; s<wc.size() && ver==1; ++s)
     for(size_t c=s*nc; c<(s+1)*nc; ++c)
     {
     const float r = std::sqrt(Ct[c]*Ct[c]+St[c]*St[c]);
@@ -315,6 +360,71 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
     wc[size_t(cell[c])] = 0.0f;
 
     return true;
+}
+
+bool seastate_transfer::same(const seastate_transfer &o) const
+{
+    auto eq = [](double a, double b, double s) {return std::fabs(a-b)<=1.0e-6*s;};
+    return ver==o.ver && nx==o.nx && ny==o.ny && nf==o.nf && nd==o.nd && eq(x0,o.x0,dx) && eq(y0,o.y0,dy) && eq(dx,o.dx,dx)
+           && eq(dy,o.dy,dy) && eq(alpha,o.alpha,1.0) && eq(f0,o.f0,df) && eq(df,o.df,df) && eq(th0,o.th0,dth) && eq(dth,o.dth,dth);
+}
+
+void seastate_transfer::blend(const seastate_transfer &A, const seastate_transfer &B, double a)
+{
+    const float fa = float(1.0-a), fb = float(a);
+    const size_t nc = size_t(nf)*nd;
+
+    zlev = (1.0-a)*A.zlev + a*B.zlev;
+    h0 = (1.0-a)*A.h0 + a*B.h0;
+    hsmax = (A.hsmax>0.0 && B.hsmax>0.0) ? (1.0-a)*A.hsmax + a*B.hsmax : std::max(A.hsmax,B.hsmax);
+    ni = A.ni;
+    nj = A.nj;
+    cell.assign(A.cell.size(),-1);
+    wc.clear();
+    dK.clear();
+    xc.clear();
+    yc.clear();
+    lossr.clear();
+    long n = 0;
+    for(size_t c=0; c<cell.size(); ++c)
+    if(A.cell[c]>=0 || B.cell[c]>=0)
+    cell[c] = n++;
+    K2.assign(size_t(n)*nc,0.0f);
+    Ct.assign(size_t(n)*nc,0.0f);
+    St.assign(size_t(n)*nc,0.0f);
+
+    for(size_t c=0; c<cell.size(); ++c)
+    if(cell[c]>=0)
+    {
+    const long p = A.cell[c], q = B.cell[c];
+    const bool both = (p>=0 && q>=0 && fa>0.0f && fb>0.0f);
+    const bool first = p>=0 && (q<0 || fa>0.0f);
+    const seastate_transfer &M = first ? A : B;
+    const long m = first ? p : q;
+    wc.push_back((p>=0 ? fa*A.wc[p] : 0.0f) + (q>=0 ? fb*B.wc[q] : 0.0f));
+    dK.push_back(both ? fa*A.dK[p]+fb*B.dK[q] : M.dK[m]);
+    xc.push_back(M.xc[m]);
+    yc.push_back(M.yc[m]);
+
+    float *k = &K2[size_t(cell[c])*nc], *x = &Ct[size_t(cell[c])*nc], *y = &St[size_t(cell[c])*nc];
+        for(size_t s=0; s<nc; ++s)
+        {
+            if(!both)
+            {
+            k[s] = M.K2[size_t(m)*nc+s];
+            x[s] = M.Ct[size_t(m)*nc+s];
+            y[s] = M.St[size_t(m)*nc+s];
+            continue;
+            }
+        const float ea = fa*A.K2[size_t(p)*nc+s], eb = fb*B.K2[size_t(q)*nc+s];
+        k[s] = ea+eb;
+            if(k[s]>0.0f)
+            {
+            x[s] = (ea*A.Ct[size_t(p)*nc+s]+eb*B.Ct[size_t(q)*nc+s])/k[s];
+            y[s] = (ea*A.St[size_t(p)*nc+s]+eb*B.St[size_t(q)*nc+s])/k[s];
+            }
+        }
+    }
 }
 
 void seastate_transfer::incident(const seastate_grid &g, const std::vector<double> &Ein)
@@ -421,8 +531,29 @@ void seastate_transfer::deposit(const seastate_grid &g, long s, int l, double f,
 
     for(const part &q : pl[l])
     {
-    const double e = f*q.e*double(k[q.c])/g.sig[l];
-    const double th = std::atan2(double(st[q.c]),double(ct[q.c]));
+    double e = f*q.e*double(k[q.c])/g.sig[l];
+    double th = std::atan2(double(st[q.c]),double(ct[q.c]));
+
+    // version 2: the incident wave of the component, a, and one other wave (the one diffracted or reflected)
+    double b = 0.0, tb = 0.0;
+        if(ver>1 && g.uniform && g.ndir==nfull)
+        {
+        const double x = ct[q.c], y = st[q.c], ti = th0+double(q.c%nd)*dth, c = std::cos(ti), s = std::sin(ti);
+        const double up = 1.0-x*x-y*y, dn = 2.0*(1.0-x*c-y*s);
+        const double a = up>one_wave ? std::min(up/std::max(dn,1.0e-12),1.0) : 0.0;
+            if(a>0.0)
+            {
+            b = (1.0-a)*e;
+            tb = std::atan2(y-a*s,x-a*c);
+            e *= a;
+            th = ti;
+            }
+        }
+
+    for(int s=0; s<2; ++s, e=b, th=tb)
+    {
+        if(s==1 && !(b>0.0))
+        break;
 
         // uniform directions: shared between the two next to it; a compact sector (A 717) takes what lies
         // outside at its nearer end
@@ -443,6 +574,7 @@ void seastate_transfer::deposit(const seastate_grid &g, long s, int l, double f,
         const int m = g.direction_bin(th);
         o[m] += float(e/g.dth[m]);
         }
+    }
     }
 }
 

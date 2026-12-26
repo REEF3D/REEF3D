@@ -70,6 +70,8 @@ seastate_f::~seastate_f()
     delete wk0;
     delete pfas;
     delete ptrans;
+    for(seastate_transfer *t : tlev)
+    delete t;
     delete HsN;
     delete tG;
     delete ptsolv;

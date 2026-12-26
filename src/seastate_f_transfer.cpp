@@ -46,6 +46,12 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
 
   transfer_ini   reads seastate-transfer.r3k and maps it on the wet cells
                  of the rank (halo included)
+  transfer_level Phase 49: the files of several still water levels,
+                 seastate-transfer.r3k, seastate-transfer-2.r3k, -3 ...
+                 (version 2, the same points, bands and directions, any
+                 order): in every step the transfer function of the
+                 water level at the reference points, linear between the
+                 two levels next to it, outside of them the nearest one
   transfer       after the parameters of a step: the incident spectrum at
                  the reference points, the companion solution, the wave
                  parameters of the cells of the box from the corrected
@@ -94,6 +100,34 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
 
     bool ok = ptrans->open("seastate-transfer.r3k",err);
 
+    // Phase 49: further water levels
+    for(int n=2; ok && std::ifstream("seastate-transfer-"+std::to_string(n)+".r3k").good(); ++n)
+    {
+        if(tlev.empty())
+        {
+        tlev.push_back(ptrans);
+        ptrans = nullptr;
+        }
+    tlev.push_back(new seastate_transfer);
+    ok = tlev.back()->open("seastate-transfer-"+std::to_string(n)+".r3k",err);
+        if(ok && (tlev[0]->ver<2 || !tlev[0]->same(*tlev.back())))
+        {
+        ok = false;
+        err = "seastate-transfer-"+std::to_string(n)+".r3k: the files of several water levels need version 2 and the same points, bands and directions";
+        }
+    }
+    if(!tlev.empty())
+    {
+    std::sort(tlev.begin(),tlev.end(),[](const seastate_transfer *a, const seastate_transfer *b) {return a->zlev<b->zlev;});
+        for(size_t n=1; ok && n<tlev.size(); ++n)
+        if(!(tlev[n]->zlev-tlev[n-1]->zlev>1.0e-3))
+        {
+        ok = false;
+        err = "two files of seastate-transfer*.r3k have the same water level";
+        }
+    ptrans = new seastate_transfer(*tlev[0]);
+    }
+
     // the cells of the companion solution: the box and two wet cells around it (mask); the cells outside the box are not
     // solved (thold)
     std::vector<int> mask(size_t(p->imax)*p->jmax,0);
@@ -117,7 +151,11 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         const int c = a-m-p->imin, d = b-mj-p->jmin;
         return c>=0 && d>=0 && c<p->imax && d<p->jmax && mask[size_t(c)*p->jmax+d]==1;
     };
+    if(tlev.empty())
     ok = ptrans->map(xf,yf,use,ring,err);
+    else
+    for(size_t n=0; ok && n<tlev.size(); ++n)
+    ok = tlev[n]->map(xf,yf,use,ring,err);
     }
 
     // the reference points: the cell of each on the rank that holds it
@@ -151,6 +189,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     }
 
     tref_n = nref;
+    transfer_level(p,pgc,true);
 
     // cells of the box without the halo
     double nin = 0.0;
@@ -179,9 +218,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     // Phase 48: the waves around the box
     whold = new sliceint4(p);
     double nout = 0.0, nheld = 0.0;
-        IMALOOP
-        JMALOOP
-        (*whold)(i,j) = ptrans->whole(i+m,j+mj) ? 1 : 0;
+    transfer_hold(p);
 
         SLICELOOP4
         if(e->wet(i,j)==1)
@@ -236,9 +273,80 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     }
 }
 
+// the cells held at the corrected spectra (wake)
+void seastate_f::transfer_hold(lexer *p)
+{
+    IMALOOP
+    JMALOOP
+    (*whold)(i,j) = ptrans->whole(i+p->margin,j+p->jmargin) ? 1 : 0;
+}
+
+// the transfer function of the water level at the reference points (several files); at the start also the check of the
+// level and of the depth of the FNPF run against those of this run
+void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
+{
+    if(tlev.empty() && (!ini || ptrans->ver<2))
+    return;
+
+    double z = 0.0;
+    for(size_t n=0; n<tref_i.size(); ++n)
+    z += e->bed(tref_i[n],tref_j[n]) + e->depth(tref_i[n],tref_j[n]);
+    z = pgc->globalsum(z)/tref_n;
+
+    if(!tlev.empty() && std::fabs(z-tzl)>1.0e-3)
+    {
+    size_t b = 1;
+    while(b+1<tlev.size() && tlev[b]->zlev<z)
+    ++b;
+    const seastate_transfer &A = *tlev[b-1], &B = *tlev[b];
+    ptrans->blend(A,B,std::min(std::max((z-A.zlev)/(B.zlev-A.zlev),0.0),1.0));
+    tzl = z;
+    if(whold!=nullptr)
+    transfer_hold(p);
+    }
+
+    if(!ini)
+    return;
+
+    // the depth: mean of the box, the mean and the rms difference
+    double q[4] = {0.0,0.0,0.0,0.0};
+    SLICELOOP4
+    if(e->wet(i,j)==1 && ptrans->depth(i+p->margin,j+p->jmargin)>0.0)
+    {
+    const double d = ptrans->depth(i+p->margin,j+p->jmargin), c = e->depth(i,j)-d;
+    q[0] += 1.0;
+    q[1] += d;
+    q[2] += c;
+    q[3] += c*c;
+    }
+    for(double &v : q)
+    v = pgc->globalsum(v);
+
+    if(p->mpirank!=0 || !(q[0]>0.0))
+    return;
+
+    const double dm = q[1]/q[0], dc = q[2]/q[0], dr = std::sqrt(q[3]/q[0]), dz = z-ptrans->zlev;
+    const streamsize pr = cout.precision();
+    cout<<setprecision(4)<<"SEASTATE diffraction (A 718 3): water level at the reference points "<<z<<" m, of the FNPF run"<<(tlev.empty() ? " " : "s ");
+    if(tlev.empty())
+    cout<<ptrans->zlev;
+    else
+    for(size_t n=0; n<tlev.size(); ++n)
+    cout<<(n>0 ? ", " : "")<<tlev[n]->zlev;
+    cout<<" m; depth in the box "<<dm<<" m (FNPF), SEASTATE "<<(dc<0.0 ? "" : "+")<<dc<<" m, rms "<<dr<<" m"<<endl;
+    if(std::fabs(dz)>0.03*dm)
+    cout<<endl<<"!!! SEASTATE A 718 3: the water level differs by "<<dz<<" m from that of the FNPF run, more than 3 % of the mean depth:"
+        <<" K of another water level (further levels as seastate-transfer-2.r3k ...), or another vertical datum (--level of fnpf_transfer.py) !!!"<<endl<<endl;
+    else if(dr>0.15*dm)
+    cout<<endl<<"!!! SEASTATE A 718 3: the depth in the box differs from that of the FNPF run by "<<dr<<" m (rms), more than 15 % of the mean"
+        <<" depth: another bed, or the box in the wrong place (--origin, --rotation of fnpf_transfer.py) !!!"<<endl<<endl;
+    cout.precision(pr);
+}
+
 void seastate_f::transfer(lexer *p, ghostcell *pgc)
 {
     const seastate_grid &g = *e->grid;
+    transfer_level(p,pgc,false);
 
     // the incident spectrum: the mean over the reference points, brought to the depth of the generation zone of the
     // FNPF run by the energy flux
@@ -506,5 +614,10 @@ void seastate_f::transfer_report(lexer *p)
     if(tW!=nullptr)
     cout<<"; the waves around the box: "<<wit_w<<" iterations";
     cout<<endl;
+
+    if(ptrans->hsmax>0.0 && 4.0*std::sqrt(ptrans->mt)>ptrans->hsmax)
+    cout<<endl<<"!!! SEASTATE A 718 3: Hs "<<4.0*std::sqrt(ptrans->mt)<<" m at the reference points is above "<<ptrans->hsmax<<" m, up to which the linear"
+        <<" transfer function is taken as valid: the waves break over a shoal in front of a focus, K overestimates the focus behind it."
+        <<" A 718 0 or 1 did better there (validation 91) !!!"<<endl<<endl;
     cout.precision(pr);
 }

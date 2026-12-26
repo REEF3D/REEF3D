@@ -99,6 +99,29 @@ File (little endian), written by tools/fnpf_transfer.py:
   float64 x y                   nref reference points, model frame
   float32 per point (first index slowest): w, nf*nd |K|^2, nf*nd local
           directions [rad], model frame (n slowest)
+Version 2 (Phase 49):
+  after h0  float64 zlev    the still water level of the FNPF run [m], model
+                            frame
+            float64 hsmax   the largest Hs at the reference points for which
+                            a linear K is taken as valid [m], 0: no limit
+  float32 per point: w, water depth [m], nf*nd |K|^2, nf*nd jx, nf*nd jy
+          (n slowest): the energy flux of the component over the flux of a
+          wave with its energy, model frame, |j| <= 1
+
+|j| = 1 is one wave, |j| < 1 more than one: in front of a wall or a steep coast
+K holds the wave and its reflection, next to the shadow of a breakwater the
+wave and the diffracted one. With d0 the incident direction of the component
+its energy is split in two waves, a in d0 and 1-a in another direction d1, with
+the energy and the energy flux of K:
+
+  a d0 + (1-a) d1 = j ,  |d1| = 1   ->   a = (1-|j|^2)/(2 (1 - j.d0))
+
+(a = 0 for one wave, whatever its direction). With a compact sector (A 717) and
+in version 1 all of it goes to the direction of j.
+
+Several water levels: a file per level with the same points, bands and
+directions; blend makes the transfer function of a level between two of them,
+|K|^2 and the energy flux linear in the level.
 
   open        header and size of the file
   map         K on the cells of a rank: the mean over the points of the
@@ -126,6 +149,14 @@ public:
     // cell outside the box that gets K of its edge. Returns false when the file cannot be read
     bool map(const std::vector<double> &xf, const std::vector<double> &yf, const std::function<bool(int,int)> &use,
              const std::function<bool(int,int)> &ring, std::string &err);
+
+    // Phase 49: the same points, bands and directions
+    bool same(const seastate_transfer &o) const;
+    // the transfer function of the level (1-a) A + a B, both mapped on the same cells; a cell that has K at one of the
+    // levels only (dry at the lower one) takes that one, with its share of the weight
+    void blend(const seastate_transfer &A, const seastate_transfer &B, double a);
+    // the depth of the FNPF run in the cell [m], negative: not known (version 1, no K)
+    double depth(int i, int j) const {const long s = slot(i,j); return (s>=0 && ver>1 && wc[size_t(s)]>0.0f) ? double(dK[size_t(s)]) : -1.0;}
 
     void incident(const seastate_grid &g, const std::vector<double> &Ein);
 
@@ -155,7 +186,8 @@ public:
     int cells() const {return int(wc.size());}
     double megabytes() const {return double(K2.size()+Ct.size()+St.size())*4.0/1048576.0;}
 
-    int nx = 0, ny = 0, nf = 0, nd = 0;
+    int ver = 1, nx = 0, ny = 0, nf = 0, nd = 0;
+    double zlev = 0.0, hsmax = 0.0;     // version 2
     double x0 = 0.0, y0 = 0.0, dx = 0.0, dy = 0.0, alpha = 0.0, f0 = 0.0, df = 0.0, th0 = 0.0, dth = 0.0, h0 = 0.0;
     std::vector<double> xref, yref;
     std::vector<double> ecov;           // ... its sum over the directions per frequency [m^2 s/rad]
@@ -176,7 +208,8 @@ private:
     std::vector<long> cell;             // cell -> slot, -1: not in the box
     std::vector<float> wc;              // weight of the slot
     std::vector<double> xc, yc;         // centre of its cell
-    std::vector<float> K2, Ct, St;      // nf*nd per slot: |K|^2, cosine and sine of the local direction
+    std::vector<float> dK;              // depth of the FNPF run (version 2)
+    std::vector<float> K2, Ct, St;      // nf*nd per slot: |K|^2, the energy flux over that of one wave (version 1: the unit vector)
 
     double lx = 0.0, ly = 0.0, ls = 0.0;    // the squares of the loss: corner, side of the finest
     int ln = 0;                         // ln*ln of them, a power of 2
