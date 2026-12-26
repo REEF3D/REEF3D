@@ -391,6 +391,7 @@ public:
     double maxpen = 0.0;
 
     vector<dem_contact> contacts;
+    vector<dem_contact> dropped;        // points left out by the manifold reduction (reduce, complete)
     vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
     vector<dem_vec> nodey;              // work: nodes in the frame of the other body
     vector<char> nodeyset;
@@ -405,6 +406,8 @@ private:
     void planes_contacts(double margin);
     void reduce();
     void prepare(double dt);
+    void prepare_contact(int c, double dt, bool warm);
+    bool complete(double dt);
     void solve(double dt);
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;

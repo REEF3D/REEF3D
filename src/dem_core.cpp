@@ -171,6 +171,17 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
 
     prepare(dt);
     solve(dt);
+    int its = iterations, pol = polished;
+    double pen = maxpen;
+    for(int round=0; round<4 && complete(dt); ++round)
+    {
+        solve(dt);
+        its += iterations;
+        pol += polished;
+    }
+    iterations = its;
+    polished = pol;
+    maxpen = pen;
     integrate(dt);
 
     hk = nullptr;
@@ -267,8 +278,78 @@ void dem_core::prepare(double dt)
     }
     contacts.swap(keep);
 
-
     for(size_t c=0; c<contacts.size(); ++c)
+    prepare_contact(c,dt,true);
+
+    ncontacts = contacts.size();
+}
+
+// the points left out by the manifold reduction, against the velocities the solver has found: one that passes
+// into the other body in this step (by more than the band in which reduce() counts points as equal)
+// joins the contacts, and the solver goes on from its present state. A box on one edge, 0.1 mm in
+// the floor, had all its places taken by the points of that edge, and the opposite corner, 0.1 mm above
+// the floor, went 0.5 mm into it in one step. Returns true if a contact was added on any rank
+bool dem_core::complete(double dt)
+{
+    size_t n0 = contacts.size();
+    size_t w = 0;
+
+    // the points of one pair are neighbours in the list: of each pair the one that goes deepest
+    size_t s0 = 0;
+    while(s0<dropped.size())
+    {
+        size_t e0 = s0;
+        int best = -1;
+        double worst = 0.0;
+        const int pa = std::min(dropped[s0].a,dropped[s0].b), pb = std::max(dropped[s0].a,dropped[s0].b);
+        for(; e0<dropped.size() && std::min(dropped[e0].a,dropped[e0].b)==pa && std::max(dropped[e0].a,dropped[e0].b)==pb; ++e0)
+        {
+            dem_contact &C = dropped[e0];
+            const dem_body &A = bodies[C.a];
+            bool amov = A.active && !A.fixed;
+            bool bmov = C.b>=0 && bodies[C.b].active && !bodies[C.b].fixed;
+            if(!amov && !bmov)
+            continue;
+
+            C.ra = C.x - A.x;
+            C.rb = C.b>=0 ? dem_vec(C.x - bodies[C.b].x) : dem_vec(dem_vec::Zero());
+            double rb = shapes[A.shape].rbound;
+            if(C.b>=0)
+            rb = std::min(rb,shapes[bodies[C.b].shape].rbound);
+
+            double depth = -(std::max(C.gap,0.0) + dt*C.n.dot(relvel(C)));
+            if(depth>std::max(2.0*slop,1.0e-3*rb) && depth>worst)
+            {
+                worst = depth;
+                best = int(e0);
+            }
+        }
+        for(size_t k=s0; k<e0; ++k)
+        if(int(k)==best)
+        contacts.push_back(dropped[k]);
+        else
+        {
+            if(w!=k)
+            dropped[w] = dropped[k];
+            ++w;
+        }
+        s0 = e0;
+    }
+    dropped.resize(w);
+
+    for(size_t c=n0; c<contacts.size(); ++c)
+    prepare_contact(c,dt,false);
+    ncontacts = contacts.size();
+
+    double added = double(contacts.size()-n0);
+    if(hk && hk->maxall)
+    added = hk->maxall(added);
+    return added>0.5;
+}
+
+// geometry, target and warm start (warm) of one contact
+void dem_core::prepare_contact(int c, double dt, bool warm)
+{
     {
         dem_contact &C = contacts[c];
         const dem_body &A = bodies[C.a];
@@ -342,7 +423,7 @@ void dem_core::prepare(double dt)
         auto itp = cacheP.find(C.key);
         // also for a contact that is speculative in this step: a contact at rest has a gap of +-1e-8 m,
         // and without its impulse of the last step a stack is solved from zero whenever a gap is positive
-        if(itp!=cacheP.end())
+        if(warm && itp!=cacheP.end())
         {
             // the force of the last step, not its impulse: a step of another length (adaptive time step, another
             // number of substeps) starts from the impulse of that force over its own length
@@ -380,7 +461,7 @@ void dem_core::prepare(double dt)
             C.rt = 0.5*(MA.twisting + MB.twisting)*r;
 
             auto itm = cacheM.find(C.key);
-            if(itm!=cacheM.end() && C.P(0)>0.0)
+            if(warm && itm!=cacheM.end() && C.P(0)>0.0)
             {
                 dem_vec Ml = Cm*(warmstart*((cachedt>0.0 && dt!=cachedt) ? dt/cachedt : 1.0)*itm->second);
                 Ml(0) = std::max(-C.rt*C.P(0),std::min(C.rt*C.P(0),Ml(0)));
@@ -395,8 +476,6 @@ void dem_core::prepare(double dt)
             }
         }
     }
-
-    ncontacts = contacts.size();
 }
 
 double dem_core::sweep(const vector<int> &idx, bool reverse, bool full)
