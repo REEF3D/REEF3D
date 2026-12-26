@@ -104,8 +104,15 @@ private:
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
     void device_press(lexer*, fdm2D*);
-    void device_windows(lexer*, fdm2D*);
-    void device_loads(lexer*, fdm2D*, ghostcell*);
+    void device_windows(lexer*, fdm2D*);                // ... the water in the windows around the hulls to the host
+    void device_loads(lexer*, fdm2D*, ghostcell*);      // ... the loads at the end of the step
+    // ... X 402 2/3: the rigid hull and the cross flow below it (sflow_device_hull.cpp)
+    struct device_hull;
+    device_hull *pdhull = nullptr;
+    void device_hull_ini(lexer*, fdm2D*, ghostcell*);
+    void device_hull_head(lexer*, fdm2D*, ghostcell*);
+    void device_hull_stage(lexer*, fdm2D*, ghostcell*, int, int, double, bool);
+    void device_hull_level(lexer*, fdm2D*, bool);
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
     void device_max(lexer*, fdm2D*, bool);              // the maxima of the run (P 112, P 115) on the device
     int dmax = -1;                                      // device_max: -1 not decided, 0 on the host, 1 on the device

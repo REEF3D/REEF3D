@@ -111,6 +111,7 @@ private:
     struct sflow_cells {int i0, i1, j0, j1;};
     sflow_cells cells_of(lexer*, int, bool all=false) const;
     void window_edge(lexer*, sflow_cells&) const;       // ... with the boundary cells of the grid next to it
+    std::vector<sflow_cells> cells_all(lexer*) const;   // ... of all hulls, with them: the whole array, or the windows
 	
     // hires gradient
     double starttime;
@@ -136,7 +137,8 @@ public:
     void sflow_hull_friction(lexer*, fdm2D*, int) override final;
     // the hull rigid on the water (X 402 2): 6DOF_sflow_rigid.cpp
     void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
-    bool rigid() const {return rigid_on && !win;}
+    bool rigid() const {return rigid_on;}
+    bool sflow_hull_on() const override final {return rigid_on;}
     bool rigid_on = false;
     static double rigid_k(double, double);                                      // the stiffness, draft and depth below it
     void rigid_plane(lexer*, fdm2D*, ghostcell*, slice&, int, double*);         // the position of one hull

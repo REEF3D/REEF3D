@@ -216,8 +216,8 @@ void sflow_device::ex_pre(int in)
     {const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_FL,XNA_UN,XNA_VN,XNA_UN};
      launch(XK_BEGIN,a,10,ny,nx);}
 
-    {const int a[12]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp(),SFA_V,SFA_MET}; launch(XK_WXFACE,a,12,ny,nx+1);}
-    {const int a[12]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp(),SFA_U,SFA_MET}; launch(XK_WYFACE,a,12,ny+1,nx);}
+    {const int a[13]={E,L,SFA_U,ex_wh(in),SFA_DEP,W,SFA_CX,SFA_FL,XNA_FWX,shp(),SFA_V,SFA_MET,shl()}; launch(XK_WXFACE,a,13,ny,nx+1);}
+    {const int a[13]={E,L,SFA_V,ex_wh(in),SFA_DEP,W,SFA_CY,SFA_FL,XNA_FWY,shp(),SFA_U,SFA_MET,shl()}; launch(XK_WYFACE,a,13,ny+1,nx);}
 
     if(P.bdisp>0.0)
     {

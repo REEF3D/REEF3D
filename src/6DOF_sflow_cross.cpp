@@ -414,9 +414,16 @@ void sixdof_sflow::cross_step(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr)
     {
     // the largest cell below a hull
     double ds = 0.0;
-    SLICELOOP4
+    for(int nb=0; nb<(win ? number6DOF : 1); ++nb)
+    {
+    const sflow_cells w4 = cells_of(p,nb);
+
+    for(i=w4.i0; i<w4.i1; ++i)
+    for(j=w4.j0; j<w4.j1; ++j)
+    PSLICECHECK4
     if(dr(i,j)>0.0)
     ds = MAX(ds,p->geo_curv==1 ? 1.5*sqrt(p->AREA2D[IJ]) : MAX(p->DXN[IP],p->DYN[JP]));
+    }
     ds = MAX(pgc->globalmax(ds),p->DXM);
 
     cr.resize(number6DOF);
@@ -439,8 +446,11 @@ void sixdof_sflow::cross_step(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr)
         const sflow_hull_box &bx = c.box;
 
         std::vector<double> v(2*c.n+2,0.0);
+        const sflow_cells w4 = cells_of(p,nb);
 
-        SLICELOOP4
+        for(i=w4.i0; i<w4.i1; ++i)
+        for(j=w4.j0; j<w4.j1; ++j)
+        PSLICECHECK4
         WETDRY
         {
             const double d = dr(i,j);
@@ -540,8 +550,11 @@ void sixdof_sflow::cross_stage(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr, sl
         // V of the stations; the band matrix of the change of V by the impulses; the reaction and its moment
         // of the stations; the change of V by the velocity of the ship, sway and yaw
         std::vector<double> v(10*n,0.0);
+        const sflow_cells w4 = cells_of(p,nb);
 
-        SLICELOOP4
+        for(i=w4.i0; i<w4.i1; ++i)
+        for(j=w4.j0; j<w4.j1; ++j)
+        PSLICECHECK4
         WETDRY
         {
             const double d = dr(i,j);
@@ -669,10 +682,26 @@ void sixdof_sflow::cross_stage(lexer *p, fdm2D *b, ghostcell *pgc, slice &dr, sl
 // the impulses on the discharge of one grid; vel: and its velocity
 void sixdof_sflow::cross_apply(lexer *p, fdm2D *b, slice &dr, slice &WL, slice &UH, slice &VH, bool vel)
 {
+    // the grid, or the windows around the hulls (SFLOW on a device): a cell in two of them once
+    for(int mb=0; mb<(win ? number6DOF : 1); ++mb)
+    {
+    const sflow_cells w4 = cells_of(p,mb);
 
-    SLICELOOP4
+    for(i=w4.i0; i<w4.i1; ++i)
+    for(j=w4.j0; j<w4.j1; ++j)
+    PSLICECHECK4
     WETDRY
     {
+        bool seen = false;
+        for(int m=0; m<mb; ++m)
+        {
+        const sflow_cells o = cells_of(p,m);
+        seen = seen || (i>=o.i0 && i<o.i1 && j>=o.j0 && j<o.j1);
+        }
+
+        if(seen)
+        continue;
+
         const double d = dr(i,j);
         if(d<=0.0)
         continue;
@@ -705,6 +734,7 @@ void sixdof_sflow::cross_apply(lexer *p, fdm2D *b, slice &dr, slice &WL, slice &
         b->U(i,j) += bx.sn*f;
         b->V(i,j) -= bx.cs*f;
         }
+    }
     }
 }
 

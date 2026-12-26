@@ -627,7 +627,7 @@ SFL_INL void sfx_begin(const sfl_par P, int j, int i, const device sfr *eta0, co
 SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device sfr *c, int cs,
                    const device sfr *e, const device sfr *l, const device sfr *un, const device sfr *wh,
                    const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *sp,
-                   const device sfr *ot, const device sfr *met, int mo)
+                   const device sfr *ot, const device sfr *met, int mo, const device sfr *lid)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
@@ -671,7 +671,8 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
     tl = ww==1 ? tl : 0.0f;
     tr = ww==1 ? tr : 0.0f;
 
-    const sfl_speeds s = sfl_signal(ul,ur,Dl,Dr,wL,wR,P.g);
+    const sfr lf = P.rig!=0 ? 0.5f*(lid[q] + lid[q4]) : 0.0f;
+    const sfl_speeds s = sfl_signal(ul,ur,Dl+lf,Dr+lf,wL,wR,P.g);
     const sfr ft = sfl_hll(s.sl,s.sr,ul*tl,ur*tr,tr-tl);
 
     return (int(flg[q])==0 || int(flg[q4])==0) ? 0.0f : ft;
@@ -680,21 +681,21 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
 SFL_INL void sfx_wxface(const sfl_par P, int j, int gi, const device sfr *eta, const device sfr *el, const device sfr *U,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
                         const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *V,
-                        const device sfr *met)
+                        const device sfr *met, const device sfr *lid)
 {
     const int i = gi - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp,V,met,0);
+    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp,V,met,0,lid);
 }
 
 SFL_INL void sfx_wyface(const sfl_par P, int gj, int i, const device sfr *eta, const device sfr *el, const device sfr *V,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
                         const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *U,
-                        const device sfr *met)
+                        const device sfr *met, const device sfr *lid)
 {
     const int j = gj - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp,U,met,3);
+    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp,U,met,3,lid);
 }
 
 //  the non-hydrostatic cells (sflow_pressure_nh::active): wet (A 221 2: deep = wet), next to a dry cell only at a cliff
@@ -1570,7 +1571,7 @@ SFL_INL void sfx_dryw(const sfl_par P, int j, int i, device sfr *wh, device sfr 
 //  row i, P.rb cells per work item
 SFL_INL void sfx_dtd(const sfl_par P, int bj, int i, const device sfr *eta, const device sfr *el, const device sfr *dep,
                      const device sfl_u8 *wet, const device sfr *rdx, const device sfr *rdy, device sfr *red,
-                     const device sfr *met)
+                     const device sfr *met, const device sfr *lid)
 {
     const int nb = (P.ny + P.rb - 1)/P.rb;
     const int j0 = P.rb*bj;
@@ -1589,7 +1590,7 @@ SFL_INL void sfx_dtd(const sfl_par P, int bj, int i, const device sfr *eta, cons
             const sfr l1 = 0.5f*(met[7*q+2] + met[7*(q-P.nj)+2]), l2 = 0.5f*(met[7*q+5] + met[7*(q-1)+5]);
             iv = (l1*l1 + l2*l2)/(ar*ar);
         }
-        const sfr s = iv*sfl_sqrt(P.g*P.bdisp*hh*hh*hh);
+        const sfr s = iv*sfl_sqrt(P.g*P.bdisp*hh*hh*(hh + (P.rig!=0 ? lid[q] : 0.0f)));
         m = (int(wet[q])==1 && s>m) ? s : m;
     }
 
@@ -2782,6 +2783,20 @@ SFL_INL void sis_rhs(const sfl_par P, int j, int i,
     res[q] = area*r;
     rr[q] = area*re;
     bd[q] = area*(re - 1.0f);
+}
+
+//  X 402 2/3: the rigid hull in the eta system (sflow_momentum_SI::ship_level; 6DOF_sflow_rigid.cpp).  Below a hull the
+//  system is solved for the increment d of phi = eta + e, e = k (eta + d_h - z_hull) its pressure head (e^n is in sps).
+//  Only the storage changes, eta^{n+1} - eta^n = d/(1 + k) + s, s = (e^n - k (eta^n + d_h - z_hull))/(1 + k):
+//  hk: k, hs: s, both zero without a hull
+SFL_INL void sis_hull(const sfl_par P, int j, int i, const device sfr *hk, const device sfr *hs, device sfr *res,
+                      device sfr *rr, const device sfr *rdx, const device sfr *rdy)
+{
+    const int q = sfl_q(i,j,P.nj);
+    const sfr area = 1.0f/(rdx[i+3]*rdy[j+3]);
+
+    res[q] = res[q] - area*hs[q];
+    rr[q] = rr[q] - area*hk[q]/(1.0f + hk[q]);
 }
 
 //  The wetting and drying iteration of the eta system (A 229, Casulli 2009; si_eta2D::solve_wetdry).  A row
@@ -5221,7 +5236,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_GWAVE, XK_WVF, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_GWAVE, XK_WVF, SIK_HULL, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -5315,8 +5330,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SFK_RLXE,sfl_relax_eta(P,x,y,f[0],f[1],f[2],b[3])) \
     SFL_SI_LOOP(SFK_RLXM,sfl_relax_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8])) \
     SFL_SI_LOOP(XK_BEGIN,sfx_begin(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \
-    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11])) \
-    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11])) \
+    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
+    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
     SFL_SI_LOOP(XK_ACT,sfx_act(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],b[10],b[11])) \
     SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9])) \
     SFL_SI_LOOP(XK_HX,sfx_hx(P,x,y,f[0])) \
@@ -5338,7 +5353,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(XK_CORR,sfx_corr(P,x,y,b[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
     SFL_SI_LOOP(XK_VEL,sfx_vel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11])) \
     SFL_SI_LOOP(XK_DRYW,sfx_dryw(P,x,y,f[0],f[1],b[2],b[3])) \
-    SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7])) \
+    SFL_SI_LOOP(XK_DTD,sfx_dtd(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(XK_PRELAX,sfx_prelax(P,x,y,b[0],f[1],f[2])) \
     SFL_SI_LOOP(XK_DADD,sfx_dadd(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(XK_CGINI,sfx_cgini(P,x,y,f[0])) \
@@ -5374,6 +5389,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_GUESS,sis_guess(P,x,y,f[0],f[1],f[2],f[3],b[4])) \
     SFL_SI_LOOP(XK_BRK,sfx_brk(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],b[8])) \
     SFL_SI_LOOP(XK_WVF,sfx_wvf(P,x,y,f[0],f[1],b[2],f[3])) \
+    SFL_SI_LOOP(SIK_HULL,sis_hull(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SIK_GWAVE,sis_gwave(P,x,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(XK_BRKEND,sfx_brkend(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6])) \
     SFL_SI_LOOP(NHK_CVEC,nhs_cvec(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
@@ -5395,6 +5411,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave","k_sfx_wvf"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave","k_sfx_wvf","k_sis_hull"};
 
 #endif

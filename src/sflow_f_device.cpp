@@ -49,6 +49,27 @@ namespace
 struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 }
 
+// X 402 2/3 on a device: the fields of the hulls in the layout of the host, filled in their windows
+struct sflow_f::device_hull
+{
+    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p) {}
+    slice4 WL, UH, VH;          // explicit step: the output of a stage
+    slice4 k, zd, dr, e, s;     // semi-implicit step: sflow_momentum_SI::hull_level; s: sis_hull
+    slice4 sps;                 // ... the level of the ship pressure of the step
+    std::vector<sflow_device::win> w;
+    void windows(sixdof *p6dof)
+    {
+        w.clear();
+        for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+        {
+        sflow_device::win v;
+        p6dof->sflow_window_cells(nb,v.i0,v.i1,v.j0,v.j1);
+            if(v.i1>v.i0 && v.j1>v.j0)
+            w.push_back(v);
+        }
+    }
+};
+
 // SFLOW on a device (N 60, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
 // the state of the last output. The CPU path is not touched: sflow_f::start branches here per step.
 
@@ -95,6 +116,8 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with a box (X 400 2) or an STL hull (X 400 10) !!!"<<endl;
         pgc->final(true);
     }
+
+    device_hull_ini(p,b,pgc);
 
     if(p->X10==3 && p->A218==1 && p->mpirank==0)
     cout<<"SFLOW on a device (N 60 "<<p->N60<<"): the friction (A 218 1) of the bed only, not that of the hull (6DOF_sflow_friction.cpp)"<<endl;
@@ -667,6 +690,9 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
+    if(pdhull!=nullptr)
+    device_hull_head(p,b,pgc);
+
     if(p->X10==3)
     pdev->step(p,[&]()
     {
@@ -803,9 +829,16 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 // hull to the device (sflow_momentum_SI::ship_level)
 void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // X 402 2/3: the position of the hulls from the water at the start of the step (sflow_momentum_SI::ship_begin)
+    if(pdhull!=nullptr)
+    p6dof->sflow_hull_plane(p,b,pgc);
+
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
 
     device_press(p,b);
+
+    if(pdhull!=nullptr)
+    device_hull_level(p,b,true);
 }
 
 // ... the pressure of the hulls to the device, each in its window
@@ -821,9 +854,154 @@ void sflow_f::device_press(lexer *p, fdm2D *b)
     {
     pdev->set_ship(p,i0,i1,j0,j1,v);
     pdev->breaking_ship(p,b,i0,i1,j0,j1);
+
+        if(pdhull!=nullptr)
+        {
+        const double rg = p->W1*fabs(p->W22);
+        size_t k = 0;
+
+        for(int ii=i0; ii<i1; ++ii)
+        for(int jj=j0; jj<j1; ++jj)
+        pdhull->sps(ii,jj) = -v[k++]/rg;
+        }
     }
 
     pdev->set_ship_end();
+}
+
+// X 402 2/3: the parts of the step on the host (sflow_device_hull.cpp)
+void sflow_f::device_hull_ini(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(!p6dof->sflow_hull_on())
+    return;
+
+    pdhull = new device_hull(p);
+
+    if(!pdev->semi_implicit())
+    {
+    pdev->hull_stage = [=,this](int s, int lv, double a, bool last) {device_hull_stage(p,b,pgc,s,lv,a,last);};
+    return;
+    }
+
+    pdev->hull_storage(true);
+
+    // the position of the hulls on the level of the first solve (sflow_momentum_SI::step_single)
+    pdev->hull_solve = [=,this]()
+    {
+        device_hull &h = *pdhull;
+
+        for(const sflow_device::win &w : h.w)
+        {
+        pdev->hull_phi(b,w,h.s.V);
+
+            // eta = (phi - k zd)/(1 + k), phi = eta^n + e^n + d; the level of the ship pressure is not part of it
+            for(int ii=w.i0; ii<w.i1; ++ii)
+            for(int jj=w.j0; jj<w.j1; ++jj)
+            h.WL(ii,jj) = (b->eta(ii,jj) + h.e(ii,jj) + h.s(ii,jj) - h.k(ii,jj)*h.zd(ii,jj))/(1.0 + h.k(ii,jj));
+        }
+
+        p6dof->sflow_hull_plane_new(p,b,pgc,h.WL);
+        device_hull_level(p,b,false);
+
+        return true;
+    };
+
+    // the cross flow below the hulls at the end of the step (sflow_momentum_SI::hull_cross)
+    pdev->hull_end = [=,this]()
+    {
+        device_hull &h = *pdhull;
+
+        if(p->X402!=3)
+        return;
+
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_get_si(p,b,w);
+
+        if(p6dof->sflow_hull_cross_SI(p,b,pgc,h.dr,b->WL,b->UH,b->VH))
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_put_si(w,b->WL.V,b->UH.V,b->VH.V);
+    };
+}
+
+// semi-implicit step: the pressure head e at the start, the storage of the hulls in the eta system; first: before the
+// solve, else the change by the new position of the hulls after it
+void sflow_f::device_hull_level(lexer *p, fdm2D *b, bool first)
+{
+    device_hull &h = *pdhull;
+
+    if(first)
+    h.windows(p6dof);
+
+    else
+    for(const sflow_device::win &w : h.w)
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    h.s(ii,jj) = h.k(ii,jj)*h.zd(ii,jj)/(1.0 + h.k(ii,jj));
+
+    p6dof->sflow_hull_SI(p,b,h.k,h.zd,h.dr,h.e);
+
+    // eta^{n+1} - eta^n = d/(1 + k) + s (sis_hull)
+    for(const sflow_device::win &w : h.w)
+    {
+        if(first)
+        {
+        for(int ii=w.i0; ii<w.i1; ++ii)
+        for(int jj=w.j0; jj<w.j1; ++jj)
+        {
+        h.s(ii,jj) = (h.e(ii,jj) - h.k(ii,jj)*(b->eta(ii,jj) + h.zd(ii,jj)))/(1.0 + h.k(ii,jj));
+        h.WL(ii,jj) = h.sps(ii,jj) + h.e(ii,jj);
+        }
+
+        pdev->hull_store(w,h.WL.V,h.k.V,h.s.V);
+        }
+    }
+
+    if(first)
+    return;
+
+    // (windows that overlap: the difference of all of them first, hull_shift takes a cell once)
+    for(const sflow_device::win &w : h.w)
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    h.WL(ii,jj) = h.s(ii,jj) - h.k(ii,jj)*h.zd(ii,jj)/(1.0 + h.k(ii,jj));
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_shift(w,h.WL.V);
+}
+
+// explicit step: the pressure head and the draft of the hulls on the water of b->eta (sflow_momentum_func::stage)
+void sflow_f::device_hull_head(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    device_hull &h = *pdhull;
+
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
+    h.windows(p6dof);
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_head(w,b->pbh.V,b->lid->V);
+
+    pdev->hull_head_end();
+}
+
+// ... after the momentum of stage s, its output in the arrays lv: the cross flow, then the hulls for the next stage
+void sflow_f::device_hull_stage(lexer *p, fdm2D *b, ghostcell *pgc, int s, int lv, double a, bool last)
+{
+    device_hull &h = *pdhull;
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_get(p,b,w,lv,h.WL.V,h.UH.V,h.VH.V);
+
+    if(p->X402==3)
+    {
+    p6dof->sflow_hull_cross(p,b,pgc,h.WL,h.UH,h.VH,a,s,last);
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_put(w,lv,h.WL.V,h.UH.V,h.VH.V);
+    }
+
+    if(!last)
+    device_hull_head(p,b,pgc);
 }
 
 // X 10 3: the water in the windows around the hulls at the end of the step from the device, which shares its memory with

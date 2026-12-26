@@ -145,6 +145,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
                    SIA_CG,                          // curvilinear grid: per cell the normal distances of its i- and j-face
                                                     // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
+                   SIA_LID,                         // X 402 2/3 (sflow_device_hull.cpp): the draft of the rigid hulls (explicit step)
+                   SIA_HK, SIA_HS,                  // ... their storage in the eta system (sis_hull)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -197,6 +199,7 @@ struct sfl_host_par
     double wvr=0.0, mzc=0.0;
     int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
+    int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -227,6 +230,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
     Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
+    Q.rig=H.rig; Q.rgpad=0;
 }
 
 class sflow_device_backend
@@ -716,6 +720,41 @@ private:
     double ex_maxrel() const {return xmaxrel;}
     //  the explicit step with the ship pressure of X 402 1: its level sps (= -pbh); otherwise an array the kernels do not read
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
+    //  ... of X 402 2/3: the draft of the rigid hulls
+    int shl() const {return P.rig!=0 ? SIA_LID : SFA_DEP;}
+
+    //  X 402 2/3 (sflow_device_hull.cpp): the hull rigid on the water and the cross flow below it.  The position of a hull
+    //  and the impulses of its stations come from the CPU code (6DOF_sflow_rigid.cpp, 6DOF_sflow_cross.cpp) in the
+    //  windows around the hulls: the memory of the device is the one of the host, which waits for the stage
+    //    explicit step: hull_stage is called after the momentum of each stage (stage, its output level, a, the last one)
+    //    semi-implicit step: hull_solve after the first solve of the eta system (true: solve again), hull_end after the
+    //    momentum of the step
+    struct win {int i0, i1, j0, j1;};        // i0 <= i < i1, j0 <= j < j1
+    std::function<void(int,int,double,bool)> hull_stage;
+    std::function<bool()> hull_solve;
+    std::function<void()> hull_end;
+    //  the stage output lv: level and wet flags to b, depth and discharge
+    void hull_get(lexer*,fdm2D*,const win&,int lv,double *WL,double *UH,double *VH) const;
+    //  ... the discharge UH, VH back, the velocities with it
+    void hull_put(const win&,int lv,const double *WL,double *UH,double *VH);
+    //  the pressure head pbh and the draft lid of the next stage; hull_head_end: their ghost cells
+    void hull_head(const win&,const double *pbh,const double *lid);
+    void hull_head_end();
+    //  semi-implicit step: the level of the ship pressure with e, k and s of sis_hull
+    void hull_store(const win&,const double *e,const double *k,const double *s);
+    void hull_storage(bool on) {hstore=on;}
+    //  ... the solution of the first solve (the increment of phi); ds added to s
+    void hull_phi(fdm2D*,const win&,double *d) const;
+    void hull_shift(const win&,double *ds);
+    //  ... the water at the end of the step, before the sweep; the change of the discharge to the cells and the faces
+    void hull_get_si(lexer*,fdm2D*,const win&) const;
+    void hull_put_si(const win&,const double *WL,double *UH,double *VH);
+  private:
+    int hull=0;              // X 402 2/3
+    bool hstore=false;
+    int hpred=0;             // the predicted iterations of the second solve
+    int hstg=0;              // the stage of the explicit step
+  public:
   private:
 };
 

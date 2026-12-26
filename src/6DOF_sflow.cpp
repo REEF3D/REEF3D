@@ -312,6 +312,21 @@ sixdof_sflow::sflow_cells sixdof_sflow::cells_of(lexer *p, int nb, bool all) con
     return w;
 }
 
+std::vector<sixdof_sflow::sflow_cells> sixdof_sflow::cells_all(lexer *p) const
+{
+    if(!win)
+    return {{p->imin,p->imin+p->imax,p->jmin,p->jmin+p->jmax}};
+
+    std::vector<sflow_cells> v;
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    v.push_back(cells_of(p,nb));
+    window_edge(p,v.back());
+    }
+
+    return v;
+}
+
 void sixdof_sflow::window_edge(lexer *p, sflow_cells &w) const
 {
     if(w.i1<=w.i0 || w.j1<=w.j0)

@@ -298,8 +298,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     if(p->X10>0 && p->X10!=3)
     return "6DOF bodies (X 10 1, 2)";
     //  the ship pressure (X 10 3): the semi-implicit step, the pressure of the hull of an STL file at its draft
-    if(p->X10==3 && p->A226!=1 && p->X402!=1)
-    return "the ship pressure (X 10 3) with the explicit step and X 402 "+std::to_string(p->X402)+" (X 402 1 only)";
+    if(p->X10==3 && p->A226!=1 && p->X402<1)
+    return "the ship pressure (X 10 3) with the explicit step and X 402 "+std::to_string(p->X402)+" (X 402 1, 2 and 3 only)";
     if(p->X10==3 && p->X400!=2 && p->X400!=10)
     return "pressure patches other than the box (X 400 2) and the draft of an STL hull (X 400 10)";
     //  X 410 1: the pressure from the level at the hull, which the host does not have (X 402: the HLL fluxes of the
@@ -654,7 +654,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fall=si ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
     xnh=!si && (p->A220==2 || p->A220==3);
-    P.xps=(!si && p->X10==3 && p->X402==1) ? 1 : 0;
+    P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
+    P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
+    hull=(p->X10==3 && p->X402>=2 && !nh) ? 1 : 0;
     xdf=!si && p->A212==2;
     P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212==2;
@@ -798,6 +800,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_GWK) n=7L*std::max(gwn,1)*w;
             if(a==SIA_GWT) n=2L*std::max(gwn,1)*w;
             if(a==SIA_SPS && P.xps!=0) n=N*w;
+            if(a==SIA_LID && P.rig!=0) n=N*w;
             //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
             if(xdf)
             {
@@ -891,6 +894,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_FC) n=5L*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+            if(a==SIA_LID) n=w;
+            if(a==SIA_HK || a==SIA_HS) n=hull!=0 ? N*w : w;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -1415,10 +1420,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[16]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET};
-        launch(SFK_XFACE,ax,16);
-        const int ay[16]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET};
-        launch(SFK_YFACE,ay,16);
+        const int ax[17]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl()};
+        launch(SFK_XFACE,ax,17);
+        const int ay[17]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl()};
+        launch(SFK_YFACE,ay,17);
     }
 
     //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
@@ -1476,6 +1481,13 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_MOM,am,30);
     }
 
+    //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
+    if(P.rig!=0 && hull_stage)
+    {
+        wait();
+        hull_stage(hstg,out,a,hstg==rk-1);
+    }
+
     //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
     if(xnh)
     ex_post(in,out);
@@ -1507,12 +1519,18 @@ void sflow_device::step(lexer *p)
 void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
+
+    //  (X 402 2/3: the ships move once all stages have had their pressure)
+    if(P.rig==0)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
     step_stage(s);
 
     step_finish();
+
+    if(P.rig!=0)
+    xmid=mid;
 
     if(xmid)
     {
@@ -1532,7 +1550,7 @@ void sflow_device::step_begin(lexer *p)
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
     //  tolerance
     xsaved=false;
-    if(xnh && !xsync && !xredo && !xhist.empty())
+    if(xnh && !xsync && !xredo && !xhist.empty() && P.rig==0)
     {
         ex_save(false);
         xsaved=true;
@@ -1546,6 +1564,8 @@ void sflow_device::step_begin(lexer *p)
 //  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
 void sflow_device::step_stage(int s)
 {
+    hstg=s;
+
     if(rk==2)
     {
         if(s==0) stage(0,1,0.0);
@@ -1707,13 +1727,13 @@ void sflow_device::solid_ghosts_e(int lv)
 bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 {
     {
-        const int a[10]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET};
-        launch(SFK_REDUCE,a,10);
+        const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET,shl()};
+        launch(SFK_REDUCE,a,11);
     }
 
     //  the dispersion term of A 220 3 (sflow_etimestep)
     if(xnh && P.bdisp>0.0)
-    {const int a[8]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET}; launch(XK_DTD,a,8,nb,nx);}
+    {const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET,shl()}; launch(XK_DTD,a,9,nb,nx);}
 
     const double t0=now();
     const bool good=be->sync(fail);

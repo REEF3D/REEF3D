@@ -44,8 +44,10 @@ Architect: Hans Bihs
 // (sflow_hull_plane_new), and the system is solved once more: with the first plane alone the hull damped its own squat
 // (sinkage of two meeting barges 0.0013 instead of 0.0009 m off that of small steps, at 6 times the explicit step).
 //
-// As X 402 1: the semi-implicit non-hydrostatic step (A 220 2/3), SFLOW on a device (N 60), multi-block grids (G 50 1),
-// mesh refinement with a time step per level (G 7 1), X 400 3.
+// SFLOW on a device (N 60): here on the host, in the windows around the hulls (sflow_device_hull.cpp).
+//
+// As X 402 1: the semi-implicit non-hydrostatic step (A 220 2/3), multi-block grids (G 50 1), mesh refinement with a time step
+// per level (G 7 1), X 400 3.
 
 #include"6DOF_sflow.h"
 #include"lexer.h"
@@ -70,8 +72,11 @@ void sixdof_sflow::rigid_plane(lexer *p, fdm2D *b, ghostcell *pgc, slice &pr, in
 void sixdof_sflow::rigid_sum(lexer *p, fdm2D *b, slice &eta, slice &pr, int nb, double *s, const std::function<bool(int,int)> &leaf)
 {
     const double rg = p->W1*fabs(p->W22);
+    const sflow_cells w4 = cells_of(p,nb);
 
-    SLICELOOP4
+    for(i=w4.i0; i<w4.i1; ++i)
+    for(j=w4.j0; j<w4.j1; ++j)
+    PSLICECHECK4
     WETDRY
     if(!leaf || leaf(i,j))
     {
@@ -145,8 +150,18 @@ void sixdof_sflow::sflow_hull_rigid(lexer *p, fdm2D *b, ghostcell *pgc)
 
     rigid_head(p,b,press);
 
+    if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    fb_obj[nb]->wgcsl(p,pgc,b->pbh);
+    fb_obj[nb]->wgcsl(p,pgc,*b->lid);
+    }
+
+    else
+    {
     pgc->gcsl_start4(p,b->pbh,50);
     pgc->gcsl_start4(p,*b->lid,50);
+    }
 }
 
 // the pressure head of one grid, level 0 or a refined patch (all cells of its array), pr the ship pressure
@@ -157,8 +172,9 @@ void sixdof_sflow::rigid_head(lexer *p, fdm2D *b, slice &pr)
     if(b->lid==nullptr)
     b->lid = std::make_unique<slice4>(p);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    for(const sflow_cells &w4 : cells_all(p))
+    for(i=w4.i0; i<w4.i1; ++i)
+    for(j=w4.j0; j<w4.j1; ++j)
     {
     const double d = -pr(i,j)/rg;
     (*b->lid)(i,j) = MAX(d,0.0);
@@ -230,8 +246,9 @@ void sixdof_sflow::rigid_SI(lexer *p, fdm2D *b, slice &pn, slice &pr, slice &k, 
 {
     const double rg = p->W1*fabs(p->W22);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    for(const sflow_cells &w4 : cells_all(p))
+    for(i=w4.i0; i<w4.i1; ++i)
+    for(j=w4.j0; j<w4.j1; ++j)
     {
     const double d = MAX(-pr(i,j)/rg,0.0), dn = MAX(-pn(i,j)/rg,0.0);
     dr(i,j) = d;

@@ -117,12 +117,13 @@ public:
     // ... the pressure of the step (as sflow_press_step) around ship nb, the cells i0 <= i < i1, j0 <= j < j1 into v, row by
     // row: the window and the one of the step before; false: none
     virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&) { return false; }
-    // ... the window of ship nb
+    // ... the cells the pressure of ship nb can reach
     virtual void sflow_window_cells(int, int&, int&, int&, int&) const {}
     // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step
     virtual void sflow_step_end(lexer*, fdm2D*, ghostcell*) {}
     // ... with friction (A 218 1): the shear stress of the hull on the water below it into b->F (comp 0), b->G (1)
     // ... X 402 2: the hull rigid on the water, before the fluxes of a stage
+    virtual bool sflow_hull_on() const {return false;}
     virtual void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) {}
     // ... X 402 3: the cross flow below the hull, after the update of the discharge of a stage (its water depth and discharge,
     // the weight of the start of the step, the stage, the last one)

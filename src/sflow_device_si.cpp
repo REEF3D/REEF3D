@@ -776,7 +776,33 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
     else
     si_solve();
 
+    //  X 402 2/3: the position of the hulls on the new level, the system once more from its solution
+    if(hstore && hull_solve)
+    {
+        wait();
+
+        if(hull_solve())
+        {
+            const int it=siter, sp=spred;
+            const bool gs=sguse;
+            spred=hpred>0 ? hpred : sp;
+            sguse=true;
+            si_solve();
+            hpred=spred;
+            spred=sp;
+            sguse=gs;
+            siter+=it;
+        }
+    }
+
     si_finish();
+
+    //  X 402 3: the cross flow below the hulls
+    if(hstore && hull_end)
+    {
+        wait();
+        hull_end();
+    }
 }
 
 //  The step in its parts, for the blocks of a multi-block grid (sflow_f_device_mb.cpp: the cells around the blocks are
@@ -962,6 +988,10 @@ void sflow_device::si_assemble()
     {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
                       (P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
      launch(SIK_RHS,a,17,ny,nx);}
+
+    //  X 402 2/3: the storage of the rigid hulls
+    if(hstore)
+    {const int a[6]={SIA_HK,SIA_HS,SIA_R1,SIA_RR1,SFA_RDX,SFA_RDY}; launch(SIK_HULL,a,6,ny,nx);}
 }
 
 //  6. the eta system for the increment of the level (hydrostatic)
