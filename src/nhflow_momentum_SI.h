@@ -321,6 +321,7 @@ private:
         vector<double> ug,vg,wg;    // velocities of the ghost cell per layer (advection of the inflow)
     };
 
+    __attribute__((noinline)) double step_depth(lexer*,fdm_nhf*,int,int,int);     // largest depth of a face over a steep bed step
     void face_depth(lexer*, fdm_nhf*, ghostcell*);
     void mlflux_faces(lexer*, fdm_nhf*, ghostcell*);
     void friction(lexer*, fdm_nhf*);

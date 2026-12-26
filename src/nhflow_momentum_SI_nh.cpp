@@ -217,7 +217,7 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double a = u>=0.0 ? 1.0 : -1.0;
         const int iu = u>=0.0 ? i : i+1;
         const double g = glim(d->WL(iu,j) - d->WL(iu-1,j),d->WL(iu+1,j) - d->WL(iu,j));
-        hMx[IJ] = MAX(d->WL(iu,j) + a*(1.0 - a*c)*0.5*g, p->A544);
+        hMx[IJ] = MIN(MAX(d->WL(iu,j) + a*(1.0 - a*c)*0.5*g, p->A544), step_depth(p,d,1,i,j));
         }
 
         if(p->j_dir==1)
@@ -230,7 +230,7 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double a = u>=0.0 ? 1.0 : -1.0;
         const int ju = u>=0.0 ? j : j+1;
         const double g = glim(d->WL(i,ju) - d->WL(i,ju-1),d->WL(i,ju+1) - d->WL(i,ju));
-        hMy[IJ] = MAX(d->WL(i,ju) + a*(1.0 - a*c)*0.5*g, p->A544);
+        hMy[IJ] = MIN(MAX(d->WL(i,ju) + a*(1.0 - a*c)*0.5*g, p->A544), step_depth(p,d,2,i,j));
         }
     }
 

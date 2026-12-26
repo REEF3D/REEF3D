@@ -524,6 +524,7 @@ void nhflow_device::si_begin(lexer *p)
         int *a = K.a;
         a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_WL]; a[3]=offF[NA_E0]; a[4]=offF[NA_DEP]; a[5]=offF[NA_SQXS];
         a[6]=offF[NA_SQYS]; a[7]=offB[NB_FS4]; a[8]=offB[NB_WET]; a[9]=offB[NB_FS1]; a[10]=offB[NB_FS2];
+        a[11]=offF[NA_SGE];
         run(NHK_sfdep,K);
     };
 
@@ -599,7 +600,7 @@ void nhflow_device::si_begin(lexer *p)
         columns(K);
         int *a = K.a;
         a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_WL]; a[3]=offB[NB_FS4]; a[4]=offB[NB_WET]; a[5]=offB[NB_FS1];
-        a[6]=offB[NB_FS2];
+        a[6]=offB[NB_FS2]; a[7]=offF[NA_E0]; a[8]=offF[NA_DEP]; a[9]=offF[NA_SGE];
         run(NHK_smlf,K);
     }
 }

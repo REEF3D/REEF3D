@@ -264,12 +264,23 @@ NHF_INL sfr nhf_sfcorr(const nhf_par P, const device sfr *F, int g0, const devic
     return l>0.0f ? 0.5f*(kx*(fx1+fx2) + ky*(fy1+fy2))/l : 0.0f;
 }
 
+//  ------------------------------------------------------------------------------------------------------ step_depth
+//  the largest depth of a face over a steep bed step (nhflow_momentum_SI::step_depth): el, er the levels, dl, dr the still
+//  water depths of the two columns, dn their distance
+NHF_INL sfr nhf_sstep(sfr el, sfr er, sfr dl, sfr dr, sfr dn)
+{
+    if(nhf_abs(dl-dr)<=0.5f*dn)
+    return 1.0e20f;
+
+    return 1.5f*nhf_max(nhf_max(el,er) + nhf_min(dl,dr),0.0f);
+}
+
 //  ------------------------------------------------------------------------------------------------------ face_depth
 //  i 0..knox-1, j 0..knoy-1: the x-face i+1/2 (i < knox - ulast, flagslice1 > 0), the y-face j+1/2 (j < knoy - vlast,
 //  flagslice2 > 0)
 //  a: [0] Hx, [1] Hy, [2] WL, [3] eta, [4] depth, [5] qx, [6] qy; b: [7] flagslice4 > 0, [8] wet, [9] flagslice1 > 0,
-//  [10] flagslice2 > 0
-NHF_INL sfr nhf_sface(const nhf_par P, const device sfr *F, const device nhf_u8 *B, int q, int r, sfr qf)
+//  [10] flagslice2 > 0; a: [11] the geometry
+NHF_INL sfr nhf_sface(const nhf_par P, const device sfr *F, const device nhf_u8 *B, int q, int r, sfr qf, sfr dn)
 {
     const device sfr *WL = F + P.a[2];
     const device sfr *eta = F + P.a[3];
@@ -296,7 +307,7 @@ NHF_INL sfr nhf_sface(const nhf_par P, const device sfr *F, const device nhf_u8 
     else
     eu = nhf_max(eta[q],eta[r]);
 
-    h = eu + df;
+    h = nhf_min(eu + df,nhf_sstep(eta[q],eta[r],dep[q],dep[r],dn));
     }
 
     else
@@ -317,13 +328,13 @@ NHF_INL void nhk_sfdep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     if(i<P.knox-P.ulast && B[P.a[9]+q]>0)
     {
-    const sfr h = nhf_sface(P,F,B,q,q+P.jmax,F[P.a[5]+q]);
+    const sfr h = nhf_sface(P,F,B,q,q+P.jmax,F[P.a[5]+q],nhf_sg(F,P.a[11],q,0));
     F[P.a[0]+q] = h<0.0f ? 0.0f : h;
     }
 
     if(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[10]+q]>0)
     {
-    const sfr h = nhf_sface(P,F,B,q,q+1,F[P.a[6]+q]);
+    const sfr h = nhf_sface(P,F,B,q,q+1,F[P.a[6]+q],nhf_sg(F,P.a[11],q,1));
     F[P.a[1]+q] = h<0.0f ? 0.0f : h;
     }
 }
@@ -443,7 +454,8 @@ NHF_INL void nhk_sfric(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 }
 
 //  ---------------------------------------------------------------------------------------------------- mlflux_faces
-//  a: [0] Hx, [1] Hy, [2] WL; b: [3] flagslice4 > 0, [4] wet, [5] flagslice1 > 0, [6] flagslice2 > 0
+//  a: [0] Hx, [1] Hy, [2] WL; b: [3] flagslice4 > 0, [4] wet, [5] flagslice1 > 0, [6] flagslice2 > 0; a: [7] eta,
+//  [8] depth, [9] the geometry
 NHF_INL bool nhf_sdeep(const nhf_par P, const device sfr *F, const device nhf_u8 *B, int q)
 {
     return B[P.a[3]+q]>0 && B[P.a[4]+q]==1 && F[P.a[2]+q]>P.a545;
@@ -455,14 +467,18 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int i = g/P.nj + P.i0;
     const int q = nhf_s(P,i,j);
     const device sfr *WL = F + P.a[2];
+    const device sfr *eta = F + P.a[7];
+    const device sfr *dep = F + P.a[8];
 
     if(i<P.knox-P.ulast && B[P.a[5]+q]>0)
     if(F[P.a[0]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+P.jmax))
-    F[P.a[0]+q] = 0.5f*(WL[q] + WL[q+P.jmax]);
+    F[P.a[0]+q] = nhf_min(0.5f*(WL[q] + WL[q+P.jmax]),
+                          nhf_sstep(eta[q],eta[q+P.jmax],dep[q],dep[q+P.jmax],nhf_sg(F,P.a[9],q,0)));
 
     if(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[6]+q]>0)
     if(F[P.a[1]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+1))
-    F[P.a[1]+q] = 0.5f*(WL[q] + WL[q+1]);
+    F[P.a[1]+q] = nhf_min(0.5f*(WL[q] + WL[q+1]),
+                          nhf_sstep(eta[q],eta[q+1],dep[q],dep[q+1],nhf_sg(F,P.a[9],q,1)));
 }
 
 //  ------------------------------------------------------------------------------------------------ boundary faces
@@ -1620,8 +1636,24 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const device sfr *UHD = F + P.a[4];
     const device sfr *VHD = F + P.a[5];
 
+    // the weights of the two cell transports: one half, between deep cells over a steep bed step the depth of step_depth
+    // times the mean of the two velocities (hMx, hMy of nhflow_momentum_SI::mlflux_faces)
+    sfr fl = 0.5f, fr = 0.5f;
+    const sfr hl = F[P.a[3]+q], hr = F[P.a[3]+q+st];
+
+        if(B[P.a[23]+q]>0 && B[P.a[23]+q+st]>0 && B[P.a[24]+q]==1 && B[P.a[24]+q+st]==1 && hl>P.a545 && hr>P.a545)
+        {
+        const sfr hs = nhf_sstep(eta[q],eta[q+st],hl-eta[q],hr-eta[q+st],dn);
+
+            if(hs<0.5f*(hl+hr))
+            {
+            fl = 0.5f*hs/hl;
+            fr = 0.5f*hs/hr;
+            }
+        }
+
     for(int k=0; k<K; ++k)
-    b[k] = 0.5f*(UHD[c+k]*nx + VHD[c+k]*ny) + 0.5f*(UHD[c+k+sc]*nx + VHD[c+k+sc]*ny);
+    b[k] = fl*(UHD[c+k]*nx + VHD[c+k]*ny) + fr*(UHD[c+k+sc]*nx + VHD[c+k+sc]*ny);
 
     // the baroclinic pressure gradient of the face (A 620; a[25] BFx or BFy, -1 none)
     if(P.a[25]>=0)

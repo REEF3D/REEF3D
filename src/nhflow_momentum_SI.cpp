@@ -1403,6 +1403,23 @@ void nhflow_momentum_SI::si_end_cells(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     }
 }
 
+double nhflow_momentum_SI::step_depth(lexer *p, fdm_nhf *d, int dir, int a, int b)
+{
+    // the largest depth of the face a+1/2 (dir 1), b+1/2 (dir 2) over a steep bed step, a quay wall or an embankment
+    // steeper than 1:2: 1.5 times the water that stands over the higher bed (it meets the mean of the two cells where
+    // the water over the step is as deep as the step is high). The mean alone gave the face between 2 cm of water on a
+    // quay and a river 9.6 m deep a depth of 4.7 m: its discharge emptied the thin cell more than three times per
+    // step, the explicit advection there ran away and the step failed. Flatter beds (beaches, tidal flats, river
+    // banks): no limit
+    const int a2 = dir==1 ? a+1 : a, b2 = dir==1 ? b : b+1;
+    const double dz = fabs(d->depth(a,b) - d->depth(a2,b2));
+
+    if(dz<=0.5*fdn(p,dir,a,b))
+    return 1.0e20;
+
+    return 1.5*MAX(MAX(d->eta(a,b),d->eta(a2,b2)) + MIN(d->depth(a,b),d->depth(a2,b2)), 0.0);
+}
+
 void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // total water depth of the face: still water depth of the face plus eta upwind of the column
@@ -1440,7 +1457,7 @@ void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
         else
         eu = MAX(d->eta(i,j),d->eta(i+1,j));
 
-        h = eu + df;
+        h = MIN(eu + df, step_depth(p,d,1,i,j));
         }
 
         else
@@ -1477,7 +1494,7 @@ void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
         else
         eu = MAX(d->eta(i,j),d->eta(i,j+1));
 
-        h = eu + df;
+        h = MIN(eu + df, step_depth(p,d,2,i,j));
         }
 
         else
@@ -3275,6 +3292,7 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     //    A 545 A 544). Then g H_f (eta_R - eta_L) is a difference of g h^2/2 over a flat bed and the momentum is
     //    conserved across a bore; with the upwind face depth the bore of the Stoker dam break ran ahead and the plateau
     //    behind it sank, the more the smaller dt. Shoreline faces keep the depth of face_depth (wetting and drying)
+    //  - both over a steep bed step: at most step_depth
     const double hd = p->A545*p->A544;
 
     // a fluid cell of the grid or of a neighbouring rank (not the ghost cell of an open or closed boundary: the faces
@@ -3290,7 +3308,14 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hMx[IJ] = -1.0;
 
         if(Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j))
-        Hx(i,j) = 0.5*(d->WL(i,j) + d->WL(i+1,j));
+        {
+        const double hm = 0.5*(d->WL(i,j) + d->WL(i+1,j)), hs = step_depth(p,d,1,i,j);
+        Hx(i,j) = MIN(hm,hs);
+
+            // the predictor carries no more than this depth over a steep bed step
+            if(hs<hm)
+            hMx[IJ] = hs;
+        }
     }
 
     if(p->j_dir==1)
@@ -3299,7 +3324,13 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hMy[IJ] = -1.0;
 
         if(Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1))
-        Hy(i,j) = 0.5*(d->WL(i,j) + d->WL(i,j+1));
+        {
+        const double hm = 0.5*(d->WL(i,j) + d->WL(i,j+1)), hs = step_depth(p,d,2,i,j);
+        Hy(i,j) = MIN(hm,hs);
+
+            if(hs<hm)
+            hMy[IJ] = hs;
+        }
     }
 
     exchange1(p,pgc,Hx);
