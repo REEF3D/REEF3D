@@ -74,7 +74,7 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p)),p->A218==1 ? this : nullptr);
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p),nb),p->A218==1 && !win ? this : nullptr);
 
     // external dynamics (REEF3D::CORAL): the loads of the end of the step
     if(pext!=nullptr)
@@ -86,8 +86,24 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
 
 slice& sixdof_sflow::press_loads(lexer *p)
 {
-    if(mid || win)
+    if(mid)
     return press;
+
+    // the windows around the hulls (SFLOW on a device)
+    if(win)
+    {
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    sflow_cells w = cells_of(p,nb);
+    window_edge(p,w);
+
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    press_l(ii,jj) = 0.5*(press_n(ii,jj) + press(ii,jj));
+    }
+
+    return press_l;
+    }
 
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
@@ -96,7 +112,7 @@ slice& sixdof_sflow::press_loads(lexer *p)
     return press_l;
 }
 
-std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice &f)
+std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice &f, int nb)
 {
     if(!hparts.empty())
     return hparts;
@@ -105,9 +121,11 @@ std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice 
     g.p = p;
     g.b = b;
     g.press = &f;
-    g.i0 = g.j0 = 0;
-    g.i1 = p->knox;
-    g.j1 = p->knoy;
+    const sflow_cells w = cells_of(p,nb);
+    g.i0 = w.i0;
+    g.i1 = w.i1;
+    g.j0 = w.j0;
+    g.j1 = w.j1;
 
     return std::vector<sflow_hull_part>(1,g);
 }

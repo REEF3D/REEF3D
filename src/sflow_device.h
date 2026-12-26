@@ -653,6 +653,8 @@ private:
     //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
     //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
     void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
+    //  ... after the windows of all ships: the ghost cells
+    void set_ship_end();
   private:
     int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
     int nhp0=0;              // ... of the matrices of the smoother by colour
@@ -693,7 +695,7 @@ private:
     double ex_dtd();
     //  wave breaking (A 246 1/2, A 248; sflow_device_brk.cpp)
     int brk=0;               // A 246 1 or 2, 0: off
-    int bsb[4]={0,0,0,0};    // the box of the cells marked under the ship
+    std::vector<int> bsb;    // the boxes of the cells marked under the ships, four numbers each
     void brk_ini(lexer*,fdm2D*);
     void brk_push(lexer*,fdm2D*);
     void brk_flag(int E,int L,int Eo,int Lo);   // the flags of the cells: the level E, L, the one the rise is from
@@ -705,7 +707,8 @@ private:
     bool breaking_on() const {return brk>0;}
     long breaking_cells() const;                // the count of the screen (sflow_f::breaking_count)
     void breaking_pull(fdm2D*) const;
-    void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hull, from its level set
+    void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hulls, from their level set
+    void breaking_ships_off();                          // ... first without the ones of the position before
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}

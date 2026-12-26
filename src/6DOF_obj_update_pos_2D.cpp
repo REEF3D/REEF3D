@@ -160,6 +160,23 @@ void sixdof_obj_2D::ship_window(lexer *p)
     if(tricount==0 || wi1<=wi0 || wj1<=wj0)
     wi0 = wi1 = wj0 = wj1 = 0;
 
+    // window_hull: the outline (X 41 cells) and a few more
+    const int mh = 6 + int(ceil(p->X41));
+    const bool any = wi1>wi0;
+    const int hn[4] = {any ? MAX(p->posc_i(xs) - mh,0) : 0, any ? MIN(p->posc_i(xe) + mh + 1,p->knox) : 0,
+                       any ? MAX(p->posc_j(ys) - mh,0) : 0, any ? MIN(p->posc_j(ye) + mh + 1,p->knoy) : 0};
+
+    for(int q=0; q<4; ++q)
+    {
+    wh[4+q] = wh[1]>wh[0] ? wh[q] : hn[q];
+    wh[q] = hn[q];
+    }
+
+    // (a hull that has left the grid)
+    if(!any)
+    for(int q=0; q<4; ++q)
+    wh[q] = wh[4+q];
+
     // wgcsl: the cells of the old and the new window and 5 more (the boundary values reach 3 cells in)
     const int g = 5;
     const bool on = o1>o0 && o3>o2, nn = wi1>wi0 && wj1>wj0;

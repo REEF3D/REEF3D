@@ -39,8 +39,8 @@ Architect: Hans Bihs
 // planar or prismatic joint in coral.txt.
 // One-way (fluid_body ... one_way): the ship moves as prescribed (X 210, X 240), CORAL gets its horizontal loads.
 //
-// Mass and inertia: X 22 and X 24, without them those of the displaced water. Not on the SFLOW device (N 60) and not
-// with checkpoints.
+// Mass and inertia: X 22 and X 24, without them those of the displaced water. Not with checkpoints. SFLOW on a device (N 60):
+// on the host, in the windows around the hulls (sflow_f::device_loads).
 
 #include"6DOF_sflow.h"
 #include"6DOF_external.h"
@@ -74,9 +74,6 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
 
     string why;
 
-    if(win)
-    why = "not on the SFLOW device (N 60)";
-
     if(p->X400!=2 && p->X400!=10)
     why = "needs a hull (X 400 2 or 10)";
 
@@ -95,7 +92,7 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
         Eigen::Matrix3d R, I, Id;
 
         fb_obj[nb]->external_properties(m,cg,R,I);
-        fb_obj[nb]->external_displacement(p,pgc,hull_parts(p,nullptr,press),m,Id);
+        fb_obj[nb]->external_displacement(p,pgc,hull_parts(p,nullptr,press,nb),m,Id);
 
         ext_light.resize(number6DOF,1.0);
         if(p->X22==1 && m>0.0)
@@ -212,10 +209,17 @@ double sixdof_sflow::ext_dt(lexer *p, fdm2D *b, ghostcell *pgc)
     double h = 0.0;
     const double rg = p->W1*fabs(p->W22);
 
-    SLICELOOP4
-    WETDRY
-    if(press(i,j)<0.0)
-    h = MAX(h,b->WL(i,j) - press(i,j)/rg);
+    for(int nb=0; nb<(win ? number6DOF : 1); ++nb)
+    {
+    const sflow_cells w = cells_of(p,nb);
+
+        for(i=w.i0; i<w.i1; ++i)
+        for(j=w.j0; j<w.j1; ++j)
+        PSLICECHECK4
+        WETDRY
+        if(press(i,j)<0.0)
+        h = MAX(h,b->WL(i,j) - press(i,j)/rg);
+    }
 
     h = pgc->globalmax(h);
 

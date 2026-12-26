@@ -136,9 +136,17 @@ public:
     // SFLOW on a device (N 60) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
     // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
     void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
+    //  ... at the place the body has now, before the first step (a restart: the windows of the set-up are at its start)
+    void window_here(lexer *p) {rbb = false; ship_window(p);}
     //  ... with the semi-implicit step (the threads of the ship, ship_threads)
     void window_si(bool si) {wsi = si;}
     void window(int &i0, int &i1, int &j0, int &j1) const {i0 = wi0; i1 = wi1; j0 = wj0; j1 = wj1;}
+    //  ... the cells the pressure of the hull can reach, at its place and the one of the step before: the window without the
+    //  margin of the level set
+    void window_hull(int &i0, int &i1, int &j0, int &j1) const
+    {
+        i0 = MIN(wh[0],wh[4]); i1 = MAX(wh[1],wh[5]); j0 = MIN(wh[2],wh[6]); j1 = MAX(wh[3],wh[7]);
+    }
     //  ... the boundary values of a slice that changes only in the window: the boundary cells near the windows of this
     //  step and the last (ghostcell::gcsl_start4_box), the others keep theirs; without the window, or in the step it
     //  is switched on (the whole grid set), all of them (ghostcell::gcsl_start4)
@@ -162,6 +170,7 @@ protected:
     bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    int wh[8] = {0,0,0,0,0,0,0,0};      // window_hull: now, the step before
     std::vector<sflow_hull_box> boxes;
     std::ofstream printsquat;
     bool squat_ini = false;

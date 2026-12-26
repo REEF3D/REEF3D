@@ -120,10 +120,6 @@ void sflow_device::breaking_ship(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
     unsigned char *m=(unsigned char*)(base+off[XNA_BSH]);
     const unsigned char *fl=(const unsigned char*)(base+off[SFA_FL]);
 
-    //  the cells of the position before
-    for(int i=bsb[0];i<bsb[1];++i)
-    std::memset(m + (long)(i+3)*nj + bsb[2]+3,0,(size_t)std::max(bsb[3]-bsb[2],0));
-
     const double lim=p->X41*p->DXM;
 
     for(int i=i0;i<i1;++i)
@@ -141,7 +137,23 @@ void sflow_device::breaking_ship(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
         m[q+1]=1;
     }
 
-    bsb[0]=i0-1; bsb[1]=i1+1; bsb[2]=j0-1; bsb[3]=j1+1;
+    for(int v : {i0-1,i1+1,j0-1,j1+1})
+    bsb.push_back(v);
+}
+
+//  the cells of the positions before
+void sflow_device::breaking_ships_off()
+{
+    if(brk==0)
+    return;
+
+    unsigned char *m=(unsigned char*)(base+off[XNA_BSH]);
+
+    for(size_t k=0;k+4<=bsb.size();k+=4)
+    for(int i=bsb[k];i<bsb[k+1];++i)
+    std::memset(m + (long)(i+3)*nj + bsb[k+2]+3,0,(size_t)std::max(bsb[k+3]-bsb[k+2],0));
+
+    bsb.clear();
 }
 
 //  the cells the screen counts: those of the step, with A 248 1 those that persist (the device waited for)

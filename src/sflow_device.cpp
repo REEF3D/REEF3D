@@ -604,7 +604,10 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
     for(int i=i0;i<i1;++i)
     for(int j=j0;j<j1;++j)
     set(SIA_SPS,(long)(i+3)*nj + j+3,-v[k++]/rg);
+}
 
+void sflow_device::set_ship_end()
+{
     //  the explicit step: the ghost cells of the grid and of the solids take the level of their cell (pressure_head:
     //  gcsl_start4 with 50)
     if(!si)

@@ -138,14 +138,14 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     // the semi-implicit step: the pressure of the start of the step, before the body moves to its end
     if(finalize==1 && mid)
     {
-        // the window around the hull (SFLOW on a device): the pressure is zero outside it
+        // the windows around the hulls (SFLOW on a device): the pressure is zero outside them
         if(win)
+        for(int nb=0; nb<number6DOF; ++nb)
         {
-        int i0,i1,j0,j1;
-        fb_obj[0]->window(i0,i1,j0,j1);
+        const sflow_cells w = cells_of(p,nb,true);
 
-        for(i=i0; i<i1; ++i)
-        for(j=j0; j<j1; ++j)
+        for(i=w.i0; i<w.i1; ++i)
+        for(j=w.j0; j<w.j1; ++j)
         PSLICECHECK4
         press_n(i,j) = press(i,j);
         }
@@ -155,13 +155,25 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         press_n(i,j) = press(i,j);
 
         if(win)
-        fb_obj[0]->wgcsl(p,pgc,press_n);
+        for(int nb=0; nb<number6DOF; ++nb)
+        fb_obj[nb]->wgcsl(p,pgc,press_n);
 
         else
         pgc->gcsl_start4(p,press_n,50);
     }
 
     // the explicit step: the pressure that acted in this step, for the loads (press_loads)
+    if(finalize==1 && !mid && win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    sflow_cells w = cells_of(p,nb,true);
+    window_edge(p,w);
+
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    press_n(ii,jj) = press(ii,jj);
+    }
+
     if(finalize==1 && !mid && !win)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
@@ -207,16 +219,31 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     {
         hull_sum(p,pgc);
 
-        // the level set of the nearest hull
-        SLICELOOP4
+        // the level set of the nearest hull (the windows of SFLOW on a device: far from all hulls outside them; the first
+        // time the whole grid)
+        for(int mb=0; mb<(win && !fsall ? number6DOF : 1); ++mb)
         {
-        double v = 1.0e20;
-        for(int nb=0; nb<number6DOF; ++nb)
-        v = MIN(v,fb_obj[nb]->amr_fs()(i,j));
-        fsglobal(i,j) = v;
+        const sflow_cells w = win && !fsall ? cells_of(p,mb,true) : sflow_cells{0,p->knox,0,p->knoy};
+
+            for(i=w.i0; i<w.i1; ++i)
+            for(j=w.j0; j<w.j1; ++j)
+            PSLICECHECK4
+            {
+            double v = 1.0e20;
+            for(int nb=0; nb<number6DOF; ++nb)
+            v = MIN(v,fb_obj[nb]->amr_fs()(i,j));
+            fsglobal(i,j) = v;
+            }
         }
 
+        if(win && !fsall)
+        for(int nb=0; nb<number6DOF; ++nb)
+        fb_obj[nb]->wgcsl(p,pgc,fsglobal);
+
+        else
         pgc->gcsl_start4(p,fsglobal,50);
+
+        fsall = false;
 
         // the time step (sflow_timestep_SI, sflow_amr): the largest speed of the ships
         double um=0.0, vm=0.0;
@@ -247,15 +274,60 @@ void sixdof_sflow::hull_forcing(int nb, lexer *p, ghostcell *pgc, slice &eta)
 
 void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
 {
-    SLICELOOP4
+    // the windows of SFLOW on a device: each hull has no pressure outside its own
+    for(int mb=0; mb<(win ? number6DOF : 1); ++mb)
     {
-    double v = 0.0;
-    for(int nb=0; nb<number6DOF; ++nb)
-    v += fb_obj[nb]->own_press()(i,j);
-    press(i,j) = v;
+    const sflow_cells w = cells_of(p,mb,true);
+
+        for(i=w.i0; i<w.i1; ++i)
+        for(j=w.j0; j<w.j1; ++j)
+        PSLICECHECK4
+        {
+        double v = 0.0;
+        for(int nb=0; nb<number6DOF; ++nb)
+        v += fb_obj[nb]->own_press()(i,j);
+        press(i,j) = v;
+        }
     }
 
+    if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->wgcsl(p,pgc,press);
+
+    else
     pgc->gcsl_start4(p,press,50);
+}
+
+sixdof_sflow::sflow_cells sixdof_sflow::cells_of(lexer *p, int nb, bool all) const
+{
+    sflow_cells w = {0,p->knox,0,p->knoy};
+
+    if(win && all)
+    fb_obj[nb]->window(w.i0,w.i1,w.j0,w.j1);
+
+    else
+    if(win)
+    fb_obj[nb]->window_hull(w.i0,w.i1,w.j0,w.j1);
+
+    return w;
+}
+
+void sixdof_sflow::window_edge(lexer *p, sflow_cells &w) const
+{
+    if(w.i1<=w.i0 || w.j1<=w.j0)
+    return;
+
+    if(w.i0==0)
+    w.i0 = p->imin;
+
+    if(w.i1==p->knox)
+    w.i1 = p->imin + p->imax;
+
+    if(w.j0==0)
+    w.j0 = p->jmin;
+
+    if(w.j1==p->knoy)
+    w.j1 = p->jmin + p->jmax;
 }
 
 void sixdof_sflow::hull_boxes(lexer *p)
@@ -376,14 +448,14 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     // so the depression eta = pbh under a hull at rest is an exact discrete steady state
     const double rg = p->W1*fabs(p->W22);
     
-    // the window around the hull (SFLOW on a device): the pressure is zero outside it
+    // the windows around the hulls (SFLOW on a device): the pressure is zero outside them
     if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
     {
-    int i0,i1,j0,j1;
-    fb_obj[0]->window(i0,i1,j0,j1);
+    const sflow_cells w = cells_of(p,nb,true);
 
-    for(i=i0; i<i1; ++i)
-    for(j=j0; j<j1; ++j)
+    for(i=w.i0; i<w.i1; ++i)
+    for(j=w.j0; j<w.j1; ++j)
     PSLICECHECK4
     b->pbh(i,j) = p->X402>=1 ? press(i,j)/rg : 0.0;
     }
@@ -402,7 +474,8 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     }
     
     if(win)
-    fb_obj[0]->wgcsl(p,pgc,b->pbh);
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->wgcsl(p,pgc,b->pbh);
 
     else
     pgc->gcsl_start4(p,b->pbh,50);
@@ -410,47 +483,52 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
 
 bool sixdof_sflow::sflow_window(lexer *p, bool on)
 {
-    if(on && (number6DOF!=1 || p->X10!=3 || (p->X400!=2 && p->X400!=10) || p->geo_curv==1))
+    if(on && (p->X10!=3 || (p->X400!=2 && p->X400!=10) || p->geo_curv==1))
     return false;
 
+    // the second call, before the first step: the windows at the place of the ships (a restart)
+    const bool was = win;
+
+    fsall = fsall || (on && !win);
     win = on;
 
     for(int nb=0; nb<number6DOF; ++nb)
+    {
     fb_obj[nb]->window_on(on);
 
-    pw[0] = pw[1] = pw[2] = pw[3] = 0;
+        if(on && was)
+        fb_obj[nb]->window_here(p);
+    }
+
+    pw.assign(number6DOF,{0,0,0,0});
 
     return true;
 }
 
-bool sixdof_sflow::sflow_press_window(lexer *p, int &i0, int &i1, int &j0, int &j1, std::vector<double> &v)
+bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j0, int &j1, std::vector<double> &v)
 {
-    if(p->X10!=3 || !win)
+    if(p->X10!=3 || !win || nb>=number6DOF)
     return false;
 
     // the window of the step and the one of the step before (its cells keep a pressure of zero now)
-    int w0,w1,w2,w3;
-    fb_obj[0]->window(w0,w1,w2,w3);
+    const sflow_cells w = cells_of(p,nb,true), o = pw[nb];
 
-    const bool cur = w1>w0 && w3>w2, pre = pw[1]>pw[0] && pw[3]>pw[2];
+    const bool cur = w.i1>w.i0 && w.j1>w.j0, pre = o.i1>o.i0 && o.j1>o.j0;
 
-    i0 = cur ? w0 : pw[0];
-    i1 = cur ? w1 : pw[1];
-    j0 = cur ? w2 : pw[2];
-    j1 = cur ? w3 : pw[3];
+    i0 = cur ? w.i0 : o.i0;
+    i1 = cur ? w.i1 : o.i1;
+    j0 = cur ? w.j0 : o.j0;
+    j1 = cur ? w.j1 : o.j1;
 
     if(cur && pre)
     {
-    i0 = MIN(w0,pw[0]);
-    i1 = MAX(w1,pw[1]);
-    j0 = MIN(w2,pw[2]);
-    j1 = MAX(w3,pw[3]);
+    i0 = MIN(w.i0,o.i0);
+    i1 = MAX(w.i1,o.i1);
+    j0 = MIN(w.j0,o.j0);
+    j1 = MAX(w.j1,o.j1);
     }
 
-    pw[0] = w0;
-    pw[1] = w1;
-    pw[2] = w2;
-    pw[3] = w3;
+    pw[nb] = w;
 
     v.resize(size_t(MAX(i1-i0,0))*size_t(MAX(j1-j0,0)));
     size_t k = 0;

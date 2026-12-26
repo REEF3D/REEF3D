@@ -88,11 +88,11 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
-    // the ship pressure (X 10 3): the body computes its level set, draft and pressure in a window around the hull
+    // the ship pressure (X 10 3): the bodies compute their level set, draft and pressure in windows around the hulls
     if(p->X10==3 && !p6dof->sflow_window(p,true))
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with one body !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with a box (X 400 2) or an STL hull (X 400 10) !!!"<<endl;
         pgc->final(true);
     }
 
@@ -667,15 +667,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
-    int si0=0,si1=0,sj0=0,sj1=0;
-    std::vector<double> sv;
-    bool ship=false;
-
     if(p->X10==3)
     pdev->step(p,[&]()
     {
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
-    ship = p6dof->sflow_press_window(p,si0,si1,sj0,sj1,sv);
     });
 
     else
@@ -692,12 +687,14 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(pdmb!=nullptr)
     good = device_mb_timestep(p,pgc) && good;
 
-    if(ship)
-    {
-    pdev->set_ship(p,si0,si1,sj0,sj1,sv);
-    pdev->breaking_ship(p,b,si0,si1,sj0,sj1);
+    if(p->X10==3)
+    device_press(p,b);
     }
-    }
+
+    // the loads on the hulls and their squat, REEF3D::CORAL for the ships it moves (sflow_f::start: sflow_step_end)
+    if(p->X10==3)
+    device_loads(p,b,pgc);
+
     double mtime=pgc->timer()-temptime;
 
     if(p->mpirank==0 && (p->count%p->P12==0))
@@ -808,14 +805,50 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
 
+    device_press(p,b);
+}
+
+// ... the pressure of the hulls to the device, each in its window
+void sflow_f::device_press(lexer *p, fdm2D *b)
+{
     int i0,i1,j0,j1;
     std::vector<double> v;
 
-    if(p6dof->sflow_press_window(p,i0,i1,j0,j1,v))
+    pdev->breaking_ships_off();
+
+    for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v))
     {
     pdev->set_ship(p,i0,i1,j0,j1,v);
     pdev->breaking_ship(p,b,i0,i1,j0,j1);
     }
+
+    pdev->set_ship_end();
+}
+
+// X 10 3: the water in the windows around the hulls at the end of the step from the device, which shares its memory with
+// the host (the time step has waited for it)
+void sflow_f::device_windows(lexer *p, fdm2D *b)
+{
+    int i0,i1,j0,j1;
+
+    for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+    {
+    p6dof->sflow_window_cells(nb,i0,i1,j0,j1);
+
+        if(i1>i0 && j1>j0)
+        pdev->pull_box(p,b,i0-1,i1,j0-1,j1);
+    }
+}
+
+void sflow_f::device_loads(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    device_windows(p,b);
+
+    p6dof->sflow_step_end(p,b,pgc);
+
+    // a ship on external dynamics in the semi-implicit step (sixdof_sflow::ext_dt)
+    p->dt = MIN(p->dt, p6dof->sflow_dt_cap());
 }
 
 void sflow_f::device_end(lexer *p)
