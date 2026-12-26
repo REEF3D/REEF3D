@@ -10,7 +10,8 @@
 // shape templates (volume, inertia, signed distance, quadrature), particles at rest on curved shapes,
 // torque-free rotation about the intermediate axis (energy and angular momentum), buoyancy quadrature
 // with wet fractions (submerged volume, righting moment, floating box at rest), rolling of a cylinder and of
-// an ellipsoid on the floor and of a cylinder on a box, crossed cylinders, edge-edge contact of boxes.
+// an ellipsoid on the floor and of a cylinder on a box, crossed cylinders, edge-edge contact of boxes,
+// cubes down to 0.05 mm (allowed penetration), STL files that are not closed.
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
@@ -1347,6 +1348,90 @@ static void test_large_steps()
     }
 }
 
+// cubes from 10 mm to 0.05 mm: two on a 20 deg slope stick, three bodies dropped on each other come to rest in
+// contact. The allowed penetration of 1e-5 m for every size let the cubes of 0.05 mm sink into the floor by
+// 0.67 of their size and left 0.15 of it between those of 0.1 mm (dem_core::initialize)
+static void test_small_grains()
+{
+    std::cout<<"cubes from 10 mm to 0.05 mm (allowed penetration follows the size)"<<std::endl;
+    for(double L : {1.0e-2,1.0e-3,1.0e-4,5.0e-5})
+    {
+        double T = sqrt(L/9.81), dt = T/20.0;
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        floor_plane(c);
+        incline(c,0.35);
+        int b = box(c,L,L,L);
+        add(c,b,dem_vec(0.0,0.0,0.5*L));
+        add(c,b,dem_vec(0.0,0.0,1.5*L));
+        c.initialize();
+        double pen = 0.0;
+        for(int n=0; n<400; ++n)
+        {
+            c.step(dt,nullptr);
+            pen = std::max(pen,c.maxpen);
+        }
+
+        dem_core d;
+        material(d,2650.0,0.5,0.0);
+        floor_plane(d);
+        b = box(d,L,L,L);
+        int s = sphere(d,0.5*L);
+        add(d,b,dem_vec(0.0,0.0,1.5*L));
+        add(d,b,dem_vec(0.2*L,0.1*L,3.0*L));
+        add(d,s,dem_vec(0.1*L,0.0,4.5*L));
+        d.initialize();
+        run(d,dt,400);
+        double drift = c.bodies[1].x(0)/L, z = d.bodies[2].x(2)/L;
+        check(pen<0.02*L && std::fabs(drift)<1.0e-3 && std::fabs(z-2.5)<0.01,
+              str(L*1000.0)+" mm: penetration "+str(pen/L,2)+" L, drift on the slope "+str(drift,2)+" L, top of the heap at "+str(z,4)+" L (2.5)");
+    }
+}
+
+// STL files that are no closed surface are refused; vertices of a corner that differ by rounding are one vertex
+static void test_stl_closed()
+{
+    std::cout<<"STL cube with a defect in the file"<<std::endl;
+    const char *name[6] = {"closed","a triangle missing","a triangle turned","a triangle doubled","a corner moved in one triangle","corners off by 1.7e-9 m"};
+    for(int k=0; k<6; ++k)
+    {
+        dem_shape b;
+        b.build_box(0.02,0.02,0.02);
+        std::vector<int> t = b.tri;
+        if(k==1) t.resize(33);
+        if(k==2) std::swap(t[0],t[1]);
+        if(k==3) for(int q=0; q<3; ++q) t.push_back(b.tri[q]);
+        {
+            std::ofstream o("dem_test_closed.stl");
+            o<<std::setprecision(17)<<"solid box\n";
+            for(size_t q=0; q<t.size(); q+=3)
+            {
+                o<<"facet normal 0 0 0\nouter loop\n";
+                for(size_t i=0; i<3; ++i)
+                {
+                    dem_vec x = b.vert[t[q+i]];
+                    if(k==4 && q==0 && i==0) x(2) -= 0.004;
+                    if(k==5 && q%6==0) x(0) += 1.7e-9;
+                    o<<"vertex "<<x(0)<<" "<<x(1)<<" "<<x(2)<<"\n";
+                }
+                o<<"endloop\nendfacet\n";
+            }
+            o<<"endsolid box\n";
+        }
+        dem_shape S;
+        bool ok = S.build_mesh("dem_test_closed.stl",1.0,24);
+        std::remove("dem_test_closed.stl");
+        if(k>=1 && k<=4)
+        {
+            check(!ok,std::string(name[k])+": refused");
+            continue;
+        }
+        S.make_nodes(0.15*S.deq);
+        check(ok && S.vert.size()==8 && S.edgens.size()==12 && S.polyhedron,
+              std::string(name[k])+": "+str(S.vert.size())+" vertices, "+str(S.edgens.size())+" edges");
+    }
+}
+
 int main()
 {
     test_bounce();
@@ -1374,6 +1459,8 @@ int main()
     test_stl_orientation();
     test_stl_nodes();
     test_sliding_on_faces();
+    test_small_grains();
+    test_stl_closed();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;
