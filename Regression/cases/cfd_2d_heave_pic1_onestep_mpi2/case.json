@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_heave_pic1_onestep",
+ "np": 2,
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic",
+  "onestep",
+  "mpi"
+ ],
+ "description": "cfd_2d_heave_pic1_onestep on 2 ranks",
+ "covers": [
+  "PIC with N 40 5 and X 14 11 in parallel"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_heave_pic1_offset",
+ "ctrl_set": {
+  "N 40": "5",
+  "X 14": "11",
+  "X 34": "3"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic",
+  "onestep"
+ ],
+ "description": "cfd_2d_heave_pic1_offset (F 81 1) with the one-step scheme N 40 5 and the added mass of the hull on the grid X 14 11 (closed projection X 49, two probe points X 34 3): the correction of the velocities with the open share of the faces in the single phase, no load and no added mass of the layer at the dry hull (PICFSF patch 0027)",
+ "covers": [
+  "driver_logic_cfd: PIC with N 40 5",
+  "pjm_corr::ucorr, wcorr: X 49 with gfm_single",
+  "pic_gfm_density: 6DOF_obj_forces_stl, 6DOF_obj_cfd_addedmass"
+ ],
+ "architect": "Hans Bihs"
+}

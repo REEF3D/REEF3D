@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_heave_pic2",
+ "ctrl_set": {
+  "N 40": "5",
+  "X 14": "11",
+  "X 34": "3"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "pic",
+  "onestep"
+ ],
+ "description": "cfd_2d_heave_pic2 (F 81 2, the air on the grid) with N 40 5, X 14 11 and X 34 3 (PICFSF patch 0027)",
+ "covers": [
+  "PIC with N 40 5: the Godunov convection of the air, masked on the faces in the water"
+ ],
+ "architect": "Hans Bihs"
+}
