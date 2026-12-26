@@ -444,6 +444,38 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             ny = 0.0;
         }
         
+        // A deck in the footprint (X 27): the free-surface node of its column lies above the deck, but
+        // less than X 27 layers, and the column is a body column up to the top: no water is solved
+        // there. eta is only the continuation of the free surface around the body, e.g. of a crest
+        // higher than the deck, and Bernoulli with the filled values gives a suction that lifts the
+        // body. Such a deck carries no load. Not concerned: a deck under more water (its column is
+        // open), a face with fluid nodes or more of the body above it, the sides of the hull (nz).
+        if(p->X27>0 && nz>0.7)
+        {
+            const double zc = (vz[0] + vz[1] + vz[2])/3.0;
+            bool deck = false;
+            
+            i = p->posc_i(xc);
+            j = p->j_dir==1 ? p->posc_j(yc) : 0;
+            
+            for(int m=0; m<=p->X27 && m<=p->knoz; ++m)
+            {
+                k = p->knoz-m;
+                
+                if(p->ZSN[FIJK]<=zc)
+                {
+                deck = (m>0);
+                break;
+                }
+                
+                if(c->FBF[FIJK]<0.5)
+                break;
+            }
+            
+            if(deck)
+            continue;
+        }
+        
         const double fsf_z = p->wd + p->ccslipol4(c->eta,xc,yc);
         
         // wetted part z <= fsf_z
