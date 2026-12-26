@@ -67,17 +67,17 @@ public:
 private:
     void terms(lexer*);
     void direct(lexer*, double, double);
-    void rotate(lexer*, double&, double&);
     
-    double singamma,cosgamma;
+    std::vector<double> cosd, sind;       // direction of the components in the tank: B 105 + their own, [n]
     
     wave_lib_irregular_2nd_terms tt;      // second-order theory
     wave_lib_irregular_2nd_cache cc, dc;  // cached points / direct evaluation
     wave_lib_zgroup zg;                   // cached points: groups with the same phases, tables in z
     bool sdm=false;                       // B 537 1: return current (urx, ury) of zero mean mass flux in u, v and the potential
-    double urx=0.0, ury=0.0;
+    double urx=0.0, ury=0.0;              // ... in the tank
+    double wrx=0.0, wry=0.0;              // ... in the frame of B 105, for the potential at (xgen, ygen)
     
-    int Nw=0, B130v=0;   // p->wN, p->B130 at construction
+    int Nw=0;   // p->wN at construction
 };
 
 #endif

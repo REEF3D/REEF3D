@@ -69,18 +69,24 @@ wave_lib_irregular_2nd_b::wave_lib_irregular_2nd_b(lexer *p, ghostcell *pgc) : w
     cout<<"Focused Wave   xF: "<<p->B81_1 << " yF: " << p->B81_3 <<" tF: "<<p->B81_2<<endl;
     }
     
-    singamma = sin((p->B105_1)*(PI/180.0));
-    cosgamma = cos((p->B105_1)*(PI/180.0));
 
     
     // evaluation without the lexer (iowave redesign, step 2): number of components and
-    // spreading switch of this wave, as constructed
+    // directions of this wave, as constructed
     Nw = p->wN;
-    B130v = p->B130;
     
-    // reconstructed waves with directions: evaluated as a directional sea
-    if(recon_dir)
-    B130v = 1;
+    // direction of the components in the tank: their own (B 130, 2D spectra, reconstructed waves) turned by B 105.
+    // The positions come in the frame of B 105 (xgen, ygen): the phases take cosbeta, sinbeta, the velocities these
+    const double sg = sin((p->B105_1)*(PI/180.0));
+    const double cg = cos((p->B105_1)*(PI/180.0));
+    cosd.resize(Nw);
+    sind.resize(Nw);
+
+    for(int n=0; n<Nw; ++n)
+    {
+    cosd[n] = cosbeta[n]*cg - sinbeta[n]*sg;
+    sind[n] = sinbeta[n]*cg + cosbeta[n]*sg;
+    }
 }
 
 wave_lib_irregular_2nd_b::~wave_lib_irregular_2nd_b()
@@ -105,20 +111,23 @@ void wave_lib_irregular_2nd_b::terms(lexer *p)
     if(tt.on)
     return;
     
-    tt.build(Nw,Ai,wi,ki,cosbeta,sinbeta,wdt,9.81);
+    // the terms depend on the angles between the components only, their velocities are along these directions: tank
+    tt.build(Nw,Ai,wi,ki,cosd.data(),sind.data(),wdt,9.81);
     
     // mean set-down and return current (B 537 1): zero mean mass flux, -U h = sum g a^2 k / (2 omega)
-    // along the direction of each component
+    // along the direction of each component: urx, ury in the tank (velocities), wrx, wry in the frame of B 105 (potential)
     tt.eta0 = p->B537==1 ? wave_lib_irregular_2nd_terms::setdown(Nw,Ai,ki,wdt) : 0.0;
     sdm = p->B537==1;
-    urx = ury = 0.0;
+    urx = ury = wrx = wry = 0.0;
     
     if(sdm)
     for(int n=0; n<Nw; ++n)
     {
     const double M = 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]);
-    urx -= M*cosbeta[n]/wdt;
-    ury -= M*sinbeta[n]/wdt;
+    urx -= M*cosd[n]/wdt;
+    ury -= M*sind[n]/wdt;
+    wrx -= M*cosbeta[n]/wdt;
+    wry -= M*sinbeta[n]/wdt;
     }
     dc.M = Nw;
 }
@@ -127,15 +136,6 @@ void wave_lib_irregular_2nd_b::direct(lexer *p, double x, double y)
 {
     terms(p);
     dc.phases_at(x,y,p->wavetime,ki,cosbeta,sinbeta,wi,ei);
-}
-
-void wave_lib_irregular_2nd_b::rotate(lexer *p, double &u, double &v)
-{
-    if(B130v==0)
-    {
-        u*=cosgamma;
-        v*=singamma;
-    }
 }
 
 double wave_lib_irregular_2nd_b::wave_eta(lexer *p, double x, double y)
@@ -151,7 +151,7 @@ double wave_lib_irregular_2nd_b::wave_fi(lexer *p, double x, double y, double z)
     tt.pair_phases(dc);
     tt.kin(dc,z,4,u,v,w,f);
     if(sdm)
-    f += urx*x + ury*y;
+    f += wrx*x + wry*y;
     return f;
 }
 
@@ -163,7 +163,6 @@ double wave_lib_irregular_2nd_b::wave_u(lexer *p, double x, double y, double z)
     tt.kin(dc,z,1,u,v,w,f);
     if(sdm)
     u += urx;
-    rotate(p,u,v);
     return u;
 }
 
@@ -175,7 +174,6 @@ double wave_lib_irregular_2nd_b::wave_v(lexer *p, double x, double y, double z)
     tt.kin(dc,z,2,u,v,w,f);
     if(sdm)
     v += ury;
-    rotate(p,u,v);
     return v;
 }
 
@@ -224,7 +222,7 @@ double wave_lib_irregular_2nd_b::wave_fi_c(lexer *p, int q, double z)
         cc.phases_pairs(q,tt);
         tt.kin(cc,zz,4,u,v,w,f);
         if(sdm)
-        f += urx*cache_x[q] + ury*cache_y[q];
+        f += wrx*cache_x[q] + wry*cache_y[q];
         return f;
     });
 }
@@ -250,7 +248,6 @@ void wave_lib_irregular_2nd_b::wave_uvw_c(lexer *p, int q, double z, double &u, 
     if(!zg.uvw(q,cc.t,z,mode,ev,u,v,w))
     ev(z,u,v,w);
     
-    rotate(p,u,v);
 }
 
 double wave_lib_irregular_2nd_b::wave_u_c(lexer *p, int q, double z)
@@ -286,14 +283,13 @@ void wave_lib_irregular_2nd_b::wave_eta_series(lexer *p, double x, double y, con
     tt.series(phi.data(),tv,ev);
 }
 
-// mean of the wave (B 537 1): set-down and return current, the latter rotated like u, v
+// mean of the wave (B 537 1): set-down and return current, the latter in the tank like u, v
 void wave_lib_irregular_2nd_b::wave_mean(lexer *p, double &eta0, double &ux, double &uy)
 {
     terms(p);
     eta0 = tt.eta0;
     ux = urx;
     uy = ury;
-    rotate(p,ux,uy);
 }
 
 // B 533: mean mass flux of the components, sum g a^2 k / (2 omega); 0 with B 537 (the return current is in u)
@@ -308,10 +304,9 @@ bool wave_lib_irregular_2nd_b::wave_mass_flux(lexer *p, double &Mx, double &My)
     for(int n=0; n<Nw; ++n)
     {
     const double M = wi[n]>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]) : 0.0;
-    Mx += M*cosbeta[n];
-    My += M*sinbeta[n];
+    Mx += M*cosd[n];
+    My += M*sind[n];
     }
     
-    rotate(p,Mx,My);
     return true;
 }

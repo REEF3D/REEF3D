@@ -45,13 +45,13 @@ struct wave_harm
 };
 
 // a first-order irregular wave as its components (wave_lib_irregular_1st, the NHFLOW device: nhflow_device_waves.h):
-// eta = sum A cos(k (cosb x + sinb y) - w t - e), u, v, w with the cosh and sinh ratios of the depth d; the
-// velocities times mu, mv (cos and sin of the direction B 105 without spreading, B 130 0; else 1)
+// eta = sum A cos(k (cosb x + sinb y) - w t - e), u, v, w with the cosh and sinh ratios of the depth d
 struct wave_irr
 {
     int M = 0;
-    double d = 0.0, mu = 1.0, mv = 1.0;
-    std::vector<double> k, w, e, A, cb, sb;
+    double d = 0.0;
+    std::vector<double> k, w, e, A, cb, sb;   // cb, sb: direction in the frame of B 105 (phases at xgen, ygen)
+    std::vector<double> cu, su;               // direction in the tank (velocities)
 };
 
 using namespace std;

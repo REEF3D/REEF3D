@@ -170,13 +170,13 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     if(irr)
     {
     w->depth = ir.d;
-    w->mu = ir.mu;
-    w->mv = ir.mv;
+    w->mu = 1.0;   // the directions of the velocities are in the amplitudes (cu, su)
+    w->mv = 1.0;
 
     for(int m=0; m<ir.M; ++m)
     {
     const double em = exp(-2.0*ir.k[m]*ir.d);
-    const double c[9] = {ir.k[m], em, 1.0/(1.0 - em), ir.A[m], ir.w[m]*ir.A[m]*ir.cb[m], ir.w[m]*ir.A[m]*ir.sb[m],
+    const double c[9] = {ir.k[m], em, 1.0/(1.0 - em), ir.A[m], ir.w[m]*ir.A[m]*ir.cu[m], ir.w[m]*ir.A[m]*ir.su[m],
                          ir.w[m]*ir.A[m], ir.w[m], ir.e[m]};
     w->comp.insert(w->comp.end(),c,c+9);
     }

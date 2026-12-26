@@ -102,7 +102,7 @@ public:
     void wave_comp_update() override final;
     
 private:
-    double singamma,cosgamma;    
+    std::vector<double> cosd, sind;             // direction of the components in the tank: B 105 + their own, [n]
     double T,vel,eta,fi;
     
     double *sinhkd;
@@ -141,7 +141,7 @@ private:
     double bg_h=0.0;
     std::vector<double> bg_Ai0, bg_si, bg_af;
     
-    int Nw=0, B130v=0;   // p->wN, p->B130 at construction
+    int Nw=0;   // p->wN at construction
 };
 
 #endif

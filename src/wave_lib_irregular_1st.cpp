@@ -106,8 +106,6 @@ wave_lib_irregular_1st::wave_lib_irregular_1st(lexer *p, ghostcell *pgc) : wave_
     cout<<"Focused Wave   xF: "<< p->B81_1 << " yF: " << p->B81_3 <<" tF: "<<p->B81_2<<endl;
     }
     
-    singamma = sin((p->B105_1)*(PI/180.0));
-    cosgamma = cos((p->B105_1)*(PI/180.0));
 
     p->Darray(sinhkd,p->wN);
 
@@ -123,13 +121,21 @@ wave_lib_irregular_1st::wave_lib_irregular_1st(lexer *p, ghostcell *pgc) : wave_
     bg_af.assign(bg_n,1.0);
     
     // evaluation without the lexer (iowave redesign, step 2): number of components and
-    // spreading switch of this wave, as constructed
+    // directions of this wave, as constructed
     Nw = p->wN;
-    B130v = p->B130;
     
-    // reconstructed waves with directions: evaluated as a directional sea
-    if(recon_dir)
-    B130v = 1;
+    // direction of the components in the tank: their own (B 130, 2D spectra, reconstructed waves) turned by B 105.
+    // The positions come in the frame of B 105 (xgen, ygen): the phases take cosbeta, sinbeta, the velocities these
+    const double sg = sin((p->B105_1)*(PI/180.0));
+    const double cg = cos((p->B105_1)*(PI/180.0));
+    cosd.resize(Nw);
+    sind.resize(Nw);
+
+    for(n=0;n<Nw;++n)
+    {
+    cosd[n] = cosbeta[n]*cg - sinbeta[n]*sg;
+    sind[n] = sinbeta[n]*cg + cosbeta[n]*sg;
+    }
 }
 
 wave_lib_irregular_1st::~wave_lib_irregular_1st()
@@ -145,10 +151,7 @@ double wave_lib_irregular_1st::wave_u(lexer *p, double x, double y, double z)
 	Ti[n] = ki[n]*(cosbeta[n]*x + sinbeta[n]*y) - wi[n]*(p->wavetime) - ei[n];
 	
 	for(n=0;n<Nw;++n)
-    vel += wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) *cos(Ti[n]) * cosbeta[n];
-    
-    if(B130v==0)
-    vel*=cosgamma;
+    vel += wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) *cos(Ti[n]) * cosd[n];
     
     return vel;
 }
@@ -157,10 +160,7 @@ double wave_lib_irregular_1st::wave_u_space_sin(lexer *p, double x, double y, do
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * cosbeta[n];
-
-    if(B130v==0)
-    vel*=cosgamma;
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * cosd[n];
     
     return vel;
 }
@@ -169,10 +169,7 @@ double wave_lib_irregular_1st::wave_u_space_cos(lexer *p, double x, double y, do
 {
 	T = cos(ki[qn]*(cosbeta[qn]*x + sinbeta[qn]*y));
 	
-    vel = wi[qn]*Ai[qn]* (cosh(ki[qn]*(wdt+z))/sinhkd[qn] ) * T * cosbeta[qn];
-
-    if(B130v==0)
-    vel*=cosgamma;
+    vel = wi[qn]*Ai[qn]* (cosh(ki[qn]*(wdt+z))/sinhkd[qn] ) * T * cosd[qn];
     
     return vel;
 }
@@ -202,10 +199,7 @@ double wave_lib_irregular_1st::wave_v(lexer *p, double x, double y, double z)
 	
 	
 	for(n=0;n<Nw;++n)
-    vel += wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * cos(Ti[n]) * sinbeta[n];
-	
-    if(B130v==0)
-    vel*=singamma;
+    vel += wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * cos(Ti[n]) * sind[n];
     
     return vel;
 }
@@ -214,10 +208,7 @@ double wave_lib_irregular_1st::wave_v_space_sin(lexer *p, double x, double y, do
 {
 	T = sin(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sinbeta[n];
-	
-    if(B130v==0)
-    vel*=singamma;
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sind[n];
     
     return vel;
 }
@@ -226,10 +217,7 @@ double wave_lib_irregular_1st::wave_v_space_cos(lexer *p, double x, double y, do
 {
 	T = cos(ki[n]*(cosbeta[n]*x + sinbeta[n]*y));
 	
-    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sinbeta[n];
-	
-    if(B130v==0)
-    vel*=singamma;
+    vel = wi[n]*Ai[n]* (cosh(ki[n]*(wdt+z))/sinhkd[n] ) * T * sind[n];
     
     return vel;
 }
@@ -457,8 +445,8 @@ void wave_lib_irregular_1st::wave_cache_points(lexer *p, const std::vector<doubl
 
         Aeta[m] = Ai[m];
         Afi[m]  = (wi[m]*Ai[m])/ki[m];
-        Au[m]   = wi[m]*Ai[m]*cosbeta[m];
-        Av[m]   = wi[m]*Ai[m]*sinbeta[m];
+        Au[m]   = wi[m]*Ai[m]*cosd[m];
+        Av[m]   = wi[m]*Ai[m]*sind[m];
         Aw[m]   = wi[m]*Ai[m];
     }
     group_k();
@@ -637,9 +625,6 @@ double wave_lib_irregular_1st::wave_u_c(lexer *p, int q, double z)
     for(int m=0;m<M;++m)
     acc += A[m]*ch[m]*(cs[m]*ct[m] - ss[m]*st[m]);
 
-    if(B130v==0)
-    acc*=cosgamma;
-
     return acc;
 }
 
@@ -657,9 +642,6 @@ double wave_lib_irregular_1st::wave_v_c(lexer *p, int q, double z)
     #pragma omp simd reduction(+:acc)
     for(int m=0;m<M;++m)
     acc += A[m]*ch[m]*(cs[m]*ct[m] - ss[m]*st[m]);
-
-    if(B130v==0)
-    acc*=singamma;
 
     return acc;
 }
@@ -686,18 +668,12 @@ void wave_lib_irregular_1st::wave_uvw_c(lexer *p, int q, double z, double &u, do
 {
     cache_time(p);
     
-    // the table of the group (unrotated), or directly
+    // the table of the group, or directly
     const bool jd = p->j_dir==1;
     auto ev = [&](double zz, double &uu, double &vv, double &ww){ uvw_c(q,zz,jd,uu,vv,ww); };
     
     if(!zg.uvw(q,cache_t,z,jd ? 3 : 1,ev,u,v,w))
     ev(z,u,v,w);
-
-    if(B130v==0)
-    {
-        u*=cosgamma;
-        v*=singamma;
-    }
 }
 
 void wave_lib_irregular_1st::uvw_c(int q, double z, bool jd, double &u, double &v, double &w)
@@ -851,8 +827,8 @@ void wave_lib_irregular_1st::wave_comp_update()
         
         Aeta[m] = Ai[m];
         Afi[m]  = (bg_si[m]*Ai[m])/ki[m];
-        Au[m]   = bg_si[m]*Ai[m]*cosbeta[m];
-        Av[m]   = bg_si[m]*Ai[m]*sinbeta[m];
+        Au[m]   = bg_si[m]*Ai[m]*cosd[m];
+        Av[m]   = bg_si[m]*Ai[m]*sind[m];
         Aw[m]   = bg_si[m]*Ai[m];
     }
     group_k();
@@ -870,14 +846,8 @@ bool wave_lib_irregular_1st::wave_mass_flux(lexer *p, double &Mx, double &My)
     {
     const double s = (bg_ok && n<(int)bg_si.size() && bg_si[n]>0.0) ? bg_si[n] : wi[n];
     const double M = s>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*s) : 0.0;
-    Mx += M*cosbeta[n];
-    My += M*sinbeta[n];
-    }
-    
-    if(B130v==0)
-    {
-    Mx *= cosgamma;
-    My *= singamma;
+    Mx += M*cosd[n];
+    My += M*sind[n];
     }
     
     return true;
@@ -892,14 +862,14 @@ bool wave_lib_irregular_1st::wave_irregular(wave_irr &h) const
 
     h.M = Nw;
     h.d = wdt;
-    h.mu = B130v==0 ? cosgamma : 1.0;
-    h.mv = B130v==0 ? singamma : 1.0;
     h.k.assign(ki,ki+Nw);
     h.w.assign(wi,wi+Nw);
     h.e.assign(ei,ei+Nw);
     h.A.assign(Ai,Ai+Nw);
     h.cb.assign(cosbeta,cosbeta+Nw);
     h.sb.assign(sinbeta,sinbeta+Nw);
+    h.cu.assign(cosd.begin(),cosd.end());
+    h.su.assign(sind.begin(),sind.end());
 
     return true;
 }
