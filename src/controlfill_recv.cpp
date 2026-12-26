@@ -2380,8 +2380,6 @@ void control::ctrlrecv()
     dd++;
     P92 = ictrl[ii];
     ii++;
-    P93 = ictrl[ii];
-    ii++;
     P101 = ictrl[ii];
     ii++;
     P101_xm = dctrl[dd];
