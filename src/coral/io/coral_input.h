@@ -24,6 +24,7 @@ Architect: Hans Bihs
 // One item per line, '#' starts a comment, a line ending in '\' continues on the next line.
 // Keywords followed by key-value pairs; bodies and joints are referred to by name, "ground" is the
 // fixed frame. Angles in degrees, SI units, z up, still water level z = 0.
+// A word the reader does not know (misspelt, of a newer version, without effect) ends the run with its line.
 //
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)

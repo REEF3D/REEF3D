@@ -103,6 +103,10 @@ namespace
         int line = 0;
         std::vector<std::string> t;
         int first = 1;      // first word searched for keys: 2 after the name of a named item (a name may be a key)
+        // the keys this line was asked for and the words read from it (common to the copies of an item): what is left at the
+        // end is a word the reader does not know, see finish()
+        std::shared_ptr<std::set<std::string>> asked = std::make_shared<std::set<std::string>>();
+        std::shared_ptr<std::set<int>> taken = std::make_shared<std::set<int>>();
 
         [[noreturn]] void fail(const std::string &msg) const
         {
@@ -110,6 +114,7 @@ namespace
         }
         int find(const std::string &key, int from=-1) const
         {
+            asked->insert(key);
             for(int i=(from < 0 ? first : from); i<(int)t.size(); ++i)
                 if(t[i]==key)
                     return i;
@@ -148,13 +153,39 @@ namespace
         std::string word(int i) const
         {
             if(i >= (int)t.size()) fail("word missing at the end of the line");
+            taken->insert(i);
             return t[i];
+        }
+        // word i is this one (false beyond the end of the line)
+        bool is(int i, const char *w) const
+        {
+            if(i >= (int)t.size() || t[i] != w) return false;
+            taken->insert(i);
+            return true;
         }
         std::string word(const std::string &key) const
         {
             const int i = find(key);
             if(i < 0) fail("'" + key + "' is required");
             return word(i+1);
+        }
+        // a line not read to its end (check mode)
+        void skip() const {for(int i=0; i<(int)t.size(); ++i) taken->insert(i);}
+        // a word nobody asked for (misspelt, of a newer version, without effect with the others) ends the run instead of being
+        // passed over. Called at the end of the reading and, on the lines that solve a flow while read, before that work:
+        // 'later' are then the keys asked for after it, 'later_word' those followed by a word (a file)
+        void finish(const std::vector<std::string> &later = {}, const std::vector<std::string> &later_word = {}) const
+        {
+            for(const std::string &k : later) asked->insert(k);
+            for(const std::string &k : later_word)
+                for(int i=find(k); i>=0; i=find(k, i+1)) taken->insert(i+1);
+            for(int i=first; i<(int)t.size(); ++i)
+            {
+                char *e;
+                std::strtod(t[i].c_str(), &e);
+                if(*e == 0 || asked->count(t[i]) || taken->count(i)) continue;
+                fail("'" + t[i] + "' is not known here (misspelt, not in this version of CORAL, or without effect with the other words of the line)");
+            }
         }
     };
 }
@@ -251,7 +282,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="rho_air") rho_air = it.num(1);
         else if(k=="gravity")
         {
-            if(it.t.size()>1 && it.t[1]=="off") {gravity_on = false; m.gravity = Vec3::Zero();}
+            if(it.t.size()>1 && it.is(1, "off")) {gravity_on = false; m.gravity = Vec3::Zero();}
             else m.gravity = it.vec(1);
         }
         else if(k=="rho") rho = it.num(1);
@@ -274,7 +305,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k=="output")
         {
-            if(it.t.size() > 1 && it.t[1]=="vtp")
+            if(it.t.size() > 1 && it.is(1, "vtp"))
                 run.vtp_dt = it.num(2);
             else
             {
@@ -285,16 +316,16 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(io >= 0)
                 {
                     for(int i=io+1; i<(int)it.t.size() && it.t[i]!="dt" && it.t[i]!="file" && it.t[i]!="model_time"; ++i)
-                        run.out_only.push_back(it.t[i]);
+                        run.out_only.push_back(it.word(i));
                     if(run.out_only.empty()) it.fail("only needs at least one column prefix");
                 }
             }
         }
         else if(k=="statistics")
         {
-            if(it.t.size() < 2 || it.t[1]=="from" || it.t[1]=="every" || it.t[1]=="only")
+            if(it.t.size() < 2 || it.is(1, "from") || it.is(1, "every") || it.is(1, "only"))
                 it.fail("statistics <file> [from <t>] [every <s>] [only <prefix or pattern> ...]");
-            run.stats_file = it.t[1];
+            run.stats_file = it.word(1);
             run.stats_from = it.get("from", std::nan(""));
             run.stats_every = it.get("every", run.stats_every);
             if(run.stats_every <= 0.0) it.fail("statistics: every must be > 0");
@@ -302,14 +333,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(io >= 0)
             {
                 for(int i=io+1; i<(int)it.t.size() && it.t[i]!="from" && it.t[i]!="every"; ++i)
-                    run.stats_only.push_back(it.t[i]);
+                    run.stats_only.push_back(it.word(i));
                 if(run.stats_only.empty()) it.fail("only needs at least one column prefix or pattern");
             }
         }
         else if(k=="static")
         {
             run.static_ini = true;
-            run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
+            run.static_thrust = it.t.size() > 1 && it.is(1, "thrust");
             if(it.t.size() > 1 && it.t[1]!="thrust")
                 it.fail("static takes nothing or thrust");
         }
@@ -322,7 +353,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         {
             const std::string name = it.word(1);
             beam_section s;
-            if(it.t.size() > 2 && it.t[2]=="tube")
+            if(it.t.size() > 2 && it.is(2, "tube"))
                 s = beam_section::tube(it.need("D"), it.need("t"), it.need("E"), it.need("G"), it.need("rho"));
             else
             {
@@ -340,8 +371,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="waves")
         {
             if(it.t.size() < 2) it.fail("wave type missing");
-            if(it.t[1]=="depth") wdepth = it.num(2);
-            else if(it.t[1]=="ramp") wramp = it.num(2);
+            if(it.is(1, "depth")) wdepth = it.num(2);
+            else if(it.is(1, "ramp")) wramp = it.num(2);
             else wave_items.push_back(it);
         }
         else if(k=="body")
@@ -382,7 +413,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         waves->set_ramp(wramp);
         for(const item &it : wave_items)
         {
-            const std::string &type = it.t[1];
+            const std::string type = it.word(1);
             const double dir = it.get("direction", 0.0)*deg;
             if(type=="regular")
                 waves->add_regular(it.need("H"), it.need("T"), dir, it.get("phase", 0.0)*deg);
@@ -408,7 +439,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         const item *base = nullptr, *ts = nullptr, *iec = nullptr, *ev = nullptr, *turb = nullptr;
         for(const item &it : wind_items)
         {
-            const std::string &type = it.t[1];
+            const std::string type = it.word(1);
             const item **slot = type=="steady" || type=="file" ? &base : type=="turbsim" ? &ts : type=="iec" ? &iec
                                 : type=="event" ? &ev : type=="turbulence" ? &turb : nullptr;
             if(!slot) it.fail("unknown wind type '" + type + "'");
@@ -418,7 +449,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         iec_turbine tc;
         if(iec)
         {
-            if(iec->t.size() < 4 || !tc.set_class(iec->t[2], iec->t[3]))
+            if(iec->t.size() < 4 || !tc.set_class(iec->word(2), iec->word(3)))
                 iec->fail("wind iec <I|II|III> <A+|A|B|C> z_hub <z> D <D>");
             tc.z_hub = iec->need("z_hub");
             tc.D = iec->need("D");
@@ -441,8 +472,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const item &b = *base;
             const double zr = b.get("z_ref", iec ? tc.z_hub : -1.0);
             if(zr <= 0.0) b.fail("'z_ref <z>' is required (or wind iec ... z_hub)");
-            auto w = std::make_shared<wind_field>(b.t[1]=="steady" ? b.need("U") : 0.0, zr, b.get("direction", 0.0)*deg);
-            if(b.t[1]=="file")
+            auto w = std::make_shared<wind_field>(b.is(1, "steady") ? b.need("U") : 0.0, zr, b.get("direction", 0.0)*deg);
+            if(b.is(1, "file"))
             {
                 std::vector<wind_field::series_row> rows;
                 std::string msg;
@@ -470,7 +501,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const item &u = *turb;
                 if(!iec) u.fail("wind turbulence needs wind iec");
                 if(u.word(2) != "kaimal") u.fail("turbulence model must be kaimal");
-                const std::string tm = u.t.size() > 3 && (u.t[3]=="ntm" || u.t[3]=="etm" || u.t[3]=="ewm") ? u.t[3] : "ntm";
+                const std::string tm = u.t.size() > 3 && (u.is(3, "ntm") || u.is(3, "etm") || u.is(3, "ewm")) ? u.word(3) : "ntm";
                 const double s1 = tm=="ntm" ? tc.sigma_ntm(Vh) : tm=="etm" ? tc.sigma_etm(Vh) : tc.sigma_ewm(Vh);
                 wind_grid::kaimal_settings ks;
                 ks.ny = (int)u.get("ny", ks.ny); ks.nz = (int)u.get("nz", ks.nz);
@@ -567,7 +598,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             for(int i=i0+1; i<(int)it.t.size() && it.t[i]!="modes" && it.t[i]!="zeta" && it.t[i]!="beta"; ++i)
             {
                 if(in_super.count(it.t[i])) it.fail("member '" + it.t[i] + "' in two superelements");
-                in_super[it.t[i]] = it.word(1);
+                in_super[it.word(i)] = it.word(1);
             }
         }
         frame_builder fb(m);
@@ -596,7 +627,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             for(int i=i0+1; i<(int)it.t.size() && it.t[i]!="modes" && it.t[i]!="zeta" && it.t[i]!="beta"; ++i)
             {
                 if(!super_members.count(it.t[i])) it.fail("unknown member '" + it.t[i] + "'");
-                list.push_back(super_members[it.t[i]]);
+                list.push_back(super_members[it.word(i)]);
             }
             try
             {
@@ -708,7 +739,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 if(!shells.count(it.t[i])) it.fail("unknown shell '" + it.t[i] + "'");
                 if(!used.insert(it.t[i]).second) it.fail("shell '" + it.t[i] + "' given twice");
-                const shell &s = *shells[it.t[i]];
+                const shell &s = *shells[it.word(i)];
                 for(int c=0; c<s.ncell(); ++c)
                 {
                     sheet_fluid::facet f;
@@ -994,14 +1025,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         for(const auto &q : point_item) parent[q.first] = q.first;
         std::vector<std::pair<const item*, std::vector<std::string>>> dl;
         for(const item &it : items)
-            if(it.t[0]=="mooring" && it.t.size() > 2 && it.t[2]=="dynamic")
+            if(it.t[0]=="mooring" && it.t.size() > 2 && it.is(2, "dynamic"))
             {
                 std::vector<std::string> pe;
                 for(const char *key : {"a", "b"})
                 {
                     const int i = it.find(key);
                     if(i >= 0 && i+1 < (int)it.t.size() && point_item.count(it.t[i+1]))
-                        pe.push_back(it.t[i+1]);
+                        pe.push_back(it.word(i+1));
                 }
                 if(sections_of(it).size() > 1)
                 {
@@ -1361,12 +1392,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 if(kind=="shapes")
                 {
-                    const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
-                    fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                    const bool pre = i+5 < (int)it.t.size() && it.is(i+4, "nodes");
+                    fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.word(i+5) : std::string());
                 }
                 else if(kind=="bending")
                 {
-                    const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                    const bool ax = i+6 < (int)it.t.size() && it.is(i+5, "axis");
                     fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
                 }
                 else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
@@ -1399,6 +1430,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 const int b = m.find_body(it.t[i]);
                 if(b < 0) break;
+                it.word(i);
                 map.push_back(b);
             }
             if(map.empty()) it.fail("no known body after 'bodies'");
@@ -1440,9 +1472,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     Vec3 at = Vec3::Zero();
                     for(bool more = true; more && j < (int)it.t.size(); )
                     {
-                        if(it.t[j]=="at") {at = it.vec(j+1); j += 4;}
-                        else if(it.t[j]=="rotz") {rz = it.num(j+1)*M_PI/180.0; j += 2;}
-                        else if(it.t[j]=="scale") {sc = it.num(j+1); j += 2;}
+                        if(it.is(j, "at")) {at = it.vec(j+1); j += 4;}
+                        else if(it.is(j, "rotz")) {rz = it.num(j+1)*M_PI/180.0; j += 2;}
+                        else if(it.is(j, "scale")) {sc = it.num(j+1); j += 2;}
                         else more = false;
                     }
                     pm.append(one, nbp, sc, rz, at);
@@ -1579,12 +1611,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     {
                         if(kind=="shapes")
                         {
-                            const bool pre = i+6 < (int)it.t.size() && it.t[i+5]=="nodes";
-                            fm = flex_mode::read(path(it.word(i+3)), (int)it.num(i+4), pre ? it.t[i+6] : std::string());
+                            const bool pre = i+6 < (int)it.t.size() && it.is(i+5, "nodes");
+                            fm = flex_mode::read(path(it.word(i+3)), (int)it.num(i+4), pre ? it.word(i+6) : std::string());
                         }
                         else if(kind=="bending")
                         {
-                            const bool ax = i+7 < (int)it.t.size() && it.t[i+6]=="axis";
+                            const bool ax = i+7 < (int)it.t.size() && it.is(i+6, "axis");
                             fm = flex_mode::bending((int)it.num(i+3), it.num(i+4), it.num(i+5), ax ? it.num(i+7) : 0.0);
                         }
                         else it.fail("mode <body> shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
@@ -1619,6 +1651,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     for(int i=it.find("fs_damping"); i>=0; i=it.find("fs_damping", i+1))
                         if(it.num(i+1) > 0.0) po.drift_method = 1;
                 if(it.has("gap_elevation") && gaps.empty()) it.fail("gap_elevation needs a gap_lid (epsilon 0: no damping)");
+                // before the solution, the words of its output and of the hydro load below
+                it.finish({"quay", "lid", "fs_damping", "ref", "volume", "damping", "drag", "current", "memory", "taper", "fit_restoring", "state_space", "no_radiation",
+                           "no_excitation", "no_hydrostatics", "no_buoyancy", "drift_damping", "sum_frequency", "fluid", "heading", "harmonics", "lag",
+                           "sample_depth", "stencil", "kernel_dt", "kernel_tol", "kernel_modes", "kernel_wmax", "drift_tau", "course"},
+                          {"elevation", "vtk", "gap_elevation", "save", "slow_drift", "excitation", "modal"});
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 // beside a solid quay along x at y = quay (coral_panel_quay.h)
                 const bool quay = it.has("quay");
@@ -1770,7 +1807,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             // the excitation from a wave field known at points: the sampled fluid (fluid_kinematics), else CORAL's waves
             const int ie = it.find("excitation");
-            const bool fluid_exc = ie >= 0 && ie + 1 < (int)it.t.size() && it.t[ie+1] == "fluid";
+            const bool fluid_exc = ie >= 0 && ie + 1 < (int)it.t.size() && it.is(ie+1, "fluid");
             fluid_excitation_settings fes;
             if(fluid_exc)
             {
@@ -2256,17 +2293,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             {
                 for(; i+1 < (int)it.t.size(); i += 2)
                 {
-                    if(it.t[i]=="from" && from) *from = it.num(i+1);
-                    else if(it.t[i]=="until" && until) *until = it.num(i+1);
-                    else if(it.t[i]=="ramp" && ramp) *ramp = it.num(i+1);
-                    else if(it.t[i]=="tau" && tau) *tau = it.num(i+1);
+                    if(it.is(i, "from") && from) *from = it.num(i+1);
+                    else if(it.is(i, "until") && until) *until = it.num(i+1);
+                    else if(it.is(i, "ramp") && ramp) *ramp = it.num(i+1);
+                    else if(it.is(i, "tau") && tau) *tau = it.num(i+1);
                     else break;
                 }
                 return i;
             };
             for(int i=it.find("hoist"); i>=0; i=it.find("hoist", i+1))
             {
-                if(i+1 < (int)it.t.size() && it.t[i+1]=="file")
+                if(i+1 < (int)it.t.size() && it.is(i+1, "file"))
                 {
                     if(!w.t_table.empty()) it.fail("hoist file: one table per winch");
                     for(const auto &r : read_table(it, it.word(i+2), 2)) {w.t_table.push_back(r[0]); w.h_table.push_back(r[1]);}
@@ -2294,7 +2331,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     w.ahc = it.num(i+1);
                     if(!(w.ahc > 0.0)) it.fail("compensate <efficiency>: > 0 (1: ideal)");
                     const int j = options(i+2, &w.ahc_from, &w.ahc_until, nullptr, &w.ahc_tau);
-                    if(j < (int)it.t.size() && it.t[j]=="to") {w.ref = body_of(it, it.word(j+1)); w.p_ref = it.vec(j+2);}
+                    if(j < (int)it.t.size() && it.is(j, "to")) {w.ref = body_of(it, it.word(j+1)); w.p_ref = it.vec(j+2);}
                 }
             }
             w.v_max = it.get("v_max", w.v_max);
@@ -2423,7 +2460,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const std::string hn = it.word("hydro");
                 if(!hydros.count(hn))
                 {
-                    if(check_only) continue;
+                    if(check_only) {it.skip(); continue;}
                     it.fail("unknown hydro '" + hn + "' (the hydro line must come first)");
                 }
                 const hydro_load *hl = hydros[hn];
@@ -3094,7 +3131,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             {
                 const int iv = it.find("velocity");
-                if(iv >= 0 && iv + 1 < (int)it.t.size() && it.t[iv+1] == "crest") c.crest_velocity = true;
+                if(iv >= 0 && iv + 1 < (int)it.t.size() && it.is(iv+1, "crest")) c.crest_velocity = true;
                 else c.V = it.get("velocity", -1.0);
             }
             if(c.period <= 0.0 && (c.trigger == slam_trigger::kinematic || (c.V <= 0.0 && !c.crest_velocity)))
@@ -3691,7 +3728,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const int j0 = j;
                 j += 5;
                 double a2 = 0.0;
-                if(j < (int)it.t.size() && it.t[j]=="a2") {a2 = it.num(j+1); j += 2;}
+                if(j < (int)it.t.size() && it.is(j, "a2")) {a2 = it.num(j+1); j += 2;}
                 one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
             }
             else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
@@ -3705,9 +3742,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             Vec3 at = Vec3::Zero();
             for(bool more = true; more && j < (int)it.t.size(); )
             {
-                if(it.t[j]=="at") {at = it.vec(j+1); j += 4;}
-                else if(it.t[j]=="rotz") {rz = it.num(j+1)*M_PI/180.0; j += 2;}
-                else if(it.t[j]=="scale") {sc = it.num(j+1); j += 2;}
+                if(it.is(j, "at")) {at = it.vec(j+1); j += 4;}
+                else if(it.is(j, "rotz")) {rz = it.num(j+1)*M_PI/180.0; j += 2;}
+                else if(it.is(j, "scale")) {sc = it.num(j+1); j += 2;}
                 else more = false;
             }
             panel_mesh pm;
@@ -3804,7 +3841,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 panel_options po;
                 po.rho = ro.rho;
                 po.g = ro.g;
-                po.verbose = !it.has("quiet");
+                po.verbose = it.has("verbose") || !it.has("quiet");        // verbose: the default, said
                 seakeeping_options so;
                 so.beta = it.get("heading", 180.0)*M_PI/180.0;
                 // depth <h>: a flat sea bed (method rankine); deep water without it, also with 'waves depth' (said so)
@@ -3995,7 +4032,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.near_body = it.has("near_body");
                 if(rk.near_body && !rankine) it.fail("near_body: method rankine");
                 rk.kochin_strip = it.has("kochin_strip");
-                if(const int i=it.find("kochin_strip"); i>=0) rk.kochin_strip_all = i+1 < (int)it.t.size() && it.t[i+1] == "all";
+                if(const int i=it.find("kochin_strip"); i>=0) rk.kochin_strip_all = i+1 < (int)it.t.size() && it.is(i+1, "all");
                 rk.fs_wave = it.get("fs_wave", rk.fs_wave);
                 rk.control = it.get("control", rk.control);
                 rk.control_depth = it.get("control_depth", rk.control_depth);
@@ -4057,12 +4094,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     {
                         if(kind=="shapes")
                         {
-                            const bool pre = i+5 < (int)it.t.size() && it.t[i+4]=="nodes";
-                            fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.t[i+5] : std::string());
+                            const bool pre = i+5 < (int)it.t.size() && it.is(i+4, "nodes");
+                            fm = flex_mode::read(path(it.word(i+2)), (int)it.num(i+3), pre ? it.word(i+5) : std::string());
                         }
                         else if(kind=="bending")
                         {
-                            const bool ax = i+6 < (int)it.t.size() && it.t[i+5]=="axis";
+                            const bool ax = i+6 < (int)it.t.size() && it.is(i+5, "axis");
                             fm = flex_mode::bending((int)it.num(i+2), it.num(i+3), it.num(i+4), ax ? it.num(i+6) : 0.0);
                         }
                         else it.fail("mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | bending <n> <x0> <x1> [axis <z>]");
@@ -4131,6 +4168,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.precond_overlap = it.get("precond_overlap", rk.precond_overlap);
                 if(rk.precond_block < 1000 || !(rk.precond_overlap >= 0.0))
                     it.fail("precond_block <n>: at least 1000; precond_overlap <grid steps>: not negative");
+                // before the solution, the words of a second ship and of the output
+                it.finish({"pair", "whole", "a2", "at", "scale", "cog2", "mass2", "gyration2", "inertia2", "roll_linear2", "roll_og2", "roll_bilge_keel2"},
+                          {"ship2", "waterline", "equations", "database"});
                 if(check_only) continue;  // read, not computed
                 try
                 {
@@ -4161,7 +4201,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             const int j0 = j2;
                             j2 += 5;
                             double a2 = 0.0;
-                            if(j2 < (int)it.t.size() && it.t[j2]=="a2") {a2 = it.num(j2+1); j2 += 2;}
+                            if(j2 < (int)it.t.size() && it.is(j2, "a2")) {a2 = it.num(j2+1); j2 += 2;}
                             two = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
                         }
                         else
@@ -4174,8 +4214,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         bool has_at = false;
                         for(bool more = true; more && j2 < (int)it.t.size(); )
                         {
-                            if(it.t[j2]=="at") {at2 = it.vec(j2+1); j2 += 4; has_at = true;}
-                            else if(it.t[j2]=="scale") {sc2 = it.num(j2+1); j2 += 2;}
+                            if(it.is(j2, "at")) {at2 = it.vec(j2+1); j2 += 4; has_at = true;}
+                            else if(it.is(j2, "scale")) {sc2 = it.num(j2+1); j2 += 2;}
                             else more = false;
                         }
                         if(!has_at || !(at2(1) < 0.0))
@@ -4490,6 +4530,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 catch(const std::exception &e) {it.fail(e.what());}
                 continue;
             }
+            it.finish({}, {"save"});
             if(check_only) continue;  // read, not computed
             try
             {
@@ -4513,6 +4554,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall")
             it.fail("unknown keyword");
     }
+    // no word passed over in silence
+    for(const item &it : items)
+        it.finish();
     // all hydro loads with excitation fluid and no lag of their own follow the fluid by the same lag, the largest they
     // need: the bodies of different hulls move with the waves of the same time
     if(fluid_exc_auto.size() > 1)

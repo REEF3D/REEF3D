@@ -13,6 +13,26 @@ Input and output.
 * `coral_shape.h/.cpp`: the shape of the structure as a triangle surface at the current state (REEF3D's LAGOON store, `P 18`): the members of the loads as closed tubes (the strips of a member joined), beam sections without a diameter with that of a rotor's tower or of a thin-walled tube of their stiffness, the rotors' blades as their planform through the aerodynamic stations (twist, pitch, torsion), hub and nacelle; the part of each triangle and the body of each point; `body_motion_output`: the bodies with a surface of their own (`shape <body> stl ...`) as rigid bodies, the mesh once and the motion per output, in the time of the fluid (an output written once CORAL is the lag past it, interpolated between steps)
 * `coral_modes_out.h/.cpp`: `modes.dat` (frequency, period, damping and the split of the modal kinetic energy over the six global directions, so fore-aft, side-side and torsion modes can be told apart) and `mode_shapes.dat` (per mode a comment line with the frequency and the modal mass, then the bodies' positions and shape; read back by `modal ... file` and `hydro ... mode <body> shapes`)
 
+## Words the reader does not know (coral 234)
+
+A word on a line that the reader does not ask for ends the run with the line and the word, instead of being passed over:
+
+    CORAL input, line 1 (seakeeping): 'dept' is not known here (misspelt, not in this version of CORAL, or without effect with the
+    other words of the line)
+
+The reader keeps, per line, the keys it looked up and the words it read as values (`item::asked`, `taken`); what is left over and is not a
+number is refused (`item::finish`), at the end of the reading and, on `seakeeping`, `resistance` and `hydro ... panel`, before the flow is solved.
+A new option needs nothing but its `it.has("...")`; on those three lines, an option asked for only after the solution goes into the list of the
+`it.finish(...)` before it. Numbers too many are still passed over.
+
+Why: three runs with `depth` on a CORAL built before `depth` gave deep water without a word (2026-12-24).
+
+Tried in check mode (`CORAL <file> check`) on 5148 input files of the ship validation and 44 of `Regression/cases`: none refused without cause.
+Refused: options of trial versions or taken out since (`side_width`, `near_gp_max`, `fs_raise`, `m_order`, `counter`), six files with a number in the wrong
+form, one `pos` on a body (it is `cog`), and `Regression/cases/fnpf_3d_coral_line`: its `excitation fluid line 48 7 90` is of a patch
+(Floating Bridge/0001) that is not in this branch, so the case ran with one point instead of seven. `verbose` on `seakeeping`, the default and never
+read, is accepted. Unit test: `coral_io_test`, "unknown words on a known line".
+
 ## Planned
 
 * readers of the data formats CORAL uses (cross-section properties, STL); the wind fields (TurbSim .bts, uniform wind) are read in `wind/`, the airfoil polars and AeroDyn blade files in `aero/`

@@ -1,3 +1,4 @@
+#include <chrono>
 // Standalone tests of the REEF3D::CORAL input and output (src/coral/io): no MPI, no REEF3D.
 // Build:  g++ -O2 -std=c++20 -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY -I../../src
 //         coral_io_test.cpp ../../src/coral/core/*.cpp ../../src/coral/structure/*.cpp ../../src/coral/hydro/*.cpp
@@ -152,6 +153,40 @@ static void test_errors()
     check(e.find("line 1")!=std::string::npos && e.find("'mass' is required")!=std::string::npos, "missing value: " + e);
     e = msg("body a mass x1\n");
     check(e.find("is not a number")!=std::string::npos, "not a number: " + e);
+}
+
+static void test_unknown_words()
+{
+    // a word the reader does not know was passed over: a run with 'depth' on a CORAL without it gave deep water
+    std::cout<<"unknown words on a known line"<<std::endl;
+    auto msg = [](const std::string &text, bool check_only)
+    {
+        try {coral_case c; c.check_only = check_only; c.read_string(text);} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    auto names = [](const std::string &e, const std::string &line, const std::string &word)
+    {
+        return e.find(line) != std::string::npos && e.find("'" + word + "' is not known here") != std::string::npos;
+    };
+    std::string e = msg("body a mass 1 inertia 1 1 1\nbody b mass 1 inertia 1 1 1 cgo 0 0 1\n", false);
+    check(names(e, "line 2", "cgo"), "body: " + e);
+    // the seakeeping line stops before anything is solved: this mesh and 400 frequencies would take minutes
+    const std::string sk = "seakeeping s panel wigley 3 0.3 0.1875 60 12 froude 0.3 wavelengths 0.5 2 400 gyration 0.75 0.75 0.75 method rankine ";
+    const auto t0 = std::chrono::steady_clock::now();
+    e = msg(sk + "dept 0.5\n", false);
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    check(names(e, "line 1", "dept") && t < 5.0, "seakeeping, before the solution (" + std::to_string(t) + " s): " + e);
+    check(msg(sk + "depth 0.5 verbose uniform_fade 1.4 1.2 kochin_strip all radiation auto save x.dat waterline w.dat\n", true).empty(),
+          "seakeeping: words with values, files and the words of the output are known");
+    e = msg("resistance r panel wigley 3 0.3 0.1875 40 8 froude 0.3 methd michell\n", false);
+    check(names(e, "line 1", "methd"), "resistance: " + e);
+    const std::string by = "body a mass 1 inertia 1 1 1\nbody b mass 1 inertia 1 1 1\n", hy = "hydro h panel box 1 1 0.5 4 4 2 ";
+    e = msg(by + hy + "frequencies 1 2 2 bodies a no_radiaton\n", false);
+    check(names(e, "line 3", "no_radiaton"), "hydro: " + e);
+    e = msg(by + hy + "at 0 2 0 panel box 1 1 0.5 4 4 2 at 0 -2 0 frequencies 1 2 2 bodies a bb\n", false);
+    check(e.find("line 3") != std::string::npos && e.find("more 'panel' meshes than bodies") != std::string::npos, "hydro, a body misspelt: " + e);
+    check(msg(by + hy + "frequencies 1 2 2 headings 0 90 bodies a excitation fluid lag 0.5 slow_drift newman save h.db no_buoyancy damping 3 10\n", true).empty(),
+          "hydro: the words read after the solution are known");
 }
 
 static void test_same_as_code()
@@ -790,6 +825,7 @@ int main()
     test_check_only();
     test_initial_pose_ground();
     test_errors();
+    test_unknown_words();
     test_same_as_code();
     test_structure();
     test_offshore();
