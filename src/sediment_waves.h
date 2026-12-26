@@ -97,7 +97,7 @@ A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   profile through the bottom velocity (depth_mean_nhflow, as Delft3D for
   the depth-averaged formulas in 3D):
     U = u_b (ln(h/z0) - 1)/ln(z_b/z0),  z_b = half the bottom layer,
-    z0 = ks_eff/30
+    z0 = ks_eff/30, with the skin friction partition (S 28 2) ks_bed/30
 v1: Cartesian grid, one grid (no mesh refinement, curvilinear grid or
 blocks).
 --------------------------------------------------------------------*/

@@ -376,7 +376,13 @@ void sediment_waves::eulerian_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
 
 void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
-    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b
+    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b. The profile of the flow has the total
+    // roughness of the bed: ks_bed with the skin friction partition (S 28 2), else ks_eff. With the grain roughness
+    // of S 28 2 the current was too small (flume of van Rijn et al. 1993: 0.28 instead of 0.45 m/s)
+    pgc->gcsl_start4(p,s->ks_bed,1);
+    pgc->gcsl_start4(p,s->skin,1);
+
+    auto kst = [&](int a, int b) { return s->skin(a,b)<1.0 ? s->ks_bed(a,b) : s->ks_eff(a,b); };
     int i,j,k=0;
     
     auto fac = [&](double h, double ks)
@@ -393,7 +399,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hx = 0.5*(s->waterlevel(i,j) + s->waterlevel(i+1,j));
     
     if(hx>=p->S128)
-    s->P(i,j) *= fac(hx,0.5*(s->ks_eff(i,j) + s->ks_eff(i+1,j)));
+    s->P(i,j) *= fac(hx,0.5*(kst(i,j) + kst(i+1,j)));
     }
     
     SLICELOOP2
@@ -401,7 +407,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hy = 0.5*(s->waterlevel(i,j) + s->waterlevel(i,j+1));
     
     if(hy>=p->S128)
-    s->Q(i,j) *= fac(hy,0.5*(s->ks_eff(i,j) + s->ks_eff(i,j+1)));
+    s->Q(i,j) *= fac(hy,0.5*(kst(i,j) + kst(i,j+1)));
     }
     
     pgc->gcsl_start1(p,s->P,10);
