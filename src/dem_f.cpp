@@ -1452,6 +1452,121 @@ bool dem_f::owns(lexer *p, double x, double y, double z)
     return true;
 }
 
+// contacts with the grid walls, used by walls_cfd and walls_nhflow. The bed and the solid are two surfaces with their
+// own contacts. As one level set (the smaller distance of the two) they gave a sphere one contact, where
+// the bed meets a pier with the bed in one step and with the pier in the next: a sphere of 30 mm
+// radius rocked there without end, 3.4 mm deep in the walls
+void dem_f::walls_grid(lexer *p, ghostcell *pgc, double margin, vector<dem_contact> &cts, const bool *has,
+                       const std::function<double(double,double,double,int)> &dist)
+{
+    // wall distance at the particle centres for a quick rejection
+    vector<double> phic(nb,1.0e20);
+    for(int n=0; n<nb; ++n)
+    {
+        const dem_body &B = core.bodies[n];
+        if(B.active && !B.fixed && owns(p,B.x(0),B.x(1),B.x(2)))
+        phic[n] = dist(B.x(0),B.x(1),B.x(2),0);
+    }
+    reduce_owner(pgc,phic,1,true,true);
+
+    double h = 0.5*dxs;
+    vector<double> loc;
+
+    auto normal = [&](const dem_vec &x, int surf)
+    {
+        dem_vec g;
+        g(0) = dist(x(0)+h,x(1),x(2),surf) - dist(x(0)-h,x(1),x(2),surf);
+        g(1) = p->j_dir==1 ? dist(x(0),x(1)+h,x(2),surf) - dist(x(0),x(1)-h,x(2),surf) : 0.0;
+        g(2) = dist(x(0),x(1),x(2)+h,surf) - dist(x(0),x(1),x(2)-h,surf);
+        double nn = g.norm();
+        return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
+    };
+
+    auto push = [&](int n, int feature, const dem_vec &x, const dem_vec &nrm, double gap)
+    {
+        loc.insert(loc.end(),{double(n),double(feature),x(0),x(1),x(2),nrm(0),nrm(1),nrm(2),gap});
+    };
+
+    for(int n=0; n<nb; ++n)
+    {
+        const dem_body &B = core.bodies[n];
+        const dem_shape &S = core.shapes[B.shape];
+
+        if(!B.active || B.fixed || phic[n]>1.0e19 || phic[n]-S.rbound>margin)
+        continue;
+
+        for(int surf=1; surf<=2; ++surf)
+        {
+        if(!has[surf])
+        continue;
+        const int fsurf = surf==2 ? solid_feature : 0;
+
+        if(S.type==DEM_SPHERE)
+        {
+            if(owns(p,B.x(0),B.x(1),B.x(2)))
+            {
+                double gap = dist(B.x(0),B.x(1),B.x(2),surf) - S.dim(0);
+                if(gap<margin)
+                {
+                    dem_vec nrm = normal(B.x,surf);
+                    push(n,fsurf,B.x - nrm*(S.dim(0)+0.5*gap),nrm,gap);
+                }
+            }
+            continue;
+        }
+
+        for(size_t q=0; q<S.nodes.size(); ++q)
+        {
+            dem_vec xw = B.x + B.R*S.nodes[q];
+            if(!owns(p,xw(0),xw(1),xw(2)))
+            continue;
+
+            double phi = dist(xw(0),xw(1),xw(2),surf);
+            if(phi<margin)
+            {
+                dem_vec nrm = normal(xw,surf);
+                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
+                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
+                continue;
+                push(n,int(q)+fsurf,xw - 0.5*phi*nrm,nrm,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x,surf)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm,surf)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = dist(xw(0),xw(1),xw(2),surf);
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw,surf);
+                    push(n,fs[q]+fsurf,xw - 0.5*phi*nrm,nrm,phi);
+                }
+            }
+        }
+        }
+    }
+
+    route_walls(p,pgc,loc,cts);
+}
+
 void dem_f::release(lexer *p, ghostcell *pgc)
 {
     // the particles whose release time (dem.txt) has come. A waiting particle lies inside the domain

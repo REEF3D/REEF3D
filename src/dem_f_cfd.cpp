@@ -416,14 +416,14 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
 // contacts with the REEF3D topo and solid level sets
 // ---------------------------------------------------------------------------------------------
 
-double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z)
+double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z, int surf)
 {
     double phi = 1.0e20;
 
-    if(p->toporead>0 || p->S10>0)
+    if((p->toporead>0 || p->S10>0) && surf!=2)
     phi = std::min(phi,p->ccipol4a(a->topo,x,y,z));
 
-    if(p->solidread==1)
+    if(p->solidread==1 && surf!=1)
     phi = std::min(phi,p->ccipol4a(a->solid,x,y,z));
 
     return phi;
@@ -431,105 +431,8 @@ double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z)
 
 void dem_f::walls_cfd(lexer *p, fdm *a, ghostcell *pgc, double margin, vector<dem_contact> &cts)
 {
-    // wall distance at the particle centres for a quick rejection
-    vector<double> phic(nb,1.0e20);
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        if(B.active && !B.fixed && owns(p,B.x(0),B.x(1),B.x(2)))
-        phic[n] = wallphi_cfd(p,a,B.x(0),B.x(1),B.x(2));
-    }
-    reduce_owner(pgc,phic,1,true,true);
-
-    double h = 0.5*dxs;
-    vector<double> loc;
-
-    auto normal = [&](const dem_vec &x)
-    {
-        dem_vec g;
-        g(0) = wallphi_cfd(p,a,x(0)+h,x(1),x(2)) - wallphi_cfd(p,a,x(0)-h,x(1),x(2));
-        g(1) = p->j_dir==1 ? wallphi_cfd(p,a,x(0),x(1)+h,x(2)) - wallphi_cfd(p,a,x(0),x(1)-h,x(2)) : 0.0;
-        g(2) = wallphi_cfd(p,a,x(0),x(1),x(2)+h) - wallphi_cfd(p,a,x(0),x(1),x(2)-h);
-        double nn = g.norm();
-        return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
-    };
-
-    auto push = [&](int n, int feature, const dem_vec &x, const dem_vec &nrm, double gap)
-    {
-        loc.insert(loc.end(),{double(n),double(feature),x(0),x(1),x(2),nrm(0),nrm(1),nrm(2),gap});
-    };
-
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        const dem_shape &S = core.shapes[B.shape];
-
-        if(!B.active || B.fixed || phic[n]>1.0e19 || phic[n]-S.rbound>margin)
-        continue;
-
-        if(S.type==DEM_SPHERE)
-        {
-            if(owns(p,B.x(0),B.x(1),B.x(2)))
-            {
-                double gap = phic[n] - S.dim(0);
-                if(gap<margin)
-                {
-                    dem_vec nrm = normal(B.x);
-                    push(n,0,B.x - nrm*(S.dim(0)+0.5*gap),nrm,gap);
-                }
-            }
-            continue;
-        }
-
-        for(size_t q=0; q<S.nodes.size(); ++q)
-        {
-            dem_vec xw = B.x + B.R*S.nodes[q];
-            if(!owns(p,xw(0),xw(1),xw(2)))
-            continue;
-
-            double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
-            if(phi<margin)
-            {
-                dem_vec nrm = normal(xw);
-                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
-                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
-                continue;
-                push(n,q,xw - 0.5*phi*nrm,nrm,phi);
-            }
-        }
-
-        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
-        // wall planes: found with the wall normal at the centroid, once more with the normal at the
-        // point found, on the rank that owns the centroid
-        if(owns(p,B.x(0),B.x(1),B.x(2)))
-        {
-            dem_vec ys[2];
-            int fs[2];
-            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
-            if(ns>0)
-            {
-                dem_vec xm = dem_vec::Zero();
-                for(int q=0; q<ns; ++q)
-                xm += (B.x + B.R*ys[q])/double(ns);
-                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
-            }
-            for(int q=0; q<ns; ++q)
-            {
-                dem_vec xw = B.x + B.R*ys[q];
-                if(!owns(p,xw(0),xw(1),xw(2)))
-                continue;
-
-                double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
-                if(phi<margin)
-                {
-                    dem_vec nrm = normal(xw);
-                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
-                }
-            }
-        }
-    }
-
-    route_walls(p,pgc,loc,cts);
+    const bool has[3] = {false,p->toporead>0 || p->S10>0,p->solidread==1};
+    walls_grid(p,pgc,margin,cts,has,[&](double x, double y, double z, int surf) {return wallphi_cfd(p,a,x,y,z,surf);});
 }
 
 // ---------------------------------------------------------------------------------------------

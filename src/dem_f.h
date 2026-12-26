@@ -146,13 +146,20 @@ private:
     void fluid_cfd(lexer*, fdm*, ghostcell*);
     void feedback_cfd(lexer*, fdm*, ghostcell*);
     void walls_cfd(lexer*, fdm*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_cfd(lexer*, fdm*, double, double, double);
+    // distance to the grid walls; surf 0: the nearest, 1: topo (bed), 2: solid only
+    double wallphi_cfd(lexer*, fdm*, double, double, double, int surf=0);
 
     // NHFLOW coupling
     void fluid_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void feedback_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    bool solid_nhflow(lexer*) const;
     void walls_nhflow(lexer*, fdm_nhf*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double);
+    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double, int surf=0);
+    // the contacts of all particles with the grid walls: dist(x,y,z,surf) is the distance, has[surf] tells
+    // whether there is the surface 1 (topo, bed), 2 (solid)
+    void walls_grid(lexer*, ghostcell*, double, vector<dem_contact>&, const bool*,
+                    const std::function<double(double,double,double,int)>&);
+    static const int solid_feature = 1<<27;     // in the feature number of a contact with the solid
 
     // domain decomposition
     void decomp_ini(lexer*, ghostcell*);
