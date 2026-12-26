@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_dambreak",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "F 81": "1",
+  "N 47": "0.25"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 0.2 0.4 0.0 1.0 0.0 0.2"
+ ],
+ "description": "Dam break with the single phase of the PIC particles (F 81 1) through a static patch in the middle of the tank (x 0.2-0.4 m): the particles split at its left edge and merge again to the right of it at the redistributions (F 78); the water stays the same.",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase"
+ ],
+ "covers": [
+  "pic_f_amr::merge",
+  "split and merge at the edges of a static patch"
+ ],
+ "architect": "Hans Bihs"
+}

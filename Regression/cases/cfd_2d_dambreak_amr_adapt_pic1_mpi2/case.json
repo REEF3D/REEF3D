@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_mpi2",
+ "np": 2,
+ "steps": 80,
+ "ctrl_set": {
+  "F 81": "1"
+ },
+ "description": "cfd_2d_dambreak_amr_adapt_pic1 on 2 ranks: the ghosts and the particles between the grids of different ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "adaptive",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "pic_f_amr::ghosts, rehome over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}
