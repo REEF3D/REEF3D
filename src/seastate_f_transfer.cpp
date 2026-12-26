@@ -60,14 +60,17 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
                  of the VTP files
   companion      the waves that K stands for as SEASTATE carries them
                  through the box: the stationary transport without source
-                 terms, the cells around the box held at the incident
-                 spectrum: offshore of it with the shoaling to their
-                 depth, else with at most the energy of K at the edge
-                 of the box, in a shadow at most the spectrum of the
-                 run. Only the box
-                 and the cells next to it have storage and are solved. In
-                 a nonstationary run every step starts from the solution
-                 of the last one
+                 terms and without the current, the cells around the box
+                 held at the incident spectrum: offshore of it with the
+                 shoaling to their depth, else with at most the energy of
+                 K at the edge of the box, in a shadow at most the
+                 spectrum of the run. Only the box and the cells next to
+                 it have storage and are solved. In a nonstationary run
+                 every step starts from the solution of the last one.
+                 Without the current because K does not know it: with it
+                 the refraction of the waves towards a rip current would
+                 cancel in E/G, only the breaking there would remain, and
+                 the waves would drive the rip instead of slowing it
                  The loss of the surroundings (loss_...) for the
                  cells in the shadow follows
   wake           Phase 48: the corrected waves carried on around the box, a

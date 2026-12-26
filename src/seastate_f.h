@@ -385,6 +385,8 @@ private:
     double p0A741 = 0.0;
     void second_begin(lexer*, ghostcell*, int which);
     void second_end(lexer*, ghostcell*, int which);
+    void current_still(lexer*, fdm_seastate*, std::vector<double> &c, bool out);
+    std::vector<double> still_c;            // the current of level 0 while the companion is solved without it
     void second_iterate(lexer*, ghostcell*, int which, const seastate_store *N0w, double rdt, const std::vector<float> &Nbw);
     void patches_hs(int which, std::vector<double> &h);
     std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank

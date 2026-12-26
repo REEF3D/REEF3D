@@ -65,6 +65,7 @@ struct seastate_f::tpatch
     seastate_store *N = nullptr, *N0 = nullptr;     // the spectra of the run while one of them is solved
     sliceint4 *hG = nullptr, *hW = nullptr;         // the cells they do not solve
     std::vector<float> s;
+    std::vector<double> uv;                         // the current while the companion is solved without it
 
     int a(int ii) const {return ii-v.pp->imin;}     // the cell in the map
     int b(int jj) const {return jj-v.pp->jmin;}
@@ -326,10 +327,37 @@ void seastate_f::patches_hs(int which, std::vector<double> &h)
         });
 }
 
+// the current of a grid out for the companion solution, true, and back, false
+void seastate_f::current_still(lexer *pp, fdm_seastate *f, std::vector<double> &c, bool out)
+{
+    double *a[6] = {f->U.V,f->V.V,f->dUdx.V,f->dUdy.V,f->dVdx.V,f->dVdy.V};
+    const size_t n = size_t(pp->imax)*pp->jmax;
+
+    if(out)
+    c.resize(6*n);
+
+    for(int q=0; q<6; ++q)
+        if(out)
+        {
+        std::copy(a[q],a[q]+n,c.data()+q*n);
+        std::fill(a[q],a[q]+n,0.0);
+        }
+        else
+        std::copy(c.data()+q*n,c.data()+(q+1)*n,a[q]);
+}
+
 void seastate_f::second_begin(lexer *p, ghostcell *pgc, int which)
 {
     seastate_implicit *s = which==0 ? ptsolv : pwsolv;
     seastate_source *q = which==0 ? nullptr : pwsrc;
+
+    // the companion without the current: the waves K stands for do not know it
+    if(which==0)
+    {
+    current_still(p,e,still_c,true);
+        for(tpatch *c : tpat)
+        current_still(c->v.pp,c->v.e,c->uv,true);
+    }
 
     if(which==1)
     {
@@ -371,6 +399,13 @@ void seastate_f::second_begin(lexer *p, ghostcell *pgc, int which)
 void seastate_f::second_end(lexer *p, ghostcell *pgc, int which)
 {
     e->N = second_N;
+
+    if(which==0)
+    {
+    current_still(p,e,still_c,false);
+        for(tpatch *c : tpat)
+        current_still(c->v.pp,c->v.e,c->uv,false);
+    }
 
     if(tpat.empty())
     return;
