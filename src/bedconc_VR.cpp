@@ -98,9 +98,9 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     s->cbe(i,j) = ca*s->rbe(i,j);
     
     // the node of the bottom cell for the flux to the cell above: the cell centre, not below z = a
-    // z = a above the bottom cell (bedforms, thin layers): the water below a carries c_a, the profile starts at z = a
+    // bedforms (S 28 2) with z = a above the bottom cell: the water below a carries c_a, the profile starts at z = a
     // (nhflow_suspended_IM1::settling_fit)
-    z1 = adist>zt ? adist : MIN(MAX(p->ZP[KP]*h, adist), zt);
+    z1 = (part && adist>zt) ? adist : MIN(MAX(p->ZP[KP]*h, adist), zt);
     
     s->rbz(i,j) = z1;
     s->rbf(i,j) = ((z1>adist && h>adist) ? pow((adist/(h-adist))*((h-z1)/z1), P) : 1.0)/s->rbe(i,j);

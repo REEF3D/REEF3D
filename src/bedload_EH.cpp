@@ -88,8 +88,9 @@ void bedload_EH::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
             Tb /= s->skin(i,j);
             }
 
-        if(h>ks && ks>1.0e-20)
-        fc = 2.0/pow(6.0 + 2.5*log(h/ks),2.0);
+        // V/u* >= 1/kappa (as uplus); bedforms (S 28 2) can be as rough as the water is deep
+        if((h>ks || s->skin(i,j)<1.0) && ks>1.0e-20 && h>1.0e-20)
+        fc = 2.0/pow(MAX(6.0 + 2.5*log(h/ks),2.5),2.0);
         }
 
         qb=0.0;
@@ -152,8 +153,9 @@ void bedload_EH::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
             Tb /= s->skin(i,j);
             }
 
-        if(h>ks && ks>1.0e-20)
-        fc = 2.0/pow(6.0 + 2.5*log(h/ks),2.0);
+        // V/u* >= 1/kappa (as uplus); bedforms (S 28 2) can be as rough as the water is deep
+        if((h>ks || s->skin(i,j)<1.0) && ks>1.0e-20 && h>1.0e-20)
+        fc = 2.0/pow(MAX(6.0 + 2.5*log(h/ks),2.5),2.0);
         }
 
         qb=0.0;
