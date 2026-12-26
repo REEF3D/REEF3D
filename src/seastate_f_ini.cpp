@@ -269,7 +269,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     if(p->A700==1 && iter_max>1)
     {
     N0 = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    N0->build(e->wet.V);
+    N0->build(e->wet0.V);
     }
 
     // Phase 6: diffraction (A 718): Ca and its gradient per cell and frequency
@@ -279,9 +279,9 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     dca  = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
     dcax = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
     dcay = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
-    dca->build(e->wet.V);
-    dcax->build(e->wet.V);
-    dcay->build(e->wet.V);
+    dca->build(e->wet0.V);
+    dcax->build(e->wet0.V);
+    dcay->build(e->wet0.V);
     dfS = new slice4(p);
     dfT = new slice4(p);
     dfK = new slice4(p);
@@ -829,7 +829,12 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
 
     e->depth(i,j)=(inside && p->flagslice4[IJ]>0) ? std::max(p->wd - e->bed(i,j),0.0) : 0.0;
     e->wet(i,j)=(inside && p->flagslice4[IJ]>0 && e->depth(i,j)>=p->A705) ? 1 : 0;
-    e->wet0(i,j)=e->wet(i,j);
+
+    // the cells with spectral storage: the wet ones. Surfbeat in a host (A 750 1): all cells of the grid without
+    // solids. The run-up of the long waves, the set-up and an eroding dune wet cells that are dry at the start, and
+    // the waves follow the water there (one frequency: 0.1 kB per cell)
+    const bool flood = p->A770==1 && coupled && !remote && p->G1==0;
+    e->wet0(i,j) = (flood && inside && p->flagslice4[IJ]>0) ? 1 : e->wet(i,j);
     }
 
     // Phase 14: the second halo layer at the rank boundaries for the second-order fluxes (A 796 2, surfbeat A 775 2):
@@ -927,13 +932,13 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
 
     // block-sparse storage over the rank's index range including the ghost cells
     e->N = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    e->N->build(e->wet.V);
+    e->N->build(e->wet0.V);
 
     // wave number and group velocity per frequency, same tiles
     e->kw = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nsig,p->A704);
-    e->kw->build(e->wet.V);
+    e->kw->build(e->wet0.V);
     e->cg = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nsig,p->A704);
-    e->cg->build(e->wet.V);
+    e->cg->build(e->wet0.V);
 
     // memory report
     int active=0;
