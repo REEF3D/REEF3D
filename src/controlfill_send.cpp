@@ -2868,8 +2868,6 @@ void control::ctrlsend()
     ii++;
     dctrl[dd] = S63;
     dd++;
-    dctrl[dd] = S99;
-    dd++;
     dctrl[dd] = S70;
     dd++;
     dctrl[dd] = S71;
@@ -3043,8 +3041,6 @@ void control::ctrlsend()
     dctrl[dd] = S158;
     dd++;
     dctrl[dd] = S159;
-    dd++;
-    dctrl[dd] = S160;
     dd++;
     ictrl[ii] = S200;
     ii++;

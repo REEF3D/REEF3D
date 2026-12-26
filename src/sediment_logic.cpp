@@ -153,8 +153,8 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     if(p->S11==5)
     pbed = new bedload_einstein(p);
     
-    // S 160 c: probabilistic bed load, the mean of the formula over a normal distribution of tau
-    if(p->S160>0.0 && p->S11>=1 && p->S11<=5)
+    // S 16 10, 11: probabilistic bed load, the mean of the formula over a normal distribution of tau
+    if((p->S16==10 || p->S16==11) && p->S11>=1 && p->S11<=5)
     pbed = new bedload_stochastic(p,pbed);
     
     // SFLOW wave formulas (bedload_waves.h)

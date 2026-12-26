@@ -4043,7 +4043,7 @@ void control::read_control(lexer* p)
                 case 63: control>>S63;
                          clear(c,numint);
                          break;
-                case 99: control>>S99;
+                case 99: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
                 case 70: control>>S70;
@@ -4317,7 +4317,7 @@ void control::read_control(lexer* p)
                 case 159: control>>S159;
                          clear(c,numint);
                          break;
-                case 160: control>>S160;
+                case 160: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
                 case 200: control>>S200;

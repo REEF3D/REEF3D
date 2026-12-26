@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"sediment_fdm.h"
 
 /*--------------------------------------------------------------------
-S 160 c: probabilistic bed load (default 0: off)
+probabilistic bed load, part of the bed shear stress closure S 16 10 and 11
 
   The bed load formulas (S 11 1-5) are written for the mean bed shear stress and have a sharp threshold.
   The grains, however, move with the instantaneous stress, which fluctuates around the mean: on a flat bed
@@ -34,7 +34,7 @@ S 160 c: probabilistic bed load (default 0: off)
   is near or below the critical stress (clear-water scour), the sharp threshold switches between no
   transport and too much; the mean over the distribution goes smoothly to zero below the threshold.
 
-    qb = E[ qb(tau) ],   tau ~ N(tau_eff, (c tau_eff)^2),   negative values clipped to zero
+    qb = E[ qb(tau) ],   tau ~ N(tau_eff, (c tau_eff)^2),   c = 0.4,   negative values clipped to zero
 
   tau_eff is the bed shear stress of S 16. The mean is a quadrature over 33 points in -4..4 standard
   deviations (Gaussian weights): the formula is called at each point with the Shields parameter
@@ -43,7 +43,7 @@ S 160 c: probabilistic bed load (default 0: off)
 --------------------------------------------------------------------*/
 bedload_stochastic::bedload_stochastic(lexer *p, bedload *pbed) : pinner(pbed)
 {
-    csig = p->S160;
+    csig = 0.4;
     nq = 33;
     
     p->Darray(xq,nq);

@@ -30,8 +30,8 @@ class lexer;
 class ghostcell;
 class sediment_fdm;
 
-// S 160 c (c > 0): bedload of the formula S 11 as its mean over a normal distribution of the instantaneous
-// bed shear stress, tau ~ N(tau_eff, (c tau_eff)^2)
+// S 16 10, 11: bedload of the formula S 11 as its mean over a normal distribution of the instantaneous
+// bed shear stress, tau ~ N(tau_eff, (c tau_eff)^2), c = 0.4
 class bedload_stochastic : public bedload, public increment
 {
 public:
