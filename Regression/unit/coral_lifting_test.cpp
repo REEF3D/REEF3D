@@ -871,6 +871,25 @@ static void test_input()
         if(k) check(std::fabs(f(1)) < 1e-9, "no_waves: none");
         else check(f(1) > 0.3*0.5*1000*25*2*0.1*u/5.0/D2R && f(1) < 0.45*0.5*1000*25*2*0.1*u/5.0/D2R, fmt("a keel in beam waves: %.0f N at the crest", f(1)));
     }
+    // a high wave carries the boat: the water's surface is at the crest, not at the still water level, for the boat on the
+    // crest (at any draught) and for one that the trough leaves
+    {
+        auto load_at = [&](double z, double t)
+        {
+            coral_case q;
+            q.read_string("rho 1000\nbody b mass 1 inertia 1 1 1 velocity 5 0 0\nwaves regular H 4 T 20 direction 90\nlift_section w polar coral_lifting_naca.txt\n"
+                          "foil f body b section w root 0 0 -0.5 tip 0 0 -2.5 chord 1 elements 8", "/tmp");
+            q.m.initialize(0.0);
+            q.m.bodies[0].x.z() = z;
+            VecX f = VecX::Zero(q.m.ndof());
+            for(const auto &l : q.m.load_list) l->eval(q.m, t, f);
+            return f(1);
+        };
+        const double u = 2.0*2.0*M_PI/20.0, F = 0.5*1000*25*2*0.1*u/5.0/D2R;
+        const double c0 = load_at(2.0, 0.0), c1 = load_at(1.0, 0.0), c2 = load_at(4.0, 0.0), h0 = load_at(-2.0, 10.0), h1 = load_at(-0.5, 10.0), h2 = load_at(0.7, 10.0);
+        check(c0 > 0.3*F && c0 < 0.45*F && c1 > 0.3*F && c1 < 0.5*F && c2 < 0.2*c0 && c2 > 0.0, fmt("a keel on a crest of 2 m: %.0f N, 1 m deeper %.0f N, 2 m higher %.0f N", c0, c1, c2));
+        check(std::fabs(h0 + c0) < 0.1*c0 && h1 < 0.0 && h1 > 0.5*h0 && h2==0.0, fmt("in the trough: %.0f N, 1.5 m higher %.0f N, out of the water %.0f N", h0, h1, h2));
+    }
 }
 
 int main()
