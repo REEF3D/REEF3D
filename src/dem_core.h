@@ -409,6 +409,9 @@ private:
     void prepare_contact(int c, double dt, bool warm);
     bool complete(double dt);
     void solve(double dt);
+    void solve_checked(double dt);
+    vector<dem_vec> vfree, wfree;               // velocities before the contacts (solve_checked)
+    vector<double> work, vimp;
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;
 
