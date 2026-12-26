@@ -363,14 +363,16 @@ private:
     struct tpatch;
     std::vector<tpatch*> tpat;
     bool patches_ini(lexer*, std::string &err);
-    void patches_stores(bool carry);
+    void patches_stores(bool carry, bool old);
     void patches_delete();
     void patches_level(lexer*, size_t b, double a);
     void patches_hold();
     void patches_edges(const std::vector<float> &Nin, const std::vector<double> &c0);
     void patches_loss_add(std::vector<double> &sum, const double box[4]);
     void patches_loss_finish(const std::vector<double> &sum, const double box[4]);
-    void patches_held();                    // the spectra of the run, those of the held cells corrected
+    void patches_held(bool start);          // start: the spectra of the run; those of the held cells corrected
+    void patches_old();                     // the old time level of the waves around the box
+    bool second_act = false;
     void patches_parameters(double &hmax);
     void patches_count(double &held, double &out);
     const float *patches_spectrum(fdm_seastate*, int ii, int jj);

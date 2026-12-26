@@ -258,7 +258,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         if(kba)
         pwsolv->pipeline(p,pgc);
         }
-    patches_stores(carry);
+    patches_stores(carry,tW0!=nullptr);
 
     if(p->mpirank==0)
     {
@@ -544,7 +544,10 @@ void seastate_f::wake(lexer *p, ghostcell *pgc)
 
     // nonstationary: the old time level of this solution, with the corrected spectra of the last step in the box
     if(!stationary && !first && tW0!=nullptr)
+    {
     tW0->copy_from(*tW,nth);
+    patches_old();
+    }
 
     if(stationary || first)
     tW->copy_from(*e->N,nth);
@@ -560,7 +563,7 @@ void seastate_f::wake(lexer *p, ghostcell *pgc)
         std::copy(N,N+g.nbin,W->spec(i,j));
         }
     tW = W;
-    patches_held();
+    patches_held(stationary || first);
     wit_w = 0;
 
     // at the start of the run: no step yet

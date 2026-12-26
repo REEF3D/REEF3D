@@ -321,6 +321,10 @@ public:
     // Phase 50: a second solution on the grids of the run (A 718 3, seastate_f_transfer_amr.cpp): the solver of level 0 for the
     // next iterations, returns the present one; the spectra and the settings of the patches are exchanged by the caller
     seastate_implicit *level0_solver(seastate_implicit *s) {seastate_implicit *o = L0.solv; L0.solv = s; return o;}
+    // Phase 52: the same in a nonstationary run: the spectra at the start of the step of a patch (returns the present ones), the
+    // settled cells (A 782) off for a solution that iterates until it settles (returns the present state)
+    seastate_store *old_level(int id, seastate_store *n) {seastate_amr_patch *c = SP(id); seastate_store *o = c->N0; c->N0 = n; return o;}
+    bool active_switch(bool on) {const bool o = act; act = on; return o;}
     int print_count() const {return printcount_amr;}
     void print_count(int n) {printcount_amr = n;}
     void flush_logs() {logout.flush(); convout.flush();}
