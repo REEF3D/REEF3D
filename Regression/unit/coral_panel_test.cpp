@@ -389,7 +389,7 @@ static void test_keyword()
         return false;
     };
     check(err("hydro h panel sphere 1 8 4 bodies b", "'frequencies") && err("hydro h panel sphere 1 8 4 panel sphere 1 8 4 bodies b frequencies 1 2 2", "more 'panel'")
-          && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 slow_drift mean", "has no drift") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 drift loose", "drift fixed|free"),
+          && err("hydro h panel sphere 1 8 4 heel 5 bodies b frequencies 1 2 2", "heel: one body") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 slow_drift mean", "has no drift") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 drift loose", "drift fixed|free"),
           "errors: no frequencies, more meshes than bodies, slow_drift without drift forces, drift mode");
     // drift free with the model's mass properties, and slow_drift newman
     coral_case c2;

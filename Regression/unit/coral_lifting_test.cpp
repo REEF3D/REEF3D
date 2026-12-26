@@ -589,6 +589,22 @@ static void test_hull()
     VecX f = VecX::Zero(r.m.ndof());
     c.eval(r.m, 0.0, f);
     check(std::fabs(f.head<3>().dot(ex) + 225.0) < 1e-9 && std::fabs(f(2)) < 1e-9, "the force on the body");
+    // in waves: relative to the orbital motion; a long wave that moves with the hull leaves nothing, one that turns as she
+    // does no cross-flow drag
+    {
+        hull_calm_settings a = h;
+        const Vec3 V = r.m.bodies[0].v, P = r.m.bodies[0].x;
+        a.water = [V](const Vec3&, double) -> Vec3 {return V;};
+        const auto q1 = hull_calm(r.m, 0, a).loads(r.m);
+        a.water = [&](const Vec3&, double) -> Vec3 {return 1.0*ex - 0.2*ey;};
+        const auto q2 = hull_calm(r.m, 0, a).loads(r.m);
+        r.m.bodies[0].w = r.m.bodies[0].R.transpose()*Vec3(0.0, 0.0, 0.3);
+        a.water = [&](const Vec3 &p, double) -> Vec3 {return -0.2*ey + 0.3*Vec3(0, 0, 1).cross(p - P);};
+        const auto q3 = hull_calm(r.m, 0, a).loads(r.m);
+        r.m.bodies[0].w = Vec3::Zero();
+        check(std::fabs(q1.X) + std::fabs(q1.Y) + std::fabs(q1.N) < 1e-9 && std::fabs(q2.X + 50.0) < 1e-9 && std::fabs(q2.N) < 1e-9
+              && std::fabs(q3.Y) < 1e-9 && std::fabs(q3.N) < 1e-9 && std::fabs(q3.X + 225.0) < 1e-9, "in waves: the loads relative to the water's motion");
+    }
     // the hull as a slender wing at 3 m ahead of the point, and the wind on it
     hull_calm_settings g;
     g.rho = 1000.0; g.side_T = 0.5; g.side_x = 3.0; g.CdAx = 4.0; g.CdAy = 20.0; g.rho_air = 1.2;

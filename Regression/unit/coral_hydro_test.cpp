@@ -1752,6 +1752,32 @@ static void test_fk_load()
         const Vec6 F1 = fd->linear_fk(md, 0.9), F2 = fd->linear_fk(0.9 - k*d/w);
         const Vec6 R = fd->total(md, 0.9) - Vec6((Vec6()<<0, 0, rho*g*L*B*T, 0, 0, 0).finished());
         check((F1 - F2).norm() < 1e-9*F0 && R.head<3>().norm() < 0.05*F0, fmt("displaced: %.1e off the time shift, %.3f of rho g a B L left of the wave's force after %.1f m", (F1 - F2).norm()/F0, R.head<3>().norm()/F0, d));
+        // a hull that sails heeled: the mean surface of the linear force heeled as she is, afloat with the same volume
+        // (a wall-sided box turns about the middle of its water line)
+        const double phi = 0.3;
+        const Vec3 G(0.0, 0.0, 0.5);
+        double rise = 0.0, left[2];
+        const auto up = box_triangles(L, B, -T, T, 24);
+        const auto he = panel_mesh::heeled(up, G, phi, rise);
+        const double V = panel_mesh::below_water(he).hydrostatics(0).volume;
+        check(std::fabs(rise + 0.5*(1.0 - std::cos(phi))) < 1e-6 && std::fabs(V/(L*B*T) - 1.0) < 1e-6, fmt("heeled hull: rise %.5f m, volume %.6f of the upright", rise, V/(L*B*T)));
+        auto beam = std::make_shared<wave_field>(-1.0, g);
+        beam->add_component(a, w, 0.5*M_PI, 0.0);
+        for(int j=0; j<2; ++j)
+        {
+            model mh;
+            rigid_body b;
+            b.mass = rho*L*B*T; b.inertia = Vec3(b.mass, b.mass, b.mass).asDiagonal(); b.x = G;
+            mh.add_body(b);
+            fk_load fh(mh, 0, up, beam, fs, "fk");
+            if(j) fh.set_mean(he, G + Vec3(0.0, 0.0, rise));
+            mh.bodies[0].x(2) += rise;
+            mh.bodies[0].R = exp_so3(Vec3(phi, 0.0, 0.0));
+            fk_load still(mh, 0, he, nullptr, fk_settings{rho, g}, "still");
+            left[j] = 0.0;
+            for(double t : {0.0, 0.4, 0.8, 1.2}) left[j] = std::max(left[j], std::fabs((fh.total(mh, t) - still.force(mh, t))(3))/(rho*g*a*B*L*B));
+        }
+        check(left[1] < 0.02 && left[0] > 5.0*left[1], fmt("heeled 0.3 rad in beam waves: roll moment left %.4f of rho g a B^2 L with the heeled mean surface, %.4f with the upright", left[1], left[0]));
         fs.displaced = false;
         fs.linear_fk = false;
     }
