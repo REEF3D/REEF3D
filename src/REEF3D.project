@@ -1058,7 +1058,12 @@
           <File Name="coral/mooring/README.md"/>
           <File Name="coral/mooring/coral_catenary.h"/>
           <File Name="coral/mooring/coral_mooring.h"/>
+          <File Name="coral/mooring/coral_obstacles.h"/>
           <File Name="coral/mooring/coral_seabed.h"/>
+        </VirtualDirectory>
+        <VirtualDirectory Name="Rock">
+          <File Name="coral/rock/README.md"/>
+          <File Name="coral/rock/coral_rock_bed.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/README.md"/>
@@ -2949,10 +2954,14 @@
           <File Name="coral/mooring/coral_mooring_armour.cpp"/>
           <File Name="coral/mooring/coral_mooring_cable.cpp"/>
           <File Name="coral/mooring/coral_mooring_friction.cpp"/>
+          <File Name="coral/mooring/coral_mooring_obstacles.cpp"/>
           <File Name="coral/mooring/coral_mooring_setup.cpp"/>
           <File Name="coral/mooring/coral_mooring_static.cpp"/>
           <File Name="coral/mooring/coral_mooring_viv.cpp"/>
           <File Name="coral/mooring/coral_seabed.cpp"/>
+        </VirtualDirectory>
+        <VirtualDirectory Name="Rock">
+          <File Name="coral/rock/coral_rock_bed.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/coral_pto.cpp"/>

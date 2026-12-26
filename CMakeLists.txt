@@ -135,6 +135,8 @@ target_include_directories(REEF3D PRIVATE ${PROJECT_SOURCE_DIR}/src)
 # REEF3D::CORAL standalone executable (no fluid grid, no MPI): src/coral without reef3d/, with app/
 file(GLOB_RECURSE CORAL_APP_SOURCES CONFIGURE_DEPENDS src/coral/*.cpp)
 list(FILTER CORAL_APP_SOURCES EXCLUDE REGEX "/src/coral/reef3d/")
+# the rocks of CORAL (src/coral/rock): the core of REEF3D::DEM, which knows no flow solver
+list(APPEND CORAL_APP_SOURCES src/dem_core.cpp src/dem_core_detect.cpp src/dem_shape.cpp)
 add_executable(CORAL EXCLUDE_FROM_ALL ${CORAL_APP_SOURCES})
 set_target_properties(CORAL PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
 target_include_directories(CORAL PRIVATE ${PROJECT_SOURCE_DIR}/src)

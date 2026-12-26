@@ -434,8 +434,9 @@ double mooring_system::line_dt(const line_t &L) const
     const double l_ = L.l;
     const double mn0 = p.mass*l_;
     double dtc = 0.5*std::sqrt(mn0/(p.EA_max()/l_));
-    if(p.kb > 0.0) dtc = std::min(dtc, 0.5*std::sqrt(mn0/(p.kb*p.d*l_)));
-    const double cmax = 2.0*p.BA/l_ + p.cb*p.d*l_;
+    const double nc = obst_ ? 2.0 : 1.0;        // between two rocks: both at the same place of the line
+    if(p.kb > 0.0) dtc = std::min(dtc, 0.5*std::sqrt(mn0/(nc*p.kb*p.d*l_)));
+    const double cmax = 2.0*p.BA/l_ + nc*p.cb*p.d*l_;
     if(cmax > 0.0) dtc = std::min(dtc, 0.5*mn0/cmax);
     // bending: the zig-zag mode of the nodes, omega = 4 sqrt(EI/m)/l^2 (clamped ends: twice the end stiffness)
     if(p.EI > 0.0 && p.mass > 0.0)
@@ -988,6 +989,13 @@ void mooring_system::save_state(std::vector<double> &v) const
     if(armour_)
         for(const std::vector<Vec3> *q : {&ar_.t, &ar_.cp[0], &ar_.cp[1], &ar_.cp[2], &ar_.m})
             o.list(*q, [&](const Vec3 &x){o.m(x);});
+    // contacts with movable bodies: the shear springs
+    if(obst_)
+    {
+        std::vector<std::pair<obst_key, obst_spring>> sp(oc_.spring.begin(), oc_.spring.end());
+        o.list(sp, [&](const std::pair<obst_key, obst_spring> &q){for(int i : q.first) o.i(i); o.m(q.second.d); o.i(q.second.slip);});
+        o.d(oc_.Fmax);
+    }
 }
 
 bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
@@ -1077,6 +1085,14 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
             if(q->size() > n || q->size() != ar_.t.size())
                 in.ok = false;
         }
+    }
+    if(obst_ && in.ok)
+    {
+        std::vector<std::pair<obst_key, obst_spring>> sp;
+        in.list(sp, [&](std::pair<obst_key, obst_spring> &q){for(int &i : q.first) in.i(i); in.m(q.second.d); in.b(q.second.slip);});
+        in.d(oc_.Fmax);
+        oc_.spring.clear();
+        oc_.spring.insert(sp.begin(), sp.end());
     }
     started_ = true;
     ++gen_;

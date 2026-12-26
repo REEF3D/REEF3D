@@ -79,14 +79,17 @@ bool mooring_system::equilibrium_at(const model &m, double t, bool start_ends)
     // slack segments) or with points, the whole system (compression stage, dynamic relaxation)
     bool flat = true;
     for(const line_t &L : lines_)
-        flat = flat && !L.surf && !L.fbed && !(L.p.EI > 0.0);
+        flat = flat && !obst_ && !L.surf && !L.fbed && !(L.p.EI > 0.0);
+    calm_ = obst_ != nullptr;
     bool ok = points_.empty() && flat && equilibrium_lines(m, t);
     if(!ok)
         ok = equilibrium_system(m, t);
+    calm_ = false;
     for(auto &x : v_) x.setZero();
     // frictionless equilibrium (friction is indeterminate at rest): the nodes stick where they lie from the start
     st_ = stick_t();
     ar_ = armour_t();
+    oc_ = obst_t();
     ++gen_;
     cvalid_ = false;
     return ok;
@@ -399,6 +402,25 @@ bool mooring_system::equilibrium_system(const model &m, double t)
             }
         }
     }
+    // on the bodies under the lines (rocks): the nodes inside or below them start on top
+    auto onto = [&](std::vector<Vec3> &r)
+    {
+        if(!obst_)
+            return;
+        for(const line_t &L : lines_)
+            for(int i=(L.pt[0] >= 0 ? 0 : 1); i<(L.pt[1] >= 0 ? L.N+1 : L.N); ++i)
+            {
+                Vec3 &x = r[L.off+i];
+                x(2) = std::max(x(2), obst_->top(x(0), x(1), 0.5*L.p.d));
+            }
+        for(const point_t &P : points_)
+            if(!P.ends.empty())
+            {
+                const line_t &L = lines_[P.ends[0].first];
+                r[P.idx](2) = r[L.off + (P.ends[0].second==0 ? 0 : L.N)](2);
+            }
+    };
+    onto(r_);
     // colours: unknowns of one colour have disjoint rows
     std::vector<int> color(nf, -1);
     std::vector<std::set<int>> used;
@@ -444,8 +466,12 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         return n;
     };
     double lmin = 1.0e300;
+    double dcap = 1.0e300;
     for(const line_t &L : lines_)
+    {
         lmin = std::min(lmin, L.l);
+        dcap = std::min(dcap, L.p.d);
+    }
     const double tol = 1.0e-9*std::max(1.0, m.gravity.norm());
     const double eps = 1.0e-7*std::max(lmin, 1.0e-3);
     std::vector<Eigen::Triplet<double>> J, Jl;
@@ -568,6 +594,9 @@ bool mooring_system::equilibrium_system(const model &m, double t)
             VecX dx;
             if(ls.compute(3*nf, Jl))
                 dx = ls.solve(rhs);
+            // on movable bodies no node goes farther per step than a quarter of the diameter (not through a rock)
+            if(obst_ && dx.size()==3*nf && dx.allFinite())
+                dx *= std::min(1.0, 0.25*dcap/std::max(dx.lpNorm<Eigen::Infinity>(), 1.0e-30));
             if(dx.size()==3*nf && dx.allFinite())
             {
                 st = s;
@@ -677,12 +706,15 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     {
         const state s0 = s;
         point_statics(m);
+        onto(r_);
         s.r = r_;
         ok = true;
         for(double b : {0.0, 0.01, 0.1, 1.0})
         {
+            if(obst_ && b < 1.0) continue;       // on rocks: from their top with its bending
             bfac_ = b;
-            ok = continuation(1000) || newton(true);
+            if(obst_) relax(5.0);
+            ok = (!obst_ && continuation(1000)) || newton(true);
             if(!ok) break;
         }
         bfac_ = 1.0;
@@ -690,6 +722,9 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         if(!ok)
             s = s0;
     }
+    // on rocks the line first sinks into its place
+    if(obst_ && !ok)
+        relax(5.0);
     ok = ok || newton2();
     for(double T_relax : {2.0, 30.0})
     {

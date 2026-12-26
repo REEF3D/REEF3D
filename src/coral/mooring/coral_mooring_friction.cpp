@@ -161,7 +161,12 @@ Vec3 mooring_system::near_bed(const line_t &L, int i, const Vec3 &x, const Vec3 
     Vec3 nb = Vec3::UnitZ();
     if(L.surf || L.fbed)
         seabed_at(i, x, L.surf, L.fbed, zs, nb);
-    const double e = (x(2) - zs)*nb(2)/p.d;
+    double e = (x(2) - zs)*nb(2)/p.d;
+    if(obst_ && L.Og[i - L.off] < e)       // a rock nearer than the seabed
+    {
+        e = L.Og[i - L.off];
+        nb = L.On[i - L.off];
+    }
     shed = std::clamp((e - 0.2)/0.2, 0.0, 1.0);
     if(e >= 0.3)
         return Vec3::Zero();

@@ -287,6 +287,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
     // external forces on a node of length ll (weight, hydrodynamics, seabed); q tangent; added mass
     // alpha (normal) and beta (tangential); side: where the node's piece of line lies along q (0: centred on an
     // inner node, +1: from the node along q (end a), -1: against q (end b))
+    if(obst_)
+        obstacle_forces(L, s, t, upd);
     const bool fric = p.mu > 0.0 || p.mu_axial > 0.0;
     const bool viv = vc_ && p.Cl > 0.0;
     auto external = [&](int node, const Vec3 &x, const Vec3 &vx, const Vec3 &q, double ll, double side, double &an, double &at)
@@ -305,7 +307,7 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
         if(fs > 0.0)
         {
             F -= fs*p.rho*A*ll*g;
-            Vec3 uw = current_at(x(2)) + u;
+            Vec3 uw = calm_ ? u : Vec3(current_at(x(2)) + u);
             if(pile_)
                 pile_->around(x, uw, aw);
             const Vec3 vr = uw - vx;
@@ -355,6 +357,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
                 if(fr) F += Ff;
             }
         }
+        if(obst_)
+            F += L.O[node];
         // off the seabed: no anchor
         if(fric && upd && !contact && sc_)
             lose_anchor(o + node);
@@ -449,6 +453,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
 void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, double extra, bool upd) const
 {
     a.resize(r_.size());
+    if(obst_ && !ostep_)
+        obstacles_find(s, t, nullptr);
     if(!joints_.empty())
         joint_forces(s, upd);
     for(const line_t &L : lines_)
@@ -470,7 +476,7 @@ void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, doubl
         Mat3 M = (p.mass + fs*rho*p.volume*p.Ca)*Mat3::Identity();
         if(fs > 0.0)
         {
-            Vec3 uw = current_at(x(2)) + u;
+            Vec3 uw = calm_ ? u : Vec3(current_at(x(2)) + u);
             if(pile_)
                 pile_->around(x, uw, aw);
             const Vec3 vr = uw - vx;
@@ -532,7 +538,7 @@ void mooring_system::point_ends(state &s) const
 }
 
 void mooring_system::integrate(state &s, const std::vector<end_motion> &em, double t0, double t1, double extra, bool at_rest,
-                               stick_t *fs, viv_t *vf, armour_t *af) const
+                               stick_t *fs, viv_t *vf, armour_t *af, obst_t *of) const
 {
     const double T = t1 - t0;
     // the water: at rest (settling), exact, or from the converged nodes at t0 and t1
@@ -578,6 +584,12 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     {
         armour_resize(*af, nn);
         ac_ = af;
+    }
+    if(obst_)
+    {
+        obstacles_find(s, t0, of);
+        ostep_ = true;
+        oh_ = h;
     }
     state &s2 = ws_;
     s2 = s;
@@ -655,7 +667,13 @@ void mooring_system::integrate(state &s, const std::vector<end_motion> &em, doub
     point_ends(s);
     // the accelerations at t1 for the next sub-step's cross-flow acceleration (the mean squares stay)
     if(vc_) {viv_stage(-1, 0.0); vh_ = 0.0;}
+    oh_ = 0.0;
     accel(s, t1, k1, extra, true);
+    if(obst_)
+    {
+        if(of) obstacles_keep(s, t1, *of);
+        ostep_ = false;
+    }
     sc_ = nullptr;
     vc_ = nullptr;
     ac_ = nullptr;
@@ -726,7 +744,10 @@ void mooring_system::eval(const model &m, double t, VecX &f) const
         stick_t f = st_;
         viv_t vf = vv_;
         armour_t af = ar_;
-        integrate(s, em, t_, t, 0.0, false, &f, &vf, &af);
+        obst_t of;
+        if(obst_) of = oc_;
+        integrate(s, em, t_, t, 0.0, false, &f, &vf, &af, &of);
+        cot_ = std::move(of);
         cs_ = std::move(s);
         cst_ = std::move(f);
         cvt_ = std::move(vf);
@@ -801,6 +822,7 @@ void mooring_system::commit(const model &m, double t, double)
         st_ = std::move(cst_);
         vv_ = std::move(cvt_);
         ar_ = std::move(cat_);
+        oc_ = std::move(cot_);
         for(size_t k=0; k<lines_.size(); ++k)
         {
             const line_t &L = lines_[k];
@@ -813,7 +835,7 @@ void mooring_system::commit(const model &m, double t, double)
     else
     {
         s = state{r_, v_};
-        integrate(s, em, t_, t, 0.0, false, &st_, &vv_, &ar_);
+        integrate(s, em, t_, t, 0.0, false, &st_, &vv_, &ar_, &oc_);
     }
     ++commits_;
     for(size_t k=0; k<na; ++k)
@@ -827,6 +849,9 @@ void mooring_system::commit(const model &m, double t, double)
     }
     r_ = s.r;
     v_ = s.v;
+    if(obst_)
+        for(const obst_push &q : oc_.push)
+            obst_->push(q.id, q.P, q.x, t - t_);
     t_ = t;
     keep_converged();
     // failures: a line lets go at its time or when an end segment reaches its breaking tension

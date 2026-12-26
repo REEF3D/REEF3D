@@ -201,6 +201,8 @@ $(OBJ_DIR)/$(TARGET): $(OBJECTS)
 # REEF3D::CORAL standalone executable (bin/CORAL): src/coral without reef3d/, with app/; no MPI needed
 CORAL_APP     := $(APP_DIR)/CORAL
 CORAL_SRC     := $(shell find src/coral -name '*.cpp' -not -path 'src/coral/reef3d/*' 2>/dev/null | sort)
+# the rocks of CORAL (src/coral/rock): the core of REEF3D::DEM, which knows no flow solver
+CORAL_SRC     += src/dem_core.cpp src/dem_core_detect.cpp src/dem_shape.cpp
 CORAL_OBJECTS := $(CORAL_SRC:%.cpp=$(OBJ_DIR)/%.o)
 
 coral: $(CORAL_APP)

@@ -68,9 +68,12 @@ Architect: Hans Bihs
 #include"coral/mooring/coral_catenary.h"
 #include"coral/hydro/coral_pile_flow.h"
 #include"coral/hydro/coral_waves.h"
+#include"coral/mooring/coral_obstacles.h"
 #include"coral/mooring/coral_seabed.h"
 #include<algorithm>
+#include<array>
 #include<limits>
+#include<map>
 #include<memory>
 #include<ostream>
 #include<string>
@@ -281,6 +284,10 @@ namespace coral
         void set_seabed(std::shared_ptr<const seabed_surface> s, bool fluid_bed=false);
         // a pile beside the lines: the waves and the current go around it (coral_pile_flow.h)
         void set_pile(std::shared_ptr<const pile_flow> p) {pile_ = std::move(p);}
+        // movable bodies on which the lines lie (rocks, coral_obstacles.h), beside the seabed
+        void set_obstacles(std::shared_ptr<line_obstacles> o) {obst_ = std::move(o); update_dt();}
+        // the largest contact force of a line on a body in the last converged step [N], per contact point
+        double obstacle_force() const {return oc_.Fmax;}
         void set_line_flat(int k) {lines_[k].surf = lines_[k].fbed = false;}
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
@@ -402,6 +409,20 @@ namespace coral
         // stick and slip of the armour: per node the tangent (zero: not started), the curvatures at which the three
         // sliders rest, the friction moment at the end of the last sub-step (outside state for the same reason)
         struct armour_t {std::vector<Vec3> t, cp[3], m;};
+        // contact with bodies (coral_mooring_obstacles.cpp): per contact point (line, segment, point, body) the shear spring
+        // that is kept from step to step, and the impulses of the step on the bodies
+        using obst_key = std::array<int, 4>;
+        struct obst_spring {Vec3 d = Vec3::Zero(); bool slip = false;};
+        struct obst_push {int id; Vec3 P, x;};
+        struct obst_t {std::map<obst_key, obst_spring> spring; std::vector<obst_push> push; double Fmax = 0.0;};
+        // a body near a contact point during the step: its surface as a plane that moves with it
+        struct obst_plane
+        {
+            obst_key key;
+            double w = 0.0, l = 0.0, g0 = 0.0, Fmax = 0.0;
+            Vec3 x0, n, xb, v, c = Vec3::Zero(), P = Vec3::Zero();
+            bool on = false, slip = false;
+        };
         struct line_t
         {
             std::string name;
@@ -431,6 +452,8 @@ namespace coral
             mutable Vec3 cd[2];                             // work: clamp directions (global) of the stage
             mutable Vec3 Mb[2] = {Vec3::Zero(), Vec3::Zero()};   // work: bending moments on the bodies
             mutable std::vector<Vec3> B;                    // work: bending forces
+            mutable std::vector<Vec3> O, On;                // work: forces of the bodies, normal of the nearest body
+            mutable std::vector<double> Og;                 // work: gap to the nearest body over the diameter
             bend_stiffener bs[2];      // bend stiffeners at the ends (L 0: none)
             std::vector<double> kn;    // bending springs [N m] of the nodes 0 .. N with a bend stiffener (empty: EI/l, 2 EI/l at the ends)
             bool joint[2] = {false, false};                 // bending continuous through the point at the end
@@ -483,6 +506,9 @@ namespace coral
         void lose_anchor(int i) const;
         // near the bed (Cl_bed): the mean lift on node i of line L, shed: the share of the vortex shedding at its gap
         Vec3 near_bed(const line_t &L, int i, const Vec3 &x, const Vec3 &q, const Vec3 &vrn, double sl, double &shed) const;
+        void obstacles_find(const state&, double t, const obst_t*) const;
+        void obstacle_forces(const line_t&, const state&, double t, bool upd) const;
+        void obstacles_keep(const state&, double t, obst_t&) const;
         // the cross-flow lift of inner node i of line L (vrn: the relative flow normal to the line, sl the submerged
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration
         // advance by the sub-step vh_
@@ -503,7 +529,7 @@ namespace coral
         // fs: the stick-slip anchors carried along (nullptr: no stick friction, e.g. settling)
         // vf: the VIV phases carried along (nullptr: none); af: the armour's sliders (nullptr: no friction moment)
         void integrate(state&, const std::vector<end_motion>&, double t0, double t1, double extra, bool at_rest=false,
-                       stick_t *fs=nullptr, viv_t *vf=nullptr, armour_t *af=nullptr) const;
+                       stick_t *fs=nullptr, viv_t *vf=nullptr, armour_t *af=nullptr, obst_t *of=nullptr) const;
         // keep the segment tensions and end forces of the converged state; throws if it is not finite
         void keep_converged();
         void update_dt();
@@ -569,6 +595,13 @@ namespace coral
         armour_t ar_;                  // stick and slip of the armour (converged)
         bool armour_ = false;          // a line with EI_stick > EI
         mutable armour_t *ac_ = nullptr;    // the sliders of the running integration (nullptr: none)
+        std::shared_ptr<line_obstacles> obst_;      // movable bodies (nullptr: none)
+        obst_t oc_;                    // springs of the contacts with them (converged), the impulses of the last step
+        mutable std::vector<obst_plane> ob_;        // the bodies near the lines during a step
+        mutable std::vector<size_t> on_;            // the first one of each line
+        mutable double ot_ = 0.0, oh_ = 0.0;        // the time of the planes, the weight of the sub-step in the impulse
+        bool calm_ = false;            // static start on movable bodies: without the current (the search knows no friction, which holds the line there)
+        mutable bool ostep_ = false;                // inside a step (else the planes are taken anew with every evaluation)
         double t_ = 0.0;
         long gen_ = 0;                 // changes with the converged state
         bool static_start_ = true;     // initialize(): static equilibrium first (once)
@@ -598,6 +631,7 @@ namespace coral
         mutable stick_t cst_;
         mutable viv_t cvt_;
         mutable armour_t cat_;
+        mutable obst_t cot_;
         mutable std::vector<line_work> cw_;
         mutable double ct_ = -1.0e300;
         mutable std::vector<Vec3> cr_, cv_, cF_, cMb_;

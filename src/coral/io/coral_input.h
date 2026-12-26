@@ -540,6 +540,14 @@ Architect: Hans Bihs
 //        (a vertical pile, a monopile, beside the dynamic mooring lines: the waves and the current of coral.txt go around it
 //        as potential flow, up to twice as fast at its sides, hydro/coral_pile_flow.h; not with a resolved fluid that has the
 //        pile in it)
+//   rocks <name> file <dem.txt> [frozen] [current_profile <file>] [current <x y z>] [output <file> <dt>]
+//        [Cd <1.0>] [Cl <0.4>] [Ca <0.5>] [dt <0.005>] [iterations <150>]
+//        (movable rocks under, beside and on the dynamic mooring lines: a scour protection, a berm on a cable; the discrete
+//        elements of REEF3D::DEM, input as its dem.txt with release times for rocks that are dropped, STL shapes relative to that file.
+//        Lines and rocks push on each other, with the kb, cb and friction of the line; waves, current and pile_flow act on
+//        the rocks that the water sees (rock/coral_rock_bed.h); frozen: the same rocks, but they do not move; output: positions
+//        and rotations, binary. The time step of the run is the one of the coupling: 0.01 s for rocks of some 50 kg and kb 1e6.
+//        Channels <name>_vmax, _nmoved, _dmax, _Fline, _pen, _iter)
 //   bathymetry plane <z0> [<sx> <sy>] | grid <file> | fluid
 //        (the seabed of the dynamic mooring lines and points that have one, instead of their flat heights, except those
 //        with 'seabed <z>': the plane z0 + sx x + sy y, a grid of heights (header 'nx ny x0 y0 dx dy', then nx*ny heights,
