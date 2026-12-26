@@ -6,7 +6,7 @@
 // its natural frequency; yawed inflow with the skewed wake (yaw angle, larger induction downwind; the skew from the
 // inflow averaged over the stations, a cross flow only off the hub); tower potential
 // flow; mass and inertia of hub and blades (flexible: the table's integral, also with stations inside the
-// elements); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
+// elements); a damping ratio per blade mode (blade_zeta); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
 // channels; the gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs (analytic frequencies,
 // no energy drift; with a generator behind a gearbox, rigid or on its own body: the angular momentum J_gen N Omega); the idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
 // actuator under a steady moment about the pitch axis (with its integral action the blade holds the command, without
@@ -462,6 +462,29 @@ static void test_flexible()
     check(mr.ok && nf==3 && ne >= 2 && ef < 3e-3 && ee < 3e-3,
           fmt("non-rotating: 3 flap modes at %.4f Hz (%.2f %%), the edge modes at %.4f Hz (%.2f %%; the collective one with the hub)",
               ff, ef*100, fe, ee*100));
+
+    // blade_zeta: the ratios of the first flap, first edge and second flap mode of each blade
+    {
+        rotor_spec z = u;
+        z.blade_zeta = {0.01, 0.02, 0.03};
+        model mz;
+        mz.gravity = Vec3::Zero();
+        const rotor_handles hz = build_rotor(mz, w, z);
+        const auto &dz = hz.blade_damping;
+        const mode_result mq = modes(mz, 0.0, 24, true);
+        const double f2 = ff*22.034/3.516;
+        int n1 = 0, n2 = 0, n3 = 0;
+        double e1 = 0.0, e2 = 0.0, e3 = 0.0;
+        for(int i=0; i<mq.frequency.size(); ++i)
+        {
+            const double f = mq.frequency(i), d = mq.damping(i);
+            if(std::fabs(f/ff - 1.0) < 0.02) {++n1; e1 = std::max(e1, std::fabs(d - 0.01));}
+            if(std::fabs(f/fe - 1.0) < 0.02) {++n2; e2 = std::max(e2, std::fabs(d - 0.02));}
+            if(std::fabs(f/f2 - 1.0) < 0.02) {++n3; e3 = std::max(e3, std::fabs(d - 0.03));}
+        }
+        check(mq.ok && dz.size()==3 && n1==3 && n2 >= 2 && n3==3 && e1 < 1e-6 && e2 < 1e-5 && e3 < 1e-5,
+              fmt("blade_zeta 1, 2, 3 %%: the damping of the first flap, first edge and second flap modes off by %.1e, %.1e, %.1e", e1, e2, e3));
+    }
 
     // spinning at 4 rad/s: the flap frequency in the rotating frame rises to sqrt(w0^2 + 1.193 Omega^2) (Southwell)
     rotor_spec r = u;

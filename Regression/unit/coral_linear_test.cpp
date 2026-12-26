@@ -7,13 +7,18 @@
 // beam: first three bending frequencies (Euler-Bernoulli), first torsion and axial frequencies,
 // mode shape of the first bending mode; a mass on top of a cantilever against the Rayleigh estimate;
 // the NREL 5 MW tower (Euler-Bernoulli sections, gravity, static equilibrium first) with a point mass
-// and with the rigid rotor-nacelle assembly against a planar finite-element reference (validation 02).
+// and with the rigid rotor-nacelle assembly against a planar finite-element reference (validation 02); damping mode by
+// mode (modal_damping): the damping ratios of the complex modes, no force on a rigid motion, the energy, the tangent, the
+// section loads, a tip mass, on a body and on a frame, the input's errors.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/structure/coral_linear6.h"
+#include"coral/structure/coral_beam_modes.h"
 #include"coral/structure/coral_frame.h"
+#include"coral/core/coral_rotation.h"
+#include"coral/io/coral_input.h"
 #include"coral/core/coral_static.h"
 #include"coral/linear/coral_modes.h"
 #include"coral/io/coral_modes_out.h"
@@ -214,6 +219,158 @@ static void test_nrel_tower()
     }
 }
 
+static const char *tower_text =
+    "gravity 0 0 0\nsection s tube D 5 t 0.04 E 2.1e11 G 8.08e10 rho 8500\n"
+    "member t1 p1 0 0 0 p2 0 0 40 n 8 section s orient 1 0 0 end1 %s\nmember t2 p1 0 0 40 p2 0 0 80 n 8 section s orient 1 0 0\n";
+
+static std::string tower(const std::string &foot, const std::string &rest)
+{
+    char b[1024];
+    std::snprintf(b, sizeof(b), tower_text, foot.c_str());
+    return b + rest;
+}
+
+static beam_modal_damping *find_damping(model &m)
+{
+    for(auto &l : m.load_list)
+        if(auto *d = dynamic_cast<beam_modal_damping*>(l.get())) return d;
+    return nullptr;
+}
+
+static void test_modal_damping()
+{
+    std::cout<<"damping mode by mode (modal_damping)"<<std::endl;
+    {
+        coral_case c;
+        c.read_string(tower("ground", "modal_damping d members t1 t2 zeta 0.01 0.01 0.02 0.02\n"));
+        const mode_result r = modes(c.m, 0.0, 6, true), u = modes(c.m, 0.0, 6);
+        const beam_modal_damping *d = find_damping(c.m);
+        double e = 0.0, f = 0.0;
+        const double z[4] = {0.01, 0.01, 0.02, 0.02};
+        for(int j=0; j<4; ++j)
+        {
+            e = std::max(e, std::fabs(r.damping(j) - z[j]));
+            f = std::max(f, std::fabs(d->frequencies()[j]/u.frequency(j) - 1.0));
+        }
+        const double z5 = 0.02*u.frequency(4)/u.frequency(2);
+        check(e < 1e-6 && f < 1e-6, fmt("complex modes %.3f and %.3f Hz: 1 %% and 2 %% (%.1e), its frequencies (%.1e)", r.frequency(0), r.frequency(2), e, f));
+        check(std::fabs(r.damping(4)/z5 - 1.0) < 1e-3, fmt("the third pair, %.2f Hz: %.4f, beta K from the last ratio on %.4f", r.frequency(4), r.damping(4), z5));
+    }
+    {
+        // the tower's ratios with a mass on it: the first pair of that tower exactly; ElastoDyn's way less
+        const std::string M = "point_mass t2:8 mass 350000\n";
+        coral_case a, b;
+        a.read_string(tower("ground", "modal_damping d members t1 t2 zeta 0.01 0.01 tip_mass 350000\n" + M));
+        b.read_string(tower("ground", "modal_damping d members t1 t2 zeta 0.01 0.01\n" + M));
+        const mode_result ra = modes(a.m, 0.0, 2, true), rb = modes(b.m, 0.0, 2, true);
+        const double f0 = find_damping(b.m)->frequencies()[0], ze = 0.01*rb.frequency(0)/f0;
+        check(std::fabs(ra.damping(0) - 0.01) < 1e-6 && std::fabs(rb.damping(0)/ze - 1.0) < 0.05,
+              fmt("350 t on top: tip_mass gives 1 %% (%.5f); without, as ElastoDyn, %.5f = 1 %% x %.3f/%.3f Hz", ra.damping(0), rb.damping(0), rb.frequency(0), f0));
+    }
+    {
+        // on a body that turns and flies, bent: the damping's forces
+        coral_case c;
+        c.read_string("body b mass 1e6 inertia 1e8 1e8 1e8\n" + tower("b", "modal_damping d members t1 t2 zeta 0.01 0.01 0.02 0.02\nbeam_sensor q element t1.e0\n"));
+        model &m = c.m;
+        const beam_modal_damping *d = find_damping(m);
+        const Mat3 R = exp_so3(Vec3(0.4, -0.3, 0.9));
+        const Vec3 W(0.5, 1.0, -0.7), V(3.0, -2.0, 1.0);
+        auto rigid = [&]
+        {
+            for(auto &b : m.bodies)
+            {
+                const Vec3 x0 = b.x;
+                b.x = R*x0; b.R = R; b.w = R.transpose()*W; b.v = V + W.cross(b.x);
+            }
+        };
+        rigid();
+        VecX f = VecX::Zero(m.ndof());
+        d->eval(m, 0.0, f);
+        // a velocity of the same size that bends it, for the scale
+        std::vector<Vec3> v0;
+        for(auto &b : m.bodies) {v0.push_back(b.v); b.v += R*Vec3(1e-3*b.x.squaredNorm(), 0, 0);}
+        VecX g = VecX::Zero(m.ndof());
+        d->eval(m, 0.0, g);
+        check(f.norm() < 1e-9*g.norm(), fmt("turned, turning at 1.3 rad/s and flying: no force (%.1e of that of a bending rate)", f.norm()/g.norm()));
+        // bent by some metres and any velocities: resultants zero, energy only taken out (with the elements' beta)
+        double worst = -1e30, res = 0.0, et = 0.0, es = 0.0;
+        std::srand(3);
+        auto rnd = [] {return 2.0*std::rand()/RAND_MAX - 1.0;};
+        for(int k=0; k<20; ++k)
+        {
+            const double bend = 5.0*rnd();
+            for(size_t i=0; i<m.bodies.size(); ++i)
+            {
+                auto &b = m.bodies[i];
+                const double s = (R.transpose()*b.x)(2)/80.0;
+                if(k==0) b.x += R*Vec3(bend*s*s, 0, 0);
+                b.v = Vec3(rnd(), rnd(), rnd()); b.w = 0.05*Vec3(rnd(), rnd(), rnd());
+            }
+            VecX fd = VecX::Zero(m.ndof());
+            d->eval(m, 0.0, fd);
+            VecX qd(m.ndof());
+            Vec3 F = Vec3::Zero();
+            for(size_t i=0; i<m.bodies.size(); ++i)
+            {
+                qd.segment<3>(6*i) = m.bodies[i].v; qd.segment<3>(6*i + 3) = m.bodies[i].w;
+                F += fd.segment<3>(6*i);
+            }
+            res = std::max(res, F.norm()/fd.norm());
+            // the beta part of the elements: the difference of their forces with and without the velocities
+            VecX fv = VecX::Zero(m.ndof()), fs = fv;
+            const auto save = m.bodies;
+            for(const auto &l : m.load_list) if(dynamic_cast<const beam_element*>(l.get())) l->eval(m, 0.0, fv);
+            for(auto &b : m.bodies) {b.v.setZero(); b.w.setZero();}
+            for(const auto &l : m.load_list) if(dynamic_cast<const beam_element*>(l.get())) l->eval(m, 0.0, fs);
+            m.bodies = save;
+            worst = std::max(worst, qd.dot(fd + fv - fs)/(qd.norm()*(fv - fs).norm()));
+            // the loads at the tower's foot by the first element: its elastic and all its damping forces
+            if(k==0)
+            {
+                std::vector<double> q;
+                for(const auto &l : m.load_list) if(l->name()=="q") l->channel_values(m, 0.0, q);
+                const auto *e0 = dynamic_cast<const beam_element*>([&] {for(const auto &l : m.load_list) if(l->name()=="t1.e0") return l.get(); return (load*)nullptr;}());
+                const double mh = 0.5*e0->section().m*e0->length0();
+                const Vec3 want = R.transpose()*((fv + fd).segment<3>(0) - mh*e0->acceleration_a(m));
+                es = (Vec3(q[0], q[1], q[2]) - want).norm()/fd.segment<3>(0).norm();
+            }
+            // the tangent by the velocities
+            std::vector<triplet> T;
+            d->tangent(m, 0.0, 0.0, 1.0, 0.0, T);
+            VecX p(m.ndof()), Tp = VecX::Zero(m.ndof());
+            for(int i=0; i<p.size(); ++i) p(i) = rnd();
+            for(const auto &t : T) Tp(t.row()) += t.value()*p(t.col());
+            for(size_t i=0; i<m.bodies.size(); ++i) {m.bodies[i].v += p.segment<3>(6*i); m.bodies[i].w += p.segment<3>(6*i + 3);}
+            VecX f1 = VecX::Zero(m.ndof());
+            d->eval(m, 0.0, f1);
+            et = std::max(et, (f1 - fd - Tp).norm()/Tp.norm());
+        }
+        check(res < 1e-9 && worst <= 1e-12, fmt("bent, any velocities: forces in balance (%.1e), energy only taken out (largest power %.1e)", res, worst));
+        check(et < 1e-9, fmt("the damping matrix = the change with the velocities (%.1e)", et));
+        check(es < 1e-9, fmt("beam_sensor at the foot has this damping too (%.1e)", es));
+    }
+    {
+        // on a node of the frame under it: held there
+        coral_case c;
+        c.read_string("section l tube D 2 t 0.05 E 2.1e11 G 8.08e10 rho 7850\nmember a p1 -10 0 -20 p2 0 0 0 n 4 section l end1 ground\n"
+                      "member b p1 10 0 -20 p2 0 0 0 n 4 section l end1 ground\ngravity 0 0 0\n"
+                      "section s tube D 5 t 0.04 E 2.1e11 G 8.08e10 rho 8500\nmember t1 p1 0 0 0 p2 0 0 80 n 16 section s orient 1 0 0\n"
+                      "modal_damping d members t1 zeta 0.01 0.01\n");
+        coral_case g;
+        g.read_string(tower("ground", "modal_damping d members t1 t2 zeta 0.01 0.01\n"));
+        const double fa = find_damping(c.m)->frequencies()[0], fb = find_damping(g.m)->frequencies()[0];
+        check(std::fabs(fa/fb - 1.0) < 1e-9, fmt("on a node of a frame: the modes held there, %.4f Hz", fa));
+        int bad = 0;
+        for(const char *t : {"modal_damping d members t9 zeta 0.01\n", "modal_damping d members t1 t2\n", "modal_damping d members t1 t2 zeta 1.5\n",
+                             "modal_damping d members t1 t2 zeta 0.01\nmodal_damping e members t2 zeta 0.01\n"})
+        {
+            coral_case x;
+            try {x.read_string(tower("ground", t));} catch(const std::exception&) {++bad;}
+        }
+        check(bad==4, fmt("unknown member, no ratios, a ratio of 1.5, damped twice: refused (%.0f of 4)", bad));
+    }
+}
+
 int main()
 {
     test_oscillator();
@@ -221,6 +378,7 @@ int main()
     test_cantilever();
     test_top_mass();
     test_nrel_tower();
+    test_modal_damping();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }
