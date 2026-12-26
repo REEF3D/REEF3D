@@ -651,6 +651,27 @@ void dem_core::solve(double dt)
     bool confirm = false;
     polished = 0;
     int nextpolish = polishstart, npolish = 0;
+
+    // stalled sweeps: in a bed of stones under a changing load the residual falls to a few times the
+    // tolerance within some ten sweeps and then creeps (a factor of 2 to 5 over the next 1000 sweeps), and
+    // the motion of the bed is the same whether the step ends after 100 or after 3000 sweeps. The step ends
+    // when the residual is below 10 times the tolerance and its lowest value of the last 20 sweeps is not
+    // below 0.7 of that of the 20 sweeps before; two sweeps over all contacts follow
+    const int stallwin = 20;
+    const double stallguard = 10.0;
+    double rcur = 1.0e300, rprev = 1.0e300;
+    int stopat = -1;
+    auto stall = [&](int it, double r) -> bool
+    {
+        rcur = std::min(rcur,r);
+        if((it+1)%stallwin!=0)
+        return false;
+        bool st = it+1>=2*stallwin && r<stallguard*tol && rcur>0.7*rprev;
+        rprev = rcur;
+        rcur = 1.0e300;
+        return st;
+    };
+
     for(int it=0; it<maxiter; ++it)
     {
         bool rev = (it%2==1);   // symmetric Gauss-Seidel: alternate the order
@@ -661,13 +682,17 @@ void dem_core::solve(double dt)
             // from a sweep over all contacts
             // the last two sweeps go over all contacts: a step that ends at the iteration limit must
             // not leave a contact unvisited whose gap the sweeps since its last visit have closed
-            bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2;
+            bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2 || stopat>=0;
             double res = sweep(freec,rev,full);
             iterations = it+1;
             residual = res/vref;
             if(residual<tol && full)
             break;
+            if(it==stopat)
+            break;
             confirm = residual<tol;
+            if(stopat<0 && stall(it,residual))
+            stopat = it+2;
 
             // resting contacts: the exact solution of the sticking contacts (polish), confirmed by the
             // next sweep, which goes over all contacts. Attempts after polishstart sweeps, then after
@@ -706,6 +731,8 @@ void dem_core::solve(double dt)
         iterations = it+1;
         residual = gres/vref;
         if(residual<tol)
+        break;
+        if(stall(it,residual))
         break;
     }
 
