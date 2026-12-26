@@ -313,13 +313,19 @@ void force::force_sum(lexer* p, fdm *a, double *F)
                 if(fluid)
                 pval = pm - p->ccipol4a(a->ro,xloc+hx,yloc+hy,zloc+hz)*(p->W20*hx + p->W21*hy + p->W22*hz);
             }
+            
+            density =   p->ccipol4a(a->ro,xloc,yloc,zloc);
+            
+            // from the sample point (P 91 cells off the surface) to the piece itself with the weight of the fluid:
+            // the pressure under a body was taken too deep, that above it too high up, a buoyancy too large by
+            // 2 P91 dx over the height of the body (2 P91 dx over the diameter for a cylinder)
+            pval -= density*(p->W20*(xloc-xc) + p->W21*(yloc-yc) + p->W22*(zloc-zc));
             pval -= p->pressgage;
 
             if(hyd>0)
             {
-                // hyd 1: at the sample point of the pressure; hyd 2: on the surface itself
-                const double zh = (hyd==1) ? zloc : zc;
-                const double ph = zh<p->phimean ? p->W1*fabs(p->W22)*(p->phimean-zh) : 0.0;
+                // on the surface, as the pressure
+                const double ph = zc<p->phimean ? p->W1*fabs(p->W22)*(p->phimean-zc) : 0.0;
                 if(hyd==1)
                 pval -= ph;
                 if(hyd==2)
@@ -328,7 +334,6 @@ void force::force_sum(lexer* p, fdm *a, double *F)
                     du = dv = dw = 0.0;
                 }
             }
-            density =   p->ccipol4a(a->ro,xloc,yloc,zloc);
             viscosity = p->ccipol4a(a->visc,xloc,yloc,zloc);
             phival =    p->ccipol4a(a->phi,xloc,yloc,zloc);
             
