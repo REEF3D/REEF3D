@@ -437,6 +437,7 @@ private:
     void bedload_move(lexer*, fdm*, sediment_fdm*, int, double);
     bool bedload_grain(lexer*, int, int, double, double&, double&, double&);
     void bedload_column(lexer*, double, double, int&, int&, int=-1);
+    bool bedload_away(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
     void bedload_occupancy(lexer*);
     void bedload_slide(lexer*, fdm*, ghostcell*, sediment_fdm*);

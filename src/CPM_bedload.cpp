@@ -117,6 +117,82 @@ void CPM::bedload_column(lexer *p, double x, double y, int &ic, int &jc, int q)
     jc = p->j_dir==1 ? MAX(0, MIN(p->knoy-1, pcj(p,q,y))) : 0;
 }
 
+// true if a position lies in another subdomain: beyond a side with a neighbour subdomain (also a periodic end
+// between two subdomains). ic, jc: the column whose bed level holds there, counted from this subdomain: beyond a
+// side between two subdomains inside the domain one of the three columns of the slices beyond it (-3 ... -1,
+// knox ... knox+2: blZb is exchanged there); else, and beyond two sides at once (a corner), as bedload_column
+bool CPM::bedload_away(lexer *p, double x, double y, int &ic, int &jc, int q)
+{
+    if(perx==1)
+    {
+        double Lx = p->global_xmax - p->global_xmin;
+        if(x>=p->global_xmax) x-=Lx;
+        if(x<p->global_xmin) x+=Lx;
+    }
+
+    if(pery==1)
+    {
+        double Ly = p->global_ymax - p->global_ymin;
+        if(y>=p->global_ymax) y-=Ly;
+        if(y<p->global_ymin) y+=Ly;
+    }
+    
+    // one direction: the cell c of the coordinate xs (below 0 or from kn on: beyond the subdomain), the nodes XN,
+    // the kn cells of the subdomain from cell o of the gkn cells of the domain, the neighbours nbm and nbp, per = 1:
+    // periodic within this subdomain. away: in another subdomain; col: the column beyond the side, if exchanged
+    auto column = [&](int c, double xs, const double *XN, int kn, int o, int gkn, int nbm, int nbp, int per, bool &away, int &col)
+    {
+        away = false;
+        col = MAX(0, MIN(kn-1, c));
+        
+        if((c>=0 && c<kn) || per==1)
+        return;
+        
+        if(c<0 && nbm>=0)
+        {
+            away = true;
+            
+            if(o>0)
+            {
+                col = -1;
+                
+                while(col>-3 && xs<XN[col+marge])
+                --col;
+            }
+        }
+        
+        if(c>=kn && nbp>=0)
+        {
+            away = true;
+            
+            if(o+kn<gkn)
+            {
+                col = kn;
+                
+                while(col<kn+2 && xs>=XN[col+1+marge])
+                ++col;
+            }
+        }
+    };
+    
+    bool ax=false, ay=false;
+    
+    column(pci(p,q,x),x,p->XN,p->knox,p->origin_i,p->gknox,p->nb1,p->nb4,perx,ax,ic);
+    jc = 0;
+    
+    if(p->j_dir==1)
+    column(pcj(p,q,y),y,p->YN,p->knoy,p->origin_j,p->gknoy,p->nb3,p->nb2,pery,ay,jc);
+    
+    // beyond two sides: the slices are not exchanged across the corners
+    if(ax && ay)
+    {
+        ic = MAX(0, MIN(p->knox-1, ic));
+        jc = MAX(0, MIN(p->knoy-1, jc));
+    }
+    
+    return ax || ay;
+}
+
 // bed shear stress vector and bed slope per column
 //   log law of the wall at the centre of the first fluid cell at least 0.5 h above the bed, with the distance
 //   from the wall of the fluid's wall law (Q 79 1) or from the topo level set (Q 79 0); the linear
@@ -1307,8 +1383,13 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
     P.XRK1[q] = P.X[q] + f*dt*mf*ub;
     P.YRK1[q] = p->j_dir==1 ? P.Y[q] + f*dt*mf*vb : P.Y[q];
 
+    // the column the step ends in. In another subdomain (away): the bed level of that column from the columns
+    // beyond the side, the parcel is placed through the end column of this subdomain (its cells are known here)
+    int it,jt;
+    bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],it,jt,q);
+    
     bedload_column(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
-    double zb = zbl(s,ic,jc);
+    double zb = away ? zbl(s,it,jt) : zbl(s,ic,jc);
 
     if(p->solidread>0 && p->ccipol4_b(a->solid,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q]) < 0.5*P.D[q])
     {
@@ -1317,7 +1398,18 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
         bedload_column(p,P.X[q],P.Y[q],ic,jc,q);
         zb = zbl(s,ic,jc);
         dep = true;
+        away = false;
     }
+    
+    // a hop that ends in another subdomain is ended there, in the next sub-step: the room of the cells of its column
+    // is not known here. The parcel goes on with a remainder of the hop (1e-6 d). Before, it was deposited here, at
+    // the bed level and into the cells of the end column of this subdomain: on a slope across the side below or
+    // above the bed surface of its own column (pipeline on 2 ranks, the side on the flank of the scour hole: up to
+    // 9 mm below, validation 69)
+    const bool pass = dep && away;
+    
+    if(pass)
+    dep = false;
 
     P.Test[q] = -1.0;
 
@@ -1336,7 +1428,7 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
     }
     else
     {
-        P.Hop[q] -= sp*dt;
+        P.Hop[q] = pass ? 1.0e-6*P.D[q] : P.Hop[q] - sp*dt;
         P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zb + 0.5*P.D[q],P.D[q],P.Wt[q]);
         P.URK1[q] = ub;
         P.VRK1[q] = vb;
