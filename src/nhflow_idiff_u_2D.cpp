@@ -63,6 +63,10 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
     pgc->start4V(p,UHdiff,gcval_uh);
     
     pflow->rkinflow_nhflow(p,d,pgc,UHdiff,UHin);
+    
+    // the mixed terms of diff_u, diff_v and diff_w read the diagonal neighbours
+    pgc->start4V_edges(p,UH);
+    pgc->start4V_edges(p,WH);
 
     n=0;
     LOOP

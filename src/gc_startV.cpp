@@ -749,6 +749,89 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
     p->gctime+=timer()-starttime;
 }
 
+// The edges of the partition halos: the cells above the surface, below the bed and beyond the side walls next to the
+// first halo column. start4V exchanges first and fills the surface, the bed and the walls of the own cells afterwards,
+// so these cells keep an old value (with corner stencils, e.g. d/dx d/dsigma, the result depended on the number of
+// ranks). They come from the neighbour, which has filled them as cells next to its own column. After start4V.
+void ghostcell::start4V_edges(lexer *p, double *f)
+{
+    if(!do_comms)
+    return;
+
+    starttime=timer();
+
+    // the edge cells of the column i,j,k of a list: dir 1 x-, dir 2 y-partition boundary, in the same order on both sides
+    auto edges = [&](int dir, int ii, int jj, int kk, auto &&next)
+    {
+        const long q0 = long(ii-p->imin)*p->jmax*p->kmax + long(jj-p->jmin)*p->kmax + (kk-p->kmin);
+
+        if(kk==0)
+        next(f[q0-1]);
+
+        if(kk==p->knoz-1)
+        next(f[q0+1]);
+
+        if(dir==1 && p->j_dir==1 && jj==0)
+        next(f[q0-p->kmax]);
+
+        if(dir==1 && p->j_dir==1 && jj==p->knoy-1)
+        next(f[q0+p->kmax]);
+
+        if(dir==2 && ii==0)
+        next(f[q0-long(p->jmax)*p->kmax]);
+
+        if(dir==2 && ii==p->knox-1)
+        next(f[q0+long(p->jmax)*p->kmax]);
+    };
+
+    std::vector<double> &es = edge_send, &er = edge_recv;
+    int cnt[4];
+    int **const list[4] = {p->gcpara1,p->gcpara4,p->gcpara3,p->gcpara2};             // x-, x+, y-, y+
+    const int num[4] = {p->gcpara1_count,p->gcpara4_count,p->gcpara3_count,p->gcpara2_count};
+
+    es.clear();
+
+    for(int m=0; m<4; ++m)
+    {
+        const size_t n0 = es.size();
+
+        for(int q=0; q<num[m]; ++q)
+        edges(m<2 ? 1 : 2, list[m][q][0], list[m][q][1], list[m][q][2], [&](double &v) { es.push_back(v); });
+
+        cnt[m] = int(es.size()-n0);
+    }
+
+    er.resize(es.size());
+
+    const void *sp[6];
+    void *rp[6];
+    int sc[6],rc[6];
+    size_t n0 = 0;
+
+    for(int m=0; m<6; ++m)
+    {
+        sp[m] = es.data() + n0;
+        rp[m] = er.data() + n0;
+        sc[m] = rc[m] = m<4 ? cnt[m] : 0;
+        n0 += size_t(sc[m]);
+    }
+
+    Sendrecv(sp,sc,rp,rc,MPI_DOUBLE);
+
+    // the same edges one column further out
+    size_t nr = 0;
+
+    for(int m=0; m<4; ++m)
+    for(int q=0; q<num[m]; ++q)
+    {
+        const long out = m==0 ? -long(p->jmax)*p->kmax : (m==1 ? long(p->jmax)*p->kmax : (m==2 ? -long(p->kmax) : long(p->kmax)));
+
+        edges(m<2 ? 1 : 2, list[m][q][0], list[m][q][1], list[m][q][2], [&](double &v) { *(&v + out) = er[nr]; ++nr; });
+    }
+
+    p->xtime+=timer()-starttime;
+}
+
 void ghostcell::start5V(lexer *p, double *f, int gcv)
 {
     GCBL_LOOP(p->j_dir==0 ? 5 : 4)

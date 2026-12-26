@@ -65,6 +65,11 @@ void nhflow_idiff::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, s
     
     pflow->rkinflow_nhflow(p,d,pgc,UHdiff,UHin);
     
+    // the mixed terms of diff_u, diff_v and diff_w read the diagonal neighbours
+    pgc->start4V_edges(p,UH);
+    pgc->start4V_edges(p,VH);
+    pgc->start4V_edges(p,WH);
+    
     if(p->geo_curv==1)
     nhflow_curv::diff_div(p,UH,VH);
 

@@ -70,6 +70,7 @@ public:
     void start2V(lexer*,double*,int);
     void start3V(lexer*,double*,int);
     void start4V(lexer*,double*,int);
+    void start4V_edges(lexer*,double*);
     void start4V_par(lexer*,double*,int);
     void start5V(lexer*,double*,int);
     void start5Vfull(lexer*,double*,int);
@@ -328,6 +329,7 @@ private:
 
 	double *send1,*send2,*send3,*send4,*send5,*send6;
 	double *recv1,*recv2,*recv3,*recv4,*recv5,*recv6;
+    std::vector<double> edge_send,edge_recv;
 	int *isend1,*isend2,*isend3,*isend4,*isend5,*isend6;
 	int *irecv1,*irecv2,*irecv3,*irecv4,*irecv5,*irecv6;
 	double recvsum,recvmin,recvmax;
