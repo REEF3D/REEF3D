@@ -112,6 +112,7 @@ public:
     slice4 M,C,Ceq,ED,hn,rate,beta;
     
 private:
+    void start_load(lexer*,fdm2D*,ghostcell*);
     void equilibrium(lexer*, fdm2D*, ghostcell*, sediment_fdm*, bedload_waves*);
     void advection(lexer*, fdm2D*, ghostcell*, sediment_fdm*);
     void diffusion(lexer*, fdm2D*, ghostcell*);

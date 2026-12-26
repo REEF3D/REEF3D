@@ -107,7 +107,9 @@ void sediment_susp2D::start(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s,
     pin = s->pinflow;
     
     // first step: the water depth of the previous step
-    if(tacc[1]==0.0)
+    const bool first = (tacc[1]==0.0);
+
+    if(first)
     {
     SLICELOOP4
     hn(i,j) = b->WL(i,j);
@@ -118,6 +120,9 @@ void sediment_susp2D::start(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s,
     
     equilibrium(p,b,pgc,s,pbw);
     
+    if(first)
+    start_load(p,b,pgc);
+
     advection(p,b,pgc,s);
     
     // output |q C| of the advective fluxes (before the diffusion uses Fx, Fy)
@@ -166,6 +171,30 @@ void sediment_susp2D::start(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s,
     cout<<"suspended load (S 120): volume "<<setprecision(8)<<vol<<" m^3, bed change "<<bed<<" m^3, pending exchange "<<pend
         <<" m^3, balance "<<vol+bed+pend<<" m^3, clipped "<<cl<<" m^3"<<endl;
     }
+}
+
+// The suspended load at the start of the sediment transport is that of the inflow (S 124): the equilibrium load of the
+// cell, or the given concentration. From clear water the whole load comes out of the bed, and the bed takes it times
+// the morphological factor S 35: with S 35 10 and surf zone concentrations that is a loss of centimetres everywhere
+void sediment_susp2D::start_load(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    double vol = 0.0;
+
+    SLICELOOP4
+    if(p->wet[IJ]==1 && b->WL(i,j)>=p->S128)
+    {
+    C(i,j) = cin(p,i,j);
+    M(i,j) = C(i,j)*b->WL(i,j);
+    vol += M(i,j)*p->DXN[IP]*p->DYN[JP];
+    }
+
+    pgc->gcsl_start4(p,M,1);
+    pgc->gcsl_start4(p,C,1);
+
+    vol = pgc->globalsum(vol);
+
+    if(p->mpirank==0)
+    cout<<"suspended load (S 120): volume at the start "<<setprecision(8)<<vol<<" m^3"<<endl;
 }
 
 void sediment_susp2D::equilibrium(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s, bedload_waves *pbw)
