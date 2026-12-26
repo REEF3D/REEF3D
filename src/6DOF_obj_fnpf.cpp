@@ -86,6 +86,8 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     iniPosition_RBM(p,pgc);
     quat_matrices(p);
     
+    c0z = c_(2);
+    
     rb.update_omega();
     
 	update_fbvel(p,pgc);

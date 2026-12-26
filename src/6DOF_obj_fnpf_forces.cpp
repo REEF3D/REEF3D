@@ -26,13 +26,19 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<algorithm>
 
+bool sixdof_obj_fnpf::freeboard(lexer *p, double x, double y, double z) const
+{
+    return c0z + R_.col(2).dot(Eigen::Vector3d(x,y,z) - c_) > p->wd;
+}
+
 int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim)
 {
     // Vertical ray per sigma column: the z-crossings with the trimesh give an exact
     // inside/outside test (parity) for every sigma node of the column.
     // Marks FBF = n6DOF+1 inside the body and foot = n6DOF+1 where the top node
     // (the free-surface node k=knoz) lies inside, i.e. the body footprint
-    // (with X 27 n also columns with a body node within n layers below the top node).
+    // (with X 27 n also columns with a body node within n layers below the top node and the
+    // columns over a flooded deck with freeboard).
     // The caller zeroes FBF/foot beforehand and exchanges them afterwards.
     
     const double id = double(n6DOF+1);
@@ -101,6 +107,28 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
                     
                     break;
                 }
+            }
+        }
+        
+        // X 27: a crest over a deck with freeboard (the forecastle of a ship that dives into a wave).
+        // Opened, the column would hold a thin sheet of water that starts from the continuation of
+        // the free surface and runs over the deck edge: a jet the potential flow on one column of
+        // water cannot follow, the run ends in velocities of 100 m/s. The column stays a body
+        // column, as if the sides of the hull went on upwards: no green water.
+        if(p->X27>0)
+        {
+            k = p->knoz;
+            
+            if(fabs(FBF[FIJK]-id)>0.5)
+            {
+                double ztop = h[0];
+                for(size_t m=1; m<h.size(); ++m)
+                ztop = MAX(ztop,h[m]);
+                
+                if(p->ZSN[FIJK]>=ztop && freeboard(p,p->XP[IP],p->YP[JP],ztop))
+                FKLOOP
+                if(p->flag7[FIJK]>0 && p->ZSN[FIJK]>=ztop)
+                FBF[FIJK] = id;
             }
         }
         
@@ -444,21 +472,23 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             ny = 0.0;
         }
         
-        // A deck in the footprint (X 27): the free-surface node of its column lies above the deck, but
-        // less than X 27 layers, and the column is a body column up to the top: no water is solved
-        // there. eta is only the continuation of the free surface around the body, e.g. of a crest
-        // higher than the deck, and Bernoulli with the filled values gives a suction that lifts the
-        // body. Such a deck carries no load. Not concerned: a deck under more water (its column is
-        // open), a face with fluid nodes or more of the body above it, the sides of the hull (nz).
+        // A deck in the footprint (X 27): the free-surface node of its column lies above the deck, less
+        // than X 27 layers or, for a deck with freeboard, at any height, and the column is a body
+        // column up to the top: no water is solved there. eta is only the continuation of the free
+        // surface around the body, e.g. of a crest higher than the deck, and Bernoulli with the filled
+        // values gives a suction that lifts the body. Such a deck carries no load. Not concerned: a
+        // deck under water in an open column, a face with fluid nodes or more of the body above it,
+        // the sides of the hull (nz).
         if(p->X27>0 && nz>0.7)
         {
             const double zc = (vz[0] + vz[1] + vz[2])/3.0;
             bool deck = false;
+            const int mmax = freeboard(p,xc,yc,zc) ? p->knoz : MIN(p->X27,p->knoz);
             
             i = p->posc_i(xc);
             j = p->j_dir==1 ? p->posc_j(yc) : 0;
             
-            for(int m=0; m<=p->X27 && m<=p->knoz; ++m)
+            for(int m=0; m<=mmax; ++m)
             {
                 k = p->knoz-m;
                 

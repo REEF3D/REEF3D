@@ -111,6 +111,12 @@ public:
 
 private:
     
+    // X 27: a point of the body that lies above still water when the body floats upright at its
+    // starting height (a deck with freeboard); the columns over such a deck stay body columns
+    // when a crest floods it
+    bool freeboard(lexer*, double, double, double) const;
+    double c0z=0.0;   // z of the centre of gravity at the start
+    
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
     
     // X 18: running mean of chi on a body-frame grid of cell size chim_h around the body
