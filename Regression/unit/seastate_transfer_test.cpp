@@ -118,11 +118,11 @@ int main()
     check(t.map(xf,yf,all,none,err),"mapped on 25 m cells");
     t.incident(g,E);
     check(t.mk/t.mt>0.5 && t.mk/t.mt<1.0,"the band and the sector hold part of the energy ("+std::to_string(t.mk/t.mt)+")");
-    t.merge(g,10,7,N.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,10,7,N.data(),comp(g,t).data(),N.data(),0.0,out);
     check(close(total(g,out).m0,total(g,N).m0,1.0e-5),"the energy is kept");
     check(std::fabs(total(g,out).dir-total(g,N).dir)<1.0e-3,"and the direction");
     check(t.covers(10,7) && !t.covers(1,7) && !t.covers(22,7),"cells outside the box are not touched");
-    t.merge(g,1,7,N.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,1,7,N.data(),comp(g,t).data(),N.data(),0.0,out);
     check(out==N,"their spectrum is returned as it is");
 
     std::cout<<"a damped wave (|K|^2 = 0.25), turned by 40 deg"<<std::endl;
@@ -130,7 +130,7 @@ int main()
     t.open(name,err);
     t.map(xf,yf,all,none,err);
     t.incident(g,E);
-    t.merge(g,10,7,N.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,10,7,N.data(),comp(g,t).data(),N.data(),0.0,out);
     check(close(total(g,out).m0,t.mt-0.75*t.mk,1.0e-5),"energy: the share outside the band + 0.25 of the share inside");
     int lp = 0;
     while(g.f[lp]<0.08) ++lp;
@@ -138,7 +138,7 @@ int main()
     std::vector<float> N2;
     spectrum(g,0.08,0.0,400.0,E2,N2);           // all directions inside the sector
     t.incident(g,E2);
-    t.merge(g,10,7,N2.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,10,7,N2.data(),comp(g,t).data(),N2.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0,0.25*total(g,N2,lp,lp+1).m0,1.0e-4),"the peak bin of a narrow sea: 0.25 of its energy");
     check(std::fabs(total(g,out,lp,lp+1).dir-40.0*pi/180.0)<1.0e-3,"and the local direction of K");
     check(close(total(g,out,30,36).m0,total(g,N2,30,36).m0,1.0e-7),"frequencies above the band stay with SEASTATE");
@@ -154,7 +154,7 @@ int main()
     for(int j=0; j<=6; ++j) yc.push_back(45.0+40.0*j);
     t.map(xc,yc,all,none,err);
     t.incident(g,E2);
-    t.merge(g,4,3,N2.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,4,3,N2.data(),comp(g,t).data(),N2.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0/total(g,N2,lp,lp+1).m0,exact(95.0+180.0,45.0+140.0),1.0e-4),"40 m cells: the mean over the points in the cell");
     std::vector<double> xs, ys;                 // 4 m cells
     for(int i=0; i<=80; ++i) xs.push_back(150.0+4.0*i);
@@ -165,7 +165,7 @@ int main()
     for(int i=0; i<80; i+=7)
     for(int j=0; j<60; j+=7)
     {
-    t.merge(g,i,j,N2.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,i,j,N2.data(),comp(g,t).data(),N2.data(),0.0,out);
     e = std::max(e,std::fabs(total(g,out,lp,lp+1).m0/total(g,N2,lp,lp+1).m0/exact(xs[i]+2.0,ys[j]+2.0)-1.0));
     }
     check(e<1.0e-4,"4 m cells: bilinear at the centre");
@@ -192,7 +192,7 @@ int main()
         if(!in)
         continue;
     ++nin;
-    t.merge(g,i,j,N2.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,i,j,N2.data(),comp(g,t).data(),N2.data(),0.0,out);
     e = std::max(e,std::fabs(total(g,out,lp,lp+1).m0/total(g,N2,lp,lp+1).m0/(0.2+0.01*u+0.02*v)-1.0));
     }
     check(nin>50 && e<1.0e-4,"the cells in the box and their values ("+std::to_string(nin)+" cells)");
@@ -203,7 +203,7 @@ int main()
     t.map(xf,yf,all,none,err);
     t.incident(g,E);
     check(!t.covers(6,7),"weight 0: the cell stays with SEASTATE");
-    t.merge(g,15,7,N.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,15,7,N.data(),comp(g,t).data(),N.data(),0.0,out);
     check(close(total(g,out).m0,t.mt-0.5*0.75*t.mk,1.0e-5),"weight 0.5: half of the change");
     write(s,one,[](int,int,int,int){return 4.0f;},along);
     t.open(name,err);
@@ -211,9 +211,9 @@ int main()
     t.incident(g,E);
     check(!t.covers(10,7) && t.covers(11,7),"a dry cell takes no part");
     const double hs = 4.0*std::sqrt(t.mt);
-    t.merge(g,11,7,N.data(),comp(g,t).data(),1.2*hs,out);
+    t.merge(g,11,7,N.data(),comp(g,t).data(),N.data(),1.2*hs,out);
     check(close(4.0*std::sqrt(total(g,out).m0),1.2*hs,1.0e-5),"Hs limited by breaking");
-    t.merge(g,11,7,N.data(),comp(g,t).data(),0.0,out);
+    t.merge(g,11,7,N.data(),comp(g,t).data(),N.data(),0.0,out);
     check(4.0*std::sqrt(total(g,out).m0)>1.5*hs,"no limit without breaking");
 
     std::cout<<"the cells around the box"<<std::endl;
@@ -238,11 +238,11 @@ int main()
     t.map(xf,yf,all,none,err);
     spectrum(g,0.08,0.0,400.0,E2,N2);
     t.incident(g,E2);
-    t.merge(g,10,7,N2.data(),comp(g,t,2.0).data(),0.0,out);
+    t.merge(g,10,7,N2.data(),comp(g,t,2.0).data(),N2.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0,0.25*1.05/2.05*total(g,N2,lp,lp+1).m0,1.0e-4),"half of the companion energy left in SEASTATE: half of K (with 5 % of the incident energy in the ratio)");
-    t.merge(g,10,7,N2.data(),comp(g,t,0.5).data(),0.0,out);
+    t.merge(g,10,7,N2.data(),comp(g,t,0.5).data(),N2.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0,0.75*total(g,N2,lp,lp+1).m0,1.0e-4),"twice the companion energy: K and the rest");
-    t.merge(g,10,7,N2.data(),comp(g,t,0.0).data(),0.0,out);
+    t.merge(g,10,7,N2.data(),comp(g,t,0.0).data(),N2.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0,1.25*total(g,N2,lp,lp+1).m0,1.0e-4),"no companion energy in the cell: K is added");
     check(t.inside(300.0,200.0) && !t.inside(99.0,200.0) && !t.inside(300.0,351.0),"the cells inside the box");
 
@@ -253,7 +253,7 @@ int main()
     std::vector<float> Nl(g.nbin);
     for(int b=0; b<g.nbin; ++b)
     Nl[b] = 0.3f*Gl[b];
-    const double full = [&]{t.merge(g,10,7,Gl.data(),Gl.data(),0.0,out); return total(g,out,lp,lp+1).m0;}();
+    const double full = [&]{t.merge(g,10,7,Gl.data(),Gl.data(),Gl.data(),0.0,out); return total(g,out,lp,lp+1).m0;}();
     const int ni = int(xf.size())-1, nj = int(yf.size())-1, jh = nj/2;
     double ya = 1.0e30, ye = -1.0e30, xa = 1.0e30, xe = -1.0e30;
     for(int i=0; i<ni; ++i)
@@ -264,7 +264,7 @@ int main()
     }
     int jd = nj-1;
     while(jd>jh && !t.covers(10,jd)) --jd;
-    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    t.merge(g,10,jd,Z.data(),Z.data(),Z.data(),0.0,out);
     const double dark = total(g,out,lp,lp+1).m0;
         auto run = [&](double r)
         {
@@ -278,14 +278,14 @@ int main()
         t.loss_finish(g);
         };
     run(1.0);
-    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    t.merge(g,10,jd,Z.data(),Z.data(),Z.data(),0.0,out);
     check(close(total(g,out,lp,lp+1).m0,dark,1.0e-6),"no loss: K alone in the shadow");
     run(0.3);
-    t.merge(g,10,jd,Z.data(),Z.data(),0.0,out);
+    t.merge(g,10,jd,Z.data(),Z.data(),Z.data(),0.0,out);
     const double q = total(g,out,lp,lp+1).m0/dark;
     std::cout<<"        "<<q<<" of the energy left in the shadow, 0.3 in the lit half"<<std::endl;
     check(q>0.3 && q<0.4,"0.3 left in the lit half: 0.3 to 0.4 in the shadow");
-    t.merge(g,10,2,Nl.data(),Gl.data(),0.0,out);
+    t.merge(g,10,2,Nl.data(),Gl.data(),Nl.data(),0.0,out);
     check(!t.covers(10,2) || close(total(g,out,lp,lp+1).m0,0.3*full,0.02),"0.3 in the lit half");
     }
 
@@ -298,18 +298,95 @@ int main()
     c.compact_sector(-60.0*pi/180.0,60.0*pi/180.0);
     spectrum(c,0.08,0.0,40.0,E,N);
     t.incident(c,E);
-    t.merge(c,10,7,N.data(),comp(c,t).data(),0.0,out);
+    t.merge(c,10,7,N.data(),comp(c,t).data(),N.data(),0.0,out);
     check(c.ndir<120 && close(total(c,out).m0,t.mt-0.75*t.mk,1.0e-5),"compact sector (A 717)");
     seastate_grid f(36,0.04,0.4,72);
     f.sector(-20.0*pi/180.0,20.0*pi/180.0,3);
     spectrum(f,0.08,0.0,40.0,E,N);
     t.incident(f,E);
-    t.merge(f,10,7,N.data(),comp(f,t).data(),0.0,out);
+    t.merge(f,10,7,N.data(),comp(f,t).data(),N.data(),0.0,out);
     check(!f.uniform && close(total(f,out).m0,t.mt-0.75*t.mk,1.0e-5),"fine sector (A 715)");
     std::fill(E.begin(),E.end(),0.0);
     t.incident(f,E);
-    t.merge(f,10,7,N.data(),comp(f,t).data(),0.0,out);
+    t.merge(f,10,7,N.data(),comp(f,t).data(),N.data(),0.0,out);
     check(out==N,"no incident energy: no change");
+
+    std::cout<<"version 2: energy flux, water levels"<<std::endl;
+    {
+    // |K|^2 = 1.5, the flux 0.8 of one wave towards 20 deg; the second level 2.5, 0.4 towards 20 deg; depth 10 and 14 m
+    auto write2 = [&](double z, float k2, double r, float d, bool land)
+    {
+        std::FILE *o = std::fopen(name,"wb");
+        const int32_t h[6] = {2,s.nx,s.ny,s.nf,s.nd,1};
+        const double v[12] = {s.x0,s.y0,s.dx,s.dy,s.alpha,s.f0,s.df,s.th0,s.dth,10.0+z,z,3.0+z}, q[2] = {s.x0,s.y0};
+        std::fwrite("R3KT",1,4,o);
+        std::fwrite(h,4,6,o);
+        std::fwrite(v,8,12,o);
+        std::fwrite(q,8,2,o);
+        const size_t nc = size_t(s.nf)*s.nd;
+        for(int a=0; a<s.nx; ++a)
+        for(int b=0; b<s.ny; ++b)
+        {
+        std::vector<float> w = {land && b>=20 ? 0.0f : 1.0f,d};
+        w.insert(w.end(),nc,k2);
+        w.insert(w.end(),nc,float(r*std::cos(20.0*pi/180.0)));
+        w.insert(w.end(),nc,float(r*std::sin(20.0*pi/180.0)));
+        std::fwrite(w.data(),4,w.size(),o);
+        }
+        std::fclose(o);
+    };
+    // energy and flux vector over all directions
+    auto flux = [&](const std::vector<float> &M, double &m0, double &fx, double &fy)
+    {
+        m0 = fx = fy = 0.0;
+        for(int l=0; l<g.nsig; ++l)
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const double e = g.sig[l]*double(M[g.bin(l,m)])*g.dth[m]*g.dsig[l];
+        m0 += e; fx += e*g.costh[m]; fy += e*g.sinth[m];
+        }
+    };
+    std::vector<double> Ein;
+    std::vector<float> M;
+    spectrum(g,0.08,0.0,40.0,Ein,N);
+    double m0, fx, fy;
+
+    seastate_transfer A, B, C;
+    write2(0.0,1.5f,0.8,10.0f,true);
+    check(A.open(name,err) && A.ver==2 && A.zlev==0.0 && A.hsmax==3.0 && A.map(xf,yf,all,none,err),"version 2 is read "+err);
+    A.incident(g,Ein);
+    check(std::fabs(A.depth(10,7)-10.0)<1.0e-4 && A.depth(0,0)<0.0,"the depth of the FNPF run");
+    A.waves(g,10,7,M);
+    flux(M,m0,fx,fy);
+    check(close(m0,1.5*A.mk,1.0e-4) && close(std::hypot(fx,fy),0.8*m0,2.0e-3) && close(std::atan2(fy,fx),20.0*pi/180.0,1.0e-2),
+          "energy and energy flux of a partly standing wave");
+
+    write2(4.0,2.5f,0.4,14.0f,false);
+    check(B.open(name,err) && B.map(xf,yf,all,none,err) && A.same(B),"a second level "+err);
+    C.open(name,err);
+    C.blend(A,B,0.25);
+    C.incident(g,Ein);
+    C.waves(g,10,7,M);
+    flux(M,m0,fx,fy);
+    check(C.zlev==1.0 && C.h0==11.0 && close(C.depth(10,7),11.0,1.0e-5) && close(m0,1.75*C.mk,1.0e-4)
+          && close(std::hypot(fx,fy),(0.75*1.5*0.8+0.25*2.5*0.4)*C.mk,2.0e-3),"between the levels: energy and flux linear");
+    check(!A.covers(10,12) && C.covers(10,12) && !C.whole(10,12) && C.whole(10,7),"dry at the lower level: the upper one with its share");
+    C.waves(g,10,12,M);
+    flux(M,m0,fx,fy);
+    check(close(m0,2.5*C.mk,1.0e-4),"... with its own K");
+    C.blend(A,B,0.0);
+    C.incident(g,Ein);
+    A.waves(g,10,7,M);
+    std::vector<float> M2;
+    C.waves(g,10,7,M2);
+    check(M==M2,"at a level: the file of that level");
+    setup s2 = s;
+    s2.df = 0.011;
+    write(s2,one,[](int,int,int,int){return 1.0f;},along);
+    seastate_transfer F;
+    F.open(name,err);
+    check(!A.same(F),"other bands are not the same grid");
+    }
 
     std::cout<<"broken files"<<std::endl;
     seastate_transfer bad;

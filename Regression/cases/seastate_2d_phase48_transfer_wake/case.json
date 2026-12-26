@@ -1,0 +1,21 @@
+{
+ "description": "REEF3D::SEASTATE diffraction from an FNPF transfer function (A 718 3), a small box: the breakwater of seastate_2d_phase46_transfer with a file of version 2 (energy flux, depth, water level) that covers 660 x 660 m around the tip only; the corrected waves of the box are carried on through the rest of the domain by a second solution with the cells of the box held (seastate_f::wake); handover and nesting output of these spectra. Validation in Dropbox SEASTATE/validation/93_fnpf_transfer_hardening.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat",
+  "seastate-spcout.dat",
+  "seastate-transfer.r3k"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_f::wake",
+  "seastate_implicit::hold, second_config",
+  "seastate_transfer file version 2, split into two waves"
+ ]
+}
