@@ -67,10 +67,13 @@ private:
     void set_level(lexer*, fdm_nhf*, slice&, double, double);
     double normal_width(lexer*, slice&);
     void ring(lexer*);
+    void cut_water(lexer*, fdm_nhf*, ghostcell*, slice&, double);
+    double surface_open(lexer*, fdm_nhf*, slice&);
     double gsum(ghostcell*, double);
     int gsum_i(ghostcell*, int);
 
     slice4 Hb,Hbold,etaext,ratio,phitop;
+    slice4 dwater;                  // X 15 11: change of the water of a footprint column by its new level [m3], see cut_water
     vector<int> fi,fj;              // interior columns with Hb > 0 on this rank
     vector<int> ri,rj;              // free columns around the footprint (volume of the transition columns)
     double aring;                   // their area on this rank
