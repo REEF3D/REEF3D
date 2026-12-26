@@ -40,6 +40,10 @@ Architect: Hans Bihs
 //  the drag of what they hold.
 //  The feet follow the slope of the ground, the pelvis sinks towards the landing, steep ground is walked slower.  A foot that
 //  touches the ground on its way goes on, higher; a balance lost backward is caught by a step back.
+//  On a slope the whole of it goes along the ground: the balance, the height of the hips, the way of the foot; so the measured walk
+//  (human_gait) holds on level ground, uphill and down, and in shallow water; it fades out at the knees.
+//  The trunk and the head are turned and inclined against the way, not against the pelvis: the shoulders turn a little against the
+//  hips, the eyes stay level, the arms swing against the legs, as measured on people.
 //  Running: human_run.cpp.
 //  Bracing against the water: one foot ahead of the other.
 //  Falling: the arms fly out, then the hands go to the ground on the side of the fall, the legs give way.  Getting up: the legs under the body, then straight; hands and knees on the ground are
@@ -93,31 +97,33 @@ public:
     //  steps, clear: clearance of the foot [m]; kxi gain on xi [1/s]; dymin least distance of the feet at the side [m]; fwd least
     //  forward step; tlo, thi limits of the time to go; kt, dt trunk upright; ks swing leg; kz, dz height; tz moment about the
     //  vertical [m]; sw, hip: shares of the swing leg and of the hips; tfoot time of the foot target [s]; acc inertia of the swing
-    //  leg; rate of turning [rad/s], lead: the heading ahead of the pelvis [rad]; wy counter-rotation of the trunk; amax [m/s2];
+    //  leg; rate of turning [rad/s], lead: the heading ahead of the pelvis [rad]; amax [m/s2];
     //  out, tout: xi on the outer side of the stance foot; alat sideways acceleration in a turn [m/s2]; Lmax longest step (leg
     //  lengths); tsense time of the senses [s]; ext: the standing leg against its length; toe, heel: pitch of the foot in the
-    //  swing and at the landing [rad]; rise: of the heel in the late stance (heights); arm: swing; push, give: calf and knee of
+    //  swing and at the landing [rad]; rise: of the heel in the late stance (heights); push, give: calf and knee of
     //  the foot behind; roll: its centre of pressure towards the toes (half soles).
     // Found by an evolution strategy (CMA-ES): the natural gait for the joint angles, cadence, double support and ground force of
     // normal walking and few falls on random walks (turns, slopes, water, pushes), the careful one for few falls in water; the
     // recovery (Soff, Slat, Vfy, Msy, cross, out, tout, hip, Lmax) for few falls after pushes from all sides while walking
     struct gait {double T0 = 0.475, width = 0.1954, clear = 0.047, kxi = 0.6091, ds = 0.2, dymin = 0.02, fwd = 0.1032,
             tlo = 0.9035, thi = 1, kt = 1418, dt = 152.5, ks = 1715, kz = 9656, dz = 224.3, tz = 0.002, sw = 1.006,
-            hip = 13.28, tfoot = 0.0186, acc = 1.255, Trec = 0.7104, rate = 0.6098, lead = 0.1474, wy = 1.654,
+            hip = 13.28, tfoot = 0.0186, acc = 1.255, Trec = 0.7104, rate = 0.6098, lead = 0.1474,
             amax = 0.8777, out = 0.0683, tout = 0.174, alat = 1.096, Lmax = 1.11, tsense = 0.12, texp = 0.1179,
-            ext = 0.9973, toe = 0.36, heel = 0.4692, rise = 0.01, arm = 0.8, push = 2, give = 1.969, roll = 0.7206;} N;
+            ext = 0.9973, toe = 0.36, heel = 0.4692, rise = 0.01, push = 2, give = 1.969, roll = 0.7206;} N;
     // the careful one, of short steps: where the water takes the weight or pushes
-    gait W = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 22.07, 0.03118, 0.6827,
-              0.7869, 0.7258, 0.2051, 2.034, 0.5715, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.8001, 0.05001, 0, 0};
+    gait W = {0.3802, 0.2468, 0.1118, 0.9353, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 414.5, 123.2, 1162, 4821, 574.5, 0.007546, 0.5365, 29.01, 0.02565, 0.7799, 0.7869, 0.7258, 0.2051, 0.617, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.05001, 0, 0};
+    // and the one of who wants to stand: the steps that save the balance in a current
+    gait S = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 22.07, 0.03118, 0.6827,
+              0.7869, 0.7258, 0.2051, 0.5715, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.05001, 0, 0};
     // the measured walk (human_gait)
-    gait P = {0.475, 0.126, 0.047, 1.807, 0.2, 0.02, 0.1032, 0.986, 0.8286, 979.1, 261.7, 1612, 9656, 224.3, 0.002, 0.8337, 22.71, 0.02054, 1.247, 0.7104, 0.6098, 0.1474, 1.654, 0.5951, 0.1429, 0.08383, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 0.8, 2, 1.969, 0.7206};
+    gait P = {0.475, 0.1066, 0.047, 1.112, 0.2, 0.02, 0.1032, 0.992, 0.7288, 753.7, 277.2, 1388, 9656, 224.3, 0.002, 0.8569, 21.08, 0.01972, 1.176, 0.7104, 0.6098, 0.1474, 0.5457, 0.3434, 0.113, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 2, 1.969, 0.7206};
     gait G;                                         // the one walked now, between them
     double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
     double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
-    double Stu = 2.2, Std = 3.2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
+    double Stu = 2.2, Std = 2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
     double Skr = 0.6;                               // the pelvis sinks for a step that saves the balance
     double stag = 0.10, Kbr = 0.01;                 // bracing: a foot ahead [heights], the knees bent [legs]
     double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)
@@ -163,13 +169,33 @@ public:
     //  standing leg is in its cycle, by the place of the hip
     //  Nhh, Nzd, Naz: the height of the hip as measured, lower [legs], its acceleration known in advance; Nkz, Ndz: its control;
     //  Nka, Nkk: stiffness of ankle and knee of the legs that carry [Nm], Nbe, Nbk: of the leg behind, more; Nsk: of the pelvis
-    //  that sinks towards the landing; Nyw, Nli: turning and tilting of the pelvis; Nsh, Nel: swing of shoulder and elbow [rad]
+    //  that sinks towards the landing; Nyw, Nli: turning and tilting of the pelvis
     //  Nsw: the way of the swinging foot as measured; Nge, Nzm, Ncl, Nld: its timing, its height, the clearance and the landing
     //  [m]; Nto: the toes outwards [rad]
     //  Nbr: slowing down [m/s2]; in a turn: Nts, Ntm the speed kept, Nro [rad/s] and Nal [m/s2] the rate, Nle [rad] the heading
     //  ahead of the pelvis, Nzt [m] and Nza [rad] the moment about the vertical (as tz and Tza)
-    double Ncf = 0.549, Ntt = 0.9689, Nds = 1.103, Npc = 0.07636, Npe = 0.9379, Nzd = -0.004472, Naz = 1.091, Nsk = 0.7772, Nyw = 0.3984, Nli = -0.3898, Nka = 668.6, Nkk = 228.3, Nbe = 1.15,
-           Nsh = 0.24, Nel = 0.16, Ncl = 0.007742, Nv0 = 0.35, Nv1 = 0.35, Nsw = 1.0, Nhh = 1.0, Nso = 0.45, Nto = 0.12, Nge = 0.9642, Nzm = -0.003181, Nbk = 1.071, Nph = 0.922, Nt0 = -0.02243, Nt1 = 0.06417, Nld = 0.008765, Nct = 1.0, Nkz = 5613, Ndz = 598.5, Nbr = 0.6058, Nts = 0.4805, Ntm = 0.4939, Nro = 1.81, Nal = 1.58, Nle = 0.2755, Nzt = 0.02817, Nza = 0.09121, Nsd = 2.0, Nw0 = 0.03, Nw1 = 0.09, Ng0 = 0.05, Ng1 = 0.09;
+    //  where it holds: Nw0, Nw1: up to this depth of the water, over this band [heights]; Ng0, Ng1: up to this slope, over this band,
+    //  uphill counting by Nsu, across by Nsc; Nd0 (downhill), Nd1: from these slopes on the careful gait
+    //  Ngk: the balance and the height of the hips along the slope; Nzk: the hips higher [legs per slope], Ncs: the foot higher [m per
+    //  slope]; Nrs: uphill the leg stretches as the way of the hips asks
+    //  Nfm: the turning held by the friction under the sole, at most this times the load [m]; Nyd [Nms/rad]; in water a wanted turn goes
+    //  on at Nyt, on the spot (below Nyv [m/s]) at Nys [rad/s]
+    double Ncf = 0.4718, Ntt = 0.9907, Nds = 1.064, Npc = 0.07135, Npe = 0.8561, Nzd = -0.005148, Naz = 1.089, Nsk = 0.889, Nyw = 0.2193,
+           Nli = -0.4001, Nka = 516.5, Nkk = 277.8, Nbe = 0.9253, Ncl = 0.006769, Nv0 = 0.42, Nv1 = 0.3, Nsw = 1.0, Nhh = 1.0, Nso = 0.6224,
+           Nsd = 2.174, Nto = 0.12, Nge = 0.9561, Nzm = 0.0002705, Nbk = 1.165, Nph = 0.9824, Nt0 = -0.002233, Nt1 = 0.0717, Nld = 0.01166,
+           Nct = 1.0, Nkz = 6563, Ndz = 970.7, Nbr = 0.5885, Nts = 0.4787, Ntm = 0.4295, Nro = 1.5, Nal = 1.3, Nle = 0.3581, Nzt = 0.03369,
+           Nza = 0.08462;
+    double Nw0 = 0.12, Nw1 = 0.08, Ng0 = 0.22, Ng1 = 0.08123, Nd0 = 0.28, Nd1 = 0.24, Nsu = 0.65, Nsc = 1.3, Ngk = 1.0, Nzk = -0.00216,
+           Ncs = 0.1095, Nrs = 1.241, Nfm = 0.01362, Nyd = 14.2, Nyt = 0.9, Nys = 2.0, Nyv = 0.6;
+    // the trunk and the arms of a person who walks, on any ground and in water (the mean course over the steps of 46 walks of the motion
+    // capture database of Carnegie Mellon University):
+    //  Uy: the shoulders turn against the hips (1: as measured); Ul: the trunk forward [degrees], Ug: more uphill [rad per slope]
+    //  Uwy, Uwd: they go with the hips when the body turns off its way, at most Uyl [rad]; in water, where the way is steep or the water
+    //  pushes (Uyc), and for a while after the balance was off (Uyo): up to Uyw; Nwk: stiffness of the waist [Nm/rad]
+    //  Uar, Uel: swing of shoulder and elbow against the leg; in water Uaw; Uwa: the arms out at the sides in water [rad]
+    //  Uw0, Uw1 (Uyw, Uaw), Ua0, Ua1 (Uwa): from this depth on, over this band [heights]; Ua2: and where the gait is so much more careful
+    double Uy = 1.0, Ul = 1.209, Ug = 0.3694, Uwy = 2.424, Uwd = 0.01424, Uyl = 1.0, Uyw = 1.195, Uyo = 2.0, Uyc = 1.0, Nwk = 375.8, Uar = 0.2177,
+           Uaw = 0.3891, Uel = 0.2, Uwa = 0.5275, Uw0 = 0.02046, Uw1 = 0.14, Ua0 = 0.16, Ua1 = 0.2, Ua2 = 0.1;
 
 private:
     human_body *b = nullptr;
@@ -192,6 +218,7 @@ private:
     void support(double part, double zp, double pitch);
     void stroke(double h);
     void lifted(double h);
+    double steepness(const vec &normal) const;
     double waterdepth() const;                      // at the hips
     void play(const script&, double t, bool cyclic, double h, double sr, double sl, const double *add = nullptr);
     void pose(int k, double q, double kp, double h, double rate);
@@ -224,6 +251,7 @@ private:
     double nat_ = 0.0, natv_ = 0.0;                 // its share; the part that depends on the speed
     double level_ = 1.0;                            // on level ground, in shallow water at most
     double offn_ = 0.0;                             // pushed: without it for a while
+    double gk_ = 0.0;                               // the slope of the ground along the way
     double yw_ = 0.0, phs_ = 0.0;                   // the turn of the pelvis; where in the cycle the standing leg is
     double own_[3] = {1.0,1.0,0.0};                 // the person's own way: swing of the arms, of the elbows, the toes outwards [rad]
     double cf_ = 0.0;                               // how careful the person walks now

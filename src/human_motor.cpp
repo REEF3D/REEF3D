@@ -68,6 +68,14 @@ void human_motor::set_mode(int m)
     step_ = false;
 }
 
+// how hard the ground is to walk on for its slope: across the way more than along it, straight uphill least
+double human_motor::steepness(const vec &n) const
+{
+    const vec2 f(std::cos(head_),std::sin(head_)), g = -n.head<2>()/n(2);
+    const double a = g.dot(f), c = g(1)*f(0)-g(0)*f(1);
+    return std::hypot(a>0.0 ? Nsu*a : a,Nsc*c);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // what the person feels, through the time of the senses
 // ---------------------------------------------------------------------------------------------------------------
@@ -262,14 +270,52 @@ void human_motor::swing(double h, int side, const vec *x, const double *pitch, d
 void human_motor::upper(double h)
 {
     const double s = b->M/75.0;
-    pose(HB::WAIST_P,0.03,1000.0*s,h,3.0);
-    pose(HB::WAIST_R,0.0,1000.0*s,h,3.0);
-    // the shoulders keep to the heading, against the turning of the pelvis with the legs
-    const double yw = mode_==WALK ? wrap(std::atan2(b->seg[HB::PELVIS].R(1,0),b->seg[HB::PELVIS].R(0,0))-head_) : 0.0;
-    pose(HB::WAIST_Y,clamp(G.wy*yw,-0.6,0.6),400.0*s,h,6.0);
-    pose(HB::NECK_P,0.0,80.0*s,h,3.0);
-    pose(HB::NECK_R,0.0,80.0*s,h,3.0);
-    pose(HB::NECK_Y,0.0,40.0*s,h,3.0);
+    const bool go = mode_==WALK && step_;
+    // where the right leg is in its cycle (0: it lands), the speed over the root of g times the leg against that of a usual walk
+    const double pr = 0.5*clamp(ts_/std::max(0.1,T_),0.0,1.0) + (stance_==0 ? 0.0 : 0.5);
+    const double am = go ? std::pow(clamp(std::max(vavg_,0.0)/std::sqrt(b->g*b->leg)/0.43,0.1,1.4),1.5) : 0.0;
+
+    // the trunk over the pelvis, the head over the trunk: turned and inclined against the way, not against the pelvis, so that the turning
+    // of the hips does not go up to the shoulders and the eyes stay level; the angles measured on people who walk
+    auto follow = [&](int j, const mat &below, const mat &R, double kp, double kr, double ky, double rate)
+    {
+        const mat E = below.transpose()*R;
+        pose(j,std::atan2(E(0,2),E(2,2)),kp*s,h,rate);
+        pose(j+1,std::asin(clamp(E(1,2),-1.0,1.0)),kr*s,h,rate);
+        pose(j+2,std::atan2(E(1,0),E(1,1)),ky*s,h,rate);
+    };
+    auto turned = [&](double yaw, double fwd, double left)
+    {
+        return mat((Eigen::AngleAxisd(yaw,vec::UnitZ())*Eigen::AngleAxisd(fwd,vec::UnitY())*Eigen::AngleAxisd(-left,vec::UnitX())).toRotationMatrix());
+    };
+    const mat &Rp = b->seg[HB::PELVIS].R, &Rt = b->seg[HB::THORAX].R;
+    const double dg = pi/180.0, c1 = std::cos(2.0*pi*pr), s1 = std::sin(2.0*pi*pr);
+    const double hp = std::atan2(Rp(1,0),Rp(0,0)), hd = hp+clamp(wrap(head_-hp),-0.5,0.5);
+    // (from where the water reaches the hands on: they are held above it, the elbows bent)
+    const double wet = smooth((waterdepth()/b->H-Uw0)/Uw1);
+    // (and out at the sides where it pushes or carries, or is deep: a wider body is turned and tilted less)
+    const double wide = std::max(smooth((waterdepth()/b->H-Ua0)/Ua1),smooth(waterdepth()/(0.08*b->H))*smooth((cf_-careful-Ua2)/0.3));
+    if(mode_==WALK)
+    {
+        const double a = std::min(1.2,am);
+        // (and a little with the pelvis when the body turns off its way: the trunk takes up what the foot cannot hold)
+        const double ul = Uyl+(Uyw-Uyl)*std::max(std::max(wet,Uyo*std::min(1.0,offn_)),Uyc*smooth((cf_-careful-0.1)/0.3));
+        const double st = clamp(Uwy*(hp-hd-yw_)+Uwd*b->seg[HB::PELVIS].w(2),-ul,ul);
+        // (inclined with the pelvis)
+        const mat Rh = turned(hd,0.0,0.0), Rl = Rh.transpose()*Rp;
+        const double pp = std::atan2(Rl(0,2),Rl(2,2)), pl = std::asin(clamp(Rl(1,2),-1.0,1.0));
+        follow(HB::WAIST_P,Rp,turned(hp+clamp(hd-hp+a*Uy*dg*(-2.6*c1+1.2*s1)+st,-0.7,0.7),pp+(Ul+0.8*a*(c1*c1-s1*s1))*dg+Ug*gk_,pl+a*dg*(-1.5*c1-0.1*s1)),1000.0,1000.0,Nwk,6.0);
+        follow(HB::NECK_P,Rt,turned(hd,0.03,0.0),80.0,80.0,40.0,6.0);
+    }
+    else
+    {
+        pose(HB::WAIST_P,0.03,1000.0*s,h,3.0);
+        pose(HB::WAIST_R,0.0,1000.0*s,h,3.0);
+        pose(HB::WAIST_Y,0.0,400.0*s,h,6.0);
+        pose(HB::NECK_P,0.0,80.0*s,h,3.0);
+        pose(HB::NECK_R,0.0,80.0*s,h,3.0);
+        pose(HB::NECK_Y,0.0,40.0*s,h,3.0);
+    }
 
     // the arms swing against the legs; in deep water they are out at the sides, at the surface
     double depth = 0.0;
@@ -277,31 +323,20 @@ void human_motor::upper(double h)
     if(E.seg==HB::PELVIS && E.w.wet) depth = std::max(depth,E.w.zs-b->pos(2));
     const double up = clamp(depth/(0.12*b->H),0.0,1.0);
     // arms out when the balance goes (in a step: when it is off its course)
-    // (in water a little on every step, as people wade)
-    const double wet = smooth(waterdepth()/(0.08*b->H)), little = clamp((0.03-margin)/0.10,0.0,1.0);
-    const double need = (step_ ? off_ : little)*(1.0-wet);
+    const double little = clamp((0.03-margin)/0.10,0.0,1.0), need = (step_ ? off_ : little)*(1.0-wet);
     const vec2 dm = xi-0.5*(b->sole(0)+b->sole(1)).head<2>();
     const double lt = clamp((dm(1)*std::cos(head_)-dm(0)*std::sin(head_))/(0.10*b->H),-1.0,1.0);
-    const double hr = b->q(HB::HIP_R_P), hl = b->q(HB::HIP_L_P);
-    const double sw = (mode_==WALK) ? 0.7*(1.0-up) : 0.0;
     for(int side=0; side<2; ++side)
     {
-        const double other = side==0 ? hl-hr : hr-hl;
-        const double q = G.arm*sw*other;
+        // against the leg of the same side, the elbow after the shoulder; more with the speed
+        const double hr = b->q(HB::HIP_R_P), hl = b->q(HB::HIP_L_P), df = go ? own_[0]*clamp(side==0 ? hl-hr : hr-hl,-1.0,1.0) : 0.0;
+        const double sw = (Uar+(Uaw-Uar)*wet)*df, ew = Uel*df, sb = 0.05*df;
         // (the arm on the side where it goes to lower and ahead, the other one up)
-        const double own = clamp(side==0 ? -lt : lt,-1.0,1.0);
-        const double sp = q+0.35*up+need*(1.0-up)*(0.45-0.15*own);
-        const double sr = 0.12+0.9*up+(1.0-up)*(need*(0.45-0.40*own)+0.6*little*wet);
-        const double el = (1.0-wet)*clamp(0.30+0.45*q,0.12,0.7)+0.35*wet+0.5*up+0.45*need*(1.0-up);
-        double spn = sp, eln = el;
-        if(nat_>0.0 && step_ && mode_==WALK)
-        {
-            // against the leg of the same side, the elbow after the shoulder; more with the speed
-            const double ph = 0.5*clamp(ts_/std::max(0.1,T_),0.0,1.0) + (side==stance_ ? 0.0 : 0.5), am = clamp(gt.vh/0.43,0.3,1.5), k = nat_*(1.0-need)*(1.0-up);
-            spn += k*(-0.09*am-Nsh*own_[0]*am*std::cos(2.0*pi*(ph-0.02))-sp);
-            eln += k*(0.34+0.12*am*own_[1]-Nel*own_[0]*am*std::cos(2.0*pi*(ph-0.08))-el);
-        }
-        arm(side,spn,sr,-0.20*(1.0-up)*(1.0-wet),eln,60.0*s,h,6.0);
+        const double own = clamp(side==0 ? -lt : lt,-1.0,1.0), dry = (1.0-up)*(1.0-need);
+        const double sp = dry*(-0.10+sw+0.20*wet)+0.35*up+need*(1.0-up)*(0.45-0.15*own);
+        const double sr = 0.09+dry*(sb+Uwa*wide)+0.9*up+(1.0-up)*need*(0.45-0.40*own);
+        const double el = dry*((0.34+0.12*am)*own_[1]+ew)+0.80*up+0.75*need*(1.0-up);
+        arm(side,sp,sr,-0.20*(1.0-up),el,60.0*s,h,6.0);
     }
 }
 
@@ -329,7 +364,19 @@ void human_motor::balance(double h)
     const vec s0 = b->sole(0), s1 = b->sole(1);
     const vec sf = stance_==0 ? s0 : s1;
     const double zs = step_ ? sf(2) : 0.5*(s0(2)+s1(2));
-    const double z = std::max(0.4*b->leg,C(2)-zs);
+    // on a slope the body goes along the ground: its height over the plane through the foot that carries, and its way upwards
+    const vec2 fh(std::cos(head_),std::sin(head_));
+    const double lk = 0.35*b->leg;
+    double gk = 0.0;
+    if(mode_==WALK)
+    {
+        // (a kerb or a wall ahead or behind is no slope)
+        const double z0 = zg(c(0),c(1)), da = zg(c(0)+lk*fh(0),c(1)+lk*fh(1))-z0, db = z0-zg(c(0)-lk*fh(0),c(1)-lk*fh(1)), dm = 0.42*lk;
+        const bool a = std::fabs(da)<dm, e = std::fabs(db)<dm;
+        gk = Ngk*(a && e ? 0.5*(da+db) : a ? da : e ? db : 0.0)/lk;
+    }
+    gk_ = gk;
+    const double z = std::max(0.4*b->leg,C(2)-zs-(step_ ? gk*(c-sf.head<2>()).dot(fh) : 0.0));
     const double w = std::sqrt(N/(m*z));
 
     const vec2 e(Fwf(0)/N,Fwf(1)/N);
@@ -344,7 +391,7 @@ void human_motor::balance(double h)
     // (undisturbed, on level ground, in no more than shallow water)
     if(this->vwant.norm()>R.vrun*std::sqrt(b->leg/0.9275)) offn_ = 1.0;     // (in a hurry: about to run)
     const vec gc = ground(c(0),c(1)).col(2);
-    const double ql = (1.0-smooth((waterdepth()/b->H-Nw0)/Nw1))*(1.0-smooth((gc.head<2>().norm()/gc(2)-Ng0)/Ng1));
+    const double ql = (1.0-smooth((waterdepth()/b->H-Nw0)/Nw1))*(1.0-smooth((steepness(gc)-Ng0)/Ng1));
     level_ += h/((ql<level_ ? 0.05 : 1.0)+h)*(ql-level_);
     const double calm = clamp(1.0-(cf_-careful)/Ncf,0.0,1.0)*(1.0-std::min(1.0,offn_))*level_;
     const double rt = std::min(G.rate+calm*(Nro-G.rate),(G.alat+calm*(Nal-G.alat))/std::max(0.1,vcmd_.norm()))*h;
@@ -619,8 +666,10 @@ void human_motor::balance(double h)
                 const double u = (S*p1+f.x-S*gt.off-f0.x)/std::max(0.1,S*(1.0-gt.off)+f1.x-f0.x);
                 vec x = from_ + u*(to_-from_);
                 x.head<2>() += fy*((to_-from_).head<2>().dot(fy)*(smooth(r)-u)) + al;
-                x(2) = zf + smooth(std::min(1.0,1.3*r))*(zt-zf) + gt.height(p1)+f.z - Nzm*b->H/1.75*std::pow(std::sin(pi*r),2) + q*(from_(2)-zf-gt.height(gt.off)-f0.z)
-                     + (0.6*std::max(0.0,zt-from_(2)) + (Trp*trip_+Ncl)*b->H/1.75)*std::sin(pi*r)
+                // (the ground under it: the slope, and a step up or down on top of it early on the way)
+                const double up = zt-zf, pl = clamp(gk*(to_-from_).head<2>().dot(fx),std::min(0.0,up),std::max(0.0,up));
+                x(2) = zf + u*pl + smooth(std::min(1.0,1.3*r))*(up-pl) + gt.height(p1)+f.z - Nzm*b->H/1.75*std::pow(std::sin(pi*r),2) + q*(from_(2)-zf-gt.height(gt.off)-f0.z)
+                     + (0.6*std::max(0.0,zt-from_(2)-pl)*smooth(std::fabs(up-pl)/0.03) + (Trp*trip_+Ncl+Ncs*std::fabs(gk))*b->H/1.75)*std::sin(pi*r)
                      - (gt.height(1.0)+f1.low+Nld*b->H/1.75)*smooth((r-0.4)/0.6);
                 const double pp = f.pitch + q*(pitch0_-f0.pitch);
                 xt[n] += Nsw*nat_*(x-xt[n]); pitch[n] += Nsw*nat_*(pp-pitch[n]);
@@ -730,7 +779,7 @@ void human_motor::balance(double h)
     if(nat_>0.0 && step_)
     {
         const double ph = phs_, d = 0.02, h0 = gt.height(ph);
-        const double zh = zg(sf(0),sf(1)) + h0 - Nzd*b->leg + b->pos(2) - b->point(HB::PELVIS,vec::Zero())(2);
+        const double zh = zg(sf(0),sf(1)) + gk*(b->pos.head<2>()-sf.head<2>()).dot(fx) + h0 - (Nzd+Nzk*std::fabs(gk))*b->leg + b->pos(2) - b->point(HB::PELVIS,vec::Zero())(2);
         // as far as the leg reaches, the heel up as measured
         const double pt = gt.at(ph).pitch, L = 0.997*(b->thigh_l+b->shank_l), xb = b->solec(0)+b->sole_l*(pt>0.0 ? 1.0 : -1.0);
         const vec hip = b->point(HB::PELVIS,vec(0.0,stance_==0 ? -b->hip_y : b->hip_y,0.0));
@@ -749,7 +798,7 @@ void human_motor::balance(double h)
         const int sw = 1-stance_;
         const vec hip = b->point(HB::PELVIS,vec(0.0,sw==0 ? -b->hip_y : b->hip_y,0.0));
         // (across a slope the lower foot needs more: the pelvis sinks farther, that the leg does not hang stretched over the ground)
-        const double L = (b->thigh_l+b->shank_l)*(0.988-0.2*std::sqrt(slope2));
+        const double L = (b->thigh_l+b->shank_l)*(0.988-0.2*std::sqrt(std::max(0.0,slope2-nat_*gk*gk)));
         // where the hip will be at the landing
         const vec2 x = hip.head<2>() + std::max(0.0,T_-ts_)*v;
         const double d2 = (x-to_.head<2>()).squaredNorm();
@@ -760,7 +809,7 @@ void human_motor::balance(double h)
     const double zc = zp + (C(2)-b->pos(2));
     zref_ += clamp(zc-zref_,-0.5*h,0.5*h);
     const double kzz = G.kz+nat_*(Nkz-G.kz), dzz = G.dz+nat_*(Ndz-G.dz);
-    double Fz = N + (kzz*(zref_-C(2)) + dzz*(vz-b->vcom(2)))*b->M/75.0 + m*clamp(az,-4.0,4.0);
+    double Fz = N + (kzz*(zref_-C(2)) + dzz*(vz+gk*v.dot(fx)-b->vcom(2)))*b->M/75.0 + m*clamp(az,-4.0,4.0);
     Fz = clamp(Fz,0.35*N,1.7*std::max(N,0.35*b->M*b->g));
 
     // the trunk: upright, the pelvis towards the heading
@@ -769,6 +818,7 @@ void human_motor::balance(double h)
     // (and it turns and tilts with the legs)
     const double pr = step_ ? 0.5*clamp(ts_/std::max(0.1,T_),0.0,1.0)+(stance_==0 ? 0.0 : 0.5) : 0.0;
     yw_ = nat_>0.0 && step_ ? nat_*Nyw*gt.yaw(pr) : 0.0;
+    const double ywd = nat_>0.0 && step_ ? nat_*Nyw*(gt.yaw(pr+0.01)-gt.yaw(pr-0.01))/0.02*0.5/std::max(0.1,T_) : 0.0;
     const double li = nat_>0.0 && step_ ? nat_*Nli*gt.list(pr) : 0.0;
     const mat Rd = (Eigen::AngleAxisd(head_+yw_,vec::UnitZ())*Eigen::AngleAxisd(lf*(1.0-0.5*nat_),vec::UnitY())*Eigen::AngleAxisd(-li,vec::UnitX())).toRotationMatrix();
     const Eigen::AngleAxisd er(Rd*Rt.transpose());
@@ -798,6 +848,14 @@ void human_motor::balance(double h)
     // (more when the body has turned away from its heading: up to what the friction under a sole gives)
     const double tzm = G.tz + (Tzt+calm*(Nzt-Tzt))*b->H/1.75*smooth((std::fabs(th(2))-Tza-calm*(Nza-Tza))/0.25);
     Td(2) = clamp(Td(2),-tzm*Fz,tzm*Fz);
+    // (and in the walk the sole holds against a turning that is not that of the steps, softly, as far as its friction goes)
+    if(mode_==WALK)
+    {
+        const double sc = b->M/75.0*b->H/1.75, tf = Nfm*b->H/1.75*Fz;
+        // (a turn that is wanted goes on, in water faster, on the spot than on the way)
+        const double te = wrap(hwant-std::atan2(Rt(1,0),Rt(0,0))), wt = (te>0.0 ? 1.0 : -1.0)*(Nyt+(Nys-Nyt)*(1.0-smooth(vcmd_.norm()/Nyv)))*smooth((std::fabs(te)-0.2)/0.5)*smooth(waterdepth()/(0.12*b->H));
+        Td(2) = clamp(Td(2) + clamp(-Nyd*(b->seg[HB::PELVIS].w(2)-ywd-wt)*sc,-tf,tf),-std::max(tzm*Fz,tf),std::max(tzm*Fz,tf));
+    }
 
     // split over the feet
     double wt[2] = {st[0] ? 1.0 : 0.0,st[1] ? 1.0 : 0.0};
@@ -883,10 +941,16 @@ void human_motor::balance(double h)
             // (about the point of the sole that stays on the ground)
             const vec x = b->sole(side) + b->seg[side==0 ? HB::FOOT_R : HB::FOOT_L].R*e - Rn*e;
             double q[6]; legik(side,x,Rn,q);
+            // the rates: of the measured walk, and those that the way of the hips gives (on a slope the leg stretches more)
+            double qr[6]; const double dl = 0.010, rv = std::min(0.6,Nrs*std::max(0.0,gk));
+            {
+                const mat Rr = Gs*(Eigen::AngleAxisd(yf,vec::UnitZ())*Eigen::AngleAxisd(gt.at(ph+0.5*dl/std::max(0.1,T_)).pitch,vec::UnitY())).toRotationMatrix();
+                legik(side,x+Rn*e-Rr*e-dl*b->vel,Rr,qr);
+            }
             const double rt = 0.5/std::max(0.1,T_)/(2.0*d), sc = nat_*b->M/75.0*b->H/1.75, be = side==stance_ ? 1.0 : Nbe, bk = side==stance_ ? 1.0 : Nbk;
             const HB::joint &ja = b->jnt[l+4], &jk = b->jnt[l+3];
-            b->qt(l+4) = clamp(q[4],ja.lo,ja.hi); b->kp(l+4) = Nka*be*sc; b->kd(l+4) = 3.0+0.06*Nka*be*sc; b->qdt(l+4) = (gt.ankle(ph+d)-gt.ankle(ph-d))*rt*nat_;
-            b->qt(l+3) = clamp(q[3],jk.lo,jk.hi); b->kp(l+3) = Nkk*bk*sc; b->kd(l+3) = 6.0+0.06*Nkk*bk*sc; b->qdt(l+3) = (gt.knee(ph+d)-gt.knee(ph-d))*rt*nat_;
+            b->qt(l+4) = clamp(q[4],ja.lo,ja.hi); b->kp(l+4) = Nka*be*sc; b->kd(l+4) = 3.0+0.06*Nka*be*sc; b->qdt(l+4) = ((1.0-rv)*(gt.ankle(ph+d)-gt.ankle(ph-d))*rt + rv*clamp((qr[4]-q[4])/dl,-8.0,8.0))*nat_;
+            b->qt(l+3) = clamp(q[3],jk.lo,jk.hi); b->kp(l+3) = Nkk*bk*sc; b->kd(l+3) = 6.0+0.06*Nkk*bk*sc; b->qdt(l+3) = ((1.0-rv)*(gt.knee(ph+d)-gt.knee(ph-d))*rt + rv*clamp((qr[3]-q[3])/dl,-8.0,8.0))*nat_;
         }
         if(roll && side==1-stance_ && nat_<0.5)
         {
@@ -1286,12 +1350,12 @@ void human_motor::control(double h)
         const double lost = std::max(1.0-Nf/(b->M*b->g),b->Fb(2)/(b->M*b->g)), e = std::hypot(Fwf(0),Fwf(1))/std::max(0.12*b->M*b->g,Nf);
         // on steep ground downhill or across, and uphill where it is steeper
         const vec gn = ground(b->com(0),b->com(1)).col(2);
-        const double dn = vcmd_.norm()>0.1 ? gn.head<2>().dot(vcmd_)/(vcmd_.norm()*gn(2)) : 0.0, sl = gn.head<2>().norm()/gn(2);
-        const double cs = std::max(smooth((dn-0.06)/0.06),smooth((sl-0.15)/0.08));
+        const double dn = vcmd_.norm()>0.1 ? gn.head<2>().dot(vcmd_)/(vcmd_.norm()*gn(2)) : 0.0, sl = steepness(gn);
+        const double cs = std::max(smooth((dn-Nd0)/0.06),smooth((sl-Nd1)/0.08));
         br_ += h/(0.3+h)*(brace-br_);
         const double q = std::max(std::max(std::max(careful,cs),off_),std::max(smooth((lost-0.25)/0.25),smooth((e-0.05)/0.06)));
         cf_ += h/((q>cf_ ? 0.05 : 0.5)+h)*(q-cf_);
-        const double *n = &N.T0, *w = &W.T0, *pg = &P.T0;
+        const double *n = &N.T0, *w = (vwant.norm()>0.05 || vcmd_.norm()>0.2) ? &W.T0 : &S.T0, *pg = &P.T0;
         if(mode_!=WALK) nat_ = 0.0;
         double *g = &G.T0;
         for(size_t k=0; k<sizeof(gait)/sizeof(double); ++k) {g[k] = n[k] + cf_*(w[k]-n[k]); g[k] += nat_*(pg[k]-g[k]);}
