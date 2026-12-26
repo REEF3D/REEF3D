@@ -338,8 +338,9 @@ void sediment_waves::eulerian_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
         const double uE = uL - r*w->stokes_x()(i,j)/h;
         const double vE = vL - r*w->stokes_y()(i,j)/h*p->y_dir;
         const double zb = 0.5*p->DZN[KP]*h;
-        const double ks = MAX(s->ks_eff(i,j),1.0e-6);
-        const double cf = pow(kappa/MAX(log(30.0*zb/ks),1.0),2.0);
+        // (S 28 2: the total roughness and the skin friction share, as tau_eff)
+        const double ks = MAX(s->skin(i,j)<1.0 ? s->ks_bed(i,j) : s->ks_eff(i,j),1.0e-6);
+        const double cf = s->skin(i,j)*pow(kappa/MAX(log(30.0*zb/ks),1.0),2.0);
         
         dtc(i,j) = p->W1*cf*((uE*uE + vE*vE) - (uL*uL + vL*vL));
         }

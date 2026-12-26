@@ -81,13 +81,20 @@ void bedload_EH::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
         h  = s->waterlevel(i,j);
         ks = s->ks_eff(i,j);
 
+            // S 28 2 (NHFLOW): the total stress and the total roughness, theta and f of the formula belong together
+            if(p->A10==5 && s->skin(i,j)<1.0)
+            {
+            ks = s->ks_bed(i,j);
+            Tb /= s->skin(i,j);
+            }
+
         if(h>ks && ks>1.0e-20)
         fc = 2.0/pow(6.0 + 2.5*log(h/ks),2.0);
         }
 
         qb=0.0;
 
-        if(s->active(i,j)==1 && Tb>=Ts && fc>1.0e-10)
+        if(s->active(i,j)==1 && s->shields_eff(i,j)>=Ts && fc>1.0e-10)
         qb = (0.1/fc)*pow(Tb,2.5)*sqrt(Rstar*g*d50*d50*d50);
 
         s->qbe(i,j) = qb;
@@ -138,13 +145,20 @@ void bedload_EH::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
         h  = s->waterlevel(i,j);
         ks = s->ks_eff(i,j);
 
+            // S 28 2 (NHFLOW): the total stress and the total roughness, theta and f of the formula belong together
+            if(p->A10==5 && s->skin(i,j)<1.0)
+            {
+            ks = s->ks_bed(i,j);
+            Tb /= s->skin(i,j);
+            }
+
         if(h>ks && ks>1.0e-20)
         fc = 2.0/pow(6.0 + 2.5*log(h/ks),2.0);
         }
 
         qb=0.0;
 
-        if(s->active(i,j)==1 && Tb>=Ts && fc>1.0e-10)
+        if(s->active(i,j)==1 && s->shields_eff(i,j)>=Ts && fc>1.0e-10)
         qb = (0.1/fc)*pow(Tb,2.5)*sqrt(Rstar*g*d50*d50*d50);
 
         s->qbe(i,j) = qb;

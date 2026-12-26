@@ -59,6 +59,7 @@ public:
     slice4 bedzh,bedzh0,bedch,bedsole;
     slice4 vz,dh,reduce;
     slice4 ks,ks_eff;
+    slice4 ks_bed,skin;     // NHFLOW: total roughness of the bed and skin friction share of the bed shear stress (S 28 2; else ks_eff, 1)
     slice4 ro;
     
     slice4 tau_eff,tau_crit;

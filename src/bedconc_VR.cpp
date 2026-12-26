@@ -67,7 +67,12 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
 
     // van Rijn reference height: physical, grid independent
     // evaluate van Rijn at a physical reference height, then transfer to the first cell centre.
-    adist = MAX(s->ks_eff(i,j), 0.01*h);
+    // S 28 2 (NHFLOW) with bedforms: a from the total roughness of the bed (van Rijn 1984: a = ks, at least 0.01 h),
+    // the mixing of the Rouse profile from the total shear velocity u*'/sqrt(mu)
+    const bool part = (p->A10==5 && s->skin(i,j)<1.0);
+    const double usr = part ? s->shearvel_eff(i,j)/sqrt(s->skin(i,j)) : s->shearvel_eff(i,j);
+
+    adist = MAX(part ? s->ks_bed(i,j) : s->ks_eff(i,j), 0.01*h);
     adist = MAX(adist, 2.0*d50);
     adist = MIN(adist, 0.5*h);
 
@@ -84,7 +89,7 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     {
     k  = 0;
     
-    P = s->ws/(kappa*MAX(s->shearvel_eff(i,j),1.0e-6));
+    P = s->ws/(kappa*MAX(usr,1.0e-6));
     P = MIN(P,5.0);
     
     const double zt = MIN(p->DZN[KP]*h, h);

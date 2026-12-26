@@ -194,7 +194,8 @@ void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
 
     SEDSLICELOOP
     {
-        const double theta = MAX(s->shields_eff(i,j),1.0e-6);
+        // theta of the total bed shear stress (Talmon et al.; S 28 2 NHFLOW: shields_eff is its skin friction share)
+        const double theta = MAX(s->shields_eff(i,j)/s->skin(i,j),1.0e-6);
         const double h = MAX(s->waterlevel(i,j),1.0e-4);
         const double f = p->S87*pow(theta,p->S88)*pow(d/h,p->S89);
         bK(i,j) = (f>1.0e-10) ? s->qb(i,j)/f : 0.0;
