@@ -801,6 +801,7 @@ void hydro_sflow_sewer::output(lexer *p, bool due)
         print_vtk(p);
         print_nodes(p);
         print_inlets(p);
+        print_links(p);
 
         while(p->P182>0.0 && tvtk<=p->simtime+1.0e-9)
         tvtk += p->P182;
@@ -859,13 +860,33 @@ void hydro_sflow_sewer::print_nodes(lexer *p) const
 {
     ofstream f("./REEF3D_SFLOW_Sewer/REEF3D-SFLOW-Sewer-Nodes.dat");
 
-    f<<"# REEF3D::HYDRO sewer, t = "<<p->simtime<<" s; head and depth [m], peak since the start, spill at the ground of the network file [m3] (nodes outside the grid)"<<endl;
-    f<<"# node \t x \t y \t invert \t head \t depth \t peak_head \t peak_depth \t spill"<<endl;
+    vector<double> back(net.nodes.size(),0.0);
 
-    for(const hydro_sewer::node &nd : net.nodes)
-    if(nd.type==hydro_sewer::JUNCTION || nd.type==hydro_sewer::STORAGE)
+    for(const hydro_sewer::link &lk : net.links)
+    if(lk.type==hydro_sewer::OPENING)
+    back[lk.b] += lk.back;
+
+    f<<"# REEF3D::HYDRO sewer, t = "<<p->simtime<<" s; head and depth [m], peak since the start, spill at the ground of the network file [m3] (nodes outside the grid), water that came up to the surface through the manholes and gullies of the node [m3]"<<endl;
+    f<<"# node \t x \t y \t invert \t head \t depth \t peak_head \t peak_depth \t spill \t came_up"<<endl;
+
+    for(size_t k=0;k<net.nodes.size();++k)
+    if(const hydro_sewer::node &nd = net.nodes[k]; nd.type==hydro_sewer::JUNCTION || nd.type==hydro_sewer::STORAGE)
     f<<nd.id<<" \t "<<setprecision(10)<<nd.x<<" \t "<<nd.y<<" \t "<<nd.z<<" \t "<<nd.eta<<" \t "<<nd.eta-nd.z<<" \t "<<nd.etamax
-     <<" \t "<<nd.etamax-nd.z<<" \t "<<nd.Vspill<<"\n";
+     <<" \t "<<nd.etamax-nd.z<<" \t "<<nd.Vspill<<" \t "<<back[k]<<"\n";
+}
+
+void hydro_sflow_sewer::print_links(lexer *p) const
+{
+    static const char *name[] = {"pipe","weir","orifice","opening","pump","outlet"};
+    ofstream f("./REEF3D_SFLOW_Sewer/REEF3D-SFLOW-Sewer-Links.dat");
+
+    f<<"# REEF3D::HYDRO sewer, t = "<<p->simtime<<" s; length, height [m], discharge now, peak since the start and of the full pipe at its slope (0: no slope) [m3/s], time a pipe was full at both ends [s]"<<endl;
+    f<<"# link \t type \t from \t to \t length \t height \t discharge \t peak \t full \t time_full"<<endl;
+
+    for(size_t l=0;l<net.links.size();++l)
+    if(const hydro_sewer::link &lk = net.links[l]; lk.type!=hydro_sewer::OPENING)
+    f<<lk.id<<" \t "<<name[lk.type]<<" \t "<<net.nodes[lk.a].id<<" \t "<<net.nodes[lk.b].id<<" \t "<<setprecision(8)<<lk.L<<" \t "<<lk.sec.H
+     <<" \t "<<lk.Q<<" \t "<<lk.Qmax<<" \t "<<net.full_discharge((int)l)<<" \t "<<lk.tfull<<"\n";
 }
 
 void hydro_sflow_sewer::print_inlets(lexer *p) const

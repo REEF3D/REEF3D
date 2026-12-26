@@ -269,6 +269,14 @@ int main(int argc, char **argv)
       stopped+=!h.converged; err=max(err,fabs(h.error())); }
     CHECK(stopped==0&&err<1e-10,"dry side pipes under pulses: %d of %d sewers stopped, volume error %.1e m3",stopped,nets,err); }
 
+  // 9h. what a pipe can carry, how long it was full at both ends, the water that came up through an opening, their restart
+  { HS s; s.nodes={nodeof("a",2),nodeof("b",1),nodeof("c",0),outfall("o",-1,HS::FREE),nodeof("m",-1)}; HS::node u; u.id="s"; u.type=HS::SURFACE; s.nodes.push_back(u); s.nodes[0].ground=s.nodes[1].ground=50;
+    HS::link o; o.id="m"; o.type=HS::OPENING; o.a=5; o.b=4; o.width=1.885; o.area=0.283; o.cw=0.54; o.cd=0.6; s.links={pipe("p",0,1,100,2,1,0.4,0.013),pipe("q",1,2,100,1,0,0.4,0.013),pipe("r",2,3,100,0,-1,0.4,0.013),o};
+    HS r=s; start(s); start(r); s.set_surface(5,50,0,0); r.set_surface(5,50,0,0); const double Qf=0.3117/0.013*pow(0.4,8.0/3.0)*0.1; double V=0; vector<double> st; bool ok=false;
+    for(int k=0;k<1800;++k){ const double q=(k>=600&&k<1200?1.4:0.8)*Qf; s.nodes[0].q=q; s.nodes[4].q=0.01; V=s.surface_volume(5); s.set_surface(5,50,0,V); s.step(1.0); if(k==900){ s.get_state(st); ok=r.set_state(st); } if(k>900){ r.nodes[0].q=q; r.nodes[4].q=0.01; r.set_surface(5,50,0,r.surface_volume(5)); r.step(1.0); } }
+    CHECK(fabs(s.full_discharge(0)/Qf-1)<1e-3&&fabs(s.links[0].tfull-600)<30&&s.links[2].tfull==0&&fabs(s.links[3].back/s.surface_volume(5)-1)<1e-9&&ok&&r.links[0].tfull==s.links[0].tfull&&r.links[3].back==s.links[3].back,
+      "a pipe of %.4f m3/s (%.4f) is full for %.0f s of 600 s with 1.4 times that, %.2f m3 came up, a restart keeps both",s.full_discharge(0),Qf,s.links[0].tfull,s.links[3].back); }
+
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)
   { HS s; s.velocity_head=false; string e; vector<string> notes; ifstream ref("hydro_sewer_test_swmm.txt");

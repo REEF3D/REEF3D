@@ -85,8 +85,9 @@ with it, what comes up has none. No limit on the time step, no cell and no manho
 
 Budget: down and up count as abstraction and sources in REEF3D-SFLOW-Hydro-Budget.dat; the network has its own in
 REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Sewer-Budget.dat (R 90). REEF3D_SFLOW_Sewer/: the network as .vtk at the output
-times of SFLOW (P 181, P 182), the peaks of the nodes in REEF3D-SFLOW-Sewer-Nodes.dat, the water and the leaves of every
-gully in REEF3D-SFLOW-Sewer-Inlets.dat. The leaf area: REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat (R 90), its cover in
+times of SFLOW (P 181, P 182), the peaks of the nodes and the water that came up there in REEF3D-SFLOW-Sewer-Nodes.dat, the
+peak discharge of the pipes against that of the full pipe and how long they were full in REEF3D-SFLOW-Sewer-Links.dat, the
+water and the leaves of every gully in REEF3D-SFLOW-Sewer-Inlets.dat. The leaf area: REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat (R 90), its cover in
 the .vtp files (leaves)
 Multi-block grids (G 50 1): the nodes lie in the cells of any block
 Not with mesh refinement and the device (N 60: HYDRO is not on the device); leaves only on one Cartesian grid
@@ -130,6 +131,7 @@ private:
     void print_vtk(lexer*);
     void print_nodes(lexer*) const;
     void print_inlets(lexer*) const;
+    void print_links(lexer*) const;
 
     std::vector<std::pair<lexer*,fdm2D*>> gr;
     hydro_sewer net;

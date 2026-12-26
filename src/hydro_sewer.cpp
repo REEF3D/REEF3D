@@ -354,12 +354,14 @@ void hydro_sewer::get_state(std::vector<double> &s) const
         s.push_back(lk.tset);
         s.push_back(lk.caught);
         s.push_back(lk.passed);
+        s.push_back(lk.tfull);
+        s.push_back(lk.back);
     }
 }
 
 bool hydro_sewer::set_state(const std::vector<double> &s)
 {
-    if(s.size()!=10+2*(size_t)n+2*faces.size()+3*nodes.size()+9*links.size() || s[6]!=n || s[7]!=(double)faces.size()
+    if(s.size()!=10+2*(size_t)n+2*faces.size()+3*nodes.size()+11*links.size() || s[6]!=n || s[7]!=(double)faces.size()
     || s[8]!=(double)nodes.size() || s[9]!=(double)links.size())
     return false;
 
@@ -405,6 +407,8 @@ bool hydro_sewer::set_state(const std::vector<double> &s)
         lk.tset = s[m++];
         lk.caught = s[m++];
         lk.passed = s[m++];
+        lk.tfull = s[m++];
+        lk.back = s[m++];
     }
     return true;
 }
@@ -418,6 +422,16 @@ double hydro_sewer::pipe_depth(int l, double s) const
     const double ha = std::max(head(f.a)-f.za,0.0), hb = std::max(head(f.b)-f.zb,0.0);
 
     return ha + (hb-ha)*(p-m);
+}
+
+double hydro_sewer::full_discharge(int l) const
+{
+    const link &lk = links[l];
+
+    if(lk.type!=PIPE || lk.za==lk.zb)
+    return 0.0;
+
+    return lk.sec.area(lk.sec.H)*std::pow(lk.sec.hydraulic_radius(lk.sec.H),2.0/3.0)*std::sqrt(std::fabs(lk.za-lk.zb)/lk.L)/lk.n;
 }
 
 // V1 - V2 of a head point, both convex: the widths W1 and W2 never decrease with the head
@@ -1647,6 +1661,12 @@ bool hydro_sewer::substep(double dt, bool last)
         links[l].vol += dt*f.Q;
         links[l].u = f.u;
         links[l].Qmax = std::fabs(f.Q)>std::fabs(links[l].Qmax) ? f.Q : links[l].Qmax;
+
+        if(links[l].type==OPENING)
+        links[l].back += dt*std::max(-f.Q,0.0);
+
+        if(links[l].type==PIPE && links[l].sec.closed() && std::min(pipe_depth((int)l,0.0),pipe_depth((int)l,1.0))>=links[l].sec.H)
+        links[l].tfull += dt;
     }
 
     t += dt;

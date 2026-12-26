@@ -176,6 +176,8 @@ public:
 
         double Q = 0.0, u = 0.0;                // at the middle of a pipe
         double Qmax = 0.0;
+        double tfull = 0.0;                     // PIPE, closed: time it was full at both ends [s]
+        double back = 0.0;                      // OPENING: cumulative volume that came up [m3]
     };
 
     std::vector<node> nodes;
@@ -249,6 +251,7 @@ public:
     double error() const {return volume() - V0 - Vin - Vsurf + Vout + Vspill;}
 
     double pipe_depth(int l, double s) const;   // depth at s = 0..1 along a pipe
+    double full_discharge(int l) const;         // Manning discharge of the full pipe at its bed slope [m3/s], 0 without a slope
     int unknowns() const {return n;}
     int worst_newton = 0, nested = 0;           // most iterations of a step, solves by the nested iteration
     int halved = 0;                             // steps divided because the iteration did not converge
