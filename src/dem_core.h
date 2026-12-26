@@ -231,6 +231,7 @@ struct dem_body
     dem_vec vs = dem_vec::Zero(), ws = dem_vec::Zero();    // velocities at the last solver synchronisation
     dem_vec vps = dem_vec::Zero(), wps = dem_vec::Zero();
     double split = 1.0;         // number of ranks that solve contacts of the particle
+    bool loaded = false;        // a contact of the last DEM step carried an impulse (on any rank; set by the adapter)
 
     dem_cpl cpl;
 

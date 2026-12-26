@@ -498,6 +498,11 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         bodies[n].active = !(brelease[n]>0.0);
     }
     trelease = brelease;
+    for(auto &B : bodies)
+    {
+        idshape.push_back(B.shape);
+        idmat.push_back(B.mat);
+    }
 
     // particles in the same place from the start (a line twice, a block with the spacing 0)
     {
@@ -1734,6 +1739,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
+    mark_loaded(pgc);
     check_state(p,pgc,"after the DEM step");
 
     // hydrodynamic force over the step (drag and added mass evaluated with the new velocity)
@@ -1790,6 +1796,7 @@ void dem_f::ckpt_pack_full(vector<double> &v, const dem_body &B, const vector<in
     w.d(double(dest.size()));
     for(int k : dest)
     w.d(k);
+    w.d(B.loaded?1:0);
 }
 
 void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
@@ -1801,6 +1808,8 @@ void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
     dest.assign(size_t(r.i()),0);
     for(int &k : dest)
     k = r.i();
+    if(ckpt_version>=2)
+    B.loaded = r.i()==1;
 }
 
 void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
@@ -1812,7 +1821,7 @@ void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
         return;
     }
 
-    g.push_back(1.0);   // version
+    g.push_back(2.0);   // version (ckpt_version)
     for(double x : {printtime,double(printcount),dt_old,double(porinit),rkwarn?1.0:0.0,double(nsub),double(maxiter_used)})
     g.push_back(x);
 
@@ -1829,14 +1838,60 @@ bool dem_f::ckpt_restore(lexer *p, const vector<double> &g, const vector<vector<
     // a checkpoint before the first step: the run starts from dem.txt
     if(g[0]==0.0)
     return true;
-    if(g[0]!=1.0 || g.size()<8 || ranks.empty())
+    if((g[0]!=1.0 && g[0]!=2.0) || g.size()<8 || ranks.empty())
     return false;
 
+    ckpt_version = int(g[0]);
     ckpt_global = g;
     ckpt_ranks = ranks;
     ckpt_same = same;
     ckpt_pending = true;
     return true;
+}
+
+// the particles of the checkpoint against those of dem.txt: their number, and for each one its shape and material
+// with the mass and inertia that follow from them. With another dem.txt the run went on with the wrong
+// masses, or read outside the list of the shapes
+void dem_f::ckpt_check(ghostcell *pgc, const vector<dem_body> &bodies)
+{
+    int count = 0, bad = 0, first = nglobal;
+    for(const auto &B : bodies)
+    {
+        if(B.ghost)
+        continue;
+        if(B.tier==0 || myrank==0)
+        ++count;
+
+        bool ok = B.id>=0 && B.id<int(idshape.size()) && B.shape==idshape[B.id] && B.mat==idmat[B.id];
+        if(ok)
+        {
+            const dem_shape &S = core.shapes[B.shape];
+            double rho = core.mats[B.mat].rho;
+            ok = fabs(B.m - rho*S.volume)<=1.0e-9*rho*S.volume
+              && (B.Ib - rho*S.inertia_unit).norm()<=1.0e-9*rho*S.inertia_unit.norm();
+        }
+        if(!ok)
+        {
+            bad = 1;
+            first = std::min(first,std::max(B.id,0));
+        }
+    }
+    count = pgc->globalisum(count);
+    bad = pgc->globalimax(bad);
+    first = pgc->globalimin(first);
+    if(count==nglobal && bad==0)
+    return;
+
+    if(myrank==0)
+    {
+        cout<<endl<<"DEM: error, the checkpoint does not belong to this "<<infile<<": ";
+        if(count!=nglobal)
+        cout<<count<<" particles in the checkpoint, "<<nglobal<<" in "<<infile;
+        else
+        cout<<"particle "<<first<<" has another shape, size or density";
+        cout<<endl<<endl;
+    }
+    pgc->final(true);
 }
 
 void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
@@ -1870,6 +1925,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
         for(size_t q=0; q<n; ++q)
         ckpt_unpack_full(r,core.bodies[q],ghostdest[q]);
         size_t pos = r.pos;
+        ckpt_check(pgc,core.bodies);
         core.cache_restore(v,pos);
         rebuild_maps();
     }
@@ -1897,8 +1953,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
             }
         }
 
-        // tiers of this decomposition (set-up), owners by the centroid; an inactive particle outside
-        // every subdomain stays with rank 0
+        // tiers of this decomposition (set-up), owners by the centroid
         vector<dem_body> keep;
         auto put = [&](dem_body B, bool replicated)
         {
@@ -1913,10 +1968,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
                 return;
             }
             B.tier = 0;
-            int r = find_owner(B.x);
-            if(r<0 && !B.active)
-            r = 0;
-            if(r==myrank)
+            if(nearest_owner(B.x)==myrank)
             {
                 B.owner = myrank;
                 keep.push_back(B);
@@ -1927,6 +1979,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
         // replicated first (as the set-up orders them)
         std::stable_sort(keep.begin(),keep.end(),[](const dem_body &a, const dem_body &b){ return a.tier>b.tier; });
         core.bodies.swap(keep);
+        ckpt_check(pgc,core.bodies);
         ghostdest.clear();
         rebuild_maps();
         if(nproc>1)

@@ -169,7 +169,6 @@ void dem_f::decomp_ini(lexer *p, ghostcell *pgc)
 
     // keep the replicated particles and the owned distributed ones; order: tier 1 first
     vector<dem_body> keep;
-    int lost=0;
     for(auto &B : core.bodies)
     if(B.tier==1)
     keep.push_back(B);
@@ -177,13 +176,9 @@ void dem_f::decomp_ini(lexer *p, ghostcell *pgc)
     for(auto &B : core.bodies)
     if(B.tier==0)
     {
-        int r = find_owner(B.x);
-        if(r<0)
-        {
-            ++lost;
-            continue;
-        }
-        if(r==myrank)
+        // also a particle with its centroid outside the domain, as on one rank (a fixed one at the end of
+        // a flume carries others); far outside it is deactivated after the first step
+        if(nearest_owner(B.x)==myrank)
         {
             B.owner = myrank;
             keep.push_back(B);
@@ -198,8 +193,6 @@ void dem_f::decomp_ini(lexer *p, ghostcell *pgc)
         if(nproc>1)
         cout<<", halo "<<hmax<<" m, colours "<<ncolors;
         cout<<endl;
-        if(lost>0)
-        cout<<"DEM: warning, "<<lost<<" particles are outside all subdomains and are removed"<<endl;
     }
 
     int npmax = partners.size();
@@ -249,6 +242,26 @@ int dem_f::find_owner(const dem_vec &x)
     return r;
 
     return -1;
+}
+
+// the rank that holds x; outside the domain the one with the closest subdomain
+int dem_f::nearest_owner(const dem_vec &x)
+{
+    int best = find_owner(x);
+    if(best>=0)
+    return best;
+
+    double dmin = 1.0e300;
+    for(int r=0; r<nproc; ++r)
+    {
+        double d = boxdist(r,x);
+        if(d<dmin)
+        {
+            dmin = d;
+            best = r;
+        }
+    }
+    return std::max(best,0);
 }
 
 double dem_f::boxdist(int r, const dem_vec &x)
@@ -359,6 +372,8 @@ void dem_f::ghost_exchange(lexer *p, ghostcell *pgc)
                 w.d(B.fixed?1:0); w.d(B.m); w.v(B.Ib);
                 w.v(B.x); w.q(B.q); w.v(B.v); w.v(B.w); w.v(B.vold); w.v(B.wold);
                 w.v(B.invm); w.m(B.invI);
+                // the fluid at the particle, for the restitution in water (E 35)
+                w.d(B.cpl.rhof); w.d(B.cpl.nuf); w.d(B.cpl.fluidcount);
             }
         }
 
@@ -374,6 +389,7 @@ void dem_f::ghost_exchange(lexer *p, ghostcell *pgc)
                 B.fixed = r.i()==1; B.m = r.d(); B.Ib = r.v();
                 B.x = r.v(); B.q = r.q(); B.v = r.v(); B.w = r.v(); B.vold = r.v(); B.wold = r.v();
                 B.invm = r.v(); B.invI = r.m();
+                B.cpl.rhof = r.d(); B.cpl.nuf = r.d(); B.cpl.fluidcount = r.i();
                 B.R = B.q.toRotationMatrix();
                 B.tier = 0;
                 B.ghost = true;
@@ -473,6 +489,7 @@ void dem_f::migrate(lexer *p, ghostcell *pgc)
         pack_body(send[k],B);
         dem_writer w(send[k]);
         w.v(B.cpl.Flift);
+        w.d(B.loaded?1:0);
     }
 
     core.bodies.swap(keep);
@@ -486,6 +503,7 @@ void dem_f::migrate(lexer *p, ghostcell *pgc)
             dem_body B;
             unpack_body(r,B);
             B.cpl.Flift = r.v();
+            B.loaded = r.i()==1;
             B.owner = myrank;
             B.vs = B.v;
             B.ws = B.w;
@@ -868,18 +886,6 @@ void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin, double &afl
     rmin = 1.0e20;
     aflight = 0.0;
 
-    // particles with a loaded contact in the last DEM step (on this rank; a contact of a ghost solved
-    // on another rank is not seen, which only makes the step smaller)
-    vector<char> touching(core.bodies.size(),0);
-    for(const auto &C : core.contacts)
-    if(C.P(0)>0.0)
-    {
-        if(C.a>=0 && C.a<int(touching.size()))
-        touching[C.a] = 1;
-        if(C.b>=0 && C.b<int(touching.size()))
-        touching[C.b] = 1;
-    }
-
     for(size_t n=0; n<core.bodies.size(); ++n)
     {
         const dem_body &B = core.bodies[n];
@@ -891,7 +897,7 @@ void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin, double &afl
         vmax = std::max(vmax, B.v.norm() + rb*B.w.norm());
 
         // free flight (E 37): acceleration of a particle without contact over its bounding radius
-        if(flight>0.0 && !touching[n] && rb>0.0)
+        if(flight>0.0 && !B.loaded && rb>0.0)
         {
             double meff = B.m + B.madd;
             if(meff>0.0)
@@ -906,6 +912,25 @@ void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin, double &afl
     vmax = buf[0];
     rmin = -buf[1];
     aflight = buf[2];
+}
+
+// particles with a loaded contact in the last DEM step, on whichever rank it was solved. The flag stays with
+// the particle: the contact list holds places in the particle list of the step, which the migration
+// after it changes, and it is not in a checkpoint, so that the number of DEM steps (E 37) was
+// another one on several ranks and after a restart
+void dem_f::mark_loaded(ghostcell *pgc)
+{
+    vector<double> f(core.bodies.size(),0.0);
+    for(const auto &C : core.contacts)
+    if(C.P(0)>0.0)
+    {
+        f[C.a] = 1.0;
+        if(C.b>=0)
+        f[C.b] = 1.0;
+    }
+    reduce_owner(pgc,f,1,false,false);
+    for(size_t n=0; n<core.bodies.size(); ++n)
+    core.bodies[n].loaded = f[n]>0.5;
 }
 
 // gather the owned particles on rank 0 for output (sorted by global id)

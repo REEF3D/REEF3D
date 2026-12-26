@@ -113,6 +113,9 @@ private:
     void ckpt_unpack_full(dem_reader&, dem_body&, vector<int>&);
     bool ckpt_pending = false;
     bool ckpt_same = false;
+    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded
+    void ckpt_check(ghostcell*, const vector<dem_body>&);
+    vector<int> idshape, idmat;     // shape and material of every particle of dem.txt, by its id
     vector<double> ckpt_global;
     vector<vector<double>> ckpt_ranks;
 
@@ -156,6 +159,7 @@ private:
     double halo(const dem_body&);
     bool in_box(int, const dem_vec&);
     int find_owner(const dem_vec&);
+    int nearest_owner(const dem_vec&);
     double boxdist(int, const dem_vec&);
     void p2p(ghostcell*, vector<vector<double>>&, vector<vector<double>>&);
     void rebuild_maps();
@@ -170,6 +174,7 @@ private:
     void mass_split(ghostcell*);
     void route_walls(lexer*, ghostcell*, const vector<double>&, vector<dem_contact>&);
     void global_stats(ghostcell*, double&, double&, double&);
+    void mark_loaded(ghostcell*);
     void gather_output(ghostcell*, vector<dem_body>&);
     void run_step(lexer*, ghostcell*, const dem_core::wallfunc&);
 
