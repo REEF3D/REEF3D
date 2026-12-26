@@ -79,6 +79,7 @@ public:
     double amr_vz(lexer*, ghostcell*, sediment_fdm*, slice&, slice&, slice*);
     double amr_vzmax(lexer*, sediment_fdm*, slice*);
     void amr_bed(lexer*, ghostcell*, sediment_fdm*);
+    void amr_morfac(const sediment_exner *q) {morfac = q->morfac;}   // the factor of the bed update for the dry deposit
     double amr_dx(lexer*);
     double amr_maxvz = 0.0, amr_mindx = 0.0;
     // the bed celerity of a grid for S 103 / S 104 (rank-local maxima of c, c/dx and the flow speed; mask: the cells with

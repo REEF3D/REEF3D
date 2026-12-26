@@ -442,7 +442,10 @@ void nhflow_amr::sediment_step_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, iofl
     s0->exner()->amr_bendrate = 0.0;
 
     for(int id=0; id<ng; ++id)
+    {
     NP(id)->pp->dtsed = p->dtsed;
+    NP(id)->sed->exner()->amr_morfac(s0->exner());
+    }
 
     // 6. bed: Exner, sand slide (reefamr_sed.h), restriction, the flow
     s0->exner()->amr_bed(p,pgc,s0->s);

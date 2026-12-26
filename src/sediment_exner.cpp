@@ -343,7 +343,7 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
     if(p->A10==5 && p->S12>0)
     SEDSLICELOOP
     for(int q=0;q<m->nf;++q)
-    (*m->dh_k[q])(i,j) += (*m->F[q])(i,j)*s->dryd(i,j)/(1.0-p->S24);
+    (*m->dh_k[q])(i,j) += (*m->F[q])(i,j)*morfac*s->dryd(i,j)/(1.0-p->S24);
     
     dry_deposit(p,s);
     
@@ -465,12 +465,15 @@ void sediment_exner::dry_deposit(lexer *p, sediment_fdm *s)
     // (nhflow_suspended_IM1::drysave) is deposited as bed change dh. Columns without an
     // erodible bed (DFBED<0, solids) never exchange with the bed, their dryd is discarded
     // instead of growing without limit.
+    // The deposit takes the morphological factor of this bed update (S 35, S 17, S 105; timestep()), as the pick-up
+    // and the settling of the wet columns do: without it the bed lost the share 1 - 1/factor of the sediment of
+    // every column that fell dry (swash zone).
     if(p->A10!=5 || p->S12==0)
     return;
     
     SEDSLICELOOP
     {
-    s->dh(i,j) += s->dryd(i,j)/(1.0-p->S24);
+    s->dh(i,j) += morfac*s->dryd(i,j)/(1.0-p->S24);
     s->dryd(i,j) = 0.0;
     }
     

@@ -208,7 +208,7 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     {
     SEDSLICELOOP
     {
-    s->bedzh(i,j) += s->dryd(i,j)/(1.0-p->S24);
+    s->bedzh(i,j) += p->S35*p->S17*s->dryd(i,j)/(1.0-p->S24);   // morphological factor as the wet columns
     s->dryd(i,j) = 0.0;
     }
     
