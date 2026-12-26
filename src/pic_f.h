@@ -136,6 +136,7 @@ private:
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
+    void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)

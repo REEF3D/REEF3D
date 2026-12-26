@@ -410,6 +410,7 @@ void pic_f::g2p(lexer *p, fdm *a)
         q.u += p->dt*p->W20;
         q.v = p->j_dir==1 ? q.v + p->dt*p->W21 : 0.0;
         q.w += p->dt*p->W22;
+        drop_stop(p,a,q);
 
             for(int m=0; m<9; ++m)
             q.b[m] = 0.0;
@@ -462,6 +463,51 @@ void pic_f::g2p(lexer *p, fdm *a)
                 q.b[6+m] -= bn*nn[2];
                 }
             }
+        }
+    }
+}
+
+// F 81 1: a drop that flies on its own (pic_f::ballistic) and has come down on the floor of the domain, a solid or a
+// floating body stays there: no velocity into it. Its position is held outside (pic_f::domain, slide, push_out), but
+// its velocity grew with gravity from step to step, and the time step went down with it (a drop left on the crest of
+// a low structure after the overtopping: 11 m/s after 1.2 s, 14 times smaller steps)
+void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
+{
+    const double h = 0.5*p->DXM;
+
+    if(q.z-zglo_s<h)
+    q.w = std::max(q.w,0.0);
+    if(zglo_e-q.z<h)
+    q.w = std::min(q.w,0.0);
+
+    auto stop = [&](const double *nn)
+    {
+        const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
+
+        q.u -= vn*nn[0];
+        q.v -= vn*nn[1];
+        q.w -= vn*nn[2];
+    };
+
+    double f, nn[3];
+
+    if(solid_walls(p) && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<h)
+    stop(nn);
+
+    if((p->X10>0 || pic_dem_bodies(p)) && ipol(p,a->fb,4,q.x,q.y,q.z)<h)
+    {
+        const double d = 0.5*p->DXM;
+        nn[0] = ipol(p,a->fb,4,q.x+d,q.y,q.z) - ipol(p,a->fb,4,q.x-d,q.y,q.z);
+        nn[1] = p->j_dir==1 ? ipol(p,a->fb,4,q.x,q.y+d,q.z) - ipol(p,a->fb,4,q.x,q.y-d,q.z) : 0.0;
+        nn[2] = ipol(p,a->fb,4,q.x,q.y,q.z+d) - ipol(p,a->fb,4,q.x,q.y,q.z-d);
+        const double l = std::sqrt(nn[0]*nn[0] + nn[1]*nn[1] + nn[2]*nn[2]);
+
+        if(l>1.0e-12)
+        {
+        nn[0] /= l;
+        nn[1] /= l;
+        nn[2] /= l;
+        stop(nn);
         }
     }
 }
