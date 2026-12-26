@@ -793,6 +793,10 @@ void driver::logic_cfd()
     p->G18 = on ? 1 : 0;
     if(p->G19<0)
     p->G19 = on ? 1 : 0;
+    // the level set in a narrow band (below), not with the mesh refinement: at the patch edges the surface
+    // moved by up to a tenth of a cell in 60 steps, without it by a thousandth (validation CFD AMR speed/39)
+    if(p->F48<0.0)
+    p->F48 = (on && p->G1==0 && (p->F40==3 || p->F40==23)) ? 6.0 : 0.0;
     }
 
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
@@ -828,7 +832,7 @@ void driver::logic_cfd()
         }
 
         if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<")"<<endl;
+        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<")"<<endl;
         if(p->mpirank==0 && p->F41==2)
         cout<<"F 41 2: "<<(p->F81==1 ? "PIC single phase (F 81 1)" : "single-phase level set")<<", the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
     }
