@@ -56,8 +56,11 @@ using namespace std;
 //
 // apply_u, v, w (the explicit part of D 23 2 at the end of a step) run the same kernel with dapp 1.
 //
+// D 22 2 (no-slip walls): the walls of the domain act through their ghost cells, which are set between the sweeps, the
+// solids and the bed as in diff_forced: the kernel has their level set at the velocity nodes (aPHI, first 1).
+//
 // Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
-// use(), D 22 other than 1, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
+// use(), the wall law (B 10) with D 22 2, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
 class godunov_device;
 
@@ -186,9 +189,9 @@ private:
     godunov_device *gpart = nullptr;
     long velown = -1;       // the step whose velocities are in the arrays of this scheme
     bool velshare = true;
-    void refresh(lexer*, int c);
+    void refresh(lexer*, fdm*, int c);
     void build(lexer*, fdm*, ghostcell*);
-    void masks(lexer*, int c);
+    void masks(lexer*, fdm*, int c);
 
     idiff2_FS *cpu = nullptr;
     cfd_device *dev = nullptr;
@@ -203,6 +206,12 @@ private:
     std::vector<unsigned char> mask[3], in[3];
     std::vector<int> sfl[3], sdf[3];      // the flags the byte was made from: made again when they change
     std::vector<int> pull[3], push[3];
+
+    // D 22 2: the level set of the solids and the bed at the velocity nodes (diff_forced), what it was made from
+    bool wphi = false;
+    long oWP[3] = {0,0,0};
+    std::vector<double> ssol, stop;
+    long solgen = 0, solof[3] = {-1,-1,-1};
     std::vector<double> keep;
 
     long sentcount = -1;

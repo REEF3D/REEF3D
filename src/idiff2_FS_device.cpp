@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"idiff2_FS_device.h"
 #include"godunov_device.h"
 #include"idiff2_FS.h"
+#include"diff_forced.h"
 #include"cfd_device_kernels.h"
 #include"cfd_ghost_device.h"
 #include"lexer.h"
@@ -66,8 +67,10 @@ bool idiff2_FS_device::use(lexer *p)
 
     const char *why = nullptr;
 
-    if(p->D22!=1)
-    why = "the wall treatment D 22 other than 1 is not on the device";
+    if(p->D22!=1 && p->D22!=2)
+    why = "the wall treatment D 22 other than 1 and 2 is not on the device";
+    else if(p->D22==2 && p->B10!=0)
+    why = "the wall law (B 10) with D 22 2 is not on the device";
     else if(p->D24>0)
     why = "the dynamic form D 24 is not on the device";
     else if(p->G1>0)
@@ -193,7 +196,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     double t0 = tm ? cfd_device_clock::now() : 0.0;
     auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
 
-    refresh(p,c);
+    refresh(p,a,c);
 
     // the velocities where the last solve left them, if the kernel writes elsewhere
     long at[3] = {0,0,0};
@@ -229,6 +232,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
     H.aXI=int(c==0 ? oU : (c==1 ? oV : oW)); H.aYO=int(dkeep ? oDD[c] : oXA[c]);
     H.dapp=1;
+    H.first=wphi ? 1 : 0; H.aPHI=int(oWP[c]);
     H.rdt=0.0;
 
     if(there)
@@ -236,7 +240,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     // on the device of the rank, all arrays from its start
     const int b = int(dev->view_base());
 
-    for(int *e : {&H.aVI, &H.aED, &H.aX0, &H.aOUT, &H.aN0, &H.aN1, &H.aN2, &H.aP0, &H.aP1, &H.aP2, &H.aYO})
+    for(int *e : {&H.aVI, &H.aED, &H.aX0, &H.aOUT, &H.aN0, &H.aN1, &H.aN2, &H.aP0, &H.aP1, &H.aP2, &H.aYO, &H.aPHI})
     *e += b;
 
     H.aU=int(at[0]); H.aV=int(at[1]); H.aW=int(at[2]);
@@ -349,6 +353,12 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
     for(int d=0; d<3; ++d)
     {
     oSP[d] = o; o += len[d];
+    }
+
+    wphi = diff_forced::active(p);
+    for(int d=0; d<3 && wphi; ++d)
+    {
+    oWP[d] = o; o += ncell;
     }
 
     // the ghost cells and the wall law by kernels, on one rank: the lists of the faces behind the masks
@@ -465,8 +475,8 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
 
 // the byte of the kernel for the cells of component c: 128 a cell of the loop, 64 a cell inside a body
 // (DF < 0), 1 .. 32 the faces to x-, x+, y-, y+, z-, z+ that a wall or a body cuts (D 22 1, as
-// idiff2_FS::assemble_u, _v, _w); the lists of the cells that go back and forth
-void idiff2_FS_device::masks(lexer *p, int c)
+// idiff2_FS::assemble_u, _v, _w; D 22 2: that the surface of a solid or the bed cuts, as diff_forced); the lists of the cells that go back and forth
+void idiff2_FS_device::masks(lexer *p, fdm *a, int c)
 {
     int *fl = (c==0) ? p->flag1 : ((c==1) ? p->flag2 : p->flag3);
     int *DF = (c==0) ? p->DF1 : ((c==1) ? p->DF2 : p->DF3);
@@ -474,8 +484,55 @@ void idiff2_FS_device::masks(lexer *p, int c)
     std::vector<unsigned char> &m = mask[c];
     m.assign(size_t(ncell),0);
 
+    // D 22 2: the walls of the domain through their ghost cells, which are set between the sweeps; the solids and the
+    // bed: the 0 at the surface (diff_forced), the part of the distance from the level set in the kernel
+    diff_forced fc;
+    std::vector<double> ph;
+
+    if(wphi)
+    {
+    ph.assign(size_t(ncell),1.0e20);
+    fc.nodes(p,a,c,ph.data());
+    }
+
+    auto cell2 = [&]()
+    {
+        unsigned char b = 128;
+
+        if(wphi)
+        {
+            if(fc.closed(p,a,c,i,j,k))
+            b += 64;
+
+            else
+            {
+            // a node of the velocity, or the image of one: not the ghost cells of the walls (flag<0)
+            if(ph[Im1JK]<0.0 && fl[Im1JK]>0)
+            b += 1;
+            if(ph[Ip1JK]<0.0 && fl[Ip1JK]>0)
+            b += 2;
+            if(p->j_dir==1 && ph[IJm1K]<0.0 && fl[IJm1K]>0)
+            b += 4;
+            if(p->j_dir==1 && ph[IJp1K]<0.0 && fl[IJp1K]>0)
+            b += 8;
+            if(ph[IJKm1]<0.0 && fl[IJKm1]>0)
+            b += 16;
+            if(ph[IJKp1]<0.0 && fl[IJKp1]>0)
+            b += 32;
+            }
+        }
+
+        m[IJK] = b;
+    };
+
     auto cell = [&]()
     {
+        if(p->D22==2)
+        {
+        cell2();
+        return;
+        }
+
         unsigned char b = 128;
 
         if(DF[IJK]<0)
@@ -510,24 +567,41 @@ void idiff2_FS_device::masks(lexer *p, int c)
     if(c==2)
     WLOOP
     cell();
+
+    if(wphi)
+    dev->put(oWP[c],ph.data(),ncell);
 }
 
 // the cells of the loop with their cut faces and the lists that follow them: made again only when
 // the flags they come from have changed (a moving body, the bed; the flags DF after the first step)
-void idiff2_FS_device::refresh(lexer *p, int c)
+void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
 {
     const int *fl = (c==0) ? p->flag1 : ((c==1) ? p->flag2 : p->flag3);
     const int *DF = (c==0) ? p->DF1 : ((c==1) ? p->DF2 : p->DF3);
     const size_t nb = size_t(ncell)*sizeof(int);
 
-    if(long(sfl[c].size())!=ncell || memcmp(sfl[c].data(),fl,nb)!=0 || memcmp(sdf[c].data(),DF,nb)!=0)
+    // D 22 2: the solids or the bed have changed
+    if(wphi)
     {
+        const size_t nd = size_t(ncell)*sizeof(double);
+
+        if(long(ssol.size())!=ncell || memcmp(ssol.data(),a->solid.V,nd)!=0 || memcmp(stop.data(),a->topo.V,nd)!=0)
+        {
+        ssol.assign(a->solid.V,a->solid.V+ncell);
+        stop.assign(a->topo.V,a->topo.V+ncell);
+        ++solgen;
+        }
+    }
+
+    if(long(sfl[c].size())!=ncell || memcmp(sfl[c].data(),fl,nb)!=0 || memcmp(sdf[c].data(),DF,nb)!=0 || solof[c]!=solgen)
+    {
+    solof[c] = solgen;
     sfl[c].assign(fl,fl+ncell);
     sdf[c].assign(DF,DF+ncell);
     ++maskgen;
     ++cgen[c];
 
-    masks(p,c);
+    masks(p,a,c);
 
     in[c].assign(size_t(ncell),0);
     for(long n=0; n<ncell; ++n)
@@ -562,7 +636,7 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
     return false;
 
     // every cell of the loop of the component is a cell of the level set loop
-    refresh(p,c);
+    refresh(p,a,c);
 
     // the solve of the component follows with no change of the flags in between
     fresh[c] = p->count;
@@ -1027,7 +1101,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     };
 
     if(fresh[c]!=p->count)
-    refresh(p,c);
+    refresh(p,a,c);
     fresh[c] = -1;
 
     // the first iterate: from predict() on the device, its ghost cells from the host; else from the
@@ -1115,6 +1189,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
     H.rdt=1.0/(alpha*p->dt);
+    H.first=wphi ? 1 : 0; H.aPHI=int(oWP[c]);
 
     // with the velocities of the other scheme the kernel runs on the device of the rank, all its
     // arrays counted from the start of that device
@@ -1129,6 +1204,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     H.aN0+=int(db); H.aN1+=int(db); H.aN2+=int(db);
     H.aP0+=int(db); H.aP1+=int(db); H.aP2+=int(db);
     H.bM+=int(dev->view_bytes());
+    H.aPHI+=int(db);
     }
 
     lap(tput);

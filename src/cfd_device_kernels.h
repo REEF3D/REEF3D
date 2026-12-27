@@ -84,12 +84,13 @@ Architect: Hans Bihs
 //                 (momentum_rk::ls_rk_stage): phi = ak phi(n) + bk (phi + dt L),
 //                 with phi(n) kept by the first stage
 //
-//  The implicit diffusion of the momentum (idiff2_FS: D 20 2 in 3D, D 22 1, D 24 0):
+//  The implicit diffusion of the momentum (idiff2_FS: D 20 2 in 3D, D 22 1 and 2, D 24 0):
 //    cfk_djac     one Jacobi sweep of (1/(alpha dt) + L) x = cross terms + x0/(alpha dt)
 //                 for one velocity component, the coefficients of idiff2_FS::assemble_u, _v,
 //                 _w worked out in the cell (no matrix is stored): the new iterate and the
 //                 square of the residual of the old one; with dapp 1 the operator itself,
-//                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
+//                 cross terms - L x (idiff2_FS::apply_u, _v, _w); first 1 (D 22 2): a cut face has the velocity
+//                 0 at the surface of the solid, aPHI its level set at the velocity nodes (diff_forced)
 //    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
 //                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank; pgr 1:
 //                 with the pressure gradient, the density of the face from an array of the host,
@@ -1010,6 +1011,19 @@ CFK_INL sfr cfk_dnu(CFK_TP P, const device sfr *F, int q)
     return F[P.aVI + q] + F[P.aED + q];
 }
 
+CFK_INL sfr cfk_dwall(sfr h0, sfr hn)
+{
+    sfr h = h0;
+
+    if(h<0)
+    h = 0;
+
+    if(10*h<=h-hn)
+    return 10;
+
+    return (h-hn)/h;
+}
+
 CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -1086,9 +1100,23 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     // the operator at x (idiff2_FS::apply_u, _v, _w: the residual of the system with x0 = x, in which
     // the terms with 1/dt cancel): the cross terms and the differences to the neighbours, so that
     // single precision keeps the digits of the differences
+    sfr w = 0;
+
+    if(P.first==1 && m%64!=0)
+    {
+    const device sfr *H = F + P.aPHI + q;
+
+    if((m/bd)%2==1)     w += adm*cfk_dwall(H[0],H[-sd]);
+    if((m/(2*bd))%2==1) w += adp*cfk_dwall(H[0],H[sd]);
+    if((m/b1)%2==1)     w += a1m*cfk_dwall(H[0],H[-s1]);
+    if((m/(2*b1))%2==1) w += a1p*cfk_dwall(H[0],H[s1]);
+    if((m/b2)%2==1)     w += a2m*cfk_dwall(H[0],H[-s2]);
+    if((m/(2*b2))%2==1) w += a2p*cfk_dwall(H[0],H[s2]);
+    }
+
     if(P.dapp==1)
     {
-    sfr d = 0;
+    sfr d = -w*x;
 
     if((m/bd)%2==0)     d += adm*(X[-sd]-x);
     if((m/(2*bd))%2==0) d += adp*(X[sd]-x);
@@ -1104,7 +1132,7 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr rhs = cross + P.rdt*F[P.aX0 + q];
 
     // a face cut by a wall or a body (D 22 1) leaves the matrix
-    sfr p = P.rdt;
+    sfr p = P.rdt + w;
     sfr s = 0;
 
     if((m/bd)%2==0)     { p += adm; s += adm*X[-sd]; }
