@@ -40,6 +40,9 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   the parts of the triangle in each strip, so the strips do not depend on the size of the STL
   triangles), reduced over the ranks. FNPF delivers the loads of the first stage (t^n), so CORAL runs one fluid step behind; NHFLOW
   at the end of the step (`sixdof_nhflow::ext_loads`)
+* lines on the stones of REEF3D::DEM (`rocks <name> fluid`, CFD and NHFLOW with E 10 1): `coral_dem_link.h/.cpp`: once per fluid step the stones near the lines
+  to every rank (`dem::line_bodies`), the mean force and moment of the lines on each stone back (`dem::line_loads`, `dem_f_lines.cpp`), taken by the DEM in its
+  next step; checkpoints; the stones are set up before CORAL, so that the lines find them at the start
 * shells on the free surface (`fluid_sheet`, FNPF): `coral_sheet_fnpf.h/.cpp`: the facets of the shells matched with the
   cells by their shared areas (the match follows a drifting mat), their pressure in the dynamic free-surface condition
   (`fdm_fnpf::lidp`, `lidq`), the heights of the water under them summed over the ranks; the fluid step (`driver_loop_fnpf`)

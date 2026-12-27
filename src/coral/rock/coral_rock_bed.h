@@ -51,6 +51,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_pile_flow.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/mooring/coral_obstacles.h"
+#include"coral/rock/coral_rock_index.h"
 #include<algorithm>
 #include<array>
 #include<fstream>
@@ -116,14 +117,12 @@ namespace coral
     private:
         void read(const std::string &file);
         void release(double t);
-        void index_bodies();
         void exposure(double t);
         bool place_free(int i) const;
         Vec3 water_point(int i) const;
         void water_loads(double t);
         Vec3 current_at(double z) const;
         void write(double t);
-        long cell(double x, double y) const;
 
         std::string name_;
         rock_props pr_;
@@ -134,10 +133,7 @@ namespace coral
         Vec3 cur_ = Vec3::Zero();
         std::vector<double> cz_;
         std::vector<Vec3> cu_;
-        // cells over (x, y) with the rocks whose bounding circle touches them
-        double hc_ = 1.0, xc_ = 0.0, yc_ = 0.0;
-        int nx_ = 0, ny_ = 0;
-        std::vector<std::vector<int>> cells_;
+        rock_index index_;                 // which rocks are near a point
         std::vector<Vec3> J_, H_, u_, du_;     // impulse of the lines and its moment; the water
         std::vector<double> e_, p_, s_, ztop_;
         double te_ = -1.0e30;                  // time of the last exposure()

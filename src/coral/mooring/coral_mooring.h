@@ -409,7 +409,7 @@ namespace coral
         // stick and slip of the armour: per node the tangent (zero: not started), the curvatures at which the three
         // sliders rest, the friction moment at the end of the last sub-step (outside state for the same reason)
         struct armour_t {std::vector<Vec3> t, cp[3], m;};
-        // contact with bodies (coral_mooring_obstacles.cpp): per contact point (line, segment, point, body) the shear spring
+        // contact with bodies (coral_mooring_obstacles.cpp): per contact point (line, segment, point, body), of a free point (lines + point, 0, 0, body), the shear spring
         // that is kept from step to step, and the impulses of the step on the bodies
         using obst_key = std::array<int, 4>;
         struct obst_spring {Vec3 d = Vec3::Zero(); bool slip = false;};
@@ -508,6 +508,8 @@ namespace coral
         Vec3 near_bed(const line_t &L, int i, const Vec3 &x, const Vec3 &q, const Vec3 &vrn, double sl, double &shed) const;
         void obstacles_find(const state&, double t, const obst_t*) const;
         void obstacle_forces(const line_t&, const state&, double t, bool upd) const;
+        Vec3 obstacle_point_force(size_t j, const state&, double t, bool upd) const;
+        static double contact_radius(const mooring_point_props&);
         void obstacles_keep(const state&, double t, obst_t&) const;
         // the cross-flow lift of inner node i of line L (vrn: the relative flow normal to the line, sl the submerged
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration

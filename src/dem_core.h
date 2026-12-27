@@ -258,6 +258,13 @@ struct dem_body
     dem_vec uf = dem_vec::Zero();
     dem_vec af = dem_vec::Zero();
 
+    // of a structure outside the fluid (CORAL's lines): force, torque, and the inertia and rotational damping that keep a
+    // light particle under a stiff contact from being shaken; no part of the hydrodynamic force and its reaction
+    dem_vec Fe = dem_vec::Zero();
+    dem_vec Te = dem_vec::Zero();
+    double me = 0.0;
+    double Kre = 0.0;
+
     // work
     dem_vec invm = dem_vec::Zero();  // diagonal inverse mass in world frame (2D masks)
     dem_mat invI = dem_mat::Zero();  // inverse inertia in world frame

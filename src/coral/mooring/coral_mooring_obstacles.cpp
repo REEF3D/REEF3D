@@ -38,7 +38,8 @@ namespace coral
 void mooring_system::obstacles_find(const state &s, double t, const obst_t *o) const
 {
     ob_.clear();
-    on_.assign(lines_.size() + 1, 0);
+    const size_t nl = lines_.size();
+    on_.assign(nl + points_.size() + 1, 0);
     std::vector<obstacle_contact> c;
     for(size_t k=0; k<lines_.size(); ++k)
     {
@@ -69,7 +70,29 @@ void mooring_system::obstacles_find(const state &s, double t, const obst_t *o) c
                 }
             }
     }
-    on_[lines_.size()] = ob_.size();
+    // the free points (anchors, clump weights, buoys): spheres of their contact radius, on the seabed a disc pi r^2
+    for(size_t j=0; j<points_.size(); ++j)
+    {
+        const point_t &P = points_[j];
+        on_[nl+j] = ob_.size();
+        const double rc = contact_radius(P.p);
+        if(!(rc > 0.0)) continue;
+        const Vec3 &x = s.r[P.idx];
+        c.clear();
+        obst_->find(x, rc, std::max(0.4*rc, 0.02), c);
+        for(const obstacle_contact &b : c)
+        {
+            obst_plane p;
+            p.key = {(int)(nl + j), 0, 0, b.id};
+            p.x0 = x;
+            p.n = b.n;
+            p.xb = b.xb;
+            p.v = b.v;
+            p.g0 = b.gap;
+            ob_.push_back(p);
+        }
+    }
+    on_[nl + points_.size()] = ob_.size();
     ot_ = t;
     // the shear springs of the last step, turned into the new tangent planes
     if(o)
@@ -178,6 +201,70 @@ void mooring_system::obstacle_forces(const line_t &L, const state &s, double t, 
     }
 }
 
+double mooring_system::contact_radius(const mooring_point_props &p)
+{
+    return p.radius >= 0.0 ? p.radius : std::cbrt(0.75*p.volume/M_PI);
+}
+
+// force of the bodies on the free point j; g: the gap over the radius
+Vec3 mooring_system::obstacle_point_force(size_t j, const state &s, double t, bool upd) const
+{
+    const point_t &P = points_[j];
+    const mooring_point_props &p = P.p;
+    const double rc = contact_radius(p), A = M_PI*rc*rc, tau = t - ot_;
+    const double ks = p.ks >= 0.0 ? p.ks : p.kb, cs = p.cs >= 0.0 ? p.cs : p.cb;
+    Vec3 sum = Vec3::Zero();
+    for(size_t i=on_[lines_.size()+j]; i<on_[lines_.size()+j+1]; ++i)
+    {
+        obst_plane &c = ob_[i];
+        const Vec3 y = s.r[P.idx] - c.x0 - tau*c.v, v = s.v[P.idx] - c.v;
+        const double g = c.g0 + c.n.dot(y), vn = v.dot(c.n);
+        const double Fn = g < 0.0 ? std::max(0.0, (-p.kb*g - p.cb*vn)*A) : 0.0;
+        if(!(Fn > 0.0))
+        {
+            if(upd && g >= 0.0) c.on = false;
+            continue;
+        }
+        Vec3 F = Fn*c.n;
+        if(p.mu > 0.0)
+        {
+            const Vec3 yt = y - y.dot(c.n)*c.n, vt = v - vn*c.n;
+            if(p.v_eps > 0.0 || !sc_)
+            {
+                const double w = vt.norm();
+                if(p.v_eps > 0.0 && w > 0.0) F -= (p.mu*Fn*std::tanh(w/p.v_eps)/w)*vt;
+            }
+            else
+            {
+                if(!c.on && upd)
+                {
+                    c.on = true;
+                    c.slip = 0;
+                    c.c = -yt;
+                }
+                const Vec3 d = c.on ? Vec3(yt + c.c) : Vec3(Vec3::Zero());
+                Vec3 Ft = -A*(ks*d + cs*vt);
+                const double w = Ft.norm()/p.mu;
+                const bool slide = w > (c.slip ? 1.0 : p.mu_static)*Fn;
+                if(slide) Ft *= Fn/w;
+                if(upd)
+                {
+                    if(slide && ks*A > 0.0) c.c = -Ft/(ks*A) - yt;
+                    c.slip = slide;
+                }
+                F += Ft;
+            }
+        }
+        sum += F;
+        if(upd)
+        {
+            c.P += oh_*F;
+            c.Fmax = std::max(c.Fmax, Fn);
+        }
+    }
+    return sum;
+}
+
 // the springs and the impulses at the end of the step
 void mooring_system::obstacles_keep(const state &s, double t, obst_t &o) const
 {
@@ -188,16 +275,23 @@ void mooring_system::obstacles_keep(const state &s, double t, obst_t &o) const
     {
         if(c.P.squaredNorm() > 0.0)
         {
-            const mooring_props &p = lines_[c.key[0]].p;
-            const double ks = p.ks >= 0.0 ? p.ks : p.kb, cs = p.cs >= 0.0 ? p.cs : p.cb;
-            o.push.push_back({c.key[3], -c.P, c.xb, (std::max(p.cb, cs) + std::max(p.kb, ks)*(t - ot_))*p.d*c.l});
+            auto change = [&](const auto &p, double b, double l) {return (std::max(p.cb, p.cs) + std::max(p.kb, p.ks)*(t - ot_))*b*l;};
+            const size_t nl = lines_.size(), k = c.key[0];
+            const double r = k < nl ? 0.0 : contact_radius(points_[k-nl].p);
+            o.push.push_back({c.key[3], -c.P, c.xb, k < nl ? change(lines_[k].p, lines_[k].p.d, c.l) : change(points_[k-nl].p, M_PI*r, r)});
         }
         o.Fmax = std::max(o.Fmax, c.Fmax);
         if(!c.on)
             continue;
-        const line_t &L = lines_[c.key[0]];
-        const int a = L.off + c.key[1];
-        const Vec3 y = (1.0 - c.w)*s.r[a] + c.w*s.r[a+1] - c.x0 - (t - ot_)*c.v;
+        Vec3 x;
+        if(c.key[0] < (int)lines_.size())
+        {
+            const line_t &L = lines_[c.key[0]];
+            const int a = L.off + c.key[1];
+            x = (1.0 - c.w)*s.r[a] + c.w*s.r[a+1];
+        }
+        else x = s.r[points_[c.key[0] - (int)lines_.size()].idx];
+        const Vec3 y = x - c.x0 - (t - ot_)*c.v;
         obst_spring q;
         q.d = y - y.dot(c.n)*c.n + c.c;
         q.slip = c.slip;

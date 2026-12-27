@@ -133,12 +133,12 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
         if(!B.active || B.fixed)
         continue;
 
-        double meff = B.m + B.madd + dt*B.K;
-        B.v = ((B.m + B.madd)*B.v + dt*(B.F + B.m*gravity + B.K*B.uf + B.madd*B.af))/meff;
+        double meff = B.m + B.madd + dt*B.K + B.me;
+        B.v = ((B.m + B.madd + B.me)*B.v + dt*(B.F + B.Fe + B.m*gravity + B.K*B.uf + B.madd*B.af))/meff;
 
         dem_vec wg = gyro_free(B,dt);
         dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
-        B.w = B.invI*(Iw*wg + dt*B.T);
+        B.w = B.invI*(Iw*wg + dt*(B.T + B.Te));
 
         if(plane2D)
         {
@@ -218,10 +218,10 @@ void dem_core::update_mass(double dt)
             continue;
         }
 
-        double meff = B.m + B.madd + dt*B.K;
+        double meff = B.m + B.madd + dt*B.K + B.me;
         B.invm = dem_vec::Constant(1.0/meff);
 
-        dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose() + dt*B.Kr*dem_mat::Identity();
+        dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose() + dt*(B.Kr + B.Kre)*dem_mat::Identity();
         B.invI = Iw.inverse();
 
         if(plane2D)

@@ -73,7 +73,7 @@ rock_bed::rock_bed(const std::string &name, const std::string &file, const rock_
     tex_ = 0.25*std::sqrt(dm/g);
     vrest_ = 0.16*std::sqrt(g*dm);
     if(!(pr_.dt > 0.0)) pr_.dt = 0.055*std::sqrt(dm/g);
-    index_bodies();
+    index_.build(core_.shapes, core_.bodies);
 }
 
 void rock_bed::set_current_profile(const std::vector<double> &z, const std::vector<Vec3> &u)
@@ -299,141 +299,48 @@ void rock_bed::release(double t)
             core_.bodies[i].active = true;
             x0_[i] = core_.bodies[i].x;
             // the next one sees it
-            const long c = cell(core_.bodies[i].x(0), core_.bodies[i].x(1));
-            if(c >= 0) cells_[c].push_back((int)i);
-            else index_bodies();
+            if(!index_.add((int)i, core_.bodies[i].x(0), core_.bodies[i].x(1))) index_.build(core_.shapes, core_.bodies);
         }
 }
 
 // is the place of a rock that waits for its release free of the rocks that are there (up to 1 % of its size)?
 bool rock_bed::place_free(int i) const
 {
-    if(nx_ == 0) return true;
     const dem_body &A = core_.bodies[i];
     const dem_shape &S = core_.shapes[A.shape];
     const dem_mat RA = A.q.toRotationMatrix();
-    const int m = (int)std::ceil((hc_ + S.rbound)/hc_);
-    const int i0 = (int)std::floor((A.x(0) - xc_)/hc_), j0 = (int)std::floor((A.x(1) - yc_)/hc_);
-    for(int j=std::max(0, j0-m); j<=std::min(ny_-1, j0+m); ++j)
-        for(int k=std::max(0, i0-m); k<=std::min(nx_-1, i0+m); ++k)
-            for(int b : cells_[(size_t)j*nx_ + k])
-            {
-                const dem_body &B = core_.bodies[b];
-                const dem_shape &T = core_.shapes[B.shape];
-                const double d = (A.x - B.x).norm(), tol = 0.01*std::min(S.deq, T.deq);
-                if(b == i || d >= S.rbound + T.rbound) continue;
-                if(S.type==DEM_SPHERE && T.type==DEM_SPHERE)
-                {
-                    if(d < S.rbound + T.rbound - tol) return false;
-                    continue;
-                }
-                const dem_mat RB = B.q.toRotationMatrix();
-                if(S.sdf(RA.transpose()*(B.x - A.x)) < 0.0 || T.sdf(RB.transpose()*(A.x - B.x)) < 0.0) return false;
-                for(const dem_vec &y : S.nodes)
-                    if(T.sdf(RB.transpose()*(A.x + RA*y - B.x)) < -tol) return false;
-                for(const dem_vec &y : T.nodes)
-                    if(S.sdf(RA.transpose()*(B.x + RB*y - A.x)) < -tol) return false;
-            }
-    return true;
-}
-
-long rock_bed::cell(double x, double y) const
-{
-    const int i = (int)std::floor((x - xc_)/hc_), j = (int)std::floor((y - yc_)/hc_);
-    return i < 0 || j < 0 || i >= nx_ || j >= ny_ ? -1 : (long)j*nx_ + i;
-}
-
-void rock_bed::index_bodies()
-{
-    double x0 = 1.0e30, x1 = -1.0e30, y0 = 1.0e30, y1 = -1.0e30, rm = 0.0;
-    for(const dem_body &B : core_.bodies)
+    return index_.around(A.x(0), A.x(1), S.rbound, [&](int b)
     {
-        if(!B.active) continue;
-        const double r = core_.shapes[B.shape].rbound;
-        x0 = std::min(x0, B.x(0) - r);
-        x1 = std::max(x1, B.x(0) + r);
-        y0 = std::min(y0, B.x(1) - r);
-        y1 = std::max(y1, B.x(1) + r);
-        rm = std::max(rm, r);
-    }
-    for(auto &c : cells_) c.clear();
-    if(!(x1 > x0))
-    {
-        nx_ = ny_ = 0;
-        return;
-    }
-    hc_ = std::max({rm, (x1 - x0)/1000.0, (y1 - y0)/1000.0});
-    // a tube beside the outermost rocks still finds them
-    xc_ = x0 - 2.0*hc_;
-    yc_ = y0 - 2.0*hc_;
-    nx_ = (int)((x1 - x0)/hc_) + 5;
-    ny_ = (int)((y1 - y0)/hc_) + 5;
-    cells_.resize(std::max(cells_.size(), (size_t)nx_*ny_));
-    for(size_t i=0; i<core_.bodies.size(); ++i)
-        if(core_.bodies[i].active)
-            cells_[cell(core_.bodies[i].x(0), core_.bodies[i].x(1))].push_back((int)i);
+        const dem_body &B = core_.bodies[b];
+        const dem_shape &T = core_.shapes[B.shape];
+        const double d = (A.x - B.x).norm(), tol = 0.01*std::min(S.deq, T.deq);
+        if(b == i || d >= S.rbound + T.rbound) return true;
+        if(S.type==DEM_SPHERE && T.type==DEM_SPHERE)
+        {
+            if(d < S.rbound + T.rbound - tol) return false;
+            return true;
+        }
+        const dem_mat RB = B.q.toRotationMatrix();
+        if(S.sdf(RA.transpose()*(B.x - A.x)) < 0.0 || T.sdf(RB.transpose()*(A.x - B.x)) < 0.0) return false;
+        for(const dem_vec &y : S.nodes)
+            if(T.sdf(RB.transpose()*(A.x + RA*y - B.x)) < -tol) return false;
+        for(const dem_vec &y : T.nodes)
+            if(S.sdf(RA.transpose()*(B.x + RB*y - A.x)) < -tol) return false;
+        return true;
+    });
 }
 
 void rock_bed::find(const Vec3 &x, double r, double margin, std::vector<obstacle_contact> &out) const
 {
-    if(nx_ == 0) return;
-    const int m = (int)std::ceil((hc_ + r + margin)/hc_);
-    const int i0 = (int)std::floor((x(0) - xc_)/hc_), j0 = (int)std::floor((x(1) - yc_)/hc_);
-    for(int j=std::max(0, j0-m); j<=std::min(ny_-1, j0+m); ++j)
-        for(int i=std::max(0, i0-m); i<=std::min(nx_-1, i0+m); ++i)
-            for(int b : cells_[(size_t)j*nx_ + i])
-            {
-                const dem_body &B = core_.bodies[b];
-                const dem_shape &S = core_.shapes[B.shape];
-                const Vec3 d = x - B.x;
-                if(d.norm() > S.rbound + r + margin) continue;
-                const Vec3 y = B.R.transpose()*d;
-                const double f = S.sdf(y);
-                if(f - r > margin) continue;
-                Vec3 n = B.R*S.sdf_grad(y);
-                const double nn = n.norm();
-                if(!(nn > 0.0)) continue;
-                obstacle_contact c;
-                c.id = b;
-                c.n = n/nn;
-                c.gap = f - r;
-                c.xb = x - f*c.n;
-                if(!pr_.frozen && !B.fixed) c.v = B.v + B.w.cross(Vec3(c.xb - B.x));
-                out.push_back(c);
-            }
+    const size_t n = out.size();
+    index_.find(core_.shapes, core_.bodies, x, r, margin, out);
+    if(pr_.frozen)
+        for(size_t k=n; k<out.size(); ++k) out[k].v.setZero();
 }
 
 double rock_bed::top(double x, double y, double r) const
 {
-    if(nx_ == 0) return -1.0e30;
-    const int m = (int)std::ceil((hc_ + r)/hc_);
-    const int i0 = (int)std::floor((x - xc_)/hc_), j0 = (int)std::floor((y - yc_)/hc_);
-    std::vector<int> near;
-    double z = -1.0e30, zl = 1.0e30;
-    for(int j=std::max(0, j0-m); j<=std::min(ny_-1, j0+m); ++j)
-        for(int i=std::max(0, i0-m); i<=std::min(nx_-1, i0+m); ++i)
-            for(int b : cells_[(size_t)j*nx_ + i])
-            {
-                const dem_body &B = core_.bodies[b];
-                const double R = core_.shapes[B.shape].rbound + r;
-                if(std::hypot(B.x(0) - x, B.x(1) - y) >= R) continue;
-                near.push_back(b);
-                z = std::max(z, B.x(2) + R);
-                zl = std::min(zl, B.x(2) - R);
-            }
-    // down in steps of the distance to the nearest rock
-    while(z > zl)
-    {
-        double d = 1.0e30;
-        for(int b : near)
-        {
-            const dem_body &B = core_.bodies[b];
-            d = std::min(d, core_.shapes[B.shape].sdf(B.R.transpose()*(Vec3(x, y, z) - B.x)) - r);
-        }
-        if(d < 1.0e-4) return z;
-        z -= d;
-    }
-    return -1.0e30;
+    return index_.top(core_.shapes, core_.bodies, x, y, r);
 }
 
 void rock_bed::push(int id, const Vec3 &P, const Vec3 &xb, double, double c)
@@ -601,7 +508,7 @@ void rock_bed::initialize(const model&, double t0)
 {
     release(t0);
     for(dem_body &B : core_.bodies) B.R = B.q.toRotationMatrix();
-    index_bodies();
+    index_.build(core_.shapes, core_.bodies);
     exposure(t0);
     te_ = t0;
     tout_ = t0;
@@ -696,7 +603,7 @@ void rock_bed::commit(const model&, double t, double dt)
                                          + " s: take a smaller time step, or softer lines (kb, cb)");
             B.R = B.q.toRotationMatrix();
         }
-        index_bodies();
+        index_.build(core_.shapes, core_.bodies);
     }
     for(size_t i=0; i<J_.size(); ++i)
     {
@@ -790,7 +697,7 @@ bool rock_bed::load_state(const std::vector<double> &v, size_t &k)
         begun_ = false;
         restored_ = true;
     }
-    index_bodies();
+    index_.build(core_.shapes, core_.bodies);
     k = in.k;
     return in.ok;
 }

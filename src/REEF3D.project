@@ -1066,6 +1066,8 @@
         <VirtualDirectory Name="Rock">
           <File Name="coral/rock/README.md"/>
           <File Name="coral/rock/coral_rock_bed.h"/>
+          <File Name="coral/rock/coral_rock_index.h"/>
+          <File Name="coral/rock/coral_fluid_rocks.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/README.md"/>
@@ -1120,6 +1122,7 @@
           <File Name="coral/reef3d/coral_cages.h"/>
           <File Name="coral/reef3d/coral_cage_wall.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
+          <File Name="coral/reef3d/coral_dem_link.h"/>
           <File Name="coral/reef3d/coral_fem_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_rodtree_link.h"/>
@@ -2966,6 +2969,8 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Rock">
           <File Name="coral/rock/coral_rock_bed.cpp"/>
+          <File Name="coral/rock/coral_rock_index.cpp"/>
+          <File Name="coral/rock/coral_fluid_rocks.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/coral_pto.cpp"/>
@@ -3020,6 +3025,7 @@
           <File Name="coral/reef3d/coral_cages.cpp"/>
           <File Name="coral/reef3d/coral_cage_wall.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
+          <File Name="coral/reef3d/coral_dem_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_cfd.cpp"/>
           <File Name="coral/reef3d/coral_fem_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_nhflow.cpp"/>
@@ -3057,6 +3063,7 @@
         <File Name="dem_f_cfd.cpp"/>
         <File Name="dem_f_nhflow.cpp"/>
         <File Name="dem_f_print.cpp"/>
+        <File Name="dem_f_lines.cpp"/>
         <File Name="dem_f_mpi.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Ice">

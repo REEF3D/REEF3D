@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/reef3d/coral_reef3d.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
 #include"coral/reef3d/coral_farm_link.h"
+#include"coral/reef3d/coral_dem_link.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/reef3d/coral_sheet_fnpf.h"
 #include"coral/reef3d/coral_skirt_fnpf.h"
@@ -277,6 +278,13 @@ void coral_reef3d::sample_kinematics(double t)
 void coral_reef3d::ini(lexer *p, ghostcell*)
 {
     farm_ = coral_farm_link::create(p, *case_, p->mpirank==0 ? std::cout : nullout);
+    try
+    {
+        stones_ = coral_dem_link::create(p, pgc_, dem_, *case_, p->mpirank==0 ? std::cout : nullout);
+        if(stones_)
+            stones_->ini();
+    }
+    catch(const std::exception &e) {fail(e.what());}
     // P 18 with 6DOF bodies in the grid that CORAL does not drive (a passing ship): CORAL's objects go with their outputs
     if(p->P18>0 && p->X10>0 && sixdof_external::instance()==nullptr)
         sixdof_external::attach_store(this);
@@ -409,16 +417,22 @@ void coral_reef3d::step_to(lexer *p, double t1)
     {
         if(farm_)
             farm_->after_step();
+        if(stones_)
+            stones_->after();
         return;
     }
     try
     {
+        if(stones_)
+            stones_->before();
         // the fluid at the end of its step: the CORAL step interpolates the kinematics
         sample_kinematics(t1);
         cp_->step_to(t1);
         check_ranks("step");
         if(farm_)
             farm_->after_step();
+        if(stones_)
+            stones_->after();
     }
     catch(const std::exception &e)
     {
@@ -439,6 +453,8 @@ void coral_reef3d::ckpt_state(std::vector<double> &v) const
     v.push_back(rank_diff_told_ ? 1.0 : 0.0);
     if(farm_)
         farm_->ckpt_state(v);
+    if(stones_)
+        stones_->ckpt_state(v);
     cp_->save_state(v);
 }
 
@@ -456,6 +472,8 @@ bool coral_reef3d::load_state(const std::vector<double> &v)
     rank_diff_told_ = v[2] > 0.5;
     size_t k = 3;
     if(farm_ && !farm_->restart(v, k))
+        return false;
+    if(stones_ && !stones_->restart(v, k))
         return false;
     return cp_->load_state(std::vector<double>(v.begin() + k, v.end()));
 }
@@ -565,6 +583,8 @@ void coral_reef3d::advance(double t0, double t1)
 {
     try
     {
+        if(stones_)
+            stones_->before();
         cp_->advance(t0, t1);
         check_ranks("advance");
     }

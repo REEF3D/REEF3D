@@ -107,6 +107,12 @@ public:
     bool ckpt_restore(lexer*, const std::vector<double>&, const std::vector<std::vector<double>>&, bool) override final;
     double* ckpt_alpha() override final {return ALPHAV;}
 
+    // the lines of REEF3D::CORAL (dem_f_lines.cpp)
+    bool line_setup(lexer*, ghostcell*, double) override final;
+    const std::vector<dem_shape>* line_shapes() const override final {return &core.shapes;}
+    void line_bodies(lexer*, ghostcell*, const std::vector<double>&, std::vector<dem_body>&) override final;
+    void line_loads(const std::vector<dem_line_load>&) override final;
+
 private:
     // checkpoints: the restore waits for the set-up of the first step (ckpt_apply)
     void ckpt_apply(lexer*, ghostcell*);
@@ -139,6 +145,10 @@ private:
     void release(lexer*, ghostcell*);
     vector<double> trelease;
     int substeps(lexer*, ghostcell*);
+    void setup(lexer*, ghostcell*);             // once, at the first step or from line_setup
+    void line_apply(dem_body&, double dt) const;
+    unordered_map<int,dem_line_load> lineload;  // of every particle that a line pushed, by its id
+    double linereach = 0.0;
 
     // point ownership in the domain decomposition
     bool owns(lexer*, double, double, double);

@@ -441,6 +441,8 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     for(auto &sd : shapedef)
     if(sd.second.type=="sphere" && sd.second.par.size()>=1)
     rsphere_max = std::max(rsphere_max,sd.second.par[0]);
+    // and the lines of CORAL
+    rsphere_max = std::max(rsphere_max,linereach);
 
     // build shapes
     for(auto &sd : shapedef)
@@ -741,26 +743,35 @@ void dem_f::ini_nhflow(lexer *p, ghostcell *pgc)
 // driver entry points
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+// the particles of dem.txt, or those of the checkpoint after a restart (I 45), whose outputs continue
+void dem_f::setup(lexer *p, ghostcell *pgc)
 {
     if(!initialized)
     {
-        solver = 6;
+        solver = p->A10==5 ? 5 : 6;
         ini(p,pgc);
+        if(solver==5)
+        ini_nhflow(p,pgc);
+        else
         ini_cfd(p,pgc);
         initialized = true;
         started = false;
     }
 
+    // (PIC: initialized before the water is seeded, ini_bodies_cfd)
     if(!started)
     {
         started = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
         print(p,pgc,false);
     }
+}
+
+void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
@@ -793,18 +804,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
 void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    if(!initialized)
-    {
-        solver = 5;
-        ini(p,pgc);
-        ini_nhflow(p,pgc);
-        initialized = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
-        if(ckpt_pending)
-        ckpt_apply(p,pgc);
-        else
-        print(p,pgc,false);
-    }
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
@@ -1881,6 +1881,10 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     release(p,pgc);
     check_state(p,pgc,"before the DEM step");
 
+    // CORAL's lines, from its last step
+    for(auto &B : core.bodies)
+    line_apply(B,p->dt);
+
     nsub = substeps(p,pgc);
     maxiter_used = 0;
     std::fill(cload.begin(),cload.end(),0.0);
@@ -1894,6 +1898,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
+    lineload.clear();
     mark_loaded(pgc);
     check_state(p,pgc,"after the DEM step");
 

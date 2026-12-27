@@ -36,6 +36,12 @@ class fdm_nhf;
 class ghostcell;
 class field;
 class slice;
+class dem_shape;
+struct dem_body;
+
+// what the lines of REEF3D::CORAL (Z 40, rocks <name> fluid) do to a particle over the next fluid step: force and moment about
+// its centre, how much they change with its velocity [N s/m] and rotation [N m s]
+struct dem_line_load {int id; double F[3], T[3], c, cr;};
 
 class dem
 {
@@ -60,6 +66,15 @@ public:
     virtual bool ckpt_restore(lexer*, const std::vector<double>&, const std::vector<std::vector<double>>&, bool) {return true;}
     // NHFLOW: the solid fraction kept over the steps (the CFD fields are in the registry)
     virtual double* ckpt_alpha() {return nullptr;}
+
+    // the lines of REEF3D::CORAL on the particles (coral/reef3d/coral_dem_link). line_setup: before the first step, sets the particles up
+    // from dem.txt (a restart: from the checkpoint) with level sets that reach that far from their surfaces; false: no DEM.
+    // line_bodies: the particles that touch one of the boxes (6 numbers: lower, upper corner; none given: all), the same on every rank, in
+    // the order of dem.txt. line_loads: for the next step, the same on every rank
+    virtual bool line_setup(lexer*, ghostcell*, double) {return false;}
+    virtual const std::vector<dem_shape>* line_shapes() const {return nullptr;}
+    virtual void line_bodies(lexer*, ghostcell*, const std::vector<double>&, std::vector<dem_body>&) {}
+    virtual void line_loads(const std::vector<dem_line_load>&) {}
 };
 
 #endif

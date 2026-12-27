@@ -75,6 +75,7 @@ Architect: Hans Bihs
 #include"coral/mooring/coral_mooring.h"
 #include"coral/mooring/coral_seabed.h"
 #include"coral/rock/coral_rock_bed.h"
+#include"coral/rock/coral_fluid_rocks.h"
 #include"coral/wind/coral_wind.h"
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
@@ -912,11 +913,28 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
     // movable rocks under and on the dynamic mooring lines (REEF3D::DEM), added to the model after the lines
     std::unique_ptr<rock_bed> rocks;
+    std::unique_ptr<fluid_rocks> stones;               // those of REEF3D::DEM in the resolved fluid (rocks <name> fluid)
+    line_obstacles *under = nullptr;                   // either
     const item *rock_item = nullptr;
     for(const item &it : items)
         if(it.t[0]=="rocks")
         {
-            if(rocks) it.fail("one rocks only");
+            if(rocks || stones) it.fail("one rocks only");
+            // so far the lines and points reach from the surface of a rock
+            double dl = 0.0;
+            for(const item &q : items)
+            {
+                if(q.t[0]=="line_type" || q.t[0]=="mooring") dl = std::max(dl, q.get("d", 0.0));
+                if(q.t[0]=="point") dl = std::max({dl, 1.5*q.get("radius", 0.0), 1.5*std::cbrt(0.75*std::max(0.0, q.get("volume", 0.0))/M_PI)});
+            }
+            if(it.has("fluid"))
+            {
+                for(const char *k : {"file", "frozen", "current", "current_profile", "output", "Cd", "Cl", "Ca", "dt", "iterations"})
+                    if(it.has(k)) it.fail(std::string("the stones of the fluid are those of REEF3D::DEM (dem.txt, E 10 1): ") + k + " belongs there");
+                stones = std::make_unique<fluid_rocks>(it.word(1), std::max(dl, 0.05));
+                under = stones.get();
+                continue;
+            }
             rock_props rp;
             rp.rho = rho;
             rp.Cd = it.get("Cd", rp.Cd); rp.Cl = it.get("Cl", rp.Cl); rp.Ca = it.get("Ca", rp.Ca);
@@ -925,9 +943,6 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             rp.iterations = (int)it.get("iterations", (double)rp.iterations);
             rp.frozen = it.has("frozen");
             if(rp.Cd < 0.0 || rp.Cl < 0.0 || rp.Ca < 0.0 || rp.iterations < 1) it.fail("Cd, Cl, Ca must be >= 0, iterations >= 1");
-            double dl = 0.0;
-            for(const item &q : items)
-                if(q.t[0]=="line_type" || q.t[0]=="mooring") dl = std::max(dl, q.get("d", 0.0));
             rp.reach = std::max(dl, 0.05);
             // the seabed of the case under the rocks, if their file has none
             for(const item &q : items)
@@ -956,6 +971,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const int i = it.find("output");
                 rocks->set_output(path(it.word(i+1)), it.num(i+2));
             }
+            under = rocks.get();
             rock_item = &it;
         }
     // a table file of numbers, ncol per line ('#' comments)
@@ -1320,7 +1336,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         if(bathy || fluid_bed)
             sys->set_seabed(bathy, fluid_bed);
         sys->set_pile(pile);
-        if(rocks) sys->set_obstacles(std::shared_ptr<line_obstacles>(rocks.get(), [](line_obstacles*){}));      // the model owns them
+        if(under) sys->set_obstacles(std::shared_ptr<line_obstacles>(under, [](line_obstacles*){}));      // the model owns them
         std::map<std::string, int> pidx;
         // the seabed of the group: the lowest ground end of its lines
         double zsys = -1.0e30;
@@ -3273,7 +3289,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if((bathy || fluid_bed) && !it.has("seabed"))
                     l->set_seabed(bathy, fluid_bed);
                 l->set_pile(pile);
-                if(rocks) l->set_obstacles(std::shared_ptr<line_obstacles>(rocks.get(), [](line_obstacles*){}));
+                if(under) l->set_obstacles(std::shared_ptr<line_obstacles>(under, [](line_obstacles*){}));
                 clamps(it, *l, 0, 0);
                 stiffeners(it, *l, 0, 0);
                 bool any = false;
@@ -4945,6 +4961,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             it.fail("unknown keyword");
     }
     if(rocks) m.add_load(std::move(rocks));
+    if(stones) m.add_load(std::move(stones));
     // nets, ropes, collars and what belongs to them
     {
         farm_context fc;

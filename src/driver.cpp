@@ -377,6 +377,10 @@ void driver::coral_ini()
         if(p->A10==5)
         pcoral->set_nhflow(d);
         
+        // lines on the stones of REEF3D::DEM (rocks <name> fluid)
+        if((p->A10==5 || p->A10==6) && p->E10>0)
+        pcoral->set_dem(pdem);
+        
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
         if(p->I45==1)
         {

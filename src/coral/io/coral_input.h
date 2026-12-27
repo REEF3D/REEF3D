@@ -542,7 +542,7 @@ Architect: Hans Bihs
 //        pile in it)
 //   rocks <name> file <dem.txt> [frozen] [current_profile <file>] [current <x y z>] [output <file> <dt>]
 //        [Cd <1.0>] [Cl <0.4>] [Ca <0.5>] [dt <0.055 sqrt(d/g)>] [iterations <150>]
-//        (movable rocks under, beside and on the dynamic mooring lines: a scour protection, a berm on a cable; the discrete
+//        (movable rocks under, beside and on the dynamic mooring lines and their free points (anchors, clump weights): a scour protection, a berm on a cable; the discrete
 //        elements of REEF3D::DEM, input as its dem.txt with release times for rocks that are dropped, STL shapes relative to that file.
 //        Lines and rocks push on each other, with the kb, cb and friction of the line; waves, current and pile_flow act on
 //        the rocks that the water sees (rock/coral_rock_bed.h); frozen: the same rocks, but they do not move; output: positions
@@ -552,6 +552,10 @@ Architect: Hans Bihs
 //        With fluid_kinematics the water at the rocks comes from the resolved fluid. output vtp shows them (kind 9). threads: up to 8
 //        unless given.
 //        Channels <name>_vmax, _nmoved, _dmax, _Fline, _pen, _iter)
+//   rocks <name> fluid
+//        (the lines lie on the stones that REEF3D::DEM moves in the resolved water of CFD or NHFLOW (E 10 1, dem.txt of the case; E 11 2:
+//        resolved, with flow between them): both ways, rock/coral_fluid_rocks.h and reef3d/coral_dem_link.h. With bathymetry fluid
+//        also on the bed that scours (S 10). Channels <name>_near (stones near the lines), _touched, _Fline, _vmax)
 //   bathymetry plane <z0> [<sx> <sy>] | grid <file> | fluid
 //        (the seabed of the dynamic mooring lines and points that have one, instead of their flat heights, except those
 //        with 'seabed <z>': the plane z0 + sx x + sy y, a grid of heights (header 'nx ny x0 y0 dx dy', then nx*ny heights,
@@ -564,7 +568,7 @@ Architect: Hans Bihs
 //        (a free point of a mooring system: bridle node, clump weight, buoy, junction of two lines; dynamic lines
 //        end on it with 'a <point>' or 'b <point>' (no coordinates); weight, buoyancy of the submerged volume,
 //        drag 1/2 rho CdA |u - v| (u - v), added mass rho V Ca, seabed contact of a sphere of the radius (default:
-//        volume-equivalent; without volume or radius only the line ends touch the seabed; friction mu, mu_static, ks, cs
+//        volume-equivalent; without volume or radius only the line ends touch the seabed; of rocks: a sphere of that radius; friction mu, mu_static, ks, cs
 //        as for the lines, isotropic); the lines connected through points form one mooring system (advanced together),
 //        whose seabed defaults to the lowest ground end of its lines; channels <point>_x, _y, _z)
 //   morison <name> body <b> p1 <x y z> p2 <x y z> D <D> [Cd <c>] [Ca <c>] [Cm <c>] [n <n>] [current <u v w>]

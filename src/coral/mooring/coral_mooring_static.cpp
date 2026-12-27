@@ -417,7 +417,14 @@ bool mooring_system::equilibrium_system(const model &m, double t)
             if(!P.ends.empty())
             {
                 const line_t &L = lines_[P.ends[0].first];
-                r[P.idx](2) = r[L.off + (P.ends[0].second==0 ? 0 : L.N)](2);
+                double &z = r[P.idx](2);
+                z = r[L.off + (P.ends[0].second==0 ? 0 : L.N)](2);
+                const double rc = contact_radius(P.p);
+                if(rc > 0.0)
+                {
+                    z = std::max(z, obst_->top(r[P.idx](0), r[P.idx](1), rc));
+                    for(const auto &e : P.ends) r[lines_[e.first].off + (e.second==0 ? 0 : lines_[e.first].N)](2) = z;
+                }
             }
     };
     onto(r_);

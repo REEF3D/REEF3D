@@ -514,6 +514,8 @@ void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, doubl
         }
         if(upd && !contact && sc_)
             lose_anchor(i);
+        if(obst_ && rc > 0.0)
+            F += obstacle_point_force(&P - points_.data(), s, t, upd);
         for(const auto &e : P.ends)
         {
             const line_t &L = lines_[e.first];

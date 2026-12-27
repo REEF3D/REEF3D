@@ -504,6 +504,7 @@ void dem_f::migrate(lexer *p, ghostcell *pgc)
             unpack_body(r,B);
             B.cpl.Flift = r.v();
             B.loaded = r.i()==1;
+            line_apply(B,p->dt);
             B.owner = myrank;
             B.vs = B.v;
             B.ws = B.w;
