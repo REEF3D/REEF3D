@@ -269,6 +269,39 @@ double human_motor::along(const vec2 &c, const vec2 &f, double l) const
     return (a && e ? 0.5*(da+db) : a ? da : e ? db : 0.0)/l;
 }
 
+// slower towards a kerb, a step or a stair, and until both feet are past it: the speed on the way f
+double human_motor::kerb(const vec2 &c, const vec2 &f) const
+{
+    const double a = 0.15;
+    double z[13], v = 1.0e3;
+    for(int n=0; n<13; ++n) z[n] = zg(c(0)+(n-4)*a*f(0),c(1)+(n-4)*a*f(1));
+    for(int n=2; n<11; ++n)
+    {
+        // (a step, not a slope)
+        const double d = std::fabs(z[n+1]-z[n-1]), e = std::max(std::fabs(z[n-1]-z[n-2]),std::fabs(z[n+2]-z[n+1]));
+        if(d>0.05 && d>4.0*e) v = std::min(v,Eg.v+0.9*std::max(0.0,std::fabs((n-4)*a)-0.4));
+    }
+    return v;
+}
+
+// a place for a foot: not half over an edge (a kerb, a stair), but in front of it or behind it, whichever is closer
+human_motor::vec2 human_motor::foothold(const vec2 &p, const vec2 &f, double &side) const
+{
+    const double L = b->sole_l+Eg.sole, ds = 0.25*L;
+    double z0 = zg(p(0)-L*f(0),p(1)-L*f(1)), a = 0.0, m = 0.0;
+    for(int n=-3; n<=4; ++n)
+    {
+        const double z = zg(p(0)+n*ds*f(0),p(1)+n*ds*f(1));
+        if(std::fabs(z-z0)>std::fabs(m)) {m = z-z0; a = (n-0.5)*ds;}
+        z0 = z;
+    }
+    // (over a quarter of the sole: steeper than people walk)
+    if(std::fabs(m)<0.7*ds || std::fabs(m)<0.02 || m>0.0) return p;
+    // (down: with the heel well past it; and it keeps to that for the step)
+    if(side==0.0) side = a>Eg.part*L ? -1.0 : 1.0;
+    return p+(side<0.0 ? a-L : a+L+Eg.over)*f;
+}
+
 human_motor::mat human_motor::ground(double x, double y) const
 {
     // the slope over a foot's length; a kerb is no slope
@@ -489,7 +522,7 @@ void human_motor::balance(double h)
     // (not faster than this gait holds: a limit that grows with the root of the leg)
     // (nor, for the first steps after a run, than a walk that can still take up what is left of it)
     const double after = std::sqrt(b->leg/0.9275)*(offn_>1.0 ? 1.05 : 1.0e3);
-    const double keep = std::min(1.0,std::min(Fr*std::sqrt(b->g*b->leg),after)/std::max(sg0,1.0e-6));
+    const double keep = std::min(1.0,std::min(std::min(Fr*std::sqrt(b->g*b->leg),after),kerb(c,fh)*std::sqrt(b->leg/0.9275))/std::max(sg0,1.0e-6));
     const vec2 dv = (tup<1.8 ? 0.0 : steep*keep)*(Eigen::Rotation2Dd(-turn)*this->vwant)*std::max(0.15+calm*(Ntm-0.15),std::cos((1.0-Nts*calm)*turn)) - vcmd_;
     // (slowing down: over two or three steps, not in one long one)
     const double brk = nat_*smooth(-dv.dot(vcmd_)/std::max(1.0e-9,dv.norm()*vcmd_.norm()));
@@ -712,6 +745,8 @@ void human_motor::balance(double h)
         // the trajectory of the swing foot: after the double support, down at the end
         const double Ts = std::max(0.15,T_-ds_);
         const double s = clamp((ts_-ds_)/Ts,0.0,1.0);
+        if(ts_<=ds_) edge_ = 0.0;
+        if(walk && ts_>ds_) tg = foothold(tg,fx,edge_);
         if(ts_<=h) tgf_ = tg;
         const double ct = h/(G.tfoot+h);
         tgf_ += ct*(tg-tgf_);
@@ -724,6 +759,9 @@ void human_motor::balance(double h)
         vec xt[3]; double pitch[3];
         // the foot leaves with the heel up as it stood on its toes, swings through level and lands on the heel
         const double zf = from_(2) - b->sole_l*std::fabs(std::sin(pitch0_));
+        // off a kerb: the foot goes on level over the edge, and down behind it
+        const double way = (to_-from_).head<2>().dot(fx), drop = std::min(0.0,zt-zf-std::min(0.0,gk*way)), sd = smooth((-drop-0.02)/0.03);
+        auto down = [&](double r) {return (1.0-sd)*smooth(std::min(1.0,1.3*r)) + sd*smooth((r-Eg.t0)/Eg.dt);};
         for(int n=0; n<3; ++n)
         {
             const double tn = ts_ + (n-1)*0.010;
@@ -733,7 +771,7 @@ void human_motor::balance(double h)
             // (past the leg that stands first, then across)
             const vec2 al = fy*((to_-from_).head<2>().dot(fy)*(smooth((r-0.4*over)/(1.0-0.4*over))-smooth(r)));
             xt[n].head<2>() += al;
-            xt[n](2) = zf + smooth(std::min(1.0,1.3*r))*(zt-zf) + cl*std::sin(pi*r) + b->sole_l*std::fabs(std::sin(pitch[n]));
+            xt[n](2) = zf + down(r)*(zt-zf) + cl*std::sin(pi*r) + b->sole_l*std::fabs(std::sin(pitch[n]));
             if(nat_>0.0)
             {
                 // the way of the foot of the measured walk, from where it left the ground to where it lands
@@ -744,11 +782,20 @@ void human_motor::balance(double h)
                 x.head<2>() += fy*((to_-from_).head<2>().dot(fy)*(smooth(r)-u)) + al;
                 // (the ground under it: the slope, and a step up or down on top of it early on the way)
                 const double up = zt-zf, pl = clamp(gk*(to_-from_).head<2>().dot(fx),std::min(0.0,up),std::max(0.0,up));
-                x(2) = zf + u*pl + smooth(std::min(1.0,1.3*r))*(up-pl) + gt.height(p1)+f.z - Nzm*b->H/1.75*std::pow(std::sin(pi*r),2) + q*(from_(2)-zf-gt.height(gt.off)-f0.z)
+                x(2) = zf + u*pl + down(r)*(up-pl) + gt.height(p1)+f.z - Nzm*b->H/1.75*std::pow(std::sin(pi*r),2) + q*(from_(2)-zf-gt.height(gt.off)-f0.z)
                      + (0.6*std::max(0.0,zt-from_(2)-pl)*smooth(std::fabs(up-pl)/0.03) + (Trp*trip_+Ncl+Ncs*std::fabs(gk))*b->H/1.75)*std::sin(pi*r)
                      - (gt.height(1.0)+f1.low+Nld*b->H/1.75)*smooth((r-0.4)/0.6);
                 const double pp = f.pitch + q*(pitch0_-f0.pitch);
                 xt[n] += Nsw*nat_*(x-xt[n]); pitch[n] += Nsw*nat_*(pp-pitch[n]);
+            }
+            if(sd>0.0 && r>0.02 && r<1.0)
+            {
+                // (over the ground until the heel is past the edge)
+                const double L = b->sole_l;
+                auto at = [&](double l) {return zg(xt[n](0)+l*fx(0),xt[n](1)+l*fx(1));};
+                const double heel = 0.2*(at(-L)+at(-L-0.25*Eg.past)+at(-L-0.5*Eg.past)+at(-L-0.75*Eg.past)+at(-L-Eg.past));
+                const double zm = std::max(heel,std::max(at(0.0),at(L))) + Eg.clear*smooth(6.0*std::min(r,1.0-r)) + L*std::fabs(std::sin(pitch[n]));
+                xt[n](2) += sd*std::max(0.0,zm-xt[n](2));
             }
             if(r>=1.0) xt[n](2) -= 0.25*(tn-ds_-Ts);
         }
@@ -858,6 +905,7 @@ void human_motor::balance(double h)
         vz = nat_*Naz*(gt.height(ph+d)-gt.height(ph-d))/(2.0*d)*0.5/T_;
     }
     // the pelvis sinks until the foot that comes reaches its place: early for a step down (a slope, a kerb), late on the level
+    const double ledge = step_ ? smooth((sf(2)-to_(2)+std::min(0.0,gk*(to_.head<2>()-sf.head<2>()).dot(fx))-0.03)/0.04) : 0.0;   // (a step down, not a slope)
     const double low1 = step_ && !st[1-stance_] ? smooth((sf(2)-to_(2))/0.02) : 0.0;
     const double low2 = step_ && !st[1-stance_] ? (walk ? Sk*(1.0-cf_)*(1.0-Nsk*nat_) : (place_ ? 1.0 : Skr*(1.0-smooth(b->subm/0.25)))) : 0.0;
     if(low1>0.0 || low2>0.0)
@@ -871,7 +919,7 @@ void human_motor::balance(double h)
         const double d2 = (x-to_.head<2>()).squaredNorm();
         const double zl = to_(2) + b->ankle_h + std::sqrt(std::max(0.55*L*L,L*L-d2)) + b->pos(2)-hip(2);
         const double r = clamp((ts_-ds_)/std::max(0.05,T_-ds_),0.0,1.0);
-        zp = std::min(zp,zp+(zl-zp)*std::max(low1*smooth(1.4*r),low2*smooth((r-Sr)/(1.0-Sr)*1.2)));
+        zp = std::min(zp,zp+(zl-zp)*std::max(low1*((1.0-ledge)*smooth(1.4*r)+ledge*smooth(r)),low2*smooth((r-Sr)/(1.0-Sr)*1.2)));
     }
     const double zc = zp + (C(2)-b->pos(2));
     zref_ += clamp(zc-zref_,-0.5*h,0.5*h);
@@ -1451,7 +1499,7 @@ void human_motor::control(double h)
 void human_motor::pack(std::vector<double> &v) const
 {
     for(int n : {mode_,falls_,nstep_,stance_,settle_,stage_,int(step_),int(swim),int(rise),int(place_),int(fly_)}) v.push_back(double(n));
-    for(double x : {t_,tmode_,ts_,T_,trise_,head_,zref_,sph_,tstage_,vwant(0),vwant(1),hwant,tgf_(0),tgf_(1),Nf,margin,lean,xi(0),xi(1),vcmd_(0),vcmd_(1),tshift_,ds_,pitch0_,yaw0_,cf_,off_,toff_,vavg_,vint_,natv_,offn_,level_,Tst_,nat_,phs_,yw_,brace,br_,trip_,trun_,vtd_,ztd_,miss_,vup_,low_,vlat_,px_,mwf_(0),mwf_(1),toff2_[0],toff2_[1],pit_[0],pit_[1]}) v.push_back(x);
+    for(double x : {t_,tmode_,ts_,T_,trise_,head_,zref_,sph_,tstage_,vwant(0),vwant(1),hwant,tgf_(0),tgf_(1),Nf,margin,lean,xi(0),xi(1),vcmd_(0),vcmd_(1),tshift_,ds_,pitch0_,yaw0_,cf_,off_,toff_,vavg_,vint_,natv_,offn_,level_,Tst_,nat_,phs_,yw_,brace,br_,trip_,trun_,vtd_,ztd_,miss_,vup_,low_,vlat_,px_,edge_,mwf_(0),mwf_(1),toff2_[0],toff2_[1],pit_[0],pit_[1]}) v.push_back(x);
     for(int n=0; n<3; ++n) {v.push_back(from_(n)); v.push_back(to_(n)); v.push_back(Fwf(n)); v.push_back(lift_[0](n)); v.push_back(lift_[1](n));}
     for(int n=0; n<6; ++n) v.push_back(tacc_[n]);
     for(int k=0; k<human_body::NJ; ++k)
@@ -1469,7 +1517,7 @@ void human_motor::unpack(const double *&v)
     int st, sw, ri, pl, fl;
     for(int *n : {&mode_,&falls_,&nstep_,&stance_,&settle_,&stage_,&st,&sw,&ri,&pl,&fl}) *n = int(std::lround(*v++));
     step_ = st!=0; swim = sw!=0; rise = ri!=0; place_ = pl!=0; fly_ = fl!=0;
-    for(double *x : {&t_,&tmode_,&ts_,&T_,&trise_,&head_,&zref_,&sph_,&tstage_,&vwant(0),&vwant(1),&hwant,&tgf_(0),&tgf_(1),&Nf,&margin,&lean,&xi(0),&xi(1),&vcmd_(0),&vcmd_(1),&tshift_,&ds_,&pitch0_,&yaw0_,&cf_,&off_,&toff_,&vavg_,&vint_,&natv_,&offn_,&level_,&Tst_,&nat_,&phs_,&yw_,&brace,&br_,&trip_,&trun_,&vtd_,&ztd_,&miss_,&vup_,&low_,&vlat_,&px_,&mwf_(0),&mwf_(1),&toff2_[0],&toff2_[1],&pit_[0],&pit_[1]}) *x = *v++;
+    for(double *x : {&t_,&tmode_,&ts_,&T_,&trise_,&head_,&zref_,&sph_,&tstage_,&vwant(0),&vwant(1),&hwant,&tgf_(0),&tgf_(1),&Nf,&margin,&lean,&xi(0),&xi(1),&vcmd_(0),&vcmd_(1),&tshift_,&ds_,&pitch0_,&yaw0_,&cf_,&off_,&toff_,&vavg_,&vint_,&natv_,&offn_,&level_,&Tst_,&nat_,&phs_,&yw_,&brace,&br_,&trip_,&trun_,&vtd_,&ztd_,&miss_,&vup_,&low_,&vlat_,&px_,&edge_,&mwf_(0),&mwf_(1),&toff2_[0],&toff2_[1],&pit_[0],&pit_[1]}) *x = *v++;
     for(int n=0; n<3; ++n) {from_(n) = *v++; to_(n) = *v++; Fwf(n) = *v++; lift_[0](n) = *v++; lift_[1](n) = *v++;}
     for(int n=0; n<6; ++n) tacc_[n] = *v++;
     for(int k=0; k<human_body::NJ; ++k)

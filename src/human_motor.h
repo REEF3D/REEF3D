@@ -121,6 +121,10 @@ public:
     double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
     double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
+    // kerbs, steps and stairs: v the speed there [m/s]; down: the foot goes level over the edge and down behind it from t0 on over dt
+    // (parts of the step), clear [m] above the ground until the heel is past the edge by past [m]; no foot half over an edge: the sole
+    // counts as longer by sole [m]; behind the edge by over [m] or, when less than this part of the sole would be over it, in front
+    struct edges {double v = 0.98, t0 = 0.843, dt = 0.2, over = 0.15, part = 0.5, sole = -0.014, past = 0.044, clear = 0.098;} Eg;
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
     double Stu = 2.2, Std = 2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
@@ -233,6 +237,8 @@ private:
     void stroke(double h);
     void lifted(double h);
     double steepness(const vec &normal) const;
+    double kerb(const vec2 &c, const vec2 &f) const;
+    vec2 foothold(const vec2 &p, const vec2 &f, double &side) const;
     double waterdepth() const;                      // at the hips
     void play(const script&, double t, bool cyclic, double h, double sr, double sl, const double *add = nullptr);
     void pose(int k, double q, double kp, double h, double rate);
@@ -255,6 +261,7 @@ private:
     bool fly_ = false;                              // running: in the air
     double trun_ = 0.0, vtd_ = 0.0, ztd_ = 0.0;     // since the start of the run; speed upwards and height at the landing
     double miss_ = 0.0, vup_ = 0.0, low_ = 0.0, vlat_ = 0.0, px_ = 0.0; vec2 mwf_ = vec2::Zero();    // what the push of the last steps lacked upwards [m/s], the speed it was to give; how much too low the body came down [0 to 1], the foot ahead of the body at the landing [m]
+    double edge_ = 0.0;                             // the side of the edge this step lands on (1 behind it, -1 in front)
     double phr_ = 0.0;                              // where in its cycle the right leg is (0: it lands)
     vec lift_[2] = {vec::Zero(),vec::Zero()}; double toff2_[2] = {0.0,0.0}, pit_[2] = {0.0,0.0};    // where (against the hip), since when and how a foot left the ground
     int settle_ = 0;
