@@ -66,6 +66,11 @@ namespace
     const double brain_flee[2] = {1.5, 4.0};   // the flight from a sound: its speed [f0 s L], on after the last sound for [1/f0]
     const double brain_scent[3] = {5.0, 1.0472, 0.05};     // smell: the turn towards the stronger nostril [rad], at most [rad]; a current it reads as one [L f0]
     const double brain_cast[4] = {1.0, 0.75, 0.3, 2.0};    // the cast: starts after [1/f0], its width and what it grows by [L], the fall back [U_des], no turn at an obstacle within [1/f0] of the last
+    const double brain_gap = 0.12;         // the way through a gap: the half width that the body needs [L]
+    const double brain_leave[5] = {4.0, 0.5, 2.4, 1.0, 10.0};  // stuck at a wall: no further than [L] (the 2nd) in [1/f0] (the 1st); it leaves
+                                           // by the angle to its wanted heading [rad], [L] further each time that it is stuck there, for at most [1/f0] each
+    const double brain_spot[6] = {0.5, 2.5, 0.8, 5.0, 0.35, 2.0};  // ... with the wall at its snout it turns on the spot: the amplitude and the bias of the C-start, down
+                                           // to this angle [rad]; turned by less than [rad] in [1/f0] (the 5th in the 4th), it drifts with the water for [1/f0]
     const double brain_cd = 0.1;           // ... not while the bias is more than this off the target of the last decision
                                            // (the own bending: the corollary discharge, validation 28)
 }
@@ -599,6 +604,14 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
         }
     }
 
+    // stuck at a wall: it leaves, before everything but the escape (not with a learnt goal, and not at its target)
+    if(!net_.on() && leave(t, vw, ex, el, p0, p1, goal && (gmode>=0 || dist>brain_slow*L_)))
+    {
+        vw = std::min(std::max(Udes_, 0.5*f0_*s*L_), fmx*s*L_)*ldir_;
+        goal = true;
+        gmode = 11;
+    }
+
     Eigen::Vector3d w = vw - cur;
 
     // a learnt goal in the place of these: the wanted velocity through the water
@@ -610,7 +623,16 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
     }
     w(nrm) = 0.0;
     const double Ureq = std::sqrt(w(0)*w(0) + w(1)*w(1) + w(2)*w(2));
-    const double psi = (Ureq>0.02*uf_) ? std::atan2(w(0)*el(0) + w(1)*el(1) + w(2)*el(2), w(0)*ex(0) + w(1)*ex(1) + w(2)*ex(2)) : 0.0;
+    double psi = (Ureq>0.02*uf_) ? std::atan2(w(0)*el(0) + w(1)*el(1) + w(2)*el(2), w(0)*ex(0) + w(1)*ex(1) + w(2)*ex(2)) : 0.0;
+
+    // the way: for the goals without a target the free way that is closest to the wanted heading, also through a gap; not in
+    // a flight that starts with a turn-around: fast as it is, it swerves from what it sees, to the side with more room
+    const bool mode11 = gmode==11;
+    const bool way = gmode>=7 && gmode!=10 && (gmode!=7 || std::fabs(psi)<0.5*3.14159265358979323846)
+                     && vis!=nullptr && Dvis_>0.0 && vis->size()==rays().size();
+    double wclear = 1.0;
+    if(way)
+    psi = free_way(*vis, psi, wclear);
 
     // 3. the frequency from the speed through the water (no integrator), at least the speed a turn-around
     // needs; the bias from the turn rate psi/tau at the speed through the water
@@ -655,7 +677,7 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
             dvis = std::min(dvis, dk);
             // (up a scent, in flight, with a learnt goal: what lies behind the wanted heading is no obstacle, else a fish
             // that wants to leave a bank follows it as long as it sees it)
-            if(gmode<0 || std::cos(rays()[k] - psi)>0.0)
+            if(!way && (gmode<0 || std::cos(rays()[k] - psi)>0.0))
             threat = std::max(threat, (1.0 - dk/D)*(1.0 - dk/D));
             
             if(rays()[k]>0.0)
@@ -664,6 +686,10 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
             fm += dk;
         }
         
+        // (with the way chosen: what lies in it)
+        if(way)
+        threat = (1.0 - wclear)*(1.0 - wclear);
+
         // the side with the longer rays (+: the lateral axis); equal: away from the wanted heading; kept
         // while the threat lasts (no dithering in front of an obstacle)
         side = (fp>fm) ? 1.0 : ((fm>fp) ? -1.0 : (psi>=0.0 ? -1.0 : 1.0));
@@ -762,6 +788,7 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
     rec_.cm = perc_.cm = scm;
     nT_ = ncp_ = ncm_ = 0.0;
     thr_ = threat;
+    wall_ = dvis>=0.0 && dvis<(1.0 - 1.0e-9)*Dvis_;
     hlo_ = hhi_ = 0.0;
     
     perc_.ex = ex;
@@ -809,6 +836,39 @@ sixdof_brain::decision sixdof_brain::decide(double t, double f, double a, double
         if(wv>0.2)
         mode = 1;
     }
+
+    // leaving a wall: a tail beat that pushes the snout into the wall holds the body there; it bends and turns first,
+    // through the side where it sees further (in a corner the shorter way round is through the wall), at one place
+    // the same way round as long as that works
+    if(mode11 && tside_==0.0)
+    tside_ = (std::fabs(free_[1] - free_[2])>0.05) ? (free_[1]>free_[2] ? 1.0 : -1.0) : (psi>=0.0 ? 1.0 : -1.0);
+    lblk_ = mode11 && std::fabs(psi)<=brain_spot[2] && threat>0.5;
+    if(mode11 && std::fabs(psi)>brain_spot[2] && dvis>=0.0 && dvis<0.5*Dvis_)
+    {
+        // it does not come round (the current holds it at the wall): it falls back with the water, then the other way round
+        if(lbeg_<0.0)
+        {
+            lbeg_ = t;
+            lax_ = ex;
+        }
+        else if(t>=lbeg_ + brain_spot[3]*tf_)
+        {
+            const bool held = lax_.dot(ex)>std::cos(brain_spot[4]);
+            lbeg_ = t + (held ? brain_spot[5]*tf_ : 0.0);
+            lax_ = ex;
+            if(held)
+            tside_ = -tside_;
+        }
+        const bool drift = t<lbeg_;
+        at = drift ? 0.0 : brain_spot[0];
+        bt = drift ? 0.0 : tside_*(kturn_>=0.0 ? 1.0 : -1.0)*brain_spot[1];
+        ft = drift ? f0_ : std::max(f0_, ft);
+        bdec_ = bt;
+        adec_ = at;
+        mode = 11;
+    }
+    else
+    lbeg_ = -1.0;
 
     d.f = ft; d.a = at; d.b = bt; d.ts = 0.0;
     next_ = t + std::min(0.5/ft, brain_tdec*tf_);
@@ -928,6 +988,100 @@ int sixdof_brain::scent_goal(double t, double s, const Eigen::Vector3d &ex, cons
     return 9;
 }
 
+double sixdof_brain::free_way(const std::vector<double> &vis, double psi, double &clear) const
+{
+    // the clear length of a heading (over the range D): up to the first point that the rays see within the half width of the
+    // body beside it; between two rays also the shorter of the two if both end at a wall
+    const double D = Dvis_*L_, W = brain_gap*L_, amax = 75.0*3.14159265358979323846/180.0, da = 25.0*3.14159265358979323846/180.0;
+    const std::vector<double> &a = rays();
+    clear = 1.0;
+
+    auto len = [&](double th)
+    {
+        double c = D, dl = -1.0, dr = -1.0;
+        for(size_t k=0; k<a.size(); ++k)
+        {
+            const double d = std::min(vis[k], D), e = a[k] - th;
+            if(d<D && std::cos(e)>0.0 && d*std::fabs(std::sin(e))<W)
+            c = std::min(c, d*std::cos(e));
+            if(e>=0.0 && e<da) dl = d;
+            if(e<=0.0 && e>-da) dr = d;
+        }
+        if(dl>=0.0 && dr>=0.0 && dl<D && dr<D)
+        c = std::min(c, std::min(dl, dr));
+        return c/D;
+    };
+
+    // what lies behind it, it does not see: it turns
+    if(std::fabs(psi)>0.5*3.14159265358979323846)
+    return psi;
+
+    double best = -1.0, th = psi;
+    const double p = std::max(-amax, std::min(amax, psi));
+    for(size_t k=0; k<=a.size(); ++k)
+    {
+        const double h = (k==0) ? p : a[k-1];
+        const double c = len(h), v = c*(0.6 + 0.4*std::cos(h - psi));
+        if(v>best + 1.0e-9)
+        {
+            best = v;
+            th = (k==0) ? psi : h;
+            clear = c;
+        }
+    }
+    return th;
+}
+
+bool sixdof_brain::leave(double t, const Eigen::Vector3d &vw, const Eigen::Vector3d &ex, const Eigen::Vector3d &el, int p0, int p1, bool wants)
+{
+    auto far = [&](const Eigen::Vector3d &a) {return std::hypot(c_(p0) - a(p0), c_(p1) - a(p1));};
+
+    // on its way along the wall; a closed side (it faces it and sees no way): the other one at once
+    const bool closed = t<lend_ && lblk_;
+    if(t<lend_ && !closed)
+    {
+        if(far(lpos_)<brain_leave[3]*nlv_*L_)
+        return true;
+        lend_ = -1.0;
+        ta_ = -1.0;
+    }
+    lblk_ = false;
+
+    // it comes forward, or there is nothing that holds it
+    if(ta_<0.0 || !wants || !wall_ || far(pa_)>brain_leave[1]*L_)
+    {
+        ta_ = t;
+        pa_ = c_;
+    }
+
+    const double v = std::hypot(vw(p0), vw(p1));
+    if((!closed && t - ta_<brain_leave[0]*tf_) || v<=0.0)
+    return false;
+
+    // along the wall and a little back, first to the side where it sees further; stuck there again (within 1.5 L): to the
+    // other side, and further each time
+    const double sg = (ex(p0)*el(p1) - ex(p1)*el(p0)>=0.0) ? 1.0 : -1.0;
+    if(nlv_>0 && far(lpos_)<1.5*L_)
+    {
+        ++nlv_;
+        lside_ = -lside_;
+    }
+    else
+    {
+        nlv_ = 1;
+        tside_ = 0.0;
+        lside_ = (free_[1]>=free_[2]) ? 1.0 : -1.0;
+    }
+    lpos_ = c_;
+    const double th = sg*lside_*brain_leave[2];
+    ldir_.setZero();
+    ldir_(p0) = (std::cos(th)*vw(p0) - std::sin(th)*vw(p1))/v;
+    ldir_(p1) = (std::cos(th)*vw(p1) + std::sin(th)*vw(p0))/v;
+    lend_ = t + brain_leave[4]*std::min(5, nlv_)*tf_;
+    ta_ = -1.0;
+    return true;
+}
+
 void sixdof_brain::kf_update(const double H[2][3], const double y[2], double R, double dt)
 {
     // random walk of the stride and of the current, then the two components of the ground velocity
@@ -982,7 +1136,7 @@ void sixdof_brain::kf_row(const double H[4], double y, double R)
 
 void sixdof_brain::ckpt_state(std::vector<double> &v) const
 {
-    v.push_back(11.0);     // version
+    v.push_back(12.0);     // version
     for(double x : {T_, Uax_, llT_, t_start_, next_, refr_, side_, kf_on_ ? 1.0 : 0.0, ug_, tdec_, bdec_, Tset_ ? 1.0 : 0.0, glide_ ? 1.0 : 0.0, adec_, tauc_, tburst_, bside_, double(nkf_), E0_})
     v.push_back(x);
     for(int k=0; k<3; ++k)
@@ -1027,6 +1181,12 @@ void sixdof_brain::ckpt_state(std::vector<double> &v) const
     for(double x : {nl_, ndist_, nspd_, free_[0], free_[1], free_[2]})
     v.push_back(x);
     net_.state(v);
+    // version 12: stuck at a wall (patch 0064)
+    for(double x : {ta_, lbeg_, lend_, double(nlv_), lside_, tside_, lblk_ ? 1.0 : 0.0, wall_ ? 1.0 : 0.0})
+    v.push_back(x);
+    for(int k=0; k<3; ++k)
+    for(double x : {pa_(k), lpos_(k), ldir_(k), lax_(k)})
+    v.push_back(x);
 }
 
 bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
@@ -1035,7 +1195,7 @@ bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
     // without the water that passed the body at the start (0); version 6 (0031-0035) without the window of the
     // escape (empty); version 7 (0036-0038) without the slip of B1 and the flow at the probes
     const int ver = v.empty() ? 0 : int(v[0]);
-    if(v.size()<55 || ver<4 || ver>11)
+    if(v.size()<55 || ver<4 || ver>12)
     return false;
 
     size_t k = 1;
@@ -1134,6 +1294,29 @@ bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
         *x = v[k++];
         if(!net_.restore(v,k))
         return false;
+    }
+    // version 12: stuck at a wall (before: not)
+    ta_ = lbeg_ = lend_ = -1.0;
+    nlv_ = 0;
+    lside_ = 1.0;
+    tside_ = 0.0;
+    lblk_ = false;
+    wall_ = false;
+    if(ver>=12)
+    {
+        if(v.size()<k+20)
+        return false;
+        ta_ = v[k++];
+        lbeg_ = v[k++];
+        lend_ = v[k++];
+        nlv_ = int(v[k++]);
+        lside_ = v[k++];
+        tside_ = v[k++];
+        lblk_ = (v[k++]!=0.0);
+        wall_ = (v[k++]!=0.0);
+        for(int j=0; j<3; ++j)
+        for(Eigen::Vector3d *x : {&pa_, &lpos_, &ldir_, &lax_})
+        (*x)(j) = v[k++];
     }
     return true;
 }
