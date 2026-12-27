@@ -1384,26 +1384,26 @@ phase [deg] ahead of the wave at the centre of gravity:
 
 | | measured | CORAL | other codes |
 |---|---|---|---|
-| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 54 / 0.526, 177 | WAMIT 0.245, 59 / 0.513, 176 |
-| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.354, 52 / 0.454, 160 | WAMIT 0.349, 59 / 0.439, 158 |
-| U 0.872 m/s, h/T 2.0 | 0.282, 22 / 0.342, 133 | 0.281, 12 / 0.345, 118 | FATIMA 0.277, 355 / 0.427, 111 |
+| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 53 / 0.526, 177 | WAMIT 0.245, 59 / 0.513, 176 |
+| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.352, 52 / 0.455, 160 | WAMIT 0.349, 59 / 0.439, 158 |
+| U 0.872 m/s, h/T 2.0 | 0.282, 22 / 0.342, 133 | 0.283, 18 / 0.325, 119 | FATIMA 0.277, 355 / 0.427, 111 |
 | U 0.327 m/s, h/T 2.0 | not published | 0.259, 45 / 0.517, 149 | FATIMA 0.280, 50 / 0.534, 148 |
-| U 0.327 m/s, h/T 1.2 | not published | 0.309, 36 / 0.315, 136 | FATIMA 0.352, 37 / 0.293, 135 |
+| U 0.327 m/s, h/T 1.2 | not published | 0.310, 37 / 0.314, 136 | FATIMA 0.352, 37 / 0.293, 135 |
 
-At 0.872 m/s the hull is given at its measured mean sinkage (7 mm); at the rest position the aft amplitude is 0.234. With the tank's walls (a row
+At 0.872 m/s the hull is given at its measured mean sinkage (7 mm); at the rest position the aft amplitude is 0.246. With the tank's walls (a row
 of ships 7 m apart in the zero-speed solver) U 0 becomes 0.311, 42 / 0.543, 180 and 0.338, 34 / 0.493, 173. Added resistance at
 0.872 m/s, h/T 2.0, 12 panels per wave (Mei et al. 2019, read off a figure; the tests scatter by up to a factor of two above lambda/L 0.9):
 
 | lambda/L | 0.55 | 0.65 | 0.75 | 0.95 | 1.05 | 1.2 |
 |---|---|---|---|---|---|---|
 | sigma, measured | 2.3 | 3.0 | 4.6 | 4.4 | 3.4 | 3.5 |
-| near field | 2.4 | 4.0 | 6.0 | 5.7 | 5.1 | 4.2 |
-| far field (`kochin_strip m_panel 2`) | 2.0 | 3.4 | 4.3 | 3.7 | 3.3 | 2.6 |
+| near field | 2.4 | 4.0 | 5.6 | 5.7 | 5.1 | 4.0 |
+| far field (`kochin_strip m_panel 2`) | 2.0 | 3.2 | 4.3 | 3.9 | 3.3 | 2.4 |
 
-Over all 15 points computed/measured is 1.10 (near field, scatter a factor of 1.36) and 0.77 (far field, 1.43); in deep water, 6 points,
-1.26 and 0.84. At the running position and lambda/L 0.55 the near field is 2.43, measured 2.33 - 2.38. 8 panels per wave are not enough at
-lambda/L 0.95 (near 3.4, far 5.9). At h/T 1.2 the measured is 1.6 to 5 times the computed; the waves there are 20 mm high. At 0.327 m/s take the
-near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. (The text of coral 232 called the near field 1.5 - 2 times too
+Over all 15 points computed/measured is 1.07 (near field, scatter a factor of 1.37) and 0.76 (far field, 1.45); in deep water, 6 points,
+1.28 and 0.80. At the running position and lambda/L 0.55 the near field is 2.41, measured 2.33 - 2.38. 8 panels per wave are not enough at
+lambda/L 0.95 (near 3.5, far 6.0). At h/T 1.2 the measured is 1.6 to 6 times the computed; the waves there are 20 mm high. At 0.327 m/s take the
+near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. All on a free-surface grid 1.0 L wide (see "The grid's width" below). (The text of coral 232 called the near field 1.5 - 2 times too
 high: it had one of its parts, column 27 of the save file, for the near field, column 25.)
 
 Limits: one hull and one wave length compared for the motions in shallow water. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
@@ -1432,28 +1432,39 @@ DTC in its 7 m tank (fnpf-coral validation/38_finite_depth/dtc, lambda/L 0.55), 
 
 | | measured | open water | `tank 7` |
 |---|---|---|---|
-| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 54 / 0.526, 177 | 0.329, 41 / 0.498, 180 |
-| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.354, 52 / 0.454, 160 | 0.347, 28 / 0.455, 172 |
+| U 0, h/T 2.0 | 0.330, 52 / 0.502, 191 | 0.271, 53 / 0.526, 177 | 0.329, 41 / 0.498, 180 |
+| U 0, h/T 1.2 | 0.275, 36 / 0.392, 180 | 0.352, 52 / 0.455, 160 | 0.347, 28 / 0.455, 172 |
 | 0.872 m/s, h/T 2.0, running position | 0.282, 22 / 0.342, 133 | 0.283, 18 / 0.325, 119 | 0.272, 19 / 0.316, 117 |
-| 0.327 m/s, h/T 2.0 | not published | 0.250, 44 / 0.514, 149 | 0.338, 35 / 0.370, 154 |
-| 0.327 m/s, h/T 1.2 | not published | 0.301, 36 / 0.320, 136 | 0.299, 19 / 0.287, 150 |
+| 0.327 m/s, h/T 2.0 | not published | 0.253, 44 / 0.515, 149 | 0.338, 35 / 0.370, 154 |
+| 0.327 m/s, h/T 1.2 | not published | 0.302, 36 / 0.319, 136 | 0.299, 19 / 0.287, 150 |
 
-At 0.872 m/s the walls change the motions by 3 %, at the low speeds, where waves run ahead of the ship, by up to a third.
+At 0.872 m/s the walls change the motions by 3 - 4 %, at the low speeds, where waves run ahead of the ship, by up to a third.
 Near-field added resistance at 0.872 m/s, 160 stations, 12 per wave, hull at rest position, h/T 2.0:
 
 | lambda/L | 0.45 | 0.55 | 0.65 | 0.75 | 0.85 | 0.95 | 1.05 | 1.2 |
 |---|---|---|---|---|---|---|---|---|
 | sigma, measured | | 2.3 | 3.0 | 4.6 | | 4.4 | 3.4 | 3.5 |
-| open water (grid 0.6 L wide) | 2.17 | 2.38 | 4.04 | 5.95 | 6.40 | 5.70 | 5.14 | 4.23 |
+| open water | 2.17 | 2.36 | 4.00 | 5.57 | 5.94 | 5.73 | 5.15 | 4.01 |
 | `tank 7` | 2.16 | 2.32 | 3.60 | 5.47 | 5.96 | 5.21 | 4.79 | 4.39 |
 
-Over the measured points computed/measured is 1.05 (factor 1.32) against 1.10 (1.36), 15 points with lambda/L to 1.5 (there 3.58 against 2.47 computed). At h/T 1.2 and lambda/L 0.95 the pitch has a peak in the tank (|xi5| L 4.4 - 4.7
+Over the measured points computed/measured is 1.05 (factor 1.32) against 1.07 (1.37), 15 points with lambda/L to 1.5 (there 3.58 against 2.54 computed). At h/T 1.2 and lambda/L 0.95 the pitch has a peak in the tank (|xi5| L 4.4 - 4.7
 per amplitude, open water 3.1) and the near field there is uncertain: 5.6 with damping zones, 9.7 - 10.4 upwind.
 
-**The grid's width with `depth`** is 1.0 L now where `fs_width` is not given (0.6 L before, still so in deep water). DTC, 0.872 m/s, h/T 2, widths 0.6, 1.0, 1.4 L:
-zf 0.334, 0.307, 0.310 at lambda/L 0.55, 1.205, 1.239, 1.242 at 0.75, 1.813, 1.804, 1.830 at 0.95; near field 2.24, 2.22, 2.22 and 4.85, 4.94, 4.92 and
-5.42, 5.56, 5.59. So the motions of the table in "Finite depth" at 0.872 m/s are up to 8 % off by the grid (0.281, 12 / 0.345, 118 there, 0.283, 18 /
-0.325, 119 on 1.0 L); deep water changes by 1 - 3 % from 0.6 to 1.0 L (lambda/L 0.55 - 1.5).
+**The grid's width with `depth`** is 1.0 L now where `fs_width` is not given (0.6 L before, still so in deep water). DTC, 0.872 m/s, 160 stations, 12 panels per wave,
+half width 0.6 / 1.0 / 1.4 L:
+
+| h/T, lambda/L | za | zf | near field | far field |
+|---|---|---|---|---|
+| 2.0, 0.55, running position | 0.281 / 0.283 / 0.278 | 0.345 / 0.325 / 0.325 | 2.43 / 2.41 / 2.40 | 1.90 / 1.93 / 1.92 |
+| 2.0, 0.75 | 0.642 / 0.656 / 0.657 | 1.269 / 1.272 / 1.271 | 5.95 / 5.57 / 5.65 | 4.31 / 4.28 / 4.30 |
+| 2.0, 0.85 | 1.020 / 0.989 / 0.990 | 1.656 / 1.620 / 1.618 | 6.40 / 5.94 / 6.06 | 4.61 / 4.34 / 4.31 |
+| 2.0, 1.2 | 1.480 / 1.488 / 1.518 | 2.063 / 2.035 / 2.052 | 4.23 / 4.01 / 4.03 | 2.56 / 2.40 / 2.36 |
+| 1.2, 0.55 | 0.228 / 0.212 / 0.215 | 0.214 / 0.192 / 0.178 | 2.55 / 2.22 / 2.05 | 3.06 / 2.76 / 2.49 |
+
+At h/T 2.0 1.0 L is within 3 % (motions) and 2 % (added resistance) of 1.4 L. At h/T 1.2 and lambda/L 0.55 it is not enough: 7 % on zf, 8 - 10 % on the added resistance,
+and on 1.8 L `solver iterative` stopped after 3000 iterations, so the end value is open: compare two widths there. The tables above are on 1.0 L since 2026-12-27 (on
+0.6 L before: zf 0.345 in the third row of "Finite depth", 5 % low now; the mean of the near field 1.10). Deep water: 0.6 -> 1.0 L changes the near field by up to 7 % (lambda/L 1.2),
+heave and pitch by up to 3 % and 5 %.
 
 **Far field below near field** (validation/39_far_near_dtc): on the DTC the difference does not come from the meshes. Held, lambda/L 0.75, far / near 1.07 - 1.18 / 1.66 - 1.70 on
 hulls of 60 - 160 stations and 8 - 15 panels per wave; at zero speed 0.87 / 0.87. It is the fade at the bow: free far / near 3.66 / 5.07 with both fades, 4.22 / 5.33 with the
