@@ -59,6 +59,11 @@ private:
     void settling_fit(lexer*,fdm_nhf*,sediment_fdm*); 
     void diffusion(lexer*,fdm_nhf*);
     double *WVEL;
+
+    // phase-averaged waves (S 110): the fluxes of the suspended load, Eulerian current and asymmetry velocity
+    bool wave_flux(lexer*, fdm_nhf*, sediment_fdm*);
+    double *FXS=nullptr,*FYS=nullptr;
+    slice4 DIVMS;
     double *WLN;    // water depth belonging to the stored concentration (end of the last solve)
     int *WETS;      // columns of the solve: wet and deeper than the film (wet_columns)
     void wet_columns(lexer*, fdm_nhf*);
