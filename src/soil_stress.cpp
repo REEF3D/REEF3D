@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include<cmath>
+#include<algorithm>
 #include<iostream>
 #include<iomanip>
 #include<sys/stat.h>
@@ -51,8 +52,7 @@ soil_stress::soil_stress(lexer *pp, fdm *aa, ghostcell *pgc) : p(pp), a(aa)
     {
         if(p->mpirank==0)
         cout<<"S 200: not with S 10 2 (the CFD resolves the pore flow of the porous bed)"<<endl;
-        pgc->final();
-        exit(1);
+        pgc->final(true);
     }
 
     layer = false;
@@ -73,8 +73,7 @@ soil_stress::soil_stress(lexer *pp, fdm_nhf *dd, ghostcell *pgc) : p(pp), d(dd)
     {
         if(p->mpirank==0)
         cout<<"S 200 with NHFLOW: the soil layer below the bed S 225 H n (thickness, number of cells) is missing"<<endl;
-        pgc->final();
-        exit(1);
+        pgc->final(true);
     }
 
     layer = true;
@@ -88,8 +87,80 @@ soil_stress::soil_stress(lexer *pp, fdm_nhf *dd, ghostcell *pgc) : p(pp), d(dd)
     ini(p,pgc);
 }
 
+// the inputs of the soil model: inadmissible values stop the run with a message (before, some gave NaN, a
+// division by zero or were silently ignored); questionable ones give a warning
+void soil_stress::check_input(lexer *p, ghostcell *pgc)
+{
+    std::vector<std::string> err, warn;
+    auto e = [&](const std::string &s) {err.push_back(s);};
+    auto w = [&](const std::string &s) {warn.push_back(s);};
+
+    if(p->S200!=1 && p->S200!=2)
+    e("S 200 "+std::to_string(p->S200)+": 1 (quasi-static) or 2 (with the soil inertia)");
+    if(p->S204_x<0.0 || p->S204_y<0.0 || p->S204_z<0.0)
+    e("S 204: the hydraulic conductivities must not be negative");
+    if(!(p->S205>0.0 && p->S205<1.0))
+    e("S 205: the porosity must be between 0 and 1");
+    if(!(p->S206>0.0 && p->S206<=1.0))
+    e("S 206: the degree of saturation must be in (0, 1]");
+    if(p->S207<=0.0)
+    e("S 207: the bulk modulus of the pore water must be positive");
+    if(p->S208==0.0 && p->S206<1.0)
+    e("S 208 0 with Sr < 1: the absolute pore water pressure must be positive (or < 0 for the automatic value)");
+    if(p->S209<=0.0)
+    e("S 209: the grain density must be positive");
+    else if(p->S209<=p->W1)
+    w("S 209 <= W 1: the grains are not heavier than the water: no buoyant weight, the liquefaction potential, S 218 and S 221 have no meaning");
+    if(p->S211!=1 && p->S211!=2)
+    e("S 211 "+std::to_string(p->S211)+": 1 (roller) or 2 (fixed) lateral edges");
+    if(p->S212<1)
+    e("S 212 "+std::to_string(p->S212)+": the soil step every S 212 >= 1 flow steps");
+    if(p->S214_n<1 || p->S214_tol<=0.0)
+    e("S 214: MINRES needs at least one iteration and a positive tolerance");
+    if(p->S217>0 && (p->S217_L<=0.0 || p->S217_T<=0.0))
+    e("S 217 p0 L T: the wave length and period must be positive (before, the flow pressure was taken without a message)");
+    if(p->S218<0 || p->S218>2)
+    e("S 218 "+std::to_string(p->S218)+": 0, 1 (upward seepage) or 2 (both directions)");
+    if(p->S218>0 && p->S10!=1)
+    w("S 218 without the Exner bed (S 10 1): no effect");
+    if(p->S219>0 && (p->S219_xs>=p->S219_xe || (p->j_dir==1 && p->S219_ys>=p->S219_ye) || p->S219_zs>=p->S219_ze))
+    e("S 219 xs xe ys ye zs ze: each range must have its start below its end");
+    if(p->S220<0 || p->S220>2)
+    e("S 220 "+std::to_string(p->S220)+": 0 (automatic), 1 (per rank) or 2 (the whole soil on rank 0)");
+    if(p->S221>0)
+    {
+        const double Dr = p->S221_Dr;
+        if(p->S221_T<=0.0)
+        e("S 221 T Dr: the period T must be positive (before, the residual pore pressure was silently off)");
+        if(0.34*Dr+0.084<=0.0 || 0.37*Dr-0.46>=0.0)
+        e("S 221 T Dr: the relative density Dr must be between 0 and 1 (alpha = 0.34 Dr + 0.084 > 0, beta = 0.37 Dr - 0.46 < 0)");
+        else if(Dr<0.0 || Dr>1.0)
+        w("S 221: the relative density Dr is outside 0 - 1");
+    }
+    if(p->S226<0.0)
+    e("S 226: the time constant of the bed pressure filter must not be negative");
+    if(!layer && p->S225>0)
+    w("S 225 (the NHFLOW soil layer) is ignored in CFD: the soil is the region below the bed");
+    if(layer && p->S219>0)
+    w("S 219 with NHFLOW: the z range of the box is ignored (the soil layer is below the bed)");
+
+    if(p->mpirank==0)
+    {
+        for(auto &s : warn)
+        cout<<"soil: warning: "<<s<<endl;
+        for(auto &s : err)
+        cout<<"soil: error: "<<s<<endl;
+    }
+    if(!err.empty())
+    {
+        pgc->final(true);
+    }
+}
+
 void soil_stress::setup(lexer *p, ghostcell *pgc)
 {
+    check_input(p,pgc);
+
     model = p->S200;
     knox = p->knox;
     knoy = p->knoy;
@@ -135,8 +206,7 @@ void soil_stress::setup(lexer *p, ghostcell *pgc)
     {
         if(p->mpirank==0)
         cout<<"S 200: the elastic constants S 201 - S 203 are not admissible (Ev > 0, Eh/Ev > 0, (1+mhh)(1-mhh-2 Eh/Ev mvh^2) > 0)"<<endl;
-        pgc->final();
-        exit(1);
+        pgc->final(true);
     }
 
     C11 = om*(1.0 - om*mvh*mvh)/den;
@@ -167,6 +237,9 @@ void soil_stress::setup(lexer *p, ghostcell *pgc)
     pb.assign(N,0.0);
     pref.assign(N,0.0);
     stor.assign(N,0.0);
+    hbed.assign(N,0.0);
+    pbf.assign(N,0.0);
+    pbv.assign(N,0.0);
     D.assign(4*N,1.0);
     post.assign(size_t(npost)*N,0.0);
 
@@ -205,14 +278,37 @@ void soil_stress::setup(lexer *p, ghostcell *pgc)
     cout<<"  residual pore pressure: T "<<p->S221_T<<" s, Dr "<<p->S221_Dr<<endl;
     if(p->S218>0)
     cout<<"  critical Shields number from the seepage at the bed (S 218 "<<p->S218<<")"<<endl;
+    if(p->S226>0.0)
+    cout<<"  low-pass filter of the bed pressure, time constant "<<p->S226<<" s (S 226)"<<endl;
     }
 
     if(p->mpirank==0 && (p->S215>0 || p->S216>0))
-    mkdir(outdir.c_str(),0777);
+    {
+        mkdir(outdir.c_str(),0777);
+        const std::string ln = outdir + "/" + outname + "-Solver.log";
+        logfile.open(ln.c_str(), p->I45==1 ? std::ios::app : std::ios::trunc);
+        if(p->I45!=1)
+        logfile<<"time\tsoil_cells\tentered\tleft\tbed_pressure_min\tbed_pressure_max\tMINRES_iterations\trelative_residual"<<(residual?"\tresidual_CG_iterations":"")<<"\tsoil_time_s"<<endl;
+    }
 
     MPI_Comm_split(comm,p->origin_i*(p->gknoy+1)+p->origin_j,p->origin_k,&colcomm);
 
     instance = this;
+}
+
+// all values of the owned unknowns of nb blocks finite, on all ranks
+bool soil_stress::finite_state(ghostcell*, const std::vector<double> &x, int nb) const
+{
+    int bad = 0;
+    for(int c=0;c<nb && !bad;++c)
+    for(int q : own[c])
+    if(!std::isfinite(x[size_t(c)*N+q]))
+    {
+        bad = 1;
+        break;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&bad,1,MPI_INT,MPI_MAX,comm);
+    return bad==0;
 }
 
 void soil_stress::step(lexer *pp, fdm *aa, ghostcell *pgc)
@@ -257,6 +353,22 @@ void soil_stress::step_all(lexer *p, ghostcell *pgc)
     classify(p,pgc);
     bed_pressure(p,pgc);
 
+    // the range of the bed pressure over the top faces of the soil (the solver log)
+    pbmin = 1.0e300;
+    pbmax = -1.0e300;
+    for(int i=0;i<knox;++i)
+    for(int j=0;j<knoy;++j)
+    for(int k=0;k<knoz;++k)
+    if(type(i,j,k)==SOIL && type(i,j,k+1)==FREE)
+    {
+        pbmin = std::min(pbmin,pb[id(i,j,k+1)]);
+        pbmax = std::max(pbmax,pb[id(i,j,k+1)]);
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&pbmin,1,MPI_DOUBLE,MPI_MIN,comm);
+    MPI_Allreduce(MPI_IN_PLACE,&pbmax,1,MPI_DOUBLE,MPI_MAX,comm);
+    if(pbmin>pbmax)
+    pbmin = pbmax = 0.0;
+
     // time discretisation: BDF2 with variable steps, BDF1 for the first step
     if(nsolve==0)
     {
@@ -277,7 +389,43 @@ void soil_stress::step_all(lexer *p, ghostcell *pgc)
     c1 = -2.0/(dt*dt_old);
     c2 = 2.0/(dt_old*(dt+dt_old));
 
+    // the start of MINRES: linear extrapolation of the two levels before (fewer iterations than the level
+    // before alone); cells that entered or left the soil have the same value on all levels
+    if(nsolve>=2)
+    {
+        const double r = dt/dt_old;
+        for(size_t n=0;n<X.size();++n)
+        X[n] = Xn[n] + r*(Xn[n] - Xnn[n]);
+    }
+
     solve(p,pgc);
+
+    // a failed solve (NaN or Inf, e.g. from a non-finite bed pressure or a singular region): the soil keeps the
+    // state of the step before; three in a row stop the run (a coupled model would go on with a wrong soil)
+    if(!finite_state(pgc,X,4) || !std::isfinite(resid))
+    {
+        X = Xn;
+        ++nfail;
+        if(p->mpirank==0)
+        cout<<"soil: warning: the solve failed at t = "<<p->simtime<<" s (not finite), the soil keeps the state of the step before"<<endl;
+        if(nfail>=3)
+        {
+            if(p->mpirank==0)
+            cout<<"soil: error: three failed solves in a row, stop (see REEF3D_*_Soil/*-Soil-Solver.log)"<<endl;
+            pgc->final(true);
+        }
+    }
+    else
+    {
+        nfail = 0;
+        if(iter>=p->S214_n && resid>p->S214_tol)
+        {
+            if(p->mpirank==0 && (nnoconv==0 || (nnoconv+1)%100==0))
+            cout<<"soil: warning: MINRES did not converge in "<<p->S214_n<<" iterations at t = "<<p->simtime
+                <<" s (relative residual "<<resid<<"; "<<nnoconv+1<<" times so far, S 214)"<<endl;
+            ++nnoconv;
+        }
+    }
 
     Xnn = Xn;
     Xn = X;
@@ -285,16 +433,26 @@ void soil_stress::step_all(lexer *p, ghostcell *pgc)
     t_last = p->simtime;
     ++nsolve;
 
-    // residual pore pressure (S 221), then the critical Shields factor of the columns (S 218)
+    // residual pore pressure (S 221), then the critical Shields factor of the columns (S 218, with p_r)
+    if(residual || p->S218>0)
+    columns(p);
     if(residual)
     {
-        columns(p);
         residual_step(p,pgc);
+        if(p->S218>0)
+        columns(p);
     }
-    if(p->S218>0)
-    columns(p);
 
     soiltime = pgc->timer() - starttime;
+
+    if(p->mpirank==0 && logfile.is_open())
+    {
+        logfile<<setprecision(9)<<p->simtime<<"\t"<<soilcells<<"\t"<<n_in<<"\t"<<n_out<<"\t"<<setprecision(6)<<pbmin<<"\t"<<pbmax
+               <<"\t"<<iter<<"\t"<<setprecision(3)<<resid;
+        if(residual)
+        logfile<<"\t"<<pr_iter;
+        logfile<<"\t"<<setprecision(4)<<soiltime<<endl;
+    }
 
     if(p->mpirank==0 && (p->count%p->P12==0))
     {
@@ -649,6 +807,29 @@ void soil_stress::classify(lexer *p, ghostcell *pgc)
 
     soilcells = int(pgc->globalsum(double(soilcells)));
 
+    // CFD: the distance from the centre of a top soil cell to the bed (topo = 0), where p = p_b in the flow:
+    // the bed condition at the bed level instead of the top face, so that it moves continuously while the bed
+    // moves through the cell (with the face it jumped by a cell when a cell entered or left the soil). At
+    // least a tenth of the cell; the half cell where the bed is at the face (within round-off), or where the
+    // cell above is not fluid by its level set (a bed cell taken out of the region)
+    std::fill(hbed.begin(),hbed.end(),0.0);
+    for(int i=0;i<knox;++i)
+    for(int j=0;j<knoy;++j)
+    for(int k=0;k<knoz;++k)
+    if(type(i,j,k)==SOIL && type(i,j,k+1)==FREE)
+    {
+        const double half = 0.5*DZN(k);
+        double h = half;
+        if(!layer && topo && k+1<knoz && a->topo(i,j,k+1)>=0.0)
+        {
+            h = -a->topo(i,j,k);
+            if(fabs(h-half)<1.0e-9*DZN(k))
+            h = half;
+            h = std::min(std::max(h,0.1*DZN(k)),DZP(k));
+        }
+        hbed[id(i,j,k)] = h;
+    }
+
     // dof kinds of the faces
     auto facekind = [&](int ta, int tb) -> int
     {
@@ -698,6 +879,21 @@ void soil_stress::classify(lexer *p, ghostcell *pgc)
         if(int(ctype[q])==SOIL)
         own[3].push_back(q);
     }
+
+    // cells that entered and left the soil in this step (the solver log)
+    int io[2] = {0,0};
+    for(int i=0;i<knox;++i)
+    for(int j=0;j<knoy;++j)
+    for(int k=0;k<knoz;++k)
+    {
+        const int q = id(i,j,k);
+        const bool now = int(ctype[q])==SOIL, before = int(ctype_old[q])==SOIL;
+        io[0] += now && !before;
+        io[1] += before && !now;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,io,2,MPI_INT,MPI_SUM,comm);
+    n_in = io[0];
+    n_out = io[1];
 
     // cells entering the soil (a moving bed): the pore pressure of the fluid cell, the faces without strain
     if(active)
@@ -809,6 +1005,49 @@ void soil_stress::bed_pressure(lexer *p, ghostcell *pgc)
             pb[q] = a->press(i,j,kk) - pref[id(i,j,kk)];
         }
     }
+
+    // a flow pressure that is not finite (a diverging flow, an uninitialised dry cell): 0 at the bed of that
+    // cell, with a warning, instead of a soil that fails with it
+    int nbad = 0;
+    for(int i=0;i<knox;++i)
+    for(int j=0;j<knoy;++j)
+    for(int k=0;k<knoz;++k)
+    if(!std::isfinite(pb[id(i,j,k)]))
+    {
+        pb[id(i,j,k)] = 0.0;
+        ++nbad;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&nbad,1,MPI_INT,MPI_SUM,comm);
+    if(nbad>0)
+    {
+        if(p->mpirank==0 && (nbadbed==0 || (nbadbed+1)%100==0))
+        cout<<"soil: warning: "<<nbad<<" bed pressures not finite at t = "<<p->simtime<<" s, set to 0 ("<<nbadbed+1<<" steps so far)"<<endl;
+        ++nbadbed;
+    }
+
+    // S 226 tau: low-pass filter of the bed pressure, pf += (p_b - pf) dt/(tau + dt), per fluid cell; a cell that
+    // was not a fluid cell in the step before starts unfiltered. It removes the pressure transients of one or
+    // two steps that the CFD has where the bed moves through a cell (the soil responds to them as to a load);
+    // tau well below the period of the loading (the amplitude is damped by 1/sqrt(1 + (w tau)^2))
+    if(p->S226>0.0)
+    {
+        const double fr = (active && dt>0.0) ? dt/(p->S226+dt) : 1.0;
+        for(int i=0;i<knox;++i)
+        for(int j=0;j<knoy;++j)
+        for(int k=0;k<knoz;++k)
+        {
+            const int q = id(i,j,k);
+            if(type(i,j,k)!=FREE)
+            {
+                pbv[q] = 0.0;
+                continue;
+            }
+            pbf[q] = pbv[q]>0.5 ? pbf[q] + fr*(pb[q] - pbf[q]) : pb[q];
+            pbv[q] = 1.0;
+            pb[q] = pbf[q];
+        }
+    }
+
     halo(pgc,pb.data());
 
     if(!dim3)

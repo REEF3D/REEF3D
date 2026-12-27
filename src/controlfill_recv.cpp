@@ -3119,6 +3119,8 @@ void control::ctrlrecv()
     ii++;
     S225_H = dctrl[dd];
     dd++;
+    S226 = dctrl[dd];
+    dd++;
     S51 = ictrl[ii];
     ii++;
     S52 = dctrl[dd];

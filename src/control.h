@@ -678,6 +678,7 @@ public:
     double S221_T,S221_Dr;
     int S225;                                               // soil: NHFLOW soil layer below the bed
     double S225_H;
+    double S226;                                            // soil: time constant of the bed pressure filter
 
     // Turbulence
     int T10,T12,T21,T33,T34,T36,T39,T41,T45;

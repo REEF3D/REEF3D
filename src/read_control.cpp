@@ -4401,6 +4401,9 @@ void control::read_control(lexer* p)
                 case 225: control>>S225_H>>S225;
                          clear(c,numint);
                          break;
+                case 226: control>>S226;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 

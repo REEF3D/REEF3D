@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"sediment_fdm.h"
 #include<cmath>
 #include<algorithm>
+#include<iostream>
 
 using namespace std;
 
@@ -49,10 +50,12 @@ void soil_stress::columns(lexer *p)
     {
         const int q = id(i,j,k);
         const int n = col(i,j);
-        ctop[n] = ZN(i,j,k+1);
+        // the bed level: the top face, or in CFD the level set where it is inside the cell above the centre
+        const double h = hbed[q]>0.0 ? hbed[q] : 0.5*DZN(k);
+        ctop[n] = h==0.5*DZN(k) ? ZN(i,j,k+1) : ZP(i,j,k) + h;
         cpb[n] = pb[id(i,j,k+1)];
         cpt[n] = X[3*N+q] + (residual ? pr[q] : 0.0);
-        cdz[n] = 0.5*DZN(k);
+        cdz[n] = h;
         if(k>0 && type(i,j,k-1)==SOIL)
         {
             cp2[n] = X[3*N+id(i,j,k-1)] + (residual ? pr[id(i,j,k-1)] : 0.0);
@@ -238,12 +241,25 @@ void soil_stress::residual_step(lexer *p, ghostcell *pgc)
         ++pr_iter;
     }
 
-    // liquefied at sigma'_0
+    // liquefied at sigma'_0; a CG that failed (not finite): p_r of the step before, with a warning
+    int bad = 0;
+    for(int r=0;r<no;++r)
+    if(!std::isfinite(x[own[3][r]]))
+    bad = 1;
+    MPI_Allreduce(MPI_IN_PLACE,&bad,1,MPI_INT,MPI_MAX,comm);
+    if(bad)
+    {
+        if(p->mpirank==0)
+        cout<<"soil: warning: the residual pore pressure failed at t = "<<p->simtime<<" s (not finite), p_r of the step before"<<endl;
+    }
+    else
     for(int r=0;r<no;++r)
     {
         const int q = own[3][r];
         pr[q] = std::min(std::max(x[q],0.0),s0[r]);
     }
+    if(!bad && pr_iter>=1000 && p->mpirank==0)
+    cout<<"soil: warning: the residual pore pressure CG did not converge in 1000 iterations at t = "<<p->simtime<<" s"<<endl;
     halo(pgc,pr.data());
 }
 

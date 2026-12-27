@@ -53,6 +53,17 @@ void soil_stress::arrays(std::vector<std::pair<std::string,double*> > &v)
         v.push_back({"soil_tauwin",tauwin.data()});
         v.push_back({"soil_tauamp",tauamp.data()});
     }
+    if(p->S226>0.0)
+    {
+        v.push_back({"soil_pbf",pbf.data()});
+        v.push_back({"soil_pbv",pbv.data()});
+    }
+}
+
+// arrays a restart can do without: switched on at the restart, they start from zero
+static bool optional_array(const std::string &n)
+{
+    return n.rfind("soil_pr",0)==0 || n.rfind("soil_tau",0)==0 || n.rfind("soil_pbf",0)==0 || n.rfind("soil_pbv",0)==0;
 }
 
 void soil_stress::ckpt_write(reefckpt &ck)
@@ -134,7 +145,7 @@ bool soil_stress::ckpt_read(reefckpt &ck)
     if(ck_fac)
     v.push_back({"soil_ctype_f",ck_ctype.data()});
 
-    bool ok = true;
+    vector<string> missing, started;
     if(!layer)
     {
         vector<double> tmp(size_t(p->imax)*p->jmax*p->kmax,0.0);
@@ -142,7 +153,7 @@ bool soil_stress::ckpt_read(reefckpt &ck)
         {
             if(!ck.has(e.first) || !ck.get_C(e.first,tmp.data()))
             {
-                ok = false;
+                (optional_array(e.first) ? started : missing).push_back(e.first);
                 continue;
             }
             for(int i=-1;i<=knox;++i)
@@ -160,13 +171,41 @@ bool soil_stress::ckpt_read(reefckpt &ck)
             const string n = e.first+"_"+to_string(k);
             if(!ck.has(n) || !ck.get_S(n,tmp.data()))
             {
-                ok = false;
+                if(k==-1)
+                (optional_array(e.first) ? started : missing).push_back(e.first);
                 continue;
             }
             for(int i=-1;i<=knox;++i)
             for(int j=-1;j<=knoy;++j)
             e.second[id(i,j,k)] = tmp[size_t(i-p->imin)*p->jmax + (j-p->jmin)];
         }
+    }
+
+    // a checkpoint without a part of the state (another set-up, e.g. NHFLOW layers changed): the soil starts
+    // again, from a clean state, instead of a mixture; parts switched on at the restart start from zero
+    if(!missing.empty())
+    {
+        if(p->mpirank==0)
+        {
+            cout<<"soil: the checkpoint lacks";
+            for(auto &n : missing)
+            cout<<" "<<n;
+            cout<<endl;
+        }
+        active = false;
+        ck_fac = false;
+        nsolve = nsteps = 0;
+        for(auto &e : v)
+        std::fill(e.second,e.second+N,0.0);
+        std::fill(ctype.begin(),ctype.end(),double(NOCELL));
+        return false;
+    }
+    if(!started.empty() && p->mpirank==0)
+    {
+        cout<<"soil: not in the checkpoint, from zero:";
+        for(auto &n : started)
+        cout<<" "<<n;
+        cout<<endl;
     }
 
     vector<double> bf(size_t(p->imax)*p->jmax,1.0);
@@ -193,5 +232,5 @@ bool soil_stress::ckpt_read(reefckpt &ck)
     if(active)
     open_probes(p);
 
-    return ok;
+    return true;
 }

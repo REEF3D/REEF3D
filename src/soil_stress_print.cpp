@@ -107,6 +107,7 @@ void soil_stress::postprocess(lexer *p)
         out(14,pr[q]);
         out(15,tauamp[q]);
         }
+        out(16,bedfac[n]);
     }
 }
 
@@ -114,7 +115,7 @@ void soil_stress::print_probes(lexer *p, ghostcell *pgc)
 {
     const int np = p->S216;
     const int nv = residual ? 6 : 5;
-    std::vector<double> val(size_t(nv)*np,0.0), cnt(np,0.0);
+    std::vector<double> val(size_t(nv)*np,0.0), cnt(np,0.0), ins(np,0.0);
 
     for(int n=0;n<np;++n)
     {
@@ -144,6 +145,7 @@ void soil_stress::print_probes(lexer *p, ghostcell *pgc)
         cnt[n] = 1.0;
         if(type(ci,cj,ck)!=SOIL)
         continue;
+        ins[n] = 1.0;
         val[nv*n+0] = post[size_t(6)*N+q];
         val[nv*n+1] = post[size_t(0)*N+q];
         val[nv*n+2] = post[size_t(1)*N+q];
@@ -156,6 +158,20 @@ void soil_stress::print_probes(lexer *p, ghostcell *pgc)
     std::vector<double> vsum(val.size()), csum(np);
     MPI_Allreduce(val.data(),vsum.data(),int(val.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     MPI_Allreduce(cnt.data(),csum.data(),np,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+    // once, at the first output: the probes that are not in a soil cell (outside the domain, above the bed,
+    // outside the box) write zeros
+    if(!probes_checked)
+    {
+        probes_checked = true;
+        std::vector<double> isum(np);
+        MPI_Allreduce(ins.data(),isum.data(),np,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+        if(p->mpirank==0)
+        for(int n=0;n<np;++n)
+        if(isum[n]<0.5)
+        cout<<"soil: warning: probe "<<n+1<<" ("<<p->S216_x[n]<<", "<<p->S216_y[n]<<", "<<p->S216_z[n]
+            <<") is "<<(csum[n]>0.0 ? "not in a soil cell" : "outside the domain")<<" at the start: it writes zeros while it is not in the soil"<<endl;
+    }
 
     if(p->mpirank==0 && probefile.is_open())
     {
@@ -181,10 +197,30 @@ void soil_stress::print_vtu(lexer *p)
     const int npts = 8*nc;
 
     static const char *names[] = {"displacement","seepage_velocity","pore_pressure","sigma_xx","sigma_yy","sigma_zz",
-                                  "tau_xy","tau_yz","tau_xz","liquefaction_potential","residual_pore_pressure","shear_amplitude"};
-    static const int ncomp[] = {3,3,1,1,1,1,1,1,1,1,1,1};
-    static const int first[] = {0,3,6,7,8,9,10,11,12,13,14,15};
-    const int narr = residual ? 12 : 10;
+                                  "tau_xy","tau_yz","tau_xz","liquefaction_potential","residual_pore_pressure","shear_amplitude",
+                                  "shields_factor"};
+    static const int ncomp_all[] = {3,3,1,1,1,1,1,1,1,1,1,1,1};
+    static const int first_all[] = {0,3,6,7,8,9,10,11,12,13,14,15,16};
+    // the arrays of the run: residual pore pressure with S 221, the critical Shields factor of the column with S 218
+    std::vector<int> sel;
+    for(int m=0;m<10;++m)
+    sel.push_back(m);
+    if(residual)
+    {
+    sel.push_back(10);
+    sel.push_back(11);
+    }
+    if(p->S218>0)
+    sel.push_back(12);
+    const int narr = int(sel.size());
+    std::vector<const char*> namev(narr);
+    std::vector<int> ncomp(narr), first(narr);
+    for(int m=0;m<narr;++m)
+    {
+        namev[m] = names[sel[m]];
+        ncomp[m] = ncomp_all[sel[m]];
+        first[m] = first_all[sel[m]];
+    }
 
     char name[300];
     snprintf(name,sizeof(name),"%s/%s-%08i-%06i.vtu",outdir.c_str(),outname.c_str(),printcount,p->mpirank+1);
@@ -214,7 +250,7 @@ void soil_stress::print_vtu(lexer *p)
     result<<"</Cells>"<<endl;
     result<<"<CellData>"<<endl;
     for(int m=0;m<narr;++m)
-    result<<"<DataArray type=\"Float32\" Name=\""<<names[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\" format=\"appended\" offset=\""<<off[4+m]<<"\"/>"<<endl;
+    result<<"<DataArray type=\"Float32\" Name=\""<<namev[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\" format=\"appended\" offset=\""<<off[4+m]<<"\"/>"<<endl;
     result<<"</CellData>"<<endl;
     result<<"</Piece>"<<endl<<"</UnstructuredGrid>"<<endl;
     result<<"<AppendedData encoding=\"raw\">"<<endl<<"_";
@@ -288,7 +324,7 @@ void soil_stress::print_vtu(lexer *p)
         pv<<"<PPoints>"<<endl<<"<PDataArray type=\"Float32\" NumberOfComponents=\"3\"/>"<<endl<<"</PPoints>"<<endl;
         pv<<"<PCellData>"<<endl;
         for(int m=0;m<narr;++m)
-        pv<<"<PDataArray type=\"Float32\" Name=\""<<names[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\"/>"<<endl;
+        pv<<"<PDataArray type=\"Float32\" Name=\""<<namev[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\"/>"<<endl;
         pv<<"</PCellData>"<<endl;
         for(int r=0;r<p->mpi_size;++r)
         {

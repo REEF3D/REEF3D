@@ -1581,6 +1581,7 @@ void control::ini_default()
     S221_Dr=0.5;           // double relative density of the sand
     S225=0;                // int NHFLOW: number of soil layers below the bed (S 225 H n)
     S225_H=0.0;            // double NHFLOW: thickness of the soil below the bed [m]
+    S226=0.0;              // double time constant of the low-pass filter of the bed pressure [s] (0: off)
 
     // Turbulence
 	T10=0;			    // int turbulence model

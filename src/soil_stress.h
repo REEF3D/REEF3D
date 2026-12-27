@@ -43,10 +43,13 @@ Architect: Hans Bihs
 //      | -B               -(S + T/a0)   | |p| = |g|
 //
 // with MINRES and a block-diagonal preconditioner: per rank the Cholesky factors of A + c0 rho M and of
-// S + T/a0 + V/(Ev C33) (for B A^-1 B^T), block Jacobi over the ranks. The model has its own fields and a
+// S + T/a0 + V/(Ev C33) (for B A^-1 B^T), block Jacobi over the ranks (S 220 1), or of the whole soil on
+// rank 0 (S 220 2, the default on several ranks up to 50000 3D / 1e6 2D soil cells). The model has its own fields and a
 // one-layer halo of its own (edges and corners included); nothing of the fluid solver is changed.
 //
-// Boundaries: bed surface (cell face to a fluid cell): p = p_b, sigma'.n = 0; solids (structures, e.g. a
+// Boundaries: bed surface (cell face to a fluid cell): p = p_b, sigma'.n = 0; in CFD the pore pressure
+// condition at the bed level (the zero of topo above the centre of the top cell, at least a tenth of the cell
+// from it) instead of the face, so that it moves continuously with the bed; solids (structures, e.g. a
 // pipeline) and the bottom of the domain: u = 0, impermeable; lateral domain edges S 211 (1 roller:
 // u.n = 0, no shear; 2 fixed: u = 0), impermeable.
 //
@@ -55,9 +58,8 @@ Architect: Hans Bihs
 // faces to a wall (it would float); their bed pressure is that of the fluid above. The reference of the bed
 // pressure in cells that the bed uncovers later: the hydrostatic continuation of the fluid at the start.
 // A cell that enters the soil starts with the pore pressure it had as a fluid cell and with the displacement
-// of its faces that were there (no strain), so the cell itself enters without a jump. The cells around it
-// still see the bed move by one cell: a short undrained transient, as when a cell leaves (unloading), decaying
-// within the consolidation time of a cell.
+// of its faces that were there (no strain), so the cell itself enters without a jump; the traction-free face
+// still moves by a cell (a smaller transient, decaying within the consolidation time of a cell).
 //
 // Soil box (S 219): bed cells outside the box are rigid below it (WALL) and rollers beside it.
 // Preconditioner on several ranks (S 220): per rank (block Jacobi) or the whole soil on rank 0 (the
@@ -73,6 +75,13 @@ Architect: Hans Bihs
 // half the cell), theta_c' = theta_c (1 - i/i_c), i_c = (s-1)(1-n) (Cheng and Chiew 1999), at least 0.05;
 // S 218 1: upward seepage only (factor <= 1), 2 both.
 // Checkpoints (P 48, I 45): the state of the soil on any decomposition.
+// Bed pressure filter (S 226 tau): pf += (p_b - pf) dt/(tau + dt) per fluid cell, for the pressure transients of
+// one or two steps of the CFD where the bed moves through a cell.
+// Guards: the inputs are checked at the start (check_input); a solve that is not finite keeps the state of the
+// step before (three in a row stop the run), bed pressures that are not finite are set to 0, a failed Cholesky
+// factorisation falls back to the diagonal, MINRES without convergence warns; each with a message. MINRES
+// starts from the linear extrapolation of the two levels before. REEF3D_*_Soil/*-Soil-Solver.log: one line
+// per soil step (cells, iterations, residual, time).
 // NHFLOW (S 225 H n): the soil is a layer of n cells of its own below the bed (the NHFLOW grid ends at
 // the bed): the horizontal cells of NHFLOW, uniform in the depth below the bed (mild bed slopes: no
 // metric terms), the bed pressure the hydrostatic plus the non-hydrostatic pressure of NHFLOW at the bed.
@@ -134,6 +143,8 @@ private:
 
     // set-up (soil_stress.cpp)
     void setup(lexer*, ghostcell*);
+    void check_input(lexer*, ghostcell*);
+    bool finite_state(ghostcell*, const std::vector<double>&, int) const;
     void step_all(lexer*, ghostcell*);
     void ini(lexer*, ghostcell*);
     void classify(lexer*, ghostcell*);
@@ -154,7 +165,7 @@ private:
     void factorize(ghostcell*);
     double mech_row(int, int,int,int, const vget&) const;
     double flow_row(int,int,int, const vget&) const;
-    double flow_trans(int,int,int, int&) const;
+    double flow_trans(int,int,int, int&, bool pc=false) const;
     double strain_vol(int,int,int, const vget&) const;
     void normal_stress(int,int,int, const vget&, double&, double&, double&) const;
     double edge_xz(int,int,int, const vget&, double&, double&) const;
@@ -226,8 +237,10 @@ private:
     std::vector<double> kind[3];            // dof kind of the faces i+1/2, j+1/2, k+1/2 (dofkind)
     std::vector<double> X, Xn, Xnn;         // ux, uy, uz, p now, at n and n-1
     std::vector<double> pb;                 // pore pressure at the bed: at the fluid cells
+    std::vector<double> pbf, pbv;           // S 226: the filtered bed pressure, 1 where it is set
     std::vector<double> pref;               // fluid pressure at the start time
     std::vector<double> stor;               // storage n beta of the cells
+    std::vector<double> hbed;               // top soil cells: distance of the centre to the bed (classify)
     std::vector<double> D;                  // diagonal (fallback preconditioner)
     struct factor;                          // the block preconditioner: Cholesky of A and of S + T/a0 + beta (Eigen)
     factor *fac = nullptr;
@@ -265,9 +278,18 @@ private:
     int iter, iter_max, soilcells;
     double resid, soiltime;
 
+    // guards: failed solves in a row, solves that did not converge, bed pressures that were not finite,
+    // failed factorisations, the probes outside the soil reported
+    int nfail = 0, nnoconv = 0, nbadbed = 0, nbadfac = 0;
+    bool probes_checked = false;
+    bool global_limited = false;            // S 220 0: the whole soil too large for rank 0, per rank instead
+    std::ofstream logfile;                  // REEF3D_*_Soil/REEF3D-*-Soil-Solver.log: one line per soil step
+    int n_in = 0, n_out = 0;                // cells that entered and left the soil in the step
+    double pbmin = 0.0, pbmax = 0.0;        // the range of the bed pressure over the top soil faces
+
     // output
     std::vector<double> post;               // cell outputs (postprocess)
-    static constexpr int npost = 16;
+    static constexpr int npost = 17;
     double printtime;
     int printcount;
     std::ofstream probefile;

@@ -3128,6 +3128,8 @@ void control::ctrlsend()
     ii++;
     dctrl[dd] = S225_H;
     dd++;
+    dctrl[dd] = S226;
+    dd++;
     ictrl[ii] = S51;
     ii++;
     dctrl[dd] = S52;
