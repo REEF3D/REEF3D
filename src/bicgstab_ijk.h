@@ -65,7 +65,7 @@ public:
 
 private:
 
-	double *sj,*rj,*r0,*vj,*tj,*pj,*ph,*sh,*x,*rhs,*aii;
+	double *sj,*rj,*r0,*vj,*tj,*pj,*ph,*sh,*x,*rhs,*aii,*lo,*up;
     std::vector<unsigned long long> ckids;     // checkpoints (ckpt_registry.h)
 	
 	int *sizeM,*range;
@@ -78,6 +78,7 @@ private:
     int *flag;
     double stop_crit;
     solver_rows rows;
+    bool line=false;      // columns as preconditioner
     int nan_warn=0;
 	
 	double alpha,beta,w1,w2,w,residual,norm_vj,norm_r0,norm_sj,norm_rj ;

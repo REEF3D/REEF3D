@@ -49,6 +49,56 @@ public:
     std::vector<solver_run> r;
 };
 
+// The columns of the implicit diffusion as preconditioner (NHFLOW, startV with var 4): along each run the tridiagonal
+// part of the matrix (diagonal, t, b) is solved exactly.  On the sigma grid the vertical coefficients grow with 1/WL^2:
+// in the film-thin columns of a steep bank they reach some thousand times 1/dt, while the horizontal ones stay below
+// it.  The diagonal alone (Jacobi) needed 25 to 150 iterations there, for a tenth of a percent of the cells.
+// Factors: di = -1/pivot (the sign of the Jacobi preconditioner of bicgstab_ijk), lo and up the couplings to q-1, q+1.
+// A pivot that is not positive (relative to the diagonal; the sigxx terms can outweigh it) starts a new block.  Small
+// positive pivots are the rule in the stiff columns: diagonal 2370/dt, couplings 2352/dt, pivot 20/dt.
+template<class matrix>
+inline void solver_line_setup(const solver_rows &rows, const matrix &M, double *di, double *lo, double *up)
+{
+    for(const solver_run &rr : rows.r)
+    {
+        double c=0.0;
+        int m=rr.n;
+
+        for(long q=rr.q; q<rr.q+rr.len; ++q, ++m)
+        {
+        double l = q>rr.q ? M.b[m] : 0.0;
+        double piv = M.p[m] - l*c;
+
+            if(!(piv*M.p[m]>1.0e-8*M.p[m]*M.p[m]))
+            {
+            l=0.0;
+            piv=M.p[m];
+            }
+
+        c = q+1<rr.q+rr.len ? M.t[m]/(piv+1.0e-19) : 0.0;
+
+        di[q]=-1.0/(piv+1.0e-19);
+        lo[q]=l;
+        up[q]=c;
+        }
+    }
+}
+
+inline void solver_line_solve(const solver_rows &rows, double *f, const double *b, const double *di, const double *lo, const double *up)
+{
+    for(const solver_run &rr : rows.r)
+    {
+        const long qe=rr.q+rr.len;
+        double g=f[rr.q]=b[rr.q]*di[rr.q];
+
+        for(long q=rr.q+1; q<qe; ++q)
+        f[q] = g = (b[q] + lo[q]*g)*di[q];
+
+        for(long q=qe-2; q>=rr.q; --q)
+        f[q] = g = f[q] - up[q]*g;
+    }
+}
+
 // q: the array index, m: the row
 #define ROWLOOP for(const solver_run &rr : rows.r) \
                 for(long q=rr.q, qe=rr.q+rr.len, m=rr.n; q<qe; ++q, ++m)

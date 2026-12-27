@@ -39,6 +39,8 @@ bicgstab_ijk_2D::bicgstab_ijk_2D(lexer* p, fdm *a, ghostcell *pgc):epsi(1e-19)
     p->Darray_lazy(ph,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(sh,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(aii,p->imax*p->jmax*p->kmax);
+    p->Darray_lazy(lo,p->imax*p->jmax*p->kmax);
+    p->Darray_lazy(up,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(x,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(rhs,p->imax*p->jmax*p->kmax);
 
@@ -56,6 +58,7 @@ bicgstab_ijk_2D::~bicgstab_ijk_2D()
     ckpt_registry::remove(id);
     free(sj); free(rj); free(r0); free(vj); free(tj); free(pj);
     free(ph); free(sh); free(aii); free(x); free(rhs);
+    free(lo); free(up);
 }
 
 void bicgstab_ijk_2D::start(lexer* p,fdm* a, ghostcell* pgc, field &f, vec& rhsvec, int var)
@@ -141,7 +144,9 @@ void bicgstab_ijk_2D::startV(lexer* p, ghostcell* pgc, double *f, vec& rhsvec, m
     stop_crit=p->N43;
     
     fillxvecV(p,f,rhsvec);
+    line = (var==4);     // the columns as preconditioner (solver_rows.h)
 	solve(p,pgc,rhsvec,M,var,p->solveriter,p->N46,stop_crit);
+    line = false;
 	
 	finalizeV(p,f);    
 }
@@ -388,6 +393,12 @@ double bicgstab_ijk_2D::res_calc(lexer *p, ghostcell *pgc, double *x, matrix_dia
 
 void bicgstab_ijk_2D::precon_setup(lexer* p, ghostcell* pgc, matrix_diag &M)
 {
+    if(line)
+    {
+    solver_line_setup(rows,M,aii,lo,up);
+    return;
+    }
+
 	ROWLOOP
     {
 	aii[q]=-1.0/(M.p[m]+epsi);
@@ -396,6 +407,12 @@ void bicgstab_ijk_2D::precon_setup(lexer* p, ghostcell* pgc, matrix_diag &M)
 
 void bicgstab_ijk_2D::precon_solve(lexer* p, ghostcell* pgc, double *f, double *b, matrix_diag &M)
 {
+    if(line)
+    {
+    solver_line_solve(rows,f,b,aii,lo,up);
+    return;
+    }
+
 	ROWLOOP
 	f[q]=b[q]*aii[q];
 }
