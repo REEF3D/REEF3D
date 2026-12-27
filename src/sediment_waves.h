@@ -85,17 +85,21 @@ current bed shear stress tau_c of S 16 (bedshear::taubed):
   the bed load formulas S 11 1-5 see tau_m (S 115 1) or tau_max (S 115 2),
   the wave formulas S 11 6-9 (bedload_waves) use the wave fields directly.
   The reference concentration of the suspended load of NHFLOW (S 12 1,
-  bedconc_VR) takes tau_max with every S 115: the waves lift the sand, the
-  current carries it. With tau_m no sand was suspended by waves on a current
-  below the threshold of motion.
+  bedconc_VR) takes the stress of current and waves with every S 115: the
+  waves lift the sand, the current carries it (stirring). Without bedforms
+  tau_max; with bedforms (S 28 2) tau_m + mu_w tau_w as in Delft3D
+  (van Rijn 1993; Lesser et al. 2004), tau_w = 1/4 rho fw Uw^2 with fw of
+  ks_bed, mu_w = max(0.063, (1.5 - Hs/h)^2/8).
+  The suspended load of NHFLOW moves with the Eulerian current (S 119 0) and
+  the asymmetry velocity ua (S 117), as in SFLOW
+  (nhflow_suspended_IM1::wave_flux).
   The suspended load of NHFLOW is mixed by the waves after van Rijn (2007),
   eps_w of Hs, Tp and the orbital velocity of the cells
   (nhflow_suspended_IM1::wavemix): the flow does not contain these waves.
 NHFLOW (A 10 5) as the current model of phase-averaged waves (SEASTATE
 A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   the current is the velocity of the bottom sigma layer (s->P, s->Q);
-  with the radiation stress (A 751 1) the SEASTATE force is uniform over
-  the layers and the NHFLOW velocity Lagrangian, the Eulerian current is
+  with the radiation stress (A 751 1) the NHFLOW velocity is Lagrangian, the Eulerian current is
   the bottom velocity minus M/h (S 119 0), and tau_c of S 16 (from the
   NHFLOW velocity) is corrected with the rough log law of the bottom
   layer, tau_c + rho (kappa/ln(30 z_b/ks_eff))^2 (|u_E|^2 - |u_L|^2) >= 0

@@ -307,8 +307,25 @@ double sediment_waves::bedstress(lexer *p, int ii, int jj)
 double sediment_waves::stirring(lexer *p, sediment_fdm *s, int ii, int jj)
 {
     const double tau = bedstress(p,ii,jj);
+    const double f = tau>1.0e-12 ? s->tau_i(ii,jj)/tau : 1.0;
 
-    return tau>1.0e-12 ? taumax(ii,jj)*s->tau_i(ii,jj)/tau : taumax(ii,jj);
+    // bedforms (S 28 2): the efficient wave stress as in Delft3D (van Rijn 1993; Lesser et al. 2004),
+    //     mu_w tau_w,  tau_w = 1/4 rho fw Uw^2,  mu_w = max(0.063, (1.5 - Hs/h)^2/8),
+    // fw with the total roughness ks_bed. Over ripples it is close to the maximum skin friction tau_max (22 flume tests of
+    // van Rijn et al. 1993), in the surf zone a fraction of it: tau_max put several times the sand into the water
+    if(s->skin(ii,jj)<1.0 && Uw(ii,jj)>0.0 && Tw(ii,jj)>0.0)
+    {
+    const double h  = MAX(s->waterlevel(ii,jj),1.0e-6);
+    const double A  = Uw(ii,jj)*Tw(ii,jj)/(2.0*3.14159265358979323846);
+    const double z0 = MAX(s->ks_bed(ii,jj),1.0e-6)/30.0;
+    const double fb = MIN(1.39*pow(MAX(A/z0,1.0e-6),-0.52),0.3);
+    const double hr = MAX(1.5 - Hs(ii,jj)/h,0.0);
+    const double mu = MAX(0.125*hr*hr,0.063);
+
+    return f*(taum(ii,jj) + 0.25*p->W1*mu*fb*Uw(ii,jj)*Uw(ii,jj));
+    }
+
+    return f*taumax(ii,jj);
 }
 
 void sediment_waves::eulerian(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
