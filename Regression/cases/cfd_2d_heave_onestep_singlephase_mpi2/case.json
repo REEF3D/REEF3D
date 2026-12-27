@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_heave_onestep_singlephase",
+ "np": 2,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_heave_onestep_singlephase on 2 ranks, the box across the edge of the subdomains.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "mpi"
+ ],
+ "covers": [
+  "F 41 1 with X 10 across ranks"
+ ]
+}
