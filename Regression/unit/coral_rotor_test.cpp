@@ -8,7 +8,9 @@
 // flow; mass and inertia of hub and blades (flexible: the table's integral, also with stations inside the
 // elements); a damping ratio per blade mode (blade_zeta); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
 // channels; the gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs (analytic frequencies,
-// no energy drift; with a generator behind a gearbox, rigid or on its own body: the angular momentum J_gen N Omega); the idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
+// no energy drift; with a generator behind a gearbox, rigid or on its own body: the angular momentum J_gen N Omega);
+// the gearbox's reaction of the generator's inertia on the nacelle (roll and torsion modes, the angular momentum); the
+// idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
 // actuator under a steady moment about the pitch axis (with its integral action the blade holds the command, without
 // it sits off by M/k; the static equilibrium starts the run on the command).
 // Architect: Hans Bihs
@@ -599,6 +601,93 @@ static void test_input()
 }
 
 
+// the generator behind a gearbox about the shaft: 1/2 J_gen (N w_g - (N - 1) w_n)^2. A nacelle that rolls about the shaft
+// on a spring, the hub on the flexible (or rigid) shaft, the generator: the natural frequencies of the 3 x 3 (2 x 2)
+// system; without the spring a torque step of the generator leaves the total angular momentum as it is
+static void test_gearbox_reaction()
+{
+    std::cout<<"gearbox: the generator's inertia about the shaft on the nacelle"<<std::endl;
+    const double In = 3.0e6, Jr = 4.0e7, Jg = 534.116, N = 97.0, ks = 8.67637e8, kn = 4.0e8;
+    const Vec3 e = Vec3(std::cos(0.1), 0.0, -std::sin(0.1));
+    auto build = [&](model &m, bool flexible, bool spring, generator_law law, int &n, int &h, int &g, drivetrain *&dt)
+    {
+        m.gravity = Vec3::Zero();
+        rigid_body b;
+        b.name = "nacelle"; b.mass = 1.0e5; b.inertia = In*Mat3::Identity();
+        n = m.add_body(b);
+        m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, -1, n, Vec3::Zero(), e, "roll"));
+        if(spring)
+        {
+            Mat6 K = Mat6::Zero();
+            K.block<3,3>(3,3) = kn*Mat3::Identity();
+            m.add_load(std::make_unique<linear6>(m, n, Vec3::Zero(), K, Mat6::Zero()));
+        }
+        b.name = "hub"; b.mass = 1.0e5; b.inertia = Jr*Mat3::Identity();
+        if(!flexible) b.inertia += N*N*Jg*e*e.transpose();
+        h = m.add_body(b);
+        joint &shaft = static_cast<joint&>(m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, n, h, Vec3::Zero(), e, "shaft")));
+        joint *gj = nullptr;
+        g = h;
+        if(flexible)
+        {
+            b.name = "gen"; b.mass = 1.0; b.inertia = N*N*Jg*Mat3::Identity();
+            g = m.add_body(b);
+            gj = &static_cast<joint&>(m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, n, g, Vec3::Zero(), e, "gen")));
+        }
+        drivetrain_settings s;
+        s.N = N; s.k = flexible ? ks : 0.0; s.J_gen = Jg; s.law = law; s.T = 4.0e4;
+        dt = &static_cast<drivetrain&>(m.add_load(std::make_unique<drivetrain>(shaft, gj, s)));
+    };
+    for(bool flexible : {true, false})
+    {
+        model m;
+        int n, h, g;
+        drivetrain *dt;
+        build(m, flexible, true, generator_law::none, n, h, g, dt);
+        const mode_result r = modes(m, 0.0, flexible ? 3 : 2);
+        const int q = flexible ? 3 : 2;
+        MatX M = MatX::Zero(q, q), K = MatX::Zero(q, q);       // nacelle, (hub,) generator
+        const int c = q - 1;
+        M(0,0) = In + (N - 1)*(N - 1)*Jg; M(0,c) = M(c,0) = -N*(N - 1)*Jg; M(c,c) = N*N*Jg;
+        K(0,0) = kn;
+        if(flexible) {M(1,1) = Jr; K(1,1) = K(2,2) = ks; K(1,2) = K(2,1) = -ks;}
+        else M(1,1) += Jr;
+        Eigen::GeneralizedSelfAdjointEigenSolver<MatX> es(K, M);
+        double err = 0.0;
+        for(int i=1; i<q; ++i)
+            err = std::max(err, std::fabs(r.frequency(i)/(std::sqrt(es.eigenvalues()(i))/(2*M_PI)) - 1.0));
+        check(r.ok && err < 1e-5, fmt(flexible ? "flexible drivetrain: roll and torsion modes at %.4f, %.4f Hz (analytic to %.1e)"
+                                               : "rigid drivetrain: roll mode at %.4f Hz (%.4f with the inertias added to the hub; analytic to %.1e)",
+                                      r.frequency(1), flexible ? r.frequency(2) : std::sqrt(kn/In)/(2*M_PI), err));
+    }
+    for(bool flexible : {true, false})
+    {
+        model m;
+        int n, h, g;
+        drivetrain *dt;
+        build(m, flexible, false, generator_law::constant, n, h, g, dt);
+        m.bodies[h].w = m.bodies[g].w = 1.2*e;
+        auto L = [&]()
+        {
+            const double wn = m.body(n).omega_global().dot(e), wh = m.body(h).omega_global().dot(e), wg = m.body(g).omega_global().dot(e);
+            return In*wn + Jr*wh + Jg*(N*wg - (N - 1.0)*wn);
+        };
+        const double L0 = L();
+        timeint ti;
+        ti.initialize(m, 0.0);
+        double d = 0.0;
+        for(int i=0; i<400; ++i)
+        {
+            ti.step(m, 0.005*i, 0.005);
+            d = std::max(d, std::fabs(L()/L0 - 1.0));
+        }
+        const double wn = m.body(n).omega_global().dot(e);
+        check(d < 1e-8 && ti.stats.failures==0 && std::fabs(wn) > 0.05,
+              fmt(flexible ? "flexible: the generator's torque leaves the angular momentum of nacelle, rotor and generator (%.1e; the nacelle at %.2f rad/s)"
+                           : "rigid: the generator's torque leaves the angular momentum of nacelle, rotor and generator (%.1e; the nacelle at %.2f rad/s)", d, wn));
+    }
+}
+
 // gyroscopics of the spinning rotor: the rotor (hub and the blades' masses, no air) turns at Omega on a nacelle held by
 // rotational springs k about its pitch and yaw axes; a moment pulse starts the tilt and yaw whirl. With the polar
 // inertia J and the nacelle's total transverse inertia I about the spring point (the rotor's transverse inertia and its
@@ -861,6 +950,7 @@ int main()
     test_pitch();
     test_flexible();
     test_gyroscopic();
+    test_gearbox_reaction();
     test_idle();
     test_input();
     test_static_turning();
