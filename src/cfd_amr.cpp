@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cell_index.h"
 #include"cfd_amr.h"
+#include"ckpt_registry.h"
 #include"pic_f_amr.h"
 #include"cfd_amr_column.h"
 #include"cfd_amr_carried.h"
@@ -399,6 +400,11 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
+    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp)
+    lvc_restl.assign(maxlev+1,0.0);
+    if(p->F69>0 && p->G7==1)
+    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
+
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
@@ -619,6 +625,8 @@ cfd_amr::~cfd_amr()
     delete zones0;
     sc_free();
     delete smat;
+    if(lvc_ckid!=0)
+    ckpt_registry::remove(lvc_ckid);
 
     if(bodies)
     for(int nb=0; nb<b6->objects(); ++nb)

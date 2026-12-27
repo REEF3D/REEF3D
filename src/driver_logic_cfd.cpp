@@ -792,11 +792,18 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
-// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
+// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local). By itself with the single
+// phase in a closed domain, where the water has to stay the same (a violent dam break lost 15 to 31 % of it). With
+// open boundaries the inflow and the outflow set the volume: there on request (a weir on cells of 0.2 m and less: no
+// change; on 0.4 m the hydraulic jump was swept out more often with it, validation CFD AMR speed/41)
+    if(p->F69<0)
+    {
+    const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0;
+    p->F69 = (closed && p->F41==1 && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0)) ? 1 : 0;
+    }
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G7!=0,"F 69 1: the local volume correction with the mesh refinement works with all levels in one step (G 7 0), not with subcycling (G 7 1) yet.");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0 && p->G7==0,"F 69 1: the local volume correction with the mesh refinement and one time step for all levels (G 7 0) works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
 // F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them
@@ -851,7 +858,7 @@ void driver::logic_cfd()
         }
 
         if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<")"<<endl;
+        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<", F 69 "<<p->F69<<")"<<endl;
         if(p->mpirank==0 && p->F41==2)
         cout<<"F 41 2: "<<(p->F81==1 ? "PIC single phase (F 81 1)" : "single-phase level set")<<", the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
     }

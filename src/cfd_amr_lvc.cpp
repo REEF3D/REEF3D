@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"interface_width.h"
 #include"cell_index.h"
 #include"momentum_rk.h"
+#include"pic_gfm.h"
 #include"field4.h"
 #include<cmath>
 #include<cstdlib>
@@ -86,6 +87,161 @@ void cfd_amr::lvc_begin(lexer *p)
     lvc_time += MPI_Wtime()-t0;
 }
 
+//  With subcycling (G 7 1) every step of a level has its own balance over the grids of that level, with the
+//  routine of a uniform grid (momentum_rk::lvc_grids): level 0 in momentum_rk::levelset_finish, the patches
+//  of a level l >= 1 here, together, at the start and at the end of each of their steps. The faces at the edge
+//  of the patches take the flux of the patch with H(phi) of the cells around it from the coarser level at the
+//  start of the step. The cells covered by the next finer level are not in the balance (their level set is
+//  replaced by that of the finer level, water put back there would be lost). The coarser cells next to a patch
+//  took their own flux: its difference to the sum of the fine ones over the two steps (lvc_flux, lvc_edge) goes
+//  into the balance of the next step of the coarser level.
+void cfd_amr::lvc_cover(int l)
+{
+    vector<int> gs;
+    if(l==0)
+    gs.push_back(-1);
+    else
+    gs = lev[l];
+
+    for(int g : gs)
+    {
+        vector<char> &c = gmom(g)->lvc_cov;
+        c.clear();
+        if(l==maxlev)
+        continue;
+
+        const lexer *q = glex(g);
+        int og[3];
+        goff(g,og);
+        c.assign(lvc_asize(q),0);
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        for(int k=0; k<q->knoz; ++k)
+        {
+            const int I[3] = {i+og[0],j+og[1],k+og[2]};
+            if(covered(l,I))
+            c[cell_index(q,i,j,k)] = 1;
+        }
+    }
+}
+
+// the water through the faces at the edges of the patches into the coarser cells, upwind with H(phi) of the start of
+// the step: fine: the faces of the patches of level l; else the coarse faces of level l at the patches of level l+1
+void cfd_amr::lvc_flux(int l, double dt, bool fine)
+{
+    if(p0->F69<=0 || place)
+    return;
+
+    if((int)lvc_q.size()<=maxlev)
+    lvc_q.resize(maxlev+1,0.0);
+
+    const int lp = fine ? l : l+1;
+    if(lp>maxlev)
+    return;
+
+    for(const cfd_amr_cf &F : cf)
+    {
+        if(glevel(F.pid)!=lp)
+        continue;
+        const lexer *qc = glex(F.gc);
+        if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
+        continue;
+        if(qc->flagsf4[F.qc]<=0 || gmom(F.gc)->lvc_out(F.qc))
+        continue;
+
+        const lexer *qf = CP(F.pid)->pp;
+        const double *dn[3] = {qf->DXN,qf->DYN,qf->DZN};
+        double A = F.ap;
+        for(int t=0; t<3; ++t)
+        if(t!=F.d)
+        A *= dn[t][F.fi[t]+marge];
+
+        const double d = double(F.dir);
+        if(fine)
+        {
+            momentum_rk *m = CP(F.pid)->pmom;
+            const double v = m->ls_vel(CP(F.pid)->a,F.d)(F.ff[0],F.ff[1],F.ff[2]);
+            lvc_q[lp] += d*v*(v*d>0.0 ? m->lvc_hs(F.qf) : m->lvc_hs(F.qm))*A*dt;
+        }
+        else
+        {
+            const double v = gmom(F.gface)->ls_vel(gfd(F.gface),F.d)(F.cf[0],F.cf[1],F.cf[2]);
+            lvc_q[lp] -= d*v*(v*d>0.0 ? gmom(F.gp)->lvc_hs(F.qp) : gmom(F.gc)->lvc_hs(F.qc))*A*dt;
+        }
+    }
+}
+
+// after the two steps of the patches of level l
+void cfd_amr::lvc_edge(int l)
+{
+    if(p0->F69<=0 || place)
+    return;
+
+    double v = lvc_q[l];
+    lvc_q[l] = 0.0;
+    MPI_Allreduce(MPI_IN_PLACE,&v,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+
+    if(l==1)
+    mom0->lvc_add(v);
+    else
+    lvc_restl[l-1] += v;
+}
+
+void cfd_amr::lvc_level_begin(int l)
+{
+    if(p0->F69<=0)
+    return;
+
+    lvc_cover(l);
+    for(int id : lev[l])
+    CP(id)->pmom->lvc_start(CP(id)->pp,CP(id)->a);
+}
+
+// after the reinitialisation of the last stage s of the step
+void cfd_amr::lvc_level(int l, int s)
+{
+    if(p0->F69<=0)
+    return;
+
+    // the cells around the patches at the end of the step (the curvature at the edges)
+    auto refill = [&]()
+    {
+        const int tp = tl_phi;
+        vector<fspec> fo(1);
+        fo[0].type = CELL;
+        fo[0].mode = 0;
+        fo[0].f = [this,l,s,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_out(s) : tsf(g,tp); };
+        fill(l,fo);
+    };
+
+    auto sum = [](double v)
+    {
+        MPI_Allreduce(MPI_IN_PLACE,&v,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+        return v;
+    };
+
+    refill();
+
+    vector<momentum_rk::lvc_grid> G;
+    for(int id : lev[l])
+    G.push_back({CP(id)->pmom,CP(id)->pp,CP(id)->a,&CP(id)->pmom->amr_phi_out(s)});
+
+    if(!momentum_rk::lvc_grids(G,sum,lvc_restl[l]))
+    return;
+
+    refill();
+    for(momentum_rk::lvc_grid &g : G)
+    {
+        cfd_amr_scope ps(pgc0,g.a,a0);
+        pgc0->start4(g.p,*g.f,gcval_phi);
+    }
+
+    double V = 0.0, dV = 0.0;
+    for(momentum_rk::lvc_grid &g : G)
+    g.m->lvc_volume(g.p,*g.f,0.0,V,dV);
+    lvc_restl[l] -= sum(V);
+}
+
 // the loss of the step against the conservative transport of H(phi), put back where the surface is curved
 void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 {
@@ -128,7 +284,7 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         vector<char> &E = ex[g+1];
         E.assign(lvc_asize(q),0);
 
-        auto out = [&](int ii, int jj, int kk) { return q->flag4[cell_index(q,ii,jj,kk)]<0; };
+        auto out = [&](int ii, int jj, int kk) { return q->flag4[cell_index(q,ii,jj,kk)]<0 && !pic_gfm_fluid(q,ii,jj,kk); };
         for(int i=0; i<q->knox; ++i)
         for(int j=0; j<q->knoy; ++j)
         for(int k=0; k<q->knoz; ++k)

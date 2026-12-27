@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"field3.h"
 #include"field4.h"
 #include<vector>
+#include<functional>
 #include<cmath>
 
 class convection;
@@ -210,6 +211,23 @@ public:
     // relaxation of a patch (cfd_amr::patch_relax_phi, before amr_ls_finish), and whether the relaxation
     // zones, the boundary values or the solids changed H(phi) of cell q of this grid in the last step
     void lvc_pre_relax(lexer*, field&);
+    // F 69 with subcycling (cfd_amr::lvc_level): H(phi) at the start of a step of the patch, the correction over
+    // the patches of a level
+    struct lvc_grid
+    {
+        momentum_rk *m;
+        lexer *p;
+        fdm *a;
+        field *f;
+    };
+    void lvc_start(lexer*, fdm*);
+    static bool lvc_grids(std::vector<lvc_grid>&, const std::function<double(double)> &sum, double &rest);
+    void lvc_volume(lexer*, field&, double lam, double &Vl, double &dV);
+    double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
+    bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
+    void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
+    std::vector<char> lvc_cov;      // the cells covered by a finer level, not in the balance of this grid (empty: none)
+    bool lvc_covered(int q) const { return !lvc_cov.empty() && lvc_cov[q]!=0; }
     bool lvc_changed(int q) const { return q<(int)lvc_r0.size() && q<(int)lvc_r1.size() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12; }
     double lvc_dr(int q) const { return (q<(int)lvc_r0.size() && q<(int)lvc_r1.size()) ? lvc_r1[q]-lvc_r0[q] : 0.0; }
 
@@ -231,6 +249,10 @@ private:
     std::vector<double> lvc_p0;  // F 69: the level set at lvc_r0
     double lvc_rest = 0.0;       // F 69: the water the last correction left
     void lvc_before(lexer*, field&);
+    bool lvc_own(lexer*) const;
+    void lvc_loss(lexer*, fdm*, field&, double &Vt, double &Vn, double &Vr);
+    std::vector<char> lvc_ex;    // F 69: the cells left out of the balance
+    std::vector<double> lvc_w;   // F 69: the weights of the correction, |kappa| h in the interface band
     bool lvc_r0_set = false;     // F 69: lvc_r0 taken before the relaxation of the patch (lvc_pre_relax)
     void levelset_h(lexer*, field&, std::vector<double>&);
     double levelset_volume(lexer*, ghostcell*, field&);
