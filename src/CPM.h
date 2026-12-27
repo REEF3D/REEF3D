@@ -426,6 +426,7 @@ private:
     std::vector<double> sl_hz;
     std::vector<int> sl_cn,sl_list;
     std::vector<size_t> sl_off,sl_head;
+    std::vector<int> sl_exp;    // grains of the sand slide moved beyond a side of the subdomain
     std::vector<std::vector<double>> bx_rate;
     std::vector<int> ex_col;
     std::vector<size_t> ex_off,ex_fill;
@@ -440,6 +441,8 @@ private:
     bool bedload_away(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
     void bedload_occupancy(lexer*);
+    bool bedload_solid(lexer*, fdm*, double, double, double, double, int, int);
+    void bedload_arrivals(lexer*, fdm*, sediment_fdm*);
     void bedload_slide(lexer*, fdm*, ghostcell*, sediment_fdm*);
     bool bedload_rest(lexer*, fdm*, int);
     bool bedload_settle(lexer*, fdm*, sediment_fdm*, int);

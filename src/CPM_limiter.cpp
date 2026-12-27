@@ -118,13 +118,27 @@ void CPM::limiter(lexer *p, fdm *a, ghostcell *pgc, double *X0, double *Y0, doub
     for(n=0;n<P.index;++n)
     if(P.Flag[n]==ACTIVE)
     {
-        // parcels of the sub-grid bedload layer (Q 58) move along the bed surface, below the grid scale
-        if(p->Q58>0 && (P.Hop[n]>0.0 || P.Test[n]<0.0))
-        continue;
-        
         // a parcel that does not move stays in its cell (the sleeping grains of the bed)
         if(X1[n]==X0[n] && Y1[n]==Y0[n] && Z1[n]==Z0[n])
         continue;
+        
+        // parcels of the sub-grid bedload layer (Q 58) move along the bed surface, below the grid scale, and the layer has
+        // placed them in a cell with room (bedload_place): not limited, but counted in the cells they leave and enter, so that
+        // no other parcel takes the room they were given (without it a cell got one to three parcels too many)
+        if(p->Q58>0 && (P.Hop[n]>0.0 || P.Test[n]<0.0))
+        {
+            si[n] = ci_of(n,X0[n]);
+            sj[n] = p->j_dir==1 ? cj_of(n,Y0[n]) : 0;
+            sk[n] = ck_of(n,Z0[n]);
+            ci[n] = ci_of(n,X1[n]);
+            cj[n] = p->j_dir==1 ? cj_of(n,Y1[n]) : 0;
+            ck[n] = ck_of(n,Z1[n]);
+            
+            if(si[n]!=ci[n] || sj[n]!=cj[n] || sk[n]!=ck[n])
+            state[n]=4;
+            
+            continue;
+        }
         
         i0 = ci_of(n,X0[n]);
         j0 = p->j_dir==1 ? cj_of(n,Y0[n]) : 0;

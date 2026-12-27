@@ -571,6 +571,8 @@ double CPM::bedload_place(lexer *p, fdm *a, double x, double y, double z, int ic
 // sawtooth of 10-20 mm in the four columns before the side, validation 64)
 void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
+    sl_exp.clear();
+    
     if(p->Q75<=0.0 || p->S10==2)
     return;
     
@@ -869,7 +871,10 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
             bl_dz[size_t(il)*nj + jl] += (vpar*P.Wt[q])/(theta_0*Al);
             
             else
+            {
             (*rise)(ih,jh) += (vpar*P.Wt[q])/(theta_0*Al);
+            sl_exp.push_back(q);
+            }
             }
             
             // the smoothed level of a column changes by 0.375 of its raw level (weight 0.5 per pass, two passes)
@@ -1464,15 +1469,13 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
     P.XRK1[q] = P.X[q] + f*dt*mf*ub;
     P.YRK1[q] = p->j_dir==1 ? P.Y[q] + f*dt*mf*vb : P.Y[q];
 
-    // the column the step ends in. In another subdomain (away): the bed level of that column from the columns
-    // beyond the side, the parcel is placed through the end column of this subdomain (its cells are known here)
-    int it,jt;
-    bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],it,jt,q);
+    // the column the step ends in. In another subdomain (away): the bed level of that column from the columns beyond
+    // the side, the neighbour places the parcel after the exchange (bedload_arrivals)
+    bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
     
-    bedload_column(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
-    double zb = away ? zbl(s,it,jt) : zbl(s,ic,jc);
+    double zb = zbl(s,ic,jc);
 
-    if(p->solidread>0 && p->ccipol4_b(a->solid,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q]) < 0.5*P.D[q])
+    if(p->solidread>0 && bedload_solid(p,a,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q],P.D[q],ic,jc))
     {
         P.XRK1[q] = P.X[q];
         P.YRK1[q] = P.Y[q];
@@ -1481,18 +1484,38 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
         dep = true;
         away = false;
     }
-    
-    // a hop that ends in another subdomain is ended there, in the next sub-step: the room of the cells of its column
-    // is not known here. The parcel goes on with a remainder of the hop (1e-6 d). Before, it was deposited here, at
-    // the bed level and into the cells of the end column of this subdomain: on a slope across the side below or
-    // above the bed surface of its own column (pipeline on 2 ranks, the side on the flank of the scour hole: up to
-    // 9 mm below, validation 69)
-    const bool pass = dep && away;
-    
-    if(pass)
-    dep = false;
 
     P.Test[q] = -1.0;
+    
+    // the parcel leaves its cell here, the cell it goes to is one of the neighbour: the room there is not known here.
+    // Placed here, with the bed level and the cells of the end column of this subdomain, it came to rest below or above
+    // the bed surface of its own column (pipeline on 2 ranks, the side on the flank of the scour hole: up to 9 mm
+    // below, validation 69) and filled the cells there beyond their capacity (validation 70)
+    if(away)
+    {
+        int is,js;
+        bedload_column(p,P.X[q],P.Y[q],is,js,q);
+        Locc(is,js,MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[q])))) -= P.ParcelFactor*Vp*P.Wt[q];
+        
+        P.Test[q] = -2.0;
+        P.ZRK1[q] = MAX(p->global_zmin, MIN(p->global_zmax, dep ? zb - deposit_depth(P.D[q]) : zb + 0.5*P.D[q]));
+        
+        if(dep)
+        {
+            P.Hop[q] = 0.0;
+            P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
+            ++bl_ndep;
+        }
+        else
+        {
+            P.Hop[q] -= sp*dt;
+            P.URK1[q] = ub;
+            P.VRK1[q] = vb;
+            P.WRK1[q] = 0.0;
+        }
+        
+        return;
+    }
 
     if(dep)
     {
@@ -1509,7 +1532,7 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
     }
     else
     {
-        P.Hop[q] = pass ? 1.0e-6*P.D[q] : P.Hop[q] - sp*dt;
+        P.Hop[q] -= sp*dt;
         P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zb + 0.5*P.D[q],P.D[q],P.Wt[q]);
         P.URK1[q] = ub;
         P.VRK1[q] = vb;
@@ -1533,18 +1556,19 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
     
     int ic,jc;
     
-    bedload_column(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    const bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    
     double zb = zbl(s,ic,jc);
     
     // the bed level, or a quarter cell above it: the top cell of the bed can be full above the
     // level, the grid-limited step then holds the grain there (released half a cell above the level)
-    if(P.ZRK1[q] - 0.5*P.D[q] > zb + 0.25*blH(ic,jc))
+    if(P.ZRK1[q] - 0.5*P.D[q] > zb + 0.25*blH(MAX(0,MIN(ic,p->knox-1)),MAX(0,MIN(jc,p->knoy-1))))
     return false;
     
     P.Hop[q] = 0.0;
     
     // never into a solid body
-    if(p->solidread>0 && p->ccipol4_b(a->solid,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q]) < 0.5*P.D[q])
+    if(p->solidread>0 && bedload_solid(p,a,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q],P.D[q],ic,jc))
     return false;
     
     double zl = zb - deposit_depth(P.D[q]);
@@ -1552,12 +1576,69 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
     if(p->nb5<0)
     zl = MAX(zl, p->ZN[0+marge] + 0.5*P.D[q]);
     
-    P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zl,P.D[q],P.Wt[q]);
     P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
-    P.Test[q] = -1.0;
     ++bl_ndep;
     
+    // beyond a side of the subdomain: placed by the neighbour after the exchange
+    if(away)
+    {
+        int is,js;
+        bedload_column(p,P.X[q],P.Y[q],is,js,q);
+        Locc(is,js,MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[q])))) -= P.ParcelFactor*Vp*P.Wt[q];
+        P.ZRK1[q] = zl;
+        P.Test[q] = -2.0;
+        return true;
+    }
+    
+    P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zl,P.D[q],P.Wt[q]);
+    P.Test[q] = -1.0;
+    
     return true;
+}
+
+// a grain d at (x,y,z) in the column (ic,jc) is in a solid body: closer to it than its radius, or in a cell with its
+// centre in the solid. Such a cell, cut by the wall of a pier, has no capacity for the grid-limited step either; the
+// hops that ended in its open corner filled it without limit (cylinder on 10 mm cells: solid fraction 4.6)
+bool CPM::bedload_solid(lexer *p, fdm *a, double x, double y, double z, double d, int ic, int jc)
+{
+    if(p->ccipol4_b(a->solid,x,y,z) < 0.5*d)
+    return true;
+    
+    return a->solid(ic,jc,MAX(0, MIN(p->knoz-1, p->posc_k(z)))) < 0.0;
+}
+
+// the parcels the layer or the sand slide moved here from a neighbour subdomain (Test = -2), after the exchange: placed on
+// the bed of their column, in a cell with room, as within a subdomain. Before, the neighbour placed them with the bed
+// level of its own last column and without a look at the cells here: the solid fraction of the cells along the sides
+// between subdomains went up to 1.0-2.2 (capacity 0.7), and the overfilled cells pushed the bed apart
+void CPM::bedload_arrivals(lexer *p, fdm *a, sediment_fdm *s)
+{
+    bool any=false;
+    
+    for(n=0;n<P.index && !any;++n)
+    any = P.Flag[n]==ACTIVE && P.Test[n]==-2.0;
+    
+    if(!any)
+    return;
+    
+    bedload_occupancy(p);
+    
+    for(n=0;n<P.index;++n)
+    if(P.Flag[n]==ACTIVE && P.Test[n]==-2.0)
+    {
+        int ic,jc;
+        
+        bedload_column(p,P.X[n],P.Y[n],ic,jc,n);
+        
+        const double zb = zbl(s,ic,jc);
+        double zl = P.Hop[n]>0.0 ? zb + 0.5*P.D[n] : zb - deposit_depth(P.D[n]);
+        
+        if(p->nb5<0)
+        zl = MAX(zl, p->ZN[0+marge] + 0.5*P.D[n]);
+        
+        P.Z[n] = P.ZRK1[n] = bedload_place(p,a,P.X[n],P.Y[n],P.Z[n],ic,jc,zl,P.D[n],P.Wt[n]);
+        P.Test[n] = -1.0;
+    }
 }
 
 // no turbulent dispersion: grains at rest, and with the suspension of the layer the grains within one cell
