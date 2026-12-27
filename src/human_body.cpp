@@ -550,24 +550,24 @@ void human_body::step(double h)
     // ----------------------------------------------------------------------------------------------------
     // contacts: ground and walls
     // ----------------------------------------------------------------------------------------------------
-    struct row {int c; vec n, t1, t2, x; double phi, mu; bool wall;};
+    struct row {int c; vec n, t1, t2, x; double phi, mu; bool wall, car;};
     static thread_local std::vector<row> rows;
     rows.clear();
     for(size_t n=0; n<cp.size(); ++n)
     {
         contact &c = cp[n];
-        c.F.setZero(); c.on = false; c.slip = 0.0;
+        c.F.setZero(); c.Fc.setZero(); c.on = false; c.slip = 0.0;
         const double phi = (c.xw-c.g.p).dot(c.g.n) - c.r;
         if(phi<0.004)
         {
-            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.n; w.phi = phi; w.wall = false; w.x = c.xw - c.r*c.g.n;
+            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.n; w.phi = phi; w.wall = false; w.car = c.g.car>=0 && c.g.roof; w.x = c.xw - c.r*c.g.n;
             w.t1 = w.n.cross(vec::UnitY()).normalized(); w.t2 = w.n.cross(w.t1);
             rows.push_back(w);
         }
         const double dw = c.g.dw + (c.xw-c.g.pw).dot(c.g.nw) - c.r;
         if(dw<0.004)
         {
-            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.nw; w.phi = dw; w.wall = true; w.x = c.xw - c.r*c.g.nw;
+            row w; w.c = int(n); w.mu = grip(c.seg); w.n = c.g.nw; w.phi = dw; w.wall = true; w.car = c.g.car>=0 && !c.g.roof; w.x = c.xw - c.r*c.g.nw;
             w.t1 = w.n.cross(vec::UnitZ()).normalized(); w.t2 = w.n.cross(w.t1);
             rows.push_back(w);
         }
@@ -601,6 +601,11 @@ void human_body::step(double h)
         if(w.phi>0.0) {bias(3*r) = w.phi/h; reg(3*r) = 1.0/(h*(h*ks+ds));}
         else {bias(3*r) = w.phi*ks/(h*ks+ds); reg(3*r) = 1.0/(h*(h*ks+ds));}
         bias(3*r+1) = bias(3*r+2) = 0.0;
+        if(w.car)
+        {
+            const vec &vc = cp[w.c].g.vc;
+            bias(3*r) -= vc.dot(w.n); bias(3*r+1) -= vc.dot(w.t1); bias(3*r+2) -= vc.dot(w.t2);
+        }
         reg(3*r+1) = reg(3*r+2) = 1.0e-6;
         for(int d=0; d<3; ++d) lm(3*r+d) = lam[(w.wall ? 3 : 0) + 6*w.c + d];
     }
@@ -701,6 +706,7 @@ void human_body::step(double h)
         contact &c = cp[w.c];
         const vec F = (w.n*lm(3*r) + w.t1*lm(3*r+1) + w.t2*lm(3*r+2))/h;
         c.F += F;
+        if(w.car) c.Fc += F;
         c.on = c.on || lm(3*r)>0.0;
         if(lm(3*r)>0.0)
         {

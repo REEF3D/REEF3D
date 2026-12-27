@@ -40,6 +40,8 @@ Architect: Hans Bihs
 // -----------------------------------------------------------------------------------------------------------------
 void human_coupling::events(lexer *p, ghostcell *pgc)
 {
+    if(!C.empty()) cars_events(p);
+    if(P.empty()) return;
     ps.assign(NL*P.size(),0.0);
 
     for(size_t n=0; n<P.size(); ++n)
@@ -52,10 +54,11 @@ void human_coupling::events(lexer *p, ghostcell *pgc)
                               double(q.alive ? q.brain.act() : human_brain::GONE),q.brain.depth(),q.brain.current()(0),q.brain.current()(1),
                               b.Fw(0),b.Fw(1),b.Fw(2),b.Fb(2),b.footload[0],b.footload[1],b.bodyload,q.motor.margin,q.motor.lean,
                               b.power,q.under,q.reserve,double(q.motor.falls()),double(q.motor.steps()),q.way,q.undermax,q.undersum,q.hvmax,
-                              b.workpos,q.brain.tstart()<1.0e19 ? q.brain.tstart() : -1.0,q.alive ? 1.0 : 0.0,b.Mw(0)*0.0};
+                              b.workpos,q.brain.tstart()<1.0e19 ? q.brain.tstart() : -1.0,q.alive ? 1.0 : 0.0,double(q.hit)};
         std::copy(v,v+NL,s);
     }
     MPI_Allreduce(MPI_IN_PLACE,ps.data(),int(ps.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+    for(size_t n=0; n<P.size(); ++n) P[n]->alive = ps[NL*n+32]>0.5;
 
     if(p->mpirank!=0) return;
 
@@ -73,6 +76,8 @@ void human_coupling::events(lexer *p, ghostcell *pgc)
             ev<<std::fixed<<std::setprecision(3)<<t<<" \t "<<q.name<<" \t "<<what<<" \t "<<s[0]<<" \t "<<s[1]<<" \t "<<s[9]<<" \t "<<U<<" \t "<<s[9]*U<<std::endl;
             std::cout<<"Z 50: "<<std::fixed<<std::setprecision(2)<<t<<" s, "<<q.name<<" "<<what<<" (depth "<<s[9]<<" m, "<<U<<" m/s)"<<std::defaultfloat<<std::setprecision(6)<<std::endl;
         };
+        const int hit = int(std::lround(s[33]));
+        if(hit>0 && hit!=q.lasthit) {write(("hit_by_" + C[hit-1]->name).c_str()); q.lasthit = hit;}
         if(mode!=q.lastmode)
         {
             if(mode==human_motor::FALL) write("falls");
@@ -98,6 +103,7 @@ void human_coupling::print_log(lexer *p, ghostcell *pgc)
     if(dtlog<=0.0 || t<tlog-1.0e-10) return;
     tlog = t + dtlog;
     if(p->mpirank!=0) return;
+    if(!C.empty()) cars_log(p);
 
     for(size_t n=0; n<P.size(); ++n)
     {
@@ -133,6 +139,8 @@ void human_coupling::print_surface(lexer *p, ghostcell *pgc)
     const double t = p->simtime + p->dt;
     if(dtprint<=0.0 || t<tprint-1.0e-10) return;
     tprint = t + dtprint - std::fmod(t,dtprint)*0.0;
+    if(!C.empty() && p->mpirank==0) cars_surface(p,t);
+    if(P.empty()) {++count; return;}
     if(p0.empty()) skin_ini();
 
     std::vector<float> xyz(3*p0.back(),0.0f), vel(3*p0.back(),0.0f);
@@ -186,41 +194,45 @@ void human_coupling::print_surface(lexer *p, ghostcell *pgc)
     if(!(stored && p->P18==1))
     {
         char name[256];
-        output_folder(outdir);
         std::snprintf(name,sizeof(name),"%s/REEF3D-Human-%08d.vtp",outdir.c_str(),count);
-        std::ofstream f(name,std::ios::binary);
-        const size_t N = id.size(), C = offs.size();
-        size_t off = 0;
-        auto arr = [&](const char *type, const char *nm, int comp, size_t bytes)
-        {
-            f<<"<DataArray type=\""<<type<<"\" Name=\""<<nm<<"\"";
-            if(comp>1) f<<" NumberOfComponents=\""<<comp<<"\"";
-            f<<" format=\"appended\" offset=\""<<off<<"\"/>\n";
-            off += bytes+4;
-        };
-        f<<"<?xml version=\"1.0\"?>\n<VTKFile type=\"PolyData\" version=\"0.1\" byte_order=\"LittleEndian\">\n<PolyData>\n";
-        f<<"<FieldData>\n<DataArray type=\"Float64\" Name=\"TimeValue\" NumberOfTuples=\"1\" format=\"ascii\">"<<std::setprecision(12)<<t<<"</DataArray>\n</FieldData>\n";
-        f<<"<Piece NumberOfPoints=\""<<N<<"\" NumberOfPolys=\""<<C<<"\">\n<PointData>\n";
-        arr("Float32","velocity",3,12*N); arr("Int32","person",1,4*N); arr("Int32","part",1,4*N); arr("Int32","act",1,4*N);
-        f<<"</PointData>\n<Points>\n";
-        arr("Float32","Points",3,12*N);
-        f<<"</Points>\n<Polys>\n";
-        arr("Int32","connectivity",1,4*conn.size()); arr("Int32","offsets",1,4*C);
-        f<<"</Polys>\n</Piece>\n</PolyData>\n<AppendedData encoding=\"raw\">\n_";
-        auto raw = [&](const void *d, size_t bytes)
-        {
-            const uint32_t nb = uint32_t(bytes);
-            f.write(reinterpret_cast<const char*>(&nb),4);
-            if(bytes>0) f.write(static_cast<const char*>(d),std::streamsize(bytes));
-        };
-        raw(vo.data(),12*N); raw(id.data(),4*N); raw(part.data(),4*N); raw(act.data(),4*N);
-        raw(xo.data(),12*N); raw(conn.data(),4*conn.size()); raw(offs.data(),4*C);
-        f<<"\n</AppendedData>\n</VTKFile>\n";
-        f.close();
+        vtp(name,t,id.size(),xo.data(),{{"velocity",3,vo.data(),nullptr},{"person",1,nullptr,id.data()},{"part",1,nullptr,part.data()},{"act",1,nullptr,act.data()}},conn,offs);
         if(p->plog)
         p->plog->written(p,count,"humans","dem",name,0);
     }
     ++count;
+}
+
+void human_coupling::vtp(const std::string &name, double t, size_t N, const float *x, const std::vector<field> &F, const std::vector<int32_t> &conn, const std::vector<int32_t> &offs) const
+{
+    output_folder(outdir);
+    std::ofstream f(name.c_str(),std::ios::binary);
+    const size_t C = offs.size();
+    size_t off = 0;
+    auto arr = [&](const char *type, const char *nm, int comp, size_t bytes)
+    {
+        f<<"<DataArray type=\""<<type<<"\" Name=\""<<nm<<"\"";
+        if(comp>1) f<<" NumberOfComponents=\""<<comp<<"\"";
+        f<<" format=\"appended\" offset=\""<<off<<"\"/>\n";
+        off += bytes+4;
+    };
+    f<<"<?xml version=\"1.0\"?>\n<VTKFile type=\"PolyData\" version=\"0.1\" byte_order=\"LittleEndian\">\n<PolyData>\n";
+    f<<"<FieldData>\n<DataArray type=\"Float64\" Name=\"TimeValue\" NumberOfTuples=\"1\" format=\"ascii\">"<<std::setprecision(12)<<t<<"</DataArray>\n</FieldData>\n";
+    f<<"<Piece NumberOfPoints=\""<<N<<"\" NumberOfPolys=\""<<C<<"\">\n<PointData>\n";
+    for(const field &q : F) arr(q.f ? "Float32" : "Int32",q.name.c_str(),q.comp,4*q.comp*N);
+    f<<"</PointData>\n<Points>\n";
+    arr("Float32","Points",3,12*N);
+    f<<"</Points>\n<Polys>\n";
+    arr("Int32","connectivity",1,4*conn.size()); arr("Int32","offsets",1,4*C);
+    f<<"</Polys>\n</Piece>\n</PolyData>\n<AppendedData encoding=\"raw\">\n_";
+    auto raw = [&](const void *d, size_t bytes)
+    {
+        const uint32_t nb = uint32_t(bytes);
+        f.write(reinterpret_cast<const char*>(&nb),4);
+        if(bytes>0) f.write(static_cast<const char*>(d),std::streamsize(bytes));
+    };
+    for(const field &q : F) raw(q.f ? static_cast<const void*>(q.f) : static_cast<const void*>(q.i),4*q.comp*N);
+    raw(x,12*N); raw(conn.data(),4*conn.size()); raw(offs.data(),4*C);
+    f<<"\n</AppendedData>\n</VTKFile>\n";
 }
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -252,8 +264,9 @@ void human_coupling::ckpt_state(lexer *p, ghostcell *pgc, std::vector<double> &v
         MPI_Bcast(s.data(),int(s.size()),MPI_DOUBLE,q->owner,pgc->mpi_comm);
         v.push_back(double(s.size()));
         v.insert(v.end(),s.begin(),s.end());
-        v.push_back(double(q->lastact)); v.push_back(double(q->lastmode));
+        v.push_back(double(q->lastact)); v.push_back(double(q->lastmode)); v.push_back(double(q->lasthit));
     }
+    if(!C.empty()) cars_pack(pgc,v);
 }
 
 bool human_coupling::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double> &v)
@@ -283,7 +296,8 @@ void human_coupling::ckpt_apply(lexer *p)
             for(int c=0; c<3; ++c) E.F(c) = *b++;
             E.slope = *b++;
         }
-        q->lastact = int(std::lround(*b++)); q->lastmode = int(std::lround(*b++));
+        q->lastact = int(std::lround(*b++)); q->lastmode = int(std::lround(*b++)); q->lasthit = int(std::lround(*b++));
     }
+    if(!C.empty()) cars_unpack(b,p->mpirank==0);
     restored.clear();
 }

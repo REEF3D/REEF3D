@@ -57,6 +57,8 @@ void human_map::contact(const human_body::vec &x, human_body::ground &g) const
     g.dw = 1.0e20;
     g.nw = vec::UnitX();
     g.pw = x;
+    g.car = -1;
+    g.roof = false;
 
     // walls: a cell next to the point whose top is higher than the point and than a step
     const int i = ci(x(0)), j = cj(x(1));

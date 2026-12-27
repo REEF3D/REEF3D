@@ -39,12 +39,14 @@ Architect: Hans Bihs
 //     person can keep up
 //   - brace: facing the water, feet apart, when a front is about to arrive or the balance is nearly used up
 //   - run: when water comes after it over dry ground
+//   - cars: closed ground for the way, also where they will be in the next moments; out of the way of one that comes
 //   - swim: when the water is too deep to stand; across the current rather than against it; stand up where the
 //     depth allows
 
 #include"human_map.h"
 #include"human_motor.h"
 #include<vector>
+#include<cmath>
 #include<string>
 
 class human_brain
@@ -67,6 +69,22 @@ public:
     double hvmax = 0.9;                             // depth times velocity it trusts itself to stand in [m2/s]
     double wdir = 0.0;                              // task walk: the direction
     std::vector<refuge> refuges;
+    // the cars: middle, heading (cosine, sine), half length and width, velocity
+    struct box
+    {
+        vec2 x; double c, s, a, b; vec2 v;
+        // the distance of a point from the side of the car (negative inside), and the way out
+        double dist(const vec2 &p, vec2 *n = nullptr) const
+        {
+            const vec2 r = p-x;
+            const double lx = c*r(0)+s*r(1), ly = -s*r(0)+c*r(1), dx = std::fabs(lx)-a, dy = std::fabs(ly)-b;
+            const double nx = dx>dy || (dx>0.0 && dy>0.0) ? std::copysign(dx>0.0 && dy>0.0 ? dx : 1.0,lx) : 0.0,
+                         ny = dx<=dy || (dx>0.0 && dy>0.0) ? std::copysign(dx>0.0 && dy>0.0 ? dy : 1.0,ly) : 0.0;
+            if(n) *n = vec2(c*nx-s*ny,s*nx+c*ny).normalized();
+            return dx>0.0 && dy>0.0 ? std::hypot(dx,dy) : std::max(dx,dy);
+        }
+    };
+    std::vector<box> cars;
     std::vector<vec2> others;                       // where the other people are (kept at arm's length)
 
     void setup(const human_body*, const human_motor*, const human_map*);
@@ -93,6 +111,7 @@ private:
     void route();
     bool visible(double x, double y, double x1, double y1) const;
     vec2 follow();
+    bool blocked(const vec2&, double room) const;   // by a car, now or in the next 1.5 s
 
     const human_body *b = nullptr;
     const human_motor *m = nullptr;

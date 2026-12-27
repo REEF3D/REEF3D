@@ -180,6 +180,18 @@ double human_brain::wade(double h, double c) const
     return std::max(lo,0.02);
 }
 
+bool human_brain::blocked(const vec2 &q, double room) const
+{
+    for(const box &k : cars)
+    {
+        if((q-k.x).norm()>k.a+k.b+room+1.5*k.v.norm()) continue;
+        if(k.dist(q)<room) return true;
+        if(k.v.norm()>0.2)
+        for(double s : {0.75,1.5}) if(k.dist(q-s*k.v)<room) return true;
+    }
+    return false;
+}
+
 void human_brain::route()
 {
     typedef std::pair<float,int> node;
@@ -215,6 +227,21 @@ void human_brain::route()
     for(int r=std::max(0,i-1); r<=std::min(rx_-1,i+1); ++r)
     da[size_t(j)*rx_+i] = std::max(da[size_t(j)*rx_+i],0.5f*dg[size_t(q)*rx_+r]);
 
+    // where a car stands is no way; a shoulder's width from it
+    std::vector<char> shut;
+    if(!cars.empty())
+    {
+        shut.assign(size_t(rx_)*ry_,0);
+        for(const box &k : cars)
+        {
+            const double R = std::hypot(k.a,k.b)+0.4+1.5*k.v.norm();
+            const int c0 = rid(k.x(0)-R,k.x(1)-R), c1 = rid(k.x(0)+R,k.x(1)+R);
+            for(int j=c0/rx_; j<=c1/rx_; ++j)
+            for(int i=c0%rx_; i<=c1%rx_; ++i)
+            if(!shut[size_t(j)*rx_+i] && blocked(rc(j*rx_+i),0.32)) shut[size_t(j)*rx_+i] = 1;
+        }
+    }
+
     const double deep = 0.72*b->H;
     static const int di[8] = {1,-1,0,0,1,1,-1,-1}, dj[8] = {0,0,1,-1,1,-1,1,-1};
 
@@ -230,7 +257,7 @@ void human_brain::route()
             const int ii = i+di[k], jj = j+dj[k];
             if(ii<0 || ii>=rx_ || jj<0 || jj>=ry_) continue;
             const int a = jj*rx_+ii;
-            if(rs_[a]) continue;
+            if(rs_[a] || (!shut.empty() && shut[a])) continue;
             // no way over a wall, nor past its corner
             int sk;
             if(k<4) sk = st_[4*size_t(c)+k];
@@ -319,6 +346,7 @@ human_brain::vec2 human_brain::follow()
             const double z = g->zg[g->at(w(0),w(1))];
             // (nor over the edge of a bank or a kerb that the way itself goes round)
             if(std::fabs(z-z0)>std::max(0.12,0.4*g->dx) || risk(rid(w(0),w(1)))>1.1*worst+0.03) ok = false;
+            if(o==0.0 && !cars.empty() && s>0.3 && blocked(w,0.28)) ok = false;
             z0 = z;
             }
         }
@@ -391,6 +419,23 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         }
     }
     else if(task==WALK) want = vec2(std::cos(wdir),std::sin(wdir));
+    // out of the way of a car that comes: to the side that is nearer
+    vec2 dodge = vec2::Zero();
+    for(const box &k : cars)
+    {
+        const double V = k.v.norm();
+        if(V<0.25) continue;
+        const vec2 r = b->com.head<2>()-k.x, e = k.v/V, f(-e(1),e(0));
+        const double along = r.dot(e), side = r.dot(f);
+        // (half of its extent across its way, and along)
+        const double hb = std::fabs(f(0)*k.c+f(1)*k.s)*k.a+std::fabs(-f(0)*k.s+f(1)*k.c)*k.b, hl = std::fabs(e(0)*k.c+e(1)*k.s)*k.a+std::fabs(-e(0)*k.s+e(1)*k.c)*k.b;
+        if(along>-hl && along<hl+2.5*V+0.5 && std::fabs(side)<hb+0.35) dodge += (side>=0.0 ? 1.0 : -1.0)*f*(1.0-0.5*std::min(1.0,std::max(0.0,along-hl)/(2.5*V+0.5)));
+    }
+    if(dodge.norm()>0.1)
+    {
+        dodge.normalize();
+        if(want.norm()<0.5) want = dodge; else want = (want+1.5*dodge).normalized();
+    }
     const bool going = want.norm()>0.5;
     if(going) dir_ = want;
     // (and slows down in time before the refuge)
@@ -541,6 +586,13 @@ void human_brain::decide(double t, double dt, human_motor &mot)
             const double a = -r.dot(dir_)/d;
             w += std::min(k,0.8)*(r/d + (a>0.7 ? (r.dot(side)>=0.0 ? 1.0 : -1.0) : 0.0)*side);
         }
+        // a shoulder's width from the side of a car
+        for(const box &k : cars)
+        {
+            vec2 n;
+            const double d = k.dist(x,&n);
+            if(d<0.42) w += 1.6*(0.42-std::max(d,0.0))/0.42*n;
+        }
         if(w.norm()>sp) w *= sp/w.norm();
         // it turns first and goes then: slower as long as the way is not where the body faces
         if(w.norm()>0.15)
@@ -571,6 +623,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
                 const vec2 y = x+d*e;
                 const double z = g->zg[g->at(y(0),y(1))];
                 if(std::fabs(z-z0)>human_map::hstep || g->closed(y(0),y(1))) dw[k] = d;
+                for(const box &q : cars) if(q.dist(y)<0.0) dw[k] = std::min(dw[k],d);
                 z0 = z;
             }
         }

@@ -236,6 +236,7 @@ void human_coupling::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double
                                     double *UH, double *VH, double *WH, slice &WL)
 {
     if(!started || !reaction) return;
+    if(!C.empty()) cars_forcing(p,d,alpha,UH,VH,WL);
 
     double Dzk[7];
 

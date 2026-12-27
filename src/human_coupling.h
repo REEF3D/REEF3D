@@ -37,9 +37,15 @@ Architect: Hans Bihs
 //  again: for a force f per height, spread over a width eps, it is f/(4 sqrt(pi) rho eps U) (Martinez-Tossas &
 //  Meneveau 2019 for the actuator line).
 //
+//  Cars (car_body, human_coupling_cars.cpp): the water that streams into the place of a car takes the velocity of the car
+//  (a volume penalisation in the stages of the momentum, by the part of each cell that the car fills); the momentum that
+//  it loses is the push on the car, forces and moments.  The buoyancy comes from the level on a ring around the car.
+//  Where the flow does not see the cars (reaction 0, A 510 11-13): a drag coefficient instead.
+//
 //  A person is computed by one rank (number modulo ranks); the positions, the samples and the forces are summed over the
-//  ranks.  Output in REEF3D_NHFLOW_Human: the bodies as a surface (VTP, print in human.dat), a log per person, the
-//  events of all (falls, swimming, arrivals).
+//  ranks.  The cars are computed by the first rank, all together, and sent to the others.  Output in REEF3D_NHFLOW_Human:
+//  the bodies and the cars as surfaces (VTP, print in human.dat), a log per person and per car, the events of all
+//  (falls, swimming, arrivals; cars that slide, float, stand again).
 
 #include"increment.h"
 #include"human_body.h"
@@ -47,9 +53,12 @@ Architect: Hans Bihs
 #include"human_map.h"
 #include"human_brain.h"
 #include"human_skin.h"
+#include"car_body.h"
+#include"car_skin.h"
 #include<vector>
 #include<string>
 #include<memory>
+#include<cstdint>
 
 class lexer;
 class fdm_nhf;
@@ -83,8 +92,21 @@ private:
         double under = 0.0, undermax = 0.0, undersum = 0.0, reserve = 1.0, tarrive = -1.0, hvmax = 0.0, way = 0.0;
         Eigen::Vector3d last;
         int lastact = -1, lastmode = -1, falls = 0;
+        int hit = 0, lasthit = 0;                   // the car that presses on the person (number from 1)
         bool alive = true;
         std::vector<double> du;                     // the own disturbance of the velocity per element (x, y)
+    };
+
+    struct vehicle
+    {
+        std::string name;
+        double x, y, heading;
+        car_body body;
+        bool alive = true;
+        int state = 0;                              // 0 stands, 1 moves, 2 floats
+        bool over = false, full = false;
+        double tstill = 0.0;
+        car_body::vec Fp = car_body::vec::Zero(), Tp = car_body::vec::Zero();   // what people push in the step (own ranks)
     };
 
     void read(lexer*, ghostcell*);
@@ -103,6 +125,26 @@ private:
     std::vector<std::unique_ptr<human_skin>> skin;
     std::vector<size_t> p0;
     void skin_ini();
+
+    // the cars
+    void cars_ini(lexer*, bool again);
+    void cars_advance(lexer*, fdm_nhf*, ghostcell*);
+    void cars_forcing(lexer*, fdm_nhf*, double alpha, double*, double*, slice&);
+    void cars_contact(const human_body::vec&, human_body::ground&, const std::vector<int>&, double back) const;
+    void cars_events(lexer*);
+    void cars_log(lexer*);
+    void cars_surface(lexer*, double t);
+    void cars_pack(ghostcell*, std::vector<double>&);
+    void cars_unpack(const double*&, bool first);
+    std::vector<std::unique_ptr<vehicle>> C;
+    std::vector<std::unique_ptr<car_skin>> cskin;
+    static const int NCF = 7;
+    std::vector<double> cf;                         // per car: what the water has lost in the step: force (2), moment (3), the mass and its yaw inertia in the car
+    double dtcf = 0.0;
+
+    // a surface as VTP, with fields per point
+    struct field {std::string name; int comp; const float *f; const int32_t *i;};
+    void vtp(const std::string &name, double t, size_t n, const float *x, const std::vector<field>&, const std::vector<int32_t> &conn, const std::vector<int32_t> &offs) const;
 
     std::vector<std::unique_ptr<person>> P;
     human_map map;

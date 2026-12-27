@@ -1165,6 +1165,8 @@
           <File Name="human_brain.h"/>
           <File Name="human_skin.h"/>
           <File Name="human_coupling.h"/>
+          <File Name="car_body.h"/>
+          <File Name="car_skin.h"/>
         </VirtualDirectory>
         <File Name="dem_void.h"/>
         <File Name="dem_header.h"/>
@@ -3125,6 +3127,9 @@
           <File Name="human_brain.cpp"/>
           <File Name="human_coupling.cpp"/>
           <File Name="human_coupling_nhflow.cpp"/>
+          <File Name="human_coupling_cars.cpp"/>
+          <File Name="car_body.cpp"/>
+          <File Name="car_skin.cpp"/>
           <File Name="human_print.cpp"/>
           <File Name="human_skin.cpp"/>
         </VirtualDirectory>

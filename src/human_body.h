@@ -76,7 +76,8 @@ public:
     // the water at a point: velocity, level of the surface and of the bed, slope of the surface; wet: false on dry land
     struct water {vec u = vec::Zero(); double zs = -1.0e20, zb = -1.0e20, sx = 0.0, sy = 0.0; bool wet = false;};
     // the ground as seen from a point: a plane through p with normal n; a wall: distance d along its normal nw
-    struct ground {vec p = vec::Zero(), n = vec::UnitZ(); double dw = 1.0e20; vec nw = vec::UnitX(), pw = vec::Zero();};
+    struct ground {vec p = vec::Zero(), n = vec::UnitZ(); double dw = 1.0e20; vec nw = vec::UnitX(), pw = vec::Zero();
+                   int car = -1; bool roof = false; vec vc = vec::Zero();};      // car: the wall (or, roof, the ground) is a car, with its velocity
 
     // an element of a segment: centre (segment axes), long axis e, wide axis ea (half width a), thin axis eb (half
     // width b), length l; volume V; cap: the frontal area of a free end times its drag coefficient
@@ -96,6 +97,7 @@ public:
         vec xw;
         ground g;
         vec F = vec::Zero();                       // force of the ground (and of a wall) on the body
+        vec Fc = vec::Zero();                      // the part of a car in it
         bool on = false; double slip = 0.0;
     };
 
