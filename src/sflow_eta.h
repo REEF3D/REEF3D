@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"sflow_fsf.h"
 #include"increment.h"
 #include"slice4.h" 
+#include"sliceint4.h"
 
 class patchBC_interface;
 class sflow_breaking_kb;
@@ -64,6 +65,7 @@ private:
     patchBC_interface *pBC;
     sflow_breaking_kb *pkb = nullptr;   // A 246 4
 	slice4 K;
+    sliceint4 brkn;                     // A 248 1: the breaking cells before the stage
     int *temp;
 };
 

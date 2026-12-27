@@ -867,7 +867,9 @@ SFL_INL void sfx_wvj(const sfl_par P, int j, int i, device sfr *fc, device sfr *
 
 //  Wave breaking (A 246 1/2; sflow_eta::breaking): the cells the level of which rises faster than A 247 sqrt(g h) since
 //  eo, lo (the start of the stage; the semi-implicit step: the step before, over dt_old), with A 246 2 also those of a
-//  level steeper than A 355, and the cells under a ship (X 10 3).  The flags add up over the stages of a step.  The level of
+//  level steeper than A 355, and the cells under a ship (X 10 3).  The flags add up over the stages of a step.  A 248 1: a cell
+//  next to a breaking one breaks from A 249 sqrt(g h) on, so the flags move with the front (sflow_eta::breaking); the cells of
+//  a stage are marked with its number, so a cell sees only those of the stages before, in any order of the cells.  The level of
 //  a solid: that of the cell its ghost cell copies, outside the grid that of the cell
 SFL_INL sfr sfx_brke(int k, int q, const device sfr *eta, const device sfr *el, const device sfl_u8 *fl, const device sfr *gs)
 {
@@ -897,8 +899,16 @@ SFL_INL void sfx_brk(const sfl_par P, int j, int i, const device sfr *eta, const
         f = (sfl_abs(sx)>P.a355 || sfl_abs(sy)>P.a355) ? 1 : f;
     }
 
-    if(f==1 || int(bsh[q])>0)
-    brk[q] = sfl_u8(1);
+    if(P.a248==1 && f==0)
+    {
+        const int e = int(brk[q+nj]), w = int(brk[q-nj]), n = int(brk[q+1]), s = int(brk[q-1]);
+
+        if((e>0 && e<P.brl) || (w>0 && w<P.brl) || (n>0 && n<P.brl) || (s>0 && s<P.brl))
+        f = (rise/((1.0f - P.a)*P.dt) > P.a249*sfl_sqrt(P.bg*hp)) ? 1 : 0;
+    }
+
+    if((f==1 || int(bsh[q])>0) && int(brk[q])==0)
+    brk[q] = sfl_u8(P.brl);
 }
 
 //  the end of the step (sflow_eta::breaking_persist, sflow_f::breaking_count): the flags of the output; A 248 0: the flags
@@ -907,7 +917,7 @@ SFL_INL void sfx_brkend(const sfl_par P, int j, int i, const device sfr *eta, co
                         const device sfr *eo, const device sfr *lo, device sfl_u8 *brk, device sfl_u8 *bpr)
 {
     const int q = sfl_q(i,j,P.nj);
-    const int f = int(brk[q]);
+    const int f = int(brk[q])>0 ? 1 : 0;
     const sfr hp = sfl_max(sfl_wl(eta[q],el[q],dep[q]),P.wdc);
     const sfr rise = (eta[q] - eo[q]) + (el[q] - lo[q]);
 
@@ -1920,7 +1930,7 @@ SFL_INL sfr sis_hnu(const sfl_par P, int q, int k, sfr hp, const device sfr *eta
                     const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfl_u8 *brk)
 {
     //  the viscosity of the two cells: A 246 2 with A 250 in the breaking ones (sflow_dflux::nu), P.nub 0 without
-    const sfr nq = (P.nub>0.0f && int(brk[q])==1) ? P.nu + P.nub : P.nu;
+    const sfr nq = (P.nub>0.0f && int(brk[q])>0) ? P.nu + P.nub : P.nu;
 
     if(int(fl[k])==0)
     return nq*hp;
@@ -1929,7 +1939,7 @@ SFL_INL sfr sis_hnu(const sfl_par P, int q, int k, sfr hp, const device sfr *eta
     return 0.0f;
 
     const sfr hn = sfl_max(sfl_wl(eta[k],el[k],dep[k]),0.0f);
-    const sfr nk = (P.nub>0.0f && int(brk[k])==1) ? P.nu + P.nub : P.nu;
+    const sfr nk = (P.nub>0.0f && int(brk[k])>0) ? P.nu + P.nub : P.nu;
 
     return 0.5f*(nq + nk)*(hp<hn ? hp : hn);
 }

@@ -31,7 +31,7 @@ Author: Hans Bihs
 #include"sflow_breaking_kb.h"
 #include"sflow_subgrid.h"
 
-sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p)
+sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p), brkn(p)
 {   
     pBC = ppBC;
     

@@ -202,7 +202,8 @@ struct sfl_par
                          // Stokes mass source -div(M) (A 751 2), bit 2 the roughness of the sea state (W 207 7; mzf W 229)
     sfr wvr, mzc;        // ... the ramp (A 752); the cap of the drag of W 207 7 (W 228)
     sfr nub, bg;         // ... the viscosity of a breaking cell in the diffusion A 212 2 (A 246 2: A 250, else 0); 9.81
-    int rig, rgpad;      // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds
+    int rig, brl;        // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds;
+                         // A 248 1: the mark of the breaking cells of the stage (sfx_brk), 2, 3, ... (else 1)
     sfr adis, adpad;     // the semi-implicit step: the mass flux dissipation of fast flow (A 231), 0 off
 };
 

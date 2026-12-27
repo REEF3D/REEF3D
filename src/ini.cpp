@@ -49,7 +49,7 @@ void control::ini_default()
     A244=0.001; // double absolute wetting criterion value
     A246=1;      // int turn on breaking
     A247=0.6;    // double breaking parameter alpha
-    A248=0;      // int turn on breaking persistence
+    A248=0;      // int turn on breaking persistence: 1 the cells next to a breaking cell break from A 249 sqrt(g h) on, the breaking region moves with the front
     A249=0.3;    // double breaking persistence parameter beta
     A250=1.86;   // double viscosity breaking wave
     A226=0;      // int SFLOW free surface: 0 explicit (HLL), 1 semi-implicit theta method (set from A 210 12 / 13, lexer_read)

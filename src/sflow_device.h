@@ -201,7 +201,7 @@ struct sfl_host_par
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
     int wvf=0, mzf=0;
     double wvr=0.0, mzc=0.0;
-    int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
+    int a246=0, a248=0, bn=0, brl=1;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
     int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
     double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
@@ -235,7 +235,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
     Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
-    Q.rig=H.rig; Q.rgpad=0;
+    Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
 }
 

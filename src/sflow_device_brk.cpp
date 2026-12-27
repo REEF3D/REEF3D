@@ -33,7 +33,7 @@ Architect: Hans Bihs
 //  A 355 (A 246 2), is hydrostatic from this stage to the end of the step (sfx_act). The semi-implicit step keeps the
 //  pressure in the breaking cells as the CPU does (sflow_momentum_SI::nh_active): the flags are of the output and the screen,
 //  with A 246 2 and the implicit diffusion A 212 2 also of the viscosity A 250. A 248 1: a flag stays as long as the level
-//  rises faster than A 249 sqrt(g h) over the step.  The crest tracking of A 246 4 stays on the CPU.
+//  rises faster than A 249 sqrt(g h) over the step, and passes to the cells next to it that do (the front of the bore).  The crest tracking of A 246 4 stays on the CPU.
 
 void sflow_device::brk_ini(lexer *p,fdm2D *b)
 {
@@ -46,6 +46,7 @@ void sflow_device::brk_ini(lexer *p,fdm2D *b)
     P.bg=9.81;           // as sflow_eta::breaking
     P.nub=(brk==2 && p->A212==2) ? p->A250 : 0.0;
     P.bn=0;
+    P.brl=1;
 
     std::memset(base+off[XNA_BRK],0,(size_t)N);
     std::memset(base+off[XNA_BPR],0,(size_t)N);
@@ -85,6 +86,9 @@ void sflow_device::brk_push(lexer *p,fdm2D *b)
 
 void sflow_device::brk_flag(int E,int L,int Eo,int Lo)
 {
+    // A 248 1: 1 the cells that broke at the end of the last step, 2, 3, ... those of the stages of this one
+    P.brl=(P.a248==1) ? P.brl+1 : 1;
+
     const int a[9]={E,L,SFA_DEP,Eo,Lo,SFA_FL,XNA_GS,XNA_BSH,XNA_BRK};
     launch(XK_BRK,a,9,ny,nx);
 }
@@ -93,6 +97,7 @@ void sflow_device::brk_end(int E,int L,int Eo,int Lo)
 {
     const int a[7]={E,L,SFA_DEP,Eo,Lo,XNA_BRK,XNA_BPR};
     launch(XK_BRKEND,a,7,ny,nx);
+    P.brl=1;
 }
 
 //  the explicit step: after its last stage, before the wetting and drying sweep (sflow_momentum_RK2/RK3::rk_finish)
