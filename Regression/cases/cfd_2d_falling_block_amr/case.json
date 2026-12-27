@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 150,
+ "description": "A block of water of 0.1 m x 0.1 m falls from rest in air through a refined box (G 15, edges at z 0.24 and 0.48 m). The hydrostatic columns of the patch edges count the water only as far as the pressure carries it (cfd_amr_carried.h): at most 4.8 m/s in the air and 220 steps to 0.33 s, one grid of the fine spacing 5.1 m/s and 210; before 11.3 m/s and 480.",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::pr_hydro (falling, held)",
+  "cfd_amr::restrict_press_hydro",
+  "cfd_amr_carried.h"
+ ]
+}
