@@ -30,6 +30,7 @@ Author: Hans Bihs
 class diff_wallghost;
 class diff_walllaw;
 class diff_dynamic;
+class diff_forced;
 
 using namespace std;
 
@@ -72,6 +73,7 @@ private:
 	diff_wallghost *pwall;
 	diff_walllaw *pwl;
 	diff_dynamic *pdyn;    // D 24: dynamic form of the momentum diffusion
+    diff_forced *pforced;    // the solids of the direct forcing in the diffusion
 	
 };
 #endif
