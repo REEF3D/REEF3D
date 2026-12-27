@@ -194,7 +194,13 @@ def valid_height(d, wet, A, lam, dx):
     focus = sea & (A > 1.3)
     if focus.sum()*dx*dx < 0.05*lam*lam:
         return 0.0
-    near = grow(focus, 3*n) & sea                                   # the shoal: within three wave lengths of the focus
+    # the shoal: at the focus or in front of it (the waves come from x-), within three wave lengths; not the beach behind it
+    near = focus.copy()
+    for _ in range(3*n):
+        q = near.copy()
+        q[:-1] |= near[1:]; q[:, 1:] |= near[:, :-1]; q[:, :-1] |= near[:, 1:]
+        near = q
+    near &= sea
     top = float(d[near].min())
     return top/3.0 if top < 0.7*float(np.median(d[sea])) else 0.0
 
