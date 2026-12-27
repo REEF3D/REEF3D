@@ -1,0 +1,134 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: a propeller in uniform inflow (steady) or behind a ship (in time), by the panel method of coral_prop_bem.h.
+// Frame, angles and signs: coral_prop_geometry.h. The propeller does not move forward: the water comes with the inflow.
+//
+// Wake: every strip leaves the trailing edge and keeps its radius; along it dx/dt = Va + ux, dth/dt = -Omega + ut/r. Aligned: ux and ut
+// are the computed velocities in the middle of the strips over the first revolution, then their mean over its second half; the solution
+// is repeated until it does not change (align, 0: they are 0). 'revs' revolutions with a row per time step, 'far' more with 24 rows each.
+// It is that of the mean inflow, also in time.
+//
+// Friction, for the forces only: 1/2 rho Cf |V| V on every panel, Cf = (1 + 2 t/c) (0.044 Re^(-1/6) - 5 Re^(-2/3)), half the drag
+// coefficient of a section at model scale in the ITTC 1978 method; Re with the chord and the inflow of the section. nu = 0: none.
+//
+// Coefficients: J = Va/(n D), KT = T/(rho n^2 D^4), KQ = Q/(rho n^2 D^5): of the blades, as in experiments (the bladeless hub subtracted).
+
+#ifndef CORAL_PROP_FLOW_H_
+#define CORAL_PROP_FLOW_H_
+
+#include"coral/core/coral_types.h"
+#include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_geometry.h"
+#include<cmath>
+#include<functional>
+#include<vector>
+
+namespace coral
+{
+    struct prop_settings
+    {
+        int nc = 28, ns = 14, nh = 8;           // panels along the chord (one side), along the span, on the hub between two blades
+        int steps = 120;                        // per revolution
+        double revs = 3.0, far = 6.0;           // length of the wake, revolutions
+        int align = 6;                          // repetitions at most
+        double tol = 2.0e-4;                    // change of KT
+        double rho = 1000.0, nu = 1.0e-6;
+        double tip = 0.95;                      // strips beyond this part of the tip radius keep Morino's condition: the flow around the
+                                                // side edge leaves no solution with equal pressures there on fine grids
+        bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
+    };
+
+    struct prop_load_sum
+    {
+        Vec3 F = Vec3::Zero(), M = Vec3::Zero();        // on the propeller, about its centre, in the frame of the propeller
+        Vec3 Ff = Vec3::Zero(), Mf = Vec3::Zero();      // their part from friction
+    };
+
+    // a panel of the surface at a time, for the sound: position, velocity, normal into the water, area, pressure without the hydrostatic one
+    struct prop_surface {Vec3 y, v, n; double dS, p;};
+
+    class propeller
+    {
+    public:
+        propeller(const prop_geometry&, const prop_settings&, bool unsteady=false);
+
+        // steady at the speed of advance Va and n revolutions per second
+        void steady(double Va, double n);
+        // in time: velocity of the water at a point (frame of the propeller, not turning), without the propeller. It is averaged over the
+        // circumference for the wake and the first solution
+        void start(const std::function<Vec3(const Vec3&)> &inflow, double n);
+        void step();                                            // by 1/steps of a revolution
+        double time() const {return t_;}
+        void save(state_out&) const;                            // in time; load instead of start, with the same inflow
+        bool load(state_in&, const std::function<Vec3(const Vec3&)> &inflow);
+        double dt() const {return 1.0/(n_*set_.steps);}
+        double rate() const {return n_;}
+        double angle(int blade=0) const {return omega_*t_ + 2.0*M_PI*blade/geo_.blades;}
+
+        prop_load_sum blade(int k) const;                       // of blade k
+        prop_load_sum blades() const;
+        prop_load_sum hub() const;
+        double J() const {return va_/(n_*geo_.D);}              // va: mean over the disc
+        double KT() const {return -blades().F(0)/(set_.rho*n_*n_*std::pow(geo_.D, 4));}
+        double KQ() const {return blades().M(0)/(set_.rho*n_*n_*std::pow(geo_.D, 5));}
+        double KT_potential() const {const prop_load_sum b = blades(); return -(b.F(0) - b.Ff(0))/(set_.rho*n_*n_*std::pow(geo_.D, 4));}
+        double KQ_potential() const {const prop_load_sum b = blades(); return (b.M(0) - b.Mf(0))/(set_.rho*n_*n_*std::pow(geo_.D, 5));}
+        // pitch of the wake far behind over the diameter, per strip edge
+        double wake_pitch(int j) const;
+        int alignments() const {return nalign_;}
+
+        std::vector<prop_surface> surface(bool with_hub=true) const;
+        // perturbation potential and velocity at a point that does not turn
+        double potential(const Vec3 &X) const;
+        Vec3 velocity(const Vec3 &X) const;
+
+        const prop_geometry &geometry() const {return geo_;}
+        const prop_settings &settings() const {return set_;}
+        const prop_bem &flow() const {return bem_;}
+        const std::vector<Vec3> &inflow() const {return vin_[0];}       // relative to the blade, of sector 0
+
+    private:
+        prop_wake wake(int steps) const;
+        void align();
+        void relative(const std::function<Vec3(const Vec3&)> &inflow);
+        void solve_steady(const std::vector<Vec3> &Vin);
+        prop_load_sum load(int first, int last, int sector) const;
+
+        prop_geometry geo_;
+        prop_settings set_;
+        prop_bem bem_;
+        prop_grid blade_, hub_;
+        bool unsteady_ = false;
+        double va_ = 0.0, n_ = 1.0, omega_ = 1.0, t_ = 0.0;
+        std::vector<double> cf_;                                // per strip
+        // velocities of the wake: at the ages age_ (angles), per edge of the strips
+        std::vector<double> age_;
+        MatX ux_, wt_;                                          // [m/s], ut/r [1/s]; ages x (ns + 1)
+        std::vector<double> va_strip_;                          // inflow per edge
+        int nalign_ = 0;
+        std::function<Vec3(const Vec3&)> inflow_;
+        std::vector<std::vector<Vec3>> vin_;
+    };
+}
+
+#endif

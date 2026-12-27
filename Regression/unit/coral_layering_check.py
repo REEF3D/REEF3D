@@ -12,7 +12,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.normpath(os.path.join(here, '..', '..', 'src', 'coral'))
 
 PHYSICS = ['core', 'structure', 'linear', 'wind', 'aero', 'control', 'hydro', 'panel',
-           'mooring', 'pto', 'soil', 'ice', 'aqua', 'heli', 'sail', 'solid', 'rock', 'acoustic']
+           'mooring', 'pto', 'soil', 'ice', 'aqua', 'heli', 'sail', 'solid', 'rock', 'acoustic', 'prop']
 ALLOWED = {
     'core':      ['core'],
     'structure': ['core'],
@@ -21,6 +21,7 @@ ALLOWED = {
     'control':   ['core'],
     'hydro':     ['core'],
     'acoustic':  ['core'],
+    'prop':      ['core'],
     'linear':    ['core', 'structure'],
     'mooring':   ['core', 'structure', 'hydro'],
     'pto':       ['core', 'structure'],

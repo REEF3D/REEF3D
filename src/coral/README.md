@@ -32,6 +32,7 @@ Architect: Hans Bihs
 | `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
 | `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |
 | `acoustic/` | underwater sound of moving surfaces (propeller blades, surfaces around them): Ffowcs Williams-Hawkings in the time domain, levels and spectra |
+| `prop/` | propellers: geometry, steady and unsteady panel method, wake field of the ship, as a load on a body |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |
@@ -47,7 +48,7 @@ Each folder has a README with its scope and planned content.
                |                     |
    io/   loadcase/   post/  <--------+
                |
-  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ rock/ pto/ soil/ ice/ aqua/ heli/ solid/ sail/ acoustic/
+  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ rock/ pto/ soil/ ice/ aqua/ heli/ solid/ sail/ acoustic/ prop/
                |
              core/
 ```
@@ -57,7 +58,7 @@ A folder includes only from itself and the folders below it:
 | folder | may include from |
 |---|---|
 | `core` | `core` |
-| `structure`, `solid`, `wind`, `control`, `hydro`, `acoustic` | `core` |
+| `structure`, `solid`, `wind`, `control`, `hydro`, `acoustic`, `prop` | `core` |
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
 | `rock` | `core`, `hydro`, `mooring`, and `dem_core.h` of REEF3D::DEM (no flow solver in it) |

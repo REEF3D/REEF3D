@@ -1,0 +1,109 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: a propeller at constant revolutions on a body (a ship) or held in a flow (body -1), by the panel method in time
+// (coral_prop_flow.h): thrust, torque and the forces and moments across the shaft on the body, and its surface for the sound.
+//
+// Water relative to the propeller at a point: minus the velocity of the body there (its rotations too) plus 'speed' along the shaft
+// (a current, a tunnel); the part along the shaft, Ua at the centre, times the factors of the wake field (coral_prop_inflow.h).
+//
+// Time: steps of a fixed angle, 2 pi/steps, as many as fit into a step of the model; the body's motion in between by cubics through
+// its positions and velocities (kinks would sound). The body gets the mean force of these steps in the next step of the model.
+//
+// Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
+// free surface; cavitation; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
+// speed through the disc over n D).
+// The forces of the hub's surface are not passed on: it goes on into the ship.
+
+#ifndef CORAL_PROP_LOAD_H_
+#define CORAL_PROP_LOAD_H_
+
+#include"coral/core/coral_body.h"
+#include"coral/core/coral_load.h"
+#include"coral/prop/coral_prop_flow.h"
+#include"coral/prop/coral_prop_inflow.h"
+#include<functional>
+#include<memory>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    struct prop_load_settings
+    {
+        int body = -1;
+        Vec3 hub = Vec3::Zero();                        // centre of the propeller, global at the set-up, as downstream
+        Vec3 downstream = -Vec3::UnitX();
+        double n = 0.0;                                 // [1/s]
+        double speed = 0.0;                             // of the water along downstream [m/s]
+        double thrust_deduction = 0.0;
+        prop_settings flow;
+        std::shared_ptr<const prop_inflow> wake;
+    };
+
+    class prop_load : public load
+    {
+    public:
+        prop_load(const model&, const prop_geometry&, const prop_load_settings&, const std::string &name="propeller");
+
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void coupled_bodies(std::vector<int> &b) const override {if(s_.body >= 0) b.push_back(s_.body);}
+        void initialize(const model&, double t0) override;
+        void eval(const model&, double t, VecX &f) const override;
+        void commit(const model&, double t, double dt) override;
+        void channel_names(std::vector<std::string>&) const override;
+        void channel_values(const model&, double t, std::vector<double>&) const override;
+        void save_state(std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t &k) override;
+
+        const propeller &flow() const {return *p_;}
+        const prop_load_settings &settings() const {return s_;}
+        double dt() const {return 1.0/(s_.n*s_.flow.steps);}            // of the propeller
+        double blade_rate() const {return s_.n*p_->geometry().blades;}  // [Hz]
+        double time() const {return t0_ + (double)k_*dt();}             // of its last step
+        Vec3 water() const {return s_.speed*down_;}                     // global velocity of the water far away
+        // called after every step of the propeller with its surface in global axes
+        std::function<void(double t, const std::vector<prop_surface>&)> listener;
+
+    private:
+        struct pose {Vec3 x = Vec3::Zero(); Mat3 R = Mat3::Identity(); Vec3 v = Vec3::Zero(), w = Vec3::Zero();};    // as rigid_body
+        static pose of(const rigid_body &b) {return {b.x, b.R, b.v, b.w};}
+        static pose between(const pose&, const pose&, double dt, double q);
+        Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
+        double advance() const;                                         // Ua, of the water along the shaft without the wake field
+
+        std::string name_;
+        prop_load_settings s_;
+        std::shared_ptr<propeller> p_;
+        double R_, wm_ = 1.0;                           // radius; mean of the wake field over the disc
+        Vec3 sh_, down_;                                // centre in the body's frame; downstream, global at the set-up
+        Mat3 A_, S_;                                    // axes of the propeller in the body's frame; mirror for a left-handed one
+        double t0_ = 0.0, dir_ = 1.0;
+        long k_ = 0;                                    // steps done
+        pose old_, now_;
+        prop_load_sum f_;                               // mean of the last steps, in the propeller's axes
+        double blade_ = 0.0;                            // thrust of the first blade at the last step
+    };
+}
+
+#endif

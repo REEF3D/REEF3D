@@ -162,6 +162,7 @@ namespace coral
         double out_t0_ = -1.0e300;      // the start of the output (in the time of the fluid)
         body_track track_;
         double t_ = 0.0, next_out_ = 0.0;
+        std::string dir_;                       // of the output (sound)
         long nstep_ = 0;
         bool am_told_ = false;
         VecX v_commit_;                 // velocities of the fluid bodies at the last committed sample

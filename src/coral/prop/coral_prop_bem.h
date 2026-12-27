@@ -1,0 +1,154 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: potential flow around lifting bodies with Z-fold symmetry about the x axis (blades and hub of a propeller, Z = 1:
+// a wing), steady and in the time domain, by a panel method for the perturbation potential phi (Morino and Kuo 1974).
+//
+// In the frame of the body, n into the fluid, Vin the inflow relative to the body (without the body):
+//   2 pi phi(P) = int_B [ phi d/dn 1/r - 1/r dphi/dn ] dS + int_W mu d/dn 1/r dS,      dphi/dn = -Vin.n
+//   p/rho = 1/2 |Vin|^2 - 1/2 |Vin + grad phi|^2 - dphi/dt         (dphi/dt in the frame of the body; no hydrostatic pressure)
+// phi and dphi/dn are constant per panel. A panel is four triangles around a point on the curved surface, where the equation holds: the
+// dipole integral is their solid angle, exact, so a closed body stays closed; the source integral that of the flat panel.
+// Exact at any distance: the equations of the two sides of a thin blade differ little, and what a formula for distant panels leaves out
+// changed the lift of a wing 4 % thick by a third on fine grids. The own solid angle comes from the closed surface.
+//
+// Kutta condition: equal pressure on the two panels at the trailing edge of every strip, by Newton's method for the jump of phi in the
+// wake, dphi(strip); its start is Morino's condition (jump = difference of phi between the two panels).
+// Wake: strips of dipoles behind the trailing edge, on given surfaces. Steady: mu = dphi. In time: what leaves the trailing edge
+// moves by one row per time step, mu(row r) = (dphi(n-r) + dphi(n-r-1))/2; behind the last row the 'far' wake has the mean over the
+// last 'period' rows. The first row is divided towards the trailing edge, with mu linear from dphi(n) to dphi(n-1): with its mean half
+// of the change would be a vortex on the trailing edge (error like dt^0.65, now dt).
+//
+// Symmetry: sector k is sector 0 turned by 2 pi k/Z about x. The influence matrix is block-circulant; the discrete Fourier transform
+// over the sectors gives Z separate systems of the size of one sector (complex conjugate in pairs), exactly, for any inflow.
+// All vectors of a sector are given in the axes of sector 0.
+//
+// grad phi on the surface: quadratics through three panel centres in the two directions of the grid.
+
+#ifndef CORAL_PROP_BEM_H_
+#define CORAL_PROP_BEM_H_
+
+#include"coral/core/coral_state.h"
+#include"coral/core/coral_types.h"
+#include"coral/prop/coral_prop_geometry.h"
+#include<Eigen/LU>
+#include<complex>
+#include<functional>
+#include<memory>
+#include<vector>
+
+namespace coral
+{
+    struct prop_panel
+    {
+        Vec3 q[4];
+        Vec3 c, m;                  // the panel's point, on the true surface; centroid
+        Vec3 a, n;                  // area vector and its direction
+        double S = 0.0, size = 0.0;
+        void set(const Vec3 &q0, const Vec3 &q1, const Vec3 &q2, const Vec3 &q3, const Vec3 *mid=nullptr);
+        // int 1/r dS and int d/dn 1/r dS at P; own: P is c, only the first
+        void potential(const Vec3 &P, double &s, double &d, bool own=false) const;
+        // their gradients with respect to P; core: radius within which the velocity of the edges is reduced
+        void gradient(const Vec3 &P, Vec3 &gs, Vec3 &gd, double core=0.0) const;
+    };
+
+    struct prop_wake
+    {
+        prop_grid near, far;        // i downstream from the trailing edge, j as that of the blade; far may be empty
+    };
+
+    class prop_bem
+    {
+    public:
+        // the panels of sector 0: the blade (i around the section from the lower trailing edge over the leading edge to the upper one,
+        // the last and the first i-line are the trailing edge; j along the span), then other grids. The surface of all sectors is closed
+        void set_body(const prop_grid &blade, const std::vector<prop_grid> &other, int Z, bool unsteady);
+        void set_wake(const prop_wake&, bool unsteady);
+
+        int sectors() const {return Z_;}
+        int panels() const {return (int)pan_.size();}           // of a sector
+        int strips() const {return ns_;}
+        int rows() const {return nr_;}
+        const std::vector<prop_panel> &panel() const {return pan_;}
+        const prop_grid &blade() const {return blade_;}
+        bool on_blade(int i) const {return i < blade_.panels();}
+
+        // steady flow, the same in all sectors: Vin at the panel centres of a sector. Returns the largest pressure difference at the
+        // trailing edge over 1/2 rho |Vin|^2. kutta false: Morino's condition
+        double steady(const std::vector<Vec3> &Vin, bool kutta=true);
+
+        // in time: from the last steady solution (its dphi in the whole wake), or from rest (no wake). period: rows of a revolution
+        void start(double dt, int period, bool from_rest=false);
+        double step(const std::vector<std::vector<Vec3>> &Vin); // per sector
+
+        // the solution, per sector (after steady() all are the same) and panel
+        const MatX &phi() const {return phi_;}
+        const MatX &jump() const {return jump_;}                // strips x sectors
+        double pressure(int panel, int sector) const {return p_(panel, sector);}                // p/rho
+        const Vec3 &velocity(int panel, int sector) const {return v_[(size_t)sector*pan_.size() + panel];}     // Vin + grad phi
+        // perturbation potential and velocity at a point in the fluid, from all sectors and wakes; in the axes of sector 0
+        double potential(const Vec3 &P) const;
+        Vec3 gradient(const Vec3 &P, double core=0.0) const;
+        int newton_steps() const {return newton_;}
+        // the last strips (at the tip) that keep Morino's condition
+        void set_tip(int strips) {tip_ = strips;}
+
+        // the history of a run in time; load: after set_body and set_wake with the same grids
+        void save(state_out&) const;
+        void load(state_in&);
+
+    private:
+        struct stencil {int k[6]; Vec3 w[6];};
+        void gradients();
+        MatX solve(const MatX &b) const;                        // N x Z right-hand sides
+        double kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &base, const std::vector<MatX> &G, bool pressure, double cdt, const MatX &old, int nsec);
+        void surface(const std::vector<std::vector<Vec3>> &Vin, double cdt, const MatX &old, int nsec);
+        void wake_strength(MatX &mu) const;
+
+        int Z_ = 1, ns_ = 0, nr_ = 0;
+        prop_grid blade_;
+        std::vector<prop_grid> other_;
+        std::vector<prop_panel> pan_, wn_, wf_;                 // body, near wake (row by row), far wake
+        std::vector<prop_panel> w1_;                            // parts of the first row, strip by strip
+        std::vector<double> x1_;                                // of them: 0 at the trailing edge to 1
+        std::vector<stencil> grad_;
+        std::vector<Mat3> rot_;                                 // sector 0 -> k
+        MatX S0_;                                               // sum over the sectors
+        typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> matrix_rows;     // read row by row in every step
+        std::vector<matrix_rows> S_, W_, Wf_;                          // per sector: sources, near wake (N x rows*strips), far wake (N x strips)
+        MatX Ws_;                                               // steady: all sectors, all rows
+        std::vector<Eigen::PartialPivLU<MatX>> lur_;            // q = 0 and Z/2
+        std::vector<Eigen::PartialPivLU<Eigen::MatrixXcd>> luc_;
+        std::vector<MatX> Gs_, Gu_;                             // potential of a unit jump: steady wake; first row, per sector
+        MatX phi_, sig_, jump_, p_;                             // sig_: dphi/dn
+        std::vector<Vec3> v_;
+        std::vector<MatX> hist_;                                // jumps, [0] the last step
+        MatX phi1_, phi2_;
+        double dt_ = 0.0;
+        int period_ = 1, nstep_ = 0, newton_ = 0, tip_ = 0;
+        bool time_ = false;
+        MatX mu_;                                               // of the present wake: (rows + 1)*strips x sectors, the last row the far wake;
+        MatX mu1_;                                              // the first at the trailing edge (in mu_: at its other end)
+    };
+}
+
+#endif

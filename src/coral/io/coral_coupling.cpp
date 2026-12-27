@@ -78,6 +78,11 @@ coupling::~coupling()
         stats_->write();
     if(fat_ && out_on_)
         fat_->write();
+    if(c_.sound && out_on_ && !dir_.empty())
+    {
+        try {c_.sound->write(dir_, t_, &log_);}
+        catch(const std::exception &e) {log_ << "CORAL: " << e.what() << std::endl;}
+    }
 }
 
 void coupling::jrec(int tag, const std::vector<double> &v)
@@ -122,6 +127,8 @@ void coupling::ini(double t0, const std::string &dir)
     if(!restart_)
     jrec(J_INI, {t0});
     t_ = t0;
+    dir_ = dir;
+    if(c_.sound && restart_) c_.sound->restarted(t0);
     // a restart: the state follows (load_state), no static equilibrium and no modes
     if(c_.run.static_ini && !restart_)
     {
@@ -282,6 +289,8 @@ void coupling::finish_step(double t, double h)
             fat_->written(t);
         }
     }
+    if(c_.sound && out_on_ && !dir_.empty() && c_.sound->due(t))
+        c_.sound->write(dir_, t);
     if(out_ && (c_.run.out_dt <= 0.0 || t >= next_out_ - 1.0e-9*h))
     {
         out_->write(c_.m, t);
@@ -922,6 +931,8 @@ void coupling::flush()
         stats_->write();
     if(fat_ && out_on_)
         fat_->write();
+    if(c_.sound && out_on_ && !dir_.empty())
+        c_.sound->write(dir_, t_);
     if(jout_.is_open())
         jout_.flush();
 }

@@ -1,0 +1,182 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+
+#include"coral/prop/coral_prop_load.h"
+#include"coral/core/coral_model.h"
+#include"coral/core/coral_rotation.h"
+#include"coral/core/coral_state.h"
+#include<algorithm>
+#include<cmath>
+#include<stdexcept>
+
+namespace coral
+{
+
+prop_load::prop_load(const model &m, const prop_geometry &g, const prop_load_settings &s, const std::string &name) : name_(name), s_(s)
+{
+    auto fail = [&](const std::string &why) {throw std::runtime_error("propeller " + name_ + ": " + why);};
+    if(!(s_.n > 0.0)) fail("the revolutions must be positive");
+    if(!(s_.downstream.norm() > 1e-9)) fail("downstream must not be zero");
+    if(s_.thrust_deduction < 0.0 || s_.thrust_deduction >= 1.0) fail("thrust_deduction between 0 and 1");
+    down_ = s_.downstream.normalized();
+    Vec3 up = Vec3::UnitZ() - Vec3::UnitZ().dot(down_)*down_;
+    if(!(up.norm() > 0.1)) fail("the shaft must not be vertical");
+    up.normalize();
+    Mat3 A;
+    A.col(0) = down_;
+    A.col(1) = up.cross(down_);
+    A.col(2) = up;
+    const rigid_body &b = m.body(s_.body);
+    A_ = b.R.transpose()*A;
+    sh_ = b.to_body(s_.hub);
+    R_ = g.tip_radius();
+    dir_ = g.right ? 1.0 : -1.0;
+    S_ = Vec3(1.0, dir_, 1.0).asDiagonal();
+    p_ = std::make_shared<propeller>(g, s_.flow, true);
+    if(s_.wake) wm_ = s_.wake->mean(g.root_radius()/R_, 1.0);
+}
+
+double prop_load::advance() const {return (A_.col(0)).dot(now_.R.transpose()*(water() - now_.v - now_.R*now_.w.cross(sh_)));}
+
+// the motion between two states of the body, q from 0 to 1
+prop_load::pose prop_load::between(const pose &a, const pose &b, double dt, double q)
+{
+    const double h10 = q*(1.0 - q)*(1.0 - q), h01 = q*q*(3.0 - 2.0*q), h11 = -q*q*(1.0 - q);
+    const double d10 = (1.0 - q)*(1.0 - 3.0*q), d01 = 6.0*q*(1.0 - q), d11 = q*(3.0*q - 2.0);
+    const Vec3 dx = b.x - a.x, psi = log_so3(a.R.transpose()*b.R);
+    pose p;
+    p.x = a.x + h10*dt*a.v + h01*dx + h11*dt*b.v;
+    p.v = d10*a.v + d01/dt*dx + d11*b.v;
+    p.R = a.R*exp_so3(h10*dt*a.w + h01*psi + h11*dt*b.w);
+    p.w = d10*a.w + d01/dt*psi + d11*b.w;
+    return p;
+}
+
+Vec3 prop_load::water_at(const Vec3 &X) const
+{
+    const Mat3 A = now_.R*A_*S_;
+    Vec3 u = A.transpose()*(water() - now_.v - now_.R*now_.w.cross(sh_ + A_*(S_*X)));
+    if(!s_.wake) return u;
+    // a left-handed propeller is computed as its mirror image
+    u += advance()*(S_*s_.wake->at(S_*X, R_) - Vec3::UnitX());
+    return u;
+}
+
+void prop_load::initialize(const model &m, double t0)
+{
+    t0_ = t0;
+    k_ = 0;
+    old_ = now_ = of(m.body(s_.body));
+    const double J = wm_*advance()/(s_.n*2.0*R_);
+    if(!(J > 0.05)) throw std::runtime_error("propeller " + name_ + ": the water must come along the shaft from ahead at the start (J " + std::to_string(J)
+                                             + "): give the body a velocity or the propeller a speed");
+    p_->start([this](const Vec3 &X) {return water_at(X);}, s_.n);
+    f_ = p_->blades();
+    blade_ = -p_->blade(0).F(0);
+}
+
+void prop_load::commit(const model &m, double t, double dt)
+{
+    const pose end = of(m.body(s_.body));
+    const double h = this->dt();
+    prop_load_sum sum;
+    int n = 0;
+    while(time() + h <= t + 1e-6*h)
+    {
+        ++k_;
+        const double q = dt > 0.0 ? std::min(1.0, std::max(0.0, 1.0 - (t - time())/dt)) : 1.0;
+        now_ = dt > 0.0 ? between(old_, end, dt, q) : end;
+        p_->step();
+        const prop_load_sum f = p_->blades();
+        sum.F += f.F; sum.M += f.M; sum.Ff += f.Ff; sum.Mf += f.Mf;
+        blade_ = -p_->blade(0).F(0);
+        ++n;
+        if(listener)
+        {
+            std::vector<prop_surface> s = p_->surface();
+            const Mat3 A = A_*S_;
+            for(prop_surface &q1 : s)
+            {
+                const Vec3 y = sh_ + A*q1.y;
+                q1.v = now_.v + now_.R*(now_.w.cross(y) + A*q1.v);
+                q1.n = now_.R*(A*q1.n);
+                q1.y = now_.x + now_.R*y;
+            }
+            listener(time(), s);
+        }
+    }
+    if(n) {f_.F = sum.F/n; f_.M = sum.M/n; f_.Ff = sum.Ff/n; f_.Mf = sum.Mf/n;}
+    old_ = end;
+}
+
+void prop_load::eval(const model &m, double, VecX &f) const
+{
+    if(s_.body < 0) return;
+    const rigid_body &b = m.body(s_.body);
+    // moments change their sign under the mirror
+    Vec3 F = S_*f_.F, M = dir_*(S_*f_.M);
+    F(0) *= 1.0 - s_.thrust_deduction;
+    m.add_force(f, s_.body, b.point(sh_), b.R*(A_*F));
+    m.add_moment(f, s_.body, b.R*(A_*M));
+}
+
+void prop_load::channel_names(std::vector<std::string> &n) const
+{
+    for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1"}) n.push_back(name_ + q);
+}
+
+void prop_load::channel_values(const model&, double, std::vector<double> &v) const
+{
+    const double D = 2.0*R_, q = s_.flow.rho*s_.n*s_.n*std::pow(D, 4);
+    const Vec3 F = S_*f_.F;
+    v.push_back(-f_.F(0));
+    v.push_back(f_.M(0));
+    v.push_back(-f_.F(0)/q);
+    v.push_back(f_.M(0)/(q*D));
+    v.push_back(wm_*advance()/(s_.n*D));
+    v.push_back(F(1));
+    v.push_back(F(2));
+    v.push_back(blade_);
+}
+
+void prop_load::save_state(std::vector<double> &v) const
+{
+    state_out o{v};
+    o.d(t0_); o.i(k_); o.d(blade_);
+    for(const Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
+    o.m(old_.R); o.m(now_.R);
+    p_->save(o);
+}
+
+bool prop_load::load_state(const std::vector<double> &v, size_t &k)
+{
+    state_in o{v, k};
+    o.d(t0_); o.i(k_); o.d(blade_);
+    for(Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
+    o.m(old_.R); o.m(now_.R);
+    const bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
+    k = o.k;
+    return ok;
+}
+
+}

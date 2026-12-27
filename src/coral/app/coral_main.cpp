@@ -52,6 +52,7 @@ Architect: Hans Bihs
 #include"coral/post/coral_extremes.h"
 #include"coral/post/coral_fatigue.h"
 #include"coral/post/coral_results.h"
+#include"coral/prop/coral_prop_load.h"
 #include"coral/rock/coral_rock_bed.h"
 #include<algorithm>
 #include<chrono>
@@ -207,6 +208,9 @@ int main(int argc, char **argv)
         // a bed of rocks has work for many
         for(const auto &l : c.m.load_list)
             if(const auto *r = dynamic_cast<const rock_bed*>(l.get()); r && r->moving() > 200) own = 8;
+        // and the panels of a propeller
+        for(const auto &l : c.m.load_list)
+            if(dynamic_cast<const prop_load*>(l.get())) own = 8;
         set_threads(r.threads > 0 ? r.threads : std::min({own, 8, (int)std::thread::hardware_concurrency()}));
         if(threads() > 1) std::printf("threads: %d\n", threads());
         const auto w0 = std::chrono::steady_clock::now();
@@ -270,6 +274,7 @@ int main(int argc, char **argv)
                 out.close();
                 if(stats) stats->write();
                 if(fat) fat->write();
+                if(c.sound) c.sound->write(".", t);
                 return 2;
             }
             if((i+1)%nout==0)
@@ -286,6 +291,7 @@ int main(int argc, char **argv)
                 fat->sample(c.m, t1);
                 if(fat->due(t1)) {fat->write(); fat->written(t1);}
             }
+            if(c.sound && c.sound->due(r.t_start + (i+1)*r.dt)) c.sound->write(".", r.t_start + (i+1)*r.dt);
             if(r.vtp_dt >= 0.0 && (i+1)%nvtp_every==0)
                 vtp();
             if(n >= 10 && i+1 >= next_report)
@@ -307,6 +313,11 @@ int main(int argc, char **argv)
             std::fflush(stdout);
             fat->summary(std::cout);
             std::cout<<"cable fatigue: "<<r.fatigue_file<<" ("<<fat->time()<<" s)"<<std::endl;
+        }
+        if(c.sound)
+        {
+            std::fflush(stdout);
+            c.sound->write(".", r.t_end, &std::cout);
         }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
         std::printf("done: %ld steps, %ld Newton iterations, %ld Jacobians, %ld retries, %ld failures, max |g| %.1e, %.2f s\n",

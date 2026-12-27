@@ -811,6 +811,7 @@ Architect: Hans Bihs
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
 //   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
+//   propeller, propeller_open_water, acoustics, acoustic_observer: a ship's propeller and its sound, see coral/io/coral_input_prop.h
 //   section_waves, plan_waves: linear waves at the section of a floating breakwater and in the plan of a harbour, see
 //        coral/io/coral_input_plan.h
 //   lift_plane <air|water> <wall|free_surface|none> [<z>]
@@ -935,6 +936,7 @@ Architect: Hans Bihs
 #include"coral/aero/coral_rotor.h"
 #include"coral/aero/coral_wake.h"
 #include"coral/io/coral_cable_fatigue.h"
+#include"coral/io/coral_sound.h"
 #include"coral/io/coral_live.h"
 #include<iostream>
 #include<limits>
@@ -1002,6 +1004,7 @@ namespace coral
         // its centre of gravity), 3 per triangle
         struct body_shape {int body = -1; std::vector<Vec3> vertices;};
         std::vector<body_shape> body_shapes;
+        std::shared_ptr<sound_output> sound;    // acoustics: of the propellers
         std::shared_ptr<wave_field> waves;
         std::shared_ptr<wind_inflow> wind;
         std::shared_ptr<wake_field> wakes;

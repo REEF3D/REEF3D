@@ -4,8 +4,8 @@ The sound that moving surfaces radiate in water, by the acoustic analogy of Ffow
 domain, and its levels and spectra. Nothing here knows where the pressures come from: a flow solver hands over its panels at
 every time step.
 
-**State:** the kernel and the spectra are complete and tested. They are a library so far: no CORAL input keyword uses them
-until there is a flow solver for propellers (`prop/`, planned).
+**State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
+`io/coral_sound` (`acoustics`, `acoustic_observer`).
 
 ## Content
 

@@ -1,0 +1,181 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+
+#include"coral/io/coral_input_prop.h"
+#include"coral/core/coral_model.h"
+#include"coral/prop/coral_prop_flow.h"
+#include"coral/prop/coral_prop_inflow.h"
+#include"coral/prop/coral_prop_load.h"
+#include<cmath>
+#include<cstdio>
+
+namespace coral
+{
+
+const std::set<std::string> &prop_keywords()
+{
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer"};
+    return k;
+}
+
+namespace
+{
+    std::string in_folder(const std::string &f, const std::string &dir) {return f.empty() || f[0]=='/' || dir.empty() ? f : dir + "/" + f;}
+
+    int body_named(const model &m, const input_item &it, const std::string &name)
+    {
+        if(name=="ground") return -1;
+        const int b = m.find_body(name);
+        if(b < 0) it.fail("unknown body '" + name + "'");
+        return b;
+    }
+
+    prop_geometry geometry(const input_item &it, const std::string &dir)
+    {
+        prop_geometry g;
+        std::string msg;
+        if(!g.read(in_folder(it.word("file"), dir), msg)) it.fail(msg);
+        return g;
+    }
+
+    prop_settings settings(const input_item &it, double rho)
+    {
+        prop_settings s;
+        s.rho = rho;
+        s.nu = it.get("nu", 1.19e-6);
+        if(const int i = it.find("panels"); i >= 0) {s.nc = (int)it.num(i + 1); s.ns = (int)it.num(i + 2); s.nh = (int)it.num(i + 3);}
+        return s;
+    }
+
+    void add_propeller(model &m, const input_item &it, double rho, const std::string &dir, bool check_only)
+    {
+        const std::string name = it.word(1);
+        for(const auto &l : m.load_list) if(dynamic_cast<const prop_load*>(l.get()) && l->name() == name) it.fail("the name '" + name + "' is used twice");
+        prop_load_settings s;
+        s.body = body_named(m, it, it.word("body"));
+        s.hub = it.need_vec("hub");
+        s.downstream = it.vec("downstream", s.downstream);
+        s.n = it.need("rps");
+        s.speed = it.get("speed", 0.0);
+        s.thrust_deduction = it.get("thrust_deduction", 0.0);
+        s.flow = settings(it, rho);
+        s.flow.steps = (int)it.get("steps", s.flow.steps);
+        if(const int i = it.find("wake_length"); i >= 0) {s.flow.revs = it.num(i + 1); s.flow.far = it.num(i + 2);}
+        if(it.has("wake_field"))
+        {
+            auto w = std::make_shared<prop_inflow>();
+            std::string msg;
+            if(!w->read(in_folder(it.word("wake_field"), dir), msg)) it.fail(msg);
+            s.wake = w;
+        }
+        const prop_geometry g = geometry(it, dir);
+        it.finish();
+        if(check_only) return;
+        m.add_load(std::make_unique<prop_load>(m, g, s, name));
+    }
+
+    void open_water(const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
+    {
+        const std::string name = it.word(1), save = it.has("save") ? it.word("save") : name + "_open_water.dat";
+        const prop_geometry g = geometry(it, dir);
+        const prop_settings s = settings(it, rho);
+        const double n = it.need("rps");
+        const int i = it.find("J");
+        if(i < 0) it.fail("'J <from> <to> <number>' is required");
+        const double a = it.num(i + 1), b = it.num(i + 2);
+        const int k = (int)it.num(i + 3);
+        if(!(a > 0.05) || k < 1 || (k > 1 && !(b > a))) it.fail("J: 0.05 < from < to, number >= 1");
+        it.finish();
+        if(check_only) return;
+        propeller p(g, s);
+        FILE *f = std::fopen(in_folder(save, dir).c_str(), "w");
+        if(!f) it.fail("cannot write " + save);
+        std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d\n# J KT KQ eta KT_pot KQ_pot (without friction)\n",
+                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh);
+        try
+        {
+            for(int q = 0; q < k; ++q)
+            {
+                const double J = k > 1 ? a + (b - a)*q/(k - 1.0) : a;
+                p.steady(J*n*g.D, n);
+                std::fprintf(f, "%.4f %.5f %.6f %.4f %.5f %.6f\n", J, p.KT(), p.KQ(), J/(2.0*M_PI)*p.KT()/p.KQ(), p.KT_potential(), p.KQ_potential());
+            }
+        }
+        catch(...) {std::fclose(f); throw;}
+        std::fclose(f);
+        out << "CORAL: propeller_open_water " << name << ": " << k << " points, " << save << std::endl;
+    }
+}
+
+void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
+{
+    try
+    {
+        const std::string &k = it.t[0];
+        if(k=="propeller") add_propeller(m, it, rho, dir, check_only);
+        else if(k=="propeller_open_water") open_water(it, rho, dir, check_only, out);
+        else if(k=="acoustics")
+        {
+            if(sound) it.fail("one line 'acoustics', before the observers");
+            sound_settings s;
+            s.rho = rho;
+            s.c0 = it.get("c0", s.c0);
+            s.pref = it.get("pref", s.pref);
+            s.surface = it.has("surface");
+            s.from = it.get("from", s.from);
+            s.every = it.get("every", s.every);
+            if(!(s.c0 > 0.0) || !(s.pref > 0.0) || s.every < 0.0) it.fail("c0 and pref > 0, every >= 0");
+            sound = std::make_shared<sound_output>(s);
+        }
+        else
+        {
+            if(!sound) it.fail("a line 'acoustics' is needed before the observers");
+            const Vec3 x = it.vec(2);
+            Vec3 v = Vec3::Zero();
+            if(it.has("moving")) v = m.body(body_named(m, it, it.word("moving"))).v;
+            sound->add_observer(it.word(1), x, v);
+        }
+    }
+    catch(const std::exception &e)
+    {
+        const std::string w = e.what();
+        if(w.rfind("CORAL input", 0) == 0) throw;       // it.fail: the line is in it
+        it.fail(w);
+    }
+}
+
+void finish_prop(model &m, std::shared_ptr<sound_output> &sound, std::ostream &out)
+{
+    if(!sound) return;
+    for(const auto &l : m.load_list)
+        if(auto *p = dynamic_cast<prop_load*>(l.get())) sound->add_propeller(*p);
+    if(!sound->propellers() || !sound->observers())
+    {
+        out << "CORAL: WARNING acoustics: no " << (sound->propellers() ? "acoustic_observer" : "propeller") << ", nothing is written" << std::endl;
+        for(const auto &l : m.load_list)
+            if(auto *p = dynamic_cast<prop_load*>(l.get())) p->listener = nullptr;
+        sound.reset();
+    }
+}
+
+}

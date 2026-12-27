@@ -1,0 +1,860 @@
+// REEF3D::CORAL unit test of propellers (coral/prop) and their sound through the input (coral/io/coral_input_prop, coral_sound):
+// panel integrals against quadrature; the pressure on a Karman-Trefftz airfoil and the lift of a square wing (lifting-surface
+// theory); in time a sudden start (Wagner's function) and a sinusoidal gust (Sears' function); the geometry and the grids of the
+// INSEAN E779A propeller (coral_prop_e779a.txt), its thrust and torque against the open-water experiment; in time: uniform
+// inflow stays steady, in a wake only harmonics of the blade number; Bernoulli's pressure in the field against Ffowcs Williams
+// and Hawkings; wake files; as a load on a ship: the same as in a tunnel, left- and right-handed, reaction, restart; the input
+// and its errors, the files of the sound, threads.
+// Author: Ahmet Soydan
+#include"coral/acoustic/coral_acoustic_kernel.h"
+#include"coral/acoustic/coral_acoustic_spectrum.h"
+#include"coral/core/coral_model.h"
+#include"coral/core/coral_parallel.h"
+#include"coral/io/coral_coupling.h"
+#include"coral/io/coral_input.h"
+#include"coral/io/coral_runner.h"
+#include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_flow.h"
+#include"coral/prop/coral_prop_geometry.h"
+#include"coral/prop/coral_prop_inflow.h"
+#include"coral/prop/coral_prop_load.h"
+#include<algorithm>
+#include<cmath>
+#include<complex>
+#include<cstdio>
+#include<fstream>
+#include<functional>
+#include<iostream>
+#include<math.h>
+#include<sstream>
+#include<stdexcept>
+#include<string>
+
+using namespace coral;
+using cd = std::complex<double>;
+
+static int nfail = 0;
+static void check(bool ok, const std::string &what)
+{
+    std::cout<<(ok ? "  PASS  " : "  FAIL  ")<<what<<std::endl;
+    if(!ok) ++nfail;
+}
+static std::string fmt(const char *f, double a, double b=0.0, double c=0.0, double d=0.0, double e=0.0)
+{
+    char s[300];
+    std::snprintf(s, sizeof(s), f, a, b, c, d, e);
+    return s;
+}
+static bool throws(const std::function<void()> &f, const std::string &word="")
+{
+    try {f();} catch(const std::exception &e) {return word.empty() || std::string(e.what()).find(word) != std::string::npos;}
+    return false;
+}
+static const double deg = M_PI/180.0;
+static Mat3 turn(double t) {Mat3 R; R<<1.0, 0.0, 0.0, 0.0, std::cos(t), std::sin(t), 0.0, -std::sin(t), std::cos(t); return R;}
+
+static prop_geometry e779a()
+{
+    prop_geometry g;
+    std::string msg;
+    if(!g.read("coral_prop_e779a.txt", msg)) throw std::runtime_error(msg);
+    return g;
+}
+
+// ---- the integrals of a panel
+
+// dipoles over the four triangles, sources over the flat panel, by quadrature with many points: errors, that of the gradients
+static Vec3 panel_errors(double twist)
+{
+    const Vec3 q[4] = {Vec3(0.0, 0.0, 0.0), Vec3(1.0, 0.1, twist), Vec3(1.2, 0.8, 0.0), Vec3(-0.1, 0.7, twist)}, mid(0.55, 0.42, 0.06);
+    prop_panel p;
+    p.set(q[0], q[1], q[2], q[3], &mid);
+    double es = 0.0, ed = 0.0, eg = 0.0;
+    for(const Vec3 &P : {Vec3(0.4, 0.3, 0.6), Vec3(-0.8, 1.1, -0.5), Vec3(2.5, 0.4, 0.3), Vec3(6.0, -20.0, 11.0)})
+    {
+        double s, d, sq = 0.0, dq = 0.0;
+        p.potential(P, s, d);
+        const int n = 200;
+        for(int k = 0; k < 4; ++k)
+        {
+            const Vec3 a = q[k], b = q[(k + 1)%4], A = 0.5*(a - mid).cross(b - mid);
+            const Vec3 af = a - p.n*p.n.dot(a - p.m), bf = b - p.n*p.n.dot(b - p.m), cf = mid - p.n*p.n.dot(mid - p.m);
+            const double Sf = 0.5*(af - cf).cross(bf - cf).dot(p.n);
+            for(int i = 0; i < n; ++i)
+                for(int j = 0; j < 2*(n - i) - 1; ++j)
+                {
+                    // centres of n^2 equal triangles
+                    const double u = (i + (j%2 ? 2.0/3.0 : 1.0/3.0))/n, v = (j/2 + (j%2 ? 2.0/3.0 : 1.0/3.0))/n;
+                    const Vec3 x = P - (mid + u*(a - mid) + v*(b - mid)), y = P - (cf + u*(af - cf) + v*(bf - cf));
+                    dq += A.dot(x)/std::pow(x.norm(), 3)/(n*n);
+                    sq += Sf/y.norm()/(n*n);
+                }
+        }
+        es = std::max(es, std::fabs(s/sq - 1.0));
+        ed = std::max(ed, std::fabs(d - dq)/std::max(std::fabs(dq), 1e-3));
+        Vec3 gs, gd;
+        p.gradient(P, gs, gd);
+        // the velocity of the dipoles is that of the vortex ring at the edge: the same for the flat and the bent panel
+        Vec3 ns, nd;
+        for(int i = 0; i < 3; ++i)
+        {
+            const double h = 1e-5;
+            double s1, d1, s2, d2;
+            p.potential(P + h*Vec3::Unit(i), s1, d1);
+            p.potential(P - h*Vec3::Unit(i), s2, d2);
+            ns(i) = (s1 - s2)/(2*h);
+            nd(i) = (d1 - d2)/(2*h);
+        }
+        if(P.norm() < 5.0) eg = std::max({eg, (gs - ns).norm()/ns.norm(), (gd - nd).norm()/nd.norm()});
+    }
+    return {es, ed, eg};
+}
+
+static void test_panel()
+{
+    std::cout<<"panel integrals"<<std::endl;
+    // corners in a plane, the panel's point 0.06 above it; then a twisted panel
+    const Vec3 a = panel_errors(0.0), b = panel_errors(0.1);
+    check(a(0) < 1e-4 && a(1) < 1e-4 && a(2) < 1e-6, fmt("point above the flat panel: source %.1e, dipole %.1e, gradients %.1e", a(0), a(1), a(2)));
+    check(b(0) < 0.01 && b(1) < 1e-4, fmt("twisted by 0.1: source %.1e, dipole %.1e", b(0), b(1)));
+    // at its own point: from outside, the solid angle 2 pi
+    const Vec3 q[4] = {Vec3(0.0, 0.0, 0.0), Vec3(1.0, 0.1, 0.0), Vec3(1.2, 0.8, 0.0), Vec3(-0.1, 0.7, 0.0)}, mid(0.55, 0.42, 1e-4);
+    prop_panel p;
+    p.set(q[0], q[1], q[2], q[3], &mid);
+    double s0, s1, d;
+    p.potential(p.c, s0, d, true);
+    p.potential(p.c + 1e-9*p.n, s1, d);
+    check(std::fabs(s0/s1 - 1.0) < 1e-6, fmt("source at its own point %.8f, just above it %.8f", s0, s1));
+}
+
+// ---- two-dimensional sections as a long wing of three strips
+
+struct wing
+{
+    prop_bem b;
+    int nc = 0;
+    double span = 0.0;
+    // z of the section over x = (1 - cos t)/2, t from -pi (lower trailing edge) to pi
+    void make(int n, double L, const std::function<Vec3(double)> &section, const std::vector<double> &rows, bool unsteady)
+    {
+        nc = n;
+        span = L;
+        prop_grid g(2*nc, 3);
+        g.m.resize(g.panels());
+        for(int j = 0; j <= 3; ++j)
+            for(int i = 0; i <= 2*nc; ++i)
+            {
+                g.at(i, j) = section(-M_PI + M_PI*i/nc) + Vec3(0.0, (j - 1.5)*L, 0.0);
+                if(j < 3 && i < 2*nc) g.m[i*3 + j] = section(-M_PI + M_PI*(i + 0.5)/nc) + Vec3(0.0, (j - 1)*L, 0.0);
+            }
+        b.set_body(g, {}, 1, unsteady);
+        prop_wake w;
+        const int nr = (int)rows.size() - 1;
+        w.near = prop_grid(nr, 3);
+        w.far = prop_grid(3, 3);
+        for(int j = 0; j <= 3; ++j)
+        {
+            for(int i = 0; i <= nr; ++i) w.near.at(i, j) = g.at(0, j) + Vec3(rows[i], 0.0, 0.0);
+            for(int i = 0; i <= 3; ++i) w.far.at(i, j) = w.near.at(nr, j) + Vec3(i ? 100.0*std::pow(4.0, i) : 0.0, 0.0, 0.0);
+        }
+        b.set_wake(w, unsteady);
+    }
+    Vec3 force() const
+    {
+        Vec3 F = Vec3::Zero();
+        for(int i = 0; i < 2*nc; ++i) F -= b.pressure(3*i + 1, 0)*b.panel()[3*i + 1].a/span;
+        return F;
+    }
+};
+
+// Karman-Trefftz airfoil, trailing edge 10 degrees, thick and cambered: exact velocities
+static void test_airfoil()
+{
+    std::cout<<"steady wings"<<std::endl;
+    const cd mu(-0.08, 0.05);
+    const double R = std::abs(cd(1.0, 0.0) - mu), be = std::asin(mu.imag()/R), al = 5.0*deg, n = 2.0 - 10.0/180.0;
+    auto Z = [&](cd s) {const cd a = std::pow(1.0 + 1.0/s, n), b = std::pow(1.0 - 1.0/s, n); return n*(a + b)/(a - b);};
+    auto dZ = [&](cd s) {const cd a = std::pow(1.0 + 1.0/s, n), b = std::pow(1.0 - 1.0/s, n); return 4.0*n*n/(s*s - 1.0)*a*b/((a - b)*(a - b));};
+    auto speed = [&](double th)
+    {
+        const cd s = mu + std::polar(R, th);
+        const double G = 4.0*M_PI*R*std::sin(al + be);
+        return std::abs((std::polar(1.0, -al) - std::polar(1.0, al)*R*R/((s - mu)*(s - mu)) + cd(0.0, G/(2.0*M_PI))/(s - mu))/dZ(s));
+    };
+    double xle = 1e9, tle = 0.0;
+    for(int i = 1; i < 20000; ++i) {const double t = 2.0*M_PI*i/20000, x = Z(mu + std::polar(R, t)).real(); if(x < xle) {xle = x; tle = t;}}
+    const double c = n - xle;
+    auto theta = [&](double x, bool up)
+    {
+        double a = up ? -be + 1e-9 : tle, d = up ? tle : 2.0*M_PI - be - 1e-9;
+        for(int k = 0; k < 80; ++k) {const double m = 0.5*(a + d), xm = Z(mu + std::polar(R, m)).real(); if(up ? xm > x : xm < x) a = m; else d = m;}
+        return 0.5*(a + d);
+    };
+    const double exact = 8.0*M_PI*R/c*std::sin(al + be);
+    double e[2], ep = 0.0;
+    for(int k = 0; k < 2; ++k)
+    {
+        const int nc = k ? 40 : 20;
+        wing w;
+        w.make(nc, 1000.0, [&](double t)
+        {
+            if(std::fabs(t) > M_PI - 1e-9) return Vec3(n, 0.0, 0.0);
+            const cd z = Z(mu + std::polar(R, std::fabs(t) < 1e-9 ? tle : theta(xle + 0.5*c*(1.0 - std::cos(t)), t > 0.0)));
+            return Vec3(z.real(), 0.0, z.imag());
+        }, {0.0, 1.0, 10.0, 100.0}, false);
+        const double res = w.b.steady(std::vector<Vec3>(w.b.panels(), Vec3(std::cos(al), 0.0, std::sin(al))));
+        const Vec3 F = w.force();
+        e[k] = (F(2)*std::cos(al) - F(0)*std::sin(al))/(0.5*c)/exact - 1.0;
+        if(k == 0) continue;
+        for(int i = 0; i < 2*nc; ++i)
+        {
+            const double q = speed(theta(w.b.panel()[3*i + 1].c(0), i >= nc));
+            ep += std::fabs(2.0*w.b.pressure(3*i + 1, 0) - 1.0 + q*q)/(2*nc);
+        }
+        check(res < 1e-10, fmt("equal pressures at the trailing edge: %.1e in %.0f Newton steps", res, w.b.newton_steps()));
+    }
+    check(std::fabs(e[1]) < 0.006 && std::fabs(e[1]) < 0.5*std::fabs(e[0]), fmt("Karman-Trefftz airfoil: lift %+.2f %%, with 20 panels per side %+.2f %%", 100*e[1], 100*e[0]));
+    check(ep < 0.02, fmt("its pressure coefficient, mean error %.4f", ep));
+
+    // square wing, 1 % thick: lift slope 1.4602 of lifting-surface theory
+    double cl[2], cg[2];
+    for(int k = 0; k < 2; ++k)
+    {
+        const int nc = 24, ns = k ? 18 : 10;
+        auto y = [&](double j) {return -std::cos(M_PI*j/ns);};
+        auto point = [&](double t, int j)
+        {
+            const double x = 0.5*(1.0 - std::cos(t)), h = j == 0 || j == ns || std::fabs(t) > M_PI - 1e-9 ? 0.0 : 0.1*(0.2969*std::sqrt(x) - 0.126*x - 0.3516*x*x + 0.2843*x*x*x - 0.1036*x*x*x*x);
+            return Vec3(2.0*x - 1.0, y(j), t < 0.0 ? -h : h);
+        };
+        prop_grid g(2*nc, ns);
+        g.m.assign(g.panels(), Vec3::Zero());
+        for(int i = 0; i <= 2*nc; ++i)
+            for(int j = 0; j <= ns; ++j)
+            {
+                g.at(i, j) = point(-M_PI + M_PI*i/nc, j);
+                if(i == 2*nc) continue;
+                const Vec3 p = point(-M_PI + M_PI*(i + 0.5)/nc, j);
+                auto w = [&](int m) {return (y(m + 0.5) - y(m))/(y(m + 1) - y(m));};
+                if(j < ns) g.m[i*ns + j] += (1.0 - w(j))*p;
+                if(j > 0) g.m[i*ns + j - 1] += w(j - 1)*p;
+            }
+        prop_bem b;
+        b.set_body(g, {}, 1, false);
+        prop_wake w;
+        w.near = prop_grid(30, ns);
+        for(int i = 0; i <= 30; ++i) for(int j = 0; j <= ns; ++j) w.near.at(i, j) = g.at(0, j) + Vec3(0.1*i*(1.0 + 0.05*i*i), 0.0, 0.0);
+        b.set_wake(w, false);
+        const double a = 2.0*deg;
+        b.steady(std::vector<Vec3>(b.panels(), Vec3(std::cos(a), 0.0, std::sin(a))));
+        double L = 0.0;
+        for(int i = 0; i < b.panels(); ++i) L -= b.pressure(i, 0)*b.panel()[i].a(2);
+        cg[k] = 0.0;
+        for(int j = 0; j < ns; ++j) cg[k] += b.jump()(j, 0)*(y(j + 1) - y(j))/2.0/a;
+        cl[k] = L/2.0/a;
+    }
+    check(std::fabs(cg[1]/1.4602 - 1.0) < 0.012, fmt("square wing, lift slope by the circulation %.4f, with 10 strips %.4f (1.4602)", cg[1], cg[0]));
+    check(std::fabs(cl[1]/cg[1] - 1.0) < 0.11, fmt("by the pressures %.4f", cl[1]));
+}
+
+// ---- in time
+
+static Vec3 naca(double t, double tc)
+{
+    const double x = 0.5*(1.0 - std::cos(t)), h = std::fabs(t) > M_PI - 1e-9 ? 0.0 : 5.0*tc*(0.2969*std::sqrt(x) - 0.126*x - 0.3516*x*x + 0.2843*x*x*x - 0.1036*x*x*x*x);
+    return Vec3(x, 0.0, t < 0.0 ? -h : h);
+}
+
+static cd theodorsen(double k) {const cd H0(::j0(k), -::y0(k)), H1(::j1(k), -::y1(k)); return H1/(H1 + cd(0.0, 1.0)*H0);}
+
+// 2/pi int F(k) sin(ks)/k dk, F the real part of Theodorsen's function
+static double wagner(double s)
+{
+    double q = 0.0;
+    const int n = 30000;
+    for(int i = 0; i < n; ++i)
+    {
+        const double u = (i + 0.5)/n, k = 60.0*u*u*u;
+        q += (theodorsen(k).real() - 0.5)*std::sin(k*s)/k*180.0*u*u/n;
+    }
+    return 0.5 + 2.0/M_PI*q;
+}
+
+static void test_time()
+{
+    std::cout<<"wings in time"<<std::endl;
+    const int nc = 20;
+    auto rows = [](int n, double d) {std::vector<double> r; for(int i = 0; i <= n; ++i) r.push_back(i*d); return r;};
+    {
+        const double d = 0.05, a = 2.0*deg;
+        wing w;
+        w.make(nc, 400.0, [](double t) {return naca(t, 0.01);}, rows(125, d), true);
+        const std::vector<std::vector<Vec3>> V(1, std::vector<Vec3>(w.b.panels(), Vec3(std::cos(a), 0.0, std::sin(a))));
+        w.b.steady(V[0]);
+        const double L0 = w.force()(2);
+        w.b.start(d, 1, true);
+        double e = 0.0, l2 = 0.0;
+        for(int i = 1; i <= 120; ++i)
+        {
+            w.b.step(V);
+            if(i%10) continue;
+            const double L = w.force()(2)/L0;
+            e = std::max(e, std::fabs(L - wagner(2.0*i*d)));
+            if(i == 20) l2 = L;
+        }
+        check(e < 0.01, fmt("sudden start: lift over the steady one after 1 chord %.4f (Wagner %.4f), largest difference %.4f", l2, wagner(2.0), e));
+    }
+    double es = 0.0;
+    std::string s;
+    for(double k : {0.2, 1.0})
+    {
+        const double om = 2.0*k, T = 2.0*M_PI/om, w0 = 0.01;
+        const int m = (int)std::lround(T/0.08);
+        const double d = T/m;
+        wing w;
+        w.make(nc, 400.0, [](double t) {return naca(t, 0.01);}, rows(std::max(2*m, 80), d), true);
+        const int N = w.b.panels();
+        w.b.steady(std::vector<Vec3>(N, Vec3::UnitX()));
+        w.b.start(d, m, true);
+        const int cyc = std::max(3, (int)std::ceil(16.0/T));
+        cd S = 0.0;
+        for(int i = 1; i <= cyc*m; ++i)
+        {
+            std::vector<Vec3> V(N);
+            for(int q = 0; q < N; ++q) V[q] = Vec3(1.0, 0.0, w0*std::cos(om*(i*d - w.b.panel()[q].c(0) + 0.5)));
+            w.b.step({V});
+            if(i > (cyc - 1)*m) S += 2.0/m*2.0*w.force()(2)*std::polar(1.0, -om*i*d)/(2.0*M_PI*w0);
+        }
+        const cd J(::j0(k), -::j1(k)), E = J*theodorsen(k) + cd(0.0, ::j1(k));
+        es = std::max(es, std::abs(S - E));
+        s += fmt(" k %.1f: %.3f %.0f deg (%.3f %.0f)", k, std::abs(S), std::arg(S)/deg, std::abs(E), std::arg(E)/deg);
+    }
+    check(es < 0.045, "sinusoidal gust, lift over 2 pi w0 (Sears):" + s);
+}
+
+// ---- E779A
+
+static double e779a_KT(double J) {return 0.53304 + J*(-0.19001 + J*(-0.76203 + J*(1.00701 + J*(-0.63301 + J*0.14061))));}
+static double e779a_KQ(double J) {return 0.087171 + J*(-0.036009 + J*(-0.101168 + J*(0.156295 + J*(-0.113664 + J*0.028527))));}
+
+static void test_geometry()
+{
+    std::cout<<"geometry"<<std::endl;
+    const prop_geometry g = e779a();
+    double e = 0.0;
+    for(const prop_section &s : g.sec)
+        for(size_t i = 0; i < g.xi.size(); ++i)
+        {
+            if(g.xi[i] > g.sharp) continue;
+            const double t = std::acos(1.0 - 2.0*g.xi[i]);
+            e = std::max({e, std::fabs(g.offset(s.r, t) - s.back[i]), std::fabs(g.offset(s.r, -t) - s.face[i])});
+        }
+    // at the leading edge back and face are one point
+    check(e < 1e-9, fmt("offsets of the table met: %.1e m", e));
+    check(std::fabs(g.section(0.35*g.D).pitch/g.D - 1.1) < 0.02 && std::fabs(g.area_ratio() - 0.66) < 0.02, fmt("P/D at 0.7 R %.3f, expanded area ratio %.3f", g.section(0.35*g.D).pitch/g.D, g.area_ratio()));
+    // blade and hub closed: the areas add up to nothing along the shaft, and with all blades across it
+    const prop_grid b = g.blade_grid(16, 10), h = g.hub_grid(b, 6, g.D);
+    Vec3 A = Vec3::Zero();
+    double V = 0.0, S = 0.0;
+    for(const prop_grid *q : {&b, &h})
+        for(int i = 0; i < q->ni; ++i)
+            for(int j = 0; j < q->nj; ++j)
+            {
+                prop_panel p;
+                p.set(q->at(i, j), q->at(i + 1, j), q->at(i + 1, j + 1), q->at(i, j + 1));
+                for(int k = 0; k < g.blades; ++k) A += turn(2.0*M_PI*k/g.blades)*p.a;
+                V += p.a.dot(p.c)*g.blades/3.0;
+                S += p.S;
+            }
+    check(A.norm() < 1e-12*S && V > 0.0, fmt("surface closed (areas %.1e of the surface), volume %.3e m^3", A.norm()/S, V));
+
+    auto bad = [&](const std::string &a, const std::string &b2, const std::string &word)
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream s;
+        s << f.rdbuf();
+        std::string t = s.str();
+        const size_t i = t.find(a);
+        if(i == std::string::npos) return false;
+        t.replace(i, a.size(), b2);
+        {std::ofstream o("coral_prop_test_bad.txt"); o << t;}
+        prop_geometry q;
+        std::string msg;
+        const bool ok = !q.read("coral_prop_test_bad.txt", msg) && msg.find(word) != std::string::npos;
+        std::remove("coral_prop_test_bad.txt");
+        return ok;
+    };
+    check(bad("blades 4", "blades x", "") && bad("rotation right", "rotatoin right", "rotatoin") && bad("stations 0 0.00625", "stations 0 0.5", "stations")
+          && bad("diameter 0.22727\n", "", "diameter"), "errors in the file are found");
+}
+
+static void test_open_water()
+{
+    std::cout<<"E779A in uniform inflow"<<std::endl;
+    const prop_geometry g = e779a();
+    const double n = 11.79;
+    prop_settings s;
+    s.nc = 20; s.ns = 10; s.nh = 6; s.nu = 1.1099e-6;
+    propeller p(g, s);
+    double et = 0.0, eq = 0.0;
+    std::string o;
+    for(double J : {0.6, 0.8, 0.95})
+    {
+        p.steady(J*n*g.D, n);
+        et = std::max(et, std::fabs(p.KT() - e779a_KT(J)));
+        eq = std::max(eq, std::fabs(p.KQ() - e779a_KQ(J)));
+        o += fmt(" J %.2f %.3f (%.3f) %.4f (%.4f)", J, p.KT(), e779a_KT(J), p.KQ(), e779a_KQ(J));
+    }
+    check(et < 0.018 && eq < 0.003, "KT and KQ (experiment):" + o);
+    // the pitch of the wake: that of the inflow without alignment
+    p.steady(0.4*n*g.D, n);
+    const double k4 = p.KT(), pw = p.wake_pitch(s.ns/2);
+    s.align = 0;
+    propeller r(g, s);
+    r.steady(0.4*n*g.D, n);
+    check(std::fabs(r.wake_pitch(s.ns/2)/0.4 - 1.0) < 1e-9 && pw > 0.55 && r.KT() < 0.85*k4, fmt("J 0.4: pitch of the wake over D %.3f, KT %.3f; not aligned %.3f, %.3f", pw, k4, r.wake_pitch(s.ns/2), r.KT()));
+    s.align = prop_settings().align;
+
+    // in time in the same inflow nothing may change; sound at a point at rest: Bernoulli against FW-H
+    s.steps = 60; s.revs = 2.0; s.far = 3.0;
+    propeller u(g, s, true);
+    const double Va = 0.88*n*g.D;
+    u.start([&](const Vec3&) {return Vec3(Va, 0.0, 0.0);}, n);
+    const double k0 = u.KT(), q0 = u.KQ();
+    double e = 0.0;
+    for(int i = 0; i < 20; ++i) {u.step(); e = std::max({e, std::fabs(u.KT() - k0), std::fabs(u.KQ() - q0)});}
+    check(e < 1e-11, fmt("in time in uniform inflow KT and KQ stay: %.1e", e));
+
+    p.steady(Va, n);
+    const std::vector<prop_surface> S = p.surface();
+    const std::vector<Vec3> X = {Vec3(0.0, 0.0, 1.0*g.D), Vec3(-0.5*g.D, 0.0, 0.75*g.D), Vec3(0.0, 0.0, 2.5*g.D)};
+    const int N = 240;
+    const double dt = 1.0/(n*N), om = 2.0*M_PI*n;
+    fwh_kernel k(1.0e5, s.rho, dt);
+    k.add_surface(fwh_surface::impermeable, (int)S.size());
+    for(const Vec3 &x : X) k.add_observer(x);
+    k.set_medium_velocity(Vec3(Va, 0.0, 0.0));
+    std::vector<fwh_panel> q(S.size());
+    for(int i = 0; i < N/2 + 20; ++i)
+    {
+        const Mat3 R = turn(om*i*dt);
+        for(size_t j = 0; j < S.size(); ++j) {q[j].y = R*S[j].y; q[j].v = R*S[j].v; q[j].n = R*S[j].n; q[j].dS = S[j].dS; q[j].p = S[j].p;}
+        k.step(i*dt, q);
+    }
+    double el = 0.0;
+    o.clear();
+    for(size_t x = 0; x < X.size(); ++x)
+    {
+        cd B = 0.0;
+        const int m = 16;
+        for(int i = 0; i < m; ++i)
+        {
+            const Mat3 R = turn(2.0*M_PI/g.blades*i/m);
+            const Vec3 G = R*p.flow().gradient(R.transpose()*X[x]);
+            B += -2.0/m*s.rho*(-om*Vec3(0.0, X[x](2), -X[x](1)).dot(G) + Va*G(0) + 0.5*G.squaredNorm())*std::polar(1.0, -2.0*M_PI*i/m);
+        }
+        double t0;
+        const std::vector<double> c = k.complete_signal((int)x, t0);
+        const sound_tone t = sound_tones(c, t0, dt, n*g.blades, 1)[1];
+        const double l = 20.0*std::log10(t.amplitude()/std::abs(B));
+        el = std::max({el, std::fabs(l), std::abs(cd(t.a, -t.b) - B)/std::abs(B)*8.0});
+        o += fmt(" %.3f Pa %+.2f dB", std::abs(B), l);
+    }
+    check(el < 0.4, "blade-rate pressure at three points, Bernoulli's and the difference of FW-H:" + o);
+}
+
+// ---- a wake field
+
+static void write_wake(const std::string &file, bool mirror=false)
+{
+    std::ofstream o(file);
+    o.precision(12);
+    o << "# r/R theta ux ur ut\n";
+    for(double r : {0.2, 0.6, 1.0, 1.2})
+        for(int k = 0; k < 24; ++k)
+        {
+            const double a = (mirror ? -1.0 : 1.0)*15.0*k*deg, d = std::remainder(a, 2.0*M_PI);
+            o << r << " " << 15*k << " " << 1.0 - 0.3*std::exp(-d*d/0.4)*std::min(1.0, r/0.7) - 0.05*std::sin(a) << " " << 0.03*std::cos(a) << " " << (mirror ? -1.0 : 1.0)*0.06*std::sin(a) << "\n";
+        }
+}
+
+static void test_inflow()
+{
+    std::cout<<"wake field"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    prop_inflow w;
+    std::string msg;
+    const bool ok = w.read("coral_prop_test_wake.txt", msg);
+    auto u = [&](double r, double t) {return w.at(Vec3(3.0, r*std::sin(t), r*std::cos(t)), 1.0);};
+    const Vec3 a = u(0.6, 30.0*deg), b = u(0.8, 30.0*deg);
+    const double dd = std::remainder(30.0*deg, 2.0*M_PI);
+    const double x6 = 1.0 - 0.3*std::exp(-dd*dd/0.4)*0.6/0.7 - 0.05*0.5, x10 = 1.0 - 0.3*std::exp(-dd*dd/0.4) - 0.05*0.5;
+    const double ur = 0.03*std::cos(30.0*deg), ut = 0.03;
+    check(ok && std::fabs(a(0) - x6) < 1e-10 && std::fabs(a(1) - (0.5*ur + std::cos(30.0*deg)*ut)) < 1e-10 && std::fabs(a(2) - (std::cos(30.0*deg)*ur - 0.5*ut)) < 1e-10
+          && std::fabs(b(0) - 0.5*(x6 + x10)) < 1e-10, "values of the file, their directions, between the radii");
+    const double h = 1e-5;
+    double k1 = 0.0;
+    for(double t : {0.0, 15.0*deg, 180.0*deg})
+        k1 = std::max(k1, ((u(1.0, t + h) - 2.0*u(1.0, t) + u(1.0, t - h))/h - (u(1.0, t + 3*h) - 2.0*u(1.0, t + 2*h) + u(1.0, t + h))/h).norm());
+    check(k1 < 1e-3 && (u(1.0, 0.0) - u(1.0, 2.0*M_PI)).norm() < 1e-12 && (u(1.0, -1e-9) - u(1.0, 1e-9)).norm() < 1e-7, "smooth in the angle, also over 0 degrees");
+    auto bad = [&](const std::string &t)
+    {
+        {std::ofstream o("coral_prop_test_bad.txt"); o << t;}
+        prop_inflow q;
+        const bool r = !q.read("coral_prop_test_bad.txt", msg);
+        std::remove("coral_prop_test_bad.txt");
+        return r;
+    };
+    const std::string g4 = "0.5 0 1 0 0\n0.5 90 1 0 0\n0.5 180 1 0 0\n0.5 270 1 0 0\n";
+    check(!bad(g4) && bad(g4 + "0.5 360 1 0 0\n") && bad(g4 + "0.7 0 1 0 0\n") && bad("0.5 0 1 0\n") && bad("") && bad("0.5 0 1 0 0\n0.5 120 1 0 0\n0.5 200 1 0 0\n0.5 280 1 0 0\n"),
+          "errors in the file are found");
+}
+
+// ---- as a load, through the input
+
+static const double rps = 11.79, Va = 0.88*11.79*0.22727;
+static std::string case_text(const std::string &body, double end, const std::string &more="", const std::string &wake="coral_prop_test_wake.txt", const std::string &geo="coral_prop_e779a.txt", double H2y=-1.0)
+{
+    std::ostringstream o;
+    o.precision(15);
+    o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*20) << " end " << end << "\n" << more;
+    const bool ship = body != "ground";
+    if(ship) o << "body ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\n";
+    o << "propeller P body " << body << " file " << geo << " hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps 60 panels 12 8 5 wake_length 2 3 wake_field " << wake;
+    if(!ship) o << " speed " << Va;
+    o << "\nacoustics c0 1500\nacoustic_observer H1 0 0 1" << (ship ? " moving ship" : "") << "\nacoustic_observer H2 0 " << H2y << " -3" << (ship ? " moving ship" : "") << "\n";
+    return o.str();
+}
+
+struct result {std::vector<std::vector<double>> v; std::vector<double> s1, s2; double t0 = 0.0, t1 = 0.0;};
+static result run(const std::string &text, double end)
+{
+    std::ostringstream msg;
+    coral_case c;
+    c.msg_out = &msg;
+    c.m.msg = &msg;
+    c.read_string(text, ".");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    result r;
+    const int n = (int)std::lround(end/c.run.dt);
+    for(int i = 0; i < n; ++i)
+    {
+        if(!ti.advance(c.m, i*c.run.dt, c.run.dt)) throw std::runtime_error("step failed");
+        r.v.emplace_back();
+        for(const auto &l : c.m.load_list)
+            if(dynamic_cast<const prop_load*>(l.get())) l->channel_values(c.m, (i + 1)*c.run.dt, r.v.back());
+    }
+    c.sound->signal(0, -1, -1, r.t1, r.s1);
+    c.sound->signal(1, -1, -1, r.t0, r.s2);
+    return r;
+}
+static double differ(const std::vector<double> &a, const std::vector<double> &b)
+{
+    double e = 0.0, m = 0.0;
+    if(a.size() != b.size() || a.empty()) return 1e9;
+    for(size_t i = 0; i < a.size(); ++i) {e = std::max(e, std::fabs(a[i] - b[i])); m = std::max(m, std::fabs(a[i]));}
+    return e/m;
+}
+
+static void test_load()
+{
+    std::cout<<"as a load: E779A in the wake field"<<std::endl;
+    const double end = 3.0/rps;
+    const result g = run(case_text("ground", end), end), s = run(case_text("ship", end), end);
+    std::vector<double> a, b, c, side;
+    for(size_t i = 0; i < g.v.size(); ++i) {a.push_back(g.v[i][0]); b.push_back(s.v[i][0]); side.push_back(g.v[i][5]);}
+    // the last revolution: 20 values
+    std::vector<double> h(13, 0.0);
+    double mean = 0.0;
+    for(int k = 1; k <= 9; ++k)
+    {
+        cd q = 0.0;
+        for(int i = 0; i < 20; ++i) q += 2.0/20*a[a.size() - 20 + i]*std::polar(1.0, -2.0*M_PI*k*i/20.0);
+        h[k] = std::abs(q);
+    }
+    for(int i = 0; i < 20; ++i) mean += a[a.size() - 20 + i]/20;
+    const double other = std::max({h[1], h[2], h[3], h[5], h[6], h[7]});
+    check(h[4] > 0.01*mean && other < 2e-3*h[4], fmt("thrust %.2f N, at the blade rate %.3f N, other harmonics %.1e N", mean, h[4], other));
+    check(differ(a, b) < 1e-6 && differ(g.s1, s.s1) < 1e-5 && differ(g.s2, s.s2) < 1e-5,
+          fmt("on a ship in water at rest as in a tunnel: thrust %.1e, sound %.1e %.1e", differ(a, b), differ(g.s1, s.s1), differ(g.s2, s.s2)));
+
+    // three steps of the propeller in one of the run: the body gets their mean
+    {
+        std::string t = case_text("ground", 0.25/rps);
+        const size_t i = t.find("time dt "), j = t.find(" end ");
+        std::ostringstream q;
+        q.precision(15);
+        q << "time dt " << 1.0/(rps*60);
+        const result f = run(t.substr(0, i) + q.str() + t.substr(j), 0.25/rps);
+        double em = 0.0, el = 0.0;
+        for(int k = 0; k < 5; ++k)
+        {
+            em = std::max(em, std::fabs((f.v[3*k][0] + f.v[3*k + 1][0] + f.v[3*k + 2][0])/3.0 - g.v[k][0]));
+            el = std::max(el, std::fabs(f.v[3*k + 2][0] - g.v[k][0]));
+        }
+        check(em < 1e-9*mean && el > 1e-3*mean, fmt("mean force of three steps of the propeller: %.1e N (the last one alone %.1e N)", em, el));
+    }
+
+    // a part of the run repeated from a saved state, as in a coupled run: the sound does not get it twice
+    {
+        std::ostringstream msg;
+        coral_case c1;
+        c1.msg_out = &msg; c1.m.msg = &msg;
+        c1.read_string(case_text("ground", end), ".");
+        timeint ti(c1.run.ti);
+        ti.initialize(c1.m, 0.0);
+        const double dt = c1.run.dt;
+        std::vector<double> st, p;
+        for(int i = 0; i < 20; ++i)
+        {
+            if(i == 8) {ti.save_state(st); c1.m.save_state(st);}
+            ti.advance(c1.m, i*dt, dt);
+        }
+        size_t k = 0;
+        bool ok = ti.load_state(c1.m, st, k) && c1.m.load_state(st, k);
+        for(int i = 8; i < (int)g.v.size(); ++i) ok = ti.advance(c1.m, i*dt, dt) && ok;
+        double t0;
+        c1.sound->signal(0, -1, -1, t0, p);
+        check(ok && t0 == g.t1 && differ(g.s1, p) < 1e-12, fmt("steps done twice: sound %.1e", differ(g.s1, p)));
+    }
+
+    // left-handed in the mirrored wake
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+        write_wake("coral_prop_test_wake2.txt", true);
+    }
+    const result l = run(case_text("ground", end, "", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", 1.0), end);
+    double e = 0.0;
+    for(size_t i = 0; i < l.v.size(); ++i) {e = std::max(e, std::fabs(l.v[i][5] + side[i])/mean); c.push_back(l.v[i][0]);}
+    check(differ(a, c) < 1e-9 && e < 1e-9 && differ(g.s2, l.s2) < 1e-9, fmt("left-handed: the mirror image, thrust %.1e, side force %.1e, sound %.1e", differ(a, c), e, differ(g.s2, l.s2)));
+    std::remove("coral_prop_test_wake2.txt");
+
+    // threads
+    const int nt = threads();
+    set_threads(1);
+    const result o = run(case_text("ground", 0.5/rps), 0.5/rps);
+    set_threads(nt);
+    std::vector<double> d;
+    for(size_t i = 0; i < o.v.size(); ++i) d.push_back(o.v[i][0]);
+    check(differ(std::vector<double>(a.begin(), a.begin() + (long)d.size()), d) == 0.0, "one thread: the same to the last digit");
+
+    // the ship feels the thrust (light ship), thrust deduction; restart in the middle
+    std::string t = case_text("ship", end);
+    t.replace(t.find("mass 1e9 inertia 1e9"), 20, "mass 100 inertia 1000");
+    t.replace(t.find("rps "), 4, "thrust_deduction 0.2 rps ");
+    std::ostringstream msg;
+    auto make = [&](coral_case &q) {q.msg_out = &msg; q.m.msg = &msg; q.read_string(t, ".");};
+    coral_case p, r;
+    make(p);
+    make(r);
+    timeint ti(p.run.ti), tr(r.run.ti);
+    ti.initialize(p.m, 0.0);
+    tr.initialize(r.m, 0.0);
+    const double dt = p.run.dt;
+    std::vector<double> vp, vr, st;
+    for(const auto &q : p.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(p.m, 0.0, vp);
+    double I = 0.8*vp[0]*dt, H = vp[1]*dt;      // of the first step
+    for(int i = 0; i < 30; ++i)
+    {
+        if(i == 15) {ti.save_state(st); p.m.save_state(st);}
+        ti.advance(p.m, i*dt, dt);
+        vp.clear();
+        for(const auto &q : p.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(p.m, (i + 1)*dt, vp);
+        // the force of a step is that of the one before
+        if(i < 29) {I += 0.8*vp[0]*dt; H += vp[1]*dt;}
+    }
+    size_t k = 0;
+    const bool ok = tr.load_state(r.m, st, k) && r.m.load_state(st, k);
+    for(int i = 15; i < 30; ++i) tr.advance(r.m, i*dt, dt);
+    for(const auto &q : r.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(r.m, 30*dt, vr);
+    const double dv = 100.0*(p.m.body(0).v(0) - Va);
+    check(std::fabs(dv/I - 1.0) < 0.01, fmt("a ship of 100 kg: momentum %.4f N s, 0.8 x thrust x time %.4f", dv, I));
+    // right-handed, clockwise seen from behind: the water turns the ship the other way, about -x
+    const double wx = 1000.0*p.m.body(0).w(0);
+    check(std::fabs(wx/H + 1.0) < 0.01, fmt("its angular momentum about the shaft %.4f N m s, -torque x time %.4f", wx, -H));
+    {
+        std::string u = t;
+        u.replace(u.find("coral_prop_e779a.txt"), 20, "coral_prop_test_left.txt");
+        coral_case q;
+        q.msg_out = &msg; q.m.msg = &msg;
+        q.read_string(u, ".");
+        timeint tq(q.run.ti);
+        tq.initialize(q.m, 0.0);
+        for(int i = 0; i < 10; ++i) tq.advance(q.m, i*dt, dt);
+        check(q.m.body(0).w(0) > 0.0 && q.m.body(0).v(0) > Va, "left-handed: the other way round, the same way ahead");
+    }
+    std::remove("coral_prop_test_left.txt");
+    check(ok && differ(vp, vr) < 1e-12 && (p.m.body(0).v - r.m.body(0).v).norm() < 1e-13, fmt("restart: channels %.1e", differ(vp, vr)));
+}
+
+static void test_input()
+{
+    std::cout<<"input"<<std::endl;
+    std::ostringstream msg;
+    auto read = [&](const std::string &t, bool check_only=true) {coral_case c; c.check_only = check_only; c.msg_out = &msg; c.m.msg = &msg; c.read_string(t, ".");};
+    const std::string p = "propeller P body ground file coral_prop_e779a.txt hub 0 0 0 rps 10 speed 2";
+    check(!throws([&] {read(p + "\n");}), "a propeller line is read");
+    check(throws([&] {read(p + " stepz 60\n");}, "stepz") && throws([&] {read("propeller P body ship file coral_prop_e779a.txt hub 0 0 0 rps 10\n");}, "ship")
+          && throws([&] {read("propeller P body ground file none.txt hub 0 0 0 rps 10\n");}, "none.txt") && throws([&] {read("propeller P body ground file coral_prop_e779a.txt hub 0 0 0\n");}, "rps")
+          && throws([&] {read("acoustic_observer H 0 0 1\n");}, "acoustics") && throws([&] {read("acoustics c0 -1\n");}, "c0")
+          && throws([&] {read("acoustics\nacoustic_observer H 0 0 1\nacoustic_observer H 0 0 2\n");}, "H") && throws([&] {read(p + "\n" + p + "\n", false);}, "twice") && throws([&] {read(p + " panels 2 2 2\n", false);}, "panels")
+          && throws([&] {read("acoustics surfce\n");}, "surfce"),
+          "errors with their line");
+    msg.str("");
+    read("acoustics\n" + p + "\n");
+    check(msg.str().find("WARNING") != std::string::npos, "sound without an observer: a message");
+    {
+        coral_case c;
+        c.msg_out = &msg;
+        c.read_string("propeller P body ground file coral_prop_e779a.txt hub 0 0 0 rps 10 panels 8 6 4\n", ".");
+        check(throws([&] {c.m.initialize(0.0);}, "ahead"), "no water along the shaft: an error at the start");
+    }
+    read("rho 1000\npropeller_open_water E file coral_prop_e779a.txt rps 11.79 nu 1.1099e-6 J 0.6 0.8 2 panels 12 8 5 save coral_prop_test_ow.dat\n", false);
+    std::ifstream f("coral_prop_test_ow.dat");
+    std::string l;
+    std::getline(f, l);
+    std::getline(f, l);
+    double J = 0.0, kt = 0.0, kq = 0.0, eta = 0.0;
+    f >> J >> kt >> kq >> eta;
+    check(J == 0.6 && std::fabs(kt - e779a_KT(0.6)) < 0.03 && std::fabs(eta - 0.6/(2.0*M_PI)*kt/kq) < 1e-3, fmt("propeller_open_water: KT %.4f KQ %.5f eta %.3f at J 0.6", kt, kq, eta));
+    f.close();
+    std::remove("coral_prop_test_ow.dat");
+
+    // files of the sound; the free surface: at a point on it no sound
+    coral_case c;
+    c.msg_out = &msg;
+    c.m.msg = &msg;
+    const double end = 3.6/rps;
+    std::string t = case_text("ground", end);
+    t.replace(t.find("hub 0 0 0"), 9, "hub 0 0 -2");
+    t.replace(t.find("c0 1500"), 7, "c0 1500 surface");
+    t.replace(t.find("H1 0 0 1"), 8, "H1 1 2 0");
+    c.read_string(t, ".");
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    for(int i = 0; i < (int)std::lround(end/c.run.dt); ++i) ti.advance(c.m, i*c.run.dt, c.run.dt);
+    msg.str("");
+    c.sound->write(".", end, &msg);
+    std::ifstream s("sound_tones.dat");
+    double a1 = -1.0, a2 = -1.0, f1 = 0.0, lev = 0.0, tq = 0.0, lq = 0.0, pt = 0.0, pl = 0.0, ps = 0.0;
+    while(std::getline(s, l))
+    {
+        std::istringstream q(l);
+        std::string o, name;
+        int h;
+        double fr, th, x1, lo, x2, su, x3, le;
+        if(l[0] == '#' || !(q >> o >> name >> h >> fr >> th >> x1 >> lo >> x2 >> su >> x3 >> le) || h != 1) continue;
+        if(o == "H1") a1 = lo + th;
+        else {a2 = su; f1 = fr; lev = le; tq = th; lq = lo; pt = x1; pl = x2; ps = x3;}
+    }
+    s.close();
+    const cd sum = std::polar(tq, pt*deg) + std::polar(lq, pl*deg);
+    check(a2 > 0.0 && a1 >= 0.0 && a1 < 1e-9*a2 && std::fabs(f1 - 4*rps) < 1e-3, fmt("sound_tones.dat: %.4f Hz, %.3e Pa, on the free surface %.1e Pa", f1, a2, a1));
+    check(std::abs(sum - std::polar(a2, ps*deg)) < 1e-3*a2 && std::fabs(lev - 20.0*std::log10(a2/std::sqrt(2.0)/1e-6)) < 0.01, fmt("the parts added as pressures, level %.2f dB", lev));
+    std::ifstream s2("sound_H2.dat");
+    check((bool)std::getline(s2, l) && l.find("P_thickness") != std::string::npos && l.find("P_loading") != std::string::npos && msg.str().find("dB") != std::string::npos, "sound_<observer>.dat, message");
+    s2.close();
+    for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "coral_prop_test_wake.txt"}) std::remove(q);
+}
+
+// rows of the first harmonic: amplitude of the sum
+static double tone_of(const std::string &file, const std::string &observer, const std::string &propeller)
+{
+    std::ifstream s(file);
+    std::string l;
+    while(std::getline(s, l))
+    {
+        std::istringstream q(l);
+        std::string o, name;
+        double h, f, a, b, c, d, e;
+        if(q >> o >> name >> h >> f >> a >> b >> c >> d >> e && o == observer && name == propeller && h == 1.0) return e;
+    }
+    return -1.0;
+}
+
+static void test_coupled()
+{
+    std::cout<<"twin screws; in a coupled run"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    write_wake("coral_prop_test_wake2.txt", true);
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+    }
+    std::ostringstream o;
+    o.precision(15);
+    o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*20) << " end 1\nbody ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\nacoustics from 0.05\n"
+      << "acoustic_observer H 0 0 -2 moving ship\n";
+    const std::string set = " rps 11.79 nu 1.1099e-6 steps 60 panels 12 8 5 wake_length 2 3 wake_field ";
+    o << "propeller R body ship file coral_prop_e779a.txt hub 0 -0.3 0" << set << "coral_prop_test_wake.txt\n"
+      << "propeller L body ship file coral_prop_test_left.txt hub 0 0.3 0" << set << "coral_prop_test_wake2.txt\n";
+    std::ostringstream msg;
+    auto make = [&](coral_case &c) {c.msg_out = &msg; c.m.msg = &msg; c.read_string(o.str(), ".");};
+    auto thrust = [](coral_case &c, double t)
+    {
+        std::vector<double> v;
+        for(const auto &l : c.m.load_list) if(dynamic_cast<const prop_load*>(l.get())) l->channel_values(c.m, t, v);
+        return v;
+    };
+    const double dt = 1.0/(rps*20);
+    std::vector<double> state, a, b;
+    {
+        coral_case c;
+        make(c);
+        coupling k(c, msg, true);
+        k.ini(0.0, ".");
+        for(int i = 0; i < 50; ++i)
+        {
+            if(i == 25) {k.save_state(state); k.flush();}
+            k.advance(i*dt, (i + 1)*dt);
+        }
+        a = thrust(c, 50*dt);
+    }
+    const double R = tone_of("sound_tones.dat", "H", "R"), L = tone_of("sound_tones.dat", "H", "L"), all = tone_of("sound_tones.dat", "H", "all");
+    check(R > 0.0 && std::fabs(L/R - 1.0) < 1e-6 && std::fabs(all/R - 2.0) < 1e-5, fmt("mirrored propellers, observer between them: %.4e, %.4e, together %.4e Pa (+6.02 dB)", R, L, all));
+    {
+        coral_case c;
+        make(c);
+        coupling k(c, msg, true);
+        k.set_restart();
+        k.ini(25*dt, ".");
+        const bool ok = k.load_state(state);
+        for(int i = 25; i < 50; ++i) k.advance(i*dt, (i + 1)*dt);
+        b = thrust(c, 50*dt);
+        check(ok && differ(a, b) < 1e-12, fmt("restart of the coupled run: channels %.1e", differ(a, b)));
+    }
+    char l[80];
+    std::snprintf(l, sizeof(l), "sound_tones_t%.6g.dat", 25*dt);
+    const double again = tone_of(l, "H", "all");
+    check(std::fabs(tone_of("sound_tones.dat", "H", "all") - all) == 0.0 && std::fabs(again/all - 1.0) < 5e-3, fmt("its sound in files of its own, %.4e Pa; those of the first run stay", again));
+    std::remove(l);
+    std::snprintf(l, sizeof(l), "sound_H_t%.6g.dat", 25*dt);
+    std::remove(l);
+    for(const char *q : {"sound_tones.dat", "sound_H.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", "coral_results.dat"}) std::remove(q);
+}
+
+int main()
+{
+    if(threads() < 2) set_threads(4);
+    test_panel();
+    test_airfoil();
+    test_time();
+    test_geometry();
+    test_open_water();
+    test_inflow();
+    test_load();
+    test_input();
+    test_coupled();
+    std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
+    return nfail ? 1 : 0;
+}
