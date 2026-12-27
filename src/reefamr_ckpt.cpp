@@ -264,6 +264,19 @@ void reefamr::ckpt_write_layout(reefckpt &ck)
         const geo_mesh::blk_block &B = p0->gridgeo->blk[q];
         b.push_back(B.ni); b.push_back(B.nj); b.push_back(B.orig); b.push_back(B.oi); b.push_back(B.oj);
     }
+    // G 40 1, 2: the cuts of the shares of every level and the ranks of the shares, so that the placement goes on from them
+    b.push_back(double(ptree.size()));
+    for(size_t l=0; l<ptree.size(); ++l)
+    {
+        b.push_back(double(ptree[l].size()));
+        for(const reefamr_cut &c : ptree[l])
+        {
+            b.push_back(c.ax); b.push_back(c.pos); b.push_back(c.s1);
+        }
+        b.push_back(double(pshare[l].size()));
+        for(int r : pshare[l])
+        b.push_back(r);
+    }
     ck.blob("amr_layout",b);
 }
 
@@ -344,6 +357,42 @@ bool reefamr::ckpt_read_layout(reefckpt &ck, string &msg)
     {
         GPckpt = gp;
         keep_ranks = true;
+    }
+
+    // the cuts of the shares (G 40 1, 2; a checkpoint without them, or of another number of ranks: made anew)
+    ptree.clear();
+    pshare.clear();
+    prect.clear();
+    if(nranks==p0->mpi_size && q<b.size() && int(b[q])==maxlev+1)
+    {
+        ++q;
+        vector<vector<reefamr_cut>> pt(maxlev+1);
+        vector<vector<int>> ps(maxlev+1);
+        bool ok = true;
+        for(int l=0; l<=maxlev && ok; ++l)
+        {
+            const double nc = nx();
+            ok = (nc>=0.0 && nc<=double(nranks));
+            for(int m=0; ok && m<int(nc); ++m)
+            {
+                const int ax = int(nx()), pos = int(nx()), s1 = int(nx());
+                pt[l].push_back({ax,pos,s1});
+            }
+            const double ns = ok ? nx() : -1.0;
+            ok = (ns>=0.0 && ns<=double(nranks));
+            for(int m=0; ok && m<int(ns); ++m)
+            ps[l].push_back(int(nx()));
+            // (a permutation of the ranks)
+            vector<char> seen(nranks,0);
+            for(int r : ps[l])
+            if(r<0 || r>=nranks || seen[r]++)
+            ok = false;
+        }
+        if(ok)
+        {
+            ptree = pt;
+            pshare = ps;
+        }
     }
     return true;
 }

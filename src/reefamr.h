@@ -112,6 +112,19 @@ struct reefamr_gpatch
     int lev, I0, I1, J0, J1, rank, lid;
 };
 
+// placement on several ranks (level_shares): a rectangle of tiles (t: first and last tile along x, along y), whole: not to be
+// cut (at a body), and a cut of the tree: a line before tile pos along ax (0 x, 1 y), s1 of the ranks before it (ax -1: none)
+struct reefamr_trect
+{
+    std::array<int,4> t;
+    bool whole;
+    bool operator==(const reefamr_trect &o) const { return t==o.t && whole==o.whole; }
+};
+struct reefamr_cut
+{
+    int ax, pos, s1;
+};
+
 // base of the module patches
 struct reefamr_patch
 {
@@ -1180,6 +1193,12 @@ private:
     double lw_t0 = 0.0, lw_m0 = 0.0, lw_r0 = 0.0, lw_rm0 = 0.0;
     int lw_c0 = 0;
     vector<double> lbase;                   // x1 of all ranks
+    // G 40 1, 2 with the fixed model, one block: per level the cuts of the shares, the rank of every share and the
+    // rectangles they were made for (level_shares, place_patches; the cuts and ranks are in the checkpoint)
+    vector<vector<reefamr_cut>> ptree;
+    vector<vector<int>> pshare;
+    vector<vector<reefamr_trect>> prect;
+    void level_shares(int, const vector<reefamr_trect>&, int, vector<reefamr_trect>&, vector<int>&);
     // restart (I 45): the tile maps of the checkpoint for the next regrid, the ranks of its patches kept
     vector<vector<unsigned char>> layoutM;
     bool keep_ranks = false;

@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include<iomanip>
 #include<algorithm>
 #include<iostream>
+#include<functional>
 
 namespace
 {
@@ -1253,15 +1254,290 @@ void reefamr::build_plans(ghostcell *pgc)
     cout<<par.name<<": "<<violations<<" cells without a coarser grid (nesting)"<<endl;
 }
 
+// --------------------------------------------------------------------- shares of a level (par.place 1, level_balance)
+//  The rectangles of a level are divided into one share of about equal work per rank by a tree of cuts: a line at a tile
+//  edge along x or y divides the rectangles into the parts of two groups of ranks, and so on until a group is one rank.  A
+//  rectangle that a line crosses is cut there (one at a body: whole on the side of its centre).  The work of a piece counts
+//  the cells computed around it, so the search sees what a cut costs.  At every group: both directions, the ranks divided
+//  evenly and (up to 16 ranks) with one more or less, the lines next to the even division of the work, each judged by the
+//  largest share two divisions further on; the one with the lowest is taken.
+//  Before, the rectangles were cut one after the other along the longer side of the refined region: narrow refined bands
+//  gave thin pieces and full columns of tiles only (12 ranks, sill of the validation: a step cost 1.85 times the ideal,
+//  with the tree 1.34).
+//  The tree of the last regrid stays where it is nearly as good (10 % at a group, 8 % in the largest share), so that most
+//  pieces keep their box and their state; a level with the same rectangles keeps its tree without a search.
+namespace
+{
+struct share_search
+{
+    const std::function<double(const std::array<int,4>&)> &work;
+    typedef vector<reefamr_trect> rects;
+
+    // x: 0, 1, y: 2, 3 in t; a rectangle at a body goes to the side of its centre
+    static bool below(const reefamr_trect &c, int ax, int q)
+    {
+        return c.whole ? (c.t[2*ax]+c.t[2*ax+1]+1<2*q) : (c.t[2*ax+1]<q);
+    }
+    static bool above(const reefamr_trect &c, int ax, int q)
+    {
+        return c.whole ? !below(c,ax,q) : (c.t[2*ax]>=q);
+    }
+    static void cut(const reefamr_trect &c, int ax, int q, reefamr_trect &u, reefamr_trect &v)
+    {
+        u = c;
+        v = c;
+        u.t[2*ax+1] = q-1;
+        v.t[2*ax] = q;
+    }
+
+    // the work on both sides of the line q and the rectangles it cuts
+    void sides(const rects &S, int ax, int q, double &a, double &b, int &n) const
+    {
+        a = b = 0.0;
+        n = 0;
+        reefamr_trect u,v;
+        for(const auto &c : S)
+        {
+            if(below(c,ax,q))
+            a += work(c.t);
+            else if(above(c,ax,q))
+            b += work(c.t);
+            else
+            {
+                cut(c,ax,q,u,v);
+                a += work(u.t);
+                b += work(v.t);
+                ++n;
+            }
+        }
+    }
+
+    static void divide(const rects &S, int ax, int q, rects &A, rects &B)
+    {
+        A.clear();
+        B.clear();
+        reefamr_trect u,v;
+        for(const auto &c : S)
+        {
+            if(below(c,ax,q))
+            A.push_back(c);
+            else if(above(c,ax,q))
+            B.push_back(c);
+            else
+            {
+                cut(c,ax,q,u,v);
+                A.push_back(u);
+                B.push_back(v);
+            }
+        }
+    }
+
+    // the first line q of lo+1..hi with at least s1/(s1+s2) of the work before it
+    bool even(const rects &S, int ax, int s1, int s2, int &lo, int &hi, int &q) const
+    {
+        lo = 1<<30;
+        hi = -1;
+        for(const auto &c : S)
+        {
+            lo = MIN(lo,c.t[2*ax]);
+            hi = MAX(hi,c.t[2*ax+1]);
+        }
+        if(hi<=lo)
+        return false;
+
+        int a = lo+1, b = hi;
+        while(a<b)
+        {
+            const int m = (a+b)/2;
+            double x,y;
+            int n;
+            sides(S,ax,m,x,y,n);
+            if(x*s2<y*s1)
+            a = m+1;
+            else
+            b = m;
+        }
+        q = a;
+        return true;
+    }
+
+    // the largest share of s ranks, d divisions looked ahead: with the first line c / with the best one
+    double value(const rects &S, const reefamr_cut &c, int s, int d) const
+    {
+        double x,y;
+        int n;
+        sides(S,c.ax,c.pos,x,y,n);
+        if(!(x>0.0) || !(y>0.0))
+        return 1.0e300;
+
+        double v;
+        if(d<=0 || s<=2)
+        v = MAX(x/c.s1,y/(s-c.s1));
+        else
+        {
+            rects A,B;
+            divide(S,c.ax,c.pos,A,B);
+            v = MAX(value(A,c.s1,d-1),value(B,s-c.s1,d-1));
+        }
+        return v*(1.0+0.01*MIN(n,5));       // on nearly the same balance the line that cuts fewer rectangles
+    }
+    double value(const rects &S, int s, int d) const
+    {
+        double w = 0.0;
+        for(const auto &c : S)
+        w += work(c.t);
+        if(s==1)
+        return w;
+        if(d<=0)
+        return w/s;
+
+        double v = w;
+        for(int ax=0; ax<2; ++ax)
+        {
+            int lo,hi,q;
+            if(!even(S,ax,s/2,s-s/2,lo,hi,q))
+            continue;
+            for(int k=MAX(lo+1,q-1); k<=q; ++k)
+            v = MIN(v,value(S,reefamr_cut{ax,k,s/2},s,d-1));
+        }
+        return v;
+    }
+
+    // the rectangles S on the ranks s0..s0+s-1; node: of the tree (preorder, s-1 nodes for s ranks).  old: the tree of the
+    // last regrid, its line kept within tol of the best (tol<0: without a search)
+    void run(const rects &S, int s0, int s, const vector<reefamr_cut> *old, double tol, vector<reefamr_cut> &tree, int node,
+             rects &out, vector<int> &share) const
+    {
+        reefamr_cut best = {-1,0,0};
+        if(s>1 && !S.empty())
+        {
+            const reefamr_cut o = (old!=nullptr) ? (*old)[node] : reefamr_cut{-1,0,0};
+            const bool ouse = (o.ax>=0 && o.ax<2 && o.s1>=1 && o.s1<s);
+            if(tol<0.0)
+            {
+                if(ouse)
+                best = o;
+            }
+            else
+            {
+                const int d = 2, sp = (s>2 && s<=16) ? 1 : 0;
+                double bv = 1.0e299;
+                for(int s1=s/2-sp; s1<=s/2+sp; ++s1)
+                if(s1>=1 && s1<s)
+                for(int ax=0; ax<2; ++ax)
+                {
+                    int lo,hi,q;
+                    if(!even(S,ax,s1,s-s1,lo,hi,q))
+                    continue;
+                    for(int k=MAX(lo+1,q-2); k<=MIN(hi,q+2); ++k)
+                    {
+                        const reefamr_cut c = {ax,k,s1};
+                        const double v = value(S,c,s,d);
+                        if(v<bv*(1.0-1.0e-9))
+                        {
+                            bv = v;
+                            best = c;
+                        }
+                    }
+                }
+                if(ouse && best.ax>=0 && value(S,o,s,d)<=(1.0+tol)*bv)
+                best = o;
+            }
+        }
+
+        // one rank, or nothing to divide: the other ranks of the group get none of this level
+        if(best.ax<0)
+        {
+            for(const auto &c : S)
+            {
+                out.push_back(c);
+                share.push_back(s0);
+            }
+            return;
+        }
+
+        tree[node] = best;
+        rects A,B;
+        divide(S,best.ax,best.pos,A,B);
+        run(A,s0,best.s1,old,tol,tree,node+1,out,share);
+        run(B,s0+best.s1,s-best.s1,old,tol,tree,node+best.s1,out,share);
+    }
+
+    double largest(const rects &S, const vector<int> &share, int np) const
+    {
+        vector<double> w(np,0.0);
+        for(size_t k=0; k<S.size(); ++k)
+        w[share[k]] += work(S[k].t);
+        return *std::max_element(w.begin(),w.end());
+    }
+};
+}
+
+// the rectangles R of level l as pieces S with their shares sh, share by share (tile ranges)
+void reefamr::level_shares(int l, const vector<reefamr_trect> &R, int np, vector<reefamr_trect> &S, vector<int> &sh)
+{
+    const int T = tile;
+    const std::function<double(const std::array<int,4>&)> work = [&](const std::array<int,4> &t)
+    {
+        const int I0 = t[0]*T, I1 = MIN((t[1]+1)*T-1,(GNX<<l)-1);
+        const int J0 = t[2]*T, J1 = MIN((t[3]+1)*T-1,(GNY<<ysh(l))-1);
+        return double(I1-I0+1+2*EXT)*double(J1-J0+1+2*EY);
+    };
+    const share_search F = {work};
+    const vector<reefamr_cut> none(np,reefamr_cut{-1,0,0});
+
+    S.clear();
+    sh.clear();
+    if(R.empty())
+    {
+        ptree[l].clear();
+        pshare[l].clear();
+        prect[l].clear();
+        return;
+    }
+
+    // G 40 2, test: nothing kept
+    const bool old = ((int)ptree[l].size()==np && par.place!=2);
+    vector<reefamr_cut> tree = none;
+
+    // the first regrid of a restart (keep_ranks) is that of the checkpoint again
+    if(old && (keep_ranks || prect[l]==R))
+    F.run(R,0,np,&ptree[l],-1.0,tree,0,S,sh);
+    else
+    {
+        F.run(R,0,np,nullptr,0.0,tree,0,S,sh);
+
+        bool keep = false;
+        if(old)
+        {
+            vector<reefamr_cut> tk = none;
+            vector<reefamr_trect> Sk;
+            vector<int> shk;
+            F.run(R,0,np,&ptree[l],0.10,tk,0,Sk,shk);
+            keep = (F.largest(Sk,shk,np)<=1.08*F.largest(S,sh,np));
+            if(keep)
+            {
+                S.swap(Sk);
+                sh.swap(shk);
+                tree.swap(tk);
+            }
+        }
+        if(!keep)
+        pshare[l].clear();
+    }
+    ptree[l] = tree;
+    prect[l] = R;
+}
+
 // --------------------------------------------------------------------- placement (par.place 1)
 //  The marked tiles of every level are merged into rectangles over the whole domain (not cut at
 //  the rank boxes), the same on every rank.  Every rank computes the same placement and makes its
 //  own patches.  A patch cell weighs G 41 level-0 cells (default 1); the work of a piece is that of
 //  its cells with the EXT cells and layers.
-//  Fixed model (G 41 > 0), one block: every level is balanced by itself (level_balance below).  The
-//  rectangles of a level, in their order along the refined region, are cut into one share of equal
-//  work per rank, a rectangle only where a share ends inside it; a share goes to the rank with the
-//  most level-0 cells below it.  The total work of the ranks is then balanced as well.
+//  Fixed model (G 41 > 0), one block: every level is balanced by itself (level_shares above).  A share
+//  goes to the rank that holds most of its parent cells and stays there while that is nearly as good.
+//  The total work of the ranks is then balanced as well.  G 40 2, a test of the messages: the shares anew at
+//  every regrid and on ranks that do not hold their parents.
 //  Multi-block grids: rectangles whose work is more than a quarter of the mean work of a rank are
 //  split along their longer side at tile edges, and the pieces are placed largest first: on the
 //  rank of the level-0 cell at their centre if it stays within 5 % of the mean work, else on the
@@ -1383,184 +1659,119 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
 
     // Fixed model (G 41 > 0), one block: every level balanced by itself.  The ranks meet after the stage of every
     // level (the fills, the fine fluxes, the restriction), so a step costs the slowest rank of every level, not
-    // the rank with the most work in all: with the total work balanced a rank still waited for the other ranks on
-    // every level it holds less of.  The rectangles of a level are taken in their order along the longer side of
-    // the refined region and cut into one share per rank, each rank the same work: a rectangle is cut (at a
-    // tile edge) only where a share ends inside it, so a level gets at most one piece more per rank than it has
-    // rectangles (the pieces compute cells around their boxes: quarters of the mean work, as below, cost a third
-    // more cells on two ranks).  A share goes to the rank that holds most of the level-0 cells below it.
+    // the rank with the most work in all (level_shares)
     const bool level_balance = (!newmodel && nblk==0 && np>1);
     vector<int> prank;
     if(level_balance)
-    for(int l=1; l<=maxlev; ++l)
     {
-        vector<int> id;
-        int ta=1<<30, tb=-1, tc=1<<30, td=-1;
-        for(size_t k=0; k<pcs.size(); ++k)
-        if(pcs[k].lev==l)
+        ptree.resize(maxlev+1);
+        pshare.resize(maxlev+1);
+        prect.resize(maxlev+1);
+
+        vector<int> below;          // the pieces of the level below (parts) with their ranks
+        for(int l=1; l<=maxlev; ++l)
         {
-            id.push_back((int)k);
-            ta = MIN(ta,pcs[k].I0); tb = MAX(tb,pcs[k].I1);
-            tc = MIN(tc,pcs[k].J0); td = MAX(td,pcs[k].J1);
-        }
-        if(id.empty())
-        continue;
+            vector<reefamr_trect> R;
+            for(const piece &c : pcs)
+            if(c.lev==l)
+            R.push_back({{c.I0,c.I1,c.J0,c.J1},whole_zone(c)});
 
-        const bool swx = (tb-ta >= td-tc);
-        std::sort(id.begin(),id.end(),[&](int a, int b)
-        {
-            const piece &A = pcs[a], &B = pcs[b];
-            const int ca = swx ? A.I0+A.I1 : A.J0+A.J1, cb = swx ? B.I0+B.I1 : B.J0+B.J1;
-            if(ca!=cb) return ca<cb;
-            if(A.I0!=B.I0) return A.I0<B.I0;
-            return A.J0<B.J0;
-        });
+            vector<reefamr_trect> S;
+            vector<int> sh;
+            level_shares(l,R,np,S,sh);
 
-        auto wrect = [&](const piece &c)
-        {
-            int I0,I1,J0,J1;
-            box(c,I0,I1,J0,J1);
-            return work(c.lev,I0,I1,J0,J1);
-        };
+            const size_t first = parts.size();
+            vector<int> psh;
+            for(size_t k=0; k<S.size(); ++k)
+            if(add_part({l,S[k].t[0],S[k].t[1],S[k].t[2],S[k].t[3],0.0,-1,0,(GNX<<l)-1,0,(GNY<<ysh(l))-1,0}))
+            psh.push_back(sh[k]);
 
-        // twice: pieces of two tiles or more where a rectangle has four, and pieces down to one tile.  The
-        // thinner pieces compute more cells around their boxes, but on many ranks a small level only reaches all
-        // ranks with them: they are taken where the largest share (its work with these cells) is lower by 5 %
-        const size_t first = parts.size();
-        vector<piece> tparts[2];
-        vector<int> tshare[2];
-        double tmax[2] = {0.0,0.0};
-        for(int trial=0; trial<2; ++trial)
-        {
-        double later = 0.0;
-        for(int a : id)
-        later += wrect(pcs[a]);
+            // the rank of a share: the one that holds most of the parent cells of its pieces (level 1: the level-0
+            // cells, above: the pieces of the level below), the largest overlap first
+            struct over { double w; int s, r; };
+            vector<over> ov;
+            vector<double> os(np,0.0);
+            vector<int> last;
+            double all = 0.0, held = 0.0;
+            const bool keepr = ((int)pshare[l].size()==np);
 
-        vector<int> share;              // of the pieces of this level
-        int k = 0;                      // the share that is filled
-        double cum = 0.0;               // its work
-
-        for(int a : id)
-        {
-            piece c = pcs[a];
-            later -= wrect(c);
-            const bool whole = whole_zone(c);
-
-            for(;;)
+            // (the pieces come share by share)
+            for(size_t m=first; m<parts.size(); )
             {
-                const double w = wrect(c);
-                const double tgt = (cum+w+later)/double(np-k);
-
-                // the last share, or the rectangle fits
-                if(k>=np-1 || cum+w<=1.02*tgt)
+                const int s = psh[m-first];
+                for(; m<parts.size() && psh[m-first]==s; ++m)
                 {
-                    if(add_part(c))
+                    const piece &c = parts[m];
+                    all += double(c.I1-c.I0+1)*double(c.J1-c.J0+1);
+                    auto add = [&](int r, int a0, int a1, int b0, int b1)
                     {
-                        share.push_back(k);
-                        cum += w;
-                    }
-                    if(k<np-1 && cum>=0.98*tgt)
-                    {
-                        ++k;
-                        cum = 0.0;
-                    }
-                    break;
+                        a0 = MAX(a0,c.I0); a1 = MIN(a1,c.I1);
+                        b0 = MAX(b0,c.J0); b1 = MIN(b1,c.J1);
+                        if(a0>a1 || b0>b1)
+                        return;
+                        if(os[r]==0.0)
+                        last.push_back(r);
+                        os[r] += double(a1-a0+1)*double(b1-b0+1);
+                    };
+                    if(l==1)
+                    for(int r=0; r<np; ++r)
+                    add(r,rbx0[r]<<1,((rbx1[r]+1)<<1)-1,rby0[r]<<ysh(1),((rby1[r]+1)<<ysh(1))-1);
+                    else
+                    for(int k : below)
+                    add(prank[k],2*parts[k].I0,2*parts[k].I1+1,ychild(parts[k].J0),ychild(parts[k].J1)+sy);
                 }
-
-                // the share ends in the rectangle: cut along the sweep, else across it; at least two tiles
-                // a piece where the rectangle has four
-                const int nti = c.I1-c.I0+1, ntj = c.J1-c.J0+1;
-                const bool cutx = swx ? (nti>=2) : !(ntj>=2);
-                const int nt = cutx ? nti : ntj;
-                const int mint = (trial==0 && nt>=4) ? 2 : 1;
-                const double want = (tgt-cum)/w*double(nt);     // tiles of it the share still takes
-                const bool cut = (!whole && nt>=2);
-
-                // less than half a piece wanted (not to cut: less than half of it): the share ends before the
-                // rectangle, unless it is empty
-                if(cum>0.0 && want<(cut ? 0.5*double(mint) : 0.5*double(nt)))
+                if(keepr)
+                held += os[pshare[l][s]];
+                for(int r : last)
                 {
-                    ++k;
-                    cum = 0.0;
-                    continue;
+                    ov.push_back({os[r],s,r});
+                    os[r] = 0.0;
                 }
-
-                // not to cut, or all but half a piece wanted: the share ends with the rectangle
-                if(!cut || want>double(nt)-0.5*double(mint))
-                {
-                    if(add_part(c))
-                    share.push_back(k);
-                    ++k;
-                    cum = 0.0;
-                    break;
-                }
-
-                const int take = MAX(mint,MIN(nt-mint,int(floor(want+0.5))));
-
-                piece q = c;
-                if(cutx)
-                {
-                    q.I1 = c.I0+take-1;
-                    c.I0 += take;
-                }
-                else
-                {
-                    q.J1 = c.J0+take-1;
-                    c.J0 += take;
-                }
-                if(add_part(q))
-                share.push_back(k);
-                ++k;
-                cum = 0.0;
+                last.clear();
             }
-        }
-
-        vector<double> sw(np,0.0);
-        for(size_t m=first; m<parts.size(); ++m)
-        sw[share[m-first]] += parts[m].w;
-        for(int r=0; r<np; ++r)
-        tmax[trial] = MAX(tmax[trial],sw[r]);
-        tparts[trial].assign(parts.begin()+first,parts.end());
-        tshare[trial] = share;
-        parts.resize(first);
-        }
-        const int pick = (tmax[1]<0.95*tmax[0]) ? 1 : 0;
-        parts.insert(parts.end(),tparts[pick].begin(),tparts[pick].end());
-        const vector<int> &share = tshare[pick];
-
-        // the rank of a share: the most level-0 cells below its pieces, largest overlap first
-        vector<double> ov((size_t)np*np,0.0);
-        for(size_t m=first; m<parts.size(); ++m)
-        {
-            const piece &c = parts[m];
-            for(int r=0; r<np; ++r)
+            std::sort(ov.begin(),ov.end(),[](const over &a, const over &b)
             {
-                const int a0 = MAX(c.I0,rbx0[r]<<l), a1 = MIN(c.I1,((rbx1[r]+1)<<l)-1);
-                const int b0 = MAX(c.J0,rby0[r]<<ysh(l)), b1 = MIN(c.J1,((rby1[r]+1)<<ysh(l))-1);
-                if(a0<=a1 && b0<=b1)
-                ov[(size_t)share[m-first]*np+r] += double(a1-a0+1)*double(b1-b0+1);
+                if(a.w!=b.w) return a.w>b.w;
+                if(a.s!=b.s) return a.s<b.s;
+                return a.r<b.r;
+            });
+
+            vector<int> rs(np,-1);
+            vector<char> used(np,0);
+            double got = 0.0;
+            for(const over &o : ov)
+            if(rs[o.s]<0 && !used[o.r])
+            {
+                rs[o.s] = o.r;
+                used[o.r] = 1;
+                got += o.w;
             }
-        }
-        vector<int> rs(np,-1);
-        vector<char> used(np,0);
-        for(int n=0; n<np; ++n)
-        {
-            int bs=-1, br=-1;
-            double bo=-1.0;
-            for(int s=0; s<np; ++s)
+            for(int s=0, r=0; s<np; ++s)
             if(rs[s]<0)
-            for(int r=0; r<np; ++r)
-            if(!used[r] && ov[(size_t)s*np+r]>bo)
             {
-                bo = ov[(size_t)s*np+r];
-                bs = s;
-                br = r;
+                while(used[r])
+                ++r;
+                rs[s] = r;
+                used[r] = 1;
             }
-            rs[bs] = br;
-            used[br] = 1;
+
+            // the shares keep their ranks unless the new ones hold more of the parents by 30 % of the level (the
+            // state of a piece that changes its rank goes through a message)
+            if(keepr && (keep_ranks || got-held<=0.3*all))
+            rs = pshare[l];
+            pshare[l] = rs;
+
+            // G 40 2, test: every share on the rank after, with another distance at every regrid: parents, neighbours
+            // and old patches are on other ranks
+            const int turn = (par.place==2) ? 1+(regrids+(keep_ranks ? 0 : 1))%(np-1) : 0;
+
+            below.clear();
+            for(size_t m=first; m<parts.size(); ++m)
+            {
+                prank.push_back((rs[psh[m-first]]+turn)%np);
+                below.push_back((int)m);
+            }
         }
-        for(size_t m=first; m<parts.size(); ++m)
-        prank.push_back(rs[share[m-first]]);
     }
 
     // (measured model, multi-block) split the large rectangles at tile edges, then cell boxes, only pieces with fluid
