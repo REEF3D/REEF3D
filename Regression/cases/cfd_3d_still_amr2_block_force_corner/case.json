@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 10,
+ "description": "3D: still water (0.8 m) with a submerged block 0.4 x 0.4 x 0.3 m (dx 50 mm) and two refined levels (G 1 2) whose box has its corner in the middle of the block: patch edges normal to x, y and z through it, on two levels. Fx and Fy 0 (before they were -232 and -223 N), Fz 461 N on the surface of the grids for the exact 470 N.",
+ "tags": [
+  "quick",
+  "3d",
+  "levelset",
+  "solid",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "force::edge_sum, force::face_section in 3D (the diagonal of the cell faces)",
+  "printer_CFD::amr_probes (the surface of level 0 made again after cfd_amr::level0_geometry, CFD AMR Structure/0211)"
+ ]
+}

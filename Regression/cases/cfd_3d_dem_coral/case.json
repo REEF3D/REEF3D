@@ -1,0 +1,21 @@
+{
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "dem.txt",
+  "coral.txt"
+ ],
+ "description": "REEF3D::CORAL lines on resolved stones of REEF3D::DEM in CFD (Z 40 1 with 'rocks <name> fluid' in coral.txt, E 11 2): a flume with a current of 0.2 m/s, a sphere and two boxes that can move and a fixed sphere (five cells across); a cable falls on them, a clump weight on a rope on one of the boxes. The lines take the stones where the DEM has them and push back on them in its next step. REEF3D_CORAL (lines, stones near and touched, largest force) and REEF3D_DEM (motion, contact forces) compared. The contact force on the floor is the weight of stones, weight and cable in the water.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mooring",
+  "coral"
+ ],
+ "covers": [
+  "coral_dem_link, fluid_rocks, dem_f_lines: lines on the particles of the flow solver, both ways",
+  "contact of the free points of mooring lines with rocks",
+  "dem_f::set_loads: virtual mass of a resolved particle at rest on a contact"
+ ]
+}

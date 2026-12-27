@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 50,
+ "description": "Stokes flow through a square array of cylinders (one cylinder in a cell of 1 x 1 m, solid fraction 0.2, periodic in x, symmetry planes, body force W 20), direct forcing, no-slip walls in the diffusion (D 22 2), nu dt/dx2 = 4, 10 cells over the diameter. The solids in the implicit diffusion (diff_forced): mean velocity 1.01 of the exact one (Sangani and Acrivos 1982, F/(mu U) = 51.53), at every time step; before 2.14, and 1.20 with nu dt/dx2 = 0.1. The force P 81: 0.35 N of 0.40 N.",
+ "tags": [
+  "quick",
+  "2d",
+  "solid",
+  "diffusion"
+ ],
+ "covers": [
+  "diff_forced::rows (D 22 2, D 1 1)",
+  "force::force_sum, the shear from two velocities"
+ ]
+}

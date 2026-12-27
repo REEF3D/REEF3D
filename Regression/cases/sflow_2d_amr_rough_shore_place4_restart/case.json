@@ -1,0 +1,34 @@
+{
+ "base": "sflow_2d_amr_rough_shore_place4_ckpt",
+ "same_as": "sflow_2d_amr_rough_shore_place4_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_amr_rough_shore_place4_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_AMR",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_ProbePoint",
+    "REEF3D_SFLOW_WSFLINE"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of sflow_2d_amr_rough_shore_place4_ckpt from step 100 (I 45 100): regression.py ranks: the patches on the same ranks, the final state and the text outputs bitwise those of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi",
+  "place",
+  "checkpoint"
+ ],
+ "covers": [
+  "reefamr::ckpt_read_layout: the cuts and ranks of the shares"
+ ],
+ "architect": "Hans Bihs"
+}

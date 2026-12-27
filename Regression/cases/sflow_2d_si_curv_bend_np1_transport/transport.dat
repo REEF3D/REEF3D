@@ -1,0 +1,8 @@
+diffusion 0.01
+substance one
+  initial 1
+  inflow 1
+end
+substance half
+  inflow 1
+end

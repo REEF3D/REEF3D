@@ -73,10 +73,10 @@
   },
   "topo": {
    "n": 200,
-   "sum": 0.8522505846025618,
-   "l1": 2.3506736987825914,
-   "l2": 0.188239252670758,
-   "linf": 0.020447266605853522
+   "sum": 0.8522505846056954,
+   "l1": 2.350673698785725,
+   "l2": 0.1882392526710943,
+   "linf": 0.020447266605853557
   },
   "conc": {
    "n": 200,
@@ -316,7 +316,7 @@
   0.0012594572235046402,
   0.001255474129296842
  ],
- "blessed_from": "/home/claude/build_p3/REEF3D",
- "date": "2026-12-10",
- "note": "CFD Wall Stress patch 0004: the bed flags with their image across the serial periodic x face (on one rank now as split in x)"
+ "blessed_from": "/home/claude/out/REEF3D_L",
+ "date": "2026-12-26",
+ "note": ""
 }

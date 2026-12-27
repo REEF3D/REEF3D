@@ -1,0 +1,12 @@
+# REEF3D::CORAL model for cfd_3d_dem_coral: a cable over the stones of REEF3D::DEM (rocks <name> fluid), which move in the resolved flow, and
+# a clump weight on a light rope that falls on one of them
+# Architect: Hans Bihs
+fluid_kinematics
+time dt 0.002 end 100
+output dt 0.01 file cable.dat
+bathymetry plane 0
+rocks r fluid
+line_type cable d 0.008 mass 0.2 EA 500.0 BA -0.5 EI 2.0e-5 kb 1.0e6 cb 2.0e4 mu 0.5 Cdn 1.2 Cdt 0.02
+point k 0.20 0.030 0.046 mass 0.12 volume 3.0e-5 radius 0.012 kb 1e6 cb 1e4 mu 0.4
+mooring c dynamic a ground 0.04 0.08 0.06 b ground 0.28 0.08 0.06 type cable L 0.27 nseg 27 no_static outputs ps
+mooring q dynamic a k b ground 0.20 0.030 0.13 type cable L 0.092 nseg 4 no_static outputs p

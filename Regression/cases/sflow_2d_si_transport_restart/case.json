@@ -1,0 +1,35 @@
+{
+ "base": "sflow_2d_si_transport_ckpt",
+ "np": 1,
+ "steps": 300,
+ "same_as": "sflow_2d_si_transport_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_transport_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ],
+   "files": {
+    "REEF3D_SFLOW.nc": "REEF3D_SFLOW.nc"
+   }
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "160"
+ },
+ "description": "the restart of sflow_2d_si_transport_ckpt at step 160 (I 45 160); regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "transport",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_transport::ckpt_restore",
+  "netcdf_file::reopen"
+ ],
+ "architect": "Hans Bihs"
+}

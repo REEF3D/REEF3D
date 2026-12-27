@@ -1,0 +1,8 @@
+# water over a gate with its crest 1.0 m below the upper level and 1.5 m above the lower one
+# Architect: Hans Bihs
+gate w 100 104 -1 2 crest 0 3.5
+gauge 50 0.5
+gauge 98 0.5
+gauge 102 0.5
+gauge 150 0.5
+output 0.5

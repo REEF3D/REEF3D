@@ -11,7 +11,8 @@
 // upright start; the critical velocity of standing against the flume tests of Karvonen et al. (2000) and Jonkman &
 // Penning-Rowsell (2008); the state from a checkpoint continues bitwise; walls and steps of the map; the way of the brain
 // around a wall, and out of the way of the water; the walk of a man, a woman and a child against the joint angles, the cadence
-// and the stance time measured by Schwartz et al. (2008); turning and stopping on the way; bracing with one foot ahead; running and stopping; running from a bore; the
+// and the stance time measured by Schwartz et al. (2008); turning and stopping on the way; bracing with one foot ahead; turning about; running
+// against measured runners, on slopes, round a corner, in shallow water, and stopping; a kerb up and down; groups that run from a flood; running from a bore; the
 // volunteer of Van der Meer et al. (2022) in overtopping waves; the skins: closed, with the volume of the body.
 // Architect: Hans Bihs
 
@@ -26,6 +27,8 @@
 #include<string>
 #include<map>
 #include<vector>
+#include<random>
+#include<memory>
 #include<array>
 
 typedef human_body::vec vec;
@@ -119,6 +122,162 @@ static void t_measured()
     }
 }
 
+// running: from standing to a run and to standing again, against runners measured by motion capture (CMU, subjects 9, 16 and 35: 2.6 to
+// 3 steps a second, the knee of the free leg up to 85 to 115 deg, the shoulders calm); up and down slopes, round a corner, in shallow
+// water; a restart in the middle of it
+static void t_running()
+{
+    struct what {double H, M; bool f; double v, sl, turn, d; const char *n;};
+    const what P[11] = {{1.80,80.0,false,2.4,0.0,0.0,0.0,"man"},{1.80,80.0,false,3.0,0.0,0.0,0.0,"man"},{1.80,80.0,false,3.7,0.0,0.0,0.0,"man"},
+        {1.66,62.0,true,2.3,0.0,0.0,0.0,"woman"},{1.66,62.0,true,3.3,0.0,0.0,0.0,"woman"},{1.30,28.0,false,2.6,0.0,0.0,0.0,"child"},
+        {1.80,80.0,false,3.0,0.12,0.0,0.0,"man up 0.12"},{1.80,80.0,false,3.0,-0.12,0.0,0.0,"man down 0.12"},{1.66,62.0,true,2.8,0.0,1.2,0.0,"woman round a corner"},
+        {1.80,80.0,false,3.0,0.0,0.0,0.10,"man in 0.10 m of water"},{1.66,62.0,true,2.8,0.0,0.0,0.10,"woman in 0.10 m of water"}};
+    int stumbled = 0;
+    for(int k=0; k<11; ++k)
+    {
+        const what &w = P[k];
+        human_map g; g.size(320,200); g.dx = g.dy = 0.25;
+        for(int j=0; j<200; ++j) for(int i=0; i<320; ++i) g.zg[g.id(i,j)] = 20.0+w.sl*(i+0.5)*0.25;
+        sim s(w.H,w.M,w.f,0.0,&g);
+        s.b.pos += vec(6.0,25.0,g.ground(6.0,25.0)); s.b.kinematics(); s.m.place(0.0);
+        double way = 0.0, air = 0.0, knee = 0.0, y0 = 9.0, y1 = -9.0; int n0 = 0, n1 = 0, nf = 0;
+        const double t0 = 5.0, t1 = 10.0;
+        for(int n=0; n<14000; ++n)
+        {
+            const double t = n*s.h, a = t<4.5 ? 0.0 : w.turn, v = t<0.3 || t>t1 ? 0.0 : w.v;
+            s.m.vwant = vec2(v*std::cos(a),v*std::sin(a)); s.m.hwant = a;
+            for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+            for(auto &e : s.b.elem) {e.w.wet = w.d>0.0; e.w.zb = g.ground(e.xw(0),e.xw(1)); e.w.zs = e.w.zb+w.d; e.w.u = vec::Zero();}
+            s.step();
+            if(t>t0 && t<t1)
+            {
+                nf = s.m.falls();
+                if(n0==0) n0 = s.m.steps();
+                n1 = s.m.steps();
+                way += (s.b.vcom(0)*std::cos(a)+s.b.vcom(1)*std::sin(a))*s.h;
+                knee = std::max(knee,57.3*s.b.q(human_body::KNEE_R));
+                const human_body::mat &R = s.b.seg[human_body::THORAX].R;
+                const double yaw = 57.3*std::remainder(std::atan2(R(1,0),R(0,0))-s.m.head(),2.0*pi);
+                if(w.turn==0.0) {y0 = std::min(y0,yaw); y1 = std::max(y1,yaw);}
+                if(s.b.footload[0]+s.b.footload[1]<0.02*s.b.M*s.b.g) air += s.h/(t1-t0);
+            }
+        }
+        const double v = way/(t1-t0), cad = (n1-n0)/(t1-t0);
+        stumbled += s.m.falls()>0;
+        const bool flat = k<6;
+        check(nf==0 && stumbled<=1 && (flat ? std::fabs(v/w.v-1.0)<0.12 : v>0.5*w.v) && (!flat || (air>0.05 && knee>70.0 && knee<130.0 && y1-y0<40.0 && cad>2.2 && cad*std::sqrt(s.b.leg/0.95)<3.6)) && (s.m.falls()>0 || s.m.mode()==human_motor::STAND),
+              std::string("running: ")+w.n+" at "+num(v,"%.2f")+" m/s (wanted "+num(w.v,"%.1f")+"), "+num(cad,"%.1f")+" steps/s, "+num(100.0*air,"%.0f")+" % of the time in the air, knee up to "+num(knee,"%.0f")+
+              " deg"+(w.turn==0.0 ? ", shoulders "+num(y1-y0,"%.0f")+" deg" : "")+", and stops, "+std::to_string(s.m.falls())+" falls");
+    }
+    // a restart in the middle of a run
+    sim a(1.75,75.0,false);
+    auto go = [](sim &s, int n0, int n1) {for(int n=n0; n<n1; ++n) {s.water(0.05,vec(0.0,0.5,0.0)); s.m.vwant = vec2(3.0,0.0); s.step();}};
+    go(a,0,4321);
+    const bool ran = a.m.mode()==human_motor::RUN;
+    std::vector<double> v; a.b.pack(v); a.m.pack(v);
+    sim c(1.75,75.0,false);
+    const double *p = v.data(); c.b.unpack(p); c.m.unpack(p);
+    go(a,4321,7000); go(c,4321,7000);
+    check(ran && p==v.data()+v.size() && (a.b.pos-c.b.pos).norm()==0.0 && (a.b.q-c.b.q).norm()==0.0,"restart of a run: difference " + num((a.b.pos-c.b.pos).norm() + (a.b.q-c.b.q).norm(),"%.1e"));
+}
+
+// a kerb on the way: up, and (harder) down
+static void t_kerb()
+{
+    for(int down=0; down<2; ++down)
+    {
+        int fell = 0, stuck = 0;
+        for(int k=0; k<24; ++k)
+        {
+            const double H[3] = {1.80,1.66,1.30}, M[3] = {80.0,62.0,28.0}, dx = k%2 ? 0.10 : 0.25, z = k%4<2 ? 0.10 : 0.15, xe = 4.5+0.07*k;
+            human_map g; g.size(int(14.0/dx),int(4.0/dx)); g.dx = g.dy = dx;
+            for(int j=0; j<g.ny; ++j) for(int i=0; i<g.nx; ++i) g.zg[g.id(i,j)] = 20.0+(((i+0.5)*dx>xe)==(down==0) ? z : 0.0);
+            sim s(H[k%3],M[k%3],k%3==1,0.0,&g);
+            s.b.pos += vec(2.0,2.0,g.ground(2.0,2.0)); s.b.kinematics(); s.m.place(0.0);
+            const double v = 0.7+0.1*(k%6);
+            for(int n=0; n<13000 && s.m.falls()==0 && s.b.com(0)<xe+3.0; ++n)
+            {
+                s.m.vwant = vec2(n<300 ? 0.0 : v,0.0); s.m.hwant = 0.0;
+                for(auto &c : s.b.cp) g.contact(c.xw,c.g);
+                s.step();
+            }
+            fell += s.m.falls()>0; stuck += s.m.falls()==0 && s.b.com(0)<xe+1.0;
+        }
+        check(fell<=(down==0 ? 5 : 9) && stuck==0,std::string(down==0 ? "up" : "down")+" a kerb of 0.10 and 0.15 m: "+std::to_string(fell)+" of 24 fall, "+std::to_string(stuck)+" stay in front of it");
+    }
+}
+
+// groups on a beach between two walls: a flood comes from behind, they turn, start, run, keep off each other and off the walls, and
+// slow down at the refuge
+static void t_group()
+{
+    int fell = 0, there = 0, all = 0;
+    for(int q=0; q<3; ++q)
+    {
+        std::mt19937 G(77+q);
+        auto U = [&](double a, double b) {return a+(b-a)*(double(G())/4294967296.0);};
+        const double dx = 0.3;
+        human_map g; g.size(200,40); g.dx = g.dy = dx; g.open[0] = g.open[1] = true;
+        for(int j=0; j<g.ny; ++j) for(int i=0; i<g.nx; ++i) g.zg[g.id(i,j)] = 20.0+(i+0.5)*dx/15.0;
+        const int N = 8;
+        std::vector<std::unique_ptr<sim>> S; std::vector<std::unique_ptr<human_brain>> B;
+        for(int n=0; n<N; ++n)
+        {
+            const bool child = n%4==3, woman = n%4==1; const double H = child ? U(1.25,1.5) : woman ? U(1.58,1.75) : U(1.72,1.9);
+            S.emplace_back(new sim(H,(child ? 16.5 : 24.0)*H*H,woman,U(-3.1,3.1),&g,1.5));
+            const double x = 2.0+2.2*(n/2)+U(-0.4,0.4), y = (n%2 ? 3.2 : 8.8)+U(-2.4,2.4);
+            S[n]->b.pos += vec(x,y,g.ground(x,y)); S[n]->b.kinematics(); S[n]->m.place(S[n]->b.heading());
+            B.emplace_back(new human_brain); human_brain &b = *B[n];
+            b.refuges = {{52.0,6.0,2.0}}; b.warned = 1.0; b.react = U(0.5,1.5); b.speed = 1.4*std::sqrt(std::min(1.0,H/1.66));
+            b.srun = child ? 2.7 : woman ? 3.0 : 3.3; b.hvmax = 0.0045*H*S[n]->b.M; b.setup(&S[n]->b,&S[n]->m,&g);
+        }
+        std::vector<char> down(N,0), arr(N,0);
+        for(int k=0; k<30000; ++k)
+        {
+            const double t = k*1.0e-3;
+            if(k%50==0) for(size_t c=0; c<g.zg.size(); ++c)
+            {
+                const bool w = t>1.0 && (double(c%size_t(g.nx))+0.5)*dx<std::max(0.8,1.6*t-11.0);
+                g.wet[c] = w; g.zs[c] = g.zg[c]+(w ? 0.3 : 0.0); g.u[c] = w ? 3.0 : 0.0;
+            }
+            for(int n=0; n<N; ++n)
+            {
+                if(down[n]) continue;
+                B[n]->others.clear();
+                for(int m=0; m<N; ++m) if(m!=n) B[n]->others.push_back(S[m]->b.com.head<2>());
+                for(auto &c : S[n]->b.cp) g.contact(c.xw,c.g);
+                B[n]->decide(t,1.0e-3,S[n]->m); S[n]->step();
+                if(B[n]->act()==human_brain::ARRIVED) arr[n] = 1;
+                if(S[n]->m.falls()>0) down[n] = 1;
+            }
+        }
+        for(int n=0; n<N; ++n) {fell += down[n]; there += arr[n]; ++all;}
+    }
+    check(fell<=4 && there>=all-6,"groups that run from a flood on a beach: "+std::to_string(there)+" of "+std::to_string(all)+" arrive in 30 s, "+std::to_string(fell)+" fall");
+}
+
+// a person who has to go the other way: round in less than 4.5 s, and off
+static void t_about()
+{
+    int late = 0, fell = 0; double tm = 0.0;
+    const double a[8] = {1.57,-1.57,2.6,-2.6,3.1,-3.1,2.0,-2.0};
+    for(int k=0; k<16; ++k)
+    {
+        const bool f = k%2==1;
+        sim s(f ? 1.66 : 1.80,f ? 62.0 : 80.0,f);
+        double t = -1.0;
+        const double q = a[k/2], v = k<8 ? 1.4 : 2.8;
+        for(int n=0; n<8000; ++n)
+        {
+            s.m.vwant = n<500 ? vec2(0.0,0.0) : vec2(v*std::cos(q),v*std::sin(q)); s.m.hwant = n<500 ? 0.0 : q;
+            s.water(0.0,vec::Zero()); s.step();
+            if(n>500 && t<0.0 && std::fabs(std::remainder(s.b.heading()-q,2.0*pi))<0.35) t = (n-500)*s.h;
+        }
+        fell += s.m.falls()>0; late += t<0.0 || t>4.5; tm = std::max(tm,t);
+    }
+    check(late==0 && fell<=1,"turning about from standing, then walking or running: in up to "+num(tm,"%.1f")+" s, "+std::to_string(fell)+" of 16 fall");
+}
+
 // the whole body of a walker, on level ground, on slopes and in water: long steps, the feet side by side, the knee straight once in
 // a step, the shoulders calm, the arms at the sides (the ranges of people who walk, with some room)
 static void t_body()
@@ -134,7 +293,7 @@ static void t_body()
         s.b.pos += vec(12.0,7.0,g.ground(12.0,7.0)); s.b.kinematics(); s.m.place(0.0);
         std::vector<double> ys, st, fw, kn[2], ab;
         double x0 = 0.0;
-        for(int n=0; n<9000 && s.m.falls()==0; ++n)
+        for(int n=0; n<13000 && s.m.falls()==0; ++n)
         {
             for(auto &c : s.b.cp) g.contact(c.xw,c.g);
             if(w.d>0.0) for(auto &e : s.b.elem) {e.w.wet = true; e.w.zb = g.ground(e.xw(0),e.xw(1)); e.w.zs = e.w.zb+w.d; e.w.u.setZero();}
@@ -193,7 +352,7 @@ static void t_turn()
         const double H = ch ? 1.30 : f ? 1.66+0.01*i : 1.75+0.01*i, v = ch ? 1.0 : 1.2, hd = stop ? 0.0 : (i%4<2 ? 1.0 : -1.0)*pi/2.0, t0 = 3.5+0.09*i;
         sim s(H,(ch ? 16.0 : 23.0)*H*H,f,0.0,nullptr,1.5);
         double tt = 0.0;
-        for(int n=0; n<9000 && s.m.falls()==0; ++n)
+        for(int n=0; n<13000 && s.m.falls()==0; ++n)
         {
             const double t = n*s.h, q = t<t0 ? 0.0 : hd, u = t<0.3 || (stop && t>t0) ? 0.0 : v;
             s.m.hwant = q; s.m.vwant = vec2(u*std::cos(q),u*std::sin(q));
@@ -406,7 +565,7 @@ int main()
 
         sim s(1.75,75.0,false,0.0,&g);
         s.b.pos += vec(5.0,3.0,0.0); s.b.kinematics(); s.m.place(0.0);
-        human_brain B; B.refuges = {{27.0,3.0,1.0}}; B.warned = 0.0; B.setup(&s.b,&s.m,&g);
+        human_brain B; B.refuges = {{27.0,3.0,1.0}}; B.warned = 0.0; B.react = 0.0; B.setup(&s.b,&s.m,&g);
         double ymax = 0.0; int n = 0;
         for(; n<60000 && B.act()!=human_brain::ARRIVED; ++n)
         {
@@ -422,7 +581,7 @@ int main()
         for(int j=0; j<30; ++j) for(int i=24; i<34; ++i) {w.wet[w.id(i,j)] = 1; w.zs[w.id(i,j)] = 0.8; w.v[w.id(i,j)] = -2.0;}
         sim r(1.75,75.0,false,0.0,&w);
         r.b.pos += vec(5.0,3.0,0.0); r.b.kinematics(); r.m.place(0.0);
-        human_brain R; R.refuges = {{27.0,3.0,1.0}}; R.warned = 0.0; R.setup(&r.b,&r.m,&w);
+        human_brain R; R.refuges = {{27.0,3.0,1.0}}; R.warned = 0.0; R.react = 0.0; R.setup(&r.b,&r.m,&w);
         ymax = 0.0;
         double tin = 0.0;
         for(n=0; n<60000 && R.act()!=human_brain::ARRIVED; ++n)
@@ -573,7 +732,7 @@ int main()
             sim s(H,(who==0 ? 24.0 : who==1 ? 22.0 : 16.0)*H*H,who==1,0.0,&g);
             const double x = 22.5+0.55*k, y = 1.5+(5*k%12)*0.75;
             s.b.pos += vec(x,y,g.ground(x,y)); s.b.kinematics(); s.m.place(0.0);
-            human_brain q; q.refuges = {{35.2,6.5,1.6}}; q.warned = 0.0; q.react = 0.5; q.speed = 1.4; q.srun = 2.3;
+            human_brain q; q.refuges = {{35.2,6.5,1.6}}; q.warned = 0.0; q.react = 0.0; q.speed = 1.4; q.srun = 2.3;
             q.setup(&s.b,&s.m,&g);
             double t = 0.0;
             for(int n=0; n<30000 && q.act()!=human_brain::ARRIVED; ++n)
@@ -664,7 +823,7 @@ int main()
         {
             const bool f = k%2==1; const double M = f ? 61.0 : 78.0, F = 0.45*M/0.2*(k%4<2 ? 1.0 : -1.0), t0 = 3.5+0.07*k;
             sim s(f ? 1.66 : 1.80,M,f);
-            for(int n=0; n<9000 && s.m.falls()==0; ++n)
+            for(int n=0; n<13000 && s.m.falls()==0; ++n)
             {
                 const double t = n*s.h;
                 s.m.vwant = vec2(t<0.3 ? 0.0 : 1.2,0.0);
@@ -676,33 +835,6 @@ int main()
         check(fell<=7,"pushed from the side while walking: "+std::to_string(fell)+" of 16 fall");
     }
 
-    // running: from standing to a run, and to standing again (one of the four may stumble as it stops)
-    int stumbled = 0;
-    for(int k=0; k<4; ++k)
-    {
-        const bool f = k%2==1;
-        const double vw = k<2 ? 2.0 : (f ? 2.4 : 2.6);
-        sim s(f ? 1.66 : 1.80,f ? 62.0 : 80.0,f);
-        double way = 0.0, air = 0.0; int n0 = 0, n1 = 0, nf = 0;
-        for(int n=0; n<16000; ++n)
-        {
-            const double t = n*s.h;
-            s.m.vwant = vec2(t<0.3 || t>10.0 ? 0.0 : vw,0.0);
-            s.water(0.0,vec::Zero()); s.step();
-            if(t>5.0 && t<10.0)
-            {
-                nf = s.m.falls();
-                if(n0==0) n0 = s.m.steps();
-                n1 = s.m.steps();
-                way += s.b.vcom(0)*s.h;
-                if(s.b.footload[0]+s.b.footload[1]<0.02*s.b.M*s.b.g) air += s.h/5.0;
-            }
-        }
-        const double v = way/5.0;
-        stumbled += s.m.falls()>0;
-        check(nf==0 && stumbled<=1 && std::fabs(v/vw-1.0)<0.15 && air>0.05 && (s.m.falls()>0 || s.m.mode()==human_motor::STAND),std::string(f ? "woman" : "man")+" runs "+num(v,"%.2f")+" m/s (wanted "+num(vw,"%.1f")+"), "+num((n1-n0)/5.0,"%.1f")+" steps a second, "+num(100.0*air,"%.0f")+" % of the time in the air, and stops, "+std::to_string(s.m.falls())+" falls");
-    }
-
     // a bore runs after a person on a dry street: it runs, and is farther along than walking
     {
         double way[2] = {0.0,0.0}; int ran = 0, falls = 0;
@@ -710,7 +842,7 @@ int main()
         {
             sim s(1.80,80.0,false);
             human_map g; g.size(600,30); g.x0 = -40.0; g.y0 = -3.0; g.dx = g.dy = 0.2;
-            human_brain B; B.task = human_brain::EVACUATE; B.refuges.push_back({70.0,0.0,1.0}); B.react = 1.0; B.srun = k==0 ? 0.0 : 2.5;
+            human_brain B; B.task = human_brain::EVACUATE; B.refuges.push_back({70.0,0.0,1.0}); B.react = 1.0; B.srun = k==0 ? 0.0 : 3.3;
             B.setup(&s.b,&s.m,&g);
             for(int n=0; n<14000; ++n)
             {
@@ -765,6 +897,10 @@ int main()
     t_body();
     t_spin();
     t_turn();
+    t_about();
+    t_kerb();
+    t_group();
+    t_running();
 
     // the skins: every edge between two triangles, the volume near that of the body, no point far from the body
     for(int k=0; k<3; ++k)

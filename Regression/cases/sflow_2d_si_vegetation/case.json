@@ -1,0 +1,20 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "vegetation.dat"
+ ],
+ "description": "a channel 200 m x 40 m with a stand of reed (polygon, emergent), submerged grass and trees (A 239 1, vegetation.dat), one-step semi-implicit scheme.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "vegetation"
+ ],
+ "covers": [
+  "vegetation_map, vegetation_law.h, sflow_vegetation",
+  "sflow_momentum_SI friction of the faces and cells"
+ ],
+ "architect": "Hans Bihs"
+}

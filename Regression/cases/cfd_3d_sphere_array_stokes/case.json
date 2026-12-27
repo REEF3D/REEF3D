@@ -1,0 +1,14 @@
+{
+ "np": 1,
+ "steps": 40,
+ "description": "The array of cfd_3d_sphere_array_stokes_mpi2 with nu dt/dx2 = 0.02 (the Jacobi sweeps of the device converge there), one rank, N 43 1e-12: the base of the device case.",
+ "tags": [
+  "quick",
+  "3d",
+  "solid",
+  "diffusion"
+ ],
+ "covers": [
+  "diff_forced::rows in 3D"
+ ]
+}

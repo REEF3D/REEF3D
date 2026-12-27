@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_amr_rough_shore_sub",
+ "np": 6,
+ "same_as": "sflow_2d_amr_rough_shore_sub",
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_amr_rough_shore_sub on 6 ranks with placed patches (G 40 1): the gauges bitwise those of one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "subcycling",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "sflow_amr::sub_dfx, sub_reflux, dry faces of the coarse registers on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

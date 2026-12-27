@@ -9,7 +9,8 @@
 // a cable on a moving rock (friction carries it along), a rock falling to its terminal velocity, a single rock in a current
 // (what it sees, when it slides), a rock dropped on a cable (impulse), the height on which a tube lies, frozen rocks, restart
 // bit for bit and its file of positions, pebbles that are light against the cable, rocks dropped at the same place, the samples of a
-// resolved fluid, the water surface, threads, the floor, the keywords.
+// resolved fluid, the water surface, clump weights and anchors on rocks, the stones that REEF3D::DEM moves in the resolved fluid
+// (given by hand), threads, the floor, the keywords.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -19,11 +20,13 @@
 #include"coral/io/coral_input.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/rock/coral_rock_bed.h"
+#include"coral/rock/coral_fluid_rocks.h"
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
 #include<filesystem>
 #include<fstream>
+#include<functional>
 #include<iostream>
 #include<string>
 #include<vector>
@@ -426,6 +429,126 @@ static void test_threads()
     check(same && nc > 500, fmt("216 rocks with %.0f contacts: the same bits with 1 and 3 threads", nc));
 }
 
+static void test_points()
+{
+    std::cout<<"clump weights and anchors on rocks"<<std::endl;
+    // the point on its own but for a slack light line; the clump: 200 kg, 0.03 m3
+    const std::string line = " no_seabed L 12 nseg 6 d 0.02 mass 0.4 EA 1e5 BA -0.5 kb 1e6 cb 1e4 mu 0.5 no_static outputs s\n";
+    const double W = (200.0 - 0.03*rho)*g;
+    auto run = [&](const std::string &rocks, const std::string &point, int n, const std::function<void(coral_case&, int)> &f)
+    {
+        coral_case c;
+        c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 50\n" + rocks + point + "mooring q dynamic a k b ground 0 0 -40" + line, ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        for(int i=0; i<n; ++i) {ti.step(c.m, 0.005*i, 0.005); f(c, i);}
+    };
+    // on a slab: the sphere of the contact radius on its top, less the depth of the penalty
+    const std::string slab = "rocks r file " + file("ps.txt", "material 1 2650 0.6 0\nshape 1 box 14 6 1\nfixed 1 1 5 0 -49.5\n") + "\n";
+    double z = 0.0, x = 0.0;
+    run(slab, "point k 2 0 -48.0 mass 200 volume 0.03 radius 0.2 kb 1e6 cb 3e4 mu 0.5 no_seabed\n", 2000, [&](coral_case &c, int i)
+    {
+        if(i==1999) {const Vec3 q = load_of<mooring_system>(c)->point_position(0); z = q(2); x = q(0);}
+    });
+    const double dz = W/(1.0e6*M_PI*0.04);
+    check(std::fabs(z - (-48.8 - dz)) < 3.0e-3 && std::fabs(x - 2.0) < 0.1, fmt("a clump weight dropped on a slab rests on it, at %.4f m (%.4f)", z, -48.8 - dz));
+    // on a free rock: the floor carries both
+    double N = 0.0, Wr = 0.0;
+    const std::string one = "rocks r file " + file("po.txt", "material 1 2650 0.6 0\nwall_material 0.6 0\nshape 1 box 1 1 0.5\nwall 0 0 1 0 0 -50\nparticle 1 1 2 0 -49.75\n") + " Cd 0 Cl 0 Ca 0\n";
+    run(one, "point k 2 0 -48.9 mass 200 volume 0.03 radius 0.2 kb 1e6 cb 3e4 mu 0.5 no_seabed\n", 2400, [&](coral_case &c, int i)
+    {
+        const rock_bed *r = load_of<rock_bed>(c);
+        if(i>=2200) for(const dem_contact &k : r->dem().contacts) if(k.b < 0) N += k.P(0)/0.005/200.0;
+        Wr = (2650.0 - rho)*0.5*g;
+    });
+    check(std::fabs((N - Wr)/W - 1.0) < 0.03, fmt("on a free rock: the floor carries %.0f N, the rock alone %.0f N, the clump weight %.0f N", N, Wr, W));
+    // the same dropped beside the rock and pulled against it by its line: the rock moves away
+    double x0 = 0.0, x1 = 0.0, gap = 1.0e30;
+    {
+        coral_case c;
+        file("pp.txt", "material 1 2650 0.3 0\nwall_material 0.3 0\nshape 1 box 0.4 0.8 0.5\nwall 0 0 1 0 0 -50\nparticle 1 1 3 0 -49.75\n");
+        c.read_string("gravity 0 0 -9.80665\nrho 1025\ntime dt 0.005 end 1\nwaves depth 50\nrocks r file " + dir + "/pp.txt Cd 0 Cl 0 Ca 0\n"
+                      "point k 2 0 -49.8 mass 200 volume 0.03 radius 0.2 kb 1e6 cb 3e4 mu 0.1 seabed -50\n"
+                      "mooring q dynamic a k b ground 12 0 -49.8 no_seabed L 9 nseg 6 d 0.02 mass 0.4 EA 2e4 BA -0.5 kb 1e6 cb 1e4 no_static outputs s\n", ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        const rock_bed *r = load_of<rock_bed>(c);
+        const mooring_system *s = load_of<mooring_system>(c);
+        x0 = r->dem().bodies[0].x(0);
+        for(int i=0; i<800; ++i)
+        {
+            ti.step(c.m, 0.005*i, 0.005);
+            const dem_body &B = r->dem().bodies[0];
+            const Vec3 d = B.R.transpose()*(s->point_position(0) - B.x);
+            gap = std::min(gap, std::max({std::fabs(d(0)) - 0.2, std::fabs(d(1)) - 0.4, std::fabs(d(2)) - 0.25}) - 0.2);
+        }
+        x1 = r->dem().bodies[0].x(0);
+    }
+    check(x1 - x0 > 0.2 && gap > -0.06, fmt("an anchor dragged by its line pushes a rock over the floor (%.2f m), at most %.4f m into it", x1 - x0, -gap));
+}
+
+// the stones of REEF3D::DEM as the lines see them, given here by hand (the link does it with REEF3D::CFD and NHFLOW)
+static void test_stones()
+{
+    std::cout<<"the stones of the fluid (rocks <name> fluid)"<<std::endl;
+    std::vector<dem_shape> shapes(1);
+    shapes[0].build_box(6.0, 3.0, 0.6);
+    auto stone = [](const Vec3 &x, const Vec3 &v, bool fixed)
+    {
+        dem_body B;
+        B.id = 7; B.shape = 0; B.x = x; B.v = v; B.fixed = fixed;
+        return std::vector<dem_body>{B};
+    };
+    coral_case c;
+    c.read_string(head + "rocks r fluid\n" + cable("mu 0.6"), ".");
+    fluid_rocks *r = load_of<fluid_rocks>(c);
+    const mooring_system *s = load_of<mooring_system>(c);
+    bool refused = false;
+    try {coral_case q; q.read_string(head + "rocks r fluid\n" + cable("mu 0.6"), "."); timeint t(q.run.ti); t.initialize(q.m, 0.0);}
+    catch(const std::exception&) {refused = true;}
+    check(refused && r != nullptr, "without REEF3D's stones it is refused");
+    r->set_shapes(&shapes);
+    r->set_bodies(stone(Vec3(5, 0, -50.4), Vec3::Zero(), false), 0.0);
+    timeint ti(c.run.ti);
+    ti.initialize(c.m, 0.0);
+    std::vector<fluid_rocks::line_force> f;
+    Vec3 F = Vec3::Zero(), T = Vec3::Zero();
+    int id = -1;
+    // fluid steps of 0.02 s, four of CORAL each; the stone does not move
+    for(int i=0; i<1000; ++i)
+    {
+        r->set_bodies(stone(Vec3(5, 0, -50.4), Vec3::Zero(), false), 0.02*i);
+        for(int k=0; k<4; ++k) ti.step(c.m, 0.02*i + 0.005*k, 0.005);
+        r->loads(f);
+        if(i >= 900 && f.size()==1) {F += f[0].F/100.0; T += f[0].T/100.0; id = f[0].id;}
+    }
+    check(id==7 && std::fabs(-F(2)/(10.0*w) - 1.0) < 2.0e-3 && std::fabs(T(1)) < 0.02*10.0*w && std::fabs(F(0)) < 0.01*10.0*w,
+          fmt("the cable over one stone: the DEM gets %.1f N on it, the cable weighs %.1f N", -F(2), 10.0*w));
+    // carried by a moving stone: the friction takes the cable along; between two fluid steps the stone goes on
+    double y0 = s->line_nodes(0)[10](1), y = 0.0;
+    std::vector<double> state;
+    std::vector<Vec3> at;
+    for(int pass=0; pass<2; ++pass)
+    {
+        size_t k0 = 0;
+        if(pass) {if(!c.m.load_list.empty()) {fluid_rocks *q = r; if(!q->load_state(state, k0) || k0 != state.size()) k0 = 0;}}
+        if(!pass)
+            for(int i=0; i<400; ++i)
+            {
+                r->set_bodies(stone(Vec3(5, 0.1*0.02*i, -50.4), Vec3(0, 0.1, 0), false), 20.0 + 0.02*i);
+                for(int k=0; k<4; ++k)
+                {
+                    ti.step(c.m, 20.0 + 0.02*i + 0.005*k, 0.005);
+                    if(i==399 && k==1) {r->save_state(state); at.push_back(Vec3(r->top(5.0, 0.0, 0.1), 0, 0)); }
+                }
+            }
+        else
+            check(k0 == state.size() && std::fabs(r->top(5.0, 0.0, 0.1) - at[0](0)) < 1.0e-14, "saved in the middle of a fluid step and read again");
+    }
+    y = s->line_nodes(0)[10](1) - y0;
+    check(std::fabs(y/0.8 - 1.0) < 0.02, fmt("on a stone that moves at 0.1 m/s the cable goes along: %.3f m in 8 s", y));
+}
+
 static void test_input()
 {
     std::cout<<"keywords"<<std::endl;
@@ -471,6 +594,8 @@ int main()
     test_light();
     test_release();
     test_fluid();
+    test_points();
+    test_stones();
     test_threads();
     test_input();
     std::filesystem::remove_all(dir);

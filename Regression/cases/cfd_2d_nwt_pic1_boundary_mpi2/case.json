@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_nwt_pic1_boundary",
+ "np": 2,
+ "steps": 250,
+ "description": "cfd_2d_nwt_pic1_boundary on 2 ranks.",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "pic",
+  "mpi"
+ ],
+ "covers": [
+  "pic_f_waves.cpp with the two boundaries on different ranks"
+ ],
+ "architect": "Hans Bihs"
+}

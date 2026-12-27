@@ -1,0 +1,10 @@
+{
+ "description": "Water over a gate (lock.txt) with its crest 1.0 m below the upper and 1.5 m above the lower level, cells of 1 m, 8 layers: the faces at the edges of a gate under water (nhflow_lock::faces), the pressure of the water below the crest, the hydrostatic columns at a nearly closed gate (nhflow_lock::shallow). In a long basin the critical depth is reached on the crest, the discharge is 22 to 42 % below that of a broad-crested weir with the same head; with the mean bed at the faces (before) it was up to 3.6 times as large and the thin water over the crest made water.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 400,
+ "tags": ["2d", "nhflow", "lock"],
+ "covers": ["nhflow_lock::faces", "nhflow_lock::shallow", "nhflow_lock::momentum with gates"],
+ "files": ["lock.txt"],
+ "architect": "Hans Bihs"
+}

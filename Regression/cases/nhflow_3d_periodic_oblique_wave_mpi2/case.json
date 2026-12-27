@@ -1,0 +1,20 @@
+{
+ "description": "NHFLOW with periodic sides in y (DIVEMesh C 22 1) between two ranks: a regular wave at 27.2 deg to x, one length of it along y over the 100 m of the domain, 5 m deep. The water level and the velocities go on across the sides: the same height at every y. Needs the exchange lists of DIVEMesh for the water columns of periodic sides (DIVEMesh patch 0023); without them the wave is reflected at the sides.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "waves",
+  "mpi"
+ ],
+ "covers": [
+  "periodic sides in NHFLOW (gcslparax)",
+  "directions in waverecon.dat (B 92 51)"
+ ],
+ "files": [
+  "waverecon.dat"
+ ]
+}

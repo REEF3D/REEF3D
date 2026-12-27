@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 60,
+ "description": "Heave decay of a box (density 500) in the PIC single phase (F 81 1) on a refined patch around it (G 1 1, dx 40 / 20 mm): the 6DOF body with particles on two levels (validation 20: 0.4 mm off the uniform 20 mm grid).",
+ "tags": [
+  "2d",
+  "cfd",
+  "6dof",
+  "amr",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_amr with a floating body: phi, push_out, volume correction on the patches"
+ ],
+ "architect": "Hans Bihs"
+}

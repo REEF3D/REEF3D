@@ -1,0 +1,20 @@
+{
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "dem.txt",
+  "coral.txt"
+ ],
+ "description": "The lines and stones of cfd_3d_dem_coral in NHFLOW, still water, 2 ranks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "mooring",
+  "coral",
+  "mpi"
+ ],
+ "covers": [
+  "coral_dem_link in NHFLOW"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "ctrl_set": {
+  "G 7": "1"
+ },
+ "description": "sflow_2d_amr_rough_shore with subcycling (G 7 1): the face depth of the fine bed next to the patches a regrid made (sub_dfx).",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "subcycling"
+ ],
+ "covers": [
+  "sflow_amr::sub_dfx, sub_reflux at a shoreline"
+ ],
+ "architect": "Hans Bihs"
+}
