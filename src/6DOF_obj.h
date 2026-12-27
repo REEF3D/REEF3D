@@ -233,6 +233,7 @@ protected:
     
     void rk2(lexer*, ghostcell*,int);
     void rk3(lexer*, ghostcell*,int);
+    void bed_friction(lexer*, const Eigen::Vector3d&, double);     // X 51
     void rkls3(lexer*, ghostcell*,int);
     void rkmid(lexer*, ghostcell*,int);
     
@@ -416,6 +417,7 @@ protected:
     // (am_cfd_ times the displaced fluid, cfd_added_mass): (M + A) a = F + A a_prev, a_prev the
     // acceleration of the last stage; 0 off (set by cfd_amr)
     double am_cfd_ = 0.0;
+    double bed_normal_ = 0.0, bed_share_ = 1.0;     // X 51: force on the foundation, share of the friction in the momentum
     Eigen::Matrix<double,6,1> am_prev_ = Eigen::Matrix<double,6,1>::Zero();
     // the time of the loads am_prev_ was solved with, the time of the loads and the number of the
     // current stage, and for every stage of the step its accelerations of the last two time steps and

@@ -3640,6 +3640,8 @@ void control::ctrlrecv()
     dd++;
     X44 = dctrl[dd];
     dd++;
+    X51 = dctrl[dd];
+    dd++;
     X45 = ictrl[ii];
     ii++;
     X46 = ictrl[ii];

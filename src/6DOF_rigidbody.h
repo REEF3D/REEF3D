@@ -106,6 +106,9 @@ public:
     void derivatives_trans();                           // dp = F, dc = p/m
     void derivatives_rot();                             // de, dh (calls quat_matrices)
 
+    // ---- friction on a foundation (X 51): momentum the step starts with, its length, the largest force
+    void friction_impulse(const Eigen::Vector3d&, double, double);
+
     // ---- stage updates
     void stage_rk2(int, double);                        // TVD RK2 (Heun), stage iter, dt
     void stage_rk3(int, double);                        // TVD RK3 (Shu-Osher)

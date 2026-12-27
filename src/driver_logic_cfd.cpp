@@ -719,6 +719,16 @@ void driver::logic_cfd()
     if(p->X49<0)
     p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X20<=1) ? 1 : 0;
 
+    // X 51 (friction of a body on its foundation): the normal force is the weight less the vertical loads, which is
+    // the force on the foundation only for a body that cannot heave; the steps N 40 3 and N 40 5
+    if(p->X51>0.0 && !(p->X10>0 && p->X11_w==0 && (p->N40==3 || p->N40==5)))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! X 51 (friction of a body on its foundation) needs a body with fixed heave (X 11) and N 40 3 or N 40 5: no friction"<<endl;
+        
+        p->X51 = 0.0;
+    }
+
     if(p->X46<0)
     p->X46 = (p->X49>0) ? 1 : 0;
 

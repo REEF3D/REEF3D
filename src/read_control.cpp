@@ -4946,6 +4946,9 @@ void control::read_control(lexer* p)
                 case  49: control>>X49;
                          clear(c,numint);
                          break;
+                case  51: control>>X51;
+                         clear(c,numint);
+                         break;
                 case  50: control>>X50;
                          clear(c,numint);
                          break;
