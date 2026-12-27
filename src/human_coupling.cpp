@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //               strength <1 = trained adult>  density <1000 kg/m3>
 //               task evacuate | stand | free | walk <deg>
 //   refuge x y r                               a place to reach
-//   warning t                                  everybody starts at t (else a reaction time after seeing water)
+//   warning t                                  a warning at t: everybody starts a reaction time later (or after seeing the flood)
 //   friction mu [mudry]                        soles on the ground, in the water and on dry ground (0.5 0.7)
 //   drag cd ct                                 clothed: 1.5 0.012; bare skin: 1.1 0.012
 //   print dt                                   the bodies as VTP every dt (0.1 s; 0: off)

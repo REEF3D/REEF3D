@@ -60,7 +60,7 @@ public:
     int task = EVACUATE;
     double speed = 1.4;                             // walking speed wanted [m/s]
     double srun = 3.3;                              // running away from water that comes [m/s]
-    double react = 2.0;                             // reaction time [s]
+    double react = 2.0;                             // reaction time [s]: after a warning, or after the flood is seen (not a sea that is there from the start)
     double warned = 1.0e20;                         // time of a warning
     double sight = 40.0;                            // sight distance [m]
     double Pmax = 60.0;                             // the power a person keeps up against the water [W]
@@ -101,7 +101,7 @@ private:
     // the route grid: own cells of at least 0.5 m
     int rx_ = 0, ry_ = 0, sub_ = 1;
     double dr_ = 0.5;
-    std::vector<float> rz_, kh_, ku_, kv_, T_;
+    std::vector<float> rz_, kh_, ku_, kv_, k0_, T_;
     std::vector<char> rs_, near_, st_;               // closed; next to a wall; the steps to the four neighbours
     std::vector<int> to_;                           // the next cell on the way
     int rid(double x, double y) const;

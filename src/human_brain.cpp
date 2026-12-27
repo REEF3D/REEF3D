@@ -50,7 +50,7 @@ void human_brain::setup(const human_body *body, const human_motor *motor, const 
 
     const size_t n = size_t(rx_)*size_t(ry_);
     rz_.assign(n,0.0f); rs_.assign(n,0); near_.assign(n,0);
-    kh_.assign(n,0.0f); ku_.assign(n,0.0f); kv_.assign(n,0.0f);
+    kh_.assign(n,0.0f); ku_.assign(n,0.0f); kv_.assign(n,0.0f); k0_.assign(n,0.0f);
     T_.assign(n,1.0e20f); to_.assign(n,-1);
 
     // the ground of a route cell: the lowest, and closed where a step stands in it
@@ -133,6 +133,7 @@ bool human_brain::visible(double x, double y, double x1, double y1) const
 void human_brain::look(double t)
 {
     // the water within sight; what is out of sight stays as it was seen last
+    if(h_>0.1) tseen_ = std::min(tseen_,t);
     const double x = b->com(0), y = b->com(1);
     const int R = int(sight/dr_)+1;
     const int c0 = rid(x,y), i0 = c0%rx_, j0 = c0/rx_;
@@ -155,7 +156,9 @@ void human_brain::look(double t)
         if(h>0.03)
         {
             zmax_ = std::max(zmax_,g->zs[a]);
-            tseen_ = std::min(tseen_,t);
+            // water that was there from the start, a sea or a river, is no flood unless it rises or comes
+            if(tlook_<0.0) k0_[c] = float(h);
+            if(k0_[c]<0.03f || h>k0_[c]+0.3 || (h>0.1 && std::hypot(ku_[c],kv_[c])>1.0)) tseen_ = std::min(tseen_,t);
         }
     }
 }
@@ -363,7 +366,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     if(task==EVACUATE)
     {
         if(t>=tlook_) {look(t); tlook_ = t+0.25;}
-        const double t0 = std::min(warned,tseen_+react);
+        const double t0 = std::min(warned,tseen_)+react;
         // water that comes after it: run, as long as the ground is dry enough and the breath lasts
         if(t>=t0 && h_<0.06*b->H && tired_<90.0)
         {
@@ -596,7 +599,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
 void human_brain::pack(std::vector<double> &v) const
 {
     for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1),double(run_),trun_,tired_,way_(0),way_(1)}) v.push_back(x);
-    for(size_t c=0; c<kh_.size(); ++c) {v.push_back(kh_[c]); v.push_back(ku_[c]); v.push_back(kv_[c]); v.push_back(T_[c]); v.push_back(to_[c]);}
+    for(size_t c=0; c<kh_.size(); ++c) {v.push_back(kh_[c]); v.push_back(ku_[c]); v.push_back(kv_[c]); v.push_back(T_[c]); v.push_back(to_[c]); v.push_back(k0_[c]);}
 }
 
 void human_brain::unpack(const double *&v)
@@ -604,5 +607,5 @@ void human_brain::unpack(const double *&v)
     act_ = int(std::lround(*v++));
     for(double *x : {&tnext_,&troute_,&tlook_,&tgo_,&tseen_,&tact_,&tno_,&hv_,&h_,&tleft_,&vk_,&zmax_,&uc_(0),&uc_(1),&dir_(0),&dir_(1),&hm_,&um_(0),&um_(1),&tdeep_,&twave_,&wave_(0),&wave_(1)}) *x = *v++;
     run_ = *v++>0.5; trun_ = *v++; tired_ = *v++; way_(0) = *v++; way_(1) = *v++;
-    for(size_t c=0; c<kh_.size(); ++c) {kh_[c] = float(*v++); ku_[c] = float(*v++); kv_[c] = float(*v++); T_[c] = float(*v++); to_[c] = int(std::lround(*v++));}
+    for(size_t c=0; c<kh_.size(); ++c) {kh_[c] = float(*v++); ku_[c] = float(*v++); kv_[c] = float(*v++); T_[c] = float(*v++); to_[c] = int(std::lround(*v++)); k0_[c] = float(*v++);}
 }
