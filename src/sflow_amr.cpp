@@ -3266,7 +3266,8 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             c.rec[ipol][3][r] = Fy(EXT+r,jh);
         }
 
-        if(ipol==4)
+        // (G 7 1: the face depths of the bed, set once per step for all ranks, sub_dfx)
+        if(ipol==4 && sub!=1)
         {
             for(int r=0; r<c.ny; ++r)
             {
@@ -3346,11 +3347,13 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             cregR[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
-        // the same faces around the box of this grid (q.ring): the fine face depth, no register
+        // the same faces around the box of this grid (q.ring), level 0: on the rank of the covered cell: the fine face
+        // depth and no mass flux as above, no register
         if(ipol==4 && id<(int)xmatch.size())
         {
             for(auto &m : xmatch[id])
             {
+                dryface(m);
                 sflow_amr_patch &c = *SP(m.child);
                 const double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
                 if(m.dir==0)
@@ -3360,6 +3363,7 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
             for(auto &m : xrmatch[id])
             {
+                dryface(m);
                 if(m.dir==0)
                 b->dfx(m.fi,m.fj) = m.val[0];
                 else
