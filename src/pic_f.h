@@ -129,6 +129,9 @@ private:
     void wall_velocity(lexer*, fdm*, ghostcell*);
     void wall_ghost(lexer*);
     void column_momentum(lexer*, fdm*, ghostcell*);
+    static double column_weight(lexer*, fdm*, int, int, int, int, int);
+    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double);
+    static const int NCOL = 5;
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
     void ext_known(lexer*, fdm*, field&, field&, int, bool, bool);   // the parts of extend
@@ -148,7 +151,7 @@ private:
     void p2g(lexer*, fdm*, int, const std::vector<double>&);         // the parts of step_begin
     void excess_begin(lexer*, fdm*, int);
     void swap_xn();
-    void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,bool)>&);
+    void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,double,bool)>&);
 
     // the redistribution of the particles (pic_f_redistribute.cpp; F 78, F 79)
     void redistribute(lexer*, fdm*, ghostcell*);
@@ -239,6 +242,7 @@ private:
     std::vector<double> ext0;             // and the values before it
     std::vector<double> conv[3];          // the change of the velocities of the faces by the particles, dt C (stage_convection)
     std::vector<double> fmass[3];         // F 81 1: the water of the particles around the faces (step_begin)
+    std::vector<double> clip[3];          // F 81 1: the momentum the limit of APIC took from the faces in the air (p2g)
     std::vector<char> layer[3];           // the layer of the last extension at each face, 0: in the water
     poisson *ppois;
     solver *psolv;

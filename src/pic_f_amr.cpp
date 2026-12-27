@@ -798,7 +798,8 @@ void pic_f_amr::column_momentum()
         continue;
 
         const size_t nc = size_t(nx)*ny;
-        std::vector<double> loc(3*nc,0.0), col(3*nc,0.0);
+        const int N = pic_f::NCOL;
+        std::vector<double> loc(N*nc,0.0), col(N*nc,0.0);
 
         // the columns (the faces at the high side of the level-0 cells) of face (i,j) of grid g: two and their weights
         auto columns = [&](int g, int i, int j, long *q, double *w)
@@ -828,20 +829,20 @@ void pic_f_amr::column_momentum()
             }
 
             for(int m=0; m<2; ++m)
-            q[m] = (w[m]>0.0 && J[m][0]>=0 && J[m][0]<nx && J[m][1]>=0 && J[m][1]<ny) ? 3*(long(J[m][0])*ny + J[m][1]) : -1;
+            q[m] = (w[m]>0.0 && J[m][0]>=0 && J[m][0]<nx && J[m][1]>=0 && J[m][1]<ny) ? N*(long(J[m][0])*ny + J[m][1]) : -1;
         };
 
         for(int i=0; i<p0->knox; ++i)
         for(int j=0; j<p0->knoy; ++j)
         if(g0->inzone(p0,p0->XP[i+marge],p0->YP[j+marge]) || i+p0->origin_i+(c==0)>=nx || j+p0->origin_j+(c==1)>=ny)
-        loc[3*(size_t(i+p0->origin_i)*ny + (j+p0->origin_j))+2] = 1.0;
+        loc[N*(size_t(i+p0->origin_i)*ny + (j+p0->origin_j))+2] = 1.0;
 
         each([&](pic_f &f, lexer *p, fdm *a, int g)
         {
             const gtable &T = tab[g+1];
             const int di = c==0, dj = c==1;
 
-            f.column_sum(p,a,c,[&](int i, int j, int k, double d, double m, bool out)
+            f.column_sum(p,a,c,[&](int i, int j, int k, double d, double m, double mw, bool out)
             {
                 // the leaf faces: neither cell under a finer patch, not the level-0 face at a patch edge; the
                 // face at the low edge of a patch once
@@ -879,26 +880,23 @@ void pic_f_amr::column_momentum()
                     loc[q[e]+2] = 1.0;
 
                     loc[q[e]] += w[e]*d;
-                    loc[q[e]+1] += w[e]*m;
+                    loc[q[e]+1] += w[e]*mw;
+                    loc[q[e]+3] += w[e]*m;
                 }
             });
         });
 
-        MPI_Allreduce(loc.data(),col.data(),int(3*nc),MPI_DOUBLE,MPI_SUM,pgc0->mpi_comm);
-
-        const double dmax = 0.1*std::fabs(p0->W22)*p0->dt;
+        MPI_Allreduce(loc.data(),col.data(),int(N*nc),MPI_DOUBLE,MPI_SUM,pgc0->mpi_comm);
 
         for(int i=0; i<nx; ++i)
         for(int j=0; j<ny; ++j)
-        {
-            double *q = &col[3*(size_t(i)*ny+j)];
-            const double V = (pamr->gx[0][i+1+marge]-pamr->gx[0][i+marge])*(pamr->gx[2][1+marge]-pamr->gx[2][marge])
-                           *(p0->j_dir==1 ? pamr->gx[1][j+1+marge]-pamr->gx[1][j+marge] : 1.0);
+        col[N*(size_t(i)*ny+j)+4] = (pamr->gx[0][i+1+marge]-pamr->gx[0][i+marge])*(pamr->gx[2][1+marge]-pamr->gx[2][marge])
+                                  *(p0->j_dir==1 ? pamr->gx[1][j+1+marge]-pamr->gx[1][j+marge] : 1.0);
 
-            q[0] = (q[2]>0.0 || q[1]<0.5*V) ? 0.0 : std::max(-dmax,std::min(dmax,q[0]/q[1]));
-        }
+        std::vector<double> dc;
+        pic_f::column_share(col,dc,nx,ny,c,0.2*std::fabs(p0->W22)*p0->dt);
 
-        each([&](pic_f &f, lexer *p, fdm*, int g)
+        each([&](pic_f &f, lexer *p, fdm *a, int g)
         {
             const int *flag = c==0 ? p->flag1 : p->flag2;
             field &e = f.ext(c);
@@ -910,12 +908,12 @@ void pic_f_amr::column_momentum()
                 double w[2];
                 columns(g,i,j,q,w);
 
-                const double d = (q[0]>=0 ? w[0]*col[q[0]] : 0.0) + (q[1]>=0 ? w[1]*col[q[1]] : 0.0);
+                const double d = (q[0]>=0 ? w[0]*dc[q[0]/N] : 0.0) + (q[1]>=0 ? w[1]*dc[q[1]/N] : 0.0);
 
                 if(d!=0.0)
                 for(int k=0; k<p->knoz; ++k)
                 if(flag[cell_index(p,i,j,k)]>0)
-                e.V[cell_index(p,i,j,k)] += d;
+                e.V[cell_index(p,i,j,k)] += d*f.column_weight(p,a,i,j,k,c==0,c==1);
             }
         });
     }

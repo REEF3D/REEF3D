@@ -144,6 +144,7 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
     excess[c].clear();
 
     conv[c].assign(f.V,f.V+size);
+    clip[c].assign(limit ? size : 0,0.0);
 
     if(single)
     carried[c].assign(size,0);
@@ -229,9 +230,13 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
 
         // a face in the air: not beyond the velocities of the particles around it. The gradient of APIC
         // goes on past the last particle of a jet or a thin sheet, and as these faces keep their velocity,
-        // the tips tore into twice as many drops (dam break of Kelly et al. 2015, H/40)
+        // the tips tore into twice as many drops (dam break of Kelly et al. 2015, H/40). The momentum the
+        // limit takes away goes back to the column of the face (clip, pic_f::column_sum)
         if(limit && f0<wet && f1<wet)
+        {
         f(i,j,k) = std::max(vlo[g],std::min(vhi[g],f(i,j,k)));
+        clip[c][g] = sv[g] - sw[g]*f(i,j,k);
+        }
     }
 }
 
@@ -276,7 +281,7 @@ void pic_f::stage_convection(lexer *p, int c, double w, field &f)
 // behind the dam (0.2 m of water into 0.05 m, 8 and 2 cells) 3.6 % of the momentum were missing, 1.5 % into 0.1 m.
 // Of the faces at the surface (next to the air and in it) the difference
 //     sum (theta V d - m d)
-// goes back to its column of faces, the same velocity over the depth; not in the relaxation zones, around floating
+// goes back to its column of faces, at the surface (column_weight); not in the relaxation zones, around floating
 // bodies, at the faces of the direct forcing (D 1 1) and in columns of less than half a cell of water
 void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -292,47 +297,47 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         const int *flag = c==0 ? p->flag1 : p->flag2;
         const int di = c==0, dj = c==1;
 
-        // per column of faces: the difference, the water, and whether it is left out
-        const size_t nc = size_t(p->gknox)*p->gknoy;
-        std::vector<double> loc(3*nc,0.0), col(3*nc,0.0);
+        // the columns of faces (column_share)
+        const size_t nc = NCOL*size_t(p->gknox)*p->gknoy;
+        std::vector<double> loc(nc,0.0), col(nc,0.0);
 
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
         {
-            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+            const size_t g = NCOL*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
 
             if(inzone(p,p->XP[i+marge],p->YP[j+marge]) || i+p->origin_i+di>=p->gknox || j+p->origin_j+dj>=p->gknoy)
             loc[g+2] = 1.0;
+
+            loc[g+4] = cellvolume(p,i,j,0);
         }
 
-        column_sum(p,a,c,[&](int i, int j, int, double d, double m, bool out)
+        column_sum(p,a,c,[&](int i, int j, int, double d, double m, double mw, bool out)
         {
-            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+            const size_t g = NCOL*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
 
             if(out)
             loc[g+2] = 1.0;
 
             loc[g] += d;
-            loc[g+1] += m;
+            loc[g+1] += mw;
+            loc[g+3] += m;
         });
 
-        MPI_Allreduce(loc.data(),col.data(),int(3*nc),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+        MPI_Allreduce(loc.data(),col.data(),int(nc),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 
-        const double dmax = 0.1*std::fabs(p->W22)*p->dt;
+        std::vector<double> dc;
+        column_share(col,dc,p->gknox,p->gknoy,c,0.2*std::fabs(p->W22)*p->dt);
 
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
         {
-            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+            const double d = dc[size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j)];
 
-            if(col[g+2]>0.0 || col[g+1]<0.5*cellvolume(p,i,j,0))
-            continue;
-
-            const double d = std::max(-dmax,std::min(dmax,col[g]/col[g+1]));
-
+            if(d!=0.0)
             for(int k=0; k<p->knoz; ++k)
             if(flag[cell_index(p,i,j,k)]>0)
-            e.V[cell_index(p,i,j,k)] += d;
+            e.V[cell_index(p,i,j,k)] += d*column_weight(p,a,i,j,k,di,dj);
         }
 
         if(c==0)
@@ -344,9 +349,108 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
     wall_ghost(p);
 }
 
-// per face of component c (i, j, k): its part of the difference, its water; out: next to a floating body, its
-// column is left out
-void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int,int,double,double,bool)> &add)
+// col: NCOL values per column of faces: the momentum it is to take, its water times column_weight, whether it is left out, its
+// water, the volume of its lowest cell; d: the velocity it gets, times column_weight at each face, the force not more than a
+// fifth of the weight of the column (dmax a fifth of gravity over the step), the
+// acceleration of a face not more than gravity. What a column cannot take, or has less than half
+// a cell of water for, goes to the columns next to it in the direction of the component: at the front of a bore the columns
+// met the limit most of the time
+void pic_f::column_share(std::vector<double> &col, std::vector<double> &d, int nx, int ny, int c, double dmax)
+{
+    const int npass = 20;
+
+    d.assign(size_t(nx)*ny,0.0);
+    std::vector<double> next(size_t(nx)*ny,0.0);
+
+    auto at = [&](int i, int j) { return size_t(i)*ny+j; };
+    auto open = [&](int i, int j) { return i>=0 && i<nx && j>=0 && j<ny && col[NCOL*at(i,j)+2]==0.0 && col[NCOL*at(i,j)+1]>0.0; };
+
+    // along the component first smoothed over some columns, the sum the same: where a gently sloping surface goes from one
+    // layer of cells to the next the parts of the columns change sign and nearly cancel, and at the surface they fed short waves
+    for(int s=0; s<8; ++s)
+    {
+        std::fill(next.begin(),next.end(),0.0);
+
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        if(open(i,j))
+        {
+            const double r = 0.25*col[NCOL*at(i,j)];
+            const bool lo = open(i-(c==0),j-(c==1)), hi = open(i+(c==0),j+(c==1));
+
+            next[at(i,j)] += r*(2.0 + (lo ? 0.0 : 1.0) + (hi ? 0.0 : 1.0));
+            if(lo)
+            next[at(i-(c==0),j-(c==1))] += r;
+            if(hi)
+            next[at(i+(c==0),j+(c==1))] += r;
+        }
+
+        for(size_t n=0; n<next.size(); ++n)
+        col[NCOL*n] = next[n];
+    }
+
+    for(int s=0; s<npass; ++s)
+    {
+        bool more = false;
+        std::fill(next.begin(),next.end(),0.0);
+
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        {
+            const size_t n = at(i,j);
+            double &rest = col[NCOL*n];
+
+            if(rest==0.0 || !open(i,j))
+            continue;
+
+            const double w = col[NCOL*n+1], m = col[NCOL*n+3];
+
+            if(m>=0.5*col[NCOL*n+4])
+            {
+            const double vm = dmax*std::min(5.0,m/w);
+            const double v = std::max(-vm,std::min(vm,d[n]+rest/w));
+            const double r = rest - (v-d[n])*w;
+            const bool full = std::fabs(v)>=vm;
+            d[n] = v;
+
+                if(!full)
+                continue;
+
+            rest = r;
+            }
+
+            const int il=i-(c==0), jl=j-(c==1), ih=i+(c==0), jh=j+(c==1);
+            const bool lo = open(il,jl), hi = open(ih,jh);
+
+            if(lo)
+            next[at(il,jl)] += hi ? 0.5*rest : rest;
+            if(hi)
+            next[at(ih,jh)] += lo ? 0.5*rest : rest;
+
+            more = true;
+        }
+
+        if(!more)
+        break;
+
+        for(size_t n=0; n<next.size(); ++n)
+        col[NCOL*n] = next[n];
+    }
+}
+
+// the share of a face in the momentum of its column: 1 at the surface (and in the air), 0 from 4 cells below it. It is the
+// momentum of the breaking front, which lies at the surface. With the same velocity over the depth it pushed the water at
+// the bed to the shore: the undertow of the spilling breaker of Ting & Kirby was strongest below the trough in place of
+// near the bed, and the breaking point moved to the shore with it (H 0.7 m behind breaking 0.12 m after 10 s, 0.17 m
+// after 25 s, measured 0.126 m)
+double pic_f::column_weight(lexer *p, fdm *a, int i, int j, int k, int di, int dj)
+{
+    return std::max(0.0,std::min(1.0,1.0 - 0.5*(a->phi(i,j,k)+a->phi(i+di,j+dj,k))/(4.0*p->DXM)));
+}
+
+// per face of component c (i, j, k): its part of the difference, its water, that times column_weight; out: next to a
+// floating body, its column is left out
+void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int,int,double,double,double,bool)> &add)
 {
     const double wet = PIC_GFM_WET*p->DXM;
     field &e = ext(c);
@@ -365,7 +469,7 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
 
         if(flag[n]<=0)
         {
-        add(i,j,k,0.0,m+mb,false);
+        add(i,j,k,0.0,m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),false);
         continue;
         }
 
@@ -392,7 +496,7 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
             }
         }
 
-        add(i,j,k,s,m+mb,out);
+        add(i,j,k,s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
     }
 }
 

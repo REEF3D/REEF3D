@@ -32,7 +32,7 @@ Architect: Hans Bihs
 
 bool turb_single(lexer *p)
 {
-    return (p->F41==1 || p->F41==2) && p->F30>0;
+    return ((p->F41==1 || p->F41==2) && p->F30>0) || p->F81==1;
 }
 
 // the cells of the air, left out of the convection, the diffusion and the sources of the model (air_skip.h):
@@ -43,7 +43,7 @@ const unsigned char* turb_single_air(lexer *p, fdm *a, std::vector<unsigned char
     if(!turb_single(p))
     return nullptr;
 
-    const double wl = pic_gfm_wet41_level(p);
+    const double wl = pic_gfm_wet_level(p);
     const size_t size = (size_t)p->imax*p->jmax*p->kmax;
     m.resize(size);
     for(size_t q=0; q<size; ++q)
@@ -59,7 +59,7 @@ void turb_single_rows(lexer *p, fdm *a, field &f)
     if(!turb_single(p))
     return;
 
-    const double wl = pic_gfm_wet41_level(p);
+    const double wl = pic_gfm_wet_level(p);
     int n = 0;
 
     // (the cells of LOOP, the order of the rows)
@@ -85,7 +85,7 @@ void turb_single_extend(lexer *p, fdm *a, ghostcell *pgc, std::initializer_list<
     if(!turb_single(p))
     return;
 
-    const double wl = pic_gfm_wet41_level(p);
+    const double wl = pic_gfm_wet_level(p);
     const bool y = p->j_dir==1;
     const int sj = p->kmax, si = p->jmax*p->kmax;
     const int nb[6] = {si,-si,1,-1,sj,-sj};
