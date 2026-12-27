@@ -617,6 +617,8 @@ void human_body::step(double h)
         auto hill = [&](double w) {return w>0.0 ? std::max(0.0,(1.0-w/j.wmax)/(1.0+w/j.wmax)) : std::min(1.3,1.0-0.6*w/j.wmax);};
         lim_p[k] = strength*j.tmax_p*hill(qd(k));
         lim_n[k] = strength*j.tmax_n*hill(-qd(k));
+        // (running: the Achilles tendon gives back what the landing has stretched, the calf itself hardly shortens)
+        if(tendon>0.0 && (k==ANK_R_P || k==ANK_L_P)) lim_n[k] = std::max(lim_n[k],tendon*strength*j.tmax_n);
         sat[k] = false; tsat[k] = 0.0;
         // predicted with the state at the start of the sub-step
         const double t0 = tff(k) + kp(k)*(qt(k)-q(k)) + kd(k)*(qdt(k)-qd(k));

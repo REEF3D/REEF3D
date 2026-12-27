@@ -120,6 +120,7 @@ public:
     // set by the control: q -> qt with kp, kd (implicit), torque tff; tscale: strength (fatigue, unconscious)
     vecJ qt, qdt, kp, kd, tff;
     double strength = 1.0;
+    double tendon = 0.0;                            // of the ankle: its strength at any speed of shortening at least this part of the one at rest
     // the support while getting up: on the pelvis at its centre (the knees), on the thorax (the hands)
     vec Fsup = vec::Zero(), Tsup = vec::Zero(), Fhand = vec::Zero();
     vec Fext = vec::Zero(), xext = vec::Zero();    // a force on the thorax (tests: a push), at the point xext in its axes
