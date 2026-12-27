@@ -194,6 +194,8 @@ struct dem_cpl
 
     dem_vec Ifl = dem_vec::Zero(), Lfl = dem_vec::Zero(), Ifl_old = dem_vec::Zero(), Lfl_old = dem_vec::Zero();
     bool Ifl_valid = false;
+    dem_vec Gold = dem_vec::Zero(), GTold = dem_vec::Zero();     // the load of the fluid on a resolved particle in the last step
+    int Gsteps = 0;
 
     dem_vec vprev = dem_vec::Zero(), wprev = dem_vec::Zero();
     dem_vec Ffp = dem_vec::Zero(), Fhyd = dem_vec::Zero();

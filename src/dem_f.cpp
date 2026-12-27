@@ -979,11 +979,21 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
             // inertia. The forced fluid is that of the particle with the band of the indicator around it
             // (half width eps): its mass is taken as (1 + 2 eps/d)^3 and its moment of inertia as
             // (1 + 2 eps/d)^5 of those of the displaced fluid, which is all of the band and so on the safe side.
-            if(core.bodies[n].cpl.fluidcount>0 && core.bodies[n].cpl.rhof>0.0 && B.m>0.0)
+            // Single phase (CFD, F 81 1, F 41): the density at the centre of the particle goes to 0 as the centre comes out
+            // of the water, and a floating particle lost its virtual mass there while the water below still moved
+            // with it: the loads changed sign from step to step and threw it up (a cylinder of half the density of
+            // the water: jumps of its own size). The density of the water as long as the particle has some
+            double rhov = core.bodies[n].cpl.rhof;
+            const bool sph = solver==6 && p->F30>0 && (p->F81==1 || p->F41>0);
+
+            if(sph)
+            rhov = core.bodies[n].cpl.mfl>0.0 ? p->W1 : 0.0;
+
+            if(core.bodies[n].cpl.fluidcount>0 && rhov>0.0 && B.m>0.0)
             {
                 double fsub = solver==5 ? std::min(1.0,core.bodies[n].cpl.vsub/S.volume) : 1.0;
                 double band = 1.0 + 2.0*hs_factor*dxs/S.deq;
-                double mdis = core.bodies[n].cpl.rhof*S.volume*fsub;
+                double mdis = rhov*S.volume*fsub;
 
                 B.madd = band*band*band*mdis;
                 B.af = aold;
@@ -991,6 +1001,27 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
                 // rotation: (I + I_v) alpha = T + I_v alpha_old with I_v = k I, as a torque on the particle
                 double k = band*band*band*band*band*mdis/B.m;
                 dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
+
+                // Single phase: these loads are those of the middle of the last step, and the particle takes them over
+                // the next one, a step late. For a floating particle that is a force along its velocity: a
+                // cylinder of 10 cells across kept bobbing with 1/10 of its diameter, with a quarter of the
+                // time step it came to rest. To the middle of the next step with the change since the step before
+                if(sph)
+                {
+                    dem_cpl &c = core.bodies[n].cpl;
+                    const dem_vec G = B.F + B.madd*B.af, GT = B.T + k*(Iw*alold);
+
+                    if(c.Gsteps>=2)
+                    {
+                    B.F += G - c.Gold;
+                    B.T += GT - c.GTold;
+                    }
+
+                    c.Gold = G;
+                    c.GTold = GT;
+                    c.Gsteps = std::min(c.Gsteps+1,2);
+                }
+
                 B.T = (B.T + k*(Iw*alold))/(1.0 + k);
             }
         }
