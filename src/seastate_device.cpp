@@ -56,7 +56,7 @@ namespace
         {
         cl[m] = sdm_cols(K,m);
             for(int j=0; j<nj; ++j)
-            sdm_load(K,T,j,m,Nc,qt,fr,tg);
+            sdm_load(K,T,4,j,m,Nc,qt,fr,tg);
         }
         for(int i=0; i<n; ++i)
         own[i] = sdm_inter(K,cl[i%K.ndir],i/K.ndir,i%K.ndir,cp[16*c+8],fr,tg);
@@ -66,6 +66,36 @@ namespace
         sdm_fold(K,i/K.ndir,i%K.ndir,own[i],tg);
         for(int i=0; i<n; ++i)
         sdm_pass2(K,T,cl[i%K.ndir],c,i/K.ndir,i%K.ndir,fr,cs,col,kept,tg,own[i]);
+    }
+
+    // 0126: the DIA of A 769 0, 1 of a cell (k_dcell, k_cdcell) in the same way
+    void sdd_cell(const sdk_kern::sdk_par &K, const sdk_kern::sdt_par &T, int c, const float *Nc, const float *qt,
+                  const float *fr, const float *cp, float *S, float *L, float *tg)
+    {
+        using namespace sdk_kern;
+        const int nj = sdm_nj(K), n = 2*nj*K.ndir;
+        std::vector<sdd_sum> own;
+        own.resize(size_t(n));
+        std::vector<sdm_col> cl;
+        cl.resize(size_t(K.ndir));
+        for(sdd_sum &x : own)
+        x.s = x.l = 0.0f;
+
+        for(int m=0; m<K.ndir; ++m)
+        {
+        cl[m] = sdm_cols(K,m);
+            for(int j=0; j<nj; ++j)
+            sdm_load(K,T,3,j,m,Nc,qt,fr,tg);
+        }
+        for(int h=0; h<2; ++h)
+        {
+        for(int i=0; i<n; ++i)
+        own[i] = sdd_inter(K,cl[i%K.ndir],h,i/K.ndir,i%K.ndir,cp[16*c+8],fr,tg,own[i]);
+        for(int i=0; i<n; ++i)
+        own[i] = sdd_gather(K,cl[i%K.ndir],h,i/K.ndir,tg,own[i]);
+        }
+        for(int i=0; i<n; ++i)
+        sdd_out(K,c,i/K.ndir,i%K.ndir,fr,own[i],S,L);
     }
 
     // the reference device (N 60 2): the kernels in loops, the cells shared out to threads
@@ -167,6 +197,11 @@ namespace
             vkept.clear();
             pkept = nullptr;
             tlocal = (T.dia==0 && !mp && T.tri==0 && T.st4==0);
+            // 0126: the DIA of A 769 0, 1 per cell (sdd_*)
+            dcell = T.dia!=0 && !mp && sdk_kern::sdd_fits(K)!=0;
+            mpdia = mpcell || dcell;
+            if(dcell)
+            vtg.assign(nt,std::vector<float>(size_t(sdk_kern::sdd_floats(K)),0.0f));
             vcp.assign(16*size_t(nslot),0.0f);
             vrc.assign(4*size_t(nslot)*g.nsig,0.0f);
             vrows.assign(size_t(nslot)*g.nsig,0.0f);
@@ -210,7 +245,7 @@ namespace
             kept_alloc();
             // the kernels read the spectra and N_old from the pools (the gather only k and c_g): with k_mpcell, and
             // without the DIA (the other source terms alone)
-            Tn.pool = (gather && (mp ? mpcell : T.dia==0)) ? 1 : 0;
+            Tn.pool = (gather && (mp ? mpcell : (T.dia==0 || dcell))) ? 1 : 0;
             if(Tn.pool==1 && qread && (!mp || mpcell) && !wq.empty())
             Tn.pool = 2;
             if(Tn.pool==0 || T.dia!=0 || mp)
@@ -253,7 +288,9 @@ namespace
 
                     sdt_cell(Tn,c,vrows.data(),pk,pcg,pd,pus,pcs,tf.data(),pcp,vrc.data(),vSlot.data(),ps4);
 
-                        if(T.dia!=0 && !mp)
+                        if(dcell)
+                        sdd_cell(K,Tn,c,rN + sdt_nb(Tn,c,pcs,woff.data()),wtab.data(),fr.data(),pcp,vA.data(),vB.data(),vtg[t].data());
+                        else if(T.dia!=0 && !mp)
                         {
                         sdk_moments(K,c,pN,fr.data(),pk,pd,vc.data());
                         for(int l=0; l<K.nrow; ++l)
@@ -756,10 +793,16 @@ namespace
                 Tc.wn = x.mode>=2 ? 0 : nq;
                 if(dmp)
                 vSlot[size_t(x.cell)] = pcp[x.cell*16]>0.0f ? x.slot : -1;
+                // 0126: the DIA of A 769 0, 1 of the scaled spectrum
+                if(dcell)
+                {
+                    std::vector<float> td(size_t(sdd_floats(K)),0.0f);
+                    sdd_cell(K,Tc,x.cell,wN + sdt_nb(Tc,x.cell,pcs,woff.data()),wtab.data(),fr.data(),pcp,vA.data(),vB.data(),td.data());
+                }
                 for(int m=0; m<K.ndir; ++m)
                 if(dmp || sdt_kw(Tc,m))
                 sdt_bins(Tc,x.cell,m,wN,dmp ? wN0 : wN,woff.data(),dmp ? woff0.data() : woff.data(),pk,pus,pcs,tf.data(),
-                         col.data(),pcp,vrc.data(),dum.data(),dum.data(),wtab.data(),pkept,dmp ? vSA.data() : dum.data(),
+                         col.data(),pcp,vrc.data(),dcell ? vA.data() : dum.data(),dcell ? vB.data() : dum.data(),wtab.data(),pkept,dmp ? vSA.data() : dum.data(),
                          dmp ? vSB.data() : dum.data());
                 if(dmp && vSlot[size_t(x.cell)]>=0)
                 {
@@ -959,6 +1002,7 @@ namespace
         std::vector<int> vcs, col;
         std::vector<std::vector<float>> W;
         bool mpcell = false;                        // stage 8: the DIA of A 769 2 per cell (sdm_*)
+        bool dcell = false;                         // 0126: the DIA of A 769 0, 1 per cell (sdd_*)
         std::vector<std::vector<float>> vtg;        // the threadgroup memory of a cell, per thread
         // 0101: ST4 (sds_wind): its constants and tables, the state per cell, the first frequency of the tail per slot,
         // the scratch per thread

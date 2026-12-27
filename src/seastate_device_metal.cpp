@@ -598,7 +598,7 @@ kernel void k_mpcell(constant sdk_par &P [[buffer(0)]], const device float *N [[
     const device float *Nc = (T.pool!=0 ? Np : N) + sdt_nb(T,c,cs,off);
     const int m = int(t)-int(t)/P.ndir*P.ndir, j = int(t)/P.ndir, l = j + sdm_nj(P);
     const sdm_col x = sdm_cols(P,m);
-    sdm_load(P,T,j,m,Nc,qt,fr,tg);
+    sdm_load(P,T,4,j,m,Nc,qt,fr,tg);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     sdm_own o = sdm_inter(P,x,j,m,cp[16*c+8],fr,tg);
     sdm_own u = sdm_inter(P,x,l,m,cp[16*c+8],fr,tg);
@@ -633,7 +633,7 @@ kernel void k_cmpcell(constant sdk_par &P [[buffer(0)]], constant sdt_par &T [[b
     const device float *Nc = Np + sdt_nb(T,c,cs,off);
     const int m = int(t)-int(t)/P.ndir*P.ndir, j = int(t)/P.ndir, l = j + sdm_nj(P);
     const sdm_col x = sdm_cols(P,m);
-    sdm_load(P,Tc,j,m,Nc,tab,fr,tg);
+    sdm_load(P,Tc,4,j,m,Nc,tab,fr,tg);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     sdm_own o = sdm_inter(P,x,j,m,cp[16*c+8],fr,tg);
     sdm_own u = sdm_inter(P,x,l,m,cp[16*c+8],fr,tg);
@@ -648,6 +648,71 @@ kernel void k_cmpcell(constant sdk_par &P [[buffer(0)]], constant sdt_par &T [[b
     sdm_pass2(P,Tc,x,c,l,m,fr,cs,col,kept,tg,u);
 }
 
+// 0126: the DIA of A 769 0, 1 of one cell per threadgroup (sdd_*), before k_tbins, which reads S and L; the threads as
+// k_mpcell
+kernel void k_dcell(constant sdk_par &P [[buffer(0)]], const device float *N [[buffer(1)]],
+                    const device float *fr [[buffer(2)]], device float *S [[buffer(6)]], device float *L [[buffer(7)]],
+                    const device int *cs [[buffer(16)]], const device float *cp [[buffer(19)]],
+                    const device float *Np [[buffer(24)]], const device int *off [[buffer(26)]],
+                    const device float *qt [[buffer(29)]],
+                    constant sdt_par &T [[buffer(30)]], threadgroup float *tg [[threadgroup(0)]],
+                    uint gc [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]])
+{
+    const int c = P.cell0 + int(gc);
+    if(c>=P.ncell)
+    return;
+
+    const device float *Nc = (T.pool!=0 ? Np : N) + sdt_nb(T,c,cs,off);
+    const int m = int(t)-int(t)/P.ndir*P.ndir, j = int(t)/P.ndir, l = j + sdm_nj(P);
+    const sdm_col x = sdm_cols(P,m);
+    sdd_sum a, b;
+    a.s = 0.0f; a.l = 0.0f; b.s = 0.0f; b.l = 0.0f;
+    sdm_load(P,T,3,j,m,Nc,qt,fr,tg);
+    for(int h=0; h<2; ++h)
+    {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        a = sdd_inter(P,x,h,j,m,cp[16*c+8],fr,tg,a);
+        b = sdd_inter(P,x,h,l,m,cp[16*c+8],fr,tg,b);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        a = sdd_gather(P,x,h,j,tg,a);
+        b = sdd_gather(P,x,h,l,tg,b);
+    }
+    sdd_out(P,c,j,m,fr,a,S,L);
+    sdd_out(P,c,l,m,fr,b,S,L);
+}
+
+// 0126: k_dcell of the cells the maximum energy scales within the sweeps, before k_cbins
+kernel void k_cdcell(constant sdk_par &P [[buffer(0)]], constant sdt_par &T [[buffer(1)]], constant sdc_grp &G [[buffer(2)]],
+                     const device float *Np [[buffer(4)]], const device int *off [[buffer(5)]], const device float *tab [[buffer(6)]],
+                     const device int *ce [[buffer(9)]], const device int *capS [[buffer(11)]],
+                     const device int *cs [[buffer(12)]], const device float *cp [[buffer(17)]],
+                     device float *S [[buffer(23)]], device float *L [[buffer(24)]], const device float *fr [[buffer(25)]],
+                     threadgroup float *tg [[threadgroup(0)]],
+                     uint i [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]])
+{
+    const int e = G.off + int(i), c = ce[5*e+1];
+    if(!sdc_do(ce,capS,e))
+    return;
+
+    const device float *Nc = Np + sdt_nb(T,c,cs,off);
+    const int m = int(t)-int(t)/P.ndir*P.ndir, j = int(t)/P.ndir, l = j + sdm_nj(P);
+    const sdm_col x = sdm_cols(P,m);
+    sdd_sum a, b;
+    a.s = 0.0f; a.l = 0.0f; b.s = 0.0f; b.l = 0.0f;
+    sdm_load(P,T,3,j,m,Nc,tab,fr,tg);
+    for(int h=0; h<2; ++h)
+    {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        a = sdd_inter(P,x,h,j,m,cp[16*c+8],fr,tg,a);
+        b = sdd_inter(P,x,h,l,m,cp[16*c+8],fr,tg,b);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        a = sdd_gather(P,x,h,j,tg,a);
+        b = sdd_gather(P,x,h,l,tg,b);
+    }
+    sdd_out(P,c,j,m,fr,a,S,L);
+    sdd_out(P,c,l,m,fr,b,S,L);
+}
+
 kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[buffer(6)]],
                    const device float *L [[buffer(7)]], const device int *slot [[buffer(12)]],
                    const device int *cs [[buffer(16)]], device float *kept [[buffer(22)]],
@@ -659,11 +724,11 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
 )MSL";
 
-    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_CMPCELL, PS_TRSUM, PS_RSUM, PS_HRS, PS_ASUM, PS_N};
+    enum {PS_MOMENTS, PS_SA, PS_GATHER, PS_MPC, PS_MPG, PS_MPR, PS_TROWS, PS_TCELL, PS_TBINS, PS_TADD, PS_SWEEP, PS_TGATHER, PS_SWEEPQ, PS_SNAP, PS_MPCELL, PS_QLOAD, PS_QSTORE, PS_CSCALE, PS_CROWS, PS_CCELL, PS_CBINS, PS_HROW, PS_HSLOT, PS_SWEEPF, PS_SWIND, PS_CSWIND, PS_CMPCELL, PS_TRSUM, PS_RSUM, PS_HRS, PS_ASUM, PS_DCELL, PS_CDCELL, PS_N};
     const char *ps_names[PS_N] = {"k_moments","k_sa","k_gather","k_mpc","k_mpg","k_mpr","k_trows","k_tcell","k_tbins","k_tadd",
                                   "k_sweep","k_tgather","k_sweepq","k_snap","k_mpcell","k_qload","k_qstore","k_cscale",
                                   "k_crows","k_ccell","k_cbins","k_hrow","k_hslot","k_sweepf","k_swind","k_cswind","k_cmpcell",
-                                  "k_trsum","k_rsum","k_hrs","k_asum"};
+                                  "k_trsum","k_rsum","k_hrs","k_asum","k_dcell","k_cdcell"};
 
     //  device, queue and kernels: once per process
     struct metal_ctx
@@ -948,6 +1013,14 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             pcs = (int*)contents(bcs);
             pn0 = (float*)contents(bn0);
             pcp = (float*)contents(bcp);
+            // 0126: the DIA of A 769 0, 1 in one threadgroup per cell (sdd_*)
+            dgbytes = ((size_t(sdk_kern::sdd_floats(K))*4 + 15)/16)*16;
+            const nsuint ddt = nsuint(sdk_kern::sdm_nj(K)*K.ndir);
+            dcell = T.dia!=0 && !mp && sdk_kern::sdd_fits(K)!=0
+                 && ddt<=msg<nsuint>(ctx.ps[PS_DCELL],SDK_SEL("maxTotalThreadsPerThreadgroup"))
+                 && ddt<=msg<nsuint>(ctx.ps[PS_CDCELL],SDK_SEL("maxTotalThreadsPerThreadgroup"))
+                 && dgbytes<=size_t(msg<nsuint>(ctx.device,SDK_SEL("maxThreadgroupMemoryLength")));
+            mpdia = mpcell || dcell;
             tset = true;
             return true;
         }
@@ -1573,6 +1646,15 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             }
             else
             {
+                // 0126: the DIA of A 769 0, 1 of the scaled cells, read by k_cbins
+                if(dcell)
+                {
+                    msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CDCELL]);
+                    msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&K,(nsuint)sizeof(K),(nsuint)0);
+                    bind(e,bA,23); bind(e,bB,24); bind(e,bfr,25);
+                    dispatch_dia(e,cnt);
+                    bind(e,bdum,25);
+                }
                 bind(e,bpN,0); bind(e,boff,10);
             }
             msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[PS_CBINS]);
@@ -1742,7 +1824,15 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             dispatch1(e,PS_TCELL,n);
             bind(e,bW,8);
 
-            if(T.dia!=0 && !mp)
+            if(dcell)
+            {
+                bind(e,btab ? btab : bdum,29);
+                kernel(e,PS_DCELL,Kn);
+                msg<void>(e,SDK_SEL("setBytes:length:atIndex:"),(const void*)&Tn,(nsuint)sizeof(Tn),(nsuint)30);
+                dispatch_dia(e,n);
+                bind(e,btab ? btab : bdum,30);
+            }
+            else if(T.dia!=0 && !mp)
             {
                 kernel(e,PS_MOMENTS,Kn);
                 dispatch1(e,PS_MOMENTS,n);
@@ -1804,6 +1894,14 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return msg<obj>(cb,SDK_SEL("retain"));
         }
 
+        //  0126: one threadgroup of the DIA (sdd_*) per cell (the pipeline state is set)
+        void dispatch_dia(obj e, int n)
+        {
+            msg<void>(e,SDK_SEL("setThreadgroupMemoryLength:atIndex:"),(nsuint)dgbytes,(nsuint)0);
+            const mtl_size grid = {(nsuint)n,1,1}, group = {nsuint(sdk_kern::sdm_nj(K)*K.ndir),1,1};
+            msg<void>(e,SDK_SEL("dispatchThreadgroups:threadsPerThreadgroup:"),grid,group);
+        }
+
         void kernel_t(obj e, int k, const sdk_kern::sdt_par &P)
         {
             msg<void>(e,SDK_SEL("setComputePipelineState:"),ctx.ps[k]);
@@ -1842,7 +1940,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         //  and without the DIA (the other source terms alone)
         bool pool_read() const
         {
-            return gather && sset && bpN && (mp ? mpcell : T.dia==0);
+            return gather && sset && bpN && (mp ? mpcell : (T.dia==0 || dcell));
         }
 
         //  an array not allocated (not read by the kernels bound to it): a buffer of 16 bytes in its place
@@ -1983,6 +2081,8 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
         bool mpcell = false;                // stage 8: the DIA of A 769 2 per cell (k_mpcell)
         bool wfull = false;                 // bW holds the scratch of the interactions
         size_t tgbytes = 0;
+        bool dcell = false;                 // 0126: the DIA of A 769 0, 1 per cell (k_dcell)
+        size_t dgbytes = 0;
         obj bdum = nullptr, bN = nullptr, bk = nullptr, bd = nullptr, bc = nullptr, bA = nullptr, bB = nullptr, bR = nullptr, bW = nullptr, bfr = nullptr;
         obj bSA = nullptr, bSB = nullptr, bNS = nullptr, bSl = nullptr;
         obj bcg = nullptr, bus = nullptr, bcs = nullptr, bn0 = nullptr, btf = nullptr, bcp = nullptr, brc = nullptr;

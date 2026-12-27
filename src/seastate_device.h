@@ -179,7 +179,7 @@ public:
     float *wind() {return pus;}
     int *cslot() {return pcs;}
     float *n0() {return pn0;}
-    // 0104: the DIA of A 769 2 per cell (sdm_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
+    // 0104, 0126: the DIA per cell (A 769 2 sdm_*, A 769 0, 1 sdd_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
     // cells they scale
     bool mp_cells() const {return mpdia;}
     // ... results: the kept terms (per slot of setup; allocated by the first fill that keeps them, 0107), per cell E_tot,

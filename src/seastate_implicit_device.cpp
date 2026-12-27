@@ -480,8 +480,8 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     // device)
     {
     const seastate_source_param &sk = src->param();
-    // 0104: with A 769 2 as well (k_mpcell); the DIA of A 769 0, 1 takes the spectra from the pool
-    dsw.keep = dsw.on && device_terms() && (sk.dia_mp ? dv.mp_cells() : !sk.dia);
+    // 0104, 0126: with the DIA where the device evaluates it per cell (k_mpcell, k_dcell)
+    dsw.keep = dsw.on && device_terms() && (!sk.dia || dv.mp_cells());
     dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
     // 0107: no kept terms where the terms are local (no DIA, no triads, no ST4): the sweeps of the device evaluate P
     // and D of their rows. Every cell is then solved by the device: with the maximum energy (A 737 1) not with the
@@ -660,9 +660,9 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     };
     const seastate_sweep_par P = makeP(q);
 
-    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA or
-    // (0104) that of A 769 2, not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
-    bool gcap = dsw.cap && device_terms() && (sp.dia_mp ? dv.mp_cells() : !sp.dia) && P.lim!=2;
+    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, the
+    // DIA per cell (0104, 0126), not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
+    bool gcap = dsw.cap && device_terms() && (!sp.dia || dv.mp_cells()) && P.lim!=2;
     for(int s : dsw.kq)
     if(dsw.fidx[size_t(s)]<0)
     gcap = false;
