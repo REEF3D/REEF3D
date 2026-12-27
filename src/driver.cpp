@@ -111,6 +111,28 @@ driver::driver(int& argc, char **argv)
     cout<<endl<<"REEF3D::SEASTATE" <<endl<<endl;
     }
 
+    // periodic sides (DIVEMesh C 21, C 22) of the models on the free surface: the fields of a water column cross them only
+    // between subdomains (gcslparax), not on one, and only with the exchange lists of DIVEMesh for them
+    if(p->A10==2 || p->A10==3 || p->A10==5 || p->A10==7)
+    {
+        const int per[2] = {p->periodic1,p->gknoy>1 ? p->periodic2 : 0};
+
+        for(int q=0;q<2;++q)
+        if(per[q]>0)
+        {
+            const bool edge = q==0 ? p->origin_i==0 : p->origin_j==0;
+            const int lists = pgc->globalisum(edge ? (q==0 ? p->gcslpara1_count : p->gcslpara3_count) : 0);
+
+            if(p->mpirank==0 && per[q]==1)
+            cout<<"!!! periodic sides in "<<(q==0 ? "x" : "y")<<" on one subdomain: a wall for the water level, waves are reflected. At least two"
+                <<" subdomains in this direction are needed (DIVEMesh M 10 2, M 20 3, M 30 "<<(q==0 ? "2 1 1" : "1 2 1")<<") !!!"<<endl<<endl;
+
+            if(p->mpirank==0 && per[q]>1 && lists==0)
+            cout<<"!!! periodic sides in "<<(q==0 ? "x" : "y")<<": no exchange lists for the water level in the grid files, a wall there: the grid is"
+                <<" from an older DIVEMesh !!!"<<endl<<endl;
+        }
+    }
+
     // PTF (A 10 4) was removed
     if(p->A10==4)
     {

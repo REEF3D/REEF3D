@@ -327,7 +327,13 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
     // Phase 14: the sweeps pipelined across the ranks (A 781 1) on a grid without refinement: the result of one rank,
     // so nonstationary one iteration per step as on one rank (unless A 707, FAS or surfbeat)
-    if(p->A781==1 && p->M10>1 && g1<1 && !second)
+    // a periodic side between ranks (DIVEMesh C 21, C 22): every rank would wait for its upwind neighbour, all around; the
+    // sweeps from the halo of the last exchange (A 781 0) carry the spectra across it
+    const bool ring = p->periodic1>1 || p->periodic2>1;
+    if(ring && p->A781==1 && p->mpirank==0 && !second)
+    cout<<"SEASTATE: periodic sides, the sweeps of the ranks from the halo of the last exchange (A 781 0)"<<endl;
+
+    if(p->A781==1 && !ring && p->M10>1 && g1<1 && !second)
     {
     kba = psolv->pipeline(p,pgc);
     if(kba && p->A700==1 && p->A707<=0 && p->A779<=0.0 && p->A758_n<=0 && p->A770!=1)
@@ -391,7 +397,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         // Phase 17: the composite sweep (A 797 1) pipelined across the ranks (A 781 1): the level-0 tiles of all ranks
         // form one dependency graph, and the boundary tiles also carry the faces of the covered cells and the ring cells
         // of the patches downstream, so that the sweep sees what it sees on one rank
-        if(p->A781==1 && p->M10>1 && p->A797==1 && !second && pamr->active())
+        if(p->A781==1 && !ring && p->M10>1 && p->A797==1 && !second && pamr->active())
         {
         kba = psolv->pipeline(p,pgc);
         if(kba)

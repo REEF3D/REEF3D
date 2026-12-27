@@ -108,6 +108,8 @@ public:
 private:
 
     void topology(lexer*, ghostcell*);
+    void periodic_stop(lexer*, ghostcell*);
+    bool no_periodic = false;     // a periodic grid: the solver is not set up
 
     //  Copies matrix2D into the fine level of core.  Returns the global
     //  maximum over active rows of the screening length in cells, l/dx
