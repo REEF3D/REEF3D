@@ -105,6 +105,23 @@ void human_coupling::cars_advance(lexer *p, fdm_nhf *d, ghostcell *pgc)
         for(size_t n=0; n<N; ++n) for(int c=0; c<3; ++c) {C[n]->body.Fp(c) = dtcf>0.0 ? f[6*n+c]/dtcf : 0.0; C[n]->body.Tp(c) = dtcf>0.0 ? f[6*n+3+c]/dtcf : 0.0;}
     }
 
+    // the drivers
+    for(size_t n=0; n<N; ++n)
+    if(C[n]->driver && C[n]->alive)
+    {
+        car_driver &D = *C[n]->driver;
+        D.cars.clear(); D.people.clear();
+        for(size_t o=0; o<N; ++o)
+        if(o!=n && C[o]->alive)
+        {
+            const car_body &k = C[o]->body;
+            const Eigen::Vector2d e = k.R.col(0).head<2>().normalized();
+            D.cars.push_back({k.com.head<2>()-k.cg(0)*e,e(0),e(1),0.5*k.L,0.5*k.B,k.v.head<2>()});
+        }
+        for(size_t o=0; o<P.size(); ++o) if(P[o]->alive) D.people.push_back(Eigen::Vector2d(es[NS*o*ne],es[NS*o*ne+1]));
+        D.decide(p->simtime);
+    }
+
     if(p->mpirank==0)
     {
         std::vector<car_body*> B;
@@ -294,6 +311,12 @@ void human_coupling::cars_events(lexer *p)
         else if(q->state==0 && V>0.15 && b.locked) {q->state = 1; write("slides");}
         else if(q->state==2 && load>0.25*W) {q->state = 1; write("aground");}
         else if(q->state==1 && q->tstill>1.0) {q->state = 0; write("stands");}
+        if(q->driver && q->driver->act()!=q->lastact)
+        {
+            q->lastact = q->driver->act();
+            static const char *what[] = {"waits","drives","stopped_by_the_water","engine_dead","arrives"};
+            write(what[q->lastact]);
+        }
         if(!q->over && b.R(2,2)<0.35) {q->over = true; write("overturns");}
         if(!q->full && b.in[car_body::CABIN]>1.0*b.L*b.B*0.25) {q->full = true; write("full_of_water");}
     }
@@ -372,7 +395,8 @@ void human_coupling::cars_pack(ghostcell *pgc, std::vector<double> &v)
     for(auto &c : C)
     {
         c->body.pack(v);
-        for(double x : {double(c->alive),double(c->state),double(c->over),double(c->full),c->tstill}) v.push_back(x);
+        for(double x : {double(c->alive),double(c->state),double(c->over),double(c->full),c->tstill,double(c->lastact)}) v.push_back(x);
+        if(c->driver) c->driver->pack(v);
     }
 }
 
@@ -384,6 +408,7 @@ void human_coupling::cars_unpack(const double *&b, bool first)
     for(auto &c : C)
     {
         c->body.unpack(b);
-        c->alive = *b++>0.5; c->state = int(std::lround(*b++)); c->over = *b++>0.5; c->full = *b++>0.5; c->tstill = *b++;
+        c->alive = *b++>0.5; c->state = int(std::lround(*b++)); c->over = *b++>0.5; c->full = *b++>0.5; c->tstill = *b++; c->lastact = int(std::lround(*b++));
+        if(c->driver) c->driver->unpack(b);
     }
 }

@@ -43,6 +43,7 @@ Architect: Hans Bihs
 //               task evacuate | stand | free | walk <deg>
 //   car <name> x y heading [options]           a car at x, y (its middle), standing with the wheels locked
 //   parking <name> n x1 y1 x2 y2 [options]     n cars in a row from x1, y1 to x2, y2, one behind the other, of all sorts
+//      a car that drives: drive x y  speed <m/s, 8>  dare <the depth the driver goes into, 0.25 m>  stall <the depth that ends the engine, 0.45 m>  start <s>
 //      options: small | sedan | suv | van  length <m>  width <m>  height <m>  mass <kg>  clearance <m>  friction <tyres, 0.5>
 //               leak <m2> (0.008, the gaps where the water comes in)  sealed (one tight box, as a model car)  drag <cd> (1.3, only without the reaction)
 //   refuge x y r                               a place to reach
@@ -208,6 +209,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
             if(!(ss>>name)) bad();
             if(key=="car") {if(!(ss>>b[0]>>b[1]>>b[2])) bad();}
             else if(!(ss>>n>>b[0]>>b[1]>>b[2]>>b[3])) bad();
+            bool drive = false; double w0[6] = {0.0,0.0,8.0,0.25,0.45,0.0};
             int type = -1; double q[9] = {0.0,0.0,0.0,0.0,0.0,0.5,0.008,1.3,0.0}; bool sealed = false;
             std::string k;
             while(ss>>k)
@@ -216,6 +218,8 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
                 for(int i=0; i<car_body::NTYPE; ++i) if(k==car_body::name(i)) {type = i; t = true;}
                 if(t) continue;
                 if(k=="sealed") {sealed = true; continue;}
+                if(k=="drive" && key=="car") {if(!(ss>>w0[0]>>w0[1])) bad(); drive = true; continue;}
+                if(k=="speed" || k=="dare" || k=="stall" || k=="start") {if(!(ss>>w0[k=="speed" ? 2 : (k=="dare" ? 3 : (k=="stall" ? 4 : 5))])) bad(); continue;}
                 static const char *w[] = {"length","width","height","mass","clearance","friction","leak","drag"};
                 int i = 0;
                 while(i<8 && k!=w[i]) ++i;
@@ -232,6 +236,12 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
                 static const int mix[7] = {0,1,0,2,1,0,3};
                 c->body.setup(type>=0 ? type : (key=="car" ? int(car_body::SEDAN) : mix[(C.size())%7]),q[0],q[1],q[2],q[3],q[4],sealed,rho,grav);
                 c->body.mu = q[5]; c->body.leak = q[6]; c->body.cd = q[7];
+                if(drive)
+                {
+                    c->driver = std::make_unique<car_driver>();
+                    c->driver->goal = car_driver::vec2(w0[0],w0[1]);
+                    c->driver->speed = w0[2]; c->driver->dare = w0[3]; c->driver->stall = w0[4]; c->driver->start = w0[5];
+                }
                 C.push_back(std::move(c));
             }
         }
@@ -321,7 +331,11 @@ void human_coupling::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     const bool again = !restored.empty();
-    for(auto &c : C) c->body.place(c->x,c->y,c->heading,map);
+    for(auto &c : C)
+    {
+        c->body.place(c->x,c->y,c->heading,map);
+        if(c->driver) c->driver->setup(&c->body,&map);
+    }
     ckpt_apply(p);
 
     if(p->mpirank==0)

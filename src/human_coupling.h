@@ -55,6 +55,7 @@ Architect: Hans Bihs
 #include"human_skin.h"
 #include"car_body.h"
 #include"car_skin.h"
+#include"car_driver.h"
 #include<vector>
 #include<string>
 #include<memory>
@@ -102,6 +103,8 @@ private:
         std::string name;
         double x, y, heading;
         car_body body;
+        std::unique_ptr<car_driver> driver;         // who drives it (parked: nobody)
+        int lastact = car_driver::WAITING;
         bool alive = true;
         int state = 0;                              // 0 stands, 1 moves, 2 floats
         bool over = false, full = false;
