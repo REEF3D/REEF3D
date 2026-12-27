@@ -1095,6 +1095,31 @@ void reefamr::build_plans(ghostcell *pgc)
                         }
                     }
 
+                    // par.ring, level 0: the rank of the covered cell, where it is not that of the outside cell.  The positivity
+                    // limiter (SFLOW) takes the factor of the covered cell from all its faces: with the coarse flux of this
+                    // one on its rank the factor, and with it the outside cell, changed with the partition
+                    if(par.ring && l-1==0 && nblk==0 && !covered(l,2*Ic,ychild(Jc)))
+                    {
+                        const int oc = holder(0,Ii,Ji);
+                        if(oc==me && o!=me)
+                        {
+                            reefamr_match mt;
+                            mt.dir = side<2 ? 0 : 1;
+                            mt.fi = Ic-O0i - (side==1 ? 1 : 0);
+                            mt.fj = Jc-O0j - (side==3 ? 1 : 0);
+                            mt.child = id;
+                            mt.side = side;
+                            mt.r = rk*k;
+                            for(int v=0;v<reefamr_match::NVAL;++v) mt.val[v]=0.0;
+                            xmatch[0].push_back(mt);
+                        }
+                        else if(oc>=0 && oc!=me && oc!=o)
+                        {
+                            xreq[oc].push_back(side); xreq[oc].push_back(Ic); xreq[oc].push_back(Jc); xreq[oc].push_back(-1);
+                            xitems[oc].push_back(id); xitems[oc].push_back(side); xitems[oc].push_back(rk*k);
+                        }
+                    }
+
                     if(o==me)
                     {
                         if(covered(l,2*Ic,ychild(Jc)))
@@ -1228,12 +1253,13 @@ void reefamr::build_plans(ghostcell *pgc)
                 {
                     const int side=xsrv[r][k], Ic=xsrv[r][k+1], Jc=xsrv[r][k+2], g=xsrv[r][k+3];
                     int tgt=-1, idx=-1;
-                    if(g>=0 && g<(int)P.size())
+                    if(g>=-1 && g<(int)P.size())
                     {
+                        // (-1: level 0)
                         reefamr_match mt;
                         mt.dir = side<2 ? 0 : 1;
-                        mt.fi = Ic-(P[g]->I0-EXT) - (side==1 ? 1 : 0);
-                        mt.fj = Jc-(P[g]->J0-EY) - (side==3 ? 1 : 0);
+                        mt.fi = Ic-(g<0 ? O0i : P[g]->I0-EXT) - (side==1 ? 1 : 0);
+                        mt.fj = Jc-(g<0 ? O0j : P[g]->J0-EY) - (side==3 ? 1 : 0);
                         mt.child = -1;
                         mt.side = side;
                         mt.r = 0;
