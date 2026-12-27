@@ -1,0 +1,15 @@
+{
+ "base": "sflow_1d_si_steady_jump",
+ "time": 100.0,
+ "description": "sflow_1d_si_steady_jump until it stands (100 s): the jump at x = 8.85 m (two cells of 5 cm), exact 9.00 m.",
+ "tags": [
+  "1d",
+  "sflow",
+  "semi_implicit",
+  "validation"
+ ],
+ "covers": [
+  "position of a hydraulic jump (A 231 -1)"
+ ],
+ "architect": "Hans Bihs"
+}

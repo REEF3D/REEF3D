@@ -1,0 +1,21 @@
+{
+ "base": "sflow_1d_si_steady_jump",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_1d_si_steady_jump",
+ "same_as_rtol": 1e-07,
+ "same_as_atol": 1e-09,
+ "description": "sflow_1d_si_steady_jump on the reference device in double precision (N 60 3) against the CPU run.",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): mass flux dissipation (A 231)"
+ ],
+ "architect": "Hans Bihs"
+}

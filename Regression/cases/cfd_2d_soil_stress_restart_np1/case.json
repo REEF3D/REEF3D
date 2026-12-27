@@ -1,0 +1,33 @@
+{
+ "base": "cfd_2d_soil_stress_ckpt",
+ "np": 1,
+ "steps": 300,
+ "same_as": "cfd_2d_soil_stress_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_soil_stress_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_Soil"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "200",
+  "M 10": "1"
+ },
+ "control_set": {
+  "M 10": "1"
+ },
+ "tags": [
+  "2d",
+  "cfd",
+  "soil",
+  "checkpoint"
+ ],
+ "architect": "Hans Bihs",
+ "description": "the restart of cfd_2d_soil_stress_ckpt (2 ranks) on 1 rank at step 200: the soil state of the checkpoint on another decomposition; regression.py ranks: the soil probes bitwise the uninterrupted run on 2 ranks (needs Soil Stress patch 0005)",
+ "covers": [
+  "soil_stress::ckpt_read on another decomposition"
+ ]
+}

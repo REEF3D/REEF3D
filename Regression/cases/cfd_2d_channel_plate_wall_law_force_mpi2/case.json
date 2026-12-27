@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_channel_plate_wall_law_force",
+ "np": 2,
+ "ctrl_add": [
+  "M 10 2"
+ ],
+ "control_add": [
+  "M 10 2"
+ ],
+ "same_as": "cfd_2d_channel_plate_wall_law_force",
+ "same_as_rtol": 0.001,
+ "description": "As cfd_2d_channel_plate_wall_law_force on two ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "solid",
+  "turbulence",
+  "force",
+  "mpi"
+ ],
+ "covers": [
+  "force::wall_law_sum across the ranks"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_sediment_flume_soil",
+ "np": 1,
+ "steps": 400,
+ "ctrl_add": [
+  "S 226 0.005"
+ ],
+ "description": "cfd_2d_sediment_flume_soil with the low-pass filter of the bed pressure (S 226 0.005 s): the transients of one or two steps of the CFD pressure where the bed moves through a cell (up to +-4 kPa in Soil Stress validation 09) do not reach the soil; a cell that becomes a fluid cell starts unfiltered (needs Soil Stress patch 0005)",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "soil"
+ ],
+ "covers": [
+  "soil_stress::bed_pressure S 226"
+ ],
+ "architect": "Hans Bihs"
+}

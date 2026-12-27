@@ -1,0 +1,23 @@
+{
+ "description": "cars in a current of 2 m/s, 0.5 m deep, with the hydrostatic semi-implicit step (A 510 12): no stages with a forcing, the water pushes the cars with a drag coefficient (one-way); no persons.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 150,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "si",
+  "human",
+  "cars",
+  "mpi"
+ ],
+ "covers": [
+  "car_body: drag law",
+  "human_coupling: cars without persons, one-way"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

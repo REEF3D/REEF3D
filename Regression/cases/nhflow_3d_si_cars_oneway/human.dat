@@ -1,0 +1,5 @@
+# no reaction on the water (A 510 12): the current pushes the cars with a drag coefficient
+car a 5.0 2.5 90 small
+car b 5.0 5.5 0 suv sealed friction 0.6 drag 1.5
+print 0
+log 0.02

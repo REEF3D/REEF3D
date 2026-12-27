@@ -1,0 +1,25 @@
+{
+ "base": "seastate_sflow_vortex_si_remote_closed",
+ "ctrl_set": {
+  "A 751": "2"
+ },
+ "remote": {
+  "case": "seastate_remote_waves_vortex_vf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_vortex_si_remote_closed with the vortex force (A 751 2): the part of the force with the current, chi x M - u div(M), from the current of every stage (seastate_sflow::vortex); M from the remote waves.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex"
+ ],
+ "covers": [
+  "seastate_sflow::vortex",
+  "remote waves: Urw, Mx, My"
+ ],
+ "architect": "Hans Bihs"
+}

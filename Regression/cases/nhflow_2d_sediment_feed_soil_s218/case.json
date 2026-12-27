@@ -12,7 +12,7 @@
   "S 218 2"
  ],
  "steps": 300,
- "description": "nhflow_2d_sediment_feed with the NHFLOW soil layer (S 225 0.2 10: 0.2 m below the bed in 10 cells, following the moving bed) and the critical Shields number from the seepage at the bed in both directions (S 218 2) (needs Soil Stress patch 0004)",
+ "description": "nhflow_2d_sediment_feed with the NHFLOW soil layer (S 225 0.2 10: 0.2 m below the bed in 10 cells, following the moving bed) and the critical Shields number from the seepage at the bed in both directions (S 218 2) (needs Soil Stress patch 0004; reference with 0005)",
  "tags": [
   "2d",
   "nhflow",

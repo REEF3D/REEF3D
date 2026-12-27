@@ -165,7 +165,7 @@
   0.3323115329328436,
   0.3324705423142007
  ],
- "blessed_from": "/home/claude/reef3d_reg/REEF3D_a531_10",
- "date": "2026-12-22",
- "note": "A 531 default 10 (3 before): the Froude limiter"
+ "blessed_from": "/home/claude/n/bin/d6",
+ "date": "2026-12-27",
+ "note": "SFLOW SI Fast Flow 0001: A 231 -1, A 232 0.005"
 }

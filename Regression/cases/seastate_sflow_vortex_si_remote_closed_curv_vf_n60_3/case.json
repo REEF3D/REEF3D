@@ -1,0 +1,28 @@
+{
+ "base": "seastate_sflow_vortex_si_remote_closed_curv_vf",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "seastate_sflow_vortex_si_remote_closed_curv_vf",
+ "same_as_rtol": 0.0001,
+ "remote": {
+  "case": "seastate_remote_waves_vortex_vf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_vortex_si_remote_closed_curv_vf with SFLOW on the reference device in double (N 60 3): sfx_wvj, the bed friction with the waves.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the vortex force with the current of the stage"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,18 @@
+{
+ "base": "seastate_sflow_periodic_mpi2",
+ "ctrl_add": [
+  "A 748 0"
+ ],
+ "description": "seastate_sflow_periodic_mpi2 without the roller of the breaking waves (A 748 0): the breaking force acts where the waves break.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "A 748 0 with SFLOW"
+ ],
+ "architect": "Hans Bihs"
+}

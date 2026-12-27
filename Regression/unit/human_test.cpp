@@ -4,13 +4,14 @@
 //         ../../src/human_body.cpp ../../src/human_motor.cpp ../../src/human_run.cpp \
 //         ../../src/human_map.cpp ../../src/human_brain.cpp ../../src/human_skin.cpp \
 //         ../../src/human_gait.cpp -o human_test
+// (the cars: car_test.cpp)
 // Run:    ./human_test
 // Checks: body mass, volume and height; free flight keeps the momentum and the angular momentum; afloat without muscles the
 // body hangs upright with ~98 % of its volume in the water; standing; walking at the wanted speed; wading; a push while
 // standing and while walking; a child; getting up from the front and from the back; swimming with the head up from an
 // upright start; the critical velocity of standing against the flume tests of Karvonen et al. (2000) and Jonkman &
 // Penning-Rowsell (2008); the state from a checkpoint continues bitwise; walls and steps of the map; the way of the brain
-// around a wall, and out of the way of the water; the walk of a man, a woman and a child against the joint angles, the cadence
+// around a wall, out of the way of the water, between cars and out of their way, a car that pushes; the walk of a man, a woman and a child against the joint angles, the cadence
 // and the stance time measured by Schwartz et al. (2008); turning and stopping on the way; bracing with one foot ahead; turning about; running
 // against measured runners, on slopes, round a corner, in shallow water, and stopping; a kerb up and down; groups that run from a flood; running from a bore; the
 // volunteer of Van der Meer et al. (2022) in overtopping waves; the skins: closed, with the volume of the body.
@@ -575,6 +576,51 @@ int main()
             ymax = std::max(ymax,s.b.com(1));
         }
         check(B.act()==human_brain::ARRIVED && s.m.falls()==0 && ymax>15.9,"to a refuge around a wall and over a kerb in " + num(n*s.h,"%.1f") + " s, " + std::to_string(s.m.falls()) + " falls");
+
+        // cars: a row of them across the way with one gap of 0.9 m; one that comes along it; one that pushes
+        {
+            human_map f; f.size(80,48); f.dx = f.dy = 0.25;
+            sim c(1.75,75.0,false,0.0,&f);
+            c.b.pos += vec(3.0,3.0,0.0); c.b.kinematics(); c.m.place(0.0);
+            human_brain D; D.refuges = {{17.0,3.0,1.0}}; D.warned = 0.0; D.react = 0.0; D.setup(&c.b,&c.m,&f);
+            auto box = [](double x, double y, double head, double v) {human_brain::box k; k.x = vec2(x,y); k.c = std::cos(head); k.s = std::sin(head); k.a = 2.3; k.b = 0.9; k.v = v*vec2(k.c,k.s); return k;};
+            const double h2 = 0.5*3.14159265358979;
+            D.cars = {box(9.0,1.9,h2,0.0),box(9.0,7.4,h2,0.0)};
+            double in = 1.0; int k = 0;
+            for(; k<40000 && D.act()!=human_brain::ARRIVED; ++k)
+            {
+                for(auto &q : c.b.cp) f.contact(q.xw,q.g);
+                D.decide(k*c.h,c.h,c.m);
+                c.step();
+                for(const auto &q : D.cars) in = std::min(in,q.dist(c.b.com.head<2>()));
+            }
+            check(D.act()==human_brain::ARRIVED && c.m.falls()==0 && in>0.08,"through the gap of 0.9 m between two cars in " + num(k*c.h,"%.1f") + " s, " + num(in,"%.2f") + " m from their sides");
+
+            sim e(1.75,75.0,false,0.0,&f);
+            e.b.pos += vec(12.0,6.0,0.0); e.b.kinematics(); e.m.place(0.0);
+            human_brain G; G.task = human_brain::STAND; G.setup(&e.b,&e.m,&f);
+            in = 9.0;
+            for(int m=0; m<6000; ++m)
+            {
+                G.cars = {box(1.0+2.0*m*e.h,6.3,0.0,2.0)};
+                for(auto &q : e.b.cp) f.contact(q.xw,q.g);
+                G.decide(m*e.h,e.h,e.m);
+                e.step();
+                in = std::min(in,G.cars[0].dist(e.b.com.head<2>()));
+            }
+            check(in>0.1 && e.m.falls()==0,"steps out of the way of a car at 2 m/s: it passes " + num(in,"%.2f") + " m beside");
+
+            sim o(1.75,75.0,false);
+            vec J = vec::Zero();
+            for(int m=0; m<3000; ++m)
+            {
+                const double x = -0.40+0.8*m*o.h;
+                for(auto &q : o.b.cp) if(q.xw(2)<1.0) {q.g.car = 0; q.g.dw = q.xw(0)-x; q.g.nw = vec::UnitX(); q.g.pw = q.xw; q.g.vc = vec(0.8,0.0,0.0);} else {q.g.car = -1; q.g.dw = 1.0e20;}
+                o.step();
+                for(auto &q : o.b.cp) if(q.g.car==0) J += q.Fc*o.h;
+            }
+            check(o.b.com(0)>1.5 && J(0)>40.0,"a car at 0.8 m/s pushes a person along: " + num(o.b.com(0),"%.2f") + " m in 3 s, the push " + num(J(0),"%.0f") + " Ns");
+        }
 
         // the direct way through deep fast water, a longer one dry: once it is seen, the person goes around
         human_map w; w.size(60,40); w.dx = w.dy = 0.5;
