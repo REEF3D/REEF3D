@@ -288,7 +288,7 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
         taumax(i,j) = sqrt(pow(taum(i,j) + tauw(i,j)*fabs(cphi),2.0) + pow(tauw(i,j)*sphi,2.0));
         }
     
-    const double tau = (p->S115==2 || p->S11>=6) ? taumax(i,j) : taum(i,j);
+    const double tau = bedstress(p,i,j);
     
     s->tau_eff(i,j) = tau;
     s->tau_i(i,j) = tau;
@@ -297,6 +297,35 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
     }
     
     pgc->gcsl_start4(p,s->tau_eff,1);
+}
+
+double sediment_waves::bedstress(lexer *p, int ii, int jj)
+{
+    return (p->S115==2 || p->S11>=6) ? taumax(ii,jj) : taum(ii,jj);
+}
+
+double sediment_waves::stirring(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    const double tau = bedstress(p,ii,jj);
+    const double f = tau>1.0e-12 ? s->tau_i(ii,jj)/tau : 1.0;
+
+    // bedforms (S 28 2): the efficient wave stress as in Delft3D (van Rijn 1993; Lesser et al. 2004),
+    //     mu_w tau_w,  tau_w = 1/4 rho fw Uw^2,  mu_w = max(0.063, (1.5 - Hs/h)^2/8),
+    // fw with the total roughness ks_bed. Over ripples it is close to the maximum skin friction tau_max (22 flume tests of
+    // van Rijn et al. 1993), in the surf zone a fraction of it: tau_max put several times the sand into the water
+    if(s->skin(ii,jj)<1.0 && Uw(ii,jj)>0.0 && Tw(ii,jj)>0.0)
+    {
+    const double h  = MAX(s->waterlevel(ii,jj),1.0e-6);
+    const double A  = Uw(ii,jj)*Tw(ii,jj)/(2.0*3.14159265358979323846);
+    const double z0 = MAX(s->ks_bed(ii,jj),1.0e-6)/30.0;
+    const double fb = MIN(1.39*pow(MAX(A/z0,1.0e-6),-0.52),0.3);
+    const double hr = MAX(1.5 - Hs(ii,jj)/h,0.0);
+    const double mu = MAX(0.125*hr*hr,0.063);
+
+    return f*(taum(ii,jj) + 0.25*p->W1*mu*fb*Uw(ii,jj)*Uw(ii,jj));
+    }
+
+    return f*taumax(ii,jj);
 }
 
 void sediment_waves::eulerian(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
@@ -376,7 +405,13 @@ void sediment_waves::eulerian_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
 
 void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
-    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b
+    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b. The profile of the flow has the total
+    // roughness of the bed: ks_bed with the skin friction partition (S 28 2), else ks_eff. With the grain roughness
+    // of S 28 2 the current was too small (flume of van Rijn et al. 1993: 0.28 instead of 0.45 m/s)
+    pgc->gcsl_start4(p,s->ks_bed,1);
+    pgc->gcsl_start4(p,s->skin,1);
+
+    auto kst = [&](int a, int b) { return s->skin(a,b)<1.0 ? s->ks_bed(a,b) : s->ks_eff(a,b); };
     int i,j,k=0;
     
     auto fac = [&](double h, double ks)
@@ -393,7 +428,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hx = 0.5*(s->waterlevel(i,j) + s->waterlevel(i+1,j));
     
     if(hx>=p->S128)
-    s->P(i,j) *= fac(hx,0.5*(s->ks_eff(i,j) + s->ks_eff(i+1,j)));
+    s->P(i,j) *= fac(hx,0.5*(kst(i,j) + kst(i+1,j)));
     }
     
     SLICELOOP2
@@ -401,7 +436,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hy = 0.5*(s->waterlevel(i,j) + s->waterlevel(i,j+1));
     
     if(hy>=p->S128)
-    s->Q(i,j) *= fac(hy,0.5*(s->ks_eff(i,j) + s->ks_eff(i,j+1)));
+    s->Q(i,j) *= fac(hy,0.5*(kst(i,j) + kst(i,j+1)));
     }
     
     pgc->gcsl_start1(p,s->P,10);

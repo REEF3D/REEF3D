@@ -89,6 +89,10 @@ private:
     void stage_move(lexer*, fdm*, int);
     void slide(lexer*, fdm*, pic_data&, double, double, double);
     void push_out(lexer*, fdm*, pic_data&);
+    // porous layers (B 200 1; pic_f_move.cpp): the share of the volume that the water has at a position
+    double pore(lexer*, fdm*, double, double, double) const;
+    double facedarcy(lexer*, fdm*, int, int, int, int) const;
+    bool porous = false;
 
     // interpolation, also in the ghost cells (pic_f_ipol.cpp)
     double ipol(lexer*, field&, int, double, double, double) const;
@@ -125,6 +129,9 @@ private:
     void wall_velocity(lexer*, fdm*, ghostcell*);
     void wall_ghost(lexer*);
     void column_momentum(lexer*, fdm*, ghostcell*);
+    static double column_weight(lexer*, fdm*, int, int, int, int, int);
+    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double);
+    static const int NCOL = 5;
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
     void ext_known(lexer*, fdm*, field&, field&, int, bool, bool);   // the parts of extend
@@ -136,6 +143,7 @@ private:
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
+    void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
@@ -143,7 +151,7 @@ private:
     void p2g(lexer*, fdm*, int, const std::vector<double>&);         // the parts of step_begin
     void excess_begin(lexer*, fdm*, int);
     void swap_xn();
-    void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,bool)>&);
+    void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,double,bool)>&);
 
     // the redistribution of the particles (pic_f_redistribute.cpp; F 78, F 79)
     void redistribute(lexer*, fdm*, ghostcell*);
@@ -174,6 +182,16 @@ private:
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)
     void inflow_seed(lexer*, fdm*, ghostcell*);
+
+    // the waves at the boundary (pic_f_waves.cpp; B 98 3, 4 at x-min, B 99 3, 4, 5 at x-max)
+    void waves_ini(lexer*);
+    void wave_rows(lexer*, fdm*, ghostcell*);
+    long long wave_rows_side(lexer*, fdm*, int);
+    bool openend(lexer*, int, int) const;
+    bool beyond_waves(double x) const { return (wavein && x<xglo_s) || (outflowsrc && x>=xglo_e); }
+    bool wavein = false;                                // the ghost cells of x-min have particles for the waves (with inflowsrc)
+    bool outflowsrc = false;                            // those of x-max
+    std::vector<char> awaend;                           // per boundary cell (y, z) at x-max: active absorption
 
     // output (pic_f_print.cpp)
     void print(lexer*, ghostcell*);
@@ -224,6 +242,7 @@ private:
     std::vector<double> ext0;             // and the values before it
     std::vector<double> conv[3];          // the change of the velocities of the faces by the particles, dt C (stage_convection)
     std::vector<double> fmass[3];         // F 81 1: the water of the particles around the faces (step_begin)
+    std::vector<double> clip[3];          // F 81 1: the momentum the limit of APIC took from the faces in the air (p2g)
     std::vector<char> layer[3];           // the layer of the last extension at each face, 0: in the water
     poisson *ppois;
     solver *psolv;

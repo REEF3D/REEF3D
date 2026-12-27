@@ -1,0 +1,11 @@
+# stones of about 40 mm (five cells) on the floor of a flume in a current of 0.2 m/s, resolved in the flow (E 11 2): a cable of CORAL lies
+# over them, a clump weight falls on the last one (coral.txt)
+material 1 2650 0.6 0.1
+wall_material 0.6 0.1
+shape 1 sphere 0.02
+shape 2 box 0.04 0.06 0.03
+wall 0 0 1  0 0 0
+particle 1 1  0.10 0.08 0.0200
+particle 2 1  0.16 0.08 0.0150
+fixed 1 1  0.22 0.08 0.0200
+particle 2 1  0.20 0.028 0.0150

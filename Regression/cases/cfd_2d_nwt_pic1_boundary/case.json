@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 250,
+ "description": "Waves with the PIC single phase (F 81 1) and the one-step scheme (N 40 5), generated and absorbed at the boundary (B 98 3, B 99 3) without relaxation zones, tank of 5 m, water 0.5 m, H 0.05 m, T 2 s, dx 50 mm: the rows of particles behind the boundary bring the water in and take it out (validation 20).",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_waves.cpp: wave_rows at x-min and x-max",
+  "momentum_rk::step_ssp: the time step of the velocities with PIC and N 40 5",
+  "pic_f::start: the surface after the volume correction"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -111,6 +111,7 @@ public:
         std::string id;
         node_type type = JUNCTION;
         double x = 0.0, y = 0.0;
+        bool placed = true;                     // false: without coordinates, in no cell of the grid
         double z = 0.0;                         // invert [m]
         double ground = 1.0e10;                 // level at which it spills [m]
         double A = 1.167;                       // plan area of the shaft, SURFACE: of its cells [m2]
@@ -150,6 +151,7 @@ public:
         double za = 0.0, zb = 0.0;              // invert at the ends [m], weir and orifice: za the crest
         double ka = 0.0, kb = 0.0, kavg = 0.0;  // losses K u^2/2g at the entrance, the exit and along the pipe
         bool gate = false;                      // no flow from b to a
+        bool distant = false;                   // PIPE: far from what is looked at, segments of up to 50 m
         double cd = 0.0, width = 0.0;           // weir: Q = cd width h^1.5 (SI), orifice: discharge coefficient
                                                 // OPENING (a gully or a manhole between a SURFACE node a and a junction b), za its
                                                 // rim: cd of the orifice, width the length of the rim [m]

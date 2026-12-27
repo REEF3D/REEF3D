@@ -1,7 +1,7 @@
 // REEF3D::CORAL unit test of the aerodynamics (coral/aero): airfoil polars (AeroDyn's airfoil file with two tables
 // and the unsteady parameters, plain tables, interpolation in alpha and log(Re), wrap-around of a -180 .. 180 table);
 // blade element momentum (Ning's method): the momentum balance of thrust and torque at the converged element, Buhl's
-// high-induction thrust, 2000 random elements converged with a zero residual and the inflow angle relation, a = 1 at the tip, the state at phi = eps where the windmill root passes phi = 0 (continuous), the skew correction (times F, and without); the Glauert
+// high-induction thrust, 2000 random elements converged with a zero residual and the inflow angle relation, a = 1 at the tip, the state at phi = eps where the windmill root passes phi = 0 (continuous, with the skew correction too), the skew correction (times F, and without); the Glauert
 // optimum rotor (BEM's induction = the optimum, Cp = Glauert's Cp_max at the tip speed ratio); rotor thrust, torque,
 // power; AeroDyn's blade file.
 // Architect: Hans Bihs
@@ -168,6 +168,25 @@ static void test_element()
             fprev = b.fn;
         }
         check(n4 > 0 && jump < 0.02*scale, fmt("high induction near the tip, Vx falling to 0: the state at phi = eps reached (%.0f of 401), the normal load continuous (largest step %.2f %%)", n4, 100*jump/scale));
+        // in a skewed wake, the drag left out of the induction (the root then passes phi = 0 at Vx/Vy about 0.06): the
+        // correction goes on past a = 1 (without it the angle of attack jumps by F skew Vx/Vy there)
+        w.r = 0.7*w.R;
+        bem_options nd;
+        nd.drag_in_induction = false;
+        for(double skew : {-0.1, 0.1})
+        {
+            double step = 0.0, vc = 0.0, top = 0.0;
+            for(int i=0; i<=4000; ++i)
+            {
+                const double vx = 8.0*(1.0 - 0.9975*i/4000.0);
+                const bem_result b = bem_solve(w, vx, 80.0, rho, nd, skew);
+                if(i > 0) step = std::max(step, std::fabs(b.fn - fprev));
+                if(vc==0.0 && b.region==4) vc = vx;
+                top = std::max(top, std::fabs(b.fn));
+                fprev = b.fn;
+            }
+            check(vc > 0.04*80.0 && step < 0.005*top, fmt("the same in a skewed wake (%.1f), past a = 1 at Vx %.2f m/s: continuous (largest step %.2f %%)", skew, vc, 100*step/top));
+        }
     }
     const bem_result sk = bem_solve(e, Vx, Vy, rho, bem_options(), 0.2);
     check(std::fabs(sk.a - (1.0 + 0.2*r.F)*r.a) < 1e-12 && std::fabs(std::tan(sk.phi) - Vx*(1 - sk.a)/(Vy*(1 + sk.ap))) < 1e-12,

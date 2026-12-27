@@ -52,6 +52,7 @@ Architect: Hans Bihs
 #include"coral/post/coral_extremes.h"
 #include"coral/post/coral_fatigue.h"
 #include"coral/post/coral_results.h"
+#include"coral/rock/coral_rock_bed.h"
 #include<algorithm>
 #include<chrono>
 #include<sys/stat.h>
@@ -203,6 +204,9 @@ int main(int argc, char **argv)
         // threads: one for every net system with its own work, at most 8 of the cores
         int own = 0;
         for(const auto &l : c.m.load_list) own += l->threading() == 2 ? 1 : 0;
+        // a bed of rocks has work for many
+        for(const auto &l : c.m.load_list)
+            if(const auto *r = dynamic_cast<const rock_bed*>(l.get()); r && r->moving() > 200) own = 8;
         set_threads(r.threads > 0 ? r.threads : std::min({own, 8, (int)std::thread::hardware_concurrency()}));
         if(threads() > 1) std::printf("threads: %d\n", threads());
         const auto w0 = std::chrono::steady_clock::now();

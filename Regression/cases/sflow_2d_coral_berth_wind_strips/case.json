@@ -1,0 +1,9 @@
+{
+ "base": "sflow_2d_coral_berth_wind",
+ "np": 1,
+ "description": "sflow_2d_coral_berth_wind with the wind on the ship in strips: the front of the squall travels over her, container stacks on the quay shelter her but for a gap.",
+ "tags": ["quick", "2d", "sflow", "ship", "coral", "wind"],
+ "covers": ["coral::hull_wind strips, front, shelter"],
+ "files": ["coral.txt", "strips.txt"],
+ "architect": "Hans Bihs"
+}

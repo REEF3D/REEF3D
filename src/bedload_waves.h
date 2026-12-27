@@ -53,7 +53,8 @@ S 11 7  van Rijn (2007a) bed load over the wave cycle (quasi-steady, 36 phases),
           u*(t) = sqrt(fc/8) U + sqrt(fw/2) u_w(t) (ex,ey)
           fc = 0.24 log10(12 h/ks)^-2, fw = exp(-6 + 5.2 (A/ks)^-0.19) <= 0.3,
           ks = S 21 d (grain roughness), A = Uw Tw/(2 pi)
-          q(t) = 0.5 d D*^-0.3 |u*| ((rho |u*|^2 - tau_cr)/tau_cr)^1.5  along u*(t)
+          q(t) = 0.5 d D*^-0.3 |u*| (rho |u*|^2 - tau_cr)/tau_cr  along u*(t)
+          (coefficient 0.5 with the exponent 1, van Rijn 2007a eq. 10; 0.25 and 1.5 are those of TRANSPOR1993)
           tau_cr of taucritbed (Shields S 30, slope reduction S 80)
 S 11 8  Bailard (1981) energetics, total load over the wave cycle,
         u(t) = U + u_w(t) (ex,ey):

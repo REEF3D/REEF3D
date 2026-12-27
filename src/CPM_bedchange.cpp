@@ -349,16 +349,17 @@ void CPM::topo_column(lexer *p, fdm *a, ghostcell *pgc)
                 // the domain sides (no neighbour subdomain, not periodic) mirror the column: the ghost values of
                 // the slice are no bed level there (an inflow boundary pulled the first column down by 1/4 of
                 // the bed height per pass)
+                // the top of a weir beside the column is a wall as well (body_above)
                 const double c  = zbt(i,j);
-                const double xm = (i==0 && p->nb1<0 && perx!=1) ? c : zbt(i-1,j);
-                const double xp = (i==p->knox-1 && p->nb4<0 && perx!=1) ? c : zbt(i+1,j);
+                const double xm = ((i==0 && p->nb1<0 && perx!=1) || body_above(p,a,i-1,j,zbt(i-1,j),c)) ? c : zbt(i-1,j);
+                const double xp = ((i==p->knox-1 && p->nb4<0 && perx!=1) || body_above(p,a,i+1,j,zbt(i+1,j),c)) ? c : zbt(i+1,j);
                 
                 double v = 0.25*xm + 0.5*c + 0.25*xp;
                 
                 if(p->j_dir==1)
                 {
-                    const double ym = (j==0 && p->nb3<0 && pery!=1) ? c : zbt(i,j-1);
-                    const double yp = (j==p->knoy-1 && p->nb2<0 && pery!=1) ? c : zbt(i,j+1);
+                    const double ym = ((j==0 && p->nb3<0 && pery!=1) || body_above(p,a,i,j-1,zbt(i,j-1),c)) ? c : zbt(i,j-1);
+                    const double yp = ((j==p->knoy-1 && p->nb2<0 && pery!=1) || body_above(p,a,i,j+1,zbt(i,j+1),c)) ? c : zbt(i,j+1);
                     
                     v = 0.5*(v + 0.25*ym + 0.5*c + 0.25*yp);
                 }

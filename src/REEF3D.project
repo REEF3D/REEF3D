@@ -72,6 +72,7 @@
       </VirtualDirectory>
       <VirtualDirectory Name="CFD">
         <File Name="cfd_amr.h"/>
+        <File Name="cfd_amr_carried.h"/>
         <File Name="cfd_amr_column.h"/>
         <File Name="cfd_amr_cpm.h"/>
         <File Name="cfd_amr_6dof.h"/>
@@ -276,6 +277,7 @@
             <File Name="diff_wallghost.h"/>
             <File Name="diff_walllaw.h"/>
             <File Name="diff_dynamic.h"/>
+            <File Name="diff_forced.h"/>
             <File Name="bc_noflux.h"/>
             <File Name="poisson.h"/>
           </VirtualDirectory>
@@ -303,6 +305,7 @@
           <File Name="momentum_FC3_PLIC.h"/>
           <File Name="momentum.h"/>
           <File Name="bcmom.h"/>
+          <File Name="wall_speed.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Free Surface">
           <File Name="freesurface.h"/>
@@ -352,6 +355,7 @@
           <File Name="face_density.h"/>
           <File Name="fdm.h"/>
           <File Name="cell_index.h"/>
+          <File Name="outflow_level.h"/>
           <File Name="heaviside.h"/>
           <VirtualDirectory Name="Surftens">
             <File Name="surftens.h"/>
@@ -580,6 +584,14 @@
             <File Name="sflow_subgrid.h"/>
             <File Name="sflow_structure_laws.h"/>
             <File Name="sflow_structures.h"/>
+            <File Name="sflow_vegetation.h"/>
+            <File Name="sflow_transport.h"/>
+            <File Name="vegetation_law.h"/>
+            <File Name="vegetation_map.h"/>
+            <File Name="water_quality_laws.h"/>
+            <File Name="weather_series.h"/>
+            <File Name="netcdf_file.h"/>
+            <File Name="netcdf_output.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.h"/>
@@ -738,6 +750,7 @@
         <File Name="nhflow_v.h"/>
         <File Name="nhflow.h"/>
         <VirtualDirectory Name="Pressure">
+          <File Name="nhflow_pjm_cons.h"/>
           <File Name="nhflow_pjm_corr.h"/>
           <File Name="nhflow_pjm_hs.h"/>
           <File Name="nhflow_pjm.h"/>
@@ -942,6 +955,7 @@
         <VirtualDirectory Name="Structure">
           <File Name="coral/structure/README.md"/>
           <File Name="coral/structure/coral_beam.h"/>
+          <File Name="coral/structure/coral_beam_modes.h"/>
           <File Name="coral/structure/coral_frame.h"/>
           <File Name="coral/structure/coral_linear6.h"/>
           <File Name="coral/structure/coral_modal.h"/>
@@ -1021,6 +1035,7 @@
           <File Name="coral/hydro/coral_fluid_load.h"/>
           <File Name="coral/hydro/coral_hydro_db.h"/>
           <File Name="coral/hydro/coral_hull_slam.h"/>
+          <File Name="coral/hydro/coral_hull_strips.h"/>
           <File Name="coral/hydro/coral_lifted_object.h"/>
           <File Name="coral/hydro/coral_hull_calm.h"/>
           <File Name="coral/hydro/coral_hydro_load.h"/>
@@ -1068,6 +1083,8 @@
         <VirtualDirectory Name="Rock">
           <File Name="coral/rock/README.md"/>
           <File Name="coral/rock/coral_rock_bed.h"/>
+          <File Name="coral/rock/coral_rock_index.h"/>
+          <File Name="coral/rock/coral_fluid_rocks.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/README.md"/>
@@ -1122,6 +1139,7 @@
           <File Name="coral/reef3d/coral_cages.h"/>
           <File Name="coral/reef3d/coral_cage_wall.h"/>
           <File Name="coral/reef3d/coral_farm_link.h"/>
+          <File Name="coral/reef3d/coral_dem_link.h"/>
           <File Name="coral/reef3d/coral_fem_link.h"/>
           <File Name="coral/reef3d/coral_reef3d.h"/>
           <File Name="coral/reef3d/coral_rodtree_link.h"/>
@@ -1153,6 +1171,10 @@
           <File Name="human_brain.h"/>
           <File Name="human_skin.h"/>
           <File Name="human_coupling.h"/>
+          <File Name="car_body.h"/>
+          <File Name="car_driver.h"/>
+          <File Name="car_skin.h"/>
+          <File Name="human_exit.h"/>
         </VirtualDirectory>
         <File Name="dem_void.h"/>
         <File Name="dem_header.h"/>
@@ -1840,6 +1862,7 @@
           <File Name="seastate_f_transfer.cpp"/>
           <File Name="seastate_f_transfer_amr.cpp"/>
           <File Name="seastate_amr.cpp"/>
+          <File Name="seastate_amr_device.cpp"/>
           <File Name="seastate_fas2.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Sources">
@@ -1940,6 +1963,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Force">
             <File Name="force_vtp.cpp"/>
+            <File Name="force_walllaw.cpp"/>
             <File Name="force_triangulation.cpp"/>
             <File Name="force_reconstruction.cpp"/>
             <File Name="force_pvtp.cpp"/>
@@ -2170,6 +2194,7 @@
             <File Name="diff_wallghost.cpp"/>
             <File Name="diff_walllaw.cpp"/>
             <File Name="diff_dynamic.cpp"/>
+            <File Name="diff_forced.cpp"/>
             <File Name="bc_noflux.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Density">
@@ -2390,6 +2415,12 @@
             <File Name="sflow_timestep_SI.cpp"/>
             <File Name="sflow_subgrid.cpp"/>
             <File Name="sflow_structures.cpp"/>
+            <File Name="sflow_vegetation.cpp"/>
+            <File Name="sflow_transport.cpp"/>
+            <File Name="sflow_transport_read.cpp"/>
+            <File Name="vegetation_map.cpp"/>
+            <File Name="netcdf_file.cpp"/>
+            <File Name="netcdf_output.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.cpp"/>
@@ -2839,6 +2870,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Structure">
           <File Name="coral/structure/coral_beam.cpp"/>
+          <File Name="coral/structure/coral_beam_modes.cpp"/>
           <File Name="coral/structure/coral_frame.cpp"/>
           <File Name="coral/structure/coral_linear6.cpp"/>
           <File Name="coral/structure/coral_modal.cpp"/>
@@ -2915,6 +2947,7 @@
           <File Name="coral/hydro/coral_fluid_load.cpp"/>
           <File Name="coral/hydro/coral_hydro_db.cpp"/>
           <File Name="coral/hydro/coral_hull_slam.cpp"/>
+          <File Name="coral/hydro/coral_hull_strips.cpp"/>
           <File Name="coral/hydro/coral_lifted_object.cpp"/>
           <File Name="coral/hydro/coral_hull_calm.cpp"/>
           <File Name="coral/hydro/coral_hydro_load.cpp"/>
@@ -2966,6 +2999,8 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Rock">
           <File Name="coral/rock/coral_rock_bed.cpp"/>
+          <File Name="coral/rock/coral_rock_index.cpp"/>
+          <File Name="coral/rock/coral_fluid_rocks.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="PTO">
           <File Name="coral/pto/coral_pto.cpp"/>
@@ -3020,6 +3055,7 @@
           <File Name="coral/reef3d/coral_cages.cpp"/>
           <File Name="coral/reef3d/coral_cage_wall.cpp"/>
           <File Name="coral/reef3d/coral_farm_link.cpp"/>
+          <File Name="coral/reef3d/coral_dem_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_cfd.cpp"/>
           <File Name="coral/reef3d/coral_fem_link.cpp"/>
           <File Name="coral/reef3d/coral_fem_nhflow.cpp"/>
@@ -3057,6 +3093,8 @@
         <File Name="dem_f_cfd.cpp"/>
         <File Name="dem_f_nhflow.cpp"/>
         <File Name="dem_f_print.cpp"/>
+        <File Name="dem_f_lines.cpp"/>
+        <File Name="dem_f_markers.cpp"/>
         <File Name="dem_f_mpi.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Ice">
@@ -3099,6 +3137,11 @@
           <File Name="human_brain.cpp"/>
           <File Name="human_coupling.cpp"/>
           <File Name="human_coupling_nhflow.cpp"/>
+          <File Name="human_coupling_cars.cpp"/>
+          <File Name="car_body.cpp"/>
+          <File Name="car_driver.cpp"/>
+          <File Name="car_skin.cpp"/>
+          <File Name="human_exit.cpp"/>
           <File Name="human_print.cpp"/>
           <File Name="human_skin.cpp"/>
         </VirtualDirectory>
@@ -3111,6 +3154,7 @@
         <File Name="pic_f_relax.cpp"/>
         <File Name="pic_f_inflow.cpp"/>
         <File Name="pic_f_volume.cpp"/>
+        <File Name="pic_f_waves.cpp"/>
         <File Name="pic_f_amr.cpp"/>
         <File Name="pic_f_amr_particles.cpp"/>
       </VirtualDirectory>
@@ -3160,6 +3204,7 @@
           <File Name="CPM_relax.cpp"/>
           <File Name="CPM_count.cpp"/>
           <File Name="CPM_boundcheck.cpp"/>
+          <File Name="CPM_check.cpp"/>
           <File Name="CPM_gradient.cpp"/>
           <File Name="CPM_ipol.cpp"/>
           <File Name="CPM_vollfrac.cpp"/>

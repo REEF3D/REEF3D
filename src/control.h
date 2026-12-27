@@ -63,6 +63,8 @@ public:
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
     int A237;               // SFLOW semi-implicit: subgrid bathymetry (sflow_subgrid.h)
     int A238;               // SFLOW semi-implicit: hydraulic structures (sflow_structures.h)
+    int A239;               // SFLOW, NHFLOW: vegetation (vegetation_map.h)
+    int A245;               // SFLOW: transport of substances, water quality, mud (sflow_transport.h)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;
@@ -105,6 +107,7 @@ public:
     int A600,A602,A603,A609,A610;    // NHFLOW semi-implicit: tracers (salinity, temperature), A 600 - 610
     int A549,A611,A612,A613,A614,A620,A622,A623,A630;
     double A614_a,A614_l,A614_x0;
+    double A615;                        // NHFLOW tracers: surface heat flux, extinction of the light [1/m]
     double A624,A625_am,A625_pm,A625_ah,A625_ph,A626_kmin,A626_clim,A627_c,A627_h,A549_c;         // NHFLOW semi-implicit: vertical initial profiles, density and its pressure gradient
     double *A611_z,*A611_c,*A612_z,*A612_c;
     double *A630_x1,*A630_x2,*A630_y1,*A630_y2,*A630_l;   // A 630: the regions of the non-hydrostatic pressure
@@ -367,7 +370,8 @@ public:
     double F59_xm, F59_ym, F59_zs, F59_ze, F59_r;
     int F60_flag;
     double F60,F61,F62,F63;
-    int F64,F65;
+    double F64;
+    int F65;
     int F68;
     double F68_x,F68_y,F68_z;
     int F70;
@@ -491,8 +495,9 @@ public:
 
     // Print options
     int P10,P12,P15,P16,P18,P19,P20,P21,P23,P24,P25,P26,P27,P28,P29,P35,P37,P38,P40,P41,P43,P44,P45,P50,P51,P52,P53,P54,P56,P57,P58,P59;
-    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P93,P101,P121,P122,P123,P124,P125,P126;
+    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P101,P121,P122,P123,P124,P125,P126;
     int P144,P145,P146,P147,P148,P140,P150,P151,P152,P166,P167,P168,P180,P181,P184,P185,P186,P190,P191,P194,P195;
+    double P17;                         // interval of the NetCDF output [s] (netcdf_output.h)
     double P22,P30,P34,P42;
     double *P35_ts,*P35_te,*P35_dt;
     double P43_xs,P43_xe,P43_ys,P43_ye;
@@ -674,6 +679,7 @@ public:
     double S221_T,S221_Dr;
     int S225;                                               // soil: NHFLOW soil layer below the bed
     double S225_H;
+    double S226;                                            // soil: time constant of the bed pressure filter
 
     // Turbulence
     int T10,T12,T21,T33,T34,T36,T39,T41,T45;
@@ -772,7 +778,7 @@ public:
     double X29_d,X29_a;
     double X30;
     int X35,X36,X37;
-    double X41,X42,X43,X44;
+    double X41,X42,X43,X44,X51;
     double X100_x,X100_y,X100_z;
     double X101_phi, X101_theta, X101_psi;
     double *X102_u, *X102_v, *X102_w;

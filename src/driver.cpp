@@ -109,6 +109,43 @@ driver::driver(int& argc, char **argv)
 
     if(p->A10==7)
     cout<<endl<<"REEF3D::SEASTATE" <<endl<<endl;
+
+    // F 64: the level at the outflow goes to F 62 within a time (outflow_level.h); before a number of iterations
+    if(p->F64>0.0 && p->F62>-1.0e19 && (p->A10==2 || p->A10==5 || p->A10==6))
+    {
+        if(p->F60>-1.0e19)
+        cout<<"F 64: the water level at the outflow from "<<p->F60<<" m (F 60) to "<<p->F62<<" m (F 62) in the first "<<p->F64<<" s"<<endl;
+
+        if(p->F60>-1.0e19 && p->F64>p->N41-p->I50)
+        cout<<"!!! F 64 "<<p->F64<<" s is longer than the run (N 41 "<<p->N41<<" s): F 64 is a time in seconds, no longer a number of iterations !!!"<<endl;
+
+        if(p->F60<=-1.0e19)
+        cout<<"!!! F 64 needs the level at the start, F 60: without it the level at the outflow is "<<p->F62<<" m (F 62) at once !!!"<<endl;
+
+        cout<<endl;
+    }
+    }
+
+    // periodic sides (DIVEMesh C 21, C 22) of the models on the free surface: the fields of a water column cross them only
+    // between subdomains (gcslparax), not on one, and only with the exchange lists of DIVEMesh for them
+    if(p->A10==2 || p->A10==3 || p->A10==5 || p->A10==7)
+    {
+        const int per[2] = {p->periodic1,p->gknoy>1 ? p->periodic2 : 0};
+
+        for(int q=0;q<2;++q)
+        if(per[q]>0)
+        {
+            const bool edge = q==0 ? p->origin_i==0 : p->origin_j==0;
+            const int lists = pgc->globalisum(edge ? (q==0 ? p->gcslpara1_count : p->gcslpara3_count) : 0);
+
+            if(p->mpirank==0 && per[q]==1)
+            cout<<"!!! periodic sides in "<<(q==0 ? "x" : "y")<<" on one subdomain: a wall for the water level, waves are reflected. At least two"
+                <<" subdomains in this direction are needed (DIVEMesh M 10 2, M 20 3, M 30 "<<(q==0 ? "2 1 1" : "1 2 1")<<") !!!"<<endl<<endl;
+
+            if(p->mpirank==0 && per[q]>1 && lists==0)
+            cout<<"!!! periodic sides in "<<(q==0 ? "x" : "y")<<": no exchange lists for the water level in the grid files, a wall there: the grid is"
+                <<" from an older DIVEMesh !!!"<<endl<<endl;
+        }
     }
 
     // PTF (A 10 4) was removed
@@ -376,6 +413,10 @@ void driver::coral_ini()
         // closed cages, bags and skirts as walls of the resolved water (wall)
         if(p->A10==5)
         pcoral->set_nhflow(d);
+        
+        // lines on the stones of REEF3D::DEM (rocks <name> fluid)
+        if((p->A10==5 || p->A10==6) && p->E10>0)
+        pcoral->set_dem(pdem);
         
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
         if(p->I45==1)

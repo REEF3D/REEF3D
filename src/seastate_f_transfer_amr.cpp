@@ -38,7 +38,7 @@ Architect: Hans Bihs
 
 /*--------------------------------------------------------------------
 Phase 50: diffraction from an FNPF transfer function (A 718 3) with mesh
-refinement (G 1), stationary runs
+refinement (G 1)
 
 Every patch has its own map of the transfer function on its cells, so
 that K is seen at the resolution of the patch, and its own spectra of the
@@ -57,12 +57,15 @@ leaf cells of all grids.
 struct seastate_f::tpatch
 {
     seastate_amr::gview v;
+    int id = 0;
     seastate_transfer *t = nullptr;                 // of the water level of the run
     std::vector<seastate_transfer*> tl;             // of the files (more than one level), else empty
     seastate_store *G = nullptr, *W = nullptr;      // the companion solution, the waves around the box
-    seastate_store *N = nullptr;                    // the spectra of the run while one of them is solved
+    seastate_store *W0 = nullptr;                   // ... at the start of the step (Phase 52, nonstationary)
+    seastate_store *N = nullptr, *N0 = nullptr;     // the spectra of the run while one of them is solved
     sliceint4 *hG = nullptr, *hW = nullptr;         // the cells they do not solve
     std::vector<float> s;
+    std::vector<double> uv;                         // the current while the companion is solved without it
 
     int a(int ii) const {return ii-v.pp->imin;}     // the cell in the map
     int b(int jj) const {return jj-v.pp->jmin;}
@@ -97,6 +100,7 @@ bool seastate_f::patches_ini(lexer *p, std::string &err)
     for(int id=0; id<pamr->npatch(); ++id)
     {
     tpatch *c = new tpatch{pamr->patch_view(id)};
+    c->id = id;
     tpat.push_back(c);
     lexer *pp = c->v.pp;
     std::vector<double> xf(pp->imax+1), yf(pp->jmax+1);
@@ -137,7 +141,7 @@ bool seastate_f::patches_ini(lexer *p, std::string &err)
     return true;
 }
 
-void seastate_f::patches_stores(bool carry)
+void seastate_f::patches_stores(bool carry, bool old)
 {
     for(tpatch *c : tpat)
     {
@@ -148,11 +152,11 @@ void seastate_f::patches_stores(bool carry)
         if(c->v.e->N->active(ii,jj))
         mask[size_t(ii-pp->imin)*pp->jmax + (jj-pp->jmin)] = 1;
 
-        for(int k=0; k<(carry ? 2 : 1); ++k)
+        for(int k=0; k<(carry ? (old ? 3 : 2) : 1); ++k)
         {
         seastate_store *s = new seastate_store(pp->imin,pp->jmin,pp->imax,pp->jmax,e->grid->nbin,c->v.e->N->tile_size());
         s->build(mask.data());
-        (k==0 ? c->G : c->W) = s;
+        (k==0 ? c->G : (k==1 ? c->W : c->W0)) = s;
         }
     }
 }
@@ -166,6 +170,7 @@ void seastate_f::patches_delete()
     delete t;
     delete c->G;
     delete c->W;
+    delete c->W0;
     delete c->hG;
     delete c->hW;
     delete c;
@@ -264,12 +269,20 @@ const float *seastate_f::patches_spectrum(fdm_seastate *ee, int ii, int jj)
     return ee->N->spec(ii,jj);
 }
 
-void seastate_f::patches_held()
+void seastate_f::patches_old()
+{
+    for(tpatch *c : tpat)
+    if(c->W0!=nullptr)
+    c->W0->copy_from(*c->W);
+}
+
+void seastate_f::patches_held(bool start)
 {
     for(tpatch *c : tpat)
     if(c->W!=nullptr)
     {
-    c->W->copy_from(*c->v.e->N);
+        if(start)
+        c->W->copy_from(*c->v.e->N);
     c->all([&](int ii, int jj)
         {
             if((*c->hW)(ii,jj)==1)
@@ -314,10 +327,37 @@ void seastate_f::patches_hs(int which, std::vector<double> &h)
         });
 }
 
+// the current of a grid out for the companion solution, true, and back, false
+void seastate_f::current_still(lexer *pp, fdm_seastate *f, std::vector<double> &c, bool out)
+{
+    double *a[6] = {f->U.V,f->V.V,f->dUdx.V,f->dUdy.V,f->dVdx.V,f->dVdy.V};
+    const size_t n = size_t(pp->imax)*pp->jmax;
+
+    if(out)
+    c.resize(6*n);
+
+    for(int q=0; q<6; ++q)
+        if(out)
+        {
+        std::copy(a[q],a[q]+n,c.data()+q*n);
+        std::fill(a[q],a[q]+n,0.0);
+        }
+        else
+        std::copy(c.data()+q*n,c.data()+(q+1)*n,a[q]);
+}
+
 void seastate_f::second_begin(lexer *p, ghostcell *pgc, int which)
 {
     seastate_implicit *s = which==0 ? ptsolv : pwsolv;
     seastate_source *q = which==0 ? nullptr : pwsrc;
+
+    // the companion without the current: the waves K stands for do not know it
+    if(which==0)
+    {
+    current_still(p,e,still_c,true);
+        for(tpatch *c : tpat)
+        current_still(c->v.pp,c->v.e,c->uv,true);
+    }
 
     if(which==1)
     {
@@ -343,11 +383,14 @@ void seastate_f::second_begin(lexer *p, ghostcell *pgc, int which)
     for(tpatch *c : tpat)
     {
     c->N = c->v.e->N;
+    c->N0 = pamr->old_level(c->id,which==0 ? nullptr : c->W0);
     c->v.e->N = which==0 ? c->G : c->W;
     c->v.solv->sources(q);
     c->v.solv->hold(which==0 ? c->hG : c->hW);
     }
     second_l0 = pamr->level0_solver(s);
+    pamr->active_reset();
+    second_act = pamr->active_switch(which==0 ? false : pwsolv->active_on());
 
     // the covered cells, the halo, the ring cells and the faces from these spectra
     pamr->restored(p,pgc,[]{});
@@ -357,16 +400,26 @@ void seastate_f::second_end(lexer *p, ghostcell *pgc, int which)
 {
     e->N = second_N;
 
+    if(which==0)
+    {
+    current_still(p,e,still_c,false);
+        for(tpatch *c : tpat)
+        current_still(c->v.pp,c->v.e,c->uv,false);
+    }
+
     if(tpat.empty())
     return;
 
     for(tpatch *c : tpat)
     {
     c->v.e->N = c->N;
+    pamr->old_level(c->id,c->N0);
     c->v.solv->sources(psrc);
     c->v.solv->hold(nullptr);
     }
     pamr->level0_solver(second_l0);
+    pamr->active_switch(second_act);
+    pamr->active_reset();
     pamr->restored(p,pgc,[]{});
 }
 

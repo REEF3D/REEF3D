@@ -76,6 +76,11 @@ public:
     void v_source(lexer*, fdm2D*);
     void mass_source(lexer*, fdm2D*, slice&);
 
+    // vortex force (A 751 2): J - u div(M) of cell (ii,jj) with the current of the stage [m^2/s^2],
+    //   J = chi (M_y, -M_x),  chi = dV/dx - dU/dy
+    // the gradients from the face means of the wet cells (the own value next to a wall or a dry cell)
+    void vortex(lexer*, fdm2D*, int ii, int jj, double &fx, double &fy);
+
     // long-wave boundary (surfbeat): ghost cells of the x- side, and the x- face fluxes
     // (physical flux of the ghost state, as at SFLOW inflow boundaries; SFLOW takes the
     // other boundary faces as walls)

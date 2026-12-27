@@ -84,12 +84,13 @@ Architect: Hans Bihs
 //                 (momentum_rk::ls_rk_stage): phi = ak phi(n) + bk (phi + dt L),
 //                 with phi(n) kept by the first stage
 //
-//  The implicit diffusion of the momentum (idiff2_FS: D 20 2 in 3D, D 22 1, D 24 0):
+//  The implicit diffusion of the momentum (idiff2_FS: D 20 2 in 3D, D 22 1 and 2, D 24 0):
 //    cfk_djac     one Jacobi sweep of (1/(alpha dt) + L) x = cross terms + x0/(alpha dt)
 //                 for one velocity component, the coefficients of idiff2_FS::assemble_u, _v,
 //                 _w worked out in the cell (no matrix is stored): the new iterate and the
 //                 square of the residual of the old one; with dapp 1 the operator itself,
-//                 cross terms - L x (idiff2_FS::apply_u, _v, _w)
+//                 cross terms - L x (idiff2_FS::apply_u, _v, _w); first 1 (D 22 2): a cut face has the velocity
+//                 0 at the surface of the solid, aPHI its level set at the velocity nodes (diff_forced)
 //    cfk_mpred    the predictor of the momentum (one-step scheme) into the first iterate of the
 //                 diffusion: u(n) + dt (F + convection) [+ dt D], on the device of the rank; pgr 1:
 //                 with the pressure gradient, the density of the face from an array of the host,
@@ -127,8 +128,10 @@ Architect: Hans Bihs
 //  before the face and the number of its type:
 //    cfk_gface    one face: the ghost cells beyond it in the field aU from the three cells before it, with the
 //                 stride, the bits of the ghost cells to set and the weights of the type (16 numbers from aX0)
-//    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |u| u/den with u at aU
-//                 and den = u+^2 times the size of the cell from the type (one number from aX0)
+//    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |U| u/den with u at aU
+//                 and den = u+^2 times the size of the cell from the type (two numbers from aX0: den and the other
+//                 component along the wall, -1 none); |U| from u and the mean of the other component over its four
+//                 points around u, the three velocities at aF, aV, aW
 //    cfk_force    one cell of a list (four bytes per cell at bM): the direct forcing of a solid that does not move,
 //                 r = w u and u -= r in the field aU with the weights from aX0; r into the list aYO
 //    cfk_rsum     one column: the sum of aOUT over its cells into the slice aF (the residual of a sweep)
@@ -1010,6 +1013,19 @@ CFK_INL sfr cfk_dnu(CFK_TP P, const device sfr *F, int q)
     return F[P.aVI + q] + F[P.aED + q];
 }
 
+CFK_INL sfr cfk_dwall(sfr h0, sfr hn)
+{
+    sfr h = h0;
+
+    if(h<0)
+    h = 0;
+
+    if(10*h<=h-hn)
+    return 10;
+
+    return (h-hn)/h;
+}
+
 CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -1086,9 +1102,23 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     // the operator at x (idiff2_FS::apply_u, _v, _w: the residual of the system with x0 = x, in which
     // the terms with 1/dt cancel): the cross terms and the differences to the neighbours, so that
     // single precision keeps the digits of the differences
+    sfr w = 0;
+
+    if(P.first==1 && m%64!=0)
+    {
+    const device sfr *H = F + P.aPHI + q;
+
+    if((m/bd)%2==1)     w += adm*cfk_dwall(H[0],H[-sd]);
+    if((m/(2*bd))%2==1) w += adp*cfk_dwall(H[0],H[sd]);
+    if((m/b1)%2==1)     w += a1m*cfk_dwall(H[0],H[-s1]);
+    if((m/(2*b1))%2==1) w += a1p*cfk_dwall(H[0],H[s1]);
+    if((m/b2)%2==1)     w += a2m*cfk_dwall(H[0],H[-s2]);
+    if((m/(2*b2))%2==1) w += a2p*cfk_dwall(H[0],H[s2]);
+    }
+
     if(P.dapp==1)
     {
-    sfr d = 0;
+    sfr d = -w*x;
 
     if((m/bd)%2==0)     d += adm*(X[-sd]-x);
     if((m/(2*bd))%2==0) d += adp*(X[sd]-x);
@@ -1104,7 +1134,7 @@ CFK_INL void cfk_djac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr rhs = cross + P.rdt*F[P.aX0 + q];
 
     // a face cut by a wall or a body (D 22 1) leaves the matrix
-    sfr p = P.rdt;
+    sfr p = P.rdt + w;
     sfr s = 0;
 
     if((m/bd)%2==0)     { p += adm; s += adm*X[-sd]; }
@@ -1388,10 +1418,25 @@ CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int o = P.bM + 6*(g + P.i0);
     const int q = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
-    const sfr den = F[P.aX0 + B[o+4] + 256*B[o+5]];
+    const int t = P.aX0 + 2*(B[o+4] + 256*B[o+5]);
+    const sfr den = F[t];
     const sfr u = F[P.aU + q];
+    const sfr od = F[t+1];
 
-    F[P.aYO + q] = F[P.aYO + q] - P.dtu*(((u<0 ? -u : u)*u)/den);
+    sfr s = u<0 ? -u : u;
+
+    if(od>=0)
+    {
+    const int d = int(od + P.hlf);
+    const int sd = d==0 ? P.si : (d==1 ? P.sj : 1);
+    const int sc = P.ipol==1 ? P.si : (P.ipol==2 ? P.sj : 1);
+    const int a = (d==0 ? P.aF : (d==1 ? P.aV : P.aW)) + q;
+    const sfr v = P.quarter*(F[a] + F[a-sd] + F[a+sc] + F[a+sc-sd]);
+
+    s = cfk_sqrt(u*u + v*v);
+    }
+
+    F[P.aYO + q] = F[P.aYO + q] - P.dtu*((s*u)/den);
 }
 
 CFK_INL void cfk_force(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)

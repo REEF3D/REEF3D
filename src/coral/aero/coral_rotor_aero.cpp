@@ -197,7 +197,7 @@ void rotor_aero::station(const model &m, const rigid_body &b, const aero_station
         el.r = edge_[ie]==1 ? set_.R_tip : set_.R_hub;
     el.af = (s.airfoil >= 0 && s.airfoil < (int)af_.size()) ? &af_[s.airfoil] : nullptr;
     o.bem = bem_solve(el, Vx, Vy, set_.rho, set_.bem);
-    if(h.gam > 0.0 && o.bem.region >= 1 && o.bem.region <= 3 && el.r > 0.0)
+    if(h.gam > 0.0 && o.bem.region >= 1 && !(o.bem.region == 4 && o.bem.F == 0.0) && el.r > 0.0)
     {
         const double chi = (0.6*o.bem.a + 1.0)*h.gam;
         const double cpsi = dr.dot(h.cross)/el.r;

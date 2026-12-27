@@ -210,22 +210,23 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
     return true;
 }
 
-bool cfd_wall_list::add(long cell, double den)
+bool cfd_wall_list::add(long cell, double den, int other)
 {
     // the walls of a grid share few values
     int t = -1;
 
-    for(size_t l=table.size(); l-->0 && t<0;)
-    if(table[l]==den)
+    for(size_t l=table.size()/TYPE; l-->0 && t<0;)
+    if(table[TYPE*l]==den && table[TYPE*l+1]==double(other))
     t = int(l);
 
     if(t<0)
     {
-        if(table.size()>=TMAX || !(den>0.0))
+        if(table.size()>=size_t(TYPE)*TMAX || !(den>0.0))
         return false;
 
-        t = int(table.size());
+        t = int(table.size()/TYPE);
         table.push_back(den);
+        table.push_back(double(other));
     }
 
     cells.push_back(cell);

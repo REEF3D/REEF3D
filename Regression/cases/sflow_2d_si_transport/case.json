@@ -1,0 +1,28 @@
+{
+ "base": "sflow_2d_si_structures",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "transport.dat"
+ ],
+ "ctrl_set": {
+  "A 245": "1"
+ },
+ "ctrl_add": [
+  "P 17 100.0"
+ ],
+ "description": "the channel with structures of sflow_2d_si_structures with the transport of substances (A 245 1): a dye with a load, a uniform substance (stays 1 to round-off), BOD and oxygen, temperature, bacteria, two muds with a bed of two layers; culvert and pump carry them. The error of the balance in REEF3D_SFLOW_Log/REEF3D-SFLOW-Transport-<NAME>.dat stays at round-off. NetCDF output (P 17).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "transport"
+ ],
+ "covers": [
+  "sflow_transport: advection with the implicit share, diffusion, conduits, loads, all processes",
+  "water_quality_laws.h",
+  "netcdf_output"
+ ],
+ "architect": "Hans Bihs"
+}

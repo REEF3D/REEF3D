@@ -73,7 +73,8 @@ class lagoon_bodies;
 //  One-way bodies (one_way): the fluid solver keeps moving them itself (fixed, prescribed motion or its
 //  own dynamics) and only hands over their loads, once per fluid step (FNPF and CFD: first stage, at t0;
 //  NHFLOW: after the last stage, at t1, and the loads of the initialisation); the external solver does
-//  not return a state for them.
+//  not return a state for them.  Their loads are the whole pressure loads, FNPF: with the part from their own
+//  acceleration (prescribed or free), also in the strips; the matrices A concern the two-way bodies only.
 //
 //  The external solver registers itself (attach); the bodies look it up at their first step.
 

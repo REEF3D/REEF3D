@@ -98,7 +98,25 @@ public:
     Eigen::Vector3d fnpf_angles() const {return Eigen::Vector3d(phi,theta,psi);}
     void fnpf_added_mass_restore(const Eigen::Matrix<double,6,6> &A) {Aadd_ = A; am_on_ = true;}
     bool fnpf_fixed(lexer*);
-    void print_force_fnpf(lexer*);
+    // distributed loads (fluid_member): the hull sums from here on go into the strips as well (computeA: also those
+    // of the unit accelerations), until switched off
+    void strips_collect_fnpf(bool on, bool computeA);
+    // the force log: the loads of this evaluation are kept for the line, written with Fa, the loads from the
+    // accelerations, once these are known
+    void hold_force_fnpf();
+    void print_force_fnpf(lexer*, const Eigen::Matrix<double,6,1> &Fa);
+    // the load on the hull from the acceleration of the body: -A a
+    Eigen::Matrix<double,6,1> acceleration_load_fnpf() const;
+    const Eigen::Matrix<double,6,1> &fnpf_acceleration() const {return acc_;}
+    void fnpf_acceleration_set(const Eigen::Matrix<double,6,1> &a) {acc_ = a;}
+    // external dynamics: the acceleration at the start of a step of dt that ends with the velocities v, from the mean
+    // accelerations of the steps before and after it (the first step: that after it)
+    void fnpf_acceleration_step(const Eigen::Matrix<double,6,1> &v, double dt);
+    void fnpf_acceleration_start(const Eigen::Matrix<double,6,1> &v) {vstep_ = v;}
+    bool fnpf_acceleration_started() const {return dtstep_>0.0;}
+    // the acceleration of the prescribed DOFs (X 11 2) at the state of the next evaluation of the loads, for psi_0
+    void prescribed_acceleration_fnpf(lexer*);
+    bool fnpf_free(int n) const {return amfree_[n];}
     // checkpoints (P 48, I 45): the FNPF part of the state (the grid of the running mean of chi of
     // X 18, the hull loads of the last psi solve, the mean cell size), after that of the kernel
     // (sixdof_obj::ckpt_state)
@@ -110,6 +128,26 @@ public:
     void ckpt_fnpf_rank_restore(const std::vector<std::vector<double>>&);
 
 private:
+    
+    // the acceleration of the prescribed DOFs (X 11 2)
+    Eigen::Matrix<double,6,1> apre_ = Eigen::Matrix<double,6,1>::Zero();
+    
+    // the added mass as integrated (rows of the DOFs that are held as well, their columns 0) and the free DOFs
+    Eigen::Matrix<double,6,6> Araw_ = Eigen::Matrix<double,6,6>::Zero();
+    bool amfree_[6] = {true,true,true,true,true,true};
+    
+    // the loads of the line of the force log that is due: Xe .. Ne, Fx, Fy, Fz and their time
+    double hold_[9] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0}, hold_t_ = 0.0;
+    
+    // external dynamics: the velocities at the end of the last step, its mean acceleration and size
+    Eigen::Matrix<double,6,1> vstep_ = Eigen::Matrix<double,6,1>::Zero(), astep_ = Eigen::Matrix<double,6,1>::Zero();
+    double dtstep_ = 0.0;
+    
+    // X 27: a point of the body that lies above still water when the body floats upright at its
+    // starting height (a deck with freeboard); the columns over such a deck stay body columns
+    // when a crest floods it
+    bool freeboard(lexer*, double, double, double) const;
+    double c0z=0.0;   // z of the centre of gravity at the start
     
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
     

@@ -269,6 +269,14 @@ private:
     int am_count = -1;
     std::vector<Eigen::Vector3d> am_c, am_ang;
     void motion_coupled(lexer*, fdm_fnpf*, ghostcell*, int, bool);
+    // the force log with the loads from the accelerations: the loads of the first stage are due until they are
+    // known (external dynamics: after the last stage)
+    void print_forces(lexer*);
+    // the load on body i from the accelerations of the free DOFs of all bodies (oneway: of the one-way bodies of
+    // the external dynamics only): - A_ii a_i - sum_j A_ij a_j
+    Eigen::Matrix<double,6,1> acceleration_load(lexer*, int i, bool oneway) const;
+    bool force_due = false;
+    std::vector<Eigen::Matrix<double,6,1>> force_acc;   // external dynamics: the accelerations of the one-way bodies
     int gcval;
     double *psi0;
     double *psi[6];

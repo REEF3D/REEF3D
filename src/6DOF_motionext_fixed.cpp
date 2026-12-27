@@ -84,6 +84,21 @@ void sixdof_motionext_fixed::motionext_rot(lexer *p, Eigen::Vector3d& dh_, Eigen
     de_ = 0.5*G_.transpose()*omega_;
 }
 
+// the constant velocity accelerates in the ramp X 206 only
+void sixdof_motionext_fixed::acceleration(lexer *p, const Eigen::Vector4d&, bool twoD, Eigen::Vector3d &a, Eigen::Vector3d &alpha)
+{
+    double f;
+    const double df = ramp_rate(p,f);
+    const double v[6] = {Uext,Vext,Wext,Pext,Qext,Rext};
+    
+    a.setZero();
+    alpha.setZero();
+    
+    for(int n=0; n<6; ++n)
+    if(dof[n]==2 && !(twoD && (n==1 || n==3 || n==5)))
+    (n<3 ? a(n) : alpha(n-3)) = df*v[n];
+}
+
 double sixdof_motionext_fixed::ramp_vel(lexer *p)
 {
     double f=1.0;

@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 150,
+ "description": "A column of water runs through a porous dam (B 270, n 0.49, d50 15.9 mm, after Liu et al. 1999) with the PIC single phase (F 81 1, N 40 5), dx 20 mm: the particles move with the pore velocity and count with the pore volume (validation 20).",
+ "tags": [
+  "2d",
+  "cfd",
+  "vrans",
+  "pic"
+ ],
+ "covers": [
+  "pic_f::pore: seeding, motion, water fraction, volume correction and redistribution in a porous layer"
+ ],
+ "architect": "Hans Bihs"
+}

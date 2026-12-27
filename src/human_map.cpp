@@ -57,6 +57,8 @@ void human_map::contact(const human_body::vec &x, human_body::ground &g) const
     g.dw = 1.0e20;
     g.nw = vec::UnitX();
     g.pw = x;
+    g.car = -1;
+    g.roof = false;
 
     // walls: a cell next to the point whose top is higher than the point and than a step
     const int i = ci(x(0)), j = cj(x(1));
@@ -71,7 +73,16 @@ void human_map::contact(const human_body::vec &x, human_body::ground &g) const
     const double dl[4] = {x(0)-xl,xl+dx-x(0),x(1)-yl,yl+dy-x(1)};
     const int di[4] = {-1,1,0,0}, dj[4] = {0,0,-1,1};
 
-    if(top>low+hstep && x(2)<top-hstep)
+    bool in = top>low+hstep && x(2)<top-hstep;
+    // below the edge of a wall, but nearer to its side than to its top
+    if(!in && top>low+hstep && x(2)<top-0.03)
+    for(int k=0; k<(slab ? 2 : 4); ++k)
+    {
+        const int ii = i+di[k], jj = j+dj[k];
+        if(ii>=0 && ii<nx && jj>=0 && jj<ny && zg[id(ii,jj)]<top-hstep && dl[k]<top-x(2)) in = true;
+    }
+
+    if(in)
     {
         // in the wall: out by the nearest side with lower ground; the ground is that one
         double best = 1.0e20; int kb = -1;

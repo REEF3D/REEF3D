@@ -34,11 +34,7 @@ ioflow_f::ioflow_f(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)
     // (B 60 2, 4) divides by Ai before it
     area=Ai=Ao=0.0;
     
-	walldin_size=1;
-	walldout_size=1;
 	
-	p->Darray(walldin, walldin_size);
-    p->Darray(walldout, walldout_size);
 
 	p->Darray(betaB71,p->B71);
 

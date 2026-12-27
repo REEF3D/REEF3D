@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_add": [
+  "A 248 1"
+ ],
+ "description": "sflow_2d_break_rk3_nh with persistence at the default values (A 246 1, A 247 0.6, A 248 1, A 249 0.3): the cells next to a breaking cell break from 0.3 sqrt(g h) on, so the breaking region moves with the front of the bore.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_eta::breaking: persistence that moves with the front (A 248 1)"
+ ],
+ "architect": "Hans Bihs"
+}

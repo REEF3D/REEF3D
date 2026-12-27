@@ -39,6 +39,11 @@ Architect: Hans Bihs
 // the nacelle turns across the shaft (omega_n, a floating platform's pitch or yaw), the difference would add the
 // gyroscopic moment omega_n x e (N^2 - N) J_gen omega: the drivetrain takes it out again (J_gen given), on the body
 // that carries the generator's inertia (the generator's body, or the hub of a rigid drivetrain).
+// The same about the shaft: with the speed w_g of that body and w_n of the nacelle about the shaft the generator has the
+// kinetic energy 1/2 J_gen (N w_g - (N - 1) w_n)^2, not 1/2 N^2 J_gen w_g^2. The gearbox leads the generator's inertial
+// torque into the nacelle, J_gen (N - 1)(N w_g' - (N - 1) w_n'): in a twisting drivetrain the nacelle feels the torque of
+// the low-speed shaft (as ElastoDyn's), and in roll it has to turn the generator with the gear, (N - 1)^2 J_gen.
+// All of it with J_gen given and a nacelle that is a body.
 
 #ifndef CORAL_DRIVETRAIN_H_
 #define CORAL_DRIVETRAIN_H_
@@ -61,7 +66,7 @@ namespace coral
         double slope = 0.0, omega_sync = 0.0;   // slip: N m s / rad and rad/s on the high-speed shaft
         double K = 0.0;                  // k_omega2 [N m s^2 / rad^2]
         double eta = 1.0;                // generator efficiency
-        double J_gen = 0.0;              // generator inertia on the high-speed shaft (only for the gyroscopic correction)
+        double J_gen = 0.0;              // generator inertia on the high-speed shaft (only for these corrections)
     };
 
     class drivetrain : public load

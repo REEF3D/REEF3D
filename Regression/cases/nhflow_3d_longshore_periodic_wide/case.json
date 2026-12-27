@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_longshore_periodic",
+ "np": 1,
+ "control_set": {
+  "B 2": "50 72 4",
+  "B 10": "0.0 10.0 0.0 14.4 0.0 0.6",
+  "S 61": "5.0 11.0 0.0 14.4 0.0 0.6"
+ },
+ "description": "nhflow_3d_longshore_periodic, wider than long (14.4 m, 50 x 72 x 4 cells): the reference of the case cut along the shore.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "periodic"
+ ],
+ "covers": [
+  "read_grid: periodic_self"
+ ],
+ "architect": "Hans Bihs"
+}

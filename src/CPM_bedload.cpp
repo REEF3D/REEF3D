@@ -41,7 +41,9 @@ grading, slopes and exchange with the suspension follow from the parcels):
   Shields vector of a grain d in a bed column, with the bed slope (gravity along the bed):
       theta = tau_b/((rho_s-rho_f) g d) - theta_c,d/mu_s grad(z_b)
       tau_b       : bed shear stress, log law at the first fluid cell at least 0.5 h above the bed
-                    (distance from the bed level set, ks = S 21 d50); Q 68 1: at least 0.3 rho k
+                    (distance from the bed level set, ks = S 21 d50); Q 68 1: at least 0.3 rho k, with k
+                    at 3.5 d50 above the wall of the fluid at the bed (the reference cell of the log law where
+                    the first fluid cell centre lies higher), as the Eulerian S 16 10
       theta_c,d   : Q 60 (d/d50)^(-0.8)  (hiding of the small grains, equal mobility tendency)
                     graded sediment (S 51): Q 60 times the hiding and exposure factor of Wu, Wang & Jia
                     (2000) with the composition of the surface of the column (S 54, S 55)
@@ -55,8 +57,9 @@ grading, slopes and exchange with the suspension follow from the parcels):
                     high column descends to the next one and is picked up sooner, a grain in a low
                     column has to climb and is picked up later
 
-  grain velocity (Fernandez Luque & van Beek 1976):
-      u_b = Q 59 sqrt(R g d) (sqrt|theta| - 0.7 sqrt(theta_c,d)),  along theta
+  grain velocity (Lajeunesse, Malverti & Charru 2010: the mean velocity of the moving grains grows linearly with
+  sqrt(theta) - sqrt(theta_c) and vanishes at the threshold):
+      u_b = Q 59 sqrt(R g d) (sqrt|theta| - sqrt(theta_c,d)),  along theta
 
   moving volume per bed area at equilibrium (Bagnold 1956: the moving grains carry the excess
   shear stress with the dynamic friction mu_d = mu_s):
@@ -66,9 +69,14 @@ grading, slopes and exchange with the suspension follow from the parcels):
   a hop of length L (exponential distribution, mean Q 62 d) with u_b and is deposited on the
   bed; a grain in a column below the threshold is deposited at once. Pickup rate per bed area
       E = V_m* u_b/L     ->  equilibrium V_m = V_m*,  q = V_m* u_b,
-  out of equilibrium the transport adapts over the hop length L. With Q 59 = 6.5, mu_s = 0.63
-  the equilibrium rate follows Meyer-Peter & Mueller within 8 % for 0.06 < theta < 0.5
-  (Wong & Parker 2006: Q 59 = 3.2).
+  out of equilibrium the transport adapts over the hop length L. With Q 59 = 8.3, mu_s = 0.63
+  the equilibrium rate follows Meyer-Peter & Mueller (theta_c 0.047) within -13 to +20 % for
+  0.15 < theta < 0.5 and falls below it towards the threshold (-30 % at 2.1 theta_c, -48 % at
+  1.5 theta_c). The earlier grain velocity of Fernandez Luque & van Beek (1976),
+  Q 59 (sqrt|theta| - 0.7 sqrt(theta_c)) with Q 59 = 6.5, followed Meyer-Peter & Mueller within 8 %
+  for 0.06 < theta < 0.5 but did not vanish at the threshold: at 1.1 theta_c the layer carried 12
+  times the van Rijn rate (0.85 mm sand), and with the probabilistic pickup the TUM submerged weir
+  scoured 1.6 times too deep at 3 h.
 
   The exposed grains of a column (exposure_update) share the pickup of the column by their
   share of the bed area, expo V_parcel/(theta_0 d). A parcel holds many grains, a column holds
@@ -115,6 +123,82 @@ void CPM::bedload_column(lexer *p, double x, double y, int &ic, int &jc, int q)
     jc = p->j_dir==1 ? MAX(0, MIN(p->knoy-1, pcj(p,q,y))) : 0;
 }
 
+// true if a position lies in another subdomain: beyond a side with a neighbour subdomain (also a periodic end
+// between two subdomains). ic, jc: the column whose bed level holds there, counted from this subdomain: beyond a
+// side between two subdomains inside the domain one of the three columns of the slices beyond it (-3 ... -1,
+// knox ... knox+2: blZb is exchanged there); else, and beyond two sides at once (a corner), as bedload_column
+bool CPM::bedload_away(lexer *p, double x, double y, int &ic, int &jc, int q)
+{
+    if(perx==1)
+    {
+        double Lx = p->global_xmax - p->global_xmin;
+        if(x>=p->global_xmax) x-=Lx;
+        if(x<p->global_xmin) x+=Lx;
+    }
+
+    if(pery==1)
+    {
+        double Ly = p->global_ymax - p->global_ymin;
+        if(y>=p->global_ymax) y-=Ly;
+        if(y<p->global_ymin) y+=Ly;
+    }
+    
+    // one direction: the cell c of the coordinate xs (below 0 or from kn on: beyond the subdomain), the nodes XN,
+    // the kn cells of the subdomain from cell o of the gkn cells of the domain, the neighbours nbm and nbp, per = 1:
+    // periodic within this subdomain. away: in another subdomain; col: the column beyond the side, if exchanged
+    auto column = [&](int c, double xs, const double *XN, int kn, int o, int gkn, int nbm, int nbp, int per, bool &away, int &col)
+    {
+        away = false;
+        col = MAX(0, MIN(kn-1, c));
+        
+        if((c>=0 && c<kn) || per==1)
+        return;
+        
+        if(c<0 && nbm>=0)
+        {
+            away = true;
+            
+            if(o>0)
+            {
+                col = -1;
+                
+                while(col>-3 && xs<XN[col+marge])
+                --col;
+            }
+        }
+        
+        if(c>=kn && nbp>=0)
+        {
+            away = true;
+            
+            if(o+kn<gkn)
+            {
+                col = kn;
+                
+                while(col<kn+2 && xs>=XN[col+1+marge])
+                ++col;
+            }
+        }
+    };
+    
+    bool ax=false, ay=false;
+    
+    column(pci(p,q,x),x,p->XN,p->knox,p->origin_i,p->gknox,p->nb1,p->nb4,perx,ax,ic);
+    jc = 0;
+    
+    if(p->j_dir==1)
+    column(pcj(p,q,y),y,p->YN,p->knoy,p->origin_j,p->gknoy,p->nb3,p->nb2,pery,ay,jc);
+    
+    // beyond two sides: the slices are not exchanged across the corners
+    if(ax && ay)
+    {
+        ic = MAX(0, MIN(p->knox-1, ic));
+        jc = MAX(0, MIN(p->knoy-1, jc));
+    }
+    
+    return ax || ay;
+}
+
 // bed shear stress vector and bed slope per column
 //   log law of the wall at the centre of the first fluid cell at least 0.5 h above the bed, with the distance
 //   from the wall of the fluid's wall law (Q 79 1) or from the topo level set (Q 79 0); the linear
@@ -124,7 +208,8 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     // the bed shear stress of the column, shared with the Eulerian bed shear stress S 16 10 (bedshear::column_tau):
     // log law at the first cell centre at least half a cell above the bed level set, or Q 66 cells above the bed,
     // the distance measured from the face under the first fluid cell (Q 79 1: the wall of the fluid's k-omega wall
-    // law; Q 79 0: from the bed level set); Q 68 1: max(log law, 0.3 rho k) with k of the first fluid cell
+    // law; Q 79 0: from the bed level set); Q 68 1: max(log law, 0.3 rho k) with k at 3.5 d50 above the wall of the
+    // fluid at the bed (the reference cell where the first fluid cell centre lies higher)
     for(i=0;i<p->knox;++i)
     for(j=0;j<p->knoy;++j)
     {
@@ -196,6 +281,11 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         double zc = zbl(s,i,j);
         double zm = zb(i-1,j,okm);
         double zp = zb(i+1,j,okp);
+
+        // the top of a weir beside the column is a wall, no bed
+        okm = okm && !body_above(p,a,i-1,j,zm,zc);
+        okp = okp && !body_above(p,a,i+1,j,zp,zc);
+
         double dx = (okm ? p->DXP[IM1] : 0.0) + (okp ? p->DXP[IP] : 0.0);
 
         blGx(i,j) = dx>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dx : 0.0;
@@ -213,6 +303,9 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
                 double zm2 = zb(i,j-1,okm2);
                 double zp2 = zb(i,j+1,okp2);
                 
+                okm2 = okm2 && !body_above(p,a,i,j-1,zm2,zc);
+                okp2 = okp2 && !body_above(p,a,i,j+1,zp2,zc);
+
                 blGyp[c] = okp2 ? (zp2-zc)/p->DYP[JP] : 0.0;
                 blGym[c] = okm2 ? (zc-zm2)/p->DYP[JM1] : 0.0;
             }
@@ -224,6 +317,8 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         {
             zm = zb(i,j-1,okm);
             zp = zb(i,j+1,okp);
+            okm = okm && !body_above(p,a,i,j-1,zm,zc);
+            okp = okp && !body_above(p,a,i,j+1,zp,zc);
             double dy = (okm ? p->DYP[JM1] : 0.0) + (okp ? p->DYP[JP] : 0.0);
 
             blGy(i,j) = dy>0.0 ? ((okp ? zp : zc) - (okm ? zm : zc))/dy : 0.0;
@@ -279,10 +374,85 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
 
     te = tm - tc;
 
-    double sp = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tm) - 0.7*sqrt(tc));
+    double sp = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tm) - sqrt(tc));
 
     ub = tm>1.0e-12 ? sp*tx/tm : 0.0;
     vb = tm>1.0e-12 ? sp*ty/tm : 0.0;
+
+    // Q 68 1 and 2: the grains move with the instantaneous bed shear stress, tau' ~ N(tau, (0.4 tau)^2) on a flat bed
+    // (Grass 1970), as the probabilistic bed load of S 16 10 and 11 (bedload_stochastic): the pickup rate takes the
+    // mean of V_m* u_b = (theta'-theta_c) d/mu_s u_b(theta') over the distribution (quadrature over 33 points in -4..4
+    // standard deviations, the slope term unchanged), the grains hop with the mean speed of the moving grains.
+    // TUM submerged weir, k at 3.5 d50: with the sharp threshold 4.4 mm at 1 h against 7 mm measured; with this
+    // pickup and the grain velocity that vanishes at the threshold 5.5, 7.8 and 11.7 mm at 0.5, 1 and 2.9 h against
+    // 4, 7 and 10 mm measured (with the earlier grain velocity 6.5, 9.3 and 16.5 mm)
+    if(p->Q68==1 || p->Q68==2)
+    {
+        // quadrature nodes and weights (initialised once, thread-safe)
+        struct nodes
+        {
+            double x[33], w[33];
+
+            nodes()
+            {
+                double wsum=0.0;
+
+                for(int q=0;q<33;++q)
+                {
+                    x[q] = -4.0 + 8.0*double(q)/32.0;
+                    w[q] = exp(-0.5*x[q]*x[q]);
+                    wsum += w[q];
+                }
+
+                for(int q=0;q<33;++q)
+                w[q] /= wsum;
+            }
+        };
+
+        static const nodes nq;
+        const double *xq = nq.x, *wq = nq.w;
+
+        const double txf = blTx(ic,jc)/rg, tyf = p->j_dir==1 ? blTy(ic,jc)/rg : 0.0;
+        const double sx = tx - txf, sy = ty - tyf;
+        double sw=0.0, ssp=0.0, sq=0.0, qx=0.0, qy=0.0;
+
+        for(int q=0;q<33;++q)
+        {
+            if(wq[q]<1.0e-6)
+            continue;
+
+            const double fac = MAX(0.0, 1.0 + 0.4*xq[q]);
+            const double tqx = fac*txf + sx, tqy = fac*tyf + sy;
+            const double tqm = sqrt(tqx*tqx + tqy*tqy);
+            const double teq = tqm - tc;
+            const double spq = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tqm) - sqrt(tc));
+
+            if(teq<=0.0 || spq<=0.0)
+            continue;
+
+            sw += wq[q];
+            ssp += wq[q]*spq;
+            sq += wq[q]*teq*spq;
+            qx += wq[q]*teq*spq*tqx/tqm;
+            qy += wq[q]*teq*spq*tqy/tqm;
+        }
+
+        const double qm = sqrt(qx*qx + qy*qy);
+
+        if(sw<=0.0 || sq<=0.0 || qm<=0.0)
+        {
+            ub = vb = 0.0;
+            return false;
+        }
+
+        const double spc = ssp/sw;
+
+        te = sq/spc;
+        ub = spc*qx/qm;
+        vb = spc*qy/qm;
+
+        return true;
+    }
 
     return te>0.0 && sp>0.0;
 }
@@ -401,6 +571,8 @@ double CPM::bedload_place(lexer *p, fdm *a, double x, double y, double z, int ic
 // sawtooth of 10-20 mm in the four columns before the side, validation 64)
 void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
+    sl_exp.clear();
+    
     if(p->Q75<=0.0 || p->S10==2)
     return;
     
@@ -495,18 +667,24 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     // the slope is taken from the bed level smoothed over the columns (two passes of a 1-2-1 filter, at a wall with
     // the end column repeated): between single columns the parcel noise alone makes slopes of 0.5 on 2.5 mm columns,
     // and the slide reshuffled hundreds of grains per step on a bed far below the angle of repose
+    // the top of a weir beside a column is a wall, as the end of the domain (body_above)
     std::vector<double> zs(zcg), tmp(zcg);
     
+    auto nbc = [&](bool in, int ii, int jj, size_t c)
+    {
+        return (in && !body_above(p,a,ii,jj,zcg[G(ii,jj)],zcg[c])) ? G(ii,jj) : c;
+    };
+
     for(int qn=0;qn<2;++qn)
     {
         for(i=0;i<p->knox;++i)
         for(j=0;j<nj;++j)
         {
             const size_t c = G(i,j);
-            double v = 0.25*zs[(i>0 || sW) ? G(i-1,j) : c] + 0.5*zs[c] + 0.25*zs[(i<p->knox-1 || sE) ? G(i+1,j) : c];
+            double v = 0.25*zs[nbc(i>0 || sW,i-1,j,c)] + 0.5*zs[c] + 0.25*zs[nbc(i<p->knox-1 || sE,i+1,j,c)];
             
             if(p->j_dir==1)
-            v = 0.5*(v + 0.25*zs[(j>0 || sS) ? G(i,j-1) : c] + 0.5*zs[c] + 0.25*zs[(j<nj-1 || sN) ? G(i,j+1) : c]);
+            v = 0.5*(v + 0.25*zs[nbc(j>0 || sS,i,j-1,c)] + 0.5*zs[c] + 0.25*zs[nbc(j<nj-1 || sN,i,j+1,c)]);
             
             tmp[c] = v;
         }
@@ -593,7 +771,7 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     sl_head.assign(sl_off.begin(), sl_off.end()-1);
     
     for(size_t c=0;c<ncol;++c)
-    std::sort(sl_list.begin()+sl_off[c], sl_list.begin()+sl_off[c+1], [&](int q1, int q2){return P.Z[q1] > P.Z[q2];});
+    std::sort(sl_list.begin()+sl_off[c], sl_list.begin()+sl_off[c+1], [&](int q1, int q2){return P.Z[q1]!=P.Z[q2] ? P.Z[q1]>P.Z[q2] : q1<q2;});
     
     // beyond the sides: the number of surface grains left in the columns, the occupancy of the cells for the grains
     // placed there, and the rise of the columns by these grains (kept in the end column of this subdomain, read by
@@ -693,7 +871,10 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
             bl_dz[size_t(il)*nj + jl] += (vpar*P.Wt[q])/(theta_0*Al);
             
             else
+            {
             (*rise)(ih,jh) += (vpar*P.Wt[q])/(theta_0*Al);
+            sl_exp.push_back(q);
+            }
             }
             
             // the smoothed level of a column changes by 0.375 of its raw level (weight 0.5 per pass, two passes)
@@ -1288,19 +1469,53 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
     P.XRK1[q] = P.X[q] + f*dt*mf*ub;
     P.YRK1[q] = p->j_dir==1 ? P.Y[q] + f*dt*mf*vb : P.Y[q];
 
-    bedload_column(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    // the column the step ends in. In another subdomain (away): the bed level of that column from the columns beyond
+    // the side, the neighbour places the parcel after the exchange (bedload_arrivals)
+    bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    
     double zb = zbl(s,ic,jc);
 
-    if(p->solidread>0 && p->ccipol4_b(a->solid,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q]) < 0.5*P.D[q])
+    if(p->solidread>0 && bedload_solid(p,a,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q],P.D[q],ic,jc))
     {
         P.XRK1[q] = P.X[q];
         P.YRK1[q] = P.Y[q];
         bedload_column(p,P.X[q],P.Y[q],ic,jc,q);
         zb = zbl(s,ic,jc);
         dep = true;
+        away = false;
     }
 
     P.Test[q] = -1.0;
+    
+    // the parcel leaves its cell here, the cell it goes to is one of the neighbour: the room there is not known here.
+    // Placed here, with the bed level and the cells of the end column of this subdomain, it came to rest below or above
+    // the bed surface of its own column (pipeline on 2 ranks, the side on the flank of the scour hole: up to 9 mm
+    // below, validation 69) and filled the cells there beyond their capacity (validation 70)
+    if(away)
+    {
+        int is,js;
+        bedload_column(p,P.X[q],P.Y[q],is,js,q);
+        Locc(is,js,MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[q])))) -= P.ParcelFactor*Vp*P.Wt[q];
+        
+        P.Test[q] = -2.0;
+        P.ZRK1[q] = MAX(p->global_zmin, MIN(p->global_zmax, dep ? zb - deposit_depth(P.D[q]) : zb + 0.5*P.D[q]));
+        
+        if(dep)
+        {
+            P.Hop[q] = 0.0;
+            P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
+            ++bl_ndep;
+        }
+        else
+        {
+            P.Hop[q] -= sp*dt;
+            P.URK1[q] = ub;
+            P.VRK1[q] = vb;
+            P.WRK1[q] = 0.0;
+        }
+        
+        return;
+    }
 
     if(dep)
     {
@@ -1341,18 +1556,19 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
     
     int ic,jc;
     
-    bedload_column(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    const bool away = bedload_away(p,P.XRK1[q],P.YRK1[q],ic,jc,q);
+    
     double zb = zbl(s,ic,jc);
     
     // the bed level, or a quarter cell above it: the top cell of the bed can be full above the
     // level, the grid-limited step then holds the grain there (released half a cell above the level)
-    if(P.ZRK1[q] - 0.5*P.D[q] > zb + 0.25*blH(ic,jc))
+    if(P.ZRK1[q] - 0.5*P.D[q] > zb + 0.25*blH(MAX(0,MIN(ic,p->knox-1)),MAX(0,MIN(jc,p->knoy-1))))
     return false;
     
     P.Hop[q] = 0.0;
     
     // never into a solid body
-    if(p->solidread>0 && p->ccipol4_b(a->solid,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q]) < 0.5*P.D[q])
+    if(p->solidread>0 && bedload_solid(p,a,P.XRK1[q],P.YRK1[q],zb+0.5*P.D[q],P.D[q],ic,jc))
     return false;
     
     double zl = zb - deposit_depth(P.D[q]);
@@ -1360,12 +1576,69 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
     if(p->nb5<0)
     zl = MAX(zl, p->ZN[0+marge] + 0.5*P.D[q]);
     
-    P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zl,P.D[q],P.Wt[q]);
     P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
-    P.Test[q] = -1.0;
     ++bl_ndep;
     
+    // beyond a side of the subdomain: placed by the neighbour after the exchange
+    if(away)
+    {
+        int is,js;
+        bedload_column(p,P.X[q],P.Y[q],is,js,q);
+        Locc(is,js,MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[q])))) -= P.ParcelFactor*Vp*P.Wt[q];
+        P.ZRK1[q] = zl;
+        P.Test[q] = -2.0;
+        return true;
+    }
+    
+    P.ZRK1[q] = bedload_place(p,a,P.X[q],P.Y[q],P.Z[q],ic,jc,zl,P.D[q],P.Wt[q]);
+    P.Test[q] = -1.0;
+    
     return true;
+}
+
+// a grain d at (x,y,z) in the column (ic,jc) is in a solid body: closer to it than its radius, or in a cell with its
+// centre in the solid. Such a cell, cut by the wall of a pier, has no capacity for the grid-limited step either; the
+// hops that ended in its open corner filled it without limit (cylinder on 10 mm cells: solid fraction 4.6)
+bool CPM::bedload_solid(lexer *p, fdm *a, double x, double y, double z, double d, int ic, int jc)
+{
+    if(p->ccipol4_b(a->solid,x,y,z) < 0.5*d)
+    return true;
+    
+    return a->solid(ic,jc,MAX(0, MIN(p->knoz-1, p->posc_k(z)))) < 0.0;
+}
+
+// the parcels the layer or the sand slide moved here from a neighbour subdomain (Test = -2), after the exchange: placed on
+// the bed of their column, in a cell with room, as within a subdomain. Before, the neighbour placed them with the bed
+// level of its own last column and without a look at the cells here: the solid fraction of the cells along the sides
+// between subdomains went up to 1.0-2.2 (capacity 0.7), and the overfilled cells pushed the bed apart
+void CPM::bedload_arrivals(lexer *p, fdm *a, sediment_fdm *s)
+{
+    bool any=false;
+    
+    for(n=0;n<P.index && !any;++n)
+    any = P.Flag[n]==ACTIVE && P.Test[n]==-2.0;
+    
+    if(!any)
+    return;
+    
+    bedload_occupancy(p);
+    
+    for(n=0;n<P.index;++n)
+    if(P.Flag[n]==ACTIVE && P.Test[n]==-2.0)
+    {
+        int ic,jc;
+        
+        bedload_column(p,P.X[n],P.Y[n],ic,jc,n);
+        
+        const double zb = zbl(s,ic,jc);
+        double zl = P.Hop[n]>0.0 ? zb + 0.5*P.D[n] : zb - deposit_depth(P.D[n]);
+        
+        if(p->nb5<0)
+        zl = MAX(zl, p->ZN[0+marge] + 0.5*P.D[n]);
+        
+        P.Z[n] = P.ZRK1[n] = bedload_place(p,a,P.X[n],P.Y[n],P.Z[n],ic,jc,zl,P.D[n],P.Wt[n]);
+        P.Test[n] = -1.0;
+    }
 }
 
 // no turbulent dispersion: grains at rest, and with the suspension of the layer the grains within one cell
@@ -1428,14 +1701,14 @@ bool CPM::bedload_nodisp(lexer *p, fdm *a, int q)
     
     double h = p->DZN[KP];
     
-    return ptopo(p,a,P.X[q],P.Y[q],P.Z[q]) < h;
+    return ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]) < h;
 }
 
 // a grain at rest in the bed or on the bed surface (within one cell above the bed level): with the
 // bedload layer it is moved by the layer only (no resolved drag, no turbulent dispersion)
 bool CPM::bedload_rest(lexer *p, fdm *a, int q)
 {
-    double topo = ptopo(p,a,P.X[q],P.Y[q],P.Z[q]);
+    double topo = ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]);
 
     if(topo<0.0)
     return true;
@@ -1456,4 +1729,21 @@ double CPM::zbl(sediment_fdm *s, int ic, int jc)
     const double dz = (ic>=0 && ic<bl_dz_nx && jc>=0 && jc<bl_dz_ny) ? bl_dz[size_t(ic)*bl_dz_ny + jc] : 0.0;
     
     return (zbl_ok ? blZb(ic,jc) : s->bedzh(ic,jc)) + dz;
+}
+
+// a column whose bed level is the top of a solid body (no bed grains: the top of a weir or of a wall through the bed)
+// and lies above the level of its neighbour is no bed for that neighbour. Taken as a bed, the top of a weir 30 mm
+// above the sand entered the 1-2-1 filters of the slide and of the level seen by the fluid and the slope of the
+// neighbouring columns: the slide emptied the column next to the weir down to the floor and piled its grains into the
+// next one, a groove of one column at the weir (TUM submerged weir, both sides of the weir within 5 min of bed time;
+// piano key weir, at the weir wall)
+bool CPM::body_above(lexer *p, fdm *a, int in, int jn, double zn, double zc)
+{
+    if(p->solidread<=0 || zn<=zc)
+    return false;
+
+    int kn = MAX(0, MIN(p->knoz-1, p->posc_k(zn)));
+    int kq = MAX(0, MIN(p->knoz-1, p->posc_k(zn - 1.0e-3*p->DZN[kn+marge])));
+
+    return a->solid(in,jn,kq)<0.0;
 }

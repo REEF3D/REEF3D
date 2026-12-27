@@ -164,8 +164,11 @@ public:
     // the pressure force -p n of the flat triangle a b c, p linear through the values pm at the edge
     // midpoints (ab, bc, ca; the 3-point rule of the load integration), split exactly at the strip
     // boundaries: the strip loads do not depend on the size of the STL triangles
+    // (F: the strips the force goes to, strip_F_ if not given)
     void external_strips_tri(const double a[3], const double b[3], const double c[3], const double pm[3],
-                             double nx, double ny, double nz);
+                             double nx, double ny, double nz, double *F=nullptr);
+    // FNPF: the strips without the acceleration of the body + the acceleration times the strips of its unit modes
+    void external_strips_acceleration();
     const std::vector<double> &external_strips() const {return strip_F_;}
 
     // prescribed deformation (X 195, undulatory swimming, 6DOF_obj_deform.cpp): the time of the
@@ -233,6 +236,7 @@ protected:
     
     void rk2(lexer*, ghostcell*,int);
     void rk3(lexer*, ghostcell*,int);
+    void bed_friction(lexer*, const Eigen::Vector3d&, double);     // X 51
     void rkls3(lexer*, ghostcell*,int);
     void rkmid(lexer*, ghostcell*,int);
     
@@ -306,6 +310,7 @@ protected:
     double strip_L_ = 1.0;
     int strip_n_ = 0;
     std::vector<double> strip_F_;
+    std::vector<double> strip_A_;   // FNPF: the strips of the unit accelerations (6 blocks of strip_F_)
     bool strip_collect_ = false;
     
     int &tricount, &entity_count;   // = geom
@@ -410,12 +415,15 @@ protected:
     void finish_added_mass(const Eigen::Matrix<double,6,1>&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const bool*);
     bool p_fixed_dof(lexer*, int);
     Eigen::Matrix<double, 6, 6> Aadd_;
+    // the acceleration of the last solve with added mass (free DOFs; translation and rotation, inertial frame)
+    Eigen::Matrix<double,6,1> acc_ = Eigen::Matrix<double,6,1>::Zero();
     bool am_on_ = false;
 
     // CFD: the explicit coupling of a light body stabilised with an artificial added mass A
     // (am_cfd_ times the displaced fluid, cfd_added_mass): (M + A) a = F + A a_prev, a_prev the
     // acceleration of the last stage; 0 off (set by cfd_amr)
     double am_cfd_ = 0.0;
+    double bed_normal_ = 0.0, bed_share_ = 1.0;     // X 51: force on the foundation, share of the friction in the momentum
     Eigen::Matrix<double,6,1> am_prev_ = Eigen::Matrix<double,6,1>::Zero();
     // the time of the loads am_prev_ was solved with, the time of the loads and the number of the
     // current stage, and for every stage of the step its accelerations of the last two time steps and

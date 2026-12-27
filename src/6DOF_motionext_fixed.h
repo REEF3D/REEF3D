@@ -44,6 +44,7 @@ public:
     void motionext_rot(lexer*, Eigen::Vector3d&, Eigen::Vector3d&, Eigen::Vector4d&, Eigen::Matrix<double, 3, 4>&,  Eigen::Matrix3d&) override final;
 
     void ini(lexer*,ghostcell*) override final;
+    void acceleration(lexer*, const Eigen::Vector4d&, bool, Eigen::Vector3d&, Eigen::Vector3d&) override;
     
     sixdof_motionext_fixed(lexer*, ghostcell*);
 	virtual ~sixdof_motionext_fixed();

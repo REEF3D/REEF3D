@@ -1,0 +1,15 @@
+{
+ "base": "sflow_1d_si13_steady_jump",
+ "steps": 200,
+ "description": "sflow_1d_si13_steady_jump for 200 steps, the CPU run of its device twins (later the start-up amplifies round-off).",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "mass flux dissipation (A 231 -1) with A 210 13"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -47,18 +47,30 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
     By = p->W21;
     Bz = p->W22;
 
+    // Q 74 1: a grain of the bed that was not released into the suspension sees the fluid at rest (below): neither the
+    // velocity at the grain nor that of the near-bed closure is needed (almost all parcels)
+    const bool bedgrain = p->S10!=2 && p->Q58>0 && p->Q74==1 && P.Hop[n]==0.0 && p->Q50!=1;
+
     // fluid velocity
+    if(bedgrain)
+    uf=vf=wf=0.0;
+    
+    else
+    {
     uf = p->ccipol1c(a->u,PX[n],PY[n],PZ[n]);
     vf = p->j_dir==1 ? p->ccipol2c(a->v,PX[n],PY[n],PZ[n]) : 0.0;
     wf = p->ccipol3c(a->w,PX[n],PY[n],PZ[n]);
+    }
     
     // S 10 1: the bed is a solid boundary for the fluid
     liftx=lifty=liftz=0.0;
     
-    if(p->S10!=2)
+    if(p->S10!=2 && !bedgrain)
     {
         shelter = shelter_factor(p,s,PX[n],PY[n],PZ[n],PU[n],PV[n],PW[n]);
-        expo_w = expo.size()==P.index ? expo[n] : -1.0;
+        // (parcels added since the ranking, by the suspension or a split: at rest on the bed, not exposed. The whole
+        // ranking was dropped for the sub-step when the parcel arrays had grown)
+        expo_w = expo.empty() ? -1.0 : (size_t(n)<expo.size() ? expo[n] : 0.0);
 
         // sub-grid bedload layer (Q 58): the flow moves the bed through the layer only, the exposed
         // grains are fully sheltered (fluid at rest at the grain level, drag against it, no lift)
@@ -86,7 +98,7 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
         
         else if(p->Q58>0)
         {
-            double topo = ptopo(p,a,PX[n],PY[n],PZ[n]);
+            double topo = ptopo_p(p,a,int(n),PX[n],PY[n],PZ[n]);
 
             if(topo>=0.0)
             {
@@ -181,7 +193,7 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
         k = pck(p,n,PZ[n]);
         
         double psi = p->Q64*p->DZN[KP];
-        double phi = ptopo(p,a,PX[n],PY[n],PZ[n]);
+        double phi = ptopo_p(p,a,int(n),PX[n],PY[n],PZ[n]);
         
         if(p->solidread>0)
         phi = MIN(phi, p->ccipol4_b(a->solid,PX[n],PY[n],PZ[n]));
@@ -231,12 +243,7 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
 
     // error call
     if(F!=F || G!=G || H!=H || PU[n]!=PU[n] || PV[n]!=PV[n] || PW[n]!=PW[n])
-    {
-        cout<<"CPM NaN detected.\nUrel: "<<Urel<<" Vrel: "<<Vrel<<" Wrel: "<<Wrel<<"\nDrag: "<<Dpx<<"\nTs: "<<Tsval<<endl;
-        cout<<"F: "<<F<<" G: "<<G<<" H: "<<H<<endl;
-        cout<<"dTx: "<<dTx_val<<" dTy: "<<dTy_val<<" dTz: "<<dTz_val<<endl;
-        exit(1);
-    }
+    nan_stop(p,int(n),"force on a parcel");
 }
 
 /*--------------------------------------------------------------------
@@ -256,7 +263,7 @@ void CPM::nearbed_velocity(lexer *p, fdm *a, double xp, double yp, double zp, do
     liftx=lifty=liftz=0.0;
     nb_w=nb_fac=0.0;
     
-    double topo = ptopo(p,a,xp,yp,zp);
+    double topo = ptopo_p(p,a,int(n),xp,yp,zp);
     
     if(topo>=0.0)
     return;
@@ -583,7 +590,7 @@ void CPM::exposure_update(lexer *p, fdm *a)
         if(b==e)
         continue;
         
-        std::sort(b, e, [](const std::pair<double,int> &a1, const std::pair<double,int> &a2){return a1.first>a2.first;});
+        std::sort(b, e, [](const std::pair<double,int> &a1, const std::pair<double,int> &a2){return a1.first!=a2.first ? a1.first>a2.first : a1.second<a2.second;});
         
         // graded sediment (S 51): composition of the surface layer of the column
         if(mx_nf>0)

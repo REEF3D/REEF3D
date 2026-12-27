@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include"sediment_waves.h"
 
 bedconc_VR::bedconc_VR(lexer *p)
 {
@@ -57,6 +58,14 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     {
     Ts = s->tau_crit(i,j);
     Tb = s->tau_i(i,j);                 // skin friction, not tau_eff
+    double us = s->shearvel_eff(i,j);
+
+    // phase-averaged waves (S 110): the waves lift the sand, tau_max of current and waves with every S 115
+    if(p->A10==5 && s->pwave!=nullptr)
+    {
+    Tb = s->pwave->stirring(p,s,i,j);
+    us = sqrt(Tb/rhowat);
+    }
 
     Ti = MAX((Tb-Ts)/Ts, 0.0);
 
@@ -70,7 +79,7 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     // S 28 2 (NHFLOW) with bedforms: a from the total roughness of the bed (van Rijn 1984: a = ks, at least 0.01 h),
     // the mixing of the Rouse profile from the total shear velocity u*'/sqrt(mu)
     const bool part = (p->A10==5 && s->skin(i,j)<1.0);
-    const double usr = part ? s->shearvel_eff(i,j)/sqrt(s->skin(i,j)) : s->shearvel_eff(i,j);
+    const double usr = part ? us/sqrt(s->skin(i,j)) : us;
 
     adist = MAX(part ? s->ks_bed(i,j) : s->ks_eff(i,j), 0.01*h);
     adist = MAX(adist, 2.0*d50);

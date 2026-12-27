@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 200,
+ "description": "As cfd_2d_falling_block_amr with two refined levels: beside the block the coarser level has water where the patch has air alone, and such cells take the share of the nearest water (cfd_amr_carried_field): 310 steps to 0.33 s and at most 4.3 m/s, one grid of the finest spacing 465 steps and 6.1 m/s; before 360 steps and 9.2 m/s.",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::pr_carried, cfd_amr_carried_field",
+  "cfd_amr::pr_hydro",
+  "cfd_amr::restrict_press_hydro"
+ ]
+}

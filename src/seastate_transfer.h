@@ -47,9 +47,9 @@ file (the offshore edge of the box), brought to the depth h0 of the wave
 generation of the FNPF run by the energy flux (E cg constant), the mean
 over the points; of it the part that K covers (its band and its sector of
 directions). The same part enters the box in a second solution of
-SEASTATE, G (seastate_f::companion: the numerics, depth, currents and
-obstacles of the run, no source terms, no diffraction): what SEASTATE
-makes of the waves K stands for. They enter through the edges of the box
+SEASTATE, G (seastate_f::companion: the numerics, depth and obstacles of
+the run, no source terms, no diffraction, no current): what SEASTATE
+makes of the waves K stands for, which know no current either. They enter through the edges of the box
 as the incident spectrum, at the sides and behind with the energy that K
 has at the nearest point of the box where that is lower; in the shadow
 (less than half of the incident energy) at most as the run has them
@@ -61,7 +61,8 @@ the spectrum E of SEASTATE becomes in a cell of the box, per frequency l,
 
 - waves of SEASTATE beyond G stay (other directions and frequencies,
   wind sea, incident waves that are higher than their mean at this part
-  of the edge);
+  of the edge), also what the current of the run adds to the waves, by
+  refraction towards a rip current or shoaling against it;
 - where E is lower than G (breaking, friction, ice, lower incident
   waves) E_K is lower by the same factor. In a deep shadow neither E nor
   G has the diffracted waves, which came past the lit cells around it:

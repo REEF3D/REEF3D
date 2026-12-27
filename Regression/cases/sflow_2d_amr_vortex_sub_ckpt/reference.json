@@ -113,7 +113,7 @@
     100.0,
     21948.25325,
     217.6397333,
-    9.0,
+    4.0,
     1792.0,
     8004256445897.91,
     0.000532056
@@ -122,7 +122,7 @@
     550.0,
     121167.163293,
     2378.6690926,
-    71.0,
+    28.0,
     18304.0,
     88106195759185.84,
     0.0132744611
@@ -131,7 +131,7 @@
     550.0,
     121167.163293,
     2378.6690926,
-    71.0,
+    28.0,
     18304.0,
     88106195759185.84,
     0.0132744611
@@ -271,7 +271,7 @@
   217.65580131149682,
   217.63973333451682
  ],
- "blessed_from": "/home/claude/reef3d_reg/ref/REEF3D",
- "date": "2026-12-06",
- "note": "re-blessed on hans_dev 5c56413ba, reproducible build (build_reef3d.sh): the references of 12 Nov no longer matched the code"
+ "blessed_from": "/home/claude/w/reg/new5/REEF3D",
+ "date": "2026-12-27",
+ "note": "sflow amr 0022-0026: placement by level_shares, G 7 1 face depths"
 }

@@ -208,7 +208,7 @@ void pic_f::support(lexer *p, fdm *a)
     const size_t g = size_t(gid(ci,cj,ck));
     char body = 0;
 
-    if(p->X10>0)
+    if(p->X10>0 || pic_dem_bodies(p))
     for(int ni=std::max(ci-1,-fm); ni<=std::min(ci+1,p->knox+fm-1) && !body; ++ni)
     for(int nj=std::max(cj-1,jlo); nj<=std::min(cj+1,jhi) && !body; ++nj)
     for(int nk=std::max(ck-1,-fm); nk<=std::min(ck+1,p->knoz+fm-1); ++nk)
@@ -312,7 +312,7 @@ void pic_f::support(lexer *p, fdm *a)
                 const double y = p->j_dir==1 ? p->YN[nj+marge] + (double(qj)+0.5)/double(npd)*p->DYN[nj+marge] : Y;
                 const double z = p->ZN[nk+marge] + (double(qk)+0.5)/double(npd)*p->DZN[nk+marge];
 
-                sw += vq*kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
+                sw += vq*pore(p,a,x,y,z)*kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
             }
         }
 
@@ -335,7 +335,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
 {
     // floating bodies (X 10): the fluid around them changes
-    if(p->X10>0 && p->count>0)
+    if((p->X10>0 || pic_dem_bodies(p)) && p->count>0)
     support(p,a);
 
     const int n = p->knox*p->knoy*p->knoz;
@@ -419,7 +419,10 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         xs[nx++] = 2.0*xglo_s - x;
         }
         else if(xglo_e-x<band[0])
+        {
+        if(!outflowsrc)
         xs[nx++] = 2.0*xglo_e - x;
+        }
 
         if(p->j_dir==1)
         {
@@ -444,7 +447,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     // it has left the water of the domain (the particles of the inflow in its ghost cells, B 60, count)
     auto beyond = [&](double x)
     {
-        return x>=xglo_e || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
+        return (x>=xglo_e && (!outflowsrc || x>p->XN[p->knox+marge+3])) || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
     };
 
     for(const auto &q : P)

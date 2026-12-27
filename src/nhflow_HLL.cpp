@@ -141,52 +141,40 @@ inline double mirror_flux(lexer *p, int kind, bool fluid_left, double Ff, double
 }
 
 
-// X 15 11: the closed part of a face of the body reflects the velocity of the water only as far as the wall faces the
-// face. share = n_f^2, n_f the component of the unit wall normal (the gradient of FB at the cell of the water) along
-// the face normal (dir 0: x, 1: y); the reference velocity of the mirror state is share u_b + (1 - share) u_water. A
-// wall across the face (the end of a hull) reflects as before; a wall along it (the side of a hull, parallel to the
-// face normal) does not: before, the closed part of the x faces of the cells cut by a hull side acted as a wall that
-// stopped the stream, and where those cells end, at the stern, the water was pushed out as a jet (3-6 m/s beside a
-// KVLCC2-like hull in a current of 1.18 m/s, 5 m/s beside a box whose side lies half a cell into the water, against
-// 1.2 m/s with X 15 10). Ship Hydrodynamics validation 56.
-inline double nhflow_bodyface_share(lexer *p, fdm_nhf *d, const double *fb, int i, int j, int k, int dir)
+// X 15 11, normal momentum at the faces near the body (d->FBNEAR): the continuity flux FE of the layer (the face velocity
+// of the projection on the open part of the face, the velocity of the body on the closed part, nhflow_bodyflux.h) times the
+// velocity of the water on the side it comes from, as the tangential momentum, and the pressure terms: b their mean of the
+// two sides on the open part, 1 - b that of the side of the water (left or right) on the closed part. On the open part the
+// jump of the momentum is damped with cs, the speed of the shortest waves of the grid (2 dx) in deep water, sqrt(g dx/pi).
+//
+// Before, the open part had the HLL flux and the closed part the HLL flux of a reflective wall (mirror_flux). Their jump
+// term damps with the speed of the long wave, c = sqrt(g D), a viscosity of c dx/2. In deep water c is far above the speed of
+// the waves (24 m/s against 11 m/s for waves of 7 s in 60 m of water; cs is 3 m/s with dx = 3 m), and at the hull the velocity
+// is not smooth on the grid: around the edge of the keel, at the wall itself, and over the whole depth below the edge of the
+// hull, where the water level moves on one side and not on the other and the discharge has a kink. The jump term took these
+// for fronts and damped the motion of the water beside the hull: the hull reflected less than it should. Fixed box, 27 m
+// wide, 6.5 m draught, 60 m of water, waves of 7 s, dx = 3 m: reflected 0.93, now 0.97 (exact 0.98).
+// Without the term, cs = 0, the water in the slits between a ship and the walls of a deep lock chamber starts to swing (side
+// force of the ship 0.15 to 1.5 kN over 100 s; with cs it decays as before).
+// The momentum has to move with the flux of the continuity: with the flux u^2 of the face states in its place single cells
+// at the ends of a hull gained speed, du/dt = 0.4 u^2, up to 240 m/s. The closed part carries no momentum but that of the
+// body, along a wall (the side of a hull) as across it.
+inline double nhflow_bodyface_normal(double FE, double FL, double FR, double qL, double uL, double qR, double uR, double por, double b, bool left, double cs)
 {
-    const int marge = increment::marge;
-    const double gx = (fb[Ip1JK]-fb[Im1JK])/(p->DXP[IP]+p->DXP[IM1]);
-    const double gy = p->j_dir==1 ? (fb[IJp1K]-fb[IJm1K])/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
-    const double gz = (fb[IJKp1]-fb[IJKm1])/((p->DZP[KP]+p->DZP[KM1])*MAX(d->WL(i,j),1.0e-6));
-    const double g2 = gx*gx + gy*gy + gz*gz;
+    const double r = 1.0/(por*por);
+    const double PL = FL - qL*uL*r;
+    const double PR = FR - qR*uR*r;
     
-    if(g2<1.0e-12)
-    return 1.0;
-    
-    return (dir==0 ? gx*gx : gy*gy)/g2;
-}
-// X 15 11, normal momentum: the part of the closed area of a face of the body that has no closed area at the other face of
-// the cell of the water (cc, co: the closed fractions of the two faces). There the wall does not run on through the cell. If the
-// water leaves this part (rel > 0: its velocity away from the face, relative to the body), no water comes in behind it. The
-// momentum flux of this part is the pressure and the momentum of the wall, D u_b^2. Before, the share of a wall along the
-// stream gave the cell the momentum flux D u^2 of its own velocity here. The flux at the next face holds the mean with the
-// slower water in front, so the cell gained du/dt = (u^2 - u_n^2)/(2 dx): in one cut cell behind a closed one beside the stern of a
-// ship in a lock the velocity grew from 1.8 to 6.7 m/s in 1.3 s, 1/u linear in time, up to 15 m/s.
-inline double nhflow_bodyface_end(double Fw, double cc, double co, double rel, double D, double Pt, double ubf)
-{
-    if(rel<=0.0 || cc<=co || cc<1.0e-10)
-    return Fw;
-    
-    const double s = (cc-co)/cc;
-    
-    return (1.0-s)*Fw + s*(MAX(D,0.0)*ubf*ubf + Pt);
+    return FE*(FE>=0.0 ? uL : uR)*r + 0.5*b*(PL + PR - cs*(qR - qL)) + (1.0-b)*(left ? PL : PR);
 }
 
 template<class FL, class FR, class DQ>
 inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, const double *fb=nullptr, int kind=-1, const double *phic=nullptr)
 {
     int i,j,k;
+    const int marge = increment::marge;
     
-    // X 15 11: the faces of the body with their open fractions, F = b F_HLL + (1 - b) F_wall, the wall the
-    // reflective wall of X 15 6 with the normal velocity of the body at the face (nhflow_bodyflux.h), reflecting the
-    // velocity of the water by the share of the wall normal along the face normal (nhflow_bodyface_share)
+    // X 15 11: the faces of the body with their open fractions (nhflow_bodyflux.h)
     const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::active(p,d)) ? d->MBX : nullptr;
     
     // X 15 11, tangential momentum near the body: the continuity flux of the layer times the velocity of the cell it
@@ -197,54 +185,24 @@ inline void hll_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, co
     // body is the one of the projection.
     const int *nb = (ap!=nullptr && kind==2 && phic!=nullptr) ? d->FBNEAR : nullptr;
     
+    // normal momentum near the body: nhflow_bodyface_normal
+    const int *nm = (ap!=nullptr && kind==1) ? d->FBNEAR : nullptr;
+    
     ULOOP
     {
+        if(nm!=nullptr && (nm[IJ]==1 || nm[Ip1J]==1))
+        {
+            F[IJK] = nhflow_bodyface_normal(d->FEx[IJK],fl(i,j,k),fr(i,j,k),d->UHs[IJK],d->Us[IJK],d->UHn[IJK],d->Un[IJK],PORVALNH1,ap[IJK],fb[IJK]>=fb[Ip1JK],MIN(sqrt(fabs(p->W22)*p->DXP[IP]/PI),d->Sn[IJK]));
+            continue;
+        }
+        
         if(nb!=nullptr && (nb[IJ]==1 || nb[Ip1J]==1))
         {
             F[IJK] = d->FEx[IJK]*(d->FEx[IJK]>=0.0 ? phic[IJK] : phic[Ip1JK])/(PORVALNH1*PORVALNH1);
             continue;
         }
         
-        if(ap!=nullptr)
-        {
-            if(ap[IJK]<1.0)
-            {
-                const double SL = d->Ss[IJK];
-                const double SR = d->Sn[IJK];
-                double Fo;
-                
-                if(SL>=0.0)
-                Fo = fl(i,j,k);
-                
-                else
-                if(SR<=0.0)
-                Fo = fr(i,j,k);
-                
-                else
-                {
-                double denom = SR-SL;
-                denom = fabs(denom)>1.0e-10?denom:1.0e10;
-                
-                Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
-                }
-                
-                const bool left = fb[IJK]>=fb[Ip1JK];
-                const double sh = nhflow_bodyface_share(p,d,fb,left?i:i+1,j,k,0);
-                const double ub = sh*d->FBUX[IJK] + (1.0-sh)*(left ? d->Us[IJK] : d->Un[IJK]);
-                double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],ub,d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                 : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->UHn[IJK],d->Un[IJK],ub,d->Dn(i,j),phic!=nullptr?phic[Ip1JK]:0.0);
-                
-                if(kind==1)
-                Fw = left ? nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[Im1JK],d->FBUX[IJK]-d->Us[IJK],d->Ds(i,j),fl(i,j,k)-d->UHs[IJK]*d->Us[IJK],d->FBUX[IJK])
-                          : nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[Ip1JK],d->Un[IJK]-d->FBUX[IJK],d->Dn(i,j),fr(i,j,k)-d->UHn[IJK]*d->Un[IJK],d->FBUX[IJK]);
-                
-                F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
-                continue;
-            }
-        }
-        
-        else
-        if(fb!=nullptr && ((fb[IJK]<0.0) != (fb[Ip1JK]<0.0)))
+        if(ap==nullptr && fb!=nullptr && ((fb[IJK]<0.0) != (fb[Ip1JK]<0.0)))
         {
         if(kind>=0)
         F[IJK] = fb[IJK]>=0.0 ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->UHs[IJK],d->Us[IJK],d->U[Ip1JK],d->Ds(i,j),phic!=nullptr?phic[IJK]:0.0)
@@ -278,60 +236,30 @@ template<class FL, class FR, class DQ>
 inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq, const double *fb=nullptr, int kind=-1, const double *phic=nullptr)
 {
     int i,j,k;
+    const int marge = increment::marge;
     
     // X 15 11: as hll_sweep_x
     const double *ap = (fb!=nullptr && kind>=0 && nhflow_bodyflux::active(p,d)) ? d->MBY : nullptr;
     
     const int *nb = (ap!=nullptr && kind==2 && phic!=nullptr) ? d->FBNEAR : nullptr;
     
+    const int *nm = (ap!=nullptr && kind==1) ? d->FBNEAR : nullptr;
+    
     VLOOP
     {
+        if(nm!=nullptr && (nm[IJ]==1 || nm[IJp1]==1))
+        {
+            F[IJK] = nhflow_bodyface_normal(d->FEy[IJK],fl(i,j,k),fr(i,j,k),d->VHe[IJK],d->Ve[IJK],d->VHw[IJK],d->Vw[IJK],PORVALNH2,ap[IJK],fb[IJK]>=fb[IJp1K],MIN(sqrt(fabs(p->W22)*p->DYP[JP]/PI),d->Sw[IJK]));
+            continue;
+        }
+        
         if(nb!=nullptr && (nb[IJ]==1 || nb[IJp1]==1))
         {
             F[IJK] = d->FEy[IJK]*(d->FEy[IJK]>=0.0 ? phic[IJK] : phic[IJp1K])/(PORVALNH2*PORVALNH2);
             continue;
         }
         
-        if(ap!=nullptr)
-        {
-            if(ap[IJK]<1.0)
-            {
-                const double SL = d->Se[IJK];
-                const double SR = d->Sw[IJK];
-                double Fo;
-                
-                if(SL>=0.0)
-                Fo = fl(i,j,k);
-                
-                else
-                if(SR<=0.0)
-                Fo = fr(i,j,k);
-                
-                else
-                {
-                double denom = SR-SL;
-                denom = fabs(denom)>1.0e-10?denom:1.0e10;
-                
-                Fo = (SR*fl(i,j,k) - SL*fr(i,j,k) + SR*SL*dq(i,j,k))/denom;
-                }
-                
-                const bool left = fb[IJK]>=fb[IJp1K];
-                const double sh = nhflow_bodyface_share(p,d,fb,i,left?j:j+1,k,1);
-                const double ub = sh*d->FBUY[IJK] + (1.0-sh)*(left ? d->Ve[IJK] : d->Vw[IJK]);
-                double Fw = left ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],ub,d->De(i,j),phic!=nullptr?phic[IJK]:0.0)
-                                 : mirror_flux(p,kind,false,kind==1?fr(i,j,k):0.0,d->VHw[IJK],d->Vw[IJK],ub,d->Dw(i,j),phic!=nullptr?phic[IJp1K]:0.0);
-                
-                if(kind==1)
-                Fw = left ? nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[IJm1K],d->FBUY[IJK]-d->Ve[IJK],d->De(i,j),fl(i,j,k)-d->VHe[IJK]*d->Ve[IJK],d->FBUY[IJK])
-                          : nhflow_bodyface_end(Fw,1.0-ap[IJK],1.0-ap[IJp1K],d->Vw[IJK]-d->FBUY[IJK],d->Dw(i,j),fr(i,j,k)-d->VHw[IJK]*d->Vw[IJK],d->FBUY[IJK]);
-                
-                F[IJK] = ap[IJK]*Fo + (1.0 - ap[IJK])*Fw;
-                continue;
-            }
-        }
-        
-        else
-        if(fb!=nullptr && ((fb[IJK]<0.0) != (fb[IJp1K]<0.0)))
+        if(ap==nullptr && fb!=nullptr && ((fb[IJK]<0.0) != (fb[IJp1K]<0.0)))
         {
         if(kind>=0)
         F[IJK] = fb[IJK]>=0.0 ? mirror_flux(p,kind,true, kind==1?fl(i,j,k):0.0,d->VHe[IJK],d->Ve[IJK],d->V[IJp1K],d->De(i,j),phic!=nullptr?phic[IJK]:0.0)

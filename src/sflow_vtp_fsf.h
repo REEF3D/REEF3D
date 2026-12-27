@@ -44,6 +44,7 @@ class sflow_turbulence;
 class sflow_state;
 class fnpf_print_Hs;
 class sflow_print_max;
+class netcdf_output;
 
 using namespace std;
 
@@ -86,6 +87,7 @@ private:
     sflow_state *pstate;
     fnpf_print_Hs *phs;
     sflow_print_max *pmax = nullptr;
+    netcdf_output *pnc = nullptr;       // P 17
 };
 
 #endif

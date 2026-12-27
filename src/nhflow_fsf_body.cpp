@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include"6DOF.h"
 #include"ioflow.h"
 
+#include"nhflow_bodyflux.h"
 #include"output_folder.h"
 // Water level in the columns pierced by a floating body (X 13 1, direct forcing X 10 1/2).
 //
@@ -60,6 +61,12 @@ Author: Hans Bihs
 //               the footprint size. Without a footprint on more than one rank the sweeps run without
 //               communication; otherwise eta_ext is exchanged every sweep and the residual checked every
 //               ncheck sweeps.
+//   water       X 15 11: a column with its top cell open by less than one half still holds water, it flows in and out
+//               through the open part of its faces. What the new level adds to it or takes from it goes to the
+//               columns with an open water surface next to it (cut_water), as if the cut column and its neighbour
+//               were one cell. Not where the hull covers the whole water surface of the column and only its bottom
+//               lies in the top cell (surface_open). The rest, and the error of the continuity in the closed columns
+//               (at steps of the bed), goes to the free columns around the hull as that of the transition columns.
 //   update      eta = eta + Hb (eta_ext - eta), WL with it; detadt gets the change over alpha dt, so that the
 //               grid velocity in omega_update is the one of the new level (the water below the keel does not
 //               see a grid that moves with the hull). UH, VH, WH of the changed columns are scaled with the
@@ -71,7 +78,7 @@ Author: Hans Bihs
 //   over the run, total volume sum WL dA, water volume sum (1 - FHB) dV, wall time since the last line and
 //   of the run.
 
-nhflow_fsf_body::nhflow_fsf_body(lexer *p) : Hb(p), Hbold(p), etaext(p), ratio(p), phitop(p)
+nhflow_fsf_body::nhflow_fsf_body(lexer *p) : Hb(p), Hbold(p), etaext(p), ratio(p), phitop(p), dwater(p)
 {
     // X 15 11 (direct forcing with the body in the projection) always with the level of the pierced columns
     mode = ((p->X13==1 || p->X15==11) && (p->X10==1 || p->X10==2) && p->X16==0) ? 1 : 0;
@@ -231,6 +238,24 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
 
     solve(p,d,pgc);
 
+    const bool cut = p->X15==11 && d->MBZ!=nullptr;
+
+    if(cut)
+    SLICELOOP4
+    dwater(i,j) = 0.0;
+
+    // the new level, a wall or a dry column: that of the column itself
+    auto lev = [&](int ii, int jj)
+    {
+        const bool out = (ii<0 && p->nb1<0) || (ii>=p->knox && p->nb4<0)
+                      || (p->j_dir==1 && ((jj<0 && p->nb3<0) || (jj>=p->knoy && p->nb2<0)));
+
+        if(out || p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==0)
+        return etaext(i,j);
+
+        return Hb(ii,jj)>0.0 ? etaext(ii,jj) : d->eta(ii,jj);
+    };
+
     // new level, depth and grid velocity of the footprint columns
     const int nf = int(fi.size());
     double dVe=0.0;
@@ -248,6 +273,34 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         if(e1 + d->depth(i,j) < 2.0*p->A544)
         e1 = e0;
 
+        // the water over the open part b of the column at the new level, less the water that came in: the continuity has
+        // raised the level by that over the open part MAX(b,bshare) (nhflow_bodyflux::level_rate)
+        if(cut)
+        {
+        k = p->knoz-1;
+        const double b = d->MBZ[IJK];
+        const double de = alpha*p->dt*d->detadt(i,j);     // by the continuity in this stage
+        
+        if(b>nhflow_bodyflux::bopen)
+        {
+        const double w = (b*(e1 - e0 + de) - MAX(b,nhflow_bodyflux::bshare)*de)*dA;
+        const double so = MIN(2.0*surface_open(p,d,WL)/b,1.0);
+        dwater(i,j) = so*w;
+        dVe += (1.0-so)*w;
+        }
+        
+        // closed: the water that came in less the volume that left through the hull. The projection makes it 0 except at steps of
+        // the bed, where the continuity flux over the depth of the face and the divergence of the velocities differ
+        else
+        dVe -= (de - alpha*p->dt*d->FBWZ[IJK])*dA;
+        
+        // a hull under way crosses the sloping water surface: a column it passes is entered at the level of the bow and left
+        // at that of the stern
+        const double ex = (lev(i+1,j) - lev(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
+        const double ey = p->j_dir==1 ? (lev(i,j+1) - lev(i,j-1))/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
+        dVe -= (1.0-b)*alpha*p->dt*0.5*((d->FBUX[IJK]+d->FBUX[Im1JK])*ex + (d->FBUY[IJK]+d->FBUY[IJm1K])*ey)*dA;
+        }
+
         if(Hb(i,j)>=1.0)
         dVcore += (e1 - e0)*dA;
 
@@ -260,6 +313,10 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
     // transition columns (0 < Hb < 1) hold real water: their volume change is given back to the
     // free surface around the footprint (ring of free columns within two cells), uniformly
     ring(p);
+
+    // X 15 11: also what the hull columns made or lost and no free column next to them can take
+    if(cut)
+    dVe += cut_water(p,d,pgc,WL,alpha);
 
     const double dVe_tot = gsum(pgc,dVe);
     const double Aring = gsum(pgc,aring);
@@ -318,7 +375,8 @@ void nhflow_fsf_body::set_level(lexer *p, fdm_nhf *d, slice &WL, double e1, doub
     d->eta(i,j) = e1;
     WL(i,j) = wl1;
 
-    ratio(i,j) = (wl0>p->A544 && wl1>p->A544) ? wl1/wl0 : 1.0;
+    // (a free column next to the hull can get two changes in a stage)
+    ratio(i,j) *= (wl0>p->A544 && wl1>p->A544) ? wl1/wl0 : 1.0;
 
     d->detadt(i,j) += (e1 - e0)/(alpha*p->dt);
 
@@ -359,6 +417,112 @@ void nhflow_fsf_body::ring(lexer *p)
         aring += p->DXN[IP]*p->DYN[JP];
         }
     }
+}
+
+// X 15 11: open part of the water surface in the column (i,j), from the distance to the hull at the top face of the column
+// (phitop at the centre of the top cell, its gradient along the column from FB). 0 where the bottom of the hull lies in the
+// top cell: thick layers in deep water
+double nhflow_fsf_body::surface_open(lexer *p, fdm_nhf *d, slice &WL)
+{
+    if(p->knoz<2)
+    return 1.0;
+
+    k = p->knoz-1;
+
+    const double wl = MAX(WL(i,j),1.0e-6);
+    const double gz = MIN(MAX((d->FB[IJK] - d->FB[IJKm1])/(p->DZP[KM1]*wl),-1.0),1.0);
+    const double ft = phitop(i,j) + 0.5*p->DZN[KP]*wl*gz;
+
+    double w = fabs((phitop(i+1,j) - phitop(i-1,j))/(p->DXP[IP] + p->DXP[IM1]))*p->DXN[IP];
+
+    if(p->j_dir==1)
+    w += fabs((phitop(i,j+1) - phitop(i,j-1))/(p->DYP[JP] + p->DYP[JM1]))*p->DYN[JP];
+
+    return w>1.0e-10 ? MIN(MAX(0.5 + ft/w,0.0),1.0) : (ft>0.0 ? 1.0 : 0.0);
+}
+
+// X 15 11: the water that the new level of a cut column (dwater) adds or removes is taken from or given to the free columns
+// next to it, in proportion to their open water surface. Without this the column was a source: at the raked bow of a barge
+// in front of the jet from a lock gate, top cells open by 0.48, the water flowed out of the cut columns and the level of the
+// free surface filled them again, up to 2.3 m3/s with 5.7 m3/s through the gate. Nothing stopped it, because the level that
+// should fall was held. Since the cells of these columns keep their momentum in the vertical diffusion (nhflow_idiff_u.cpp)
+// this flow was strong; before, it was braked every step.
+// Returns the water without a free column next to it.
+double nhflow_fsf_body::cut_water(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, double alpha)
+{
+    double rest = 0.0;
+    
+    const int kt = p->knoz-1;
+
+    auto wall = [&](int ii, int jj)
+    {
+        return (ii<0 && p->nb1<0) || (ii>=p->knox && p->nb4<0)
+            || (p->j_dir==1 && ((jj<0 && p->nb3<0) || (jj>=p->knoy && p->nb2<0)));
+    };
+
+    // open water surface of a free column, 0 where there is none
+    auto area = [&](int ii, int jj)
+    {
+        const int q2 = (ii-p->imin)*p->jmax + (jj-p->jmin);
+
+        if(wall(ii,jj) || p->wet[q2]==0 || Hb(ii,jj)>0.0
+           || (pflow_!=nullptr && pflow_->relax_zone(p->XP[ii+marge],p->YP[jj+marge])))
+        return 0.0;
+
+        return MAX(d->MBZ[q2*p->kmax + kt-p->kmin],0.5)*p->DXN[ii+marge]*p->DYN[jj+marge];
+    };
+
+    // per area of the free columns
+    const int nf = int(fi.size());
+
+    for(int n=0; n<nf; ++n)
+    {
+        i = fi[n];
+        j = fj[n];
+
+        if(dwater(i,j)==0.0)
+        continue;
+
+        double a = area(i+1,j) + area(i-1,j);
+
+        if(p->j_dir==1)
+        a += area(i,j+1) + area(i,j-1);
+
+        if(a<=0.0)
+        rest += dwater(i,j);
+
+        dwater(i,j) = a>0.0 ? dwater(i,j)/a : 0.0;
+    }
+
+    pgc->gcsl_start4(p,dwater,1);
+
+    auto from = [&](int ii, int jj)
+    {
+        return (!wall(ii,jj) && Hb(ii,jj)>0.0) ? dwater(ii,jj) : 0.0;
+    };
+
+    const int nr = int(ri.size());
+
+    for(int n=0; n<nr; ++n)
+    {
+        i = ri[n];
+        j = rj[n];
+
+        double de = from(i+1,j) + from(i-1,j);
+
+        if(p->j_dir==1)
+        de += from(i,j+1) + from(i,j-1);
+
+        if(de==0.0)
+        continue;
+
+        const double e0 = d->eta(i,j);
+
+        if(e0 - de + d->depth(i,j) > 2.0*p->A544)
+        set_level(p,d,WL,e0-de,alpha);
+    }
+    
+    return rest;
 }
 
 double nhflow_fsf_body::gsum(ghostcell *pgc, double v)

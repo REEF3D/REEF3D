@@ -514,6 +514,8 @@ void mooring_system::accel(const state &s, double t, std::vector<Vec3> &a, doubl
         }
         if(upd && !contact && sc_)
             lose_anchor(i);
+        if(obst_ && rc > 0.0)
+            F += obstacle_point_force(&P - points_.data(), s, t, upd);
         for(const auto &e : P.ends)
         {
             const line_t &L = lines_[e.first];
@@ -851,7 +853,7 @@ void mooring_system::commit(const model &m, double t, double)
     v_ = s.v;
     if(obst_)
         for(const obst_push &q : oc_.push)
-            obst_->push(q.id, q.P, q.x, t - t_);
+            obst_->push(q.id, q.P, q.x, t - t_, q.c);
     t_ = t;
     keep_converged();
     // failures: a line lets go at its time or when an end segment reaches its breaking tension

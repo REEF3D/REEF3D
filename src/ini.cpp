@@ -49,20 +49,22 @@ void control::ini_default()
     A244=0.001; // double absolute wetting criterion value
     A246=1;      // int turn on breaking
     A247=0.6;    // double breaking parameter alpha
-    A248=0;      // int turn on breaking persistence
+    A248=0;      // int turn on breaking persistence: 1 the cells next to a breaking cell break from A 249 sqrt(g h) on, the breaking region moves with the front
     A249=0.3;    // double breaking persistence parameter beta
     A250=1.86;   // double viscosity breaking wave
     A226=0;      // int SFLOW free surface: 0 explicit (HLL), 1 semi-implicit theta method (set from A 210 12 / 13, lexer_read)
     A227=0.55;   // double SFLOW semi-implicit: implicitness theta of the free surface
     A228=0.0;    // double SFLOW semi-implicit: maximum time step (s), 0 no cap
     A229=1;      // int SFLOW semi-implicit: wetting and drying iteration (Casulli 2009), 0 off (set from A 243, lexer_read)
-    A232=0.05;   // double SFLOW thin water depth: semi-implicit, below it the cell velocities of the momentum predictor are desingularised; with B 60, below it the Froude number next to a dry cell is limited to 0.1 A 531
+    A232=0.005;  // double SFLOW thin water depth: semi-implicit, below it the cell velocities of the momentum predictor are desingularised; with B 60, below it the Froude number next to a dry cell is limited to 0.1 A 531
     A233=0;      // int SFLOW semi-implicit, hydrostatic eta system: 0 BiCGStab with one V(1,1) cycle as preconditioner, started from eta^n; 1 V(2,2) cycles (BiCGStab where they stall), started from the level extrapolated from the last two steps
     A234=1;      // int SFLOW semi-implicit with the non-hydrostatic pressure (A 220 2/3), coupled eta-P solve: the preconditioner (its matrices and multigrid levels) is set up again after at most this many steps; 1 every step. Earlier when the non-hydrostatic cells change, the time step changes by more than a quarter, a cell dries, or the solve needs two iterations more than with the new preconditioner
-    A231=0.0;    // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off
+    A231=-1.0;   // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off, -1 automatic: 1 with the hydrostatic step, 0 with the non-hydrostatic pressure (A 220 2/3)
     A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
     A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
     A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
+    A239=0;      // int SFLOW, NHFLOW: 1 vegetation from vegetation.dat, the drag of rigid plants (vegetation_map.h, vegetation_law.h); 0 off
+    A245=0;      // int SFLOW: 1 transport of substances from transport.dat: tracers, temperature, oxygen, bacteria, mud (sflow_transport.h); 0 off
     A235=-1.0;   // double SFLOW semi-implicit: flow Courant number of the step, dt max(|u|/dx + |v|/dy); not given (< 0): 0.8 N 47 (A 210 11), 2 N 47 (A 210 12/13)
     A251=0;    // double fsf-slope in x-dir
     A260=0;      // int turbulence model
@@ -313,6 +315,7 @@ void control::ini_default()
     A614_a=A614_l=A614_x0=0.0;
     A622=1;      // int NHFLOW density: the pressure gradient on the sigma layers, 1 Shchepetkin and McWilliams (2003), 2 the two-term form (without the cubic corrections)
     A610=4;      // int NHFLOW tracers: largest number of substeps of a time step (cells beyond it: first-order outflow of the mixed content)
+    A615=0.0;    // double NHFLOW tracers (A 600 2): heat exchange with the atmosphere from weather.dat (weather_series.h), A 615 k_e: extinction of the sun light in the water (1/m); 0 off
     A548=0;      // int NHFLOW semi-implicit: still water depth of a face between two wet cells, 0 the mean of the two cells, 1 the smaller one (the higher bed, Stelling and Duinmeijer 2003), 2 the smaller one only where one of the cells holds less than 10 A 544 (shoreline films: no flip-flop over bed steps, the conveyance of the channels kept)
     A546=0.05;   // double NHFLOW semi-implicit: depth below which the cell velocities of the momentum predictor are desingularised
     
@@ -438,8 +441,8 @@ void control::ini_default()
     A737=1;           // int with Battjes-Janssen breaking (A 740 1): 1 the total energy of a cell is limited to (gamma d)^2/4 as in SWAN, 0 off
     A746=10.0;        // double Roelvink breaking (A 740 2) exponent n
     A747=2.0;         // double surfbeat: maximum wave height to water depth ratio H/h (cap)
-    A748=1;           // int surfbeat: roller 0 off, 1 on
-    A749=0.1;         // double surfbeat: roller front slope beta
+    A748=1;           // int surfbeat, SFLOW with SEASTATE: roller 0 off, 1 on
+    A749=0.1;         // double roller front slope beta
     A750=0;           // int coupling with SFLOW (A 10 2): 0 off, 1 SEASTATE <-> SFLOW (wave forcing, water level and currents back)
     A751=1;           // int wave forcing of SFLOW: 1 radiation stress, 2 vortex force (SFLOW velocity Eulerian, Stokes transport in the continuity)
     A752=0.0;         // double ramp-up time of the wave forcing [s], 0: none
@@ -786,7 +789,7 @@ void control::ini_default()
     D13=1.0e-5;     // double TENO5 cutoff C_T (D 12 2)
 	D20=2;			// int diffusion scheme
 	D21=0;			// int print out implicit diffusion time and iterations
-    D22=1;            // int diffusion wall boundary condition
+    D22=-1;           // int wall boundary condition of the implicit momentum diffusion: 1 zero gradient (the wall law B 10 is the wall stress, free slip without it), 2 the ghost cells of the walls and the surface of the solids (no slip with B 20 2). Not set (-1): 2 for a laminar flow (T 10 0) without the wall law (B 10 0), else 1 (lexer_read); 2 with bodies (X 10)
     D24=-1;           // int dynamic form (1/rho) div(mu (grad u + grad u^T)) of the implicit momentum diffusion (D 20 2): 0 kinematic, 1 arithmetic face viscosity, 2 harmonic shear viscosity; -1: 2 with W 130 or W 140, else 0
     D23=2;            // int time accuracy of the implicit momentum diffusion (D 20 2): 1 first order, 2 second order
 	D30=1;			// int pressure scheme
@@ -807,7 +810,7 @@ void control::ini_default()
 	F46=0;            // int picard iteration for lsm or reini
     F66=-1.0;          // double F 41 1 (the single-phase level set): a cell counts as water in the ghost fluid method from phi >= F 66 h (h the mean spacing), as PIC (F 81 1, 0.01). A cell with the surface just above its centre then counts as air, and the cell below places the surface beyond it (theta 1 to 1 + F 66). With 0 such a cell is water with theta below 0.05, clipped to 0.05: the surface is moved up to 0.05 cells away from the water, each time it passes a cell centre and always the same way (the water volume drifts, waves are damped, the more the finer the grid). Default -1: 0.05 with F 41 1, else 0
     F67=-1;            // int F 41 1 (the single-phase level set): after the extension of the velocities into the air, the cells of the first F 67 layers in the air next to the water (1 or 2) are made free of divergence: a potential q there with div(u - grad q) = 0, q = 0 beyond the layers, the faces next to the water (from the projection), to a solid and to the outside unchanged. The extension alone (the mean of the neighbours) is not free of divergence: the level set moved with it loses water (8 mm of 0.5 m in 60 s in a wave flume) and the waves lag (120 degrees after 20 wavelengths). On the patches of the mesh refinement each patch alone, closed at its edges. Where the solver does not converge or the correction would be larger than the velocities of the band, the extension of that grid is kept as it is for the step. With F 66 0.05. Default -1: 2 with F 41 1, else 0
-    F69=0;            // int the level set (F 30; uniform grids, and the mesh refinement G 1 with G 7 0 and G 40 0 over the leaf cells of all grids, cfd_amr_lvc.cpp): a local volume correction. 0 (default): none. 1: once per step, after the transport and the reinitialisation, the water volume is compared with that of a conservative transport of H(phi) of the start of the step (first-order upwind fluxes with the velocity of the transport: the in- and outflow at the boundaries included), and the difference is put back by phi += lambda w h in the cells of the interface band, w = |kappa| h (at most 1): where the surface is curved (the tips of tongues, jets and breakers, where the level set loses its water), not on a flat or calm surface (unlike the uniform shift of F 46). lambda by three Newton steps; a step that would need |lambda| > 0.5 (a flat surface, waves: no loss at a tip) is not corrected. With the single phase (F 41 1) and two phases. Validation CFD AMR speed/32, 33 (the mesh refinement). Default 0
+    F69=-1;           // int the level set (F 30; uniform grids, and the mesh refinement G 1: with G 7 0 and G 40 0 over the leaf cells of all grids, with G 7 1 per step of every level, cfd_amr_lvc.cpp): a local volume correction. -1 (default): 1 with F 41 1 in a closed domain (no inflow, outflow or wave generation), 0 otherwise. 0: none. 1: once per step, after the transport and the reinitialisation, the water volume is compared with that of a conservative transport of H(phi) of the start of the step (first-order upwind fluxes with the velocity of the transport: the in- and outflow at the boundaries included), and the difference is put back by phi += lambda w h in the cells of the interface band, w = |kappa| h (at most 1): where the surface is curved (the tips of tongues, jets and breakers, where the level set loses its water), not on a flat or calm surface (unlike the uniform shift of F 46). lambda by three Newton steps; a step that would need |lambda| > 0.5 (a flat surface, waves: no loss at a tip) is not corrected. With the single phase (F 41 1) and two phases. Validation CFD AMR speed/32, 33 (the mesh refinement). With open boundaries on a very coarse grid (3 cells over the head of a weir) check the result: validation CFD AMR speed/41
 	F47=10;            // int number of picard iterations
     F48=-1.0;          // double CFD level set (F 30 with the reinitialisation F 40 3; F 81 1, 2 always, 6 cells; default -1: 6 with F 41 1 without mesh refinement (G 1 0), 0 otherwise): the narrow band, the reinitialisation and the transport of the level set (F 35 5) only in the cells within F48 cells of the free surface and two layers around them; the level set further away keeps its value (its sign) until the band reaches it; at least F 45 + 3, G 24 F 45 + 1 and N 57 + 2 cells; 0 off (all cells)
     F49=1;             // int CFD level set: the reinitialisation (F 40 3) on a device: 0 CPU; 1 (default) the Metal GPU on an Apple Silicon Mac for grids from 100,000 cells, the CPU on other machines and for smaller grids; 2 reference device (the device kernels in loops on the CPU, for testing); 3 Metal GPU whatever the size of the grid. Single precision on the device, the level set stays in double on the CPU; one box of fluid cells (solids of the direct forcing are fine), else on the CPU with the reason printed
@@ -837,7 +840,7 @@ void control::ini_default()
 	F61=-1.0e20;  // double inflow  ini
 	F62=-1.0e20;  // double outflow  ini
 	F63=-1.0e20;  // double xstart phi interpolate with outflow h
-	F64=0;			// int iterations for relaxing outflow waterlevel
+	F64=0.0;		// double [s]: the water level at the outflow goes from F 60 (the level at the start) to F 62 over the first F 64 seconds of the run, along a cosine (outflow_level.h; CFD, NHFLOW, SFLOW, the blocks with G 54). 0 (default): F 62 from the start. Before CFD AMR speed/0211 a number of iterations: the same value took longer on a coarse grid than on a fine one
     F65=0;            // int SFLOW river free-surface ini along i: 1 linear F 61 to F 62, 2 steady 1D flow of W 10 from F 62
     F68=0;            // int seaward free surface level 
 	F70=0;             // int number of phi 1 ini boxes
@@ -1107,6 +1110,7 @@ void control::ini_default()
 	P12=1;			 // int terminal print frequency
 	P15=1;          // int print file numbering
     P16=1;          // int add timestamp (and run id) to paraview files
+    P17=0.0;        // double SFLOW, NHFLOW: NetCDF output (CF) every P 17 seconds into one file, REEF3D_SFLOW.nc / REEF3D_NHFLOW.nc (netcdf_output.h); 0 off
     P18=1;          // int LAGOON store: 0 off (the vtu/vtp files only), 1 instead of the vtu/vtp files (default), 2 as well as them
     P19=2;          // int print NHFLOW floating  based on vtp or vtu interval
 	P20=-10;		// ith iteration file printed
@@ -1191,7 +1195,6 @@ void control::ini_default()
     P90_u0=0.5;       // double scour: Ucw from which the current limit rises linearly from 1.3 to P90_Sc
 	P91=0.25;		  // double factor used in force calculation algorithm
     P92=0;           // int force from water or from water+air
-    P93=0;           // int CFD mesh refinement, the force on the solids (P 81): 1 the pressure relative to a reference that is linear in z (rho_w g (still water level - z) below the still water level F 60 / F 56) on the pieces of every grid, plus that reference over the closed surface of level 0. The surface is stitched from level 0 and the patches by the centres of the pieces: where a patch edge runs through a solid it has a gap or an overlap of up to a piece, and with 0 (default) the full pressure times that gap is a force that grows with the depth (a symmetric body in still water gets a horizontal force); with 1 the gap weighs with the dynamic pressure only, the buoyancy is that of the surface of level 0. Gravity along z (W 22)
 	P101=0;			  // int print sloshing forces
     P110=0;           // int print significant wave height
     P111=0.0;         // double start averging after transients
@@ -1351,7 +1354,7 @@ void control::ini_default()
     Q50=0;              // int fluid coupling of the parcels: 0 one-way, 1 two-way (drag reaction on the fluid, mixture continuity in the pressure equation)
     Q51=1;              // int drag law: 1 Andrews & O'Rourke (1996), 2 Gidaspow (Ergun below fluid fraction 0.8, Wen & Yu above)
     Q58=0;              // int sub-grid bedload layer (S 10 1): 0 off (resolved near-bed drag), 1 bedload layer, 2 bedload layer and pickup into the suspension, 3 bedload layer and Eulerian suspended load (hybrid), 4 as 3 without the onset criterion of the suspension (as the Eulerian model)
-    Q59=6.5;            // double bedload layer: grain velocity coefficient, u_b = Q59 sqrt(R g d)(sqrt(theta) - 0.7 sqrt(theta_c))
+    Q59=8.3;            // double bedload layer: grain velocity coefficient, u_b = Q59 sqrt(R g d)(sqrt(theta) - sqrt(theta_c))
     Q60=0.047;          // double bedload layer: critical Shields number theta_c of d50
     Q62=50.0;           // double bedload layer: mean hop length in grain diameters
     Q63=10.0;           // double bedload layer: relaxation time [s] of the bed level seen by the fluid, in bed time (Q 65 t)
@@ -1578,6 +1581,7 @@ void control::ini_default()
     S221_Dr=0.5;           // double relative density of the sand
     S225=0;                // int NHFLOW: number of soil layers below the bed (S 225 H n)
     S225_H=0.0;            // double NHFLOW: thickness of the soil below the bed [m]
+    S226=0.0;              // double time constant of the low-pass filter of the bed pressure [s] (0: off)
 
     // Turbulence
 	T10=0;			    // int turbulence model
@@ -1825,6 +1829,7 @@ void control::ini_default()
     X46=-1;     // int direct forcing, tangential mode (X 14 > 0, B 21 1): the share of a face continuous across the surface (forcing_share.h): 1 the 6DOF bodies, 2 the bodies and the solids and the bed (not tested yet); 0 the switch from the normal component outside to all of it inside at the level set 0. Not set: as X 49
     X48=-1;      // int solid forcing level set: 1 copied into the flagged solids (G 505 1), 2 extrapolated into the solids of the direct forcing, 3 as 2 and into the 6DOF bodies (X 10); not set: 3 with 6DOF bodies, else 2
     X49=-1;     // int CFD projection (D 30 1): the share of a face that the direct forcing took to its target velocity is not corrected by the pressure (forcing_share.h), no flow through the body: 1 the 6DOF bodies, 2 the bodies and the solids and the bed (not tested yet); 0 off. Not set: 1 for bodies (X 10) with the one-step scheme N 40 5 and the loads X 60 1, without X 198 and without the subcycled mesh refinement (G 7 1); else 0. With X 49: X 46 1, the loads from probe points off the hull (X 42 1.5, X 34 2) and the stabilised coupling X 197 1 where these are not set
+    X51=0.0;    // double friction coefficient of a floating body that slides on its foundation (CFD, heave fixed)
     X50=1;      // int type of print out format for 6DOF structure
     X60=1;      // int type of print of force calculation
     X100=0;        // int delta x,y,z

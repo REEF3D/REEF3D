@@ -210,6 +210,12 @@ public:
     void ice_attach(ice_waves*);
     ice_waves* ice() const {return pice;}
 
+    // the spectrum given out for a cell: that of the solver, with a transfer function (A 718 3) the corrected one, in its
+    // box and around it; the pointer holds until the next call
+    const float *spectrum(lexer*, int ii, int jj);
+    bool transferred() const {return ptrans!=nullptr;}
+    bool transferred(lexer*, int ii, int jj) const;     // the cell lies in the box
+
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
 
@@ -342,27 +348,31 @@ private:
     void transfer(lexer*, ghostcell*);
     void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box
     void transfer_report(lexer*);
-    const float *spectrum(lexer*, int ii, int jj);  // the spectrum given out for a cell: corrected in the box of A 718 3
     seastate_transfer *ptrans = nullptr;
     // Phase 49: the files of several water levels (more than one: ptrans is the transfer function between two of them)
     std::vector<seastate_transfer*> tlev;
     double tzl = -1.0e30;                   // the water level of ptrans [m]
+    double tzdm = 0.0;                      // mean depth of its box [m]
+    bool tzwarn = false;                    // the level has left the range of the files
     void transfer_level(lexer*, ghostcell*, bool ini);
     void transfer_hold(lexer*);
+    void transfer_dry(int ii, int jj);      // Phase 51: a cell that the host dries
     void edge_waves(const seastate_transfer&, const std::vector<float> &Nin, const std::vector<double> &c0, int a, int b,
                     bool off, const float *c, const float *N, float *M) const;
     // Phase 50: the same on the patches of the mesh refinement (seastate_f_transfer_amr.cpp)
     struct tpatch;
     std::vector<tpatch*> tpat;
     bool patches_ini(lexer*, std::string &err);
-    void patches_stores(bool carry);
+    void patches_stores(bool carry, bool old);
     void patches_delete();
     void patches_level(lexer*, size_t b, double a);
     void patches_hold();
     void patches_edges(const std::vector<float> &Nin, const std::vector<double> &c0);
     void patches_loss_add(std::vector<double> &sum, const double box[4]);
     void patches_loss_finish(const std::vector<double> &sum, const double box[4]);
-    void patches_held();                    // the spectra of the run, those of the held cells corrected
+    void patches_held(bool start);          // start: the spectra of the run; those of the held cells corrected
+    void patches_old();                     // the old time level of the waves around the box
+    bool second_act = false;
     void patches_parameters(double &hmax);
     void patches_count(double &held, double &out);
     const float *patches_spectrum(fdm_seastate*, int ii, int jj);
@@ -375,6 +385,8 @@ private:
     double p0A741 = 0.0;
     void second_begin(lexer*, ghostcell*, int which);
     void second_end(lexer*, ghostcell*, int which);
+    void current_still(lexer*, fdm_seastate*, std::vector<double> &c, bool out);
+    std::vector<double> still_c;            // the current of level 0 while the companion is solved without it
     void second_iterate(lexer*, ghostcell*, int which, const seastate_store *N0w, double rdt, const std::vector<float> &Nbw);
     void patches_hs(int which, std::vector<double> &h);
     std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank

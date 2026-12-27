@@ -66,15 +66,28 @@ host's time scale.
              S_ij = g sum E [ n k_i k_j/k^2 + (n - 1/2) delta_ij ]
                   + g sum R k_i k_j/k^2                     (roller)
 
+           With a transfer function (A 718 3) the spectra hold waves
+           that cross and interfere (diffracted, reflected). The
+           stress of such a field is not the sum of the stresses of
+           its waves, and that sum drives circulations that are not
+           there. The force is then written as (Dingemans et al. 1987;
+           for one refracted wave the same as -dS_ij/dx_j)
+             F_i = -g sum S_N k_i + g sum N k sig/sinh(2kd) dd/dx_i
+                   - d/dx_i [g sum E (n - 1/2)]
+           (the terms of A 751 2, the wind input always in S_N): without
+           dissipation on a flat bed it is a gradient, balanced by the
+           water level
+
   A 751 2  vortex force (McWilliams et al. 2004, Smith 2006, depth-
            averaged), host velocity = Eulerian velocity u, the Stokes
            transport M enters the continuity:
              dWL/dt + div(WL u) = -div(M)
              F_i = -g sum S_N k_i                 (dissipation and
                                                   nonlinear transfers;
-                                                  with the roller the
-                                                  roller dissipation
-                                                  instead of breaking;
+                                                  with the roller of the
+                                                  surfbeat its dissi-
+                                                  pation instead of
+                                                  breaking;
                                                   the wind input only
                                                   when the host gets
                                                   the full wind stress,
@@ -85,8 +98,21 @@ host's time scale.
                  - d/dx_i [g sum E (n - 1/2)]      (wave pressure)
                  + J_i - u_i div(M)                (vortex force)
              J = chi (M_y, -M_x),  chi = dv/dx - du/dy
+           SFLOW adds J - u div(M) itself, with its current of every
+           stage (seastate_sflow::vortex): held over the interval of the
+           wave steps these terms are an advection with the Stokes drift
+           over hundreds of time steps, which is unstable for
+           M/h A 706 > dx and made longshore currents meander. NHFLOW
+           takes them from the last wave step.
            div(M) in flux form with no Stokes transport through the
            domain edges, walls and the shoreline.
+
+  Roller of the random waves (A 748 1, on; SFLOW with breaking A 740 1):
+  the energy that breaking takes from the waves goes into the roller
+  (seastate_roller::balance, slope A 749) and with it the momentum
+  travels some water depths towards the shore before the current gets
+  it: every form of the force above gets -d/dx_j [g sum R k_i k_j/k^2].
+  NHFLOW puts the breaking force near the surface instead (layers).
 
   M = g sum E k/sig + 2 g sum R/c (cos, sin)   wave and roller mass flux
   E = sig N dsig dtheta (m^2, per rho g), n = cg/c, S_N = P - D N of the
@@ -95,12 +121,19 @@ host's time scale.
   differences between wave-active cells, one-sided next to dry cells
   and at the domain edge.
 
+Bed friction of SFLOW (A 218 1): the current feels the orbital motion of
+the waves at the bed (friction_speed2),
+  tau/rho = c_f u sqrt(|u|^2 + (1.16 u_rms)^2),
+  u_rms = sqrt(sum sig^2/sinh^2(kd) E), ramped up as the force
+(Feddersen et al. 2000, as XBeach), on every grid and on the device.
+
 Remote waves (A 750 2): SEASTATE runs as its own model (A 10 7, A 750 2)
 on its own grid, in the same MPI job as the host (reef3d_mpmd, e.g.
 mpirun -np 4 -wdir surge REEF3D : -np 2 -wdir waves REEF3D), the same
 model frame and clock. Every A 706 s of host time the host sends eta,
 WL, U, V (global fields, root to root, seastate_remote) and receives the
-wave force, div(M), Hs, Tp and the wet cells of the wave grid:
+wave force, div(M), M, Hs, Tp, the orbital velocity at the bed and the
+wet cells of the wave grid:
   waves -> host   bilinear between the wet wave cell centres
   host -> waves   the area mean over the host cells inside the wave cell (eta,
                   U, V over the wet ones, WL over all), bilinear where the
@@ -128,9 +161,10 @@ enters, everything else leaves through the side.
 --------------------------------------------------------------------*/
 
 class seastate_coupling;
+class seastate_roller;
 
 // remote waves (A 750 2) with a curvilinear or multi-block host: one grid of the host on this rank (level 0, a block of
-// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw)
+// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My)
 struct seastate_host_grid
 {
     lexer *p;
@@ -174,6 +208,7 @@ public:
     slice4& force_x() {return Fw;}
     slice4& force_y() {return Gw;}
     slice4& div_m() {return divM;}
+    slice4& orbital() {return Urw;}     // (with force_x .. div_m, stokes_x, stokes_y, Hsw, Tpw)
     int updates() const {return nupd;}
 
     // the next start of the host makes a wave step or an exchange, for which it reads the host's fields (SFLOW on a
@@ -187,6 +222,12 @@ public:
     slice4& stokes_y() {return My;}
     int wave_active(int ii, int jj) const;
     double stokes_ramp(lexer *p) const {return ramp(p);}
+
+    // bed friction of SFLOW with waves: the current feels the bed through the orbital motion too, the mean of |u| u over
+    // the random waves (Feddersen et al. 2000, as XBeach)
+    //   tau/rho = c_f u sqrt(|u|^2 + (1.16 u_rms)^2)
+    // this is the added term (1.16 u_rms)^2 [m^2/s^2] of the cell, r the ramp of the forces (stokes_ramp)
+    double friction_speed2(int ii, int jj, double r) {const double w = 1.16*r*Urw(ii,jj); return w*w;}
 
 protected:
     // wave model set-up; the host then calls forces
@@ -233,13 +274,29 @@ protected:
     bool longwave_bc(lexer*, int j, double h, double eta1, double v1, double &etag, double &ug, double &vg);
 
     double ramp(lexer*) const;
+
+    // layered hosts (NHFLOW, layers = true before ini_wave): the momentum and the energy that breaking and whitecapping
+    // (with the roller: the roller) give to the water at the surface, Tsx, Tsy [m^2/s^2] (part of Fw, Gw) and Dsf [m^3/s^3]
+    bool layers = false;
+    seastate_source *psurf = nullptr;
+    slice4 Tsx,Tsy,Dsf;
     double ddx(lexer*, slice&, int, int);
     double ddy(lexer*, slice&, int, int);
 
+    bool vstage = false;        // vortex force: the host adds J - u div(M) at every stage (SFLOW), not here
     seastate_f *pwave;
+    void transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D);
+    std::vector<double> P0,D0,Sl,El;
     seastate_source *pnet;      // net source terms of the dissipation force (A 751 2)
 
+    // the roller of the random waves (A 748 1, A 740 1; SFLOW), the breaking term alone, the roller stress [m^3/s^2]
+    void roller_balance(lexer*, ghostcell*);
+    seastate_roller *psrol = nullptr;
+    seastate_source *pbrk = nullptr;
+    slice4 Rxx,Rxy,Ryy;
+
     slice4 Fw,Gw,divM;          // wave force [m^2/s^2] and div(M) [m/s]
+    slice4 Urw;                 // rms orbital velocity at the bed [m/s], sqrt(sum sig^2/sinh^2(kd) E)
     slice4 Sxx,Sxy,Syy;         // radiation stress / (rho) [m^3/s^2]
     slice4 Mx,My;               // wave (and roller) mass flux [m^2/s]
     slice4 Fdx,Fdy,Q,B;         // vortex force: dissipation force, wave pressure, bottom-slope coefficient
@@ -250,12 +307,13 @@ protected:
     // remote waves (A 750 2)
     bool remote;                            // this object talks to the other app
     bool host_wind;                         // the host gets a wind stress (the wind input of the dissipation force)
+    static const int nwf = 8;               // fields from the waves to the host: Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My (fields_at)
     std::vector<double> rx, ry;             // global cell centres of the other model
     std::vector<double> sbuf, rbuf;         // send / receive buffers (header: flag, simtime)
     double t_wait;                          // rank 0: time spent waiting for the other app [s]
 
     met_forcing *pmetw = nullptr;           // wave-dependent drag W 207 7: told after every change of Hsw, Tpw
-    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw (updates)
+    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw, Urw (updates)
 
     // remote waves with a curvilinear or multi-block host (the host side, seastate_coupling_grids.cpp)
     bool hgrids = false;                    // the host maps at the physical cell centres of its grids

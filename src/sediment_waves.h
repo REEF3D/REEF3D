@@ -84,11 +84,22 @@ current bed shear stress tau_c of S 16 (bedshear::taubed):
   with the vortex force (A 751 2) the host velocity;
   the bed load formulas S 11 1-5 see tau_m (S 115 1) or tau_max (S 115 2),
   the wave formulas S 11 6-9 (bedload_waves) use the wave fields directly.
+  The reference concentration of the suspended load of NHFLOW (S 12 1,
+  bedconc_VR) takes the stress of current and waves with every S 115: the
+  waves lift the sand, the current carries it (stirring). Without bedforms
+  tau_max; with bedforms (S 28 2) tau_m + mu_w tau_w as in Delft3D
+  (van Rijn 1993; Lesser et al. 2004), tau_w = 1/4 rho fw Uw^2 with fw of
+  ks_bed, mu_w = max(0.063, (1.5 - Hs/h)^2/8).
+  The suspended load of NHFLOW moves with the Eulerian current (S 119 0) and
+  the asymmetry velocity ua (S 117), as in SFLOW
+  (nhflow_suspended_IM1::wave_flux).
+  The suspended load of NHFLOW is mixed by the waves after van Rijn (2007),
+  eps_w of Hs, Tp and the orbital velocity of the cells
+  (nhflow_suspended_IM1::wavemix): the flow does not contain these waves.
 NHFLOW (A 10 5) as the current model of phase-averaged waves (SEASTATE
 A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   the current is the velocity of the bottom sigma layer (s->P, s->Q);
-  with the radiation stress (A 751 1) the SEASTATE force is uniform over
-  the layers and the NHFLOW velocity Lagrangian, the Eulerian current is
+  with the radiation stress (A 751 1) the NHFLOW velocity is Lagrangian, the Eulerian current is
   the bottom velocity minus M/h (S 119 0), and tau_c of S 16 (from the
   NHFLOW velocity) is corrected with the rough log law of the bottom
   layer, tau_c + rho (kappa/ln(30 z_b/ks_eff))^2 (|u_E|^2 - |u_L|^2) >= 0
@@ -97,7 +108,7 @@ A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   profile through the bottom velocity (depth_mean_nhflow, as Delft3D for
   the depth-averaged formulas in 3D):
     U = u_b (ln(h/z0) - 1)/ln(z_b/z0),  z_b = half the bottom layer,
-    z0 = ks_eff/30
+    z0 = ks_eff/30, with the skin friction partition (S 28 2) ks_bed/30
 v1: Cartesian grid, one grid (no mesh refinement, curvilinear grid or
 blocks).
 --------------------------------------------------------------------*/
@@ -125,6 +136,10 @@ public:
     // wave and current bed shear stress, after bedshear::taubed (tau_c in s->tau_eff)
     void bedshear(lexer*, ghostcell*, sediment_fdm*);
     
+    // tau_max of the last bedshear() for the reference concentration of the suspended load (bedconc_VR), with the
+    // factors that seepage and pore pressure (S 150, S 156) have put on tau_i since then
+    double stirring(lexer*, sediment_fdm*, int ii, int jj);
+
     // near-bed orbital velocity of the wave cycle of cell (ii,jj) at nph phases, along (ex,ey); zero mean, rms Urms_eff
     void cycle(lexer*, int ii, int jj, int nph, double *uw);
     
@@ -151,6 +166,7 @@ private:
     void seastate(lexer*, seastate_coupling*);
     void prescribed(lexer*, sediment_fdm*);
     void derived(lexer*, ghostcell*, sediment_fdm*);
+    double bedstress(lexer*, int ii, int jj);   // tau_m or tau_max (S 115) of the bed load
     
     int stamp;
 };

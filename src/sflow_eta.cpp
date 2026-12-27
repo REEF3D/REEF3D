@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"sflow_eta.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -31,7 +32,7 @@ Author: Hans Bihs
 #include"sflow_breaking_kb.h"
 #include"sflow_subgrid.h"
 
-sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p)
+sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p), brkn(p)
 {   
     pBC = ppBC;
     
@@ -116,7 +117,7 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     
     // depth-averaged suspended load (S 120 > 0): the mass flux of the step, weighted as the stages, so that
     // WL^n+1 = WL^n - dt div(FEacc) (stage output a WL0 + (1-a)(WLs + dt K): FEacc = (1-a)(FEacc + FE))
-    if(b->FEacc_x!=nullptr && p->geo_curv==0)
+    if(b->FEacc_x!=nullptr && (p->geo_curv==0 || b->trans!=nullptr))
     {
     const double w = 1.0-a;
     
@@ -318,24 +319,11 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     
     // set fsf outflow
     double wsfout=p->phimean;
-    double f=1.0;
     
     // F 62 given (unset -1.0e20): also a level at or below the datum z = 0
     if(p->F62>-1.0e20)
     {
-        if(p->F64==0)
-        wsfout=p->F62;
-        
-        if(p->F64>0)
-        {
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-        
-        if(p->count>=p->F64)
-        f = 1.0;
-        
-        wsfout = f*p->F62 + (1.0-f)*p->F60;
-        }
+        wsfout=outflow_level(p,p->F62);
     }
     
     if(p->F50==2 || p->F50==3)
@@ -349,9 +337,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
     continue;
     
-    // a free outfall of the semi-implicit step (the level at or below the bed of the boundary cell): the cell keeps its
-    // water (waterlevel2D)
-    if(p->wet[IJ]==1 && (p->A226!=1 || wsfout - b->bed(i,j) > p->A244))
+    // a free outfall (the level at or below the bed of the boundary cell): the cell keeps its water (waterlevel2D; the
+    // explicit step on a curvilinear grid not yet)
+    if(p->wet[IJ]==1 && (wsfout - b->bed(i,j) > p->A244 || (p->A226!=1 && p->geo_curv==1)))
     b->eta(i,j) = wsfout-p->wd;
     }
     

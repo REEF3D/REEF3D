@@ -175,6 +175,13 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     if(temp[IJ]==0 && WL(i,j)>=wd_criterion+eps)
     temp[IJ]=1;
     
+    // a water level at an open edge above the bed: the water comes from outside. Semi-implicit step: wet by its own depth;
+    // explicit scheme: from the higher level beyond the edge, as from a wet neighbour
+    if(p->A243>0)
+    for(int q : b->edgewet)
+    if(temp[q]==0 && (wl[q]>=wdc+eps || p->A226!=1))
+    temp[q]=1;
+    
     for(int ii=0; ii<p->knox; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
@@ -216,6 +223,11 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
             temp[q]=0;
             }
         }
+        
+        // (not at an open edge that floods the cell)
+        for(int q : b->edgewet)
+        if(wet[q]==1)
+        temp[q]=1;
         
         for(int ii=0; ii<p->knox; ++ii)
         {

@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "time": 14400.0,
+ "files": [
+  "geo.dat",
+  "hydrograph_FSF_1.dat"
+ ],
+ "description": "a dry sill flooded from a water level at the edge that rises over the bed of the edge cells (B 422, the set-up of test 1 of the UK Environment Agency 2D benchmarks on 20 m): the pond behind the sill fills to the level of the edge, 10.35 m. Before December 2026 a dry cell at a level edge stayed dry.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "wetdry",
+  "patch"
+ ],
+ "covers": [
+  "sflow_momentum_SI::si_edges, sflow_eta::wetdry: fdm2D::edgewet"
+ ],
+ "architect": "Hans Bihs"
+}

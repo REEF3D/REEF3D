@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_device.h"
 #include"sflow_curv.h"
+#include"sflow_momentum_SI.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -120,6 +121,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     P.th=p->A227;
     P.a232=p->A232;
+    P.adis=sflow_momentum_SI::dissipation_on(p);
     P.dw=(p->A221==2) ? 1 : 0;
     P.nb=snb;
 
@@ -204,7 +206,8 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
         set(SFA_ETA1,q,get(SFA_ETA0,q));
         set(SFA_EL1,q,get(SFA_EL0,q));
-        set(SIA_KS,q,std::max(b->ks.V[q+qo],0.0));
+        set(SIA_KS,2*q,std::max(b->ks.V[q+qo],0.0));
+        set(SIA_KS,2*q+1,get(SFA_KS2,2*q+1));     // waves (waves_set)
     }
 
     if(nh)
@@ -928,6 +931,8 @@ void sflow_device::si_stage_b(int s)
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
 
+        waves_vortex(W);
+
         {const int a[22]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                           idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET,E,L,SFA_DEP};
          launch(SIK_PRED,a,22,ny,nx);}
@@ -975,6 +980,8 @@ void sflow_device::si_stage_f(int s)
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
 
+    waves_vortex(W);
+
     {const int a[22]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                       idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET,E,L,SFA_DEP};
      launch(SIK_PRED,a,22,ny,nx);}
@@ -987,12 +994,12 @@ void sflow_device::si_assemble()
 
     P.stc=P.fts=0.0;
 
-    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
-                      SFA_VH1,SFA_MET,SIA_CG};
-     launch(SIK_XASM,a,19,ny,nx+1);}
-    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
-                      SFA_UH1,SFA_MET,SIA_CG};
-     launch(SIK_YASM,a,19,ny+1,nx);}
+    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
+                      SFA_VH1,SFA_MET,SIA_CG,SIA_QXN,SFA_DEP,SIA_BCA,SFA_RDX,SFA_FL};
+     launch(SIK_XASM,a,24,ny,nx+1);}
+    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
+                      SFA_UH1,SFA_MET,SIA_CG,SIA_QYN,SFA_DEP,SIA_BCA,SFA_RDY,SFA_FL};
+     launch(SIK_YASM,a,24,ny+1,nx);}
     {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
                       (P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
      launch(SIK_RHS,a,17,ny,nx);}

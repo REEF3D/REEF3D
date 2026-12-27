@@ -45,6 +45,8 @@ class met_provider;
 class slice4;
 class sliceint4;
 class seastate_obstacle;
+class seastate_device;
+struct seastate_amr_flat;
 
 using namespace std;
 
@@ -246,6 +248,16 @@ public:
 
     void ini(lexer*, ghostcell*, const level0&);
     bool active() const {return maxlev>0 && patches_total>0;}
+
+    // 0127: the refined grid on the device (N 60; seastate_amr_device.cpp). device: after ini; device_step: at the start of
+    // a time step, true: iterate then runs on the device until device_out has brought the spectra back into the grids;
+    // device_sync: the spectra into the grids in between (checkpoints)
+    bool device(seastate_device*, int from, bool qc, std::string &why);
+    bool device_step(lexer*, bool stationary, const vector<float> &Nb, const int side[4], bool fshift);
+    bool device_hs(vector<double> &hs, vector<double> &w, double &hmax);
+    void device_sync(lexer*, ghostcell*);
+    void device_out(lexer*, ghostcell*);
+    seastate_implicit *device_solver();         // its solver (the report of the run), nullptr: the CPU
     int level0_covered(int i, int j) const;
 
     // nonstationary step start: N0 of the patches
@@ -321,6 +333,10 @@ public:
     // Phase 50: a second solution on the grids of the run (A 718 3, seastate_f_transfer_amr.cpp): the solver of level 0 for the
     // next iterations, returns the present one; the spectra and the settings of the patches are exchanged by the caller
     seastate_implicit *level0_solver(seastate_implicit *s) {seastate_implicit *o = L0.solv; L0.solv = s; return o;}
+    // Phase 52: the same in a nonstationary run: the spectra at the start of the step of a patch (returns the present ones), the
+    // settled cells (A 782) off for a solution that iterates until it settles (returns the present state)
+    seastate_store *old_level(int id, seastate_store *n) {seastate_amr_patch *c = SP(id); seastate_store *o = c->N0; c->N0 = n; return o;}
+    bool active_switch(bool on) {const bool o = act; act = on; return o;}
     int print_count() const {return printcount_amr;}
     void print_count(int n) {printcount_amr = n;}
     void flush_logs() {logout.flush(); convout.flush();}
@@ -356,6 +372,7 @@ private:
     void active_end(lexer*, ghostcell*);
     void fill_level(int l);
     void fill_local(seastate_amr_patch*, int id);
+    void share(int n, const std::function<void(int)> &f);   // 0127: the patches of a level (or others) by threads
     vector<vector<int>> order[4];           // [q][l]: patches of level l in the downstream order of quadrant q
     void sweep_level(int l, int q, double rdt, bool refraction, bool fshift);
 
@@ -456,6 +473,9 @@ private:
     vector<seastate_amr_faces> faces;       // [g+1]
     vector<vector<seastate_amr_flink>> flinks;  // [l]: the face spectra filled from level l
     vector<float> zero;
+    seastate_amr_flat *flat = nullptr;      // 0127: the cells of all levels as one list for the device
+    void device_free();
+    bool device_iterate(ghostcell*, bool stationary, double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
     double tm[4];
     ofstream logout, convout;
     int printcount_amr = 0;

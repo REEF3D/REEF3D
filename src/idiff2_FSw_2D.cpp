@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"diff_wallghost.h"
 #include"diff_walllaw.h"
 #include"diff_dynamic.h"
+#include"diff_forced.h"
 
 void idiff2_FS_2D::diff_w(lexer* p, fdm* a, ghostcell *pgc, solver *psolv, field &diff, field &w_in, field &u, field &v, field &w, double alpha)
 {
@@ -42,7 +43,10 @@ void idiff2_FS_2D::diff_w(lexer* p, fdm* a, ghostcell *pgc, solver *psolv, field
 
     assemble_w(p,a,pgc,w_in,u,v,w,alpha);
 
+    {
+    const diff_tolerance tol(p);
 	psolv->start(p,a,pgc,diff,a->rhsvec,3);
+    }
 
     
 	pgc->start3(p,diff,gcval_w);
@@ -238,6 +242,9 @@ void idiff2_FS_2D::assemble_w(lexer* p, fdm* a, ghostcell *pgc, field &w_in, fie
 	++n;
 	}
     }
+
+    // the solids and the bed of the direct forcing (diff_forced.h)
+    pforced->rows(p,a,a->M,2);
 }
 
 // explicit evaluation of the same operator at the velocities u, v, w: residual of the

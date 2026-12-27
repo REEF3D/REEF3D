@@ -9,7 +9,7 @@ Nidelva and the harbour of Trondheim.
 | key | meaning |
 |---|---|
 | `G 54 b 1 Q` | block `b` (1..): discharge `Q` (m3/s) through its -i face |
-| `G 54 b 2 WL` | block `b` (1..): water level `WL` (m) at its +i face (start ramp `F 64` from `F 60` as the native outflow) |
+| `G 54 b 2 WL` | block `b` (1..): water level `WL` (m) at its +i face (start ramp of `F 64` seconds from `F 60` as the native outflow) |
 
 One line per face; the face must have no interface (a wall otherwise).  The in- and outflow of the native grid
 (block 0) stay as before (`B 60`, `W 10`, `F 62`, DIVEMesh `C 11`, `C 14`).  An open face is treated as the

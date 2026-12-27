@@ -45,6 +45,7 @@ class nhflow_profile_u;
 class nhflow_depavg_vel_lineprobe;
 class nhflow_depandtime_avg_vel_lineprobe;
 class nhflow_vtp_fsf;
+class netcdf_output;
 class nhflow_vtp_bed;
 class nhflow_scour;
 class nhflow_state;
@@ -117,6 +118,7 @@ private:
     nhflow_depavg_vel_lineprobe *pdepavgline;
     nhflow_depandtime_avg_vel_lineprobe *pdepandtimeavgline;
     nhflow_vtp_fsf *pfsf = nullptr;
+    netcdf_output *pnc = nullptr;       // P 17
     nhflow_vtp_bed *pbed = nullptr;
     nhflow_scour *pscourbed = nullptr;  // P 187: scour parameters in the bed output, P 198: scour gauges
     nhflow_state *pstate;

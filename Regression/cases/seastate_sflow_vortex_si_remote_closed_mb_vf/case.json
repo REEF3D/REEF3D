@@ -1,0 +1,29 @@
+{
+ "base": "seastate_sflow_vortex_si_remote_closed_mb",
+ "ctrl_set": {
+  "A 751": "2"
+ },
+ "files": [
+  "blocks.dat"
+ ],
+ "remote": {
+  "case": "seastate_remote_waves_vortex_vf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_vortex_si_remote_closed_mb with the vortex force (A 751 2): the vorticity of the current on a multi-block grid, every block with the wave fields of its own (seastate_sflow::vortex).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "seastate_sflow::vortex on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

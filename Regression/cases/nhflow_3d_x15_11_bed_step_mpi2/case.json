@@ -1,0 +1,15 @@
+{
+ "base": "nhflow_3d_x15_11_bed_step",
+ "np": 2,
+ "description": "nhflow_3d_x15_11_bed_step on two ranks: the barge crosses the boundary of the ranks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_fsf_body::level"
+ ],
+ "architect": "Hans Bihs"
+}

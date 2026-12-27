@@ -283,6 +283,8 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
         pp->amr_follow(*p0);
     }
 
+    lvc_level_begin(l);
+
     // the turbulence model (the cells around the patches filled at the start of the step)
     if(turb)
     turb_step(l);
@@ -398,6 +400,8 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
                 cfd_amr_scope ps(pgc,CP(id)->a,a0);
                 if(it==0)
                 {
+                if(p0->F69>0 && s==stages-1)
+                CP(id)->pmom->lvc_pre_relax(CP(id)->pp,CP(id)->pmom->amr_phi_out(s));
                 patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
                 CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
                 }
@@ -405,6 +409,9 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
                 CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
             }
         }
+
+        if(s==stages-1)
+        lvc_level(l,s);
 
         // momentum: the Dirichlet values of the implicit diffusion around the patch
         {
@@ -647,6 +654,8 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
             cfd_amr_scope ps(pgc,CP(id)->a,a0);
             if(it==0)
             {
+            if(p0->F69>0)
+            CP(id)->pmom->lvc_pre_relax(CP(id)->pp,CP(id)->pmom->amr_phi_out(s));
             patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
             CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
             }
@@ -654,6 +663,8 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
             CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
         }
     }
+
+    lvc_level(l,s);
 
     {
     cfd_amr_wclock wc(wtp);
@@ -688,6 +699,8 @@ void cfd_amr::advance(int l, double dtc, double tc)
         save_old(l);
 
         patch_step(l,0.5*dtc,th0,tc+th0*dtc);
+        lvc_flux(l,0.5*dtc,true);
+        lvc_flux(l,0.5*dtc,false);
 
         th_end[l] = th0+0.5;
         fill_level(l,th_end[l]);
@@ -697,6 +710,7 @@ void cfd_amr::advance(int l, double dtc, double tc)
     }
 
     restrict_sub(l);
+    lvc_edge(l);
 }
 
 void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
@@ -755,6 +769,9 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         b6->object(nb)->amr_cover = cover0.data();
     }
 
+    if(p->F69>0)
+    lvc_cover(0);
+
     mom0->amr_step_begin(p,a,pgc);
     // the one-step scheme (N 40 5): the momentum and the projection first, then the level set with
     // the projected u(n+1) (momentum_rk::step_ssp)
@@ -777,6 +794,7 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     }
 
     vr_record(0,p->dt);
+    lvc_flux(0,p->dt,false);
 
     const double t1 = MPI_Wtime();
     tm[4] += t1-t0;

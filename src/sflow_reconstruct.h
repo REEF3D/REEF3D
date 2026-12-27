@@ -44,7 +44,7 @@ public:
     virtual void reconstruct_WL(lexer*,ghostcell*,fdm2D*)=0;
     
     // once per stage, before the reconstructions: the wet and dry cells of the stage (WENO: dry_stencils)
-    virtual void prepare(lexer*) {}
+    virtual void prepare(lexer*, ghostcell*) {}
     
     // explicit step, once per stage, before the reconstructions: the fronts of the water level (WENO, A 213 3)
     virtual void fronts(lexer*,ghostcell*,fdm2D*,slice&) {}

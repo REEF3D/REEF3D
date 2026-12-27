@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_soil_layer",
+ "np": 2,
+ "steps": 200,
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "control_set": {
+  "M 10": "2"
+ },
+ "same_as": "nhflow_2d_soil_layer",
+ "tags": [
+  "2d",
+  "nhflow",
+  "soil",
+  "mpi"
+ ],
+ "architect": "Hans Bihs",
+ "description": "nhflow_2d_soil_layer on 2 ranks (split in x): the NHFLOW soil layer across a rank boundary with the whole-soil preconditioner (S 220 0 -> 2); regression.py ranks: the soil probes within 1e-6 of one rank (the NHFLOW flow itself differs in round-off between decompositions) (needs Soil Stress patch 0005)",
+ "covers": [
+  "soil_stress NHFLOW layer halo and S 220 2"
+ ],
+ "same_as_rtol": 1e-06
+}

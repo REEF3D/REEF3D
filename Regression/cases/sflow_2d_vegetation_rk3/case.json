@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_vegetation",
+ "np": 1,
+ "ctrl_set": {
+  "A 210": "3",
+  "A 228": null,
+  "N 47": "0.4"
+ },
+ "description": "sflow_2d_si_vegetation with the explicit RK3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "vegetation"
+ ],
+ "covers": [
+  "sflow_rough_manning with plants"
+ ],
+ "architect": "Hans Bihs"
+}

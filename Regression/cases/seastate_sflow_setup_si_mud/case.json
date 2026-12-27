@@ -1,0 +1,20 @@
+{
+ "base": "seastate_sflow_setup_si",
+ "files": [
+  "transport.dat"
+ ],
+ "ctrl_set": {
+  "A 245": "1"
+ },
+ "description": "seastate_sflow_setup_si with mud (A 245 1): the stress on the bed from the waves of REEF3D::SEASTATE and the current (waves in the bed block, Soulsby 1997).",
+ "tags": [
+  "sflow",
+  "seastate",
+  "semi_implicit",
+  "transport"
+ ],
+ "covers": [
+  "sflow_transport::waves from seastate_coupling::bed_waves"
+ ],
+ "architect": "Hans Bihs"
+}

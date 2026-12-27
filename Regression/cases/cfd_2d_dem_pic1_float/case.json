@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 250,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "A resolved cylinder of half the density of the water (E 11 2, d 20 mm, dx 4 mm) floats in the PIC single phase (F 81 1): its virtual mass stays with it when its centre comes out of the water, its loads go to the middle of the step (validation 20; before, it was thrown up and kept bobbing).",
+ "tags": [
+  "2d",
+  "cfd",
+  "dem",
+  "pic"
+ ],
+ "covers": [
+  "dem_f::set_loads: virtual mass and time of the loads in the single phase"
+ ],
+ "architect": "Hans Bihs"
+}

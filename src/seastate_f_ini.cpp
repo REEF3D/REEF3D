@@ -214,6 +214,8 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
         if(pdev!=nullptr)
         {
+        // 0127: with mesh refinement (G 1) the device goes to the solver of the cells of all levels (seastate_amr::device)
+        if(g1==0)
         psolv->device(pdev);
         psolv->device_sweep_from(p->N62);
         psolv->device_sweep_qc(p->N69==1);
@@ -325,7 +327,13 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
     // Phase 14: the sweeps pipelined across the ranks (A 781 1) on a grid without refinement: the result of one rank,
     // so nonstationary one iteration per step as on one rank (unless A 707, FAS or surfbeat)
-    if(p->A781==1 && p->M10>1 && g1<1 && !second)
+    // a periodic side between ranks (DIVEMesh C 21, C 22): every rank would wait for its upwind neighbour, all around; the
+    // sweeps from the halo of the last exchange (A 781 0) carry the spectra across it
+    const bool ring = p->periodic1>1 || p->periodic2>1;
+    if(ring && p->A781==1 && p->mpirank==0 && !second)
+    cout<<"SEASTATE: periodic sides, the sweeps of the ranks from the halo of the last exchange (A 781 0)"<<endl;
+
+    if(p->A781==1 && !ring && p->M10>1 && g1<1 && !second)
     {
     kba = psolv->pipeline(p,pgc);
     if(kba && p->A700==1 && p->A707<=0 && p->A779<=0.0 && p->A758_n<=0 && p->A770!=1)
@@ -370,13 +378,26 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(wk0!=nullptr)
         pamr->work_fields();
 
+        // 0127: the refined grid on the device (N 60)
+        if(pdev!=nullptr)
+        {
+        std::string why;
+            if(!pamr->device(pdev,p->N62,p->N69==1,why))
+            {
+            if(p->mpirank==0)
+            cout<<"SEASTATE on a device (N 60 "<<p->N60<<"): "<<why<<"; the CPU"<<endl;
+            delete pdev;
+            pdev = nullptr;
+            }
+        }
+
         if(wmet!=nullptr)
         pamr->wind(tref+p->simtime);
 
         // Phase 17: the composite sweep (A 797 1) pipelined across the ranks (A 781 1): the level-0 tiles of all ranks
         // form one dependency graph, and the boundary tiles also carry the faces of the covered cells and the ring cells
         // of the patches downstream, so that the sweep sees what it sees on one rank
-        if(p->A781==1 && p->M10>1 && p->A797==1 && !second && pamr->active())
+        if(p->A781==1 && !ring && p->M10>1 && p->A797==1 && !second && pamr->active())
         {
         kba = psolv->pipeline(p,pgc);
         if(kba)
@@ -639,9 +660,9 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 771: the representative period must not be negative";
     else if(p->A770==1 && (p->A774<0 || p->A774>1))
     msg = "A 774: the long waves must be 0 (absorbing only) or 1 (bound long wave)";
-    else if(p->A770==1 && (p->A748<0 || p->A748>1))
+    else if((p->A770==1 || coupled) && (p->A748<0 || p->A748>1))
     msg = "A 748: the roller must be 0 (off) or 1 (on)";
-    else if(p->A770==1 && !(p->A749>0.0))
+    else if((p->A770==1 || coupled) && !(p->A749>0.0))
     msg = "A 749: the roller slope must be positive";
     else if(p->A770==1 && !(p->A746>0.0))
     msg = "A 746: the Roelvink exponent must be positive";
@@ -691,10 +712,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
     else if(p->A718<0 || p->A718>3)
     msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency) or 3 (from an FNPF transfer function, seastate-transfer.r3k)";
-    else if(p->A718==3 && coupled)
-    msg = "A 718 3: the transfer function is for stand-alone runs (A 10 7)";
-    else if(p->A718==3 && g1>0 && (p->A700!=2 || p->A795>0.0))
-    msg = "A 718 3 with mesh refinement (G 1): stationary runs (A 700 2) without the spectral sparsity (A 795)";
+    else if(p->A718==3 && g1>0 && p->A795>0.0)
+    msg = "A 718 3 with mesh refinement (G 1): not with the spectral sparsity (A 795)";
     else if(p->A718>=1 && p->A770==1)
     msg = "A 718: diffraction is not available with the surfbeat model (A 770 1)";
 
@@ -762,8 +781,12 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         dev_why = "the device does not cover ice floes (A 380)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
-        else if(p->mpi_size>1 || g1>0 || coupled)
-        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
+        else if(p->mpi_size>1 || coupled)
+        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798)";
+        else if(g1>0 && !others)
+        dev_why = "with mesh refinement (G 1) the device needs wind input (A 730) and no vegetation (A 754)";
+        else if(g1>0 && (p->G45>0 || p->G46>0.0))
+        dev_why = "with mesh refinement (G 1) the device does not measure the work of the cells (G 45, G 46)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
         dev_why = "the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     }
@@ -833,7 +856,10 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
     // the cells with spectral storage: the wet ones. Surfbeat in a host (A 750 1): all cells of the grid without
     // solids. The run-up of the long waves, the set-up and an eroding dune wet cells that are dry at the start, and
     // the waves follow the water there (one frequency: 0.1 kB per cell)
-    const bool flood = p->A770==1 && coupled && !remote && p->G1==0;
+    // Full spectra in a host with a changing water level (A 753): the ground up to 10 m above the still water level, more
+    // than any tide, storm surge and set-up. Without it a rising tide had no waves above the first water line. Higher
+    // ground gets no storage (some kB per cell)
+    const bool flood = coupled && !remote && p->G1==0 && (p->A770==1 || (p->A753>=1 && e->bed(i,j)<=p->wd+10.0));
     e->wet0(i,j) = (flood && inside && p->flagslice4[IJ]>0) ? 1 : e->wet(i,j);
     }
 

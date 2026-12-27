@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 200,
+ "description": "A plate across a periodic channel, driven by a body force, k-omega with the wall law (B 10 1): the friction on the plate (P 81) is the stress the momentum equations take from the fluid at its faces (force::wall_law_sum). Run to 400 s it is 0.7986 N of the 0.8 N that drive the flow; before 0.0032 N. Four boxes: right around the plate, the left and the right half (add up to the whole), the upper side.",
+ "tags": [
+  "quick",
+  "2d",
+  "solid",
+  "turbulence",
+  "force"
+ ],
+ "covers": [
+  "force::wall_law_sum",
+  "force P 81 with B 10 1",
+  "boxes next to each other"
+ ]
+}

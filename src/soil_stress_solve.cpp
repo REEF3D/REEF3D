@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<cmath>
 #include<algorithm>
+#include<iostream>
 #include<Eigen/Sparse>
 
 using namespace std;
@@ -265,7 +266,10 @@ double soil_stress::mech_row(int c, int i, int j, int k, const vget &g) const
 
 // transmissibility of the face of the cell i,j,k to the neighbour in direction dir (0 x-, 1 x+, 2 y-,
 // 3 y+, 4 z-, 5 z+); nt: the type of the neighbour, 0 for an impermeable face
-double soil_stress::flow_trans(int i, int j, int k, int &dir) const
+// transmissibility of the face dir (0 x-, 1 x+, 2 y-, 3 y+, 4 z-, 5 z+) of the soil cell; dir returns the type of
+// the neighbour. To the bed above a top cell: over the distance to the bed level (hbed); pc: over the half cell
+// (the preconditioner, which then does not change with the bed level between factorisations)
+double soil_stress::flow_trans(int i, int j, int k, int &dir, bool pc) const
 {
     int ii=i, jj=j, kk=k;
     double area, dist, K;
@@ -292,7 +296,13 @@ double soil_stress::flow_trans(int i, int j, int k, int &dir) const
         area = DXN(i)*DYN(j);
         K = Kz;
         dist = dir==4 ? DZP(k-1) : DZP(k);
-        if(type(ii,jj,kk)==FREE) dist = 0.5*DZN(k);
+        if(type(ii,jj,kk)==FREE)
+        {
+            dist = 0.5*DZN(k);
+            const double h = hbed[id(i,j,k)];
+            if(dir==5 && !pc && h>0.0)
+            dist = h;
+        }
     }
 
     const int t = type(ii,jj,kk);
@@ -434,7 +444,16 @@ void soil_stress::factorize(ghostcell *pgc)
     }
     factor &F = *fac;
 
-    F.global = (p->S220==0 ? (p->mpi_size>1 ? 2 : 1) : p->S220)==2;
+    // S 220 0: the whole soil on rank 0 on several ranks, unless it is too large for one Cholesky factorisation
+    // there (decided once, with the soil of the first factorisation, the same in a restart)
+    if(restored || F.ctype_f.empty())
+    {
+        const int limit = dim3 ? 50000 : 1000000;
+        global_limited = p->S220==0 && p->mpi_size>1 && soilcells>limit;
+        if(global_limited && p->mpirank==0)
+        cout<<"soil: "<<soilcells<<" soil cells, more than "<<limit<<" for one factorisation on rank 0: the preconditioner per rank (S 220 2 forces the whole soil)"<<endl;
+    }
+    F.global = !global_limited && (p->S220==0 ? (p->mpi_size>1 ? 2 : 1) : p->S220)==2;
 
     // (the same decision on all ranks)
     int changed = F.ctype_f!=ctype ? 1 : 0;
@@ -654,7 +673,7 @@ void soil_stress::factorize(ghostcell *pgc)
                 if(!dim3 && (dir==2 || dir==3))
                 continue;
                 int nt = dir;
-                const double T = flow_trans(i,j,k,nt)/a0;
+                const double T = flow_trans(i,j,k,nt,true)/a0;
                 if(T==0.0)
                 continue;
                 d += T;
@@ -677,6 +696,18 @@ void soil_stress::factorize(ghostcell *pgc)
         F.ok_p = F.llt_p.info()==Eigen::Success;
         }
         F.a0f = a0;
+    }
+
+    // a factorisation that failed (not positive definite: a part of the region without support): the diagonal
+    // instead for that block, with a warning; it is tried again in the next step
+    int bad = ((new_u && !F.ok_u) || (new_p && !F.ok_p)) ? 1 : 0;
+    MPI_Allreduce(MPI_IN_PLACE,&bad,1,MPI_INT,MPI_MAX,comm);
+    if(bad)
+    {
+        if(p->mpirank==0 && (nbadfac==0 || (nbadfac+1)%100==0))
+        cout<<"soil: warning: the Cholesky factorisation of the preconditioner failed at t = "<<p->simtime
+            <<" s, the diagonal instead ("<<nbadfac+1<<" times so far)"<<endl;
+        ++nbadfac;
     }
 
     a0 = a0s;

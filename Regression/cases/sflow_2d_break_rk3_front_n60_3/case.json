@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_break_rk3_front",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_break_rk3_front",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_break_rk3_front on the reference device in double (N 60 3), within 1e-06 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): persistence that moves with the front (A 248 1)"
+ ],
+ "architect": "Hans Bihs"
+}

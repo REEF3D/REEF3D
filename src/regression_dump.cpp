@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"fdm_fnpf.h"
 #include"fdm2D.h"
+#include"sflow_transport.h"
 #include"fdm_seastate.h"
 #include"seastate_store.h"
 #include<cstdlib>
@@ -530,6 +531,15 @@ void regression_dump::sflow_collect(lexer *p, fdm2D *b)
     add("bed",p->cellnum2D);
     SLICELOOP4
     data.back().push_back(b->bed(i,j));
+
+    // transport of substances and mud bed (A 245 1)
+    if(b->trans!=nullptr)
+    b->trans->fields([&](const std::string &name, const std::string&, slice4 &f)
+    {
+    add(("transport_"+name).c_str(),p->cellnum2D);
+    SLICELOOP4
+    data.back().push_back(f(i,j));
+    });
 }
 
 void regression_dump::sflow_state(lexer *p, fdm2D *b)

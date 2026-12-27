@@ -246,21 +246,22 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     thread_report(p,pgc);
 
     // N 60: the time of the device
-    if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
+    seastate_implicit *ds = (pamr!=nullptr && pamr->device_solver()!=nullptr) ? pamr->device_solver() : psolv;     // 0127
+    if(pdev!=nullptr && p->mpirank==0 && ds->device_fills()>0)
     {
     const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
-    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
-        <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
-        <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
+    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<ds->device_fills()<<" fills of the source terms before the sweeps, "
+        <<setprecision(4)<<ds->device_cells()/double(ds->device_fills())<<" cells each; "<<ds->device_fill_seconds()<<" s ("
+        <<100.0*ds->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
         <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;
-        if(psolv->device_sweeps()>0)
-        cout<<"SEASTATE device (N 60, stage 3): "<<psolv->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
-            <<psolv->device_sweep_seconds()<<" s ("<<100.0*psolv->device_sweep_seconds()/T<<" % of the run), of that "
-            <<pdev->sweep_seconds<<" s in the device; "<<psolv->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
-            <<psolv->device_sweep_breaks()<<" waits of the device for them); "<<psolv->device_sweep_gpu_caps()
-            <<" cells the maximum energy scaled on the device within them; "<<psolv->device_sweeps_cpu()<<" sweeps on the CPU ("
-            <<psolv->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
-            <<psolv->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<psolv->device_sweep_stores()
+        if(ds->device_sweeps()>0)
+        cout<<"SEASTATE device (N 60, stage 3): "<<ds->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
+            <<ds->device_sweep_seconds()<<" s ("<<100.0*ds->device_sweep_seconds()/T<<" % of the run), of that "
+            <<pdev->sweep_seconds<<" s in the device; "<<ds->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
+            <<ds->device_sweep_breaks()<<" waits of the device for them); "<<ds->device_sweep_gpu_caps()
+            <<" cells the maximum energy scaled on the device within them; "<<ds->device_sweeps_cpu()<<" sweeps on the CPU ("
+            <<ds->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
+            <<ds->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<ds->device_sweep_stores()
             <<" back into the pool"<<setprecision(6)<<endl;
     }
 
@@ -415,6 +416,9 @@ void seastate_f::step_coupled(lexer *p, ghostcell *pgc, double dt)
         if(s!=nullptr)
         for(int b=0; b<nbin; ++b)
         s[b] = 0.0f;
+
+        if(ptrans!=nullptr)
+        transfer_dry(i,j);
         }
 
     e->wet(i,j) = w;

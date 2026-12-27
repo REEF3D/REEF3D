@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
@@ -245,8 +246,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 221 "+std::to_string(p->A221)+" with the semi-implicit step: A 221 1 and 2 only";
     if(sim && p->A221==2 && p->A210==1)
     return "A 221 2 with A 210 11: A 210 12 and 13 only";
-    if(sim && p->A231>0.0)
-    return "the mass flux dissipation A 231 of the semi-implicit step";
+    if(sim && p->A220!=0 && p->A231>0.0)
+    return "the mass flux dissipation A 231 of the semi-implicit step with the non-hydrostatic pressure";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
     //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2
@@ -724,7 +725,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_EDX) n=10L*ny*w;
         if(a==SFA_EDY) n=10L*nx*w;
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
-            if(a==SFA_FC) n=5L*N*w;
+        if(a==SFA_FC) n=5L*N*w;
+        if(a==SFA_KS2) n=2L*N*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -794,6 +796,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -840,7 +843,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -894,6 +898,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
@@ -912,7 +917,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -1023,7 +1029,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         set(SFA_MET,7*q+6,p->AREA2D[q+qo]);
     }
 
-    //  WENO coefficients of the faces (weno_nug_func; the order of sflow_weno5: left state, right state, each 9
+    //  WENO coefficients of the faces (weno_nug_func, set 0: cell values; the order of sflow_weno5: left state, right state, each 9
     //  smoothness coefficients, 3 linear weights, 6 of the candidates), one array per coefficient; the walls and
     //  the halo take the nearest face, their values are not used
     {
@@ -1035,9 +1041,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             const int ip=std::min(std::max(n-3,0),nx-1) + io + mg;
             for(int s=0;s<2;++s)
             {
-                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][1][3*s+r][c]);
-                for(int r=0;r<3;++r) set(SFA_CX,(long)(18*s+9+r)*ni+n,T.cfx[ip][1][3*s+r]);
-                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CX,(long)(18*s+12+2*r+c)*ni+n,T.qfx[ip][1][3*s+r][c]);
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CX,(long)(18*s+3*r+c)*ni+n,T.isfx[ip][0][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CX,(long)(18*s+9+r)*ni+n,T.cfx[ip][0][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CX,(long)(18*s+12+2*r+c)*ni+n,T.qfx[ip][0][3*s+r][c]);
             }
             set(SFA_RDX,n,1.0/p->DXN[ip]);
         }
@@ -1047,9 +1053,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             const int jp=std::min(std::max(n-3,0),ny-1) + mg;
             for(int s=0;s<2;++s)
             {
-                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CY,(long)(18*s+3*r+c)*nj+n,T.isfy[jp][1][3*s+r][c]);
-                for(int r=0;r<3;++r) set(SFA_CY,(long)(18*s+9+r)*nj+n,T.cfy[jp][1][3*s+r]);
-                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CY,(long)(18*s+12+2*r+c)*nj+n,T.qfy[jp][1][3*s+r][c]);
+                for(int r=0;r<3;++r) for(int c=0;c<3;++c) set(SFA_CY,(long)(18*s+3*r+c)*nj+n,T.isfy[jp][0][3*s+r][c]);
+                for(int r=0;r<3;++r) set(SFA_CY,(long)(18*s+9+r)*nj+n,T.cfy[jp][0][3*s+r]);
+                for(int r=0;r<3;++r) for(int c=0;c<2;++c) set(SFA_CY,(long)(18*s+12+2*r+c)*nj+n,T.qfy[jp][0][3*s+r][c]);
             }
             set(SFA_RDY,n,1.0/p->DYN[jp]);
         }
@@ -1236,7 +1242,8 @@ void sflow_device::push(lexer *p,fdm2D *b)
 
         //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
         const double mn=pow(std::max(b->ks.V[h],0.0),1.0/6.0)/20.0;
-        set(SFA_KS2,q,g*mn*mn);
+        set(SFA_KS2,2*q,g*mn*mn);
+        set(SFA_KS2,2*q+1,b->wave!=nullptr ? 1.16*1.16*b->wave->orbital().V[h]*b->wave->orbital().V[h] : 0.0);
 
         set(SFA_FC,5*q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
         for(int k=1;k<5;++k)
@@ -1486,6 +1493,8 @@ void sflow_device::stage(int in,int out,double a)
         //  wave breaking: the rise of the level over the stage (sflow_eta::breaking)
         if(brk>0)
         brk_flag(E+out,L+out,E+in,L+in);
+
+        waves_vortex(W);
 
         const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,

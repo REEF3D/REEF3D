@@ -32,6 +32,8 @@ Architect: Hans Bihs
 //   surface of the resolved fluid (FNPF, NHFLOW, SFLOW, CFD), sampled at their points at every fluid time level
 //   (after the fluid step, or at its first stage with two-way bodies)
 // * the nets of coral.txt act on the water of CFD and NHFLOW (coral_farm_link, momentum_sink)
+// * rocks <name> fluid: the mooring lines, anchors and clump weights lie on the stones of REEF3D::DEM in CFD and NHFLOW,
+//   both ways (coral_dem_link)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
 // * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
 //   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; beside the
@@ -56,6 +58,8 @@ class lexer;
 class ghostcell;
 class coral_fluid_sampler;
 class coral_farm_link;
+class coral_dem_link;
+class dem;
 class coral_sheet_fnpf;
 class coral_skirt_fnpf;
 class fdm_fnpf;
@@ -93,6 +97,8 @@ public:
     // walls_changed after ini: the free surface was changed (the level inside a bag). text_has_walls: rank 0 looks into coral.txt
     void set_nhflow(fdm_nhf*);
     bool walls_changed() const {return walls_changed_;}
+    // the stones of REEF3D::DEM (rocks <name> fluid): set_dem by the driver before ini, CFD and NHFLOW
+    void set_dem(dem *d) {dem_ = d;}
     static bool text_has_walls(MPI_Comm);
     bool has_sheet() const {return sheet_ != nullptr;}
     bool sheet_changed() const {return sheet_changed_;}
@@ -157,6 +163,8 @@ private:
     std::unique_ptr<coral::coupling> cp_;
     std::unique_ptr<coral_fluid_sampler> sampler_;
     std::unique_ptr<coral_farm_link> farm_;    // nets and fish acting on the water
+    std::unique_ptr<coral_dem_link> stones_;   // the lines on the stones of REEF3D::DEM
+    dem *dem_ = nullptr;
     bool sampler_told_ = false;
     std::unique_ptr<coral_sheet_fnpf> sheet_;
     std::unique_ptr<coral_skirt_fnpf> skirt_;       // the reaction of skirt_loss on the water of FNPF ('reaction')

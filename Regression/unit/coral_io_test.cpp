@@ -201,6 +201,20 @@ static void test_unknown_words()
     check(names(e, "line 2 (fronds)", "Cdd"), "seaweed: " + e);
     check(msg(pen + " pipes 2 spacing 0.8 brackets 12 handrail 1 0.1 0.01 no_shelter" + net + " drag towed\n", false).empty() && msg(rope + weed + "Cd 1.2\n", false).empty(),
           "the same lines with the right words are read");
+    // names of members in a list, and a side of the ship
+    const std::string tower = "section s tube D 5 t 0.04 E 2.1e11 G 8.08e10 rho 8500\nmember t1 p1 0 0 0 p2 0 0 40 n 4 section s orient 1 0 0 end1 ground\n"
+                              "member t2 p1 0 0 40 p2 0 0 80 n 4 section s orient 1 0 0\nmodal_damping d members t1 t2 zeta 0.01 0.01 ";
+    e = msg(tower + "tip_mas 1000\n", false);
+    check(msg(tower + "tip_mass 1000\n", false).empty() && e.find("line 4 (modal_damping): 'tip_mas'") != std::string::npos, "modal_damping: " + e);
+    {
+        std::ofstream f("io_strips.txt");
+        f<<"-60 0 10 15 60\n0 60 15 15 60\n";
+    }
+    const std::string ship = "body v mass 1 inertia 1 1 1\nwind steady U 10 z_ref 10\nhull_wind w body v length 120 area_front 300 type container_loaded area_side 1500 strips io_strips.txt ";
+    e = msg(ship + "shelter port 4 gap 0.4\n", false);
+    const std::string good = msg(ship + "shelter port 4 gaps 0.4\n", false);
+    check(good.empty() && names(e, "line 3 (hull_wind)", "gap"), "hull_wind, shelter: " + e + good);
+    std::remove("io_strips.txt");
 }
 
 static void test_same_as_code()

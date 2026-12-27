@@ -82,7 +82,10 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     redist_clock = 0.0;
     apic = flipmode && (p->F77==1 || p->F77==2);
     relaxzones = surface && p->B90>0 && (p->B98==2 || p->B99==1 || p->B99==2);
-    inflowsrc = surface && p->B60>0;
+    // the particles in the ghost cells of an inflow (B 60) and of the waves at the boundary (B 98 3, 4; B 99 3, 4, 5)
+    wavein = surface && p->B60==0 && p->B90>0 && (p->B98==3 || p->B98==4);
+    inflowsrc = surface && (p->B60>0 || wavein);
+    outflowsrc = surface && p->B90>0 && (p->B99==3 || p->B99==4 || p->B99==5);
     preini = ppreini;
     ppois = pppois;
     psolv = ppsolv;
@@ -178,9 +181,14 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     solids(p,a);
     seed(p,a,pgc);
 
-    // B 60: the particles of the inflow in its ghost cells
-    if(inflowsrc)
+    waves_ini(p);
+
+    // B 60: the particles of the inflow in its ghost cells; the waves at the boundary
+    if(inflowsrc && !wavein)
     inflow_seed(p,a,pgc);
+
+    if(wavein || outflowsrc)
+    wave_rows(p,a,pgc);
 
     // the free surface of the start from the particles
     if(surface)
@@ -271,11 +279,21 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(relaxzones && p->F86>0 && p->count%p->F86==0)
     reseed(p,a,pgc,true);
 
-    if(inflowsrc)
+    if(inflowsrc && !wavein)
     inflow_seed(p,a,pgc);
+
+    if(wavein || outflowsrc)
+    wave_rows(p,a,pgc);
 
     // F 81 1, 2: the particles moved apart where they are too dense, together where too thin (pic_f_volume.cpp)
     volume_correct(p,a,pgc);
+
+    // N 40 5: the surface of the corrected particles. The projection of the next step took the surface before
+    // the correction, which was ahead of the particles by a part of their last step: the pressure of a surface
+    // ahead of the velocities takes energy from the waves (sloshing tank: 2.8 % of the energy per period,
+    // 0.7 % with the surface built again). With N 40 3 the stages build it
+    if(p->N40==5)
+    phi_build(p,a,pgc);
     }
 
     if(print_due(p))

@@ -120,11 +120,35 @@ void CPM::state_read(lexer *p, ghostcell *pgc, int num)
         return;
     }
     
-    int version,numpt;
+    int version=0,numpt=0;
     result.read((char*)&version, sizeof(int));
     result.read((char*)&numpt, sizeof(int));
     result.read((char*)&P.ParcelFactor, sizeof(double));
     result.read((char*)&outvol, sizeof(double));
+    
+    // the file must hold the parcels its header names: a file cut off by a full disk or a killed run gave parcels
+    // with the values of the last one read, or a wrong number of them
+    {
+        const int nv = version>=3 ? 10 : (version>=2 ? 9 : 8);
+        const std::streamoff pos = result.good() ? std::streamoff(result.tellg()) : 0;
+        
+        result.seekg(0,ios::end);
+        const std::streamoff rest = result.good() ? std::streamoff(result.tellg()) - pos : 0;
+        result.seekg(pos,ios::beg);
+        
+        int good = pos>0 && version>=1 && version<=3 && numpt>=0 && P.ParcelFactor>0.0
+                && rest>=std::streamoff(numpt)*std::streamoff(nv*sizeof(double)+sizeof(int)) ? 1 : 0;
+        
+        if(good==0)
+        cout<<"CPM hotstart: the parcel state file "<<name<<" is not complete or not a parcel state file"<<endl;
+        
+        if(pgc->globalimin(good)==0)
+        {
+            cout.flush();
+            pgc->final(true);
+            exit(1);
+        }
+    }
     
     // remove all parcels
     for(n=0;n<P.index;++n)

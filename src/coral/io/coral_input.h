@@ -402,7 +402,7 @@ Architect: Hans Bihs
 //        fitted per strip; else shares of B1, B2 by length over 'span <x0> <x1>') and, with 'mode ... modal <name>'
 //        (as fk), their own roll velocity p + sum dq_j/dt theta_xj(x_s): the torsion of a flexible hull is damped as
 //        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
-//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced] [heel <deg>]] [no_stretching] [no_hydrostatics]
+//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced] [vertical] [heel <deg>]] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
 //        [axis <z>]] ... [modal <name>] [waterline <file>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
@@ -411,6 +411,8 @@ Architect: Hans Bihs
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
 //        displaced: that linear force where the body is now, for 'hydro ... displaced_excitation': a boat that sails;
+//        vertical: the nonlinear part only in heave, roll and pitch: its horizontal mean is one part of the wave drift and far too
+//        large alone; the mean drag then from hull_strips or the drift of the database;
 //        heel: the mean wetted surface heeled by this roll angle, for a database of the heeled hull (hydro ... panel ... heel);
 //        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
 //        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
@@ -429,6 +431,15 @@ Architect: Hans Bihs
 //        flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
 //        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n
 //        (sections pushed up), _Q<j>)
+//   hull_strips <name> body <b> mesh <file> hydro <hydro> [tau <s>] [stations <n>] [scale <s>] [at <x y z>] [no_drag] [no_speed]
+//        (what strip theory adds to a zero-speed database for a hull that travels in waves, coral_hull_strips.h; with
+//        'fk ... linear_fk ... vertical' and 'hydro ... displaced_excitation', waves from ahead to abeam; the hydro line first.
+//        The mean drag of the waves from the energy that she radiates (Gerritsma and Beukelman): k/w_e int b V^2 dx in the
+//        direction of the waves, V the velocity of the sections against the water, b the heave damping of the database shared
+//        out by the square of their breadth (no_drag: without; not beside slow_drift). The terms of forward speed in sway, heave,
+//        roll, pitch and yaw (no_speed: without; not with a database at speed). mesh as fk; tau: the running means (5 s), the
+//        loads come in between tau and 2 tau; channels <name>_X, _Y (drag ahead, to port), _N, _we (the encounter frequency),
+//        _Fy _Fz _Mx _My _Mz (speed terms: to port, up, about her length, the axis to port, up))
 //   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |
 //        mass <m1> [...] frequency <f1 Hz> [...]) [zeta <z> | <z1> <z2> ...] [sensor <s> <factor per mode>]
 //        [moment <s> <x> <EI>]
@@ -555,13 +566,21 @@ Architect: Hans Bihs
 //        as potential flow, up to twice as fast at its sides, hydro/coral_pile_flow.h; not with a resolved fluid that has the
 //        pile in it)
 //   rocks <name> file <dem.txt> [frozen] [current_profile <file>] [current <x y z>] [output <file> <dt>]
-//        [Cd <1.0>] [Cl <0.4>] [Ca <0.5>] [dt <0.005>] [iterations <150>]
-//        (movable rocks under, beside and on the dynamic mooring lines: a scour protection, a berm on a cable; the discrete
+//        [Cd <1.0>] [Cl <0.4>] [Ca <0.5>] [dt <0.055 sqrt(d/g)>] [iterations <150>]
+//        (movable rocks under, beside and on the dynamic mooring lines and their free points (anchors, clump weights): a scour protection, a berm on a cable; the discrete
 //        elements of REEF3D::DEM, input as its dem.txt with release times for rocks that are dropped, STL shapes relative to that file.
 //        Lines and rocks push on each other, with the kb, cb and friction of the line; waves, current and pile_flow act on
 //        the rocks that the water sees (rock/coral_rock_bed.h); frozen: the same rocks, but they do not move; output: positions
 //        and rotations, binary. The time step of the run is the one of the coupling: 0.01 s for rocks of some 50 kg and kb 1e6.
+//        Without a wall that faces up in dem.txt the floor is the bathymetry plane, else the depth of the waves. The lines start on top
+//        of the rocks that are there: rocks that are to cover them have a release time (they wait until their place is free).
+//        With fluid_kinematics the water at the rocks comes from the resolved fluid. output vtp shows them (kind 9). threads: up to 8
+//        unless given.
 //        Channels <name>_vmax, _nmoved, _dmax, _Fline, _pen, _iter)
+//   rocks <name> fluid
+//        (the lines lie on the stones that REEF3D::DEM moves in the resolved water of CFD or NHFLOW (E 10 1, dem.txt of the case; E 11 2:
+//        resolved, with flow between them): both ways, rock/coral_fluid_rocks.h and reef3d/coral_dem_link.h. With bathymetry fluid
+//        also on the bed that scours (S 10). Channels <name>_near (stones near the lines), _touched, _Fline, _vmax)
 //   bathymetry plane <z0> [<sx> <sy>] | grid <file> | fluid
 //        (the seabed of the dynamic mooring lines and points that have one, instead of their flat heights, except those
 //        with 'seabed <z>': the plane z0 + sx x + sy y, a grid of heights (header 'nx ny x0 y0 dx dy', then nx*ny heights,
@@ -574,7 +593,7 @@ Architect: Hans Bihs
 //        (a free point of a mooring system: bridle node, clump weight, buoy, junction of two lines; dynamic lines
 //        end on it with 'a <point>' or 'b <point>' (no coordinates); weight, buoyancy of the submerged volume,
 //        drag 1/2 rho CdA |u - v| (u - v), added mass rho V Ca, seabed contact of a sphere of the radius (default:
-//        volume-equivalent; without volume or radius only the line ends touch the seabed; friction mu, mu_static, ks, cs
+//        volume-equivalent; without volume or radius only the line ends touch the seabed; of rocks: a sphere of that radius; friction mu, mu_static, ks, cs
 //        as for the lines, isotropic); the lines connected through points form one mooring system (advanced together),
 //        whose seabed defaults to the lowest ground end of its lines; channels <point>_x, _y, _z)
 //   morison <name> body <b> p1 <x y z> p2 <x y z> D <D> [Cd <c>] [Ca <c>] [Cm <c>] [n <n>] [current <u v w>]
@@ -587,13 +606,16 @@ Architect: Hans Bihs
 //        time unless exact_kinematics; drag_only: the drag of the members and ends only, beside a potential-flow
 //        model as HydroDyn's PropPot members; coral/hydro/coral_strip_hydro.h)
 //   morison <name> member <m> [D <D>] [Cd <c>] [Ca <c>] [Cm <c>] [n <strips per element>] [current <u v w>]
-//        [no_buoyancy] [wall_pressure [Cp_end <c>]] [seabed <z>] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
+//        [no_buoyancy] [wall_pressure [Cp_end <c>] | end_pressure [Cp_end <c>]] [wet_to_swl] [seabed <z>] [flooded <D_inner>] [model <morison|lagrangian|extended|rainey|kf>] [step <d>] [plane]
 //        (distributed on a frame or superelement member, buoyancy of the submerged strips, rho g A per length upwards;
 //        wall_pressure: the buoyancy as the pressure on the wall and on the member's end faces in the water, the same
 //        resultant but the wall's axial force (a closed brace compressed by the pressure on its ends, a pile in the
 //        soil without buoyancy), as HydroDyn, with the waves' dynamic pressure on the end faces times Cp_end (1,
-//        HydroDyn's AxCp); no load below the seabed, at z = -depth of CORAL's waves or at
-//        seabed <z> (with REEF3D's waves, in still water); D defaults to the section's; flooded: the inner water
+//        HydroDyn's AxCp); end_pressure: Archimedes' buoyancy and only the waves' dynamic pressure on the end faces
+//        (times Cp_end; HydroDyn's joint loads with AxCp, which wall_pressure has too); the faces are the member's ends in
+//        the water at the set-up; wet_to_swl: the strips wet up to z = 0, not to the elevation (HydroDyn's WaveStMod 0,
+//        no stretching: no load above the still water level, the buoyancy to it); no load below the seabed,
+//        at z = -depth of CORAL's waves or at seabed <z> (with REEF3D's waves, in still water); D defaults to the section's; flooded: the inner water
 //        below z = 0 (and above the seabed) as node mass, frame members only; with wall_pressure a flooded member
 //        is open to the sea, its end faces annuli and its inner water weightless on it (it stands on the pressure
 //        under it, in a pile on the soil plug); model: the
@@ -620,6 +642,14 @@ Architect: Hans Bihs
 //        [end1 <body|ground>] [end2 <body|ground>]
 //        (co-rotational beam elements on nodes "<name>:0" .. "<name>:n", usable as bodies by the items
 //        below; members meeting at a point share the node; end1/end2 put an end on a body or the ground)
+//   modal_damping <name> members <m1> [<m2> ...] zeta <z1> [<z2> ...] [tip_mass <m>] [beta <b>]
+//        (damping of a chain of frame members, a tower, mode by mode instead of their beta: the first n modes of the
+//        chain held where it stands on a body or the ground, else at its first node (the set-up, at rest, without gravity) get the ratios z1
+//        .. zn, a round tower's modes in pairs; the modes above beta K with b, default 2 zn/wn, carrying on from the
+//        last. tip_mass: a mass on the last node of the last member in these modes (the nacelle and rotor, for ratios of
+//        the tower with them); without it the modes are the tower's alone, whatever sits on it, as ElastoDyn's TwrFADmp and TwrSSDmp, and
+//        the turbine's modes get less, about z f/f0. A rigid motion of the chain gives no force;
+//        coral/structure/coral_beam_modes.h)
 //   point_mass <body> mass <m> [inertia <Ixx Iyy Izz>] [at <x y z>]
 //        (added to a body, e.g. a node; with at: rigidly attached at that global point)
 //   shell <name> plate <x0 y0 z0> size <Lx> <Ly> cells <nx> <ny> | cylinder <xc yc> radius <R> z <z0> <z1> cells <nc> <nz>
@@ -797,13 +827,17 @@ Architect: Hans Bihs
 //        drag areas [m^2] ahead and abeam, at a point (global in the set-up); channels <name>_u _v _leeway _X _Y _N
 //        [_wind_drive _wind_side])
 //   hull_wind <name> body <b> length <L> area_front <AF> area_side <AL> (type <ship> | coefficients <file>) [point <x y z>]
-//        [centroid <s_L> <s_H>] [height <z>]
+//        [centroid <s_L> <s_H>] [height <z>] [strips <file> [front <speed>] [shelter <port|starboard> <z_quay> [gaps <P>] [z0 <z0>]]]
 //        (the wind on hull and superstructure of a ship, coral/aero/coral_hull_wind.h: the inflow (wind ...) at the height z
 //        (10 m) above the point (default: the cog's x, y at z = 0; amidships) relative to the ship; areas above the water;
 //        centroid: of the lateral area, forward of the point and above the water (0, half of AL/L); type: Blendermann's
 //        coefficients, car_carrier cargo_loaded container_loaded ferry gas_tanker supply_vessel tanker_loaded tanker_ballast;
 //        coefficients: a file of 'angle CX CY CN' per line, 0 (from ahead) to 180 deg, CX on AF (< 0 from ahead), CY on AL
 //        (towards the lee side), CN on AL L (its lever forward of the point);
+//        strips: the ship's side in pieces, rows 'x0 x1 h [H d]': from x0 to x1 forward of the point, height h above the water
+//        (the centroid follows from them); in one wind the same loads as without. front: speed at which a squall travels over
+//        the ship. shelter: the wind from this side has crossed stacks of the height H, d from the ship's side, on a quay
+//        z_quay above the water; gaps: the share of openings, weakens their wake, z0: roughness (0, 0.03 m);
 //        channels <name>_V, _angle (apparent wind, deg from ahead, positive from port), _X, _Y, _N (ship's axes))
 //   beam_sensor <name> element <beam element>      (output channels <name>_Fx _Fy _Fz _Mx _My _Mz: the loads the element
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and
@@ -825,7 +859,7 @@ Architect: Hans Bihs
 //        [no_skew | skew_no_loss] [no_tip_loss] [no_hub_loss] [no_tangential] [no_induction] [no_drag_induction]
 //        [dynamic_inflow [di_tau1 <s>] [di_k <k>]] [dynamic_stall oye | hgm [ds_T_f0 <T>] [ds_T_p <T>]]
 //        [tower <x y z base> <x y z top> <D_base> <D_top> [tower_body <b>]]
-//        [pitch_joints [pitch_freq <Hz>] [pitch_zeta <z>] [pitch_ki <kappa>]] [blade_elements <n> [blade_beta <s>] [ea_per_mass <EA/m>] [gj_factor <f>]]
+//        [pitch_joints [pitch_freq <Hz>] [pitch_zeta <z>] [pitch_ki <kappa>]] [blade_elements <n> [blade_beta <s> | blade_zeta <z1> [<z2> ...]] [ea_per_mass <EA/m>] [gj_factor <f>]]
 //        (wind turbine rotor: hub (body <name>_hub, <name>_gen with the shaft torsion) turning in the revolute joint
 //        <name>_shaft on the nacelle (default the ground) about the axis
 //        pointing downwind, clockwise looking downwind unless ccw; blade 1 up at azimuth 0; the stations of AeroDyn's
@@ -848,8 +882,11 @@ Architect: Hans Bihs
 //        (pitch_ki: the integral gain kappa omega k, default 0.2, so the blade holds its command under the steady
 //        aerodynamic moment; 0: none, the blade then sits off its command by that moment over the actuator's
 //        stiffness; channels <name>_pitch_cmd, _pitch_b<k>, _pitch_b<k>_T); blade_elements n: flexible blades of n co-rotational beam elements from the
-//        structural table (structure is then required; EA = ea_per_mass m (2e7), GJ = gj_factor EI_flap (0.3), damping
-//        blade_beta (0.0022 s)), nodes <name>_b<k>e<i>:1; coral/aero/coral_rotor.h)
+//        structural table (lumped mass: the NREL 5 MW blade's first flap, first edge and second flap modes come 1.4, 2.4
+//        and 4.2 % low with 12 elements, 0.3, 0.3 and 1 % with 24, below 0.3 % with 48; structure is then required; EA = ea_per_mass m (2e7), GJ = gj_factor EI_flap (0.3), damping
+//        blade_beta (0.0022 s), or mode by mode the ratios blade_zeta of a blade's first modes at rest in the order of
+//        their frequencies, flap 1, edge 1, flap 2, ... (ElastoDyn's BldFlDmp, BldEdDmp/100; modal_damping below)),
+//        nodes <name>_b<k>e<i>:1; coral/aero/coral_rotor.h)
 //   controller <name> rotor <rotor> [tune (P_rated <W> | P_electrical <W>) rpm_rated <rpm> [omega_n <rad/s>] [zeta <z>] [write <file>]]
 //        [K <N m s^2>] [rpm_cutin <rpm>] [rpm_rgn2 <rpm>] [rpm_rated_torque <rpm>] [P_rated <W> | P_electrical <W>] [slip <%>] [T_max <N m>]
 //        [T_rate <N m/s>] [T_rgn3 <N m>] [pitch_rgn3 <deg>] [rpm_ref <rpm>] [KP <s>] [KI <->] [theta_K <deg>] [theta_min <deg>]

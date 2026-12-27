@@ -245,6 +245,10 @@ void patchBC_2D::patchBC_waterlevel2D(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     
     patch_hydrograph(p);
     
+    // explicit scheme: the cells along the patches with a level above their bed (sflow_eta::wetdry)
+    if(p->A226!=1)
+    b->edgewet.clear();
+    
     // B 413/B 422: water level in the ghost cells
     for(int qq=0;qq<obj_count;++qq)
     if(patch[qq]->waterlevel_flag==1)
@@ -253,6 +257,9 @@ void patchBC_2D::patchBC_waterlevel2D(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     i  = patch[qq]->gcb[n][0];
     j  = patch[qq]->gcb[n][1];
     int cs = patch[qq]->gcb[n][3];
+    
+        if(p->A226!=1 && p->N60==0 && patch[qq]->waterlevel - b->bed(i,j) > p->A244)
+        b->edgewet.push_back(IJ);
     
         for(int q=1;q<=3;++q)
         {

@@ -1,0 +1,33 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 11": "0 0 1 0 0 0",
+  "X 110": null,
+  "X 21": null,
+  "B 90": "0",
+  "B 92": null,
+  "B 93": null
+ },
+ "ctrl_add": [
+  "X 22 4.0",
+  "X 23 6.0 0.025 0.53",
+  "X 24 1.0 0.2267 1.0",
+  "X 102 0.0 0.0 0.05",
+  "X 180 1"
+ ],
+ "files": [
+  "floating.stl"
+ ],
+ "np": 1,
+ "steps": 200,
+ "description": "The box of fnpf_2d_6dof_box from an STL file (X 180 1) with its mass (X 22) in still water, free in heave, started at 0.05 m/s (X 102).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof"
+ ],
+ "covers": [
+  "sixdof_obj::ini_fbvel, X 102 with X 180 1"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -198,7 +198,7 @@ bool hydro_sewer::ini(std::string &error)
             return false;
         }
 
-        const int M = std::max(1,(int)std::ceil(lk.L/dx - 1.0e-9));
+        const int M = std::max(1,(int)std::ceil(lk.L/(lk.distant ? std::max(dx,50.0) : dx) - 1.0e-9));
         const double ds = lk.L/M;
         int prev = a;
         double zprev = lk.za;
@@ -1140,7 +1140,11 @@ bool hydro_sewer::newton(bool nest)
 
     if(!nest)
     {
-        for(int it=0;it<12;++it)
+        // the same few states in turn at a point (a pipe that fills and empties, a kink of its width): from the seventh round on
+        // its step is halved whenever it turns back, and grows again where it does not
+        std::vector<double> before, part;
+
+        for(int it=0;it<40;++it)
         {
             double big = 0.0;
             exchange();
@@ -1170,6 +1174,20 @@ bool hydro_sewer::newton(bool nest)
 
             lu.solve(r);
             ++solves;
+
+            if(it>=6)
+            for(int i=0;i<n;++i)
+            if(!solo[i])
+            {
+                part[i] = r[i]*before[i]<0.0 ? 0.5*part[i] : std::min(1.0,1.5*part[i]);
+                r[i] *= part[i];
+            }
+
+            if(it==5)
+            part.assign(n,1.0);
+
+            if(it>=5)
+            before = r;
 
             for(int i=0;i<n;++i)
             if(!solo[i])
@@ -1240,9 +1258,18 @@ bool hydro_sewer::newton(bool nest)
             lu.solve(r);
             ++solves;
 
+            double most = 0.0;
+
             for(int i=0;i<n;++i)
             if(!solo[i])
-            x[i] += r[i];
+            {
+                x[i] += r[i];
+                most = std::max(most,x[i]-bed[i]);
+            }
+
+            // no head holds the water
+            if(most>1.0e5)
+            return false;
         }
 
         double big = 0.0;
@@ -1438,6 +1465,30 @@ bool hydro_sewer::substep(double dt, bool last)
 
         if(!newton(false) && !newton(true))
         {
+            // a pipe that fills up from both ends, the inflow of each set by the head outside alone: there is no head that holds
+            // the water. What runs uphill into it is drowned, Q = k (head outside - head in the pipe), and the system is solved again
+            bool drowned = false;
+
+            for(face &f : faces)
+            if(f.a>=0 && f.b>=0 && (f.ca!=0.0)!=(f.cb!=0.0) && links[f.l].type==PIPE)
+            {
+                const double k = f.ca + f.cb;
+
+                if(f.ca!=0.0 ? (solo[f.b]==0 && !(x[f.b]<=x[f.a])) : (solo[f.a]==0 && !(x[f.a]<=x[f.b])))
+                {
+                    f.c0 = 0.0;
+                    f.ca = f.cb = k;
+                    f.way = 0;
+                    drowned = true;
+                }
+            }
+
+            if(drowned && pass<19)
+            {
+                x = eta;
+                continue;
+            }
+
             if(!last)
             return false;
 
@@ -1511,8 +1562,8 @@ bool hydro_sewer::substep(double dt, bool last)
             const bool ga = f.nb && (lk.gate || (nodes[lk.b].type==OUTFALL && nodes[lk.b].gate));
             const bool gb = f.na && nodes[lk.a].type==OUTFALL && nodes[lk.a].gate;
 
-            // a free fall: its line at the new head, and no water back
-            if(f.way!=0)
+            // a free fall: its line at the new head, and no water back. From an outfall the head is given, its line holds
+            if(f.way!=0 && (f.way>0 ? f.a : f.b)>=0)
             {
                 const double e = f.way>0 ? x[f.a] : x[f.b], qo = f.way*qn[k];
                 const double c0 = f.c0, ca = f.ca, cb = f.cb, A = f.A;

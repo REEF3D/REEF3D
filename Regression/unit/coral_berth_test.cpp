@@ -781,6 +781,127 @@ static void test_wind()
     std::remove("coral_berth_wind.wnd");
 }
 
+// hull_wind in strips: the same loads in one wind, the front of a squall, the shelter of what stands on the quay
+static void test_wind_strips()
+{
+    std::cout<<"wind on the hull in strips"<<std::endl;
+    const double deg = M_PI/180.0, U = 25.0;
+    hull_wind_settings s;
+    s.L = 400.0; s.AF = 3100.0; s.AL = 17600.0; s.sL = -6.0; s.sH = 23.0; s.rho = 1.17;
+    auto force = [&](const hull_wind_settings &q, const std::shared_ptr<wind_field> &w, double psi, const Vec3 &v, double r, double t, VecX &f)
+    {
+        model m;
+        rigid_body b = body(2.0e8, Vec3::Zero(), v);
+        b.R = Eigen::AngleAxisd(psi, Vec3::UnitZ()).toRotationMatrix();
+        b.w = Vec3(0.0, 0.0, r);
+        m.add_body(b);
+        hull_wind h(m, 0, w, q);
+        f = VecX::Zero(6);
+        h.eval(m, t, f);
+        return h.loads(m, t);
+    };
+    // one wind, from all round, on a drifting ship: the loads without strips, also for kappa > 2
+    VecX f, g;
+    double e = 0.0;
+    for(const char *ty : {"container_loaded", "tanker_loaded"})
+    {
+        hull_wind_type(ty, s);
+        hull_wind_settings z = s;
+        const double hs[8] = {12.0, 45.0, 60.0, 48.0, 50.0, 47.0, 40.0, 18.0};
+        for(int i=0; i<8; ++i) z.strips.push_back({-200.0 + 50.0*i, -150.0 + 50.0*i, hs[i]});
+        for(double front : {0.0, 15.0})
+            for(int i=-175; i<=180; i+=5)
+            {
+                z.front = front;
+                auto w = std::make_shared<wind_field>(U, 10.0, i*deg + 0.7 + M_PI);
+                force(s, w, 0.7, Vec3(1.0, -2.0, 0.0), 0.0, 0.0, f);
+                force(z, w, 0.7, Vec3(1.0, -2.0, 0.0), 0.0, 0.0, g);
+                e = std::max(e, (f - g).lpNorm<Eigen::Infinity>()/(0.5*1.17*U*U*s.AL*s.L));
+            }
+    }
+    check(e < 1.0e-12, fmt("one wind, from all round: forces and moments as without strips to %.0e", e));
+
+    // coefficients CY 1, CN 0 and eight equal strips: q dA on each
+    hull_wind_settings q = s;
+    q.sL = 0.0; q.kappa = 1.4;
+    q.eps = {0.0, 10.0*deg, 170.0*deg, M_PI}; q.CX = {0.0, 0.0, 0.0, 0.0}; q.CY = {0.0, 1.0, 1.0, 0.0}; q.CN = {0.0, 0.0, 0.0, 0.0};
+    for(int i=0; i<8; ++i) q.strips.push_back({-200.0 + 50.0*i, -150.0 + 50.0*i, 44.0});
+    const double F = 0.5*1.17*U*U*s.AL;
+    // a jump of the wind, 30 deg off the port bow, over the ship at 10 m/s: at amidships after 100 s
+    {
+        std::ofstream o("coral_berth_front.wnd");
+        o << "0 0 150\n100 0 150\n100.001 25 150\n1000 25 150\n";
+    }
+    std::vector<wind_field::series_row> rows;
+    std::string msg;
+    auto w = std::make_shared<wind_field>(U, 10.0);
+    const bool rd = wind_field::read_uniform("coral_berth_front.wnd", rows, msg);
+    std::remove("coral_berth_front.wnd");
+    w->set_series(rows, 1.0);
+    q.front = 10.0;
+    const hull_wind::result a = force(q, w, 0.0, Vec3::Zero(), 0.0, 100.5, f), b = force(q, w, 0.0, Vec3::Zero(), 0.0, 84.0, f),
+                            c = force(q, w, 0.0, Vec3::Zero(), 0.0, 116.0, f);
+    check(rd && std::fabs(a.Y + 0.5*F) < 1.0e-6*F && std::fabs(a.N + 0.5*F*100.0) < 1.0e-4*F && b.Y == 0.0 && std::fabs(c.Y + F) < 1.0e-6*F,
+          fmt("a front from the port bow: half the force at 100 s, %.2f m ahead of amidships, none at 84 s, all of it at 116 s", a.N/a.Y));
+    // a ship that turns in a beam wind: N = -rho U r sum A x^2
+    q.front = 0.0;
+    const hull_wind::result y = force(q, std::make_shared<wind_field>(U, 10.0, -0.5*M_PI), 0.0, Vec3::Zero(), 0.01, 0.0, f);
+    check(std::fabs(y.N + 1.17*U*0.01*s.AL*13125.0) < 1.0e-6*std::fabs(y.N), fmt("a ship that turns at 0.01 rad/s: damping %.1f MNm", y.N/1.0e6));
+
+    // Perera's wake: 15 m high, 60 m behind it, 40 % gaps, by hand at 22.5 m; no wake above, the lowest value held below
+    const double p = hull_wind::shelter(22.5, 15.0, 60.0, 0.4, 0.03);
+    bool ok = std::fabs(p - 0.895483) < 1.0e-5 && hull_wind::shelter(60.0, 15.0, 60.0, 0.4, 0.03) > 0.9999
+              && hull_wind::shelter(-3.0, 15.0, 60.0, 0.4, 0.03) == hull_wind::shelter(2.0, 15.0, 60.0, 0.4, 0.03)
+              && hull_wind::shelter(5.0, 15.0, 60.0, 1.0, 0.03) == 1.0;
+    for(double x=5.0; x<2000.0; x*=1.2)
+        for(double h=0.0; h<80.0; h+=1.0)
+        {
+            const double v = hull_wind::shelter(h, 15.0, x, 0.0, 0.03);
+            ok = ok && v >= 0.0 && v <= 1.0 && hull_wind::shelter(h + 1.0, 15.0, x, 0.0, 0.03) >= v - 1.0e-12;
+        }
+    check(ok, fmt("shelter 60 m behind 15 m, 22.5 m high: %.4f of the wind, more with the height", p));
+    // stacks to port: the force is the integral of (1 + m) zeta^m s^2, kappa 1.4: m = 4/3; from starboard nothing changes
+    for(auto &i : q.strips) {i.H = 15.0; i.d = 60.0;}
+    q.lee = 1; q.zq = 4.0; q.gaps = 0.4;
+    double I = 0.0, J = 0.0;
+    for(int i=0; i<4000; ++i)
+    {
+        const double k = (i + 0.5)/4000, v = hull_wind::shelter(44.0*k - 4.0, 15.0, 60.0/std::sin(50.0*deg), 0.4, 0.03);
+        const double d = 7.0/3.0*std::pow(k, 4.0/3.0)*v*v/4000;
+        I += d; J += d*44.0*k;
+    }
+    const hull_wind::result l = force(q, std::make_shared<wind_field>(U, 10.0, 230.0*deg), 0.0, Vec3::Zero(), 0.0, 0.0, f),
+                            o = force(q, std::make_shared<wind_field>(U, 10.0, 130.0*deg), 0.0, Vec3::Zero(), 0.0, 0.0, f);
+    const double rest = 1.4*23.0 - 0.7*44.0;
+    check(std::fabs(-l.Y/F - I) < 2.0e-3 && std::fabs(l.K/F - J - rest*I) < 0.1 && std::fabs(o.Y - F) < 1.0e-9*F && I < 0.95,
+          fmt("50 deg off the bow behind the stacks: %.4f of the side force (integral %.4f), all of it from the open side", -l.Y/F, I));
+
+    // the input
+    {
+        std::ofstream t("coral_berth_strips.txt");
+        t << "# x0 x1 h H d\n-50 0 10\n0 50 20 15 60\n";
+        std::ofstream u("coral_berth_strips_bad.txt");
+        u << "0 50 20 15 60\n-50 0 10\n";
+    }
+    const std::string base = "rho 1025\nwind steady U 20 z_ref 10\ntime dt 0.1 end 1\nbody ship mass 2.46e7 inertia 1e9 2e10 2e10 cog 0 0 -1\n",
+                      hw = "hull_wind air body ship length 100 area_front 400 type container_loaded area_side ";
+    auto reads = [&](const std::string &line, const std::string &word)
+    {
+        coral_case t;
+        std::ostringstream lg;
+        t.msg_out = &lg;
+        try {t.read_string(base + line + "\n");}
+        catch(const std::exception &x) {const std::string m = x.what(); return !word.empty() && m.find("line 5") != std::string::npos && m.find(word) != std::string::npos;}
+        return word.empty();
+    };
+    check(reads(hw + "1500 strips coral_berth_strips.txt front 15 shelter port 4 gaps 0.4 z0 0.03", "") && reads(hw + "1500 strips coral_berth_strips.txt", "")
+          && reads(hw + "1000 strips coral_berth_strips.txt", "10 %") && reads(hw + "1500 strips coral_berth_strips_bad.txt", "forward")
+          && reads(hw + "1500 front 15", "need strips") && reads(hw + "1500 strips coral_berth_strips.txt shelter left 4", "port|starboard")
+          && reads(hw + "1500 strips none.txt", "none.txt"), "input: strips, front and shelter, errors that name the line");
+    std::remove("coral_berth_strips.txt");
+    std::remove("coral_berth_strips_bad.txt");
+}
+
 // the database turned with the ship (hydro ... ship_axes)
 static void test_ship_axes()
 {
@@ -906,6 +1027,7 @@ static void test_ship_axes()
 int main()
 {
     test_wind();
+    test_wind_strips();
     test_ship_axes();
     test_hawser();
     test_fender();

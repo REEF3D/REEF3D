@@ -107,6 +107,10 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = A238;
     ii++;
+    ictrl[ii] = A239;
+    ii++;
+    ictrl[ii] = A245;
+    ii++;
     ictrl[ii] = A251;
     ii++;
     dctrl[dd] = A251_val;
@@ -661,6 +665,8 @@ void control::ctrlsend()
     dctrl[dd] = A614_l;
     dd++;
     dctrl[dd] = A614_x0;
+    dd++;
+    dctrl[dd] = A615;
     dd++;
     dctrl[dd] = A601_s;
     dd++;
@@ -1787,8 +1793,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = F63;
     dd++;
-    ictrl[ii] = F64;
-    ii++;
+    dctrl[dd] = F64;
+    dd++;
     ictrl[ii] = F65;
     ii++;
     ictrl[ii] = F68;
@@ -2245,6 +2251,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = P29;
     ii++;
+    dctrl[dd] = P17;
+    dd++;
     dctrl[dd] = P30;
     dd++;
     dctrl[dd] = P34;
@@ -2386,8 +2394,6 @@ void control::ctrlsend()
     dctrl[dd] = P91;
     dd++;
     ictrl[ii] = P92;
-    ii++;
-    ictrl[ii] = P93;
     ii++;
     ictrl[ii] = P101;
     ii++;
@@ -3122,6 +3128,8 @@ void control::ctrlsend()
     ii++;
     dctrl[dd] = S225_H;
     dd++;
+    dctrl[dd] = S226;
+    dd++;
     ictrl[ii] = S51;
     ii++;
     dctrl[dd] = S52;
@@ -3650,6 +3658,8 @@ void control::ctrlsend()
     dctrl[dd] = X43;
     dd++;
     dctrl[dd] = X44;
+    dd++;
+    dctrl[dd] = X51;
     dd++;
     ictrl[ii] = X45;
     ii++;

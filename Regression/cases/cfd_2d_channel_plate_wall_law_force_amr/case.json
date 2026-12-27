@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_channel_plate_wall_law_force",
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 0.2 0.6 0.0 0.05 0.4 0.8"
+ ],
+ "description": "As cfd_2d_channel_plate_wall_law_force with a refined box on the upper side of the plate: the friction of the leaf cells of both levels, within 0.1 % of that on one grid.",
+ "tags": [
+  "quick",
+  "2d",
+  "solid",
+  "turbulence",
+  "force",
+  "amr"
+ ],
+ "covers": [
+  "force::wall_law_sum on the patches"
+ ]
+}

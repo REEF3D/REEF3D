@@ -202,7 +202,9 @@ struct sfl_par
                          // Stokes mass source -div(M) (A 751 2), bit 2 the roughness of the sea state (W 207 7; mzf W 229)
     sfr wvr, mzc;        // ... the ramp (A 752); the cap of the drag of W 207 7 (W 228)
     sfr nub, bg;         // ... the viscosity of a breaking cell in the diffusion A 212 2 (A 246 2: A 250, else 0); 9.81
-    int rig, rgpad;      // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds
+    int rig, brl;        // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds;
+                         // A 248 1: the mark of the breaking cells of the stage (sfx_brk), 2, 3, ... (else 1)
+    sfr adis, adpad;     // the semi-implicit step: the mass flux dissipation of fast flow (A 231), 0 off
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -620,7 +622,7 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     sfr K = P.curv==0 ? -(fe - fw)*rdx[i+3] - (fn - fs)*rdy[j+3]
                       : -(fe*met[7*q+2] - fw*met[7*(q-nj)+2] + fn*met[7*q+5] - fs*met[7*(q-1)+5])/met[7*q+6];
     //  REEF3D::SEASTATE, vortex force (A 751 2): the Stokes transport (seastate_sflow::mass_source)
-    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[4*q+2] : K;
+    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[6*q+2] : K;
     K = int(wet[q])==1 ? K : 0.0f;
 
     const sfr es = etas[q];
@@ -719,8 +721,8 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 //  the wet flags of the stage (wet), Manning friction implicit in the Euler
 //  step of the stage (sflow_rough_manning::factor), the Froude limiter and
 //  the velocities with the flags after wetdry (wetn) and the depth of the
-//  stage output (velcalc).  ks2: g n^2 of the cell, fc: its Coriolis
-//  parameter
+//  stage output (velcalc).  ks2: g n^2 of the cell and
+//  (1.16 u_rms)^2 of the waves at the bed (REEF3D::SEASTATE, P.wvr the ramp), fc: its Coriolis parameter
 //  the Froude limiter of the momenta of a wet cell (velcalc): A 531 h sqrt(g h); with in- and outflow (B 60) 0.1 of it
 //  in thin water (below A 232) next to a dry cell (beyond the edge of the grid the flag of the cell itself, the ghost
 //  cells of the wet flags of zero gradient)
@@ -834,8 +836,9 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     const sfr hs = sfl_wl(etas[q],els[q],d);
     const sfr hf = hs>P.a244 ? hs : 1.0e20f;
     const sfr u = U[q], v = V[q];
-    const sfr cf = ks2[q]/sfl_cbrt(hf);
-    const sfr fr = (P.fric!=0 && wn==1) ? 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v)/hf) : 1.0f;
+    const sfr cf = ks2[2*q]/sfl_cbrt(hf);
+    const sfr uw2 = P.wvr*P.wvr*ks2[2*q+1];
+    const sfr fr = (P.fric!=0 && wn==1) ? 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v + uw2)/hf) : 1.0f;
 
     const sfr us = uhs[q];
     const sfr vs = vhs[q];

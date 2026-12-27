@@ -81,7 +81,7 @@ void pic_f::redist_begin(lexer *p, fdm *a)
         const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
         const double h = crad[lid(p,ci,cj,ck)]/2.0;
 
-        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s;
+        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s && q.x<xglo_e;
         rx0[3*m] = q.x;
         rx0[3*m+1] = q.y;
         rx0[3*m+2] = q.z;
@@ -117,13 +117,13 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     Q.clear();
     QV.clear();
 
-    // (the mesh refinement: with their volumes, there are particles of two sizes at a patch edge)
+    // (the mesh refinement and porous layers: with their volumes, there are particles of several sizes)
     auto add = [&](double x, double y, double z, double vol)
     {
         Q.push_back(x);
         Q.push_back(y);
         Q.push_back(z);
-        if(amr)
+        if(amr || porous)
         QV.push_back(vol);
     };
 
@@ -134,9 +134,13 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int mx=1, my=1, mz=1;
 
+        // (the waves at the boundary have particles behind it, pic_f_waves.cpp)
         if(x-xglo_s<bx)
+        {
+        if(!wavein)
         xs[mx++] = 2.0*xglo_s - x;
-        else if(xglo_e-x<bx)
+        }
+        else if(xglo_e-x<bx && !outflowsrc)
         xs[mx++] = 2.0*xglo_e - x;
 
         if(d3)
@@ -196,7 +200,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const int ckc = std::min(std::max(ck,0),p->knoz-1);
         const double s = crad[lid(p,cic,cjc,ckc)]/2.0/double(npd);
         const double re = kre*s;
-        const double vs = amr ? cellvolume(p,cic,cjc,ckc)/double(npc) : 1.0;
+        const double vs = (amr || porous) ? cellvolume(p,cic,cjc,ckc)/double(npc)*pore(p,a,q.x,q.y,q.z) : 1.0;
         const double re2 = re*re;
         double f[3] = {0.0,0.0,0.0};
 
@@ -217,7 +221,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
             continue;
 
             const double r = std::sqrt(r2);
-            const double w = kernel(r2,re2)/r*(amr ? QV[n]/vs : 1.0);
+            const double w = kernel(r2,re2)/r*((amr || porous) ? QV[n]/vs : 1.0);
 
             f[0] += w*rx;
             f[1] += w*ry;

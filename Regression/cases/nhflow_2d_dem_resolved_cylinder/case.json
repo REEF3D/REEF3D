@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 250,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "A resolved cylinder (E 11 2, d 0.1 m, density 1500) sinks in still water in NHFLOW 2D (40 x 80 cells): in 2D its end faces at the side walls are no fluid surface, so the immersed volume and the loads count the round side only, as in CFD (validation 20; with the end faces it falls 2 % slower).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "dem"
+ ],
+ "covers": [
+  "dem_f::fluid_nhflow: resolved particles in 2D without their end faces"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -200,6 +200,28 @@ wave_lib_parameters::wave_lib_parameters(lexer *p, ghostcell *pgc) : pshift(p->B
     p->ww = ww;
     p->wC = wC;
 
+    // Periodic sides in y (DIVEMesh C 22), regular waves: the direction B 105 with a whole number of alongshore wave
+    // lengths in the width of the domain, k sin(theta) = 2 pi m / W
+    const double W = p->global_ymax-p->global_ymin;
+
+    if(p->periodic2>0 && p->j_dir==1 && (p->B92<30 || p->B92==70) && wk>1.0e-10 && W>1.0e-10)
+    {
+        const double th = p->B105_1*(PI/180.0);
+        const double mmax = floor(wk*W/(2.0*PI)*(1.0+1.0e-10));
+        const double m = MAX(-mmax,MIN(mmax,round(wk*sin(th)*W/(2.0*PI))));
+        double tn = asin(MAX(-1.0,MIN(1.0,2.0*PI*m/(wk*W))));
+
+        if(cos(th)<0.0)
+        tn = PI - tn;
+
+        if(fabs(sin(tn)-sin(th))>1.0e-6 && p->mpirank==0)
+        cout<<"Wave_Lib: periodic sides in y, the wave direction B 105 "<<p->B105_1<<" deg does not fit the width of "<<W<<" m: "
+            <<tn*(180.0/PI)<<" deg used ("<<m<<" alongshore wave lengths; the width for B 105 as given: "<<2.0*PI/(wk*MAX(fabs(sin(th)),1.0e-10))<<" m or a multiple)"<<endl;
+
+        if(fabs(sin(tn)-sin(th))>1.0e-6)
+        p->B105_1 = tn*(180.0/PI);
+    }
+
     if(p->B92>30 && p->B92!=70)
     {
        if(p->B91==1)
@@ -248,4 +270,29 @@ wave_lib_parameters::wave_lib_parameters(lexer *p, ghostcell *pgc) : pshift(p->B
 
 wave_lib_parameters::~wave_lib_parameters()
 {
+}
+
+// B 92 6, 7: a warning where the first-order cnoidal theory does not fit the wave: its elliptic modulus runs into the cap,
+// or its speed wC is not that of the wave, wL/wT, with wL from the linear dispersion relation. H 0.128 m, T 5 s in 0.4 m of
+// water: modulus at the cap, L 9.80 m in place of 10.66 m, and a wave that grew by 15 % over a flat bed. The run goes on as before
+void wave_lib_parameters::cnoidal_check(lexer *p, double modulus, bool converged)
+{
+    if(p->mpirank!=0)
+    return;
+
+    const double c = wL/wT;
+    const double dc = 100.0*(c/wC - 1.0);
+
+    if(converged && fabs(dc)<3.0)
+    return;
+
+    cout<<endl<<"!!! WARNING: B 92 "<<p->B92<<", the first-order cnoidal theory does not fit this wave"<<endl;
+
+    if(!converged)
+    cout<<"    the elliptic modulus does not converge, it stops at "<<modulus<<endl;
+
+    if(!(fabs(dc)<3.0))
+    cout<<"    the wave travels with L/T = "<<c<<" m/s, its theory gives "<<wC<<" m/s ("<<dc<<" %)"<<endl;
+
+    cout<<"    use B 92 70 (steady wave) or B 92 8 (cnoidal, 5th order)"<<endl<<endl;
 }

@@ -56,6 +56,11 @@ class pic
 public:
     virtual ~pic() = default;
 
+    // F 81 1, 2 with N 40 5: the time over which the last step moved the positions and the velocities
+    // (momentum_rk::step_ssp)
+    static inline double dtposition = 0.0;
+    static inline double dtvelocity = 0.0;
+
     virtual void ini(lexer*, fdm*, ghostcell*)=0;
     virtual void start(lexer*, fdm*, ghostcell*)=0;
 

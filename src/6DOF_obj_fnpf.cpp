@@ -28,6 +28,7 @@ Architect: Hans Bihs
 
 #include"6DOF_obj.h"
 #include"6DOF_obj_fnpf.h"
+#include"6DOF_motionext.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -85,6 +86,8 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     
     iniPosition_RBM(p,pgc);
     quat_matrices(p);
+    
+    c0z = c_(2);
     
     rb.update_omega();
     
@@ -263,22 +266,81 @@ void sixdof_obj_fnpf::print_fnpf(lexer *p, ghostcell *pgc, int iter)
     print_parameter(p,pgc,p->simtime+p->dt);
 }
 
-void sixdof_obj_fnpf::print_force_fnpf(lexer *p)
+void sixdof_obj_fnpf::prescribed_acceleration_fnpf(lexer *p)
 {
+    apre_.setZero();
+    
+    if(pmotion==nullptr || ext_on_)
+    return;
+    
+    Eigen::Vector3d a, alpha;
+    pmotion->acceleration(p,rb.e,rb.twoD,a,alpha);
+    
+    apre_.head<3>() = a;
+    apre_.tail<3>() = R_*alpha;
+}
+
+Eigen::Matrix<double,6,1> sixdof_obj_fnpf::acceleration_load_fnpf() const
+{
+    // free DOFs: the symmetrised added mass of the equation of motion; the rows of DOFs that are held: as integrated
+    Eigen::Matrix<double,6,1> F = Eigen::Matrix<double,6,1>::Zero();
+    
+    if(am_on_)
+    for(int i=0; i<6; ++i)
+    for(int j=0; j<6; ++j)
+    if(amfree_[j])
+    F(i) -= (amfree_[i] ? Aadd_(i,j) : Araw_(i,j))*acc_(j);
+    
+    return F;
+}
+
+void sixdof_obj_fnpf::hold_force_fnpf()
+{
+    const double f[9] = {Xe,Ye,Ze,Ke,Me,Ne,Fx,Fy,Fz};
+    
+    std::copy(f,f+9,hold_);
+    hold_t_ = curr_time;
+}
+
+void sixdof_obj_fnpf::fnpf_acceleration_step(const Eigen::Matrix<double,6,1> &v, double dt)
+{
+    const Eigen::Matrix<double,6,1> a = (v - vstep_)/dt;
+    
+    acc_ = dtstep_>0.0 ? Eigen::Matrix<double,6,1>((dtstep_*a + dt*astep_)/(dtstep_ + dt)) : a;
+    
+    vstep_ = v;
+    astep_ = a;
+    dtstep_ = dt;
+}
+
+void sixdof_obj_fnpf::print_force_fnpf(lexer *p, const Eigen::Matrix<double,6,1> &Fa)
+{
+    // the whole pressure load: Xe .. Ne are without the part from the acceleration of the free bodies, which the
+    // equation of motion has on its left-hand side as added mass (forces_fnpf); that part is Fa
     // same columns as CFD/NHFLOW; potential flow: pressure part = total, no viscous part
     if(p->mpirank==0)
-    printforce<<curr_time<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<Ke
-    <<" \t "<<Me<<" \t "<<Ne<<" \t "<<Fx<<" \t "<<Fy<<" \t "<<Fz<<" \t "<<0.0<<" \t "<<0.0<<" \t "<<0.0<<endl;
+    printforce<<hold_t_<<" \t "<<hold_[0]+Fa(0)<<" \t "<<hold_[1]+Fa(1)<<" \t "<<hold_[2]+Fa(2)<<" \t "<<hold_[3]+Fa(3)
+    <<" \t "<<hold_[4]+Fa(4)<<" \t "<<hold_[5]+Fa(5)<<" \t "<<hold_[6]+Fa(0)<<" \t "<<hold_[7]+Fa(1)<<" \t "<<hold_[8]+Fa(2)<<" \t "<<0.0<<" \t "<<0.0<<" \t "<<0.0<<endl;
 }
 
 // checkpoints (P 48, I 45)
 void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
 {
     ckpt_put w{v};
-    w.d(2.0);   // version
+    w.d(3.0);   // version
     w.i(chim_nx); w.i(chim_ny); w.i(chim_count);
     for(double x : {chim_x0,chim_y0,chim_h,chim_bx0,chim_bx1,chim_by0,chim_by1,Fx,Fy,Fz,DSM})
     w.d(x);
+    
+    for(int n=0; n<36; ++n)
+    w.d(Araw_(n/6,n%6));
+    
+    for(int n=0; n<6; ++n)
+    {
+    w.d(vstep_(n)); w.d(astep_(n));
+    }
+    
+    w.d(dtstep_);
 }
 
 bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
@@ -286,11 +348,27 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
     ckpt_get r{v};
     double version=0.0;
     r.d(version);
-    if(!r.ok || int(version)!=2)
+    if(!r.ok || int(version)<2 || int(version)>3)
     return false;
     r.i(chim_nx); r.i(chim_ny); r.i(chim_count);
     for(double *x : {&chim_x0,&chim_y0,&chim_h,&chim_bx0,&chim_bx1,&chim_by0,&chim_by1,&Fx,&Fy,&Fz,&DSM})
     r.d(*x);
+    
+    // from version 3: for the force log, the added mass with the rows of the held DOFs (X 28) and the last step
+    // of the external dynamics
+    if(int(version)>=3)
+    {
+        for(int n=0; n<36; ++n)
+        r.d(Araw_(n/6,n%6));
+        
+        for(int n=0; n<6; ++n)
+        {
+        r.d(vstep_(n)); r.d(astep_(n));
+        }
+        
+        r.d(dtstep_);
+    }
+    
     return r.ok;
 }
 

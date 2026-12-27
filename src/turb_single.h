@@ -31,7 +31,7 @@ class fdm;
 class ghostcell;
 class field;
 
-// F 41 1, 2: the turbulence models of the single-phase level set. The air has no flow of its own: its
+// F 41 1, 2 and F 81 1: the turbulence models of the single phase (level set or particles). The air has no flow of its own: its
 // velocities are those of the water extended over 3 layers and 0 beyond, and the inflow blows into air at
 // rest. The models took that jump for shear and produced turbulence from it, which spread into the water:
 // k in an open channel 30 to 60 times that of two phases, up to 1e7 m2/s2, and velocity peaks of 10 times

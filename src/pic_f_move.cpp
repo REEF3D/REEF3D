@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"levelset_solid_extend.h"
 #include<algorithm>
 #include<cmath>
 
@@ -57,13 +58,36 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         }
         else
         {
-        velocity(p,a,x0,y0,z0,u1,v1,w1);
-        velocity(p,a,x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
-        velocity(p,a,x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
+        auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
+        {
+            velocity(p,a,x,y,z,up,vp,wp);
+
+            if(porous)
+            {
+            const double por = pore(p,a,x,y,z);
+            up /= por;
+            vp /= por;
+            wp /= por;
+            }
+        };
+
+        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+        const bool xonly = beyond_waves(x0);
+
+        speed(x0,y0,z0,u1,v1,w1);
+        speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
+        speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
 
         q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
         q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
         q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
+
+            if(xonly)
+            {
+            q.x = x0 + dt*u1;
+            q.y = y0;
+            q.z = z0;
+            }
         }
 
         if(!domain(p,q.x,q.y,q.z))
@@ -77,7 +101,7 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         slide(p,a,q,x0,y0,z0);
 
         // floating bodies (X 10): a body that moved onto the particle pushes it out
-        if(p->X10>0)
+        if(p->X10>0 || pic_dem_bodies(p))
         push_out(p,a,q);
 
         // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
@@ -159,7 +183,21 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
         wp = q.w;
         }
         else
+        {
         velocity(p,a,x0,y0,z0,up,vp,wp);
+
+            if(porous)
+            {
+            const double por = pore(p,a,x0,y0,z0);
+            up /= por;
+            vp /= por;
+            wp /= por;
+            }
+        }
+
+        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+        if(beyond_waves(x0))
+        vp = wp = 0.0;
 
         q.x = c0*q.xn[0] + (1.0-c0)*(x0 + dt*up);
         q.y = p->j_dir==1 ? c0*q.xn[1] + (1.0-c0)*(y0 + dt*vp) : y0;
@@ -188,7 +226,7 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
 
         slide(p,a,q,x0,y0,z0);
 
-        if(p->X10>0)
+        if(p->X10>0 || pic_dem_bodies(p))
         push_out(p,a,q);
         }
 
@@ -245,6 +283,28 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     return true;
 }
 
+// Porous layers (VRANS, B 200 1 with B 270 ff.): the velocities of the grid are filter velocities, the volume flux
+// per area of layer and water, and those of the particles too, so that they are continuous across the surface of the
+// layer. In the layer the water has the share n of the volume and moves at u/n. A particle keeps its volume of
+// water: it is faster in the layer, the particles there are 1/n farther apart, and the water of the seeding around
+// a cell (pic_f::support, volume_support), to which that of the particles is compared, is n times that outside.
+double pic_f::pore(lexer *p, fdm *a, double xp, double yp, double zp) const
+{
+    if(!porous)
+    return 1.0;
+
+    return std::max(0.05,std::min(1.0,ipol(p,a->porosity,4,xp,yp,zp)));
+}
+
+// the factor of the pressure gradient at face c of cell i, j, k (poisson_pcorr)
+double pic_f::facedarcy(lexer *p, fdm *a, int c, int i, int j, int k) const
+{
+    if(!porous)
+    return 1.0;
+
+    return c==0 ? CPOR1*PORVAL1 : (c==1 ? CPOR2*PORVAL2 : CPOR3*PORVAL3);
+}
+
 // is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
 // (at the start of every step, the bed may move)
 void pic_f::solids(lexer *p, fdm *a)
@@ -254,6 +314,7 @@ void pic_f::solids(lexer *p, fdm *a)
 
     insolid = p->solidread>0 && below(a->solid.V);
     intopo = below(a->topo.V);
+    porous = p->B200==1 && std::any_of(a->porosity.V,a->porosity.V+size,[](double v) { return v<1.0; });
 }
 
 // a solid at the position: a blocked cell (flag4 < 0: topography, solid, object of the grid;
@@ -263,7 +324,7 @@ void pic_f::solids(lexer *p, fdm *a)
 bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
 {
     // B 60: the ghost cells of the inflow (pic_f_inflow.cpp)
-    if(inflowsrc && xp<xglo_s)
+    if((inflowsrc && xp<xglo_s) || (outflowsrc && xp>=xglo_e))
     return ipol(p,a->topo,4,xp,yp,zp)<0.0;
 
     const int ii = cell(p->XN,p->knox,xp);
@@ -279,7 +340,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     if(intopo && ipol(p,a->topo,4,xp,yp,zp)<0.0)
     return true;
 
-    if(p->X10==1 && ipol(p,a->fb,4,xp,yp,zp)<0.0)
+    if((p->X10==1 || pic_dem_bodies(p)) && ipol(p,a->fb,4,xp,yp,zp)<0.0)
     return true;
 
     return false;
@@ -303,9 +364,9 @@ bool pic_f::domain(lexer *p, double &xp, double &yp, double &zp)
             const int f = p->flag1[(ib-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin];
 
             // B 60: the particles of the inflow live in its three ghost layers (pic_f_inflow.cpp)
-            if(inflowsrc && f==INFLOW_FLAG && xp<xglo_s)
+            if((inflowsrc && f==INFLOW_FLAG && xp<xglo_s) || (outflowsrc && xp>=xglo_e && openend(p,jj,kk)))
             {
-                if(xp<p->XN[marge-3])
+                if(xp<p->XN[marge-3] || xp>p->XN[p->knox+marge+3])
                 return false;
 
                 auto clampw = [](double &c, double s, double e)

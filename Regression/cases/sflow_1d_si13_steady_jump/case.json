@@ -1,0 +1,21 @@
+{
+ "base": "sflow_1d_si_steady_jump",
+ "ctrl_set": {
+  "A 210": "13",
+  "N 47": "0.3",
+  "A 218": "1",
+  "B 50": "0.002"
+ },
+ "description": "sflow_1d_si_steady_jump with the SSP-RK3 predictor (A 210 13) and bed friction (without it the rows of cells drift apart behind the jump with A 210 12/13).",
+ "steps": 1500,
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "mass flux dissipation (A 231 -1) with A 210 13"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,5 @@
+# the ship's side above the water from the stern to the bow: x0 x1 height, stacks on the quay: height, distance from the side
+-0.75  -0.375 0.22 0.07 0.25
+-0.375  0     0.20 0.07 0.25
+ 0      0.375 0.20
+ 0.375  0.75  0.18 0.07 0.25

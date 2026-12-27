@@ -109,6 +109,13 @@ void drivetrain::eval(const model &m, double, VecX &f) const
         const Vec3 wn = m.body(shaft_->body_a).omega_global();
         const double dh = settings.J_gen*((N*N - N)*j->rotation_rate(m) + (N*N - 1.0)*wn.dot(e));
         m.add_moment(f, j->body_b, dh*wn.cross(e));
+
+        // and its inertia about the shaft: 1/2 J_gen (N w_g - (N - 1) w_n)^2 with w_g, w_n the speeds about e of the
+        // body that carries it and of the nacelle; 1/2 N^2 J_gen w_g^2 of it is the body's own inertia
+        const rigid_body &A = m.body(shaft_->body_a), &B = m.body(j->body_b);
+        const double ag = (B.R*B.wd).dot(e), an = (A.R*A.wd).dot(e);
+        m.add_moment(f, j->body_b, settings.J_gen*N*(N - 1.0)*an*e);
+        m.add_moment(f, shaft_->body_a, settings.J_gen*(N - 1.0)*(N*ag - (N - 1.0)*an)*e);
     }
 }
 

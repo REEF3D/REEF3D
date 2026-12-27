@@ -72,6 +72,7 @@ seastate_amr::seastate_amr(lexer *p, ghostcell *pgc) : reefamr(p,pgc), p0(p), nb
 
 seastate_amr::~seastate_amr()
 {
+    device_free();
     free_patches();
     delete cov0;
     delete fasT;
@@ -1391,6 +1392,23 @@ void seastate_amr::kba_unpack(int q, int s, int idx, int tb, const float *buf)
 }
 
 // --------------------------------------------------------------------- composite solve
+// f(0 .. n-1) shared out to the threads of the level-0 solver (A 798); f(k) writes nothing that another k reads or writes
+void seastate_amr::share(int n, const std::function<void(int)> &f)
+{
+    const int nt = std::max(1,std::min(L0.solv!=nullptr ? L0.solv->thread_count() : 1,n/2));
+    std::atomic<int> next(0);
+    seastate_implicit::run_threads(nt,[&](int)
+    {
+        for(;;)
+        {
+        const int k = next.fetch_add(1,std::memory_order_relaxed);
+        if(k>=n)
+        break;
+        f(k);
+        }
+    });
+}
+
 // the cells next to the interior of one patch from sources on this rank: copy (same level) or constant
 // prolongation (coarser level), float to float
 void seastate_amr::fill_local(seastate_amr_patch *c, int id)
@@ -1424,8 +1442,7 @@ void seastate_amr::fill_local(seastate_amr_patch *c, int id)
 
 void seastate_amr::fill_level(int l)
 {
-    for(int id : lev[l])
-    fill_local(SP(id),id);
+    share(int(lev[l].size()),[&](int kk) {fill_local(SP(lev[l][size_t(kk)]),lev[l][size_t(kk)]);});
 
     // Phase 16: the faces of covered source cells on other ranks
     ring_faces_remote(l);
@@ -1503,8 +1520,10 @@ void seastate_amr::restrict_level(int l)
             });
     }
     else
-    for(int id : lev[l])
+    // 0127: by threads (every covered cell belongs to one patch)
+    share(int(lev[l].size()),[&](int kk)
     {
+    const int id = lev[l][size_t(kk)];
     seastate_amr_patch *c = SP(id);
     const int nby = c->ny/2;
 
@@ -1542,18 +1561,19 @@ void seastate_amr::restrict_level(int l)
             s[b] = 0.25f*v;
             }
         }
-    }
+    });
 
-    for(const seastate_amr_flink &L : flinks[l])
+    share(int(flinks[l].size()),[&](int kk)
     {
+    const seastate_amr_flink &L = flinks[l][size_t(kk)];
     seastate_amr_patch *c = SP(L.id);
-    float *F = gfaces(L.g)->F[L.key].data();
+    float *F = gfaces(L.g)->F.at(L.key).data();
     const float *a = (c->e->wet(L.i0,L.j0)==1) ? c->e->N->spec(L.i0,L.j0) : nullptr;
     const float *b = (c->e->wet(L.i1,L.j1)==1) ? c->e->N->spec(L.i1,L.j1) : nullptr;
 
         for(int n=0; n<nbin; ++n)
         F[n] = 0.5f*((a!=nullptr ? a[n] : 0.0f) + (b!=nullptr ? b[n] : 0.0f));
-    }
+    });
 }
 
 // --------------------------------------------------------------------- composite sweep (A 797 1)
@@ -1775,6 +1795,11 @@ void seastate_amr::active_counts(double &solved, double &cells)
 {
     solved = L0.solv->active_solved();
     cells = L0.solv->active_cells();
+    if(device_solver()!=nullptr)
+    {
+    solved += device_solver()->active_solved();
+    cells += device_solver()->active_cells();
+    }
     for(int id=0; id<(int)P.size(); ++id)
     {
     solved += SP(id)->solv->active_solved();
@@ -2073,6 +2098,10 @@ void seastate_amr::sweep_level(int l, int q, double rdt, bool refraction, bool f
 void seastate_amr::iterate(lexer *p, ghostcell *pgc, const seastate_store *N0, double rdt, const vector<float> &Nb,
                            const int side[4], bool refraction, bool fshift)
 {
+    // 0127: the cells of all levels on the device
+    if(device_iterate(pgc,N0==nullptr,rdt,Nb,side,refraction,fshift))
+    return;
+
     // Phase 30 (A 782): the changes of this iteration
     if(act)
     active_begin();
@@ -2427,12 +2456,17 @@ void seastate_amr::fas(lexer *p, ghostcell *pgc, const seastate_store *N0, doubl
 // --------------------------------------------------------------------- parameters, wind, output
 void seastate_amr::parameters(vector<double> *hs, double &hmax, double &vmin, vector<double> *w)
 {
-    seastate_param sp;
     const seastate_grid &g = *L0.e->grid;
 
-    for(auto q : P)
+    // 0127: the patches by threads, their cells for the convergence test in the order of the patches after it
+    struct part {vector<double> hs, w; double hmax = 0.0, vmin = 0.0;};
+    vector<part> R(P.size());
+
+    share(int(P.size()),[&](int kk)
     {
-    seastate_amr_patch *c = SP(q);
+    seastate_param sp;
+    part &r = R[size_t(kk)];
+    seastate_amr_patch *c = SP(kk);
     fdm_seastate *e = c->e;
     lexer *pp = c->pp;
 
@@ -2458,14 +2492,24 @@ void seastate_amr::parameters(vector<double> *hs, double &hmax, double &vmin, ve
             if(ii>=EXT && ii<EXT+c->nx && jj>=EXT && jj<EXT+c->ny && (*c->cov)(ii,jj)==0)
             {
             if(hs!=nullptr)
-            hs->push_back(sp.Hs);
+            r.hs.push_back(sp.Hs);
             if(w!=nullptr)
-            w->push_back(1.0/double(1<<(2*c->lev)));
-            hmax = std::max(hmax,sp.Hs);
+            r.w.push_back(1.0/double(1<<(2*c->lev)));
+            r.hmax = std::max(r.hmax,sp.Hs);
             for(int b=0; b<nbin; ++b)
-            vmin = std::min(vmin,double(s[b]));
+            r.vmin = std::min(r.vmin,double(s[b]));
             }
         }
+    });
+
+    for(const part &r : R)
+    {
+    if(hs!=nullptr)
+    hs->insert(hs->end(),r.hs.begin(),r.hs.end());
+    if(w!=nullptr)
+    w->insert(w->end(),r.w.begin(),r.w.end());
+    hmax = std::max(hmax,r.hmax);
+    vmin = std::min(vmin,r.vmin);
     }
 }
 

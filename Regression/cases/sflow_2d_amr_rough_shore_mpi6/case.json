@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "np": 6,
+ "same_as": "sflow_2d_amr_rough_shore",
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_amr_rough_shore on 6 ranks: regression.py ranks: the gauges bitwise those of one rank. Rank corners and patch edges on partition boundaries in thin water: the shoreline flag from the values of the ranks that own the cells (reefamr::corner_halo0), the solid flags of three ghost cells in the WENO stencils, the fine flux on the rank of the covered cell (positivity limiter).",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "reefamr::corner_halo0",
+  "sflow_reconstruct_weno::prepare on several ranks",
+  "xmatch, xrmatch of level 0 (par.ring)"
+ ],
+ "architect": "Hans Bihs"
+}

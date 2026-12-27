@@ -7,8 +7,8 @@
 // rest, 7 critical outflow and an
 // overloaded steep pipe, 8 filling, spilling and draining of a dry network, 9 weir, orifice, flap gate and openings to the
 // surface,
-// 9c to 9e pumps, outlets, control rules and dry weather patterns, 10 two networks against EPA SWMM 5.2 (reference files:
-// hydro_sewer_swmm.py), 11 a city with 10000 pipes
+// 9c to 9e pumps, outlets, control rules and dry weather patterns, 9i, 9j a fall from an outfall, 400 side
+// pipes, 10 two networks against EPA SWMM 5.2 (reference files: hydro_sewer_swmm.py), 11 a city with 10000 pipes
 // Architect: Hans Bihs
 #include"hydro_sewer.h"
 #include <chrono>
@@ -276,6 +276,23 @@ int main(int argc, char **argv)
     for(int k=0;k<1800;++k){ const double q=(k>=600&&k<1200?1.4:0.8)*Qf; s.nodes[0].q=q; s.nodes[4].q=0.01; V=s.surface_volume(5); s.set_surface(5,50,0,V); s.step(1.0); if(k==900){ s.get_state(st); ok=r.set_state(st); } if(k>900){ r.nodes[0].q=q; r.nodes[4].q=0.01; r.set_surface(5,50,0,r.surface_volume(5)); r.step(1.0); } }
     CHECK(fabs(s.full_discharge(0)/Qf-1)<1e-3&&fabs(s.links[0].tfull-600)<30&&s.links[2].tfull==0&&fabs(s.links[3].back/s.surface_volume(5)-1)<1e-9&&ok&&r.links[0].tfull==s.links[0].tfull&&r.links[3].back==s.links[3].back,
       "a pipe of %.4f m3/s (%.4f) is full for %.0f s of 600 s with 1.4 times that, %.2f m3 came up, a restart keeps both",s.full_discharge(0),Qf,s.links[0].tfull,s.links[3].back); }
+
+  // 9i. water that falls out of an outfall of given level into a manhole, the pipe drawn in one direction and in the other
+  { double Q[2]={0,0}, er=0; bool ok=true; for(int k=0;k<2;++k){ HS s; s.dx=50; s.nodes={outfall("o",1,HS::FIXED,1.3),nodeof("a",-1),outfall("f",-1.5,HS::FREE)}; s.links={k?pipe("p",1,0,20,0.9,1,0.4,0.013):pipe("p",0,1,20,1,0.9,0.4,0.013),pipe("q",1,2,50,-1,-1.5,0.6,0.013)};
+      start(s); for(int m=0;m<1200;++m) s.step(0.5); Q[k]=(k?-1:1)*s.links[0].Q; ok=ok&&s.converged&&fabs(s.links[1].Q/Q[k]-1)<1e-6; er=max(er,fabs(s.error())); }
+    CHECK(ok&&Q[0]>0.05&&fabs(Q[1]/Q[0]-1)<1e-9&&er<1e-10,"a fall from an outfall into a manhole: %.4f m3/s, drawn the other way %.4f, volume error %.1e m3",Q[0],Q[1],er); }
+
+  // 9j. a sewer with 400 side pipes under pulses that fill it, steps of 3 s: points that go round the same few states are damped,
+  // the nested iteration is not needed for them; a manhole without coordinates is known as such
+  { double most=0, err=0; bool ok=true, placed=false; for(int s : {5,6}){ unsigned long long g=1000003ull*(s+1); auto U=[&]{ g=g*6364136223846793005ull+1442695040888963407ull; return (g>>33)/2147483648.0; };
+      HS h; string e; vector<string> nt; const int N=400; const char *f="hydro_sewer_9j.tmp"; { FILE *o=fopen(f,"w"); string p,x; char b[900]; double z=60; fprintf(o,"[OPTIONS]\nFLOW_UNITS CMS\n[JUNCTIONS]\n");
+        for(int k=0;k<N;++k){ const double zs=z+0.05+0.6*U(), L=15+50*U(), D=0.2+0.3*U()+0.0015*k, Ls=8+40*U(), o2=0.05*U(), Ds=0.15+0.15*U(); fprintf(o,"M%d %.6f 3 0 0 0\nS%d %.6f 3 0 0 0\n",k,z,k,zs);
+          snprintf(b,900,"C%d M%d %s%.0d %.6f 0.013 0 0\nL%d S%d M%d %.6f 0.013 0 %.6f\n",k,k,k<N-1?"M":"O",k<N-1?k+1:0,L,k,k,k,Ls,o2); p+=b; snprintf(b,900,"C%d CIRCULAR %.6f 0 0 0\nL%d CIRCULAR %.6f 0 0 0\n",k,D,k,Ds); x+=b; z-=0.2*U()*L/30; }
+        fprintf(o,"[OUTFALLS]\nO %.6f FREE NO\n[CONDUITS]\n%s[XSECTIONS]\n%s[COORDINATES]\nM0 5 6\n",z,p.c_str(),x.c_str()); fclose(o); }
+      ok=h.read_inp(f,e,nt)&&h.ini(e)&&ok; remove(f); if(!ok) break; placed=h.nodes[h.find_node("M0")].placed&&!h.nodes[h.find_node("M1")].placed;
+      const double dt=0.5+3*U(); int st=0; for(int k=0;k<300&&h.converged;++k,++st){ for(int m=0;m<N;++m){ const double a=U(), w=U(); h.nodes[h.find_node("M"+to_string(m))].q=a<0.05?0.3*w:0; } h.step(dt); }
+      ok=ok&&h.converged; most=max(most,h.solves/(double)st); err=max(err,fabs(h.error())); }
+    CHECK(ok&&placed&&most<9.5&&err<1e-6,"400 side pipes under pulses that fill the sewer, 3 s steps: %.1f solves a step (12.0 without damping), volume error %.1e m3",most,err); }
 
   // 10. the network hydro_sewer_test.inp against SWMM
   //     (velocity_head off: SWMM takes the velocity head at the entrance of a pipe only through its loss coefficients)

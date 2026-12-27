@@ -145,6 +145,9 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     
     if(p->mpirank==0)
     {
+    if(cellsum<=0.0)
+    cout<<"CPM warning: no cell holds sediment, the run has no parcels (is the bed level above the first cell centre?)"<<endl;
+    
     cout<<"CPM ParcelFactor: "<<P.ParcelFactor<<" particles per parcel, parcels per cell: "<<nppc<<endl;
     
     if(dev>0.02)

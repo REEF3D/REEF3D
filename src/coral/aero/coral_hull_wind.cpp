@@ -54,6 +54,37 @@ hull_wind::hull_wind(const model &m, int body, std::shared_ptr<const wind_inflow
     s_ = m.body(body).to_body(s.point);
     if(set_.sH <= 0.0)
         set_.sH = 0.5*set_.AL/set_.L;
+
+    double A = 0.0;
+    for(const hull_wind_settings::strip &q : set_.strips)
+    {
+        p_.push_back({0.5*(q.x0 + q.x1), q.h, (q.x1 - q.x0)*q.h, q.H, q.d});
+        A += p_.back().A;
+    }
+    for(piece &q : p_)
+    {
+        q.A *= set_.AL/A;
+        A1_ += q.A*q.x;
+        A2_ += q.A*q.x*q.x;
+    }
+    // over the height: (1 + m) zeta^m, centre (1 + m)/(2 + m) = kappa/2
+    const double c = std::max(0.5, std::min(0.95, 0.5*set_.kappa)), m1 = c/(1.0 - c);     // 1 + m
+    for(int k=0; k<layers; ++k)
+    {
+        const double a = double(k)/layers, b = double(k + 1)/layers;
+        g_[k] = std::pow(b, m1) - std::pow(a, m1);
+        zl_[k] = m1/(m1 + 1.0)*(std::pow(b, m1 + 1.0) - std::pow(a, m1 + 1.0))/g_[k];
+    }
+    zc_ = m1/(m1 + 1.0);
+}
+
+double hull_wind::shelter(double z, double H, double x, double gaps, double z0)
+{
+    const double n = 0.14, K = 0.32/std::log(H/z0), l = std::pow(K*x/H, 1.0/(n + 2.0));
+    // the largest deficit eta^(1-n) exp(-0.67 eta^1.5): below it its value
+    const double eta = std::max(z/(H*l), std::pow((1.0 - n)/1.005, 2.0/3.0));
+    const double s = 1.0 - 9.75*(1.0 - gaps)*H/x*eta*std::exp(-0.67*std::pow(eta, 1.5))*std::pow(eta*l, -n);
+    return std::max(0.0, std::min(1.0, s));
 }
 
 void hull_wind::coefficients(double e, double &cx, double &cy, double &cn) const
@@ -77,8 +108,68 @@ void hull_wind::coefficients(double e, double &cx, double &cy, double &cn) const
     cn = cy*(s.sL/s.L - 0.18*(e - 0.5*M_PI));
 }
 
+hull_wind::result hull_wind::strip_loads(const model &m, double t) const
+{
+    const hull_wind_settings &S = set_;
+    const rigid_body &b = m.body(b_);
+    const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
+    const Vec3 up(0.0, 0.0, S.z), P0 = b.point(s_);
+    const Vec3 W0 = wind_->velocity(P0 + up, t);
+    const double U0 = std::hypot(W0.x(), W0.y());
+    // the wind of the strip in the axes of the ship, u0 v0, and the velocity of the ship there, uv vv
+    auto wind = [&](double x, double &u0, double &v0, double &uv, double &vv)
+    {
+        const Vec3 q = s_ + Vec3(x, 0.0, 0.0), P = b.point(q), v = b.point_velocity(q);
+        const double tau = S.front > 0.0 && U0 > 0.0 ? ((P.x() - P0.x())*W0.x() + (P.y() - P0.y())*W0.y())/(U0*S.front) : 0.0;
+        const Vec3 W = wind_->velocity(P + up, t - tau);
+        u0 = c*W.x() + s*W.y(); v0 = -s*W.x() + c*W.y();
+        uv = c*v.x() + s*v.y(); vv = -s*v.x() + c*v.y();
+    };
+    result r{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    double u0, v0, uv, vv, cx, cy, cn;
+    wind(0.0, u0, v0, uv, vv);
+    r.V = std::hypot(u0 - uv, v0 - vv);
+    r.eps = r.V > 0.0 ? std::atan2(-(v0 - vv), -(u0 - uv)) : 0.0;
+
+    // along the ship: the wind at the end where it arrives
+    double xe = p_.front().x;
+    for(const piece &q : p_)
+        if((u0 < 0.0) == (q.x > xe)) xe = q.x;
+    wind(xe, u0, v0, uv, vv);
+    const double Ve = std::hypot(u0 - uv, v0 - vv);
+    if(Ve > 0.0)
+    {
+        coefficients(std::fabs(std::atan2(-(v0 - vv), -(u0 - uv))), cx, cy, cn);
+        r.X = 0.5*S.rho*Ve*Ve*S.AF*cx;
+    }
+
+    const double det = S.AL*A2_ - A1_*A1_;
+    for(const piece &q : p_)
+    {
+        wind(q.x, u0, v0, uv, vv);
+        const double V0 = std::hypot(u0, v0);
+        const bool lee = S.lee != 0 && q.H > 0.0 && V0 > 0.0 && v0*S.lee < 0.0;      // the wind crosses the obstacle first
+        const double x = lee ? q.d/std::max(0.1, std::fabs(v0)/V0) : 0.0;
+        for(int k=0; k<layers; ++k)
+        {
+            const double f0 = lee ? shelter(zl_[k]*q.h - S.zq, q.H, x, S.gaps, S.z0) : 1.0;
+            const double u = f0*u0 - uv, v = f0*v0 - vv, V2 = u*u + v*v;
+            if(V2 <= 0.0) continue;
+            coefficients(std::fabs(std::atan2(-v, -u)), cx, cy, cn);
+            // f = a + bx with sum f A = CY A_L and sum f A x = CN A_L L
+            const double g = S.AL*(cy*A2_ - cn*S.L*A1_)/det + S.AL*(cn*S.L*S.AL - cy*A1_)/det*q.x;
+            const double dY = (v > 0.0 ? 0.5 : -0.5)*S.rho*V2*q.A*g_[k]*g;
+            r.Y += dY;
+            r.N += q.x*dY;
+            r.K -= (S.kappa*S.sH + (zl_[k] - zc_)*q.h)*dY;
+        }
+    }
+    return r;
+}
+
 hull_wind::result hull_wind::loads(const model &m, double t) const
 {
+    if(!p_.empty()) return strip_loads(m, t);
     const rigid_body &b = m.body(b_);
     const double psi = std::atan2(b.R(1,0), b.R(0,0)), c = std::cos(psi), s = std::sin(psi);
     const Vec3 P = b.point(s_) + Vec3(0.0, 0.0, set_.z);
@@ -94,6 +185,7 @@ hull_wind::result hull_wind::loads(const model &m, double t) const
     const double lee = r.eps > 0.0 ? -1.0 : 1.0;             // from port: to starboard (-y)
     r.Y = lee*q*set_.AL*cy;
     r.N = lee*q*set_.AL*set_.L*cn;
+    r.K = -set_.kappa*set_.sH*r.Y;
     return r;
 }
 
@@ -104,6 +196,12 @@ void hull_wind::eval(const model &m, double t, VecX &f) const
     const result r = loads(m, t);
     const Vec3 P = b.point(s_);
     m.add_force(f, b_, P + Vec3(0.0, 0.0, set_.sH), Vec3(c*r.X, s*r.X, 0.0));
+    if(!p_.empty())
+    {
+        m.add_force(f, b_, P, Vec3(-s*r.Y, c*r.Y, 0.0));
+        m.add_moment(f, b_, Vec3(c*r.K, s*r.K, r.N));
+        return;
+    }
     m.add_force(f, b_, P + Vec3(0.0, 0.0, set_.kappa*set_.sH), Vec3(-s*r.Y, c*r.Y, 0.0));
     m.add_moment(f, b_, Vec3(0.0, 0.0, r.N));
 }

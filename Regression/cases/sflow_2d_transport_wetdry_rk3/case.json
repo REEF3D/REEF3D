@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat",
+  "transport.dat",
+  "sflow-level.dat"
+ ],
+ "description": "a seiche from a tilted water surface on a beach with bumps, RK3, two substances (A 245 1): the uniform one stays 1 to round-off through wetting and drying, the other keeps its mass and its bounds 0 and 1.",
+ "tags": [
+  "2d",
+  "sflow",
+  "wetdry",
+  "transport"
+ ],
+ "covers": [
+  "sflow_transport with the explicit scheme, van Leer, wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

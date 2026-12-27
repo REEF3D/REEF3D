@@ -1,0 +1,15 @@
+{
+ "part_of": "seastate_sflow_phase51_transfer_remote",
+ "solver": "seastate",
+ "np": 1,
+ "description": "the wave model of seastate_sflow_phase51_transfer_remote: SEASTATE (A 10 7, A 750 2) with the FNPF transfer functions of two water levels (A 718 3).",
+ "tags": [
+  "2d",
+  "seastate",
+  "mpmd"
+ ],
+ "files": [
+  "seastate-transfer-2.r3k",
+  "seastate-transfer.r3k"
+ ]
+}

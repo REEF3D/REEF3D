@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_pic1",
+ "ctrl_set": {
+  "T 10": "2"
+ },
+ "tags": [
+  "2d",
+  "dambreak",
+  "pic",
+  "turbulence"
+ ],
+ "description": "as cfd_2d_dambreak_pic1 (single phase, F 81 1) with the k-omega model (T 10 2): the model in the water only (turb_single), k, omega and the eddy viscosity extended into the air, no flux of turbulence through the free surface",
+ "covers": [
+  "turb_single for F 81 1",
+  "komega_IM1 with the free surface of the particles"
+ ],
+ "architect": "Hans Bihs"
+}

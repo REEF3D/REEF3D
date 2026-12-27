@@ -3,10 +3,10 @@
  "fields": {
   "P": {
    "n": 109,
-   "sum": 15.024809922211878,
-   "l1": 15.024964683019205,
-   "l2": 1.6505042105597014,
-   "linf": 0.24393342100493187
+   "sum": 12.943651329439362,
+   "l1": 12.968669689717991,
+   "l2": 1.4699861466148656,
+   "linf": 0.4252453059729431
   },
   "Q": {
    "n": 0,
@@ -17,17 +17,17 @@
   },
   "eta": {
    "n": 110,
-   "sum": 602.1336423954273,
-   "l1": 602.1336423954273,
-   "l2": 61.09716239234549,
-   "linf": 7.975097475395409
+   "sum": 602.1324999292548,
+   "l1": 602.1324999292548,
+   "l2": 61.09119977115806,
+   "linf": 7.975099899253428
   },
   "WL": {
    "n": 110,
-   "sum": 12.133642665427217,
-   "l1": 12.133642665427217,
-   "l2": 3.7785476667695628,
-   "linf": 1.2437127492382012
+   "sum": 12.132500199254764,
+   "l1": 12.132500199254764,
+   "l2": 3.7983839224728753,
+   "linf": 1.2500065143848278
   },
   "press": {
    "n": 110,
@@ -60,72 +60,72 @@
  },
  "text": {
   "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Budget.dat": {
-   "rows": 199,
+   "rows": 210,
    "last": [
-    1991.663431,
-    11.00416948,
+    2102.859641,
+    11.0,
     0.0,
     0.0,
     0.0,
     0.0,
-    48.53417104,
-    11.00417104,
-    1.553814782e-06,
+    48.5300008,
+    11.0000008,
+    7.956690844e-07,
     0.0,
     0.0,
-    1.553814782e-06,
+    7.956690844e-07,
     0.0,
     107.0
    ],
    "colsum": [
-    199382.7597972,
-    1206.66714424981,
+    221957.17117586,
+    1327.54965461231,
     0.0,
     0.0,
     0.0,
     0.0,
-    8675.13724145,
-    1206.66724110161,
-    9.683042286097999e-05,
+    9208.84979882,
+    1327.54979856191,
+    0.00014392940113589,
     0.0,
     0.0,
-    9.683042286097999e-05,
-    1.0999999999799999,
-    21751.0
+    0.00014392940113589,
+    1.097910789307,
+    22960.0
    ],
    "colabs": [
-    199382.7597972,
-    1206.66714424981,
+    221957.17117586,
+    1327.54965461231,
     0.0,
     0.0,
     0.0,
     0.0,
-    8675.13724145,
-    1206.66724110161,
-    9.683042286302002e-05,
+    9208.84979882,
+    1327.54979856191,
+    0.00014392940113793003,
     0.0,
     0.0,
-    9.683042286302002e-05,
-    1.0999999999799999,
-    21751.0
+    0.00014392940113793003,
+    1.097910789307,
+    22960.0
    ]
   },
   "REEF3D_SFLOW_WSF/REEF3D-SFLOW-WSF-HG.dat": {
    "rows": 603,
    "last": [
-    1996.31454,
-    0.241971397,
-    0.242963603
+    2102.85964,
+    0.249567042,
+    0.248586051
    ],
    "colsum": [
-    641280.0461826,
-    487.904306298166,
-    69.972370681728
+    665851.8566198,
+    491.072288861271,
+    73.060625392338
    ],
    "colabs": [
-    641280.0461826,
-    487.904306298166,
-    69.972370681728
+    665851.8566198,
+    491.072288861271,
+    73.060625392338
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000000.dat": {
@@ -192,18 +192,33 @@
    "rows": 111,
    "last": [
     219.0,
-    -3.9992
+    -3.9989
    ],
    "colsum": [
     12101.0,
-    160.447208
+    160.44875
    ],
    "colabs": [
     12101.0,
-    241.624468
+    241.62495
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000009.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9985
+   ],
+   "colsum": [
+    12101.0,
+    160.46977
+   ],
+   "colabs": [
+    12101.0,
+    241.63777
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000010.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -211,44 +226,59 @@
    ],
    "colsum": [
     12101.0,
-    160.459482
+    160.480364
    ],
    "colabs": [
     12101.0,
-    241.633702
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000011.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9977
-   ],
-   "colsum": [
-    12101.0,
-    160.482333
-   ],
-   "colabs": [
-    12101.0,
-    241.648353
+    241.646204
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000012.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9979
+    -3.9982
    ],
    "colsum": [
     12101.0,
-    160.492275
+    160.49301
    ],
    "colabs": [
     12101.0,
-    241.656335
+    241.65141
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000014.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9971
+   ],
+   "colsum": [
+    12101.0,
+    160.513788
+   ],
+   "colabs": [
+    12101.0,
+    241.668228
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000017.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9971
+   ],
+   "colsum": [
+    12101.0,
+    160.52618
+   ],
+   "colabs": [
+    12101.0,
+    241.6758
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000019.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -256,104 +286,119 @@
    ],
    "colsum": [
     12101.0,
-    160.514652
+    160.5386
    ],
    "colabs": [
     12101.0,
-    241.670832
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000015.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9974
-   ],
-   "colsum": [
-    12101.0,
-    160.52598
-   ],
-   "colabs": [
-    12101.0,
-    241.67518
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000016.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.997
-   ],
-   "colsum": [
-    12101.0,
-    160.537263
-   ],
-   "colabs": [
-    12101.0,
-    241.683863
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000019.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9966
-   ],
-   "colsum": [
-    12101.0,
-    160.549399
-   ],
-   "colabs": [
-    12101.0,
-    241.688879
+    241.684
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000021.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9966
+    -3.9967
    ],
    "colsum": [
     12101.0,
-    160.56999
+    160.55771
    ],
    "colabs": [
     12101.0,
-    241.70419
+    241.69847000000001
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000023.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000022.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9961
+    -3.9968
    ],
    "colsum": [
     12101.0,
-    160.581319
+    160.570158
    ],
    "colabs": [
     12101.0,
-    241.712899
+    241.707758
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000025.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000024.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.996
+    -3.9964
    ],
    "colsum": [
     12101.0,
-    160.600847
+    160.58223
    ],
    "colabs": [
     12101.0,
-    241.726427
+    241.71543
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000027.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000026.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9962
+   ],
+   "colsum": [
+    12101.0,
+    160.59387
+   ],
+   "colabs": [
+    12101.0,
+    241.72305
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000028.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9959
+   ],
+   "colsum": [
+    12101.0,
+    160.62165
+   ],
+   "colabs": [
+    12101.0,
+    241.74001
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000030.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9954
+   ],
+   "colsum": [
+    12101.0,
+    160.634725
+   ],
+   "colabs": [
+    12101.0,
+    241.750165
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000032.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9955
+   ],
+   "colsum": [
+    12101.0,
+    160.64834
+   ],
+   "colabs": [
+    12101.0,
+    241.75774
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000033.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -361,14 +406,14 @@
    ],
    "colsum": [
     12101.0,
-    160.615661
+    160.659275
    ],
    "colabs": [
     12101.0,
-    241.724521
+    241.76647499999999
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000029.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000035.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -376,56 +421,11 @@
    ],
    "colsum": [
     12101.0,
-    160.62646
+    160.678352
    ],
    "colabs": [
     12101.0,
-    241.73146
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000031.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9944
-   ],
-   "colsum": [
-    12101.0,
-    160.654419
-   ],
-   "colabs": [
-    12101.0,
-    241.755179
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000032.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9949
-   ],
-   "colsum": [
-    12101.0,
-    160.66595999999998
-   ],
-   "colabs": [
-    12101.0,
-    241.75936
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000034.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9938
-   ],
-   "colsum": [
-    12101.0,
-    160.676718
-   ],
-   "colabs": [
-    12101.0,
-    241.768118
+    241.778752
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000037.dat": {
@@ -440,85 +440,85 @@
    ],
    "colabs": [
     12101.0,
-    241.777691
+    241.785491
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000038.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9938
+    -3.9945
    ],
    "colsum": [
     12101.0,
-    160.70283
+    160.70256
    ],
    "colabs": [
     12101.0,
-    241.77985
+    241.78372
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000040.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9932
+    -3.9931
    ],
    "colsum": [
     12101.0,
-    160.72367
+    160.720927
    ],
    "colabs": [
     12101.0,
-    241.79397
+    241.799147
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000042.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9932
+    -3.994
    ],
    "colsum": [
     12101.0,
-    160.73655
+    160.742459
    ],
    "colabs": [
     12101.0,
-    241.79397
+    241.812859
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000044.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000043.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.992
+    -3.9926
    ],
    "colsum": [
     12101.0,
-    160.755866
+    160.75289
    ],
    "colabs": [
     12101.0,
-    241.809706
+    241.81305
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000045.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.993
+   ],
+   "colsum": [
+    12101.0,
+    160.7686
+   ],
+   "colabs": [
+    12101.0,
+    241.81692
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000047.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9927
-   ],
-   "colsum": [
-    12101.0,
-    160.770025
-   ],
-   "colabs": [
-    12101.0,
-    241.816465
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000048.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -526,59 +526,44 @@
    ],
    "colsum": [
     12101.0,
-    160.78105299999999
+    160.78886
    ],
    "colabs": [
     12101.0,
-    241.825453
+    241.8258
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000051.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000048.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9917
+    -3.9919
    ],
    "colsum": [
     12101.0,
-    160.80005
+    160.797966
    ],
    "colabs": [
     12101.0,
-    241.83253
+    241.833366
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000053.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000050.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9913
+    -3.991
    ],
    "colsum": [
     12101.0,
-    160.81435
+    160.813411
    ],
    "colabs": [
     12101.0,
-    241.83621
+    241.837011
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000056.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9902
-   ],
-   "colsum": [
-    12101.0,
-    160.834359
-   ],
-   "colabs": [
-    12101.0,
-    241.848559
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000057.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000052.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -586,14 +571,74 @@
    ],
    "colsum": [
     12101.0,
-    160.84472
+    160.832641
    ],
    "colabs": [
     12101.0,
-    241.83176
+    241.844241
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000059.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000053.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9901
+   ],
+   "colsum": [
+    12101.0,
+    160.84251
+   ],
+   "colabs": [
+    12101.0,
+    241.84309
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000055.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9896
+   ],
+   "colsum": [
+    12101.0,
+    160.85799
+   ],
+   "colabs": [
+    12101.0,
+    241.84581
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000058.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9885
+   ],
+   "colsum": [
+    12101.0,
+    160.876714
+   ],
+   "colabs": [
+    12101.0,
+    241.851514
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000061.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9877
+   ],
+   "colsum": [
+    12101.0,
+    160.896967
+   ],
+   "colabs": [
+    12101.0,
+    241.857987
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000063.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -601,134 +646,149 @@
    ],
    "colsum": [
     12101.0,
-    160.859116
+    160.90992
    ],
    "colabs": [
     12101.0,
-    241.843136
+    241.86392
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000062.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000065.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9902
+    -3.9866
    ],
    "colsum": [
     12101.0,
-    160.877275
+    160.922133
    ],
    "colabs": [
     12101.0,
-    241.851855
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000064.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9867
-   ],
-   "colsum": [
-    12101.0,
-    160.888607
-   ],
-   "colabs": [
-    12101.0,
-    241.858987
+    241.866133
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000067.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9878
-   ],
-   "colsum": [
-    12101.0,
-    160.90283
-   ],
-   "colabs": [
-    12101.0,
-    241.85677
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000070.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
     -3.9867
    ],
    "colsum": [
     12101.0,
-    160.923403
+    160.935384
    ],
    "colabs": [
     12101.0,
-    241.868003
+    241.845984
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000071.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000069.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9871
+    -3.9839
    ],
    "colsum": [
     12101.0,
-    160.93301
+    160.952687
    ],
    "colabs": [
     12101.0,
-    241.84099
+    241.853647
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000072.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9824
+   ],
+   "colsum": [
+    12101.0,
+    160.971337
+   ],
+   "colabs": [
+    12101.0,
+    241.860737
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000074.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9834
+    -3.9852
    ],
    "colsum": [
     12101.0,
-    160.95376
+    160.980002
    ],
    "colabs": [
     12101.0,
-    241.85206
+    241.858802
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000077.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000076.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9832
+    -3.9818
    ],
    "colsum": [
     12101.0,
-    160.96799
+    160.99665
    ],
    "colabs": [
     12101.0,
-    241.85789
+    241.86005
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000079.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000078.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9862
+    -3.9827
    ],
    "colsum": [
     12101.0,
-    160.98578
+    161.00997
    ],
    "colabs": [
     12101.0,
-    241.84258
+    241.85949
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000081.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000080.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9819
+   ],
+   "colsum": [
+    12101.0,
+    161.02431
+   ],
+   "colabs": [
+    12101.0,
+    241.85099
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000083.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9807
+   ],
+   "colsum": [
+    12101.0,
+    161.04376
+   ],
+   "colabs": [
+    12101.0,
+    241.85324
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000085.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -736,29 +796,14 @@
    ],
    "colsum": [
     12101.0,
-    160.998466
+    161.05745
    ],
    "colabs": [
     12101.0,
-    241.852726
+    241.84753
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000084.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9844
-   ],
-   "colsum": [
-    12101.0,
-    161.01107
-   ],
-   "colabs": [
-    12101.0,
-    241.85653
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000086.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000087.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -766,329 +811,254 @@
    ],
    "colsum": [
     12101.0,
-    161.02423
+    161.072364
    ],
    "colabs": [
     12101.0,
-    241.85047
+    241.859844
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000088.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000090.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9821
+    -3.9781
    ],
    "colsum": [
     12101.0,
-    161.04115
+    161.08927
    ],
    "colabs": [
     12101.0,
-    241.86421
+    241.84355
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000091.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000093.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9804
+    -3.9767
    ],
    "colsum": [
     12101.0,
-    161.05787
+    161.106141
    ],
    "colabs": [
     12101.0,
-    241.83699000000001
+    241.845541
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000094.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000095.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9764
+    -3.9758
    ],
    "colsum": [
     12101.0,
-    161.07628
+    161.119827
    ],
    "colabs": [
     12101.0,
-    241.84708
+    241.823627
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000096.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000097.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9802
+    -3.9731
    ],
    "colsum": [
     12101.0,
-    161.08535
+    161.131459
    ],
    "colabs": [
     12101.0,
-    241.84309
+    241.829659
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000099.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000101.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9751
+    -3.9718
    ],
    "colsum": [
     12101.0,
-    161.101469
+    161.153053
    ],
    "colabs": [
     12101.0,
-    241.847669
+    241.832133
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000102.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000103.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9733
+    -3.9744
    ],
    "colsum": [
     12101.0,
-    161.121373
+    161.163435
    ],
    "colabs": [
     12101.0,
-    241.828233
+    241.825035
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000105.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9772
+    -3.9712
    ],
    "colsum": [
     12101.0,
-    161.13378
+    161.17701
    ],
    "colabs": [
     12101.0,
-    241.83028
+    241.81540999999999
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000107.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000108.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9713
+    -3.9712
    ],
    "colsum": [
     12101.0,
-    161.147
+    161.196393
    ],
    "colabs": [
     12101.0,
-    241.8128
+    241.808593
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000111.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000112.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9717
+    -3.969
    ],
    "colsum": [
     12101.0,
-    161.16402
+    161.21277
    ],
    "colabs": [
     12101.0,
-    241.80422
+    241.80337
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000114.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000115.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.97
+    -3.9685
    ],
    "colsum": [
     12101.0,
-    161.17694
+    161.22504
    ],
    "colabs": [
     12101.0,
-    241.80516
+    241.77838
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000117.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9696
+    -3.9652
    ],
    "colsum": [
     12101.0,
-    161.19207
+    161.238237
    ],
    "colabs": [
     12101.0,
-    241.80703
+    241.781237
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000120.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000121.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9691
+    -3.9628
    ],
    "colsum": [
     12101.0,
-    161.211593
+    161.25377
    ],
    "colabs": [
     12101.0,
-    241.778993
+    241.77197
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000123.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000124.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9656
+    -3.966
    ],
    "colsum": [
     12101.0,
-    161.223938
+    161.26963
    ],
    "colabs": [
     12101.0,
-    241.787738
+    241.75563
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000126.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000127.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9667
+    -3.9628
    ],
    "colsum": [
     12101.0,
-    161.239311
+    161.285096
    ],
    "colabs": [
     12101.0,
-    241.792051
+    241.751296
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000129.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000130.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9659
+    -3.959
    ],
    "colsum": [
     12101.0,
-    161.256048
+    161.299579
    ],
    "colabs": [
     12101.0,
-    241.778208
+    241.733719
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000132.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000133.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.964
+    -3.9622
    ],
    "colsum": [
     12101.0,
-    161.26834
+    161.31762
    ],
    "colabs": [
     12101.0,
-    241.7463
+    241.70852
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000136.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9616
-   ],
-   "colsum": [
-    12101.0,
-    161.289115
-   ],
-   "colabs": [
-    12101.0,
-    241.750915
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000139.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9598
-   ],
-   "colsum": [
-    12101.0,
-    161.303964
-   ],
-   "colabs": [
-    12101.0,
-    241.724244
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000142.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.96
-   ],
-   "colsum": [
-    12101.0,
-    161.314542
-   ],
-   "colabs": [
-    12101.0,
-    241.722742
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000145.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9569
-   ],
-   "colsum": [
-    12101.0,
-    161.329427
-   ],
-   "colabs": [
-    12101.0,
-    241.703527
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000150.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9587
-   ],
-   "colsum": [
-    12101.0,
-    161.349262
-   ],
-   "colabs": [
-    12101.0,
-    241.701062
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000153.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000135.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -1096,59 +1066,44 @@
    ],
    "colsum": [
     12101.0,
-    161.36463
+    161.330188
    ],
    "colabs": [
     12101.0,
-    241.65179
+    241.718468
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000157.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000138.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9496
+    -3.957
    ],
    "colsum": [
     12101.0,
-    161.380347
+    161.34776
    ],
    "colabs": [
     12101.0,
-    241.660147
+    241.68872
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000159.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000143.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9574
+    -3.9578
    ],
    "colsum": [
     12101.0,
-    161.391288
+    161.36354
    ],
    "colabs": [
     12101.0,
-    241.65788799999999
+    241.68674
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000163.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9511
-   ],
-   "colsum": [
-    12101.0,
-    161.40666
-   ],
-   "colabs": [
-    12101.0,
-    241.62488
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000166.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000147.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -1156,479 +1111,554 @@
    ],
    "colsum": [
     12101.0,
-    161.423171
+    161.380962
    ],
    "colabs": [
     12101.0,
-    241.626371
+    241.669362
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000169.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000149.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.95
+    -3.9547
    ],
    "colsum": [
     12101.0,
-    161.437198
+    161.39123
    ],
    "colabs": [
     12101.0,
-    241.599498
+    241.65223
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000173.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000152.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9497
+    -3.953
    ],
    "colsum": [
     12101.0,
-    161.45335
+    161.407931
    ],
    "colabs": [
     12101.0,
-    241.56615
+    241.641931
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000177.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000155.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9435
+    -3.9479
    ],
    "colsum": [
     12101.0,
-    161.469337
+    161.42421
    ],
    "colabs": [
     12101.0,
-    241.574137
+    241.62713
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000180.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000158.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9422
+    -3.9489
    ],
    "colsum": [
     12101.0,
-    161.48616
+    161.44193
    ],
    "colabs": [
     12101.0,
-    241.53536
+    241.58865
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000161.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9469
+   ],
+   "colsum": [
+    12101.0,
+    161.45562
+   ],
+   "colabs": [
+    12101.0,
+    241.58548
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000164.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9446
+   ],
+   "colsum": [
+    12101.0,
+    161.4731
+   ],
+   "colabs": [
+    12101.0,
+    241.5729
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000166.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9446
+   ],
+   "colsum": [
+    12101.0,
+    161.48373
+   ],
+   "colabs": [
+    12101.0,
+    241.55691
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000170.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9415
+   ],
+   "colsum": [
+    12101.0,
+    161.49895
+   ],
+   "colabs": [
+    12101.0,
+    241.54331
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000174.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9424
+   ],
+   "colsum": [
+    12101.0,
+    161.51368
+   ],
+   "colabs": [
+    12101.0,
+    241.52862
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000178.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9399
+   ],
+   "colsum": [
+    12101.0,
+    161.53017
+   ],
+   "colabs": [
+    12101.0,
+    241.51577
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000181.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.939
+   ],
+   "colsum": [
+    12101.0,
+    161.546004
+   ],
+   "colabs": [
+    12101.0,
+    241.507004
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000184.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9397
+    -3.9368
    ],
    "colsum": [
     12101.0,
-    161.501427
+    161.559713
    ],
    "colabs": [
     12101.0,
-    241.543627
+    241.486253
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000187.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.938
+    -3.9363
    ],
    "colsum": [
     12101.0,
-    161.51763
+    161.57699
    ],
    "colabs": [
     12101.0,
-    241.50707
+    241.45877
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000191.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000190.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9362
+    -3.9334
    ],
    "colsum": [
     12101.0,
-    161.5331
+    161.59442
    ],
    "colabs": [
     12101.0,
-    241.4999
+    241.44668
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000193.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000192.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9386
+    -3.9323
    ],
    "colsum": [
     12101.0,
-    161.545215
+    161.60656
    ],
    "colabs": [
     12101.0,
-    241.509395
+    241.43636
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000197.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9349
+    -3.9317
    ],
    "colsum": [
     12101.0,
-    161.56188
+    161.622162
    ],
    "colabs": [
     12101.0,
-    241.47688
+    241.433362
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000200.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000201.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9337
+    -3.9266
    ],
    "colsum": [
     12101.0,
-    161.576897
+    161.638628
    ],
    "colabs": [
     12101.0,
-    241.477297
+    241.411428
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000203.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000205.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9306
+    -3.9245
    ],
    "colsum": [
     12101.0,
-    161.591621
+    161.65532
    ],
    "colabs": [
     12101.0,
-    241.450121
+    241.38157999999999
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000206.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000208.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9344
+    -3.93
    ],
    "colsum": [
     12101.0,
-    161.60599
+    161.667722
    ],
    "colabs": [
     12101.0,
-    241.43525
+    241.383722
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000210.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000211.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9288
+    -3.9228
    ],
    "colsum": [
     12101.0,
-    161.62249
+    161.681235
    ],
    "colabs": [
     12101.0,
-    241.42129
+    241.376035
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000213.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000214.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9299
+    -3.9242
    ],
    "colsum": [
     12101.0,
-    161.636104
+    161.69661299999999
    ],
    "colabs": [
     12101.0,
-    241.413704
+    241.362113
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000216.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000217.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9288
+    -3.9243
    ],
    "colsum": [
     12101.0,
-    161.65389
+    161.71294
    ],
    "colabs": [
     12101.0,
-    241.36549
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000220.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9222
-   ],
-   "colsum": [
-    12101.0,
-    161.670007
-   ],
-   "colabs": [
-    12101.0,
-    241.372007
+    241.33206
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000222.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9268
+    -3.9196
    ],
    "colsum": [
     12101.0,
-    161.681644
+    161.727974
    ],
    "colabs": [
     12101.0,
-    241.374644
+    241.322374
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000226.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9226
+    -3.916
    ],
    "colsum": [
     12101.0,
-    161.697078
+    161.743063
    ],
    "colabs": [
     12101.0,
-    241.340378
+    241.311463
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000229.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000230.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9237
+    -3.9159
    ],
    "colsum": [
     12101.0,
-    161.71158
+    161.76176
    ],
    "colabs": [
     12101.0,
-    241.30862
+    241.28134
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000233.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000232.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9179
+    -3.9162
    ],
    "colsum": [
     12101.0,
-    161.727312
+    161.77309
    ],
    "colabs": [
     12101.0,
-    241.316312
+    241.25849
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000236.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9155
+    -3.9135
    ],
    "colsum": [
     12101.0,
-    161.74513
+    161.792925
    ],
    "colabs": [
     12101.0,
-    241.27639
+    241.260325
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000240.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000239.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9131
+    -3.9105
    ],
    "colsum": [
     12101.0,
-    161.760513
+    161.80575
    ],
    "colabs": [
     12101.0,
-    241.284713
+    241.24203
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000243.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000242.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9121
+    -3.9128
    ],
    "colsum": [
     12101.0,
-    161.77738
+    161.822036
    ],
    "colabs": [
     12101.0,
-    241.24588
+    241.229836
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000247.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000246.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9097
+    -3.9083
    ],
    "colsum": [
     12101.0,
-    161.79019
+    161.83676
    ],
    "colabs": [
     12101.0,
-    241.24499
+    241.21976
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000250.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9109
+    -3.909
    ],
    "colsum": [
     12101.0,
-    161.80525
+    161.849505
    ],
    "colabs": [
     12101.0,
-    241.23905
+    241.197305
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000253.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000254.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9107
+    -3.9082
    ],
    "colsum": [
     12101.0,
-    161.820396
+    161.867908
    ],
    "colabs": [
     12101.0,
-    241.235196
+    241.194108
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000257.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000258.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.905
+    -3.9021
    ],
    "colsum": [
     12101.0,
-    161.83551
+    161.881208
    ],
    "colabs": [
     12101.0,
-    241.19919
+    241.172208
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000260.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000261.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9106
+    -3.9047
    ],
    "colsum": [
     12101.0,
-    161.852098
+    161.89695
    ],
    "colabs": [
     12101.0,
-    241.200498
+    241.13125
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000263.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000265.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.906
+    -3.9025
    ],
    "colsum": [
     12101.0,
-    161.865896
+    161.913893
    ],
    "colabs": [
     12101.0,
-    241.172196
+    241.135293
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000267.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000268.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.9063
+    -3.8983
    ],
    "colsum": [
     12101.0,
-    161.88232
+    161.926456
    ],
    "colabs": [
     12101.0,
-    241.13856
+    241.130096
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000271.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.9012
-   ],
-   "colsum": [
-    12101.0,
-    161.897762
-   ],
-   "colabs": [
-    12101.0,
-    241.146762
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000274.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000273.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -1636,254 +1666,209 @@
    ],
    "colsum": [
     12101.0,
-    161.91488999999999
+    161.94201
    ],
    "colabs": [
     12101.0,
-    241.10737
+    241.10029
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000278.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000276.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8962
+    -3.9
    ],
    "colsum": [
     12101.0,
-    161.930305
+    161.959803
    ],
    "colabs": [
     12101.0,
-    241.115505
+    241.096203
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000281.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000279.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8954
+    -3.894
    ],
    "colsum": [
     12101.0,
-    161.94649
+    161.972625
    ],
    "colabs": [
     12101.0,
-    241.07841
+    241.074965
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000284.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000282.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8965
+    -3.8951
    ],
    "colsum": [
     12101.0,
-    161.956371
+    161.99018
    ],
    "colabs": [
     12101.0,
-    241.081191
+    241.04456
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000288.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000285.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8933
+    -3.8928
    ],
    "colsum": [
     12101.0,
-    161.97584
+    162.00568
    ],
    "colabs": [
     12101.0,
-    241.08064
+    241.0377
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000287.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8911
+   ],
+   "colsum": [
+    12101.0,
+    162.01736
+   ],
+   "colabs": [
+    12101.0,
+    241.0143
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000291.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8929
+    -3.8898
    ],
    "colsum": [
     12101.0,
-    161.99064
+    162.036941
    ],
    "colabs": [
     12101.0,
-    241.0309
+    241.016341
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000295.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000294.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8876
+    -3.886
    ],
    "colsum": [
     12101.0,
-    162.006313
+    162.04992
    ],
    "colabs": [
     12101.0,
-    241.038913
+    240.99766
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000298.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000297.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8871
+    -3.8875
    ],
    "colsum": [
     12101.0,
-    162.02278
+    162.066958
    ],
    "colabs": [
     12101.0,
-    241.0005
+    240.985558
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000302.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000300.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8857
+    -3.8835
    ],
    "colsum": [
     12101.0,
-    162.036
+    162.08097
    ],
    "colabs": [
     12101.0,
-    240.9992
+    240.96633
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000303.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8833
+   ],
+   "colsum": [
+    12101.0,
+    162.097481
+   ],
+   "colabs": [
+    12101.0,
+    240.955481
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000305.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8855
+    -3.8805
    ],
    "colsum": [
     12101.0,
-    162.05073
+    162.1093
    ],
    "colabs": [
     12101.0,
-    240.99253
+    240.9365
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000308.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8861
+    -3.8794
    ],
    "colsum": [
     12101.0,
-    162.065789
+    162.125418
    ],
    "colabs": [
     12101.0,
-    240.989589
+    240.928818
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000311.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000312.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8828
+    -3.8775
    ],
    "colsum": [
     12101.0,
-    162.079142
+    162.14462
    ],
    "colabs": [
     12101.0,
-    240.956242
+    240.898
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000315.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8857
-   ],
-   "colsum": [
-    12101.0,
-    162.097366
-   ],
-   "colabs": [
-    12101.0,
-    240.954766
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000318.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8817
-   ],
-   "colsum": [
-    12101.0,
-    162.111637
-   ],
-   "colabs": [
-    12101.0,
-    240.928137
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000322.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8806
-   ],
-   "colsum": [
-    12101.0,
-    162.12728
-   ],
-   "colabs": [
-    12101.0,
-    240.91796
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000325.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8804
-   ],
-   "colsum": [
-    12101.0,
-    162.142284
-   ],
-   "colabs": [
-    12101.0,
-    240.913684
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000328.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8769
-   ],
-   "colsum": [
-    12101.0,
-    162.155483
-   ],
-   "colabs": [
-    12101.0,
-    240.878983
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000331.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000314.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -1891,104 +1876,119 @@
    ],
    "colsum": [
     12101.0,
-    162.17005
+    162.15596
    ],
    "colabs": [
     12101.0,
-    240.87493
+    240.88184
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000335.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000318.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8744
+    -3.8752
    ],
    "colsum": [
     12101.0,
-    162.188121
+    162.17192
    ],
    "colabs": [
     12101.0,
-    240.848821
+    240.86768
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000339.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000322.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8748
+    -3.8718
    ],
    "colsum": [
     12101.0,
-    162.20277
+    162.18708
    ],
    "colabs": [
     12101.0,
-    240.83175
+    240.85512
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000342.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000325.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8722
+    -3.8737
    ],
    "colsum": [
     12101.0,
-    162.21767
+    162.20192
    ],
    "colabs": [
     12101.0,
-    240.82753
+    240.83812
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000345.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000328.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8708
+    -3.8695
    ],
    "colsum": [
     12101.0,
-    162.23111
+    162.216775
    ],
    "colabs": [
     12101.0,
-    240.79311
+    240.835575
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000349.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000332.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8702
+    -3.8666
    ],
    "colsum": [
     12101.0,
-    162.25102
+    162.232172
    ],
    "colabs": [
     12101.0,
-    240.79391999999999
+    240.820972
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000351.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000336.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8636
+    -3.8679
    ],
    "colsum": [
     12101.0,
-    162.26192
+    162.249545
    ],
    "colabs": [
     12101.0,
-    240.76144
+    240.808745
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000356.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000340.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8676
+   ],
+   "colsum": [
+    12101.0,
+    162.262681
+   ],
+   "colabs": [
+    12101.0,
+    240.784081
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000343.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -1996,254 +1996,284 @@
    ],
    "colsum": [
     12101.0,
-    162.278846
+    162.27735
    ],
    "colabs": [
     12101.0,
-    240.764046
+    240.77224999999999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000347.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8612
+   ],
+   "colsum": [
+    12101.0,
+    162.29346
+   ],
+   "colabs": [
+    12101.0,
+    240.75288
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000350.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8643
+   ],
+   "colsum": [
+    12101.0,
+    162.308788
+   ],
+   "colabs": [
+    12101.0,
+    240.743988
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000354.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8606
+   ],
+   "colsum": [
+    12101.0,
+    162.32845
+   ],
+   "colabs": [
+    12101.0,
+    240.71435
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000356.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8594
+   ],
+   "colsum": [
+    12101.0,
+    162.33957
+   ],
+   "colabs": [
+    12101.0,
+    240.69719
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000359.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8619
+    -3.8582
    ],
    "colsum": [
     12101.0,
-    162.294939
+    162.35563
    ],
    "colabs": [
     12101.0,
-    240.753639
+    240.68665
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000362.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8628
+    -3.8551
    ],
    "colsum": [
     12101.0,
-    162.31007
+    162.370036
    ],
    "colabs": [
     12101.0,
-    240.71931
+    240.672836
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000365.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8576
+    -3.8547
    ],
    "colsum": [
     12101.0,
-    162.32271
+    162.38435
    ],
    "colabs": [
     12101.0,
-    240.71975
+    240.65773
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000368.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8591
+    -3.8514
    ],
    "colsum": [
     12101.0,
-    162.33905
+    162.40106
    ],
    "colabs": [
     12101.0,
-    240.69925
+    240.64326
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000371.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8586
+    -3.8508
    ],
    "colsum": [
     12101.0,
-    162.354321
+    162.415881
    ],
    "colabs": [
     12101.0,
-    240.699921
+    240.637881
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000374.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000375.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.852
+    -3.8485
    ],
    "colsum": [
     12101.0,
-    162.36936
+    162.43525
    ],
    "colabs": [
     12101.0,
-    240.67326
+    240.60731
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000377.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8573
+    -3.849
    ],
    "colsum": [
     12101.0,
-    162.38363
+    162.44671
    ],
    "colabs": [
     12101.0,
-    240.65667
+    240.59074999999999
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000381.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8545
+    -3.8463
    ],
    "colsum": [
     12101.0,
-    162.4029
+    162.46275
    ],
    "colabs": [
     12101.0,
-    240.61581999999999
+    240.57613
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000385.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000386.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8455
+    -3.8429
    ],
    "colsum": [
     12101.0,
-    162.41427
+    162.481706
    ],
    "colabs": [
     12101.0,
-    240.61487
+    240.574106
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000388.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8498
+    -3.8446
    ],
    "colsum": [
     12101.0,
-    162.432512
+    162.49249
    ],
    "colabs": [
     12101.0,
-    240.620712
+    240.55528999999999
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000391.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8488
+    -3.8426
    ],
    "colsum": [
     12101.0,
-    162.44777
+    162.508991
    ],
    "colabs": [
     12101.0,
-    240.57153
+    240.543191
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000395.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8409
+    -3.8381
    ],
    "colsum": [
     12101.0,
-    162.463848
+    162.524241
    ],
    "colabs": [
     12101.0,
-    240.577848
+    240.529841
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000397.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000399.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8481
+    -3.8405
    ],
    "colsum": [
     12101.0,
-    162.475488
+    162.538364
    ],
    "colabs": [
     12101.0,
-    240.580888
+    240.515364
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000401.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000403.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8431
+    -3.8372
    ],
    "colsum": [
     12101.0,
-    162.491187
+    162.55688
    ],
    "colabs": [
     12101.0,
-    240.546227
+    240.4862
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000405.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.842
-   ],
-   "colsum": [
-    12101.0,
-    162.50731
-   ],
-   "colabs": [
-    12101.0,
-    240.51631
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000408.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8386
-   ],
-   "colsum": [
-    12101.0,
-    162.52149
-   ],
-   "colabs": [
-    12101.0,
-    240.52269
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000411.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2251,209 +2281,179 @@
    ],
    "colsum": [
     12101.0,
-    162.53854
+    162.56845
    ],
    "colabs": [
     12101.0,
-    240.48336
+    240.46303
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000409.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8334
+   ],
+   "colsum": [
+    12101.0,
+    162.58819
+   ],
+   "colabs": [
+    12101.0,
+    240.46499
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000412.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8314
+   ],
+   "colsum": [
+    12101.0,
+    162.6008
+   ],
+   "colabs": [
+    12101.0,
+    240.44712
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000415.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8336
+    -3.833
    ],
    "colsum": [
     12101.0,
-    162.553912
+    162.614956
    ],
    "colabs": [
     12101.0,
-    240.491712
+    240.445356
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000418.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000419.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8328
+    -3.8266
    ],
    "colsum": [
     12101.0,
-    162.57061
+    162.63151
    ],
    "colabs": [
     12101.0,
-    240.45331
+    240.40573
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000422.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8309
+    -3.8321
    ],
    "colsum": [
     12101.0,
-    162.58234
+    162.645286
    ],
    "colabs": [
     12101.0,
-    240.45414
+    240.403886
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000426.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000425.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8294
+    -3.8299
    ],
    "colsum": [
     12101.0,
-    162.601855
+    162.66197
    ],
    "colabs": [
     12101.0,
-    240.432155
+    240.37181
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000429.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000428.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8326
+    -3.8223
    ],
    "colsum": [
     12101.0,
-    162.61645
+    162.67562
    ],
    "colabs": [
     12101.0,
-    240.42881
+    240.36718
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000432.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000431.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8261
+    -3.823
    ],
    "colsum": [
     12101.0,
-    162.62882
+    162.69313
    ],
    "colabs": [
     12101.0,
-    240.39602
+    240.35313
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000434.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8241
+   ],
+   "colsum": [
+    12101.0,
+    162.709551
+   ],
+   "colabs": [
+    12101.0,
+    240.344351
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000436.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8297
+    -3.8183
    ],
    "colsum": [
     12101.0,
-    162.64871
+    162.72046
    ],
    "colabs": [
     12101.0,
-    240.39621
+    240.32246
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000438.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000439.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8242
+    -3.8206
    ],
    "colsum": [
     12101.0,
-    162.6591
+    162.735628
    ],
    "colabs": [
     12101.0,
-    240.3654
+    240.318828
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000443.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8244
-   ],
-   "colsum": [
-    12101.0,
-    162.677105
-   ],
-   "colabs": [
-    12101.0,
-    240.368705
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000446.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8216
-   ],
-   "colsum": [
-    12101.0,
-    162.692731
-   ],
-   "colabs": [
-    12101.0,
-    240.352631
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000449.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8239
-   ],
-   "colsum": [
-    12101.0,
-    162.70748
-   ],
-   "colabs": [
-    12101.0,
-    240.32822
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000452.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8189
-   ],
-   "colsum": [
-    12101.0,
-    162.722021
-   ],
-   "colabs": [
-    12101.0,
-    240.324021
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000455.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8192
-   ],
-   "colsum": [
-    12101.0,
-    162.73611
-   ],
-   "colabs": [
-    12101.0,
-    240.30111
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000459.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2461,164 +2461,149 @@
    ],
    "colsum": [
     12101.0,
-    162.75297
+    162.755
    ],
    "colabs": [
     12101.0,
-    240.29209
+    240.28816
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000462.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000445.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8143
+    -3.816
    ],
    "colsum": [
     12101.0,
-    162.76659
+    162.76662
    ],
    "colabs": [
     12101.0,
-    240.25899
+    240.2679
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000466.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000448.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8155
+    -3.8146
    ],
    "colsum": [
     12101.0,
-    162.78636
+    162.78209999999999
    ],
    "colabs": [
     12101.0,
-    240.2582
+    240.26134
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000469.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000451.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.81
+    -3.8122
    ],
    "colsum": [
     12101.0,
-    162.79869
+    162.79799
    ],
    "colabs": [
     12101.0,
-    240.23229
+    240.24199
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000472.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000454.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8091
+    -3.812
    ],
    "colsum": [
     12101.0,
-    162.812799
+    162.813095
    ],
    "colabs": [
     12101.0,
-    240.236599
+    240.240295
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000475.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000458.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.808
+    -3.8076
    ],
    "colsum": [
     12101.0,
-    162.82671
+    162.828715
    ],
    "colabs": [
     12101.0,
-    240.20783
+    240.221315
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000479.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000461.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8084
+    -3.8079
    ],
    "colsum": [
     12101.0,
-    162.847656
+    162.84608
    ],
    "colabs": [
     12101.0,
-    240.208056
+    240.1883
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000482.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000464.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.805
+    -3.8075
    ],
    "colsum": [
     12101.0,
-    162.860837
+    162.86126
    ],
    "colabs": [
     12101.0,
-    240.173537
+    240.18228
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000485.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000467.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8071
+    -3.8041
    ],
    "colsum": [
     12101.0,
-    162.87528
+    162.87712
    ],
    "colabs": [
     12101.0,
-    240.16978
+    240.16291999999999
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000489.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000470.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.8038
+    -3.8035
    ],
    "colsum": [
     12101.0,
-    162.893553
+    162.892311
    ],
    "colabs": [
     12101.0,
-    240.143053
+    240.161111
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000492.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.8029
-   ],
-   "colsum": [
-    12101.0,
-    162.90655
-   ],
-   "colabs": [
-    12101.0,
-    240.13903
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000495.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000473.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2626,74 +2611,74 @@
    ],
    "colsum": [
     12101.0,
-    162.919332
+    162.90494
    ],
    "colabs": [
     12101.0,
-    240.132932
+    240.1396
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000498.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000476.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7983
+    -3.8019
    ],
    "colsum": [
     12101.0,
-    162.934608
+    162.919084
    ],
    "colabs": [
     12101.0,
-    240.110108
+    240.132084
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000501.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000479.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7995
+    -3.7987
    ],
    "colsum": [
     12101.0,
-    162.94912
+    162.935939
    ],
    "colabs": [
     12101.0,
-    240.08762
+    240.120039
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000505.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000482.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7964
+    -3.7973
    ],
    "colsum": [
     12101.0,
-    162.96558
+    162.95349
    ],
    "colabs": [
     12101.0,
-    240.0787
+    240.08219
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000508.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000485.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7934
+    -3.7966
    ],
    "colsum": [
     12101.0,
-    162.98046
+    162.96952
    ],
    "colabs": [
     12101.0,
-    240.05046
+    240.07354
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000512.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000487.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2701,44 +2686,74 @@
    ],
    "colsum": [
     12101.0,
-    163.00069
+    162.98139
    ],
    "colabs": [
     12101.0,
-    240.04113
+    240.05173
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000515.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000490.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7897
+    -3.7929
    ],
    "colsum": [
     12101.0,
-    163.01447
+    162.99544
    ],
    "colabs": [
     12101.0,
-    240.03067
+    240.0478
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000518.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000493.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7897
+    -3.7913
    ],
    "colsum": [
     12101.0,
-    163.029248
+    163.01278
    ],
    "colabs": [
     12101.0,
-    240.026448
+    240.03258
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000521.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000496.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.791
+   ],
+   "colsum": [
+    12101.0,
+    163.028301
+   ],
+   "colabs": [
+    12101.0,
+    240.025901
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000499.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7866
+   ],
+   "colsum": [
+    12101.0,
+    163.04144
+   ],
+   "colabs": [
+    12101.0,
+    240.00358
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000502.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2746,224 +2761,224 @@
    ],
    "colsum": [
     12101.0,
-    163.04254
+    163.05879
    ],
    "colabs": [
     12101.0,
-    239.99184
+    239.98041
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000524.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000505.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7887
+    -3.7842
    ],
    "colsum": [
     12101.0,
-    163.05707
+    163.072004
    ],
    "colabs": [
     12101.0,
-    239.98799
+    239.985204
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000528.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000508.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7853
+    -3.7824
    ],
    "colsum": [
     12101.0,
-    163.07533899999999
+    163.0895
    ],
    "colabs": [
     12101.0,
-    239.961239
+    239.95092
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000531.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000511.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7851
+    -3.7837
    ],
    "colsum": [
     12101.0,
-    163.08853
+    163.103016
    ],
    "colabs": [
     12101.0,
-    239.95701
+    239.952616
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000515.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7788
+   ],
+   "colsum": [
+    12101.0,
+    163.12273
+   ],
+   "colabs": [
+    12101.0,
+    239.92043
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000517.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7802
+   ],
+   "colsum": [
+    12101.0,
+    163.13198
+   ],
+   "colabs": [
+    12101.0,
+    239.89476
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000521.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7778
+   ],
+   "colsum": [
+    12101.0,
+    163.132149
+   ],
+   "colabs": [
+    12101.0,
+    239.882349
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000525.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7737
+   ],
+   "colsum": [
+    12101.0,
+    163.13205
+   ],
+   "colabs": [
+    12101.0,
+    239.85905
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000529.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7755
+   ],
+   "colsum": [
+    12101.0,
+    163.132558
+   ],
+   "colabs": [
+    12101.0,
+    239.834758
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000532.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7751
+   ],
+   "colsum": [
+    12101.0,
+    163.132575
+   ],
+   "colabs": [
+    12101.0,
+    239.808775
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000535.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7832
+    -3.7732
    ],
    "colsum": [
     12101.0,
-    163.10741
+    163.13289
    ],
    "colabs": [
     12101.0,
-    239.92049
+    239.77417
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000538.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7805
+    -3.7712
    ],
    "colsum": [
     12101.0,
-    163.11895
+    163.132867
    ],
    "colabs": [
     12101.0,
-    239.92179
+    239.769267
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000541.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7825
+    -3.7696
    ],
    "colsum": [
     12101.0,
-    163.133316
+    163.13239
    ],
    "colabs": [
     12101.0,
-    239.907516
+    239.72521
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000545.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000544.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7794
+    -3.7698
    ],
    "colsum": [
     12101.0,
-    163.133442
+    163.132475
    ],
    "colabs": [
     12101.0,
-    239.886242
+    239.720275
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000548.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000546.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7739
+    -3.7691
    ],
    "colsum": [
     12101.0,
-    163.133127
+    163.132204
    ],
    "colabs": [
     12101.0,
-    239.845927
+    239.699404
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000552.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7772
-   ],
-   "colsum": [
-    12101.0,
-    163.13357
-   ],
-   "colabs": [
-    12101.0,
-    239.82629
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000555.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7758
-   ],
-   "colsum": [
-    12101.0,
-    163.133639
-   ],
-   "colabs": [
-    12101.0,
-    239.807439
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000558.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.773
-   ],
-   "colsum": [
-    12101.0,
-    163.13358
-   ],
-   "colabs": [
-    12101.0,
-    239.78396
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000561.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7716
-   ],
-   "colsum": [
-    12101.0,
-    163.1339
-   ],
-   "colabs": [
-    12101.0,
-    239.7479
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000565.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7703
-   ],
-   "colsum": [
-    12101.0,
-    163.133943
-   ],
-   "colabs": [
-    12101.0,
-    239.737943
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000568.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7671
-   ],
-   "colsum": [
-    12101.0,
-    163.133451
-   ],
-   "colabs": [
-    12101.0,
-    239.710451
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000572.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000549.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -2971,29 +2986,14 @@
    ],
    "colsum": [
     12101.0,
-    163.133334
+    163.132081
    ],
    "colabs": [
     12101.0,
-    239.691934
+    239.675281
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000576.dat": {
-   "rows": 111,
-   "last": [
-    219.0,
-    -3.7648
-   ],
-   "colsum": [
-    12101.0,
-    163.133672
-   ],
-   "colabs": [
-    12101.0,
-    239.658072
-   ]
-  },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000579.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000551.dat": {
    "rows": 111,
    "last": [
     219.0,
@@ -3001,738 +3001,903 @@
    ],
    "colsum": [
     12101.0,
-    163.13325
+    163.132712
    ],
    "colabs": [
     12101.0,
-    239.64349
+    239.659912
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000554.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7643
+   ],
+   "colsum": [
+    12101.0,
+    163.132654
+   ],
+   "colabs": [
+    12101.0,
+    239.633454
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000557.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7647
+   ],
+   "colsum": [
+    12101.0,
+    163.13294
+   ],
+   "colabs": [
+    12101.0,
+    239.60158
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000560.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7629
+   ],
+   "colsum": [
+    12101.0,
+    163.132058
+   ],
+   "colabs": [
+    12101.0,
+    239.595058
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000563.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7615
+   ],
+   "colsum": [
+    12101.0,
+    163.13274
+   ],
+   "colabs": [
+    12101.0,
+    239.56550000000001
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000566.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7621
+   ],
+   "colsum": [
+    12101.0,
+    163.132291
+   ],
+   "colabs": [
+    12101.0,
+    239.559491
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000569.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7602
+   ],
+   "colsum": [
+    12101.0,
+    163.13238
+   ],
+   "colabs": [
+    12101.0,
+    239.53762
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000572.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7603
+   ],
+   "colsum": [
+    12101.0,
+    163.132349
+   ],
+   "colabs": [
+    12101.0,
+    239.520549
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000574.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7586
+   ],
+   "colsum": [
+    12101.0,
+    163.13249
+   ],
+   "colabs": [
+    12101.0,
+    239.50109
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000576.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7574
+   ],
+   "colsum": [
+    12101.0,
+    163.13214
+   ],
+   "colabs": [
+    12101.0,
+    239.48694
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000578.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7577
+   ],
+   "colsum": [
+    12101.0,
+    163.13241
+   ],
+   "colabs": [
+    12101.0,
+    239.46759
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000581.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7659
+    -3.7562
    ],
    "colsum": [
     12101.0,
-    163.13331
+    163.13253
    ],
    "colabs": [
     12101.0,
-    239.60495
+    239.45265
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000583.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.762
+    -3.7558
    ],
    "colsum": [
     12101.0,
-    163.13383
+    163.13229
    ],
    "colabs": [
     12101.0,
-    239.60523
+    239.43683
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000586.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.765
+    -3.7553
    ],
    "colsum": [
     12101.0,
-    163.13343
+    163.132442
    ],
    "colabs": [
     12101.0,
-    239.59043
+    239.430842
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000589.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.763
+    -3.7538
    ],
    "colsum": [
     12101.0,
-    163.133621
+    163.132639
    ],
    "colabs": [
     12101.0,
-    239.581221
+    239.410879
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000591.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000592.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7599
+    -3.7543
    ],
    "colsum": [
     12101.0,
-    163.13355
+    163.132247
    ],
    "colabs": [
     12101.0,
-    239.54195
+    239.40644700000001
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000594.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.761
+    -3.753
    ],
    "colsum": [
     12101.0,
-    163.13363999999999
+    163.13245
    ],
    "colabs": [
     12101.0,
-    239.52874
+    239.37945
    ]
   },
   "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000596.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7573
+    -3.7511
    ],
    "colsum": [
     12101.0,
-    163.133419
+    163.13272
    ],
    "colabs": [
     12101.0,
-    239.52841899999999
+    239.37298
    ]
   },
-  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000599.dat": {
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000598.dat": {
    "rows": 111,
    "last": [
     219.0,
-    -3.7596
+    -3.7514
    ],
    "colsum": [
     12101.0,
-    163.13355
+    163.13224
    ],
    "colabs": [
     12101.0,
-    239.48427
+    239.35832
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000600.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.752
+   ],
+   "colsum": [
+    12101.0,
+    163.13254
+   ],
+   "colabs": [
+    12101.0,
+    239.34484
    ]
   }
  },
- "final_simtime": 1996.3145356173713,
+ "final_simtime": 2102.8596413065684,
  "dt": [
   10.0,
-  1.9711902327325592,
+  1.971190232732559,
   10.0,
-  4.305248855253682,
-  2.548288352555097,
-  2.3738065464528835,
-  1.9286086882944993,
-  6.98055265214503,
-  9.587676943784064,
-  6.728161034590687,
-  5.180843344495325,
-  6.746714249623555,
-  8.098906764420024,
-  7.928484162382638,
-  7.4464725354068575,
-  4.7968102402719595,
-  2.209532251507448,
-  2.012647429365231,
-  4.713139431573673,
-  7.432685097607749,
-  4.200402773216461,
-  3.3971751373304264,
-  3.2831354233835914,
-  7.720556848634129,
-  7.185263998035667,
-  5.106407790956925,
-  4.917446182403304,
-  2.027004867477797,
-  6.893887856935715,
-  8.888829490547513,
-  7.666129722118928,
-  3.066592679234701,
-  3.9563516530963905,
-  2.1944879705048477,
-  4.105709922238167,
-  4.33339316385449,
-  8.2727147443856,
-  8.327865548167932,
-  4.8577915602739195,
-  1.793838493055916,
-  7.303019010108292,
-  5.803017038812238,
-  5.438776505780318,
-  1.3554108123209605,
-  2.0459526928697875,
-  7.412875848884125,
-  7.449919480346112,
-  2.506155174058045,
-  1.80836184792558,
-  6.648512009183658,
-  6.386510141612832,
-  4.141166861926728,
-  3.9468619491503456,
-  1.9202226196281846,
-  6.555196118663049,
-  6.717669209056896,
-  4.087926821202801,
-  6.44553207150019,
-  2.5863547267045672,
-  1.5367102783352873,
-  6.265159814478343,
-  1.3099886531731122,
-  6.032347124008522,
-  1.768118866768961,
-  5.246329518264353,
-  3.3003882643321694,
-  5.572767774121332,
-  1.7879385088734203,
-  5.792544967926216,
-  5.936927431282733,
-  1.9158177274419996,
-  5.6728685095171,
-  5.765641944512924,
-  4.248467247640265,
-  1.8214272286152577,
-  3.922936712672473,
-  5.572224006436881,
-  5.520632806509634,
-  3.0225623565829673,
-  5.349626015863621,
-  1.4307097412943965,
-  2.020121632979331,
-  5.327252318941896,
-  5.333236450510629,
-  3.3483365285392233,
-  5.215654656295411,
-  5.2097254519041885,
-  1.580325629553176,
-  5.1021452194976336,
-  5.111007727302954,
-  1.6844570195659165,
-  4.860468884875597,
-  5.009983073339821,
-  0.9159617905198241,
-  4.934428867422154,
-  1.0594007666498437,
-  4.893950052145554,
-  4.905632582199115,
-  4.728210323518768,
-  3.391441965452382,
-  4.742033558369462,
-  1.2215991394500414,
-  2.1423215493444063,
-  4.7258894843051955,
-  4.725414619718183,
-  4.018857709658819,
-  2.336636360823438,
-  4.539226781674047,
-  1.134175315483277,
-  2.981760761851698,
-  2.0074731964296206,
-  4.433929100484321,
-  2.0235691182453874,
-  3.619369022336055,
-  4.521815517282423,
-  1.9013874638502606,
-  4.423294004043493,
-  4.447028809966469,
-  3.813568060117024,
-  4.395332505864858,
-  1.671217125938275,
-  1.9948180579469172,
-  4.355227963704744,
-  1.2616071045615906,
-  4.322528748734565,
-  2.655387346239465,
-  4.272471269762765,
-  4.128737769137988,
-  1.7613608886816845,
-  2.2052363987724513,
-  4.207129532226581,
-  3.437895333142433,
-  4.171662830287877,
-  1.8327811695134564,
-  4.165749953751277,
-  4.169377620539499,
-  1.5075206453856371,
-  4.008259701391159,
-  1.0418676427181077,
-  1.6451105283236565,
-  4.10351848477189,
-  4.1080915839734065,
-  1.7525604444292642,
-  3.9581040558561464,
-  1.0946724086575028,
-  1.8897857704139522,
-  1.7330255557766214,
-  4.0594277350558166,
-  4.060720136743079,
-  1.9718521195787901,
-  3.9755826851469425,
-  4.012141565353421,
-  0.9672170342764185,
-  3.8600949847094883,
-  1.5030925295880218,
-  4.031393299230287,
-  4.040288137325718,
-  3.1267802227827306,
-  3.9933734520710438,
-  0.9395991374797836,
-  3.8598863973463997,
-  1.3198007037012398,
-  4.021263701249215,
-  4.029849961767073,
-  2.733495601190553,
-  3.960059251086577,
-  1.4177861241697236,
-  3.878051497457014,
-  1.026079717732998,
-  1.5525062627505717,
-  4.014968225760366,
-  4.019980789264162,
-  0.9639432877413879,
-  3.8286202780194687,
-  1.4622170805567651,
-  4.006462148153866,
-  4.0156953224724425,
-  3.162514847951107,
-  3.971172954553631,
-  0.9871513545711583,
-  3.840251868535059,
-  1.2563970109103193,
-  3.9997308643301963,
-  4.008254488934418,
-  2.610124927896703,
-  3.9409184437698856,
-  1.5994892349836278,
-  3.867947834009239,
-  1.1587395053758789,
-  3.3700291985263093,
-  3.8965675385017096,
-  3.964972866887725,
-  1.8193527282480315,
-  2.2436214069404814,
-  3.9828205081615287,
-  2.8928965214520646,
-  3.9326634385725923,
-  1.993774688837717,
-  3.9949743494389907,
-  3.9954111224448288,
-  1.8037835294958184,
-  3.8747643379633945,
-  1.3803712286442564,
-  3.9920479462762164,
-  3.9981848441099355,
-  1.2223703072411753,
-  3.89118352565269,
-  1.787835230762744,
-  3.879493466730261,
-  3.9724009113609,
-  2.655189993421459,
-  2.3190098521545246,
-  3.800240200581673,
-  3.8302074563791293,
-  3.9705930155251483,
-  1.3588643813040375,
-  3.809815152507949,
-  1.4517966388118508,
-  3.9882680262597643,
-  4.008899769425457,
-  3.532416876497906,
-  3.958288938730322,
-  1.3831603657999056,
-  3.847788316402507,
-  1.0082630707317408,
-  1.4716619213602204,
-  3.9917556072317097,
-  3.996907351964925,
-  1.121091817200951,
-  3.800436026428083,
-  1.5498390995335007,
-  3.9886739363961405,
-  3.9982103035667764,
-  3.52225294979409,
-  3.9672686416610654,
-  0.8975592324562142,
-  3.8161422239493517,
-  1.392362960012013,
-  3.9886460722548,
-  3.9974451366376846,
-  3.0027702021530147,
-  3.938157928317454,
-  1.1712831269653063,
-  3.8374840917515343,
-  1.111477808386605,
-  2.3974156573964085,
-  1.9902053497101522,
-  3.994076797156451,
-  3.85319781893695,
-  3.9649389809749165,
-  1.882112603181043,
-  3.9119599683819803,
-  3.974745860927237,
-  0.8622620731796377,
-  3.8185261176727514,
-  1.3424430412331096,
-  3.9885294198667944,
-  3.9972492855561326,
-  2.84749622497281,
-  3.9295417742761405,
-  1.3131544073006973,
-  3.8451224115678175,
-  1.028860717411643,
-  1.604575205010555,
-  3.991696931271139,
-  3.9967321065573245,
-  0.9889231535035734,
-  3.8052967183736084,
-  1.467033881196154,
-  3.988467756234316,
-  3.997814058668421,
-  3.2476341464066327,
-  3.965440727069565,
-  0.9551703396761091,
-  3.8244199034649373,
-  1.2707586844926182,
-  3.988516079855116,
-  3.997115107589062,
-  2.6785525841614084,
-  3.9318733775008448,
-  1.5320464312585602,
-  3.8564621481324877,
-  1.1287749113172654,
-  2.419633989252828,
-  2.391144962190571,
-  3.99416622387015,
-  3.9810327298911785,
-  1.790621657319567,
-  3.9107156751622147,
-  3.965157764204668,
-  0.8970707002792034,
-  3.814080428604374,
-  1.3901723617293171,
-  3.988475508125684,
-  3.9973967748943102,
-  3.0009122295379598,
-  3.9381496527986664,
-  1.1745971146809033,
-  3.8376354311979712,
-  1.1093061168868878,
-  2.361314377502924,
-  2.103237864768443,
-  3.9941497839632887,
-  3.6933221141133625,
-  3.9589469514374827,
-  1.9212575246267356,
-  3.9348426744308123,
-  3.9773702023160116,
-  0.9400560630537507,
-  3.824206798459072,
-  1.267782662930137,
-  3.988476768222354,
-  3.9971302720848465,
-  2.661490429025442,
-  3.9303454598201624,
-  1.5395259615604606,
-  3.856794808365054,
-  1.1320320861921855,
-  2.481896509030039,
-  2.786122830275089,
-  3.9904513017641263,
-  3.974522802212592,
-  1.8251239824057142,
-  3.8967063834151165,
-  3.9722472011591994,
-  0.9025633228574041,
-  3.8141194678160426,
-  1.3936656556186755,
-  3.988490002716876,
-  3.997420341122136,
-  3.0159619501727213,
-  3.939187989953724,
-  1.161384519169951,
-  3.8368919821068697,
-  1.1177167065010045,
-  2.510792051810267,
-  1.9435380435017282,
-  3.99404606596792,
-  3.9772803114175463,
-  3.9714043848553575,
-  1.8112556619193225,
-  3.902099749190895,
-  3.9734086505227606,
-  0.8909749313693753,
-  3.815041898227938,
-  1.3810272586363843,
-  3.9884933149647988,
-  3.9973666768960423,
-  2.9769705983489536,
-  3.936319709668254,
-  1.1943778812362476,
-  3.8387320439719774,
-  1.0968921946244279,
-  2.180815613912272,
-  2.721730279393633,
-  3.994828222508674,
-  2.865868873944296,
-  3.9186420183856363,
-  1.7741734040564934,
-  3.9918736340875594,
-  3.9946178646682395,
-  2.5029127044542174,
-  3.9099854388588584,
-  1.8994261078428236,
-  3.9918958086876906,
-  3.9949162158254747,
-  2.781530851212881,
-  3.9252725210905894,
-  2.030064200027766,
-  3.992191895455189,
-  3.9933200401702105,
-  1.9043156613045786,
-  3.8775338278316145,
-  1.4411757909788692,
-  3.9904857593249634,
-  3.996210191023679,
-  0.9809305481875401,
-  3.8768191904815534,
-  3.815777285514524,
-  3.9720276534469487,
-  1.7778354912715197,
-  3.4440411213548963,
-  1.0004103093299492,
-  1.233864667042451,
-  3.8620820649639045,
-  4.008530087821582,
-  3.8548539413243468,
-  2.239141656243716,
-  3.9114369615863582,
-  3.982071138940252,
-  1.404728517820567,
-  3.7652018076883187,
-  1.3777267446855483,
-  3.985585734809212,
-  4.008411603409128,
-  3.59999448139268,
-  3.9619991714437806,
-  1.373994490320231,
-  3.8469036427544325,
-  1.018911273160331,
-  1.517936686926057,
-  3.991587361437851,
-  3.9966354303516916,
-  1.0358426043945121,
-  3.8033014465906314,
-  1.507045747918496,
-  3.9885153286114257,
-  3.9979274164274714,
-  3.3500769068548935,
-  3.967904507814274,
-  0.8791623853064221,
-  3.819213273103237,
-  1.3414400433318572,
-  3.9885634141921926,
-  3.9972249098378088,
-  2.854865978882893,
-  3.931278515350334,
-  1.3156924210316776,
-  3.845286296580647,
-  1.0272441344037808,
-  1.5958237191700775,
-  3.9916767990494724,
-  3.996724916000421,
-  1.004182063404978,
-  3.8046052316670984,
-  1.4807924309622067,
-  3.988479509369703,
-  3.997852239891224,
-  3.2822393982300926,
-  3.9680863342114745,
-  0.9257276944333,
-  3.8224473938466104,
-  1.2969148401848198,
-  3.9885321436849184,
-  3.9971566290759077,
-  2.751101767386617,
-  3.9319884174818744,
-  1.4458847068609841,
-  3.8521021178470667,
-  1.076694297089003,
-  1.8274847027859458,
-  3.5273680868577646,
-  3.9957165775157657,
-  2.3834750592521012,
-  3.894864104521053,
-  1.526475662373685,
-  3.991141981537578,
-  3.995695913397103,
-  3.2197082420159484,
-  2.469240386267385,
-  3.8777525342873473,
-  1.332605079133951,
-  3.9904074918058616,
-  3.9955480821880465,
-  1.275956438480505,
-  3.90019472974879,
-  3.9584485801272535,
-  1.769189278432173,
-  3.9118402322489514,
-  3.976780276148312,
-  1.015089272647581,
-  3.827944481454195,
-  1.2099156053314,
-  3.9884249807361325,
-  3.997045835740633,
-  2.465569416527379,
-  3.92888735909936,
-  1.7692504779471738,
-  3.8681189757926653,
-  1.2696840233219016,
-  3.9898435948923354,
-  3.996329706737128,
-  1.330271593231874,
-  3.9000885236837752,
-  3.823514901240961,
-  3.9705197328019812,
-  1.893116948585157,
-  3.8933969747503885,
-  3.9730840295850363,
-  0.920519083001335,
-  3.812964837343408,
-  1.40945332231399,
-  3.9884915927405133,
-  3.9974771517480883,
-  3.0682913937390186,
-  3.9434934008270144,
-  1.1159871622589774,
-  3.834299395916619,
-  1.1476385794604886,
-  3.398654710113688,
-  3.995364791050899,
-  3.9757091998645615,
-  1.7989744253707987,
-  2.546645247420178,
-  3.950341970251335,
-  2.2082450377747396,
-  3.8898594916157023,
-  1.56492550145921,
-  3.9910102015570734,
-  3.995712219892265,
-  1.5085492452131204,
-  3.619083880440006,
-  3.925239457738271,
-  1.6449188462011755,
-  3.9914270400878324,
-  3.9891232952900797,
-  1.7440931897336187,
-  3.8688632753842,
-  1.3536286129408182,
-  3.9900472903255677,
-  3.9964333739788556,
-  1.3437080416088658,
-  3.8952286761955874,
-  3.8185090143512133,
-  3.9701898208583613,
-  1.8966784872918294,
-  3.8930473506893417,
-  3.973058538740828,
-  0.9218405706833503,
-  3.812890116448154,
-  1.4106981776101322,
-  3.9884921640339517,
-  3.997481831747266,
-  3.0720871634944364,
-  3.943834926818871,
-  1.1127398055048776,
-  3.834111005162238,
-  1.149862149237063,
-  3.506638061979679,
-  3.995581605863851,
-  3.9713642773245312,
-  1.8068130277656742,
-  2.5454645717937954,
-  3.954297176481041,
-  2.1982851491877935,
-  3.88959063356654,
-  1.5618509262722997,
-  3.990999316928949,
-  3.995730239361339,
-  1.4396058533987317,
-  3.6888650806927643,
-  3.9103447114250884,
-  1.6948439822434964,
-  3.9887973943268893,
-  4.006869134671467,
-  1.5610800438707482,
-  3.9242030357621065,
-  1.1077702903876707,
-  2.1626499493865694,
-  1.8100844919776424,
-  4.095817162332838,
-  4.093075018254439,
-  2.8076582775806185,
-  1.7852978331075209,
-  3.951862916899291,
-  4.085023007733026,
-  2.0316088297216583,
-  3.494077736641555,
-  4.016746913234235,
-  1.9598778537369055,
-  4.120412104837592,
-  0.9982466062368233,
-  1.32942130773708,
-  4.271936158484106,
-  4.270234636549465,
-  2.3717048813380535,
-  4.220228508821508,
-  1.1351817620126923,
-  2.4727229395418684,
-  3.8349523987617795,
-  4.298050349079071,
-  1.1637111594559788,
-  3.068860489009683,
-  1.2563183709387016,
-  4.26259644520494,
-  2.4552025299688913,
-  2.8357334916821233,
-  4.463908749836331,
-  4.476457384327241,
-  4.367246759031258,
-  4.120132462151148,
-  4.535928739079418,
-  1.4285537647053081,
-  4.5311073089879095,
-  4.5860953750373925,
-  3.7686219765110383,
-  1.806192279450825,
-  4.635637131101877,
-  4.651881076362021,
-  4.128567856512493,
-  4.709940202377936,
-  1.3429985927888304,
-  4.738924320321632,
-  4.766103577883734,
-  4.068134764845585,
-  1.6630028329699764,
-  4.810603571771136,
-  4.839045989758045,
-  4.6511041453801685,
-  4.903591391363016
+  4.291785786934235,
+  2.5493394426690665,
+  4.649333366539241,
+  4.777299980364394,
+  8.263074832263147,
+  6.022652426014598,
+  7.103562690745698,
+  2.9860043326720023,
+  3.1485485919677325,
+  9.656675377580203,
+  2.471022719930006,
+  1.728481288617201,
+  4.798260469340244,
+  4.372220946430559,
+  4.951736429490156,
+  4.186192430913639,
+  6.003606871501918,
+  9.198553603848012,
+  3.8329465774160196,
+  5.1971545478815,
+  4.017633997003056,
+  3.8387110251469325,
+  7.011065120430968,
+  8.099583012518945,
+  3.4825127921405588,
+  6.075859713750476,
+  3.3498527409455976,
+  7.033870777091717,
+  7.088806757472805,
+  6.788778041026924,
+  3.9826258287114813,
+  1.41189329944231,
+  7.582534528247936,
+  8.24223100025185,
+  3.456838315366169,
+  6.540911509799713,
+  7.630741656213081,
+  6.410066625995544,
+  7.042016431025377,
+  5.043827424150651,
+  6.776322468742993,
+  5.813395128948633,
+  6.522704999228291,
+  5.311916664883047,
+  6.252982067709914,
+  5.645192053448656,
+  6.151476204269769,
+  5.636792490733632,
+  6.045775066051428,
+  5.729669141838066,
+  5.4681960548102335,
+  3.679739461220637,
+  1.4926641183863703,
+  6.108755943979644,
+  2.9710396534515984,
+  3.8961601460967694,
+  6.166698627404675,
+  3.571429635396199,
+  5.639248922823312,
+  2.5211697846460823,
+  5.627778102193299,
+  5.936296821643287,
+  3.1984478640210394,
+  4.63382817431377,
+  5.718629489318545,
+  1.7645135842927406,
+  4.993523083752339,
+  5.638931868630098,
+  1.166811841339567,
+  5.492166741037648,
+  5.527992621821356,
+  4.672054400014382,
+  5.352440855316342,
+  3.5315127381813745,
+  5.2030822514283015,
+  4.6341398353346905,
+  4.314232991610303,
+  3.195726290962962,
+  4.814815380061339,
+  5.067893172800052,
+  4.224422199826447,
+  5.054899006676195,
+  4.2017402125092325,
+  1.8266849138718553,
+  4.66249351325926,
+  4.9594377010143,
+  1.0778592528137279,
+  4.835071053186717,
+  4.792341177761936,
+  4.823994334408547,
+  4.136386328367194,
+  3.0632208795602267,
+  4.225516033244637,
+  1.3290776270901468,
+  3.5420458272918736,
+  4.694887918807524,
+  4.648139021310199,
+  2.641487018579769,
+  4.352480193641625,
+  4.602144985060724,
+  4.300174586077983,
+  3.880823330800732,
+  4.262282685577107,
+  4.495433656648109,
+  4.382310515398234,
+  0.7361744961978359,
+  1.1929966801519767,
+  4.360388180668836,
+  4.337547792543549,
+  1.4965030196040747,
+  2.170833351900676,
+  4.313040080406634,
+  4.351120588525254,
+  2.9802170560359738,
+  1.2299009019053493,
+  2.4025521579540476,
+  3.4714539945888534,
+  4.244450869086603,
+  2.6458633186295306,
+  3.668562732274333,
+  2.306073400799727,
+  3.9599747124882803,
+  3.907685125479021,
+  3.850211578496038,
+  3.2597335926492996,
+  2.3055000636991285,
+  4.042366858243571,
+  4.136811357684389,
+  3.5207245860546736,
+  4.0895473062110215,
+  4.101521924154434,
+  3.3316684256201716,
+  4.068789646063235,
+  4.056320714309694,
+  0.8243720631081175,
+  1.0278755183201846,
+  3.9826662909733015,
+  2.074586561294905,
+  2.5181751124015714,
+  1.8480721465268097,
+  1.917047274408645,
+  3.6745089923256744,
+  3.981350096836179,
+  2.6815419200030983,
+  3.880148263341167,
+  3.301779581973805,
+  3.813670565584148,
+  4.014765175973987,
+  3.929437710219519,
+  3.7292324205709746,
+  3.0301020365266496,
+  3.6599771494418136,
+  4.0047367635542335,
+  3.82175500593891,
+  3.030902115366527,
+  1.9537102583848691,
+  3.9993652541637568,
+  4.012710183168377,
+  3.483236048084884,
+  3.9858532896369385,
+  3.8638461842946428,
+  2.954971720655035,
+  3.8783779814402295,
+  3.989905573165051,
+  0.7971674036796167,
+  1.2656132719169777,
+  3.908210460357776,
+  2.179347350181048,
+  1.9389623849312698,
+  1.5034053311125335,
+  3.6946185825673012,
+  1.9540028878752795,
+  1.4419395859773463,
+  3.8127514207427167,
+  2.5789332882300684,
+  3.897171226910706,
+  3.9882253671157732,
+  3.8137328143090943,
+  3.0704041532928086,
+  1.9319661638206806,
+  3.9520204947100246,
+  3.999394912791027,
+  3.506630237228712,
+  3.966983112983647,
+  3.9868483773916257,
+  3.4926585553475586,
+  3.9763872308388204,
+  3.92950990468569,
+  0.7944265717528081,
+  0.9843822713681397,
+  3.9076988543094737,
+  2.1452822989490246,
+  2.42969683487868,
+  1.7472323539296422,
+  2.305467500369283,
+  2.822670649384549,
+  3.875065964368165,
+  3.909605157333928,
+  1.1851108575820348,
+  1.8583905672516214,
+  3.9276713235512006,
+  3.995791210540337,
+  2.8752282280321504,
+  1.2695155557405169,
+  1.9676268452735926,
+  3.4860964867237905,
+  3.363958946573228,
+  2.3578419752050133,
+  3.977505892688451,
+  3.7935657399773954,
+  2.738727990826415,
+  3.873567102512131,
+  3.9778746747288514,
+  1.0746167975296024,
+  0.9617787869873271,
+  3.9193414994554345,
+  2.3231950105295547,
+  1.664119856363832,
+  1.314391164524806,
+  3.8904159186617338,
+  1.4258435279740949,
+  3.1836514383143037,
+  2.3816174277080857,
+  3.646573643910912,
+  2.4749365380839996,
+  3.702293025225046,
+  3.746531940488901,
+  3.7344962240370854,
+  2.8551642986303243,
+  2.0107311984830294,
+  3.9781050304720624,
+  3.9953585251374713,
+  3.3591531488615147,
+  1.0731718842695597,
+  3.9775169245234157,
+  3.817264852951458,
+  2.969795035348167,
+  3.9104513445497053,
+  3.9779487112334277,
+  0.9919396882646063,
+  0.973330827111395,
+  3.913740967750122,
+  1.6603406160032825,
+  3.1986629126442803,
+  1.9030214758306208,
+  1.4312824686926822,
+  2.5423407186782403,
+  3.889307813549566,
+  1.6204810084925048,
+  3.973562865734551,
+  1.9597484436380452,
+  0.9406314225420954,
+  3.9764338071861935,
+  1.8913259267753977,
+  3.9774426479450202,
+  2.2239508114239195,
+  3.9188955117958204,
+  1.9364017377376808,
+  1.384258497853126,
+  3.9421547964068493,
+  3.994609182153716,
+  2.8102083016884234,
+  1.380138778755657,
+  3.9795177945604028,
+  1.5609205846283605,
+  3.969754923633426,
+  1.5084413420360863,
+  1.6328109799595867,
+  1.4373962369067088,
+  3.8549973797073847,
+  3.9238586264408073,
+  3.949172443315735,
+  3.327833529853023,
+  3.1169838911042995,
+  1.9110901653066172,
+  3.927842106606971,
+  3.994973389058778,
+  3.579640509722078,
+  3.8041610306861675,
+  2.8332634278351154,
+  3.558582643705568,
+  3.9175591976632735,
+  3.7261853222804726,
+  2.8645148720630846,
+  2.0023146048431046,
+  3.9779913723873213,
+  3.995170600619988,
+  3.3638965536588943,
+  1.0995826457950555,
+  3.9760186625677134,
+  3.3765089743350116,
+  3.8131600022210854,
+  3.974513644129554,
+  3.9315681637168343,
+  1.2694142496032323,
+  3.899208988147091,
+  3.0700599122766445,
+  3.886586989099432,
+  3.977294518684764,
+  3.8929754346379863,
+  3.702157920258946,
+  2.971819094978007,
+  3.634226435902539,
+  3.979150352549972,
+  3.7987750687563135,
+  2.918236801180681,
+  1.9390530598690454,
+  3.978841961575495,
+  3.9951538408446288,
+  3.42833730374827,
+  1.7351048541184124,
+  3.1084313674556365,
+  1.6388904493518577,
+  3.9645015891259496,
+  3.30996411570236,
+  3.435548052814948,
+  0.8734401303230324,
+  2.2928592898660307,
+  3.9180638122182203,
+  2.9658390364078735,
+  2.815846260014809,
+  1.7773203828712676,
+  3.9694476684582263,
+  3.994917900119321,
+  3.3359758863144746,
+  0.8500481757947927,
+  1.9681633631645825,
+  3.9104446268252526,
+  2.5023731702026306,
+  0.9578880598808917,
+  3.864696199569056,
+  3.947625906375473,
+  1.765852842422814,
+  3.5638923557586755,
+  1.7096135263166437,
+  1.7828246289480012,
+  3.8408200020135093,
+  3.968771724036925,
+  1.661820204595887,
+  3.7416470312760706,
+  1.9306693910508375,
+  1.1408169475234469,
+  3.738603708791331,
+  2.2056476222525863,
+  3.9629134391729104,
+  3.8605785642471497,
+  3.759286233374448,
+  3.030107984093123,
+  1.9622335867125502,
+  3.981014166170426,
+  3.9952063430644866,
+  3.450113514730555,
+  3.974676533361645,
+  3.641067524796662,
+  2.901233528346237,
+  3.812837864673675,
+  3.978891409273827,
+  1.6857188554695115,
+  3.544901861028169,
+  1.841409700955923,
+  3.9177740389004425,
+  3.593409087949476,
+  3.6139435875471957,
+  3.6572313192878867,
+  2.5195846365968113,
+  3.593139323677315,
+  3.721782044624103,
+  3.6940601978910528,
+  3.0010015438110504,
+  2.002400758517106,
+  3.9804509441333935,
+  3.9951849083740383,
+  3.413685913666594,
+  2.079054514929256,
+  2.7664259947476824,
+  1.6318290025914663,
+  3.9551773096638927,
+  3.176898090034531,
+  3.2786575918073333,
+  0.8841356088052522,
+  1.0448667834975602,
+  3.9794703427780043,
+  3.284595785835859,
+  3.8805296229113093,
+  3.6403979106139484,
+  3.3800409939205625,
+  3.9096070323422305,
+  3.9777428100240018,
+  0.7850177457011122,
+  1.1993050250103727,
+  3.897616497395957,
+  2.0849301000337963,
+  2.2827050992391515,
+  1.4461920164218998,
+  3.3776791762309863,
+  2.38519797707077,
+  3.6759635461815083,
+  2.528681146879249,
+  3.6931026049490683,
+  3.7844453023317715,
+  3.7399678431437877,
+  2.8217393516577802,
+  2.01242421098232,
+  3.9772789613104162,
+  3.9951801388063477,
+  3.3451509998603135,
+  0.9964106656504753,
+  3.9520508724843824,
+  3.9826391258992917,
+  1.291542162530075,
+  3.9576024279757083,
+  3.904979183141742,
+  0.8552677887420145,
+  2.1946213918923245,
+  3.928164127515087,
+  3.9948614142265098,
+  3.7262826447558246,
+  1.2780715852283981,
+  3.9833375341348827,
+  3.9952737279732897,
+  2.9550694398185438,
+  3.10471917340222,
+  1.827549631600989,
+  3.9774502720729132,
+  3.9947767530289,
+  3.5566439262448,
+  3.9509713016568644,
+  3.250752526208771,
+  3.5715205404807353,
+  3.975870360724394,
+  3.779928413170293,
+  3.3172564191406972,
+  2.1699990176588004,
+  3.752767427551523,
+  3.987660367824082,
+  3.6359986860586955,
+  3.2776755774648385,
+  2.0166761962507973,
+  3.8305611648964284,
+  3.99509106443718,
+  3.560385244069678,
+  3.779747958294785,
+  2.7396368348104634,
+  3.5539592526291046,
+  3.7870334775134724,
+  3.7125552768956287,
+  2.923819791205132,
+  2.0070904544478587,
+  3.979140526518289,
+  3.995173647332513,
+  3.3849049655643557,
+  1.328552561206745,
+  3.6028353194729315,
+  1.7991078986090414,
+  3.9784763941489483,
+  3.7098288708154863,
+  3.6565463259212843,
+  3.6848604256738215,
+  2.619696698251858,
+  3.5793876319848237,
+  3.7585713143515345,
+  3.7093495916797794,
+  2.934024584250792,
+  2.004282405964624,
+  3.9792912701642127,
+  3.9951735528546766,
+  3.3891138667381755,
+  1.3866877273587852,
+  3.5178301103193643,
+  1.6920728023560059,
+  3.975710318183957,
+  3.6300399787976443,
+  3.614344679171934,
+  3.954802391178542,
+  3.4794547459006475,
+  3.6143925081755492,
+  3.974801994148529,
+  3.8223999368000428,
+  3.772413428089921,
+  3.1296037289367318,
+  3.638016801287463,
+  3.9777181365635768,
+  3.8114568533722037,
+  3.147329156806536,
+  1.9888029983301518,
+  3.874633226079236,
+  3.9951328686138483,
+  3.568377762959937,
+  3.8202381639639333,
+  2.8591431961380303,
+  3.5535114106222587,
+  3.938828884557624,
+  3.7256360135958833,
+  2.8613137088564,
+  2.0046019656055702,
+  3.977944201289067,
+  3.995169424698321,
+  3.3620172791210807,
+  1.0919994843824408,
+  3.9764026490906716,
+  3.487306434546377,
+  3.6134511640404865,
+  3.957251762024829,
+  3.950360094942638,
+  0.9667710590543492,
+  3.868773844460545,
+  3.916889420437002,
+  2.873188445958714,
+  3.646969875862365,
+  2.7112724847898484,
+  3.7064724536549165,
+  3.9803050785351517,
+  3.797972593356319,
+  2.668020058044347,
+  1.9718759969339945,
+  3.9820440620341677,
+  4.002825132542557,
+  3.3323633984979235,
+  0.7551250461803775,
+  1.199777832819844,
+  4.0182821342258155,
+  2.2614252347165613,
+  2.0701347444533047,
+  1.5076682786483178,
+  3.587519931502159,
+  2.7935735571146956,
+  3.084942861883283,
+  1.9963248755771037,
+  4.131597490287665,
+  4.116187699529274,
+  3.4792065632227795,
+  1.1566329925786663,
+  4.192528822566493,
+  3.474152680011833,
+  4.011979238615874,
+  4.227315948095538,
+  4.133259856671262,
+  1.3422189378349605,
+  4.19662968736248,
+  3.2025104513059417,
+  4.0822312262817935,
+  4.32457641900708,
+  4.167674869404384,
+  4.024476718864234,
+  3.006922434352818,
+  3.9397314787572912,
+  4.42406638282746,
+  4.132256535280911,
+  3.3965200765873216,
+  2.9657063464554105,
+  4.4114749502410895,
+  4.535837610138948,
+  3.7403922744390865,
+  1.5665598721041039,
+  3.8976940638459983,
+  2.5758336897098655,
+  4.621174845991724,
+  3.080566127252776,
+  4.081343127249359,
+  1.2739603625339317,
+  4.5744858924959635,
+  4.684712160622268,
+  2.720340499777451,
+  1.346202809755644,
+  4.581942789340099,
+  3.0468390079414074,
+  4.499012248594971,
+  4.446044537515594,
+  4.508401122942271,
+  4.4126179002616075,
+  3.399726883879231,
+  4.199683953127248,
+  4.917371684645697,
+  4.381964312035021,
+  4.878809212785562,
+  3.794131754282441,
+  4.1726321257228465,
+  5.036162964663401,
+  4.486061614889937,
+  2.2134315693268927,
+  3.964933636398494,
+  2.7298540296208484,
+  5.175190329810966,
+  2.054336237883684,
+  4.733761067281995,
+  1.0643163875616435,
+  5.230225676353788,
+  5.242337271100559,
+  4.833260732808925,
+  2.333905743384614,
+  5.064781970735033,
+  5.330038140431681,
+  5.435039070604335,
+  4.6142222586018695,
+  5.490434255414057,
+  4.81889045820098,
+  1.758558395428403
  ],
- "blessed_from": "/home/claude/w/bin/W2",
- "date": "2026-12-26",
- "note": ""
+ "blessed_from": "/home/claude/n/bin/d6",
+ "date": "2026-12-27",
+ "note": "SFLOW SI Fast Flow 0001: A 231 -1, A 232 0.005"
 }

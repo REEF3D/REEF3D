@@ -132,6 +132,11 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         return false;
         }
     }
+    if(top!=nullptr && (order2 || ns!=top->n))
+    {
+    why = order2 ? "second-order fluxes (A 796 2) with mesh refinement" : "cells of the refined grid without kept source terms";
+    return false;
+    }
     if(c.width<=0 || ns==0)
     {
     why = "no kept source terms";
@@ -218,6 +223,13 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     const int ib = p->knox-1, jb = p->knoy-1;
         for(int q=0; q<4; ++q)
         {
+            // 0127: the cells of a refined grid
+            if(top!=nullptr)
+            {
+            diag[q] = top->diag[q];
+            start[q] = top->start[q];
+            continue;
+            }
         const bool idown = (q==1 || q==2), jdown = (q==2 || q==3);
         std::vector<std::vector<int>> d(size_t(ib+jb+1));
             for(int s=0; s<ns; ++s)
@@ -247,6 +259,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     for(int l=0; l<nsg; ++l)
     dsw.we[l] = g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0));
 
+    dv.sweep_rows(top!=nullptr ? top->nx : 0);
     if(!dv.sweep_init(ns,c.width,tab,nup,diag,start,err))
     {
     why = "the device: "+err;
@@ -333,6 +346,26 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     if(e->wet(ci,cj)!=1)
     continue;
 
+        // 0127: the cells of a refined grid
+        if(top!=nullptr)
+        {
+        const int *tn = top->nb.data() + 12*size_t(s);
+            for(int f=0; f<4; ++f)
+            {
+            int cd = tn[f];
+                if(cd<=-10)
+                {
+                const std::pair<int,int> &x = top->side[size_t(-10-cd)];
+                cd = side[x.first]==2 ? -2 : (side[x.first]!=1 ? -1 : (Nbs[x.first]!=nullptr ? bcode(x.first,x.second)
+                                                                                          : (!Nb.empty() ? bcode(-1,0) : -1)));
+                }
+            nb[4*s+f] = cd;
+            }
+        for(int f=0; f<8; ++f)
+        nb[4*size_t(ns) + 8*size_t(s) + f] = tn[4+f];
+        continue;
+        }
+
     nb[4*s] = code(ci-1,cj);
     nb[4*s+1] = code(ci+1,cj);
     nb[4*s+2] = code(ci,cj-1);
@@ -389,8 +422,8 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     int i = ci, j = cj;
     dd[4*s] = float(e->ddx(ci,cj));
     dd[4*s+1] = float(e->ddy(ci,cj));
-    dd[4*s+2] = float(1.0/p->DXN[IP]);
-    dd[4*s+3] = float(1.0/p->DYN[JP]);
+    dd[4*s+2] = top!=nullptr ? top->rdx[size_t(s)] : float(1.0/p->DXN[IP]);
+    dd[4*s+3] = top!=nullptr ? top->rdy[size_t(s)] : float(1.0/p->DYN[JP]);
 
     // 0099: as seastate_implicit::cell
     const double U = e->U(ci,cj), V = e->V(ci,cj);
@@ -408,6 +441,19 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     }
     }
     });
+
+    // 0127: the rows of c_g and the currents of the neighbours across a refinement boundary
+    if(top!=nullptr)
+    {
+    std::copy(top->xcg.begin(),top->xcg.end(),cg + size_t(ns)*nsg);
+        for(int k=0; k<top->nx; ++k)
+        {
+        cu[8*size_t(ns+k)] = top->xuv[2*size_t(k)];
+        cu[8*size_t(ns+k)+1] = top->xuv[2*size_t(k)+1];
+        if(cu[8*size_t(ns+k)]!=0.0f || cu[8*size_t(ns+k)+1]!=0.0f)
+        ncur.fetch_add(1,std::memory_order_relaxed);
+        }
+    }
 
     dsw.cur = ncur.load()>0;
     dsw.fs = nfs.load()>0;
@@ -480,8 +526,8 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     // device)
     {
     const seastate_source_param &sk = src->param();
-    // 0104: with A 769 2 as well (k_mpcell); the DIA of A 769 0, 1 takes the spectra from the pool
-    dsw.keep = dsw.on && device_terms() && (sk.dia_mp ? dv.mp_cells() : !sk.dia);
+    // 0104, 0126: with the DIA where the device evaluates it per cell (k_mpcell, k_dcell)
+    dsw.keep = dsw.on && device_terms() && (!sk.dia || dv.mp_cells());
     dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
     // 0107: no kept terms where the terms are local (no DIA, no triads, no ST4): the sweeps of the device evaluate P
     // and D of their rows. Every cell is then solved by the device: with the maximum energy (A 737 1) not with the
@@ -496,16 +542,48 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     dsw.key = key;
     dsw.n0load = true;
     dsw.gen = -1;
-        if(p->mpirank==0 && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
+        if(p->mpirank==0 && (top==nullptr || dsw.on) && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
         {
         if(dsw.on)
-        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<" (cell diagonals"<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
+        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<(top!=nullptr ? " (the cells of the refined grid as one list" : " (cell diagonals")<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
         else
         cout<<"SEASTATE solver (N 60): the sweeps on the CPU: "<<why<<endl;
         }
     dsw.why = dsw.on ? std::string() : why;
     dsw.init = true;
     }
+}
+
+// 0127: at the start of a time step: whether the device takes all sweeps of the refined grid
+bool seastate_implicit::topology_ready(lexer *p, fdm_seastate *e, const seastate_store *N0, const vector<float> &Nb,
+                                       const int side[4], bool fshift, std::string &why)
+{
+    suse = source_kept();
+    if(!suse)
+    {
+    why = "no wind input or DIA with the source terms once per iteration (A 767 1)";
+    return false;
+    }
+    scache_alloc(p,e);
+    if(!device_on() || !scache->all)
+    {
+    why = "the device does not cover the source terms";
+    return false;
+    }
+    const seastate_source_param &sp = src->param();
+    if(sp.emax && sp.breaking && sp.breaking_model==1 && sp.komen && sp.limiter>0.0 && sp.limiter_type==1)
+    {
+    why = "the limiter of A 769 1 together with the maximum energy (A 737 1)";
+    return false;
+    }
+    device_sweep_prepare(p,e,N0,Nb,side,fshift);
+        if(dsw.on && sp.dia && !sdev->mp_cells())
+        {
+        why = "the DIA of a cell does not fit into the threadgroup memory";
+        return false;
+        }
+    why = dsw.why;
+    return dsw.on;
 }
 
 // the sweep of quadrant q on the device; false: the CPU sweeps (the case or this iteration is not covered)
@@ -654,21 +732,23 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     R.limdt = float(sp.limiter_dt);
     R.so = order2 ? 1 : 0;
     R.cur = dsw.cur ? 1 : 0;
+    R.comp = top!=nullptr ? 1 : 0;
     R.fs = dsw.fs ? 1 : 0;
     R.tail = (sp.st4 && sp.st4p.tail && sp.wind) ? 1 : 0;      // 0101: the diagnostic tail of ST4 (sdw_tail)
     return R;
     };
     const seastate_sweep_par P = makeP(q);
 
-    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA or
-    // (0104) that of A 769 2, not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
-    bool gcap = dsw.cap && device_terms() && (sp.dia_mp ? dv.mp_cells() : !sp.dia) && P.lim!=2;
+    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, the
+    // DIA per cell (0104, 0126), not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
+    bool gcap = dsw.cap && device_terms() && (!sp.dia || dv.mp_cells()) && P.lim!=2;
     for(int s : dsw.kq)
     if(dsw.fidx[size_t(s)]<0)
     gcap = false;
 
-    // 0107: without kept terms the CPU cannot solve a cell of the sweep (its solve takes and keeps them)
-    if(dsw.jit && !gcap && !dsw.kq.empty())
+    // 0107: without kept terms the CPU cannot solve a cell of the sweep (its solve takes and keeps them); 0127: nor a cell
+    // of a refined grid
+    if((dsw.jit || top!=nullptr) && !gcap && !dsw.kq.empty())
     {
     cout<<endl<<"SEASTATE device (N 60): "<<dsw.kq.size()<<" cells to solve without source terms of the fill of this iteration"<<endl<<endl;
     MPI_Abort(reef3d_comm(),1);

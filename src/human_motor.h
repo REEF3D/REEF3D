@@ -121,6 +121,10 @@ public:
     double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
     double Sk = 0.6, Sr = 0.5;                      // the pelvis sinks towards the landing: by this part, from this part of the step on
+    // kerbs, steps and stairs: v the speed there [m/s]; down: the foot goes level over the edge and down behind it from t0 on over dt
+    // (parts of the step), clear [m] above the ground until the heel is past the edge by past [m]; no foot half over an edge: the sole
+    // counts as longer by sole [m]; behind the edge by over [m] or, when less than this part of the sole would be over it, in front
+    struct edges {double v = 0.98, t0 = 0.843, dt = 0.2, over = 0.15, part = 0.5, sole = -0.014, past = 0.044, clear = 0.098;} Eg;
     double Scf = 0.25, Trp = 0.05;                  // a foot that touches the ground farther from its place than this [m] goes on, so much higher [m]
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
     double Stu = 2.2, Std = 2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
@@ -152,13 +156,26 @@ public:
     // still inclined after [s]: the knees drawn up to the hip and knee angles, until so upright (over a band); then from the
     // squat onto the feet when so upright in water lower than [heights]
         tuck = 0.43, tup = 0.95, tband = 0.164, thip = 1.86, tknee = 0.94, squat = 0.70, deep = 0.595;} aft;
-    // running: from the wanted speed vrun on (for a leg of 0.93 m), at most vmax, back to a walk below vwalk (found by CMA-ES for the speed, the
-    // cadence, the landing and few falls on runs with turns, slopes and pushes); ts, tf the time on the
-    // ground (at 3 m/s, ~ speed^-tx) and in the air; kv: the foot farther ahead per speed too much [s]; z0 height at the landing
-    // (legs), kz: its control; c0, c1 the way of the centre of pressure (half soles); wide: the feet beside the middle [m]
-    struct runner {double vrun = 1.8, vwalk = 1.354, vmax = 2.6, ts = 0.2734, tf = 0.09767, tx = 0.1056, kv = 0.09745, z0 = 0.9759, kz = 3.412,
-            dz = 5.288, fmax = 3.2, kt = 1656, dt = 175.9, tmax = 165.7, sw = 0, c0 = 0.1446, c1 = 0.8276, wide = 0.07218,
-            clear = 0.1704, fold = 0.6382, lean = 0.1563, arm = 0.6, rate = 1.231, alat = 1.751, acc = 0.8004, dec = 1.023, ki = 0.123, xi = 0.1899, xa = 0.1636, xb = 0.1569;} R;
+    // running: from the wanted speed vrun on (for a leg of 0.93 m) and out of a walk of von, in no more water than wet [heights], at most vmax, back to a walk below vwalk
+    //  vwalk, vb, vs: back to a walk below this speed, braked to the second one, to a stop below the third; vj: below it the push needs nothing extra
+    //  q0, t0: where in the first push it starts from a walk, and how long that is against the others
+    //  ts, tf: the time on the ground at 3 m/s (~ speed^-tx, as at vt below it) and in the air (tg: longer with the speed, tfd: shorter down a slope); z0 height at the landing [legs], zd: higher down a slope, z1: lower
+    //  as the leg reaches farther ahead, kz: how much of its error a step takes back; kl: how fast it learns what its push lacks; lof, lot, los: less in the air, longer on the ground and slower after a landing too low; dz, pz: the way up and down held to the planned one; sk: the push earlier in the stance
+    //  kx, ky: the foot goes to where the next step is the wanted one, from the predicted way of the body, by this part of the error;
+    //  xa, xb: a step speeds up and slows down by at most this [m/s]; tsw: the least time for the free leg to come through [s];
+    //  back: the foot leaves the ground when it is so far behind [legs];
+    //  lag: the speed wanted is at most so far ahead of the one there is [m/s]
+    //  kc: the centre of pressure under the standing foot does what is left; c0, c1 its way [half soles] over the part cq of the stance, cx: at most so far off it; tz: the moment about the vertical [m];
+    //  ky0, kyl: against the turn of the body [Nm/rad] and its angular momentum [1/s]; ty: more of it from a push to the side ahead of the body and back behind it; wide: the feet beside the middle [m]
+    //  fold, foldv: how far the free leg folds against the measured runners, more with the speed; clear: least clearance [m]
+    //  kt, dt, tmax: the trunk upright, kd: damping of the standing leg, mw: against the moment of the water; lean [rad at 3 m/s], leans [per slope]; ks, as, qa: stiffness, inertia and most acceleration [rad/s2] of the free leg
+    //  ten: the ankle with its tendon, against the strength without movement
+    //  rate, alat, acc, dec: turning [rad/s], [m/s2], lead: not away from the way of the body by more than this [rad], ct: the steps to the side for it, bank: the trunk leans into it, speeding up and slowing down; su, sd, sc: slower uphill, downhill, across
+    //  ya, ar: turning of the shoulders and swing of the arms against the measured ones; yp, yk: the hips brought back by the trunk, stiffness [Nm/rad]
+    struct runner {double vrun = 1.8, von = 1.079, q0 = 0.4648, t0 = 1.375, wet = 0.1, vwalk = 1.354, vb = 1.0, vs = 0.9, vj = 1.2, vmax = 4.5, ts = 0.2431, tf = 0.08569, tfd = 0.0, tg = 0.0362, tx = 0.5552, vt = 2.1, z0 = 0.908, z1 = 0.3072, zd = 0.2, kz = 0.85, kl = 0.3681, lof = 0.5293, lot = 0.1968, los = 0.0182,
+            dz = 9.979, pz = 145.3, fmax = 3.4, sk = 0.2707, kx = 0.8444, ky = 0.45, kc = 0.5712, xa = 0.274, xb = 0.5783, tsw = 0.3586, back = 0.5665, lag = 1.02, c0 = -0.106, c1 = 0.7795, cq = 0.2576, cx = 0.1239, tz = 0.03458, ky0 = 101.1, kyl = 6.172, ty = 0.4109, wide = 0.04875, fold = 0.8697, foldv = 0.9711, clear = 0.03875,
+            kt = 2600.0, dt = 260.0, tmax = 171.7, mw = 0.8383, sw = 0.8, kd = 0.5904, lean = 0.1157, leans = 0.2, ks = 2637.0, kq = 0.05349, as = 1.051, qa = 400, rate = 2.768, alat = 1.9, lead = 0.2045, ct = 0.5239, bank = 0.234, acc = 1.746, dec = 1.4,
+            ki = 0.15, xi = 0.15, ten = 1.2, su = 2.6, sd = 1.334, sc = 0.6607, ya = 0.8823, ar = 1.35, yp = 1.002, yk = 420.0;} R;
     double phase() const {return sph_;}
     // the measured walk (human_gait), its control found by CMA-ES for the measured angles, cadence and time on the ground, a
     // steady body, and few falls on random walks with turns, slopes, pushes and stops:
@@ -208,8 +225,9 @@ private:
     void run(double h);
     void swing(double h, int side, const vec *x, const double *pitch, double yaw, const mat &Rg);
     mat ground(double x, double y) const;           // the turn from the level to the ground there
-    bool legik(int side, const vec &sole, const mat &Rf, double *q) const;
+    bool legik(int side, const vec &sole, const mat &Rf, double *q, const double *head = nullptr) const;
     void upper(double h);
+    double along(const vec2 &c, const vec2 &f, double l) const; // the slope of the ground along a way, over this length
     void feedforward(double h, const vec *F, const vec *p, const double *Tz, const bool *st);
     void start_step(int side);
     void fall(double h);
@@ -219,6 +237,8 @@ private:
     void stroke(double h);
     void lifted(double h);
     double steepness(const vec &normal) const;
+    double kerb(const vec2 &c, const vec2 &f) const;
+    vec2 foothold(const vec2 &p, const vec2 &f, double &side) const;
     double waterdepth() const;                      // at the hips
     void play(const script&, double t, bool cyclic, double h, double sr, double sl, const double *add = nullptr);
     void pose(int k, double q, double kp, double h, double rate);
@@ -234,12 +254,16 @@ private:
     double ts_ = 0.0, T_ = 0.56, Tst_ = 0.56;
     vec from_, to_;
     double tacc_[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+    double qa_[2][6] = {{0.0}};                      // the accelerations of the joints of a free leg (this step)
     vec2 tgf_ = vec2::Zero(), vcmd_ = vec2::Zero();  // the foot target, the velocity followed
     double head_ = 0.0;                             // the heading of the body now followed
     double zref_ = 0.0;
     bool fly_ = false;                              // running: in the air
     double trun_ = 0.0, vtd_ = 0.0, ztd_ = 0.0;     // since the start of the run; speed upwards and height at the landing
-    vec lift_[2] = {vec::Zero(),vec::Zero()}; double toff2_[2] = {0.0,0.0}, pit_[2] = {0.0,0.0};    // where, since when and how a foot left the ground
+    double miss_ = 0.0, vup_ = 0.0, low_ = 0.0, vlat_ = 0.0, px_ = 0.0; vec2 mwf_ = vec2::Zero();    // what the push of the last steps lacked upwards [m/s], the speed it was to give; how much too low the body came down [0 to 1], the foot ahead of the body at the landing [m]
+    double edge_ = 0.0;                             // the side of the edge this step lands on (1 behind it, -1 in front)
+    double phr_ = 0.0;                              // where in its cycle the right leg is (0: it lands)
+    vec lift_[2] = {vec::Zero(),vec::Zero()}; double toff2_[2] = {0.0,0.0}, pit_[2] = {0.0,0.0};    // where (against the hip), since when and how a foot left the ground
     int settle_ = 0;
     double ds_ = 0.02, pitch0_ = 0.0, yaw0_ = 0.0;     // the double support of the step; the foot behind: its pitch and yaw
     double off_ = 0.0;                              // how far the balance was off its course lately

@@ -1066,6 +1066,9 @@ void nhflow_momentum_SI::tracer_step(lexer *p, fdm_nhf *d, ghostcell *pgc, int p
         ptrc->substep(p,d,s,ns);
     }
 
+    if(phase==0 && p->A615>0.0)
+    ptrc->heat(p,d);
+
     for(int n=0; n<nt; ++n)
     {
     pgc->gcparaxV(p,nhflow_tracer_SI::field(d,n),14);

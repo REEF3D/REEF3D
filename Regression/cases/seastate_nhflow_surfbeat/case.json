@@ -1,5 +1,5 @@
 {
- "description": "REEF3D::SEASTATE surfbeat coupled with NHFLOW (A 10 5, A 750 1), radiation stress with roller, 2 sigma layers: wave groups on the GLOBEX profile, wave force uniform over the layers, long-wave ghost cells at the x- edge (open, lexer open_xm), 450 x 1 x 2 cells, 40 s.",
+ "description": "REEF3D::SEASTATE surfbeat coupled with NHFLOW (A 10 5, A 750 1), radiation stress with roller, 2 sigma layers: wave groups on the GLOBEX profile, the force of the roller near the surface, the rest uniform over the layers, long-wave ghost cells at the x- edge (open, lexer open_xm), 450 x 1 x 2 cells, 40 s.",
  "solver": "nhflow",
  "np": 1,
  "steps": 2000,

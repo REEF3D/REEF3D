@@ -141,6 +141,11 @@ struct extend_marks
 extend_marks extend_keep;
 }
 
+bool pic_dem_bodies(const lexer *p)
+{
+    return p->E10>0 && p->E11>=2 && (p->F81==1 || p->F81==2);
+}
+
 void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval)
 {
     // with a free surface (F 30): solids of the direct forcing (G 505 0; X 48 2, 3), the 6DOF bodies
@@ -149,7 +154,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     const int x48 = (p->X48<0) ? (p->X10>0 ? 3 : 2) : p->X48;
     
     const bool solids = (x48==2 || x48==3 || x48==4) && p->solidread>0 && p->G505==0;
-    const bool bodies = (x48==3 || x48==4) && p->X10>0;
+    const bool bodies = ((x48==3 || x48==4) && p->X10>0) || pic_dem_bodies(p);
     
     if(p->F30==0 || (!solids && !bodies))
     return;

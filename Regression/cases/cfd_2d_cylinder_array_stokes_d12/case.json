@@ -1,0 +1,14 @@
+{
+ "np": 1,
+ "steps": 50,
+ "description": "cfd_2d_cylinder_array_stokes with the cut cells D 1 2: closed faces 0, open faces with the wall at its place. Mean velocity 1.02 of the exact one, before 2.5.",
+ "tags": [
+  "quick",
+  "2d",
+  "solid",
+  "diffusion"
+ ],
+ "covers": [
+  "diff_forced::rows (D 22 2, D 1 2)"
+ ]
+}

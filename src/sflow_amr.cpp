@@ -1130,9 +1130,39 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
     // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
     // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
     const double ushore = 0.05*sqrt(9.81*hfilm);
+    // level 0: from the cells around the rank box with their corners (corner_halo0; h0: wet fluid cell, WL, U, V)
+    vector<double> h0;
+    const int ny0 = NY0+6;
+    if(l==0 && shore>0)
+    corner_halo0(3,4,7450,h0,[&](int ii, int jj, double *v)
+    {
+        const int c = lij(p0,ii,jj);
+        v[0] = (p0->flagslice4[c]>=0 && p0->wet[c]==1) ? 1.0 : 0.0;
+        v[1] = b0->WL(ii,jj);
+        v[2] = b0->U(ii,jj);
+        v[3] = b0->V(ii,jj);
+    });
     auto deep_near = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj)
     {
         bool deep = false, moving = (shore!=1);
+
+        if(q==p0)
+        {
+            auto h = [&](int a, int d) { return &h0[((size_t)(a+3)*ny0+d+3)*4]; };
+            for(int a=ii-2; a<=ii+2; ++a)
+            for(int d=jj-2*sy; d<=jj+2*sy; ++d)
+            if(h(a,d)[0]>0.5 && h(a,d)[1]>hfilm)
+            {
+                deep = true;
+                if(!moving && (fabs(h(a,d)[2])>ushore || fabs(h(a-1,d)[2])>ushore
+                            || (sy==1 && (fabs(h(a,d)[3])>ushore || fabs(h(a,d-1)[3])>ushore))))
+                moving = true;
+                if(moving)
+                return true;
+            }
+            return false;
+        }
+
         for(int a=ii-2; a<=ii+2; ++a)
         for(int d=jj-2*sy; d<=jj+2*sy; ++d)
         if(q->flagslice4[lij(q,a,d)]>=0 && q->wet[lij(q,a,d)]==1 && WL(a,d)>hfilm)
@@ -3236,7 +3266,8 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             c.rec[ipol][3][r] = Fy(EXT+r,jh);
         }
 
-        if(ipol==4)
+        // (G 7 1: the face depths of the bed, set once per step for all ranks, sub_dfx)
+        if(ipol==4 && sub!=1)
         {
             for(int r=0; r<c.ny; ++r)
             {
@@ -3316,11 +3347,13 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             cregR[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
-        // the same faces around the box of this grid (q.ring): the fine face depth, no register
+        // the same faces around the box of this grid (q.ring), level 0: on the rank of the covered cell: the fine face
+        // depth and no mass flux as above, no register
         if(ipol==4 && id<(int)xmatch.size())
         {
             for(auto &m : xmatch[id])
             {
+                dryface(m);
                 sflow_amr_patch &c = *SP(m.child);
                 const double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
                 if(m.dir==0)
@@ -3330,6 +3363,7 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
             for(auto &m : xrmatch[id])
             {
+                dryface(m);
                 if(m.dir==0)
                 b->dfx(m.fi,m.fj) = m.val[0];
                 else

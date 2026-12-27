@@ -163,11 +163,13 @@ void sediment_f::active_solid_nhflow(lexer *p)
     s->active(i,j)=0;
 }
 
-// S 134 1: no pick-up of suspended load where the bed is at the solid surface (the equilibrium concentration zero:
-// deposition only)
+// no pick-up of suspended load from a bed that is not erodible (the equilibrium concentration zero: deposition only):
+// S 134 1 where the bed is at the solid surface, and the zones of S 74. S 74 took the bed load only: with S 12 1 the
+// suspended load eroded the zone, a harbour of sand cells by metres.
+// All other cells of NHFLOW are active
 void sediment_f::no_pickup(lexer *p)
 {
-    if(p->S134!=1 || p->A580==1)
+    if(p->A10!=5)
     return;
     
     SEDSLICELOOP

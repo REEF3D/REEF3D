@@ -108,6 +108,7 @@ struct seastate_sweep_par
 {
     int q = 0, ma = 0, nq = 0, mlo = -1, mhi = -1, col0 = 0, refr = 0, lim = 0, hasnup = 0, act = 0, so = 0;
     int cur = 0, fs = 0;            // 0099: currents (sw_cu), the frequency shift (the frequencies of a cell in order)
+    int comp = 0;                   // 0127: the cells of a refined grid (sw_nb: the second cells of the faces, the rows of cg, cu)
     int tail = 0;                   // 0101: the diagnostic tail of ST4 after the solve of a cell (the first frequency per slot
                                     // from the last fill, sds_wind)
     float rdt = 0.0f, limiter = 0.0f, limdt = 0.0f;
@@ -179,7 +180,7 @@ public:
     float *wind() {return pus;}
     int *cslot() {return pcs;}
     float *n0() {return pn0;}
-    // 0104: the DIA of A 769 2 per cell (sdm_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
+    // 0104, 0126: the DIA per cell (A 769 2 sdm_*, A 769 0, 1 sdd_*), so that the fill reads the quadrant blocks and the sweeps evaluate the
     // cells they scale
     bool mp_cells() const {return mpdia;}
     // ... results: the kept terms (per slot of setup; allocated by the first fill that keeps them, 0107), per cell E_tot,
@@ -204,6 +205,9 @@ public:
     virtual bool sweep_init(int nslot, int width, const std::vector<float> &tab, const std::vector<float> &nup,
                             const std::vector<int> (&diag)[4], const std::vector<int> (&dstart)[4], std::string &err) = 0;
     bool has_sweep() const {return sset;}
+    // 0127: before sweep_init: sw_cg() and sw_cu() with n rows after those of the slots (the c_g and currents of the cells
+    // next to a refinement boundary as their own grid has them)
+    void sweep_rows(int n) {xrow = n;}
     virtual bool sweep_pools(float *Npool, size_t nN, const float *N0pool, size_t nN0, std::string &err) = 0;
     virtual float *sw_bnd(int nspec) = 0;
     int *sw_off() {return poff;}
@@ -313,7 +317,7 @@ protected:
     int *pcapS = nullptr;
     bool mpdia = false;
     bool sset = false, gather = false, qread = false;
-    int nslot = 0;
+    int nslot = 0, xrow = 0;
     bool mp = false;
     double bytes = 0.0;
 };

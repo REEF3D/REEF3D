@@ -36,6 +36,12 @@ Architect: Hans Bihs
 // database's diffraction force remains, and the hydrostatics there are switched off (no_hydrostatics; the buoyancy and
 // the restoring are in the integral here). Gravity is a separate load.
 //
+// `vertical`: the difference nonlinear - linear only in heave, roll and pitch. Its horizontal force and yaw moment have a mean that is
+// one part only of the second-order wave drift, the part of the surface that is wet now and then: the diffraction and radiation
+// force that turns with the pitching hull and the velocity squared are of the same size, and the database's loads do not have
+// them. On a 21 m yacht in waves of 76 m x 2 m it gave 2.2 kN of drag. The mean drag then comes from a load that has all of
+// it: hull_strips, or the drift of the database.
+//
 // Flexible hull (set_modes): generalized modes u_j (panel/coral_panel_modes.h) with the amplitudes of the model's generalized
 // coordinates (a modal structure). The surface is the deformed one, x + R (r + sum_j q_j u_j(r)), and the pressure's
 // generalized force on mode j is Q_j = -int p (u_j . n) dS over its wet part, u_j linear over each triangle: the
@@ -80,6 +86,7 @@ namespace coral
         bool linear_fk = false;       // subtract the linear Froude-Krylov force on the mean wetted surface
         bool displaced = false;       // that force where the body is now (its horizontal displacement), as hydro ... displaced_excitation:
                                       // for a boat that sails; without it a body that stays about its place
+        bool vertical = false;        // with linear_fk: the nonlinear part only in heave, roll and pitch (see above)
     };
 
     // the disturbance of the waterline's elevation per unit wave amplitude, D[frequency][side (0: y >= 0)][station],

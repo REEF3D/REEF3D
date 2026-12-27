@@ -26,6 +26,7 @@ Author: Thomas Becker
 #include"ghostcell.h"
 #include<cmath>
 #include<iomanip>
+#include<vector>
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -130,55 +131,32 @@ void nhflow_depandtime_avg_vel_lineprobe::start(lexer *p, fdm_nhf *d, ghostcell 
             start_time[n] = effective_t0;
         }
 
+        // the time integral on the rank that holds the point; the ranks are added up once, for the output
+        // (before: three global reductions per point and time step)
         for(q=0;q<point_count[n];++q)
+        if(iloc[n][q]>=0 && jloc[n][q]>=0)
         {
-            double uavg_local = -1.0e20;
-            double vavg_local = -1.0e20;
-            double valid_local = 0.0;
+            i = iloc[n][q];
+            j = jloc[n][q];
 
-            if(iloc[n][q]>=0 && jloc[n][q]>=0)
+            double usum = 0.0;
+            double vsum = 0.0;
+            double wsum = 0.0;
+
+            for(k=0;k<p->knoz;++k)
             {
-                valid_local = 1.0;
-                i = iloc[n][q];
-                j = jloc[n][q];
+                const double weight = p->DZN[KP];
+                const double zpos = p->ZSP[IJK];
 
-                double usum = 0.0;
-                double vsum = 0.0;
-                double wsum = 0.0;
-
-                for(k=0;k<p->knoz;++k)
-                {
-                    const double weight = p->DZN[KP];
-                    const double zpos = p->ZSP[IJK];
-
-                    const double uval = p->ccipol4V(d->U, d->WL, d->bed, xpt[n][q], ypt[n][q], zpos);
-                    const double vval = p->ccipol4V(d->V, d->WL, d->bed, xpt[n][q], ypt[n][q], zpos);
-
-                    usum += weight*uval;
-                    vsum += weight*vval;
-                    wsum += weight;
-                }
-
-                if(wsum>1.0e-12)
-                {
-                    uavg_local = usum/wsum;
-                    vavg_local = vsum/wsum;
-                }
-                else
-                {
-                    valid_local = 0.0;
-                }
+                usum += weight*p->ccipol4V(d->U, d->WL, d->bed, xpt[n][q], ypt[n][q], zpos);
+                vsum += weight*p->ccipol4V(d->V, d->WL, d->bed, xpt[n][q], ypt[n][q], zpos);
+                wsum += weight;
             }
 
-            const double valid_global = pgc->globalmax(valid_local);
-
-            if(valid_global>0.5)
+            if(wsum>1.0e-12)
             {
-                const double uavg = pgc->globalmax(uavg_local);
-                const double vavg = pgc->globalmax(vavg_local);
-
-                u_timeint[n][q] += uavg*effective_dt;
-                v_timeint[n][q] += vavg*effective_dt;
+                u_timeint[n][q] += usum/wsum*effective_dt;
+                v_timeint[n][q] += vsum/wsum*effective_dt;
             }
         }
 
@@ -188,6 +166,22 @@ void nhflow_depandtime_avg_vel_lineprobe::start(lexer *p, fdm_nhf *d, ghostcell 
             continue;
 
         if(time_accum[n]<=0.0)
+            continue;
+
+        // points on the edge of two ranks can be on both: the mean
+        std::vector<double> sum(3*size_t(point_count[n]),0.0);
+        for(q=0;q<point_count[n];++q)
+        if(iloc[n][q]>=0 && jloc[n][q]>=0)
+        {
+            sum[3*q]   = u_timeint[n][q];
+            sum[3*q+1] = v_timeint[n][q];
+            sum[3*q+2] = 1.0;
+        }
+        pgc->globalsum(sum.data(),3*point_count[n]);
+
+        printed[n] = 1;
+
+        if(p->mpirank!=0)
             continue;
 
         sprintf(name,"./REEF3D_NHFLOW_DEP_TIME_AVG_VEL_LINE/REEF3D-NHFLOW-DepTimeAvgVel-LineProbe-%i-%i.dat",n+1,p->count);
@@ -201,8 +195,9 @@ void nhflow_depandtime_avg_vel_lineprobe::start(lexer *p, fdm_nhf *d, ghostcell 
 
         for(q=0;q<point_count[n];++q)
         {
-            const double uavg = u_timeint[n][q]/time_accum[n];
-            const double vavg = v_timeint[n][q]/time_accum[n];
+            const double cnt = MAX(sum[3*q+2],1.0);
+            const double uavg = sum[3*q]/(cnt*time_accum[n]);
+            const double vavg = sum[3*q+1]/(cnt*time_accum[n]);
             const double nvel = normal_x[n]*uavg + normal_y[n]*vavg;
 
             pout[n]<<setprecision(12)
@@ -215,8 +210,6 @@ void nhflow_depandtime_avg_vel_lineprobe::start(lexer *p, fdm_nhf *d, ghostcell 
         }
 
         pout[n].close();
-
-        printed[n] = 1;
     }
 }
 

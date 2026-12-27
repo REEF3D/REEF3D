@@ -250,6 +250,8 @@ struct cfd_amr_patch : public r3patch
 };
 
 // a face between a patch cell and a cell of the coarser level
+class cfd_amr_carried_field;
+
 struct cfd_amr_cf
 {
     int pid;            // patch
@@ -443,6 +445,8 @@ private:
     void restrict_vel(int s);
     void restrict_scalars(int s);
     void restrict_press_hydro(int l);   // G 29
+    void restrict_press_walls(int l);   // the cells cut by a solid, without G 29
+    bool press_walls() const;
 
     // stage parts
     void fill_stage_in(int l, int s);
@@ -568,6 +572,14 @@ private:
     // grids: H(phi) of every grid at the start of the step, the correction at its end
     void lvc_begin(lexer*);
     void lvc_correct(lexer*, ghostcell*);
+    void lvc_level_begin(int l);        // F 69 with G 7 1, per step of level l: its patches together
+    void lvc_level(int l, int s);
+    vector<double> lvc_restl;           // [l] the water the last correction of level l left
+    unsigned long long lvc_ckid = 0;    // (in the checkpoints)
+    void lvc_cover(int l);              // the cells of level l covered by level l+1 (momentum_rk::lvc_cov)
+    void lvc_flux(int l, double dt, bool fine);    // the fluxes at the edges of the patches of level l+1 (coarse side) or l (fine)
+    void lvc_edge(int l);               // their difference into the balance of level l-1
+    vector<double> lvc_q;               // [l] fine less coarse, water into the cells of level l-1 next to the patches of level l
     vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
     double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)
     bool vol_ini = false;
@@ -579,6 +591,7 @@ private:
     double pr_above(int gc, const int *ci, double wfine, field &phi);
     double pr_between(lexer *pp, field &pf, int i, int j, int kt, double dist);   // pr_hydro: the weight between the top cell of a patch and the coarse cell above   // pr_hydro: the weight above a patch, coarse less fine
     void pr_hydro(int lsub=-1);         // lsub >= 0 (G 7 1, the projection of level lsub): the coarser grids at the time of the stage
+    void pr_carried(int id, int lsub, cfd_amr_carried_field &S);     // the share of the weight that the pressure carries
     double pr_xs(const cfd_amr_cf&, int k);
     double pr_ps(const cfd_amr_cf&);
     void pr_matrix(int s);

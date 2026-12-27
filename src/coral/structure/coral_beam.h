@@ -57,6 +57,8 @@ namespace coral
         // circular tube, outer diameter D, wall t; shear factor 0.5 of a thin tube
         static beam_section tube(double D, double t, double E, double G, double rho);
         static beam_section blend(const beam_section &a, const beam_section &b, double s);    // (1-s) a + s b
+        // the mass and the inertia (local axes) an element of length L puts on each of its ends
+        void lumped(double L, double &mh, Mat3 &J) const;
     };
 
     // viscous damping of a section in its local axes: force per strain rate [N s], moment per curvature rate [N m^2 s]
@@ -72,6 +74,8 @@ namespace coral
         int body = -1;               // -1: ground
         Vec3 p = Vec3::Zero();       // global position at creation
     };
+
+    class beam_modal_damping;        // the damping of a chain of beams mode by mode, coral_beam_modes.h
 
     class beam_element : public load
     {
@@ -92,6 +96,11 @@ namespace coral
         Eigen::Matrix<double,7,12> strain_matrix(const model&) const;
 
         void set_damping(const beam_damping&);
+        // element e of a chain damped mode by mode: its beta, and the forces of that damping in end_loads()
+        void set_modal_damping(double beta, const beam_modal_damping *md, int e) {beta_ = beta; modal_ = md; modal_e_ = e;}
+        bool modal_damped() const {return modal_ != nullptr;}
+        // velocities (global) and angular velocities (body frame) of the ends' bodies, those of B
+        Eigen::Matrix<double,12,1> rates(const model&) const;
 
         double length0() const {return L0_;}
         const beam_section &section() const {return s_;}
@@ -122,7 +131,6 @@ namespace coral
         // element forces on the 12 coordinates for the given end states (velocities v global, w body)
         Vec12 element_force(const Vec3 &xa, const Mat3 &Ra, const Vec3 &xb, const Mat3 &Rb, const Vec12 &qd) const;
         Eigen::Matrix<double,7,7> local_stiffness() const;
-        Vec12 rates(const model&) const;
 
         std::string name_;
         int ba_, bb_;
@@ -131,6 +139,8 @@ namespace coral
         double L0_;
         beam_section s_;
         double beta_;
+        const beam_modal_damping *modal_ = nullptr;
+        int modal_e_ = 0;
         bool viscous_ = false;
         Eigen::Matrix<double,7,7> Dl_ = Eigen::Matrix<double,7,7>::Zero();    // local viscous damping of the section
     };

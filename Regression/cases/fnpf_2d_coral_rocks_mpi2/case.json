@@ -1,0 +1,7 @@
+{
+ "base": "fnpf_2d_coral_rocks",
+ "np": 2,
+ "description": "fnpf_2d_coral_rocks on 2 ranks: every rank has all rocks, their water from the ranks that hold it, rank 0 writes them.",
+ "tags": ["2d", "fnpf", "6dof", "floating", "mooring", "coral", "mpi"],
+ "covers": ["CORAL rocks on several ranks"]
+}

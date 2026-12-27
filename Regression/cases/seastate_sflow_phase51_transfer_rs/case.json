@@ -1,0 +1,20 @@
+{
+ "base": "seastate_sflow_phase51_transfer_tide",
+ "ctrl_set": {
+  "A 751": "1",
+  "A 753": "2",
+  "A 700": "1",
+  "A 707": "4"
+ },
+ "description": "seastate_sflow_phase51_transfer_tide with the radiation stress (A 751 1), whose force has the wave pressure form with a transfer function, the current in the waves (A 753 2) and nonstationary waves (A 700 1).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_coupling::forces, wave pressure form of A 751 1",
+  "seastate_f::wake nonstationary in coupled runs"
+ ]
+}

@@ -30,6 +30,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"ghostcell.h"
 #include"6DOF_motionext.h"
 #include"6DOF_prof.h"
+#include"pic.h"
 
 void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, bool finalize)
 {
@@ -89,7 +90,13 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     // pose with the new momenta)
     if(p->N40==5)
     {
+    // (PIC with a time step that changes: the momenta over p->dt, the pose over the time step of the positions)
+    const double dtv = p->dt;
+    const double dtx = pic::dtposition>0.0 ? pic::dtposition : dtv;
+    
+    p->dt = dtx;
     motion_stage_begin(p,1.0);
+    p->dt = dtv;
     
     get_trans(p,pgc);    
     get_rot(p);
@@ -103,7 +110,10 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     rb.dh.setZero();
     }
     
-    rb.step_symplectic(p->dt);
+    if(p->X51>0.0)
+    bed_friction(p,rb.p,p->dt);
+    
+    rb.step_symplectic(p->dt,dtx);
     
     motion_stage_end(p);
     }
@@ -153,7 +163,7 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     get_trans(p,pgc);    
     get_rot(p);
     
-    rb.step_symplectic(p->dt);
+    rb.step_symplectic(p->dt,p->dt);
     
     motion_stage_end(p);
     return;
@@ -216,6 +226,24 @@ void sixdof_obj::rk2(lexer *p, ghostcell *pgc, int iter)
     motion_stage_end(p);
 }
 
+// X 51: a body that slides on its foundation (a caisson on a rubble mound; heave, roll and pitch fixed, X 11):
+// Coulomb friction with the coefficient X 51.  The normal force is the weight less the vertical loads of the
+// fluid (and of the moorings) of the stage, so that the uplift below the body takes part in it where the
+// foundation is porous (B 270 ff., pressure below the body); a body that is lifted has no friction.
+// Implicit over the stage: the body stays at rest as long as the friction can hold it.  With an added mass
+// on both sides of the equation of motion (X 197, X 14 11) the friction moves the added mass as well: a share
+// bed_share_ of it reaches the momentum of the body.
+void sixdof_obj::bed_friction(lexer *p, const Eigen::Vector3d &pb, double dtau)
+{
+    const Eigen::Vector3d dp0 = rb.dp;
+    
+    rb.friction_impulse(pb,dtau,p->X51*bed_normal_*bed_share_);
+    
+    // the acceleration of the lagged added mass
+    if(Mass_fb>0.0)
+    am_prev_.head<3>() += (rb.dp - dp0)/Mass_fb;
+}
+
 void sixdof_obj::rk3(lexer *p, ghostcell *pgc, int iter)
 {   
     // SSP-RK3 (Shu-Osher): the stages end at t+dt, t+dt/2, t+dt
@@ -223,6 +251,13 @@ void sixdof_obj::rk3(lexer *p, ghostcell *pgc, int iter)
     
     get_trans(p,pgc);    
     get_rot(p);
+    
+    if(p->X51>0.0)
+    {
+        const double b[3] = {1.0,0.25,2.0/3.0};
+        const Eigen::Vector3d pb = (iter==0) ? rb.p : Eigen::Vector3d((1.0-b[iter])*rb.pk + b[iter]*rb.p);
+        bed_friction(p,pb,b[iter]*p->dt);
+    }
     
     rb.stage_rk3(iter,p->dt);
     

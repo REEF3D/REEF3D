@@ -41,20 +41,21 @@ class bcmom : public surftens, public roughness
 public:
     bcmom(lexer*);
     virtual ~bcmom() = default;
-    void bcmom_start(fdm*,lexer*,ghostcell*,turbulence*,field&, int);
+    // the field of the component of gcval, then the three velocities of the stage
+    void bcmom_start(fdm*,lexer*,ghostcell*,turbulence*,field&,field&,field&,field&,int);
     // N 60: the faces of the wall law of component c with u+^2 times the size of the cell, in the order of
     // wall_laws; false: a surface tension, moving bodies, a sediment bed, or too many different walls
     bool wall_list(lexer*,fdm*,int c,cfd_wall_list&);
-    void bcmomPLIC_start(fdm*,lexer*,ghostcell*,turbulence*,VOF_PLIC*,field&,int);
+    void bcmomPLIC_start(fdm*,lexer*,ghostcell*,turbulence*,VOF_PLIC*,field&,field&,field&,field&,int);
 
 private:
-    void wall_laws(lexer*,fdm*,turbulence*,field&,int);
-    void wall_law_u(lexer*,fdm*,turbulence*,field&,int,int,int,int,int,double=0.0);
-	void wall_law_v(lexer*,fdm*,turbulence*,field&,int,int,int,int,int,double=0.0);
-	void wall_law_w(lexer*,fdm*,turbulence*,field&,int,int,int,int,int,double=0.0);
+    void wall_laws(lexer*,fdm*,turbulence*,field&,field&,field&,field&,int);
+    void wall_law_u(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
+    void wall_law_v(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
+    void wall_law_w(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
 
-    // velocity of a 6DOF body at a direct-forcing face (0 at solids and topography)
-    double body_vel(lexer*,fdm*,field&,int,int,int,int,int);
+    // |U| u at a face of the wall law, relative to the wall; df: a direct forcing face, perhaps of a moving body
+    double wall_vel(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
 
     // u+ of the wall law at half a cell z0 from the wall with the roughness ks: the logarithm is worked out
     // when z0 or ks is another than at the face before (the faces of a wall share them)

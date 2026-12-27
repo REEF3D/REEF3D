@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_soil_stress_s217",
+ "np": 1,
+ "steps": 30,
+ "ctrl_add": [
+  "S 219 10.0 11.0 -1.0 1.0 -1.0 1.0"
+ ],
+ "tags": [
+  "2d",
+  "cfd",
+  "soil"
+ ],
+ "architect": "Hans Bihs",
+ "description": "cfd_2d_soil_stress_s217 with a soil box outside the domain (S 219 10 - 11 m): no soil cells at any time; the run goes on without the soil (empty region, the probes outside the soil with a warning) (needs Soil Stress patch 0005)",
+ "covers": [
+  "soil_stress with an empty region"
+ ]
+}

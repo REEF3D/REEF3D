@@ -11,7 +11,8 @@
 // torque-free rotation about the intermediate axis (energy and angular momentum), buoyancy quadrature
 // with wet fractions (submerged volume, righting moment, floating box at rest), rolling of a cylinder and of
 // an ellipsoid on the floor and of a cylinder on a box, crossed cylinders, edge-edge contact of boxes,
-// cubes down to 0.05 mm (allowed penetration), STL files that are not closed.
+// cubes down to 0.05 mm (allowed penetration), STL files that are not closed, a box landing on an edge,
+// heaps with high restitution.
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
@@ -1432,6 +1433,102 @@ static void test_stl_closed()
     }
 }
 
+// a box that lands on one edge and turns down onto its face: the contact places (6 per patch) were taken by the
+// points of the edge on the floor, and the other edge, 0.02 to 0.2 mm above it, went up to 1.1 mm into the
+// floor in one step (dem_core::complete)
+static void test_landing_on_edge()
+{
+    std::cout<<"box 12 x 10 x 6 mm on one edge, the other edge comes down (dt = 6.7 ms)"<<std::endl;
+    double lowest = 0.0;
+    int most = 0;
+    for(double h : {0.02e-3,0.05e-3,0.09e-3,0.2e-3})
+    for(double w : {1.0,3.0,6.0})
+    {
+        dem_core c;
+        material(c,2650.0,0.5,0.0);
+        floor_plane(c);
+        const double pen = 1.0e-4;
+        dem_body &B = add(c,box(c,0.012,0.010,0.006),dem_vec(0.0,0.0,0.003-pen+0.5*(h+pen)));
+        B.q = dem_quat(Eigen::AngleAxisd(-(h+pen)/0.012,dem_vec::UnitY()));
+        B.w = dem_vec(0.0,w,0.0);
+        c.initialize();
+        for(int n=0; n<3; ++n)
+        {
+            c.step(6.7e-3,nullptr);
+            most = std::max(most,c.ncontacts);
+            for(const dem_vec &y : c.shapes[0].nodes)
+            lowest = std::min(lowest,(c.bodies[0].x + c.bodies[0].R*y)(2));
+        }
+    }
+    check(lowest>-1.2e-4,"lowest point "+str(lowest*1000.0,3)+" mm (-0.1 mm at the start), at most "+str(most)+" contacts");
+}
+
+// heaps of polyhedra with high restitution: rebounds that exclude each other must not throw a particle out
+// (dem_core::solve_checked). Without the check the heaps 2, 4, 14, 17 and 21 had such a step
+static void test_wedged_rebounds()
+{
+    std::cout<<"72 polyhedra dropped in a box, restitution 0.5 to 0.95: no particle is shot out"<<std::endl;
+    double worst = 0.0;
+    for(int seed : {4,17})
+    {
+        std::mt19937 g(seed);
+        std::uniform_real_distribution<double> U(0.0,1.0);
+        dem_core c;
+        // tetrahedra of 12 and 6 mm, boxes
+        const double v[4][3] = {{0,0,0},{0.012,0,0},{0.003,0.011,0},{0.004,0.003,0.01}};
+        const int t[4][3] = {{0,2,1},{0,1,3},{1,2,3},{2,0,3}};
+        for(double f : {1.0,0.5})
+        {
+            std::ofstream o("dem_test_tet.stl");
+            o<<"solid s\n";
+            for(auto &q : t)
+            {
+                o<<"facet normal 0 0 0\nouter loop\n";
+                for(int i : q) o<<"vertex "<<f*v[i][0]<<" "<<f*v[i][1]<<" "<<f*v[i][2]<<"\n";
+                o<<"endloop\nendfacet\n";
+            }
+            o<<"endsolid s\n";
+            o.close();
+            dem_shape S;
+            S.build_mesh("dem_test_tet.stl",1.0,20);
+            add_shape(c,S);
+        }
+        std::remove("dem_test_tet.stl");
+        box(c,0.012,0.010,0.008);
+        box(c,0.005,0.004,0.003);
+        double mu = 0.3+0.7*U(g);
+        double e = 0.5+0.45*U(g);
+        material(c,2650.0,mu,e);
+        for(int d=0; d<3; ++d)
+        for(int s=0; s<2; ++s)
+        {
+            dem_plane p;
+            p.n = dem_vec::Zero();
+            p.n(d) = s ? -1.0 : 1.0;
+            p.d = s ? -(d==2 ? 0.3 : 0.05) : 0.0;
+            c.planes.push_back(p);
+        }
+        for(int k=0; k<8; ++k)
+        for(int j=0; j<3; ++j)
+        for(int i=0; i<3; ++i)
+        {
+            dem_body &B = add(c,int(4*U(g))%4,dem_vec(0.009+0.016*i,0.009+0.016*j,0.01+0.016*k));
+            double q[4];
+            for(double &x : q) x = U(g)-0.5;
+            B.q = dem_quat(q[0],q[1],q[2],q[3]).normalized();
+            for(int d=0; d<3; ++d) B.v(d) = U(g)-0.5;
+        }
+        c.initialize();
+        for(int n=0; n<350; ++n)
+        {
+            double v0 = c.max_velocity();
+            c.step(1.0e-3,nullptr);
+            worst = std::max(worst,c.max_velocity()/(v0+0.02));
+        }
+    }
+    check(worst<3.0,"largest velocity after a step at most "+str(worst,3)+" times that before it (3)");
+}
+
 int main()
 {
     test_bounce();
@@ -1461,6 +1558,8 @@ int main()
     test_sliding_on_faces();
     test_small_grains();
     test_stl_closed();
+    test_landing_on_edge();
+    test_wedged_rebounds();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

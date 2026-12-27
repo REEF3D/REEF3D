@@ -719,6 +719,16 @@ void driver::logic_cfd()
     if(p->X49<0)
     p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X20<=1) ? 1 : 0;
 
+    // X 51 (friction of a body on its foundation): the normal force is the weight less the vertical loads, which is
+    // the force on the foundation only for a body that cannot heave; the steps N 40 3 and N 40 5
+    if(p->X51>0.0 && !(p->X10>0 && p->X11_w==0 && (p->N40==3 || p->N40==5)))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! X 51 (friction of a body on its foundation) needs a body with fixed heave (X 11) and N 40 3 or N 40 5: no friction"<<endl;
+        
+        p->X51 = 0.0;
+    }
+
     if(p->X46<0)
     p->X46 = (p->X49>0) ? 1 : 0;
 
@@ -766,13 +776,15 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81!=0 && p->F81!=1 && p->F81!=2 && p->F81!=10,"F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
     removed_option(p,pgc,p->F81>0 && (p->F30<=0 || p->F80>0),"F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
 
+    removed_option(p,pgc,picfsf && p->X10>0 && p->E10>0 && p->E11>=2,"F 81 1/2: 6DOF bodies (X 10) together with resolved DEM bodies (E 11 2, 3) not with the free surface from the particles yet.");
+
     // with the mesh refinement (pic_f_amr.h)
     if(p->F81>0 && p->G1>0)
     if(const char *w = pic_f_amr::why(p))
     removed_option(p,pgc,true,(std::string("F 81: PIC with the mesh refinement (G 1) needs ")+w+".").c_str());
 
     removed_option(p,pgc,p->F81>0 && p->F83<1,"F 83: PIC needs at least 1 particle per cell and direction.");
-    removed_option(p,pgc,picfsf && p->B90>0 && ((p->B98!=0 && p->B98!=2) || (p->B99!=0 && p->B99!=1 && p->B99!=2)),"F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
+    removed_option(p,pgc,picfsf && p->B90>0 && (p->B98<0 || p->B98>4 || p->B98==1 || p->B99<0 || p->B99>5),"F 81 1/2: the waves with the free surface from the particles come from the relaxation zones (B 98 2, B 99 1 or 2) or from the boundary (B 98 3 or 4, active absorption B 99 3, 4 or 5).");
     removed_option(p,pgc,p->F81==1 && p->F75!=0 && p->F75!=1,"F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
     removed_option(p,pgc,picfsf && p->F76!=0 && p->F76!=1,"F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
     removed_option(p,pgc,picfsf && (p->F77<0 || p->F77>2),"F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");
@@ -780,11 +792,18 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
-// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
+// F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local). By itself with the single
+// phase in a closed domain, where the water has to stay the same (a violent dam break lost 15 to 31 % of it). With
+// open boundaries the inflow and the outflow set the volume: there on request (a weir on cells of 0.2 m and less: no
+// change; on 0.4 m the hydraulic jump was swept out more often with it, validation CFD AMR speed/41)
+    if(p->F69<0)
+    {
+    const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0;
+    p->F69 = (closed && p->F41==1 && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0)) ? 1 : 0;
+    }
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G7!=0,"F 69 1: the local volume correction with the mesh refinement works with all levels in one step (G 7 0), not with subcycling (G 7 1) yet.");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
+    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0 && p->G7==0,"F 69 1: the local volume correction with the mesh refinement and one time step for all levels (G 7 0) works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
 // F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them
@@ -839,7 +858,7 @@ void driver::logic_cfd()
         }
 
         if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<")"<<endl;
+        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<", F 69 "<<p->F69<<")"<<endl;
         if(p->mpirank==0 && p->F41==2)
         cout<<"F 41 2: "<<(p->F81==1 ? "PIC single phase (F 81 1)" : "single-phase level set")<<", the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
     }

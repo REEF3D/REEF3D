@@ -1,0 +1,21 @@
+{
+ "description": "Free outfall (F 50 2, F 62 at the bed of the last cell) of the explicit step (RK3 HLL): 5 m2/s from a REEF3D::HYDRO point source into a flat channel of 100 m, out over the brink (patch HYDRO 0030: critical flow for the specific energy of the cell into the dry ghost cells, sflow_HLL boundary). 1.569 m at x 50, the backwater curve from critical depth gives 1.569 m; before, the level emptied the last cell every stage and the budget lost the outflow (-2.8e3 m3 in 600 s). 5000 steps (about 540 s): steady.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 5000,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_HLL::boundary brink_flux (explicit free outfall)",
+  "ioflow_f::waterlevel2D: the dry ghost cells at their bed (explicit)"
+ ],
+ "architect": "Hans Bihs"
+}

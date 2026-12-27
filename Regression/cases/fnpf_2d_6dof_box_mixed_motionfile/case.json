@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 11": "2 0 1 0 2 0",
+  "B 90": "0",
+  "B 92": null,
+  "B 93": null
+ },
+ "ctrl_add": [
+  "X 240 1"
+ ],
+ "files": [
+  "6DOF_motion.dat"
+ ],
+ "np": 1,
+ "steps": 200,
+ "description": "fnpf_2d_6dof_box in still water with surge and pitch from a motion file (X 240 1: 0.03 m sin 4t, 0.03 rad sin 5t, from rest over 0.5 s) and heave free: the load from the acceleration of the prescribed DOFs on the free one and in the force log (before patch FNPF 6DOF/0014 it was missing in both).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "motionfile"
+ ],
+ "covers": [
+  "sixdof_motionext::acceleration (6DOF_motionext_table.cpp)",
+  "sixdof_obj_fnpf::prescribed_acceleration_fnpf, face_data_fnpf mode -2",
+  "fnpf_6DOF::print_forces"
+ ],
+ "architect": "Hans Bihs"
+}

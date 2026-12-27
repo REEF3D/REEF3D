@@ -63,6 +63,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     solver = 0;
     coupling = p->E11;
     initialized = false;
+    started = false;
     nb = 0;
 
     infile = "dem.txt";
@@ -71,7 +72,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     quad_res = 6;
     gridwalls = 1;
 
-    hybrid_ratio = p->E12;
+    hybrid_ratio = p->E12*(1.0-1.0e-6);     // a particle of exactly E 12 cells is resolved, whatever the round-off of dx
     Ca = p->E17;
     hs_factor = p->E18>0.0 ? std::max(p->E18,0.1) : -1.0;   // E 18 -1: set by the flow solver at start
     travel = std::max(p->E20,0.01);
@@ -91,6 +92,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     Sy = nullptr;
     Sz = nullptr;
     ALPHA = nullptr;
+    ROW = nullptr;
     SX = SY = SZ = ALPHAV = nullptr;
     SD = UFB = VFB = WFB = ALPHAP = nullptr;
     multipoint = p->E26;
@@ -439,6 +441,8 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     for(auto &sd : shapedef)
     if(sd.second.type=="sphere" && sd.second.par.size()>=1)
     rsphere_max = std::max(rsphere_max,sd.second.par[0]);
+    // and the lines of CORAL
+    rsphere_max = std::max(rsphere_max,linereach);
 
     // build shapes
     for(auto &sd : shapedef)
@@ -739,20 +743,35 @@ void dem_f::ini_nhflow(lexer *p, ghostcell *pgc)
 // driver entry points
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+// the particles of dem.txt, or those of the checkpoint after a restart (I 45), whose outputs continue
+void dem_f::setup(lexer *p, ghostcell *pgc)
 {
     if(!initialized)
     {
-        solver = 6;
+        solver = p->A10==5 ? 5 : 6;
         ini(p,pgc);
+        if(solver==5)
+        ini_nhflow(p,pgc);
+        else
         ini_cfd(p,pgc);
         initialized = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
+        started = false;
+    }
+
+    // (PIC: initialized before the water is seeded, ini_bodies_cfd)
+    if(!started)
+    {
+        started = true;
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
         print(p,pgc,false);
     }
+}
+
+void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
@@ -765,6 +784,8 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
     wf = [&](dem_core &c, double margin, vector<dem_contact> &cts) {walls_cfd(p,a,pgc,margin,cts);};
 
     run_step(p,pgc,wf);
+
+    bodies_cfd(p,a,pgc);
 
     feedback_cfd(p,a,pgc);
 
@@ -783,18 +804,7 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
 void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    if(!initialized)
-    {
-        solver = 5;
-        ini(p,pgc);
-        ini_nhflow(p,pgc);
-        initialized = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
-        if(ckpt_pending)
-        ckpt_apply(p,pgc);
-        else
-        print(p,pgc,false);
-    }
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
@@ -848,6 +858,16 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
         {
             aold = (B.F + B.m*g + B.madd*B.af)/(B.m + B.madd);
             alold = B.invI*B.T;
+
+            // a particle that a contact holds, slows down or carries: the acceleration it had. With that
+            // of the loads alone the virtual mass pressed a resting particle on its support with 1 + m_v/m times
+            // its weight in the water. Only where it is the smaller one: no impact
+            if(dt_old>0.0)
+            {
+                dem_vec ap = (B.v - B.cpl.vprev)/dt_old;
+                if(ap.squaredNorm()<aold.squaredNorm() && (ap-aold).squaredNorm()>1.0e-12*aold.squaredNorm())
+                aold = ap;
+            }
         }
 
         core.bodies[n].cpl.Flift.setZero();
@@ -959,11 +979,21 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
             // inertia. The forced fluid is that of the particle with the band of the indicator around it
             // (half width eps): its mass is taken as (1 + 2 eps/d)^3 and its moment of inertia as
             // (1 + 2 eps/d)^5 of those of the displaced fluid, which is all of the band and so on the safe side.
-            if(core.bodies[n].cpl.fluidcount>0 && core.bodies[n].cpl.rhof>0.0 && B.m>0.0)
+            // Single phase (CFD, F 81 1, F 41): the density at the centre of the particle goes to 0 as the centre comes out
+            // of the water, and a floating particle lost its virtual mass there while the water below still moved
+            // with it: the loads changed sign from step to step and threw it up (a cylinder of half the density of
+            // the water: jumps of its own size). The density of the water as long as the particle has some
+            double rhov = core.bodies[n].cpl.rhof;
+            const bool sph = solver==6 && p->F30>0 && (p->F81==1 || p->F41>0);
+
+            if(sph)
+            rhov = core.bodies[n].cpl.mfl>0.0 ? p->W1 : 0.0;
+
+            if(core.bodies[n].cpl.fluidcount>0 && rhov>0.0 && B.m>0.0)
             {
                 double fsub = solver==5 ? std::min(1.0,core.bodies[n].cpl.vsub/S.volume) : 1.0;
                 double band = 1.0 + 2.0*hs_factor*dxs/S.deq;
-                double mdis = core.bodies[n].cpl.rhof*S.volume*fsub;
+                double mdis = rhov*S.volume*fsub;
 
                 B.madd = band*band*band*mdis;
                 B.af = aold;
@@ -971,6 +1001,27 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
                 // rotation: (I + I_v) alpha = T + I_v alpha_old with I_v = k I, as a torque on the particle
                 double k = band*band*band*band*band*mdis/B.m;
                 dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
+
+                // Single phase: these loads are those of the middle of the last step, and the particle takes them over
+                // the next one, a step late. For a floating particle that is a force along its velocity: a
+                // cylinder of 10 cells across kept bobbing with 1/10 of its diameter, with a quarter of the
+                // time step it came to rest. To the middle of the next step with the change since the step before
+                if(sph)
+                {
+                    dem_cpl &c = core.bodies[n].cpl;
+                    const dem_vec G = B.F + B.madd*B.af, GT = B.T + k*(Iw*alold);
+
+                    if(c.Gsteps>=2)
+                    {
+                    B.F += G - c.Gold;
+                    B.T += GT - c.GTold;
+                    }
+
+                    c.Gold = G;
+                    c.GTold = GT;
+                    c.Gsteps = std::min(c.Gsteps+1,2);
+                }
+
                 B.T = (B.T + k*(Iw*alold))/(1.0 + k);
             }
         }
@@ -1861,6 +1912,10 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     release(p,pgc);
     check_state(p,pgc,"before the DEM step");
 
+    // CORAL's lines, from its last step
+    for(auto &B : core.bodies)
+    line_apply(B,p->dt);
+
     nsub = substeps(p,pgc);
     maxiter_used = 0;
     std::fill(cload.begin(),cload.end(),0.0);
@@ -1874,6 +1929,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
+    lineload.clear();
     mark_loaded(pgc);
     check_state(p,pgc,"after the DEM step");
 
@@ -1950,7 +2006,7 @@ void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
 void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
 {
     // a checkpoint before the first step: the particles of dem.txt are not set up yet
-    if(!initialized)
+    if(!started)
     {
         g.push_back(0.0);
         return;

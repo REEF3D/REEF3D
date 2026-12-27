@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_rocks",
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "3",
+  "B 101": "1 1.0"
+ },
+ "description": "fnpf_2d_coral_rocks with a checkpoint every 50 steps (P 48 50): the uninterrupted run of the restart case (B 101 1: as in fnpf_2d_coral_cable_ckpt).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring",
+  "coral",
+  "checkpoint"
+ ],
+ "covers": [
+  "the state of the rocks in the checkpoints"
+ ]
+}

@@ -25,8 +25,10 @@ Architect: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cell_index.h"
 #include"cfd_amr.h"
+#include"ckpt_registry.h"
 #include"pic_f_amr.h"
 #include"cfd_amr_column.h"
+#include"cfd_amr_carried.h"
 #include"cfd_gravitywave_dt.h"
 #include"reef3d_mpmd.h"
 #include"patchBC_codes.h"
@@ -87,6 +89,7 @@ Architect: Hans Bihs
 #include"initialize.h"
 #include"reefmg_core.h"
 #include"bc_zone.h"
+#include"solid_closed.h"
 #include<cmath>
 #include<iostream>
 #include<iomanip>
@@ -397,6 +400,11 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
+    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp)
+    lvc_restl.assign(maxlev+1,0.0);
+    if(p->F69>0 && p->G7==1)
+    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
+
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
@@ -617,6 +625,8 @@ cfd_amr::~cfd_amr()
     delete zones0;
     sc_free();
     delete smat;
+    if(lvc_ckid!=0)
+    ckpt_registry::remove(lvc_ckid);
 
     if(bodies)
     for(int nb=0; nb<b6->objects(); ++nb)
@@ -2052,6 +2062,64 @@ void cfd_amr::restrict_vel(int s)
     pgc0->start3(p0,mom0->amr_velout(a0,2,s),12);
 }
 
+// solids or a bed of the direct forcing: cells with a pressure that is not that of the fluid
+bool cfd_amr::press_walls() const
+{
+    return p0->G505==0 && (p0->solidread>0 || p0->topoforcing>0);
+}
+
+// the pressure of the cells under the patches of level l that a solid or the bed cuts, without the
+// columns of G 29 (subcycling G 7 1): from the children in the fluid, each taken to the height of the
+// coarse centre with the weight of its fluid
+void cfd_amr::restrict_press_walls(int l)
+{
+    if(!press_walls())
+    return;
+
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        lexer *pp = c->pp;
+        fdm *af = c->a;
+
+        int P[3];
+        for(const r3patch::pblock &B : c->par)
+        {
+            int og[3];
+            goff(B.g,og);
+            lexer *q = glex(B.g);
+            fdm *ac = gfd(B.g);
+
+            for(P[0]=B.lo[0]; P[0]<=B.hi[0]; ++P[0])
+            for(P[1]=B.lo[1]; P[1]<=B.hi[1]; ++P[1])
+            for(P[2]=B.lo[2]; P[2]<=B.hi[2]; ++P[2])
+            {
+                const int i = P[0]-og[0], j = P[1]-og[1], k = P[2]-og[2];
+                if(q->flag4[cell_index(q,i,j,k)]<=0)
+                continue;
+
+                double pw = 0.0;
+                int n = 0, nw = 0;
+                for(int a=0; a<rr[0]; ++a)
+                for(int b=0; b<rr[1]; ++b)
+                for(int e=0; e<rr[2]; ++e)
+                {
+                    const int fi = P[0]*rr[0]+a-c->lo[0], fj = P[1]*rr[1]+b-c->lo[1], fk = P[2]*rr[2]+e-c->lo[2];
+                    ++n;
+                    if(pp->flag4[cell_index(pp,fi,fj,fk)]<=0 || solid_closed_inside(p0,af,fi,fj,fk))
+                    continue;
+                    pw += af->press(fi,fj,fk) - af->ro(fi,fj,fk)*(p0->W20*(pp->XP[fi+marge]-q->XP[i+marge])
+                                                                + p0->W21*(pp->YP[fj+marge]-q->YP[j+marge])
+                                                                + p0->W22*(pp->ZP[fk+marge]-q->ZP[k+marge]));
+                    ++nw;
+                }
+                if(nw>0 && nw<n)
+                ac->press(i,j,k) = pw/double(nw);
+            }
+        }
+    }
+}
+
 // G 29: the pressure of the cells under the patches of level l, just restricted (the mean of the
 // children), relative to the discrete hydrostatic pressure of each grid:
 //
@@ -2068,12 +2136,24 @@ void cfd_amr::restrict_vel(int s)
 // At rest p_f - h_f is the same for all children, and p_C is the hydrostatic pressure of the coarse
 // grid.  The coarse column runs through the parent blocks of the patch (several grids possible);
 // a column with a cell without flag (a solid) keeps the mean below it.  Gravity along z only.
+//
+// Next to a solid or the bed of the direct forcing the mean runs over the children in the fluid.  The
+// pressure inside a solid is not that of the fluid (the forcing holds its faces, D 32 closes them), and
+// a coarse cell cut by the surface took part of it: -720 Pa in the cell above a block on the bed in still
+// water (D 32 2; D 32 1 -21 Pa), a gradient of 72 m/s2 on the coarse face to the cell next to the patch.
+// pr_predict takes the gradient of that face out again, but the viscous step of the stage has acted on it
+// in between: the share nu dt/dx2 of it stayed, a steady force of 5e-3 m/s2 on the water at the
+// corner of the patch edge and the solid, and still water turned there, faster all the time.
 void cfd_amr::restrict_press_hydro(int l)
 {
     if(p0->G29!=1 || rr[2]!=2)
-    return;
+    {
+        restrict_press_walls(l);
+        return;
+    }
 
     const double g = fabs(p0->W22);
+    const bool walls = press_walls();
     auto rho = [](const lexer *q, double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
 
     for(int id : lev[l])
@@ -2107,12 +2187,18 @@ void cfd_amr::restrict_press_hydro(int l)
         if(F.pid==id && F.d==2 && F.dir>0)
         topf[(long long)F.fi[0]*1048576 + F.fi[1]] = &F;
 
+        // water in free fall: what the two columns differ by only as far as the pressure carries the fluid
+        // (cfd_amr_carried.h), as pr_hydro
+        cfd_amr_carried_field S;
+        pr_carried(id,-1,S);
+
         int P[3];
         for(P[0]=Plo[0]; P[0]<=Phi[0]; ++P[0])
         for(P[1]=Plo[1]; P[1]<=Phi[1]; ++P[1])
         {
             double hc = 0.0, phc = 0.0, wc = 0.0, dzc = 0.0;
             bool ok = true;
+            double off = 0.0, dold = 0.0;       // (free fall: what is left out down to the row)
             for(P[2]=Phi[2]; P[2]>=Plo[2] && ok; --P[2])
             {
                 const r3patch::pblock *B = block(P);
@@ -2147,6 +2233,7 @@ void cfd_amr::restrict_press_hydro(int l)
                         double A = 0.0, Af = 0.0;
                         int na = 0, nf = 0;
                         const cfd_amr_cf *F0 = nullptr;
+                        const double hplane = MIN(S.at(P[0],P[1],P[2]),S.at(P[0],P[1],P[2]+1));
                         for(int a=0; a<rr[0]; ++a)
                         for(int b=0; b<rr[1]; ++b)
                         {
@@ -2160,8 +2247,9 @@ void cfd_amr::restrict_press_hydro(int l)
                             if(it==topf.end())
                             continue;
                             F0 = it->second;
+                            // (water that falls through the plane: as pr_hydro)
                             A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - pr_between(pp,af->phi,fi,fj,fk,F0->dist)
-                               + pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
+                               + hplane*pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
                             ++na;
                         }
                         // the plane inside the interface band of the coarser grid, or under another
@@ -2173,7 +2261,7 @@ void cfd_amr::restrict_press_hydro(int l)
                         if(abs1 && (wgt>=1.0 || !nat))
                         {
                             const double habs = Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge];
-                            hc = hold + wgt*(habs-hold);
+                            hc = hold + hplane*wgt*(habs-hold);
                             if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
                             hc = hold;
                         }
@@ -2184,7 +2272,7 @@ void cfd_amr::restrict_press_hydro(int l)
                             const int *ci = F0->ci;
                             hc = A/double(na) + g*rho(qa,0.5*(aa->phi(ci[0],ci[1],ci[2]-1)+aa->phi(ci[0],ci[1],ci[2])),interface_width_face(qa,aa->phi,ci[0],ci[1],ci[2]-1,0,0,1))*qa->DZP[ci[2]-1+marge];
                             if(abs1)
-                            hc += wgt*(Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge] - hc);
+                            hc += hplane*wgt*(Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge] - hc);
                             if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
                             hc = hold;
                         }
@@ -2199,6 +2287,8 @@ void cfd_amr::restrict_press_hydro(int l)
                 // the fine columns of the children down to the two cells of this coarse cell
                 double hm = 0.0;
                 int n = 0;
+                double pw = 0.0, pa = 0.0;      // p_f - h_f: the children in the fluid, all children
+                int nw = 0;
                 for(int a=0; a<rr[0] && ok; ++a)
                 for(int b=0; b<rr[1] && ok; ++b)
                 {
@@ -2222,12 +2312,36 @@ void cfd_amr::restrict_press_hydro(int l)
                         wf[m] = wk;
                         hm += hf[m];
                         ++n;
+
+                        if(walls)
+                        {
+                            const double pd = af->press(fi,fj,fk) - hf[m];
+                            pa += pd;
+                            if(!solid_closed_inside(p0,af,fi,fj,fk))
+                            {
+                                pw += pd;
+                                ++nw;
+                            }
+                        }
                     }
                 }
                 if(!ok)
                 break;
 
-                ac->press(i,j,k) += hc - hm/double(n);
+                const double diff = hc - hm/double(n);
+                if(S.any)
+                {
+                    const double s = (P[2]==Phi[2]) ? MIN(S.at(P[0],P[1],P[2]),S.at(P[0],P[1],P[2]+1)) : S.at(P[0],P[1],P[2]);
+                    off += (1.0-s)*(diff-dold);
+                    dold = diff;
+                }
+                ac->press(i,j,k) += diff;
+                // some of the children in a solid or the bed: from those in the fluid (the mean of all
+                // children, just taken, replaced)
+                if(nw>0 && nw<n)
+                ac->press(i,j,k) += pw/double(nw) - pa/double(n);
+                if(S.any)
+                ac->press(i,j,k) -= off;
             }
         }
     }
@@ -2248,7 +2362,7 @@ void cfd_amr::restrict_scalars(int s)
         // restrict_level has given the plain mean before; without this the cells of level 0 under a
         // patch on another rank kept it, as with G 29 0 (still water, a patch edge through the free
         // surface: 3.6e-2 m/s after 0.5 s with G 28 0, 1.3e-3 m/s with G 28 3)
-        if(place && l==1 && p0->G29==1 && rr[2]==2)
+        if(place && l==1 && ((p0->G29==1 && rr[2]==2) || press_walls()))
         {
             vector<std::function<field&(int)>> pr;
             pr.push_back([this](int g) -> field& { return gfd(g)->press; });

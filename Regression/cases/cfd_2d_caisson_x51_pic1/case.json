@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "A caisson (X 10, only the surge free) on a porous mound (B 270, B 281) in waves from the boundary (B 98 3) with Coulomb friction on its foundation (X 51), PIC single phase, N 40 5, dx 25 mm. The coefficient is small, so that it slides within the run (validation 20: the breakwater of Wang et al. 2006).",
+ "tags": [
+  "2d",
+  "cfd",
+  "6dof",
+  "vrans",
+  "waves",
+  "pic"
+ ],
+ "covers": [
+  "sixdof_obj::bed_friction, sixdof_rigidbody::friction_impulse (X 51)",
+  "the uplift below a body on a porous layer in its normal force"
+ ],
+ "architect": "Hans Bihs"
+}

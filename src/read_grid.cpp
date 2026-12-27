@@ -47,6 +47,138 @@ Author: Hans Bihs
 // rank its file in memory, the same file DIVEMesh would write for that number of ranks.
 // M 40 0: the files of the ranks if DIVEMesh wrote them, else the global file; M 40 1: the global file.
 
+// A periodic side in y between two ranks: DIVEMesh lists its faces for the exchange of the 3D arrays, not for the
+// slices. The water level, the depth and the flags of the columns beyond the side had the values of a wall.
+static void periodic_slice(lexer *p)
+{
+    auto side = [&](int nb, int &num, int **&list, int &numco, int **&listco, int jj)
+    {
+        if(nb<0 || num>0)
+        return;
+
+        num = p->knox;
+        p->Iarray(list,num,2);
+        for(int ii=0; ii<p->knox; ++ii)
+        {
+            list[ii][0]=ii;
+            list[ii][1]=jj;
+        }
+
+        if(numco>0)
+        return;
+
+        numco = 2;
+        p->Iarray(listco,numco,4);
+        listco[0][0]=-1;
+        listco[1][0]=p->knox;
+        listco[0][1]=listco[1][1]=jj;
+    };
+
+    side(p->nb3,p->gcslpara3_count,p->gcslpara3,p->gcslparaco3_count,p->gcslparaco3,0);
+    side(p->nb2,p->gcslpara2_count,p->gcslpara2,p->gcslparaco2_count,p->gcslparaco2,p->knoy-1);
+}
+
+// NHFLOW with a periodic side in y (DIVEMesh C 22) and one rank in that direction: the rank becomes its own
+// neighbour. The halo exchange, the flags and the pressure solver then treat the side as the partition boundary that
+// it is with several ranks in y, for every field: the ghost cells come from the opposite end and no wall condition
+// is set. Before, the side was a slip wall in NHFLOW (the periodic copy of the serial case covers the CFD fields only).
+static void periodic_self(lexer *p)
+{
+    if(p->periodic2==2 && p->j_dir==1)
+    periodic_slice(p);
+
+    if(p->periodic2!=1 || p->j_dir!=1 || p->nb2>=0 || p->nb3>=0)
+    return;
+
+    const int nx=p->knox, ny=p->knoy, nz=p->knoz;
+
+    p->nb2 = p->nb3 = p->mpirank;
+    p->periodic2 = 2;
+
+    // the wall faces of the side leave the boundary list
+    int count=0;
+    for(int n=0; n<p->gcb4_count; ++n)
+    {
+        const int cs=p->gcb4[n][3], jj=p->gcb4[n][1];
+
+        if((cs==3 && jj==0) || (cs==2 && jj==ny-1))
+        continue;
+
+        for(int q=0; q<5; ++q)
+        p->gcb4[count][q]=p->gcb4[n][q];
+
+        ++count;
+    }
+    p->gcb1_count=p->gcb2_count=p->gcb3_count=p->gcb4_count=p->gcb4a_count=p->gcb_fix=p->gcb_solid=p->gcb_topo=p->gcb_fb=p->gcwall_count=count;
+
+    // the exchange lists of the 3D and the slice arrays: -y (3), +y (2)
+    int **&g3=p->gcpara3, **&g2=p->gcpara2, **&s3=p->gcslpara3, **&s2=p->gcslpara2;
+    p->Iarray(g3,nx*nz,16);
+    p->Iarray(g2,nx*nz,16);
+    p->Iarray(s3,nx,2);
+    p->Iarray(s2,nx,2);
+
+    int m=0;
+    for(int ii=0; ii<nx; ++ii)
+    for(int kk=0; kk<nz; ++kk)
+    {
+        g3[m][0]=ii; g3[m][1]=0;    g3[m][2]=kk; g3[m][3]=1;
+        g2[m][0]=ii; g2[m][1]=ny-1; g2[m][2]=kk; g2[m][3]=1;
+        ++m;
+    }
+    p->gcpara3_count=p->gcpara2_count=m;
+
+    for(int ii=0; ii<nx; ++ii)
+    {
+        s3[ii][0]=ii; s3[ii][1]=0;
+        s2[ii][0]=ii; s2[ii][1]=ny-1;
+    }
+    p->gcslpara3_count=p->gcslpara2_count=nx;
+
+    // the corners: the rows below the bed and above the top, the ghost columns in x (as DIVEMesh writes them)
+    const int nco = 2*nx + 2*nz;
+
+    p->Iarray(p->gcparaco3,nco,3);
+    p->Iarray(p->gcparaco2,nco,3);
+    p->Iarray(p->gcslparaco3,2,4);
+    p->Iarray(p->gcslparaco2,2,4);
+
+    m=0;
+    auto corner = [&](int ii, int kk)
+    {
+        p->gcparaco3[m][0]=ii; p->gcparaco3[m][1]=0;    p->gcparaco3[m][2]=kk;
+        p->gcparaco2[m][0]=ii; p->gcparaco2[m][1]=ny-1; p->gcparaco2[m][2]=kk;
+        ++m;
+    };
+
+    for(int ii=0; ii<nx; ++ii)
+    {
+        corner(ii,-1);
+        corner(ii,nz);
+    }
+
+    for(int kk=0; kk<nz; ++kk)
+    {
+        corner(-1,kk);
+        corner(nx,kk);
+    }
+    p->gcparaco3_count=p->gcparaco2_count=m;
+
+    for(int q=0; q<2; ++q)
+    {
+        p->gcslparaco3[q][0]=p->gcslparaco2[q][0]=(q==0 ? -1 : nx);
+        p->gcslparaco3[q][1]=0;
+        p->gcslparaco2[q][1]=ny-1;
+    }
+    p->gcslparaco3_count=p->gcslparaco2_count=2;
+
+    p->gcpara_sum=p->gcpara1_count+p->gcpara2_count+p->gcpara3_count+p->gcpara4_count+p->gcpara5_count+p->gcpara6_count;
+    p->gcparaco_sum=p->gcparaco1_count+p->gcparaco2_count+p->gcparaco3_count+p->gcparaco4_count+p->gcparaco5_count+p->gcparaco6_count;
+
+    if(p->mpirank==0)
+    cout<<"NHFLOW: periodic in y, one rank in y"<<endl;
+}
+
 void lexer::read_grid()
 {
     int i,j,k,n,q;
@@ -628,6 +760,10 @@ void lexer::read_grid()
     gf.fail(this,"section SLPC inconsistent");
     }
     
+    // NHFLOW, a periodic side on one rank: the rank is its own neighbour
+    if(A10==5)
+    periodic_self(this);
+
     // --------------------------------------------------------------------------------------------
     // GEOB: geodat bed level
     for(n=0;n<imax*jmax;++n)

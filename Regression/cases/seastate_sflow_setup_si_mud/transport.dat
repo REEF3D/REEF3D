@@ -1,0 +1,8 @@
+mud silt
+  settling 5e-4
+end
+bed
+  roughness 0.012
+  waves
+  layer 5 0.4 5e-5 400
+end

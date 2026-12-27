@@ -106,12 +106,15 @@ public:
     void derivatives_trans();                           // dp = F, dc = p/m
     void derivatives_rot();                             // de, dh (calls quat_matrices)
 
+    // ---- friction on a foundation (X 51): momentum the step starts with, its length, the largest force
+    void friction_impulse(const Eigen::Vector3d&, double, double);
+
     // ---- stage updates
     void stage_rk2(int, double);                        // TVD RK2 (Heun), stage iter, dt
     void stage_rk3(int, double);                        // TVD RK3 (Shu-Osher)
     void stage_rkls3(int, double, double, double);      // low-storage RK3: stage iter, gamma, zeta, dt
     void stage_rk4(int, double);                        // classical RK4, stages 0..3
-    void step_symplectic(double);                       // semi-implicit Euler step: momenta first, then the pose with them (CFD N 40 5)
+    void step_symplectic(double, double);               // semi-implicit Euler step: momenta first, then the pose with them (CFD N 40 5); the time of both
     void step_onestep(double);                          // single step with frozen derivatives (prescribed motion)
 
     void save_history(double);                          // shift n1..n3, argument: stage time step

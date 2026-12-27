@@ -46,14 +46,17 @@ public:
 	void start(lexer*,fdm*,ghostcell*);
     void ini(lexer*,fdm*,ghostcell*,bool=true);   // false: the surface only (restart from a checkpoint)
 
-    // CFD mesh refinement (cfd_amr_force.cpp): every piece of the solid surface is integrated on the
-    // finest grid at its centre.  Level 0 (amr_level0): its pieces under a patch are left out, the
-    // patches of this rank add theirs (amr_grid_lookup::solid_forces) before the sums over the ranks.
-    // A patch (amr_patch, its level and the box of its interior): its pieces in the box on the finest
-    // grid there, summed into F (Fx, Fy, Fz, area) by patch_sum (rank-local)
+    // CFD mesh refinement (cfd_amr_force.cpp): every piece of the solid surface lies in one cell of its
+    // grid (the tetrahedra of triangulation) and counts where that cell is a leaf cell.  Level 0
+    // (amr_level0): its pieces under a patch are left out, the patches of this rank add theirs
+    // (amr_grid_lookup::solid_forces) before the sums over the ranks.  A patch (amr_patch, its level and
+    // the box of its interior): its pieces in the box on the finest grid there, summed into F (Fx, Fy,
+    // Fz, area) by patch_sum (rank-local).  edge_sum: the step between the surfaces of the two levels in
+    // a face of the patch edge, which closes the stitched surface
     void amr_level0(const amr_grid_lookup*);
     void amr_patch(const amr_grid_lookup*, int lev, const double *box);
     void patch_sum(lexer*,fdm*,double *F);
+    void edge_sum(lexer *pf, fdm *af, const int *fi, lexer *pc, fdm *ac, const int *ci, int d, int dir, double share, double *F);
 
 private:
 	void triangulation(lexer*, fdm*, ghostcell*, field&);
@@ -61,6 +64,7 @@ private:
 	void addpoint(lexer*,fdm*,int,int);
 	
 	int **tri, **facet, *confac, *numfac,*numpt;
+    int *factri;    // the tetrahedron of a piece
 	double **ccpt, **pt, *ls;
 	double   dV1,dV2,C1,C2,mi;
 	int numtri,numvert, numtri_mem, numvert_mem;
@@ -76,18 +80,18 @@ private:
 	
 	
     void force_calc(lexer*,fdm*,ghostcell*);
-    double press_fluid(lexer*,fdm*,double,double,double);   // the pressure at a point from the cells in the fluid
+    // the pressure on the surface (second point) from the cells in the fluid around the sample point (first);
+    // false: no cell in the fluid there
+    bool press_fluid(lexer*,fdm*,const double*,const double*,double&);
+    static double node_ls(lexer*,fdm*,int,int,int);         // the level set of the solid at a grid node
+    static void face_section(lexer*,fdm*,const int *c,int d,int side,double *S);  // the solid part of a cell face
     void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px
+    void wall_law_sum(lexer*,fdm*,double *F);   // B 10: the friction of the wall law on the solids in the box
     
     const amr_grid_lookup *amr = nullptr;
     int amr_lev = 0;
     double amr_box[6];
     bool amr_own(double,double,double) const;
-    // P 93 1 (with the mesh refinement): the pressure of a piece taken relative to a reference that is
-    // linear in z, p_h = rho_w g (still water level - z) below the still water level.  hyd 0: p,
-    // 1: p - p_h (the pieces of every grid), 2: p_h alone on all pieces of level 0 (its closed surface)
-    int hyd = 0;
-    bool hyd_on(lexer*) const;
     void free_arrays();
     
 	void print_force(lexer*,fdm*,ghostcell*);
@@ -113,13 +117,11 @@ private:
     void rod_force(lexer*);
     double A_tot,A;
     
-    double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;
     double xc,yc,zc;
-    double nx,ny,nz,norm;
-    double nxs,nys,nzs;
+    double nx,ny,nz;
     double uval,vval,wval,pval,viscosity,density,phival;
     double du,dv,dw;
-    double at,bt,ct,st;
+    double at;
     
     ofstream fout;
     

@@ -91,6 +91,10 @@ void sixdof_obj::update_forces(lexer *p)
     
     rb.assemble_loads(Fext);
     
+    // X 51: the force on the foundation
+    bed_normal_ = MAX(0.0,-Fext[2]);
+    bed_share_ = 1.0;
+    
     if(Ffb_(0)!=Ffb_(0))
     cout<<"Ffb_(0)....###"<<endl;
     
@@ -227,6 +231,14 @@ void sixdof_obj::cfd_added_mass(lexer *p)
 
     const Eigen::Matrix<double,6,1> acc = L.partialPivLu().solve(r);
     am_prev_ = acc;
+    
+    if(p->X51>0.0)
+    {
+        const int nh = fixed[0] ? 1 : 0;
+        const Eigen::Matrix<double,6,1> e1 = Eigen::Matrix<double,6,1>::Unit(nh);
+        const Eigen::Matrix<double,6,1> s1 = L.partialPivLu().solve(e1);
+        bed_share_ = Mass_fb*s1(nh);
+    }
     am_h_.t = am_tnow_;
     ++am_h_.n;
     if(am_h_.ns[ks]==0)
@@ -276,6 +288,14 @@ void sixdof_obj::lagged_added_mass(lexer *p, const Eigen::Matrix<double,6,6> &A)
 
     const Eigen::Matrix<double,6,1> acc = L.partialPivLu().solve(r);
     am_prev_ = acc;
+    
+    if(p->X51>0.0)
+    {
+        const int nh = fixed[0] ? 1 : 0;
+        const Eigen::Matrix<double,6,1> e1 = Eigen::Matrix<double,6,1>::Unit(nh);
+        const Eigen::Matrix<double,6,1> s1 = L.partialPivLu().solve(e1);
+        bed_share_ = Mass_fb*s1(nh);
+    }
     finish_added_mass(acc,II,gyro,fixed);
 }
 
@@ -460,6 +480,8 @@ void sixdof_obj::apply_added_mass(lexer *p, const Eigen::Matrix<double,6,6> *A_e
 void sixdof_obj::finish_added_mass(const Eigen::Matrix<double,6,1> &acc, const Eigen::Matrix3d &II,
                                    const Eigen::Vector3d &gyro, const bool *fixed)
 {
+    acc_ = acc;
+    
     Ffb_ = Mass_fb*acc.head<3>();
     Mfb_ = II*acc.tail<3>() + gyro;
     

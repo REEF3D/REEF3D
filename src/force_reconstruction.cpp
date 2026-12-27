@@ -77,6 +77,7 @@ void force::addpoint(lexer *p, fdm *a, int q1, int q2)
     {
         confac[n]=facount;
         nn=facount;
+        factri[nn]=n;
         ++facount;
     }
 

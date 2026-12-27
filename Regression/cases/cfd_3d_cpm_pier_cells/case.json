@@ -1,0 +1,7 @@
+{
+ "description": "CPM gravel bed (d 1.5 mm) with a pier (S 33, radius 3 cells, 1.5 m/s): cells cut by the wall of the pier have their centre in the solid and no capacity; the hops of the bedload layer that would end in their open corner stay where they started (before patch 0087 such a cell filled without limit, 2 after 50 steps, 4.7 after 80)",
+ "covers": ["CPM bedload_solid: hops into cells with their centre in a solid body",
+            "CPM bedload layer around a pier in 3D, grid-limited step next to a solid body"],
+ "np": 1, "steps": 50,
+ "tags": ["3d", "cpm"]
+}

@@ -1,0 +1,17 @@
+{
+ "np": 2,
+ "steps": 10,
+ "description": "Stokes flow through a simple cubic array of spheres (solid fraction 0.125), 6 cells over the diameter, nu dt/dx2 = 4, on two ranks: the solids in the implicit diffusion in 3D and across the ranks. D 22 not given: laminar (T 10 0) without the wall law (B 10 0) gets no-slip walls, D 22 2. Mean velocity 1.04 of the exact one (Sangani and Acrivos 1982, K = 4.292), before 4.0.",
+ "tags": [
+  "quick",
+  "3d",
+  "solid",
+  "diffusion",
+  "mpi"
+ ],
+ "covers": [
+  "diff_forced::rows in 3D",
+  "diff_forced across the ranks",
+  "lexer_read: D 22 not set"
+ ]
+}

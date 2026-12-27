@@ -26,7 +26,8 @@ Architect: Hans Bihs
 // plus the buoyancy rho g A (upwards) of the submerged strips; below the seabed (member_morison_coef::seabed) no load.
 // wall_pressure: the buoyancy as the pressure on the wall, rho g A (e_z - (e_z.e) e) per length of the wet strips, and the
 // hydrostatic pressure on the member's end faces below the still water level and above the seabed, -rho g z A into the
-// member (member_morison_coef::wall_pressure). Positions, velocities and accelerations of
+// member (member_morison_coef::wall_pressure). end_pressure: Archimedes' buoyancy, and on the end faces the waves'
+// dynamic pressure only (times Cp_end, as HydroDyn's AxCp). Positions, velocities and accelerations of
 // a strip are interpolated linearly between the element ends; its force goes back to the two ends with
 // the same weights. Wave kinematics from the wave_field (linear, z = 0 kinematics above the still water
 // level); only the parts of the strips below the instantaneous elevation carry load (a strip cut by the
@@ -85,6 +86,13 @@ namespace coral
         // with wall_pressure: the waves' dynamic pressure on the end faces too, times Cp_end (HydroDyn's AxCp; 0: the
         // hydrostatic pressure only)
         double Cp_end = 1.0;
+        // without wall_pressure: the buoyancy as Archimedes' (rho g A per length upwards) and Cp_end times the waves'
+        // dynamic pressure on the end faces in the water (HydroDyn's joint loads of AxCp; on the full section, also of a
+        // flooded member); with wall_pressure it is there anyway
+        bool end_pressure = false;
+        // the strips wet up to the still water level, not the instantaneous elevation (HydroDyn's WaveStMod 0: no
+        // stretching, no load above z = 0, the buoyancy to z = 0)
+        bool wet_to_swl = false;
         // a flooded member: its inner diameter, and the inner water's mass per element (kg; below the still water level,
         // above the seabed). With wall_pressure the member is open to the sea: the end faces are the wall's annuli, and the
         // water inside stands on the pressure under it (on the soil plug in a pile), so it weighs nothing on the member;
@@ -124,6 +132,7 @@ namespace coral
         // gradient and slope from the stencil points i6 .. i6+5 around the point pc with velocity uc
         void stencil_gradient(int i6, const Vec3 &pc, double t, const Vec3 &uc, Mat3 &G, Vec3 &slope) const;
         void init_waterline(const std::vector<Vec3> &P) const;
+        void init_ends(const std::vector<Vec3> &P) const;
         double step() const {return c_.step > 0.0 ? c_.step : 0.5*c_.D;}
         std::string name_;
         std::shared_ptr<const point_set> pts_;
@@ -136,6 +145,10 @@ namespace coral
         std::vector<int> bodies_, coords_;
         mutable std::vector<int> wl_;          // elements crossing z = 0 at the start (rainey, kf)
         mutable bool wl_init_ = false;
+        // the member's faces in the water: its ends (element, 0 its first point, 1 its second) not shared with another
+        // element, in the water at the set-up (above the seabed, below the still water level)
+        mutable std::vector<std::pair<int,int>> ends_;
+        mutable bool ends_init_ = false;
     };
 }
 

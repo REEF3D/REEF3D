@@ -59,6 +59,11 @@ void lexer::lexer_read(ghostcell *pgc)
     A210 -= 10;
     }
 
+    // NHFLOW: the drag of the vegetation (A 239 1) is part of the VRANS step (vrans_nhflow_f); without porous structures (B 210
+    // - B 230) the porosity stays 1
+    if(mpirank==0 && A10==5 && A239==1 && B200==0)
+    B200 = 1;
+
     // SFLOW: any other A 210 would run the explicit RK3 step without a word (sflow_f_logic: A210 != 2 -> RK3)
     if(mpirank==0 && A10==2 && A226==0 && A210!=2 && A210!=3)
     {
@@ -103,6 +108,18 @@ void lexer::lexer_read(ghostcell *pgc)
     {
     A534 = 1;
     A510 -= 10;
+    }
+
+    // CFD: D 22 not given in ctrl.txt.  D 22 1 takes the gradient at the walls off and leaves the wall stress to the wall
+    // law (B 10); without the law the walls and the solids are free slip.  A laminar flow (T 10 0) without it gets no-slip
+    // walls (D 22 2): Stokes flow through an array of cylinders came out 11 times too fast with D 22 1 (diff_forced.h).
+    // Not with slip walls (B 20 1) and not with a sediment bed (S 10 1, CPM)
+    if(mpirank==0 && D22<0)
+    {
+    D22 = (A10==6 && T10==0 && B10==0 && B20!=1 && S10!=1 && Q10==0) ? 2 : 1;
+
+    if(D22==2 && D20==2)
+    cout<<"D 22 2: no-slip walls in the implicit momentum diffusion (laminar, T 10 0, without the wall law, B 10 0; D 22 1 for free slip)"<<endl;
     }
 
     // CFD: W 130 > 0 the rheology core; inside REEF3D W90 > 0 selects the rheology fluid update, density and

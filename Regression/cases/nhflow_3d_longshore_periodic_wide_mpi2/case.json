@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_longshore_periodic_wide",
+ "np": 2,
+ "same_as": "nhflow_3d_longshore_periodic_wide",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_longshore_periodic_wide on 2 ranks, cut in y: the neighbour on both sides is the same rank, once across the cut and once across the periodic side; the water levels of one rank (same_as, 1e-4: the cut through the generation zone changes them by 1e-6 m, also without the periodic side).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "the halo exchange across a periodic side between two ranks"
+ ],
+ "architect": "Hans Bihs"
+}

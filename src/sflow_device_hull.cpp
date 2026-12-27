@@ -293,6 +293,13 @@ void sflow_device::hull_friction(const std::vector<win> &w,int s,const double *t
         {
             F[5*q+1]=R(hfc[2*q] + tx[q+qo]);
             F[5*q+2]=R(hfc[2*q+1] + ty[q+qo]);
+
+            //  the stress is set anew: without the part of the vortex force (sfx_wvj adds that of the stage)
+            if((P.wvf&2)!=0)
+            {
+                set(SIA_WVJ,2*q,0.0);
+                set(SIA_WVJ,2*q+1,0.0);
+            }
         });
     });
 }

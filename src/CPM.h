@@ -91,6 +91,9 @@ public:
     slice4 slX,slDx,slDy;   // sand slide (Q 75): exchange of the column values and of the rise beyond the sides
     int zbf_ini=0, zbl_ok=0;
     double zbl(sediment_fdm*, int, int);
+    // the bed of the column (in,jn) at the level zn is the top of a solid body standing higher than the level zc of a
+    // neighbour column (a weir or a wall through the bed): a wall for the bed level filters, the slope and the slide
+    bool body_above(lexer*, fdm*, int in, int jn, double zn, double zc);
     // change of the layer bed level by the sand slide (Q 75) since the bed levels were computed from the parcels
     // (topo_update, once per fluid step), per column: a sub-step sees the bed after the slides of the sub-steps before
     std::vector<double> bl_dz;
@@ -423,6 +426,7 @@ private:
     std::vector<double> sl_hz;
     std::vector<int> sl_cn,sl_list;
     std::vector<size_t> sl_off,sl_head;
+    std::vector<int> sl_exp;    // grains of the sand slide moved beyond a side of the subdomain
     std::vector<std::vector<double>> bx_rate;
     std::vector<int> ex_col;
     std::vector<size_t> ex_off,ex_fill;
@@ -434,8 +438,13 @@ private:
     void bedload_move(lexer*, fdm*, sediment_fdm*, int, double);
     bool bedload_grain(lexer*, int, int, double, double&, double&, double&);
     void bedload_column(lexer*, double, double, int&, int&, int=-1);
+    bool bedload_away(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
+    void input_check(lexer*, ghostcell*);
+    void nan_stop(lexer*, int, const char*);
     void bedload_occupancy(lexer*);
+    bool bedload_solid(lexer*, fdm*, double, double, double, double, int, int);
+    void bedload_arrivals(lexer*, fdm*, sediment_fdm*);
     void bedload_slide(lexer*, fdm*, ghostcell*, sediment_fdm*);
     bool bedload_rest(lexer*, fdm*, int);
     bool bedload_settle(lexer*, fdm*, sediment_fdm*, int);

@@ -39,6 +39,8 @@ bicgstab_ijk_2D::bicgstab_ijk_2D(lexer* p, fdm *a, ghostcell *pgc):epsi(1e-19)
     p->Darray_lazy(ph,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(sh,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(aii,p->imax*p->jmax*p->kmax);
+    p->Darray_lazy(lo,p->imax*p->jmax*p->kmax);
+    p->Darray_lazy(up,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(x,p->imax*p->jmax*p->kmax);
     p->Darray_lazy(rhs,p->imax*p->jmax*p->kmax);
 
@@ -56,6 +58,7 @@ bicgstab_ijk_2D::~bicgstab_ijk_2D()
     ckpt_registry::remove(id);
     free(sj); free(rj); free(r0); free(vj); free(tj); free(pj);
     free(ph); free(sh); free(aii); free(x); free(rhs);
+    free(lo); free(up);
 }
 
 void bicgstab_ijk_2D::start(lexer* p,fdm* a, ghostcell* pgc, field &f, vec& rhsvec, int var)
@@ -141,7 +144,9 @@ void bicgstab_ijk_2D::startV(lexer* p, ghostcell* pgc, double *f, vec& rhsvec, m
     stop_crit=p->N43;
     
     fillxvecV(p,f,rhsvec);
+    line = (var==4);     // the columns as preconditioner (solver_rows.h)
 	solve(p,pgc,rhsvec,M,var,p->solveriter,p->N46,stop_crit);
+    line = false;
 	
 	finalizeV(p,f);    
 }
@@ -152,6 +157,9 @@ void bicgstab_ijk_2D::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &
 	residual = 1.0e9;
 
 	rows_make(p,M);
+
+    if(line)
+    solver_line_scale(rows,M,rhs,false);
 
 	// -----------------
 	precon_setup(p,pgc,M);
@@ -172,6 +180,22 @@ void bicgstab_ijk_2D::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &
 
     r_j=pgc->globalsum(r_j);
     norm_r0=sqrt(r_j);
+
+    // N 43 is a residual per cell, for k, epsilon, omega and the concentration it can be met before anything is
+    // solved.  The systems with the columns as preconditioner go on until the residual (here in the unit of the
+    // solution, solver_line_scale) has also fallen to 1e-8 of the one at the start, or to the round-off of the
+    // right-hand side: two or three iterations
+    if(line && solveriter==0)
+    {
+    double norm_rhs=0.0;
+    
+	ROWLOOP
+    norm_rhs += rhs[q]*rhs[q];
+    
+    norm_rhs = sqrt(pgc->globalsum(norm_rhs));
+    
+    stop_crit = MIN(stop_crit, MAX3(1.0e-8*norm_r0, 1.0e-14*norm_rhs, 1.0e-290)/double(p->cellnumtot));
+    }
 
     if((residual>=stop_crit) && (solveriter<maxiter))
 	{
@@ -388,6 +412,12 @@ double bicgstab_ijk_2D::res_calc(lexer *p, ghostcell *pgc, double *x, matrix_dia
 
 void bicgstab_ijk_2D::precon_setup(lexer* p, ghostcell* pgc, matrix_diag &M)
 {
+    if(line)
+    {
+    solver_line_setup(rows,M,aii,lo,up);
+    return;
+    }
+
 	ROWLOOP
     {
 	aii[q]=-1.0/(M.p[m]+epsi);
@@ -396,6 +426,12 @@ void bicgstab_ijk_2D::precon_setup(lexer* p, ghostcell* pgc, matrix_diag &M)
 
 void bicgstab_ijk_2D::precon_solve(lexer* p, ghostcell* pgc, double *f, double *b, matrix_diag &M)
 {
+    if(line)
+    {
+    solver_line_solve(rows,f,b,aii,lo,up);
+    return;
+    }
+
 	ROWLOOP
 	f[q]=b[q]*aii[q];
 }

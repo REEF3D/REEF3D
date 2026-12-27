@@ -1,0 +1,21 @@
+{
+ "base": "seastate_sflow_phase51_transfer_tide",
+ "ctrl_set": {
+  "A 750": "2"
+ },
+ "remote": {
+  "case": "seastate_remote_waves_phase51_transfer",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_phase51_transfer_tide with the waves as their own model (A 750 2): the transfer functions belong to the wave model (folder waves), which gets the level of the host.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd"
+ ],
+ "covers": [
+  "seastate_remote_wave with a transfer function"
+ ]
+}

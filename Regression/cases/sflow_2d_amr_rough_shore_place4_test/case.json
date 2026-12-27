@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "np": 4,
+ "same_as": "sflow_2d_amr_rough_shore",
+ "ctrl_add": [
+  "G 40 2"
+ ],
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_amr_rough_shore on 4 ranks in the placement test mode (G 40 2): the shares anew at every regrid and on ranks that do not hold their parents; the gauges bitwise those of one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "reefamr::place_patches (G 40 2): remote parents, migration of every patch"
+ ],
+ "architect": "Hans Bihs"
+}

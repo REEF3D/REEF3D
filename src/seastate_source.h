@@ -305,7 +305,7 @@ public:
     // integral parameters of the last call
     double Etot = 0.0, sigm01 = 0.0, sigm_10 = 0.0, km_wam = 0.0, Hs = 0.0, Qb = 0.0, ursell = 0.0;
     double ustar = 0.0;
-    double brk_rate = 0.0;              // Roelvink breaking: dissipation rate D/E [1/s] of the last call (roller source)
+    double brk_rate = 0.0;              // breaking: dissipation rate D/E [1/s] of the last call (roller source)
 
     static double Qb_bj(double Hrms, double Hm);      // Battjes-Janssen fraction of breaking waves
     static double ustar_wu(double U10);               // friction velocity, drag of Wu (1982)

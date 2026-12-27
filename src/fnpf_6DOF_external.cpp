@@ -166,7 +166,13 @@ void fnpf_6DOF::ext_loads(lexer *p, double t, bool provisional, bool withA)
     std::vector<sixdof_external::mat6> A;
     
     for(int nb=0; nb<nbody; ++nb)
+    {
     fb_obj[nb]->external_fluid_load(p,F[nb]);
+    
+    // the part from the accelerations of the one-way bodies with their own dynamics (those of the two-way bodies
+    // come with A)
+    F[nb] += acceleration_load(p,nb,true);
+    }
     
     // the strips of the distributed loads (committed loads only)
     if(!provisional)
@@ -216,9 +222,34 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
     double cs, cn;
     ext_stage_nodes(p,iter,cs,cn);
     
-    // only one-way bodies: the external solver steps after the fluid step, with these loads
+    // only one-way bodies: the external solver steps after the fluid step, with these loads.  One-way bodies with
+    // their own dynamics: their stage first, the loads need the acceleration
     if(iter==0)
     {
+        for(int nb=0; nb<nbody; ++nb)
+        if(pext->one_way(nb))
+        {
+        fb_obj[nb]->solve_eqmotion_fnpf(p,c,pgc,iter,finalize);
+        fb_obj[nb]->external_strips_acceleration();
+        }
+        
+        // the force log of the two-way bodies: the velocities at the start of the first step
+        else if(!fb_obj[nb]->fnpf_acceleration_started())
+        {
+        Eigen::Vector3d xc, v, w;
+        Eigen::Matrix3d R;
+        Eigen::Matrix<double,6,1> vn;
+        
+        pext->predict(nb,t0,xc,R,v,w);
+        vn << v, w;
+        fb_obj[nb]->fnpf_acceleration_start(vn);
+        }
+        
+        force_acc.resize(nbody);
+        
+        for(int nb=0; nb<nbody; ++nb)
+        force_acc[nb] = fb_obj[nb]->fnpf_acceleration();
+        
         ext_loads(p,t0,false,true);
         
         if(!pc && ext_twoway)
@@ -235,9 +266,12 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
     
     for(int nb=0; nb<nbody; ++nb)
     {
-        // one-way: the 6DOF kernel moves the body (fixed or prescribed)
+        // one-way: the 6DOF kernel moves the body (its first stage above)
         if(pext->one_way(nb))
+        {
+        if(iter>0)
         fb_obj[nb]->solve_eqmotion_fnpf(p,c,pgc,iter,finalize);
+        }
         
         else
         {
@@ -250,6 +284,15 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
             else
             pext->state(nb,ts,xc,R,v,w);
             
+            // the force log: the acceleration at t0 from the velocities of the external solver at t0 and at the ends
+            // of the steps before and after it
+            if(iter==last)
+            {
+            Eigen::Matrix<double,6,1> vn;
+            vn << v, w;
+            fb_obj[nb]->fnpf_acceleration_step(vn,p->dt);
+            }
+            
             fb_obj[nb]->external_set_state(xc,R,v,w);
         }
         
@@ -257,6 +300,15 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
         
         if(finalize)
         fb_obj[nb]->print_fnpf(p,pgc,iter);
+    }
+    
+    if(iter==last)
+    {
+        for(int nb=0; nb<nbody; ++nb)
+        if(pext->one_way(nb))
+        fb_obj[nb]->fnpf_acceleration_set(force_acc[nb]);
+        
+        print_forces(p);
     }
 }
 

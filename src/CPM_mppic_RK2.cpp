@@ -128,6 +128,12 @@ void CPM::substep_rk2(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, turbule
     
     periodic_wrap(p,P.X,P.Y,P.XRK1,P.YRK1);
 
+    // the grains the sand slide moved beyond a side: placed by the neighbour, if they are still at rest on the bed there
+    if(layer && zsplit==0)
+    for(const int q : sl_exp)
+    if(P.Flag[q]==ACTIVE && P.Hop[q]==0.0)
+    P.Test[q] = -2.0;
+    
     P.xchange(p,pgc,bedch,1);
 
     // ------------------------
@@ -212,4 +218,7 @@ void CPM::substep_rk2(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, turbule
     }
 
     P.xchange(p,pgc,bedch,2);
+    
+    if(layer && p->mpi_size>1)
+    bedload_arrivals(p,a,s);
 }

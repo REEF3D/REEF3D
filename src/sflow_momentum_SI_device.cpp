@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"sflow_momentum_SI.h"
 #include"sflow_device.h"
 #include"lexer.h"
@@ -98,10 +99,7 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
         double wsfout = p->phimean;
 
             if(p->F62>-1.0e20)
-            {
-            const double f = (p->F64>0 && p->count<p->F64) ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = p->F64>0 ? f*p->F62 + (1.0-f)*p->F60 : p->F62;
-            }
+            wsfout = outflow_level(p,p->F62);
 
             for(n=0; n<p->gcslout_count; ++n)
             {

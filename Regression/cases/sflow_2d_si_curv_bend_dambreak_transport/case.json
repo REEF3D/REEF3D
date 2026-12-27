@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_si_curv_bend_dambreak",
+ "files": [
+  "transport.dat",
+  "vegetation.dat"
+ ],
+ "ctrl_set": {
+  "A 245": "1",
+  "A 239": "1",
+  "P 17": "5.0"
+ },
+ "description": "sflow_2d_si_curv_bend_dambreak with two substances (A 245 1) and plants (A 239 1) on the curvilinear grid.",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "transport",
+  "vegetation"
+ ],
+ "covers": [
+  "sflow_transport, sflow_vegetation, netcdf_output on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

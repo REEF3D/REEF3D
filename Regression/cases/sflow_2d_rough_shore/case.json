@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "ctrl_set": {
+  "G 1": "0"
+ },
+ "description": "sflow_2d_amr_rough_shore without mesh refinement: the reference of sflow_2d_rough_shore_mpi5.",
+ "tags": [
+  "2d",
+  "sflow",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_reconstruct_weno::prepare"
+ ],
+ "architect": "Hans Bihs"
+}

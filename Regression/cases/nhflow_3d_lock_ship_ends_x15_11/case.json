@@ -1,0 +1,5 @@
+{"base": "nhflow_3d_lock_ship_x15_11", "ctrl_set": {"X 110": "6.0 51.0 0.4 9.2 1.2 6.4", "X 23": "28.5 4.8 2.2"},
+ "description": "nhflow_3d_lock_ship_x15_11 with the ends of the barge inside a cell (open by 0.4): the discharge of the nozzles under the columns that the hull covers in part (nhflow_lock::mass_source before nhflow_bodyflux::level_rate), the balance of these columns (nhflow_fsf_body::cut_water).",
+ "tags": ["3d", "nhflow", "6dof", "lock"],
+ "covers": ["nhflow_lock::mass_source under a hull", "nhflow_fsf_body::cut_water"],
+ "architect": "Hans Bihs"}

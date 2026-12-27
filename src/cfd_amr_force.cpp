@@ -33,14 +33,16 @@ Architect: Hans Bihs
 //  force triangulates the zero level of the solid field in its box (P 81) and integrates the
 //  pressure and the shear over the pieces.  With the refinement every grid has its own surface:
 //  level 0 and every patch that reaches into the box triangulate their field (the patches the
-//  surface cast at their resolution, cfd_amr_geom.cpp), and every piece is integrated on the finest
-//  grid at its centre (leaf_level: the tile maps of the levels, the same on every rank): level 0
-//  leaves out its pieces under a patch, a patch takes those in its interior that no finer patch
-//  covers.  A patch that reaches into a force box has a force object without output files (made
-//  with the patch, triangulated when first asked) as long as it lives; a regrid makes the new
-//  patches theirs.  The sums of the
-//  patches of a rank go into the sums of level 0 before the sums over the ranks (force_calc), so
-//  the force file and its columns are those of level 0.  The surface file of the box (P 81, the
+//  surface cast at their resolution, cfd_amr_geom.cpp).  A piece lies in one cell of its grid and
+//  counts where that is a leaf cell (leaf_level: the tile maps of the levels, the same on every
+//  rank): level 0 leaves out its pieces under a patch, a patch takes those in its interior that no
+//  finer patch covers.  In the plane of a patch edge the surfaces of the two levels do not meet
+//  exactly; the step between them is added there (force::edge_sum), so that the surface of a solid is
+//  closed over the levels and a pressure constant in space gives no force, at any depth.
+//  A patch that reaches into a force box has a force object without output files (made with the
+//  patch, triangulated when first asked) as long as it lives; a regrid makes the new patches theirs.
+//  The sums of the patches of a rank go into the sums of level 0 before the sums over the ranks
+//  (force_calc), so the force file and its columns are those of level 0.  The surface file of the box (P 81, the
 //  vtp of REEF3D_SOLID) is that of level 0.
 
 namespace
@@ -151,30 +153,18 @@ void cfd_amr::patch_forces(int ID, double *F)
         // the triangulation of the surface of the patch (its solid field is static)
         if(c->forces_tri[ID]==0)
         {
-            // the triangulation reads the solid field of the cells around the patch: those outside the
-            // domain (the boundary values of the patch; in 2D the cells across y) take the nearest
-            // cell in the domain for it, so that no surface is made at the domain boundary (as the
-            // boundary values of level 0)
-            field &sf = c->a->solid;
-            vector<double> keep(sf.V,sf.V+(size_t)pp->imax*pp->jmax*pp->kmax);
-            auto clampd = [](int a, int lo, int hi) { return a<lo ? lo : (a>hi ? hi : a); };
-            for(int i=pp->imin; i<pp->imax+pp->imin; ++i)
-            for(int j=pp->jmin; j<pp->jmax+pp->jmin; ++j)
-            for(int k=pp->kmin; k<pp->kmax+pp->kmin; ++k)
-            {
-                const int ii = clampd(i,-pp->origin_i,pp->gknox-1-pp->origin_i);
-                const int jj = clampd(j,-pp->origin_j,pp->gknoy-1-pp->origin_j);
-                const int kk = clampd(k,-pp->origin_k,pp->gknoz-1-pp->origin_k);
-                if(ii!=i || jj!=j || kk!=k)
-                sf(i,j,k) = keep[(size_t)(ii-pp->imin)*pp->jmax*pp->kmax + (size_t)(jj-pp->jmin)*pp->kmax + (kk-pp->kmin)];
-            }
-
             c->forces[ID]->ini(pp,c->a,pgc0,false);
             c->forces_tri[ID] = 1;
-
-            std::copy(keep.begin(),keep.end(),sf.V);
         }
 
         c->forces[ID]->patch_sum(pp,c->a,F);
+    }
+
+    // the faces of the patch edges: the step between the surfaces of the two levels in their plane
+    for(const cfd_amr_cf &C : cf)
+    {
+        cfd_amr_patch *c = CP(C.pid);
+        if(ID<(int)c->forces.size() && c->forces[ID]!=nullptr)
+        c->forces[ID]->edge_sum(c->pp,c->a,C.fi,glex(C.gc),gfd(C.gc),C.ci,C.d,C.dir,C.area,F);
     }
 }

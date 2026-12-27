@@ -1,0 +1,21 @@
+{
+ "base": "sflow_1d_si_thin_dambreak",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_1d_si_thin_dambreak",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_1d_si_thin_dambreak on the reference device in single precision (N 60 2) against the CPU run.",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): mass flux dissipation (A 231)"
+ ],
+ "architect": "Hans Bihs"
+}

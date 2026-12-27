@@ -111,6 +111,12 @@ void human_coupling::read_map(lexer *p, fdm_nhf *d, ghostcell *pgc, bool first)
             if(p->DF[IJK]==-1) top = std::max(top,zb+p->ZN[KP1]*std::max(d->WL(i,j),0.0));
             if(ground) q[0] = top>zb ? top+1.0 : zb;
             i = ic; j = jc;
+            // a building as high as the grid: a column without cells
+            if(p->flagslice4[IJ]<0)
+            {
+                if(ground) q[0] = std::max(zb,p->global_zmax)+1.0;
+                continue;
+            }
             if(p->wet[IJ]>0 && top<=zb && d->WL(i,j)>1.0e-6)
             {
                 double us = 0.0, vs = 0.0;
@@ -230,6 +236,7 @@ void human_coupling::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double
                                     double *UH, double *VH, double *WH, slice &WL)
 {
     if(!started || !reaction) return;
+    if(!C.empty()) cars_forcing(p,d,alpha,UH,VH,WL);
 
     double Dzk[7];
 

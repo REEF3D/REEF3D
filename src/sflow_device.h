@@ -70,7 +70,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_UH0, SFA_UH1, SFA_UH2, SFA_VH0, SFA_VH1, SFA_VH2,
                 SFA_U, SFA_V,
                 SFA_DEP,                            // still water depth
-                SFA_KS2,                            // g n^2 (Manning)
+                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed
+                                                    //     (A 750): 2 per cell
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
                 SFA_FC,                             // Coriolis parameter (W 211), wind stress Tx, Ty and air pressure
@@ -93,7 +94,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
 enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth,
                    SIA_QXD, SIA_QYD,                // ... rate of change of the discharge of the faces (sis_face_a)
-                   SIA_KS,                          // roughness height (friction of the faces)
+                   SIA_KS,                          // roughness height (friction of the faces), the waves as SFA_KS2: 2 per cell
                    SIA_HX, SIA_HY, SIA_ALX, SIA_ALY, SIA_MFX, SIA_MFY, SIA_QXA, SIA_QYA, SIA_QXN, SIA_QYN,
                    SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,
                    SIA_AXS, SIA_AYS, SIA_RR, SIA_DG, SIA_Z, SIA_R,  // eta solve, level 0
@@ -132,9 +133,12 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
-                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 4 numbers per cell (wave
-                                                    //     force x, y, div(M), roughness of the sea state), the mass source of the
-                                                    //     semi-implicit step, W 207 7: the table of the Charnock roughness
+                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 6 numbers per cell (wave
+                                                    //     force x, y, div(M), roughness of the sea state, Stokes transport x, y),
+                                                    //     the mass source of the semi-implicit step, W 207 7: the table of the
+                                                    //     Charnock roughness
+                   SIA_WVJ,                         // ... A 751 2: the part of the vortex force with the current of the stage, as
+                                                    //     it is in SFA_FC, 2 numbers per cell
                    SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
                                                     //     the cells per component, 7 numbers per component, cos, sin of
                                                     //     -w t - e of the step
@@ -197,9 +201,10 @@ struct sfl_host_par
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
     int wvf=0, mzf=0;
     double wvr=0.0, mzc=0.0;
-    int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
+    int a246=0, a248=0, bn=0, brl=1;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
     int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
+    double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -230,7 +235,8 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
     Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
-    Q.rig=H.rig; Q.rgpad=0;
+    Q.rig=H.rig; Q.brl=H.brl;
+    Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -451,6 +457,7 @@ public:
     bool waves_on() const {return P.wvf!=0;}
     void waves_set(lexer*,fdm2D*);
     void waves_step(double ramp);
+    void waves_vortex(int W);
     void met_ini(lexer*);
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
