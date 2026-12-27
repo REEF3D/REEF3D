@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_pic1_mpi2",
+ "np": 2,
+ "steps": 80,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "adaptive",
+  "singlephase",
+  "onestep",
+  "mpi"
+ ],
+ "description": "cfd_2d_dambreak_amr_adapt_pic1_onestep on 2 ranks.",
+ "covers": [
+  "pic_f_amr with N 40 5 over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

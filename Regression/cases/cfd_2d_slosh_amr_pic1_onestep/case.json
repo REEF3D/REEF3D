@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 250,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep"
+ ],
+ "description": "Sloshing tank over a slope with a refined box in the middle, F 81 1 and N 40 5: the surface goes up and down across the edges of the box. With the ghosts of the particles at the edges read at a position of a former step (xn) the velocities at the edge grew by a factor of 1.6 per step from 0.45 s on, to 2 m/s in place of 0.25 m/s.",
+ "covers": [
+  "pic_f_amr::ghosts with N 40 5",
+  "pic_f_amr::volume with the last stage of the scheme"
+ ],
+ "architect": "Hans Bihs"
+}
