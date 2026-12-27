@@ -200,6 +200,28 @@ wave_lib_parameters::wave_lib_parameters(lexer *p, ghostcell *pgc) : pshift(p->B
     p->ww = ww;
     p->wC = wC;
 
+    // Periodic sides in y (DIVEMesh C 22), regular waves: the direction B 105 with a whole number of alongshore wave
+    // lengths in the width of the domain, k sin(theta) = 2 pi m / W
+    const double W = p->global_ymax-p->global_ymin;
+
+    if(p->periodic2>0 && p->j_dir==1 && (p->B92<30 || p->B92==70) && wk>1.0e-10 && W>1.0e-10)
+    {
+        const double th = p->B105_1*(PI/180.0);
+        const double mmax = floor(wk*W/(2.0*PI)*(1.0+1.0e-10));
+        const double m = MAX(-mmax,MIN(mmax,round(wk*sin(th)*W/(2.0*PI))));
+        double tn = asin(MAX(-1.0,MIN(1.0,2.0*PI*m/(wk*W))));
+
+        if(cos(th)<0.0)
+        tn = PI - tn;
+
+        if(fabs(sin(tn)-sin(th))>1.0e-6 && p->mpirank==0)
+        cout<<"Wave_Lib: periodic sides in y, the wave direction B 105 "<<p->B105_1<<" deg does not fit the width of "<<W<<" m: "
+            <<tn*(180.0/PI)<<" deg used ("<<m<<" alongshore wave lengths; the width for B 105 as given: "<<2.0*PI/(wk*MAX(fabs(sin(th)),1.0e-10))<<" m or a multiple)"<<endl;
+
+        if(fabs(sin(tn)-sin(th))>1.0e-6)
+        p->B105_1 = tn*(180.0/PI);
+    }
+
     if(p->B92>30 && p->B92!=70)
     {
        if(p->B91==1)
