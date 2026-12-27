@@ -119,8 +119,6 @@ const char* pic_f_amr::why(lexer *p)
     return "the patches on the ranks of their level-0 cells (G 40 0)";
     if(p->F41==2)
     return "no closed air pockets (F 41 2)";
-    if(p->X10>0)
-    return "no floating bodies (X 10)";
     if(pic_dem_bodies(p))
     return "no resolved DEM bodies (E 11 2, 3)";
     if(p->B60>0)
