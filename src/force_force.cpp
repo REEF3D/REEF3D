@@ -374,6 +374,10 @@ void force::force_sum(lexer* p, fdm *a, double *F)
                 }
             }
             
+            // the wall law: its stress at the direct forcing faces is the friction (wall_law_sum)
+            if(p->B10!=0)
+            du = dv = dw = 0.0;
+            
             // no fluid around the sample point (the pieces that cut an edge or a corner of a body lie up to half
             // a cell under its surface): further out along the normal, a quarter of a cell at a time.  With
             // D 32 2 the closed cells hold no pressure (0 Pa), and these pieces took none
@@ -421,4 +425,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             F[6] += nx>0.0 ? pval : (nx<0.0 ? -pval : 0.0);
             F[3] += A;
     }
+    
+    if(p->B10!=0)
+    wall_law_sum(p,a,F);
 }

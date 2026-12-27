@@ -1956,6 +1956,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Force">
             <File Name="force_vtp.cpp"/>
+            <File Name="force_walllaw.cpp"/>
             <File Name="force_triangulation.cpp"/>
             <File Name="force_reconstruction.cpp"/>
             <File Name="force_pvtp.cpp"/>
