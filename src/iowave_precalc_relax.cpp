@@ -83,7 +83,7 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
             if(dg<1.0e20)
             {
             select_zone_at(p);   // zone sources (B 524)
-            lsval[count] = eta(i,j)+p->phimean-p->pos_z();
+            lsval[count] = eta(i,j)+p->phimean+bal_lev-p->pos_z();
             
             ++count;
             }
@@ -200,6 +200,7 @@ void iowave::wavegen_precalc_relax_vel(lexer *p, ghostcell *pgc)
 {
     double fsfloc;
     const bool zsel = zones.has_sources();
+    bal_sum[0] = bal_sum[1] = 0.0;
     
     count=0;
     if(!zc_built) zonecol_build(p);
@@ -231,7 +232,17 @@ void iowave::wavegen_precalc_relax_vel(lexer *p, ghostcell *pgc)
             {
             double uw,vw,ww;
             wave_uvw_c(p,pgc,3*gen_idx[IJ]+1,z,uw,vw,ww);
-            uval[count] = uw + p->Ui;
+            uval[count] = uw + p->Ui + bal_cur;
+
+            // the mass transport of the wave theory (iowave_balance.cpp)
+            if(bal==1)
+            {
+            const double dz = p->DZN[KP], da = p->DXN[IP]*p->DYN[JP];
+            const double wet = MIN(MAX((fsfloc-zloc1)/dz + 0.5,0.0),1.0);
+            bal_sum[0] += uw*wet*dz*da;
+            if(zloc1-0.5*dz<=fsfloc && zloc1+0.5*dz>fsfloc)
+            bal_sum[1] += da;
+            }
             }
             
             if(zloc1>fsfloc+epsi)

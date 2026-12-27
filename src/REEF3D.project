@@ -4072,6 +4072,7 @@
           <File Name="iowave_discharge.cpp"/>
           <File Name="iowave_dirichlet-wavegen.cpp"/>
           <File Name="iowave_active-wavegen.cpp"/>
+      <File Name="iowave_balance.cpp"/>
           <File Name="iowave_active-beach.cpp"/>
           <File Name="iowave.cpp"/>
           <File Name="bc_zone.cpp"/>

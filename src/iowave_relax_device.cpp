@@ -189,7 +189,7 @@ bool iowave::relax_dev_wave(lexer *p, ghostcell *pgc)
 
     static const bool on = iowave_relax_env("REEF3D_CFD_DEVICE_WAVE");
 
-    if(!on || !R.ran_prev || R.failed || R.dev==nullptr)
+    if(!on || !R.ran_prev || R.failed || R.dev==nullptr || bal==1)
     return false;
 
     wave_harm h;

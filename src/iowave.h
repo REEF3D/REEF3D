@@ -100,6 +100,7 @@ public:
     void P_relax(lexer*,ghostcell*,double*) override final;
     void WL_relax(lexer*,ghostcell*,slice&,slice&) override final;
     bool relax_zone(double x, double y) override final {return zones.relax_dist(x,y)<1.0e19 || zones.beach_dist(x,y)<1.0e19;}
+    void water_balance(lexer*,ghostcell*,double,double) override final;
     void fivec_relax(lexer*, ghostcell*, double*);
     void fifsf_relax(lexer*, ghostcell*, slice&) override final;
     void eta_relax(lexer*,ghostcell*,slice&) override final;
@@ -461,6 +462,15 @@ private:
     void wavegen_precalc_relax_vel(lexer*,ghostcell*);
     bool relax_dev_open(lexer*);
     bool relax_dev_wave(lexer*,ghostcell*);
+
+    // B 98 2 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the zone
+    bool balance_applies(lexer*) const;
+    int bal = -1;               // -1 not asked yet, 0 off, 1 on
+    double bal_cur = 0.0;       // return current [m/s]
+    double bal_lev = 0.0;       // shift of the level [m]
+    double bal_q = 0.0;         // mass transport of the wave theory, mean over the time so far [m2/s]
+    double bal_t = 0.0;         // the time it goes over
+    double bal_sum[2] = {0.0,0.0};  // this rank, this step: transport times area, area
     void relax_dev_launch(lexer*,int,long,long);
     void zonecol_build(lexer*);
     void cfd_genzone_build(lexer*,ghostcell*);

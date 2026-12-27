@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<mpi.h>
 #include<iostream>
+#include<cmath>
 
 // Every fluid cell (flag4 > 0) is split into F 83 sub-cells per direction (x, z; and y in 3D).
 // A particle is put at the centre of every sub-cell that lies in the water (phi > 0, the level
@@ -75,6 +76,15 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
 
             if(blocked(p,a,q.x,q.y,q.z))
             continue;
+
+            // still water of F 60: the level is not at the top of a sub-cell in general, and whole particles
+            // only rounded it by up to a quarter of a cell (F 83 2). The upper particle of the column has
+            // the water up to the level
+            const double top = p->phimean-q.z, dzs = p->DZN[KP]/double(npd);
+
+            if(surface && p->F60>-1.0e20 && top<dzs && std::fabs(ipol(p,a->phi,4,q.x,q.y,q.z)-top)<1.0e-9
+               && std::fabs(0.5+top/dzs-1.0)>1.0e-6)
+            q.vol *= 0.5+top/dzs;
 
             q.vol *= pore(p,a,q.x,q.y,q.z);
 

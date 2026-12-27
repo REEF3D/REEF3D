@@ -1,0 +1,95 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+//  iowave in checkpoints (P 48, I 45): the state of the wave boundaries that carries over to the next
+
+#include"iowave.h"
+#include"lexer.h"
+#include"ghostcell.h"
+
+// The relaxation zone of the wave generation (B 98 2) in a flume that is closed at the other end.
+//
+// The water of such a flume stays the same: the paddle pushes none in. The zone does not know that. The wave
+// theories have no mean current below the trough, so the waves carry water forward between trough and crest,
+//     q = mean over a period of the integral of u over the depth, about g H^2 / (8 c),
+// and the zone feeds it: the flume fills until its level drives the same amount back through the zone.
+// Beach 1:15, H 0.114 m, T 1.275 s, d 0.705 m: 0.011 m2 per period at the start, 0.07 m2 in the end, the
+// level 4 to 5 mm too high.
+//
+// Here the velocities of the zone get the return current of a closed flume,
+//     u = u_wave - q/d,
+// q the mean over the zone and the time so far (at most 20 periods), and the level of the zone follows the water that is
+// missing or too much in the flume (the set-up at a beach takes its water from the flume, which the zone filled up too):
+//     d(level)/dt = - (water - water at the start) / (area T),  T = 2 L / sqrt(g d),
+// T the time of a long wave through the flume (length L) and back.
+//
+// Called by a free surface that knows its water (PIC, pic_f::water_balance).
+
+bool iowave::balance_applies(lexer *p) const
+{
+    // periodic and irregular waves; a solitary wave brings its water, paddles and coupled waves their own motion
+    const bool wave = (p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70 || (p->B92>=31 && p->B92<=33);
+
+    return p->B90>0 && p->B98==2 && p->B89==0 && wave       // the zone, waves
+        && p->B99==0 && beach_relax==0                      // closed at the other end
+        && p->B60==0 && p->B97==0 && !bg_on && p->Ui==0.0 && p->gcout_count==0
+        && p->B105_1==0.0 && !zones.has_sources() && p->G502==0 && p->wd>0.0;
+}
+
+void iowave::water_balance(lexer *p, ghostcell *pgc, double surplus, double area)
+{
+    if(bal<0)
+    {
+        bal = pgc->globalimax(balance_applies(p) ? 0 : 1)==0 ? 1 : 0;
+
+        if(p->mpirank==0 && bal==1)
+        cout<<"iowave: closed flume, the wave generation zone keeps its water (return current, level)"<<endl;
+
+        return;
+    }
+
+    if(bal==0 || p->dt<=0.0)
+    return;
+
+    // the mass transport of the wave theory: mean over the zone and over the time
+    const double s0 = pgc->globalsum(bal_sum[0]);
+    const double s1 = pgc->globalsum(bal_sum[1]);
+
+    if(s1>0.0)
+    {
+        bal_t = MIN(bal_t+p->dt, 20.0*p->wT);
+        bal_q += (s0/s1 - bal_q)*MIN(p->dt/bal_t,1.0);
+        bal_cur = -ramp(p)*bal_q/p->wd;
+    }
+
+    // the level
+    if(area>0.0)
+    {
+        const double T = 2.0*(p->global_xmax-p->global_xmin)/sqrt(9.81*p->wd);
+
+        bal_lev -= surplus/area*p->dt/T;
+        bal_lev = MAX(-0.1*p->wd, MIN(0.1*p->wd,bal_lev));
+    }
+
+    if(p->mpirank==0 && p->count%p->P12==0)
+    cout<<"wave zone, closed flume: water over the start "<<(area>0.0 ? surplus/area : 0.0)<<" m, return current "<<bal_cur<<" m/s, level "<<bal_lev<<" m"<<endl;
+}
