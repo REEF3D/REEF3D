@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_device.h"
 #include"sflow_curv.h"
+#include"sflow_momentum_SI.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -120,6 +121,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     P.th=p->A227;
     P.a232=p->A232;
+    P.adis=sflow_momentum_SI::dissipation_on(p);
     P.dw=(p->A221==2) ? 1 : 0;
     P.nb=snb;
 
@@ -992,12 +994,12 @@ void sflow_device::si_assemble()
 
     P.stc=P.fts=0.0;
 
-    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
-                      SFA_VH1,SFA_MET,SIA_CG};
-     launch(SIK_XASM,a,19,ny,nx+1);}
-    {const int a[19]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
-                      SFA_UH1,SFA_MET,SIA_CG};
-     launch(SIK_YASM,a,19,ny+1,nx);}
+    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
+                      SFA_VH1,SFA_MET,SIA_CG,SIA_QXN,SFA_DEP,SIA_BCA,SFA_RDX,SFA_FL};
+     launch(SIK_XASM,a,24,ny,nx+1);}
+    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
+                      SFA_UH1,SFA_MET,SIA_CG,SIA_QYN,SFA_DEP,SIA_BCA,SFA_RDY,SFA_FL};
+     launch(SIK_YASM,a,24,ny+1,nx);}
     {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
                       (P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
      launch(SIK_RHS,a,17,ny,nx);}

@@ -327,10 +327,12 @@ kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],
                   const device float *rdy [[buffer(13)]], const device float *dpx [[buffer(14)]],
                   const device float *ed [[buffer(15)]], const device float *sps [[buffer(16)]],
                   const device float *vhp [[buffer(17)]], const device float *met [[buffer(18)]],
-                  const device float *cg [[buffer(19)]],
+                  const device float *cg [[buffer(19)]], const device float *qxn [[buffer(20)]],
+                  const device float *dep [[buffer(21)]], const device uchar *bca [[buffer(22)]],
+                  const device float *rdx [[buffer(23)]], const device uchar *fl [[buffer(24)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_xasm(P,int(g.x),int(g.y),eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,rdy,dpx,ed,sps,vhp,met,cg);
+    sis_xasm(P,int(g.x),int(g.y),eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,rdy,dpx,ed,sps,vhp,met,cg,qxn,dep,bca,rdx,fl);
 }
 
 kernel void k_sis_yasm(constant sfl_par &P [[buffer(0)]],
@@ -343,10 +345,12 @@ kernel void k_sis_yasm(constant sfl_par &P [[buffer(0)]],
                   const device float *rdx [[buffer(13)]], const device float *dpy [[buffer(14)]],
                   const device float *ed [[buffer(15)]], const device float *sps [[buffer(16)]],
                   const device float *uhp [[buffer(17)]], const device float *met [[buffer(18)]],
-                  const device float *cg [[buffer(19)]],
+                  const device float *cg [[buffer(19)]], const device float *qyn [[buffer(20)]],
+                  const device float *dep [[buffer(21)]], const device uchar *bca [[buffer(22)]],
+                  const device float *rdy [[buffer(23)]], const device uchar *fl [[buffer(24)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_yasm(P,int(g.x),int(g.y),eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,rdx,dpy,ed,sps,uhp,met,cg);
+    sis_yasm(P,int(g.x),int(g.y),eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,rdx,dpy,ed,sps,uhp,met,cg,qyn,dep,bca,rdy,fl);
 }
 
 kernel void k_sis_rhs(constant sfl_par &P [[buffer(0)]],

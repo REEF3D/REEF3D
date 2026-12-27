@@ -246,8 +246,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "A 221 "+std::to_string(p->A221)+" with the semi-implicit step: A 221 1 and 2 only";
     if(sim && p->A221==2 && p->A210==1)
     return "A 221 2 with A 210 11: A 210 12 and 13 only";
-    if(sim && p->A231>0.0)
-    return "the mass flux dissipation A 231 of the semi-implicit step";
+    if(sim && p->A220!=0 && p->A231>0.0)
+    return "the mass flux dissipation A 231 of the semi-implicit step with the non-hydrostatic pressure";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
     //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2

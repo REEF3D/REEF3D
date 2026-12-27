@@ -204,6 +204,7 @@ struct sfl_host_par
     int a246=0, a248=0, bn=0;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
     int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
+    double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -235,6 +236,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
     Q.rig=H.rig; Q.rgpad=0;
+    Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
 }
 
 class sflow_device_backend
