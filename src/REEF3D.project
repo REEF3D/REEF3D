@@ -1844,6 +1844,7 @@
           <File Name="seastate_f_transfer.cpp"/>
           <File Name="seastate_f_transfer_amr.cpp"/>
           <File Name="seastate_amr.cpp"/>
+          <File Name="seastate_amr_device.cpp"/>
           <File Name="seastate_fas2.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Sources">

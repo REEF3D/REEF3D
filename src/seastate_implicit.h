@@ -80,6 +80,34 @@ class seastate_grid;
 class seastate_obstacle;
 
 /*--------------------------------------------------------------------
+The cells of a refined grid as one list (0127, seastate_amr_device.cpp):
+the solver then works on a grid of its own, whose cell s at (s/W, s%W)
+is leaf cell s of the hierarchy, and takes from here what the place of a
+cell in its grid says on a uniform grid. Device sweeps only (N 60).
+  nb    12 per cell (faces W, E, S, N): 0..3 the cell the inflow comes
+        from: >= 0 a cell, -1 none, <= -10 entry -10-code of side (the
+        edge of the domain); 4..7 the second cell of the face (>= 0: the
+        mean of both, -2: half of the first, -1: the first alone); 8..11
+        the row of c_g, U, V of the neighbour (>= n: xcg, xuv), -1 none
+  side  (side of the domain, cell along it)
+  xcg, xuv  c_g (nsig) and U, V of the rows n, n+1, ...
+  diag, start  per quadrant the cells in the order of the sweep and the
+        starts of its steps: a cell comes after the cells its inflow
+        comes from, the cells of a step do not depend on each other
+  adj   (from adj0[s] to adj0[s+1]) the cells next to a cell (A 782)
+--------------------------------------------------------------------*/
+struct seastate_topology
+{
+    int n = 0, nx = 0;                  // cells, rows after them
+    std::vector<int> nb;
+    std::vector<std::pair<int,int>> side;
+    std::vector<float> xcg, xuv;
+    std::vector<float> rdx, rdy;        // 1/dx, 1/dy of a cell
+    std::vector<int> diag[4], start[4];
+    std::vector<int> adj0, adj;
+};
+
+/*--------------------------------------------------------------------
 REEF3D::SEASTATE - implicit transport of the wave action density
 
   (N - N0)/dt + d(cx N)/dx + d(cy N)/dy + d(c_sig N)/dsig + d(c_theta N)/dtheta = 0
@@ -282,6 +310,15 @@ public:
 
     // surfbeat: spectra of the x- boundary per row j (local, 0..knoy-1), nbin each, at the new
     // and the previous time level; nullptr: Nb
+    // 0127: the cells of a refined grid (see seastate_topology); the boundary spectra and the wind of another solver.
+    // topology_ready: at the start of a time step: the device takes the sweeps (else why)
+    void topology(const seastate_topology *t) {top = t;}
+    bool topology_ready(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4], bool fshift,
+                        std::string &why);
+    void boundary_from(const seastate_implicit &o) {for(int k=0; k<4; ++k) {Nbs[k] = o.Nbs[k]; Nbs0[k] = o.Nbs0[k];}}
+    slice *wind_speed() const {return wU;}
+    slice *wind_direction() const {return wD;}
+
     void boundary_rows(const vector<float> *rows, const vector<float> *rows_old) {Nbs[0] = rows; Nbs0[0] = rows_old;}
 
     // boundary spectra per side and boundary cell (A 711 3): x-, x+ per local row j, y-, y+ per
@@ -538,6 +575,8 @@ private:
     void cell_surfbeat(lexer*, fdm_seastate*, int q, const seastate_store *N0, double rdt,
                        const vector<float> &Nb, const int side[4], bool refraction);
 
+    const seastate_topology *top = nullptr;     // 0127
+    bool source_kept() const;                   // the source terms of the sweeps once per iteration (A 767 1)
     int nsig, ndir;
     seastate_source *src;
     const vector<float> *Nbs[4], *Nbs0[4];

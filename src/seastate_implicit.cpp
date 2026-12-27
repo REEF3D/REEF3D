@@ -322,6 +322,20 @@ void seastate_implicit::active_need(lexer *p)
 {
     shared_active &A = *sact;
     auto at = [&](int ci, int cj) {return size_t(ci-A.imin)*A.nj + (cj-A.jmin);};
+    // 0127: the cells of a refined grid
+    if(top!=nullptr)
+    {
+    const int w = p->knoy;
+        for(int s=0; s<top->n; ++s)
+        {
+        uint8_t v = A.flag[at(s/w,s%w)];
+        for(int k=top->adj0[size_t(s)]; k<top->adj0[size_t(s)+1] && v==0; ++k)
+        v = A.flag[at(top->adj[size_t(k)]/w,top->adj[size_t(k)]%w)];
+        A.need[at(s/w,s%w)] = v!=0 ? 1 : 0;
+        }
+    A.use = true;
+    return;
+    }
     ACTIVE_CELLS
     {
     const size_t c = at(ci,cj);
@@ -338,6 +352,12 @@ void seastate_implicit::active_end(lexer *p, ghostcell *pgc, fdm_seastate *e)
     active_need(p);
 }
 
+bool seastate_implicit::source_kept() const
+{
+    return sonce && src!=nullptr && (src->param().wind || src->param().dia) && !second && rout==nullptr
+           && vis==nullptr && visT==nullptr;
+}
+
 void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_store *N0, double rdt,
                               const vector<float> &Nb, const int side[4], bool refraction, bool fshift)
 {
@@ -348,8 +368,7 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     // kept for the others; with the wind sea (wind input or DIA, the expensive terms), not in residual mode (FAS: the
     // residual of the present spectrum), not with the surfbeat model or the composite sweep of the mesh refinement
     // (its cells are solved one by one through solve(), whose terms are evaluated as before)
-    suse = sonce && src!=nullptr && (src->param().wind || src->param().dia) && !second && rout==nullptr
-           && vis==nullptr && visT==nullptr;
+    suse = source_kept();
     if(suse)
     {
     scache_alloc(p,e);
@@ -369,6 +388,13 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
     return;
     // 0096: the CPU sweeps the pool
     device_sweep_out();
+    }
+
+    // 0127: the list of the cells of a refined grid is for the device alone (topology_ready)
+    if(top!=nullptr)
+    {
+    cout<<endl<<"SEASTATE device (N 60): a sweep of the refined grid without the device"<<endl<<endl;
+    MPI_Abort(reef3d_comm(),1);
     }
 
     // Phase 14: pipelined across the ranks
@@ -990,6 +1016,7 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     sgen = o.sgen;
     scache = o.scache;
     sdev = o.sdev;
+    top = o.top;
 }
 
 void seastate_implicit::second_config(const seastate_implicit &o, seastate_source *s)

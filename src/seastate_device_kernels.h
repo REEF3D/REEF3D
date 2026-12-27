@@ -1993,8 +1993,10 @@ struct sdw_par
                                             // row from the parameters of its cell (sdw_jrow), no kept terms
     float rdt, limiter, limdt, grav;
     float pi, pad3, pad4, pad5;
-    int cur, fs, tail, pad7;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
-                                            // the diagnostic tail of ST4 (sdw_tail, the first frequency per slot)
+    int cur, fs, tail, comp;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
+                                            // the diagnostic tail of ST4 (sdw_tail, the first frequency per slot); 0127: the
+                                            // cells of a refined grid (nb[4 nslot + 8 s + 0..3] the second cell of a face,
+                                            // sdw_nb2; 4..7 the row of cg and cu of the neighbour, -1 none)
 };
 
 // 0093: the sweeps work on a copy of the spectra in quadrant blocks (Nq: per slot nbin floats, the block of quadrant q
@@ -2044,6 +2046,17 @@ inline float sdw_nb(const sdw_par P, int code, int qb, int rb, const device floa
     return B[(-3-code)*P.nbin + rb];
 
     return 0.0f;
+}
+
+// 0127: the inflow through a face of a refined grid: code as sdw_nb, b >= 0 the mean with a second (finer) cell, -2 half
+// of the first one (the other fine cell is dry), -1 the first cell alone
+inline float sdw_nb2(const sdw_par P, int code, int b, int qb, int rb, const device float *Nq, const device float *B)
+{
+    if(code<0 || b==-1)
+    return sdw_nb(P,code,qb,rb,Nq,B);
+
+    const float v = Nq[long(code)*P.nbin + qb];
+    return b>=0 ? 0.5f*(v + Nq[long(b)*P.nbin + qb]) : 0.5f*v;
 }
 
 // the copies between the pool of the solver (rows of ndir, at off[s]) and the quadrant blocks: bin b of slot s
@@ -2261,10 +2274,18 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     const device float *N0 = N0pool + long(s)*P.nbin;
     const float cgl = cg[s*ns + l];
     const int cW = nb[4*s], cE = nb[4*s+1], cS = nb[4*s+2], cN = nb[4*s+3];
-    const float cgW = cW>=0 ? 0.5f*(cgl + cg[cW*ns + l]) : cgl;
-    const float cgE = cE>=0 ? 0.5f*(cgl + cg[cE*ns + l]) : cgl;
-    const float cgS = cS>=0 ? 0.5f*(cgl + cg[cS*ns + l]) : cgl;
-    const float cgN = cN>=0 ? 0.5f*(cgl + cg[cN*ns + l]) : cgl;
+    // 0127: on a refined grid the second cells of the faces and the rows of cg and cu of the neighbours
+    int bW = -1, bE = -1, bS = -1, bN = -1, gW = cW, gE = cE, gS = cS, gN = cN;
+    if(P.comp!=0)
+    {
+    const device int *x = nb + 4*P.nslot + 8*s;
+    bW = x[0]; bE = x[1]; bS = x[2]; bN = x[3];
+    gW = x[4]; gE = x[5]; gS = x[6]; gN = x[7];
+    }
+    const float cgW = gW>=0 ? 0.5f*(cgl + cg[gW*ns + l]) : cgl;
+    const float cgE = gE>=0 ? 0.5f*(cgl + cg[gE*ns + l]) : cgl;
+    const float cgS = gS>=0 ? 0.5f*(cgl + cg[gS*ns + l]) : cgl;
+    const float cgN = gN>=0 ? 0.5f*(cgl + cg[gN*ns + l]) : cgl;
     const float A = P.refr!=0 ? Ar[s*ns + l] : 0.0f;
     const float ddx = dd[4*s], ddy = dd[4*s+1], rdx = dd[4*s+2], rdy = dd[4*s+3];
     // 0099: the currents of the faces, the current shear, the frequency shift of the cell
@@ -2273,10 +2294,10 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     if(P.cur!=0)
     {
     const device float *u = cu + 8*s;
-    UW = cW>=0 ? 0.5f*(u[0] + cu[8*cW]) : u[0];
-    UE = cE>=0 ? 0.5f*(u[0] + cu[8*cE]) : u[0];
-    VS = cS>=0 ? 0.5f*(u[1] + cu[8*cS + 1]) : u[1];
-    VN = cN>=0 ? 0.5f*(u[1] + cu[8*cN + 1]) : u[1];
+    UW = gW>=0 ? 0.5f*(u[0] + cu[8*gW]) : u[0];
+    UE = gE>=0 ? 0.5f*(u[0] + cu[8*gE]) : u[0];
+    VS = gS>=0 ? 0.5f*(u[1] + cu[8*gS + 1]) : u[1];
+    VN = gN>=0 ? 0.5f*(u[1] + cu[8*gN + 1]) : u[1];
     cfl = int(u[7]);
     }
     const bool fsc = P.fs!=0 && (cfl & 2)!=0;
@@ -2366,8 +2387,8 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
     // is +0 either way, so the result is the same, without their spectra from the main memory
     const float kpn = P.jit!=0 ? sdw_jp(T,J,tf[T.ocos+m]*J.cw + tf[T.osin+m]*J.sw,N[bl+n]) : kp[n];
     float rh = P.rdt*N0[bl+n] + kpn
-             + (pw!=0.0f ? pw*rdx*sdw_nb(P,cW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb(P,cE,bl+n,rl+n,Npool,B) : 0.0f)
-             + (ps!=0.0f ? ps*rdy*sdw_nb(P,cS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb(P,cN,bl+n,rl+n,Npool,B) : 0.0f);
+             + (pw!=0.0f ? pw*rdx*sdw_nb2(P,cW,bW,bl+n,rl+n,Npool,B) : 0.0f) - (ne!=0.0f ? ne*rdx*sdw_nb2(P,cE,bE,bl+n,rl+n,Npool,B) : 0.0f)
+             + (ps!=0.0f ? ps*rdy*sdw_nb2(P,cS,bS,bl+n,rl+n,Npool,B) : 0.0f) - (nn!=0.0f ? nn*rdy*sdw_nb2(P,cN,bN,bl+n,rl+n,Npool,B) : 0.0f);
     rh += rsg;
     float la = -ptm*r;
     float up = ntp*r;

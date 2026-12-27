@@ -405,13 +405,19 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
     iter_done = 0;
     conv = 0.0;
 
+    // 0127: the iterations on the device (N 60)
+    const bool dev = pamr->device_step(p,stationary,Nb,side,fshift);
+
     if(!stationary)
     {
+        if(!dev)
+        {
         if(N0!=nullptr)
         N0->copy_from(*e->N,psolv->thread_count());
 
         pamr->step_begin();
         pamr->active_reset();       // Phase 30 (A 782): the first iteration of a step solves all cells
+        }
 
         for(int it=0; it<iter_max; ++it)
         {
@@ -428,6 +434,7 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
         pamr->fas(p,pgc,N0,rdt,Nb,side,refraction,fshift,p->A758_m);
         }
 
+        pamr->device_out(p,pgc);
         return;
     }
 
@@ -438,6 +445,10 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
     std::vector<double> wt;
     auto leaf_hs = [&](std::vector<double> &hs, double &hmax)
     {
+        // 0127: from the device
+        if(pamr->device_hs(hs,wt,hmax))
+        return;
+
         hs.clear();
         wt.clear();
         hmax = 0.0;
@@ -519,6 +530,10 @@ void seastate_f::transport_amr(lexer *p, ghostcell *pgc)
         break;
 
     // Phase 18: checkpoint (P 48) and rebalance (G 46) every so many iterations
+    if(p->P48>0 || p->G46>0.0)
+    pamr->device_sync(p,pgc);
     ckpt_iteration(p,iter_done);
     }
+
+    pamr->device_out(p,pgc);
 }

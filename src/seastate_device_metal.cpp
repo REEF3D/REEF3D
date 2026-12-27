@@ -1067,11 +1067,11 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             boff0 = buffer(size_t(swn)*4,err);
             bnb = buffer(12*size_t(swn)*4,err);      //  4 per slot: the neighbours; 8: the cells of A 796 2
             bneed = buffer(size_t(swn)*4,err);
-            bscg = buffer(size_t(swn)*ns*4,err);
+            bscg = buffer(size_t(swn+xrow)*ns*4,err);
             bsk = buffer(size_t(swn)*ns*4,err);
             bar = buffer(size_t(swn)*ns*4,err);
             bdd = buffer(4*size_t(swn)*4,err);
-            bcu = buffer(8*size_t(swn)*4,err);
+            bcu = buffer(8*size_t(swn+xrow)*4,err);
             bhj = buffer(size_t(swn)*4,err);
             bact = buffer(12*size_t(swn)*ns*4,err);
             //  0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
@@ -1181,7 +1181,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             std::memset(&P,0,sizeof(P));
             P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
             P.q = Q.q; P.ma = Q.ma; P.nq = Q.nq; P.mlo = Q.mlo; P.mhi = Q.mhi; P.col0 = Q.col0; P.refr = Q.refr;
-            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so; P.cur = Q.cur; P.fs = Q.fs;
+            P.lim = Q.lim; P.hasnup = Q.hasnup; P.act = Q.act; P.so = Q.so; P.cur = Q.cur; P.fs = Q.fs; P.comp = Q.comp;
             P.tail = (Q.tail!=0 && T.st4!=0 && bstail) ? 1 : 0;
             P.jit = jit ? 1 : 0;
             std::vector<std::pair<int,float>> tkeep;
@@ -1322,7 +1322,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 sdk_kern::sdw_par &P = PP[qs[k]];
                 P.nslot = swn; P.nsig = K.nsig; P.ndir = K.ndir; P.nbin = K.nbin; P.width = swidth;
                 P.q = R.q; P.ma = R.ma; P.nq = R.nq; P.mlo = R.mlo; P.mhi = R.mhi; P.col0 = R.col0; P.refr = R.refr;
-                P.lim = R.lim; P.hasnup = R.hasnup; P.act = R.act; P.so = R.so; P.snap = 1; P.cur = R.cur; P.fs = 0;
+                P.lim = R.lim; P.hasnup = R.hasnup; P.act = R.act; P.so = R.so; P.snap = 1; P.cur = R.cur; P.fs = 0; P.comp = R.comp;
                 P.jit = jit ? 1 : 0;
                 P.rdt = R.rdt; P.limiter = R.limiter; P.limdt = R.limdt;
                 P.grav = float(seastate_gravity); P.pi = 3.14159265358979323846f;

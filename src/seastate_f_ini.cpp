@@ -214,6 +214,8 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
         if(pdev!=nullptr)
         {
+        // 0127: with mesh refinement (G 1) the device goes to the solver of the cells of all levels (seastate_amr::device)
+        if(g1==0)
         psolv->device(pdev);
         psolv->device_sweep_from(p->N62);
         psolv->device_sweep_qc(p->N69==1);
@@ -369,6 +371,19 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
         if(wk0!=nullptr)
         pamr->work_fields();
+
+        // 0127: the refined grid on the device (N 60)
+        if(pdev!=nullptr)
+        {
+        std::string why;
+            if(!pamr->device(pdev,p->N62,p->N69==1,why))
+            {
+            if(p->mpirank==0)
+            cout<<"SEASTATE on a device (N 60 "<<p->N60<<"): "<<why<<"; the CPU"<<endl;
+            delete pdev;
+            pdev = nullptr;
+            }
+        }
 
         if(wmet!=nullptr)
         pamr->wind(tref+p->simtime);
@@ -760,8 +775,12 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         dev_why = "the device does not cover ice floes (A 380)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
-        else if(p->mpi_size>1 || g1>0 || coupled)
-        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
+        else if(p->mpi_size>1 || coupled)
+        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798)";
+        else if(g1>0 && !others)
+        dev_why = "with mesh refinement (G 1) the device needs wind input (A 730) and no vegetation (A 754)";
+        else if(g1>0 && (p->G45>0 || p->G46>0.0))
+        dev_why = "with mesh refinement (G 1) the device does not measure the work of the cells (G 45, G 46)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
         dev_why = "the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     }
