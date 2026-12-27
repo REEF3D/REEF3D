@@ -1633,6 +1633,176 @@ double cfd_amr::pr_between(lexer *pp, field &pf, int i, int j, int kt, double di
     return g*r/8.0*dist;
 }
 
+// the share of the weight of the fluid that the pressure carries, on the coarse cells under and around a patch
+// (cfd_amr_carried.h).  Every window lies on one grid, on one side of the plane of a patch edge: across it the
+// two levels weigh the smeared surface differently at rest as well (30 Pa with 239 Pa of mixture in the
+// window).  Under the patch and in its layer of cells from another patch of its level: from the fine pressure,
+// the mean of the children; in the coarse cells across the patch edges: from that of the coarser grid, at the
+// time of the stage
+void cfd_amr::pr_carried(int id, int lsub, cfd_amr_carried_field &S)
+{
+    cfd_amr_patch *c = CP(id);
+    lexer *pp = c->pp;
+    const double g = fabs(p0->W22);
+    const bool d3 = (pp->j_dir==1);
+    field &pf = (lsub>=0 && c->lev<lsub) ? tsf(id,tl_phi) : gfd(id)->phi;
+    field &press = (lsub>=0 && c->lev<lsub) ? tsf(id,tl_press) : c->a->press;
+
+    int Plo[3], Phi[3], l[3], h[3];
+    for(int d=0; d<3; ++d)
+    {
+        Plo[d] = floor_div(c->lo[d],rr[d]);
+        Phi[d] = floor_div(c->hi[d],rr[d]);
+        const int e = (d==1 && !d3) ? 0 : 1;
+        l[d] = Plo[d]-e;
+        h[d] = Phi[d]+e;
+    }
+    // (the band of the coarser grid: twice that of the patch)
+    const double band = 2.0*interface_band(pp);
+    const double dzc = 2.0*pp->DZN[marge];
+    const int reach = int(ceil(band/dzc));
+    S.set(l,h,reach,d3);
+    if(p0->count<=1)
+    return;
+    const double far = double(reach+1)*dzc;
+
+    // a window of a column, a to b from the top down
+    auto share = [&](double dp, double dh, double dz, double &s) -> bool
+    {
+        if(!(dh>cfd_amr_carried_water*g*p0->W1*dz))
+        return false;
+        s = cfd_amr_carried_share(dp,dh);
+        return true;
+    };
+
+    // the patch
+    const int nz = 2*(Phi[2]-Plo[2]+3), nch = rr[0]*rr[1];
+    const int mw = MAX(2,int(ceil(cfd_amr_carried_band*band/pp->DZN[marge])));
+    const int ktop = 2*(Phi[2]+1)+1 - c->lo[2];         // the fine row of entry 0
+    vector<double> P(nz), H(nz);
+    vector<int> seg(nz);
+    for(int I=l[0]; I<=h[0]; ++I)
+    for(int J=l[1]; J<=h[1]; ++J)
+    {
+        const int fi = I*rr[0]-c->lo[0], fj = J*rr[1]-c->lo[1];
+        const bool inside = (I>=Plo[0] && I<=Phi[0] && J>=Plo[1] && J<=Phi[1]);
+        bool near = false;
+        for(int k=MAX(0,ktop-nz+1); k<pp->knoz && !near; ++k)
+        near = fabs(pf(fi,fj,k))<far;
+        if(!near)
+        continue;
+
+        // from the top down; seg: the number of the run of cells that tell, 0: a cell that does not
+        int run = 0;
+        for(int t=0; t<nz; ++t)
+        {
+            const int k = ktop-t;
+            bool ok = true;
+            if(!inside || k<0 || k>=pp->knoz)
+            ok = (k>=-2 && k<=pp->knoz+1 && leaf_level(pp->XP[fi+marge],pp->YP[fj+marge],pp->ZP[k+marge])==c->lev);
+            for(int a=0; a<rr[0] && ok; ++a)
+            for(int b=0; b<rr[1] && ok; ++b)
+            ok = pp->flag4[cell_index(pp,fi+a,fj+b,k)]>0 && !cfd_amr_carried_out(pp,c->a,fi+a,fj+b,k);
+            if(!ok)
+            {
+                seg[t] = 0;
+                continue;
+            }
+            const bool join = (t>0 && seg[t-1]>0);
+            if(!join)
+            ++run;
+            seg[t] = run;
+            P[t] = 0.0;
+            H[t] = join ? H[t-1] : 0.0;
+            for(int a=0; a<rr[0]; ++a)
+            for(int b=0; b<rr[1]; ++b)
+            {
+                const int i = fi+a, j = fj+b;
+                P[t] += press(i,j,k)/double(nch);
+                if(join)
+                {
+                    const double He = heaviside_face(pp,pf,0.5*(pf(i,j,k)+pf(i,j,k+1)),i,j,k,0,0,1);
+                    H[t] += g*(pp->W1*He + pp->W3*(1.0-He))*pp->DZP[k+marge]/double(nch);
+                }
+            }
+        }
+
+        for(int K=h[2]; K>=l[2]; --K)
+        {
+            const int t = 2*(h[2]-K);
+            if(fabs(pf(fi,fj,ktop-t))>far)
+            continue;
+            if(cfd_amr_carried_wall(pp,c->a,fi,fj,ktop-t,2.0*MAX(pp->DXN[MAX(0,fi)+marge],pp->DZN[marge])))
+            {
+                S.put(I,J,K,1.0);
+                continue;
+            }
+            if(seg[t]==0 || seg[t]!=seg[t+1])
+            continue;
+            int a = t, b = t+1;
+            while(a>0 && a>t-mw && seg[a-1]==seg[t])
+            --a;
+            while(b<nz-1 && b<t+1+mw && seg[b+1]==seg[t])
+            ++b;
+            double s;
+            if(share(P[b]-P[a],H[b]-H[a],pp->ZP[ktop-a+marge]-pp->ZP[ktop-b+marge],s))
+            S.put(I,J,K,s);
+        }
+    }
+
+    // the coarse cells across its edges
+    std::unordered_map<unsigned long long,bool> done;
+    for(const cfd_amr_cf &F : cf)
+    {
+        if(F.pid!=id)
+        continue;
+        const int i = F.ci[0], j = F.ci[1], k = F.ci[2];
+        int og[3];
+        goff(F.gc,og);
+        const unsigned long long key = ((unsigned long long)(i+og[0]-l[0]+1)<<42) | ((unsigned long long)(j+og[1]-l[1]+1)<<21) | (unsigned long long)(k+og[2]-l[2]+1);
+        if(!done.emplace(key,true).second)
+        continue;
+
+        lexer *q = glex(F.gc);
+        fdm *a = gfd(F.gc);
+        const bool past = (lsub>=0 && glevel(F.gc)<lsub);
+        field &ph = past ? tsf(F.gc,tl_phi) : a->phi;
+        field &pr = past ? tsf(F.gc,tl_press) : a->press;
+        const int m = q->margin;
+        // (the widths read one cell around)
+        if(fabs(ph(i,j,k))>far || i<-m+1 || i>q->knox+m-2 || (d3 && (j<-m+1 || j>q->knoy+m-2)))
+        continue;
+        if(cfd_amr_carried_wall(q,a,i,j,k,MAX(q->DXN[i+marge],q->DZN[k+marge])))
+        {
+            S.put(i+og[0],j+og[1],k+og[2],1.0);
+            continue;
+        }
+        if(cfd_amr_carried_out(q,a,i,j,k))
+        continue;
+
+        const int mc = MAX(2,int(ceil(cfd_amr_carried_band*band/q->DZN[k+marge])));
+        double dh = 0.0;
+        int e[2] = {k,k};       // the ends downwards and upwards; not across the plane of the edge
+        for(int side=0; side<2; ++side)
+        {
+            const int dir = side==0 ? -1 : 1;
+            if(F.d==2 && F.dir!=dir)
+            continue;
+            int &b = e[side];
+            while(abs(b-k)<mc && b+dir>=-m+1 && b+dir<=q->knoz+m-2 && q->flag4[cell_index(q,i,j,b+dir)]>0 && !cfd_amr_carried_out(q,a,i,j,b+dir))
+            {
+                const int n = MIN(b,b+dir);
+                const double He = heaviside_face(q,ph,0.5*(ph(i,j,n)+ph(i,j,n+1)),i,j,n,0,0,1);
+                dh += g*(q->W1*He + q->W3*(1.0-He))*q->DZP[n+marge];
+                b += dir;
+            }
+        }
+        double s;
+        if(e[1]>e[0] && share(pr(i,j,e[0])-pr(i,j,e[1]),dh,q->ZP[e[1]+marge]-q->ZP[e[0]+marge],s))
+        S.put(i+og[0],j+og[1],k+og[2],s);
+    }
+}
+
 // The hydrostatic pressure of the fine cell and at its position on the coarse side, for the faces
 // at a patch edge (gravity along z): the discrete hydrostatic pressure of each grid (the face
 // densities of its own w equation), integrated down from the plane of the top of the patch.  The
@@ -1680,10 +1850,28 @@ void cfd_amr::pr_hydro(int lsub)
     // columns are as before.  With one phase at the plane both are the same (kept to the last digit).
     // The value of the coarse cell above holds the weight of the mixture of the coarse grid above it,
     // the patch has none of it: pr_above, both columns from the air above the interface band.
-    // Water that falls through the plane (cfd_amr_carried.h): pr_above and the reference of two patches
-    // (below) only as far as the pressure carries the fluid on both sides of the plane
-    auto prs = [&](int gg) -> field& { return (lsub>=0 && glevel(gg)<lsub) ? tsf(gg,tl_press) : gfd(gg)->press; };
-    auto held = [&](int gg, int i, int j, int k, int dir) -> double { return p0->count>1 ? cfd_amr_carried_at(glex(gg),gfd(gg),lsf(gg),prs(gg),i,j,k,dir,g) : 1.0; };
+    // Water that falls through a patch or its edges (cfd_amr_carried.h): what the two grids differ by only as
+    // far as the pressure carries the fluid; on both sides of the plane on top of a patch
+    std::unordered_map<int,cfd_amr_carried_field> shares;
+    auto carried = [&](int id) -> const cfd_amr_carried_field&
+    {
+        auto it = shares.find(id);
+        if(it==shares.end())
+        {
+            it = shares.emplace(id,cfd_amr_carried_field()).first;
+            pr_carried(id,lsub,it->second);
+        }
+        return it->second;
+    };
+    auto held = [&](int id, int i, int j) -> double
+    {
+        const cfd_amr_carried_field &S = carried(id);
+        if(!S.any)
+        return 1.0;
+        cfd_amr_patch *c = CP(id);
+        const int I = floor_div(i+c->lo[0],rr[0]), J = floor_div(j+c->lo[1],rr[1]), K = floor_div(c->hi[2]+1,rr[2]);
+        return MIN(S.at(I,J,K-1),S.at(I,J,K));
+    };
     std::unordered_map<unsigned long long,std::pair<double,int>> anch;
     auto akey = [&](int gg, int i, int j, int k) -> unsigned long long
     {
@@ -1704,7 +1892,7 @@ void cfd_amr::pr_hydro(int lsub)
         auto &a = anch[akey(F.gc,F.ci[0],F.ci[1],F.ci[2])];
         double above = pr_above(F.gc,F.ci,interface_width(pp,pf,i,j,kt),lsf(F.gc));
         if(above!=0.0)
-        above *= MIN(held(F.gc,F.ci[0],F.ci[1],F.ci[2],1),held(F.pid,i,j,kt,-1));
+        above *= held(F.pid,i,j);
         a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge] - pr_between(pp,pf,i,j,kt,F.dist) + above;
         a.second += 1;
     }
@@ -1720,7 +1908,7 @@ void cfd_amr::pr_hydro(int lsub)
     // (cfd_amr_column.h): the fine cells under the plane of every patch (anchf), also under another
     // patch, less the weight T between them and the coarse cell above, on both grids.  With one fluid
     // from the fine cell to the coarse cell the anchor above is that weight and is kept.
-    struct canch { double first = 0.0; int second = 0; double held = 1.0; };     // (held: the share carried under the plane)
+    struct canch { double first = 0.0; int second = 0; double held = 1.0; };     // (held: the share carried at the plane)
     std::unordered_map<unsigned long long,canch> anchf;
     const bool colabs = (p0->G17==1 && p0->G9==1 && zgrav && rr[2]==2 && rr[0]==2);
     if(colabs)
@@ -1742,8 +1930,7 @@ void cfd_amr::pr_hydro(int lsub)
             auto &a = anchf[((unsigned long long)l<<56) | ((unsigned long long)(I+64)<<38) | ((unsigned long long)(J+64)<<20) | (unsigned long long)(K+64)];
             a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge];
             a.second += 1;
-            if(fabs(pf(i,j,kt))<4.0*interface_band(pp))
-            a.held = MIN(a.held,held(id,i,j,kt,-1));
+            a.held = MIN(a.held,held(id,i,j));
         }
     }
 
@@ -1790,7 +1977,7 @@ void cfd_amr::pr_hydro(int lsub)
                         if(ib!=anchf.end() && cfd_amr_column_shift(q,phi,ii,jj,ktop,g,T,same,wgt) && !(same && ia!=anch.end()))
                         {
                             const double other = (ia!=anch.end()) ? ia->second.first/double(ia->second.second) : h0-fc;
-                            base = other + MIN(ib->second.held,held(gg,ii,jj,ktop,1))*wgt*(ib->second.first/double(ib->second.second) - T - other);
+                            base = other + ib->second.held*wgt*(ib->second.first/double(ib->second.second) - T - other);
                             have = true;
                         }
                     }
@@ -1853,70 +2040,6 @@ void cfd_amr::pr_hydro(int lsub)
         return true;
     };
 
-    // Water in free fall (cfd_amr_carried.h): per column of a patch the coarse rows in the band of the
-    // coarser grid whose fluid the pressure does not carry in full, from the top down, the share
-    // that is missing and the increment of the fine column to the row (the first row: its value); the missing
-    // share at the top and at the bottom of the patch, the value of the last row
-    struct crow { int K; double miss, df; };
-    struct ccol { vector<crow> r; double mtop = 0.0, mbot = 0.0, fbot = 0.0; bool full = false; };
-    std::unordered_map<unsigned long long,ccol> falls;
-    auto falling = [&](int id, int i, int j, double band) -> const ccol&
-    {
-        const unsigned long long key = ((unsigned long long)(id+1)<<40) | ((unsigned long long)i<<20) | (unsigned long long)j;
-        auto it = falls.find(key);
-        if(it!=falls.end())
-        return it->second;
-
-        ccol &R = falls[key];
-        cfd_amr_patch *c = CP(id);
-        lexer *pp = c->pp;
-        field &pf = lsf(id);
-        const int nz = pp->knoz;
-        // without a free surface near the column nothing to do
-        bool near = false;
-        for(int k=0; k<nz && !near; ++k)
-        near = fabs(pf(i,j,k))<1.6*band;
-        if(!near)
-        return R;
-
-        // from the top down to the first cell without flag
-        vector<double> P, H;
-        vector<char> out;
-        for(int k=nz-1; k>=0; --k)
-        {
-            double h;
-            if(!column(id,i,j,nz,k,h))
-            break;
-            H.push_back(h);
-            P.push_back(c->a->press(i,j,k));
-            out.push_back(cfd_amr_carried_out(pp,c->a,i,j,k));
-        }
-        const int n = int(H.size());
-        if(n<2)
-        return R;
-        const int mw = MAX(2,int(ceil(cfd_amr_carried_band*band/pp->DZN[nz-1+marge])));
-        auto miss = [&](int m) { return 1.0 - cfd_amr_carried(P,H,out,m,mw); };
-        // the row r of coarse cells holds the fine cells 2r and 2r+1 of the list
-        const int Ktop = floor_div(c->hi[2]+1,rr[2]);
-        for(int r=0; 2*r+1<n; ++r)
-        {
-            const int m = 2*r;
-            if(fabs(pf(i,j,nz-1-m))>1.6*band && (r==0 || fabs(pf(i,j,nz+1-m))>1.6*band))
-            continue;
-            const double ms = miss(m);
-            if(ms>0.0)
-            R.r.push_back({Ktop-1-r,ms,r==0 ? 0.5*(H[0]+H[1]) : 0.5*(H[m]+H[m+1]-H[m-2]-H[m-1])});
-        }
-        R.mtop = miss(0);
-        if(n==nz)
-        {
-            R.full = true;
-            R.mbot = miss(n-1);
-            R.fbot = 0.5*(H[n-1]+H[n-2]);
-        }
-        return R;
-    };
-
     for(cfd_amr_cf &F : cf)
     {
         F.hf = F.hs = 0.0;
@@ -1964,43 +2087,55 @@ void cfd_amr::pr_hydro(int lsub)
         if(!ok)
         continue;
 
-        // the difference of the two columns above the face only as far as the pressure carries the
-        // fluid there (not in the first step: no pressure of the run yet)
-        if(p0->count>1)
+        // Water in free fall (cfd_amr_carried.h): the difference of the two columns, row by row from the top
+        // down to the face, only as far as the pressure carries the fluid there
+        const cfd_amr_carried_field &S = carried(F.pid);
+        if(S.any)
         {
-            const int Kf = floor_div(F.fi[2]+c->lo[2],rr[2]);
-            const ccol &R = falling(F.pid,F.fi[0],F.fi[1],interface_band(glex(gh)));
-            // the coarse column at the face, row K
-            auto hcol = [&](int K, double &v) -> bool
+            const int I = floor_div(F.fi[0]+c->lo[0],rr[0]), J = floor_div(F.fi[1]+c->lo[1],rr[1]), Kf = floor_div(F.fi[2]+c->lo[2],rr[2]);
+            const int Ktop = ktop+og[2];
+            // the coarse column at the face and the fine column, less one another, in row K
+            auto diff = [&](int K, double &v, double &hc, double &hf) -> bool
             {
-                v = 0.0;
+                hc = 0.0;
                 for(int m=0; m<F.ns; ++m)
                 {
                     double h;
                     if(!column(gh,ch[0]+F.sc[m][0]-F.ci[0],ch[1]+F.sc[m][1]-F.ci[1],ktop,K-og[2],h))
                     return false;
-                    v += F.sh[m]*h;
+                    hc += F.sh[m]*h;
                 }
+                const int k = K*rr[2]-c->lo[2];
+                double h0, h1;
+                if(!column(F.pid,F.fi[0],F.fi[1],pp->knoz,k,h0) || !column(F.pid,F.fi[0],F.fi[1],pp->knoz,k+1,h1))
+                return false;
+                hf = 0.5*(h0+h1);
+                v = hc-hf;
                 return true;
             };
             // a face normal to z: the two columns across the face against the weight of the face itself
             const double wface = g*F.rog*F.dist;
             const double hs0 = hs;
+            double v0, v1, hc, hf;
             if(!(F.d==2 && F.dir>0))
-            for(const crow &q : R.r)
+            for(int K=Ktop-1; K>=Kf; --K)
             {
-                if(q.K<Kf)
-                break;
-                double h1 = 0.0, h2;
-                if((q.K+1<ktop+og[2] && !hcol(q.K+1,h1)) || !hcol(q.K,h2))
+                const double s = (K==Ktop-1) ? MIN(S.at(I,J,K),S.at(I,J,K+1)) : S.at(I,J,K);
+                if(s>=1.0)
                 continue;
-                hs -= q.miss*(h2-h1-q.df);
+                v0 = 0.0;
+                if((K<Ktop-1 && !diff(K+1,v0,hc,hf)) || !diff(K,v1,hc,hf))
+                continue;
+                hs -= (1.0-s)*(v1-v0);
             }
-            if(F.d==2 && F.dir>0 && R.mtop>0.0)
-            hs += R.mtop*(hfine-hs0-wface);
-            double hb;
-            if(F.d==2 && F.dir<0 && R.full && R.mbot>0.0 && hcol(Kf,hb))
-            hs -= R.mbot*((hs0-hb)-(hfine-R.fbot)-wface);
+            if(F.d==2 && F.dir>0)
+            hs += (1.0-MIN(S.at(I,J,Kf),S.at(I,J,Kf+1)))*(hfine-hs0-wface);
+            if(F.d==2 && F.dir<0)
+            {
+                const double s = MIN(S.at(I,J,Kf),S.at(I,J,Kf-1));
+                if(s<1.0 && diff(Kf,v1,hc,hf))
+                hs -= (1.0-s)*((hs0-hc)-(hfine-hf)-wface);
+            }
         }
 
         F.hf = hfine;

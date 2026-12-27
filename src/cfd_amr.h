@@ -250,6 +250,8 @@ struct cfd_amr_patch : public r3patch
 };
 
 // a face between a patch cell and a cell of the coarser level
+class cfd_amr_carried_field;
+
 struct cfd_amr_cf
 {
     int pid;            // patch
@@ -589,6 +591,7 @@ private:
     double pr_above(int gc, const int *ci, double wfine, field &phi);
     double pr_between(lexer *pp, field &pf, int i, int j, int kt, double dist);   // pr_hydro: the weight between the top cell of a patch and the coarse cell above   // pr_hydro: the weight above a patch, coarse less fine
     void pr_hydro(int lsub=-1);         // lsub >= 0 (G 7 1, the projection of level lsub): the coarser grids at the time of the stage
+    void pr_carried(int id, int lsub, cfd_amr_carried_field &S);     // the share of the weight that the pressure carries
     double pr_xs(const cfd_amr_cf&, int k);
     double pr_ps(const cfd_amr_cf&);
     void pr_matrix(int s);

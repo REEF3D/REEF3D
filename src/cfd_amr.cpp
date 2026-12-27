@@ -2187,18 +2187,18 @@ void cfd_amr::restrict_press_hydro(int l)
         if(F.pid==id && F.d==2 && F.dir>0)
         topf[(long long)F.fi[0]*1048576 + F.fi[1]] = &F;
 
+        // water in free fall: what the two columns differ by only as far as the pressure carries the fluid
+        // (cfd_amr_carried.h), as pr_hydro
+        cfd_amr_carried_field S;
+        pr_carried(id,-1,S);
+
         int P[3];
         for(P[0]=Plo[0]; P[0]<=Phi[0]; ++P[0])
         for(P[1]=Plo[1]; P[1]<=Phi[1]; ++P[1])
         {
             double hc = 0.0, phc = 0.0, wc = 0.0, dzc = 0.0;
             bool ok = true;
-            // the rows from the top down: the coarse cell, the restricted pressure, the mean of the fine
-            // column, the coarse column less that, the children in the fluid less all
-            vector<double*> pc;
-            vector<double> P0, Hm, D, W;
-            vector<char> out;
-            double band = 0.0, dzt = 1.0, phmin = 1.0e20;
+            double off = 0.0, dold = 0.0;       // (free fall: what is left out down to the row)
             for(P[2]=Phi[2]; P[2]>=Plo[2] && ok; --P[2])
             {
                 const r3patch::pblock *B = block(P);
@@ -2233,9 +2233,7 @@ void cfd_amr::restrict_press_hydro(int l)
                         double A = 0.0, Af = 0.0;
                         int na = 0, nf = 0;
                         const cfd_amr_cf *F0 = nullptr;
-                        // water that falls through the plane: as pr_hydro (cfd_amr_carried.h)
-                        auto held = [&](int gg, int ii, int jj, int kk, int dir) -> double { return p0->count>1 ? cfd_amr_carried_at(glex(gg),gfd(gg),gfd(gg)->phi,gfd(gg)->press,ii,jj,kk,dir,g) : 1.0; };
-                        double hfine = 1.0;
+                        const double hplane = MIN(S.at(P[0],P[1],P[2]),S.at(P[0],P[1],P[2]+1));
                         for(int a=0; a<rr[0]; ++a)
                         for(int b=0; b<rr[1]; ++b)
                         {
@@ -2244,17 +2242,14 @@ void cfd_amr::restrict_press_hydro(int l)
                             {
                                 Af += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge];
                                 ++nf;
-                                if(fabs(af->phi(fi,fj,fk))<4.0*interface_band(pp))
-                                hfine = MIN(hfine,held(id,fi,fj,fk,-1));
                             }
                             auto it = topf.find((long long)fi*1048576 + fj);
                             if(it==topf.end())
                             continue;
                             F0 = it->second;
-                            double above = pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
-                            if(above!=0.0)
-                            above *= MIN(held(F0->gc,F0->ci[0],F0->ci[1],F0->ci[2],1),held(id,fi,fj,fk,-1));
-                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - pr_between(pp,af->phi,fi,fj,fk,F0->dist) + above;
+                            // (water that falls through the plane: as pr_hydro)
+                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - pr_between(pp,af->phi,fi,fj,fk,F0->dist)
+                               + hplane*pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
                             ++na;
                         }
                         // the plane inside the interface band of the coarser grid, or under another
@@ -2263,7 +2258,6 @@ void cfd_amr::restrict_press_hydro(int l)
                         bool same;
                         const bool nat = (na==nch && F0!=nullptr);
                         const bool abs1 = (p0->G9==1 && rr[0]==2 && nf==nch && cfd_amr_column_shift(q,ac->phi,i,j,k+1,g,T,same,wgt) && !(same && nat));
-                        const double hplane = abs1 ? MIN(hfine,held(B->g,i,j,k+1,1)) : 1.0;
                         if(abs1 && (wgt>=1.0 || !nat))
                         {
                             const double habs = Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge];
@@ -2334,32 +2328,20 @@ void cfd_amr::restrict_press_hydro(int l)
                 if(!ok)
                 break;
 
-                pc.push_back(&ac->press(i,j,k));
-                P0.push_back(ac->press(i,j,k));
-                Hm.push_back(hm/double(n));
-                D.push_back(hc - hm/double(n));
+                const double diff = hc - hm/double(n);
+                if(S.any)
+                {
+                    const double s = (P[2]==Phi[2]) ? MIN(S.at(P[0],P[1],P[2]),S.at(P[0],P[1],P[2]+1)) : S.at(P[0],P[1],P[2]);
+                    off += (1.0-s)*(diff-dold);
+                    dold = diff;
+                }
+                ac->press(i,j,k) += diff;
                 // some of the children in a solid or the bed: from those in the fluid (the mean of all
                 // children, just taken, replaced)
-                W.push_back((nw>0 && nw<n) ? pw/double(nw) - pa/double(n) : 0.0);
-                out.push_back(cfd_amr_carried_out(q,ac,i,j,k));
-                phmin = MIN(phmin,fabs(ph));
-                band = interface_band(q);
-                dzt = dz;
-            }
-
-            // water in free fall: what the two columns differ by only as far as the pressure carries
-            // the fluid (cfd_amr_carried.h), as pr_hydro
-            const int nr = int(pc.size());
-            const int mw = MAX(1,int(ceil(cfd_amr_carried_band*band/dzt)));
-            const bool fall = (p0->count>1 && phmin<band);
-            double off = 0.0;
-            for(int r=0; r<nr; ++r)
-            {
-                if(fall && r>0 && D[r]!=D[r-1])
-                off += (1.0-cfd_amr_carried(P0,Hm,out,r,mw))*(D[r]-D[r-1]);
-                *pc[r] += D[r];
-                *pc[r] += W[r];
-                *pc[r] -= off;
+                if(nw>0 && nw<n)
+                ac->press(i,j,k) += pw/double(nw) - pa/double(n);
+                if(S.any)
+                ac->press(i,j,k) -= off;
             }
         }
     }

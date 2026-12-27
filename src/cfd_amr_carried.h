@@ -30,9 +30,6 @@ Architect: Hans Bihs
 #include"fdm.h"
 #include"field.h"
 #include"increment.h"
-#include"heaviside.h"
-#include"interface_width.h"
-#include"cell_index.h"
 
 // CFD mesh refinement, the hydrostatic columns of the patch edges (cfd_amr::pr_hydro,
 // cfd_amr::restrict_press_hydro): the share of the weight of the fluid that the pressure carries,
@@ -44,77 +41,102 @@ Architect: Hans Bihs
 // the run-down of a wave, a splash) left a pressure on the edge faces below it that was never there:
 // under a falling block of 0.1 m pairs of air jets of 11 m/s (one grid: 5 m/s), at twice the steps.
 //
-// dp: the pressure difference over a window of the column, dh: the weight of the fluid in it.  All of the
-// difference of the two columns down to 3/4 of the weight (water at rest and waves: to the last digit as
-// without this), none from 1/2 down: a few Pa that are not in the pressure are 100 m/s2 on a face in the air,
-// so what is left of a column that is hardly carried does more harm than good.  The window stays on one side
-// of the plane on top of a patch: across it the two levels weigh the smeared surface differently at rest as
-// well (30 Pa with 239 Pa of mixture in the window)
+// The share is taken over windows of a column (cfd_amr::pr_carried): dp the pressure difference over the
+// window, dh the weight of the fluid in it.  All of the difference of the two columns down to 3/4 of the weight
+// (water at rest and waves: to the last digit as without this), none from 1/2 down: a few Pa that are not in
+// the pressure are 100 m/s2 on a face in the air, so what is left of a column that is hardly carried does
+// more harm than good
 inline double cfd_amr_carried_share(double dp, double dh)
 {
-    if(!(dh>1.0e-9))
-    return 1.0;
-
     return std::min(1.0,std::max(0.0,4.0*dp/dh-2.0));
-}
-
-// a cell whose pressure does not tell: in a solid, the bed or a body of the direct forcing (its cells hold no
-// gravity), in a porous structure (the drag carries as well)
-inline bool cfd_amr_carried_out(lexer *q, fdm *a, int i, int j, int k)
-{
-    const int marge = increment::marge;
-    const double h = 0.5*q->DZN[k+marge];
-    return (q->solidread>0 && a->solid(i,j,k)<=h) || (q->topoforcing>0 && a->topo(i,j,k)<=h)
-        || (q->X10>0 && a->fb(i,j,k)<=h) || a->porosity(i,j,k)<1.0-1.0e-10;
-}
-
-// P: the pressure, H: the discrete hydrostatic pressure of the grid, from the top down, out: the cells above;
-// the share around the entry m of the column, mw entries to each side
-inline double cfd_amr_carried(const std::vector<double> &P, const std::vector<double> &H, const std::vector<char> &out, int m, int mw)
-{
-    const int n = int(P.size());
-    if(out[m])
-    return 1.0;
-    int a = m, b = m;
-    while(a>0 && a>m-mw && !out[a-1])
-    --a;
-    while(b<n-1 && b<m+mw && !out[b+1])
-    ++b;
-    if(a==b)
-    return 1.0;
-
-    return cfd_amr_carried_share(P[b]-P[a],H[b]-H[a]);
 }
 
 // the half width of the window, in interface bands of the coarser grid
 constexpr double cfd_amr_carried_band = 1.2;
 
-// the same on one side of the plane on top of a patch, from the level set and the pressure of one grid: from its
-// cell k at the plane upwards (dir 1: the coarser grid) or downwards (dir -1: the patch).  What the two grids
-// differ by at the plane is in the pressure as far as the fluid on both sides is carried: the smaller of the two
-inline double cfd_amr_carried_at(lexer *q, fdm *f, field &phi, field &press, int i, int j, int k, int dir, double g)
+// the least part of a window that has to be water
+constexpr double cfd_amr_carried_water = 0.1;
+
+// a cell whose pressure does not tell: in a solid, the bed or a body of the direct forcing (its cells hold no
+// gravity), in a porous structure (the drag carries as well)
+inline bool cfd_amr_carried_out(lexer *q, fdm *a, int i, int j, int k)
 {
-    const int marge = increment::marge;
-    const int m = q->margin;
-    const int mw = std::max(2,int(std::ceil(cfd_amr_carried_band*interface_band(q)/q->DZN[k+marge])));
+    const double h = 0.5*q->DZN[k+increment::marge];
+    return (q->solidread>0 && a->solid(i,j,k)<=h) || (q->topoforcing>0 && a->topo(i,j,k)<=h)
+        || (q->X10>0 && a->fb(i,j,k)<=h) || a->porosity(i,j,k)<1.0-1.0e-10;
+}
 
-    // (the widths read one cell around)
-    if(i<-m+1 || i>q->knox+m-2 || (q->j_dir==1 && (j<-m+1 || j>q->knoy+m-2)))
-    return 1.0;
-    if(cfd_amr_carried_out(q,f,i,j,k))
-    return 1.0;
+// next to a solid, the bed or a body (within two cells h of the coarser grid, as G 9 in cfd_amr::pr_weights): all of the
+// difference.  A thin layer of water in a gap or a corner tears off or stays there by the last Pa.  Water hanging
+// under a closed deck, the patch edge 15 mm behind a beam: with the shares it stayed in the corner of the beam and
+// the deck in every second run, and the air came in under the beam at 20 to 32 m/s; without them it leaves, 10 m/s
+// (Regression: cfd_2d_deck_hanging_water_amr)
+inline bool cfd_amr_carried_wall(lexer *q, fdm *a, int i, int j, int k, double h)
+{
+    return (q->solidread>0 && a->solid(i,j,k)<2.0*h) || (q->topoforcing>0 && a->topo(i,j,k)<2.0*h)
+        || (q->X10>0 && a->fb(i,j,k)<2.0*h);
+}
 
-    double dh = 0.0;
-    int a = k;
-    while(abs(a-k)<mw && a+dir>=-m+1 && a+dir<=q->knoz+m-2 && q->flag4[cell_index(q,i,j,a+dir)]>0 && !cfd_amr_carried_out(q,f,i,j,a+dir))
+// The shares of a patch, on the cells of the coarser level under and around it (global indices).  A window
+// with next to no water in it does not tell: the coarser level smears the water over twice the width, so
+// there are cells where it has water and the patch has air alone, and in the air the ram pressure of a
+// falling block passes for its weight (47 Pa too much per row beside a block of 0.1 m, two levels: 9 m/s below
+// it, one grid 3 m/s).  Such a cell has the smallest share of the cells within the interface band that do tell
+class cfd_amr_carried_field
+{
+public:
+    // cells lo to hi, reach r in cells
+    void set(const int *l, const int *h, int r, bool d3)
     {
-        const int n = std::min(a,a+dir);
-        const double H = heaviside_face(q,phi,0.5*(phi(i,j,n)+phi(i,j,n+1)),i,j,n,0,0,1);
-        dh += g*(q->W1*H + q->W3*(1.0-H))*q->DZP[n+marge];
-        a += dir;
+        for(int d=0; d<3; ++d)
+        {
+            lo[d] = l[d];
+            n[d] = h[d]-l[d]+1;
+            reach[d] = r;
+        }
+        if(!d3)
+        reach[1] = 0;
+        any = false;
+        own.assign(size_t(n[0])*n[1]*n[2],2.0f);
     }
 
-    return cfd_amr_carried_share(double(dir)*(press(i,j,k)-press(i,j,a)),dh);
-}
+    void put(int I, int J, int K, double s)
+    {
+        if(!in(I,J,K))
+        return;
+        float &v = own[ix(I,J,K)];
+        v = std::min(v,float(s));
+        any = any || s<1.0;
+    }
+
+    double at(int I, int J, int K) const
+    {
+        if(!any || !in(I,J,K))
+        return 1.0;
+        float &v = own[ix(I,J,K)];
+        if(v<=1.0f)
+        return v;
+        // (3 and more: looked up before)
+        if(v>=3.0f)
+        return v-3.0f;
+        float s = 1.0f;
+        for(int i=std::max(I-reach[0],lo[0]); i<=std::min(I+reach[0],lo[0]+n[0]-1); ++i)
+        for(int j=std::max(J-reach[1],lo[1]); j<=std::min(J+reach[1],lo[1]+n[1]-1); ++j)
+        for(int k=std::max(K-reach[2],lo[2]); k<=std::min(K+reach[2],lo[2]+n[2]-1); ++k)
+        s = std::min(s,own[ix(i,j,k)]);
+        v = 3.0f+s;
+        return s;
+    }
+
+    bool any = false;       // a share below 1 anywhere
+
+private:
+    bool in(int I, int J, int K) const
+    {return I>=lo[0] && I<lo[0]+n[0] && J>=lo[1] && J<lo[1]+n[1] && K>=lo[2] && K<lo[2]+n[2];}
+    size_t ix(int I, int J, int K) const {return (size_t(I-lo[0])*n[1]+(J-lo[1]))*n[2]+(K-lo[2]);}
+
+    int lo[3] = {0,0,0}, n[3] = {0,0,0}, reach[3] = {0,0,0};
+    mutable std::vector<float> own;
+};
 
 #endif
