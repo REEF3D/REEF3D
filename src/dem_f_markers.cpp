@@ -114,8 +114,9 @@ double overlap(double s)
 
 // The markers of a shape in its own frame. The surface is cut into the pieces that lie in the cubes of a grid of the spacing;
 // every cube gives a marker at the centre of its piece, moved onto the surface and then inwards.
-// The weight of a marker is the inverse of the sum of the kernels of all markers at its place, so that the forcing neither
-// falls short nor overshoots at edges, in thin particles and where markers lie closer. In 2D the particle is a section: the markers of its outline, axis is the
+// The weight of a marker is the inverse of the sum of its overlaps with all markers. The forcing is stable then: with these
+// weights no velocity is overcorrected (the column sums of overlap times weight are 1, so no eigenvalue is above it),
+// at edges, in thin particles and where markers lie closer. The markers of other particles nearby come in marker_cells. In 2D the particle is a section: the markers of its outline, axis is the
 // direction across in the frame of the shape
 const vector<dem_f::marker>& dem_f::markers(int shape, const dem_vec &across)
 {
@@ -241,13 +242,40 @@ void dem_f::marker_cells(lexer *p, int comp, slice *WL, vector<marker_support> &
     sup.clear();
 
     vector<marker_cell> C;
+    const double box = 3.0*dxs;     // reach of the overlap of two kernels
 
+    // the markers of the particles that come close to another one, in boxes of that size
+    std::map<std::array<long,3>,vector<std::pair<int,dem_vec>>> near;
+    const auto at = [&](const dem_vec &X, int q) {return core.plane2D && q==1 ? 0L : long(std::floor(X(q)/box));};
+    vector<char> crowded(nb,0);
+
+    vector<int> resolved;
     for(int n=0; n<nb; ++n)
+    if(core.bodies[n].active && core.bodies[n].mode==1)
+    resolved.push_back(n);
+
+    for(size_t q=0; q<resolved.size(); ++q)
+    for(size_t l=q+1; l<resolved.size(); ++l)
+    {
+        const dem_body &A = core.bodies[resolved[q]], &B = core.bodies[resolved[l]];
+        if((A.x-B.x).norm()<core.shapes[A.shape].rbound+core.shapes[B.shape].rbound+box)
+        crowded[resolved[q]] = crowded[resolved[l]] = 1;
+    }
+
+    for(int n : resolved)
+    if(crowded[n])
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.mode!=1)
-        continue;
+        for(const marker &m : markers(B.shape,B.R.transpose()*dem_vec::UnitY()))
+        {
+            const dem_vec X = B.x + B.R*m.x;
+            near[{at(X,0),at(X,1),at(X,2)}].push_back({n,X});
+        }
+    }
 
+    for(int n : resolved)
+    {
+        const dem_body &B = core.bodies[n];
         const double reach = core.shapes[B.shape].rbound + 1.5*dxs;
         if(B.x(0)+reach<p->originx || B.x(0)-reach>p->endx || (p->j_dir==1 && (B.x(1)+reach<p->originy || B.x(1)-reach>p->endy)))
         continue;
@@ -304,6 +332,27 @@ void dem_f::marker_cells(lexer *p, int comp, slice *WL, vector<marker_support> &
             s.r = r;
             s.sum = sum;
             s.w = m.w;
+
+            // the markers of the other particles here, see markers()
+            if(crowded[n])
+            {
+                double others = 0.0;
+                for(int q0=-1; q0<=1; ++q0)
+                for(int q1=(core.plane2D ? 0 : -1); q1<=(core.plane2D ? 0 : 1); ++q1)
+                for(int q2=-1; q2<=1; ++q2)
+                {
+                    const auto it = near.find({at(X,0)+q0,at(X,1)+q1,at(X,2)+q2});
+                    if(it==near.end())
+                    continue;
+                    for(const auto &o : it->second)
+                    if(o.first!=n)
+                    {
+                        const dem_vec d = (o.second-X)/dxs;
+                        others += overlap(d(0))*overlap(d(2))*(core.plane2D ? 1.0 : overlap(d(1)));
+                    }
+                }
+                s.w = 1.0/(1.0/m.w + others);
+            }
             s.cells = C;
             sup.push_back(s);
         }
