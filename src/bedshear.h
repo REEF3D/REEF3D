@@ -62,7 +62,7 @@ public:
     // bed shear stress (S 16 10) and the CPM bedload layer (Q 58): log law at the first cell centre at least
     // half a cell above the bed, or href cells above the bed (href > 0); kmode 0: log law, 1: max(log law, 0.3 rho k),
     // 2: two velocity scales sqrt(log law * 0.3 rho k) (rough-wall Launder-Spalding wall function), with k at
-    // 3.5 d50 above the wall of the fluid at the bed (the first fluid cell where its centre lies higher); returns
+    // 3.5 d50 above the wall of the fluid at the bed (the reference cell where the first fluid cell centre lies higher); returns
     // false if the column has no fluid cell above the bed.
     // wall 1: the distance of the log law is measured from the face under the first fluid cell (topo >= 0 at its
     // centre), the wall of the k-omega wall law of the fluid at the direct-forcing bed; wall 0: from the bed level set
