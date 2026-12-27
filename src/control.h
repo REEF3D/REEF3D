@@ -107,6 +107,7 @@ public:
     int A600,A602,A603,A609,A610;    // NHFLOW semi-implicit: tracers (salinity, temperature), A 600 - 610
     int A549,A611,A612,A613,A614,A620,A622,A623,A630;
     double A614_a,A614_l,A614_x0;
+    double A615;                        // NHFLOW tracers: surface heat flux, extinction of the light [1/m]
     double A624,A625_am,A625_pm,A625_ah,A625_ph,A626_kmin,A626_clim,A627_c,A627_h,A549_c;         // NHFLOW semi-implicit: vertical initial profiles, density and its pressure gradient
     double *A611_z,*A611_c,*A612_z,*A612_c;
     double *A630_x1,*A630_x2,*A630_y1,*A630_y2,*A630_l;   // A 630: the regions of the non-hydrostatic pressure

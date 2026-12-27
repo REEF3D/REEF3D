@@ -662,6 +662,8 @@ void control::ctrlrecv()
     dd++;
     A614_x0 = dctrl[dd];
     dd++;
+    A615 = dctrl[dd];
+    dd++;
     A601_s = dctrl[dd];
     dd++;
     A601_t = dctrl[dd];

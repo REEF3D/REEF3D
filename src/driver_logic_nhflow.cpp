@@ -148,6 +148,13 @@ void driver::logic_nhflow()
     }
 
     // displaced initial profiles (A 614): need A 611 or A 612
+    if(p->A615>0.0 && (p->A600!=2 || p->G1>0 || p->geo_mb>0 || p->N60>0))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW tracers: the heat exchange with the atmosphere (A 615) needs the temperature (A 600 2); not with mesh refinement, multi-block grids and on the device (N 60) !!!"<<endl;
+        pgc->final(true);
+    }
+
     if(p->A614!=0 && (p->A614<0 || p->A614>2 || p->A614_l<=0.0 || (p->A611==0 && p->A612==0)))
     {
         if(p->mpirank==0)

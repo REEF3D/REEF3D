@@ -666,6 +666,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = A614_x0;
     dd++;
+    dctrl[dd] = A615;
+    dd++;
     dctrl[dd] = A601_s;
     dd++;
     dctrl[dd] = A601_t;
