@@ -786,7 +786,7 @@ void control::ini_default()
     D13=1.0e-5;     // double TENO5 cutoff C_T (D 12 2)
 	D20=2;			// int diffusion scheme
 	D21=0;			// int print out implicit diffusion time and iterations
-    D22=1;            // int diffusion wall boundary condition
+    D22=-1;           // int wall boundary condition of the implicit momentum diffusion: 1 zero gradient (the wall law B 10 is the wall stress, free slip without it), 2 the ghost cells of the walls and the surface of the solids (no slip with B 20 2). Not set (-1): 2 for a laminar flow (T 10 0) without the wall law (B 10 0), else 1 (lexer_read); 2 with bodies (X 10)
     D24=-1;           // int dynamic form (1/rho) div(mu (grad u + grad u^T)) of the implicit momentum diffusion (D 20 2): 0 kinematic, 1 arithmetic face viscosity, 2 harmonic shear viscosity; -1: 2 with W 130 or W 140, else 0
     D23=2;            // int time accuracy of the implicit momentum diffusion (D 20 2): 1 first order, 2 second order
 	D30=1;			// int pressure scheme
