@@ -53,7 +53,7 @@ class human_brain
 {
 public:
     typedef Eigen::Vector2d vec2;
-    enum acts {WAITING, STANDING, GOING, BRACING, SWIMMING, DOWNED, ARRIVED, GONE};
+    enum acts {WAITING, STANDING, GOING, BRACING, SWIMMING, DOWNED, ARRIVED, GONE, INSIDE, LEAVING};     // (the last two: in a car, on the way out of it)
     enum tasks {EVACUATE, WALK, STAND, FREE};
 
     struct refuge {double x, y, r;};
@@ -90,6 +90,9 @@ public:
     void setup(const human_body*, const human_motor*, const human_map*);
     // the senses and a decision; sets the wishes of the motor control
     void decide(double t, double dt, human_motor&);
+    // sitting in a car: only looks; true once it has seen the flood or was warned
+    bool alarm(double t);
+    void go(double t) {warned = std::min(warned,t)-react-1.0; tseen_ = std::min(tseen_,t);}      // its mind is made up
 
     int act() const {return act_;}
     static const char* name(int);

@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include<iomanip>
 #include<iostream>
 #include<algorithm>
+#include<array>
 #include"runlog.h"
 #include"lagoon_store.h"
 #include"output_folder.h"
@@ -118,7 +119,7 @@ void human_coupling::cars_advance(lexer *p, fdm_nhf *d, ghostcell *pgc)
             const Eigen::Vector2d e = k.R.col(0).head<2>().normalized();
             D.cars.push_back({k.com.head<2>()-k.cg(0)*e,e(0),e(1),0.5*k.L,0.5*k.B,k.v.head<2>()});
         }
-        for(size_t o=0; o<P.size(); ++o) if(P[o]->alive) D.people.push_back(Eigen::Vector2d(es[NS*o*ne],es[NS*o*ne+1]));
+        for(size_t o=0; o<P.size(); ++o) if(P[o]->alive && !P[o]->exit.inside()) D.people.push_back(Eigen::Vector2d(es[NS*o*ne],es[NS*o*ne+1]));
         D.decide(p->simtime);
     }
 
@@ -197,6 +198,99 @@ void human_coupling::cars_advance(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
     std::fill(cf.begin(),cf.end(),0.0);
     dtcf = p->dt;
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// who sits in a car: the reason to leave it, the door, the way out; the same on every rank
+// -----------------------------------------------------------------------------------------------------------------
+void human_coupling::cars_people(lexer *p, ghostcell *pgc)
+{
+    note.clear();
+    std::vector<double> al(P.size(),0.0);
+    int riding = 0;
+    for(size_t n=0; n<P.size(); ++n)
+    if(P[n]->exit.inside())
+    {
+        ++riding;
+        if(P[n]->owner==p->mpirank && P[n]->alive) al[n] = P[n]->brain.alarm(p->simtime) ? 1.0 : 0.0;
+    }
+    if(riding==0) return;
+    MPI_Allreduce(MPI_IN_PLACE,al.data(),int(al.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+    // the openings in use
+    std::vector<std::array<bool,8>> busy(C.size());
+    for(auto &b : busy) b.fill(false);
+    for(auto &q : P)
+    if(q->exit.inside() && q->exit.stage!=human_exit::SEATED) busy[q->exit.car][q->exit.way()] = true;
+
+    for(size_t n=0; n<P.size(); ++n)
+    {
+        person &q = *P[n];
+        if(!q.exit.inside()) continue;
+        vehicle &v = *C[q.exit.car];
+        car_body &c = v.body;
+        if(!v.alive) {q.alive = false; continue;}
+
+        // lost: the engine dead, afloat, water at the feet; standing, by a driver or not: once the water is at the wheels, or a flood comes
+        const int act = v.driver ? v.driver->act() : int(car_driver::EMPTY);
+        bool lost = act==car_driver::STALLED || v.state==2 || c.cabin()>0.03;
+        if(act==car_driver::EMPTY || act==car_driver::THERE) lost = lost || al[n]>0.5 || c.depth>0.10;
+        if(act==car_driver::WATER) lost = lost || c.depth>0.10;
+        if(q.brain.task==human_brain::STAND) lost = false;
+
+        std::vector<human_exit::box> O;
+        for(size_t o=0; o<C.size(); ++o)
+        if(int(o)!=q.exit.car && C[o]->alive)
+        {
+            const car_body &k = C[o]->body;
+            const Eigen::Vector2d e = k.R.col(0).head<2>().normalized();
+            O.push_back({k.com.head<2>()-k.cg(0)*e,e(0),e(1),0.5*k.L,0.5*k.B});
+        }
+        q.exit.afloat = v.state==2;
+        const int ev = q.exit.step(p->simtime,p->dt,lost,c,map,O,busy[q.exit.car].data());
+        static const char *what[] = {"","wants_out_of_","cannot_get_out_of_","opens_the_door_of_","climbs_out_of_the_window_of_","is_out_of_"};
+        if(ev!=human_exit::NONE) {note.push_back(std::to_string(n)); note.push_back(what[ev]+v.name);}
+        if(q.exit.stage!=human_exit::SEATED && q.exit.seat==1 && v.driver && v.driver->act()!=car_driver::EMPTY) v.driver->leave();
+
+        if(ev==human_exit::OUT) cars_release(p,q);
+        else if(q.owner==p->mpirank)
+        {
+            human_body &b = q.body;
+            q.exit.pose(b,c,map,p->simtime+p->dt);
+            // the air: under the level in the car, on the way out under the one outside
+            const human_body::vec a = b.airway();
+            const bool under = q.exit.stage==human_exit::STEP || q.exit.stage==human_exit::CLIMB ? (c.w.wet && a(2)<c.level(a(0),a(1)))
+                             : c.cabin()>0.0 && a(2)<c.world(car_body::vec(c.sit(q.exit.seat)(0),0.0,c.gc+0.02+c.cabin()))(2);
+            const double h = p->dt;
+            if(under) {q.under += h; q.undersum += h; q.reserve = std::max(0.0,q.reserve-h/60.0);}
+            else {q.under = 0.0; q.reserve = std::min(1.0,q.reserve+h/10.0);}
+            q.undermax = std::max(q.undermax,q.under);
+            q.way += (b.com-q.last).head<2>().norm();
+            q.last = b.com;
+        }
+    }
+
+    // a door that nobody uses falls to in the water, not quite shut
+    for(size_t n=0; n<C.size(); ++n)
+    for(int k=0; k<4; ++k)
+    if(!busy[n][k] && C[n]->body.door[k]>0.12 && C[n]->body.depth>C[n]->body.gc+0.1)
+    C[n]->body.door[k] = std::max(0.12,C[n]->body.door[k]-0.5*p->dt);
+}
+
+void human_coupling::cars_release(lexer *p, person &q)
+{
+    // beside the car, on its feet or, where it is too deep, afloat; with the velocity of the car
+    q.brain.go(q.exit.tout);
+    if(q.owner!=p->mpirank) return;
+    const car_body &c = C[q.exit.car]->body;
+    const human_body::vec x = human_exit::beside(c,q.exit.way()%4);
+    const double hd = c.heading()+(q.exit.way()%2==0 ? -0.5 : 0.5)*PI, deep = map.depth(map.at(x(0),x(1)));
+    q.body.place(x(0),x(1),map.ground(x(0),x(1)),hd);
+    if(deep>0.86*q.body.H) q.body.pos(2) += deep-0.86*q.body.H;
+    q.body.vel = car_body::vec(c.v(0),c.v(1),0.0);
+    q.body.kinematics();
+    q.motor.place(hd);
+    q.last = q.body.com;
 }
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -314,7 +408,7 @@ void human_coupling::cars_events(lexer *p)
         if(q->driver && q->driver->act()!=q->lastact)
         {
             q->lastact = q->driver->act();
-            static const char *what[] = {"waits","drives","stopped_by_the_water","engine_dead","arrives"};
+            static const char *what[] = {"waits","drives","stopped_by_the_water","engine_dead","arrives","left_by_its_driver"};
             write(what[q->lastact]);
         }
         if(!q->over && b.R(2,2)<0.35) {q->over = true; write("overturns");}

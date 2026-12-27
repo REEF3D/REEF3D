@@ -37,6 +37,7 @@ Architect: Hans Bihs
 //  human.dat, one keyword per line, "#" starts a comment:
 //
 //   person <name> x y heading [options]        a person at x, y, looking along heading [deg]
+//   person <name> in <car> [options]           a person in that car (named before): the first one in the driver's seat, then the one beside, two behind
 //   group <name> n x1 x2 y1 y2 [options]       n persons at random places in the box, heights and masses of a population
 //      options: male | female  child | elderly  height <m>  mass <kg>  speed <m/s>  run <m/s> (3.3 men, 3.0 women, 2.7 children)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
 //               strength <1 = trained adult>  density <1000 kg/m3>
@@ -107,7 +108,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
     if(len>0) MPI_Bcast(&content[0],len,MPI_CHAR,0,pgc->mpi_comm);
 
     struct options {double H = 0.0, M = 0.0; int female = -1; double speed = 0.0, run = 0.0, react = 2.0, hv = 0.0, power = 0.0, sight = 40.0, strength = 0.0, dens = 0.98, wdir = 0.0; int task = human_brain::EVACUATE; bool child = false, old = false;};
-    struct entry {std::string name; double x, y, head; options o;};
+    struct entry {std::string name; double x, y, head; options o; int car = -1, seat = 0;};
     std::vector<entry> E;
     double twarn = 1.0e20;
     unsigned seed = 1;
@@ -161,7 +162,26 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         if(key=="person")
         {
             entry e;
-            if(!(ss>>e.name>>e.x>>e.y>>e.head)) bad();
+            if(!(ss>>e.name)) bad();
+            std::string w;
+            const auto at = ss.tellg();
+            if(ss>>w && w=="in")
+            {
+                if(!(ss>>w)) bad();
+                for(size_t c=0; c<C.size(); ++c) if(C[c]->name==w) e.car = int(c);
+                if(e.car<0) stop("human.dat, line " + std::to_string(nl) + ": no car " + w + " before this line");
+                static const int order[4] = {1,0,3,2};
+                int n = 0;
+                for(const entry &q : E) if(q.car==e.car) ++n;
+                if(n>=(C[e.car]->body.type==car_body::VAN ? 2 : 4)) stop("human.dat, line " + std::to_string(nl) + ": the car " + w + " is full");
+                e.seat = order[n];
+                e.x = C[e.car]->x; e.y = C[e.car]->y; e.head = C[e.car]->heading*180.0/PI;
+            }
+            else
+            {
+                ss.clear(); ss.seekg(at);
+                if(!(ss>>e.x>>e.y>>e.head)) bad();
+            }
             opts(e.o);
             E.push_back(e);
         }
@@ -185,7 +205,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
                     e.x = b[0]+uni()*(b[1]-b[0]);
                     e.y = b[2]+uni()*(b[3]-b[2]);
                     free = true;
-                    for(const entry &q : E) if(std::hypot(q.x-e.x,q.y-e.y)<0.8) free = false;
+                    for(const entry &q : E) if(q.car<0 && std::hypot(q.x-e.x,q.y-e.y)<0.8) free = false;
                     for(const auto &c : C)
                     {
                         const double cs = std::cos(c->heading), sn = std::sin(c->heading), rx = e.x-c->x, ry = e.y-c->y;
@@ -298,6 +318,13 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         q->brain.wdir = o.wdir*PI/180.0;
         q->brain.refuges = refuges;
         q->hvmax = 0.0;
+        if(e.car>=0)
+        {
+            q->exit.stage = human_exit::SEATED; q->exit.car = e.car; q->exit.seat = e.seat;
+            q->exit.push = (o.child ? 0.35 : (o.female==1 ? 370.0/600.0 : 1.0))*600.0*o.strength;
+            q->exit.react = o.react;
+            C[e.car]->body.seat[e.seat] = o.M;
+        }
         P.push_back(std::move(q));
     }
     ne = P.empty() ? 0 : int(P[0]->body.elem.size());
@@ -323,6 +350,8 @@ void human_coupling::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
             q->body.pos(2) += deep-0.86*q->body.H;
             q->body.kinematics();
         }
+        q->exit.stand = q->body.pos(2)-std::max(0.0,deep-0.86*q->body.H)-map.ground(q->x,q->y);
+        if(q->exit.inside()) q->exit.pose(q->body,C[q->exit.car]->body,map,p->simtime);
         const human_map *g = &map;
         q->motor.setup(&q->body,[g](double x, double y) {return g->ground(x,y);});
         q->motor.place(q->heading);
@@ -372,6 +401,7 @@ void human_coupling::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(!P.empty()) share(pgc);
     if(!C.empty()) cars_advance(p,d,pgc);
+    if(!C.empty() && !P.empty()) cars_people(p,pgc);
     if(!P.empty())
     {
         sample(p,d,pgc);
@@ -420,6 +450,7 @@ void human_coupling::advance(lexer *p, ghostcell *pgc)
         person &q = *P[n];
         human_body &b = q.body;
         if(q.owner!=p->mpirank || !q.alive) continue;
+        if(q.exit.inside()) continue;
 
         // the level of the water around the person: a plane through the ring
         const double *r = &rg[NR*n];
@@ -479,7 +510,7 @@ void human_coupling::advance(lexer *p, ghostcell *pgc)
         // the others, where the elements of their pelvis were at the start of the step
         q.brain.others.clear();
         for(size_t o=0; o<P.size(); ++o)
-        if(o!=n && (es[NS*o*ne]-xc)*(es[NS*o*ne]-xc)+(es[NS*o*ne+1]-yc)*(es[NS*o*ne+1]-yc)<4.0)
+        if(o!=n && !P[o]->exit.inside() && (es[NS*o*ne]-xc)*(es[NS*o*ne]-xc)+(es[NS*o*ne+1]-yc)*(es[NS*o*ne+1]-yc)<4.0)
         q.brain.others.push_back(Eigen::Vector2d(es[NS*o*ne],es[NS*o*ne+1]));
 
         // the cars: as obstacles, and those within reach

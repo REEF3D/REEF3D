@@ -45,7 +45,7 @@ Architect: Hans Bihs
 //  A person is computed by one rank (number modulo ranks); the positions, the samples and the forces are summed over the
 //  ranks.  The cars are computed by the first rank, all together, and sent to the others.  Output in REEF3D_NHFLOW_Human:
 //  the bodies and the cars as surfaces (VTP, print in human.dat), a log per person and per car, the events of all
-//  (falls, swimming, arrivals; cars that slide, float, stand again).
+//  (falls, swimming, arrivals; cars that slide, float, stand again).  People can sit in the cars (human_exit) and get out of them.
 
 #include"increment.h"
 #include"human_body.h"
@@ -56,6 +56,7 @@ Architect: Hans Bihs
 #include"car_body.h"
 #include"car_skin.h"
 #include"car_driver.h"
+#include"human_exit.h"
 #include<vector>
 #include<string>
 #include<memory>
@@ -87,6 +88,7 @@ private:
         human_body body;
         human_motor motor;
         human_brain brain;
+        human_exit exit;                            // sitting in a car, and getting out
         int owner = 0, type = 0;                    // type: which skin
         bool female = false;
         // what the person went through
@@ -132,6 +134,9 @@ private:
     // the cars
     void cars_ini(lexer*, bool again);
     void cars_advance(lexer*, fdm_nhf*, ghostcell*);
+    void cars_people(lexer*, ghostcell*);           // those who sit in the cars
+    void cars_release(lexer*, person&);
+    std::vector<std::string> note;                  // events of the step: name, what
     void cars_forcing(lexer*, fdm_nhf*, double alpha, double*, double*, slice&);
     void cars_contact(const human_body::vec&, human_body::ground&, const std::vector<int>&, double back) const;
     void cars_events(lexer*);

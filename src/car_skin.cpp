@@ -36,13 +36,14 @@ car_skin::car_skin(const car_body &c)
 {
     shell(c);
     wheels(c);
+    inner(c);
     for(auto &t : tri) std::swap(t[1],t[2]);
 }
 
 void car_skin::patch(const std::vector<vec> &q, int nu, int nv, int part, int wheel, bool flip)
 {
     const int b = int(pt.size());
-    for(const vec &x : q) pt.push_back({x,part,wheel});
+    for(const vec &x : q) pt.push_back({x,part,wheel,-1});
     for(int i=0; i+1<nu; ++i)
     for(int j=0; j+1<nv; ++j)
     {
@@ -61,7 +62,7 @@ void car_skin::shell(const car_body &c)
     std::vector<double> X;
     for(int i=0; i<=72; ++i) X.push_back(-hl+c.L*i/72.0);
     const double wl = c.waist, xm = 0.5*(c.xs+c.xr)-0.02*c.L, pil = 0.045;
-    for(double x : {c.xh,c.xs,c.xr,c.xb,xf-ra,xf+ra,xq-ra,xq+ra,xm-pil,xm+pil}) for(double e : {-0.004,0.004}) X.push_back(clamp(x+e,-hl,hl));
+    for(double x : {c.xh,c.xs,c.xr,c.xb,c.door0,c.door1,c.door2,xf-ra,xf+ra,xq-ra,xq+ra,xm-pil,xm+pil}) for(double e : {-0.004,0.004}) X.push_back(clamp(x+e,-hl,hl));
     for(double a=-75.0; a<76.0; a+=15.0) for(double x0 : {xf,xq}) X.push_back(x0+ra*std::sin(a*pi/180.0));
     std::sort(X.begin(),X.end());
     X.erase(std::unique(X.begin(),X.end(),[](double a, double b) {return b-a<0.003;}),X.end());
@@ -138,10 +139,15 @@ void car_skin::shell(const car_body &c)
                 auto mid = [&](int q) {return vec(0.25*(S[i*nv+q]+S[i*nv+q+1]+S[(i+1)*nv+q]+S[(i+1)*nv+q+1]));};
                 const int a = part(mid(k),k);
                 int e = k+1;
-                while(e<nv-1 && part(mid(e),e)==a) ++e;
+                while(e<nv-1 && e!=ns+nw-1 && part(mid(e),e)==a) ++e;
                 std::vector<vec> q;
                 for(int r=0; r<2; ++r) for(int o=k; o<=e; ++o) {vec x = S[(i+r)*nv+o]; x(1) *= sg; q.push_back(x);}
+                const size_t p0 = pt.size();
                 patch(q,2,e-k+1,a,-1,side==1);
+                // the doors: between their edges, up to the edge of the roof
+                const double xm2 = 0.5*(X[i]+X[i+1]);
+                const int row = xm2<c.door0 && xm2>c.door1 ? 0 : (xm2<c.door1 && xm2>c.door2 ? 1 : -1);
+                if(row>=0 && e<=ns+nw-1) for(size_t n=p0; n<pt.size(); ++n) pt[n].door = 2*row+(side==0 ? 1 : 0);
                 k = e;
             }
         }
@@ -216,6 +222,36 @@ void car_skin::wheels(const car_body &c)
     }
 }
 
+void car_skin::inner(const car_body &c)
+{
+    // seats: a cushion and a back each; the board under the windscreen
+    auto box = [&](const vec &m, const vec &h, double pitch)
+    {
+        const double cs = std::cos(pitch), sn = std::sin(pitch);
+        for(int d=0; d<3; ++d)
+        for(int s=-1; s<=1; s+=2)
+        {
+            const int a = (d+1)%3, b = (d+2)%3;
+            std::vector<vec> q;
+            for(int i=-1; i<=1; i+=2) for(int j=-1; j<=1; j+=2)
+            {
+                vec x = vec::Zero(); x(d) = s*h(d); x(a) = i*h(a); x(b) = j*h(b);
+                q.push_back(m+vec(cs*x(0)+sn*x(2),x(1),-sn*x(0)+cs*x(2)));
+            }
+            patch(q,2,2,SEAT,-1,s>0);
+        }
+    };
+    for(int k=0; k<(c.type==car_body::VAN ? 2 : 4); ++k)
+    {
+        const vec p = c.sit(k);
+        box(vec(p(0)+0.16,p(1),p(2)-0.17),vec(0.26,0.22,0.06),-0.12);
+        box(vec(p(0)-0.27,p(1),p(2)+0.20),vec(0.06,0.21,0.34),-0.35);
+        box(vec(p(0)-0.44,p(1),p(2)+0.64),vec(0.04,0.11,0.08),-0.25);
+    }
+    const double xb = 0.6*c.xs+0.4*c.xh;
+    box(vec(xb,0.0,c.waist-0.13),vec(0.16,0.44*c.B,0.09),0.0);
+}
+
 void car_skin::pose(const car_body &c, float *x, float *u) const
 {
     for(size_t n=0; n<pt.size(); ++n)
@@ -228,6 +264,18 @@ void car_skin::pose(const car_body &c, float *x, float *u) const
             l = vec(std::cos(a)*l(0)+std::sin(a)*l(2),l(1),-std::sin(a)*l(0)+std::cos(a)*l(2));
             l = vec(std::cos(s)*l(0)-std::sin(s)*l(1),std::sin(s)*l(0)+std::cos(s)*l(1),l(2));
             l += c.wheel(k)+vec(0.0,0.0,c.rw);
+        }
+        const int d = pt[n].door;
+        if(d>=0)
+        {
+            const double sg = d%2==0 ? -1.0 : 1.0;
+            if(pt[n].part==GLASS && c.window[d]>0.0) l(2) += c.window[d]*(std::min(l(2),c.waist+0.01)-l(2));
+            if(c.door[d]>0.0)
+            {
+                const double a = -sg*c.door[d], x0 = d<2 ? c.door0 : c.door1, y0 = sg*0.5*c.B;
+                const double dx = l(0)-x0, dy = l(1)-y0;
+                l(0) = x0+std::cos(a)*dx-std::sin(a)*dy; l(1) = y0+std::sin(a)*dx+std::cos(a)*dy;
+            }
         }
         const vec w = c.world(l), v = c.vel(w);
         for(int d=0; d<3; ++d) {x[3*n+d] = float(w(d)); u[3*n+d] = float(v(d));}

@@ -51,7 +51,7 @@ void human_coupling::events(lexer *p, ghostcell *pgc)
         const human_body &b = q.body;
         double *s = &ps[NL*n];
         const double v[NL] = {b.com(0),b.com(1),b.com(2),b.vcom(0),b.vcom(1),b.vcom(2),b.heading()*180.0/PI,double(q.motor.mode()),
-                              double(q.alive ? q.brain.act() : human_brain::GONE),q.brain.depth(),q.brain.current()(0),q.brain.current()(1),
+                              double(!q.alive ? int(human_brain::GONE) : (q.exit.inside() ? (q.exit.stage==human_exit::SEATED ? int(human_brain::INSIDE) : int(human_brain::LEAVING)) : q.brain.act())),q.brain.depth(),q.brain.current()(0),q.brain.current()(1),
                               b.Fw(0),b.Fw(1),b.Fw(2),b.Fb(2),b.footload[0],b.footload[1],b.bodyload,q.motor.margin,q.motor.lean,
                               b.power,q.under,q.reserve,double(q.motor.falls()),double(q.motor.steps()),q.way,q.undermax,q.undersum,q.hvmax,
                               b.workpos,q.brain.tstart()<1.0e19 ? q.brain.tstart() : -1.0,q.alive ? 1.0 : 0.0,double(q.hit)};
@@ -76,6 +76,7 @@ void human_coupling::events(lexer *p, ghostcell *pgc)
             ev<<std::fixed<<std::setprecision(3)<<t<<" \t "<<q.name<<" \t "<<what<<" \t "<<s[0]<<" \t "<<s[1]<<" \t "<<s[9]<<" \t "<<U<<" \t "<<s[9]*U<<std::endl;
             std::cout<<"Z 50: "<<std::fixed<<std::setprecision(2)<<t<<" s, "<<q.name<<" "<<what<<" (depth "<<s[9]<<" m, "<<U<<" m/s)"<<std::defaultfloat<<std::setprecision(6)<<std::endl;
         };
+        for(size_t e=0; e+1<note.size(); e+=2) if(note[e]==std::to_string(n)) write(note[e+1].c_str());
         const int hit = int(std::lround(s[33]));
         if(hit>0 && hit!=q.lasthit) {write(("hit_by_" + C[hit-1]->name).c_str()); q.lasthit = hit;}
         if(mode!=q.lastmode)
@@ -252,6 +253,7 @@ void human_coupling::ckpt_state(lexer *p, ghostcell *pgc, std::vector<double> &v
     for(auto &q : P)
     {
         std::vector<double> s;
+        q->exit.pack(s);
         q->body.pack(s); q->motor.pack(s); q->brain.pack(s);
         for(double x : {q->under,q->undermax,q->undersum,q->reserve,q->hvmax,q->way,q->last(0),q->last(1),q->last(2),q->alive ? 1.0 : 0.0}) s.push_back(x);
         s.insert(s.end(),q->du.begin(),q->du.end());
@@ -286,6 +288,7 @@ void human_coupling::ckpt_apply(lexer *p)
     for(auto &q : P)
     {
         ++b;
+        q->exit.unpack(b);
         q->body.unpack(b); q->motor.unpack(b); q->brain.unpack(b);
         for(double *x : {&q->under,&q->undermax,&q->undersum,&q->reserve,&q->hvmax,&q->way,&q->last(0),&q->last(1),&q->last(2)}) *x = *b++;
         q->alive = *b++>0.5;
@@ -299,5 +302,6 @@ void human_coupling::ckpt_apply(lexer *p)
         q->lastact = int(std::lround(*b++)); q->lastmode = int(std::lround(*b++)); q->lasthit = int(std::lround(*b++));
     }
     if(!C.empty()) cars_unpack(b,p->mpirank==0);
+    for(auto &q : P) if(q->exit.tout>=0.0) q->brain.go(q->exit.tout);
     restored.clear();
 }

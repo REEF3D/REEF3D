@@ -42,7 +42,7 @@ class car_driver
 {
 public:
     typedef Eigen::Vector2d vec2;
-    enum acts {WAITING, DRIVING, WATER, STALLED, THERE};
+    enum acts {WAITING, DRIVING, WATER, STALLED, THERE, EMPTY};
 
     vec2 goal = vec2::Zero();
     double speed = 8.0;                             // [m/s]
@@ -58,6 +58,7 @@ public:
     void setup(car_body*, const human_map*);
     void decide(double t);
     int act() const {return act_;}
+    void leave() {act_ = EMPTY; b->locked = true; b->vdrive = 0.0;}     // the driver gets out
 
     void pack(std::vector<double>&) const;
     void unpack(const double*&);

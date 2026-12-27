@@ -154,7 +154,7 @@ void car_driver::decide(double t)
 
     auto halt = [&](int a) {act_ = a; b->locked = std::fabs(V)<0.3 || a==STALLED; b->vdrive = 0.0; b->fdrive = 6.0*b->M;};
 
-    if(act_==STALLED || act_==THERE) return;
+    if(act_==STALLED || act_==THERE || act_==EMPTY) return;
     if(t<start) {halt(WAITING); return;}
 
     // the water at the front: the intake (the level around the car; where it is not known, that of the map)

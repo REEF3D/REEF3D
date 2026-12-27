@@ -30,18 +30,18 @@ Architect: Hans Bihs
 
 /*
 The outer surface of a car for the output: a plain body of its type with windows, lights and wheels, no make. Lofted from
-cross sections along the car, in the measures of car_body. The forces do not use this surface.
+cross sections along the car, in the measures of car_body. The doors open and the side windows go down; seats inside. The forces do not use this surface.
 */
 
 class car_skin
 {
 public:
     typedef car_body::vec vec;
-    enum parts {PAINT, GLASS, TRIM, TYRE, RIM, LAMP, TAIL, UNDER};
+    enum parts {PAINT, GLASS, TRIM, TYRE, RIM, LAMP, TAIL, UNDER, SEAT};
 
     explicit car_skin(const car_body&);
 
-    struct point {vec x; int part; int wheel;};     // wheel: -1 or 0 to 3, about its axle
+    struct point {vec x; int part; int wheel; int door;};      // wheel: -1 or 0 to 3, about its axle; door: -1 or 0 to 3, which turns about its front edge
     std::vector<point> pt;
     std::vector<std::array<int,3>> tri;
 
@@ -50,6 +50,7 @@ public:
 private:
     void shell(const car_body&);
     void wheels(const car_body&);
+    void inner(const car_body&);
     void patch(const std::vector<vec>&, int nu, int nv, int part, int wheel, bool flip);
 };
 

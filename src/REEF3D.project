@@ -1170,6 +1170,7 @@
           <File Name="car_body.h"/>
           <File Name="car_driver.h"/>
           <File Name="car_skin.h"/>
+          <File Name="human_exit.h"/>
         </VirtualDirectory>
         <File Name="dem_void.h"/>
         <File Name="dem_header.h"/>
@@ -3136,6 +3137,7 @@
           <File Name="car_body.cpp"/>
           <File Name="car_driver.cpp"/>
           <File Name="car_skin.cpp"/>
+          <File Name="human_exit.cpp"/>
           <File Name="human_print.cpp"/>
           <File Name="human_skin.cpp"/>
         </VirtualDirectory>

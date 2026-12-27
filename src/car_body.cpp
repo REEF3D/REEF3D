@@ -82,6 +82,10 @@ void car_body::setup(int t, double L_, double B_, double H_, double M_, double g
     cgx = front-base*(1.0-(share>0.0 ? share : q[10])); cgz = 0.37*H;
     cg = vec(cgx,0.0,cgz);
 
+    // the doors: from behind the front wheel to the post in the middle, the rear one above the arch of the wheel
+    door0 = std::min(xs+0.42,front-1.25*rw); door1 = 0.5*(xs+xr)-0.02*L; door2 = std::max(door1-0.95,front-base+0.2*rw);
+    if(t==VAN) {door0 = std::min(xh-0.25,front-1.25*rw); door1 = xs-0.75; door2 = door1;}
+
     // about the centre of mass (measured cars: yaw about M (0.27 L)^2, pitch a little less, roll M (0.37 B)^2)
     I0 = vec(M*0.137*B*B,M*0.068*L*L,M*0.073*L*L).asDiagonal();
 
@@ -131,6 +135,23 @@ double car_body::top(double x) const
     const double hb = type==VAN ? H : (type==SEDAN ? 1.06*waist : 1.02*waist);
     if(x>=xb) return hb+(H-hb)*(x-xb)/std::max(xr-xb,1.0e-6);
     return hb;
+}
+
+double car_body::cabin() const
+{
+    if(sealed || zarea[CABIN]<=0.0 || in[CABIN]<=0.0) return 0.0;
+    // the level at which the columns of the cabin, narrower at the windows, hold it
+    auto volume = [&](double h) {double V = 0.0; for(const column &c : col) if(c.zone==CABIN) V += c.a*c.f*std::min(h,c.z1-c.z0); return 0.92*V;};
+    double a = 0.0, b = H;
+    if(volume(b)<=1.02*in[CABIN]) return b;
+    for(int n=0; n<24; ++n) {const double h = 0.5*(a+b); (volume(h)<in[CABIN] ? a : b) = h;}
+    return 0.5*(a+b);
+}
+
+car_body::vec car_body::sit(int k) const
+{
+    const double x = type==VAN ? xs-0.20 : xs-(k<2 ? 0.30 : 1.15);
+    return vec(x,(k%2==0 ? -0.21 : 0.21)*B,gc+(type==VAN ? 0.55 : 0.31+(k<2 ? 0.0 : 0.03)));
 }
 
 bool car_body::inside(const vec &x) const
@@ -222,11 +243,29 @@ void car_body::assemble(double h)
     if(!sealed && zarea[z]>0.0)
     {
         const double Az = 0.92*zarea[z], ho = out[z]/zarea[z], hi = in[z]/Az, dh = ho-hi;
-        const double Q = (z==CABIN ? 1.0 : 0.1)*leak*0.6*std::sqrt(2.0*g*std::fabs(dh));
+        double Q = (z==CABIN ? 1.0 : 0.1)*leak*0.6*std::sqrt(2.0*g*std::fabs(dh));
+        double open = 0.0;
+        // through an open door, and over the edge of an open window
+        if(z==CABIN)
+        for(int k=0; k<4; ++k)
+        {
+            const double hm = std::max(ho,hi);
+            if(door[k]>0.2) open += 0.6*0.6*hm*std::sqrt(2.0*g*std::fabs(dh));
+            if(window[k]>0.5) open += 0.6*0.7*std::max(0.0,hm-(waist-zfloor[z]))*std::sqrt(2.0*g*std::fabs(dh));
+        }
+        if(open>0.0) Q += open;
         in[z] = std::max(0.0,in[z]+(dh>0.0 ? 1.0 : -1.0)*std::min(h*Q,std::fabs(dh)*Az));
         inm += rho*in[z];
         const vec x = world(vec(z==CABIN ? 0.5*(front-rw+front-base) : -0.40*L,0.0,zfloor[z]+0.5*hi)), f(0.0,0.0,-rho*g*in[z]);
         F += f; T += (x-com).cross(f);
+    }
+
+    for(int k=0; k<4; ++k)
+    if(seat[k]>0.0)
+    {
+        const vec f(0.0,0.0,-seat[k]*g);
+        inm += seat[k];
+        F += f; T += (world(sit(k))-com).cross(f);
     }
 
     A.setZero();
@@ -492,6 +531,7 @@ void car_body::pack(std::vector<double> &s) const
 {
     for(int c=0; c<3; ++c) {s.push_back(com(c)); s.push_back(v(c)); s.push_back(om(c)); s.push_back(Fm(c)); s.push_back(Tm(c)); s.push_back(dvp(c)); s.push_back(Fp(c)); s.push_back(Tp(c)); s.push_back(w.u(c));}
     for(double x : {quat.w(),quat.x(),quat.y(),quat.z(),in[0],in[1],in[2],in[3],Cm,Cz,Kd,dwp,double(w.wet),w.z0,w.sx,w.sy,double(locked),vdrive,fdrive,steer,slid,depth,sub,bump,roll[0],roll[1],roll[2],roll[3]}) s.push_back(x);
+    for(int k=0; k<4; ++k) {s.push_back(load[k]); s.push_back(seat[k]); s.push_back(door[k]); s.push_back(window[k]);}
     s.insert(s.end(),lam_.begin(),lam_.end());
 }
 
@@ -502,6 +542,7 @@ void car_body::unpack(const double *&s)
     for(double &x : in) x = *s++;
     Cm = *s++; Cz = *s++; Kd = *s++; dwp = *s++; w.wet = *s++>0.5; w.z0 = *s++; w.sx = *s++; w.sy = *s++; locked = *s++>0.5;
     for(double *x : {&vdrive,&fdrive,&steer,&slid,&depth,&sub,&bump,&roll[0],&roll[1],&roll[2],&roll[3]}) *x = *s++;
+    for(int k=0; k<4; ++k) {load[k] = *s++; seat[k] = *s++; door[k] = *s++; window[k] = *s++;}
     for(double &x : lam_) x = *s++;
     R = quat.toRotationMatrix();
 }

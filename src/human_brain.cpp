@@ -361,6 +361,13 @@ human_brain::vec2 human_brain::follow()
     return r.norm()>1.0e-6 ? vec2(r.normalized()) : vec2::Zero();
 }
 
+bool human_brain::alarm(double t)
+{
+    if(!g->inside(b->com(0),b->com(1))) return true;
+    if(t>=tlook_) {look(t); tlook_ = t+0.25;}
+    return t>=std::min(warned,tseen_);
+}
+
 void human_brain::decide(double t, double dt, human_motor &mot)
 {
     if(t<tnext_-1.0e-9) return;

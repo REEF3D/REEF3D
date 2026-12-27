@@ -65,6 +65,9 @@ public:
     double mu = 0.5;                                // tyres on a wet road
     double leak = 0.008;                            // the gaps of the doors and the floor [m2], in the boot a tenth
     double share = 0.0;                             // of the weight on the front wheels (0: of the type)
+    double seat[4] = {0.0,0.0,0.0,0.0};             // who sits in it [kg]: front right, front left, rear right, rear left
+    double door[4] = {0.0,0.0,0.0,0.0};             // how far the doors are open [rad], in the same order
+    double window[4] = {0.0,0.0,0.0,0.0};           // 1: open
     double cd = 1.3;                                // drag coefficient, where the flow does not see the car
 
     static const char* name(int t);
@@ -119,6 +122,9 @@ public:
     // of the last step
     vec Fb = vec::Zero(), Fd = vec::Zero(), Fwheels = vec::Zero();
     double load[4] = {0.0,0.0,0.0,0.0};             // of the wheels [N]: front right, front left, rear right, rear left
+    double cabin() const;                           // the level of the water in the cabin above its floor [m]
+    vec sit(int k) const;                           // the hip of a person on the seat k (reference axes)
+    double door0, door1, door2;                     // the edges of the doors: front, between, rear
     double depth = 0.0, slid = 0.0;                 // water above the road; how far it was moved
     double roll[4] = {0.0,0.0,0.0,0.0};             // the angle of the wheels (output)
     double sub = 0.0;                               // displaced volume [m3]
