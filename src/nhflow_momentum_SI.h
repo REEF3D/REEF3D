@@ -362,6 +362,7 @@ private:
     double hd_time = 0.0;
     std::vector<double> hdU, hdV, hdW, hdN;
     std::vector<double> hdu_, hdv_, hdw_, hdpu_, hdpv_, hdpw_;     // hdiffusion_brk: the stages, Y_{j-2} of RKL
+    std::vector<double> hdE;     // hdiffusion_brk: the part vb u dh/dx of the breaking term, per face
     std::vector<double> hdF, hdG, hdH;      // hdiffusion_brk: the forcing of the first pass (tl2, A 510 11)
     int hd_count = -1;                      // p->count of the step that hdF, hdG, hdH belong to
     void face_update(lexer*, fdm_nhf*, ghostcell*);
