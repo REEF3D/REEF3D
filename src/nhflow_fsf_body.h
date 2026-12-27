@@ -67,7 +67,7 @@ private:
     void set_level(lexer*, fdm_nhf*, slice&, double, double);
     double normal_width(lexer*, slice&);
     void ring(lexer*);
-    void cut_water(lexer*, fdm_nhf*, ghostcell*, slice&, double);
+    double cut_water(lexer*, fdm_nhf*, ghostcell*, slice&, double);
     double surface_open(lexer*, fdm_nhf*, slice&);
     double gsum(ghostcell*, double);
     int gsum_i(ghostcell*, int);
