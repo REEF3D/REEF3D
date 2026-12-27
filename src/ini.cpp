@@ -1109,6 +1109,7 @@ void control::ini_default()
 	P12=1;			 // int terminal print frequency
 	P15=1;          // int print file numbering
     P16=1;          // int add timestamp (and run id) to paraview files
+    P17=0.0;        // double SFLOW, NHFLOW: NetCDF output (CF) every P 17 seconds into one file, REEF3D_SFLOW.nc / REEF3D_NHFLOW.nc (netcdf_output.h); 0 off
     P18=1;          // int LAGOON store: 0 off (the vtu/vtp files only), 1 instead of the vtu/vtp files (default), 2 as well as them
     P19=2;          // int print NHFLOW floating  based on vtp or vtu interval
 	P20=-10;		// ith iteration file printed

@@ -2242,6 +2242,8 @@ void control::ctrlrecv()
     ii++;
     P29 = ictrl[ii];
     ii++;
+    P17 = dctrl[dd];
+    dd++;
     P30 = dctrl[dd];
     dd++;
     P34 = dctrl[dd];

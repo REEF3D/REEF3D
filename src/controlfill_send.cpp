@@ -2249,6 +2249,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = P29;
     ii++;
+    dctrl[dd] = P17;
+    dd++;
     dctrl[dd] = P30;
     dd++;
     dctrl[dd] = P34;

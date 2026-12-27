@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"met_forcing.h"
 #include"hydro_sflow.h"
 #include"sflow_transport.h"
+#include"netcdf_output.h"
 #include"slide2D.h"
 #include"ghostcell.h"
 #include"sediment.h"
@@ -94,6 +95,10 @@ sflow_vtp_fsf::sflow_vtp_fsf(lexer *p, fdm2D *b, ghostcell *pgc)
     // maxima of the run (P 112, P 115)
     if(sflow_print_max::active(p))
         pmax = new sflow_print_max(p,b,pgc);
+
+    // NetCDF (P 17)
+    if(netcdf_output::on(p))
+        pnc = new netcdf_output(p,pgc,"SFLOW");
 }
 
 void sflow_vtp_fsf::start(lexer *p, fdm2D* b, ghostcell* pgc, ioflow *pflow, sflow_turbulence *pturb, sediment *psed)
@@ -115,6 +120,10 @@ void sflow_vtp_fsf::start(lexer *p, fdm2D* b, ghostcell* pgc, ioflow *pflow, sfl
 
         p->printtime+=p->P182;
     }
+
+    // NetCDF (P 17)
+    if(pnc!=nullptr)
+        pnc->start(p,b,pgc);
 
     // WSF Gages
     if(p->P51>0)

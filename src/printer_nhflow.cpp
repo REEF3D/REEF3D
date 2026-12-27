@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"nhflow_print_wsf.h"
 #include"gage_discharge_section.h"
 #include"nhflow_vtp_fsf.h"
+#include"netcdf_output.h"
 #include"nhflow_vtp_bed.h"
 #include"nhflow_scour.h"
 #include"nhflow_state.h"
@@ -185,6 +186,10 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
     if(p->P180==1 || p->P186>0)
     pfsf = new nhflow_vtp_fsf(p,d,pgc);
 
+    // NetCDF (P 17)
+    if(netcdf_output::on(p))
+    pnc = new netcdf_output(p,pgc,"NHFLOW");
+
     pbed = new nhflow_vtp_bed(p);
 
     // P 187: scour parameters in the bed output, written with the free surface, P 198: scour gauges
@@ -211,6 +216,10 @@ void printer_nhflow::start(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pflow, 
     pscourbed->sample(p,d,pgc);
     pscourbed->gauges(p,pgc);
     }
+
+    // NetCDF (P 17)
+    if(pnc!=nullptr)
+    pnc->start(p,d,pgc);
 
     // Gages
     if(p->P51>0)

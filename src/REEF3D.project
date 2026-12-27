@@ -588,6 +588,8 @@
             <File Name="vegetation_map.h"/>
             <File Name="water_quality_laws.h"/>
             <File Name="weather_series.h"/>
+            <File Name="netcdf_file.h"/>
+            <File Name="netcdf_output.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.h"/>
@@ -2406,6 +2408,8 @@
             <File Name="sflow_transport.cpp"/>
             <File Name="sflow_transport_read.cpp"/>
             <File Name="vegetation_map.cpp"/>
+            <File Name="netcdf_file.cpp"/>
+            <File Name="netcdf_output.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.cpp"/>
