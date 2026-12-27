@@ -89,6 +89,10 @@ private:
     void stage_move(lexer*, fdm*, int);
     void slide(lexer*, fdm*, pic_data&, double, double, double);
     void push_out(lexer*, fdm*, pic_data&);
+    // porous layers (B 200 1; pic_f_move.cpp): the share of the volume that the water has at a position
+    double pore(lexer*, fdm*, double, double, double) const;
+    double facedarcy(lexer*, fdm*, int, int, int, int) const;
+    bool porous = false;
 
     // interpolation, also in the ghost cells (pic_f_ipol.cpp)
     double ipol(lexer*, field&, int, double, double, double) const;

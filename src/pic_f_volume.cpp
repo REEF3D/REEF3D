@@ -77,7 +77,7 @@ void pic_f::volume_support(lexer *p, fdm *a)
     for(int cj=(d3 ? -1 : 0); cj<=(d3 ? p->knoy : 0); ++cj)
     for(int ck=-1; ck<=p->knoz; ++ck)
     {
-        const double vq = cellvolume(p,ci,cj,ck)/double(npc);
+        const double vc = cellvolume(p,ci,cj,ck)/double(npc);
 
         for(int qi=0; qi<npd; ++qi)
         for(int qj=0; qj<ny; ++qj)
@@ -94,6 +94,7 @@ void pic_f::volume_support(lexer *p, fdm *a)
             if(!fluid[size_t(((ci+fm)*ny_g + (cj-jlo))*nz_g + (ck+fm))*npc + (qi*ny + qj)*npd + qk])
             continue;
 
+            const double vq = vc*pore(p,a,x,y,z);
             int ii[8], jj[8], kk[8];
             double w[8];
             const int n = stencil(p,4,x,y,z,ii,jj,kk,w);
@@ -143,7 +144,7 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
     for(int ck=0; ck<p->knoz; ++ck)
     {
         const int l = lid(p,ci,cj,ck);
-        r[l] = vnorm[l]>0.25*cellvolume(p,ci,cj,ck) ? r[l]/vnorm[l] : 1.0;
+        r[l] = vnorm[l]>0.25*cellvolume(p,ci,cj,ck)*(porous ? std::min(1.0,a->porosity(ci,cj,ck)) : 1.0) ? r[l]/vnorm[l] : 1.0;
     }
 }
 
@@ -197,14 +198,14 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     std::fill(wo->V,wo->V+size,0.0);
 
     ULOOP
-    (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1;
+    (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
 
     if(p->j_dir==1)
     VLOOP
-    (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1;
+    (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1*facedarcy(p,a,1,i,j,k);
 
     WLOOP
-    (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1;
+    (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
 
     for(int c=0; c<3; ++c)
     std::fill(carried[c].begin(),carried[c].end(),0);
@@ -251,6 +252,9 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
         s = std::max(s,0.0);
 
         s = std::max(-VRATE,std::min(VRATE,s));
+
+        if(porous)
+        s *= std::min(1.0,a->porosity(i,j,k));
         }
 
         a->rhsvec.V[n] = s;
@@ -267,9 +271,10 @@ void pic_f::volume_move(lexer *p, fdm *a)
         continue;
 
         const double x0=t.x, y0=t.y, z0=t.z;
-        const double dx = ipol(p,*uo,1,x0,y0,z0);
-        const double dy = p->j_dir==1 ? ipol(p,*vo,2,x0,y0,z0) : 0.0;
-        const double dz = ipol(p,*wo,3,x0,y0,z0);
+        const double por = pore(p,a,x0,y0,z0);
+        const double dx = ipol(p,*uo,1,x0,y0,z0)/por;
+        const double dy = p->j_dir==1 ? ipol(p,*vo,2,x0,y0,z0)/por : 0.0;
+        const double dz = ipol(p,*wo,3,x0,y0,z0)/por;
         const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
 
         if(d<=0.0)

@@ -117,13 +117,13 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     Q.clear();
     QV.clear();
 
-    // (the mesh refinement: with their volumes, there are particles of two sizes at a patch edge)
+    // (the mesh refinement and porous layers: with their volumes, there are particles of several sizes)
     auto add = [&](double x, double y, double z, double vol)
     {
         Q.push_back(x);
         Q.push_back(y);
         Q.push_back(z);
-        if(amr)
+        if(amr || porous)
         QV.push_back(vol);
     };
 
@@ -200,7 +200,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const int ckc = std::min(std::max(ck,0),p->knoz-1);
         const double s = crad[lid(p,cic,cjc,ckc)]/2.0/double(npd);
         const double re = kre*s;
-        const double vs = amr ? cellvolume(p,cic,cjc,ckc)/double(npc) : 1.0;
+        const double vs = (amr || porous) ? cellvolume(p,cic,cjc,ckc)/double(npc)*pore(p,a,q.x,q.y,q.z) : 1.0;
         const double re2 = re*re;
         double f[3] = {0.0,0.0,0.0};
 
@@ -221,7 +221,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
             continue;
 
             const double r = std::sqrt(r2);
-            const double w = kernel(r2,re2)/r*(amr ? QV[n]/vs : 1.0);
+            const double w = kernel(r2,re2)/r*((amr || porous) ? QV[n]/vs : 1.0);
 
             f[0] += w*rx;
             f[1] += w*ry;

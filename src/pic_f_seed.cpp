@@ -76,6 +76,8 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
             if(blocked(p,a,q.x,q.y,q.z))
             continue;
 
+            q.vol *= pore(p,a,q.x,q.y,q.z);
+
             P.push_back(q);
         }
     }

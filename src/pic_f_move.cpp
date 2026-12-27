@@ -58,12 +58,25 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         }
         else
         {
+        auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
+        {
+            velocity(p,a,x,y,z,up,vp,wp);
+
+            if(porous)
+            {
+            const double por = pore(p,a,x,y,z);
+            up /= por;
+            vp /= por;
+            wp /= por;
+            }
+        };
+
         // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
         const bool xonly = beyond_waves(x0);
 
-        velocity(p,a,x0,y0,z0,u1,v1,w1);
-        velocity(p,a,x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
-        velocity(p,a,x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
+        speed(x0,y0,z0,u1,v1,w1);
+        speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
+        speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
 
         q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
         q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
@@ -170,7 +183,17 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
         wp = q.w;
         }
         else
+        {
         velocity(p,a,x0,y0,z0,up,vp,wp);
+
+            if(porous)
+            {
+            const double por = pore(p,a,x0,y0,z0);
+            up /= por;
+            vp /= por;
+            wp /= por;
+            }
+        }
 
         // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
         if(beyond_waves(x0))
@@ -260,6 +283,28 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     return true;
 }
 
+// Porous layers (VRANS, B 200 1 with B 270 ff.): the velocities of the grid are filter velocities, the volume flux
+// per area of layer and water, and those of the particles too, so that they are continuous across the surface of the
+// layer. In the layer the water has the share n of the volume and moves at u/n. A particle keeps its volume of
+// water: it is faster in the layer, the particles there are 1/n farther apart, and the water of the seeding around
+// a cell (pic_f::support, volume_support), to which that of the particles is compared, is n times that outside.
+double pic_f::pore(lexer *p, fdm *a, double xp, double yp, double zp) const
+{
+    if(!porous)
+    return 1.0;
+
+    return std::max(0.05,std::min(1.0,ipol(p,a->porosity,4,xp,yp,zp)));
+}
+
+// the factor of the pressure gradient at face c of cell i, j, k (poisson_pcorr)
+double pic_f::facedarcy(lexer *p, fdm *a, int c, int i, int j, int k) const
+{
+    if(!porous)
+    return 1.0;
+
+    return c==0 ? CPOR1*PORVAL1 : (c==1 ? CPOR2*PORVAL2 : CPOR3*PORVAL3);
+}
+
 // is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
 // (at the start of every step, the bed may move)
 void pic_f::solids(lexer *p, fdm *a)
@@ -269,6 +314,7 @@ void pic_f::solids(lexer *p, fdm *a)
 
     insolid = p->solidread>0 && below(a->solid.V);
     intopo = below(a->topo.V);
+    porous = p->B200==1 && std::any_of(a->porosity.V,a->porosity.V+size,[](double v) { return v<1.0; });
 }
 
 // a solid at the position: a blocked cell (flag4 < 0: topography, solid, object of the grid;
