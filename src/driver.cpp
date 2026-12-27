@@ -109,6 +109,21 @@ driver::driver(int& argc, char **argv)
 
     if(p->A10==7)
     cout<<endl<<"REEF3D::SEASTATE" <<endl<<endl;
+
+    // F 64: the level at the outflow goes to F 62 within a time (outflow_level.h); before a number of iterations
+    if(p->F64>0.0 && p->F62>-1.0e19 && (p->A10==2 || p->A10==5 || p->A10==6))
+    {
+        if(p->F60>-1.0e19)
+        cout<<"F 64: the water level at the outflow from "<<p->F60<<" m (F 60) to "<<p->F62<<" m (F 62) in the first "<<p->F64<<" s"<<endl;
+
+        if(p->F60>-1.0e19 && p->F64>p->N41-p->I50)
+        cout<<"!!! F 64 "<<p->F64<<" s is longer than the run (N 41 "<<p->N41<<" s): F 64 is a time in seconds, no longer a number of iterations !!!"<<endl;
+
+        if(p->F60<=-1.0e19)
+        cout<<"!!! F 64 needs the level at the start, F 60: without it the level at the outflow is "<<p->F62<<" m (F 62) at once !!!"<<endl;
+
+        cout<<endl;
+    }
     }
 
     // periodic sides (DIVEMesh C 21, C 22) of the models on the free surface: the fields of a water column cross them only

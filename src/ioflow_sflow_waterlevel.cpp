@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"ioflow_f.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -33,24 +34,11 @@ void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
     // -------------------------------------
     // set fsf 
     double wsfout=p->phimean;
-    double f=1.0;
     
     // F 62 given (unset -1.0e20): also a level at or below the datum z = 0
     if(p->F62>-1.0e20)
     {
-        if(p->F64==0)
-        wsfout=p->F62;
-        
-        if(p->F64>0)
-        {
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-        
-        if(p->count>=p->F64)
-        f = 1.0;
-        
-        wsfout = f*p->F62 + (1.0-f)*p->F60;
-        }
+        wsfout=outflow_level(p,p->F62);
     }
         
         if(p->F50==2 || p->F50==3)

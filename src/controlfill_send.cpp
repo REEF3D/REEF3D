@@ -1793,8 +1793,8 @@ void control::ctrlsend()
     dd++;
     dctrl[dd] = F63;
     dd++;
-    ictrl[ii] = F64;
-    ii++;
+    dctrl[dd] = F64;
+    dd++;
     ictrl[ii] = F65;
     ii++;
     ictrl[ii] = F68;

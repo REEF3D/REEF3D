@@ -1096,7 +1096,7 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     pflow->phi_relax(p,pgc,fout);
 
     pgc->start4(p,fout,gcval_phi);
-
+    pflow->fsfoutflow(p,fout);      // B 77 2: the ghost cells at the outflow at the level there
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);

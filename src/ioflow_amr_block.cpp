@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"ioflow_amr_block.h"
 #include"geo_mesh.h"
 #include"wave_interface.h"
@@ -132,19 +133,10 @@ void ioflow_amr_block::series_update(lexer *p)
     wsf = p->F62 = series_value(sw_t,sw_v,p->simtime);
 }
 
-// water level at the +i face: F 64 ramps it from F 60 over the first steps (as ioflow_f with F 62)
+// water level at the +i face: over the first F 64 seconds from F 60 (as ioflow_f with F 62)
 double ioflow_amr_block::level(lexer *p) const
 {
-    if(p->F64>0)
-    {
-        double f=1.0;
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-
-        return f*wsf + (1.0-f)*p->F60;
-    }
-
-    return wsf;
+    return outflow_level(p,wsf);
 }
 
 // ------------------------------------------------------------------------------------------- SFLOW

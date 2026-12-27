@@ -41,7 +41,7 @@ Architect: Hans Bihs
 //     value; the level set alone holds the level (a hydrostatic value from the ramped level drove
 //     air jets and blew up the drawdown start of the ogee weir case)
 //
-// p->fsfout: F 60 / F 62 (ini_phi), during the run the ramped F 62 (ioflow_f::fsfinflow).
+// p->fsfout: F 60 / F 62 (ini_phi), during the run F 62 with the ramp F 64 (ioflow::fsfoutflow).
 // In the Poisson row of an outflow face (poisson_pcorr) the Dirichlet value of the correction is
 // outflow_pressure() - cell pressure: the boundary face velocity is not part of the momentum step,
 // so the ghost pressure alone has no effect.

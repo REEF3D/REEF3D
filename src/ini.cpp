@@ -840,7 +840,7 @@ void control::ini_default()
 	F61=-1.0e20;  // double inflow  ini
 	F62=-1.0e20;  // double outflow  ini
 	F63=-1.0e20;  // double xstart phi interpolate with outflow h
-	F64=0;			// int iterations for relaxing outflow waterlevel
+	F64=0.0;		// double [s]: the water level at the outflow goes from F 60 (the level at the start) to F 62 over the first F 64 seconds of the run, along a cosine (outflow_level.h; CFD, NHFLOW, SFLOW, the blocks with G 54). 0 (default): F 62 from the start. Before CFD AMR speed/0211 a number of iterations: the same value took longer on a coarse grid than on a fine one
     F65=0;            // int SFLOW river free-surface ini along i: 1 linear F 61 to F 62, 2 steady 1D flow of W 10 from F 62
     F68=0;            // int seaward free surface level 
 	F70=0;             // int number of phi 1 ini boxes

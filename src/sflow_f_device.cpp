@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"sflow_f.h"
 #include"sflow_device.h"
 #include"seastate_sflow.h"
@@ -176,6 +177,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdev->push(p,b);
     device_pulled = p->count;
+    device_step_t = p->simtime;
 
     // a multi-block grid (G 50 1): the blocks 1.. on devices of their own (sflow_f_device_mb.cpp)
     if(p->geo_mb>0)
@@ -285,7 +287,7 @@ void sflow_f::device_gauges(lexer *p, fdm2D *b, ghostcell *pgc)
     const int gcval_eta = 50 + p->F50;
 
     pgc->gcsl_start4Vint(p,p->wet,50);
-    pflow->waterlevel2D(p,b,pgc,b->eta);
+    device_waterlevel(p,b,pgc);
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     }
 }
@@ -429,7 +431,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         for(int n=0; n<p->gcslout_count; ++n)
         ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
 
-    pflow->waterlevel2D(p,b,pgc,b->eta);
+    device_waterlevel(p,b,pgc);
 
         for(int n=0; n<p->gcslout_count; ++n)
         b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
@@ -465,16 +467,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,device_step_t);
 
         for(int n=0; n<p->gcslout_count; ++n)
         {
@@ -550,9 +543,23 @@ void sflow_f::device_waves(lexer *p, fdm2D *b, ghostcell *pgc)
     device_mb_waves_set(p,pgc);
 }
 
+// the level of the ghost cells of the open edges in the fields after a step: with F 64 that of the step, as the CPU has it
+// (the simulation time is already at the end of the step)
+void sflow_f::device_waterlevel(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const double t = p->simtime;
+
+    if(p->F64>0.0)
+    p->simtime = device_step_t;
+
+    pflow->waterlevel2D(p,b,pgc,b->eta);
+    p->simtime = t;
+}
+
 void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
 {
     ++p->count;
+    device_step_t = p->simtime;
     starttime=pgc->timer();
 
     screen_step(p);
@@ -624,16 +631,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,p->simtime);
 
         pdev->set_outlevel(wsfout - p->wd);
     }
@@ -676,16 +674,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,p->simtime);
 
         pdev->set_outlevel(wsfout - p->wd);
     }

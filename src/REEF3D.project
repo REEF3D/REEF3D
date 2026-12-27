@@ -354,6 +354,7 @@
           <File Name="face_density.h"/>
           <File Name="fdm.h"/>
           <File Name="cell_index.h"/>
+          <File Name="outflow_level.h"/>
           <File Name="heaviside.h"/>
           <VirtualDirectory Name="Surftens">
             <File Name="surftens.h"/>

@@ -549,7 +549,7 @@ void sflow_f::ini_fsf(lexer *p, fdm2D* b, ghostcell* pgc)
     
     
     
-    if(p->F62>-1.0e20 && p->F64==0)
+    if(p->F62>-1.0e20 && p->F64<=0.0)
     {
         GCSL1LOOP
         {

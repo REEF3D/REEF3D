@@ -1788,8 +1788,8 @@ void control::ctrlrecv()
     dd++;
     F63 = dctrl[dd];
     dd++;
-    F64 = ictrl[ii];
-    ii++;
+    F64 = dctrl[dd];
+    dd++;
     F65 = ictrl[ii];
     ii++;
     F68 = ictrl[ii];

@@ -147,6 +147,8 @@ private:
     bool device_mb_gauges_full() const;
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
+    double device_step_t = 0.0; // the time at the start of that step (F 64: the level at the outflow in it)
+    void device_waterlevel(lexer*, fdm2D*, ghostcell*);
     std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini
 
     void log_ini(lexer*);
