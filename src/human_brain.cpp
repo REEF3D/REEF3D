@@ -242,7 +242,8 @@ void human_brain::route()
         }
     }
 
-    const double deep = 0.72*b->H;
+    // (who swims already goes on to where it stands up)
+    const double deep = (m->swim ? 0.54 : 0.72)*b->H;
     static const int di[8] = {1,-1,0,0,1,1,-1,-1}, dj[8] = {0,0,1,-1,1,-1,1,-1};
 
     while(!Q.empty())
@@ -287,8 +288,11 @@ void human_brain::route()
             }
             else
             {
-                const double v = std::max(0.05,0.55+along);
-                w = 3.0/v;
+                // swimming: what is left along the way once the drift across it is made up for.  Against a current as fast
+                // as the swimmer there is no way, with it and slantwise to the bank there is
+                const double vs = 0.55, across = std::fabs(u.dot(vec2(-e(1),e(0))));
+                const double v = across<vs ? along+std::sqrt(vs*vs-across*across) : 0.5*along*vs/across;
+                w = 3.0/std::max(0.05,v);
             }
             if(near_[a] || near_[c]) w *= 2.5;
             if(sk==1) w += 6.0;

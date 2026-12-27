@@ -492,7 +492,9 @@ void human_coupling::advance(lexer *p, ghostcell *pgc)
             const double dist = (k.com-b.com).head<2>().norm();
             if(dist>q.brain.sight+k.radius()) continue;
             const Eigen::Vector2d e = k.R.col(0).head<2>().normalized();
-            q.brain.cars.push_back({k.com.head<2>()-k.cg(0)*e,e(0),e(1),0.5*k.L,0.5*k.B,k.v.head<2>()});
+            // (who swims drifts along with the water, as the car does)
+            const Eigen::Vector2d vc = q.motor.swim ? Eigen::Vector2d(k.v.head<2>()-q.brain.current()) : Eigen::Vector2d(k.v.head<2>());
+            q.brain.cars.push_back({k.com.head<2>()-k.cg(0)*e,e(0),e(1),0.5*k.L,0.5*k.B,vc});
             if(dist<k.radius()+1.5) nearby.push_back(int(c));
         }
         std::vector<double> pressed(nearby.empty() ? 0 : C.size(),0.0);

@@ -1398,7 +1398,9 @@ void human_motor::stroke(double h)
     const mat &R = b->seg[HB::THORAX].R;
     const vec ax = R.col(2)*(1.0-std::fabs(R(2,2))) + R.col(0)*std::max(0.0,R(2,2));
     const double hd = std::atan2(ax(1),ax(0));
-    const double er = wrap(hwant-hd);
+    // (all the way round: always over the left, not to and fro)
+    auto turn = [](double e) {return e<-2.4 ? -e : e;};
+    const double er = turn(wrap(hwant-hd));
     const bool go = vwant.norm()>0.05;
     // turning to the left: the right arm sweeps more
     const double tu = clamp(K.turn*er - 0.3*b->om(2),-0.7,0.7)*(go ? 1.0 : 0.0);
@@ -1418,21 +1420,36 @@ void human_motor::stroke(double h)
     // on the back: the arms turn the body over about its long axis
     const double bk = b->seg[HB::PELVIS].R(2,0);
     const mat &Pp = b->seg[HB::PELVIS].R;
-    if(Pp(2,2)>0.6 && go)
+    // where the feet reach the ground: they push off, the knees drawn up
+    const double low = go ? smooth((0.80-waterdepth()/b->H)/0.08) : 0.0;
+    if(go && (Pp(2,2)>0.6 || (bk>0.1 && Pp(2,2)>0.3)))
     {
-        // upright: forward onto the water, towards the way
-        const double s = b->M/75.0*b->H/1.75, ho = std::atan2(Pp(1,0),Pp(0,0)), la = smooth((0.9-std::fabs(wrap(hwant-ho)))/0.5);
+        // upright, also leant back: forward onto the water, towards the way
+        const double s = b->M/75.0*b->H/1.75*(1.0+1.2*low), ho = std::atan2(Pp(1,0),Pp(0,0)), la = smooth((0.9-std::fabs(wrap(hwant-ho)))/0.5);
         const vec zt = vec(1.2*la*std::cos(ho),1.2*la*std::sin(ho),1.0-0.8*la).normalized(), w = b->seg[HB::PELVIS].w;
         vec T = 220.0*s*Pp.col(2).cross(zt) - 45.0*s*vec(w(0),w(1),0.0);
-        T(2) = clamp(20.0*s*wrap(hwant-ho) - 12.0*s*w(2),-10.0*s,10.0*s);
+        T(2) = clamp(20.0*s*turn(wrap(hwant-ho)) - 12.0*s*w(2),-10.0*s,10.0*s);
         if(T.norm()>Us*s) T *= Us*s/T.norm();
-        b->Tsup = smooth((Pp(2,2)-0.6)/0.2)*T;
+        const double up = smooth((Pp(2,2)-(bk>0.1 ? 0.3 : 0.6))/0.2);
+        b->Tsup = up*T;
+        for(int l : {0,HB::HIP_L_P-HB::HIP_R_P})
+        if(low*up>0.3)
+        {
+            pose(HB::HIP_R_P+l,0.7,150.0*b->M/75.0,h,12.0);
+            pose(HB::KNEE_R+l,1.7,120.0*b->M/75.0,h,12.0);
+        }
     }
     else if(bk>0.1)
     {
         const double s = b->M/75.0*b->H/1.75, sd = ro>=0.0 ? 1.0 : -1.0;
         const vec al = b->seg[HB::PELVIS].R.col(2);
         b->Tsup = (sd*0.6*Us*s*smooth((bk-0.1)/0.3) - 8.0*s*b->seg[HB::PELVIS].w.dot(al))*al;
+    }
+    else if(low>0.0)
+    {
+        // lying over the ground: a hand and a foot turn the body
+        const double s = low*b->M/75.0*b->H/1.75;
+        b->Tsup = vec(0.0,0.0,clamp(25.0*s*er - 10.0*s*b->om(2),-25.0*s,25.0*s));
     }
     if(!swim && waterdepth()>0.42*b->H) set_mode(FLOAT);
     else if(!swim && b->com(2)-zg(b->com(0),b->com(1))<0.75*b->leg) set_mode(DOWN);
