@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_device.h"
 #include"sflow_curv.h"
 #include"sflow_momentum_SI.h"
+#include"sflow_timestep_SI.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -171,7 +172,8 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     //  sflow_timestep_SI: factor of the advective limit (in fast flow the limit of the stage state), gravity wave
     //  Courant number or the cap in seconds
     P.ff=(p->A235>0.0) ? 2.0*p->N47/p->A235 : ((srk==1) ? 2.5 : 1.0);
-    P.ffm=2.0*p->N47/((p->A210==2) ? 0.5 : 0.8);
+    const double lim=sflow_timestep_SI::fast_limit(p);
+    P.ffm=lim>0.0 ? 2.0*p->N47/lim : 0.0;
     wavecr=(p->A228<0.0) ? -p->A228 : 10.0;
     dtcap=(p->A228>0.0) ? p->A228 : 0.0;
 

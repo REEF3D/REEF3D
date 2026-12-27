@@ -3693,10 +3693,10 @@ SFL_INL void sis_reduce(const sfl_par P, int bj, int i,
         const int q = sfl_q(i,j,P.nj);
         const sfr u = sfl_abs(U[q]), v = sfl_abs(V[q]);
         const sfr h = sfl_wl(eta[q],el[q],dep[q]);
-        //  factor of the advective limit (sflow_timestep_SI::flowfac_cell): in fast flow the limit of the stage state
+        //  factor of the advective limit (sflow_timestep_SI::flowfac_cell): in fast flow its own limit (ffm; 0: none)
         const sfr fr = sfl_sqrt(u*u + v*v)/sfl_sqrt(P.g*sfl_max(h,1.0e-30f));
         const sfr wf = fr<=0.5f ? 0.0f : (fr>=1.0f ? 1.0f : (fr - 0.5f)/0.5f);
-        const sfr fc = (P.fast!=0 && h>sfl_max(10.0f*P.a244,P.a232)) ? P.ff + wf*(sfl_max(P.ff,P.ffm) - P.ff) : P.ff;
+        const sfr fc = h>sfl_max(10.0f*P.a244,P.a232) ? P.ff + wf*(sfl_max(P.ff,P.ffm) - P.ff) : P.ff;
         sfr s = (u*rdx[i+3] + v*rdy[j+3])*fc;
         sfr dxi = sfl_max(rdx[i+3],rdy[j+3]);
 

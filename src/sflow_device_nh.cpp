@@ -78,6 +78,7 @@ void sflow_device::nh_ini(lexer *p)
 
     //  the stage state of fast flow (A 236) belongs to the hydrostatic step (sflow_momentum_SI::fast_on)
     P.fast=0;
+    P.ffm=0.0;
     wavecr=(p->A228<0.0) ? -p->A228 : 20.0;
 
     //  the tolerance of nh_solve (in double too: a tighter solve than the CPU's moves a wetting front by more than
