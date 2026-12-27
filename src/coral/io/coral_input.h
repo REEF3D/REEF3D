@@ -390,7 +390,7 @@ Architect: Hans Bihs
 //        fitted per strip; else shares of B1, B2 by length over 'span <x0> <x1>') and, with 'mode ... modal <name>'
 //        (as fk), their own roll velocity p + sum dq_j/dt theta_xj(x_s): the torsion of a flexible hull is damped as
 //        its roll, the modes get Q_j = sum M_s theta_xj; channels <name>_M, _P, _Q<j>)
-//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced] [heel <deg>]] [no_stretching] [no_hydrostatics]
+//   fk <name> body <b> mesh <file> [scale <s>] [at <x y z>] [speed <U>] [linear_fk [displaced] [vertical] [heel <deg>]] [no_stretching] [no_hydrostatics]
 //        [no_waves] [depth <d>] [rho <rho>] [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending <n> <x0> <x1>
 //        [axis <z>]] ... [modal <name>]
 //        (body-nonlinear Froude-Krylov and hydrostatic loads: the waves' and the hydrostatic pressure integrated over
@@ -399,6 +399,8 @@ Architect: Hans Bihs
 //        x + U t (a database at speed); linear_fk: minus the linear Froude-Krylov force on the mean wetted surface,
 //        beside 'hydro ... no_hydrostatics no_buoyancy' with its full excitation (the diffraction remains);
 //        displaced: that linear force where the body is now, for 'hydro ... displaced_excitation': a boat that sails;
+//        vertical: the nonlinear part only in heave, roll and pitch: its horizontal mean is one part of the wave drift and far too
+//        large alone; the mean drag then from hull_strips or the drift of the database;
 //        heel: the mean wetted surface heeled by this roll angle, for a database of the heeled hull (hydro ... panel ... heel);
 //        Wheeler's stretching unless no_stretching; mode ... modal <name>: the hull flexible, the modes of the database
 //        (coral_panel_modes.h) with the coordinates of the modal structure: the surface deformed, the pressure's
@@ -415,6 +417,15 @@ Architect: Hans Bihs
 //        flared bow); stations (40) along the hull of the mesh (as fk), levels (40) per section;
 //        with modes also on the modal coordinates (whipping); channels <name>_Fz, _My (about the cog), _fmax [N/m], _n
 //        (sections pushed up), _Q<j>)
+//   hull_strips <name> body <b> mesh <file> hydro <hydro> [tau <s>] [stations <n>] [scale <s>] [at <x y z>] [no_drag] [no_speed]
+//        (what strip theory adds to a zero-speed database for a hull that travels in waves, coral_hull_strips.h; with
+//        'fk ... linear_fk ... vertical' and 'hydro ... displaced_excitation', waves from ahead to abeam; the hydro line first.
+//        The mean drag of the waves from the energy that she radiates (Gerritsma and Beukelman): k/w_e int b V^2 dx in the
+//        direction of the waves, V the velocity of the sections against the water, b the heave damping of the database shared
+//        out by the square of their breadth (no_drag: without; not beside slow_drift). The terms of forward speed in sway, heave,
+//        roll, pitch and yaw (no_speed: without; not with a database at speed). mesh as fk; tau: the running means (5 s), the
+//        loads come in between tau and 2 tau; channels <name>_X, _Y (drag ahead, to port), _N, _we (the encounter frequency),
+//        _Fy _Fz _Mx _My _Mz (speed terms: to port, up, about her length, the axis to port, up))
 //   modal <name> (file <mode_shapes.dat> modes <q1> [<q2> ...] | beam <mass> <EI> <length> modes <n> |
 //        mass <m1> [...] frequency <f1 Hz> [...]) [zeta <z> | <z1> <z2> ...] [sensor <s> <factor per mode>]
 //        [moment <s> <x> <EI>]

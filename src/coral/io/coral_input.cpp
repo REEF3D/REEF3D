@@ -69,6 +69,7 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_roll_damping.h"
 #include"coral/hydro/coral_fk_load.h"
 #include"coral/hydro/coral_hull_slam.h"
+#include"coral/hydro/coral_hull_strips.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
 #include"coral/hydro/coral_skirt_loss.h"
 #include"coral/hydro/coral_member_fluid_load.h"
@@ -197,7 +198,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam",
+        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "modal_damping"};
     for(const auto &l : lines)
     {
@@ -3117,10 +3118,11 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             m.add_load(std::move(rd));
         }
-        else if(k=="fk" || k=="hull_slam")
+        else if(k=="fk" || k=="hull_slam" || k=="hull_strips")
         {
             // body-nonlinear Froude-Krylov and hydrostatic loads on the instantaneous wetted surface (coral_fk_load.h);
-            // slamming of the hull's sections by the momentum theory (coral_hull_slam.h)
+            // slamming of the hull's sections by the momentum theory (coral_hull_slam.h); what strip theory adds to a zero-speed
+            // database: mean drag of the waves, speed terms (coral_hull_strips.h)
             const int b = body_of(it, it.word("body"));
             if(b < 0) it.fail("the ground has no " + k + " load");
             const std::string file = it.word("mesh");
@@ -3151,6 +3153,41 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(tri.empty()) it.fail(k + ": no triangles in the mesh");
             for(auto &a : tri)
                 for(Vec3 &v : a) v = sc*v + at;
+            if(k=="hull_strips")
+            {
+                only_known(it, {"body", "mesh", "hydro"}, {"scale", "at", "tau", "stations", "no_drag", "no_speed"});
+                const std::string hn = it.word("hydro");
+                if(!hydros.count(hn)) it.fail("unknown hydro '" + hn + "' (the hydro line must come first)");
+                if(!waves) it.fail("hull_strips: no waves");
+                const hydro_load *hl = hydros[hn];
+                const bool drag = !it.has("no_drag"), sp = !it.has("no_speed");
+                if(drag && hl->settings().drift != 0) it.fail("hull_strips: hydro " + hn + " has the drift of its database already (slow_drift): no_drag");
+                if(hl->database().nbody() != 1) it.fail("hull_strips: a database of one body");
+                if(sp && hl->database().speed > 0.0) it.fail("hull_strips: the database of hydro " + hn + " has the speed already: no_speed");
+                std::vector<strip_section> sec;
+                try
+                {
+                    for(const slam_section &q : hull_slam::sections(tri, (int)it.get("stations", 40), 40))
+                    {
+                        double c, d, S = 0.0;
+                        q.breadth(-q.zk, c, d);
+                        if(!(c > 0.0)) continue;                 // above the still water
+                        for(size_t i=1; i<q.z.size() && q.z[i-1]<-q.zk; ++i)
+                        {
+                            const double f = std::min(1.0, (-q.zk - q.z[i-1])/(q.z[i] - q.z[i-1]));
+                            S += f*(q.z[i] - q.z[i-1])*(2.0*q.c[i-1] + f*(q.c[i] - q.c[i-1]));
+                        }
+                        const double dm = S/(2.0*c);             // the mean draught
+                        sec.push_back({Vec3(q.x, q.y, -dm), q.dx*c*c, -q.zk - dm});
+                    }
+                    const std::shared_ptr<const hydro_db> db = std::make_shared<hydro_db>(hl->database());
+                    m.add_load(std::make_unique<hull_strips>(m, b, sec, [db](double w) -> Vec6 {return db->added_mass(w).col(2);},
+                                                             [db](double w) -> Vec6 {return db->damping(w).col(2);}, waves, drag, sp,
+                                                             it.get("tau", 5.0), it.word(1)));
+                }
+                catch(const std::exception &e) {it.fail(e.what());}
+                continue;
+            }
             // the hull flexible (line_modes)
             std::vector<flex_mode> fms;
             const int mc0 = line_modes(it, k, fms);
@@ -3192,6 +3229,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             fs.linear_fk = it.has("linear_fk");
             fs.displaced = it.has("displaced");
             if(fs.displaced && !fs.linear_fk) it.fail("fk displaced: goes with linear_fk");
+            fs.vertical = it.has("vertical");
+            if(fs.vertical && !fs.linear_fk) it.fail("fk vertical: goes with linear_fk");
             if(fs.linear_fk && !kin) it.fail("fk linear_fk: no waves");
             auto fk = std::make_unique<fk_load>(m, b, tri, kin, fs, it.word(1));
             if(it.has("heel"))

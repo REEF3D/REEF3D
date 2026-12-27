@@ -168,6 +168,7 @@ VecX fk_load::all(const model &m, double t, double *wet) const
     if(nm_ > 0) F.tail(nm_) -= Q0_;
     if(nm_ > 0 && Kg_.rows() == nm_) F.tail(nm_) -= Kg_*q;
     if(s_.linear_fk) F -= integrate(mean_, nullptr, xm_, xm_, t, true, nullptr, nullptr, shift(m));
+    if(s_.vertical) F(0) = F(1) = F(5) = 0.0;
     return F;
 }
 
