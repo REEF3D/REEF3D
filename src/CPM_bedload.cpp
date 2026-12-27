@@ -57,8 +57,9 @@ grading, slopes and exchange with the suspension follow from the parcels):
                     high column descends to the next one and is picked up sooner, a grain in a low
                     column has to climb and is picked up later
 
-  grain velocity (Fernandez Luque & van Beek 1976):
-      u_b = Q 59 sqrt(R g d) (sqrt|theta| - 0.7 sqrt(theta_c,d)),  along theta
+  grain velocity (Lajeunesse, Malverti & Charru 2010: the mean velocity of the moving grains grows linearly with
+  sqrt(theta) - sqrt(theta_c) and vanishes at the threshold):
+      u_b = Q 59 sqrt(R g d) (sqrt|theta| - sqrt(theta_c,d)),  along theta
 
   moving volume per bed area at equilibrium (Bagnold 1956: the moving grains carry the excess
   shear stress with the dynamic friction mu_d = mu_s):
@@ -68,9 +69,14 @@ grading, slopes and exchange with the suspension follow from the parcels):
   a hop of length L (exponential distribution, mean Q 62 d) with u_b and is deposited on the
   bed; a grain in a column below the threshold is deposited at once. Pickup rate per bed area
       E = V_m* u_b/L     ->  equilibrium V_m = V_m*,  q = V_m* u_b,
-  out of equilibrium the transport adapts over the hop length L. With Q 59 = 6.5, mu_s = 0.63
-  the equilibrium rate follows Meyer-Peter & Mueller within 8 % for 0.06 < theta < 0.5
-  (Wong & Parker 2006: Q 59 = 3.2).
+  out of equilibrium the transport adapts over the hop length L. With Q 59 = 8.3, mu_s = 0.63
+  the equilibrium rate follows Meyer-Peter & Mueller (theta_c 0.047) within -13 to +20 % for
+  0.15 < theta < 0.5 and falls below it towards the threshold (-30 % at 2.1 theta_c, -48 % at
+  1.5 theta_c). The earlier grain velocity of Fernandez Luque & van Beek (1976),
+  Q 59 (sqrt|theta| - 0.7 sqrt(theta_c)) with Q 59 = 6.5, followed Meyer-Peter & Mueller within 8 %
+  for 0.06 < theta < 0.5 but did not vanish at the threshold: at 1.1 theta_c the layer carried 12
+  times the van Rijn rate (0.85 mm sand), and with the probabilistic pickup the TUM submerged weir
+  scoured 1.6 times too deep at 3 h.
 
   The exposed grains of a column (exposure_update) share the pickup of the column by their
   share of the bed area, expo V_parcel/(theta_0 d). A parcel holds many grains, a column holds
@@ -368,7 +374,7 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
 
     te = tm - tc;
 
-    double sp = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tm) - 0.7*sqrt(tc));
+    double sp = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tm) - sqrt(tc));
 
     ub = tm>1.0e-12 ? sp*tx/tm : 0.0;
     vb = tm>1.0e-12 ? sp*ty/tm : 0.0;
@@ -377,9 +383,9 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
     // (Grass 1970), as the probabilistic bed load of S 16 10 and 11 (bedload_stochastic): the pickup rate takes the
     // mean of V_m* u_b = (theta'-theta_c) d/mu_s u_b(theta') over the distribution (quadrature over 33 points in -4..4
     // standard deviations, the slope term unchanged), the grains hop with the mean speed of the moving grains.
-    // TUM submerged weir, k at 3.5 d50: with the sharp threshold 4.4 mm at 1 h against 7 mm measured, with this
-    // pickup 9.3 mm at 1 h and 16.5 mm at 2.9 h against 10 mm at 3 h. The grain velocity of the layer does not
-    // vanish at the threshold, so near it the layer carries 3-12 times the van Rijn rate that S 16 10 uses
+    // TUM submerged weir, k at 3.5 d50: with the sharp threshold 4.4 mm at 1 h against 7 mm measured; with this
+    // pickup and the grain velocity that vanishes at the threshold 5.5, 7.8 and 11.7 mm at 0.5, 1 and 2.9 h against
+    // 4, 7 and 10 mm measured (with the earlier grain velocity 6.5, 9.3 and 16.5 mm)
     if(p->Q68==1 || p->Q68==2)
     {
         // quadrature nodes and weights (initialised once, thread-safe)
@@ -419,7 +425,7 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
             const double tqx = fac*txf + sx, tqy = fac*tyf + sy;
             const double tqm = sqrt(tqx*tqx + tqy*tqy);
             const double teq = tqm - tc;
-            const double spq = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tqm) - 0.7*sqrt(tc));
+            const double spq = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tqm) - sqrt(tc));
 
             if(teq<=0.0 || spq<=0.0)
             continue;
