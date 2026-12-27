@@ -198,7 +198,7 @@ void hydro_sflow_sewer::read_inlets(lexer *p, ghostcell *pgc)
                 double best = 1.0e300;
 
                 for(size_t k=0;k<net.nodes.size();++k)
-                if(net.nodes[k].type==hydro_sewer::JUNCTION)
+                if(net.nodes[k].type==hydro_sewer::JUNCTION && net.nodes[k].placed)
                 {
                     const double d = pow(net.nodes[k].x-q.x,2.0) + pow(net.nodes[k].y-q.y,2.0);
 
@@ -392,7 +392,7 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pai
 
     // outfalls in the grid: the pipe ends in the cell
     for(int k=0;k<nn;++k)
-    if(net.nodes[k].type==hydro_sewer::OUTFALL)
+    if(net.nodes[k].type==hydro_sewer::OUTFALL && net.nodes[k].placed)
     {
         // a river or a strait (an open section): the cells within its width of the mouth, one cell of a coarse grid next
         // to shallows cannot take it without piling it up
@@ -425,7 +425,7 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pai
 
     // manholes
     for(int k=0;k<nn;++k)
-    if(net.nodes[k].type==hydro_sewer::JUNCTION)
+    if(net.nodes[k].type==hydro_sewer::JUNCTION && net.nodes[k].placed)
     {
         const cover &c = covers[k];
         const int s = surface_node(p,pgc,net.nodes[k].x,net.nodes[k].y,0.5*c.D);
@@ -481,6 +481,26 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pai
     }
     Vin.assign(gully.size(),0.0);
     nopen = nman + nin;
+
+    // the sewers of a whole town: pipes with no end in the grid in longer segments
+    double heads = 0.0;
+
+    for(const hydro_sewer::link &lk : net.links)
+    if(lk.type==hydro_sewer::PIPE)
+    heads += ceil(lk.L/net.dx);
+
+    if(heads>20000.0)
+    {
+        vector<char> near(net.nodes.size(),0);
+
+        for(const hydro_sewer::link &lk : net.links)
+        if(lk.type==hydro_sewer::OPENING)
+        near[lk.b] = 1;
+
+        for(hydro_sewer::link &lk : net.links)
+        if(lk.type==hydro_sewer::PIPE)
+        lk.distant = !near[lk.a] && !near[lk.b] && net.nodes[lk.a].type!=hydro_sewer::SURFACE && net.nodes[lk.b].type!=hydro_sewer::SURFACE;
+    }
 
     const int iok = net.ini(err) ? 1 : 0;
 

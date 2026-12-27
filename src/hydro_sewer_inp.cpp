@@ -808,9 +808,13 @@ bool hydro_sewer::read_inp(const std::string &file, std::string &error, std::vec
         return fail("[DWF]",w,"no such pattern or two of one type");
     }
 
+    for(node &nd : nodes)
+    nd.placed = false;
+
     for(const row &w : sec["[COORDINATES]"])
     if(nm.count(upper(w[0])))
     {
+        nodes[nm[upper(w[0])]].placed = true;
         nodes[nm[upper(w[0])]].x = val(w,1,0.0);       // world coordinates, no unit
         nodes[nm[upper(w[0])]].y = val(w,2,0.0);
 
