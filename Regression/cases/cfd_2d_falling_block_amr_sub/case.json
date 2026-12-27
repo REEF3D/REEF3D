@@ -1,7 +1,7 @@
 {
  "np": 1,
  "steps": 70,
- "description": "As cfd_2d_falling_block_amr with subcycling (G 7 1): 100 steps to 0.33 s and 4.0 m/s, before 180 and 6.4 m/s.",
+ "description": "As cfd_2d_falling_block_amr with subcycling (G 7 1): 100 steps to 0.33 s and 4.5 m/s, before 180 and 6.4 m/s.",
  "tags": [
   "2d",
   "levelset",
