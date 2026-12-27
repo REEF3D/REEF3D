@@ -270,6 +270,11 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     keepold = (phiold || pgold);
     phiold_valid = 0.0;
     ckid_phiold = keepold ? ckpt_registry::add_raw(p,&phiold_valid,1) : 0;
+    if(p->F69>0 && p->X10>0 && p->G1==0)
+    {
+    lvc_b0 = new field4(p);
+    lvc_b1 = new field4(p);
+    }
     ckid_lvc = lvc_own(p) ? ckpt_registry::add_raw(p,&lvc_rest,1) : 0;
 
     if(imex)
@@ -338,6 +343,8 @@ momentum_rk::~momentum_rk()
     delete ls;
     delete frk1;
     delete frk2;
+    delete lvc_b0;
+    delete lvc_b1;
     }
     delete lsrk;
     delete ur;
@@ -1026,6 +1033,23 @@ void momentum_rk::lvc_start(lexer *p, fdm *a)
     for(int j=(y ? -1 : 0); j<(y ? p->knoy+1 : 1); ++j)
     for(int k=-1; k<p->knoz+1; ++k)
     lvc_h[cell_index(p,i,j,k)] = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+
+    // floating bodies: the hull of the last correction (the first step: that of the start)
+    if(lvc_b0!=nullptr && !lvc_b_set)
+    {
+        if(p->I45==0 || p->count_statestart==0)
+        lvc_body(p,a,*lvc_b0);
+        lvc_b_set = true;
+    }
+}
+
+// F 69: the share of the cells outside of the hull of the floating bodies
+void momentum_rk::lvc_body(lexer *p, fdm *a, field4 &b)
+{
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    b(i,j,k) = 1.0 - MAX(MIN(a->fbh4(i,j,k),1.0),0.0);
 }
 
 void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
@@ -1133,6 +1157,7 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     if(final && lvc_own(p) && !lvc_h.empty())
     levelset_volume_local(p,a,pgc,fout);
 
+
     // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
     if(final && picard)
     ppicard->correct_ls(p,a,pgc,fout);
@@ -1187,6 +1212,9 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
 {
     std::vector<lvc_grid> G(1,lvc_grid{this,p,a,&f});
 
+    if(lvc_b1!=nullptr)
+    lvc_body(p,a,*lvc_b1);
+
     if(lvc_grids(G,[pgc](double v) { return pgc->globalsum(v); },lvc_rest))
     {
         pgc->start4(p,f,gcval_phi);
@@ -1197,6 +1225,9 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
         lvc_volume(p,f,0.0,V,dV);
         lvc_rest -= pgc->globalsum(V);
     }
+
+    if(lvc_b1!=nullptr)
+    std::copy(lvc_b1->V,lvc_b1->V+size_t(p->imax)*p->jmax*p->kmax,lvc_b0->V);
 }
 
 // F 69 over the grids G (the grid of this rank, or the patches of a level of the mesh refinement with G 7 1,
@@ -1217,8 +1248,22 @@ bool momentum_rk::lvc_grids(std::vector<lvc_grid> &G, const std::function<double
     // the last correction left (rest)
     for(lvc_grid &g : G)
     g.m->lvc_volume(g.p,*g.f,0.0,V0,dV);
-    const double Vt0 = sum(V0) + dVl + rest;
+    const double Vnow = sum(V0);
+    const double Vt0 = Vnow + dVl + rest;
     rest = 0.0;
+
+    // floating bodies: a step without a correction keeps what is missing for the next one. The volume of the hull on the
+    // grid changes by a little in both directions as it moves; with the larger of these steps dropped one side was left.
+    // Only where no cell is left out (a closed tank): the balance is exact there
+    double nex = 0.0;
+    bool body = false;
+    for(lvc_grid &g : G)
+    {
+        body = body || g.m->lvc_b1!=nullptr;
+        for(char c : g.m->lvc_ex)
+        nex += c;
+    }
+    const bool keep = body && sum(nex)<0.5;
 
     double lam = 0.0;
     for(int it=0; it<3; ++it)
@@ -1230,15 +1275,21 @@ bool momentum_rk::lvc_grids(std::vector<lvc_grid> &G, const std::function<double
         Vl = sum(Vl);
         dV = sum(dV);
         if(dV<=1.0e-30)
+        {
+        rest = keep ? Vt0-Vnow : 0.0;
         return false;
+        }
         lam += (Vt0-Vl)/dV;
     }
 
     // a lambda beyond 0.5: the loss cannot be put back where the surface is curved (a flat surface, waves:
     // the defect is that of the upwind transport against the level set at the edge of the cells left out,
     // not a loss at a tip); no correction in this step
-    if(fabs(lam)>0.5)
+    if(!(fabs(lam)<=0.5))
+    {
+    rest = keep ? Vt0-Vnow : 0.0;
     return false;
+    }
 
     for(lvc_grid &g : G)
     for(int i=0; i<g.p->knox; ++i)
@@ -1287,7 +1338,8 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
         // whose level set is extended from the fluid in every step: the faces to them are closed below, and
         // with 4 cells around a wall left out its water was not kept (a box in a tank: -4 %)
         const int q = cell_index(p,i,j,k);
-        if(fluid(i,j,k) && !lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12)
+        // nor those in or at the hull of a floating body: the balance counts the water outside of it
+        if(fluid(i,j,k) && !lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12 && lvc_open(lvc_b1,q)>=1.0)
         ex[q] = 1;
     }
     for(int it=0; it<4; ++it)
@@ -1331,10 +1383,11 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
                    + (up(W(i,j,k),Hn(i,j,k),Hn(i,j,k+1),op(i,j,k+1)) - up(W(i,j,k-1),Hn(i,j,k-1),Hn(i,j,k),op(i,j,k-1)))/p->DZN[k+m];
         if(y)
         div += (up(V(i,j,k),Hn(i,j,k),Hn(i,j+1,k),op(i,j+1,k)) - up(V(i,j-1,k),Hn(i,j-1,k),Hn(i,j,k),op(i,j-1,k)))/p->DYN[j+m];
-        Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k) - p->dt*div);
-        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+        const int q = cell_index(p,i,j,k);
+        Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k)*lvc_open(lvc_b0,q) - p->dt*div);
+        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k))*lvc_open(lvc_b1,q);
         // the change by the relaxation zones, the boundary values and the solids
-        if(!lvc_r0.empty() && !lvc_r1.empty())
+        if(!lvc_r0.empty() && !lvc_r1.empty() && lvc_open(lvc_b1,q)>=1.0)
         Vr += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(lvc_r1[cell_index(p,i,j,k)] - lvc_r0[cell_index(p,i,j,k)]);
     }
 
@@ -1345,7 +1398,7 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
-        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)] || lvc_covered(cell_index(p,i,j,k)))
+        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)] || lvc_covered(cell_index(p,i,j,k)) || lvc_open(lvc_b1,cell_index(p,i,j,k))<1.0)
         continue;
         const double eps = interface_width(p,f,i,j,k);
         if(fabs(f(i,j,k))>=eps)
@@ -1384,7 +1437,7 @@ void momentum_rk::lvc_volume(lexer *p, field &f, double lam, double &Vl, double 
         const int q = cell_index(p,i,j,k);
         if(p->flag4[q]<=0 || p->flagsf4[q]<=0 || lvc_covered(q))
         continue;
-        const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m];
+        const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*lvc_open(lvc_b1,q);
         const double w = lvc_w[q];
         const double eps = interface_width(p,f,i,j,k);
         const double ph = f(i,j,k) + lam*w;

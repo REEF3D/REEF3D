@@ -440,6 +440,37 @@ void sixdof_obj_cfd::ckpt_coupling(std::vector<double> &s) const
     for(int qn=0; qn<6; ++qn)
     for(int qm=0; qm<6; ++qm)
     s.push_back(Acfd_(qn,qm));
+
+    // X 34 2, 3: the acceleration of the hull over the last step, which takes the pressure of the probe points to the
+    // hull (forces_stl; on by itself with X 49), and the velocity and time it was made from; X 197: the accelerations
+    // of the last steps (cfd_added_mass). Without them the first step after a restart had another load
+    for(int q=0; q<6; ++q)
+    s.push_back(x34_acc_(q));
+    for(int q=0; q<6; ++q)
+    s.push_back(x34_uprev_(q));
+    s.push_back(x34_time_);
+
+    s.push_back(am_h_.t);
+    s.push_back(double(am_h_.n));
+    for(int k=0; k<3; ++k)
+    {
+        for(int m=0; m<2; ++m)
+        {
+            for(int q=0; q<6; ++q)
+            s.push_back(am_h_.ns[k]>m ? am_h_.a[k][m](q) : 0.0);
+            s.push_back(am_h_.ts[k][m]);
+        }
+        for(int q=0; q<6; ++q)
+        s.push_back(am_h_.ns[k]>0 ? am_h_.am[k](q) : 0.0);
+        s.push_back(am_h_.dtl[k]);
+        s.push_back(double(am_h_.ns[k]));
+    }
+
+    // a deforming body (X 195): the velocity of the deformation at the triangles
+    s.push_back(double(x34_vdef_.size()));
+    for(const Eigen::Vector3d &w : x34_vdef_)
+    for(int q=0; q<3; ++q)
+    s.push_back(w(q));
 }
 
 void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
@@ -461,4 +492,37 @@ void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
     for(int qn=0; qn<6; ++qn)
     for(int qm=0; qm<6; ++qm)
     Acfd_(qn,qm) = s[6+6*qn+qm];
+
+    // (not in older checkpoints)
+    size_t j = 42;
+    if(s.size()<j+13+2+3*22+1)
+    return;
+
+    for(int q=0; q<6; ++q)
+    x34_acc_(q) = s[j++];
+    for(int q=0; q<6; ++q)
+    x34_uprev_(q) = s[j++];
+    x34_time_ = s[j++];
+
+    am_h_.t = s[j++];
+    am_h_.n = int(s[j++]);
+    for(int k=0; k<3; ++k)
+    {
+        for(int m=0; m<2; ++m)
+        {
+            for(int q=0; q<6; ++q)
+            am_h_.a[k][m](q) = s[j++];
+            am_h_.ts[k][m] = s[j++];
+        }
+        for(int q=0; q<6; ++q)
+        am_h_.am[k](q) = s[j++];
+        am_h_.dtl[k] = s[j++];
+        am_h_.ns[k] = int(s[j++]);
+    }
+
+    const size_t nv = size_t(s[j++]);
+    x34_vdef_.clear();
+    if(s.size()>=j+3*nv)
+    for(size_t n=0; n<nv; ++n, j+=3)
+    x34_vdef_.push_back(Eigen::Vector3d(s[j],s[j+1],s[j+2]));
 }

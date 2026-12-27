@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_closed.h"
 #include"output_folder.h"
+#include"reefckpt.h"
 #include"pic_gfm.h"
 #include<sys/stat.h>
 
@@ -234,7 +235,8 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
             char str[200];
             snprintf(str,200,"./REEF3D_CFD_6DOF/REEF3D_6DOF_addedmass_%i.dat",n6DOF);
             output_folder_of(str);
-            amout_.open(str);
+            // (a restart, I 45: the log of the run goes on)
+            if(reefckpt_open(amout_,str,p->I45))
             amout_<<"time \t A11 \t A22 \t A33 \t A44 \t A55 \t A66 \t A15 \t A24 \t mass"<<endl;
         }
         
