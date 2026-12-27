@@ -30,6 +30,7 @@ Author: Hans Bihs
 #include"nhflow_poisson_pcorr.h"
 #include"nhflow_pjm_ho.h"
 #include"nhflow_drywall.h"
+#include"nhflow_pjm_cons.h"
 #include"solver.h"
 #include"ioflow.h"
 #include"nhflow_poisson.h"
@@ -310,6 +311,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx, sigma faces
     // included), the correction of a cut cell per its water (nhflow_thinbody::ik), as nhflow_pjm
@@ -338,13 +340,15 @@ void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double 
     
                 (dPdx
                 
-                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP])));
+                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
+                + (cons ? nhflow_pjm_cons::x(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     if(p->j_dir==1)
@@ -369,7 +373,8 @@ void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double 
     
                 (dPdy
                 
-                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP])));
+                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
+                + (cons ? nhflow_pjm_cons::y(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
@@ -383,6 +388,7 @@ void nhflow_pjm_corr::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double 
 void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // curvilinear grid: g eta sum(d_face S_face)/A (nhflow_curv.h)
     if(p->geo_curv==1)
@@ -422,13 +428,15 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     
     d->F[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdx
-                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     if(p->geo_curv==1)
     LOOP
@@ -466,7 +474,8 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
     
 	d->G[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdy
-                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
