@@ -408,6 +408,14 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     // of the update (A 243)
     if(phll->amr!=nullptr)
     phll->amr->mass_hook(p,b,phll->amr_id);
+
+    // breaking with the events of A 246 4: deta/dt of the stage, dt L = (eta - ref)/alpha with ref = a eta^n + alpha eta_s
+    // (with the level of the stage input it was L in the first stage only: 0 in the second of RK2, -2 L and 3/4 L in the
+    // second and third of RK3, and the events of breaking lost their age in every step)
+    if(p->A246==4 && a>0.0)
+    SLICELOOP4
+    etaS(i,j) = a*b->eta_n(i,j) + alpha*etaS(i,j);
+
     pfsf->breaking(p,b,pgc,b->eta,etaS,alpha);
     
     // update momentum; the bed friction (A 218 1) implicit in the Euler step of the stage: fric = 1/(1 + dt gamma)
