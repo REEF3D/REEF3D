@@ -660,9 +660,9 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 771: the representative period must not be negative";
     else if(p->A770==1 && (p->A774<0 || p->A774>1))
     msg = "A 774: the long waves must be 0 (absorbing only) or 1 (bound long wave)";
-    else if(p->A770==1 && (p->A748<0 || p->A748>1))
+    else if((p->A770==1 || coupled) && (p->A748<0 || p->A748>1))
     msg = "A 748: the roller must be 0 (off) or 1 (on)";
-    else if(p->A770==1 && !(p->A749>0.0))
+    else if((p->A770==1 || coupled) && !(p->A749>0.0))
     msg = "A 749: the roller slope must be positive";
     else if(p->A770==1 && !(p->A746>0.0))
     msg = "A 746: the Roelvink exponent must be positive";

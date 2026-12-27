@@ -39,7 +39,7 @@ namespace
     inline double neg(double a) {return a<0.0 ? a : 0.0;}
 }
 
-seastate_roller::seastate_roller(lexer *p, fdm_seastate *e, double beta_) : R(p), Dr(p), Dw(p), beta(beta_)
+seastate_roller::seastate_roller(lexer *p, fdm_seastate *e, double beta_) : R(p), Dr(p), Dw(p), c(p), beta(beta_)
 {
     const seastate_grid &g = *e->grid;
 
@@ -71,7 +71,7 @@ seastate_roller::seastate_roller(lexer *p, fdm_seastate *e, double beta_) : R(p)
 
     IMALOOP
     JMALOOP
-    R(i,j)=Dr(i,j)=Dw(i,j)=0.0;
+    R(i,j)=Dr(i,j)=Dw(i,j)=c(i,j)=0.0;
 }
 
 seastate_roller::~seastate_roller()
@@ -87,21 +87,9 @@ const float *seastate_roller::spec(int i, int j) const
     return Rt->spec(i,j);
 }
 
-double seastate_roller::celerity(fdm_seastate *e, int i, int j)
-{
-    const float *k = e->kw->spec(i,j);
-
-    if(k==nullptr || !(k[0]>0.0f))
-    return 0.0;
-
-    return e->grid->sig[0]/double(k[0]);
-}
-
 void seastate_roller::step(lexer *p, ghostcell *pgc, fdm_seastate *e, seastate_source *src, double dt, int iterations)
 {
     const seastate_grid &g = *e->grid;
-    const double grav = seastate_gravity;
-
     R0->copy_from(*Rt);
 
     // source: breaking dissipation of the waves per direction, from the spectrum after the wave step
@@ -109,6 +97,9 @@ void seastate_roller::step(lexer *p, ghostcell *pgc, fdm_seastate *e, seastate_s
     JMALOOP
     {
     Dw(i,j) = 0.0;
+
+    const float *k = e->kw->spec(i,j);
+    c(i,j) = (k!=nullptr && k[0]>0.0f) ? g.sig[0]/double(k[0]) : 0.0;
 
     float *s = Sw->spec(i,j);
 
@@ -141,7 +132,96 @@ void seastate_roller::step(lexer *p, ghostcell *pgc, fdm_seastate *e, seastate_s
     pex->start(p,pgc,*Rt);
     }
 
-    // integrals
+    integrals(p,e);
+}
+
+void seastate_roller::balance(lexer *p, ghostcell *pgc, fdm_seastate *e, const std::function<const float*(int,int)> &spectrum,
+                              const std::function<double(int,int)> &rate)
+{
+    const seastate_grid &g = *e->grid;
+
+    IMALOOP
+    JMALOOP
+    {
+    Dw(i,j) = c(i,j) = 0.0;
+
+    float *s = Sw->spec(i,j);
+
+        if(s==nullptr)
+        continue;
+
+        for(int m=0; m<ndir; ++m)
+        s[m] = 0.0f;
+
+        if(e->wet(i,j)==0)
+        continue;
+
+    const float *k = e->kw->spec(i,j);
+    const double D = std::max(rate(i,j),0.0);
+    const float *N = spectrum(i,j);
+    double E = 0.0, Ec = 0.0;
+
+        for(int m=0; m<ndir; ++m)
+        {
+        double Em = 0.0;
+
+            for(int l=0; l<g.nsig; ++l)
+            if(k[l]>0.0f)
+            {
+            const double El = g.sig[l]*double(N[g.bin(l,m)])*g.dsig[l]*g.wth[m];
+            Em += El;
+            Ec += El*g.sig[l]/double(k[l]);
+            }
+
+        E += Em;
+        s[m] = float(D*Em);
+        Dw(i,j) += D*Em*g.dtheta;
+        }
+
+    // a cell without waves: the roller of its neighbours runs through it with the speed of long waves
+    c(i,j) = E>0.0 ? Ec/E : std::sqrt(seastate_gravity*std::max(e->depth(i,j),0.0));
+    }
+
+    for(int it=0; it<100; ++it)
+    {
+    R0->copy_from(*Rt);
+
+        for(int q=0; q<4; ++q)
+        {
+        sweep(p,e,q,0.0);
+        pex->start(p,pgc,*Rt);
+        }
+
+    double dr = 0.0, rm = 0.0;
+
+        ILOOP
+        JLOOP
+        {
+        const float *r = Rt->spec(i,j), *r0 = R0->spec(i,j);
+
+            if(r!=nullptr)
+            for(int m=0; m<ndir; ++m)
+            {
+            dr = std::max(dr,std::fabs(double(r[m]) - double(r0[m])));
+            rm = std::max(rm,double(r[m]));
+            }
+        }
+
+    dr = pgc->globalmax(dr);
+    rm = pgc->globalmax(rm);
+
+        if(dr<=1.0e-5*rm)
+        break;
+    }
+
+    integrals(p,e);
+}
+
+void seastate_roller::integrals(lexer *p, fdm_seastate *e)
+{
+    const seastate_grid &g = *e->grid;
+    const double grav = seastate_gravity;
+
     IMALOOP
     JMALOOP
     {
@@ -152,8 +232,7 @@ void seastate_roller::step(lexer *p, ghostcell *pgc, fdm_seastate *e, seastate_s
         if(r==nullptr || e->wet(i,j)==0)
         continue;
 
-    const double c = celerity(e,i,j);
-    const double kd = c>0.0 ? 2.0*grav*beta/c : 0.0;
+    const double kd = c(i,j)>0.0 ? 2.0*grav*beta/c(i,j) : 0.0;
 
         for(int m=0; m<ndir; ++m)
         {
@@ -193,7 +272,7 @@ void seastate_roller::sweep(lexer *p, fdm_seastate *e, int q, double rdt)
         }
 
     const int ic=i, jc=j;
-    const double c = celerity(e,ic,jc);
+    const double c = this->c(ic,jc);
     const double U = e->U(ic,jc), V = e->V(ic,jc);
     const double kd = c>0.0 ? 2.0*grav*beta/c : 0.0;
     const double rdx = 1.0/p->DXN[IP];
@@ -204,8 +283,8 @@ void seastate_roller::sweep(lexer *p, fdm_seastate *e, int q, double rdt)
 
     // neighbours: wave-active cells only (no roller enters through land, dry cells or the sides)
     const bool wW = e->wet(ic-1,jc)==1, wE = e->wet(ic+1,jc)==1, wS = e->wet(ic,jc-1)==1, wN = e->wet(ic,jc+1)==1;
-    const double cW = wW ? celerity(e,ic-1,jc) : 0.0, cE = wE ? celerity(e,ic+1,jc) : 0.0;
-    const double cS = wS ? celerity(e,ic,jc-1) : 0.0, cN = wN ? celerity(e,ic,jc+1) : 0.0;
+    const double cW = wW ? this->c(ic-1,jc) : 0.0, cE = wE ? this->c(ic+1,jc) : 0.0;
+    const double cS = wS ? this->c(ic,jc-1) : 0.0, cN = wN ? this->c(ic,jc+1) : 0.0;
     const float *rW = wW ? Rt->spec(ic-1,jc) : nullptr, *rE = wE ? Rt->spec(ic+1,jc) : nullptr;
     const float *rS = wS ? Rt->spec(ic,jc-1) : nullptr, *rN = wN ? Rt->spec(ic,jc+1) : nullptr;
 

@@ -441,8 +441,8 @@ void control::ini_default()
     A737=1;           // int with Battjes-Janssen breaking (A 740 1): 1 the total energy of a cell is limited to (gamma d)^2/4 as in SWAN, 0 off
     A746=10.0;        // double Roelvink breaking (A 740 2) exponent n
     A747=2.0;         // double surfbeat: maximum wave height to water depth ratio H/h (cap)
-    A748=1;           // int surfbeat: roller 0 off, 1 on
-    A749=0.1;         // double surfbeat: roller front slope beta
+    A748=1;           // int surfbeat, SFLOW with SEASTATE: roller 0 off, 1 on
+    A749=0.1;         // double roller front slope beta
     A750=0;           // int coupling with SFLOW (A 10 2): 0 off, 1 SEASTATE <-> SFLOW (wave forcing, water level and currents back)
     A751=1;           // int wave forcing of SFLOW: 1 radiation stress, 2 vortex force (SFLOW velocity Eulerian, Stokes transport in the continuity)
     A752=0.0;         // double ramp-up time of the wave forcing [s], 0: none

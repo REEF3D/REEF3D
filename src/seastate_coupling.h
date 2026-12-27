@@ -84,9 +84,10 @@ host's time scale.
              dWL/dt + div(WL u) = -div(M)
              F_i = -g sum S_N k_i                 (dissipation and
                                                   nonlinear transfers;
-                                                  with the roller the
-                                                  roller dissipation
-                                                  instead of breaking;
+                                                  with the roller of the
+                                                  surfbeat its dissi-
+                                                  pation instead of
+                                                  breaking;
                                                   the wind input only
                                                   when the host gets
                                                   the full wind stress,
@@ -99,6 +100,13 @@ host's time scale.
              J = chi (M_y, -M_x),  chi = dv/dx - du/dy
            div(M) in flux form with no Stokes transport through the
            domain edges, walls and the shoreline.
+
+  Roller of the random waves (A 748 1, on; SFLOW with breaking A 740 1):
+  the energy that breaking takes from the waves goes into the roller
+  (seastate_roller::balance, slope A 749) and with it the momentum
+  travels some water depths towards the shore before the current gets
+  it: every form of the force above gets -d/dx_j [g sum R k_i k_j/k^2].
+  NHFLOW puts the breaking force near the surface instead (layers).
 
   M = g sum E k/sig + 2 g sum R/c (cos, sin)   wave and roller mass flux
   E = sig N dsig dtheta (m^2, per rho g), n = cg/c, S_N = P - D N of the
@@ -147,6 +155,7 @@ enters, everything else leaves through the side.
 --------------------------------------------------------------------*/
 
 class seastate_coupling;
+class seastate_roller;
 
 // remote waves (A 750 2) with a curvilinear or multi-block host: one grid of the host on this rank (level 0, a block of
 // a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw)
@@ -272,6 +281,12 @@ protected:
     void transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D);
     std::vector<double> P0,D0,Sl,El;
     seastate_source *pnet;      // net source terms of the dissipation force (A 751 2)
+
+    // the roller of the random waves (A 748 1, A 740 1; SFLOW), the breaking term alone, the roller stress [m^3/s^2]
+    void roller_balance(lexer*, ghostcell*);
+    seastate_roller *psrol = nullptr;
+    seastate_source *pbrk = nullptr;
+    slice4 Rxx,Rxy,Ryy;
 
     slice4 Fw,Gw,divM;          // wave force [m^2/s^2] and div(M) [m/s]
     slice4 Urw;                 // rms orbital velocity at the bed [m/s], sqrt(sum sig^2/sinh^2(kd) E)

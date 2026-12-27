@@ -609,6 +609,7 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
         Qb = Qb_bj(std::sqrt(8.0*Etot),Hm);
 
         const double ws = (bb<1.0) ? prm.alpha/pi*Qb*sigm01/bb : prm.alpha/pi*sigm01;
+        brk_rate = ws;
 
         // Newton linearisation of -ws(E) N around the latest spectrum (SWAN SSURF, SbrD):
         // P += sbrd N, D += ws + sbrd with sbrd = ws (1 - Qb)/(bb - Qb) >= 0. Above full breaking (bb >= 1) SWAN has
