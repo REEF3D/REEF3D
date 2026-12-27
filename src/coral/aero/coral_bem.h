@@ -51,7 +51,7 @@ Architect: Hans Bihs
 // Skewed wake (Pitt-Peters, AeroDyn's SkewMod 1): a (1 + F skew) after the solution, with
 // skew = 15 pi/32 (r/R) tan(chi/2) cos(psi) given by the caller (chi the wake skew, psi the azimuth from the most
 // downwind position of the blade) and F the tip and hub loss, as AeroDyn's BEM_Mod 2 (skew_loss false: a (1 + skew),
-// as its BEM_Mod 1).
+// as its BEM_Mod 1). Also at phi = eps (region 4, but for the tip and the hub), so that the load does not jump there.
 //
 // rotor_steady: the rotor in uniform axial inflow U at the speed Omega and pitch, rigid and straight blades (no cone,
 // tilt or yaw): the elements at the blade stations, thrust and torque by the trapezoid rule over the stations.
