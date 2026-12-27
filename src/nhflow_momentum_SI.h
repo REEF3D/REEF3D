@@ -526,6 +526,7 @@ private:
     void nh_mb_guess(lexer*, std::vector<double> &xb, const std::vector<char> &own);
     void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);
+    int nh_islands(lexer*);     // groups of dry columns without an exit: a small wet area in their mass rows
     void nh_solve_mg(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
     void nh_cell(lexer*, fdm_nhf*, ghostcell*);
     void nh_cell_faces(lexer*, fdm_nhf*, double*, double*);
