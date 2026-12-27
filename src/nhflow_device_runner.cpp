@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"regression_dump.h"
+#include"netcdf_output.h"
 #include"nhflow_momentum_SI.h"
 #include<iostream>
 #include<iomanip>
@@ -348,6 +349,10 @@ bool nhflow_device_runner::fields_due(lexer *p) const
     return true;
 
     if(p->count>=p->N45 || p->simtime>=p->N41)
+    return true;
+
+    // NetCDF output (P 17)
+    if(netcdf_output::pending(p))
     return true;
 
     if(p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)

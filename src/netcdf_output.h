@@ -53,6 +53,7 @@ class netcdf_output
 public:
     netcdf_output(lexer*, ghostcell*, const std::string &model);
     static bool on(const lexer*);
+    static bool pending(const lexer*);                      // P 17 writes at this time (the device solvers: fields to the host)
 
     void start(lexer*, fdm2D*, ghostcell*);
     void start(lexer*, fdm_nhf*, ghostcell*);
@@ -74,7 +75,8 @@ private:
     std::vector<field> fl;
     int dt = -1, dx = -1, dy = -1, dz = -1, vt = -1, vx = -1, vy = -1, vz = -1, vb = -1;
     int rec = 0;
-    double tnext = 0.0, ca = 1.0, sa = 0.0;                 // direction of the grid
+    double ca = 1.0, sa = 0.0;                              // direction of the grid
+    static inline double tnext = 0.0;                       // time of the next record (one output per run)
     bool twoD = false, ready = false;
     std::vector<int> bx;                                    // origin and size of the piece of every rank
     std::vector<float> all;

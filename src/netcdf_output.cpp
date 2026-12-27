@@ -66,6 +66,11 @@ netcdf_output::netcdf_output(lexer *p, ghostcell *pgc, const string &model) : fi
     sa = p->cms_flag==1 ? sin(p->alpha_grid) : 0.0;
 }
 
+bool netcdf_output::pending(const lexer *p)
+{
+    return on(p) && p->simtime>=tnext-1.0e-9*p->P17;
+}
+
 bool netcdf_output::due(lexer *p)
 {
     if(!ready)

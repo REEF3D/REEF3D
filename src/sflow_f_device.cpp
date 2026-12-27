@@ -38,6 +38,7 @@ Architect: Hans Bihs
 #include"met_provider.h"
 #include"lagoon_output.h"
 #include"regression_dump.h"
+#include"netcdf_output.h"
 #include<iostream>
 #include<iomanip>
 #include"reefrun_ckpt.h"
@@ -230,6 +231,10 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     return true;
 
     if(p->simtime>p->printtime && p->P182>0.0 && p->P10>0)
+    return true;
+
+    // NetCDF output (P 17)
+    if(netcdf_output::pending(p))
     return true;
 
     if((p->P52>0 || p->P56>0) && ((p->count%p->P54==0 && p->P55<0.0) || (p->simtime>p->probeprinttime && p->P55>0.0)))
