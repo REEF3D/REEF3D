@@ -450,6 +450,9 @@ void panel_solver::solve_h(double omega, const fd_green *fg, bool ainf, const Ei
             for(int t = 0; t < 2; ++t) {k[t] = v[t] + u[t]; k[2 + t] = v[t] - u[t];}
         }, ho);
     }
+    // w -> infinity: no sources on the lids (see solve_ainf)
+    std::vector<char> off(M, 0);
+    for(int a = 0; a < M && ainf; ++a) off[a] = m.p[rows[a]].lid;
     const double tb = secs();
     sigma = Eigen::MatrixXcd::Zero(N, nc);
     phi = Eigen::MatrixXcd::Zero(N, nc);
@@ -485,11 +488,16 @@ void panel_solver::solve_h(double omega, const fd_green *fg, bool ainf, const Ei
             if(hx) Y += c4*hx->apply(2*q + t, X);
             return Y;
         };
-        const cplx_block_operator Aop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y) {Y = mul(1, X);};
+        const cplx_block_operator Aop = [&](const Eigen::MatrixXcd &X, Eigen::MatrixXcd &Y)
+        {
+            Y = mul(1, X);
+            for(int a = 0; a < M; ++a) if(off[a]) Y.row(a) = X.row(a);
+        };
         std::vector<Eigen::Triplet<cplx>> mt;
-        hr_->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, cplx(c4*k[cD])});});
+        hr_->near_field([&](int i, int j, const double *k) {if(!off[i]) mt.push_back({i, j, cplx(c4*k[cD])});});
         if(hw) hw->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, c4*cplx(k[4*q + 2], k[4*q + 3])});});
-        if(hx) hx->near_field([&](int i, int j, const double *k) {mt.push_back({i, j, cplx(c4*k[2*q + 1])});});
+        if(hx) hx->near_field([&](int i, int j, const double *k) {if(!off[i]) mt.push_back({i, j, cplx(c4*k[2*q + 1])});});
+        for(int a = 0; a < M; ++a) if(off[a]) mt.push_back({a, a, cplx(1.0)});
         Eigen::SparseMatrix<cplx> Mn(M, M);
         Mn.setFromTriplets(mt.begin(), mt.end());
         mt.clear();
@@ -1422,12 +1430,9 @@ void panel_solver::solve_ainf(hydro_db &db)
             }
         }
     }
-    // damping patch: no sources at w -> infinity (phi = 0 at z = 0)
-    for(int a = 0; a < (int)rows.size() && ndamp > 0; ++a)
-        if(m.p[rows[a]].damp) {D.row(a).setZero(); D(a, rows[a]) = 1.0;}
-    // phi = 0 at z = 0: the damping lid drops out
+    // phi = 0 at z = 0: no irregular frequencies, no damping. The lids (inside the hull, in a gap, the patch) have no sources
     for(int a = 0; a < (int)rows.size(); ++a)
-        if(m.p[rows[a]].gap >= 0.0) {S.row(a).setZero(); D.row(a).setZero(); D(a, rows[a]) = 1.0;}
+        if(m.p[rows[a]].lid) {S.row(a).setZero(); D.row(a).setZero(); D(a, rows[a]) = 1.0;}
     Eigen::MatrixXd sigma, phi;
     solve_system(S, D, nj, sigma, phi);
     Eigen::MatrixXd nA = nj;

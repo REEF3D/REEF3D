@@ -347,6 +347,20 @@ static void test_lid()
     auto curv = [](const hydro_db &d){return std::fabs(d.B[0](2,2) - 2.0*d.B[1](2,2) + d.B[2](2,2)) + std::fabs(d.B[1](2,2) - 2.0*d.B[2](2,2) + d.B[3](2,2));};
     check(curv(d1) < 0.3*curv(d0), fmt("lid: B33 near the irregular frequency smooth (second differences %.1f, without the lid %.1f)", curv(d1), curv(d0)));
     check(std::fabs(d1.A[0](0,0) - d0.A[0](0,0)) < 0.02*d0.A[0](0,0), "lid: A11 at 4.5 rad/s unchanged within 2 %");
+    // w -> infinity (phi = 0 on z = 0): the lid has nothing to do there, A_inf is that without it. A counter 0.02 deep over the
+    // lid 0.013 below the surface, as at the stern of a ship; the dense and the iterative solution, deep and shallow water
+    panel_mesh h = panel_mesh::cylinder(1.0, 0.02, 48, 1, 8, true), hl = h;
+    hl.add_lid();
+    double e = 0.0;
+    for(int k = 0; k < 4; ++k)
+    {
+        panel_options q; q.rho = 1000.0; q.g = 9.81; q.verbose = false; q.w = {3.0}; q.aca_leaf = 16;
+        q.solver = k % 2; q.depth = k < 2 ? -1.0 : 1.5;
+        panel_solver a(h, q), b(hl, q);
+        const MatX A = a.solve().Ainf, B = b.solve().Ainf;
+        e = std::max(e, (A - B).norm()/A.norm());
+    }
+    check(e < 1.0e-7, fmt("lid: A_inf is that without it (thin counter; dense and iterative, deep and 1.5 m): %.1e", e));
 }
 
 // finite depth: a cylinder R 1, draft 1 in h 3 against the eigenfunction solution (Yeung 1981: A33 2633.5, B33 399.2 at

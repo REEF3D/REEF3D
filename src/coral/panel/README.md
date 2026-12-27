@@ -43,6 +43,22 @@ hydro <name> panel <mesh> [scale <s>] [rotz <deg>] [at <x y z>] [panel <mesh of 
 references default to the bodies' positions (`ref <i> <x y z>` sets them). `save` writes the database in CORAL's format,
 so that later runs read it with `file`. The depth comes from `depth` or `waves depth` (<= 0: infinite).
 
+`lid` closes the waterline of each hull with panels 0.1 cell below z = 0, against the irregular frequencies. A_inf is solved without it: with
+phi = 0 on z = 0 there are no such frequencies, and the lid only disturbed the hull close to it. Until coral 238 it stayed in, dense and
+iterative alike. A33, A55 in kg, kg m^2, A35 in kg m; the lid's depth in brackets:
+
+| | A_inf with `lid`, before | now, and without `lid` |
+| - | - | - |
+| KCS, L 7.28 m, 160 stations: A33, A35, A55 (thin counter at the stern) | 2393, 935, 6018 | 2333, 718, 5335 |
+| KCS, 100 stations | 2345, 762, 5488 | 2339, 715, 5342 |
+| cylinder R 1 m, draught 0.02 / 0.05 / 0.2 / 1 m (0.013; 0.020 m): A33 | 1086 / 1337 / 1603 / 1828 | 1406 / 1455 / 1615 / 1828 |
+| Wigley III, L 3 m: A33, A55 | 52.3, 16.5 | 52.6, 16.5 |
+| barges of validation 18, 20: the diagonal | | + 0.5 % at most |
+
+What A(w) and B(w) of the KCS database need by the Kramers-Kronig relation is 730 for A35 and 5375 for A55. A, B, X at the frequencies do not change. In the time
+domain a zero-speed database takes its A_inf from here (not with `taper`): the pitch of KCS at Fn 0.26 with `hull_strips`, lambda/L 1.15 and 1.25, was 0.69 and
+0.78 k zeta_a, now 0.62 and 0.70; the frequency domain has 0.64 and 0.72 (fnpf-coral validation 40).
+
 `drift` adds the mean drift forces and moments (all six modes, per unit amplitude squared) to the database:
 - `fixed`: the body held fixed; `free`: in its motions from the model's mass, centre of gravity and inertia (or
   `drift_mass`: those of the whole floating system when tower and RNA are other bodies), the database
