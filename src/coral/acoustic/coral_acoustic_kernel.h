@@ -1,0 +1,138 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+Author: Ahmet Soydan
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: the sound of moving surfaces in water at rest, by the acoustic analogy of Ffowcs Williams and Hawkings
+// in the time domain: Farassat's formulation 1A (NASA/TM-2007-214853), for impermeable surfaces (blades) and permeable ones
+// (di Francescantonio 1997). Solver independent: a flow solver gives the panels of its surfaces at every source time
+// (position, velocity, normal, area, pressure, for permeable ones the fluid velocity), the kernel the sound pressure at the
+// observers. The kernel of REEF3D::CFD (fwh_permeable, surface at rest) generalised to moving surfaces and observers.
+//
+//   4 pi p'(x,t) = int [ rho0 Un' / (r (1-Mr)^2) + rho0 Un K / (r^2 (1-Mr)^3) ]_ret dS                         (part 0)
+//                + int [ Lr' / (c0 r (1-Mr)^2) + (Lr - L.M) / (r^2 (1-Mr)^2) + Lr K / (c0 r^2 (1-Mr)^3) ]_ret dS   (part 1)
+//   K = r Mr' + c0 (Mr - M^2),   M = v/c0,   r: from the panel to the observer, index r: component along it,
+//   ' : time derivative following the panel (that of Un = U.n has the rotation of the normal in it), ret: t - r/c0
+//
+//   impermeable  Un = v.n,                             L = p' n                   part 0 thickness, part 1 loading
+//   permeable    Un = v.n + rho/rho0 (u.n - v.n),      L = p' n + rho u (u.n - v.n),     rho = rho0 + p'/c0^2
+//                (parts 0 and 1 have no meaning of their own then, only their sum)
+//
+// n points into the fluid, towards the observers. p' is the pressure without the ambient (hydrostatic) one. Viscous stresses
+// on the surface and the quadrupoles outside of it are neglected. A blade with a cavity as transpiration is a permeable one
+// (u.n - v.n: the source strength of the cavity).
+//
+// Time (advanced time, Casalino 2003): the integrand of a panel is evaluated at the source times and arrives at t = tau + r/c0.
+// The derivatives are those of the polynomial through five source times (4th order, any step sizes), the signal between the
+// arrivals the cubic through the four next to it, on the uniform observer times t_k = k dto. So the signal of a panel ends
+// three source steps before the last one.
+//
+// An observer may move at a constant velocity (< c0): its pressure is p'(x(t),t), at the place where the sound meets it. Image
+// observers have a weight: the mirror image in a pressure-release free surface -1, in a rigid bed +1.
+//
+// set_medium_velocity(U): the input is given in a frame in which the water at rest moves with U (a ship or a propeller in a
+// current, the flow solver's frame). The kernel goes to the frame of the water: positions - U t, velocities - U.
+//
+// MPI: every rank holds panels of its own (none is allowed) and all observers. The signals are summed, the complete range is
+// from the largest begin to the smallest end; first_index() is the same on all ranks.
+
+#ifndef CORAL_ACOUSTIC_KERNEL_H_
+#define CORAL_ACOUSTIC_KERNEL_H_
+
+#include"coral/core/coral_types.h"
+#include<vector>
+
+namespace coral
+{
+    // a panel at one source time
+    struct fwh_panel
+    {
+        Vec3 y = Vec3::Zero();          // centre
+        Vec3 v = Vec3::Zero();          // its velocity
+        Vec3 n = Vec3::UnitX();         // unit normal into the fluid
+        double dS = 0.0;                // area
+        double p = 0.0;                 // p' [Pa]
+        Vec3 u = Vec3::Zero();          // fluid velocity (permeable surfaces only)
+    };
+
+    enum class fwh_surface {impermeable, permeable};
+
+    class fwh_kernel
+    {
+    public:
+        // c0 [m/s], rho0 [kg/m3], observer time step dto [s]
+        fwh_kernel(double c0, double rho0, double dto);
+
+        // before the first step: surfaces (their panels follow each other in the order of the calls) and observers; return
+        // their numbers
+        int add_surface(fwh_surface kind, int panels);
+        int add_observer(const Vec3 &x, const Vec3 &v=Vec3::Zero());                    // x at t = 0
+        void add_image(int observer, const Vec3 &x, const Vec3 &v, double weight);
+        void add_mirror(int observer, double z, double weight);                         // its mirror image in the plane z
+        void set_medium_velocity(const Vec3 &U);
+
+        // all panels at the source time tau (increasing, any step sizes)
+        void step(double tau, const std::vector<fwh_panel> &panels);
+
+        int panels() const {return np_;}
+        int surfaces() const {return (int)kind_.size();}
+        int observers() const {return (int)obs_.size();}
+        double dt() const {return dto_;}
+
+        // the signal of an observer from a surface, part 0 or 1: element m at t = (first_index() + m)*dt()
+        std::vector<double> signal(int observer, int surface, int part) const;
+        std::vector<double> signal(int observer) const;                                 // the sum of all
+        long first_index() const {return k0_;}
+
+        // the times begin < t <= end at which the sound of all panels (of this rank) has arrived; false if there are none
+        // yet. No panels: -1e300, 1e300
+        bool complete_range(int observer, double &begin, double &end) const;
+        // the signal in that range and the time of its first element (one rank)
+        std::vector<double> complete_signal(int observer, double &t0) const;
+
+    private:
+        static constexpr int nlev = 5, nval = 10, nsmp = 4;     // source times kept; y, v, rho0 Un dS, L dS; arrivals kept
+
+        struct point                    // an observer or an image of it
+        {
+            Vec3 x, v;
+            double w = 1.0;
+            std::vector<double> smp;                    // per panel nsmp times (arrival, part 0, part 1), as a ring
+            std::vector<std::vector<double>> sig;       // per surface and part
+            double begin = -1.0e300, end = 1.0e300;
+        };
+
+        void arrive(point&, const std::vector<double> &dot) const;
+        void spread(point&) const;
+
+        const double c0_, rho0_, dto_;
+        Vec3 U_ = Vec3::Zero();
+        std::vector<fwh_surface> kind_;
+        std::vector<int> first_;                        // first panel per surface
+        int np_ = 0;
+        std::vector<point> pt_;
+        std::vector<std::vector<int>> obs_;             // points per observer
+        std::vector<double> lev_[nlev];                 // [0] oldest
+        double tau_[nlev] = {}, tref_ = 0.0;
+        long nstep_ = 0, k0_ = 0;
+    };
+}
+
+#endif
