@@ -700,7 +700,7 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
             if(r.squaredNorm()>rlim*rlim)
             continue;
 
-            double H = heaviside(S.sdf(B.R.transpose()*r),eps);
+            double H = heaviside(bodydist(B,r),eps);
             if(H<=0.0)
             continue;
 
@@ -837,7 +837,7 @@ void dem_f::internal_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(r.squaredNorm()>rlim*rlim)
             continue;
 
-            double H = heaviside(S.sdf(B.R.transpose()*r),eps);
+            double H = heaviside(bodydist(B,r),eps);
             if(H<=0.0)
             continue;
 
