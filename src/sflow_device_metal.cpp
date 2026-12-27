@@ -840,9 +840,11 @@ kernel void k_sfx_wvj(constant sfl_par &P [[buffer(0)]],
                   const device float *V [[buffer(5)]], const device uchar *wet [[buffer(6)]],
                   const device uchar *fl [[buffer(7)]], const device float *rdx [[buffer(8)]],
                   const device float *rdy [[buffer(9)]], const device float *met [[buffer(10)]],
+                  const device float *eta [[buffer(11)]], const device float *el [[buffer(12)]],
+                  const device float *dep [[buffer(13)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfx_wvj(P,int(g.x),int(g.y),fc,wvj,wvf,U,V,wet,fl,rdx,rdy,met);
+    sfx_wvj(P,int(g.x),int(g.y),fc,wvj,wvf,U,V,wet,fl,rdx,rdy,met,eta,el,dep);
 }
 
 kernel void k_sis_hull(constant sfl_par &P [[buffer(0)]],

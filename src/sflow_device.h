@@ -133,12 +133,12 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
-                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 6 numbers per cell (wave
-                                                    //     force x, y, div(M), roughness of the sea state, Stokes transport x, y),
-                                                    //     the mass source of the semi-implicit step, W 207 7: the table of the
+                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 7 numbers per cell (wave
+                                                    //     force x, y, div(M), roughness of the sea state, Stokes transport x, y,
+                                                    //     velocity of the breaker turbulence), the mass source of the semi-implicit step, W 207 7: the table of the
                                                     //     Charnock roughness
-                   SIA_WVJ,                         // ... A 751 2: the part of the vortex force with the current of the stage, as
-                                                    //     it is in SFA_FC, 2 numbers per cell
+                   SIA_WVJ,                         // ... the part of the vortex force (A 751 2) with the current of the stage and
+                                                    //     the mixing by the breaking waves, as in SFA_FC, 2 numbers per cell
                    SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
                                                     //     the cells per component, 7 numbers per component, cos, sin of
                                                     //     -w t - e of the step
@@ -458,7 +458,7 @@ public:
     bool waves_on() const {return P.wvf!=0;}
     void waves_set(lexer*,fdm2D*);
     void waves_step(double ramp);
-    void waves_vortex(int W);
+    void waves_vortex(int E,int L,int W);
     void met_ini(lexer*);
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);

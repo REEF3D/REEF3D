@@ -932,7 +932,7 @@ void sflow_device::si_stage_b(int s)
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
 
-        waves_vortex(W);
+        waves_vortex(E,L,W);
 
         {const int a[22]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                           idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET,E,L,SFA_DEP};
@@ -993,7 +993,7 @@ void sflow_device::si_stage_f(int s)
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
 
-    waves_vortex(W);
+    waves_vortex(E,L,W);
 
     {const int a[22]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                       idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET,E,L,SFA_DEP};

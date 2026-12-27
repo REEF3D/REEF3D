@@ -49,7 +49,7 @@ namespace
 {
 typedef reefamr_comms_off comms_off;
 
-const int NWF = 8;      // Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My
+const int NWF = 9;      // Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr
 
 slice4* wfield(seastate_sflow *w, int n)
 {
@@ -60,7 +60,8 @@ slice4* wfield(seastate_sflow *w, int n)
     if(n==4) return &w->Tpw;
     if(n==5) return &w->orbital();
     if(n==6) return &w->stokes_x();
-    return &w->stokes_y();
+    if(n==7) return &w->stokes_y();
+    return &w->breaker_speed();
 }
 }
 

@@ -43,7 +43,7 @@ Architect: Hans Bihs
 #include<string>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
-                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
+                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Vbr(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
                 Rxx(p),Rxy(p),Ryy(p),
                 tlast(0.0), tnext(0.0), tprint(0.0), nstep(0), remote(false), host_wind(false), t_wait(0.0)
 {
@@ -376,7 +376,7 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     {
     Sxx(i,j)=Sxy(i,j)=Syy(i,j)=Mx(i,j)=My(i,j)=Fdx(i,j)=Fdy(i,j)=Q(i,j)=B(i,j)=0.0;
     Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=Urw(i,j)=0.0;
-    Rxx(i,j)=Rxy(i,j)=Ryy(i,j)=0.0;
+    Rxx(i,j)=Rxy(i,j)=Ryy(i,j)=Vbr(i,j)=0.0;
 
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
@@ -462,6 +462,10 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
             Dsf(i,j) -= grav*S*g.sig[l];
             }
         }
+
+        // the turbulence of the breaking waves
+        if(psrol!=nullptr)
+        Vbr(i,j) = std::cbrt(grav*MAX(psrol->Dr(i,j),0.0));
 
         // roller of the random waves: stress g sum R k_i k_j/k^2, mass flux 2 g R/c
         if(psrol!=nullptr && psrol->spec(i,j)!=nullptr && psrol->c(i,j)>0.0)
@@ -864,7 +868,7 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
     for(int n=0; n<nwf; ++n)
     F[n] = &rbuf[2+n*Nw];
     const double *W = &rbuf[2+nwf*Nw];
-    slice4 *T[nwf] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw, &w->Mx, &w->My};
+    slice4 *T[nwf] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw, &w->Mx, &w->My, &w->Vbr};
 
     IMALOOP
     JMALOOP

@@ -807,7 +807,8 @@ SFL_INL void sis_gwave(const sfl_par P, int g, device sfr *gen, const device sfr
 
 //  REEF3D::SEASTATE (A 750; seastate_sflow): the wave force of the step into the stress of the cells (fc 1, 2: with W 200 on
 //  top of the wind stress the kernels or the host just set), and for the semi-implicit step the Stokes mass source of the
-//  cells wet at t^n.  wvf: force x, y, div(M), roughness of the sea state, Stokes transport x, y
+//  cells wet at t^n.  wvf: force x, y, div(M), roughness of the sea state, Stokes transport x, y,
+//  velocity of the breaker turbulence
 SFL_INL void sfx_wvf(const sfl_par P, int jj, int ii, device sfr *fc, const device sfr *wvf, const device sfl_u8 *wet,
                      device sfr *wvs, device sfr *wvj)
 {
@@ -815,12 +816,14 @@ SFL_INL void sfx_wvf(const sfl_par P, int jj, int ii, device sfr *fc, const devi
     const sfr tx = (P.mw & 1)!=0 ? fc[5*q+1] : 0.0f;
     const sfr ty = (P.mw & 1)!=0 ? fc[5*q+2] : 0.0f;
 
-    fc[5*q+1] = tx + P.wvr*wvf[6*q];
-    fc[5*q+2] = ty + P.wvr*wvf[6*q+1];
+    fc[5*q+1] = tx + P.wvr*wvf[7*q];
+    fc[5*q+2] = ty + P.wvr*wvf[7*q+1];
 
     if((P.wvf & 2)!=0)
+    wvs[q] = int(wet[q])==1 ? -P.wvr*wvf[7*q+2] : 0.0f;
+
+    if((P.wvf & 10)!=0)
     {
-        wvs[q] = int(wet[q])==1 ? -P.wvr*wvf[6*q+2] : 0.0f;
         wvj[2*q] = 0.0f;
         wvj[2*q+1] = 0.0f;
     }
@@ -832,32 +835,85 @@ SFL_INL sfr sfx_wvm(const device sfr *f, const device sfl_u8 *wet, const device 
     return (int(fl[n])==1 && int(wet[n])==1) ? 0.5f*(f[q] + f[n]) : f[q];
 }
 
-//  A 751 2: J - u div(M) with the current of the stage (seastate_sflow::vortex) into the stress of the cells, in place of
-//  that of the stage before (wvj)
+//  the mixing by the breaking waves through a face (seastate_sflow::mixing): h nu times its length over the distance of the
+//  centres (g), over the area of the cell A, An that of the cell beyond; vb the velocity of the breaker turbulence
+SFL_INL sfr sfx_mixw(const sfl_par P, sfr h, sfr vb, sfr hn, sfr vn, sfr g, sfr A, sfr An)
+{
+    const sfr nu = 0.5f*(vb*h + vn*hn);
+
+    return nu>0.0f ? sfl_min(h,hn)*sfl_min(nu*g,0.125f*sfl_min(A,An)/P.dt)/A : 0.0f;
+}
+
+//  The part of the wave force with the current of the stage into the stress of the cells, in place of that of the stage
+//  before (wvj): with A 751 2 J - u div(M) (seastate_sflow::vortex), with the roller (P.wvf & 8) the mixing by the breaking
+//  waves div(h nu grad u) (seastate_sflow::mixing)
 SFL_INL void sfx_wvj(const sfl_par P, int j, int i, device sfr *fc, device sfr *wvj, const device sfr *wvf,
                      const device sfr *U, const device sfr *V, const device sfl_u8 *wet, const device sfl_u8 *fl,
-                     const device sfr *rdx, const device sfr *rdy, const device sfr *met)
+                     const device sfr *rdx, const device sfr *rdy, const device sfr *met,
+                     const device sfr *eta, const device sfr *el, const device sfr *dep)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
-    const sfr dm = wvf[6*q+2], mx = wvf[6*q+4], my = wvf[6*q+5];
-    const sfr ve = sfx_wvm(V,wet,fl,q,q+nj), vw = sfx_wvm(V,wet,fl,q,q-nj);
-    const sfr un = sfx_wvm(U,wet,fl,q,q+1), us = sfx_wvm(U,wet,fl,q,q-1);
-    sfr chi = (ve - vw)*rdx[i+3] - (un - us)*rdy[j+3];
+    const int m = 7*q, mw = 7*(q-nj), ms = 7*(q-1);
+    sfr jx = 0.0f, jy = 0.0f;
 
-    if(P.curv!=0)
+    if((P.wvf & 2)!=0)
     {
-        const int m = 7*q, mw = 7*(q-nj), ms = 7*(q-1);
-        const sfr vn = sfx_wvm(V,wet,fl,q,q+1), vs = sfx_wvm(V,wet,fl,q,q-1);
-        const sfr ue = sfx_wvm(U,wet,fl,q,q+nj), uw = sfx_wvm(U,wet,fl,q,q-nj);
+        const sfr dm = wvf[7*q+2], mx = wvf[7*q+4], my = wvf[7*q+5];
+        const sfr ve = sfx_wvm(V,wet,fl,q,q+nj), vw = sfx_wvm(V,wet,fl,q,q-nj);
+        const sfr un = sfx_wvm(U,wet,fl,q,q+1), us = sfx_wvm(U,wet,fl,q,q-1);
+        sfr chi = (ve - vw)*rdx[i+3] - (un - us)*rdy[j+3];
 
-        chi = ((ve*met[m] - vw*met[mw] + vn*met[m+3] - vs*met[ms+3])
-             - (ue*met[m+1] - uw*met[mw+1] + un*met[m+4] - us*met[ms+4]))/met[m+6];
+        if(P.curv!=0)
+        {
+            const sfr vn = sfx_wvm(V,wet,fl,q,q+1), vs = sfx_wvm(V,wet,fl,q,q-1);
+            const sfr ue = sfx_wvm(U,wet,fl,q,q+nj), uw = sfx_wvm(U,wet,fl,q,q-nj);
+
+            chi = ((ve*met[m] - vw*met[mw] + vn*met[m+3] - vs*met[ms+3])
+                 - (ue*met[m+1] - uw*met[mw+1] + un*met[m+4] - us*met[ms+4]))/met[m+6];
+        }
+
+        jx = chi*my - U[q]*dm;
+        jy = -chi*mx - V[q]*dm;
+    }
+
+    if((P.wvf & 8)!=0)
+    {
+        const sfr h = sfl_max(sfl_wl(eta[q],el[q],dep[q]),0.0f), vb = wvf[7*q+6];
+        const sfr dx = 1.0f/rdx[i+3], dy = 1.0f/rdy[j+3];
+        const sfr A = P.curv!=0 ? met[m+6] : dx*dy;
+
+        for(int f=0; f<4; ++f)
+        {
+            const int k = f==0 ? q+nj : (f==1 ? q-nj : (f==2 ? q+1 : q-1));
+
+            if(int(fl[k])==1 && int(wet[k])==1)
+            {
+                sfr g = 0.0f, An = 0.0f;
+
+                if(P.curv!=0)
+                {
+                    const sfr l = f==0 ? met[m+2] : (f==1 ? met[mw+2] : (f==2 ? met[m+5] : met[ms+5]));
+                    An = met[7*k+6];
+                    g = l*l/(0.5f*(A + An));
+                }
+                else
+                {
+                    const sfr dn = f==0 ? 1.0f/rdx[i+4] : (f==1 ? 1.0f/rdx[i+2] : (f==2 ? 1.0f/rdy[j+4] : 1.0f/rdy[j+2]));
+                    An = f<2 ? dn*dy : dx*dn;
+                    g = f<2 ? dy/(0.5f*(dx + dn)) : dx/(0.5f*(dy + dn));
+                }
+
+                const sfr w = sfx_mixw(P,h,vb,sfl_max(sfl_wl(eta[k],el[k],dep[k]),0.0f),wvf[7*k+6],g,A,An);
+                jx += w*(U[k] - U[q]);
+                jy += w*(V[k] - V[q]);
+            }
+        }
     }
 
     const sfr w = int(wet[q])==1 ? P.wvr : 0.0f;
-    const sfr jx = w*(chi*my - U[q]*dm);
-    const sfr jy = w*(-chi*mx - V[q]*dm);
+    jx = w*jx;
+    jy = w*jy;
 
     fc[5*q+1] += jx - wvj[2*q];
     fc[5*q+2] += jy - wvj[2*q+1];
@@ -4045,9 +4101,9 @@ SFL_INL void sis_mcell(const sfl_par P, int jj, int ii, const device sfr *st, co
 
     //  W 207 7: the drag over the sea state (met_forcing::update, met_drag_z0): the roughness of the waves, at least that of
     //  Charnock (W 229 1; the table of met_forcing over the wind speed, steps of 0.05 m/s); without waves law 5
-    if((P.wvf & 4)!=0 && wvf[6*q+3]>=0.0f)
+    if((P.wvf & 4)!=0 && wvf[7*q+3]>=0.0f)
     {
-        sfr z = wvf[6*q+3];
+        sfr z = wvf[7*q+3];
         if(P.mzf!=0)
         {
             const sfr x = speed*20.0f;
@@ -5608,7 +5664,7 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_GUESS,sis_guess(P,x,y,f[0],f[1],f[2],f[3],b[4])) \
     SFL_SI_LOOP(XK_BRK,sfx_brk(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],b[8])) \
     SFL_SI_LOOP(XK_WVF,sfx_wvf(P,x,y,f[0],f[1],b[2],f[3],f[4])) \
-    SFL_SI_LOOP(XK_WVJ,sfx_wvj(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6],f[7],f[8],f[9])) \
+    SFL_SI_LOOP(XK_WVJ,sfx_wvj(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12])) \
     SFL_SI_LOOP(SIK_JUMP,sis_jump(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17])) \
     SFL_SI_LOOP(SIK_HULL,sis_hull(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SIK_GWAVE,sis_gwave(P,x,f[0],f[1],f[2],f[3],f[4])) \

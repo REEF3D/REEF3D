@@ -211,6 +211,15 @@ void seastate_sflow::u_source(lexer *p, fdm2D *b)
     vortex(p,b,i,j,fx,fy);
     b->F(i,j) += r*fx;
     }
+
+    if(p->A770!=1 && p->A748==1)
+    SLICELOOP4
+    WETDRY
+    {
+    double fx,fy;
+    mixing(p,b,i,j,fx,fy);
+    b->F(i,j) += r*fx;
+    }
 }
 
 void seastate_sflow::v_source(lexer *p, fdm2D *b)
@@ -229,6 +238,76 @@ void seastate_sflow::v_source(lexer *p, fdm2D *b)
     vortex(p,b,i,j,fx,fy);
     b->G(i,j) += r*fy;
     }
+
+    if(p->A770!=1 && p->A748==1)
+    SLICELOOP4
+    WETDRY
+    {
+    double fx,fy;
+    mixing(p,b,i,j,fx,fy);
+    b->G(i,j) += r*fy;
+    }
+}
+
+void seastate_sflow::mixing(lexer *p, fdm2D *b, int ii, int jj, double &fx, double &fy)
+{
+    fx = fy = 0.0;
+
+    const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+    const double u = b->U(ii,jj), v = b->V(ii,jj);
+
+    // the depth of the stage: b->WL is that of the start of the step in every stage, the level that of the stage
+    auto depth = [&](int a, int c)
+    {return MAX(b->sg!=nullptr ? b->WL(a,c) : b->eta(a,c) + b->depth(a,c),0.0);};
+
+    const double h = depth(ii,jj), nh = Vbr(ii,jj)*h;
+    const bool curv = p->geo_curv==1;
+    const double A = curv ? p->AREA2D[q] : p->DXN[ii+marge]*p->DYN[jj+marge];
+
+    // the face towards cell (a,c); q0: the index of its length
+    auto face = [&](int a, int c, bool x, int q0)
+    {
+        const int n = (a-p->imin)*p->jmax + (c-p->jmin);
+
+        if(p->flagslice4[n]<=0 || p->wet[n]!=1)
+        return;
+
+        const double hn = depth(a,c), hm = MIN(h,hn);
+        const double nu = 0.5*(nh + Vbr(a,c)*hn);
+
+        if(!(nu>0.0))
+        return;
+
+        // length of the face over the distance of the centres; the area of the cell beyond it
+        double g,An;
+
+        if(curv)
+        {
+        const double l = x ? p->LEN1[q0] : p->LEN2[q0];
+        An = p->AREA2D[n];
+        g = l*l/(0.5*(A+An));
+        }
+        else
+        if(x)
+        {
+        An = p->DXN[a+marge]*p->DYN[jj+marge];
+        g = p->DYN[jj+marge]/(0.5*(p->DXN[ii+marge]+p->DXN[a+marge]));
+        }
+        else
+        {
+        An = p->DXN[ii+marge]*p->DYN[c+marge];
+        g = p->DXN[ii+marge]/(0.5*(p->DYN[jj+marge]+p->DYN[c+marge]));
+        }
+
+        const double w = hm*MIN(nu*g,0.125*MIN(A,An)/p->dt)/A;
+        fx += w*(b->U(a,c) - u);
+        fy += w*(b->V(a,c) - v);
+    };
+
+    face(ii+1,jj,true,q);
+    face(ii-1,jj,true,q-p->jmax);
+    face(ii,jj+1,false,q);
+    face(ii,jj-1,false,q-1);
 }
 
 void seastate_sflow::vortex(lexer *p, fdm2D *b, int ii, int jj, double &fx, double &fy)

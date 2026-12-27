@@ -48,13 +48,14 @@ void sflow_device::waves_set(lexer *p,fdm2D *b)
     for(long q=0;q<N;++q)
     {
         const long h=q+qo;
-        set(SIA_WVF,6*q,Fw.V[h]);
-        set(SIA_WVF,6*q+1,Gw.V[h]);
-        set(SIA_WVF,6*q+2,dM.V[h]);
-        set(SIA_WVF,6*q+3,z0!=nullptr ? z0->V[h] : -1.0);
+        set(SIA_WVF,7*q,Fw.V[h]);
+        set(SIA_WVF,7*q+1,Gw.V[h]);
+        set(SIA_WVF,7*q+2,dM.V[h]);
+        set(SIA_WVF,7*q+3,z0!=nullptr ? z0->V[h] : -1.0);
 
-        set(SIA_WVF,6*q+4,b->wave->stokes_x().V[h]);
-        set(SIA_WVF,6*q+5,b->wave->stokes_y().V[h]);
+        set(SIA_WVF,7*q+4,b->wave->stokes_x().V[h]);
+        set(SIA_WVF,7*q+5,b->wave->stokes_y().V[h]);
+        set(SIA_WVF,7*q+6,b->wave->breaker_speed().V[h]);
 
         //  the orbital motion at the bed in the bed friction (seastate_coupling::friction_speed2), the ramp in the kernels
         const double ur=b->wave->orbital().V[h], uw2=1.16*1.16*ur*ur;
@@ -79,17 +80,18 @@ void sflow_device::waves_step(double ramp)
 
     P.wvr=ramp;
 
-    const int a[5]={SFA_FC,SIA_WVF,SFA_WET0+wc,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC,(P.wvf&2)!=0 ? SIA_WVJ : SFA_FC};
+    const int a[5]={SFA_FC,SIA_WVF,SFA_WET0+wc,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC,(P.wvf&10)!=0 ? SIA_WVJ : SFA_FC};
     launch(XK_WVF,a,5,nj,ni);
 }
 
-//  A 751 2: the part of the vortex force with the current, from that of the stage (seastate_sflow::vortex), before the
-//  momentum of every stage; W: the wet flags of the stage
-void sflow_device::waves_vortex(int W)
+//  the part of the vortex force (A 751 2) with the current, from that of the stage (seastate_sflow::vortex), and the mixing by
+//  the breaking waves (seastate_sflow::mixing), before the momentum of every stage; E, L, W: the level and the wet flags of the
+//  stage
+void sflow_device::waves_vortex(int E,int L,int W)
 {
-    if((P.wvf&2)==0)
+    if((P.wvf&10)==0)
     return;
 
-    const int a[10]={SFA_FC,SIA_WVJ,SIA_WVF,SFA_U,SFA_V,W,SFA_FL,SFA_RDX,SFA_RDY,SFA_MET};
-    launch(XK_WVJ,a,10,ny,nx);
+    const int a[13]={SFA_FC,SIA_WVJ,SIA_WVF,SFA_U,SFA_V,W,SFA_FL,SFA_RDX,SFA_RDY,SFA_MET,E,L,SFA_DEP};
+    launch(XK_WVJ,a,13,ny,nx);
 }

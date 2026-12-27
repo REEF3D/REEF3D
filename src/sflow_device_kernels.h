@@ -622,7 +622,7 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     sfr K = P.curv==0 ? -(fe - fw)*rdx[i+3] - (fn - fs)*rdy[j+3]
                       : -(fe*met[7*q+2] - fw*met[7*(q-nj)+2] + fn*met[7*q+5] - fs*met[7*(q-1)+5])/met[7*q+6];
     //  REEF3D::SEASTATE, vortex force (A 751 2): the Stokes transport (seastate_sflow::mass_source)
-    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[6*q+2] : K;
+    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[7*q+2] : K;
     K = int(wet[q])==1 ? K : 0.0f;
 
     const sfr es = etas[q];

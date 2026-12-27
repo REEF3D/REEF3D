@@ -81,6 +81,11 @@ public:
     // the gradients from the face means of the wet cells (the own value next to a wall or a dry cell)
     void vortex(lexer*, fdm2D*, int ii, int jj, double &fx, double &fy);
 
+    // lateral mixing by the breaking waves: div(h nu grad u) of cell (ii,jj) with the current of the stage [m^2/s^2],
+    // nu = h Vbr. Flux form, h nu of a face the mean of the two cells times the smaller depth; none through a wall or to
+    // a dry cell. h nu of a face stays below the limit of the explicit step
+    void mixing(lexer*, fdm2D*, int ii, int jj, double &fx, double &fy);
+
     // long-wave boundary (surfbeat): ghost cells of the x- side, and the x- face fluxes
     // (physical flux of the ghost state, as at SFLOW inflow boundaries; SFLOW takes the
     // other boundary faces as walls)
