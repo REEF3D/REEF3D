@@ -3195,6 +3195,7 @@
           <File Name="CPM_relax.cpp"/>
           <File Name="CPM_count.cpp"/>
           <File Name="CPM_boundcheck.cpp"/>
+          <File Name="CPM_check.cpp"/>
           <File Name="CPM_gradient.cpp"/>
           <File Name="CPM_ipol.cpp"/>
           <File Name="CPM_vollfrac.cpp"/>
