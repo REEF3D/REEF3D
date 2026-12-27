@@ -1,0 +1,21 @@
+{
+ "description": "Oblique regular waves (Stokes 2nd order, H 0.08 m, T 1.2 s, B 105 28 deg) on a plane 1:10 beach that is periodic along the shore (DIVEMesh C 22 1) with one rank in y: the rank is its own neighbour in the halo exchange. The width of 3.2 m does not fit the direction given, the waves are turned to the nearest one that does. RK2, non-hydrostatic, bed friction, wetting and drying; 200 steps. Before: C 22 had no effect with one rank in y, the sides were walls.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "periodic",
+  "wetdry"
+ ],
+ "covers": [
+  "read_grid: periodic_self",
+  "wave_lib_parameters: the wave direction with periodic sides",
+  "nhflow_pjm_cons: conservative force of the non-hydrostatic pressure",
+  "nhflow_depandtime_avg_vel_lineprobe (P 145)"
+ ],
+ "architect": "Hans Bihs"
+}
