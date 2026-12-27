@@ -276,6 +276,13 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 
     // F 81 1, 2: the particles moved apart where they are too dense, together where too thin (pic_f_volume.cpp)
     volume_correct(p,a,pgc);
+
+    // N 40 5: the surface of the corrected particles. The projection of the next step took the surface before
+    // the correction, which was ahead of the particles by a part of their last step: the pressure of a surface
+    // ahead of the velocities takes energy from the waves (sloshing tank: 2.8 % of the energy per period,
+    // 0.7 % with the surface built again). With N 40 3 the stages build it
+    if(p->N40==5)
+    phi_build(p,a,pgc);
     }
 
     if(print_due(p))

@@ -30,6 +30,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"ghostcell.h"
 #include"6DOF_motionext.h"
 #include"6DOF_prof.h"
+#include"pic.h"
 
 void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, bool finalize)
 {
@@ -89,7 +90,13 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     // pose with the new momenta)
     if(p->N40==5)
     {
+    // (PIC with a time step that changes: the momenta over p->dt, the pose over the time step of the positions)
+    const double dtv = p->dt;
+    const double dtx = pic::dtposition>0.0 ? pic::dtposition : dtv;
+    
+    p->dt = dtx;
     motion_stage_begin(p,1.0);
+    p->dt = dtv;
     
     get_trans(p,pgc);    
     get_rot(p);
@@ -103,7 +110,7 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     rb.dh.setZero();
     }
     
-    rb.step_symplectic(p->dt);
+    rb.step_symplectic(p->dt,dtx);
     
     motion_stage_end(p);
     }
@@ -153,7 +160,7 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     get_trans(p,pgc);    
     get_rot(p);
     
-    rb.step_symplectic(p->dt);
+    rb.step_symplectic(p->dt,p->dt);
     
     motion_stage_end(p);
     return;

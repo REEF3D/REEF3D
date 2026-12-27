@@ -317,6 +317,7 @@ private:
     bool phiold;
     bool pgold;         // N 67 1 (N 40 5): the pressure gradient of the momentum step with the face density of frk1
     bool keepold;       // phiold or pgold: frk1 kept
+    double dtlast = -1.0;   // N 40 5 with PIC: the time step before (step_ssp)
     double phiold_valid;
     unsigned long long ckid_phiold;
     unsigned long long ckid_lvc = 0;      // F 69: lvc_rest

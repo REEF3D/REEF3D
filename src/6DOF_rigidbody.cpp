@@ -392,7 +392,7 @@ void sixdof_rigidbody::stage_rkls3(int iter, double gamma, double zeta, double d
     dek = de;
 }
 
-void sixdof_rigidbody::step_symplectic(double dt)
+void sixdof_rigidbody::step_symplectic(double dt, double dtpose)
 {
     // semi-implicit (symplectic) Euler step, the body with the one-step scheme (CFD N 40 5): the
     // momenta with the loads of time n, then the position and the quaternion with the new momenta.
@@ -417,8 +417,8 @@ void sixdof_rigidbody::step_symplectic(double dt)
         de = 0.5*G.transpose()*I.inverse()*h;
     }
 
-    c = c + dt*dc;
-    e = e + dt*de;
+    c = c + dtpose*dc;
+    e = e + dtpose*de;
     e.normalize();
 }
 

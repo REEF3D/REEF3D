@@ -397,11 +397,31 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
         if(a->ice!=nullptr)
         a->ice->stage(p,a,pgc,0,1,0.0,1.0,a->u,a->v,a->w);
 
+        // PIC (F 81 1, 2): the velocities lie in the middle of the steps of the positions. With a time step that
+        // changes they go from the middle of the last step to that of this one, over (dt(n-1) + dt(n))/2, the
+        // particles then over dt(n). Both over dt(n), the sloshing tank lost energy with the time step that follows
+        // its velocities (0.7 % per period at 1 cell of amplitude, 2.3 % at 5 cells; 0.0 and 0.2 % so)
+        const double dtpos = p->dt;
+
+        if(ppic!=nullptr && ppic->flip())
+        {
+        // the first step from a start: the velocities half a step (they are at the time of the positions)
+        if(dtlast<0.0)
+        dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
+
+        p->dt = 0.5*(dtlast + dtpos);
+        dtlast = dtpos;
+        pic::dtposition = dtpos;
+        }
+
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
         cfd_step_clock::lap(cfd_step_clock::MOMENTUM);
 
         projection(p,a,pgc,a->u,a->v,a->w,1.0);
         cfd_step_clock::lap(cfd_step_clock::PROJECTION);
+
+        pic::dtvelocity = p->dt;
+        p->dt = dtpos;
 
         amr_ls_transport(p,a,pgc,0);
         cfd_step_clock::lap(cfd_step_clock::LSTRANSPORT);

@@ -399,6 +399,8 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
 // after the momentum step, before the particles move: the FLIP / PIC update of their velocity
 void pic_f::g2p(lexer *p, fdm *a)
 {
+    // the time over which the velocities went (N 40 5: momentum_rk::step_ssp)
+    const double dtv = dtvelocity>0.0 ? dtvelocity : p->dt;
 
     for(auto &q : P)
     {
@@ -407,9 +409,9 @@ void pic_f::g2p(lexer *p, fdm *a)
         // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
         if(single && ballistic(p,a,q))
         {
-        q.u += p->dt*p->W20;
-        q.v = p->j_dir==1 ? q.v + p->dt*p->W21 : 0.0;
-        q.w += p->dt*p->W22;
+        q.u += dtv*p->W20;
+        q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
+        q.w += dtv*p->W22;
         drop_stop(p,a,q);
 
             for(int m=0; m<9; ++m)
