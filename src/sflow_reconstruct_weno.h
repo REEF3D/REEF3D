@@ -46,7 +46,7 @@ public:
     void reconstruct_x(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
     void reconstruct_y(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
     void reconstruct_WL(lexer*,ghostcell*,fdm2D*) override final;
-    void prepare(lexer*) override final;
+    void prepare(lexer*,ghostcell*) override final;
     void fronts(lexer*,ghostcell*,fdm2D*,slice&) override final;
     
 
@@ -73,6 +73,10 @@ private:
     // dry cells in the stencil of a wet cell (prepare), per direction: 0 WENO, 1 the cell value, 2 the central stencil
     std::vector<unsigned char> drx,dry;
     bool drs;
+
+    // the solid flags with three ghost cells at the partition boundaries (level 0 on several ranks)
+    std::vector<int> flag3;
+    bool patch;
     
     patchBC_interface *pBC;
 };

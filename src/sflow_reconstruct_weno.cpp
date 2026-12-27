@@ -30,6 +30,7 @@ sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC
 {
     pBC = ppBC;
     drs = false;
+    patch = false;
 
     uf=vf=wf=0;
 
@@ -41,6 +42,7 @@ sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC
 {
     pBC = ppBC;
     drs = false;
+    patch = true;
 
     uf=vf=wf=0;
 
@@ -577,7 +579,7 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
 //     water: 0.1 m in the face levels; the channel had lateral level differences of 0.3 m and no steady state)
 // All other cells are unchanged. Solids hold the wet flag of their fluid neighbour (gcsl_start4Vint) and mirrored
 // values: not dry.
-void sflow_reconstruct_weno::prepare(lexer *p)
+void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
 {
     drs = false;
     
@@ -592,7 +594,23 @@ void sflow_reconstruct_weno::prepare(lexer *p)
     dry.assign(ni*nj,0);
     }
     
-    auto isdry = [&](int q) { return p->wet[q]==0 && p->flagslice4[q]>0; };
+    // The stencils of the first cells reach two cells beyond the rank, that of the ghost cell at the face three. The grid
+    // has the solid flags of one ghost cell (gcslflagx): a dry cell further out was no dry cell, and the
+    // reconstruction next to a shoreline changed with the partition. The flags of level 0 do not change after the start.
+    const int *flag = p->flagslice4;
+    
+    if(p->mpi_size>1 && !patch)
+    {
+        if(int(flag3.size())!=ni*nj)
+        {
+        flag3.assign(p->flagslice4,p->flagslice4+ni*nj);
+        pgc->gcslparaxV_int(p,flag3.data(),4);
+        }
+        
+    flag = flag3.data();
+    }
+    
+    auto isdry = [&](int q) { return p->wet[q]==0 && flag[q]>0; };
     
     int any = 0;
     

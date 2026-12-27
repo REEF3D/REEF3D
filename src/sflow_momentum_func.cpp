@@ -567,7 +567,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     starttime=pgc->timer();
     
     // the wet and dry cells of the stage for the reconstruction
-    precon->prepare(p);
+    precon->prepare(p,pgc);
     
     // eta and face water depth
     if(b->pbhon==0)
