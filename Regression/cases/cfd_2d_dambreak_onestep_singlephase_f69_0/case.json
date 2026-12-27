@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_onestep_singlephase",
+ "np": 1,
+ "steps": 80,
+ "ctrl_add": [
+  "F 69 0"
+ ],
+ "description": "cfd_2d_dambreak_onestep_singlephase without the local volume correction (F 69 0): with F 41 1 in a closed domain F 69 1 is on by itself.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "F 69 0 with F 41 1"
+ ]
+}

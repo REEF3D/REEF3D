@@ -1,0 +1,32 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_sub_singlephase_ckpt",
+ "np": 1,
+ "steps": 60,
+ "same_as": "cfd_2d_dambreak_amr_adapt_sub_singlephase_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_dambreak_amr_adapt_sub_singlephase_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_ProbePoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "description": "the restart of cfd_2d_dambreak_amr_adapt_sub_singlephase_ckpt from its checkpoint at half the steps: bitwise the uninterrupted run (regression.py ranks).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase",
+  "amr",
+  "adaptive",
+  "checkpoint"
+ ],
+ "covers": [
+  "F 69 with G 7 1 after a restart"
+ ]
+}

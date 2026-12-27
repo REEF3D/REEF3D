@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_sub_singlephase",
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_dambreak_amr_adapt_sub_singlephase (the single phase with subcycling, the local volume correction F 69 1 on by itself in the closed tank) with a checkpoint every 10 steps: the uninterrupted run of cfd_2d_dambreak_amr_adapt_sub_singlephase_restart.",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase",
+  "amr",
+  "adaptive",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::lvc_level (F 69 with G 7 1)",
+  "lvc_restl in the checkpoints"
+ ]
+}
