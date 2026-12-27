@@ -304,7 +304,11 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
     // crossing threshold: 6DOF 1.0e-20 for x and z, exact for y; DIVEMesh 1.0e-20 for z only
     const double tol = (g.raystyle==1) ? ((dir==2) ? 1.0e-20 : 0.0) : ((dir==1) ? 0.0 : 1.0e-20);
 
-    // the cell of a crossing is checked against its neighbours where IO is known
+    // the cell of a crossing is checked against its neighbours where IO is known: no surface where the cell and
+    // the neighbour on the side of the crossing are solid.  A crossing on the cell centre (within ceps cells)
+    // needs both neighbours: with one of them, by round-off, the wall of a solid through cell centres was taken
+    // for a face inside it, and the solid had no distance to that wall (and no surface in the forces, P 81)
+    const double ceps = 1.0e-6;
     const int off = g.interior ? 0 : 1;
 
     // The solids and the topography of the grid file: a crossing on the boundary of the domain, or beyond it, is
@@ -382,14 +386,8 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
 
                 const bool valid = (i>=g.is+off && i<g.ie-off) && (g.interior || (i+p->origin_i>=0 && i+p->origin_i<p->gknox));
 
-                if(R<p->XP[IP])
-                if(valid)
-                if(IO[IJK]<0 && IO[Im1JK]<0)
-                distcheck=0;
-
-                if(R>=p->XP[IP])
-                if(valid)
-                if(IO[IJK]<0 && IO[Ip1JK]<0)
+                if(valid && IO[IJK]<0)
+                if((R>p->XP[IP]+ceps*p->DXP[IP] || IO[Im1JK]<0) && (R<p->XP[IP]-ceps*p->DXP[IP] || IO[Ip1JK]<0))
                 distcheck=0;
 
                 if(distcheck==1)
@@ -407,14 +405,8 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
 
                 const bool valid = (j>=g.js+off && j<g.je-off) && (g.interior || (j+p->origin_j>=0 && j+p->origin_j<p->gknoy));
 
-                if(R<p->YP[JP])
-                if(valid)
-                if(IO[IJK]<0 && IO[IJm1K]<0)
-                distcheck=0;
-
-                if(R>=p->YP[JP])
-                if(valid)
-                if(IO[IJK]<0 && IO[IJp1K]<0)
+                if(valid && IO[IJK]<0)
+                if((R>p->YP[JP]+ceps*p->DYP[JP] || IO[IJm1K]<0) && (R<p->YP[JP]-ceps*p->DYP[JP] || IO[IJp1K]<0))
                 distcheck=0;
 
                 if(distcheck==1)
@@ -432,14 +424,8 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
 
                 const bool valid = (k>=g.ks+off && k<g.ke-off) && (g.interior || (k+p->origin_k>=0 && k+p->origin_k<p->gknoz));
 
-                if(R<p->ZP[KP])
-                if(valid)
-                if(IO[IJK]<0 && IO[IJKm1]<0)
-                distcheck=0;
-
-                if(R>=p->ZP[KP])
-                if(valid)
-                if(IO[IJK]<0 && IO[IJKp1]<0)
+                if(valid && IO[IJK]<0)
+                if((R>p->ZP[KP]+ceps*p->DZP[KP] || IO[IJKm1]<0) && (R<p->ZP[KP]-ceps*p->DZP[KP] || IO[IJKp1]<0))
                 distcheck=0;
 
                 if(distcheck==1)
