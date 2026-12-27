@@ -1,0 +1,20 @@
+{
+ "description": "A flat channel of 200 m filled 10 m deep drains over a free outfall (F 50 2, F 62 at the bed), semi-implicit (A 210 13), no REEF3D::HYDRO keys. Before patch 0011 the level emptied the boundary cell, the face closed as a dry boundary and nothing left the channel; now the outflow is critical flow over the brink, 1980 to 54 m3/m in 600 s. 400 steps (about 300 s).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup free outfall without REEF3D::HYDRO (dry boundary cell before)"
+ ],
+ "architect": "Hans Bihs"
+}

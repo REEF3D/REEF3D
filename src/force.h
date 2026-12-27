@@ -76,6 +76,7 @@ private:
 	
 	
     void force_calc(lexer*,fdm*,ghostcell*);
+    double press_fluid(lexer*,fdm*,double,double,double);   // the pressure at a point from the cells in the fluid
     void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px
     
     const amr_grid_lookup *amr = nullptr;
@@ -105,7 +106,7 @@ private:
     // force: pressure + wall shear on the solid surface in the box
     double Fx,Fy,Fz;
     
-    // rod trees (Z 20): the loads of the colonies rooted in the box (rodtree_coupling::root_force_box)
+    // rod trees (Z 20): the loads of the colonies rooted in the box (coral_rodtree_link::root_force_box)
     double Fxr,Fyr,Fzr;
     int nroot;
     bool rodmsg;

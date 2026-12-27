@@ -1,0 +1,28 @@
+{
+ "description": "As fnpf_3d_coral_deck_landing_wake, the rotor with its four blades (heli_rotor .. flap_hinge): each flaps by itself and turns through the wind and the wake, with the dynamic inflow of Pitt and Peters. Coarse grid (6 m), 1 rank.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 25,
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt",
+  "floating.stl",
+  "deck.wake"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral",
+  "heli",
+  "wind"
+ ],
+ "covers": [
+  "coral/heli/coral_heli_blades",
+  "coral/heli/coral_deck_pilot: stick trim"
+ ],
+ "architect": "Hans Bihs"
+}

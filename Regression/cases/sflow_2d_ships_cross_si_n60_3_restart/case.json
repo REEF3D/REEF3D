@@ -1,0 +1,32 @@
+{
+ "base": "sflow_2d_ships_cross_si_n60_3_ckpt",
+ "same_as": "sflow_2d_ships_cross_si_n60_3_ckpt",
+ "same_as_rtol": 1e-09,
+ "chain": [
+  {
+   "case": "sflow_2d_ships_cross_si_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_add": [
+  "I 45 15"
+ ],
+ "description": "the restart of sflow_2d_ships_cross_si_n60_3_ckpt from its checkpoint: the windows around the hulls at the place of the ships, the same outputs.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device_hull.cpp, k_sis_hull, semi-implicit step (X 402 2/3)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -180,13 +180,18 @@ void driver::loop_cfd(fdm* a)
         pcfdamr->cpm_step(p,a,pgc);
         
         cfd_step_clock::lap(cfd_step_clock::TRANSPORT);
+        // N 60: the cells of the zones relaxed on the device where the flow has that (iowave_relax_device.cpp)
+        if(!pflow->vel_relax_start_device(p,a,pgc))
+        {
         pflow->u_relax(p,a,pgc,a->u);
         pflow->v_relax(p,a,pgc,a->v);
         pflow->w_relax(p,a,pgc,a->w);
+        }
         cfd_step_clock::lap(cfd_step_clock::RELAX);
         pfsf->update(p,a,pgc,a->phi);
         cfd_step_clock::lap(cfd_step_clock::FLUID);
         pdem->start_cfd(p,a,pgc);
+        ppic->pockets(p,a,pgc);      // PIC with F 41 2: the closed air pockets, with the velocity of the projection
         ppic->step_begin(p,a,pgc);   // PIC (F 81 2): the particle velocities to the water faces
         // F 41 2: the pressures of the closed air pockets from their volumes (cfd_pocket.h)
         cfd_pocket_update(p,a,pgc,pmom,pcfdamr);

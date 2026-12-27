@@ -166,6 +166,16 @@ void dem_shape::build_ellipsoid(double a, double b, double c, int res)
     finish_mesh_shape(false);
     type = DEM_ELLIPSOID;
     dim = dem_vec(a,b,c);
+
+    // mass properties of the ellipsoid itself, not of the mesh inside it (its volume is 0.71 % low): contact
+    // and forcing use the exact surface. Surface area: Thomsen's formula (within 1.1 %, exact for a sphere)
+    volume = 4.0/3.0*dem_pi*a*b*c;
+    inertia_unit = volume/5.0*dem_vec(b*b+c*c,a*a+c*c,a*a+b*b);
+    const double pt = 1.6075;
+    area = 4.0*dem_pi*pow((pow(a*b,pt) + pow(a*c,pt) + pow(b*c,pt))/3.0,1.0/pt);
+    rbound = std::max(a,std::max(b,c));
+    deq = pow(6.0*volume/dem_pi,1.0/3.0);
+    sphericity = std::min(1.0,pow(dem_pi,1.0/3.0)*pow(6.0*volume,2.0/3.0)/area);
     // the level set of the ellipsoid is analytic (ellipsoid_closest), no grid
 }
 
@@ -237,21 +247,41 @@ bool dem_shape::build_mesh(const string &file, double scale, int res, double pad
         return false;
     }
 
+    // the vertex may lie in the next cell of the search grid (rounded coordinates of the file): a cube with
+    // two values of 1.7e-9 m between its corners had 26 edges and was no polyhedron
     map<array<long long,3>,int> index;
     vert.clear();
-    tri.clear();
+    vector<int> all;
     for(auto &v : raw)
     {
         array<long long,3> key = {llround(v(0)/tolw),llround(v(1)/tolw),llround(v(2)/tolw)};
         auto it = index.find(key);
-        if(it==index.end())
+        int id = it!=index.end() ? it->second : -1;
+        for(int c=0; c<27 && id<0; ++c)
         {
-            index[key] = vert.size();
-            tri.push_back(vert.size());
+            auto in = index.find({key[0]+c%3-1,key[1]+(c/3)%3-1,key[2]+c/9-1});
+            if(in!=index.end() && (vert[in->second]-v).norm()<=tolw)
+            id = in->second;
+        }
+        if(id<0)
+        {
+            id = vert.size();
+            index[key] = id;
             vert.push_back(v);
         }
-        else
-        tri.push_back(it->second);
+        all.push_back(id);
+    }
+
+    // triangles without an area after that (two corners in one vertex)
+    tri.clear();
+    for(size_t t=0; t<all.size(); t+=3)
+    if(all[t]!=all[t+1] && all[t+1]!=all[t+2] && all[t+2]!=all[t])
+    tri.insert(tri.end(),all.begin()+t,all.begin()+t+3);
+
+    if(tri.size()<12)
+    {
+        cout<<"DEM: STL file "<<file<<" contains no valid triangles"<<endl;
+        return false;
     }
 
     finish_mesh_shape();
@@ -262,6 +292,22 @@ bool dem_shape::build_mesh(const string &file, double scale, int res, double pad
     }
     type = DEM_MESH;
     build_sdf_grid(res,pad);
+
+    // the winding number of a closed surface is 0 outside and 1 inside. A missing, doubled or turned
+    // triangle gives values between them, and with them a wrong sign of the level set (a point 4 mm below a
+    // cube of 20 mm was 0.8 mm inside it) and a wrong volume, mass and inertia
+    if(winderr>0.02)
+    {
+        cout<<"DEM: STL file "<<file<<" is not a closed surface: missing, doubled or wrongly oriented triangles"
+            <<" (winding number off by "<<winderr<<" near x "<<(frame*windpos + com_file).transpose()<<")"<<endl;
+        return false;
+    }
+    if(windover)
+    {
+        cout<<"DEM: STL file "<<file<<" has parts that overlap or lie in each other with the same orientation: the volume"
+            <<" counts twice there. Unite the parts to one surface"<<endl;
+        return false;
+    }
 
     return true;
 }
@@ -331,6 +377,7 @@ void dem_shape::finish_mesh_shape(bool rotate)
     double vol;
 
     mesh_mass_properties(com,J,vol);
+    com_file = com;
 
     // inward oriented mesh: flip
     if(vol<0.0)
@@ -475,6 +522,8 @@ void dem_shape::build_sdf_grid(int res, double pad)
     gn[q] = int(ceil((hi(q)-lo(q))/gdx)) + 2*npad + 1;
 
     sdfval.assign(size_t(gn[0])*gn[1]*gn[2],0.0f);
+    winderr = 0.0;
+    windover = false;
 
     if(tri.size()/3 > 20000)
     cout<<"DEM: warning, "<<tri.size()/3<<" triangles, SDF generation may take long"<<endl;
@@ -486,6 +535,19 @@ void dem_shape::build_sdf_grid(int res, double pad)
         dem_vec y = g0 + gdx*dem_vec(i,j,k);
         double w;
         double d = mesh_distance(y,w);
+
+        // closed surface: whole numbers, 0 or 1 (not checked next to the surface)
+        if(d>0.25*gdx)
+        {
+            double e = fabs(w-round(w));
+            if(e>winderr)
+            {
+                winderr = e;
+                windpos = y;
+            }
+            if(round(w)>1.5 || round(w)<-0.5)
+            windover = true;
+        }
         sdfval[(size_t(k)*gn[1] + j)*gn[0] + i] = float(w>0.5 ? -d : d);
     }
 }

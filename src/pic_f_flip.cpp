@@ -29,6 +29,8 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"pic_gfm.h"
+#include"solid_closed.h"
+#include<algorithm>
 #include<vector>
 
 // Phase 2 (F 81 1, 2): the momentum of the water from the particles (F 81 2: the air Eulerian).
@@ -62,6 +64,8 @@ Architect: Hans Bihs
 
 void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 {
+    solids(p,a);
+
     if(!flipmode)
     return;
 
@@ -69,7 +73,6 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
     halo(p,pgc,H,true);
 
     const int size = p->imax*p->jmax*p->kmax;
-    std::vector<double> sw(size), sv(size);
 
     for(int c=0; c<3; ++c)
     {
@@ -77,73 +80,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         continue;
 
         field &f = c==0 ? static_cast<field&>(a->u) : (c==1 ? static_cast<field&>(a->v) : static_cast<field&>(a->w));
-        const int *flag = c==0 ? p->flag1 : (c==1 ? p->flag2 : p->flag3);
-        const int di = c==0, dj = c==1, dk = c==2;
 
-        std::fill(sw.begin(),sw.end(),0.0);
-        std::fill(sv.begin(),sv.end(),0.0);
+        p2g(p,a,c,H);
 
-        // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
-        auto scatter = [&](double x, double y, double z, double val, const double *b)
-        {
-            int ii[8], jj[8], kk[8];
-            double ww[8];
-            const int n = stencil(p,c+1,x,y,z,ii,jj,kk,ww);
-
-            for(int m=0; m<n; ++m)
-            {
-                const int g = cell_index(p,ii[m],jj[m],kk[m]);
-                double v = val;
-
-                if(apic)
-                {
-                double X[3];
-                node(p,c+1,ii[m],jj[m],kk[m],X);
-                v += b[0]*(X[0]-x) + b[1]*(X[1]-y) + b[2]*(X[2]-z);
-                }
-
-                sw[g] += ww[m];
-                sv[g] += ww[m]*v;
-            }
-        };
-
-        for(const auto &q : P)
-        scatter(q.x,q.y,q.z, c==0 ? q.u : (c==1 ? q.v : q.w), q.b+3*c);
-
-        for(size_t m=0; m+15<=H.size(); m+=15)
-        scatter(H[m],H[m+1],H[m+2],H[m+3+c],&H[m+6+3*c]);
-
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
-        {
-            const int g = cell_index(p,i,j,k);
-
-            if(flag[g]<=0 || sw[g]<=1.0e-12)
-            continue;
-
-            // the faces in the water: phi >= 0 at the face (the mean of its two cells); single phase
-            // (F 81 1) all faces next to a cell in the water, as for the projection (pjm_corr) and
-            // the extension (pic_f::air_velocity)
-            const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
-
-            const double wet = PIC_GFM_WET*p->DXM;
-
-            if(single ? (f0<wet && f1<wet) : (0.5*(f0+f1) < 0.0))
-            continue;
-
-            // F 75 1 (single phase): a face at the free surface (one cell in the air) keeps the
-            // velocity of the grid, from the projection of the step before. The particles there have
-            // the water on one side only; their velocity on these faces damped the sloshing tank
-            // (2 cells per wave height, CFL 0.25) by 1.1 % of its energy per period, without it
-            // 0.0 %. These faces then get no convection (none on the grid with F 81 1): the
-            // spilling breaker overshoots (H at breaking 0.191 m against 0.177 m, measured 0.163 m)
-            // and the dam break gains twice as many particles from the reseeding (F 86)
-            if(single && p->F75==1 && (f0<wet || f1<wet))
-            continue;
-
-            f(i,j,k) = sv[g]/sw[g];
-        }
+        for(int n=0; n<size; ++n)
+        conv[c][n] = f.V[n] - conv[c][n];
 
         if(c==0)
         pgc->start1(p,f,10);
@@ -156,11 +97,301 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
     // the velocity of the start of the step, extended into the air, for the FLIP update
     water_velocity(p,a,pgc);
 
+    // single phase: at the faces next to the water (in the air, in a solid) that took the velocity of
+    // particles, its difference to the extended one: they keep it over the step (pic_f::extend; not with F 75 1, whose
+    // faces at the surface have no velocity of the particles)
+    if(single && p->F75!=1)
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        excess_begin(p,a,c);
+
+        if(c==0)
+        pgc->start1(p,*uw,10);
+        if(c==1)
+        pgc->start2(p,*vw,11);
+        if(c==2)
+        pgc->start3(p,*ww,12);
+    }
+
+    wall_velocity(p,a,pgc);
+
     for(int n=0; n<size; ++n)
     {
         uo->V[n] = uw->V[n];
         vo->V[n] = vw->V[n];
         wo->V[n] = ww->V[n];
+    }
+}
+
+// component c of the velocity of the faces from the particles (conv: the velocity before)
+void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+    std::vector<double> sw(size,0.0), sv(size,0.0);
+
+    // single phase with APIC: the lowest and highest velocity of the particles around a face
+    const bool limit = single && apic;
+    std::vector<double> vlo(limit ? size : 0,1.0e20), vhi(limit ? size : 0,-1.0e20);
+
+    field &f = c==0 ? static_cast<field&>(a->u) : (c==1 ? static_cast<field&>(a->v) : static_cast<field&>(a->w));
+    const int *flag = c==0 ? p->flag1 : (c==1 ? p->flag2 : p->flag3);
+    const int di = c==0, dj = c==1, dk = c==2;
+
+    excess[c].clear();
+
+    conv[c].assign(f.V,f.V+size);
+
+    if(single)
+    carried[c].assign(size,0);
+
+    // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
+    // weighted with the volume of the particle
+    auto scatter = [&](double x, double y, double z, double vol, double val, const double *b)
+    {
+        int ii[8], jj[8], kk[8];
+        double ww[8];
+        const int n = stencil(p,c+1,x,y,z,ii,jj,kk,ww);
+
+        for(int m=0; m<n; ++m)
+        {
+            const int g = cell_index(p,ii[m],jj[m],kk[m]);
+            double v = val;
+
+            if(apic)
+            {
+            double X[3];
+            node(p,c+1,ii[m],jj[m],kk[m],X);
+            v += b[0]*(X[0]-x) + b[1]*(X[1]-y) + b[2]*(X[2]-z);
+            }
+
+            sw[g] += vol*ww[m];
+            sv[g] += vol*ww[m]*v;
+
+            if(limit && ww[m]>0.0)
+            {
+            vlo[g] = std::min(vlo[g],val);
+            vhi[g] = std::max(vhi[g],val);
+            }
+        }
+    };
+
+    for(const auto &q : P)
+    scatter(q.x,q.y,q.z,q.vol, c==0 ? q.u : (c==1 ? q.v : q.w), q.b+3*c);
+
+    for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
+    scatter(H[m],H[m+1],H[m+2],H[m+3],H[m+NH+c],&H[m+NH+3+3*c]);
+
+    if(single)
+    fmass[c] = sw;
+
+    // (a patch of the mesh refinement: with the faces at its low edge, which lie in the margin)
+    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
+    for(int k=(patch ? -dk : 0); k<p->knoz; ++k)
+    {
+        const int g = cell_index(p,i,j,k);
+
+        if(flag[g]<=0 || sw[g]<=1.0e-12*cellvolume(p,i,j,k))
+        continue;
+
+        // the faces in the water: phi >= 0 at the face (the mean of its two cells); single phase
+        // (F 81 1) all faces next to a cell in the water, as for the projection (pjm_corr) and
+        // the extension (pic_f::air_velocity); those in the air see below
+        const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
+
+        const double wet = PIC_GFM_WET*p->DXM;
+
+        if(!single && 0.5*(f0+f1) < 0.0)
+        continue;
+
+        // single phase: the particles too few for a cell in the water (a drop, the tip of a jet, a thin
+        // sheet) give their velocity to the faces in the air around them too, and these keep it
+        // (pic_f::extend): they fall with gravity. Without it such particles took the velocity of
+        // the air, 0: a drop of two cells hung in the air
+        if(single)
+        carried[c][g] = 1;
+
+        // F 75 1 (single phase): a face at the free surface (one cell in the air) keeps the
+        // velocity of the grid, from the projection of the step before. The particles there have
+        // the water on one side only; their velocity on these faces damped the sloshing tank
+        // (2 cells per wave height, CFL 0.25) by 1.1 % of its energy per period, without it
+        // 0.0 %. These faces then get no convection (none on the grid with F 81 1): the
+        // spilling breaker overshoots (H at breaking 0.191 m against 0.177 m, measured 0.163 m)
+        // and the dam break gains twice as many particles from the reseeding (F 86)
+        if(single && p->F75==1 && (f0<wet || f1<wet))
+        continue;
+
+        f(i,j,k) = sv[g]/sw[g];
+
+        // a face in the air: not beyond the velocities of the particles around it. The gradient of APIC
+        // goes on past the last particle of a jet or a thin sheet, and as these faces keep their velocity,
+        // the tips tore into twice as many drops (dam break of Kelly et al. 2015, H/40)
+        if(limit && f0<wet && f1<wet)
+        f(i,j,k) = std::max(vlo[g],std::min(vhi[g],f(i,j,k)));
+    }
+}
+
+// the difference of the velocity of the particles to the extended one in the first layer around the water
+void pic_f::excess_begin(lexer *p, fdm *a, int c)
+{
+    field &f = c==0 ? static_cast<field&>(a->u) : (c==1 ? static_cast<field&>(a->v) : static_cast<field&>(a->w));
+    field &e = ext(c);
+
+    excess[c].assign(p->imax*p->jmax*p->kmax,0.0);
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int g = cell_index(p,i,j,k);
+
+        if(!carried[c][g] || layer[c][g]!=1)
+        continue;
+
+        excess[c][g] = f.V[g] - e.V[g];
+        e.V[g] = f.V[g];
+    }
+}
+
+// the convection of the particles in the stages of the SSP step (pic.h)
+void pic_f::stage_convection(lexer *p, int c, double w, field &f)
+{
+    if(w==0.0 || conv[c].empty())
+    return;
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int n=cell_index(p,i,j,0), e=n+p->knoz; n<e; ++n)
+    f.V[n] += w*conv[c][n];
+}
+
+// single phase: the horizontal momentum of the water columns. The projection gives a face with the acceleration d
+// the force theta V d (V its volume, theta V up to the free surface, pic_gfm.cpp), and these forces add up to
+// the difference of the pressure between the ends of the tank. The particles take m d, m the water of the particles
+// around the face, and at a plane surface the two are the same over the depth, but not at the front of a bore: 2 m
+// behind the dam (0.2 m of water into 0.05 m, 8 and 2 cells) 3.6 % of the momentum were missing, 1.5 % into 0.1 m.
+// Of the faces at the surface (next to the air and in it) the difference
+//     sum (theta V d - m d)
+// goes back to its column of faces, the same velocity over the depth; not in the relaxation zones, around floating
+// bodies, at the faces of the direct forcing (D 1 1) and in columns of less than half a cell of water
+void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(!single || !flipmode)
+    return;
+
+    for(int c=0; c<2; ++c)
+    {
+        if((c==1 && p->j_dir==0) || fmass[c].empty())
+        continue;
+
+        field &e = c==0 ? static_cast<field&>(*uw) : static_cast<field&>(*vw);
+        const int *flag = c==0 ? p->flag1 : p->flag2;
+        const int di = c==0, dj = c==1;
+
+        // per column of faces: the difference, the water, and whether it is left out
+        const size_t nc = size_t(p->gknox)*p->gknoy;
+        std::vector<double> loc(3*nc,0.0), col(3*nc,0.0);
+
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        {
+            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+
+            if(inzone(p,p->XP[i+marge],p->YP[j+marge]) || i+p->origin_i+di>=p->gknox || j+p->origin_j+dj>=p->gknoy)
+            loc[g+2] = 1.0;
+        }
+
+        column_sum(p,a,c,[&](int i, int j, int, double d, double m, bool out)
+        {
+            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+
+            if(out)
+            loc[g+2] = 1.0;
+
+            loc[g] += d;
+            loc[g+1] += m;
+        });
+
+        MPI_Allreduce(loc.data(),col.data(),int(3*nc),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+        const double dmax = 0.1*std::fabs(p->W22)*p->dt;
+
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        {
+            const size_t g = 3*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
+
+            if(col[g+2]>0.0 || col[g+1]<0.5*cellvolume(p,i,j,0))
+            continue;
+
+            const double d = std::max(-dmax,std::min(dmax,col[g]/col[g+1]));
+
+            for(int k=0; k<p->knoz; ++k)
+            if(flag[cell_index(p,i,j,k)]>0)
+            e.V[cell_index(p,i,j,k)] += d;
+        }
+
+        if(c==0)
+        pgc->start1(p,e,10);
+        if(c==1)
+        pgc->start2(p,e,11);
+    }
+
+    wall_ghost(p);
+}
+
+// per face of component c (i, j, k): its part of the difference, its water; out: next to a floating body, its
+// column is left out
+void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int,int,double,double,bool)> &add)
+{
+    const double wet = PIC_GFM_WET*p->DXM;
+    field &e = ext(c);
+    field &o = old(c);
+    field &fbh = c==0 ? static_cast<field&>(a->fbh1) : static_cast<field&>(a->fbh2);
+    const int *flag = c==0 ? p->flag1 : p->flag2;
+    const int di = c==0, dj = c==1;
+
+    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int n = cell_index(p,i,j,k);
+        const double m = fmass[c][n];
+        const double mb = (k==0 && p->ZN[marge]<=zglo_s) ? fmass[c][cell_index(p,i,j,-1)] : 0.0;
+
+        if(flag[n]<=0)
+        {
+        add(i,j,k,0.0,m+mb,false);
+        continue;
+        }
+
+        const bool out = p->X10>0 && std::min(a->fb(i,j,k),a->fb(i+di,j+dj,k))<p->DXM;
+        double s = 0.0;
+
+        if(!(p->D1!=2 && fbh(i,j,k)>1.0e-6))
+        {
+            const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k);
+            const bool w0 = f0>=wet, w1 = f1>=wet;
+            const double d = e.V[n] - o.V[n];
+
+            if(!w0 && !w1)
+            s = -m*d;
+            else
+            if(!(w0 && w1 && a->phi(i,j,k+1)>=wet && a->phi(i+di,j+dj,k+1)>=wet
+                          && a->phi(i,j,k-1)>=wet && a->phi(i+di,j+dj,k-1)>=wet))
+            {
+            const double theta = (w0 && w1) ? 1.0 : std::max(1.0e-3, w0 ? f0/(f0-f1) : f1/(f1-f0));
+            const double V = (c==0 ? p->DXP[i+marge] : p->DXN[i+marge])*p->DZN[k+marge]
+                           *(p->j_dir==1 ? (c==1 ? p->DYP[j+marge] : p->DYN[j+marge]) : 1.0);
+
+            s = (theta*V*solid_face_aperture(p,a,i,j,k,di,dj,0) - m)*d;
+            }
+        }
+
+        add(i,j,k,s,m+mb,out);
     }
 }
 
@@ -201,6 +432,36 @@ void pic_f::g2p(lexer *p, fdm *a)
 
         if(apic)
         affine(p,q);
+
+        // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
+        // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
+        // after 3 s, the time step with it). It is stopped at the wall
+        if(single && solid_walls(p))
+        {
+            const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+            const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+            const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+            double f, nn[3];
+
+            if(!pic_gfm_water(p,a,ci,cj,ck) && !pic_gfm_water(p,a,ci,cj,ck+1)
+               && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<0.5*p->DXM)
+            {
+            const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
+
+            q.u -= vn*nn[0];
+            q.v -= vn*nn[1];
+            q.w -= vn*nn[2];
+
+                for(int m=0; m<3; ++m)
+                {
+                const double bn = nn[0]*q.b[m] + nn[1]*q.b[3+m] + nn[2]*q.b[6+m];
+
+                q.b[m] -= bn*nn[0];
+                q.b[3+m] -= bn*nn[1];
+                q.b[6+m] -= bn*nn[2];
+                }
+            }
+        }
     }
 }
 

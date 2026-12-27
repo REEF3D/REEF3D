@@ -111,7 +111,25 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
     extend(p,a,pgc,U,*uw,0,3,single);
     extend(p,a,pgc,V,*vw,1,3,single);
     extend(p,a,pgc,W,*ww,2,3,single);
+    wall_velocity(p,a,pgc);
 
+    stage_move(p,a,s);
+
+    xchange(p,pgc);
+
+    if(s<3)
+    phi_build(p,a,pgc,true);
+
+    if(s==3)
+    {
+    lost = (long long)pgc->globalsum(double(lost));
+    lost_total += lost;
+    staged = true;
+    }
+}
+
+void pic_f::stage_move(lexer *p, fdm *a, int s)
+{
     const double dt = p->dt;
     const double c0 = s==1 ? 0.0 : (s==2 ? 0.75 : 1.0/3.0);   // weight of xn
 
@@ -176,18 +194,6 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
 
         ++n;
     }
-
-    xchange(p,pgc);
-
-    if(s<3)
-    phi_build(p,a,pgc,true);
-
-    if(s==3)
-    {
-    lost = (long long)pgc->globalsum(double(lost));
-    lost_total += lost;
-    staged = true;
-    }
 }
 
 void pic_f::velocity(lexer *p, fdm *a, double xp, double yp, double zp, double &up, double &vp, double &wp)
@@ -239,6 +245,17 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     return true;
 }
 
+// is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
+// (at the start of every step, the bed may move)
+void pic_f::solids(lexer *p, fdm *a)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+    auto below = [&](const double *V) { return std::any_of(V,V+size,[](double v) { return v<0.0; }); };
+
+    insolid = p->solidread>0 && below(a->solid.V);
+    intopo = below(a->topo.V);
+}
+
 // a solid at the position: a blocked cell (flag4 < 0: topography, solid, object of the grid;
 // the ghost cells of the neighbour subdomains have their flags) or the immersed solid,
 // topography or floating body (X 10 1) (level sets < 0). The static loop indices are left
@@ -256,10 +273,10 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
     if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0)
     return true;
 
-    if(p->solidread>0 && ipol(p,a->solid,4,xp,yp,zp)<0.0)
+    if(insolid && ipol(p,a->solid,4,xp,yp,zp)<0.0)
     return true;
 
-    if(ipol(p,a->topo,4,xp,yp,zp)<0.0)
+    if(intopo && ipol(p,a->topo,4,xp,yp,zp)<0.0)
     return true;
 
     if(p->X10==1 && ipol(p,a->fb,4,xp,yp,zp)<0.0)
@@ -337,14 +354,45 @@ bool pic_f::domain(lexer *p, double &xp, double &yp, double &zp)
     return true;
 }
 
-// a particle that ended in a solid: the components of its step that take it there are
-// undone, the vertical one first (the bed), then x and y, then two of them, then all
+// a particle that ended in a solid goes back out along the normal of its surface, so that it slides
+// along it. Where that finds no place (a cell of the grid that is blocked), the components of its step
+// that take it there are undone, the vertical one first (the bed), then x and y, then two of them,
+// then all. With this alone (before) no particle at a sloping bed could go up the slope: each step
+// ended in the bed and was undone, the water at the bed was held in place
 void pic_f::slide(lexer *p, fdm *a, pic_data &q, double x0, double y0, double z0)
 {
     if(!blocked(p,a,q.x,q.y,q.z))
     return;
 
     const double xn=q.x, yn=q.y, zn=q.z;
+
+    // along the surface of the solid: out along its normal, the tangential part of the step stays
+    {
+        const double h = p->DXN[std::min(std::max(cell(p->XN,p->knox,xn),0),p->knox-1)+marge];
+        double x=xn, y=yn, z=zn, f, nn[3];
+
+        for(int t=0; t<3; ++t)
+        {
+            if(!solid_distance(p,a,x,y,z,f,nn) || f<-h)
+            break;
+
+            if(f<1.0e-6*h)
+            {
+            const double s = 1.0e-4*h - f;
+            x += s*nn[0];
+            y += s*nn[1];
+            z += s*nn[2];
+            }
+
+            double xd=x, yd=y, zd=z;
+
+            if(domain(p,xd,yd,zd) && !blocked(p,a,xd,yd,zd))
+            {
+            q.x=xd; q.y=yd; q.z=zd;
+            return;
+            }
+        }
+    }
 
     // which components are undone: bit 0 x, bit 1 y, bit 2 z
     const int tries[6] = {4, 1, 2, 5, 6, 3};

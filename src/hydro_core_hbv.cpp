@@ -47,7 +47,6 @@ MAXBAS: Q0+Q1+Q2 is spread over the following steps with the triangular weights
 */
 void hydro_core::vertical(lexer *p)
 {
-    const int ns=int(sx.size());
     const double dtd=dt/86400.0;
     const double dth=dt/3600.0;
     const double tday=(t+0.5*dt)/86400.0;
@@ -57,7 +56,8 @@ void hydro_core::vertical(lexer *p)
     for(int n=n0; n<n1; ++n)
     {
         const int o=n-n0;
-        const double *w=&wgt[size_t(o)*ns];
+        const double *w=&wgt[size_t(o)*nw];
+        const int *s=&wst[size_t(o)*nw];
 
         const double tt=P(n,TT), cfmax=P(n,CFMAX)*dtd, fc=P(n,FC), lp=P(n,LP), beta=P(n,BETA);
         double recharge=0.0, sP=0.0, sT=0.0, sE=0.0, sEa=0.0, sgm=0.0;
@@ -70,11 +70,11 @@ void hydro_core::vertical(lexer *p)
             continue;
 
             double T=0.0, Pr=0.0, E=0.0;
-            for(int k=0; k<ns; ++k)
+            for(int k=0; k<nw; ++k)
             {
-                T  += w[k]*(mT[k] - P(n,TCALT)/100.0*(zb-sz[k]));
-                Pr += w[k]*mP[k]*max(0.0,1.0+P(n,PCALT)/10000.0*(zb-sz[k]));
-                E  += w[k]*mE[k];
+                T  += w[k]*(mT[s[k]] - P(n,TCALT)/100.0*(zb-sz[s[k]]));
+                Pr += w[k]*mP[s[k]]*max(0.0,1.0+P(n,PCALT)/10000.0*(zb-sz[s[k]]));
+                E  += w[k]*mE[s[k]];
             }
             Pr*=dth;
             E = fhasE ? E*dth : pet_oudin(p,T,tday)*dtd;

@@ -53,8 +53,11 @@ Derived
            Baldock et al. (1998) with Hb = 0.73 h:
              Dbr = 1/4 g/Tp exp(-(Hb/Hrms)^2) (Hb^2 + Hrms^2)
   S 118 1  stirring by breaking (XBeach, Roelvink et al. 2009):
-             kb = (Dbr)^(2/3)/(exp(h/Hrms) - 1),
+             kb = (Dbr)^(2/3)/(exp(h/L) - 1), L <= h the thickness of
+             the roller sqrt(Dbr T/(g A 749)), without a roller Hrms
              Urms_eff^2 = Urms^2 + 1.45 kb
+           Soulsby-van Rijn (S 11 6): kb T/T_bore instead of kb, the
+           turbulence under the bore front (bore_duration)
   Uw = sqrt(2) Urms_eff   amplitude of the equivalent monochromatic wave
   Skewness Sk and asymmetry As of the near-bed orbital velocity after
   Ruessink, Ramaekers and van Rijn (2012) from the Ursell number
@@ -63,7 +66,7 @@ Derived
              psi = -90 deg + 90 deg tanh(0.815/Ur^0.672)
              Sk = B cos(psi), As = B sin(psi)
   asymmetry transport velocity (XBeach, van Thiel de Vries 2009)
-             ua = S 117 (Sk - As) Urms_eff, in the direction of the waves
+             ua = S 117 (Sk - As) Urms, in the direction of the waves
 Wave cycle (orbital): the near-bed orbital velocity u_w(t) along (ex,ey),
   zero mean and rms Urms_eff, S 116 0 sinusoidal, S 116 1 Abreu et al.
   (2010) with r and phi from B and psi (Ruessink et al. 2012):
@@ -126,6 +129,7 @@ public:
     void cycle(lexer*, int ii, int jj, int nph, double *uw);
     
     // unit-rms shape of the Abreu et al. (2010) velocity for B, psi (radians) at nph phases
+    static double bore_duration(double);
     static void abreu(double B, double psi, int nph, double *u);
     
     // Ruessink et al. (2012): B and psi (radians) of the Ursell number

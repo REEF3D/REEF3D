@@ -1,0 +1,16 @@
+{
+ "description": "FNPF: a train of first-order solitary waves (B 92 9), one every 6 s (B 137): the potential behind each wave that has passed is lower by the same step.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 900,
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "iowave",
+  "fnpf"
+ ],
+ "covers": [
+  "wave_lib_solitary_1st::wave_fi with B 137"
+ ]
+}

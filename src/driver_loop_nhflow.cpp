@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -38,8 +39,10 @@ Author: Hans Bihs
 #include"6DOF_header.h"
 #include"nhflow_header.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
+#include"nhflow_lock.h"
 #include"seastate_nhflow.h"
 #include"nhflow_amr.h"
 #include"nhflow_longrun.h"
@@ -49,6 +52,7 @@ Author: Hans Bihs
 #include"lagoon_output.h"
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
+#include"surfer_coupling.h"
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
 #include"6DOF_prof.h"
@@ -110,11 +114,19 @@ void driver::loop_nhflow()
         
         pnhfsf->depth_update(p,d,pgc,pflow);
         
+        // ship lock (lock.txt): valves, network of the filling system, gates
+        if(d->lock!=nullptr)
+        d->lock->step(p,d,pgc);
+        
         // Lagrangian particles: release, velocity at t^n
         pnhfpart->step_begin(p,d,pgc);
 
         // DEM
         pdem->start_nhflow(p,d,pgc);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        phuman->start_nhflow(p,d,pgc);
         
         // ice floes (A 380): their state and footprints at t^n
         if(d->ice!=nullptr)
@@ -142,8 +154,19 @@ void driver::loop_nhflow()
         if(pcoral!=nullptr)
         pcoral->step(p,pgc);
 
+        // surfers (Z 60): on the waves of this step
+        if(psurf!=nullptr)
+        psurf->start_nhflow(p,d,pgc);
+
         //timestep control
         p->simtime+=p->dt;
+
+        if(d->lock!=nullptr)
+        d->lock->print(p,d,pgc,false);
+
+        // soil stress model (S 200), at the new time level
+        if(psoil!=nullptr)
+        psoil->step(p,d,pgc);
 
         // long-run statistics (P 160), weight dt of the step just done
         if(plongrun!=nullptr)

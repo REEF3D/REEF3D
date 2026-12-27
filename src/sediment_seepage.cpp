@@ -62,10 +62,11 @@ S 150 1: the exchange is also a sink/source of the flow, h -= e dt (UH, VH, WH s
 kept); S 150 2: the bed shear only.
 
 Diagnostics: REEF3D_NHFLOW_Sediment/Seepage/seepage-<rank>.dat every 0.25 s: t x y z_b h H w.
-Cartesian grids without mesh refinement only (called from sediment_algorithm_nhflow before taucritbed).
+Cartesian grids without mesh refinement only (called from sediment_algorithm_nhflow before taucritbed; S 10 12: in the
+first stage with the factors of the last flow step (advance 0), the second stage advances the water table).
 --------------------------------------------------------------------*/
 
-void sediment_f::seepage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void sediment_f::seepage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int advance)
 {
     if(p->S150<=0)
     return;
@@ -113,7 +114,9 @@ void sediment_f::seepage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             <<(p->S150==1 ? ", with the mass exchange" : ", bed shear only")<<endl;
     }
 
-    const double dt = p->simtime - gw_t0;
+    const double dt = advance==1 ? p->simtime - gw_t0 : 0.0;
+
+    if(advance==1)
     gw_t0 = p->simtime;
 
     slice4 &H = *gw_H;

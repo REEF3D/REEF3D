@@ -110,6 +110,7 @@ private:
     bool ready;
     bool usable;
     bool cartesian;  // CFD: levels at fixed heights
+    bool moving;     // a moving tank (B 181 - B 183, B 192): a rigid motion with every output
     int t;
     int nx, ny, nz;
     int rank;
@@ -127,6 +128,7 @@ private:
         double time = 0.0;
         long long iteration = 0;
         std::vector<float> z;  // σ-grids: heights of the points, levels outermost
+        double translation[3] = {0.0, 0.0, 0.0}, rotation[4] = {1.0, 0.0, 0.0, 0.0};  // a moving tank
         std::vector<std::pair<std::string, std::vector<float> > > fields;
         bool ok = true;
     };
@@ -225,8 +227,11 @@ private:
 class lagoon_amr_output
 {
 public:
-    // solver: "FNPF", "NHFLOW", "SFLOW"; fields: the cell fields of every grid, in order
-    lagoon_amr_output(const char *solver, const std::vector<lagoon_amr::field> &fields);
+    // solver: "FNPF", "NHFLOW", "SFLOW", "SEASTATE", "CFD"; fields: the cell fields of every grid, in order.
+    // what: the set <solver>_<what>, its role in LAGOON; folder: where its files go (REEF3D_<SOLVER>_AMR when
+    // empty); latest: the set holds the newest output alone (lagoon_amr)
+    lagoon_amr_output(const char *solver, const std::vector<lagoon_amr::field> &fields, const char *what="amr",
+                      const char *folder="", bool latest=false);
 
     // every rank, at every AMR output, with its grids. True on every rank when the output
     // is in the store; false (on every rank) when the .vtr and .vtm files are needed
@@ -237,8 +242,9 @@ public:
     static bool files_needed(lexer*, bool stored);
 
 private:
-    std::string solver;
+    std::string solver, what, folder;
     std::vector<lagoon_amr::field> fields;
+    bool latest;
     lagoon_amr *writer;
     bool usable;
 };

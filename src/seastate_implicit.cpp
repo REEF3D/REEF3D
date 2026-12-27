@@ -274,7 +274,7 @@ double seastate_implicit::active_energy(lexer *p, fdm_seastate *e)
     shared_active &A = *sact;
     double emax = 0.0, ns = 0.0, nc = 0.0;
     ACTIVE_CELLS
-    if(e->wet(ci,cj)==1 && (skp==nullptr || (*skp)(ci,cj)==0))
+    if(e->wet(ci,cj)==1 && (skp==nullptr || (*skp)(ci,cj)==0) && (hld==nullptr || (*hld)(ci,cj)==0))
     {
     const size_t c = size_t(ci-A.imin)*A.nj + (cj-A.jmin);
     nc += 1.0;
@@ -413,6 +413,9 @@ void seastate_implicit::sweep(lexer *p, fdm_seastate *e, int q, const seastate_s
             (*vis)(ci,cj);
         continue;
         }
+
+        if(hld!=nullptr && (*hld)(ci,cj)==1)
+        continue;
 
         if(e->wet(ci,cj)==1)
         {
@@ -765,7 +768,7 @@ void seastate_implicit::sweep_threads(lexer *p, fdm_seastate *e, int q, const se
                 if(visT!=nullptr)
                 (*visT)(t,ci,cj);
                 }
-                else if(e->wet(ci,cj)==1)
+                else if(e->wet(ci,cj)==1 && (hld==nullptr || (*hld)(ci,cj)==0))
                 s->cellw(p,e,q,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
             }
 
@@ -958,6 +961,7 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     ri0 = o.ri0; ri1 = o.ri1; rj0 = o.rj0; rj1 = o.rj1;
     rwid = o.rwid;
     skp = o.skp;
+    hld = o.hld;
     fcs = o.fcs;
     eps = o.eps;
     order2 = o.order2;
@@ -986,6 +990,33 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     sgen = o.sgen;
     scache = o.scache;
     sdev = o.sdev;
+}
+
+void seastate_implicit::second_config(const seastate_implicit &o, seastate_source *s)
+{
+    // the state of this solver stays its own
+    const std::shared_ptr<shared_ranges> r = sr;
+    const std::shared_ptr<shared_active> a = sact;
+    const std::shared_ptr<shared_lag> l = slag;
+    const std::shared_ptr<shared_warm> w = swarm;
+    const std::shared_ptr<source_cache> c = scache;
+    const long n = sgen;
+    const bool lo = lagon;
+    sliceint *h = hld;
+
+    copy_config(o);
+
+    sr = r;
+    sact = a;
+    slag = l;
+    swarm = w;
+    scache = c;
+    sgen = n;
+    lagon = lo;
+    hld = h;
+    sdev = nullptr;
+    wfld = nullptr;
+    src = s;
 }
 
 // N 60: the device takes the DIA of the sweeps that keep the source terms of an iteration (A 767 1) on the whole
@@ -1563,7 +1594,7 @@ void seastate_implicit::solve(lexer *p, fdm_seastate *e, int q, int ci, int cj, 
     // (the cell by ci, cj and not through i, j of increment: those are static, one pair for all solvers and threads;
     // with the threads of the composite sweep, A 797 1 and A 798 > 1, a thread could take the cell of another thread
     // between the assignment and the call, a cell of another patch, even outside this one)
-    if(e->wet(ci,cj)==1)
+    if(e->wet(ci,cj)==1 && (hld==nullptr || (*hld)(ci,cj)==0))
     cellw(p,e,q,ci,cj,N0!=nullptr ? N0->spec(ci,cj) : nullptr,rdt,Nb,side,refraction,fshift);
 }
 

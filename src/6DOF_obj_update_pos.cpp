@@ -50,7 +50,7 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
 
     // the triangles as at the last cast on this grid (a fixed body, or a body at rest): the level set
     // of that cast. The ray cast and the reinitialisation of a fixed hull took more than half of the
-    // run time at every stage (OF1 in current); the level set is the same to the bit.
+    // run time at every stage (a fixed cage in a current); the level set is the same to the bit.
     if(fb_unchanged(p,a,pgc))
     {
         std::copy(fbc_v.begin(),fbc_v.end(),a->fb.V);

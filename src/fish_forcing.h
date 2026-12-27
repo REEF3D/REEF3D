@@ -23,37 +23,36 @@ Architect: Hans Bihs
 #ifndef FISH_FORCING_H_
 #define FISH_FORCING_H_
 
-#include"increment.h"
+#include"momentum_sink.h"
 #include<vector>
 #include<fstream>
 
 class lexer;
-class fdm;
 class ghostcell;
 
 // X 340 1: the forces of a school of fish on the water, as point forces from fish_forces.dat (the agent fish of
-// tools/fish_agents, fish_agents3d.py --forces), spread onto the CFD grid with the Peskin kernel of the nets
-// (net_interface::dlm_cfd) and added to Fext, Gext, Hext.  The file: lines "x y z fx fy fz" (the force of the
+// tools/fish_agents, fish_agents3d.py --forces), spread onto the grid of CFD or NHFLOW (momentum_sink).  The file: lines "x y z fx fy fz" (the force of the
 // fish on the water [N]), in blocks that each start with a line "t <time>" (without one, a single block from t
 // = 0); at each time the last block that has begun acts.  Lines that start with "#" are comments.  With the
-// 6DOF of no floating body (sixdof_void); not with the mesh refinement (cfd_amr).
-class fish_forcing : public increment
+// 6DOF of no floating body (sixdof_void). The points of a school in a cage of coral.txt (keyword fish) move with it.
+class fish_forcing
 {
 public:
     fish_forcing(lexer*, ghostcell*);
 
-    void spread_cfd(lexer*, fdm*, ghostcell*);
+    // the forces at the time of the step
+    void update(lexer*);
 
 private:
-    double kernel(double) const;
-
     struct block
     {
         double t;
-        std::vector<double> x, y, z, fx, fy, fz;
+        std::vector<double> x, f;       // 3 per point
     };
     std::vector<block> blocks;
     int current;
+    long moves = -1;
+    momentum_sink sink;
     std::ofstream logout;
 };
 

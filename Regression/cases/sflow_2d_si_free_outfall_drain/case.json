@@ -1,0 +1,20 @@
+{
+ "description": "sflow_1d_si_free_outfall_drain on 8 cells across (200 m x 16 m, 2 m cells): the base of the device cases of the free outfall (patch 0011). 400 steps.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup free outfall in 2D (the faces of the edge cells of an outflow side)"
+ ],
+ "architect": "Hans Bihs"
+}

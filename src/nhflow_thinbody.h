@@ -40,7 +40,7 @@ using namespace std;
 // Sharp thin bodies in NHFLOW: a service for bodies thinner than a cell (membranes X 330 'mobility sharp'; plates,
 // porous sheets later). The body is not smeared over a layer of cells: only the links between two neighbouring cell
 // centres (vertically: two nodes) that lie on opposite sides of the body are blocked, the cells on either side are
-// ordinary fluid cells. The clients (net_membrane) mark in every stage
+// ordinary fluid cells. The clients (coral_membrane) mark in every stage
 //   sideC       the side of the cell centres near the body (+1 / -1, 0 farther than one link length),
 //   bx, by, bz  the blocked links: x-link (i,j,k)-(i+1,j,k), y-link (i,j,k)-(i,j+1,k), vertical link node k - node k+1
 //               (through cell k, the "cut cell"); ux, uy, uz the wall velocity component along the link,
@@ -89,6 +89,9 @@ using namespace std;
 //    unchecked. In a cell next to a blocked face the velocity component normal to the face is limited to the range
 //    between the wall velocity and the velocity beyond the open opposite face (monotone): the correction reaches it
 //    only through the open face, a mode flowing into the body would not be controlled.
+//    Walls of fabric (linear, coral_thin_wall): only the component along the normal of the body, linear between the wall
+//    and the next cell, no pockets (wall_cells); its momentum is a pressure on the wall (link_impulse). The bounds on the
+//    components normal to the faces hold here too, their force is on the links (link_push).
 //
 // Diffusion and turbulence: the implicit diffusion steps (momentum, k, epsilon/omega) get zero gradient across the
 // blocked faces (matrix_walls), the faces at the body are walls with a wall function for the turbulence model and,
@@ -96,10 +99,11 @@ using namespace std;
 //
 // Moving bodies (rigid or flexible membranes): the clients give the normal part of the body velocity as wall velocity
 // (the swept volume of the staircase faces adds up to the volume swept by the surface; a tangential motion of the
-// fabric moves no water) and keep the sides of cells and nodes that sit on the body (hysteresis), see net_membrane_link.
+// fabric moves no water) and keep the sides of cells and nodes that sit on the body (hysteresis), see coral_membrane_link.
 //
 // Loads: total pressure jump across a blocked link (hydrostatic with eta / eta_L, plus P) times the face area
-// (link_force). Shear on the body and the momentum of the cut-cell forcing are not included.
+// (link_force). Shear on the body and the momentum of the cut-cell forcing are not included (walls of fabric:
+// link_impulse, link_push).
 // Not covered: VRANS porosity at blocked faces, the incremental pressure scheme A 520 2.
 //
 // Parallel: all classifications are made per column (sigma columns are not split between subdomains) and exchanged
@@ -115,6 +119,9 @@ public:
     // clients, every stage: begin() before marking, finish() after
     void begin(lexer*);
     void finish(lexer*, fdm_nhf*, ghostcell*);
+    
+    // new wall velocities ux, uy, uz on the same blocked links (iterated coupling within a stage)
+    void refresh(lexer*, ghostcell*);
     
     double *sideC;              // side of the cell centre, written by the clients
     const double *solidC = nullptr; // cut faces (X 15 10, nhflow_hullbody): 1 for a cell with no open face (no water, it
@@ -200,6 +207,12 @@ public:
     //   head        the free surface of the column where its top is open, the outer level eta_L where the body
     //               covers it, weighted with the open fraction of the top (head())
     bool cutmode = false;
+    // cut_forcing for walls of fabric (coral_thin_wall): the velocity of the cells at a wall, normal to it, linear between the
+    // wall and the next cell (wall_cells). The client sets the normals of the blocked links, along its own orientation, times
+    // their shares g in the area of the wall: gn[0..2], gn[3] = g of the x links, gn[4..7] of the y links
+    bool linear = false;
+    double *gn[8] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+    void enable_linear(lexer*);
     double *axl=nullptr,*axh=nullptr,*ayl=nullptr,*ayh=nullptr,*azc=nullptr,*azn=nullptr;
     void enable_cut(lexer*);
     // after the pressure solve: the nodes with (almost) no water get the pressure of their neighbours with water
@@ -289,6 +302,14 @@ public:
     
     // loads: force on the body [N] of the blocked link dir (0 x, 1 y, 2 vertical) of cell (i,j,k), in +dir
     double link_force(lexer*, fdm_nhf*, int, int, int, int);
+    // the same as the partner of the wall velocity in the power of the discrete projection (iterated coupling of flexible bodies)
+    double link_work(lexer*, fdm_nhf*, int, int, int, int);
+    double link_area(lexer*, fdm_nhf*, int, int, int, int);     // of its face [m2]
+    // the pressure on the wall [Pa], along its normal, of the momentum cut_forcing takes out of the cells at the link in this
+    // stage (linear only); goes with link_force and link_work
+    double link_impulse(lexer*, int, int, int, int);
+    // and the force on the link [N], along +dir, from the bounds of the velocities there (wall_cells)
+    double link_push(lexer*, int, int, int, int);
     
     // hydrostatic head of a cell: eta, below a closed floor eta_L
     double head(lexer*, fdm_nhf*, int, int, int);
@@ -319,11 +340,15 @@ public:
     double inner_volume_local(lexer*, fdm_nhf*, const std::function<bool(double,double)>&);
     
     // water volume on the inner side of the body (region of the free surface of the column and lower cells), all ranks
+    // the free surface of the column lies inside the body; the cell lies below a floor or lean of it (the other region)
+    bool inside_column(int i, int j) {return rt(i,j)>0.5;}
+    bool below(lexer *p, int i, int j, int k) const {return low[(i-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + k-p->kmin]>0.5;}
     double inner_volume(lexer*, fdm_nhf*);
     
 private:
     void update_etaL(lexer*, fdm_nhf*, int);
     void top_region(lexer*, fdm_nhf*);
+    void wall_cells(lexer*, fdm_nhf*, double*, double*, double*, slice&);
     void lid_correction(lexer*, fdm_nhf*, double*, double*);
     void cut_faces(lexer*, fdm_nhf*, int, double*, double*, double*, const double*);
     void projection_rhs_cut(lexer*, fdm_nhf*, double*, double*, double*, double);
@@ -332,14 +357,20 @@ private:
     int ncell;
     
     double *low;                // 1: lower cell (below a closed floor)
+    void floor_velocity(lexer*);
     double *pw;                 // weight of node k in the cell pressure (pcell), 0.5 away from the body
     double *side0;              // sideC of the previous stage
     double *tu,*tv;             // scratch: limited velocities of the cells next to blocked faces
+    // linear: the velocities before cut_forcing, the impulse per area it gives to the wall (link_impulse), the time step of
+    // the stage
+    double *u0=nullptr,*v0=nullptr,*w0=nullptr,*pi=nullptr,*px=nullptr,*py=nullptr;
+    double adt=0.0;
     double *fz;                 // 1: vertical momentum face between cells k and k+1 blocked (cell centres)
     slice4 etaL;                // hydrostatic head below closed floors
     slice4 fp;                  // 1: column with lower cells (footprint of a closed floor)
     slice4 cbx,cby;             // 1: column with a blocked link to its +x / +y neighbour
     slice4 phi,rL,Hx,Hy;        // rigid lid below closed floors: potential, lower outflow, open lower layer depth
+    slice4 lfree;               // lid potential: 1 in groups of columns without an open face to the outside
     slice4 cr,cd,cq;            // conjugate gradients of the lid potential: residual, direction, operator x direction
     slice4 rt;                  // region of the column's free surface: 1 inside the body, 0 outside (top_region)
     slice4 wf;                  // vertical wall velocity of the floor above the lower cells of a footprint column

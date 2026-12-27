@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_sediment_basin",
+ "description": "SFLOW closed basin with the Exner window S 71 8.0, S 72 12.0: no bed change outside it. Before, the bed filter added bed change there in every sediment step (70 % of the largest one inside).",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "S 71 8.0",
+  "S 72 12.0",
+  "P 18 1"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "closed"
+ ],
+ "covers": [
+  "sediment_exner::topovel2: vz outside S 71 - S 72",
+  "sediment_xfilter::free_bed"
+ ]
+}

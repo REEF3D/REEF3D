@@ -32,6 +32,7 @@ Author: Hans Bihs
 //              - dt alpha_f [ (H_R P_R - H_L P_L) - qb_f (d_R - d_L) ] / dxp_f              (pressure, bed pressure)
 //              + dt alpha_f g B [ theta (L_R - L_L)^{n+1} + (1-theta) (L_R - L_L)^n ] / dxp_f  (A 220 3)
 //        qb_f = cb (P_L + P_R)/2 + alpha (H phi)_f / 4,  L = h^3 lap(eta),  B = (alpha - 1)/3
+//        (X 10 3: L^n and L^{n+1} with the level of the ship pressure, eta + sps, nh_predictor)
 //  mass  eta_i + theta dt div(q) = WL^n - d - (1-theta) dt div(q^n)                    (the row of si_eta2D)
 //  incompressibility (new velocities)
 //        div(q) + U* (2 d_x - H_x) + V* (2 d_y - H_y) + 2 W = 0,  W = (WH* + dt (cw P + H phi/4))/H,
@@ -123,10 +124,35 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
     //  - face and cell depth of the gravity and A 220 3 terms at t^{n+1/2} (theta 1/2)
     //  - depth of the pressure terms and of the constraint at t^{n+1} (P^{n+1} and the velocities of t^{n+1}); A 210 11:
     //    the pressure terms at t^{n+1/2}, as the gravity term (nh_assemble)
-    //  - discharge of the advection (predictor) at t^{n+1/2}
+    //  - discharge of the advection (predictor) at t^{n+1/2}; hydrostatic A 210 11: with a limited extrapolation (qlim)
     // the continuity equation keeps WL^n and q^n: the volume stays exact
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
     const double e1 = 1.0 + 0.5*r, e0 = 0.5*r;
+
+    // Hydrostatic A 210 11: a disturbance of the discharge that changes its sign from step to step comes out of the
+    // extrapolation twice as large, and theta 0.55 does not damp it: grid-scale noise in the jets behind a river barrage,
+    // 10 times that of RK2, which k-epsilon took for shear (k 460 m2/s2, 4 m of false backwater). So the rate of change
+    // of the last step w is limited with the one of the step before (qxd, qyd): 0 where the two differ in sign, at most
+    // twice the older one. Smooth changes and bores keep the second order: a dam break has the same error (without any
+    // extrapolation four times the error). With the non-hydrostatic pressure: not limited
+    const double rd = r/p->dt;
+    auto qlim = [&](double q, double qo, double &wo)
+    {
+    const double w = nh_first ? 0.0 : (q - qo)*rd;
+    double qh = nh_first ? q : e1*q - e0*qo;
+
+        if(!nh)
+        {
+        if(w*wo<=0.0)
+        qh = q;
+
+        else if(fabs(w)>2.0*fabs(wo))
+        qh = q + p->dt*wo;
+        }
+
+    wo = w;
+    return qh;
+    };
 
     SLICELOOP1
     {
@@ -137,7 +163,7 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
 
     Hxo(i,j) = h;
 
-    qxa(i,j) = nh_first ? qxn(i,j) : e1*qxn(i,j) - e0*qxo(i,j);
+    qxa(i,j) = qlim(qxn(i,j),qxo(i,j),qxd(i,j));
     qxo(i,j) = qxn(i,j);
     }
 
@@ -151,7 +177,7 @@ void sflow_momentum_SI::nh_levels(lexer *p, fdm2D *b, ghostcell *pgc)
 
     Hyo(i,j) = h;
 
-    qya(i,j) = nh_first ? qyn(i,j) : e1*qyn(i,j) - e0*qyo(i,j);
+    qya(i,j) = qlim(qyn(i,j),qyo(i,j),qyd(i,j));
     qyo(i,j) = qyn(i,j);
     }
 
@@ -239,7 +265,9 @@ void sflow_momentum_SI::nh_predictor(lexer *p, fdm2D *b, ghostcell *pgc)
     auto in = [&](int a, int c) { return p->flagslice4[id(a,c)]>0; };
 
     // L = h^3 lap(eta), compact, mirrored at the domain edges (b->eta: eta^n with the halo of the last step) and at a
-    // wall of dry land (A 221 2)
+    // wall of dry land (A 221 2). X 10 3: the term corrects the long-wave acceleration -g grad(eta), which holds the
+    // ship pressure as the level sps (si_assemble), so the level of the term is eta + sps, with sps at weight 1
+    // (Lc0 = (1-theta) h^3 lap(eta^n) + h^3 lap(sps)); with eta alone the hollow under a ship at rest is no steady state
     auto lo = [&](int a, int c) { return in(a,c) && !sflow_drywall::wall(p,a,c); };
 
     SLICELOOP4
@@ -271,6 +299,31 @@ void sflow_momentum_SI::nh_predictor(lexer *p, fdm2D *b, ghostcell *pgc)
             }
 
         Lc0(i,j) = h*h*h*lap;
+
+            if(ship)
+            {
+            double laps;
+
+                if(cv)
+                {
+                double cE,cW,cN,cS;
+                sflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+                laps = (lo(i+1,j) ? cE*(sps(i+1,j) - sps(i,j)) : 0.0) - (lo(i-1,j) ? cW*(sps(i,j) - sps(i-1,j)) : 0.0)
+                     + (lo(i,j+1) ? cN*(sps(i,j+1) - sps(i,j)) : 0.0) - (lo(i,j-1) ? cS*(sps(i,j) - sps(i,j-1)) : 0.0);
+                }
+
+                else
+                {
+                laps = ((lo(i+1,j) ? (sps(i+1,j) - sps(i,j))/p->DXP[IP] : 0.0)
+                      - (lo(i-1,j) ? (sps(i,j) - sps(i-1,j))/p->DXP[IM1] : 0.0))/p->DXN[IP];
+
+                if(yd)
+                laps += ((lo(i,j+1) ? (sps(i,j+1) - sps(i,j))/p->DYP[JP] : 0.0)
+                       - (lo(i,j-1) ? (sps(i,j) - sps(i,j-1))/p->DYP[JM1] : 0.0))/p->DYN[JP];
+                }
+
+            Lc0(i,j) = h*h*h*((1.0-theta)*lap + laps);
+            }
         }
     }
 
@@ -510,7 +563,7 @@ void sflow_momentum_SI::nh_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         {
         const double sb = s*g*Bdisp;
         cB = sb*theta;
-        c0 += sb*(1.0-theta)*(Lc0(a1,c1) - Lc0(a,c));
+        c0 += sb*(ship ? 1.0 : 1.0-theta)*(Lc0(a1,c1) - Lc0(a,c));   // (ship: the weights are in Lc0)
         }
     };
 

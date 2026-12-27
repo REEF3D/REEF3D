@@ -171,7 +171,7 @@ void driver::driver_ini_fnpf()
     SLICELOOP4
 	++p->cellnum2D;
 
-    p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
+    p->cellnumtot2D=pgc->globallsum(p->cellnum2D);
     
     // pre-ini - non-wd
     ppfsg->inidisc_step1(p,c,pgc,pflow,psolv);  // RK

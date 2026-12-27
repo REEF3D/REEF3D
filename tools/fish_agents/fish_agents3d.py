@@ -35,6 +35,15 @@
 #    "flow": {"type": "uniform", "u": [0.1, 0.0, 0.0]}  or  {"type": "reef3d", "run": "<dir>", "t0": 300, "t1": 400},
 #    "box": [x0, x1, y0, y1, z0, z1], "walls": [0, 0, 1, 1],
 #    "cylinders": [[cx, cy, r, z_bottom, z_top]], "nets": [[cx, cy, r, z_bottom, z_top]],
+#    "net_series": {"file": "cage.npz", "t0": 0} or {"rigid": [cx, cy, R, z_bottom, z_top]}   (optional, instead of "nets", one
+#         cage with a school): the net that holds the fish as triangles that move in time (moving_net.py; from a net of
+#         REEF3D::CORAL: cage_shape.py), t0 its time at the agents' t = 0. The fish see it, are held 0.1 m inside it and are
+#         pushed by it when it closes in. Their school keeps its place in the cage as that changes: the depth band the same
+#         shares of the water below it, the circle round the centre of the cut at each fish's depth with its radii by the
+#         square root of the area of the cut; intentions stay 0.6 m and stations lead L + 1 m inside the net, or "stand_off"
+#         (0.5) of the room that is left (the largest distance from the net), and both 0.3 m below the surface. A small
+#         stand_off: a crowded cage, whose fish cannot all keep away from the net. "rigid": the same rules in a cage that
+#         keeps its shape
 #    "fish": [{"x": .., "y": .., "z": .., "h": deg, "target": [x, y, z]}, ...]
 #         or {"n": 60, "orbit": {"c": [cx, cy], "r": [r0, r1], "z": [z0, z1], "U": 0.15, "dir": 1}}
 #         or {"n": 60, "school": {"c": [cx, cy], "r": [r0, r1], "z": [z0, z1], "U": 0.15, "dir": 1,
@@ -109,7 +118,8 @@
 # u_cur): the stage, the fatigue (debt over capacity), MO2 [mg O2/kg/h], the fish's U_crit and the current at it;
 # the summary per fish (distance to its target, mean frequency); for a school also school_metrics() (spacing,
 # polarisation, milling, the net, contacts) and with "physiology" welfare_metrics() (the time above 60 and 80 %
-# of U_crit, the shares in each stage, the fish exhausted).
+# of U_crit, the shares in each stage, the fish exhausted). With "net_series" the summary holds the cage over time as well:
+# its water [m3], its room and depth [m], the share of the fish within 0.3 m of the net and their mean distance from it.
 #
 # Architect: Hans Bihs
 import argparse, glob, json, math, os, random, re, sys
@@ -119,6 +129,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fish_physiology"))
 import fish_agents as fa                                           # noqa: E402
 import physiology as phy                                           # noqa: E402
+import moving_net as mn                                            # noqa: E402
 bs = fa.bs
 ANG = fa.ANG
 
@@ -362,20 +373,24 @@ def school_step(fish, sc, dt):
     D = P[None, :, :] - P[:, None, :]                         # D[i, j] = p_j - p_i
     dd = np.linalg.norm(D, axis=2); np.fill_diagonal(dd, np.inf)
     cx, cy = sc["c"]
+    r0, r1 = sc["r"]
     for i, f in enumerate(fish):
         if f.stage > 0:                       # standing on the current, or exhausted: its own station (stage_step)
             continue
         q = np.array(f.goal)
+        if "cage" in sc:                      # a net that moves: the circle at the fish's depth
+            cx, cy, k_ = sc["cage"].circle(q[2])
+            r0, r1 = sc["r"][0] * k_, sc["r"][1] * k_
         # the path: round the cage at the radius and depth band (springs only outside the band)
         rx, ry = q[0] - cx, q[1] - cy
         rr = max(math.hypot(rx, ry), 1e-6)
         e_t = np.array([-ry, rx, 0.0]) / rr * sc["dir"]
         e_r = np.array([rx, ry, 0.0]) / rr
         band = np.zeros(3)
-        if rr < sc["r"][0]:
-            band += e_r * (sc["r"][0] - rr)
-        elif rr > sc["r"][1]:
-            band -= e_r * (rr - sc["r"][1])
+        if rr < r0:
+            band += e_r * (r0 - rr)
+        elif rr > r1:
+            band -= e_r * (rr - r1)
         if q[2] < sc["z"][0]:
             band[2] += sc["z"][0] - q[2]
         elif q[2] > sc["z"][1]:
@@ -412,6 +427,74 @@ def school_step(fish, sc, dt):
         if ndq > sc["leash"]:
             q = p + dq * sc["leash"] / ndq
         f.goal = list(q)
+
+
+class Cage:
+    """the net that moves (moving_net.py) as the school sees it: its cuts, the place of the band in it, what holds the fish"""
+    GAP = 0.1                                 # a fish is held this far inside the net [m]
+
+    def __init__(self, spec, L, lead):
+        if "rigid" in spec:
+            cx, cy, R, zb, zt = spec["rigid"]
+            self.net = mn.MovingNet(mn.rigid([cx, cy], R, zt, zt - zb))
+        else:
+            self.net = mn.MovingNet(spec["file"])
+        self.t0 = float(spec.get("t0", 0.0))
+        self.far = lead * L + 1.0
+        self.share = float(spec.get("stand_off", 0.5))
+        self.rest = None
+        self.free = None                      # per fish: how far it is from being held, less what it may have moved
+        self.d = None
+        self.log = []
+        self.cuts(0.0)
+
+    def cuts(self, t):
+        """the cuts of the net at 24 depths, the share of the water below each"""
+        self.net.set_time(t + self.t0)
+        if self.rest is not None and np.array_equal(self.net.x, self.x_cuts):    # it stands still: the cuts are the same
+            return
+        self.x_cuts = self.net.x.copy()
+        lo, hi = self.net.z_range()
+        self.zs = lo + (np.arange(24) + 0.5) / 24.0 * (hi - lo)
+        S = self.net.sections(self.zs)
+        self.S = S
+        self.edge = np.linspace(lo, hi, 25)
+        self.below = np.concatenate([[0.0], np.cumsum(S[:, 0])]) / max(S[:, 0].sum(), 1e-9)
+        self.room = self.net.room()[0]
+        if self.rest is None:
+            self.rest = (self.edge.copy(), self.below.copy(), float(np.median(S[:, 0])))
+
+    def depth(self, z0):
+        """the depth with the same share of the water below it as z0 had in the net at the start"""
+        return float(np.interp(np.interp(z0, self.rest[0], self.rest[1]), self.below, self.edge))
+
+    def circle(self, z):
+        i = int(np.clip(np.searchsorted(self.edge, z) - 1, 0, 23))
+        A, cx, cy = self.S[i]
+        if A <= 1e-6:
+            i = int(np.argmax(self.S[:, 0])); A, cx, cy = self.S[i]
+        return cx, cy, math.sqrt(A / self.rest[2])
+
+    def inside(self, P, gap):
+        Q, m = self.net.hold(P, min(gap, self.share * self.room))
+        Q[:, 2] = np.minimum(Q[:, 2], self.edge[-1] - 0.3)      # and below the surface
+        return Q, m
+
+    def hold(self, P, moved):
+        """the fish held inside the net after a step in which each moved by "moved" at most; far from it they are not looked at"""
+        if self.free is None:
+            self.free = np.full(len(P), -1.0); self.d = np.zeros(len(P))
+        self.free -= moved
+        held = np.zeros(len(P), bool)
+        k = np.flatnonzero(self.free <= 0.0)
+        if len(k):
+            d, _ = self.net.distance(P[k])
+            low = d < self.GAP
+            if low.any():
+                j = k[low]
+                P[j], _ = self.net.hold(P[j], self.GAP); held[j] = True
+            self.free[k] = np.maximum(d - self.GAP, 0.0); self.d[k] = np.maximum(d, self.GAP)
+        return P, held
 
 
 def school_metrics(rows, net=None, t0=60.0, r_fish=0.15):
@@ -472,6 +555,8 @@ def stage_step(fish, st, ph, cur, U_pref, L):
                     dr = math.hypot(f.x - nx_, f.y - ny_); rmax = max(0.0, nr_ - st["lead"] * L - 1.0)
                     if dr > rmax:
                         f.station = [nx_ + (f.x - nx_) * rmax / dr, ny_ + (f.y - ny_) * rmax / dr, f.z]
+                elif st.get("cage") is not None:
+                    f.station = [float(v) for v in st["cage"].inside([f.station], st["cage"].far)[0][0]]
             if c > 1e-6:                                     # the station, lead L upstream
                 f.goal = [f.station[0] - st["lead"] * L * cur[0][k] / c, f.station[1] - st["lead"] * L * cur[1][k] / c, f.station[2]]
             if st.get("burst_glide", 1):
@@ -492,16 +577,17 @@ def gait_override(f, k, t, st, cur, body, L):
     """the gait targets that replace the brain's: the escape from the net, the burst and glide"""
     f0 = body["f0"]
     # the escape: pressed against the net for t_pin s, not exhausted: turn towards the station and swim off
-    if st.get("net_escape", 1) and f.stage in (0, 1, 2) and st.get("net") is not None:
+    cage = st.get("cage")
+    if st.get("net_escape", 1) and f.stage in (0, 1, 2) and (st.get("net") is not None or cage is not None):
         if f.escape is None and f.pin >= st["t_pin"]:
             f.escape = t + 10.0
         if f.escape is not None:
-            nx_, ny_ = st["net"][0], st["net"][1]
+            nx_, ny_ = st["net"][:2] if cage is None else cage.circle(f.z)[:2]
             gx, gy = (f.goal[0], f.goal[1]) if f.station is not None else (nx_, ny_)
             want = math.atan2(gy - f.y, gx - f.x)
             err = math.atan2(math.sin(want - f.h), math.cos(want - f.h))
-            off = st["net"][2] - math.hypot(f.x - nx_, f.y - ny_)
-            if t > f.escape or (abs(err) < 0.5 and off > 0.5):
+            off = st["net"][2] - math.hypot(f.x - nx_, f.y - ny_) if cage is None else cage.d[k]
+            if t > f.escape or (abs(err) < 0.5 and off > (0.5 if cage is None else min(0.5, 0.5 * cage.room))):
                 f.escape = None
             else:
                 f.g["f"][2], f.g["f"][3] = 2.0 * f0, 0.15
@@ -704,6 +790,11 @@ def run(case):
     at_rest = body.get("at_rest", 0)
     # the physiology and the cage stages
     ph, stg, U_pref = None, None, None
+    cage = None
+    if "net_series" in case:
+        if school is None or nets or "hypoxia" in case:
+            raise SystemExit("net_series: one cage with a school, without \"nets\" and \"hypoxia\"")
+        cage = Cage(case["net_series"], L, case.get("stages", {}).get("lead", 1.0))
     if "physiology" in case:
         pc = dict(case["physiology"])
         uc = pc.pop("ucrit", None)
@@ -718,9 +809,13 @@ def run(case):
             stg = dict({"U_pref": [0.3, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": None, "delta": 0.05,
                         "kappa": 0.05, "net_escape": 1, "t_pin": 2.0}, **case["stages"])
             stg["net"] = nets[0] if nets else None
+            stg["cage"] = cage
             stg["u_bg_abs"] = (ph.ucrit * stg["u_bg"]) if stg["u_bg"] else ph.u_aerobic()
             rs = np.random.default_rng(case.get("seed", 1) + 101)
             U_pref = np.clip(stg["U_pref"][0] + stg["U_pref"][1] * rs.standard_normal(n), 0.05, None)
+    if cage is not None:
+        school["cage"] = cage
+        band0 = list(school["z"])
     phst = {"F": np.zeros(n), "MO2": np.zeros(n)}
     hyp = case.get("hypoxia") if (ph is not None and isinstance(flow, NpzFlow3) and flow.O is not None) else None
     O2 = np.ones(n)
@@ -778,8 +873,21 @@ def run(case):
                 off += min(1.0, dt / hyp.get("tau", 60.0)) * (tgt - off)
                 school["c"] = [c0[0] + off[0], c0[1] + off[1]]
                 school["z"] = [z0[0] + off[2], z0[1] + off[3]]
+        if cage is not None:
+            if step % 50 == 0:                               # the net has moved: its cuts, the band, the stations
+                cage.cuts(t)
+                school["z"] = [cage.depth(z_) for z_ in band0]
+                standing = [f for f in fish if f.station is not None]
+                if standing:
+                    for f, q_ in zip(standing, cage.inside([f.station for f in standing], cage.far)[0]):
+                        f.station = [float(v) for v in q_]
+            else:
+                cage.net.set_time(t + cage.t0)
         if school is not None:
             school_step(fish, school, dt)
+            if cage is not None and step % 25 == 0:
+                for f, q_ in zip(fish, cage.inside([f.goal for f in fish], 0.6)[0]):
+                    f.goal = [float(v) for v in q_]
         X = np.array([f.x for f in fish]); Y = np.array([f.y for f in fish]); Z = np.array([f.z for f in fish])
         uf, vf, wf = flow(t, X, Y, Z)
         if ramp is not None or inside != 1.0:
@@ -789,6 +897,7 @@ def run(case):
             uf, vf, wf = uf * sc_, vf * sc_, wf * sc_
         cur = (uf, vf)
         umax = ph.u_max() if ph is not None else None
+        P0 = np.array([[f.x, f.y, f.z] for f in fish]) if cage is not None else None
         for k, f in enumerate(fish):
             if stg is not None:
                 gait_override(f, k, t, stg, cur, body, L)
@@ -834,7 +943,7 @@ def run(case):
                         s_ = (c[2] - 0.1) / dd; nx, ny = c[0] + (nx - c[0]) * s_, c[1] + (ny - c[1]) * s_
                         held = True
                     nz = min(max(nz, c[3] + 0.1), c[4] - 0.1)
-            if stg is not None:
+            if stg is not None and cage is None:
                 if held and not f.on_net:
                     f.net_n += 1
                 f.on_net = held
@@ -854,6 +963,22 @@ def run(case):
                 P += (w[:, :, None] * D).sum(axis=1)
                 for k, f in enumerate(fish):
                     f.x, f.y, f.z = P[k]
+        if cage is not None:
+            P = np.array([[f.x, f.y, f.z] for f in fish]); Pf = P.copy()
+            P, held = cage.hold(P, np.linalg.norm(P - P0, axis=1) + cage.net.vmax * dt)
+            for k in np.flatnonzero(held):
+                f = fish[k]
+                f.x, f.y, f.z = (float(v) for v in P[k])
+                f.vx, f.vy, f.vz = ((P[k] - P0[k]) / dt).tolist()
+                f.acc_U += ((P[k, 0] - Pf[k, 0]) * math.cos(f.h) + (P[k, 1] - Pf[k, 1]) * math.sin(f.h)) / dt
+            if stg is not None:
+                for f, h_ in zip(fish, held):
+                    if h_ and not f.on_net:
+                        f.net_n += 1
+                    f.on_net = bool(h_)
+                    f.pin = f.pin + dt if h_ else 0.0
+                    if h_:
+                        f.net_t += dt
         step += 1
         if fc is not None and step % fc["every"] == 0:
             if fc["t0"] <= t <= fc["t1"]:
@@ -893,6 +1018,11 @@ def run(case):
             ex, ey = math.cos(f.h), math.sin(f.h)
             hx, hy = f.x + 0.5 * L * ex, f.y + 0.5 * L * ey
             rays = [ray_lengths3(hx, hy, f.z, math.cos(f.h + an), math.sin(f.h + an), box, walls, cyl + nets) for an in ANG]
+            if cage is not None:                             # from the head, or from the body if the head is through the net
+                e_ = np.array([[math.cos(f.h + an), math.sin(f.h + an), 0.0] for an in ANG])
+                ahead = cage.net.rays([f.x, f.y, f.z], np.array([[ex, ey, 0.0]]))[0] - 0.5 * L
+                seen = cage.net.rays([hx, hy, f.z], e_) if ahead > 0.0 else np.full(len(ANG), 0.01)
+                rays = [min(a_, float(b_)) for a_, b_ in zip(rays, seen)]
             T_ = f.target(t)
             sv = {"t": t, "f": f.g["f"][0], "a": f.g["a"][0], "b": f.g["b"][0], "pos": [f.x, f.y, f.z],
                   "axis": [ex, ey, 0.0], "lat": [-ey, ex, 0.0], "U": f.acc_U / max(1, f.acc_n),
@@ -909,6 +1039,12 @@ def run(case):
             f.mode = d.get("mode", 0)
             f.acc_U = 0.0; f.acc_n = 0
         if t >= t_out - 1e-9:
+            if cage is not None:
+                d_, _ = cage.net.distance(np.array([[f.x, f.y, f.z] for f in fish]))
+                lo_, hi_ = cage.net.z_range()
+                cage.log.append({"t": round(t, 3), "volume": cage.net.volume(), "room": cage.room, "depth": hi_ - lo_,
+                                 "near": float((d_ < 0.3).mean()), "d_mean": float(d_.mean()), "d_min": float(d_.min()),
+                                 "held": float(np.mean([f.on_net for f in fish]))})
             for k, f in enumerate(fish):
                 r = (t, f.i, f.x, f.y, f.z, math.degrees(f.h), body["s"] * f.Ug, f.g["f"][0], f.g["a"][0], f.g["b"][0], f.mode)
                 if ph is not None:
@@ -926,6 +1062,8 @@ def run(case):
             t_out += out_dt
     if live is not None:
         live.close()
+    if cage is not None:
+        case["cage_log"] = cage.log
     if fc is not None and fn > 0:
         write_forces(fc, facc, fsum, fn)
         if fc.get("oxygen"):
@@ -979,6 +1117,8 @@ def main():
         if "sound" in case:
             m["sound"] = sound_metrics(fish, case["sound"])
             print("sound: %s" % json.dumps(m["sound"]))
+        if "cage_log" in case:
+            m["cage"] = case["cage_log"]
         if a.summary:
             json.dump(m, open(a.summary, "w"), indent=1)
         print("%d fish, %.1f s, after %.0f s: nearest neighbour %.2f m (10-90 %%: %.2f-%.2f), polarisation %.2f, milling %s, "

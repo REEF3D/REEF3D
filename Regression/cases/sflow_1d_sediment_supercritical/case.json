@@ -1,0 +1,20 @@
+{
+ "description": "SFLOW bed load (MPM) over a hump of 5 mm in supercritical flow (depth 0.1 m, 2 m/s, Froude number 2.0, no friction), upwind fluxes (S 32 1, default). The bed wave runs upstream; the face takes the bed load of the downstream cell (sediment_exner::fast_flux). With the upwind side of the flow the hump grew to 2.6 times its exact height within 50 s (S 35 1), now it is 0.60 of it on this grid (first-order diffusion) and the celerity is exact (Dropbox Exner Review/validation/11).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "sediment",
+  "supercritical"
+ ],
+ "covers": [
+  "sediment_exner::fast_flux (S 32 1, Cartesian, S 31 2)",
+  "sediment_f::froude SFLOW"
+ ],
+ "files": [
+  "geo.dat"
+ ]
+}

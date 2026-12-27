@@ -124,7 +124,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 1
         dh = s->bedzh(i,j) - s->bedzh(i-1,j);
         
-        maxdh = tan(s->phi(i,j))*p->DXP[IM1];
+        maxdh = SLIDE_TAN(-1,0)*p->DXP[IM1];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
@@ -144,7 +144,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 2
         dh = s->bedzh(i,j) - s->bedzh(i+1,j);
         
-        maxdh = tan(s->phi(i,j))*p->DXP[IP];
+        maxdh = SLIDE_TAN(1,0)*p->DXP[IP];
 		
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
@@ -164,7 +164,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 3
         dh = s->bedzh(i,j) - s->bedzh(i,j-1);
         
-        maxdh = tan(s->phi(i,j))*p->DYP[JM1];
+        maxdh = SLIDE_TAN(0,-1)*p->DYP[JM1];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
@@ -184,7 +184,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 4
         dh = s->bedzh(i,j) - s->bedzh(i,j+1);
         
-        maxdh = tan(s->phi(i,j))*p->DYP[JP];
+        maxdh = SLIDE_TAN(0,1)*p->DYP[JP];
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[IJp1]>0 && SLIDE_NB(0,1))
@@ -205,7 +205,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 5
         dh = s->bedzh(i,j) - s->bedzh(i-1,j-1);
         
-        maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]);
+        maxdhs = SLIDE_TAN(-1,-1)*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]);
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
@@ -226,7 +226,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 6
         dh = s->bedzh(i,j) - s->bedzh(i-1,j+1);
 
-        maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]);
+        maxdhs = SLIDE_TAN(-1,1)*sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]);
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
@@ -246,7 +246,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 7
         dh = s->bedzh(i,j) - s->bedzh(i+1,j-1);
  
-        maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]);
+        maxdhs = SLIDE_TAN(1,-1)*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]);
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
@@ -266,7 +266,7 @@ void sandslide_f::slide(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 8
         dh = s->bedzh(i,j) - s->bedzh(i+1,j+1);
   
-        maxdhs = tan(s->phi(i,j))*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]);
+        maxdhs = SLIDE_TAN(1,1)*sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]);
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))
@@ -298,7 +298,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 1
         dh = s->bedzh(i,j) - s->bedzh(i-1,j);
         
-        maxdh = tan(s->phi(i,j))*SLIDE_D(-1,0,p->DXP[IM1]);
+        maxdh = SLIDE_TAN(-1,0)*SLIDE_D(-1,0,p->DXP[IM1]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[Im1J]>0 && SLIDE_NB(-1,0))
@@ -318,7 +318,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 2
         dh = s->bedzh(i,j) - s->bedzh(i+1,j);
         
-        maxdh = tan(s->phi(i,j))*SLIDE_D(1,0,p->DXP[IP]);
+        maxdh = SLIDE_TAN(1,0)*SLIDE_D(1,0,p->DXP[IP]);
 		
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1J]>0 && SLIDE_NB(1,0))
@@ -338,7 +338,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 3
         dh = s->bedzh(i,j) - s->bedzh(i,j-1);
         
-        maxdh = tan(s->phi(i,j))*SLIDE_D(0,-1,p->DYP[JM1]);
+        maxdh = SLIDE_TAN(0,-1)*SLIDE_D(0,-1,p->DYP[JM1]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[IJm1]>0 && SLIDE_NB(0,-1))
@@ -358,7 +358,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 4
         dh = s->bedzh(i,j) - s->bedzh(i,j+1);
         
-        maxdh = tan(s->phi(i,j))*SLIDE_D(0,1,p->DYP[JP]);
+        maxdh = SLIDE_TAN(0,1)*SLIDE_D(0,1,p->DYP[JP]);
         
         if(dh>maxdh && fabs(dh)<1.0e15)
         if(p->DFBED[IJp1]>0 && SLIDE_NB(0,1))
@@ -379,7 +379,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 5
         dh = s->bedzh(i,j) - s->bedzh(i-1,j-1);
         
-        maxdhs = tan(s->phi(i,j))*SLIDE_D(-1,-1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]));
+        maxdhs = SLIDE_TAN(-1,-1)*SLIDE_D(-1,-1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JM1]*p->DYP[JM1]));
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Im1Jm1]>0 && SLIDE_NB(-1,-1))
@@ -400,7 +400,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 6
         dh = s->bedzh(i,j) - s->bedzh(i-1,j+1);
 
-        maxdhs = tan(s->phi(i,j))*SLIDE_D(-1,1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]));
+        maxdhs = SLIDE_TAN(-1,1)*SLIDE_D(-1,1,sqrt(p->DXP[IM1]*p->DXP[IM1] + p->DYP[JP]*p->DYP[JP]));
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Im1Jp1]>0 && SLIDE_NB(-1,1))
@@ -420,7 +420,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 7
         dh = s->bedzh(i,j) - s->bedzh(i+1,j-1);
  
-        maxdhs = tan(s->phi(i,j))*SLIDE_D(1,-1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]));
+        maxdhs = SLIDE_TAN(1,-1)*SLIDE_D(1,-1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JM1]*p->DYP[JM1]));
         
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1Jm1]>0 && SLIDE_NB(1,-1))
@@ -440,7 +440,7 @@ void sandslide_f::slide_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // 8
         dh = s->bedzh(i,j) - s->bedzh(i+1,j+1);
   
-        maxdhs = tan(s->phi(i,j))*SLIDE_D(1,1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]));
+        maxdhs = SLIDE_TAN(1,1)*SLIDE_D(1,1,sqrt(p->DXP[IP]*p->DXP[IP] + p->DYP[JP]*p->DYP[JP]));
 
         if(dh>maxdhs && fabs(dh)<1.0e15)
         if(p->DFBED[Ip1Jp1]>0 && SLIDE_NB(1,1))

@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"slice4.h"
    
 void sixdof_nhflow::ini(lexer *p, ghostcell *pgc)
 {
@@ -36,9 +37,40 @@ void sixdof_nhflow::initialize(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for (int nb = 0; nb < number6DOF; nb++)
     fb_obj[nb]->initialize_nhflow(p, d, pgc);
     
+    // pressure ship: the level under the hull (X 207 0) is the initial level of the case minus the draft, the water depth
+    // is that of the column (d->depth: after the bed sweeps of A 509); dry cells keep their state. initialize_shipwave sets
+    // eta = -draft and WL from the bed as read in every cell: on steep slopes and at walls the difference to d->depth ran
+    // off as waves in the first steps
     if(p->X10==3)
     for (int nb = 0; nb < number6DOF; nb++)
+    {
+    slice4 eta0(p),WL0(p);
+    
+    SLICELOOP4
+    {
+    eta0(i,j) = d->eta(i,j);
+    WL0(i,j) = d->WL(i,j);
+    }
+    
     fb_obj[nb]->initialize_shipwave(p,pgc,d->eta,d->WL);
+    
+    SLICELOOP4
+    {
+    const double es = p->X207==0 ? d->eta(i,j) : 0.0;
+    
+    d->eta(i,j) = eta0(i,j);
+    d->WL(i,j) = WL0(i,j);
+    
+    if(es<0.0 && p->wet[IJ]==1)
+    {
+    d->WL(i,j) = MAX(p->A544, eta0(i,j) + es + d->depth(i,j));
+    d->eta(i,j) = d->WL(i,j) - d->depth(i,j);
+    }
+    }
+    
+    pgc->gcsl_start4(p,d->eta,50);
+    pgc->gcsl_start4(p,d->WL,50);
+    }
     
     if(p->X10==4)
     for (int nb = 0; nb < number6DOF; nb++)

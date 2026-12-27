@@ -191,6 +191,17 @@ protected:
     void position_step(lexer*, double, double);     // x <- a x^n + b (x + dt v) and the orientation
     void velocity_step(lexer*, double, double);     // v <- a v^n + b (v + dt F/m) and the angular velocity
     void contact(lexer*);
+
+    // ship hull and level ice
+    void hull_loads(lexer*);
+    double hull_speed() const;
+    void sheet(lexer*, double, double, double, double, double, double, int);
+    double ice_length(double) const;
+    void sheet_fracture(lexer*, const fnpf_ice_floe&, double, double, const vector<double>&, const vector<double>&,
+                        const vector<double>&, const vector<double>&, double*);
+    void sheet_sync(lexer*, ghostcell*);
+    int sheetcut = 0;               // rank 0: the sheet was cut in this step
+    vector<int> sheetfree;          // rank 0: unused entries of the list of floes, for parts of the sheet
     void broadcast_state(lexer*, ghostcell*);
     static void get_state(const fnpf_ice_floe&, double*);
     static void set_state(fnpf_ice_floe&, const double*);

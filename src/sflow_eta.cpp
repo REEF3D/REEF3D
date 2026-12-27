@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"patchBC_interface.h"
 #include"sflow_breaking_kb.h"
+#include"sflow_subgrid.h"
 
 sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p)
 {   
@@ -265,13 +266,18 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     double *const FEx = b->FEx.V, *const FEy = b->FEy.V;
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
+    // the first face of a rank is the last one of its neighbour: both take the factor (it was left out, the two
+    // ranks then moved different discharges through it)
+    const int is = p->origin_i>0 ? -1 : 0;
+    const int js = p->origin_j>0 ? -1 : 0;
+    const int *const flag = p->flagslice4;
     
-    for(int ii=0; ii<ie; ++ii)
+    for(int ii=is; ii<ie; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
         for(int q=q0; q<q0+p->knoy; ++q)
-        if(flag1[q]>0)
+        if(ii<0 ? (flag[q]>0 && flag[q+nj]>0) : flag1[q]>0)
         FEx[q] *= FEx[q]>0.0 ? Kv[q] : Kv[q+nj];
     }
     
@@ -280,8 +286,8 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
-        for(int q=q0; q<q0+je; ++q)
-        if(flag2[q]>0)
+        for(int q=q0+js; q<q0+je; ++q)
+        if(q<q0 ? (flag[q]>0 && flag[q+1]>0) : flag2[q]>0)
         FEy[q] *= FEy[q]>0.0 ? Kv[q] : Kv[q+1];
     }
     }
@@ -294,6 +300,17 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
 	b->depth(i,j) = p->wd - b->bed(i,j);
     
     pgc->gcsl_start4(p,b->depth,50);
+    
+    // subgrid bathymetry (A 237 1): the level of the water in the cell; the outflow level acts at the face (sflow_momentum_SI)
+    if(b->sg!=nullptr)
+    {
+    b->sg->from_WL(p,b,WL,b->eta);
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,WL,gcval_eta);
+    wetdry(p,b,pgc,WL);
+    b->sg->maximum(p,b);
+    return;
+    }
     
     // the water column is kept: eta follows the bed
     SLICELOOP4
@@ -332,7 +349,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
     continue;
     
-    if(p->wet[IJ]==1)
+    // a free outfall of the semi-implicit step (the level at or below the bed of the boundary cell): the cell keeps its
+    // water (waterlevel2D)
+    if(p->wet[IJ]==1 && (p->A226!=1 || wsfout - b->bed(i,j) > p->A244))
     b->eta(i,j) = wsfout-p->wd;
     }
     

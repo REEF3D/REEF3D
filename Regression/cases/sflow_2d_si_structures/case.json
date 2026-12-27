@@ -1,0 +1,21 @@
+{
+ "description": "SFLOW semi-implicit with hydraulic structures (A 238 1): a channel with a bridge (under pressure once the water reaches its low chord), a gate that holds the level between 2.0 and 2.2 m, a slanted dam that breaches after 600 s, two culverts and a pump past the dam.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "structures.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures"
+ ],
+ "covers": [
+  "sflow_structures: weir, breach, gate with control, bridge, culvert, pump",
+  "sflow_momentum_SI::eta_iterate"
+ ],
+ "architect": "Hans Bihs"
+}

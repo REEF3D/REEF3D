@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_ships_meeting_amr",
+ "ctrl_add": [
+  "G 7 1"
+ ],
+ "description": "sflow_2d_ships_meeting_amr with subcycling in time (G 7 1).",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "amr"
+ ],
+ "architect": "Hans Bihs"
+}

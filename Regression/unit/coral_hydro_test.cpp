@@ -17,6 +17,7 @@
 // acceleration-dependent loads).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_force.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_rotation.h"
@@ -170,6 +171,54 @@ static void test_waves()
     check(((u1 - u2)/(2.0*dt) - du).norm() < 1.0e-6, "acceleration = du/dt");
     // horizontal velocity along the direction of propagation
     check(std::fabs(u(0)*std::sin(0.4) - u(1)*std::cos(0.4)) < 1.0e-14, "horizontal velocity along beta");
+}
+
+// the return flow under wave groups: two waves of 1.0 and 0.6 m, against the balance by hand (Longuet-Higgins & Stewart)
+static void test_return_flow()
+{
+    const double d = 30.0, w1 = 0.75, w2 = 0.85, a1 = 1.0, a2 = 0.6, pi = M_PI;
+    auto q = [&](double w)
+    {
+        const double k = wave_field::wavenumber(w, d, grav), n = 0.5*(1.0 + 2.0*k*d/std::sinh(2.0*k*d)), cg = n*w/k;
+        const double M = 0.5*grav*k/w, S = 0.5*grav*(2.0*n - 0.5), eta = -S/(grav*d - cg*cg);
+        return (M - cg*eta)/d;
+    };
+    wave_field two(d, grav), one(d, grav), other(d, grav), deep(-1.0, grav), cross(d, grav), off(d, grav);
+    for(wave_field *f : {&two, &one, &other, &deep, &cross}) f->set_return_flow(true);
+    off.add_component(a1, w1); off.add_component(a2, w2);
+    two.add_component(a1, w1); two.add_component(a2, w2);
+    one.add_component(a1, w1); other.add_component(a2, w2);
+    deep.add_component(a1, w1); deep.add_component(a2, w2);
+    auto uk = [](const wave_field &f, const Vec3 &p, double t) {Vec3 u, a; double r; f.kinematics(p, t, u, a, r); return u;};
+    auto us = [](const wave_field &f, const Vec3 &p, double t) {Vec3 u, a; double r, e; f.sample(nullptr, 0, &p, 1, t, &u, &a, &r, &e); return u;};
+    // what the two together have beyond their sum
+    double err = 0.0, mean = 0.0, low = 0.0;
+    const int n = 2000;
+    const double T = 2.0*pi/(w2 - w1);
+    for(int i=0; i<n; ++i)
+    {
+        const double t = i*T/n;
+        const Vec3 p(12.0, 5.0, -8.0), g = uk(two, p, t) - uk(one, p, t) - uk(other, p, t);
+        const double dk = wave_field::wavenumber(w2, d, grav) - wave_field::wavenumber(w1, d, grav);
+        err = std::max({err, std::fabs(g(0) + 2.0*a1*a2*std::sqrt(q(w1)*q(w2))*std::cos((w2 - w1)*t - dk*p(0))), std::fabs(g(1)), std::fabs(g(2)),
+                        (us(two, p, t) - uk(two, p, t)).norm()});
+        mean += g(0)/n;
+        low = std::min(low, g(0));
+    }
+    std::cout<<"  return flow under a group of 1.6 m: "<<low<<" m/s below its mean"<<std::endl;
+    check((uk(off, Vec3(1.0, 0.0, -3.0), 4.0) - uk(one, Vec3(1.0, 0.0, -3.0), 4.0) - uk(other, Vec3(1.0, 0.0, -3.0), 4.0)).norm() < 1.0e-14,
+          "return flow: off unless it is asked for");
+    check(err < 1.0e-12, "return flow under a wave group: the balance by hand, both evaluations");
+    check(std::fabs(mean) < 1.0e-12, "return flow: no mean over the groups");
+    const Vec3 p(3.0, 0.0, -4.0);
+    check((us(one, p, 2.0) - uk(one, p, 2.0)).norm() < 1.0e-12 && std::fabs(uk(one, Vec3(0.0, 0.0, 0.0), 0.0)(0)
+          - a1*w1/std::tanh(wave_field::wavenumber(w1, d, grav)*d)) < 1.0e-12, "return flow: none in regular waves");
+    const double g0 = a1*w1 + a2*w2;
+    check(std::fabs(uk(deep, Vec3::Zero(), 0.0)(0) - g0) < 1.0e-12, "return flow: none in infinite depth");
+    // a group along y: the same flow, turned
+    cross.add_component(a1, w1, 0.5*pi); cross.add_component(a2, w2, 0.5*pi);
+    const Vec3 v = us(cross, Vec3(0.0, 12.0, -8.0), 7.0), u = us(two, Vec3(12.0, 0.0, -8.0), 7.0);
+    check(std::fabs(v(1) - u(0)) + std::fabs(v(0)) + std::fabs(v(2) - u(2)) < 1.0e-12, "return flow: along the waves in any direction");
 }
 
 static void test_retardation()
@@ -811,6 +860,88 @@ static void test_fluid_excitation()
     }
 }
 
+// excitation from a wave field along a line (fluid_excitation, line): a body 48 m long in waves of 24 to 160 m (a bridge pontoon), its
+// X(w, beta) that of sources spread over its length, turned by 120 degrees; the force from eta, u, v at 9 points on the line against the
+// analytic excitation of a short-crested sea and of a standing wave; the harmonics |n| <= 2 at the centre alone are far off
+static void test_fluid_excitation_line()
+{
+    std::cout<<"excitation of a body as long as the waves (fluid_excitation, line)"<<std::endl;
+    const int n = 50, m = 36, ns = 48;
+    const double th = 120.0*M_PI/180.0, L = 48.0, xb = 30.0, yb = 12.0;
+    auto db = std::make_shared<hydro_db>();
+    db->resize(1, n, m); db->rho = rho; db->g = grav; db->depth = -1.0;
+    db->body[0].ref = Vec3(xb, yb, 0.0);
+    db->has_drift = true;
+    db->D.assign(n, std::vector<VecX>(m, VecX::Zero(6)));
+    for(int j = 0; j < m; ++j) db->beta[j] = j*2.0*M_PI/m;
+    for(int k = 0; k < n; ++k)
+    {
+        const double w = 0.1 + 0.06*k, kw = w*w/grav, g = 1e4*std::exp(-std::pow((w - 1.0)/0.7, 2));
+        db->w[k] = w;
+        for(int j = 0; j < m; ++j)
+        {
+            const double be = db->beta[j];
+            for(int d = 0; d < 6; ++d)
+            {
+                cplx x = 0.0;
+                for(int q = 0; q < ns; ++q)
+                {
+                    const double s = ((q + 0.5)/ns - 0.5)*L;
+                    const cplx a = d < 3 ? cplx(1.0, 0.3*d) + cplx(0.2, 0.8)*std::cos(be - 0.4*d) : cplx(0.7*s/L, 0.2)*(1.0 + 0.5*std::sin(be + d));
+                    x += a*std::exp(cplx(0.0, -kw*s*std::cos(be - th)))*g/(double)ns;
+                }
+                db->X[k][j](d) = x*std::exp(cplx(0.0, -kw*(xb*std::cos(be) + yb*std::sin(be))));
+            }
+            db->D[k][j](0) = g*kw*std::cos(be - th)*std::fabs(std::cos(be - th));
+            db->D[k][j](1) = g*kw*std::sin(be - th);
+        }
+    }
+    hydro_settings hs; hs.radiation = false; hs.hydrostatics = false; hs.buoyancy = false;
+    model mo;
+    rigid_body b; b.mass = 1000.0; b.inertia = Vec3(1,1,1).asDiagonal(); b.x = Vec3(xb, yb, 0.0);
+    mo.add_body(b);
+    auto run = [&](std::shared_ptr<wave_field> wf, int line)
+    {
+        hydro_load a(mo, db, {0}, wf, hs), f(mo, db, {0}, wf, hs);
+        fluid_excitation_settings fs; fs.dt = 0.1; fs.line = line; fs.line_length = L; fs.line_angle = th;
+        f.use_fluid_excitation(wf, fs);
+        a.initialize(mo, 0.0); f.initialize(mo, 0.0);
+        const double lag = f.fluid()->lag();
+        Vec6 e = Vec6::Zero(), nrm = Vec6::Zero();
+        for(double t = 65.0; t <= 160.0; t += 0.23)
+        {
+            const VecX fa = a.excitation_force(t - lag), ff = f.excitation_force(t);
+            e += (ff - fa).cwiseAbs2(); nrm += fa.cwiseAbs2();
+            f.commit(mo, t, 0.23);
+        }
+        return std::sqrt((e.array()/nrm.array()).maxCoeff());
+    };
+    auto sea = std::make_shared<wave_field>(-1.0, grav);
+    sea->add_spectrum(wave_spectrum::jonswap, 2.0, 5.5, 2.3, 100.0*M_PI/180.0, 0.7, 2.2, 200, 5u, 8.0);
+    auto stand = std::make_shared<wave_field>(-1.0, grav);
+    stand->add_regular(1.0, 5.5, 60.0*M_PI/180.0, 0.0); stand->add_regular(1.0, 5.5, 240.0*M_PI/180.0, 0.7);
+    const double es = run(sea, 9), et = run(stand, 9), eh = run(sea, 0);
+    check(es < 0.06 && et < 0.05 && eh > 0.25,
+          fmt("9 points on the line: cos^8 sea %.3f, standing wave %.3f; the harmonics at the centre: %.2f", es, et, eh)
+          + " (largest rms error / rms over the DOFs)");
+    // the slow drift from the same channels: a regular wave gives the mean drift of its heading
+    {
+        auto reg = std::make_shared<wave_field>(-1.0, grav); reg->add_regular(1.0, 5.5, 85.0*M_PI/180.0, 0.3);
+        hydro_settings hd = hs; hd.drift = 2;
+        hydro_load f(mo, db, {0}, reg, hd);
+        fluid_excitation_settings fs; fs.dt = 0.1; fs.line = 9; fs.line_length = L; fs.line_angle = th;
+        f.use_fluid_excitation(reg, fs);
+        f.initialize(mo, 0.0);
+        const VecX D = f.fluid()->drift(*reg, nullptr, 90.0), D0 = 0.25*db->drift(2.0*M_PI/5.5, 85.0*M_PI/180.0);
+        const double ed = std::max(std::fabs(D(0) - D0(0)), std::fabs(D(1) - D0(1)))/std::hypot(D0(0), D0(1));
+        check(ed < 0.05, fmt("slow drift of a regular wave against the mean drift: %.3f", ed));
+    }
+    bool refused = false;
+    try {fluid_excitation_settings fs; fs.line = 4; fs.line_length = L; fluid_excitation x(*db, fs);}
+    catch(const std::exception&) {refused = true;}
+    check(refused, "an even number of points is refused");
+}
+
 // the buoyancy at the centre of buoyancy: a hull with its CoG above the CoB but the reference point elsewhere floats
 // level (gravity and buoyancy balance at rest); without a known CoB (WAMIT) the buoyancy stays at the reference point
 // forward speed: a database at encounter frequencies over the headings 90 - 270 deg whose X(we, beta) is exactly the five
@@ -1408,6 +1539,26 @@ static void test_roll_damping()
         }
         check(nref == 5, fmt("keyword roll_damping: %.0f of 5 incomplete or contradictory entries refused", double(nref)));
     }
+    // a ship that does not lie along the body's x axis: the roll rate and the moment about its own axis, in the body frame
+    {
+        coral_case c;
+        c.read_string("rho 1000\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\nroll_damping a body s linear 3 quadratic 25 axis -4 3 0\n", ".");
+        const roll_damping *rd = nullptr;
+        for(const auto &l : c.m.load_list)
+            if(!rd) rd = dynamic_cast<const roll_damping*>(l.get());
+        rigid_body &b = c.m.bodies[0];
+        const Vec3 e(-0.8, 0.6, 0.0);
+        b.R = (Eigen::AngleAxisd(0.3, Vec3::UnitX())*Eigen::AngleAxisd(-0.7, Vec3::UnitZ())).toRotationMatrix();
+        b.w = 0.4*e + 0.3*Vec3(0.6, 0.8, 0.0) - 0.2*Vec3::UnitZ();
+        VecX f = VecX::Zero(c.m.ndof());
+        rd->eval(c.m, 0.0, f);
+        const Vec3 M = f.segment<3>(3), body = -(3.0*0.4 + 25.0*0.16)*e;
+        const double d = std::min((M - body).norm(), (M - b.R*body).norm());
+        bool refused = false;
+        try {coral_case q; q.read_string("body s mass 1 inertia 1 1 1\nroll_damping a body s linear 1 quadratic 2 strips 4 span -1 1 axis 0 1 0\n", ".");}
+        catch(const std::exception &) {refused = true;}
+        check(d < 1.0e-12 && refused, fmt("axis -4 3 0: moment %.4f N m about it, within %.0e; with strips refused", M.norm(), d));
+    }
     // the hull in strips, flexible (set_strips, ikeda_strips): a box barge 2.4 x 0.6 x 0.12 m
     {
         ikeda_hull h;
@@ -1592,6 +1743,42 @@ static void test_fk_load()
         check(r[0] < 0.05 && std::fabs(r[0]/r[1] - 2.0) < 0.3, fmt("nonlinear minus linear force on the fixed box: %.4f of rho g a B L at a = %.3f m, %.4f at half of it (second order)", r[0], a, r[1]));
         const Vec6 Ft = fk->total(m, 0.4), Fd = fk->force(m, 0.4) - fk->linear_fk(0.4);
         check((Ft - Fd).norm() == 0.0, "linear_fk: the load is the integral minus the linear Froude-Krylov force");
+        // a body that has moved on: 'displaced' takes the linear force where it is now, that of the time shifted by its way
+        fs.displaced = true;
+        model md;
+        const auto fd = make(md, box_triangles(L, B, -T, T, 24), wf, fs);
+        const double d = 7.3;
+        md.bodies[0].x(0) += d;
+        const Vec6 F1 = fd->linear_fk(md, 0.9), F2 = fd->linear_fk(0.9 - k*d/w);
+        const Vec6 R = fd->total(md, 0.9) - Vec6((Vec6()<<0, 0, rho*g*L*B*T, 0, 0, 0).finished());
+        check((F1 - F2).norm() < 1e-9*F0 && R.head<3>().norm() < 0.05*F0, fmt("displaced: %.1e off the time shift, %.3f of rho g a B L left of the wave's force after %.1f m", (F1 - F2).norm()/F0, R.head<3>().norm()/F0, d));
+        // a hull that sails heeled: the mean surface of the linear force heeled as she is, afloat with the same volume
+        // (a wall-sided box turns about the middle of its water line)
+        const double phi = 0.3;
+        const Vec3 G(0.0, 0.0, 0.5);
+        double rise = 0.0, left[2];
+        const auto up = box_triangles(L, B, -T, T, 24);
+        const auto he = panel_mesh::heeled(up, G, phi, rise);
+        const double V = panel_mesh::below_water(he).hydrostatics(0).volume;
+        check(std::fabs(rise + 0.5*(1.0 - std::cos(phi))) < 1e-6 && std::fabs(V/(L*B*T) - 1.0) < 1e-6, fmt("heeled hull: rise %.5f m, volume %.6f of the upright", rise, V/(L*B*T)));
+        auto beam = std::make_shared<wave_field>(-1.0, g);
+        beam->add_component(a, w, 0.5*M_PI, 0.0);
+        for(int j=0; j<2; ++j)
+        {
+            model mh;
+            rigid_body b;
+            b.mass = rho*L*B*T; b.inertia = Vec3(b.mass, b.mass, b.mass).asDiagonal(); b.x = G;
+            mh.add_body(b);
+            fk_load fh(mh, 0, up, beam, fs, "fk");
+            if(j) fh.set_mean(he, G + Vec3(0.0, 0.0, rise));
+            mh.bodies[0].x(2) += rise;
+            mh.bodies[0].R = exp_so3(Vec3(phi, 0.0, 0.0));
+            fk_load still(mh, 0, he, nullptr, fk_settings{rho, g}, "still");
+            left[j] = 0.0;
+            for(double t : {0.0, 0.4, 0.8, 1.2}) left[j] = std::max(left[j], std::fabs((fh.total(mh, t) - still.force(mh, t))(3))/(rho*g*a*B*L*B));
+        }
+        check(left[1] < 0.02 && left[0] > 5.0*left[1], fmt("heeled 0.3 rad in beam waves: roll moment left %.4f of rho g a B^2 L with the heeled mean surface, %.4f with the upright", left[1], left[0]));
+        fs.displaced = false;
         fs.linear_fk = false;
     }
     // 4. free in still water (gravity and this load alone): heave from 0.4 m keeps the period 2 pi sqrt(T/g) of the
@@ -1654,14 +1841,28 @@ static void test_fk_load()
         catch(const std::exception&) {++nref;}
         try {coral_case cb; cb.read_string("rho 1025\ntime dt 0.01 end 1\nbody s mass 1 inertia 1 1 1 cog 0 0 0\nfk l body s mesh no_such_file.stl\n", ".");}
         catch(const std::exception&) {++nref;}
+        // the waterline's file is of the upright hull at her place
+        int nwl = 0;
+        for(const char *q : {"heel 5", "displaced"})
+        {
+            try
+            {
+                coral_case cb;
+                cb.read_string(std::string("rho 1025\ntime dt 0.01 end 1\nwaves regular H 0.1 T 3 direction 0\nbody s mass 1 inertia 1 1 1 cog 0 0 0\n"
+                                           "fk l body s mesh fk_box_test.stl linear_fk waterline none.dat ") + q + "\n", ".");
+            }
+            catch(const std::exception &e) {if(std::string(e.what()).find("not with heel or displaced") != std::string::npos) ++nwl;}
+        }
+        check(nwl == 2, "keyword fk: waterline with heel or displaced refused");
         std::remove("fk_box_test.stl");
         check(ff && fl && std::fabs(Fz/(1025.0*9.81*L*B*1.25) - 1.0) < 1.0e-12 && nref == 2,
               fmt("keyword fk: the box from an STL file moved 0.25 m down, buoyancy %.1f N (rho g L B 1.25: %.1f); linear_fk without waves and a missing file refused", Fz, 1025.0*9.81*L*B*1.25));
     }
 }
 // slamming of a hull's sections by the momentum theory (hull_slam): the sections of a V-bottomed prism, the wedge's force
-// rho pi p^2 h V^2/tan^2 beta entering still water (von Karman, Wagner), none leaving or above the chine; the relative
-// velocity in waves at speed; the modes' generalized force; the keywords
+// rho pi p^2 h V^2/tan^2 beta entering still water (von Karman, Wagner), none leaving or above the chine; the added mass
+// of the sections (Lewis forms) and the relief by it when the ship is slowed down; the relative velocity and its rate in
+// waves at speed; the modes' generalized force; the keywords; headings of a database out of order
 static void test_hull_slam()
 {
     std::cout<<"hull slamming (momentum theory)"<<std::endl;
@@ -1688,7 +1889,7 @@ static void test_hull_slam()
         b.inertia = Vec3(1000.0, 1000.0, 1000.0).asDiagonal();
         m.add_body(b);
         hull_slam_settings hs;
-        hs.rho = rho; hs.pileup = p; hs.speed = U;
+        hs.rho = rho; hs.pileup = p; hs.speed = U; hs.exchange = false;
         return std::make_unique<hull_slam>(m, 0, sec, w, hs, "sl");
     };
     {
@@ -1717,8 +1918,190 @@ static void test_hull_slam()
         check(e < 1e-12, fmt("wedge entering still water at 2 m/s, keel 0.2 m deep: %.1f N (rho pi h V^2 L/tan^2 beta), Wagner's (pi/2)^2 times it, "
                              "within %.1e; none leaving or with the chine wet", f1, e));
     }
-    // waves at speed: V of the sections is the rate of h following the ship; the force on the sections entering only;
-    // a mode: Q = sum f dx u_z
+    // the added mass: half ellipses are Lewis forms with a33 = rho pi/2 b^2 at any draught; a deep narrow V less than that
+    {
+        double e = 0.0;
+        for(double H : {0.5, 1.0, 2.0})
+        {
+            slam_section q;
+            for(int j = 0; j <= 4000; ++j) {const double z = 0.5*(1.0 - std::cos(M_PI*j/4000.0)); q.z.push_back(z); q.c.push_back(H*std::sqrt(std::max(0.0, 1.0 - (1.0 - z)*(1.0 - z))));}
+            e = std::max(e, std::fabs(q.added_mass(1.0)/(0.5*M_PI*H*H) - 1.0));
+        }
+        slam_section v;
+        v.z = {0.0, 2.0}; v.c = {0.0, 1.0};
+        const double C1 = v.added_mass(1.0)/(0.5*M_PI*0.25), C2 = v.added_mass(2.0)/(0.5*M_PI);
+        check(e < 1e-5 && std::fabs(C1/C2 - 1.0) < 1e-12 && C1 > 0.70 && C1 < 0.85 && v.added_mass(3.0) == v.added_mass(2.0) && v.added_mass(-1.0) == 0.0,
+              fmt("added mass of the sections: half ellipses rho pi/2 b^2 within %.1e; a V twice as deep as its half breadth %.3f of it", e, C1));
+    }
+    // the added mass over that at the draught h0 times the rate of V: 0.7 of it below the draught, relief and pull when
+    // the entry slows down, a pull when the section is lifted out; all of it above, so that with the database's
+    // m(h0) dV/dt none is left in the air; the mode's acceleration counts as the body's
+    {
+        slam_section q;
+        q.x = 0.0; q.y = 0.0; q.zk = -0.2; q.dx = 1.0;
+        for(int j = 0; j <= 50; ++j) {q.z.push_back(0.02*j); q.c.push_back(0.02*j/tb);}
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        hull_slam_settings hs;
+        hs.rho = rho; hs.pileup = 1.0;
+        hull_slam sl(m, 0, {q}, nullptr, hs, "sl");
+        sl.set_modes(m, {{0.5}}, c0);
+        const double V = 2.0, h = 0.6, h0 = 0.2;
+        const double fv = rho*M_PI*h*V*V/(tb*tb), dm = rho*(q.added_mass(h) - q.added_mass(h0));
+        m.bodies[0].x(2) = h0 - h;
+        m.bodies[0].v(2) = -V;
+        auto force = [&](double a, double ca) {m.bodies[0].vd(2) = a; m.ca(c0) = ca; return sl.line_force(m, 0.0)[0];};
+        const double e = std::max({std::fabs(force(0.0, 0.0)/fv - 1.0), std::fabs(force(3.0, 0.0)/(fv - 2.1*dm) - 1.0),
+                                   std::fabs(force(2.0, 2.0)/(fv - 2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(fv + 2.1*dm) - 1.0),
+                                   std::fabs(force(100.0, 0.0)/(fv - 70.0*dm) - 1.0)});
+        m.bodies[0].v(2) = V;                // lifted out, the lift slowing down and speeding up
+        const double e1 = std::max(std::fabs(force(3.0, 0.0)/(-2.1*dm) - 1.0), std::fabs(force(-3.0, 0.0)/(2.1*dm) - 1.0));
+        m.bodies[0].v(2) = -V;
+        m.bodies[0].x(2) = 0.1;              // 0.1 m deep, above the draught
+        const double f1 = rho*M_PI*0.1*V*V/(tb*tb), d1 = rho*(q.added_mass(0.1) - q.added_mass(h0));
+        const double e2 = std::fabs(force(-1.0, 0.0)/(f1 + d1) - 1.0);
+        m.bodies[0].x(2) = 0.5;              // in the air, falling: the database's force taken off
+        const double e3 = std::fabs(force(-9.81, 0.0)/(-rho*q.added_mass(h0)*9.81) - 1.0);
+        m.bodies[0].x(2) = 0.0;              // at the draught: V^2 alone
+        const double e4 = std::fabs(force(5.0, 0.0)/(rho*M_PI*h0*V*V/(tb*tb)) - 1.0);
+        check(std::max({e, e1, e2, e3, e4}) < 1e-12 && fv - 70.0*dm < 0.0,
+              fmt("flared section 0.4 m below its draught, slowed down at 3 m/s2: %.1f of %.1f N/m; ", fv - 2.1*dm, fv)
+              + fmt("lifted out %.1f N/m; in the air less the database's added mass; within %.1e", -2.1*dm, std::max({e, e1, e2, e3, e4})));
+    }
+    // the water piled up beside a section, by its shape: a wedge that enters fast has the force of the similarity solution
+    // (Zhao & Faltinsen 1993: 14.139 rho V^3 t at 30 degrees) until the water is at the chine, 2/pi of its height deep; one
+    // that hardly moves has none piled up
+    {
+        slam_section q;
+        q.zk = 0.0; q.dx = 1.0;
+        const double t30 = std::tan(M_PI/6.0);
+        for(int j = 0; j <= 80; ++j) {q.z.push_back(0.025*j); q.c.push_back(std::min(q.z.back()/t30, 1.0/t30));}     // chine 1 m above the keel
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        hull_slam_settings hs;
+        hs.rho = rho;
+        hull_slam sl(m, 0, {q}, nullptr, hs, "sl");
+        auto force = [&](double h, double V) {m.bodies[0].x(2) = -h; m.bodies[0].v(2) = -V; return sl.line_force(m, 0.0)[0];};
+        double e = 0.0;
+        for(double h : {0.2, 0.3, 0.4, 0.5}) e = std::max(e, std::fabs(force(h, 100.0)/(14.139*rho*1.0e4*h) - 1.0));
+        const double c = 1.0/t30, weight = rho*9.81*2.0*c*(1.0 - 2.0/M_PI);      // the chine wet: 1 - 2/pi of water stays piled up on the side
+        const double e1 = std::fabs(force(1.2, 100.0)/weight - 1.0), slow = force(0.4, 0.01)/(rho*9.81*0.4*0.4/t30);
+        check(e < 0.02 && e1 < 0.02 && slow > 0.0 && slow < 1.0e-3,
+              fmt("water piled up beside a wedge of 30 degrees: the similarity solution's force within %.4f, with the chine wet the weight of the water alone (%.4f); ", e, e1)
+              + fmt("at 0.01 m/s %.1e of its buoyancy", slow));
+    }
+    // the water ahead of the front of a flat bottom that comes down with trim: 0.3 of the breadth along it (Savitsky 1964)
+    {
+        const int n = 60;
+        const double S = 0.2, half = 1.0;
+        std::vector<slam_section> sc;
+        std::vector<double> uz;
+        for(int k = 0; k < n; ++k)
+        {
+            slam_section q;
+            q.dx = 0.1; q.x = (k + 0.5)*q.dx; q.zk = -0.01; uz.push_back(-(q.x - 3.0));      // turned: deeper forward, at the water line at 3 m
+            q.z = {0.0, 0.002, 1.0, 2.0}; q.c = {0.0, half, half, half};
+            sc.push_back(q);
+        }
+        model m;
+        rigid_body b;
+        m.add_body(b);
+        const int c0 = m.add_coordinates(1, "q");
+        hull_slam_settings hs;
+        hs.rho = rho;
+        hull_slam sl(m, 0, sc, nullptr, hs, "sl");
+        sl.set_modes(m, {uz}, c0);
+        m.cq(c0) = S;
+        m.bodies[0].x(2) = 0.01;
+        m.bodies[0].v(2) = -50.0;
+        const std::vector<double> f = sl.line_force(m, 0.0);
+        int first = 0;
+        while(first < n && f[first] <= 0.0) ++first;
+        const double ahead = 3.0 - (sc[first].x - 0.5*sc[first].dx);
+        m.bodies[0].v(2) = -0.1;
+        const std::vector<double> g = sl.line_force(m, 0.0);
+        int slow = 0;
+        while(slow < n && g[slow] <= 0.0) ++slow;
+        check(std::fabs(ahead - 0.6) < 0.16 && sc[slow].x > 2.8,
+              fmt("a trimmed flat bottom, breadth 2 m: the water %.2f m ahead of the still water's line (Savitsky 0.60 m)", ahead));
+    }
+    // the water along the hull: the added mass of rectangular plates and of a cylinder whose cross motion varies as cos kx,
+    // as in theory; a load up on every section stays one; two hulls' lengths apart do not feel each other; one section 2D
+    {
+        const int n = 400;
+        auto run = [&](double L, double kc, bool gap)
+        {
+            std::vector<slam_section> sc;
+            std::vector<double> uz;
+            for(int k = 0; k < n; ++k)
+            {
+                slam_section q;
+                q.dx = L/n; q.x = -0.5*L + (k + 0.5)*q.dx + (gap && k >= n/2 ? 5.0 : 0.0); q.zk = 0.5;     // half breadth 1, above the water at rest
+                q.z = {0.0, 0.5, 2.0}; q.c = {0.0, 1.0, 1.0};
+                sc.push_back(q);
+                uz.push_back(kc > 0.0 ? std::cos(kc*q.x) : 1.0);
+            }
+            model m;
+            rigid_body b;
+            m.add_body(b);
+            const int c0 = m.add_coordinates(1, "q");
+            hull_slam_settings hs;
+            hs.rho = rho;
+            hull_slam sl(m, 0, sc, nullptr, hs, "sl");
+            sl.set_modes(m, {uz}, c0);
+            m.bodies[0].x(2) = -1.5;
+            m.ca(c0) = -1.0;
+            std::vector<double> f = sl.line_force(m, 0.0);
+            for(double &q : f) q /= 0.7*rho*sc[0].added_mass(1.0);
+            return f;
+        };
+        double ep = 0.0, pmin = 1.0;
+        const double LB[3] = {1.0, 2.0, 3.0}, ref[3] = {0.579, 0.757, 0.830};
+        for(int i = 0; i < 3; ++i)
+        {
+            const std::vector<double> f = run(2.0*LB[i], 0.0, false);
+            double s = 0.0;
+            for(double q : f) {s += q/n; pmin = std::min(pmin, q);}
+            ep = std::max(ep, std::fabs(s - ref[i]));
+        }
+        double ew = 0.0;
+        const double KC[3] = {0.5, 1.0, 1.5}, cyl[3] = {0.782, 0.588, 0.464};       // K1(a)/(a (K0(a) + K1(a)/a)), a = kc
+        for(int i = 0; i < 3; ++i) ew = std::max(ew, std::fabs(run(16.0*M_PI/KC[i], KC[i], false)[n/2] - cyl[i]));
+        const std::vector<double> f1 = run(4.0, 0.0, true), f2 = run(2.0, 0.0, false);
+        const double eg = std::fabs(f1[0] - f1[n/2 - 1]) + std::fabs(f1[n/4] - f2[n/2]);
+        check(ep < 0.03 && ew < 0.09 && pmin > 0.0 && eg < 2e-3,
+              fmt("the water along the hull: rectangular plates (length/breadth 1, 2, 3) within %.3f of 0.58, 0.76, 0.83 of their strips, ", ep)
+              + fmt("a motion cos kx within %.3f of the exact cylinder; hulls apart by themselves", ew));
+    }
+    // a wedge that planes with the trim tau at the speed U is one that falls at U sin(tau) cos(tau) on each slab of the
+    // water it runs over (von Karman 1929), the ship or the frame moving
+    {
+        double e = 0.0, F = 0.0;
+        const double Up = 6.0, tau = 0.05, hm = 0.25;
+        for(int i=0; i<2; ++i)
+        {
+            model m;
+            const auto sl = make(m, nullptr, 1.0, i == 0 ? Up : 0.0);
+            m.bodies[0].R = Eigen::AngleAxisd(-tau, Vec3(0.0, 1.0, 0.0)).toRotationMatrix();       // bow up
+            m.bodies[0].x(2) = T*std::cos(tau) - hm;
+            if(i == 1) m.bodies[0].v(0) = Up;
+            std::vector<double> h, V;
+            const std::vector<double> q = sl->line_force(m, 0.0, &h, &V);
+            const double V0 = Up*std::sin(tau)*std::cos(tau);
+            for(size_t k=0; k<q.size(); ++k)
+            {
+                const double ref = rho*M_PI*h[k]*V0*V0/(tb*tb);
+                e = std::max(e, std::fabs(V[k]/V0 - 1.0) + std::fabs(q[k]/ref - 1.0));
+                if(i == 0) F += q[k]*sec[k].dx;
+            }
+        }
+        check(e < 1e-9, fmt("a wedge planing at 6 m/s with 0.05 rad of trim: %.1f N, the drop at U sin(tau) cos(tau), within %.1e, the ship or the frame moving", F, e));
+    }
+    // waves at speed: V of the sections is the rate of h following the water along the hull; the entry force on the
+    // sections entering only, the waves' acceleration at the draught that the section has; a mode: Q = sum f dx u_z
     {
         auto w = std::make_shared<wave_field>(-1.0, grav);
         w->add_regular(0.4, 2.5, M_PI, 0.0);
@@ -1727,25 +2110,48 @@ static void test_hull_slam()
         m.add_body(b);
         const int c0 = m.add_coordinates(1, "q");
         hull_slam_settings hs;
-        hs.rho = rho; hs.speed = 3.0;
+        hs.rho = rho; hs.speed = 3.0; hs.exchange = false; hs.pileup = 1.0;      // the sections as strips
         hull_slam sl(m, 0, sec, w, hs, "sl");
         std::vector<double> uz;
         for(const slam_section &q : sec) uz.push_back(q.x*q.x/9.0);
         sl.set_modes(m, {uz}, c0);
         m.bodies[0].x(2) = 0.35;
         const double t = 0.7, d = 1.0e-4;
-        std::vector<double> h, V, hp, hm;
-        const std::vector<double> q = sl.line_force(m, t, &h, &V);
+        std::vector<double> h, V, A, hp, hm;
+        const std::vector<double> q = sl.line_force(m, t, &h, &V, &A);
         sl.line_force(m, t + d, &hp);
         sl.line_force(m, t - d, &hm);
-        double ev = 0.0, Q = 0.0, ef = 0.0;
+        double ev = 0.0, ea = 0.0, am = 0.0, Q = 0.0, ef = 0.0;
         int nin = 0;
         for(size_t k = 0; k < sec.size(); ++k)
         {
-            ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d)));
+            const size_t a = k > 0 ? k - 1 : k, e = k + 1 < sec.size() ? k + 1 : k;
+            const double xw = sec[k].x + 3.0*t;
+            Vec3 u, du, du0;
+            double pr;
+            w->kinematics(Vec3(xw, 0.0, 0.0), t, u, du, pr);
+            ev = std::max(ev, std::fabs(V[k] - (hp[k] - hm[k])/(2.0*d) - (u(0) - 3.0)*(h[e] - h[a])/(sec[e].x - sec[a].x)));
+            ea = std::max(ea, std::fabs(A[k] - (hp[k] - 2.0*h[k] + hm[k])/(d*d)));
+            am = std::max(am, std::fabs(A[k]));
             const bool in = V[k] > 0.0 && h[k] > 0.0 && h[k] < T;
             if(in) ++nin;
-            ef = std::max(ef, std::fabs(q[k] - (in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0)));
+            // the added mass between the heights of the section (levels of 0.05 m) linear
+            const int j = (int)(h[k]/sec[k].z[1]);
+            const double mk = h[k] <= 0.0 ? 0.0 : h[k] >= T ? sec[k].added_mass(T)
+                            : sec[k].added_mass(sec[k].z[j]) + (sec[k].added_mass(sec[k].z[j+1]) - sec[k].added_mass(sec[k].z[j]))*(h[k]/sec[k].z[1] - j);
+            const double hd = -sec[k].zk, m0 = sec[k].added_mass(hd);
+            // the mean draught, the area over the breadth, from the levels as well (the wedge's: h/2 at a level)
+            auto draught = [&](double z)
+            {
+                if(z <= 0.0) return 0.0;
+                if(z >= T) return 0.5*T;
+                const double dz = sec[k].z[1], j = std::floor(z/dz);
+                return 0.5*dz*(j*j + (2.0*j + 1.0)*(z/dz - j))*dz/z;
+            };
+            w->kinematics(Vec3(xw, 0.0, -draught(h[k])), t, u, du, pr);
+            w->kinematics(Vec3(xw, 0.0, -0.5*hd), t, u, du0, pr);
+            ef = std::max(ef, std::fabs(q[k] - ((in ? rho*M_PI*h[k]*V[k]*V[k]/(tb*tb) : 0.0) + (h[k] < hd ? 1.0 : 0.7)*rho*(mk - m0)*A[k]
+                                                + rho*m0*(du(2) - du0(2)))));
             Q += q[k]*sec[k].dx*uz[k];
         }
         VecX f = VecX::Zero(m.ndof());
@@ -1754,10 +2160,10 @@ static void test_hull_slam()
         m.cq(c0) = -0.05;
         std::vector<double> h2;
         sl.line_force(m, t, &h2);
-        check(ev < 1e-5 && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
+        check(ev < 1e-5 && ea < 2e-3*am && nin > 0 && nin < 12 && ef < 1e-9*std::fabs(Q) && std::fabs(f(m.coord_dof(c0))/Q - 1.0) < 1e-12
               && std::fabs(h2[0] - h[0] - 0.05*uz[0]) < 1e-12,
-              fmt("head waves at 3 m/s: V = dh/dt following the ship within %.1e m/s; %.0f of 12 sections entering, the wedge's force on them; "
-                  "the mode's force %.1f N = sum f dx u_z", ev, (double)nin, Q));
+              fmt("head waves at 3 m/s: V = Dh/Dt following the water within %.1e m/s, ", ev) + fmt("d2h/dt2 within %.1e of %.1f m/s2; ", ea, am)
+              + fmt("%.0f of 12 sections entering, the wedge's force and the added mass' on them; the mode's force %.1f N = sum f dx u_z", (double)nin, Q));
     }
     // the keywords: the prism from an STL file, a bending mode on a modal structure
     {
@@ -1796,6 +2202,33 @@ static void test_hull_slam()
         check(sl && ff && sl->sec().size() == 12 && ff->nmode() == 1 && nref == 2
               && std::find(ch.begin(), ch.end(), "sl_Q1") != ch.end() && std::find(ch.begin(), ch.end(), "hull_mid") != ch.end(),
               "keywords hull_slam and fk with a bending mode on a modal structure (moment of a beam's modes); modes without modal and a wrong number refused");
+    }
+    // headings of the panel solver in any order: the database holds them ascending; a file with them out of order refused
+    {
+        const std::string head = "rho 1000\ngravity 0 0 -9.81\ntime dt 0.01 end 1\nbody buoy mass 2094.4 inertia 1 1 1 cog 0 0 0\n"
+                                 "hydro bem panel sphere 1.0 12 4 bodies buoy frequencies 1.0 2.0 2 ";
+        const std::string fa = "hslam_a.db", fb = "hslam_b.db", fc = "hslam_c.db";
+        coral_case ca, cb;
+        ca.read_string(head + "headings 0 40 90 save " + fa + "\n", ".");
+        cb.read_string(head + "headings 90 0 40 save " + fb + "\n", ".");
+        hydro_db a, b;
+        a.read(fa); b.read(fb);
+        const double hd = 25.0*M_PI/180.0, e = (a.excitation(1.3, hd) - b.excitation(1.3, hd)).norm()/a.excitation(1.3, hd).norm();
+        int nref = 0;
+        try {coral_case cc; cc.read_string(head + "headings 0 40 40\n", ".");}
+        catch(const std::exception&) {++nref;}
+        std::ifstream in(fa);
+        std::stringstream s;
+        s<<in.rdbuf();
+        std::string txt = s.str();
+        const size_t p = txt.find("\n", txt.find("headings 3")) + 1;
+        txt.replace(p, txt.find("\n", p) - p, "90 0 40");
+        {std::ofstream out(fc); out<<txt;}
+        try {hydro_db x; x.read(fc);}
+        catch(const std::exception &x) {if(std::string(x.what()).find("ascending") != std::string::npos) ++nref;}
+        for(const std::string &f : {fa, fb, fc}) std::remove(f.c_str());
+        check(e < 1e-12 && b.beta.size() == 3 && b.beta[0] < b.beta[1] && b.beta[1] < b.beta[2] && nref == 2,
+              fmt("headings 90 0 40 deg of the panel solver as 0 40 90, between them the same excitation (%.1e); a heading twice and a file out of order refused", e));
     }
 }
 
@@ -2131,13 +2564,82 @@ static void test_modal()
     }
 }
 
+// the excitation at the displaced position (hydro ... displaced_excitation, HydroDyn's ExctnDisp 1): a body moved by dx
+// along the waves feels them k dx later in phase, F(t) = F_0(t - k dx/w), across them the same; a body at rest the same
+// as without; and a load replayed from a table (force ... file), linear in time and zero outside it
+static void test_displaced_excitation()
+{
+    std::cout<<"excitation at the displaced position, a load from a table"<<std::endl;
+    {
+        std::ofstream f1("/tmp/coral_disp.1"), f3("/tmp/coral_disp.3"), fh("/tmp/coral_disp.hst");
+        f1<<"  -1.0  1  1  0.9\n   0.0  1  1  0.5\n  -1.0  3  3  0.9\n   0.0  3  3  0.5\n";
+        for(double P : {16.0, 8.0, 4.0})
+        {
+            f1<<P<<"  1  1  0.6  0.2\n"<<P<<"  3  3  0.6  0.2\n";
+            for(double h : {0.0, 90.0})
+            {
+                f3<<P<<"  "<<h<<"  1  0.8  -30.0  "<<0.8*std::cos(-M_PI/6.0)<<"  "<<0.8*std::sin(-M_PI/6.0)<<"\n";
+                f3<<P<<"  "<<h<<"  3  1.0  20.0  "<<std::cos(M_PI/9.0)<<"  "<<std::sin(M_PI/9.0)<<"\n";
+            }
+        }
+        fh<<"  3  3  3.14\n";
+        std::ofstream ft("/tmp/coral_force_table.txt");
+        ft<<"# t Fx Fy Fz Mx My Mz\n0 0 0 0 0 0 0\n2 100 -50 20 1 2 3\n4 300 0 0 0 0 0\n";
+    }
+    auto make = [](coral_case &c, double dir, const std::string &opt)
+    {
+        c.read_string("rho 1025\ngravity 0 0 -9.81\ntime dt 0.05 end 1\nwaves depth 50\nwaves regular H 2 T 9 direction "
+                      + std::to_string(dir) + "\nbody b mass 1e6 inertia 1e8 1e8 1e8 cog 0 0 0\n"
+                      "hydro h wamit /tmp/coral_disp ulen 10 bodies b memory 20 0.05" + opt + "\n"
+                      "force f body b point 0 0 0 file /tmp/coral_force_table.txt scale 2\n", ".");
+    };
+    auto hl = [](const coral_case &c) {const hydro_load *h = nullptr;
+        for(const auto &l : c.m.load_list) if(auto p = dynamic_cast<const hydro_load*>(l.get())) h = p; return h;};
+    coral_case a, d, dy;
+    make(a, 0.0, "");
+    make(d, 0.0, " displaced_excitation");
+    make(dy, 90.0, " displaced_excitation");
+    const double w = 2.0*M_PI/9.0, k = wave_field::wavenumber(w, 50.0, 9.81), dx = 30.0;
+    double e_rest = 0.0, e_along = 0.0, e_across = 0.0, Fmax = 0.0;
+    for(int i=0; i<20; ++i)
+    {
+        const double t = 3.0 + 0.45*i;
+        e_rest = std::max(e_rest, (hl(d)->excitation_force(d.m, t) - hl(a)->excitation_force(t)).norm());
+        Fmax = std::max(Fmax, hl(a)->excitation_force(t).norm());
+    }
+    d.m.bodies[0].x += Vec3(dx, 0.0, 0.0);
+    coral_case dy2;                // across the waves, without: the reference
+    make(dy2, 90.0, "");
+    dy.m.bodies[0].x += Vec3(dx, 0.0, 0.0);
+    for(int i=0; i<20; ++i)
+    {
+        const double t = 3.0 + 0.45*i;
+        e_along = std::max(e_along, (hl(d)->excitation_force(d.m, t) - hl(a)->excitation_force(t - k*dx/w)).norm());
+        e_across = std::max(e_across, (hl(dy)->excitation_force(dy.m, t) - hl(dy2)->excitation_force(t)).norm());
+    }
+    check(Fmax > 0.0 && e_rest < 1e-9*Fmax && e_along < 1e-9*Fmax && e_across < 1e-9*Fmax,
+          fmt("displaced 30 m along the waves: k dx/w = %.2f s later (%.1e); across them (%.1e), at rest (%.1e) the same",
+              k*dx/w, e_along/Fmax, e_across/Fmax, e_rest/Fmax));
+    const point_force *pf = nullptr;
+    for(const auto &l : a.m.load_list) if(auto p = dynamic_cast<const point_force*>(l.get())) pf = p;
+    Vec3 F1, M1, F3, M3, F5, M5;
+    pf->table_at(1.0, F1, M1);
+    pf->table_at(3.0, F3, M3);
+    pf->table_at(5.0, F5, M5);
+    check((F1 - Vec3(100, -50, 20)).norm() < 1e-12 && (M1 - Vec3(1, 2, 3)).norm() < 1e-12 && (F3 - Vec3(400, -50, 20)).norm() < 1e-12
+          && F5.norm() + M5.norm() == 0.0, "force ... file: linear in time, the scale, zero outside the table");
+}
+
 int main()
 {
     test_waves();
+    test_return_flow();
     test_retardation();
     test_db_files();
     test_db_phase();
+    test_displaced_excitation();
     test_fluid_excitation();
+    test_fluid_excitation_line();
     test_fluid_excitation_speed();
     test_fluid_drift();
     test_buoyancy_cob();

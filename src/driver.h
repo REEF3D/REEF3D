@@ -55,6 +55,7 @@ class heat;
 class benchmark;
 class sixdof;
 class dem;
+class human_coupling;
 class fsi;
 class vrans;
 class expdata;
@@ -91,6 +92,7 @@ class nhflow_particle;
 class pic;
 class particle_base;
 class coral_reef3d;
+class surfer_coupling;
 class soil_stress;
 
 #include<iostream>
@@ -165,7 +167,7 @@ public:
 	fdm* a;
     fdm2D* b;
     fdm_fnpf *c;
-    fdm_nhf *d;
+    fdm_nhf *d = nullptr;     // built after the check of the checkpoints (P 48) in the constructor
 	lexer* p;
 	momentum* pmom;
 	ioflow* pflow;
@@ -199,6 +201,7 @@ public:
     fnpf_ice *pfice = nullptr;
     fnpf_amr *pfamr = nullptr;
     coral_reef3d *pcoral = nullptr;   // REEF3D::CORAL structural solver (Z 40)
+    surfer_coupling *psurf = nullptr;   // surfers on the waves of NHFLOW (Z 60)
     soil_stress *psoil = nullptr;     // REEF3D::CFD soil stress model (S 200)
     rheology_cfd_3phase *p3ph = nullptr;   // REEF3D::CFD three-phase slide model (W 140)
     sound_cfd *psound = nullptr;           // REEF3D::CFD underwater sound (W 60)
@@ -228,6 +231,7 @@ public:
     vrans_nhflow *pnhfvrans;
     sixdof *p6dof;
     dem *pdem;
+    human_coupling *phuman = nullptr;
     pic *ppic = nullptr;   // PIC particles of the CFD free surface flow (F 81)
     turbulence *pturbcfd;
 

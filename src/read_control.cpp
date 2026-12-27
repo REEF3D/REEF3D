@@ -175,6 +175,12 @@ void control::read_control(lexer* p)
                 case 236: control>>A236;
                          clear(c,numint);
                          break;
+                case 237: control>>A237;
+                         clear(c,numint);
+                         break;
+                case 238: control>>A238;
+                         clear(c,numint);
+                         break;
                 case 270: cout<<endl<<"!!! A 270 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
                          exit(1);
                 case 240: control>>A240;
@@ -3703,6 +3709,9 @@ void control::read_control(lexer* p)
                 case 92: control>>Q92;
                          clear(c,numint);
                          break;
+                case 93: control>>Q93;
+                         clear(c,numint);
+                         break;
                 case 75: control>>Q75;
                          clear(c,numint);
                          break;
@@ -3860,6 +3869,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 110: control>>R110;
+                         clear(c,numint);
+                         break;
+                case 120: control>>R120;
                          clear(c,numint);
                          break;
                 }
@@ -4029,6 +4041,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 63: control>>S63;
+                         clear(c,numint);
+                         break;
+                case 99: retired_key(control,p,c,numint);
                          clear(c,numint);
                          break;
                 case 70: control>>S70;
@@ -4302,6 +4317,9 @@ void control::read_control(lexer* p)
                 case 159: control>>S159;
                          clear(c,numint);
                          break;
+                case 160: retired_key(control,p,c,numint);
+                         clear(c,numint);
+                         break;
                 case 200: control>>S200;
                          clear(c,numint);
                          break;
@@ -4355,6 +4373,23 @@ void control::read_control(lexer* p)
                          break;
                 case 217: control>>S217_p0>>S217_L>>S217_T;
                          S217=1;
+                         clear(c,numint);
+                         break;
+                case 218: control>>S218;
+                         clear(c,numint);
+                         break;
+                case 219: control>>S219_xs>>S219_xe>>S219_ys>>S219_ye>>S219_zs>>S219_ze;
+                         S219=1;
+                         clear(c,numint);
+                         break;
+                case 220: control>>S220;
+                         clear(c,numint);
+                         break;
+                case 221: control>>S221_T>>S221_Dr;
+                         S221=1;
+                         clear(c,numint);
+                         break;
+                case 225: control>>S225_H>>S225;
                          clear(c,numint);
                          break;
                 }
@@ -5280,6 +5315,9 @@ void control::read_control(lexer* p)
                 case  21: control>>Z21;
                          clear(c,numint);
                          break;
+                case  60: control>>Z60;
+                         clear(c,numint);
+                         break;
                 case  30: control>>Z30;
                          clear(c,numint);
                          break;
@@ -5287,6 +5325,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case  40: control>>Z40;
+                         clear(c,numint);
+                         break;
+                case  50: control>>Z50;
                          clear(c,numint);
                          break;
                 }

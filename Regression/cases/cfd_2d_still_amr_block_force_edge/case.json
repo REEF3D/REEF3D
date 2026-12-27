@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "As cfd_2d_still_block_force_sides with one refined level in the right half of the tank (G 15, x 0.30-0.60 m): the vertical patch edge runs through the middle of the block, its left side on level 0 (10 mm), its right side on the patch (5 mm). Three force boxes (P 81): left half, right half, the whole. With the pressure of the pieces from the cells in the fluid only (force::press_fluid) 3.323 N on the left and 3.352 N on the right (3.349 N exact), Fx of the block -0.029 N; before 3.270 N on the left and Fx -0.082 N.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "force::press_fluid on level 0 and on a patch",
+  "cfd_amr::patch_forces, force::patch_sum, force::amr_own"
+ ]
+}

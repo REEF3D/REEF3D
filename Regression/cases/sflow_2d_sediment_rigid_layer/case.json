@@ -1,0 +1,18 @@
+{
+ "description": "SFLOW closed basin, corner dam break over 5 mm of sand on a rigid bed (DIVEMesh solid at z 0.10 m, topography at 0.105 m), S 35 200: the bed is never below the solid (more than 1e-9 m) and the bed volume is conserved. Before: 10 mm below the solid, 5 % more sand on top of it than there was.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "closed"
+ ],
+ "covers": [
+  "sediment_f::rigid_bed",
+  "sediment_xfilter::free_bed: thin layer",
+  "sediment_f::active_sflow"
+ ]
+}

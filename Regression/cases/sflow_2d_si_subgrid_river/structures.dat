@@ -1,0 +1,9 @@
+bridge b1
+  line 300 -5 300 245
+  deck 2.6 3.1
+  piers 0.1
+end
+weir w1
+  line 500 -5 500 245
+  crest 1.6
+end

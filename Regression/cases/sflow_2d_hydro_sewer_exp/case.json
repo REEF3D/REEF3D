@@ -1,0 +1,20 @@
+{
+ "description": "sflow_2d_hydro_sewer_si with the explicit scheme (HLL).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 240,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer"
+ ],
+ "covers": [
+  "hydro_sflow_sewer with the explicit scheme"
+ ],
+ "files": [
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_utube_pocket_pic1",
+ "np": 2,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "mpi"
+ ],
+ "description": "cfd_2d_utube_pocket_pic1 on 2 ranks: the air of the left chamber across the subdomain boundary is one component (the atmosphere), the pressure of the pocket goes into the cells of the water across it.",
+ "covers": [
+  "the pocket, its pressure and the atmosphere across the subdomain boundary",
+  "pic_f::pockets: the two layers across the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

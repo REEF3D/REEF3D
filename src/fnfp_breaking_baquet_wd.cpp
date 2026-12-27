@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_breaking.h"
+#include"fnpf_timestep.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -115,6 +116,25 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     {
         if((eta(i,j)-eta_n(i,j))/(alpha*p->dt) > p->A354*sqrt(9.81*c->WL(i,j)))
         bx(i,j)=2;
+    }
+
+    // A 310 5: a cell also breaks where the surface stands higher than gamma times the still-water depth,
+    // eta > gamma h, gamma 0.40 at the default step (fnpf_timestep::theta_gamma). The criterion above needs the front of
+    // the bore; at the step of N 48 1 (the phase error N 55 of the peak period) the harmonics that form the front are
+    // not resolved in time, nothing breaks and the wave height on a shelf stays 15 to 45 % above that of RK3. This
+    // criterion needs no front. It never acts in deep water.
+    {
+    const double theta_gamma = p->A310==5 ? fnpf_timestep::theta_gamma(p) : 0.0;
+
+    if(theta_gamma>0.0)
+    SLICELOOP4
+    if(p->wet[IJ]==1)
+    {
+        const double h = c->WL(i,j) - eta(i,j);
+
+        if(h>0.0 && eta(i,j) > theta_gamma*h)
+        bx(i,j)=2;
+    }
     }
     
     pgc->gcsl_start4int(p,bx,50);
@@ -303,6 +323,31 @@ void fnpf_breaking::coast_viscosity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         if(p->A337>=2 && c->WL(i,j) < 10.0*c->wd_criterion)
         c->vb(i,j) = MAX(c->vb(i,j), p->A346);
     }
+}
+
+// the viscosity coast_viscosity gives where nothing breaks (FNPF on a device), the thin film of A337 2, 3 left out: it
+// goes with WL of the stage
+void fnpf_breaking::coast_floor(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f)
+{
+    const int a337 = p->A337;
+    p->A337 = MIN(a337,1);
+
+    SLICELOOP4
+    {
+    f(i,j) = c->vb(i,j);
+    c->vb(i,j) = 0.0;
+    }
+
+    coast_viscosity(p,c,pgc);
+
+    SLICELOOP4
+    {
+    const double v = c->vb(i,j);
+    c->vb(i,j) = f(i,j);
+    f(i,j) = v;
+    }
+
+    p->A337 = a337;
 }
 
 // A352 5 (A350 1, 4, 5): instead of the filter the breaking viscosity is raised to at least nu = dx c/(4 C), C = 0.5,

@@ -1166,9 +1166,15 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     dev[n]->riv_dt = pp->dt;
     }
 
-    // the state of t^n around the grids (the end of the previous step has it already; the check mode pushes the CPU's): the
-    // blocks and the ring, the patches coarse to fine (fill_stage), omega
+    // the state of t^n around the grids: the blocks and the ring, the patches coarse to fine (fill_stage), omega. Without
+    // patches the end of the previous step has done it: the device is idle here and the host reads and writes the shared
+    // memory without a wait (the check mode pushes the CPU's state: filled false)
+    if(filled && !lv)
+    host_bc_ahead();
+    else
     fill_state();
+
+    filled = false;
 
     if(lv)
     {
@@ -1179,7 +1185,11 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
     grids([&](int n){ dev[n]->si_begin(lx[n]); });
 
-    for(int pass=0; pass<2; ++pass)
+    // A 620 (the last pass): the density from the predictor of the tracers of all grids, as nhflow_amr::si_step
+    const bool dens = tnt>0 && p->A620>0;
+
+    // a pass up to its first wait: the predictor, the cell predictor around the grids, the tracers up to their ratios
+    auto front = [&](int pass)
     {
         grids([&](int n){ dev[n]->sipass = pass; });
 
@@ -1209,6 +1219,10 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
             }
             else
             grids([&](int n){ dev[n]->si_stage_rhs(lx[n],s); });
+
+            // the launches so far start while the host queues the next ones
+            if(nhflow_device::early())
+            be->flush();
         }
 
         // the cell predictor around the grids, then the face coefficients and the eta system of every grid
@@ -1220,11 +1234,47 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         for(int l=1; l<=maxlev; ++l)
         lv_fill(l,0,{S_SUD,S_SVD});
 
-        // A 620 (the last pass): the density from the predictor of the tracers of all grids, as nhflow_amr::si_step
-        if(pass>0 && tnt>0 && p->A620>0)
+        if(pass>0 && dens)
         {
             grids([&](int n){ dev[n]->tr_dens_a(lx[n],dev[n]->tr_host(lx[n],1)); });
+            tr_lead(p,1);
+        }
+    };
 
+    // the end of the step up to its first wait: the state of t^{n+1}, the tracers up to their ratios or, without tracers, the
+    // maxima for the time step
+    auto back = [&]()
+    {
+        grids([&](int n){ dev[n]->si_end(lx[n]); });
+
+        // the covered cells: the mean of their children
+        if(lv)
+        lv_restrict();
+
+        // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step), omega around
+        // the patches, the cells of the patches filled from a sibling (fill_out)
+        fill_state();
+
+        if(lv)
+        {
+        for(int l=1; l<=maxlev; ++l)
+        lv_fill(l,1,{S_OMF});
+        lv_out();
+        }
+
+        // the tracers (A 600) with the transport of the step
+        if(tnt>0)
+        tr_lead(p,0);
+        else
+        grids([&](int n){ dev[n]->si_reduce(lx[n]); });
+    };
+
+    front(0);
+
+    for(int pass=0; pass<2; ++pass)
+    {
+        if(pass>0 && dens)
+        {
             tr_run(p,1);
 
             grids([&](int n){ dev[n]->tr_dens_b(lx[n],dev[n]->tr_host(lx[n],1)); });
@@ -1241,41 +1291,49 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         else
         grids([&](int n){ dev[n]->si_assemble(lx[n]); });
 
+        // after the solve: the face discharges (the estimate: the transport of the step; the last pass: si_end_faces), the
+        // coarse faces next to the patches from the fine ones (si_match_layers), the next pass or the end of the step up to
+        // the next wait. Without patches these launches go behind the solve (gsolve, kfollow)
+        auto next = [&]()
+        {
+            grids([&](int n){ dev[n]->si_faces(lx[n]); });
+
+            if(lv)
+            lv_match(2);
+
+            if(pass==0)
+            front(1);
+            else
+            back();
+        };
+
+        if(!lv && !dev[0]->chk_rows && (pass>0 || dens) && nhflow_device::early())
+        kfollow = [&]()
+        {
+            next();
+            grids([&](int n){ dev[n]->sipass = pass; });    // the solve is still that of this pass
+        };
+
         solve(p,pgc);
+        kfollow = nullptr;
 
-        // the face discharges (the estimate: the transport of the step; the last pass: si_end_faces), the coarse faces next
-        // to the patches from the fine ones (si_match_layers)
-        grids([&](int n){ dev[n]->si_faces(lx[n]); });
+        if(!kfollowed)
+        next();
+        else
+        if(pass==0)
+        grids([&](int n){ dev[n]->sipass = 1; });
 
-        if(lv)
-        lv_match(2);
+        kfollowed = false;
     }
 
-    grids([&](int n){ dev[n]->si_end(lx[n]); });
+    filled = true;
 
-    // the covered cells: the mean of their children
-    if(lv)
-    lv_restrict();
-
-    // the state of t^{n+1} around the blocks and in the ring (the outputs, the time step, the next step), omega around the
-    // patches, the cells of the patches filled from a sibling (fill_out)
-    fill_state();
-
-    if(lv)
+    if(tnt>0)
     {
-    for(int l=1; l<=maxlev; ++l)
-    lv_fill(l,1,{S_OMF});
-    lv_out();
-    }
-
-    // the tracers (A 600) with the transport of the step
-    if(tnt>0)
     tr_run(p,0);
-
     grids([&](int n){ dev[n]->si_reduce(lx[n]); });
-
-    if(tnt>0)
     tr_log(p);
+    }
 }
 
 // the tracers of all grids: the devices take their tracer parts from here (tr_mb), the fluid mask (nhflow_tracer_SI::mask_own,
@@ -1399,16 +1457,20 @@ void nhflow_device_mb::tr_fill(bool flushed)
 // nhflow_amr::si_tracer on the devices: every grid prepares (the ratio of its substeps), the substeps of the largest ratio of
 // all grids in lockstep with the fills, the ghost values; phase 0 with the transport of the step (the log, the gauges),
 // phase 1 the predictor of the density
+void nhflow_device_mb::tr_lead(lexer *p, int phase)
+{
+    (void)p;
+    grids([&](int n){ dev[n]->tr_prep(lx[n],dev[n]->tr_par(lx[n],dev[n]->tr_host(lx[n],phase),phase),phase); });
+}
+
 void nhflow_device_mb::tr_run(lexer *p, int phase)
 {
     const int ng = int(dev.size());
     std::vector<nhf_host_par> K(ng);
 
-    grids([&](int n)
-    {
+    // (tr_lead before)
+    for(int n=0; n<ng; ++n)
     K[n] = dev[n]->tr_par(lx[n],dev[n]->tr_host(lx[n],phase),phase);
-    dev[n]->tr_prep(lx[n],K[n],phase);
-    });
 
     double r = 0.0;
     for(int n=0; n<ng; ++n)
@@ -1493,6 +1555,30 @@ void nhflow_device_mb::tr_log(lexer *p)
 
         nhflow_tracer_SI::gauge_combine(p,dist,val);
         nhflow_tracer_SI::gauge_write(p,val);
+    }
+}
+
+// the boundary values of the blocks with open faces before the first launch of the step: from the state of t^n in the shared
+// memory. SWLB and SETB, the copies of WL and eta that take the ghost level, are made here too (si_begin leaves them)
+void nhflow_device_mb::host_bc_ahead()
+{
+    for(hostbc &h : hb)
+    {
+        nhflow_device *x = dev[h.n];
+
+        if(x->ne>0 || x->sbw<=0 || x->hbc_done)
+        continue;
+
+        host_bc(h,0);
+
+        const size_t nb = size_t(x->NS)*(x->bits==64 ? 8 : 4);
+        char *F = (char*)x->F;
+        const long w = x->bits==64 ? 8 : 4;
+        std::memcpy(F+w*x->offF[NA_SWLB],F+w*x->offF[NA_WL],nb);
+        std::memcpy(F+w*x->offF[NA_SETB],F+w*x->offF[NA_E0],nb);
+
+        host_bc(h,1);
+        x->hbc_done = true;
     }
 }
 
@@ -1602,6 +1688,8 @@ void nhflow_device_mb::host_bc(hostbc &h, int stage)
 
 void nhflow_device_mb::push(lexer *p)
 {
+    filled = false;
+
     for(size_t n=0; n<dev.size(); ++n)
     {
     dev[n]->push(lx[n],fd[n]);
@@ -1783,7 +1871,7 @@ std::string nhflow_device_mb::info() const
     s<<"; the solves on the GPU alone (from the second on): "<<gsolves<<", "<<double(gpasses)/double(gsolves)<<" passes and "
      <<double(gits)/double(std::max(gpasses,1L))<<" iterations per pass, "<<c*gt<<" ms each: "<<c*gtp[0]<<" ms the rows and the wait, "
      <<c*gtp[1]<<" ms the open water levels, "<<c*gtp[2]<<" ms krylov_gpu, "<<c*gtp[3]<<" ms the update queued, "<<c*gtp[4]
-     <<" ms the wait and the wet pattern (on the device; "<<gwdhost<<" passes whose dry islands the host settled); "<<gn<<" own cells, "<<gnb<<" ghost cells of the open water level";
+     <<" ms the wait and the wet pattern (on the device; "<<gwdhost<<" passes whose dry islands the host settled); the launches after the solve behind "<<nfollow<<" of the passes, run behind "<<nfollowed<<"; "<<gn<<" own cells, "<<gnb<<" ghost cells of the open water level";
     }
     if(gstate<0 && !gmsg.empty())
     s<<"; the solve on the GPU alone off: "<<gmsg;

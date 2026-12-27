@@ -34,6 +34,11 @@ Architect: Hans Bihs
 // In the static equilibrium with hold_in_static (a turning rotor, coral_static.h) the rotor is held: no generator
 // torque, a brake between the generator side and the nacelle, -k_b (angle - start angle), k_b = 100 k (1e10 N m/rad
 // for a rigid drivetrain).
+// The generator's inertia N^2 J_gen turns with the low-speed shaft in the model; its angular momentum about the shaft is
+// however J_gen (N omega + omega_n . e) (the generator turns N times faster), not N^2 J_gen (omega + omega_n . e). When
+// the nacelle turns across the shaft (omega_n, a floating platform's pitch or yaw), the difference would add the
+// gyroscopic moment omega_n x e (N^2 - N) J_gen omega: the drivetrain takes it out again (J_gen given), on the body
+// that carries the generator's inertia (the generator's body, or the hub of a rigid drivetrain).
 
 #ifndef CORAL_DRIVETRAIN_H_
 #define CORAL_DRIVETRAIN_H_
@@ -56,6 +61,7 @@ namespace coral
         double slope = 0.0, omega_sync = 0.0;   // slip: N m s / rad and rad/s on the high-speed shaft
         double K = 0.0;                  // k_omega2 [N m s^2 / rad^2]
         double eta = 1.0;                // generator efficiency
+        double J_gen = 0.0;              // generator inertia on the high-speed shaft (only for the gyroscopic correction)
     };
 
     class drivetrain : public load

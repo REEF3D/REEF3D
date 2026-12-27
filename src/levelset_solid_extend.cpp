@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<vector>
 #include<utility>
+#include<cstring>
 
 //  The level set inside the solids of the direct forcing.
 //
@@ -122,6 +123,22 @@ inline double extrapolate(double f1, double f2, double h1, double h2, double lo,
 {
     return f1 + std::max(lo*h1, std::min(hi*h1, (f1-f2)*h1/h2));
 }
+
+// The marks of the cells. Without the mesh refinement they stay from call to call: the memory, and what depends
+// on the solids alone (layer, insolid, solid and the columns) as long as the level set of the solids is the same
+struct extend_marks
+{
+    std::vector<unsigned char> layer;
+    std::vector<char> insolid, sees, air, med, src;
+    std::vector<int> lay, solid;
+    std::vector<int> near, free;        // the first cells of the columns with a solid cell or next to one, of those without one
+    std::vector<double> kept;           // the level set of the solids layer .. free were made from
+    const fdm *owner = nullptr;
+    bool valid = false;
+    field4 *g = nullptr;
+};
+
+extend_marks extend_keep;
 }
 
 void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval)
@@ -169,8 +186,23 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         zp = p->origin_k+p->knoz<p->gknoz;
     }
     const int n = p->imax*p->jmax*p->kmax;
-    std::vector<unsigned char> layer(n,outside);
-    std::vector<int> solid;
+    const bool single = p->G1==0 && p->amr_patch==0;
+    extend_marks own;
+    extend_marks &M = single ? extend_keep : own;
+    std::vector<unsigned char> &layer = M.layer;
+    std::vector<char> &insolid = M.insolid;
+    std::vector<int> &solid = M.solid;
+
+    // solids that have not moved since the last call: the marks as they are
+    const bool keepon = single && solids && !bodies && p->D1!=2 && p->W22<0.0;
+    const bool kept = keepon && M.valid && M.owner==a && int(M.kept.size())==n
+                      && std::memcmp(M.kept.data(),a->solid.V,size_t(n)*sizeof(double))==0;
+
+    if(!kept)
+    {
+    M.valid = false;
+    layer.assign(n,outside);
+    solid.clear();
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     for(k=p->kmin; k<p->kmin+p->kmax; ++k)
@@ -188,6 +220,11 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         solid.push_back(IJK);
     }
 
+    insolid.assign(n,0);
+    for(int q : solid)
+    insolid[q]=1;
+    }
+
     const int si = p->jmax*p->kmax, sj = p->kmax, sk = 1;
 
     // the side of the step along z (in units of the cell height): down along the gravity the level set
@@ -201,12 +238,6 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     // same extension (8 cells of the patch against 8 of level 0 left a step in the density in a thick
     // wall at a patch edge, and the pressure correction blew the velocities up there)
     const int nband = 250;
-
-    // layer 1: the solid cells next to the fluid; layer l: the solid cells next to layer l-1 (from
-    // the cells of layer l-1, the same cells as a sweep over all solid cells per layer)
-    std::vector<char> insolid(n,0);
-    for(int q : solid)
-    insolid[q]=1;
 
     // Gravity along -z: the level of the nearest fluid that sees the free surface.
     //
@@ -232,27 +263,82 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     // What no such fluid reaches (a pocket closed all around) takes the fluid next to it.
     if(p->W22<0.0)
     {
-        const int si = p->jmax*p->kmax, sj = p->kmax, sk = 1;
         const int unreached = 1<<30;
-        field4 g(p);
+        const int nk = p->kmax, ncol = p->imax*p->jmax;
+
+        // the columns with a solid cell and those next to them (near), and those without one (free)
+        if(!kept)
+        {
+            std::vector<char> c(ncol,0);
+            for(int q : solid)
+            {
+                const int m = q/nk, ii = m/p->jmax, jj = m%p->jmax;
+                c[m] |= 2;
+                if(ii>0) c[m-p->jmax] |= 1;
+                if(ii<p->imax-1) c[m+p->jmax] |= 1;
+                if(jj>0) c[m-1] |= 1;
+                if(jj<p->jmax-1) c[m+1] |= 1;
+            }
+
+            M.near.clear();
+            M.free.clear();
+            for(int m=0; m<ncol; ++m)
+            {
+                if(c[m]>0)
+                M.near.push_back(m*nk);
+                if(c[m]<2)
+                M.free.push_back(m*nk);
+            }
+
+            if(keepon)
+            {
+            M.kept.assign(a->solid.V,a->solid.V+n);
+            M.owner = a;
+            M.valid = true;
+            }
+        }
+
+        std::vector<char> &sees = M.sees, &air = M.air, &med = M.med, &src = M.src;
+        std::vector<int> &lay = M.lay;
+        sees.resize(n); air.resize(n); med.resize(n); src.resize(n);
+        lay.resize(n);
+
+        // All fluid of a column without a solid cell sees the free surface where its lowest cell is water and its
+        // highest air. With all those columns like that (waves, the sea around a structure) nothing in them
+        // changes and nothing is taken from them: the work is that of the columns near the solids. If not (dry
+        // ground, a closed top), all columns
+        bool narrow = !zm && !zp && p->amr_patch==0;
+        const int k0 = -p->kmin, k1 = p->knoz-1-p->kmin;
+        for(size_t m=0; narrow && m<M.free.size(); ++m)
+        {
+            const int q = M.free[m];
+            if(layer[q+k0]==0 && !(f.V[q+k1]<0.0 && !(f.V[q+k0]<0.0)))
+            narrow = false;
+        }
+
+        std::vector<int> all;
+        if(!narrow)
+        for(int m=0; m<ncol; ++m)
+        all.push_back(m*nk);
+        const std::vector<int> &cols = narrow ? M.near : all;
 
         // sees 1: the fluid cells that see the free surface, air 1: the fluid cells with f < 0
         // (the end of the partition or of a patch in a column counts as open)
-        std::vector<char> sees(n,0), air(n,0);
-        for(i=p->imin; i<p->imin+p->imax; ++i)
-        for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+        for(int c : cols)
         {
+            std::fill(&sees[c],&sees[c]+nk,0);
+            std::fill(&air[c],&air[c]+nk,0);
+
             char open = 1;
-            for(k=p->kmin+p->kmax-1; k>=p->kmin; --k)
+            for(int q=c+nk-1; q>=c; --q)
             {
-                const int q = IJK;
                 if(layer[q]!=0)
                 {
                 open = 0;
                 continue;
                 }
 
-                if(f(i,j,k)<0.0)
+                if(f.V[q]<0.0)
                 {
                 air[q] = 1;
                 open = 1;
@@ -262,9 +348,8 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
             }
 
             open = 1;
-            for(k=p->kmin; k<p->kmin+p->kmax; ++k)
+            for(int q=c; q<c+nk; ++q)
             {
-                const int q = IJK;
                 if(layer[q]!=0)
                 {
                 open = 0;
@@ -278,19 +363,38 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
             }
         }
 
+        // the values of the layers. Ghost cells of g are read across a partition edge or a periodic edge only
+        const bool edges = p->mpi_size>1 || xm || xp || ym || yp || zm || zp;
+        field4 *local = nullptr;
+        if(!single)
+        local = new field4(p);
+        else if(M.g==nullptr)
+        M.g = new field4(p);
+        field4 &gf = single ? *M.g : *local;
+        double *g = gf.V;
+
+        if(edges || !narrow)
+        std::copy(f.V,f.V+n,g);
+
         // lay 0: the fluid that sees the free surface; the cells to do (med): the other fluid, then
         // the solid.  Around a patch of the mesh refinement the fluid that does not see the free
         // surface is a source with its own level set (the level it carries on the coarser level is
         // not known on the patch; its level set follows the solids there, which are tied to the free
         // surface).  Across a partition edge the level comes with the exchange.
-        std::vector<int> lay(n,unreached);
-        std::vector<char> med(n,0);
-        for(i=p->imin; i<p->imin+p->imax; ++i)
-        for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-        for(k=p->kmin; k<p->kmin+p->kmax; ++k)
+        for(int c : cols)
         {
-            const int q = IJK;
-            g(i,j,k) = f(i,j,k);
+            i = c/si + p->imin;
+            j = (c/sj)%p->jmax + p->jmin;
+
+            if(!edges && narrow)
+            std::copy(f.V+c,f.V+c+nk,g+c);
+
+            for(int q=c; q<c+nk; ++q)
+            {
+            k = q-c + p->kmin;
+            lay[q] = unreached;
+            med[q] = 0;
+            src[q] = 0;
 
             if(layer[q]==0)
             {
@@ -301,16 +405,17 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
                 else
                 lay[q] = 0;
             }
+            }
         }
 
         // the layers of the cells med from the cells src next to them
         std::vector<std::vector<int> > band(1);
-        std::vector<char> src(n,0);
         auto layers = [&](const bool phase)
         {
             const int l0 = int(band.size());
             band.push_back(std::vector<int>());
-            for(int q=0; q<n; ++q)
+            for(int c : cols)
+            for(int q=c; q<c+nk; ++q)
             if(med[q] && lay[q]==unreached)
             {
                 const int ii = q/si, jj = (q/sj)%p->jmax, kk = q%p->kmax;
@@ -352,13 +457,15 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         // the one that does: the air over a dry sill in front of a gate takes the level in front of
         // the gate through the air, however near the water behind the gate is (through the leaf, or
         // in the gap at its heel)
-        for(int q=0; q<n; ++q)
+        for(int c : cols)
+        for(int q=c; q<c+nk; ++q)
         src[q] = lay[q]==0;
         layers(true);
 
         // 2. the solid, from the fluid next to it: the level the fluid carries (its own level set in
         // a pocket no fluid that sees the free surface reaches)
-        for(int q=0; q<n; ++q)
+        for(int c : cols)
+        for(int q=c; q<c+nk; ++q)
         {
             if(layer[q]==0 && lay[q]==unreached)
             lay[q] = 0;
@@ -388,18 +495,19 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
                 const bool fl = layer[q]==0;
                 auto from = [&](int r) { return lay[r]<ll && (!fl || air[r]==air[q]); };
 
-                if(from(q+si)) { sum += g(i+1,j,k); ++count; }
-                if(from(q-si)) { sum += g(i-1,j,k); ++count; }
-                if(jd && from(q+sj)) { sum += g(i,j+1,k); ++count; }
-                if(jd && from(q-sj)) { sum += g(i,j-1,k); ++count; }
-                if(from(q+sk)) { sum += g(i,j,k+1) + p->DZP[KP]; ++count; }
-                if(from(q-sk)) { sum += g(i,j,k-1) - p->DZP[KM1]; ++count; }
+                if(from(q+si)) { sum += g[q+si]; ++count; }
+                if(from(q-si)) { sum += g[q-si]; ++count; }
+                if(jd && from(q+sj)) { sum += g[q+sj]; ++count; }
+                if(jd && from(q-sj)) { sum += g[q-sj]; ++count; }
+                if(from(q+sk)) { sum += g[q+sk] + p->DZP[KP]; ++count; }
+                if(from(q-sk)) { sum += g[q-sk] - p->DZP[KM1]; ++count; }
 
                 if(count>0)
-                g(i,j,k) = sum/double(count);
+                g[q] = sum/double(count);
             }
 
-            pgc->start4(p,g,gcval);
+            if(edges)
+            pgc->start4(p,gf,gcval);
         }
 
         for(int q : solid)
@@ -412,8 +520,10 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
             if(i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
             continue;
 
-            f(i,j,k) = g(i,j,k);
+            f(i,j,k) = g[q];
         }
+
+        delete local;
 
         // The solid next to the fluid.  The reinitialisation takes a fluid cell from the solid cell
         // next to it where that is nearer to the free surface.  Where the solid holds another level
@@ -515,6 +625,8 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         return;
     }
 
+    // layer 1: the solid cells next to the fluid; layer l: the solid cells next to layer l-1 (from
+    // the cells of layer l-1, the same cells as a sweep over all solid cells per layer)
     std::vector<std::vector<int> > band(nband+1);
     for(int q : solid)
     {

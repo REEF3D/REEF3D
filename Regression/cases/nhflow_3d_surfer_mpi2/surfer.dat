@@ -1,0 +1,8 @@
+# a professional and a learner, and a small line-up for the rating
+surfer pro 58 6 8
+surfer learner 60 12 2 left mass 65
+lineup 54 66 5 2 17 4 7 4
+start 8
+waves 0.6
+print 0.5
+log 0.05

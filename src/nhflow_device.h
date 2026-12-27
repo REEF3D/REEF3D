@@ -253,6 +253,9 @@ public:
     //  needs a flush() before it, no sync().  false: the device keeps its own queue (sync() before a solve)
     virtual bool share_queue() {return false;}
 
+    //  the buffer object of the bytes B (Metal: the MTLBuffer), for reefmg_device::use_buffer
+    virtual void* bytes_buffer() {return nullptr;}
+
     //  wait for everything queued; false with a message if the device failed
     virtual bool sync(std::string &err)=0;
     //  the launches so far start on the device, without waiting for them
@@ -359,6 +362,8 @@ public:
     long zone_columns() const {return nz;}
     const std::string& failure() const {return fail;}
     double dxmin() const {return dxm;}
+    double dxmin_x() const {return dxm_x;}   // of the two horizontal directions (nhflow_timestep::limit_xy)
+    double dxmin_y() const {return dxm_y;}
     //  the turbulence model of the device: 0 none, 1 k-epsilon, 2 k-omega
     int turbulence_model() const {return tm;}
 
@@ -416,6 +421,7 @@ public:
     void si_maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
 private:
     void run(int kernel,nhf_host_par &H);
+    static int gate_now;                    // the gate of the launches queued now (nhf_par::gate), 0 none
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
     void columns(nhf_host_par &H);
     template<class R> void put(int a,const double *v,long n);
@@ -486,11 +492,12 @@ private:
     bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
     int plagit=0;           // the iterations of the solve of the first stage
     int plagwait=0;         // steps without the lag after a solve that needed more iterations with it
-    // trial, off (REEF3D_NHFLOW_DEVICE_ONEQUEUE=1): the launches of the step in the queue of the REEFMG device, no wait
-    // before a solve. On the Metal GPU this gave a state that is not finite after 60 to 100 steps (validation 52): the
-    // rows of the solve are written through the buffer of this device and read through the one REEFMG wraps around the
-    // same memory, two buffers to Metal, so the order of the commits does not keep the launches apart
+    // the launches of the step in the queue of the REEFMG devices, no wait before a solve (REEF3D_NHFLOW_DEVICE_ONEQUEUE=0: not).
+    // Only where the REEFMG device binds the buffer of B itself (reefmg_device::use_buffer): with a second buffer around the
+    // same memory Metal does not order the launches of the two, and the solve read rows not yet written (validation 52)
     bool qshare=false;
+    static bool one_queue();    // on (REEF3D_NHFLOW_DEVICE_ONEQUEUE=0: not)
+    static bool early();        // the launches of a predictor stage committed at its end (REEF3D_NHFLOW_DEVICE_EARLY=0: not)
     void before_solve();    // the launches so far on their way before a REEFMG solve
     bool anydry=true;       // a dry column at the end of the step before (reduce)
     int pstage=0;           // the stage of the step
@@ -595,6 +602,7 @@ public:
     //  (si_begin: hbc(0) the ghost cells of the velocities after the edges, hbc(1) the ghost level after its copies); the
     //  faces of the in- and outflow as the CPU sets their type (bc_setup)
     std::function<void(int)> hbc;
+    bool hbc_done = false;     // both stages done before the step (nhflow_device_mb::step), SWLB and SETB with them
     bool hbc_faces = false;    // the cells of the time step (i0 i1 j0 j1, -1: knox, knoy): a block its own cells
     friend class nhflow_device_mb;
 private:
@@ -653,6 +661,7 @@ private:
     std::vector<int> gwx, gwy;
     long gtmax=0;
     double dxm=0.0;
+    double dxm_x=0.0, dxm_y=0.0;
     double twait=0.0;
     long nlaunch=0, nsync=0;
     std::string fail;

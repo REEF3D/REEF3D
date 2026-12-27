@@ -143,6 +143,10 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     pgc->gcsl_start4(p,bt_us,1);
     pgc->gcsl_start4(p,bt_vs,1);
+    
+    // eta_n is copied from eta in the own cells only: without its ghost cells the crests next to a partition boundary
+    // were not found (B and the seed depended on the number of ranks) and the curvature across a side wall was wrong
+    pgc->gcsl_start4(p,eta_n,1);
 
     bt->detect(p,pgc,eta_n,bt_us,bt_vs,d->WL,brkzone_built ? brkzone.V : nullptr,t);
 

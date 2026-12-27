@@ -42,6 +42,18 @@ Architect: Hans Bihs
 // place of eta (no rounding from the steep sides of the hull). A dry or solid neighbour (bank, quay, lock wall) takes
 // the value of the cell. The pressure and the level are those of the end of the step.
 //
+// The explicit step (A 210 2/3) holds the pressure of its start, so the water sees the ship where it was half a step ago:
+// at the end of the step the level belongs to the mean of the pressures of the start and the end (press_loads). With the
+// pressure of the end the ship was U dt/2 ahead of its own hollow, a drag rho g U dt/2 int (d d/dx)^2 dA that at a steep
+// side does not fall with the cell size (the barge of validation 62: about 13 N at dx 0.1 and 0.05 m, zero in theory). The
+// semi-implicit step (A 210 11/12/13) takes the pressure of the time of its level itself: the pressure of the end.
+//
+// Multi-block grids: the sums go over the cells of all blocks (sflow_hull_part, sflow_amr::ship_parts), the gradients at
+// the edge of a block with the level of the neighbour block.
+//
+// Several ships (X 20): the pressure is that of all hulls; a cell counts for the ship whose rectangle (sflow_hull_box) is
+// the nearest.
+//
 // Squat: the pressure carries the weight of the ship, whatever the shape of the surface below it. The rigid hull floats
 // where its hydrostatic force and moments are those of zeta, rho g int (zeta - z_hull) (1, x, y) dA = 0 over the
 // waterplane: z_hull = s + a x + b y, the least-squares plane of zeta, x forward and y to port from the centre of
@@ -52,12 +64,132 @@ void sixdof_sflow::sflow_step_end(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->X10!=3 || (p->X400!=2 && p->X400!=10))
     return;
 
+    hull_boxes(p);
+
     for(int nb=0; nb<number6DOF; ++nb)
-    fb_obj[nb]->squat_sflow(p,b,pgc,press);
+    if(rigid())
+    {
+    fb_obj[nb]->rig = true;
+    rigid_plane(p,b,pgc,pload!=nullptr ? *pload : press_loads(p),nb,fb_obj[nb]->rigc);
+    }
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->squat_sflow(p,pgc,hull_parts(p,b,pload!=nullptr ? *pload : press_loads(p),nb),p->A218==1 ? this : nullptr);
+
+    // external dynamics (REEF3D::CORAL): the loads of the end of the step
+    if(pext!=nullptr)
+    {
+    ext_loads(p);
+    dt_cap = ext_dt(p,b,pgc);
+    }
 }
 
-void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press)
+slice& sixdof_sflow::press_loads(lexer *p)
 {
+    if(mid)
+    return press;
+
+    // the windows around the hulls (SFLOW on a device)
+    if(win)
+    {
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+    sflow_cells w = cells_of(p,nb);
+    window_edge(p,w);
+
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    press_l(ii,jj) = 0.5*(press_n(ii,jj) + press(ii,jj));
+    }
+
+    return press_l;
+    }
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    press_l(ii,jj) = 0.5*(press_n(ii,jj) + press(ii,jj));
+
+    return press_l;
+}
+
+std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice &f, int nb)
+{
+    if(!hparts.empty())
+    return hparts;
+
+    sflow_hull_part g;
+    g.p = p;
+    g.b = b;
+    g.press = &f;
+    const sflow_cells w = cells_of(p,nb);
+    g.i0 = w.i0;
+    g.i1 = w.i1;
+    g.j0 = w.j0;
+    g.j1 = w.j1;
+
+    return std::vector<sflow_hull_part>(1,g);
+}
+
+sflow_hull_box sixdof_obj_2D::hull_axes() const
+{
+    sflow_hull_box b;
+    const double hx = R_(0,0), hy = R_(1,0);
+    const double hn = sqrt(hx*hx + hy*hy);
+
+    b.cx = c_(0);
+    b.cy = c_(1);
+    b.cs = hn>1.0e-10 ? hx/hn : 1.0;
+    b.sn = hn>1.0e-10 ? hy/hn : 0.0;
+    b.x0 = b.x1 = b.y0 = b.y1 = 0.0;
+
+    return b;
+}
+
+// the rectangle around the triangles below the still water level, in the axes of the body
+sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
+{
+    sflow_hull_box b = hull_axes();
+    b.x0 = b.y0 = 1.0e20;
+    b.x1 = b.y1 = -1.0e20;
+
+    for(int n=0; n<tricount; ++n)
+    if(MIN3(tri_z[n][0],tri_z[n][1],tri_z[n][2])<p->wd)
+    for(int q=0; q<3; ++q)
+    {
+        const double rx = tri_x[n][q]-b.cx, ry = tri_y[n][q]-b.cy;
+        const double a = b.cs*rx + b.sn*ry, e = -b.sn*rx + b.cs*ry;
+        b.x0 = MIN(b.x0,a);
+        b.x1 = MAX(b.x1,a);
+        b.y0 = MIN(b.y0,e);
+        b.y1 = MAX(b.y1,e);
+    }
+
+    return b;
+}
+
+bool sixdof_obj_2D::own_cell(double x, double y) const
+{
+    const double d = boxes[n6DOF].distance(x,y);
+
+    for(int nb=0; nb<int(boxes.size()); ++nb)
+    if(nb!=n6DOF)
+    {
+        const double e = boxes[nb].distance(x,y);
+        if(e<d || (e==d && nb<n6DOF))
+        return false;
+    }
+
+    return true;
+}
+
+// the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; with friction (A 218 1,
+// fric) its forces and yaw moment 15-17; the least depth
+void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin, sixdof_sflow *fric)
+{
+    lexer *p = g.p;
+    fdm2D *b = g.b;
+    slice &press = *g.press;
+
     const double rg = p->W1*fabs(p->W22);
 
     // heading of the ship, x forward and y to port
@@ -72,28 +204,31 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
     auto zt = [&](int ii, int jj, double zc)
     {
         const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+
+        if(g.zeta!=nullptr)
+        return g.zeta[q]<0.5*sflow_hull_part::znone ? g.zeta[q] : zc;
+
         return (p->flagslice4[q]>0 && p->wet[q]==1) ? b->eta(ii,jj) + dr(ii,jj) : zc;
     };
 
-    // sums over the hull: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14
-    double s[15];
-    for(int q=0; q<15; ++q)
-    s[q] = 0.0;
-
-    double hmin = 1.0e20;
-
-    SLICELOOP4
+    for(i=g.i0; i<g.i1; ++i)
+    for(j=g.j0; j<g.j1; ++j)
+    PSLICECHECK4
     WETDRY
+    if(g.hide==nullptr || g.hide[IJ]!=1)
     {
         const double d = dr(i,j);
-        const double H = Hsolidface_2D(p,0,0);
+        const double H = g.H!=nullptr ? g.H[IJ] : Hsolidface_2D(p,0,0);
 
         if(d<=0.0 && H<=0.0)
         continue;
 
+        if(!boxes.empty() && !own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]))
+        continue;
+
         const double dA = p->cellarea(i,j);
-        const double rx = p->pos_x() - c_(0);
-        const double ry = p->pos_y() - c_(1);
+        const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);
+        const double ry = (p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) - c_(1);
         const double z0 = b->eta(i,j) + d;
         const double zE = zt(i+1,j,z0), zW = zt(i-1,j,z0), zN = zt(i,j+1,z0), zS = zt(i,j-1,z0);
 
@@ -107,9 +242,27 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
         gy = (zN - zS)/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
         }
 
-        const double fz = rg*d*dA;
-        const double fx = -fz*gx;
-        const double fy = -fz*gy;
+        // X 402 2: the pressure of the rigid hull on the water beside that of its weight; at the slope of the hull it
+        // does not cancel
+        double e = 0.0, dx = 0.0, dy = 0.0;
+
+        if(rig)
+        {
+        e = sixdof_sflow::rigid_k(d,b->eta(i,j) + b->depth(i,j))*(z0 - rigc[0] - rigc[1]*rx - rigc[2]*ry);
+
+            if(p->geo_curv==1)
+            p->geo_grad(i,j,dr(i+1,j),dr(i-1,j),dr(i,j+1),dr(i,j-1),dx,dy);
+
+            else
+            {
+            dx = (dr(i+1,j) - dr(i-1,j))/(p->DXP[IP] + p->DXP[IM1]);
+            dy = (dr(i,j+1) - dr(i,j-1))/(p->DYP[JP] + p->DYP[JM1])*p->y_dir;
+            }
+        }
+
+        const double fz = rg*(d+e)*dA;
+        const double fx = -fz*gx + rg*e*dx*dA;
+        const double fy = -fz*gy + rg*e*dy*dA;
         const double rz = b->eta(i,j) + p->wd - c_(2);
 
         s[0] += fx;
@@ -118,6 +271,14 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
         s[3] += ry*fz - rz*fy;
         s[4] += rz*fx - rx*fz;
         s[5] += rx*fy - ry*fx;
+
+        double tx,ty;
+        if(fric!=nullptr && fric->hull_stress(p,b,press,i,j,tx,ty))
+        {
+        s[15] -= p->W1*tx*dA;
+        s[16] -= p->W1*ty*dA;
+        s[17] -= p->W1*(rx*ty - ry*tx)*dA;
+        }
 
         // waterplane
         const double xs =  cs*rx + sn*ry;
@@ -137,18 +298,43 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
         if(H>0.5)
         hmin = MIN(hmin,b->WL(i,j));
     }
+}
 
-    for(int q=0; q<15; ++q)
+void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflow_hull_part> &parts, sixdof_sflow *fric)
+{
+    // heading of the ship, x forward and y to port
+    const double hx = R_(0,0), hy = R_(1,0);
+    const double hn = sqrt(hx*hx + hy*hy);
+    const double cs = hn>1.0e-10 ? hx/hn : 1.0;
+    const double sn = hn>1.0e-10 ? hy/hn : 0.0;
+
+    double s[18];
+    for(int q=0; q<18; ++q)
+    s[q] = 0.0;
+
+    double hmin = 1.0e20;
+
+    for(const sflow_hull_part &g : parts)
+    squat_sum(g,s,hmin,fric);
+
+    for(int q=0; q<(fric!=nullptr ? 18 : 15); ++q)
     s[q] = pgc->globalsum(s[q]);
 
     hmin = pgc->globalmin(hmin);
 
-    Xe = s[0];
-    Ye = s[1];
+    Xe = s[0] + s[15];
+    Ye = s[1] + s[16];
     Ze = s[2];
     Ke = s[3];
     Me = s[4];
-    Ne = s[5];
+    Ne = s[5] + s[17];
+
+    // X 402 3: the cross flow below the hull (6DOF_sflow_cross.cpp)
+    s[0] += crossf[0];
+    s[1] += crossf[1];
+    Xe += crossf[0];
+    Ye += crossf[1];
+    Ne += crossf[2];
 
     // the plane of the waterplane; 2D: no heel
     double sink=0.0, slope=0.0, side=0.0;
@@ -192,7 +378,7 @@ void sixdof_obj_2D::squat_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &press
 
     if(printforce.is_open())
     printforce<<t<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<0.0<<" \t "<<Ke<<" \t "<<Me<<" \t "<<Ne
-    <<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<0.0<<" \t "<<0.0<<" \t "<<0.0<<endl;
+    <<" \t "<<s[0]<<" \t "<<s[1]<<" \t "<<Ze<<" \t "<<s[15]<<" \t "<<s[16]<<" \t "<<0.0<<endl;
 
     // speed: that of the body, free or prescribed
     printsquat<<t<<" \t "<<cs*u_fb(0) + sn*u_fb(1)<<" \t "<<-sn*u_fb(0) + cs*u_fb(1)

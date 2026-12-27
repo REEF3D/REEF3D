@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_amr.h"
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
 #include"sflow_momentum_SI.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -86,11 +87,44 @@ void sflow_amr::hydro_prepare(lexer *p, fdm2D *b, ghostcell *pgc)
 
     h0->step_rain(pgc->globalsum(q));
 
+    // the catchment model (R 100 2): its rate is part of the sources
+    h0->add_coupled();
+
     // the storage at the start over the leaf cells of all grids (level 0 alone at hydro_sflow::ini, before the patches)
     if(!h0->store0_leaf)
     {
     h0->Vstore0 = h0->Vstore = hydro_storage(p,pgc);
     h0->store0_leaf = true;
+    }
+}
+
+void sflow_amr::hydro_grids(lexer *p, ghostcell *pgc, vector<pair<lexer*,fdm2D*>> &g)
+{
+    comms_off guard(pgc);
+
+    g.clear();
+    g.push_back({p,b0});
+
+    for(int id : lev[0])
+    {
+        hydro_attach(id,pgc);
+        g.push_back({SP(id)->pp,SP(id)->b});
+    }
+
+    // multi-block: every cell of the basin belongs to one grid
+    auto mark = [&](int id, lexer *q, hydro_sflow *h)
+    {
+        h->owns.assign(size_t(q->imax)*q->jmax,0);
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        h->owns[(ii-q->imin)*q->jmax + (jj-q->jmin)] = rsi_own(id,ii,jj) ? 1 : 0;
+    };
+
+    if(nblk>0)
+    {
+        mark(-1,p,b0->hydro);
+        for(int id : lev[0])
+        mark(id,SP(id)->pp,SP(id)->b->hydro);
     }
 }
 
@@ -117,6 +151,24 @@ void sflow_amr::hydro_sinks(lexer *p, fdm2D *b, ghostcell *pgc)
     double store = 0.0;
 
     h0->grid_sinks(p,b0,dt,[&](int ii, int jj){ return rsi_leaf(-1,ii,jj); },v);
+
+    {
+    comms_off guard(pgc);
+    for(int l=0; l<=maxlev; ++l)
+    for(int id : lev[l])
+    if(SP(id)->b->hydro!=nullptr)
+    SP(id)->b->hydro->grid_sinks(SP(id)->pp,SP(id)->b,dt,[&](int ii, int jj){ return rsi_leaf(id,ii,jj); },v);
+    }
+
+    // the pipe network (R 120 1) with the cells of all blocks
+    if(h0->sewer!=nullptr)
+    {
+        double up = 0.0, down = 0.0;
+        h0->sewer->step(p,b0,pgc,up,down);
+        h0->Vsrc += up;
+        h0->Vabs += down;
+    }
+
     store += h0->grid_storage(p,b0,[&](int ii, int jj){ return rsi_leaf(-1,ii,jj); });
 
     {
@@ -127,13 +179,23 @@ void sflow_amr::hydro_sinks(lexer *p, fdm2D *b, ghostcell *pgc)
         sflow_amr_patch *c = SP(id);
         if(c->b->hydro==nullptr)
         continue;
-        auto leaf = [&](int ii, int jj){ return rsi_leaf(id,ii,jj); };
-        c->b->hydro->grid_sinks(c->pp,c->b,dt,leaf,v);
-        store += c->b->hydro->grid_storage(c->pp,c->b,leaf);
+        store += c->b->hydro->grid_storage(c->pp,c->b,[&](int ii, int jj){ return rsi_leaf(id,ii,jj); });
         if(c->psim!=nullptr)
         c->psim->water_column(c->pp,c->b);
     }
     }
+
+    // semi-implicit: the discharges over the open faces of the blocks 1.., the native grid has summed its own
+    double q[2] = {0.0,0.0};
+
+    if(psim0!=nullptr)
+    for(int id : lev[0])
+    {
+        q[0] += SP(id)->psim->Qin;
+        q[1] -= SP(id)->psim->Qout;
+    }
+    pgc->globalsum(q,2);
+    h0->add_boundary(q[0],q[1]);
 
     h0->step_volumes(p,pgc,v[0],v[1],v[2],store);
 }

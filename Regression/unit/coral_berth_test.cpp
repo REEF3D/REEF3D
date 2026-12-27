@@ -7,19 +7,23 @@
 // (coral_passing_ship): sources and sinks, the two-dimensional far field, walls, accelerations against time differences, the
 // slender-body theory of Wang (1975) in deep water; the long-wave loads (coral_hull_flow) against the panel solver's
 // excitation; a hull beside a quay (coral_panel_quay): the radiated energy against Haskind's relation, the wall far away
-// from the body; the input keywords.
+// from the body; the weights of hull_flow beside a quay (coral_panel_hull_quay): reciprocity, open water, an independent
+// solution; the input keywords.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_force.h"
 #include"coral/core/coral_state.h"
+#include"coral/aero/coral_hull_wind.h"
+#include"coral/hydro/coral_hull_calm.h"
 #include"coral/hydro/coral_hull_flow.h"
 #include"coral/hydro/coral_hydro_load.h"
 #include"coral/hydro/coral_passing_ship.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/io/coral_input.h"
+#include"coral/panel/coral_panel_hull_quay.h"
 #include"coral/panel/coral_panel_quay.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/structure/coral_fender.h"
@@ -27,6 +31,7 @@
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
+#include<fstream>
 #include<functional>
 #include<iostream>
 #include<sstream>
@@ -511,6 +516,39 @@ static void test_quay()
     check(threw, "a quay through the hull is refused");
 }
 
+static void test_hull_quay()
+{
+    std::cout<<"hull_flow beside a quay"<<std::endl;
+    panel_mesh pm;
+    pm.append(panel_mesh::box(100.0, 24.0, 10.0, 20, 8, 4), 0);
+    std::vector<double> x;
+    for(int i=0; i<20; ++i) x.push_back(-47.5 + 5.0*i);
+    auto sum = [](const std::vector<double> &v) {double s = 0.0; for(double q : v) s += q; return s;};
+    const quay_weights q = hull_beside_quay(pm, 15.0, -14.0, x, 5.0);
+    // the same box, depth and quay in CORAL/validation/110 (tools/panch.c): A11, A22, A66 and the sway of the water at rest at the quay
+    check(std::fabs(q.A[0]/9206.73 - 1.0) < 1.0e-3 && std::fabs(q.A[1]/66354.4 - 1.0) < 1.0e-3 && std::fabs(q.A[2]/3.4497e7 - 1.0) < 1.0e-3
+          && std::fabs(sum(q.v[1])/23771.6 - 1.0) < 2.0e-3,
+          fmt("2 m off the quay: water at rest there meets %.3f of the sway added mass of %.0f m3", sum(q.v[1])/q.A[1], q.A[1]));
+    // surge: the flow along the ship meets her own added mass; the quay on the other side: the mirror image
+    const quay_weights m = hull_beside_quay(pm, 15.0, 14.0, x, 5.0);
+    double e = std::fabs(sum(q.u[0])/q.A[0] - 1.0), a = 0.0;
+    for(int i=0; i<20; ++i)
+    {
+        e = std::max({e, std::fabs(m.v[1][i] - q.v[1][i])/q.A[1], std::fabs(m.u[1][i] + q.u[1][i])/q.A[1]});
+        a = std::max(a, std::fabs(q.u[1][i])/q.A[1]);
+    }
+    check(e < 1.0e-6 && a > 0.01, fmt("surge and the mirrored quay (%.1e); the flow along the ship takes part in the sway", e));
+    // the quay far away: open water
+    const quay_weights o = hull_beside_quay(pm, 15.0, -4000.0, x, 5.0);
+    double c = 0.0;
+    for(int i=0; i<20; ++i) c = std::max({c, std::fabs(o.u[1][i])/o.A[1], std::fabs(o.u[2][i] - o.u[2][19-i])/o.A[2]});
+    check(std::fabs(sum(o.v[1])/o.A[1] - 1.0) < 1.0e-3 && c < 1.0e-3, fmt("far from the quay all of the sway added mass (%.4f), no share of the surge (%.1e)", sum(o.v[1])/o.A[1], c));
+    bool threw = false;
+    try {hull_beside_quay(pm, 15.0, -11.0, x, 5.0);}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "a quay inside of the ship is refused");
+}
+
 static void test_input()
 {
     std::cout<<"input"<<std::endl;
@@ -647,14 +685,235 @@ static void test_memory()
     check(lowest[0] < -0.02 && lowest[1] > -1.0e-3, fmt("lowest damping of a memory cut at 60 s %.3f, tapered (hydro ... taper) %.5f", lowest[0], lowest[1]));
 }
 
+static void test_wind()
+{
+    std::cout<<"wind on the hull"<<std::endl;
+    hull_wind_settings s;
+    s.L = 180.0; s.AF = 760.0; s.AL = 2950.0; s.sL = -4.0; s.sH = 8.6; s.rho = 1.17;
+    check(hull_wind_type("gas_tanker", s) && !hull_wind_type("raft", s), "types of ships");
+    const double U = 25.0, q = 0.5*1.17*U*U;
+    // the ship's heading psi and the wind from eps off her bow: the loads in her axes do not know psi
+    auto at = [&](double eps, double psi, const Vec3 &v, VecX &f)
+    {
+        model m;
+        rigid_body b = body(3.2e7, Vec3::Zero(), v);
+        b.R = Eigen::AngleAxisd(psi, Vec3::UnitZ()).toRotationMatrix();
+        m.add_body(b);
+        auto w = std::make_shared<wind_field>(U, 10.0, eps + psi + M_PI);
+        hull_wind h(m, 0, w, s);
+        f = VecX::Zero(6);
+        h.eval(m, 0.0, f);
+        return h.loads(m, 0.0);
+    };
+    VecX f;
+    const double deg = M_PI/180.0;
+    hull_wind::result r = at(0.0, 0.7, Vec3::Zero(), f);
+    check(std::fabs(r.X + q*760.0*0.60) < 1.0 && std::fabs(r.Y) < 1.0, fmt("from ahead: X %.1f kN (-q AF 0.60)", r.X/1e3));
+    check(std::fabs(f(0) - r.X*std::cos(0.7)) < 1.0 && std::fabs(f(1) - r.X*std::sin(0.7)) < 1.0, "turned with the heading");
+    r = at(90.0*deg, 0.0, Vec3::Zero(), f);
+    check(std::fabs(r.Y + q*2950.0*0.70) < 1.0 && std::fabs(r.N - 4.0*q*2950.0*0.70) < 10.0,
+          fmt("from the port beam: Y %.1f kN to starboard (q AL 0.70), N %.2f MNm at the centroid", r.Y/1e3, r.N/1e6));
+    check(std::fabs(f(3) - 1.1*8.6*q*2950.0*0.70) < 10.0, fmt("roll moment %.2f MNm, Y at 1.1 s_H", f(3)/1e6));
+    // Blendermann's formulas at 45 deg by hand: sin^2(2 eps) = 1, CDl = 0.60 AF/AL, D = 1 - 0.25 (1 - CDl/0.70)
+    const double D = 1.0 - 0.25*(1.0 - 0.60*760.0/2950.0/0.70), c = std::sqrt(0.5);
+    r = at(-45.0*deg, 0.0, Vec3::Zero(), f);
+    check(std::fabs(r.X + q*760.0*0.60*c/D) < 1.0 && std::fabs(r.Y - q*2950.0*0.70*c/D) < 1.0
+          && std::fabs(r.N/r.Y - (-4.0 + 0.18*180.0*0.25*M_PI)) < 1.0e-6,
+          fmt("45 deg off the starboard bow: X %.1f, Y %.1f kN, lever %.2f m", r.X/1e3, r.Y/1e3, r.N/r.Y));
+    r = at(180.0*deg, 0.0, Vec3(5.0, 0.0, 0.0), f);
+    check(std::fabs(r.X - 0.5*1.17*400.0*760.0*0.65) < 1.0, "relative to the moving ship");
+    // the same coefficients as a table
+    hull_wind_settings t = s;
+    for(int i=0; i<=180; ++i)
+    {
+        const double e = i*deg, cl = i <= 90 ? 0.60 : 0.65, s2 = std::sin(2.0*e), Dt = 1.0 - 0.25*(1.0 - cl*760.0/2950.0/0.70)*s2*s2;
+        t.eps.push_back(e); t.CX.push_back(-cl*std::cos(e)/Dt); t.CY.push_back(0.70*std::sin(e)/Dt);
+        t.CN.push_back((-4.0/180.0 - 0.18*(e - 0.5*M_PI))*0.70*std::sin(e)/Dt);
+    }
+    model m;
+    m.add_body(body(3.2e7, Vec3::Zero()));
+    auto w = std::make_shared<wind_field>(U, 10.0, 0.0);
+    hull_wind a(m, 0, w, s), b(m, 0, w, t);
+    double e = 0.0;
+    for(double x=0.05; x<3.1; x+=0.1)
+    {
+        double p[3], g[3];
+        a.coefficients(x, p[0], p[1], p[2]); b.coefficients(x, g[0], g[1], g[2]);
+        e = std::max({e, std::fabs(p[0] - g[0]), std::fabs(p[1] - g[1]), std::fabs(p[2] - g[2])});
+    }
+    check(e < 2.0e-3, fmt("coefficients from a table of 1 deg: within %.1e", e));
+    // every type, every angle: finite, the side force to leeward, mirrored from the other side; no wind, no load
+    bool ok = true;
+    for(const char *ty : {"car_carrier", "cargo_loaded", "container_loaded", "ferry", "gas_tanker", "supply_vessel", "tanker_loaded", "tanker_ballast"})
+    {
+        hull_wind_settings z = s;
+        ok = ok && hull_wind_type(ty, z);
+        for(int i=-180; i<=180; ++i)
+        {
+            hull_wind::result q[2];
+            for(int k=0; k<2; ++k)
+            {
+                auto wi = std::make_shared<wind_field>(U, 10.0, (k ? -i : i)*deg + M_PI);
+                q[k] = hull_wind(m, 0, wi, z).loads(m, 0.0);
+            }
+            ok = ok && std::isfinite(q[0].X + q[0].Y + q[0].N) && (std::abs(i) % 180 == 0 || q[0].Y*i < 0.0)
+                 && std::fabs(q[0].X - q[1].X) + std::fabs(q[0].Y + q[1].Y) < 1.0 && std::fabs(q[0].N + q[1].N) < 100.0;
+        }
+        const hull_wind::result c0 = hull_wind(m, 0, std::make_shared<wind_field>(0.0, 10.0, 0.3), z).loads(m, 0.0);
+        ok = ok && c0.X == 0.0 && c0.Y == 0.0 && c0.N == 0.0;
+    }
+    check(ok, "8 types, all round: finite, to leeward, mirrored; no wind, no load");
+    // a measured direction that passes north turns the short way
+    {
+        std::ofstream o("coral_berth_wind.wnd");
+        o << "! t U dir\n0 10 350\n100 10 10\n200 10 200\n";
+    }
+    std::vector<wind_field::series_row> rows;
+    std::string msg;
+    wind_field g(10.0, 10.0);
+    const bool rd = wind_field::read_uniform("coral_berth_wind.wnd", rows, msg);
+    g.set_series(rows, 1.0);
+    const Vec3 v50 = g.velocity(Vec3(0.0, 0.0, 10.0), 50.0), v200 = g.velocity(Vec3(0.0, 0.0, 10.0), 200.0);
+    check(rd && std::fabs(v50.x() - 10.0) < 1.0e-9 && std::fabs(v50.y()) < 1.0e-9 && std::fabs(v200.x() - 10.0*std::cos(200.0*deg)) < 1.0e-9
+          && std::fabs(v200.y() + 10.0*std::sin(200.0*deg)) < 1.0e-9, "wind file: from 350 to 10 deg through north");
+    {std::ofstream o("coral_berth_wind.wnd"); o << "0 10 350\n100 nan 10\n";}
+    check(!wind_field::read_uniform("coral_berth_wind.wnd", rows, msg), "wind file: a gap in the record is refused");
+    std::remove("coral_berth_wind.wnd");
+}
+
+// the database turned with the ship (hydro ... ship_axes)
+static void test_ship_axes()
+{
+    std::cout<<"a ship that turns"<<std::endl;
+    const double deg = M_PI/180.0;
+    auto make = [&](coral_case &c, std::ostringstream &log, const std::string &opt, double beta, const std::string &end)
+    {
+        c.msg_out = &log;
+        c.read_string("rho 1025\nwaves depth 30\nwaves component a 0.8 w 0.7 direction " + std::to_string(beta/deg) + " phase 20\n"
+                      "waves component a 0.5 w 0.9 direction " + std::to_string(beta/deg + 25.0) + "\n"
+                      "body ship mass 2.46e7 inertia 1.6e9 2e10 2e10 cog 0 0 -1\n"
+                      "hydro h panel box 100 24 10 10 3 2 frequencies 0.1 1.3 7 headings 0 30 60 90 120 150 180 210 240 270 300 330 drift fixed "
+                      "bodies ship memory 40 0.1 damping 4 2e8 slow_drift newman " + opt + "\ntime dt 0.1 end " + end + "\n");
+        for(const auto &l : c.m.load_list)
+            if(auto *h = dynamic_cast<hydro_load*>(l.get())) return h;
+        return (hydro_load*)nullptr;
+    };
+    // the state of the ship and the waves turned together by any angle: the loads turn with them
+    const double Q = 73.0*deg;
+    VecX f[2];
+    double big = 0.0;
+    for(int k=0; k<2; ++k)
+    {
+        coral_case c;
+        std::ostringstream log;
+        hydro_load *h = make(c, log, "ship_axes", 40.0*deg + k*Q, "1");
+        const Mat3 T = Eigen::AngleAxisd(k*Q, Vec3::UnitZ()).toRotationMatrix();
+        rigid_body &b = c.m.bodies[0];
+        const Mat3 R = (Eigen::AngleAxisd(0.4, Vec3::UnitZ())*Eigen::AngleAxisd(0.03, Vec3::UnitY())*Eigen::AngleAxisd(-0.05, Vec3::UnitX())).toRotationMatrix();
+        b.R = T*R;
+        b.x = T*Vec3(35.0, -12.0, -0.8);
+        for(int i=0; i<=60; ++i)
+        {
+            const double t = 0.1*i;
+            b.v = T*Vec3(0.5 + 0.1*std::sin(t), 0.8*std::cos(0.5*t), 0.2*std::sin(t)); b.w = Vec3(0.01, 0.005*std::cos(t), 0.02);
+            b.vd = T*Vec3(0.1*std::cos(t), -0.4*std::sin(0.5*t), 0.2*std::cos(t)); b.wd = Vec3(0.002, 0.001, 0.003);
+            if(i == 0) h->initialize(c.m, t); else if(i < 60) h->commit(c.m, t, 0.1);
+        }
+        f[k] = VecX::Zero(6);
+        h->eval(c.m, 6.0, f[k]);
+        f[k].head<3>() = T.transpose()*f[k].head<3>();          // the moment is in the body's axes already
+        big = std::max(big, f[k].head<2>().norm());
+    }
+    check((f[0] - f[1]).norm() < 1.0e-9*f[0].norm(), fmt("ship and waves turned together by 73 deg: the loads turn with them (within %.0e)", (f[0] - f[1]).norm()/f[0].norm()));
+    // no turn, no way: the same as without
+    for(int k=0; k<2; ++k)
+    {
+        coral_case c;
+        std::ostringstream log;
+        hydro_load *h = make(c, log, k ? "ship_axes" : "", 30.0*deg, "1");
+        h->initialize(c.m, 0.0);
+        f[k] = h->excitation_force(3.0) + h->drift_force(3.0) + h->hydrostatic_force(c.m);
+    }
+    check((f[0] - f[1]).norm() < 1.0e-9*f[0].norm(), "at her first place and heading: as without ship_axes");
+    // Munk's moment and the force of the turning axes, steady motion
+    {
+        coral_case c;
+        std::ostringstream log;
+        hydro_load *h = make(c, log, "ship_axes no_excitation", 0.0, "1");
+        const MatX &A = h->database().A.front();
+        rigid_body &b = c.m.bodies[0];
+        const double u = 1.0, v = 0.6, r = 0.01;
+        b.v = Vec3(u, v, 0.0); b.w = Vec3(0.0, 0.0, r);
+        b.vd = Vec3(-r*v, r*u, 0.0);                                  // u, v, r constant in the ship's axes
+        h->initialize(c.m, 0.0);
+        const VecX F = h->radiation_force(c.m, 0.0);
+        const double N = -(A(1,1) - A(0,0))*u*v, X = A(1,1)*v*r, Y = -A(0,0)*u*r;
+        check(std::fabs(F(5)/N - 1.0) < 0.01 && std::fabs(F(0)/X - 1.0) < 0.01 && std::fabs(F(1)/Y - 1.0) < 0.01,
+              fmt("steady turn: Munk's moment %.1f MNm, X %.0f and Y %.0f kN of the added mass", F(5)/1e6, F(0)/1e3, F(1)/1e3));
+    }
+    // the ship lies 60 deg off her first heading and rolls freely: as the ship at her first heading
+    std::vector<double> roll[3];
+    for(int k=0; k<3; ++k)
+    {
+        coral_case c;
+        std::ostringstream log;
+        make(c, log, std::string("no_excitation ") + (k < 2 ? "ship_axes" : ""), k ? 60.0*deg : 0.0, "1");      // (the drift of the waves turned too)
+        rigid_body &b = c.m.bodies[0];
+        b.R = (Eigen::AngleAxisd(k ? 60.0*deg : 0.0, Vec3::UnitZ())*Eigen::AngleAxisd(4.0*deg, Vec3::UnitX())).toRotationMatrix();
+        run(c.m, 0.0, 60.0, 0.05, [&](double) {roll[k].push_back(std::asin(c.m.bodies[0].R(2,1))/deg);});
+    }
+    double er = 0.0, e0 = 0.0;
+    for(size_t i=0; i<roll[0].size(); ++i) {er = std::max(er, std::fabs(roll[1][i] - roll[0][i])); e0 = std::max(e0, std::fabs(roll[2][i] - roll[0][i]));}
+    check(roll[0].size() == 1200 && er < 1.0e-3 && e0 > 1.0,
+          fmt("free roll from 4 deg, turned by 60 deg: within %.1e deg of the ship at her first heading (%.1f deg off with the first axes kept)", er, e0));
+    // what it does not do is refused
+    auto refused = [&](const std::string &opt)
+    {
+        coral_case c;
+        std::ostringstream log;
+        try {make(c, log, "ship_axes " + opt, 0.0, "1");}
+        catch(const std::exception &e) {return std::string(e.what()).find("ship_axes") != std::string::npos;}
+        return false;
+    };
+    check(refused("drift_damping") && refused("excitation fluid") && refused("displaced_excitation"),
+          "drift_damping, excitation fluid and displaced_excitation are refused with ship_axes");
+    // the current in time (hull_calm ... current_file) against the same uniform current, with the side force and with munk
+    {std::ofstream o("coral_berth_current.dat"); o << "# t Ux Uy\n0 0 0\n100 0.4 -0.8\n";}
+    auto calm = [&](const std::string &opt, double t, std::string &out)
+    {
+        coral_case c;
+        std::ostringstream log;
+        c.msg_out = &log;
+        c.read_string("rho 1025\nbody ship mass 2.46e7 inertia 1.6e9 2e10 2e10 cog 0 0 -1\n"
+                      "hydro h panel box 100 24 10 10 3 2 frequencies 0.1 1.3 7 headings 0 90 180 bodies ship memory 40 0.1 ship_axes\n"
+                      "hull_calm hc body ship crossflow 1.0 10 -50 50 " + opt + "\ntime dt 0.1 end 1\n");
+        out = log.str();
+        VecX q = VecX::Zero(6);
+        for(const auto &l : c.m.load_list)
+            if(auto *h = dynamic_cast<hull_calm*>(l.get())) h->eval(c.m, t, q);
+        return q;
+    };
+    std::string l1, l2, l3;
+    const VecX qa = calm("side 10 15 current_file coral_berth_current.dat", 50.0, l1), qb = calm("side 10 15 current 0.2 -0.4", 0.0, l2);
+    const VecX qc = calm("current_file coral_berth_current.dat", 500.0, l3), qd = calm("current 0.4 -0.8", 0.0, l3);
+    check(qb.norm() > 1.0e4 && (qa - qb).norm() < 1.0e-9*qb.norm() && (qc - qd).norm() < 1.0e-9*qd.norm(),
+          "hull_calm current_file: in between and beyond the end as the uniform current");
+    check(l1.find("counts twice") != std::string::npos && l3.find("counts twice") == std::string::npos,
+          "the yaw moment of side together with ship_axes is reported");
+    std::remove("coral_berth_current.dat");
+}
+
 int main()
 {
+    test_wind();
+    test_ship_axes();
     test_hawser();
     test_fender();
     test_passing();
     test_hull_flow();
     test_memory();
     test_quay();
+    test_hull_quay();
     test_input();
     std::cout<<(nfail==0 ? "all passed" : "FAILED: " + std::to_string(nfail))<<std::endl;
     return nfail==0 ? 0 : 1;

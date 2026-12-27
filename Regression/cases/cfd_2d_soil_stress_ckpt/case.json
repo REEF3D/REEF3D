@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_soil_stress_residual",
+ "np": 2,
+ "steps": 300,
+ "ctrl_set": {
+  "P 48": "100",
+  "P 49": "0",
+  "M 10": "2"
+ },
+ "control_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_soil_stress_residual on 2 ranks with a checkpoint every 100 steps, all kept: the uninterrupted run of cfd_2d_soil_stress_restart (needs Soil Stress patch 0004)",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "soil_stress::ckpt_write"
+ ],
+ "architect": "Hans Bihs"
+}

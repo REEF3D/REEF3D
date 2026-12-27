@@ -1,0 +1,22 @@
+{
+ "description": "1D dam break (1.6 m on 0.8 m) over a sill of 0.3 m in a closed channel of 100 m x 6 m; discharge gauges (P 167) in front of and on the sill: NHFLOW semi-implicit and non-hydrostatic (A 510 13, A 520 2) on 2 ranks. The volume behind the gauge follows the sum of Q dt to 1e-5.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 200,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "closed",
+  "mpi"
+ ],
+ "covers": [
+  "gage_discharge_section (P 167)"
+ ],
+ "architect": "Hans Bihs"
+}

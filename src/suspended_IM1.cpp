@@ -29,14 +29,22 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"solver.h"
 #include"sediment_fdm.h"
+#include"ckpt_registry.h"
 
-suspended_IM1::suspended_IM1(lexer* p) : concn(p),wvel(p),uvel(p),vvel(p)
+suspended_IM1::suspended_IM1(lexer* p) : concn(p),wvel(p),uvel(p),vvel(p),ED(p),RT(p)
 {
 	gcval_susp=60;
+
+    SLICEBASELOOP
+    ED(i,j)=RT(i,j)=0.0;
+
+    acc[0]=0.0;
+    ckid = ckpt_registry::add_raw(p,acc,1,false);
 }
 
 suspended_IM1::~suspended_IM1()
 {
+    ckpt_registry::remove(ckid);
 }
 
 void suspended_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff, solver* psolv, ghostcell* pgc, ioflow* pflow, sediment_fdm *s)
@@ -54,6 +62,7 @@ void suspended_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdif
 	sedfsf(p,a,a->conc);
 	pgc->start4(p,a->conc,gcval_susp);
     fillconc(p,a,pgc,s);
+    exchange_sum(p,a,s);
 	p->susptime=pgc->timer()-starttime;
 	p->suspiter=p->solveriter;
 	if(p->mpirank==0 && (p->count%p->P12==0))
@@ -333,4 +342,47 @@ void suspended_IM1::clearrhs(lexer* p, fdm* a)
     
 	++n;
     }
+}
+
+// The water exchanges with the bed in every flow step (suspsource), the bed is updated every S 44 steps (default 10),
+// S 46 seconds or S 48 wave periods. The Exner equation took the rate of the moment of the bed update, with the reference
+// concentration of the new sediment step, for the whole interval: the bed and the suspended load drifted apart (7 % of the
+// suspended volume with S 44 10, 38 % with S 46 0.1 in a closed tank). As in NHFLOW and SFLOW the bed now takes the sum of
+// what the water exchanged: with S 15 4 (or S 15 3, S 44 1), S 17 1 and S 35 1 the sediment is conserved.
+void suspended_IM1::exchange_sum(lexer *p, fdm *a, sediment_fdm *s)
+{
+    if(p->S62!=1 || !sediment_fdm::started(p))
+    return;
+
+    // the cells of suspsource
+    LOOP
+    if(p->DF[IJK]>0 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72 && a->phi(i,j,k)>=0.0)
+    if(a->topo(i,j,k)>0.0 && a->topo(i,j,k-1)<0.0)
+    ED(i,j) += s->ws*(s->cbe(i,j) - a->conc(i,j,k))*p->dt;
+
+    acc[0] += p->dt;
+}
+
+void suspended_IM1::bed_rate(lexer *p, ghostcell *pgc, sediment_fdm *s)
+{
+    s->edrate = nullptr;
+
+    if(acc[0]<=0.0)
+    return;
+
+    SLICELOOP4
+    RT(i,j) = ED(i,j)/acc[0];
+
+    pgc->gcsl_start4(p,RT,1);
+
+    s->edrate = &RT;
+}
+
+void suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
+{
+    SLICEBASELOOP
+    ED(i,j) = 0.0;
+
+    acc[0] = 0.0;
+    s->edrate = nullptr;
 }

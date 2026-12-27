@@ -64,6 +64,16 @@ void dem_core::initialize()
         B.vold = B.v;
         B.wold = B.w;
     }
+
+    // the allowed penetration follows the smallest moving particle below a bounding radius of 1 mm. The gaps
+    // within it count as contact, and as the tolerance for equal contact points: with 1e-5 m for all
+    // sizes, cubes of 0.1 mm came to rest up to 0.15 of their size above each other, and two of
+    // 0.05 mm on a slope sank into the floor by 0.67 of their size
+    double rmin = 1.0e20;
+    for(const auto &B : bodies)
+    if(!B.fixed)
+    rmin = std::min(rmin,shapes[B.shape].rbound);
+    slop = std::min(slop,1.0e-2*rmin);
 }
 
 double dem_core::kinetic_energy() const
@@ -159,8 +169,27 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
     if(hk && hk->split)
     hk->split(*this);
 
+    vfree.resize(bodies.size());
+    wfree.resize(bodies.size());
+    for(size_t n=0; n<bodies.size(); ++n)
+    {
+        vfree[n] = bodies[n].v;
+        wfree[n] = bodies[n].w;
+    }
+
     prepare(dt);
-    solve(dt);
+    solve_checked(dt);
+    int its = iterations, pol = polished;
+    double pen = maxpen;
+    for(int round=0; round<4 && complete(dt); ++round)
+    {
+        solve_checked(dt);
+        its += iterations;
+        pol += polished;
+    }
+    iterations = its;
+    polished = pol;
+    maxpen = pen;
     integrate(dt);
 
     hk = nullptr;
@@ -257,8 +286,205 @@ void dem_core::prepare(double dt)
     }
     contacts.swap(keep);
 
-
     for(size_t c=0; c<contacts.size(); ++c)
+    prepare_contact(c,dt,true);
+
+    ncontacts = contacts.size();
+}
+
+// solve, and a second look at impacts that throw a particle away. A particle wedged between others can
+// have impacts on both sides whose rebound velocities (Newton's law) exclude each other. No velocity meets
+// both, the impulses grow with every sweep up to the iteration limit, and the particle leaves the pile
+// like a bullet (a tetrahedron of 12 mm in a heap that moves with 0.6 m/s: 5 m/s and 2400 rad/s).
+// In milder cases several rebounds at one particle together give more energy than the impacts had: single
+// steps of a heap of polyhedra raised its total energy by up to 38 %.
+// Signs of it, for a particle with a rebound in its contacts: it is more than three times as fast as its velocity
+// bound (the largest velocity that its neighbours can pass on to it, detect), or the impulses of its
+// contacts do positive work, more than 20 % of impulse times velocity (one impact with e <= 1 takes energy). The
+// state before the solution is restored, and the contacts of such particles and of their neighbours are
+// solved without rebound; if that does not help, all contacts of the step.
+void dem_core::solve_checked(double dt)
+{
+    const int N = bodies.size();
+    bool rebound = false;
+    for(const auto &C : contacts)
+    rebound = rebound || C.target>0.0;
+    if(hk && hk->maxall)
+    rebound = hk->maxall(rebound ? 1.0 : 0.0)>0.5;
+
+    if(!rebound)
+    {
+        solve(dt);
+        return;
+    }
+
+    vector<dem_vec> sv(4*N);
+    vector<dem_vec> sp(2*contacts.size());
+    for(int n=0; n<N; ++n)
+    {
+        const dem_body &B = bodies[n];
+        sv[4*n] = B.v; sv[4*n+1] = B.w; sv[4*n+2] = B.vs; sv[4*n+3] = B.ws;
+    }
+    for(size_t c=0; c<contacts.size(); ++c)
+    {
+        sp[2*c] = contacts[c].P;
+        sp[2*c+1] = contacts[c].M;
+    }
+
+    int its = 0;
+    vector<char> mark;
+    for(int round=0; ; ++round)
+    {
+        solve(dt);
+        its += iterations;
+        iterations = its;
+        if(round==2)
+        return;
+
+        // particles thrown away, with a rebound in one of their contacts
+        mark.assign(N,0);
+        double count = 0.0;
+
+        // work of the impulses on the two bodies of each contact, P.(u + u_free)/2 with the relative velocity u
+        // (their sum is the change of the kinetic energy); a particle with contacts on several
+        // ranks has only a part of them here
+        work.assign(2*N,0.0);
+        vimp.assign(N,0.0);
+        for(const auto &C : contacts)
+        {
+            if(C.P(0)<=0.0)
+            continue;
+            dem_vec uf = vfree[C.a] + wfree[C.a].cross(C.ra);
+            if(C.b>=0)
+            uf -= vfree[C.b] + wfree[C.b].cross(C.rb);
+            else
+            uf -= C.vwall;
+            // the impact may have been slowed down to the surface in the step before (speculative contact,
+            // cacheU); its approach velocity is at least the rebound velocity
+            if(C.target>0.0)
+            uf += std::min(0.0,-C.target - C.n.dot(uf))*C.n;
+            dem_vec ur = relvel(C);
+            double wk = 0.5*(C.n*C.P(0) + C.t1*C.P(1) + C.t2*C.P(2)).dot(ur + uf);
+            double wt = 0.5*C.P(0)*(ur.norm() + uf.norm());
+            for(int side=0; side<2; ++side)
+            {
+                int n = side==0 ? C.a : C.b;
+                if(n<0)
+                continue;
+                work[2*n] += wk;
+                work[2*n+1] += wt;
+                vimp[n] = std::max(vimp[n],C.target);
+            }
+        }
+        for(const auto &C : contacts)
+        if(C.target>0.0)
+        for(int side=0; side<2; ++side)
+        {
+            int n = side==0 ? C.a : C.b;
+            if(n<0 || mark[n] || bodies[n].fixed)
+            continue;
+            const dem_body &B = bodies[n];
+            double vb = std::max(vimp[n],vbound.size()==bodies.size() ? vbound[n] : vmaxstep);
+            if(B.v.norm() + shapes[B.shape].rbound*B.w.norm() > 3.0*(vb + gravity.norm()*dt)
+               || (B.split<1.5 && work[2*n]>0.2*work[2*n+1]))
+            {
+                mark[n] = 1;
+                count += 1.0;
+            }
+        }
+        if(hk && hk->maxall)
+        count = hk->maxall(count);
+        if(count<0.5)
+        return;
+
+        vector<char> near(mark);
+        for(const auto &C : contacts)
+        if(C.b>=0 && (mark[C.a] || mark[C.b]))
+        near[C.a] = near[C.b] = 1;
+
+        for(int n=0; n<N; ++n)
+        {
+            dem_body &B = bodies[n];
+            B.v = sv[4*n]; B.w = sv[4*n+1]; B.vs = sv[4*n+2]; B.ws = sv[4*n+3];
+        }
+        for(size_t c=0; c<contacts.size(); ++c)
+        {
+            dem_contact &C = contacts[c];
+            C.P = sp[2*c];
+            C.M = sp[2*c+1];
+            C.idle = 0;
+            if(C.target>0.0 && (round==1 || near[C.a] || (C.b>=0 && near[C.b])))
+            C.target = C.gap<=slop ? 0.0 : -C.gap/dt;
+        }
+    }
+}
+
+// the points left out by the manifold reduction, against the velocities the solver has found: one that passes
+// into the other body in this step (by more than the band in which reduce() counts points as equal)
+// joins the contacts, and the solver goes on from its present state. A box on one edge, 0.1 mm in
+// the floor, had all its places taken by the points of that edge, and the opposite corner, 0.1 mm above
+// the floor, went 0.5 mm into it in one step. Returns true if a contact was added on any rank
+bool dem_core::complete(double dt)
+{
+    size_t n0 = contacts.size();
+    size_t w = 0;
+
+    // the points of one pair are neighbours in the list: of each pair the one that goes deepest
+    size_t s0 = 0;
+    while(s0<dropped.size())
+    {
+        size_t e0 = s0;
+        int best = -1;
+        double worst = 0.0;
+        const int pa = std::min(dropped[s0].a,dropped[s0].b), pb = std::max(dropped[s0].a,dropped[s0].b);
+        for(; e0<dropped.size() && std::min(dropped[e0].a,dropped[e0].b)==pa && std::max(dropped[e0].a,dropped[e0].b)==pb; ++e0)
+        {
+            dem_contact &C = dropped[e0];
+            const dem_body &A = bodies[C.a];
+            bool amov = A.active && !A.fixed;
+            bool bmov = C.b>=0 && bodies[C.b].active && !bodies[C.b].fixed;
+            if(!amov && !bmov)
+            continue;
+
+            C.ra = C.x - A.x;
+            C.rb = C.b>=0 ? dem_vec(C.x - bodies[C.b].x) : dem_vec(dem_vec::Zero());
+            double rb = shapes[A.shape].rbound;
+            if(C.b>=0)
+            rb = std::min(rb,shapes[bodies[C.b].shape].rbound);
+
+            double depth = -(std::max(C.gap,0.0) + dt*C.n.dot(relvel(C)));
+            if(depth>std::max(2.0*slop,1.0e-3*rb) && depth>worst)
+            {
+                worst = depth;
+                best = int(e0);
+            }
+        }
+        for(size_t k=s0; k<e0; ++k)
+        if(int(k)==best)
+        contacts.push_back(dropped[k]);
+        else
+        {
+            if(w!=k)
+            dropped[w] = dropped[k];
+            ++w;
+        }
+        s0 = e0;
+    }
+    dropped.resize(w);
+
+    for(size_t c=n0; c<contacts.size(); ++c)
+    prepare_contact(c,dt,false);
+    ncontacts = contacts.size();
+
+    double added = double(contacts.size()-n0);
+    if(hk && hk->maxall)
+    added = hk->maxall(added);
+    return added>0.5;
+}
+
+// geometry, target and warm start (warm) of one contact
+void dem_core::prepare_contact(int c, double dt, bool warm)
+{
     {
         dem_contact &C = contacts[c];
         const dem_body &A = bodies[C.a];
@@ -332,7 +558,7 @@ void dem_core::prepare(double dt)
         auto itp = cacheP.find(C.key);
         // also for a contact that is speculative in this step: a contact at rest has a gap of +-1e-8 m,
         // and without its impulse of the last step a stack is solved from zero whenever a gap is positive
-        if(itp!=cacheP.end())
+        if(warm && itp!=cacheP.end())
         {
             // the force of the last step, not its impulse: a step of another length (adaptive time step, another
             // number of substeps) starts from the impulse of that force over its own length
@@ -370,7 +596,7 @@ void dem_core::prepare(double dt)
             C.rt = 0.5*(MA.twisting + MB.twisting)*r;
 
             auto itm = cacheM.find(C.key);
-            if(itm!=cacheM.end() && C.P(0)>0.0)
+            if(warm && itm!=cacheM.end() && C.P(0)>0.0)
             {
                 dem_vec Ml = Cm*(warmstart*((cachedt>0.0 && dt!=cachedt) ? dt/cachedt : 1.0)*itm->second);
                 Ml(0) = std::max(-C.rt*C.P(0),std::min(C.rt*C.P(0),Ml(0)));
@@ -385,8 +611,6 @@ void dem_core::prepare(double dt)
             }
         }
     }
-
-    ncontacts = contacts.size();
 }
 
 double dem_core::sweep(const vector<int> &idx, bool reverse, bool full)
@@ -641,6 +865,27 @@ void dem_core::solve(double dt)
     bool confirm = false;
     polished = 0;
     int nextpolish = polishstart, npolish = 0;
+
+    // stalled sweeps: in a bed of stones under a changing load the residual falls to a few times the
+    // tolerance within some ten sweeps and then creeps (a factor of 2 to 5 over the next 1000 sweeps), and
+    // the motion of the bed is the same whether the step ends after 100 or after 3000 sweeps. The step ends
+    // when the residual is below 10 times the tolerance and its lowest value of the last 20 sweeps is not
+    // below 0.7 of that of the 20 sweeps before; two sweeps over all contacts follow
+    const int stallwin = 20;
+    const double stallguard = 10.0;
+    double rcur = 1.0e300, rprev = 1.0e300;
+    int stopat = -1;
+    auto stall = [&](int it, double r) -> bool
+    {
+        rcur = std::min(rcur,r);
+        if((it+1)%stallwin!=0)
+        return false;
+        bool st = it+1>=2*stallwin && r<stallguard*tol && rcur>0.7*rprev;
+        rprev = rcur;
+        rcur = 1.0e300;
+        return st;
+    };
+
     for(int it=0; it<maxiter; ++it)
     {
         bool rev = (it%2==1);   // symmetric Gauss-Seidel: alternate the order
@@ -651,13 +896,17 @@ void dem_core::solve(double dt)
             // from a sweep over all contacts
             // the last two sweeps go over all contacts: a step that ends at the iteration limit must
             // not leave a contact unvisited whose gap the sweeps since its last visit have closed
-            bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2;
+            bool full = idleskip<=1 || it%idleskip==0 || confirm || it>=maxiter-2 || stopat>=0;
             double res = sweep(freec,rev,full);
             iterations = it+1;
             residual = res/vref;
             if(residual<tol && full)
             break;
+            if(it==stopat)
+            break;
             confirm = residual<tol;
+            if(stopat<0 && stall(it,residual))
+            stopat = it+2;
 
             // resting contacts: the exact solution of the sticking contacts (polish), confirmed by the
             // next sweep, which goes over all contacts. Attempts after polishstart sweeps, then after
@@ -696,6 +945,8 @@ void dem_core::solve(double dt)
         iterations = it+1;
         residual = gres/vref;
         if(residual<tol)
+        break;
+        if(stall(it,residual))
         break;
     }
 

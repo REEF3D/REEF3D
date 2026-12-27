@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_structures",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "P 48": "160",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si_structures with a checkpoint at step 160 (the breach grows): the uninterrupted run of sflow_2d_si_structures_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_structures::ckpt_state"
+ ],
+ "architect": "Hans Bihs"
+}

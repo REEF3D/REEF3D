@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_sediment_rigid_layer",
+ "description": "sflow_2d_sediment_rigid_layer on 2 ranks: the same bed bitwise.",
+ "np": 2,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "closed",
+  "mpi"
+ ],
+ "covers": [
+  "sediment_f::rigid_bed on several ranks"
+ ]
+}

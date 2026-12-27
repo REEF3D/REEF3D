@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"nhflow_drywall.h"
+#include"nhflow_lock.h"
 
 // Solid columns inside the grid (DIVEMesh solids as bed level, A 580 0: no slice cell) are dry. The ghost cell
 // update of the wet flags gives them the flag of the fluid cell next to them, wet. The continuity flux and the
@@ -94,6 +95,10 @@ void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, doub
     temp[IJ] = p->wet[IJ];
     }
     
+    // ship lock (lock.txt): closed gates
+    if(d->lock!=nullptr)
+    d->lock->dry(p);
+    
     pgc->gcsl_start4Vint(p,p->wet,50);
     solid_dry(p);
     
@@ -133,6 +138,9 @@ void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, doub
     SLICELOOP4
     p->wet[IJ] = temp[IJ];
      }
+     
+     if(d->lock!=nullptr)
+     d->lock->dry(p);
      
      pgc->gcsl_start4(p,d->eta,gcval_eta);
      pgc->gcsl_start4Vint(p,p->wet,50);

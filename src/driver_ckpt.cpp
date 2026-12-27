@@ -63,11 +63,13 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"cfd_ckpt.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"sediment.h"
 #include"cfd_amr.h"
 #include"sound_cfd.h"
 #include"6DOF.h"
 #include"coral/reef3d/coral_reef3d.h"
+#include"soil_stress.h"
 
 using namespace std;
 
@@ -92,7 +94,7 @@ string driver::ckpt_unsupported()
         if(p->L10>0) return "NHFLOW Lagrangian particles are not in the checkpoints yet";
         if(p->Z30>0) return "FEM structures are not in the checkpoints yet";
         if(p->A750>0) return "SEASTATE is not in the checkpoints yet";
-        if(p->X330>0) return "membranes are not in the checkpoints yet";
+        if(p->X330>0 || (d!=nullptr && d->wall!=nullptr)) return "membranes are not in the checkpoints yet";
     }
     return "";
 }
@@ -221,6 +223,18 @@ reefrun_ckpt& driver::ckpt()
         // underwater sound (W 60)
         if(psound!=nullptr)
         psound->ckpt_write(ck);
+
+        // soil stress model (S 200)
+        if(psoil!=nullptr)
+        psoil->ckpt_write(ck);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        {
+            vector<double> hs;
+            phuman->ckpt_state(p,pgc,hs);
+            ck.blob("human",hs);
+        }
 
         // the state of the boundary conditions (local to the rank)
         vector<double> io;
@@ -407,6 +421,16 @@ reefrun_ckpt& driver::ckpt()
             }
         }
 
+        // people in the flood (Z 50): applied at their first step
+        if(phuman!=nullptr)
+        {
+            if(!ck.has("human") || !phuman->ckpt_restore(p,pgc,ck.get_blob("human")))
+            {
+                msg = "the checkpoint has no persons that fit this run (Z 50, human.dat)";
+                return false;
+            }
+        }
+
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
@@ -414,6 +438,10 @@ reefrun_ckpt& driver::ckpt()
         // underwater sound (W 60)
         if(psound!=nullptr)
         psound->ckpt_read(p,ck);
+
+        // soil stress model (S 200): a checkpoint without it starts the soil again
+        if(psoil!=nullptr && !psoil->ckpt_read(ck) && p->mpirank==0)
+        cout<<"soil: no soil state in the checkpoint, the soil starts again"<<endl;
 
         return ok;
     };

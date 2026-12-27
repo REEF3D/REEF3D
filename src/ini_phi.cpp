@@ -234,9 +234,7 @@ void initialize::iniphi(lexer* p, fdm* a, ghostcell* pgc)
     // cfd_3d_still_amr_geodat_mpi2 took 7e-5 m/s instead of 7e-7 m/s
 	BASELOOP
 	{
-        const double f = a->phi(i,j,k);
-        const double s = smooth[cell_index(p,i,j,k)] ? f : (f>0.0 ? 1.0 : (f<0.0 ? -1.0 : 0.0));
-		H = heaviside(s,interface_width(p,a->phi,i,j,k));
+		H = heaviside_ini(p,a);
 
 		a->ro(i,j,k)=p->W1*H + p->W3*(1.0-H);
 		a->visc(i,j,k)= p->W2*H + p->W4*(1.0-H);
@@ -271,6 +269,15 @@ void initialize::iniphi(lexer* p, fdm* a, ghostcell* pgc)
 
 
 	pgc->start4(p,a->phi,50);
+}
+
+// the share of water in the cell (i,j,k) for the density and viscosity of the start
+double initialize::heaviside_ini(lexer *p, fdm *a)
+{
+    const double f = a->phi(i,j,k);
+    const double s = smooth[cell_index(p,i,j,k)] ? f : (f>0.0 ? 1.0 : (f<0.0 ? -1.0 : 0.0));
+
+    return heaviside(s,interface_width(p,a->phi,i,j,k));
 }
 
 void initialize::iniphi_io(fdm*a, lexer* p, ghostcell* pgc)

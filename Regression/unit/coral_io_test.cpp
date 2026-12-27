@@ -187,6 +187,20 @@ static void test_unknown_words()
     check(e.find("line 3") != std::string::npos && e.find("more 'panel' meshes than bodies") != std::string::npos, "hydro, a body misspelt: " + e);
     check(msg(by + hy + "frequencies 1 2 2 headings 0 90 bodies a excitation fluid lag 0.5 slow_drift newman save h.db no_buoyancy damping 3 10\n", true).empty(),
           "hydro: the words read after the solution are known");
+    check(msg(by + hy + "frequencies 1 2 2 headings 0 90 bodies a excitation fluid line 2 3 90 displaced_excitation save h.db\n", true).empty()
+          && msg(by + hy + "frequencies 1 2 2 headings 0 90 bodies a ship_axes slow_drift newman\n", true).empty(),
+          "hydro: line, displaced_excitation and ship_axes too");
+    // the lines of a fish farm: those that stand for many others, the words they pass on, and the general ones
+    const std::string pen = "collar c center 0 0 0 R 8 n 24 pipe 0.315 0.0286", net = "\nnet_type t d 0.003 l 0.025 EA 3000", rope = "rope_type r d 0.02 mass 0.3 EA 1e6\n";
+    const std::string weed = "seaweed g a 0 0 -2 b 20 0 -2 type r n 10 fronds 4 1 0.2 0.001 rho 1100 ";
+    e = msg(pen + " handrial 1 0.1 0.01\n", false);
+    check(names(e, "line 1 (collar)", "handrial"), "collar: " + e);
+    e = msg(pen + net + " drga towed\n", false);
+    check(names(e, "line 2 (net_type)", "drga"), "net_type: " + e);
+    e = msg(rope + weed + "Cdd 1.2\n", false);
+    check(names(e, "line 2 (fronds)", "Cdd"), "seaweed: " + e);
+    check(msg(pen + " pipes 2 spacing 0.8 brackets 12 handrail 1 0.1 0.01 no_shelter" + net + " drag towed\n", false).empty() && msg(rope + weed + "Cd 1.2\n", false).empty(),
+          "the same lines with the right words are read");
 }
 
 static void test_same_as_code()

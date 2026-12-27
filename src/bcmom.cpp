@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include "bcmom.h"
 #include "lexer.h"
 #include "bc_noflux.h"
+#include "cfd_ghost_device.h"
 #include "fdm.h"
 #include "ghostcell.h"
 #include "turbulence.h"
@@ -126,7 +127,7 @@ void bcmom::wall_law_u(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;
@@ -154,7 +155,7 @@ void bcmom::wall_law_v(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;
@@ -182,9 +183,55 @@ void bcmom::wall_law_w(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
     if(30.0*z0<ks)
     z0 = ks/30.0;
 
-    uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
+    uplus = uplus_wall(z0,ks);
 
     // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
     const double ur = b(i,j,k) - ub;
     a->H(i,j,k) -= ((fabs(ur)*ur)/(uplus*uplus*deltaZ));
+}
+
+bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
+{
+    // the roughness of a sediment bed and the velocity of a body change from step to step
+    if(p->W5>1.0e-10 || p->S10>0 || p->X10>0 || (c==1 && p->j_dir!=1))
+    return false;
+
+    const long ncell = long(p->imax)*p->jmax*p->kmax;
+
+    if(p->B10!=0)
+    {
+        int **gcb = (c==0) ? p->gcb1 : ((c==1) ? p->gcb2 : p->gcb3);
+        int **gcdf = (c==0) ? p->gcdf1 : ((c==1) ? p->gcdf2 : p->gcdf3);
+        const int nb = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
+        const int nd = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+        // the sides across the component
+        const int n1 = (c==0) ? 1 : ((c==1) ? 2 : 5), n2 = (c==0) ? 4 : ((c==1) ? 3 : 6);
+
+        for(int m=0; m<nb+nd; ++m)
+        {
+            const int *g = (m<nb) ? gcb[m] : gcdf[m-nb];
+            const int cs = g[3], bc = g[4];
+
+            if(cs<=0 || cs==n1 || cs==n2)
+            continue;
+
+            if(m<nb && (!(bc==5 || bc==21 || bc==22 || bc==41 || bc==42 || bc==43) || bc_periodic_face(p,g[0],g[1],g[2],cs)))
+            continue;
+
+            // wall_law_u, wall_law_v, wall_law_w
+            const double dz = (cs==1 || cs==4) ? p->DXN[g[0]+marge] : ((cs==2 || cs==3) ? p->DYN[g[1]+marge] : p->DZN[g[2]+marge]);
+            double z0 = 0.5*dz;
+            const double ks = ks_val(p,a,g[0],g[1],g[2],cs,bc);
+
+            if(30.0*z0<ks)
+            z0 = ks/30.0;
+
+            const double uplus = uplus_wall(z0,ks);
+
+            if(!L.add((long(g[0])-p->imin)*p->jmax*p->kmax + (long(g[1])-p->jmin)*p->kmax + g[2]-p->kmin,uplus*uplus*dz))
+            return false;
+        }
+    }
+
+    return L.finish(ncell);
 }

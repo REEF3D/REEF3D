@@ -1,0 +1,3738 @@
+{
+ "final_count": 600,
+ "fields": {
+  "P": {
+   "n": 109,
+   "sum": 15.024809922211878,
+   "l1": 15.024964683019205,
+   "l2": 1.6505042105597014,
+   "linf": 0.24393342100493187
+  },
+  "Q": {
+   "n": 0,
+   "sum": 0.0,
+   "l1": 0.0,
+   "l2": 0.0,
+   "linf": 0.0
+  },
+  "eta": {
+   "n": 110,
+   "sum": 602.1336423954273,
+   "l1": 602.1336423954273,
+   "l2": 61.09716239234549,
+   "linf": 7.975097475395409
+  },
+  "WL": {
+   "n": 110,
+   "sum": 12.133642665427217,
+   "l1": 12.133642665427217,
+   "l2": 3.7785476667695628,
+   "linf": 1.2437127492382012
+  },
+  "press": {
+   "n": 110,
+   "sum": 0.0,
+   "l1": 0.0,
+   "l2": 0.0,
+   "linf": 0.0
+  },
+  "eddyv": {
+   "n": 110,
+   "sum": 0.0,
+   "l1": 0.0,
+   "l2": 0.0,
+   "linf": 0.0
+  },
+  "kin": {
+   "n": 110,
+   "sum": 0.0,
+   "l1": 0.0,
+   "l2": 0.0,
+   "linf": 0.0
+  },
+  "bed": {
+   "n": 110,
+   "sum": 149.99999973,
+   "l1": 249.9499997354,
+   "l2": 27.88837726412086,
+   "linf": 5.0
+  }
+ },
+ "text": {
+  "REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Budget.dat": {
+   "rows": 199,
+   "last": [
+    1991.663431,
+    11.00416948,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    48.53417104,
+    11.00417104,
+    1.553814782e-06,
+    0.0,
+    0.0,
+    1.553814782e-06,
+    0.0,
+    107.0
+   ],
+   "colsum": [
+    199382.7597972,
+    1206.66714424981,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    8675.13724145,
+    1206.66724110161,
+    9.683042286097999e-05,
+    0.0,
+    0.0,
+    9.683042286097999e-05,
+    1.0999999999799999,
+    21751.0
+   ],
+   "colabs": [
+    199382.7597972,
+    1206.66714424981,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    8675.13724145,
+    1206.66724110161,
+    9.683042286302002e-05,
+    0.0,
+    0.0,
+    9.683042286302002e-05,
+    1.0999999999799999,
+    21751.0
+   ]
+  },
+  "REEF3D_SFLOW_WSF/REEF3D-SFLOW-WSF-HG.dat": {
+   "rows": 603,
+   "last": [
+    1996.31454,
+    0.241971397,
+    0.242963603
+   ],
+   "colsum": [
+    641280.0461826,
+    487.904306298166,
+    69.972370681728
+   ],
+   "colabs": [
+    641280.0461826,
+    487.904306298166,
+    69.972370681728
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000000.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -4.0
+   ],
+   "colsum": [
+    12101.0,
+    160.3825
+   ],
+   "colabs": [
+    12101.0,
+    241.5873
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000002.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9997
+   ],
+   "colsum": [
+    12101.0,
+    160.41463
+   ],
+   "colabs": [
+    12101.0,
+    241.60336999999998
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000003.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9996
+   ],
+   "colsum": [
+    12101.0,
+    160.415787
+   ],
+   "colabs": [
+    12101.0,
+    241.603787
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000004.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9986
+   ],
+   "colsum": [
+    12101.0,
+    160.428376
+   ],
+   "colabs": [
+    12101.0,
+    241.613496
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000007.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9992
+   ],
+   "colsum": [
+    12101.0,
+    160.447208
+   ],
+   "colabs": [
+    12101.0,
+    241.624468
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000009.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.998
+   ],
+   "colsum": [
+    12101.0,
+    160.459482
+   ],
+   "colabs": [
+    12101.0,
+    241.633702
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000011.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9977
+   ],
+   "colsum": [
+    12101.0,
+    160.482333
+   ],
+   "colabs": [
+    12101.0,
+    241.648353
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000012.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9979
+   ],
+   "colsum": [
+    12101.0,
+    160.492275
+   ],
+   "colabs": [
+    12101.0,
+    241.656335
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000014.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9973
+   ],
+   "colsum": [
+    12101.0,
+    160.514652
+   ],
+   "colabs": [
+    12101.0,
+    241.670832
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000015.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9974
+   ],
+   "colsum": [
+    12101.0,
+    160.52598
+   ],
+   "colabs": [
+    12101.0,
+    241.67518
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000016.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.997
+   ],
+   "colsum": [
+    12101.0,
+    160.537263
+   ],
+   "colabs": [
+    12101.0,
+    241.683863
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000019.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9966
+   ],
+   "colsum": [
+    12101.0,
+    160.549399
+   ],
+   "colabs": [
+    12101.0,
+    241.688879
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000021.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9966
+   ],
+   "colsum": [
+    12101.0,
+    160.56999
+   ],
+   "colabs": [
+    12101.0,
+    241.70419
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000023.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9961
+   ],
+   "colsum": [
+    12101.0,
+    160.581319
+   ],
+   "colabs": [
+    12101.0,
+    241.712899
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000025.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.996
+   ],
+   "colsum": [
+    12101.0,
+    160.600847
+   ],
+   "colabs": [
+    12101.0,
+    241.726427
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000027.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9951
+   ],
+   "colsum": [
+    12101.0,
+    160.615661
+   ],
+   "colabs": [
+    12101.0,
+    241.724521
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000029.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9952
+   ],
+   "colsum": [
+    12101.0,
+    160.62646
+   ],
+   "colabs": [
+    12101.0,
+    241.73146
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000031.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9944
+   ],
+   "colsum": [
+    12101.0,
+    160.654419
+   ],
+   "colabs": [
+    12101.0,
+    241.755179
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000032.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9949
+   ],
+   "colsum": [
+    12101.0,
+    160.66595999999998
+   ],
+   "colabs": [
+    12101.0,
+    241.75936
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000034.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9938
+   ],
+   "colsum": [
+    12101.0,
+    160.676718
+   ],
+   "colabs": [
+    12101.0,
+    241.768118
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000037.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.994
+   ],
+   "colsum": [
+    12101.0,
+    160.690891
+   ],
+   "colabs": [
+    12101.0,
+    241.777691
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000038.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9938
+   ],
+   "colsum": [
+    12101.0,
+    160.70283
+   ],
+   "colabs": [
+    12101.0,
+    241.77985
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000040.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9932
+   ],
+   "colsum": [
+    12101.0,
+    160.72367
+   ],
+   "colabs": [
+    12101.0,
+    241.79397
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000042.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9932
+   ],
+   "colsum": [
+    12101.0,
+    160.73655
+   ],
+   "colabs": [
+    12101.0,
+    241.79397
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000044.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.992
+   ],
+   "colsum": [
+    12101.0,
+    160.755866
+   ],
+   "colabs": [
+    12101.0,
+    241.809706
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000047.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9927
+   ],
+   "colsum": [
+    12101.0,
+    160.770025
+   ],
+   "colabs": [
+    12101.0,
+    241.816465
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000048.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9918
+   ],
+   "colsum": [
+    12101.0,
+    160.78105299999999
+   ],
+   "colabs": [
+    12101.0,
+    241.825453
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000051.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9917
+   ],
+   "colsum": [
+    12101.0,
+    160.80005
+   ],
+   "colabs": [
+    12101.0,
+    241.83253
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000053.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9913
+   ],
+   "colsum": [
+    12101.0,
+    160.81435
+   ],
+   "colabs": [
+    12101.0,
+    241.83621
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000056.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9902
+   ],
+   "colsum": [
+    12101.0,
+    160.834359
+   ],
+   "colabs": [
+    12101.0,
+    241.848559
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000057.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9905
+   ],
+   "colsum": [
+    12101.0,
+    160.84472
+   ],
+   "colabs": [
+    12101.0,
+    241.83176
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000059.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9879
+   ],
+   "colsum": [
+    12101.0,
+    160.859116
+   ],
+   "colabs": [
+    12101.0,
+    241.843136
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000062.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9902
+   ],
+   "colsum": [
+    12101.0,
+    160.877275
+   ],
+   "colabs": [
+    12101.0,
+    241.851855
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000064.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9867
+   ],
+   "colsum": [
+    12101.0,
+    160.888607
+   ],
+   "colabs": [
+    12101.0,
+    241.858987
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000067.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9878
+   ],
+   "colsum": [
+    12101.0,
+    160.90283
+   ],
+   "colabs": [
+    12101.0,
+    241.85677
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000070.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9867
+   ],
+   "colsum": [
+    12101.0,
+    160.923403
+   ],
+   "colabs": [
+    12101.0,
+    241.868003
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000071.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9871
+   ],
+   "colsum": [
+    12101.0,
+    160.93301
+   ],
+   "colabs": [
+    12101.0,
+    241.84099
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000074.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9834
+   ],
+   "colsum": [
+    12101.0,
+    160.95376
+   ],
+   "colabs": [
+    12101.0,
+    241.85206
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000077.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9832
+   ],
+   "colsum": [
+    12101.0,
+    160.96799
+   ],
+   "colabs": [
+    12101.0,
+    241.85789
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000079.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9862
+   ],
+   "colsum": [
+    12101.0,
+    160.98578
+   ],
+   "colabs": [
+    12101.0,
+    241.84258
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000081.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9806
+   ],
+   "colsum": [
+    12101.0,
+    160.998466
+   ],
+   "colabs": [
+    12101.0,
+    241.852726
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000084.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9844
+   ],
+   "colsum": [
+    12101.0,
+    161.01107
+   ],
+   "colabs": [
+    12101.0,
+    241.85653
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000086.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9789
+   ],
+   "colsum": [
+    12101.0,
+    161.02423
+   ],
+   "colabs": [
+    12101.0,
+    241.85047
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000088.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9821
+   ],
+   "colsum": [
+    12101.0,
+    161.04115
+   ],
+   "colabs": [
+    12101.0,
+    241.86421
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000091.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9804
+   ],
+   "colsum": [
+    12101.0,
+    161.05787
+   ],
+   "colabs": [
+    12101.0,
+    241.83699000000001
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000094.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9764
+   ],
+   "colsum": [
+    12101.0,
+    161.07628
+   ],
+   "colabs": [
+    12101.0,
+    241.84708
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000096.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9802
+   ],
+   "colsum": [
+    12101.0,
+    161.08535
+   ],
+   "colabs": [
+    12101.0,
+    241.84309
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000099.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9751
+   ],
+   "colsum": [
+    12101.0,
+    161.101469
+   ],
+   "colabs": [
+    12101.0,
+    241.847669
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000102.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9733
+   ],
+   "colsum": [
+    12101.0,
+    161.121373
+   ],
+   "colabs": [
+    12101.0,
+    241.828233
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000105.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9772
+   ],
+   "colsum": [
+    12101.0,
+    161.13378
+   ],
+   "colabs": [
+    12101.0,
+    241.83028
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000107.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9713
+   ],
+   "colsum": [
+    12101.0,
+    161.147
+   ],
+   "colabs": [
+    12101.0,
+    241.8128
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000111.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9717
+   ],
+   "colsum": [
+    12101.0,
+    161.16402
+   ],
+   "colabs": [
+    12101.0,
+    241.80422
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000114.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.97
+   ],
+   "colsum": [
+    12101.0,
+    161.17694
+   ],
+   "colabs": [
+    12101.0,
+    241.80516
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000117.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9696
+   ],
+   "colsum": [
+    12101.0,
+    161.19207
+   ],
+   "colabs": [
+    12101.0,
+    241.80703
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000120.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9691
+   ],
+   "colsum": [
+    12101.0,
+    161.211593
+   ],
+   "colabs": [
+    12101.0,
+    241.778993
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000123.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9656
+   ],
+   "colsum": [
+    12101.0,
+    161.223938
+   ],
+   "colabs": [
+    12101.0,
+    241.787738
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000126.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9667
+   ],
+   "colsum": [
+    12101.0,
+    161.239311
+   ],
+   "colabs": [
+    12101.0,
+    241.792051
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000129.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9659
+   ],
+   "colsum": [
+    12101.0,
+    161.256048
+   ],
+   "colabs": [
+    12101.0,
+    241.778208
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000132.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.964
+   ],
+   "colsum": [
+    12101.0,
+    161.26834
+   ],
+   "colabs": [
+    12101.0,
+    241.7463
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000136.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9616
+   ],
+   "colsum": [
+    12101.0,
+    161.289115
+   ],
+   "colabs": [
+    12101.0,
+    241.750915
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000139.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9598
+   ],
+   "colsum": [
+    12101.0,
+    161.303964
+   ],
+   "colabs": [
+    12101.0,
+    241.724244
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000142.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.96
+   ],
+   "colsum": [
+    12101.0,
+    161.314542
+   ],
+   "colabs": [
+    12101.0,
+    241.722742
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000145.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9569
+   ],
+   "colsum": [
+    12101.0,
+    161.329427
+   ],
+   "colabs": [
+    12101.0,
+    241.703527
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000150.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9587
+   ],
+   "colsum": [
+    12101.0,
+    161.349262
+   ],
+   "colabs": [
+    12101.0,
+    241.701062
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000153.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9566
+   ],
+   "colsum": [
+    12101.0,
+    161.36463
+   ],
+   "colabs": [
+    12101.0,
+    241.65179
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000157.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9496
+   ],
+   "colsum": [
+    12101.0,
+    161.380347
+   ],
+   "colabs": [
+    12101.0,
+    241.660147
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000159.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9574
+   ],
+   "colsum": [
+    12101.0,
+    161.391288
+   ],
+   "colabs": [
+    12101.0,
+    241.65788799999999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000163.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9511
+   ],
+   "colsum": [
+    12101.0,
+    161.40666
+   ],
+   "colabs": [
+    12101.0,
+    241.62488
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000166.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9527
+   ],
+   "colsum": [
+    12101.0,
+    161.423171
+   ],
+   "colabs": [
+    12101.0,
+    241.626371
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000169.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.95
+   ],
+   "colsum": [
+    12101.0,
+    161.437198
+   ],
+   "colabs": [
+    12101.0,
+    241.599498
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000173.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9497
+   ],
+   "colsum": [
+    12101.0,
+    161.45335
+   ],
+   "colabs": [
+    12101.0,
+    241.56615
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000177.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9435
+   ],
+   "colsum": [
+    12101.0,
+    161.469337
+   ],
+   "colabs": [
+    12101.0,
+    241.574137
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000180.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9422
+   ],
+   "colsum": [
+    12101.0,
+    161.48616
+   ],
+   "colabs": [
+    12101.0,
+    241.53536
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000184.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9397
+   ],
+   "colsum": [
+    12101.0,
+    161.501427
+   ],
+   "colabs": [
+    12101.0,
+    241.543627
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000187.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.938
+   ],
+   "colsum": [
+    12101.0,
+    161.51763
+   ],
+   "colabs": [
+    12101.0,
+    241.50707
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000191.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9362
+   ],
+   "colsum": [
+    12101.0,
+    161.5331
+   ],
+   "colabs": [
+    12101.0,
+    241.4999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000193.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9386
+   ],
+   "colsum": [
+    12101.0,
+    161.545215
+   ],
+   "colabs": [
+    12101.0,
+    241.509395
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000197.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9349
+   ],
+   "colsum": [
+    12101.0,
+    161.56188
+   ],
+   "colabs": [
+    12101.0,
+    241.47688
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000200.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9337
+   ],
+   "colsum": [
+    12101.0,
+    161.576897
+   ],
+   "colabs": [
+    12101.0,
+    241.477297
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000203.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9306
+   ],
+   "colsum": [
+    12101.0,
+    161.591621
+   ],
+   "colabs": [
+    12101.0,
+    241.450121
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000206.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9344
+   ],
+   "colsum": [
+    12101.0,
+    161.60599
+   ],
+   "colabs": [
+    12101.0,
+    241.43525
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000210.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9288
+   ],
+   "colsum": [
+    12101.0,
+    161.62249
+   ],
+   "colabs": [
+    12101.0,
+    241.42129
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000213.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9299
+   ],
+   "colsum": [
+    12101.0,
+    161.636104
+   ],
+   "colabs": [
+    12101.0,
+    241.413704
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000216.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9288
+   ],
+   "colsum": [
+    12101.0,
+    161.65389
+   ],
+   "colabs": [
+    12101.0,
+    241.36549
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000220.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9222
+   ],
+   "colsum": [
+    12101.0,
+    161.670007
+   ],
+   "colabs": [
+    12101.0,
+    241.372007
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000222.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9268
+   ],
+   "colsum": [
+    12101.0,
+    161.681644
+   ],
+   "colabs": [
+    12101.0,
+    241.374644
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000226.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9226
+   ],
+   "colsum": [
+    12101.0,
+    161.697078
+   ],
+   "colabs": [
+    12101.0,
+    241.340378
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000229.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9237
+   ],
+   "colsum": [
+    12101.0,
+    161.71158
+   ],
+   "colabs": [
+    12101.0,
+    241.30862
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000233.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9179
+   ],
+   "colsum": [
+    12101.0,
+    161.727312
+   ],
+   "colabs": [
+    12101.0,
+    241.316312
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000236.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9155
+   ],
+   "colsum": [
+    12101.0,
+    161.74513
+   ],
+   "colabs": [
+    12101.0,
+    241.27639
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000240.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9131
+   ],
+   "colsum": [
+    12101.0,
+    161.760513
+   ],
+   "colabs": [
+    12101.0,
+    241.284713
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000243.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9121
+   ],
+   "colsum": [
+    12101.0,
+    161.77738
+   ],
+   "colabs": [
+    12101.0,
+    241.24588
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000247.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9097
+   ],
+   "colsum": [
+    12101.0,
+    161.79019
+   ],
+   "colabs": [
+    12101.0,
+    241.24499
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000250.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9109
+   ],
+   "colsum": [
+    12101.0,
+    161.80525
+   ],
+   "colabs": [
+    12101.0,
+    241.23905
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000253.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9107
+   ],
+   "colsum": [
+    12101.0,
+    161.820396
+   ],
+   "colabs": [
+    12101.0,
+    241.235196
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000257.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.905
+   ],
+   "colsum": [
+    12101.0,
+    161.83551
+   ],
+   "colabs": [
+    12101.0,
+    241.19919
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000260.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9106
+   ],
+   "colsum": [
+    12101.0,
+    161.852098
+   ],
+   "colabs": [
+    12101.0,
+    241.200498
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000263.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.906
+   ],
+   "colsum": [
+    12101.0,
+    161.865896
+   ],
+   "colabs": [
+    12101.0,
+    241.172196
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000267.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9063
+   ],
+   "colsum": [
+    12101.0,
+    161.88232
+   ],
+   "colabs": [
+    12101.0,
+    241.13856
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000271.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.9012
+   ],
+   "colsum": [
+    12101.0,
+    161.897762
+   ],
+   "colabs": [
+    12101.0,
+    241.146762
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000274.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8988
+   ],
+   "colsum": [
+    12101.0,
+    161.91488999999999
+   ],
+   "colabs": [
+    12101.0,
+    241.10737
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000278.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8962
+   ],
+   "colsum": [
+    12101.0,
+    161.930305
+   ],
+   "colabs": [
+    12101.0,
+    241.115505
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000281.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8954
+   ],
+   "colsum": [
+    12101.0,
+    161.94649
+   ],
+   "colabs": [
+    12101.0,
+    241.07841
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000284.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8965
+   ],
+   "colsum": [
+    12101.0,
+    161.956371
+   ],
+   "colabs": [
+    12101.0,
+    241.081191
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000288.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8933
+   ],
+   "colsum": [
+    12101.0,
+    161.97584
+   ],
+   "colabs": [
+    12101.0,
+    241.08064
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000291.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8929
+   ],
+   "colsum": [
+    12101.0,
+    161.99064
+   ],
+   "colabs": [
+    12101.0,
+    241.0309
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000295.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8876
+   ],
+   "colsum": [
+    12101.0,
+    162.006313
+   ],
+   "colabs": [
+    12101.0,
+    241.038913
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000298.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8871
+   ],
+   "colsum": [
+    12101.0,
+    162.02278
+   ],
+   "colabs": [
+    12101.0,
+    241.0005
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000302.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8857
+   ],
+   "colsum": [
+    12101.0,
+    162.036
+   ],
+   "colabs": [
+    12101.0,
+    240.9992
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000305.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8855
+   ],
+   "colsum": [
+    12101.0,
+    162.05073
+   ],
+   "colabs": [
+    12101.0,
+    240.99253
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000308.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8861
+   ],
+   "colsum": [
+    12101.0,
+    162.065789
+   ],
+   "colabs": [
+    12101.0,
+    240.989589
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000311.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8828
+   ],
+   "colsum": [
+    12101.0,
+    162.079142
+   ],
+   "colabs": [
+    12101.0,
+    240.956242
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000315.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8857
+   ],
+   "colsum": [
+    12101.0,
+    162.097366
+   ],
+   "colabs": [
+    12101.0,
+    240.954766
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000318.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8817
+   ],
+   "colsum": [
+    12101.0,
+    162.111637
+   ],
+   "colabs": [
+    12101.0,
+    240.928137
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000322.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8806
+   ],
+   "colsum": [
+    12101.0,
+    162.12728
+   ],
+   "colabs": [
+    12101.0,
+    240.91796
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000325.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8804
+   ],
+   "colsum": [
+    12101.0,
+    162.142284
+   ],
+   "colabs": [
+    12101.0,
+    240.913684
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000328.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8769
+   ],
+   "colsum": [
+    12101.0,
+    162.155483
+   ],
+   "colabs": [
+    12101.0,
+    240.878983
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000331.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8782
+   ],
+   "colsum": [
+    12101.0,
+    162.17005
+   ],
+   "colabs": [
+    12101.0,
+    240.87493
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000335.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8744
+   ],
+   "colsum": [
+    12101.0,
+    162.188121
+   ],
+   "colabs": [
+    12101.0,
+    240.848821
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000339.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8748
+   ],
+   "colsum": [
+    12101.0,
+    162.20277
+   ],
+   "colabs": [
+    12101.0,
+    240.83175
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000342.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8722
+   ],
+   "colsum": [
+    12101.0,
+    162.21767
+   ],
+   "colabs": [
+    12101.0,
+    240.82753
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000345.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8708
+   ],
+   "colsum": [
+    12101.0,
+    162.23111
+   ],
+   "colabs": [
+    12101.0,
+    240.79311
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000349.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8702
+   ],
+   "colsum": [
+    12101.0,
+    162.25102
+   ],
+   "colabs": [
+    12101.0,
+    240.79391999999999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000351.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8636
+   ],
+   "colsum": [
+    12101.0,
+    162.26192
+   ],
+   "colabs": [
+    12101.0,
+    240.76144
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000356.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8638
+   ],
+   "colsum": [
+    12101.0,
+    162.278846
+   ],
+   "colabs": [
+    12101.0,
+    240.764046
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000359.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8619
+   ],
+   "colsum": [
+    12101.0,
+    162.294939
+   ],
+   "colabs": [
+    12101.0,
+    240.753639
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000362.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8628
+   ],
+   "colsum": [
+    12101.0,
+    162.31007
+   ],
+   "colabs": [
+    12101.0,
+    240.71931
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000365.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8576
+   ],
+   "colsum": [
+    12101.0,
+    162.32271
+   ],
+   "colabs": [
+    12101.0,
+    240.71975
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000368.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8591
+   ],
+   "colsum": [
+    12101.0,
+    162.33905
+   ],
+   "colabs": [
+    12101.0,
+    240.69925
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000371.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8586
+   ],
+   "colsum": [
+    12101.0,
+    162.354321
+   ],
+   "colabs": [
+    12101.0,
+    240.699921
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000374.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.852
+   ],
+   "colsum": [
+    12101.0,
+    162.36936
+   ],
+   "colabs": [
+    12101.0,
+    240.67326
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000377.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8573
+   ],
+   "colsum": [
+    12101.0,
+    162.38363
+   ],
+   "colabs": [
+    12101.0,
+    240.65667
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000381.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8545
+   ],
+   "colsum": [
+    12101.0,
+    162.4029
+   ],
+   "colabs": [
+    12101.0,
+    240.61581999999999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000385.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8455
+   ],
+   "colsum": [
+    12101.0,
+    162.41427
+   ],
+   "colabs": [
+    12101.0,
+    240.61487
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000388.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8498
+   ],
+   "colsum": [
+    12101.0,
+    162.432512
+   ],
+   "colabs": [
+    12101.0,
+    240.620712
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000391.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8488
+   ],
+   "colsum": [
+    12101.0,
+    162.44777
+   ],
+   "colabs": [
+    12101.0,
+    240.57153
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000395.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8409
+   ],
+   "colsum": [
+    12101.0,
+    162.463848
+   ],
+   "colabs": [
+    12101.0,
+    240.577848
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000397.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8481
+   ],
+   "colsum": [
+    12101.0,
+    162.475488
+   ],
+   "colabs": [
+    12101.0,
+    240.580888
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000401.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8431
+   ],
+   "colsum": [
+    12101.0,
+    162.491187
+   ],
+   "colabs": [
+    12101.0,
+    240.546227
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000405.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.842
+   ],
+   "colsum": [
+    12101.0,
+    162.50731
+   ],
+   "colabs": [
+    12101.0,
+    240.51631
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000408.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8386
+   ],
+   "colsum": [
+    12101.0,
+    162.52149
+   ],
+   "colabs": [
+    12101.0,
+    240.52269
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000411.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.836
+   ],
+   "colsum": [
+    12101.0,
+    162.53854
+   ],
+   "colabs": [
+    12101.0,
+    240.48336
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000415.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8336
+   ],
+   "colsum": [
+    12101.0,
+    162.553912
+   ],
+   "colabs": [
+    12101.0,
+    240.491712
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000418.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8328
+   ],
+   "colsum": [
+    12101.0,
+    162.57061
+   ],
+   "colabs": [
+    12101.0,
+    240.45331
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000422.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8309
+   ],
+   "colsum": [
+    12101.0,
+    162.58234
+   ],
+   "colabs": [
+    12101.0,
+    240.45414
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000426.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8294
+   ],
+   "colsum": [
+    12101.0,
+    162.601855
+   ],
+   "colabs": [
+    12101.0,
+    240.432155
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000429.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8326
+   ],
+   "colsum": [
+    12101.0,
+    162.61645
+   ],
+   "colabs": [
+    12101.0,
+    240.42881
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000432.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8261
+   ],
+   "colsum": [
+    12101.0,
+    162.62882
+   ],
+   "colabs": [
+    12101.0,
+    240.39602
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000436.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8297
+   ],
+   "colsum": [
+    12101.0,
+    162.64871
+   ],
+   "colabs": [
+    12101.0,
+    240.39621
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000438.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8242
+   ],
+   "colsum": [
+    12101.0,
+    162.6591
+   ],
+   "colabs": [
+    12101.0,
+    240.3654
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000443.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8244
+   ],
+   "colsum": [
+    12101.0,
+    162.677105
+   ],
+   "colabs": [
+    12101.0,
+    240.368705
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000446.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8216
+   ],
+   "colsum": [
+    12101.0,
+    162.692731
+   ],
+   "colabs": [
+    12101.0,
+    240.352631
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000449.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8239
+   ],
+   "colsum": [
+    12101.0,
+    162.70748
+   ],
+   "colabs": [
+    12101.0,
+    240.32822
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000452.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8189
+   ],
+   "colsum": [
+    12101.0,
+    162.722021
+   ],
+   "colabs": [
+    12101.0,
+    240.324021
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000455.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8192
+   ],
+   "colsum": [
+    12101.0,
+    162.73611
+   ],
+   "colabs": [
+    12101.0,
+    240.30111
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000459.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8173
+   ],
+   "colsum": [
+    12101.0,
+    162.75297
+   ],
+   "colabs": [
+    12101.0,
+    240.29209
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000462.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8143
+   ],
+   "colsum": [
+    12101.0,
+    162.76659
+   ],
+   "colabs": [
+    12101.0,
+    240.25899
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000466.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8155
+   ],
+   "colsum": [
+    12101.0,
+    162.78636
+   ],
+   "colabs": [
+    12101.0,
+    240.2582
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000469.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.81
+   ],
+   "colsum": [
+    12101.0,
+    162.79869
+   ],
+   "colabs": [
+    12101.0,
+    240.23229
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000472.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8091
+   ],
+   "colsum": [
+    12101.0,
+    162.812799
+   ],
+   "colabs": [
+    12101.0,
+    240.236599
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000475.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.808
+   ],
+   "colsum": [
+    12101.0,
+    162.82671
+   ],
+   "colabs": [
+    12101.0,
+    240.20783
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000479.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8084
+   ],
+   "colsum": [
+    12101.0,
+    162.847656
+   ],
+   "colabs": [
+    12101.0,
+    240.208056
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000482.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.805
+   ],
+   "colsum": [
+    12101.0,
+    162.860837
+   ],
+   "colabs": [
+    12101.0,
+    240.173537
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000485.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8071
+   ],
+   "colsum": [
+    12101.0,
+    162.87528
+   ],
+   "colabs": [
+    12101.0,
+    240.16978
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000489.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8038
+   ],
+   "colsum": [
+    12101.0,
+    162.893553
+   ],
+   "colabs": [
+    12101.0,
+    240.143053
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000492.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8029
+   ],
+   "colsum": [
+    12101.0,
+    162.90655
+   ],
+   "colabs": [
+    12101.0,
+    240.13903
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000495.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.8005
+   ],
+   "colsum": [
+    12101.0,
+    162.919332
+   ],
+   "colabs": [
+    12101.0,
+    240.132932
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000498.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7983
+   ],
+   "colsum": [
+    12101.0,
+    162.934608
+   ],
+   "colabs": [
+    12101.0,
+    240.110108
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000501.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7995
+   ],
+   "colsum": [
+    12101.0,
+    162.94912
+   ],
+   "colabs": [
+    12101.0,
+    240.08762
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000505.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7964
+   ],
+   "colsum": [
+    12101.0,
+    162.96558
+   ],
+   "colabs": [
+    12101.0,
+    240.0787
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000508.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7934
+   ],
+   "colsum": [
+    12101.0,
+    162.98046
+   ],
+   "colabs": [
+    12101.0,
+    240.05046
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000512.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7948
+   ],
+   "colsum": [
+    12101.0,
+    163.00069
+   ],
+   "colabs": [
+    12101.0,
+    240.04113
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000515.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7897
+   ],
+   "colsum": [
+    12101.0,
+    163.01447
+   ],
+   "colabs": [
+    12101.0,
+    240.03067
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000518.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7897
+   ],
+   "colsum": [
+    12101.0,
+    163.029248
+   ],
+   "colabs": [
+    12101.0,
+    240.026448
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000521.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7876
+   ],
+   "colsum": [
+    12101.0,
+    163.04254
+   ],
+   "colabs": [
+    12101.0,
+    239.99184
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000524.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7887
+   ],
+   "colsum": [
+    12101.0,
+    163.05707
+   ],
+   "colabs": [
+    12101.0,
+    239.98799
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000528.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7853
+   ],
+   "colsum": [
+    12101.0,
+    163.07533899999999
+   ],
+   "colabs": [
+    12101.0,
+    239.961239
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000531.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7851
+   ],
+   "colsum": [
+    12101.0,
+    163.08853
+   ],
+   "colabs": [
+    12101.0,
+    239.95701
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000535.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7832
+   ],
+   "colsum": [
+    12101.0,
+    163.10741
+   ],
+   "colabs": [
+    12101.0,
+    239.92049
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000538.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7805
+   ],
+   "colsum": [
+    12101.0,
+    163.11895
+   ],
+   "colabs": [
+    12101.0,
+    239.92179
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000541.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7825
+   ],
+   "colsum": [
+    12101.0,
+    163.133316
+   ],
+   "colabs": [
+    12101.0,
+    239.907516
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000545.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7794
+   ],
+   "colsum": [
+    12101.0,
+    163.133442
+   ],
+   "colabs": [
+    12101.0,
+    239.886242
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000548.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7739
+   ],
+   "colsum": [
+    12101.0,
+    163.133127
+   ],
+   "colabs": [
+    12101.0,
+    239.845927
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000552.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7772
+   ],
+   "colsum": [
+    12101.0,
+    163.13357
+   ],
+   "colabs": [
+    12101.0,
+    239.82629
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000555.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7758
+   ],
+   "colsum": [
+    12101.0,
+    163.133639
+   ],
+   "colabs": [
+    12101.0,
+    239.807439
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000558.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.773
+   ],
+   "colsum": [
+    12101.0,
+    163.13358
+   ],
+   "colabs": [
+    12101.0,
+    239.78396
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000561.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7716
+   ],
+   "colsum": [
+    12101.0,
+    163.1339
+   ],
+   "colabs": [
+    12101.0,
+    239.7479
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000565.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7703
+   ],
+   "colsum": [
+    12101.0,
+    163.133943
+   ],
+   "colabs": [
+    12101.0,
+    239.737943
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000568.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7671
+   ],
+   "colsum": [
+    12101.0,
+    163.133451
+   ],
+   "colabs": [
+    12101.0,
+    239.710451
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000572.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7679
+   ],
+   "colsum": [
+    12101.0,
+    163.133334
+   ],
+   "colabs": [
+    12101.0,
+    239.691934
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000576.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7648
+   ],
+   "colsum": [
+    12101.0,
+    163.133672
+   ],
+   "colabs": [
+    12101.0,
+    239.658072
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000579.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7663
+   ],
+   "colsum": [
+    12101.0,
+    163.13325
+   ],
+   "colabs": [
+    12101.0,
+    239.64349
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000581.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7659
+   ],
+   "colsum": [
+    12101.0,
+    163.13331
+   ],
+   "colabs": [
+    12101.0,
+    239.60495
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000583.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.762
+   ],
+   "colsum": [
+    12101.0,
+    163.13383
+   ],
+   "colabs": [
+    12101.0,
+    239.60523
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000586.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.765
+   ],
+   "colsum": [
+    12101.0,
+    163.13343
+   ],
+   "colabs": [
+    12101.0,
+    239.59043
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000589.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.763
+   ],
+   "colsum": [
+    12101.0,
+    163.133621
+   ],
+   "colabs": [
+    12101.0,
+    239.581221
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000591.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7599
+   ],
+   "colsum": [
+    12101.0,
+    163.13355
+   ],
+   "colabs": [
+    12101.0,
+    239.54195
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000594.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.761
+   ],
+   "colsum": [
+    12101.0,
+    163.13363999999999
+   ],
+   "colabs": [
+    12101.0,
+    239.52874
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000596.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7573
+   ],
+   "colsum": [
+    12101.0,
+    163.133419
+   ],
+   "colabs": [
+    12101.0,
+    239.52841899999999
+   ]
+  },
+  "REEF3D_SFLOW_WSFLINE/REEF3D-SFLOW-wsfline-00000599.dat": {
+   "rows": 111,
+   "last": [
+    219.0,
+    -3.7596
+   ],
+   "colsum": [
+    12101.0,
+    163.13355
+   ],
+   "colabs": [
+    12101.0,
+    239.48427
+   ]
+  }
+ },
+ "final_simtime": 1996.3145356173713,
+ "dt": [
+  10.0,
+  1.9711902327325592,
+  10.0,
+  4.305248855253682,
+  2.548288352555097,
+  2.3738065464528835,
+  1.9286086882944993,
+  6.98055265214503,
+  9.587676943784064,
+  6.728161034590687,
+  5.180843344495325,
+  6.746714249623555,
+  8.098906764420024,
+  7.928484162382638,
+  7.4464725354068575,
+  4.7968102402719595,
+  2.209532251507448,
+  2.012647429365231,
+  4.713139431573673,
+  7.432685097607749,
+  4.200402773216461,
+  3.3971751373304264,
+  3.2831354233835914,
+  7.720556848634129,
+  7.185263998035667,
+  5.106407790956925,
+  4.917446182403304,
+  2.027004867477797,
+  6.893887856935715,
+  8.888829490547513,
+  7.666129722118928,
+  3.066592679234701,
+  3.9563516530963905,
+  2.1944879705048477,
+  4.105709922238167,
+  4.33339316385449,
+  8.2727147443856,
+  8.327865548167932,
+  4.8577915602739195,
+  1.793838493055916,
+  7.303019010108292,
+  5.803017038812238,
+  5.438776505780318,
+  1.3554108123209605,
+  2.0459526928697875,
+  7.412875848884125,
+  7.449919480346112,
+  2.506155174058045,
+  1.80836184792558,
+  6.648512009183658,
+  6.386510141612832,
+  4.141166861926728,
+  3.9468619491503456,
+  1.9202226196281846,
+  6.555196118663049,
+  6.717669209056896,
+  4.087926821202801,
+  6.44553207150019,
+  2.5863547267045672,
+  1.5367102783352873,
+  6.265159814478343,
+  1.3099886531731122,
+  6.032347124008522,
+  1.768118866768961,
+  5.246329518264353,
+  3.3003882643321694,
+  5.572767774121332,
+  1.7879385088734203,
+  5.792544967926216,
+  5.936927431282733,
+  1.9158177274419996,
+  5.6728685095171,
+  5.765641944512924,
+  4.248467247640265,
+  1.8214272286152577,
+  3.922936712672473,
+  5.572224006436881,
+  5.520632806509634,
+  3.0225623565829673,
+  5.349626015863621,
+  1.4307097412943965,
+  2.020121632979331,
+  5.327252318941896,
+  5.333236450510629,
+  3.3483365285392233,
+  5.215654656295411,
+  5.2097254519041885,
+  1.580325629553176,
+  5.1021452194976336,
+  5.111007727302954,
+  1.6844570195659165,
+  4.860468884875597,
+  5.009983073339821,
+  0.9159617905198241,
+  4.934428867422154,
+  1.0594007666498437,
+  4.893950052145554,
+  4.905632582199115,
+  4.728210323518768,
+  3.391441965452382,
+  4.742033558369462,
+  1.2215991394500414,
+  2.1423215493444063,
+  4.7258894843051955,
+  4.725414619718183,
+  4.018857709658819,
+  2.336636360823438,
+  4.539226781674047,
+  1.134175315483277,
+  2.981760761851698,
+  2.0074731964296206,
+  4.433929100484321,
+  2.0235691182453874,
+  3.619369022336055,
+  4.521815517282423,
+  1.9013874638502606,
+  4.423294004043493,
+  4.447028809966469,
+  3.813568060117024,
+  4.395332505864858,
+  1.671217125938275,
+  1.9948180579469172,
+  4.355227963704744,
+  1.2616071045615906,
+  4.322528748734565,
+  2.655387346239465,
+  4.272471269762765,
+  4.128737769137988,
+  1.7613608886816845,
+  2.2052363987724513,
+  4.207129532226581,
+  3.437895333142433,
+  4.171662830287877,
+  1.8327811695134564,
+  4.165749953751277,
+  4.169377620539499,
+  1.5075206453856371,
+  4.008259701391159,
+  1.0418676427181077,
+  1.6451105283236565,
+  4.10351848477189,
+  4.1080915839734065,
+  1.7525604444292642,
+  3.9581040558561464,
+  1.0946724086575028,
+  1.8897857704139522,
+  1.7330255557766214,
+  4.0594277350558166,
+  4.060720136743079,
+  1.9718521195787901,
+  3.9755826851469425,
+  4.012141565353421,
+  0.9672170342764185,
+  3.8600949847094883,
+  1.5030925295880218,
+  4.031393299230287,
+  4.040288137325718,
+  3.1267802227827306,
+  3.9933734520710438,
+  0.9395991374797836,
+  3.8598863973463997,
+  1.3198007037012398,
+  4.021263701249215,
+  4.029849961767073,
+  2.733495601190553,
+  3.960059251086577,
+  1.4177861241697236,
+  3.878051497457014,
+  1.026079717732998,
+  1.5525062627505717,
+  4.014968225760366,
+  4.019980789264162,
+  0.9639432877413879,
+  3.8286202780194687,
+  1.4622170805567651,
+  4.006462148153866,
+  4.0156953224724425,
+  3.162514847951107,
+  3.971172954553631,
+  0.9871513545711583,
+  3.840251868535059,
+  1.2563970109103193,
+  3.9997308643301963,
+  4.008254488934418,
+  2.610124927896703,
+  3.9409184437698856,
+  1.5994892349836278,
+  3.867947834009239,
+  1.1587395053758789,
+  3.3700291985263093,
+  3.8965675385017096,
+  3.964972866887725,
+  1.8193527282480315,
+  2.2436214069404814,
+  3.9828205081615287,
+  2.8928965214520646,
+  3.9326634385725923,
+  1.993774688837717,
+  3.9949743494389907,
+  3.9954111224448288,
+  1.8037835294958184,
+  3.8747643379633945,
+  1.3803712286442564,
+  3.9920479462762164,
+  3.9981848441099355,
+  1.2223703072411753,
+  3.89118352565269,
+  1.787835230762744,
+  3.879493466730261,
+  3.9724009113609,
+  2.655189993421459,
+  2.3190098521545246,
+  3.800240200581673,
+  3.8302074563791293,
+  3.9705930155251483,
+  1.3588643813040375,
+  3.809815152507949,
+  1.4517966388118508,
+  3.9882680262597643,
+  4.008899769425457,
+  3.532416876497906,
+  3.958288938730322,
+  1.3831603657999056,
+  3.847788316402507,
+  1.0082630707317408,
+  1.4716619213602204,
+  3.9917556072317097,
+  3.996907351964925,
+  1.121091817200951,
+  3.800436026428083,
+  1.5498390995335007,
+  3.9886739363961405,
+  3.9982103035667764,
+  3.52225294979409,
+  3.9672686416610654,
+  0.8975592324562142,
+  3.8161422239493517,
+  1.392362960012013,
+  3.9886460722548,
+  3.9974451366376846,
+  3.0027702021530147,
+  3.938157928317454,
+  1.1712831269653063,
+  3.8374840917515343,
+  1.111477808386605,
+  2.3974156573964085,
+  1.9902053497101522,
+  3.994076797156451,
+  3.85319781893695,
+  3.9649389809749165,
+  1.882112603181043,
+  3.9119599683819803,
+  3.974745860927237,
+  0.8622620731796377,
+  3.8185261176727514,
+  1.3424430412331096,
+  3.9885294198667944,
+  3.9972492855561326,
+  2.84749622497281,
+  3.9295417742761405,
+  1.3131544073006973,
+  3.8451224115678175,
+  1.028860717411643,
+  1.604575205010555,
+  3.991696931271139,
+  3.9967321065573245,
+  0.9889231535035734,
+  3.8052967183736084,
+  1.467033881196154,
+  3.988467756234316,
+  3.997814058668421,
+  3.2476341464066327,
+  3.965440727069565,
+  0.9551703396761091,
+  3.8244199034649373,
+  1.2707586844926182,
+  3.988516079855116,
+  3.997115107589062,
+  2.6785525841614084,
+  3.9318733775008448,
+  1.5320464312585602,
+  3.8564621481324877,
+  1.1287749113172654,
+  2.419633989252828,
+  2.391144962190571,
+  3.99416622387015,
+  3.9810327298911785,
+  1.790621657319567,
+  3.9107156751622147,
+  3.965157764204668,
+  0.8970707002792034,
+  3.814080428604374,
+  1.3901723617293171,
+  3.988475508125684,
+  3.9973967748943102,
+  3.0009122295379598,
+  3.9381496527986664,
+  1.1745971146809033,
+  3.8376354311979712,
+  1.1093061168868878,
+  2.361314377502924,
+  2.103237864768443,
+  3.9941497839632887,
+  3.6933221141133625,
+  3.9589469514374827,
+  1.9212575246267356,
+  3.9348426744308123,
+  3.9773702023160116,
+  0.9400560630537507,
+  3.824206798459072,
+  1.267782662930137,
+  3.988476768222354,
+  3.9971302720848465,
+  2.661490429025442,
+  3.9303454598201624,
+  1.5395259615604606,
+  3.856794808365054,
+  1.1320320861921855,
+  2.481896509030039,
+  2.786122830275089,
+  3.9904513017641263,
+  3.974522802212592,
+  1.8251239824057142,
+  3.8967063834151165,
+  3.9722472011591994,
+  0.9025633228574041,
+  3.8141194678160426,
+  1.3936656556186755,
+  3.988490002716876,
+  3.997420341122136,
+  3.0159619501727213,
+  3.939187989953724,
+  1.161384519169951,
+  3.8368919821068697,
+  1.1177167065010045,
+  2.510792051810267,
+  1.9435380435017282,
+  3.99404606596792,
+  3.9772803114175463,
+  3.9714043848553575,
+  1.8112556619193225,
+  3.902099749190895,
+  3.9734086505227606,
+  0.8909749313693753,
+  3.815041898227938,
+  1.3810272586363843,
+  3.9884933149647988,
+  3.9973666768960423,
+  2.9769705983489536,
+  3.936319709668254,
+  1.1943778812362476,
+  3.8387320439719774,
+  1.0968921946244279,
+  2.180815613912272,
+  2.721730279393633,
+  3.994828222508674,
+  2.865868873944296,
+  3.9186420183856363,
+  1.7741734040564934,
+  3.9918736340875594,
+  3.9946178646682395,
+  2.5029127044542174,
+  3.9099854388588584,
+  1.8994261078428236,
+  3.9918958086876906,
+  3.9949162158254747,
+  2.781530851212881,
+  3.9252725210905894,
+  2.030064200027766,
+  3.992191895455189,
+  3.9933200401702105,
+  1.9043156613045786,
+  3.8775338278316145,
+  1.4411757909788692,
+  3.9904857593249634,
+  3.996210191023679,
+  0.9809305481875401,
+  3.8768191904815534,
+  3.815777285514524,
+  3.9720276534469487,
+  1.7778354912715197,
+  3.4440411213548963,
+  1.0004103093299492,
+  1.233864667042451,
+  3.8620820649639045,
+  4.008530087821582,
+  3.8548539413243468,
+  2.239141656243716,
+  3.9114369615863582,
+  3.982071138940252,
+  1.404728517820567,
+  3.7652018076883187,
+  1.3777267446855483,
+  3.985585734809212,
+  4.008411603409128,
+  3.59999448139268,
+  3.9619991714437806,
+  1.373994490320231,
+  3.8469036427544325,
+  1.018911273160331,
+  1.517936686926057,
+  3.991587361437851,
+  3.9966354303516916,
+  1.0358426043945121,
+  3.8033014465906314,
+  1.507045747918496,
+  3.9885153286114257,
+  3.9979274164274714,
+  3.3500769068548935,
+  3.967904507814274,
+  0.8791623853064221,
+  3.819213273103237,
+  1.3414400433318572,
+  3.9885634141921926,
+  3.9972249098378088,
+  2.854865978882893,
+  3.931278515350334,
+  1.3156924210316776,
+  3.845286296580647,
+  1.0272441344037808,
+  1.5958237191700775,
+  3.9916767990494724,
+  3.996724916000421,
+  1.004182063404978,
+  3.8046052316670984,
+  1.4807924309622067,
+  3.988479509369703,
+  3.997852239891224,
+  3.2822393982300926,
+  3.9680863342114745,
+  0.9257276944333,
+  3.8224473938466104,
+  1.2969148401848198,
+  3.9885321436849184,
+  3.9971566290759077,
+  2.751101767386617,
+  3.9319884174818744,
+  1.4458847068609841,
+  3.8521021178470667,
+  1.076694297089003,
+  1.8274847027859458,
+  3.5273680868577646,
+  3.9957165775157657,
+  2.3834750592521012,
+  3.894864104521053,
+  1.526475662373685,
+  3.991141981537578,
+  3.995695913397103,
+  3.2197082420159484,
+  2.469240386267385,
+  3.8777525342873473,
+  1.332605079133951,
+  3.9904074918058616,
+  3.9955480821880465,
+  1.275956438480505,
+  3.90019472974879,
+  3.9584485801272535,
+  1.769189278432173,
+  3.9118402322489514,
+  3.976780276148312,
+  1.015089272647581,
+  3.827944481454195,
+  1.2099156053314,
+  3.9884249807361325,
+  3.997045835740633,
+  2.465569416527379,
+  3.92888735909936,
+  1.7692504779471738,
+  3.8681189757926653,
+  1.2696840233219016,
+  3.9898435948923354,
+  3.996329706737128,
+  1.330271593231874,
+  3.9000885236837752,
+  3.823514901240961,
+  3.9705197328019812,
+  1.893116948585157,
+  3.8933969747503885,
+  3.9730840295850363,
+  0.920519083001335,
+  3.812964837343408,
+  1.40945332231399,
+  3.9884915927405133,
+  3.9974771517480883,
+  3.0682913937390186,
+  3.9434934008270144,
+  1.1159871622589774,
+  3.834299395916619,
+  1.1476385794604886,
+  3.398654710113688,
+  3.995364791050899,
+  3.9757091998645615,
+  1.7989744253707987,
+  2.546645247420178,
+  3.950341970251335,
+  2.2082450377747396,
+  3.8898594916157023,
+  1.56492550145921,
+  3.9910102015570734,
+  3.995712219892265,
+  1.5085492452131204,
+  3.619083880440006,
+  3.925239457738271,
+  1.6449188462011755,
+  3.9914270400878324,
+  3.9891232952900797,
+  1.7440931897336187,
+  3.8688632753842,
+  1.3536286129408182,
+  3.9900472903255677,
+  3.9964333739788556,
+  1.3437080416088658,
+  3.8952286761955874,
+  3.8185090143512133,
+  3.9701898208583613,
+  1.8966784872918294,
+  3.8930473506893417,
+  3.973058538740828,
+  0.9218405706833503,
+  3.812890116448154,
+  1.4106981776101322,
+  3.9884921640339517,
+  3.997481831747266,
+  3.0720871634944364,
+  3.943834926818871,
+  1.1127398055048776,
+  3.834111005162238,
+  1.149862149237063,
+  3.506638061979679,
+  3.995581605863851,
+  3.9713642773245312,
+  1.8068130277656742,
+  2.5454645717937954,
+  3.954297176481041,
+  2.1982851491877935,
+  3.88959063356654,
+  1.5618509262722997,
+  3.990999316928949,
+  3.995730239361339,
+  1.4396058533987317,
+  3.6888650806927643,
+  3.9103447114250884,
+  1.6948439822434964,
+  3.9887973943268893,
+  4.006869134671467,
+  1.5610800438707482,
+  3.9242030357621065,
+  1.1077702903876707,
+  2.1626499493865694,
+  1.8100844919776424,
+  4.095817162332838,
+  4.093075018254439,
+  2.8076582775806185,
+  1.7852978331075209,
+  3.951862916899291,
+  4.085023007733026,
+  2.0316088297216583,
+  3.494077736641555,
+  4.016746913234235,
+  1.9598778537369055,
+  4.120412104837592,
+  0.9982466062368233,
+  1.32942130773708,
+  4.271936158484106,
+  4.270234636549465,
+  2.3717048813380535,
+  4.220228508821508,
+  1.1351817620126923,
+  2.4727229395418684,
+  3.8349523987617795,
+  4.298050349079071,
+  1.1637111594559788,
+  3.068860489009683,
+  1.2563183709387016,
+  4.26259644520494,
+  2.4552025299688913,
+  2.8357334916821233,
+  4.463908749836331,
+  4.476457384327241,
+  4.367246759031258,
+  4.120132462151148,
+  4.535928739079418,
+  1.4285537647053081,
+  4.5311073089879095,
+  4.5860953750373925,
+  3.7686219765110383,
+  1.806192279450825,
+  4.635637131101877,
+  4.651881076362021,
+  4.128567856512493,
+  4.709940202377936,
+  1.3429985927888304,
+  4.738924320321632,
+  4.766103577883734,
+  4.068134764845585,
+  1.6630028329699764,
+  4.810603571771136,
+  4.839045989758045,
+  4.6511041453801685,
+  4.903591391363016
+ ],
+ "blessed_from": "/home/claude/w/bin/W2",
+ "date": "2026-12-26",
+ "note": ""
+}

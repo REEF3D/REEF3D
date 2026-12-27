@@ -271,6 +271,9 @@ protected:
     virtual double serve_aux(int, int, int) {return 0.0;}
     // moving bodies of the refinement zone
     virtual void zone_bodies(vector<sixdof_obj*>&) {}
+    // the water level up to which a body counts as wetted for its refinement zone, for the body in the plan box
+    // x0..x1, y0..y1 (the same on all ranks): the still water level, a module with waves takes the crest there
+    virtual double zone_level(double x0, double x1, double y0, double y1);
     // level-0 cell (ii,jj) of this rank that no patch may cover at this regrid (par.dryband > 0)
     virtual bool cell_unfit(int, int) {return false;}
     // multi-block: as cell_unfit for a cell of a level-0 block (its patch, lexer index)

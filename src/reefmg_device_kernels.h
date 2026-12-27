@@ -506,6 +506,19 @@ inline rmg_c7 rmg_mf_row(const device float *mc, const device float *ml, int qc,
     c.e = mc[3*sk+qc];
     c.t = (k<nz-1) ? -(t1 + t3) : 0.0f;
     c.b = -(t2 - t3);
+    //  the Robin top row (FNPF A 310 5, fnk_rob): the surface node eliminated into the row, planes 16 and 17. The
+    //  couplings to k-2 and k-3, planes 18 and 19, are in the double-float product only; the rows of the V-cycle
+    //  take them at k-1 (the sum of the row is kept; without them the V-cycle is a third as good a
+    //  preconditioner of the product). 0 without
+    if(k==nz-1)
+    {
+        const float rp = mc[16*sk+qc], rb = mc[17*sk+qc];
+        if(rp!=0.0f || rb!=0.0f)
+        {
+            c.p += rp;
+            c.b += rb + mc[18*sk+qc] + mc[19*sk+qc];
+        }
+    }
     return c;
 }
 
@@ -1833,6 +1846,32 @@ inline rmg_df rmg_df_cellrow(const rmg_dfp P, int a, int k, int q, int qc,
     S = rmg_df_term(S,s2A,rmg_df_diff(x0,xp));
     S = rmg_df_term(S,s2B,rmg_df_diff(x0,xm));
     S = rmg_df_term(S,rmg_dfv(-sC.h,-sC.l),rmg_df_diff(xp,xm));
+    //  the Robin top row (see rmg_mf_row)
+    if(top)
+    {
+        const rmg_df rp = rmg_dfc(mc,mcl,16,sk,qc);
+        const rmg_df rb = rmg_dfc(mc,mcl,17,sk,qc);
+        if(rp.h!=0.0f || rb.h!=0.0f)
+        {
+            S = rmg_df_term(S,rp,x0);
+            S = rmg_df_term(S,rb,xm);
+        }
+    }
+    return rmg_df_end(S);
+}
+
+//  the Robin top row of a regular column: the couplings to the layers k-2 and k-3 (planes 18 and 19 of the column
+//  data, the 5-point stencil of the vertical derivative at the surface), added to the row y of the top cell
+inline rmg_df rmg_df_robx(const rmg_df y, const device float *mc, const device float *mcl, int sk, int qc,
+                          const rmg_df x2, const rmg_df x3)
+{
+    const rmg_df r3 = rmg_dfc(mc,mcl,18,sk,qc);
+    const rmg_df r4 = rmg_dfc(mc,mcl,19,sk,qc);
+    if(r3.h==0.0f && r4.h==0.0f)
+    return y;
+    rmg_df S = y;
+    S = rmg_df_term(S,r3,x2);
+    S = rmg_df_term(S,r4,x3);
     return rmg_df_end(S);
 }
 
@@ -1880,6 +1919,8 @@ inline void rmg_df_resid(const rmg_dfp P, unsigned t,
                 }
                 y = rmg_df_cellrow(P,a,k,q,qc,x0,x[q+dn],x[q+ds],x[q+dw],x[q+de],xp,xm,
                                    cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+                if(a==2 && k==P.nz-1 && k>=2)
+                y = rmg_df_robx(y,mc,mcl,P.sk,qc,x[q-2*P.sk],k>=3 ? x[q-3*P.sk] : z);
             }
             const rmg_df bq = b[q];
             const rmg_df rq = rmg_df_sub(bq,y);
@@ -1943,6 +1984,8 @@ inline void rmg_df_apply(const rmg_dfp P, unsigned t,
                 v = rmg_df_cellrow(P,a,k,q,qc,rmg_dfv(x0,0.0f),rmg_dfv(u[q+dn],0.0f),rmg_dfv(u[q+ds],0.0f),
                                    rmg_dfv(u[q+dw],0.0f),rmg_dfv(u[q+de],0.0f),rmg_dfv(xp,0.0f),rmg_dfv(xm,0.0f),
                                    cp,cn,cs,cw,ce,ct,cb,lp,ln,ls,lw,le,lt,lb,C,mc,mcl,ml,mll);
+                if(a==2 && k==P.nz-1 && k>=2)
+                v = rmg_df_robx(v,mc,mcl,P.sk,qc,rmg_dfv(u[q-2*P.sk],0.0f),rmg_dfv(k>=3 ? u[q-3*P.sk] : 0.0f,0.0f));
             }
             y[q] = v;
             if(P.mode==0)

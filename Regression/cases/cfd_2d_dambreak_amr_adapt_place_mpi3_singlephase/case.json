@@ -5,7 +5,7 @@
  "ctrl_add": [
   "G 40 1"
  ],
- "description": "cfd_2d_dambreak_amr_adapt_singlephase with the placement (G 40 1) on 3 ranks: the coarse cells of the patch edges in the shadows, the ghost fluid method across the patch edges with the level set of the shadows, the level-0 rows of the coarse cells on other ranks leave the faces of the patch edges to the composite operator (the keys of sh_folds, pic_gfm_keep).",
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase with the placement (G 40 1) on 3 ranks: the coarse cells of the patch edges in the shadows, the ghost fluid method across the patch edges with the level set of the shadows, the level-0 rows of the coarse cells on other ranks leave the faces of the patch edges to the composite operator (the keys of sh_folds, pic_gfm_keep). F 66, F 67, G 18 and G 19 are the defaults of F 41 1.",
  "tags": [
   "quick",
   "2d",

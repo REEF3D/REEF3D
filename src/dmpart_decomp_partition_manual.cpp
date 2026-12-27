@@ -66,18 +66,8 @@ void decomp::partition_manual(lexer* p,dive* a)
 
     // the subdomain of every cell, as partition() sets it: the surfaces, the neighbours and the counts of the
     // decomposition are taken from it (without it the cells kept the subdomain of no partition)
-    MALOOP
-    {
-        a->subgrid(i,j,k)=-1;
-        a->subslice(i,j)=-1;
-    }
-
-    NLOOP
-    SUBLOOP
-    {
-        a->subgrid(i,j,k)=PARANUM;
-        a->subslice(i,j)=PARANUM;
-    }
+    // the subdomain of every cell from the cuts (-1 outside the grid, PARANUM inside)
+    a->subgrid.set(a->xnode,a->ynode,a->znode,a->mx,a->my,a->mz);
 }
 
 void decomp::partition_input_check(lexer* p, dive* a)

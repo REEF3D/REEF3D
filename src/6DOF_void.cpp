@@ -24,14 +24,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"fdm.h"
 #include"ghostcell.h"
 #include"net_interface.h"
+#include"coral/reef3d/coral_membranes.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include"fish_forcing.h"
 #include<sys/stat.h>
 
-#include"mooring_void.h"
-#include"mooring_barQuasiStatic.h"
-#include"mooring_Catenary.h"
-#include"mooring_Spring.h"
-#include"mooring_dynamic.h"
     
 sixdof_void::sixdof_void(lexer *p, ghostcell *pgc)
 {
@@ -124,11 +121,6 @@ void sixdof_void::ini(lexer *p, ghostcell *pgc)
 {
 }
 
-void sixdof_void::amr_net_forces(lexer *p, fdm *a, int fmax, const std::function<void(const double*,int*)> &width)
-{
-    pnetinter->dlm_cfd_amr(p,a,fmax,width);
-}
-
 void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uvel, field &vvel, field &wvel, field &fx, field &fy, field &fz, bool finalize)
 {
     // Mooring
@@ -142,7 +134,7 @@ void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &u
     
     // the forces of a school of fish on the water (X 340)
     if(pfish!=nullptr)
-    pfish->spread_cfd(p,a,pgc);
+    pfish->update(p);
 
     // print counter
     if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)
@@ -166,6 +158,10 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
     if(p->X320>0)
     pnetinter->netForces_nhflow(p,d,pgc,1.0,quatRotMat,Xne,Yne,Zne,Kne,Mne,Nne,finalize);
     
+    // the forces of a school of fish on the water (X 340)
+    if(pfish!=nullptr)
+    pfish->update(p);
+    
     // print counter
     if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)
     {
@@ -178,12 +174,12 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
 void sixdof_void::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, 
                                           double *UH, double *VH, double *WH, slice &WL)
 {
-    pnetinter->membrane_forcing_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->forcing(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 void sixdof_void::membrane_reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, slice &WL, bool finalize)
 {
-    pnetinter->membrane_reaction_nhflow(p,d,pgc,alpha,WL,finalize);
+    pmembranes->reaction(p,d,pgc,alpha,WL,finalize);
 }
 
 void sixdof_void::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice &Q, slice &w, slice &fx, slice &fy, slice &fz, bool finalize)
@@ -225,17 +221,17 @@ void sixdof_void::jsource2D(lexer *p, fdm2D *b, ghostcell *pgc)
 
 bool sixdof_void::membrane_iterated()
 {
-    return pnetinter->membrane_iterated();
+    return pmembranes->iterated();
 }
 
 void sixdof_void::membrane_reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
-    pnetinter->membrane_reforce_nhflow(p,d,pgc,alpha,UH,VH,WH,WL);
+    pmembranes->reforce(p,d,pgc,alpha,UH,VH,WH,WL);
 }
 
 bool sixdof_void::membrane_couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha, slice &WL, int it)
 {
-    return pnetinter->membrane_couple_nhflow(p,d,pgc,iter,alpha,WL,it);
+    return pmembranes->couple(p,d,pgc,iter,alpha,WL,it);
 }
 
 // checkpoints (P 48, I 45): without a floating body (X 10 0) the fixed nets (X 320) and mooring lines
@@ -250,7 +246,7 @@ void sixdof_void::ckpt_state(lexer *p, std::vector<double> &v)
         v.insert(v.end(),s.begin(),s.end());
     };
     v.push_back(double(pmooring.size()));
-    for(mooring *m : pmooring)
+    for(coral_sixdof_mooring *m : pmooring)
     {
         std::vector<double> s;
         m->ckpt_state(s);
@@ -277,7 +273,7 @@ bool sixdof_void::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doubl
     double version=0.0, nm=0.0;
     if(!get(version) || int(version)!=1 || !get(printtime) || !get(nm) || size_t(nm)!=pmooring.size())
     return false;
-    for(mooring *m : pmooring)
+    for(coral_sixdof_mooring *m : pmooring)
     {
         std::vector<double> s;
         if(!part(s))

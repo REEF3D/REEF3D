@@ -48,6 +48,7 @@ Author: Hans Bihs
 #include"cfd_device.h"
 #include"face_density.h"
 #include"pjm_corr_device.h"
+#include"idiff2_FS_device.h"
 
 namespace
 {
@@ -176,26 +177,42 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
 // the ghost cells of the velocities, and the projection of the host runs
 bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
 {
+    // velocities the diffusion holds on the device come to the host wherever the projection of the host runs
     if(pdevoff)
+    {
+    idiff2_FS_device::flush_held();
     return false;
+    }
 
     if(pdev==nullptr)
     {
         if(!pjm_corr_device::use(p,pd))
         {
         pdevoff = true;
+        idiff2_FS_device::flush_held();
         return false;
         }
 
         pdev = new pjm_corr_device(p);
     }
 
+    // velocities held on the device with their ghost cells: the kernel sets those of the projection too
+    // (pjm_corr_device::rows)
+    idiff2_FS_device *hd = idiff2_FS_device::holding(uvel.V,vvel.V,wvel.V);
+
+    if(hd==nullptr || !hd->device_ghosts() || pdev->check())
+    {
+    if(hd!=nullptr && hd->device_ghosts())
+    hd->flush();
+
     vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
+    }
     prj_lap(PT_SETUP);
 
     if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))
     {
     pdevoff = true;
+    idiff2_FS_device::flush_held();
     return false;
     }
     prj_lap(PT_MATRIX);
@@ -225,6 +242,7 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     if(!pdev->solve(p,a,pgc,uvel,vvel,wvel,alpha,it,rel))
     {
     pdevoff = true;
+    idiff2_FS_device::flush_held();
     return false;
     }
     prj_lap(PT_SOLVE);
@@ -300,12 +318,17 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
 void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
 {
-    // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface
+    // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface; X 49 as below, the
+    // open share of the face as in the matrix (poisson_pcorr)
     if(gfm_single(p))
     {
     ULOOP
     if(!solid_face_closed(p,a,i,j,k,1,0,0))
-	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP]);
+    if(g!=0.0)
+	uvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,0) : 1.0)*alpha*p->dt*CPOR1*PORVAL1*g/pd->roface(p,a,1,0,0);
+    }
     return;
     }
 
@@ -332,7 +355,11 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
     if(p->j_dir==1)
     VLOOP
     if(!solid_face_closed(p,a,i,j,k,0,1,0))
-	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP]);
+    if(g!=0.0)
+	vvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,1) : 1.0)*alpha*p->dt*CPOR2*PORVAL2*g/pd->roface(p,a,0,1,0);
+    }
     return;
     }
 
@@ -359,7 +386,11 @@ void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
     {
     WLOOP
     if(!solid_face_closed(p,a,i,j,k,0,0,1))
-	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
+    {
+    const double g = pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP]);
+    if(g!=0.0)
+	wvel(i,j,k) -= (p->X49>0 ? forcing_open_face(p,a,i,j,k,2) : 1.0)*alpha*p->dt*CPOR3*PORVAL3*g/pd->roface(p,a,0,0,1);
+    }
     return;
     }
 
@@ -505,7 +536,11 @@ void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     if(gfm_single(p))
     {
     ULOOP
-    a->F(i,j,k) -= PORVAL1*pic_gfm_grad(p,a,a->press,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,1,0,0,p->DXP[IP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->F(i,j,k) -= PORVAL1*g/pd->roface(p,a,1,0,0);
+    }
     return;
     }
 
@@ -533,6 +568,17 @@ bool pjm_corr::pgrad_arrays(lexer *p, fdm *a, const double *&rx, const double *&
     return true;
 }
 
+bool pjm_corr::device_projection(lexer *p)
+{
+    if(pdevoff)
+    return false;
+
+    if(pdev==nullptr)
+    return pjm_corr_device::use(p,pd);
+
+    return pdev->takes_held();
+}
+
 bool pjm_corr::pgrad_level_set(lexer *p)
 {
     return !gfm_single(p) && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
@@ -546,7 +592,11 @@ void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     {
     if(p->j_dir==1)
     VLOOP
-    a->G(i,j,k) -= PORVAL2*pic_gfm_grad(p,a,a->press,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,0,1,0,p->DYP[JP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->G(i,j,k) -= PORVAL2*g/pd->roface(p,a,0,1,0);
+    }
     return;
     }
 
@@ -564,7 +614,11 @@ void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
     if(gfm_single(p))
     {
     WLOOP
-    a->H(i,j,k) -= PORVAL3*pic_gfm_grad(p,a,a->press,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
+    {
+    const double g = pic_gfm_grad(p,a,a->press,i,j,k,0,0,1,p->DZP[KP]);
+    if(g!=0.0)      // (between two cells in the air)
+    a->H(i,j,k) -= PORVAL3*g/pd->roface(p,a,0,0,1);
+    }
     return;
     }
 

@@ -1,0 +1,21 @@
+{
+ "description": "1D dam break (1.6 m on 0.8 m) over a sill of 0.3 m in a closed channel of 100 m x 6 m; discharge gauges (P 167) in front of and on the sill: SFLOW semi-implicit (A 210 13) on 2 ranks, theta q + (1-theta) q^n. The volume behind the gauge follows the sum of Q dt to round-off of the output.",
+ "solver": "sflow",
+ "np": 2,
+ "steps": 200,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "closed",
+  "mpi"
+ ],
+ "covers": [
+  "gage_discharge_section (P 167)"
+ ],
+ "architect": "Hans Bihs"
+}

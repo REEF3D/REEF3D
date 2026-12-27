@@ -89,7 +89,7 @@ void nhflow_f::ini(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_f
     SLICELOOP4
 	++p->cellnum2D;
 
-    p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
+    p->cellnumtot2D=pgc->globallsum(p->cellnum2D);
     
 // --
     p->cellnumtot=(long long)(pgc->globalsum(double(p->cellnum))+0.5);

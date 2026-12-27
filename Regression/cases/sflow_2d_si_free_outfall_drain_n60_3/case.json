@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_free_outfall_drain",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_free_outfall_drain",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_si_free_outfall_drain on the reference device in double (N 60 3): the faces of the free outfall come from sflow_momentum_SI::bc_setup, the outflow-level kernel (sfl_outlevel) leaves the cells at or below the level of the outflow alone (P.fall), within 1e-06 of the CPU run (atol 1e-6: the cross-flow Q is round-off, 4e-7) (patch 0011).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "boundary",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sfl_outlevel with P.fall, the volume of si_timestep without the free-outfall cells"
+ ],
+ "architect": "Hans Bihs"
+}

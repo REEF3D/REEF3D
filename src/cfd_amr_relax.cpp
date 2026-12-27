@@ -99,6 +99,10 @@ void cfd_amr::relax_setup(lexer *p, ghostcell *pgc)
         return;
     }
 
+    // PIC (F 81 1): the columns of the particles in the zones are those of level 0 (pic_f_relax.cpp)
+    if(p->F81==1)
+    return;
+
     zones0 = new bc_zone_set(bc_zone_set::from_legacy(p,pgc));
     if(zones0->has_sources() || zones0->has_background() || !zones0->edges.empty())
     {

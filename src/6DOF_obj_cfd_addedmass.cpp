@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_closed.h"
 #include"output_folder.h"
+#include"pic_gfm.h"
 #include<sys/stat.h>
 
 // X 14 11: the added mass of the hull on the grid (CFD, as NHFLOW X 15 11, 6DOF_obj_nhflow_addedmass.cpp)
@@ -297,7 +298,7 @@ void sixdof_obj_cfd::added_mass_loads(lexer *p, fdm *a, ghostcell *pgc, field &P
         // to the hull with the pressure gradient at the wall, dp/dn = -rho n.a
         if(x34>=2 && x42>0.0)
         {
-            const double rho_m = p->ccipol4a(a->ro,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
+            const double rho_m = pic_gfm_density(p,a,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
             const double rx = xc - c_(0), ry = yc - c_(1), rz = zc - c_(2);
             double ax = 0.0, ay = 0.0, az = 0.0;
             

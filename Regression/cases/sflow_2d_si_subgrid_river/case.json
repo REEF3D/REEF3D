@@ -1,0 +1,25 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1): a meandering river 20 m wide in a valley, cells of 20 m, raster of 4 m, with a bridge and a weir (A 238 1).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 50,
+ "files": [
+  "geo.dat",
+  "structures.dat",
+  "subgrid-topo.asc"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "subgrid",
+  "structures"
+ ],
+ "covers": [
+  "sflow_subgrid: tables, Newton iteration",
+  "sflow_momentum_SI::sub_velocity, friction_sub, cell_update_sub, sub_edge"
+ ],
+ "architect": "Hans Bihs"
+}

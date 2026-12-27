@@ -296,7 +296,7 @@ int main()
         std::ofstream(d + "/farm.txt")<<"gravity 0 0 -9.81\nnet_type t d 0.003 l 0.025 EA 1500\nrope_type r d 0.03 mass 0.6 EA 5e5\n"
             "rope m1 type r a ground -30 0 -10 b at 0 0 0 n 6 L 32\nrope m2 type r in m1 a ground 30 5 -10 b m1:6 n 6 L 33\nrope m3 type r in m1 a ground 30 -5 -10 b m1:6 n 6 L 33\n"
             "node_weight buoy at m1:6 mass 200 volume 1.0 CdA 1.5\n";
-        std::ofstream(d + "/site.txt")<<"base farm.txt\nsector 0 Hs 1.5 1.2 Tp 5 4.6 Vc 0.8 0.6\nsector 90 Hs 1.0 0.8 Tp 4 3.8 Vc 0.5 0.4\n"
+        std::ofstream(d + "/site.txt")<<"base farm.txt\nsector 0 Hs 1.5 1.2 Tp 5 4.6 Vc 0.8 0.6 Vw 25 20\nsector 90 Hs 1.0 0.8 Tp 4 3.8 Vc 0.5 0.4\n"
             "waves regular periods 3\ntime dt 0.05 ramp 5\nfouling 1.5\naccident m2\n"
             "component line m1_Tmax capacity 150e3 rope\ncomponent all m?_Tmax capacity 150e3 rope\nstate 1.0 0 Hs 0.5 Tp 4 Vc 0.2\nfatigue line curve polyester 150e3\nlife 10\n";
         ns9415 lc(d + "/site.txt");
@@ -329,6 +329,13 @@ int main()
             }
         }
         check(ok, "all cases run");
+        std::stringstream w1, w2, rep;
+        w1<<std::ifstream(d + "/cases/ULS1_000/coral.txt").rdbuf();
+        w2<<std::ifstream(d + "/cases/ULS2_000/coral.txt").rdbuf();
+        check(w1.str().find("wind steady U 25") != std::string::npos && w2.str().find("wind steady U 20") != std::string::npos, "the wind goes with the waves: of 50 years, of 10 years");
+        lc.evaluate(d + "/cases", log);
+        rep<<std::ifstream(d + "/cases/ns9415_report.md").rdbuf();
+        check(rep.str().find("25.00 / 20.00") != std::string::npos && rep.str().find("| ULS2_090 |") != std::string::npos, "the report names the site and every case");
         std::vector<ns9415::row> r;
         std::vector<ns9415::life> l;
         lc.check(d + "/cases", r, l, log);

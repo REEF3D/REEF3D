@@ -31,8 +31,23 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"ghostcell.h"
 
-nhflow_timestep::nhflow_timestep(lexer* p):epsi(1.0e-3),maxtimestep(p->N49),c0_orig(p->N47)
+nhflow_timestep::nhflow_timestep(lexer* p):epsi(1.0e-3),maxtimestep(p->N49),c0_orig(p->N47),xy_note(false)
 {
+}
+
+// The explicit RK steps advance both horizontal directions at once. Waves that alternate from cell to cell in x and in y
+// (the shortest ones of the grid, along its diagonal) are damped by the fluxes of both directions, so the scheme is stable
+// for the sum of the two Courant numbers, not for the larger one. With the larger one alone, N 47 0.75 on square cells was a
+// sum of 1.5. Waves of 1.5 m, 7 s in open water of 60 m, dx = dy = 3 m, WENO and HLL: RK2 stable at a sum of 1.40, with jets of
+// 3-8 m/s at 1.44 and 1.50; RK3 stable at 1.70, not at 1.90. The ratio is that of the limits of the two schemes for damping,
+// 2.0 and 2.51. Limits here 1.35 and 1.70: N 47 up to 0.675 and 0.85 on square cells as before, no change in 2D and on cells
+// that are long in one direction.
+double nhflow_timestep::limit_xy(lexer *p, double a, double b, double dx, double dy)
+{
+    if(p->j_dir==0 || p->knoy==1 || (p->A510!=2 && p->A510!=3))
+    return 1.0e10;
+    
+    return (p->A510==2 ? 1.35 : 1.70)/(a/dx + b/dy);
 }
 
 nhflow_timestep::~nhflow_timestep()
@@ -55,7 +70,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 	p->umax=p->vmax=p->wmax=p->viscmax=0.0;
 
-// maximum velocities
+// maximum velocities: wet cells only, a cell that has fallen dry keeps its last velocity
     SLICELOOP4
 	depthmax=MAX(depthmax,d->WL(i,j));
 	
@@ -65,6 +80,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
     LOOP
+	WETDRY
 	p->umax=MAX(p->umax,fabs(d->U[IJK]));
 
     if(phook!=nullptr)
@@ -73,6 +89,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
 	LOOP
+	WETDRY
 	p->vmax=MAX(p->vmax,fabs(d->V[IJK]));
 
     if(phook!=nullptr)
@@ -85,6 +102,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
     double sp=0.0;
     LOOP
+    WETDRY
     sp=MAX(sp,sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]));
     
     // (the grids of the mesh refinement and the blocks: the largest speed of a cell, not the speed of the largest
@@ -98,6 +116,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 
 	LOOP
+	WETDRY
 	p->wmax=MAX(p->wmax,fabs(d->W[IJK]));
     
     if(phook!=nullptr)
@@ -129,9 +148,14 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     cu=cv=cw=co=1.0e10;
     
+    double dx1=1.0e10, dy1=1.0e10;   // smallest cell widths in the two horizontal directions
+    
     LOOP
     WETDRY
     {
+    dx1 = MIN(dx1, p->geo_curv==1 ? nhflow_curv::width1(p,i,j) : p->DXN[IP]);
+    dy1 = MIN(dy1, p->geo_curv==1 ? nhflow_curv::width2(p,i,j) : p->DYN[JP]);
+    
     if(p->j_dir==1 && p->knoy>1)
     dx = MIN(p->DXN[IP],p->DYN[JP]);
     
@@ -203,6 +227,9 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
         if(dxp<1.0e19)
         {
+        dx1 = MIN(dx1,dxp);
+        dy1 = MIN(dy1,dxp);
+        
         cu = MIN(cu, dxp/(p->umax + sqrt(9.81*depthmax)));
         
         if(p->j_dir==1 )
@@ -229,6 +256,18 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     cu = MIN(cu,cw);
 
    	p->dt=p->N47*cu;
+    
+    // both horizontal directions together
+    const double dtxy = limit_xy(p,p->umax + sqrt(9.81*depthmax),p->vmax + sqrt(9.81*depthmax),pgc->globalmin(dx1),pgc->globalmin(dy1));
+    
+    if(dtxy<p->dt)
+    {
+        if(p->mpirank==0 && !xy_note)
+        cout<<"NHFLOW time step: the limit of the two horizontal directions together holds, here as N 47 "<<setprecision(3)<<dtxy/cu<<endl;
+        
+        xy_note = true;
+        p->dt = dtxy;
+    }
     
 	p->dt=pgc->timesync(p->dt);
     
@@ -271,11 +310,13 @@ void nhflow_timestep::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 	depthmax=pgc->globalmax(depthmax);
 	
     LOOP
+	WETDRY
 	p->umax=MAX(p->umax,fabs(d->U[IJK]));
 
 	p->umax=pgc->globalmax(p->umax);
 
 	LOOP
+	WETDRY
 	p->vmax=MAX(p->vmax,fabs(d->V[IJK]));
 
 	p->vmax=pgc->globalmax(p->vmax);
@@ -287,12 +328,14 @@ void nhflow_timestep::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
     double sp=0.0;
     LOOP
+    WETDRY
     sp=MAX(sp,sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]));
     p->umax=p->vmax=pgc->globalmax(sp);
     }
 
 
 	LOOP
+	WETDRY
 	p->wmax=MAX(p->wmax,fabs(d->W[IJK]));
 
 	p->wmax=pgc->globalmax(p->wmax);

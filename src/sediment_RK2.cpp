@@ -88,6 +88,14 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     
     // bedshear stress -------
 	pbedshear->taubed(p,d,pgc,s);
+
+    // seepage through the beach (S 150), transient pore pressure (S 156): the factors of the last flow step
+    if(p->S150>0 && p->geo_curv==0)
+    seepage_nhflow(p,d,pgc,0);
+
+    if(p->S156>0.0 && p->geo_curv==0)
+    porepressure_nhflow(p,d,pgc,0);
+
     pbedshear->taucritbed(p,d,pgc,s);
     
     // bedload *******
@@ -101,6 +109,9 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     
     // thin water (S 131, S 132)
     thin_water(p,pgc,1);
+
+    // S 134 1: no pick-up where the bed is at the solid surface
+    no_pickup(p);
 	
     // relax *******
 	prelax->start(p,pgc,s);
@@ -118,9 +129,14 @@ void sediment_RK2::RK2_step1_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     s->bedzh(i,j) += p->dtsed*s->vz(i,j);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     
@@ -153,6 +169,14 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     
     // bedshear stress -------
 	pbedshear->taubed(p,d,pgc,s);
+
+    // seepage through the beach (S 150), transient pore pressure (S 156): advanced to the new time
+    if(p->S150>0 && p->geo_curv==0)
+    seepage_nhflow(p,d,pgc,1);
+
+    if(p->S156>0.0 && p->geo_curv==0)
+    porepressure_nhflow(p,d,pgc,1);
+
     pbedshear->taucritbed(p,d,pgc,s);
     
     // bedload *******
@@ -184,7 +208,7 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     {
     SEDSLICELOOP
     {
-    s->bedzh(i,j) += s->dryd(i,j)/(1.0-p->S24);
+    s->bedzh(i,j) += p->S35*p->S17*s->dryd(i,j)/(1.0-p->S24);   // morphological factor as the wet columns
     s->dryd(i,j) = 0.0;
     }
     
@@ -199,9 +223,14 @@ void sediment_RK2::RK2_step2_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow
     pnhfsusp->bed_done(p,s);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     

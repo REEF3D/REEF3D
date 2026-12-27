@@ -1,0 +1,34 @@
+# structures of a channel 400 m x 40 m, bed at 0, flow from left to right
+bridge b1
+  line 60 -5 60 45
+  deck 1.9 2.3
+  piers 0.1
+end
+gate g1
+  line 120 -5 120 45
+  sill 0.2
+  opening 0.6
+  width 30
+  control 100 20 2.0 2.2 0.01 0.1 2.0
+end
+weir w1                       # a dam across the channel, slanted
+  line 210 -5 240 45
+  crest 1.5
+  breach 222 15
+  start 600
+  bottom 0.3
+  prescribed 15 300
+end
+culvert c1
+  from 190 30 0.2
+  to 260 30 0.1
+  box 2 1
+  barrels 2
+end
+pump p1
+  from 190 10
+  to 330 10
+  capacity 1
+  start 1.6
+  stop 1.2
+end

@@ -26,6 +26,8 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"hydro_sflow.h"
+#include"sflow_subgrid.h"
+#include"sflow_structures.h"
 #include<cmath>
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -64,7 +66,7 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     uy = MAX(uy,fabs(p->DYN[q+marge] - p->DYN[marge])/p->DYN[marge]);
 
     const bool one = p->geo_curv==0 && prun==nullptr && !patch && !amrgrid && !hydro_sflow::wetting(p)
-                     && p->X10!=2 && p->X10!=3 && p->A380==0;
+                     && p->X10!=2 && p->X10!=3 && p->A380==0 && b->sg==nullptr;
 
     ho_ux = one && pgc->globalmax(ux)<1.0e-8;
     ho_uy = one && pgc->globalmax(uy)<1.0e-8 && p->j_dir==1;
@@ -114,6 +116,10 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->j_dir==1)
     f = f && MAX(jump(i,j-1),jump(i,j+1)) < 0.1*h;
+
+    // not next to a hydraulic structure (A 238 1)
+    if(b->struc!=nullptr)
+    f = f && !b->struc->side(i,j,1) && !b->struc->side(i,j,2) && !b->struc->side(i,j,3) && !b->struc->side(i,j,4);
 
     hoC(i,j) = f ? 1.0 : 0.0;
     }

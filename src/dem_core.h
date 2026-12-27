@@ -170,6 +170,12 @@ private:
     double gdx = 1.0;
     int gn[3] = {0,0,0};
     vector<float> sdfval;
+
+    // STL: the largest distance of the winding number from a whole number at the grid points, and where
+    // (body frame); values other than 0 and 1; centroid in the file
+    double winderr = 0.0;
+    bool windover = false;
+    dem_vec windpos = dem_vec::Zero(), com_file = dem_vec::Zero();
 };
 
 // per-particle data of the flow coupling (owned by the adapter, travels with the particle)
@@ -225,6 +231,7 @@ struct dem_body
     dem_vec vs = dem_vec::Zero(), ws = dem_vec::Zero();    // velocities at the last solver synchronisation
     dem_vec vps = dem_vec::Zero(), wps = dem_vec::Zero();
     double split = 1.0;         // number of ranks that solve contacts of the particle
+    bool loaded = false;        // a contact of the last DEM step carried an impulse (on any rank; set by the adapter)
 
     dem_cpl cpl;
 
@@ -355,7 +362,7 @@ public:
     double tol = 1.0e-4;
     double theta = 0.5;         // Moreau-Jean midpoint for contact activation
     double beta = 0.2;          // penetration stabilisation
-    double slop = 1.0e-5;       // allowed penetration [m]
+    double slop = 1.0e-5;       // allowed penetration [m], at most 1 % of the smallest bounding radius (initialize)
     double vstab_max = 0.5;     // max stabilisation velocity [m/s]
     double vrest = 1.0e-3;      // restitution threshold velocity
     double warmstart = 1.0;
@@ -384,6 +391,7 @@ public:
     double maxpen = 0.0;
 
     vector<dem_contact> contacts;
+    vector<dem_contact> dropped;        // points left out by the manifold reduction (reduce, complete)
     vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
     vector<dem_vec> nodey;              // work: nodes in the frame of the other body
     vector<char> nodeyset;
@@ -398,7 +406,12 @@ private:
     void planes_contacts(double margin);
     void reduce();
     void prepare(double dt);
+    void prepare_contact(int c, double dt, bool warm);
+    bool complete(double dt);
     void solve(double dt);
+    void solve_checked(double dt);
+    vector<dem_vec> vfree, wfree;               // velocities before the contacts (solve_checked)
+    vector<double> work, vimp;
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;
 

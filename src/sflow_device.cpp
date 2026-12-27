@@ -205,6 +205,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
     if(p->A380>0)
     return "ice floes (A 380)";
+    if(p->P167>0)
+    return "discharge gauges (P 167)";
     //  the semi-implicit step (sflow_device_si.cpp)
     const bool sim=(p->A226==1);
 
@@ -232,8 +234,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     }
     if(p->A220!=0 && p->A210==1)
     return "the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+") with A 210 11: A 210 12 and 13 only";
-    if(p->A220!=0 && (p->A246!=0 || p->A248==1))
-    return "wave breaking (A 246, A 248) with the non-hydrostatic pressure";
+    //  the free stream outflow: the CPU step marks its cells as breaking (sflow_eta::breaking)
+    if(!sim && p->A220!=0 && p->B77==10 && p->gcslout_count>0)
+    return "the outflow B 77 10 with the explicit step and the non-hydrostatic pressure";
     if(!sim && (p->A211<4 || p->A213!=1))
     return "A 211 "+std::to_string(p->A211)+", A 213 "+std::to_string(p->A213)+": WENO5 with the WENO-Z weights only (A 211 4, A 213 1)";
     if(!sim && p->A225!=1)
@@ -251,8 +254,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "turbulence models (A 260)";
     if(p->A212!=0 && p->A212!=2)
     return "diffusion A 212 "+std::to_string(p->A212)+" (the implicit diffusion A 212 2 only)";
-    if(p->A212==2 && (p->A246==2 || p->A246==4))
-    return "the implicit diffusion (A 212 2) with the viscosity of breaking (A 246 2, 4)";
     if(p->A218!=0 && p->A218!=1)
     return "A 218 "+std::to_string(p->A218);
     if(p->A243<0 || p->A243>2)
@@ -299,8 +300,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     if(p->X10>0 && p->X10!=3)
     return "6DOF bodies (X 10 1, 2)";
     //  the ship pressure (X 10 3): the semi-implicit step, the pressure of the hull of an STL file at its draft
-    if(p->X10==3 && p->A226!=1 && p->X402!=1)
-    return "the ship pressure (X 10 3) with the explicit step and X 402 "+std::to_string(p->X402)+" (X 402 1 only)";
+    if(p->X10==3 && p->A226!=1 && p->X402<1)
+    return "the ship pressure (X 10 3) with the explicit step and X 402 "+std::to_string(p->X402)+" (X 402 1, 2 and 3 only)";
     if(p->X10==3 && p->X400!=2 && p->X400!=10)
     return "pressure patches other than the box (X 400 2) and the draft of an STL hull (X 400 10)";
     //  X 410 1: the pressure from the level at the hull, which the host does not have (X 402: the HLL fluxes of the
@@ -331,14 +332,12 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     }
     if(b->hydro!=nullptr)
     return "REEF3D::HYDRO (R 10, R 40, R 100)";
-    if(b->wave!=nullptr || p->A750>0)
-    return "REEF3D::SEASTATE (A 750)";
+    if((b->wave!=nullptr || p->A750>0) && p->A770==1)
+    return "the surfbeat of REEF3D::SEASTATE (A 770 1)";
     if(b->slide!=nullptr || p->W150>0)
     return "the slide layer (W 150)";
     if(p->W120>0 || p->W90>0)
     return "rheology (W 90, W 120)";
-    if(p->W200>0 && p->W207==7)
-    return "the drag of the sea state (W 207 7)";
     if(p->F74>0)
     return "the staged release (F 74)";
     if(p->imin!=-3 || p->jmin!=-3 || p->imax!=p->knox+6 || p->jmax!=p->knoy+6)
@@ -525,7 +524,7 @@ void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
 //  the relaxation wave generation (B 98 2): the cells of the generation zone (sflow_f::device_ini, iowave::device_gen).
 //  Without a numerical beach its weights are 1 (the relaxation of the semi-implicit step, sis_relax, then only clamps
 //  the level and clears duh, dvh for the face discharges, as the CPU's relax does every step)
-void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw)
+void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector<int> &cj,const std::vector<double> &w,int sw,const sflow_device_waves *gw)
 {
     const int n=std::min((int)ci.size(),ngen);
 
@@ -544,6 +543,22 @@ void sflow_device::set_gen(lexer *p,const std::vector<int> &ci,const std::vector
         set(SIA_GEN,6L*k+m,0.0);
     }
 
+    if(gwn>0 && gw!=nullptr && (long)gw->ph.size()==2L*n*gwn)
+    {
+        P.gwm=gwn;
+        P.gwl=gw->levels;
+        P.gwd=gw->wd;
+        gwts=gw->ts;
+        gwte=gw->te;
+        gwe=gw->we;
+
+        for(long k=0;k<(long)gw->ph.size();++k)
+        set(SIA_GWP,k,gw->ph[k]);
+
+        for(long k=0;k<(long)gw->comp.size();++k)
+        set(SIA_GWK,k,gw->comp[k]);
+    }
+
     if(!beach && si)
     set_beach(p,std::vector<double>(N,1.0));
 }
@@ -560,6 +575,28 @@ void sflow_device::gen_targets(const std::vector<double> &t,double ramp)
     set(SIA_GEN,6L*k+2+m,4L*k+m<(long)t.size() ? t[4L*k+m] : 0.0);
 }
 
+//  the wave theory of the zone on the device: the phases of the components in time, in double on the host
+void sflow_device::gen_waves(double t,double ramp)
+{
+    if(!gen || gwn==0)
+    return;
+
+    P.gr=ramp;
+
+    //  outside its time window: still water
+    const double on=(t>=gwts && t<=gwte) ? 1.0 : 0.0;
+
+    for(int m=0;m<gwn;++m)
+    {
+        const double b=-gwe[2*m]*t - gwe[2*m+1];
+        set(SIA_GWT,2L*m,on*cos(b));
+        set(SIA_GWT,2L*m+1,on*sin(b));
+    }
+
+    const int a[5]={SIA_GEN,SFA_DEP,SIA_GWP,SIA_GWK,SIA_GWT};
+    launch(SIK_GWAVE,a,5,P.ngen,1);
+}
+
 //  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
 void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v)
 {
@@ -569,7 +606,10 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
     for(int i=i0;i<i1;++i)
     for(int j=j0;j<j1;++j)
     set(SIA_SPS,(long)(i+3)*nj + j+3,-v[k++]/rg);
+}
 
+void sflow_device::set_ship_end()
+{
     //  the explicit step: the ghost cells of the grid and of the solids take the level of their cell (pressure_head:
     //  gcsl_start4 with 50)
     if(!si)
@@ -577,7 +617,7 @@ void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vect
 }
 
 //  ------------------------------------------------------------- set-up
-sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi)
+sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int thi,const sflow_device_waves *gw)
 {
     if(p->N60==1)
     {
@@ -599,6 +639,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
 
     bits=be->bits();
     ngen=std::max(ng,0);
+    gwn=(gw!=nullptr && ngen>0) ? gw->M : 0;
     io=std::max(tlo,0);
     nx=p->knox - io - std::max(thi,0);
     ny=p->knoy;
@@ -612,12 +653,18 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     nb=(ny+rb-1)/rb;
 
     si=(p->A226==1);
+    P.fall=si ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
     xnh=!si && (p->A220==2 || p->A220==3);
-    P.xps=(!si && p->X10==3 && p->X402==1) ? 1 : 0;
+    P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
+    P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
+    hull=(p->X10==3 && p->X402>=2 && !nh) ? 1 : 0;
     xdf=!si && p->A212==2;
     P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212==2;
+    //  wave breaking (sflow_eta::breaking): with the non-hydrostatic pressure; the hydrostatic explicit step: for the
+    //  viscosity of the breaking cells only (A 246 2 with A 212 2)
+    brk=(p->A246>=1 && p->A246!=4 && (nh || xnh || (xdf && p->A246==2))) ? (p->A246==2 ? 2 : 1) : 0;
     //  the maxima of the run (P 112, P 115) on the device (sflow_f::device_max decides whether it uses them)
     mxon=(p->P112>0 || p->P115>0);
     //  W 200 evaluated on the device: the file of W 200 2 (not moving, its records loaded: sflow_f::device_ini), not the
@@ -625,7 +672,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     mev=false;
     mnw=0;
     mfo=b->met;
-    if(b->met!=nullptr && b->met->wind && p->W207!=7 && getenv("REEF3D_SFLOW_DEVICE_METHOST")==nullptr)
+    if(b->met!=nullptr && b->met->wind && getenv("REEF3D_SFLOW_DEVICE_METHOST")==nullptr)
     {
         met_file *mf=b->met->provider()->file();
         if(mf!=nullptr && mf->device_ok())
@@ -639,6 +686,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mcurv=(p->geo_curv==1) ? 1 : 0;
     P.mlaw=met_drag_law(p->W207,p->W200);
     P.mcap=p->W213;
+    //  REEF3D::SEASTATE (A 750): the wave force, the Stokes mass source (A 751 2), the drag of the sea state (W 207 7)
+    P.wvf=(b->wave!=nullptr) ? (1 | (p->A751==2 ? 2 : 0)
+          | (b->met!=nullptr && b->met->wind && P.mlaw==7 && b->met->wave_roughness()!=nullptr ? 4 : 0)) : 0;
+    P.mzc=p->W228;
+    P.mzf=(p->W229==1) ? 1 : 0;
     P.mflo=p->W214;
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
@@ -746,7 +798,11 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
+            if(a==SIA_GWP) n=2L*std::max((long)ngen*gwn,1L)*w;
+            if(a==SIA_GWK) n=7L*std::max(gwn,1)*w;
+            if(a==SIA_GWT) n=2L*std::max(gwn,1)*w;
             if(a==SIA_SPS && P.xps!=0) n=N*w;
+            if(a==SIA_LID && P.rig!=0) n=N*w;
             //  A 212 2: the arrays of the diffusion of the semi-implicit step, its increments in fdx, fdy
             if(xdf)
             {
@@ -775,6 +831,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
                     n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
                 }
             }
+            if(brk>0 && a>=XNA_BRK && a<=XNA_BL1) n=(a<=XNA_SBK) ? N : (p->A248==1 ? N*w : 0);
+            if(brk>0 && a==XNA_GS) n=N*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
             if(a==SIA_GX) n=4L*std::max(ngx,1)*w;
             if(a==SIA_GN) n=2L*std::max(ngl+ndg+ngx,1)*w;
@@ -782,6 +840,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
+            if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
@@ -835,6 +896,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_FC) n=5L*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+            if(a==SIA_LID) n=w;
+            if(a==SIA_HK || a==SIA_HS) n=hull!=0 ? N*w : w;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -849,6 +912,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
+            if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
             if(a==SIA_MUV) n=mev ? 3L*N*w : w;
             if(a==SIA_MR0 || a==SIA_MR1) n=mev ? 3L*std::max(mnw,1L)*w : w;
@@ -857,11 +923,16 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_OL) n=std::max(nout,1)*w;
             if(a==SIA_OLV) n=2L*std::max(nout,1)*w;
             if(a==SIA_GEN) n=6L*std::max(ngen,1)*w;
+            if(a==SIA_GWP) n=2L*std::max((long)ngen*gwn,1L)*w;
+            if(a==SIA_GWK) n=7L*std::max(gwn,1)*w;
+            if(a==SIA_GWT) n=2L*std::max(gwn,1)*w;
             if(a==SIA_HOC || a==SIA_BCA || a==SIA_DWC) n=N;
             if(a>=SIA_DCE && a<=SIA_VHD) n=idiff ? N*w : 0;
             if(a>=SIA_N && a<NHA_N)
             {
-                n=(nh && !(a>=XNA_WH1 && a<=XNA_SW1)) ? N*w : 0;
+                n=(nh && !(a>=XNA_WH1 && a<=XNA_BL1)) ? N*w : 0;
+                if(brk>0 && a>=XNA_BRK && a<=XNA_SBK) n=N;
+                if(brk>0 && a==XNA_GS) n=N*w;
                 if(a==NHA_CC) n*=18;
                 if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
                 if(a==NHA_SC) n=nh ? (nhm+16 + 16 + (nhm+1)*nhm + 4*nhm + 2)*w : 0;
@@ -903,11 +974,15 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mode=(bits==32) ? 3 : 2;
     if(const char *e=getenv("REEF3D_SFLOW_DEVICE_MODE"))
     P.mode=atoi(e);
+    //  the WENO states of a face with a dry cell computed although not used, as before (sfl_face; for timing)
+    if(const char *e=getenv("REEF3D_SFLOW_DEVICE_DRYSKIP"))
+    if(atoi(e)==0)
+    P.mode|=4;
     P.a243=p->A243;
     P.fric=(p->A218==1) ? 1 : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
-    P.mw=(b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0;
+    P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0) | ((p->X10==3 && p->A218==1) ? 8 : 0);
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
     //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
     {
@@ -1017,6 +1092,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     if(xnh)
     ex_ini(p,b);
 
+    if(brk>0)
+    brk_ini(p,b);
+
     //  A 212 2 with the explicit step: the distances of the cell centres, W 2
     if(xdf)
     {
@@ -1087,12 +1165,17 @@ void sflow_device::save(std::vector<double> &v)
                         sfirst ? 1.0 : 0.0,double(off.size())};
     v.insert(v.end(),h,h+10);
     sfl_pack(v,&P,sizeof(sfl_host_par));
-    sfl_pack(v,base,size_t(bytes));
+
+    //  without the phases of an irregular wave: the restart forms them again (set_gen)
+    const size_t s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes), s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes);
+    sfl_pack(v,base,s0);
+    sfl_pack(v,base+s1,size_t(bytes)-s1);
 }
 
 bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
 {
-    const size_t hp=(sizeof(sfl_host_par)+7)/8, hb=(size_t(bytes)+7)/8;
+    const size_t hp=(sizeof(sfl_host_par)+7)/8, s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes),
+                 s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes), h0=(s0+7)/8, hb=h0 + (size_t(bytes)-s1+7)/8;
 
     if(v.size()<10 || v[0]!=1.0)
     {
@@ -1115,7 +1198,9 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
     le=int(v[7]);
     sfirst=(v[8]!=0.0);
     std::memcpy(&P,&v[10],sizeof(sfl_host_par));
-    std::memcpy(base,&v[10+hp],size_t(bytes));
+    std::memcpy(base,&v[10+hp],s0);
+    if(s1<size_t(bytes))
+    std::memcpy(base+s1,&v[10+hp+h0],size_t(bytes)-s1);
     return true;
 }
 
@@ -1177,6 +1262,9 @@ void sflow_device::push(lexer *p,fdm2D *b)
     }
 
     wc=0;
+
+    if(brk>0)
+    brk_push(p,b);
 
     if(si)
     {
@@ -1329,15 +1417,25 @@ void sflow_device::stage(int in,int out,double a)
     const int W=SFA_WET0+wc, Wn=SFA_WET0+1-wc;
     const int E=SFA_ETA0, L=SFA_EL0, UH=SFA_UH0, VH=SFA_VH0;
 
+    //  the friction of the hulls from the velocities of the stage state (the wind of the step is queued before the first stage;
+    //  the non-hydrostatic pressure changes the velocities after the wait of the stage)
+    if(hull_fric)
+    {
+        if((hstg==0 && P.mw!=8) || xnh)
+        wait();
+
+        hull_fric(hstg);
+    }
+
     //  the non-hydrostatic pressure: Un, Vn, the flux of WH, the dispersion term (sflow_device_ex.cpp)
     if(xnh)
     ex_pre(in);
 
     {
-        const int ax[16]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET};
-        launch(SFK_XFACE,ax,16);
-        const int ay[16]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET};
-        launch(SFK_YFACE,ay,16);
+        const int ax[17]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl()};
+        launch(SFK_XFACE,ax,17);
+        const int ay[17]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl()};
+        launch(SFK_YFACE,ay,17);
     }
 
     //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
@@ -1358,14 +1456,14 @@ void sflow_device::stage(int in,int out,double a)
     }
 
     {
-        const int ae[13]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET};
-        launch(SFK_ETA,ae,13);
+        const int ae[14]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET,P.wvf!=0 ? SIA_WVF : SFA_FC};
+        launch(SFK_ETA,ae,14);
     }
 
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
     //  before the relaxation)
     if(P.io!=0 && nout>0)
-    {const int ao[5]={SIA_OL,E+out,L+out,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+    {const int ao[6]={SIA_OL,E+out,L+out,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
 
     //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
     if(gen && (P.gsw&1)!=0)
@@ -1384,10 +1482,22 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
         launch(SFK_WETDRY_B,ab,7);
+
+        //  wave breaking: the rise of the level over the stage (sflow_eta::breaking)
+        if(brk>0)
+        brk_flag(E+out,L+out,E+in,L+in);
+
         const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,
                           (xnh || xdf) ? XNA_FDX : SFA_KL,(xnh || xdf) ? XNA_FDY : SFA_KL,shp(),SFA_MET};
         launch(SFK_MOM,am,30);
+    }
+
+    //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
+    if(hull_stage)
+    {
+        wait();
+        hull_stage(hstg,out,a,hstg==rk-1);
     }
 
     //  the non-hydrostatic pressure: WH, the projection, the velocities, the beach, the ghost cells
@@ -1421,12 +1531,18 @@ void sflow_device::step(lexer *p)
 void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
+
+    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity)
+    if(!hull_stage)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
     step_stage(s);
 
     step_finish();
+
+    if(hull_stage)
+    xmid=mid;
 
     if(xmid)
     {
@@ -1446,7 +1562,7 @@ void sflow_device::step_begin(lexer *p)
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
     //  tolerance
     xsaved=false;
-    if(xnh && !xsync && !xredo && !xhist.empty())
+    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage)
     {
         ex_save(false);
         xsaved=true;
@@ -1460,6 +1576,8 @@ void sflow_device::step_begin(lexer *p)
 //  SSP-RK2 and SSP-RK3 (sflow_momentum_RK2, sflow_momentum_RK3)
 void sflow_device::step_stage(int s)
 {
+    hstg=s;
+
     if(rk==2)
     {
         if(s==0) stage(0,1,0.0);
@@ -1475,6 +1593,10 @@ void sflow_device::step_stage(int s)
 
 void sflow_device::step_finish()
 {
+    //  wave breaking: the flags of the output, their persistence (A 248)
+    if(brk>0)
+    brk_step_end();
+
     //  the wetting and drying sweep at the end of the step (sflow_eta::depth_update): a cell that got wet in the
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
@@ -1482,7 +1604,7 @@ void sflow_device::step_finish()
         //  B 60: the level of the outflow sides before the sweep, as sflow_eta::depth_update sets it (the sweep can dry
         //  a cell whose level lies at its bed); without B 60 after it as before (the outflow cells stay wet there)
         if(P.io!=0 && nout>0)
-        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+        {const int ao[6]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
         const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
         launch(SFK_WETDRY_A,aa,6);
         const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
@@ -1495,7 +1617,7 @@ void sflow_device::step_finish()
 
         //  the level of the outflow sides (F 50 2/3, sflow_eta::depth_update)
         if(P.io==0 && nout>0)
-        {const int ao[5]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV}; launch(SFK_OUTLV,ao,5,nout,1);}
+        {const int ao[6]={SIA_OL,SFA_ETA0,SFA_EL0,Wn,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
 
         edges(0,2);
 
@@ -1617,13 +1739,13 @@ void sflow_device::solid_ghosts_e(int lv)
 bool sflow_device::timestep(lexer *p,ghostcell *pgc)
 {
     {
-        const int a[10]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET};
-        launch(SFK_REDUCE,a,10);
+        const int a[11]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_RDX,SFA_RDY,SFA_RED,SFA_MET,shl()};
+        launch(SFK_REDUCE,a,11);
     }
 
     //  the dispersion term of A 220 3 (sflow_etimestep)
     if(xnh && P.bdisp>0.0)
-    {const int a[8]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET}; launch(XK_DTD,a,8,nb,nx);}
+    {const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET,shl()}; launch(XK_DTD,a,9,nb,nx);}
 
     const double t0=now();
     const bool good=be->sync(fail);
@@ -1760,7 +1882,7 @@ template<class R> void sflow_device::pull_out(fdm2D *b,int i0,int i1,int j0,int 
 //  device: Tx, Ty, Gx, Gy of every cell of the grid (met_forcing::source_sflow: Ty, Gy only with j_dir 1)
 void sflow_device::met_set(lexer *p,fdm2D *b)
 {
-    if(P.mw==0 || b->met==nullptr)
+    if((P.mw&3)==0 || b->met==nullptr)
     return;
 
     std::string e;
@@ -1870,7 +1992,8 @@ void sflow_device::met_step(lexer *p)
     P.mra=r*p->W3/p->W1;
     P.mrp=r/p->W1;
 
-    {const int a[5]={SIA_MST,SIA_MR0,SIA_MR1,SFA_FC,SIA_MUV}; launch(SIK_MCELL,a,5,nj,ni);}
+    {const int a[7]={SIA_MST,SIA_MR0,SIA_MR1,SFA_FC,SIA_MUV,P.wvf!=0 ? SIA_WVF : SFA_FC,P.wvf!=0 ? SIA_Z0C : SFA_FC};
+     launch(SIK_MCELL,a,7,nj,ni);}
     if((P.mw & 2)!=0)
     {const int a[3]={SIA_MGG,SIA_MUV,SFA_FC}; launch(SIK_MGRAD,a,3,ny,nx);}
 }

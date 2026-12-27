@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"weno_flux_nug.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -90,6 +91,7 @@ void weno_flux_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fie
         {
         uf=1;
         ULOOP
+        if(!AIRSKIP)
         a->F(i,j,k)+=aij(p,a,b,1,uvel,vvel,wvel,p->DXP,p->DYN,p->DZN);
         }
         
@@ -98,6 +100,7 @@ void weno_flux_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fie
         {
         vf=1;
         VLOOP
+        if(!AIRSKIP)
         a->G(i,j,k)+=aij(p,a,b,2,uvel,vvel,wvel,p->DXN,p->DYP,p->DZN);
         }
 
@@ -105,6 +108,7 @@ void weno_flux_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fie
         {
         wf=1;
         WLOOP
+        if(!AIRSKIP)
         a->H(i,j,k)+=aij(p,a,b,3,uvel,vvel,wvel,p->DXN,p->DYN,p->DZP);
         }
 

@@ -108,6 +108,7 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
                     q.x = x;
                     q.y = y;
                     q.z = z;
+                    q.vol = cellvolume(p,i0-1,cj,ck)/double(npc);
                     q.id = -1.0 - ((double(p->count)*gin + gidx)*double(4*nl*npd) + double(m));
                     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
                     if(apic)

@@ -47,6 +47,7 @@ public:
     void reconstruct_y(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
     void reconstruct_WL(lexer*,ghostcell*,fdm2D*) override final;
     void prepare(lexer*) override final;
+    void fronts(lexer*,ghostcell*,fdm2D*,slice&) override final;
     
 
 private:
@@ -56,6 +57,13 @@ private:
     inline void jqmax(lexer*, slice&);
 
     void ytab_fill(lexer*);
+
+    // A 213 3: TENO5, limited (van Leer) at fronts. share: part of the limited value in a cell, 0 to 1
+    void blend_row(int,const double*,const double*,const double*,const double*,const double*,const double*,
+                   const double*,const double*,const double*,const double*,const double*,double*,double*);
+    bool blend;
+    slice4 share, share_n;
+    std::vector<double> rx[5],ry[5];
 
     int qq;
 

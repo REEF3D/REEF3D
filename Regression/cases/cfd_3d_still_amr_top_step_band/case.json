@@ -1,0 +1,20 @@
+{
+ "np": 2,
+ "steps": 40,
+ "description": "cfd_2d_still_amr_top_step_band in 3D on 2 ranks: the tank 0.32 m wide, the higher box (up to 0.48 m) over half the width only (y 0-0.16 m), so the lower top ends at the higher patch along x and along y. Still water (0.36 m) stays still: 2e-5 m/s after 40 steps (1.0 m/s with the columns tied across the plane on top of each patch).",
+ "tags": [
+  "quick",
+  "3d",
+  "levelset",
+  "closed",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr_column.h: cfd_amr_column_shift, the weight between the fine cell under the plane on top of a patch and the coarse cell above it on both grids, from one height with the same fluid",
+  "cfd_amr::pr_hydro: the anchor of the columns of a patch from that weight (anchf), also under another patch of the level",
+  "cfd_amr::restrict_press_hydro: the same anchor",
+  "3D: the lower top ends at the higher patch in two directions",
+  "2 ranks"
+ ]
+}

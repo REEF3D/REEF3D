@@ -35,7 +35,7 @@ Architect: Hans Bihs
 // The free surface from the particles (F 81 1, 2): at every cell centre X the particles within
 // the kernel radius R = 2 h (h the cell size), kernel k = (1 - d^2/R^2)^3, give the water fraction
 //     c(X) = sum_particles k / sum_fluid k
-// where the sum below runs over the sub-cell positions of the seeding (F 83 per cell and
+// (each particle and each position with its volume, pic_data::vol) where the sum below runs over the sub-cell positions of the seeding (F 83 per cell and
 // direction) around X that are not in a solid: c = 1 in water seeded as at the start, also next
 // to solids (they are not counted as air); at the walls of the domain the particles within 3 cells
 // have mirror images beyond them, which make c there as away from walls. c = 0.5 at the
@@ -48,7 +48,8 @@ Architect: Hans Bihs
 // the band, higher in the air (c <= 0.01) likewise, and cells without particles within R the
 // smaller of the old value and -R. In the band the signed distance comes then directly from the zero
 // of h d(c) (pic_f::redistance), the reinitialisation of the level set (F 40, F 44 iterations) continues
-// it beyond the band, and the density and viscosity follow (the fluid update of the level set). The
+// it beyond the band (in the narrow band F 48, 6 cells, set in driver_logic_cfd.cpp: on all cells it
+// was a third of the time of the 2D dam break), and the density and viscosity follow (the fluid update of the level set). The
 // particles of the neighbours near the subdomain boundary come in as a halo (pic_f::halo), so phi
 // does not depend on the decomposition.
 // (The mean position of the particles, Zhu & Bridson 2005, Chen 2017 eq. 3.21, was tried first:
@@ -183,11 +184,46 @@ void pic_f::support(lexer *p, fdm *a)
 
     // the sub-cell positions in the fluid, cells with the margin
     auto gid = [&](int ci, int cj, int ck) { return ((ci+fm)*ny_g + (cj-jlo))*nz_g + (ck+fm); };
-    std::vector<char> fluid(size_t(nx_g)*ny_g*nz_g*npc, 0);
+    const size_t ng = size_t(nx_g)*ny_g*nz_g;
+
+    // with floating bodies again in every stage, but only the cells that one of them reaches now or
+    // reached the last time (a value of its level set below 0 in the cells the interpolation in
+    // pic_f::blocked takes), and the kernel sums of the cells around those that changed. (All cells
+    // each time took more than the rest of the step in 3D.) A moving bed: all
+    const bool all = fluid.size()!=ng*npc || p->S10>0;
+
+    if(all)
+    {
+    fluid.assign(ng*npc,0);
+    atbody.assign(ng,0);
+    }
+
+    std::vector<char> changed(ng,all ? 1 : 0);
+    fluidnew = all;
 
     for(int ci=-fm; ci<p->knox+fm; ++ci)
     for(int cj=jlo; cj<=jhi; ++cj)
     for(int ck=-fm; ck<p->knoz+fm; ++ck)
+    {
+    const size_t g = size_t(gid(ci,cj,ck));
+    char body = 0;
+
+    if(p->X10>0)
+    for(int ni=std::max(ci-1,-fm); ni<=std::min(ci+1,p->knox+fm-1) && !body; ++ni)
+    for(int nj=std::max(cj-1,jlo); nj<=std::min(cj+1,jhi) && !body; ++nj)
+    for(int nk=std::max(ck-1,-fm); nk<=std::min(ck+1,p->knoz+fm-1); ++nk)
+    if(a->fb(ni,nj,nk)<0.0)
+    {
+    body = 1;
+    break;
+    }
+
+    const bool todo = all || body || atbody[g];
+    atbody[g] = body;
+
+    if(!todo)
+    continue;
+
     for(int qi=0; qi<npd; ++qi)
     for(int qj=0; qj<ny; ++qj)
     for(int qk=0; qk<npd; ++qk)
@@ -199,20 +235,57 @@ void pic_f::support(lexer *p, fdm *a)
         // outside the domain: the mirror images of the particles (pic_f::phi_build) fill it
         const bool outside = x<xglo_s || x>xglo_e || z<zglo_s || z>zglo_e || (p->j_dir==1 && (y<yglo_s || y>yglo_e));
 
-        if(!outside && blocked(p,a,x,y,z))
-        continue;
+        const char in = (!outside && blocked(p,a,x,y,z)) ? 0 : 1;
+        char &f = fluid[g*npc + (qi*ny + qj)*npd + qk];
 
-        fluid[size_t(gid(ci,cj,ck))*npc + (qi*ny + qj)*npd + qk] = 1;
+        if(f!=in)
+        {
+        f = in;
+        changed[g] = 1;
+        fluidnew = true;
+        }
+    }
     }
 
+    if(!fluidnew)
+    return;
+
     const int n = p->knox*p->knoy*p->knoz;
+
+    if(all)
+    {
     cnorm.assign(n,0.0);
     crad.assign(n,0.0);
+    }
+
+    // the cells within 3 of a changed one, along one axis after the other
+    if(!all)
+    {
+        const size_t st[3] = {size_t(ny_g)*nz_g, size_t(nz_g), 1};
+        const int len[3] = {nx_g,ny_g,nz_g};
+
+        for(int ax=0; ax<3; ++ax)
+        {
+            const std::vector<char> old = changed;
+
+            for(size_t g=0; g<ng; ++g)
+            if(old[g])
+            {
+                const int at = int((g/st[ax])%len[ax]);
+
+                for(int m=std::max(-3,-at); m<=std::min(3,len[ax]-1-at); ++m)
+                changed[g + m*std::ptrdiff_t(st[ax])] = 1;
+            }
+        }
+    }
 
     for(int ci=0; ci<p->knox; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
+        if(!changed[gid(ci,cj,ck)])
+        continue;
+
         const double h = cellsize(p,marge,ci,cj,ck);
         const double R = KR*h;
         const double R2 = R*R;
@@ -226,6 +299,7 @@ void pic_f::support(lexer *p, fdm *a)
         for(int nk=std::max(ck-3,-fm); nk<=std::min(ck+3,p->knoz+fm-1); ++nk)
         {
             const size_t base = size_t(gid(ni,nj,nk))*npc;
+            const double vq = cellvolume(p,ni,nj,nk)/double(npc);
 
             for(int qi=0; qi<npd; ++qi)
             for(int qj=0; qj<ny; ++qj)
@@ -238,7 +312,7 @@ void pic_f::support(lexer *p, fdm *a)
                 const double y = p->j_dir==1 ? p->YN[nj+marge] + (double(qj)+0.5)/double(npd)*p->DYN[nj+marge] : Y;
                 const double z = p->ZN[nk+marge] + (double(qk)+0.5)/double(npd)*p->DZN[nk+marge];
 
-                sw += kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
+                sw += vq*kernel((x-X)*(x-X) + (y-Y)*(y-Y) + (z-Z)*(z-Z), R2);
             }
         }
 
@@ -252,6 +326,14 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 {
     const double starttime = pgc->timer();
 
+    phi_band(p,a,pgc);
+    phi_rest(p,a,pgc,stage);
+
+    phitime += pgc->timer() - starttime;
+}
+
+void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
+{
     // floating bodies (X 10): the fluid around them changes
     if(p->X10>0 && p->count>0)
     support(p,a);
@@ -259,26 +341,59 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     const int n = p->knox*p->knoy*p->knoz;
     std::vector<double> sw(n,0.0);
 
+    // the largest kernel radius
+    double rm = 0.0;
+    for(int l=0; l<n; ++l)
+    rm = std::max(rm,crad[l]);
+    const double rm2 = rm*rm;
+
     // the particles of this rank and the halo: their kernel weights at the cell centres around
-    auto deposit = [&](double x, double y, double z)
+    auto deposit = [&](double x, double y, double z, double vol)
     {
         const int ci = cell(p->XN,p->knox,x);
         const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
         const int ck = cell(p->ZN,p->knoz,z);
 
-        for(int ti=std::max(ci-3,0); ti<=std::min(ci+3,p->knox-1); ++ti)
-        for(int tj=(p->j_dir==1 ? std::max(cj-3,0) : 0); tj<=(p->j_dir==1 ? std::min(cj+3,p->knoy-1) : 0); ++tj)
-        for(int tk=std::max(ck-3,0); tk<=std::min(ck+3,p->knoz-1); ++tk)
-        {
-            const int l = lid(p,ti,tj,tk);
-            const double dx = x - p->XP[ti+marge];
-            const double dy = p->j_dir==1 ? y - p->YP[tj+marge] : 0.0;
-            const double dz = z - p->ZP[tk+marge];
-            const double d2 = dx*dx + dy*dy + dz*dz;
-            const double R2 = crad[l]*crad[l];
+        const int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
+        double dz2[7];
 
-            if(d2<R2)
-            sw[l] += kernel(d2,R2);
+        for(int tk=k0; tk<=k1; ++tk)
+        {
+        const double dz = z - p->ZP[tk+marge];
+        dz2[tk-k0] = dz*dz;
+        }
+
+        for(int ti=std::max(ci-3,0); ti<=std::min(ci+3,p->knox-1); ++ti)
+        {
+            const double dx = x - p->XP[ti+marge];
+
+            if(dx*dx>=rm2)
+            continue;
+
+            for(int tj=(p->j_dir==1 ? std::max(cj-3,0) : 0); tj<=(p->j_dir==1 ? std::min(cj+3,p->knoy-1) : 0); ++tj)
+            {
+                const double dy = p->j_dir==1 ? y - p->YP[tj+marge] : 0.0;
+                const double dh2 = dx*dx + dy*dy;
+
+                if(dh2>=rm2)
+                continue;
+
+                const int l0 = lid(p,ti,tj,0);
+
+                for(int tk=k0; tk<=k1; ++tk)
+                {
+                    const double d2 = dh2 + dz2[tk-k0];
+
+                    if(d2>=rm2)
+                    continue;
+
+                    const int l = l0+tk;
+                    const double R2 = crad[l]*crad[l];
+
+                    if(d2<R2)
+                    sw[l] += vol*kernel(d2,R2);
+                }
+            }
         }
     };
 
@@ -292,7 +407,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     for(int ck=0; ck<p->knoz; ++ck)
     band[2] = std::max(band[2], 3.0*p->DZN[ck+marge]);
 
-    auto images = [&](double x, double y, double z)
+    auto images = [&](double x, double y, double z, double vol)
     {
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int nx=1, ny=1, nz=1;
@@ -322,7 +437,7 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         for(int a1=0; a1<nx; ++a1)
         for(int a2=0; a2<ny; ++a2)
         for(int a3=0; a3<nz; ++a3)
-        deposit(xs[a1],ys[a2],zs[a3]);
+        deposit(xs[a1],ys[a2],zs[a3],vol);
     };
 
     // F 76 1: in the stages of the step a particle may be beyond an open boundary (pic_f::stage),
@@ -334,17 +449,18 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
     for(const auto &q : P)
     if(!beyond(q.x))
-    images(q.x,q.y,q.z);
+    images(q.x,q.y,q.z,q.vol);
 
     std::vector<double> H;
     halo(p,pgc,H);
 
-    for(size_t m=0; m+2<H.size(); m+=3)
+    for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
-    images(H[m],H[m+1],H[m+2]);
+    images(H[m],H[m+1],H[m+2],H[m+3]);
 
     // the new level set: near the surface from the water fraction, the old one extended elsewhere
-    std::vector<char> inband(n,0);
+    std::vector<char> &inband = sband;
+    inband.assign(n,0);
 
     for(int ci=0; ci<p->knox; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
@@ -379,11 +495,14 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
         inband[l] = 1;
         }
     }
+}
 
+void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
+{
     pgc->start4(p,a->phi,gcval_phi);
 
     // the signed distance in the band from the zero of h d(c) (pic_f_redist.cpp)
-    redistance(p,a,inband);
+    redistance(p,a,sband);
     pgc->start4(p,a->phi,gcval_phi);
 
     // the relaxation zones of the waves (B 98 2, B 99 1, 2): phi relaxed towards that of the waves,
@@ -427,15 +546,16 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     // F 81 1, single phase: those of the water everywhere (the air is not in the momentum; the
     // pressure is 0 at the surface, pic_gfm.cpp)
     if(single)
+    phi_water(p,a);
+}
+
+void pic_f::phi_water(lexer *p, fdm *a)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+
+    for(int n=0; n<size; ++n)
     {
-        const int size = p->imax*p->jmax*p->kmax;
-
-        for(int n=0; n<size; ++n)
-        {
-        a->ro.V[n] = p->W1;
-        a->visc.V[n] = p->W2;
-        }
+    a->ro.V[n] = p->W1;
+    a->visc.V[n] = p->W2;
     }
-
-    phitime += pgc->timer() - starttime;
 }

@@ -26,11 +26,16 @@ Author: Hans Bihs
 #include<cmath>
 
 //  Refinement zone of the moving bodies (zone_bodies of the module): a margin zr around the
-//  wetted hull, reaching ahead of the bow by the distance travelled until the next regrid,
+//  wetted hull (up to zone_level), reaching ahead of the bow by the distance travelled until the next regrid,
 //  and a wake wedge behind the bow with half angle za and length zL at most (only where the
 //  bow has been).  With zalign the rectangle is aligned with x and y and grown on every side
 //  by the distance travelled until the next regrid, without wake.  zone_setup also lists the hull triangles below the still water level
 //  (ztri), which the module can use to evaluate the body on its patches.
+
+double reefamr::zone_level(double x0, double x1, double y0, double y1)
+{
+    return p0->wd;
+}
 
 // triangles below the still water level and the refinement zone of every body
 void reefamr::zone_setup(lexer *p)
@@ -87,15 +92,28 @@ void reefamr::zone_setup(lexer *p)
 
         z.smin = z.nmin = 1.0e20;
         z.smax = z.nmax = -1.0e20;
+
+        // the level of the wetted hull: a hull on a crest stands above the still water level, and with that
+        // level its ends would leave the zone (and the patches would cut through the hull)
+        double px0=1.0e20, px1=-1.0e20, py0=1.0e20, py1=-1.0e20;
+        for(int n=0; n<o->amr_tricount(); ++n)
+        for(int q=0; q<3; ++q)
+        {
+            px0 = MIN(px0,tx[n][q]); px1 = MAX(px1,tx[n][q]);
+            py0 = MIN(py0,ty[n][q]); py1 = MAX(py1,ty[n][q]);
+        }
+        const double zw = MAX(p->wd,zone_level(px0,px1,py0,py1));
+
         z.bx0 = z.by0 = 1.0e20;
         z.bx1 = z.by1 = -1.0e20;
 
         for(int n=0; n<o->amr_tricount(); ++n)
         {
-            if(tz[n][0]>p->wd+psi && tz[n][1]>p->wd+psi && tz[n][2]>p->wd+psi)
-            continue;
-
+            if(tz[n][0]<=p->wd+psi || tz[n][1]<=p->wd+psi || tz[n][2]<=p->wd+psi)
             ztri[nb].push_back(n);
+
+            if(tz[n][0]>zw+psi && tz[n][1]>zw+psi && tz[n][2]>zw+psi)
+            continue;
 
             for(int q=0; q<3; ++q)
             {
@@ -104,7 +122,7 @@ void reefamr::zone_setup(lexer *p)
             }
 
             for(int q=0; q<3; ++q)
-            if(tz[n][q]<=p->wd+psi)
+            if(tz[n][q]<=zw+psi)
             {
                 double dx = tx[n][q]-z.cx, dy = ty[n][q]-z.cy;
                 double s = dx*z.ex + dy*z.ey;

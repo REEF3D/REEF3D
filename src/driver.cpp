@@ -38,10 +38,15 @@ Author: Hans Bihs
 #include"seastate_f.h"
 #include"met_provider.h"
 #include"cfd_amr.h"
+#include"pic.h"
 #include"reefcouple.h"
 #include"seastate_remote.h"
 #include"coral/reef3d/coral_reef3d.h"
+#include"nhflow_convection.h"
+#include"nhflow_thinbody.h"
+#include"nhflow_momentum.h"
 #include"coral/reef3d/coral_fluid_sampler.h"
+#include"surfer_coupling.h"
 #include"fnpf_amr.h"
 
 driver::driver(int& argc, char **argv)
@@ -285,6 +290,10 @@ void driver::nhflow_driver()
 
     coral_ini();
 
+    // surfers on the waves (Z 60)
+    if(p->Z60>0)
+    psurf = new surfer_coupling(p,pgc);
+
     // NHFLOW on a device (N 60): the device takes the momentum step and the time step control (nhflow_device_runner.h);
     // a case it cannot run stays on the CPU step
     if(nhflow_device_runner::wanted(p))
@@ -326,6 +335,7 @@ void driver::cfd_driver()
         pcfdamr = new cfd_amr(p,a,pgc,pmom,ppress,ppois,pflow,pvrans,pfsi,pini,pturb,p6dof);
         pcfdamr->scalar_objects(pheat,pconc);
         pcfdamr->ini(p,a,pgc);
+        ppic->refinement(p,a,pgc,pcfdamr);
         pprint->amr_probes(pcfdamr);
     }
 
@@ -356,9 +366,16 @@ void driver::coral_ini()
         if(p->A10==5)
         pcoral->set_sampler(new coral_sampler_nhflow(p,d));
         
+        if(p->A10==6)
+        pcoral->set_sampler(new coral_sampler_cfd(p,a,pgc));
+        
         // shells on the free surface (fluid_sheet)
         if(p->A10==3)
         pcoral->set_fnpf(p,c,pgc);
+        
+        // closed cages, bags and skirts as walls of the resolved water (wall)
+        if(p->A10==5)
+        pcoral->set_nhflow(d);
         
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
         if(p->I45==1)
@@ -368,6 +385,13 @@ void driver::coral_ini()
         }
         
         pcoral->ini(p,pgc);
+
+        // the walls in the fluxes
+        if(p->A10==5 && d->wall!=nullptr)
+        pnhfconvec->set_hook(d->thinbody,0);
+        
+        if(pcoral->walls_changed())
+        pnhfmom->inidisc(p,d,pgc,pnhfsf);
 
         // the free surface lowered by the draft of the shells: sigma grid and boundary values again
         if(pcoral->sheet_changed())

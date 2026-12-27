@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include"momentum_rk.h"
 #include"pjm_corr.h"
 #include"pic_gfm.h"
+#include"pic_f_amr.h"
 #include"cfd_singlephase.h"
 #include<set>
 #include<array>
@@ -49,6 +50,7 @@ Architect: Hans Bihs
 #include<limits>
 #include"definitions.h"
 #include"forcing_share.h"
+#include"cfd_amr_column.h"
 
 using PRS = amr_phase<cfd_amr::PR_NPART>;
 
@@ -1491,7 +1493,7 @@ void cfd_amr::pr_weights()
         phs += F.sw[m]*gfd(F.sg[m])->phi.V[F.sq[m]];
 
         // (F 66: a cell counts as water from the level of its grid, pic_gfm_water)
-        const double wf = pic_gfm_wet41_level(CP(F.pid)->pp), wc = pic_gfm_wet41_level(glex(F.gc));
+        const double wf = pic_gfm_wet_level(CP(F.pid)->pp), wc = pic_gfm_wet_level(glex(F.gc));
         F.fw = phf>=wf;
         F.cw = gfd(F.gc)->phi.V[F.qc]>=wc;
 
@@ -1514,7 +1516,7 @@ void cfd_amr::pr_weights()
                     if(phm>=wc)
                     continue;
                     // x_m = x_C (1 - 1/theta)
-                    F.sw[0] += F.sw[m]*(1.0 - 1.0/pic_gfm_theta(phC,phm));
+                    F.sw[0] += F.sw[m]*(1.0 - 1.0/pic_gfm_theta(p0,phC,phm));
                     F.sw[m] = 0.0;
                 }
             }
@@ -1541,7 +1543,7 @@ void cfd_amr::pr_weights()
                     // the line from the neighbour (at sb) to the surface (theta from it towards the
                     // coarse cell), at the offset tdel of the fine cell
                     const double a = F.tdel[tb]/double(sb);
-                    const double wv = MAX(0.0,1.0 - (1.0-a)/pic_gfm_theta(fc.V[F.sq[mb]],phC));
+                    const double wv = MAX(0.0,1.0 - (1.0-a)/pic_gfm_theta(p0,fc.V[F.sq[mb]],phC));
                     for(int m=0; m<F.ns; ++m)
                     F.sw[m] = 0.0;
                     F.sw[mb] = wv;
@@ -1554,16 +1556,80 @@ void cfd_amr::pr_weights()
         if(phf>=wf)
         {
             F.gs = 0.0;
-            F.gf = 1.0/pic_gfm_theta(phf,phs);
+            F.gf = 1.0/pic_gfm_theta(p0,phf,phs);
         }
         else if(phs>=wc)
         {
-            F.gs = 1.0/pic_gfm_theta(phs,phf);
+            F.gs = 1.0/pic_gfm_theta(p0,phs,phf);
             F.gf = 0.0;
         }
         else
         F.gs = F.gf = 0.0;
     }
+}
+
+// The weight of the fluid above the coarse cell ci of grid gc on top of a patch, as the coarse grid has
+// it (the face densities of its w equation, the interface width of its level) less the weight of the
+// same column with the interface width wfine of the patch (the level set linear between the coarse
+// centres, 8 points per face).  Up from the cell as long as the faces lie in the interface band of the
+// coarse grid: zero with one phase at the top of the patch.
+//
+// The coarse cell above a patch holds the weight of the mixture of its level above it.  Where the free
+// surface lies just below the top of a patch that is air for the patch (half the interface width), and
+// the fine row below the top took the pressure of that mixture: under a surface that is not level a
+// pressure gradient along the row, in the air (a sloshing surface through the top of a static band:
+// 1.28 m/s against 0.30 m/s on one grid).  pr_hydro starts the coarse column of the patch with it, so
+// both columns count from the air above the interface band
+double cfd_amr::pr_above(int gc, const int *ci, double wfine, field &phi)
+{
+    lexer *q = glex(gc);
+    const int m = q->margin;
+    const int i = ci[0], j = ci[1];
+    const double g = fabs(p0->W22);
+    auto rho = [&](double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
+
+    double d = 0.0;
+    for(int k=ci[2]; k<ci[2]+8 && k+1<=q->knoz+m-1; ++k)
+    {
+        const double a = phi(i,j,k), b = phi(i,j,k+1);
+        const double w = interface_width_face(q,phi,i,j,k,0,0,1);
+        if((a<-w && b<-w) || (a>w && b>w))
+        break;
+        if(q->flag4[cell_index(q,i,j,k)]<=0 || q->flag4[cell_index(q,i,j,k+1)]<=0)
+        break;
+        const double dz = q->DZP[k+marge];
+        double wf = 0.0;
+        for(int n=0; n<8; ++n)
+        {
+            const double s = (double(n)+0.5)/8.0;
+            wf += rho(a + s*(b-a),wfine);
+        }
+        d += g*(rho(0.5*(a+b),w) - wf/8.0)*dz;
+    }
+    return d;
+}
+
+// The weight between the centre of the top cell (i,j,kt) of a patch and the centre of the coarse cell
+// above it (dist apart), as the patch has it: its interface width, the level set of its column continued
+// upwards with its slope, 8 points.
+//
+// pr_hydro took the density of the face of the patch edge for it, at the face one value with the mean of
+// the interface widths of the two levels.  With the free surface just below the top of the patch that is
+// a mixture where the patch has air (14.7 kg/m3 against 1.3, the surface 1 cm below the top), and the
+// top row of the patch, in the air, stood under 1 Pa of it, changing along the row under a surface that
+// is not level: 6 m/s2 on the air there
+double cfd_amr::pr_between(lexer *pp, field &pf, int i, int j, int kt, double dist)
+{
+    const double g = fabs(p0->W22);
+    const double w = interface_width(pp,pf,i,j,kt);
+    const double slope = (pf(i,j,kt)-pf(i,j,kt-1))/pp->DZP[kt-1+marge];
+    double r = 0.0;
+    for(int n=0; n<8; ++n)
+    {
+        const double H = heaviside(pf(i,j,kt) + (double(n)+0.5)/8.0*dist*slope,w);
+        r += pp->W1*H + pp->W3*(1.0-H);
+    }
+    return g*r/8.0*dist;
 }
 
 // The hydrostatic pressure of the fine cell and at its position on the coarse side, for the faces
@@ -1607,10 +1673,12 @@ void cfd_amr::pr_hydro(int lsub)
     // row below the edge took a pressure gradient in the air (2.7 m/s against 0.3 m/s on one grid, a
     // sloshing surface through the top of a band).
     // G 17 1: the coarse column of a patch starts at the coarse cell above the plane, whose value is
-    // that of the fine cell below it less the weight between the two centres with the density of the
-    // face between them (the face of the patch edge then has the gravity of its own density, as any
-    // face of a grid); the mean over the fine columns under the coarse one.  Down from there the
+    // that of the fine cell below it less the weight between the two centres as the patch has it
+    // (pr_between; first with the density of the face between them, which has the mean of the interface
+    // widths of the two levels); the mean over the fine columns under the coarse one.  Down from there the
     // columns are as before.  With one phase at the plane both are the same (kept to the last digit).
+    // The value of the coarse cell above holds the weight of the mixture of the coarse grid above it,
+    // the patch has none of it: pr_above, both columns from the air above the interface band.
     std::unordered_map<unsigned long long,std::pair<double,int>> anch;
     auto akey = [&](int gg, int i, int j, int k) -> unsigned long long
     {
@@ -1629,8 +1697,44 @@ void cfd_amr::pr_hydro(int lsub)
         continue;
         const double Hf = heaviside(pf(i,j,kt),interface_width(pp,pf,i,j,kt));
         auto &a = anch[akey(F.gc,F.ci[0],F.ci[1],F.ci[2])];
-        a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge] - g*F.rog*F.dist;
+        a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge] - pr_between(pp,pf,i,j,kt,F.dist)
+                 + pr_above(F.gc,F.ci,interface_width(pp,pf,i,j,kt),lsf(F.gc));
         a.second += 1;
+    }
+
+    // The plane on top of a patch inside the interface band of the coarser grid: that anchor ties the
+    // two columns with the weight of one face, and what the two grids differ by above the plane (the
+    // band of the coarser grid, at twice the width) went into the pressure of the patch.  A patch alone
+    // takes that as a constant.  A patch with another patch of its level on a part of its top (two
+    // boxes with their tops at different heights, the patches around a rising body) has no such faces
+    // under the other patch, and the two patches do not share one constant: still water 2.1 m/s with
+    // the surface two coarse cells under the lower top, 0.3 to 1.0 m/s with it closer or through it.
+    // There the two columns hang on one height at which both grids have the same fluid
+    // (cfd_amr_column.h): the fine cells under the plane of every patch (anchf), also under another
+    // patch, less the weight T between them and the coarse cell above, on both grids.  With one fluid
+    // from the fine cell to the coarse cell the anchor above is that weight and is kept.
+    std::unordered_map<unsigned long long,std::pair<double,int>> anchf;
+    const bool colabs = (p0->G17==1 && p0->G9==1 && zgrav && rr[2]==2 && rr[0]==2);
+    if(colabs)
+    for(int l=1; l<=maxlev; ++l)
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        lexer *pp = c->pp;
+        field &pf = lsf(id);
+        const int kt = pp->knoz-1;
+        const long long K = floor_div(c->hi[2]+1,rr[2]);
+        for(int i=0; i<pp->knox; ++i)
+        for(int j=0; j<pp->knoy; ++j)
+        {
+            if(pp->flag4[cell_index(pp,i,j,kt)]<=0)
+            continue;
+            const long long I = floor_div(c->lo[0]+i,rr[0]), J = floor_div(c->lo[1]+j,rr[1]);
+            const double Hf = heaviside(pf(i,j,kt),interface_width(pp,pf,i,j,kt));
+            auto &a = anchf[((unsigned long long)l<<56) | ((unsigned long long)(I+64)<<38) | ((unsigned long long)(J+64)<<20) | (unsigned long long)(K+64)];
+            a.first += g*(pp->W1*Hf + pp->W3*(1.0-Hf))*0.5*pp->DZN[kt+marge];
+            a.second += 1;
+        }
     }
 
     auto column = [&](int gg, int i, int j, int ktop, int kc, double &val) -> bool
@@ -1662,11 +1766,31 @@ void cfd_amr::pr_hydro(int lsub)
                 auto start = [&](int ii, int jj, double &h0, double &h1) -> bool
                 {
                     auto ia = anch.find(akey(gg,ii,jj,ktop));
-                    if(ia==anch.end())
-                    return false;
                     h0 = g*rho(phi(ii,jj,ktop-1),interface_width(q,phi,ii,jj,ktop-1))*0.5*q->DZN[ktop-1+marge];
-                    h1 = ia->second.first/double(ia->second.second)
-                       + g*rho(0.5*(phi(ii,jj,ktop-1)+phi(ii,jj,ktop)),interface_width_face(q,phi,ii,jj,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
+                    const double fc = g*rho(0.5*(phi(ii,jj,ktop-1)+phi(ii,jj,ktop)),interface_width_face(q,phi,ii,jj,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
+                    double base = 0.0;
+                    bool have = false;
+                    // one reference for both grids (anchf); its share wgt against the anchor of the
+                    // face (where there is none: the start at the plane)
+                    if(colabs)
+                    {
+                        auto ib = anchf.find(akey(gg,ii,jj,ktop));
+                        double T, wgt;
+                        bool same;
+                        if(ib!=anchf.end() && cfd_amr_column_shift(q,phi,ii,jj,ktop,g,T,same,wgt) && !(same && ia!=anch.end()))
+                        {
+                            const double other = (ia!=anch.end()) ? ia->second.first/double(ia->second.second) : h0-fc;
+                            base = other + wgt*(ib->second.first/double(ib->second.second) - T - other);
+                            have = true;
+                        }
+                    }
+                    if(!have)
+                    {
+                        if(ia==anch.end())
+                        return false;
+                        base = ia->second.first/double(ia->second.second);
+                    }
+                    h1 = base + fc;
                     return true;
                 };
                 double h0,h1;
@@ -1806,7 +1930,8 @@ double cfd_amr::forced_share(int g, const int *c, int d)
     return forcing_share_face(q,f,i0,j0,k0,d);
     const int i1 = i0+e[0], j1 = j0+e[1], k1 = k0+e[2];
 
-    // |n_d| of the level set ls at cell c (central differences, as the forcing)
+    // |n_d| of the level set ls at cell c (central differences, as the forcing of the bodies, X 14 1; the
+    // solids and the bed: the mean of the two cells of the face, forcing_absn)
     auto normal_d = [&](field &ls) -> double
     {
         const double nx = (ls(i0+1,j0,k0) - ls(i0-1,j0,k0))/(2.0*q->DXN[i0+marge]);
@@ -1838,7 +1963,7 @@ double cfd_amr::forced_share(int g, const int *c, int d)
         if(q->B21==1 && ph>=0.0)
         {
             const bool topo_normal = q->topoforcing>0 && (q->solidread==0 || phs>=pht);
-            Hs *= normal_d(topo_normal ? (field&)f->topo : (field&)f->solid);
+            Hs *= forcing_absn(q,topo_normal ? (field&)f->topo : (field&)f->solid,i0,j0,k0,d,true);
         }
         H += Hs;
     }
@@ -2026,14 +2151,14 @@ void cfd_amr::pr_predict(int s)
                 const double am = (F.dir>0) ? pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]) : pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]);
                 const double al = (F.dir>0) ? pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]) : pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]);
                 const double dx = dp[F.d][Lc+marge];
-                const double wm = pic_gfm_wet41_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir>0) ? qc : qp);
+                const double wm = pic_gfm_wet_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet_level((F.dir>0) ? qc : qp);
                 double g = 0.0;
                 if(fm>=wm && fl>=wl)
                 g = (pl-pm)/dx;
                 else if(fm>=wm)
-                g = (al-pm)/(pic_gfm_theta(fm,fl)*dx);
+                g = (al-pm)/(pic_gfm_theta(p0,fm,fl)*dx);
                 else if(fl>=wl)
-                g = (pl-am)/(pic_gfm_theta(fl,fm)*dx);
+                g = (pl-am)/(pic_gfm_theta(p0,fl,fm)*dx);
                 Gc = g/roc;
 
                 if(F.gs!=1.0 || F.gf!=1.0)
@@ -3479,7 +3604,7 @@ bool cfd_amr::ws_restore(int s)
 }
 
 // the projection of stage s on all grids
-void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
+void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<void()> *src)
 {
     PRS ps_(prc,PR_ASSEMBLY,true);
     const double alpha = mom0->amr_alpha(s);
@@ -3487,8 +3612,20 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 
     // the stage velocities of the patches of the same level next to each other, then the faces at
     // the patch edges
+    if(src==nullptr)
+    {
     fill_vel_after(s);
     pr_predict(s);
+    }
+
+    // a right-hand side of its own: from rest, the weights of the faces at the patch edges alone
+    else
+    {
+    pr_apertures();
+    pr_weights();
+    for(cfd_amr_cf &F : cf)
+    F.ustar = 0.0;
+    }
 
     field &u0 = mom0->amr_velout(a0,0,s), &v0 = mom0->amr_velout(a0,1,s), &w0 = mom0->amr_velout(a0,2,s);
 
@@ -3545,6 +3682,9 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     }
     pic_gfm_keep(nullptr);
 
+    if(src!=nullptr)
+    (*src)();
+
     pr_matrix(s);
 
     // right-hand side into NS, A x0 into NVV (x0 = 0: pcorr cleared by pjm_corr::rhs)
@@ -3559,7 +3699,7 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     }
 
     // x0: the solution of this stage in the last step (ws_restore)
-    const bool ws_x0 = ws_restore(s);
+    const bool ws_x0 = src==nullptr && ws_restore(s);
 
     pr_apply(-1,NVV);
 
@@ -3597,6 +3737,7 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
         PRS pk_(prc,PR_KRYLOV);
         it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
     }
+    if(src==nullptr)
     ws_save(s,std::isfinite(rn) && std::isfinite(bn));
 
     pr_warn(p,"composite projection",it,p->N44,bn,rn);
@@ -3625,6 +3766,14 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     fill_vel_after(s);
     pr_correct(s);
 
+    if(src!=nullptr)
+    {
+    restrict_vel(s);
+    cf_coarse_faces(s);
+    p->poissontime += MPI_Wtime()-t0;
+    return;
+    }
+
     mom0->amr_project_after(p,a0,pgc,u0,v0,w0);
     for(int id=0; id<npat; ++id)
     {
@@ -3637,6 +3786,10 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 
     // F 41 1, 2: the velocity of the water extended into the air on the patches, level by level
     single_extend(pgc,s);
+
+    // F 81 1: on all grids, with the velocities of the particles
+    if(pic!=nullptr)
+    pic->air(s);
 
     restrict_vel(s);
     cf_coarse_faces(s);
@@ -3776,14 +3929,14 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
             const double pm = (F.dir>0) ? pP : pC, fm = (F.dir>0) ? phP : phC;
             const double pl = (F.dir>0) ? pC : pP, fl = (F.dir>0) ? phC : phP;
             const double dx = dp[F.d][Lc+marge];
-            const double wm = pic_gfm_wet41_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir>0) ? qc : qp);
+            const double wm = pic_gfm_wet_level((F.dir>0) ? qp : qc), wl = pic_gfm_wet_level((F.dir>0) ? qc : qp);
             double g = 0.0;
             if(fm>=wm && fl>=wl)
             g = (pl-pm)/dx;
             else if(fm>=wm)
-            g = -pm/(pic_gfm_theta(fm,fl)*dx);
+            g = -pm/(pic_gfm_theta(p0,fm,fl)*dx);
             else if(fl>=wl)
-            g = pl/(pic_gfm_theta(fl,fm)*dx);
+            g = pl/(pic_gfm_theta(p0,fl,fm)*dx);
             Gc = g/roc;
 
             if(F.gs!=1.0 || F.gf!=1.0)

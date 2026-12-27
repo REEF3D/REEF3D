@@ -1,0 +1,24 @@
+{
+ "description": "SFLOW semi-implicit A 210 11, hydrostatic: river reach of 5.5 km (130 m wide, banks 1:3, 310 m3/s) with a weir of which 25 m are gone, and one point source of 0.001 m3/s (R 40). With the depth over the higher bed on every face a wave across the river of 10 s period grew out of round-off (0.1 m at the end of this run, 0.2 m later); with the mean depth of the two cells in deep water (mlflux_faces) the reach is calm, as without the source.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 4500,
+ "files": [
+  "geo.dat",
+  "x-spacing.dat",
+  "y-spacing.dat",
+  "hydrograph_src_1.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "hydro",
+  "stretched"
+ ],
+ "covers": [
+  "sflow_momentum_SI::mlflux_faces with HYDRO sources (R 10, R 40): the face depth of the gravity term in deep water"
+ ],
+ "architect": "Hans Bihs"
+}

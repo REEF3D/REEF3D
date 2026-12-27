@@ -256,7 +256,9 @@ rotor_handles build_rotor(model &m, std::shared_ptr<const wind_inflow> wind, con
     }
     else if(Jg > 0.0)
         m.add_point_mass(h.hub, sp.hub, 0.0, Jg*P);
-    h.drive = &static_cast<drivetrain&>(m.add_load(std::make_unique<drivetrain>(*h.shaft, h.gen_joint, sp.dt, sp.name + "_dt")));
+    drivetrain_settings ds = sp.dt;
+    ds.J_gen = sp.J_gen;
+    h.drive = &static_cast<drivetrain&>(m.add_load(std::make_unique<drivetrain>(*h.shaft, h.gen_joint, ds, sp.name + "_dt")));
     if(pj)
     {
         double jp = 0.0;

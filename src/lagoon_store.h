@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef LAGOON_STORE_H_
 #define LAGOON_STORE_H_
 
-// Writes LAGOON stores (LAGOON lagoon-format SPEC.md, version 0.5): one Zarr v3
+// Writes LAGOON stores (LAGOON lagoon-format SPEC.md, version 0.6): one Zarr v3
 // store per run, one group per output stream, one block per MPI rank.
 //
 // No MPI and no REEF3D types in here: every rank writes its own block's files
@@ -109,7 +109,13 @@ public:
                        const std::vector<double> &levels,
                        const std::vector<variable> &variables,
                        int blocks, const std::string &source,
-                       const std::vector<double> *xc=nullptr, const std::vector<double> *yc=nullptr);
+                       const std::vector<double> *xc=nullptr, const std::vector<double> *yc=nullptr,
+                       bool moving=false);
+
+    // rank 0, a moving grid (create_output with moving; SPEC 2.4), every output t before its commit: the
+    // rigid motion that puts the grid's points where they are then, x = R x0 + c: c (translation) and R as a
+    // unit quaternion (w, x, y, z), w >= 0 (rotation)
+    void write_motion(const std::string &output, int t, const double c[3], const double q[4]);
 
     // every rank, once per output stream: its block (i0, j0: index of its first
     // point in x and y; nx, ny: its number of points; nz: levels, 1 for surfaces).
@@ -170,6 +176,7 @@ private:
     std::map<std::string, std::vector<double> > times;
     std::map<std::string, std::vector<long long> > steps;
     std::map<std::string, std::vector<variable> > block_variables;  // "output/block"
+    std::map<std::string, std::pair<std::vector<double>, std::vector<double> > > motions;  // translation, rotation
 
     void write_array_json(const array_info &a, int nt, const std::string &units,
                           const std::string &name) const;
@@ -190,9 +197,11 @@ public:
 
     // one output of one body: points vertices (3 per triangle, as REEF3D keeps them),
     // x0 and x as xyz of each point, R (row major) and c as REEF3D moved them.
-    // False when the body is not in the store (the vertices are not where the motion
-    // puts them, or the store cannot be written): its VTP file is needed then; from
-    // then on no body is written to the store.
+    // A body whose vertices are once not where the motion puts them (the flaps of a wave
+    // maker) is not rigid: its vertices are stored per output, from the first output on.
+    // False when the body is not in the store (another mesh than before, or the store
+    // cannot be written): its VTP file is needed then; from then on no body is written
+    // to the store.
     bool output(int body, int points, const double *x0, const double *x, const double R[9],
                 const double c[3], double time, long long step);
 
@@ -200,6 +209,8 @@ public:
 
     // the unit quaternion (w, x, y, z), w >= 0, of a rotation matrix (row major)
     static void quaternion(const double R[9], double q[4]);
+    // the rotation matrix (row major) of a unit quaternion
+    static void matrix(const double q[4], double M[9]);
 
 private:
     struct body
@@ -208,6 +219,7 @@ private:
         long long rows = 0;
         std::vector<double> translation, rotation;  // 3 and 4 per output
         bool listed = false;
+        bool rigid = true;                          // false: its vertices per output
         double max_error = 0.0;
     };
     std::string path, solver, key, source, run_json, dir;
@@ -222,6 +234,8 @@ private:
     void write_set_attributes() const;
     void write_body_attributes(int number, const body &b) const;
     void write_motion(int number, const body &b, const char *name, int width) const;
+    void write_vertices(int number, long long row, const std::vector<float> &vertices) const;
+    void loosen(int number, body &b, const double *x0);
 };
 
 // Growing arrays of a store (LAGOON SPEC.md sections 10 and 11): rows appended at the
@@ -363,10 +377,12 @@ public:
         std::vector<double> values; // nx*ny(*nz) per field (x fastest, then y, then z), the fields one after another
     };
 
-    // key: the AMR set, e.g. "nhflow_amr"; source: "REEF3D_NHFLOW_AMR"
+    // key: the AMR set, e.g. "nhflow_amr"; source: "REEF3D_NHFLOW_AMR"; role: "amr", a free surface, or
+    // what else its cells hold ("maxima", "tidal"); latest: the set holds the newest output alone (maps of
+    // the run so far, as their files are written again)
     lagoon_amr(const std::string &path, const std::string &solver, const std::string &key,
                const std::string &source, const std::string &run_json,
-               const std::vector<field> &fields, int gzip_level=1);
+               const std::vector<field> &fields, int gzip_level=1, const std::string &role="amr", bool latest=false);
 
     // one output: its grids, level 0 first. False when it could not be written (no more
     // output to the store then: the .vtr and .vtm files are needed). The set is of 2D grids
@@ -384,6 +400,8 @@ private:
     std::string path, solver, key, source, run_json, dir;
     std::vector<field> fields;
     int gzip_level;
+    std::string role;
+    bool latest;
     bool ok, started;
     int dims;                               // 2: grids of a surface, 3: blocks of a volume
     bool curvilinear;                       // 2D grids with the x and y of every node (G 50)

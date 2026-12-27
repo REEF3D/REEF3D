@@ -26,7 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"ioflow.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -138,7 +138,7 @@ void nhflow_force::rod_force(lexer *p)
     Fxr=Fyr=Fzr=0.0;
     nroot=0;
     
-    const rodtree_coupling *rc = rodtree_coupling::active();
+    const coral_rodtree_link *rc = coral_rodtree_link::active();
     
     if(p->Z20==0 || rc==nullptr)
     return;

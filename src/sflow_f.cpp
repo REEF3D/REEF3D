@@ -53,6 +53,8 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"sflow_level_file.h"
 #include"sflow_memory.h"
+#include"sflow_subgrid.h"
+#include"sflow_structures.h"
 #include"nhflow_rankprof.h"
 #include"coral/reef3d/coral_reef3d.h"
 
@@ -91,6 +93,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     b->wave = new seastate_sflow(p,b,pgc);
     b->wave->ini(p,b,pgc);
+
+    // remote waves (A 750 2) on a multi-block grid: the wave fields of the blocks, then the set-up exchange
+    if(pamr!=nullptr)
+    b->wave->attach(p,b,pgc,pamr);
     }
 	
 	regression_dump rdump(p);
@@ -202,14 +208,18 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         pturb->ktimesave(p,b,pgc);
         pturb->etimesave(p,b,pgc);
 
-        // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
-        if(pcoral!=nullptr)
-        pcoral->step(p,pgc);
 		
         p->simtime+=p->dt;
 
         // ship waves (X 10 3): the loads on the hull and its squat
+        if(pamr!=nullptr)
+        pamr->ship_loads(p,pgc);
+
         p6dof->sflow_step_end(p,b,pgc);
+
+        // REEF3D::CORAL (Z 40): structural model to simtime, the end of the step (the ship of X 10 3 may have taken it there)
+        if(pcoral!=nullptr)
+        pcoral->step_to(p,p->simtime);
 
         // REEF3D::HYDRO: volume budget at the end of the step
         if(b->hydro!=nullptr)
@@ -225,6 +235,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         if(b->slide!=nullptr && p->N48>0)
         p->dt = MIN(p->dt, b->slide->dt_cap(p,pgc));
         
+        // X 10 3: a ship on external dynamics in the semi-implicit step (sixdof_sflow::ext_dt)
+        if(p->N48>0)
+        p->dt = MIN(p->dt, p6dof->sflow_dt_cap());
+
         if(pamr!=nullptr)
         pamr->timestep(p,b,pgc);
 
@@ -264,6 +278,13 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
 	// the maxima of the run (P 112, P 115)
 	pprint->finish(p,b,pgc);
+
+	// subgrid bathymetry (A 237 1): the water depth on its raster
+	if(b->sg!=nullptr)
+	b->sg->finish(p,b,pgc);
+
+	if(b->struc!=nullptr)
+	b->struc->flush();
 
 	// a checkpoint at the end of the run (P 48): it can be continued with a later end (I 45 1)
 	ckpt(p,b,pgc).finish();

@@ -1,0 +1,20 @@
+{
+ "base": "seastate_2d_amr_mpi2",
+ "ctrl_set": {
+  "A 792": "2"
+ },
+ "control_set": {
+  "M 20": "3",
+  "M 30": "1 2 1"
+ },
+ "description": "seastate_2d_amr_mpi2 (the island, G 1 1, wind) on 2 ranks split in y (M 30 1 2 1) with the coast test of the refinement 2 cells wide (A 792 2): level 0 takes the wet flags of the whole domain (0115). Before, the second halo layer of the rank boundary counted as dry and the cells along it were refined: 4 patches, 1,168 refined cells; now 2 and 720, as with the split in x. Validation in Dropbox SEASTATE/validation/90_norway_ww3.",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "0115: seastate_amr::tag, the coast test (A 792 2) of level 0 across the rank boundaries"
+ ]
+}

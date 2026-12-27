@@ -28,9 +28,10 @@ Architect: Hans Bihs
 // * fluid_body: CORAL is the external dynamics of the 6DOF bodies (6DOF_external.h, FNPF two-way; FNPF
 //   and NHFLOW one-way); two-way, the CORAL step of a fluid step happens inside the fluid step
 // * fluid_member: the hull loads of a one-way 6DOF body in strips along a CORAL member
-// * fluid_kinematics: the Morison members and mooring lines of coral.txt take the velocity and free
-//   surface of the resolved fluid (FNPF, NHFLOW, SFLOW), sampled at their points at every fluid time level
+// * fluid_kinematics: the Morison members, mooring lines and nets of coral.txt take the velocity and free
+//   surface of the resolved fluid (FNPF, NHFLOW, SFLOW, CFD), sampled at their points at every fluid time level
 //   (after the fluid step, or at its first stage with two-way bodies)
+// * the nets of coral.txt act on the water of CFD and NHFLOW (coral_farm_link, momentum_sink)
 // * fluid_coupling record: a journal of all of it for the standalone CORAL (replay)
 // * P 18: the mooring lines and the structure's shape to the LAGOON store with every output; the bodies with a shape
 //   (shape <body> stl ...) as rigid bodies (bodies/<solver>_body, the set LAGOON plays as floating bodies; beside the
@@ -45,6 +46,7 @@ Architect: Hans Bihs
 #define CORAL_REEF3D_H_
 
 #include"6DOF_external.h"
+#include<mpi.h>
 #include<functional>
 #include<memory>
 #include<string>
@@ -53,8 +55,12 @@ Architect: Hans Bihs
 class lexer;
 class ghostcell;
 class coral_fluid_sampler;
+class coral_farm_link;
 class coral_sheet_fnpf;
+class coral_skirt_fnpf;
 class fdm_fnpf;
+class fdm_nhf;
+class coral_cage_walls;
 class lagoon_particles;
 class lagoon_bodies;
 
@@ -77,15 +83,22 @@ public:
     void step(lexer*, ghostcell*);
     // the same to the time t1, the end of a fluid step that is already in p->simtime (SFLOW on a device)
     void step_to(lexer*, double t1);
-    // sampling of the fluid for fluid_kinematics (set by the driver before ini: FNPF, NHFLOW, SFLOW)
+    // sampling of the fluid for fluid_kinematics (set by the driver before ini: FNPF, NHFLOW, SFLOW, CFD)
     void set_sampler(coral_fluid_sampler*);
     // shells on the free surface of FNPF (fluid_sheet, coral_sheet_fnpf.h): set_fnpf by the driver before ini; true from
     // sheet_changed after ini when the free surface was lowered by the draft of the shells (the driver then renews the
     // discretisation); sheet_step: the fluid step (the call that makes it) with the shells
     void set_fnpf(lexer*, fdm_fnpf*, ghostcell*);
+    // walls of the water in NHFLOW (bag or skirt ... wall, coral_cage_wall.h): set_nhflow by the driver before ini;
+    // walls_changed after ini: the free surface was changed (the level inside a bag). text_has_walls: rank 0 looks into coral.txt
+    void set_nhflow(fdm_nhf*);
+    bool walls_changed() const {return walls_changed_;}
+    static bool text_has_walls(MPI_Comm);
     bool has_sheet() const {return sheet_ != nullptr;}
     bool sheet_changed() const {return sheet_changed_;}
     void sheet_step(lexer*, ghostcell*, const std::function<void()> &fluid);
+    // the pressures on the free surface for the fluid step that begins (skirt_loss)
+    void surface_step(lexer*, ghostcell*);
 
     // checkpoints (P 48, I 45): the state of CORAL, the same on all ranks (that of rank 0 is written);
     // restart before ini: ini continues the outputs and takes the state instead of setting up
@@ -110,6 +123,8 @@ public:
     // P 19 1: P 20/P 30; CFD: P 20/P 30 and the windows P 35):
     // * particles/coral_mooring: the mooring lines of coral.txt (dynamic and quasi-static; role "mooring", Tension at
     //   the points, each segment a line cell of two points with the number of its line, as LAGOON reads mooring sets)
+    // * particles/coral_net: the nets and the fabric of closed cages and skirts of coral.txt (role "net", Tension at the
+    //   nodes: per twine, or the principal force per length of the fabric), their ropes are with the mooring lines
     // * particles/coral_structure: the shape of the structure (coral/io/coral_shape.h: hulls and members as tubes,
     //   the beam elements, the blades, hubs and nacelles of the rotors; role "structure", triangles, the CORAL body of
     //   each point, the part of each triangle: 1 hull and members, 2 beam elements, 3 blades, 4 hub and nacelle)
@@ -118,6 +133,7 @@ public:
 private:
     void fail(const std::string&);
     void store_mooring(lexer*, double t, long long step);
+    void store_nets(lexer*, double t, long long step);
     void store_structure(lexer*, double t, long long step);
     // the outputs to the LAGOON store without 6DOF bodies: the next output time of the interval and of each window
     // (set at ini and after a restart), and whether there is one at the end of a fluid step at time t
@@ -140,14 +156,21 @@ private:
     std::unique_ptr<coral::coral_case> case_;
     std::unique_ptr<coral::coupling> cp_;
     std::unique_ptr<coral_fluid_sampler> sampler_;
+    std::unique_ptr<coral_farm_link> farm_;    // nets and fish acting on the water
     bool sampler_told_ = false;
     std::unique_ptr<coral_sheet_fnpf> sheet_;
+    std::unique_ptr<coral_skirt_fnpf> skirt_;       // the reaction of skirt_loss on the water of FNPF ('reaction')
     fdm_fnpf *cf_ = nullptr;
     bool sheet_changed_ = false;
+    std::unique_ptr<coral_cage_walls> walls_;
+    fdm_nhf *dn_ = nullptr;
+    bool walls_changed_ = false;
     std::vector<double> restart_state_;
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written
+    std::unique_ptr<lagoon_particles> lagoon_net_;
+    bool lagoon_net_off_ = false;       // no nets, or the store could not be written
     std::unique_ptr<lagoon_particles> lagoon_structure_;
     bool lagoon_structure_off_ = false; // no shape (no members, beams or rotors), or the store could not be written
     // the bodies with a shape (rank 0; coral/io/coral_shape.h)

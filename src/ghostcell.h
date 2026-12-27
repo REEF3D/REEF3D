@@ -70,6 +70,7 @@ public:
     void start2V(lexer*,double*,int);
     void start3V(lexer*,double*,int);
     void start4V(lexer*,double*,int);
+    void start4V_edges(lexer*,double*);
     void start4V_par(lexer*,double*,int);
     void start5V(lexer*,double*,int);
     void start5Vfull(lexer*,double*,int);
@@ -118,6 +119,7 @@ public:
     
 // Forcing CFD
     void solid_forcing(lexer*,fdm*,double,field&,field&,field&,field&,field&,field&);
+    bool solid_forcing_idle(lexer*,fdm*);   // solid_forcing would add no force, write no field, read no velocity
     void solid_forcing_ini(lexer*,fdm*);
     void solid_forcing_flag_update(lexer*,fdm*);
     bool geometry_changed(lexer*,fdm*);   // signs of solid/topo/fb changed since the last call (on any rank)
@@ -173,6 +175,8 @@ public:
     double globalsum(double);
     void globalsum(double*,int);   // in-place elementwise sum over all ranks, one MPI_Allreduce
     int globalisum(int);
+    long long globallsum(long long);   // 64-bit sum (counts of cells and columns beyond INT_MAX)
+    void globalsum_n(double*,size_t);  // as globalsum(double*,int), in chunks: arrays longer than INT_MAX
     double globalmax(double);
     void globalmax(double*,int);   // in-place elementwise max over all ranks, one MPI_Allreduce
     double globalmin(double);
@@ -327,6 +331,7 @@ private:
 
 	double *send1,*send2,*send3,*send4,*send5,*send6;
 	double *recv1,*recv2,*recv3,*recv4,*recv5,*recv6;
+    std::vector<double> edge_send,edge_recv;
 	int *isend1,*isend2,*isend3,*isend4,*isend5,*isend6;
 	int *irecv1,*irecv2,*irecv3,*irecv4,*irecv5,*irecv6;
 	double recvsum,recvmin,recvmax;

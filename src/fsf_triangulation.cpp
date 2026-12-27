@@ -43,7 +43,7 @@ void fsf_vtp::triangulation(lexer *p,fdm* a, ghostcell *pgc, field& f)
     {
         epsi=interfac*(1.0/3.0)*(p->DXN[IP] + p->DYN[JP] + p->DZN[KP]);
         
-        if(vertice(i,j,k)<0 && fabs(a->phi(i,j,k))<epsi)
+        if(vertice(i,j,k)<0 && fabs(f(i,j,k))<epsi)
         {
             check=1;
 

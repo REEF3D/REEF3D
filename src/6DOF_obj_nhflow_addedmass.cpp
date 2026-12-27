@@ -280,3 +280,50 @@ void sixdof_obj_nhflow::fraction_stabilisation(lexer *p)
     
     lagged_added_mass(p,Adf_);
 }
+
+// A body that follows an external solver (REEF3D::CORAL, fluid_body): the stages of the fluid start from the combination
+// of the stages before (TVD Runge-Kutta), in the body with the velocities u_s it had there, so the projection of stage s
+// sees the acceleration
+//
+//      a_s = (u_s - (combination of u_n, u_1, u_2))/(alpha_s dt),
+//
+// for the 6DOF kernel the acceleration of its own stage, am_prev_. The loads of the projection contain -A a_s; the
+// external solver takes them as FNPF's, F + A a_s and A, and solves its equations of motion with -A a, a its own
+// acceleration: the implicit coupling with the added mass of the hull on the grid, as lagged_added_mass.
+
+void sixdof_obj_nhflow::external_stage_velocity(lexer *p, int s, const Eigen::Vector3d &v, const Eigen::Vector3d &w)
+{
+    Eigen::Matrix<double,6,1> u;
+    u.head<3>() = v;
+    u.tail<3>() = w;
+    
+    if(s<0 || s>2 || p->dt<=0.0)
+    {
+    ext_us_[0] = u;
+    return;
+    }
+    
+    if(s==0)
+    {
+    am_prev_ = (u - ext_us_[0])/p->dt;
+    ext_us_[1] = u;
+    }
+    
+    else if(p->A510==2)
+    am_prev_ = (u - 0.5*ext_us_[0] - 0.5*ext_us_[1])/(0.5*p->dt);
+    
+    else if(s==1)
+    {
+    am_prev_ = (u - 0.75*ext_us_[0] - 0.25*ext_us_[1])/(0.25*p->dt);
+    ext_us_[2] = u;
+    }
+    
+    else
+    am_prev_ = (u - (1.0/3.0)*ext_us_[0] - (2.0/3.0)*ext_us_[2])/((2.0/3.0)*p->dt);
+}
+
+void sixdof_obj_nhflow::external_load_implicit(Eigen::Matrix<double,6,1> &F, Eigen::Matrix<double,6,6> &A) const
+{
+    F += Adf_*am_prev_;
+    A = Adf_;
+}

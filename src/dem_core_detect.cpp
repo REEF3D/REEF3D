@@ -1085,6 +1085,7 @@ void dem_core::reduce()
     // Per body pair (or body-wall), contacts are clustered by normal and each cluster is reduced to
     // the deepest point plus farthest-point samples. This keeps the patch extent (and so the
     // moment arm) but removes most of the static indeterminacy that slows projected Gauss-Seidel.
+    dropped.clear();
     if(manifold<=0 || contacts.size()<2)
     return;
 
@@ -1366,6 +1367,11 @@ void dem_core::reduce()
 
             for(size_t c : sel)
             out.push_back(contacts[c]);
+
+            std::sort(sel.begin(),sel.end());
+            for(size_t c : mem)
+            if(!std::binary_search(sel.begin(),sel.end(),c))
+            dropped.push_back(contacts[c]);
         }
         s=e;
     }

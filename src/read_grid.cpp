@@ -102,12 +102,34 @@ void lexer::read_grid()
         if(mpirank==0)
         {
             const double t0 = MPI_Wtime();
-            vector<vector<char>> rb;
             string msg;
+            bool announced = false;
             
             cout<<"REEF3D decomposes DIVEMesh_Grid/grid-global.dat for "<<mpi_size<<" ranks (M 40 "<<M40<<")"<<endl;
             
-            if(M10!=mpi_size || !dmpart::build("DIVEMesh_Grid/grid-global.dat",mpi_size,rb,msg,M41))
+            // the grid file of every rank sent as soon as it is built and then freed: rank 0 holds one at a time
+            auto ready = [&]()
+            {
+                announced = true;
+                MPI_Bcast(&ok,1,MPI_INT,0,reef3d_comm());
+            };
+
+            auto send = [&](int r, vector<char> &&b)
+            {
+                if(r==0)
+                {
+                    mine = std::move(b);
+                    return;
+                }
+
+                nb = (long long)b.size();
+                MPI_Send(&nb,1,MPI_LONG_LONG,r,4711,reef3d_comm());
+                for(long long off=0; off<nb; off+=1<<30)
+                MPI_Send(b.data()+off,int(min(nb-off,(long long)1<<30)),MPI_CHAR,r,4712,reef3d_comm());
+                vector<char>().swap(b);
+            };
+
+            if(M10!=mpi_size || !dmpart::build_stream("DIVEMesh_Grid/grid-global.dat",mpi_size,send,ready,msg,M41))
             {
                 if(M10!=mpi_size)
                 msg = "M 10 "+to_string(M10)+" is not the number of ranks "+to_string(mpi_size);
@@ -115,18 +137,11 @@ void lexer::read_grid()
                 ok=0;
             }
             
+            if(!announced)
             MPI_Bcast(&ok,1,MPI_INT,0,reef3d_comm());
             
             if(ok)
             {
-                for(int r=1; r<mpi_size; ++r)
-                {
-                    nb = (long long)rb[r].size();
-                    MPI_Send(&nb,1,MPI_LONG_LONG,r,4711,reef3d_comm());
-                    for(long long off=0; off<nb; off+=1<<30)
-                    MPI_Send(rb[r].data()+off,int(min(nb-off,(long long)1<<30)),MPI_CHAR,r,4712,reef3d_comm());
-                }
-                mine = std::move(rb[0]);
                 const streamsize pr = cout.precision();
                 cout<<"decomposition "<<setprecision(3)<<MPI_Wtime()-t0<<" s"<<endl;
                 cout.precision(pr);

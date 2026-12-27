@@ -23,11 +23,13 @@ Architect: Hans Bihs
 #ifndef IDIFF2_FS_DEVICE_H_
 #define IDIFF2_FS_DEVICE_H_
 
+#include<string>
 #include"diffusion.h"
 #include"increment.h"
 #include"cfd_device.h"
 #include<vector>
 
+struct cfd_wall_list;
 class idiff2_FS;
 struct cfd_host_par;
 
@@ -78,6 +80,20 @@ public:
     void apply_v(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
     void apply_w(lexer*, fdm*, ghostcell*, field&, field&, field&, field&) override final;
 
+    // apply for component c with the result left on the device for the predictor of the next step (one-step scheme on
+    // one rank): D, whose cells of the loop are 0, stands for weight times it. predict() with this D takes it from
+    // the device; explicit_flush() brings it to the fields for anything else that reads them (the host as predictor, a
+    // checkpoint). false: nothing done. REEF3D_CFD_DEVICE_DHOLD=0: off
+    bool apply_hold(lexer*, fdm*, ghostcell*, int c, field &D, double weight, field&, field&, field&);
+    static void explicit_flush();
+    bool explicit_held(int c) const {return dheld[c]!=nullptr;}
+
+    // Velocities flush() brought to the host with their ghost cells are on the device still, until the next solve:
+    // for the kernels of the same step that read them (level set, explicit diffusion), at from the start of the
+    // device r of the rank. The ghost cells no kernel sets are sent. mirror_end(): the host changed them
+    static bool mirror(lexer*, const double *u, const double *v, const double *w, cfd_device *r, long at[3]);
+    static void mirror_end() {mholder = nullptr;}
+
     // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
     static bool use(lexer*);
 
@@ -93,13 +109,30 @@ public:
     // the next solve of component c, which then sends no x0. F the terms of the host (sources,
     // pressure gradient, gravity), D the explicit diffusion of the step before or nullptr. false:
     // nothing done, the host makes the predictor as before
-    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt);
+    bool predict(lexer*, fdm*, ghostcell*, int c, godunov_device *g, field &F, field *D, double dt, bool walls=false);
 
     // F and D of the predictor of component c sent ahead, before the Godunov kernels of the component
     // are launched: predict() then sends nothing, and the kernels of the convection and the predictor
     // are one queue with one wait (sending waits for what is in the queue). F and D must be those
     // predict() gets
-    void predict_send(lexer*, fdm*, ghostcell*, int c, field &F, field *D);
+    // out: the field of the host the solution belongs to (held on the device: the ghost cells no wall sets go out)
+    void predict_send(lexer*, fdm*, ghostcell*, int c, field *F, field *D, field &out);
+
+    // The ghost cells of held velocities by a kernel (cfd_ghost_device.h), on one rank: no cells go back and forth
+    // between the sweeps, for the projection and after it, and the sweeps queue without a wait in between.
+    // The host then has nothing of a held velocity until flush(), which brings the ghost cells too.
+    // REEF3D_CFD_DEVICE_GHOST=0: the ghost cells of the host
+    bool device_ghosts() const {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hgc[0] && hgc[1] && hgc[2];}
+
+    // The wall law of the momentum in the predictor (cfk_gwall): the faces of component c, made by the caller for
+    // the state walls_key; predict() applies them, and F of the host is not sent (nullptr in predict_send)
+    // the state walls_key: the loops and the faces the list was made from
+    long walls_key(lexer*, int c) const;
+    bool walls_known(int c, long key) const {return wkey[c]==key;}
+    bool walls_ok(int c) const {return wok[c];}
+    bool walls_set(int c, long key, cfd_wall_list &L);
+    void walls_none(int c, long key) {wkey[c] = key; wok[c] = false;}
+    bool holding_on() const {return holdon;}
 
     // The pressure gradient of component c in the predictor of the device: the pressure and the
     // densities of the faces (pressure::pgrad_arrays) go out once per step, with component 0. true:
@@ -107,6 +140,39 @@ public:
     // predict() then returns false the host adds the gradient itself. Not when a cell of the loop of
     // the component is none of the level set loop (its face density is not in the arrays).
     // REEF3D_CFD_DEVICE_PGRAD=0: the gradient of the host
+    // The velocities stay on the device from the diffusion to the projection (one rank, the projection on
+    // the device, nothing forces: momentum_rk::amr_momentum). While hold is on, a solve leaves its solution on
+    // the device: the host gets it in the cells next to ghost cells only (what its ghost cell routines read)
+    // and sets the ghost cells; everywhere else its field is not current. With the three solutions held,
+    // the projection (pjm_corr_device) sends the ghost cells of the host (held_ghost) and works on the arrays
+    // (held_at: from the start of the device of the rank); they stay held, corrected, for the relaxation zones
+    // (ioflow::vel_relax_device), and momentum_rk::amr_project_after brings them to the host.
+    // flush() brings what is held to the host and ends it; flush_held() does so for whoever holds.
+    void hold(bool on) {holdon = on;}
+    bool held(const double *u, const double *v, const double *w) const
+    {return hoff[0]>=0 && hoff[1]>=0 && hoff[2]>=0 && hfld[0]==u && hfld[1]==v && hfld[2]==w;}
+    bool holds(int c, const double *f) const {return hoff[c]>=0 && hfld[c]==f;}
+    cfd_device* held_root() const {return dev!=nullptr ? dev->root() : nullptr;}
+    long held_at(int c) const {return dev->view_base() + hoff[c];}
+    long mask_gen() const {return maskgen;}   // counts the changes of the loops (their cells, lists and bytes)
+    // The direct forcing of solids and a bed that do not move, on the held velocities (cfk_force): u -= w u in the
+    // cells l of the three components (solid_forcing_cells, gen the state of the lists), and their ghost
+    // cells again. The largest force goes to p->fbmax (and a->maxF, G, H in the first steps) with flush().
+    // false: nothing done (the ghost cells are those of the host, or there is no room)
+    bool force(lexer*, fdm*, const std::vector<int>* const l[3], const double* const w[3], long gen);
+    void held_ghost(lexer*, int c);
+    void held_read(int c);
+    void held_done();
+    bool flush();      // true: with the ghost cells (gcv 10, 11, 12)
+    static void flush_held();
+    // who holds exactly these three fields, nullptr: nobody
+    static idiff2_FS_device* holding(const double *u, const double *v, const double *w)
+    {return (holder!=nullptr && holder->held(u,v,w)) ? holder : nullptr;}
+
+    // The acceleration that is the same in every cell (gravity and W 29) is left out of F of component c:
+    // the next predict() of c adds it in the kernel. If predict() returns false the caller adds it.
+    void gravity(int c, double g) {gacc[c] = g;}
+
     // phi: the level set of those face densities instead of the three arrays (rx, ry, rz not read): the kernel
     // works the density of a face out as density_f::roface does, and the host makes no face densities
     bool pgrad_send(lexer*, fdm*, ghostcell*, int c, const double *press, const double *rx, const double *ry, const double *rz,
@@ -129,7 +195,7 @@ private:
     bool failed = false;
     long ncell = 0;
 
-    long oX0=0, oXA=0, oXB=0, oU=0, oV=0, oW=0, oVI=0, oED=0, oOUT=0;
+    long oX0=0, oXA[3]={0,0,0}, oXB[3]={0,0,0}, oU=0, oV=0, oW=0, oVI=0, oED=0, oOUT=0;   // the iterates: a pair per component
     long oDN[3]={}, oDP[3]={};
 
     // per component: the cells of the loop with their cut faces (the byte of the kernel), the cells that
@@ -140,9 +206,10 @@ private:
     std::vector<double> keep;
 
     long sentcount = -1;
+    long fresh[3] = {-1,-1,-1};     // the step in which pgrad_send has compared the flags of the component, until its solve
 
     // predict(): the arrays of F and D, and the components whose x0 is on the device
-    long oFH = 0, oDD = 0;
+    long oFH = 0, oDD[3] = {0,0,0};
     bool x0dev[3] = {false,false,false};
     bool fsent[3] = {false,false,false};    // predict_send: F and D of the component are on the device
     // pgrad_send: the arrays of the pressure and the three face densities, the step they hold, the
@@ -152,7 +219,13 @@ private:
     long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
+    long maskgen = 0;
+    bool holdon = false;
+    long hoff[3] = {-1,-1,-1};             // the held solution of a component in the block of this scheme, -1: none
+    double *hfld[3] = {nullptr,nullptr,nullptr};   // the field of the host it belongs to
+    inline static idiff2_FS_device *holder = nullptr;
     bool pgdev[3] = {false,false,false};
+    double gacc[3] = {0.0,0.0,0.0};        // the constant acceleration the predictor kernel adds to F (gravity())
     bool pgon = true;
     int allhas[3] = {-1,-1,-1};
     std::vector<int> sf4;
@@ -164,6 +237,49 @@ private:
     double aput = 0.0, arun = 0.0, aget = 0.0, await = 0.0;
     long asteps = 0;
     const double *sU = nullptr, *sV = nullptr, *sW = nullptr;
+
+    // the ghost cells on the device: set 0 gcv 10, 11, 12, set 1 gcv 7, 8, 9 (the projection)
+    struct ghost_place {long n=0, b=0, t=0;};
+    ghost_place gm[2][3];
+    long capg[3] = {0,0,0}, capw[3] = {0,0,0};     // the faces there is room for
+    long cgen[3] = {0,0,0}, ggen[3] = {-1,-1,-1};  // counts the changes of the loop of a component, the one of the maps
+    int gcount[3] = {-1,-1,-1};
+    bool gok[3] = {false,false,false};
+    long rsent[3] = {-1,-1,-1};                    // the step whose rest[] is on the device
+    lexer *hp = nullptr;                           // of what is held
+    ghostcell *hpgc = nullptr;
+    field *hfp[3] = {nullptr,nullptr,nullptr};
+    bool hgc[3] = {false,false,false};             // the ghost cells of the held component are those of the device
+    std::vector<int> rest[3];                      // the ghost cells no map sets
+    std::vector<unsigned char> back[3];            // the cells flush() brings: the loop and the ghost cells of the maps
+    long oRS = 0;                                  // the sums of the residual by columns, PLAN slices
+    enum {PLAN=4};
+    int dplan[3] = {2,2,2};                        // the sweeps the system took the last time
+    bool ghosts(lexer*, ghostcell*, int c);
+    void ghost_launch(lexer*, int c, int set, long off);
+    bool sweeps_queued(lexer*, ghostcell*, int c, cfd_device *ldev, cfd_host_par &H, long db, long &oi, int &sweeps, std::string &err, bool &devfail);
+
+    // the direct forcing: n the cells, b their numbers in the bytes, t the weights and, capf after them, w u
+    ghost_place fm[3];
+    long capf[3] = {0,0,0}, fgen = -1, nbyte = 0;
+    fdm *fforced = nullptr;                        // the largest force of the held velocities is still on the device
+    void force_max();
+
+    // the wall law
+    ghost_place wm[3];
+    std::vector<long> wpass[3];
+    long wkey[3] = {-1,-1,-1};
+    bool wok[3] = {false,false,false};
+    field *dheld[3] = {nullptr,nullptr,nullptr};   // the explicit part of a component on the device, its field
+    double dweight[3] = {1.0,1.0,1.0};
+    long dgen[3] = {-1,-1,-1};
+    bool dkeep = false;
+    inline static idiff2_FS_device *mholder = nullptr;
+    bool mrest = false;
+    long moff[3] = {-1,-1,-1}, mcount = -1;
+    double *mfld[3] = {nullptr,nullptr,nullptr};
+    inline static idiff2_FS_device *dholder = nullptr;
+    bool fzero = false;                            // the array of F holds zeros
 
     cfd_device_clock clock;
 };

@@ -20,7 +20,9 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: constant point force F (global) at a point of a body and a constant moment M (global),
-// optionally switched on linearly over a ramp time (static pushover, prescribed loads, tests).
+// optionally switched on linearly over a ramp time (static pushover, prescribed loads, tests); and a force and moment
+// in time from a table 't Fx Fy Fz [Mx My Mz]' (global, linear in time, zero outside it), added to them: loads
+// recorded elsewhere, e.g. another code's wave excitation, replayed on the body.
 
 #ifndef CORAL_FORCE_H_
 #define CORAL_FORCE_H_
@@ -28,6 +30,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
 #include<string>
+#include<vector>
 
 namespace coral
 {
@@ -47,11 +50,18 @@ namespace coral
         Vec3 F, M;
         double until = 1.0e300;     // released (zero) from this time on: free decay from the loaded equilibrium
 
+        // the table of F and M in time (columns t Fx Fy Fz and optionally Mx My Mz), times the scale
+        void set_table(const std::vector<double> &t, const std::vector<Vec3> &F_t, const std::vector<Vec3> &M_t, double scale=1.0);
+        // F and M of the table at t (zero outside it)
+        void table_at(double t, Vec3 &Ft, Vec3 &Mt) const;
+
     private:
         std::string name_;
         int b_;
         Vec3 s_;
         double ramp_;
+        std::vector<double> tt_;
+        std::vector<Vec3> Ft_, Mt_;
     };
 }
 

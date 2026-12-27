@@ -1,0 +1,22 @@
+{
+ "base": "cfd_3d_dambreak_periodic",
+ "np": 2,
+ "ctrl_add": [
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2"
+ ],
+ "description": "cfd_3d_dambreak_periodic with the single phase (F 41 1): the ghost fluid method, the extension and its band across the periodic sides. Before, the pressure matrix had no surface there and the first step stopped with 3000 m/s (validation CFD AMR speed/35).",
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "singlephase",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "pic_gfm_fluid, pic_gfm_exchange: pic_gfm_matrix, cfd_singlephase::extend, band across periodic sides"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -61,6 +61,8 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
+    int A237;               // SFLOW semi-implicit: subgrid bathymetry (sflow_subgrid.h)
+    int A238;               // SFLOW semi-implicit: hydraulic structures (sflow_structures.h)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;
@@ -585,6 +587,7 @@ public:
     int R33,R35;            // HYDRO: infiltration and sealed fraction from rasters
     double R34;             // HYDRO: sealed fraction
     int R100,R106,R107,R108,R110;    // HYDRO catchment model
+    int R120;                        // HYDRO sewer network
     double R101,R102,R103,R104,R105,R109;
     int *R40_ID,*R41_ID;
     double *R40_x,*R40_y,*R40_Q;
@@ -616,6 +619,7 @@ public:
     double Q88;
     double Q89;
     int Q90;
+    int Q93;
     double Q91;
     double Q92;
     double Q85_xs,Q85_xe,Q85_ys,Q85_ye,Q85_zs,Q85_ze;
@@ -662,6 +666,14 @@ public:
     double S201,S202_hh,S202_vh,S203_O,S203_L,S204_x,S204_y,S204_z,S205,S206,S207,S208,S209,S210,S213,S214_tol;
     double S217_p0,S217_L,S217_T;
     double *S216_x,*S216_y,*S216_z;
+    int S218;                                               // soil: critical Shields number of the bed from the seepage
+    int S219;                                               // soil: box of the soil region
+    double S219_xs,S219_xe,S219_ys,S219_ye,S219_zs,S219_ze;
+    int S220;                                               // soil: preconditioner on several ranks
+    int S221;                                               // soil: residual pore pressure (cyclic loading)
+    double S221_T,S221_Dr;
+    int S225;                                               // soil: NHFLOW soil layer below the bed
+    double S225_H;
 
     // Turbulence
     int T10,T12,T21,T33,T34,T36,T39,T41,T45;
@@ -872,10 +884,11 @@ public:
     double X510_B,X510_Fc,X510_veps;
 
     // FSI
-    int Z10,Z11,Z20,Z30,Z40;
+    int Z10,Z11,Z20,Z30,Z40,Z50;
     double Z21,Z31;
     double *Z11_x,*Z11_y,*Z11_z,*Z11_l,*Z11_w,*Z11_t,*Z11_rho,*Z11_e,*Z11_ix,*Z11_iy,*Z11_iz,*Z11_nu,*Z11_n;
     double Z12_ckx,Z12_cky,Z12_ckz,Z12_cdx,Z12_cdy,Z12_cdz;
+    int Z60;
 
     // Grid
     int Y40,Y60,Y71,Y72,Y73,Y74;
@@ -885,7 +898,7 @@ public:
 
     int* ictrl;
     double* dctrl;
-    const int ctrlsize = 22500;
+    int ctrlsize = 22500;   // numbers in ictrl and dctrl: the single keys, plus the values in ctrl.txt (lexer_read)
 protected:
     int dd_send,dd_recv;
     int ii_send,ii_recv;

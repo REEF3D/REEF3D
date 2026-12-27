@@ -21,18 +21,38 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL standalone executable: runs a CORAL model without a fluid grid.
 //   CORAL [input file]                       (default coral.txt)
+//   CORAL <input file> check                 the input is read and the model built, nothing runs
+//   CORAL <input file> expand                the input with collars, frame moorings, longlines, ... written out
+//                                            (io/coral_input_farm.h)
 //   CORAL <input file> replay <journal>      the fluid input recorded by a coupled REEF3D run
 //                                            (fluid_coupling record), output in this folder
+//   CORAL <site file> ns9415 <folder> [evaluate]     the load cases of a fish farm after NS 9415
+//                                            (loadcase/coral_ns9415.h): written to the folder, evaluated after their runs
+//   CORAL <input file> fmu <name.fmu>        the case as an FMU for co-simulation, FMI 2.0 (io/coral_fmu_export.h)
+//   CORAL <input file> live <measurements|->  the model beside measurements, unknowns estimated (io/coral_live.h)
+//   CORAL <results> post <channel> [from <t>] [m <m>] [n_eq <n>] [blocks <n>] [curve <name> <size>]
+//                                            extremes and fatigue of the channels (a name with * and ?) of a run
+//   CORAL <table> fatigue <share> [<table> <share> ...]     the fatigue life of cables over several sea states: the tables
+//                                            of cable_fatigue with the share of the time of each
 
 #include"coral/core/coral_version.h"
+#include"coral/core/coral_parallel.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/io/coral_input.h"
+#include"coral/io/coral_input_farm.h"
 #include"coral/io/coral_output.h"
 #include"coral/io/coral_vtp.h"
 #include"coral/core/coral_static.h"
 #include"coral/linear/coral_modes.h"
 #include"coral/io/coral_modes_out.h"
 #include"coral/io/coral_coupling.h"
+#include"coral/io/coral_fmu_export.h"
+#include"coral/io/coral_live.h"
+#include"coral/loadcase/coral_ns9415.h"
+#include"coral/post/coral_extremes.h"
+#include"coral/post/coral_fatigue.h"
+#include"coral/post/coral_results.h"
+#include<algorithm>
 #include<chrono>
 #include<sys/stat.h>
 #include<cmath>
@@ -42,16 +62,103 @@ Architect: Hans Bihs
 #include<memory>
 #include<iostream>
 #include<string>
+#include<thread>
 
 int main(int argc, char **argv)
 {
     using namespace coral;
     const std::string file = argc > 1 ? argv[1] : "coral.txt";
-    std::printf("%s\n", banner());
+    if(argc < 3 || std::string(argv[2]) != "expand") std::printf("%s\n", banner());
     // CORAL <file> check: the input read and the model built, nothing run (the panel solver's work left out)
     const bool check = argc > 2 && std::string(argv[2]) == "check";
     try
     {
+        if(argc > 2 && std::string(argv[2]) == "expand")
+        {
+            for(const auto &l : expand_farm(coral_case::split_file(file)))
+            {
+                for(size_t i=0; i<l.second.size(); ++i) std::printf(i ? " %s" : "%s", l.second[i].c_str());
+                std::printf("\n");
+            }
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "ns9415")
+        {
+            const ns9415 lc(file);
+            if(argc > 4 && std::string(argv[4]) == "evaluate") lc.evaluate(argv[3], std::cout);
+            else lc.generate(argv[3], std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "fmu")
+        {
+            write_fmu(file, argv[3], argv[0], std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "live")
+        {
+            const std::string f = argv[3];
+            std::ifstream s;
+            if(f != "-")
+            {
+                s.open(f);
+                if(!s) throw std::runtime_error("live: cannot open " + f);
+            }
+            run_live(file, f == "-" ? std::cin : s, "", std::cout);
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "fatigue")
+        {
+            // CORAL <table> fatigue <share> [<table> <share> ...]: the damage of several sea states
+            std::vector<std::pair<std::string, double>> st{{file, std::stod(argv[3])}};
+            if(argc%2 != 0) throw std::runtime_error("fatigue: <table> fatigue <share of the time> [<table> <share> ...]");
+            for(int i=4; i+1<argc; i+=2) st.push_back({argv[i], std::stod(argv[i+1])});
+            std::printf("%-20s %-16s %12s %10s %10s   share of the damage per sea state\n", "line", "component", "life [years]", "s [m]", "theta [deg]");
+            for(const auto &q : sum_cable_damage(st))
+            {
+                std::printf("%-20s %-16s %12.4g %10.2f %10.1f  ", q.line.c_str(), q.component.c_str(), q.life, q.s, q.theta);
+                for(double x : q.share) std::printf(" %.3f", x);
+                std::printf("\n");
+            }
+            return 0;
+        }
+        if(argc > 3 && std::string(argv[2]) == "post")
+        {
+            double from = -1.0e300, m = 3.0, neq = 0.0;
+            int blocks = 6;
+            sn_curve sn;
+            bool curve = false;
+            for(int i=4; i+1<argc; i+=2)
+            {
+                const std::string k = argv[i];
+                if(k == "from") from = std::stod(argv[i+1]);
+                else if(k == "m") m = std::stod(argv[i+1]);
+                else if(k == "n_eq") neq = std::stod(argv[i+1]);
+                else if(k == "blocks") blocks = std::stoi(argv[i+1]);
+                else if(k == "curve" && i+2 < argc) {sn = sn_curve::named(argv[i+1], std::stod(argv[i+2])); curve = true; ++i;}
+                else throw std::runtime_error("post: unknown option '" + k + "'");
+            }
+            const result_series r = result_series::read(file);
+            const auto t = r.from(0, from);
+            if(t.size() < 3) throw std::runtime_error("post: no samples");
+            const double T = t.back() - t.front();
+            std::printf("%zu samples, %.1f s\n%-24s %12s %12s %12s %12s %14s %14s%s\n", t.size(), T, "channel", "mean", "std", "max", "min",
+                        "Gumbel 90 %", "equiv. range", curve ? "    life [years]" : "");
+            for(int k : r.match(argv[3]))
+            {
+                const auto x = r.from(k, from);
+                double mean = 0.0, var = 0.0;
+                for(double v : x) mean += v/(double)x.size();
+                for(double v : x) var += (v - mean)*(v - mean)/(double)x.size();
+                const auto c = rainflow(x);
+                // the largest value of the whole length, from its blocks
+                const gumbel g = gumbel::fit(block_maxima(x, blocks));
+                std::printf("%-24s %12.5g %12.5g %12.5g %12.5g %14.5g %14.5g", r.names[k].c_str(), mean, std::sqrt(var), *std::max_element(x.begin(), x.end()),
+                            *std::min_element(x.begin(), x.end()), g.quantile(std::pow(0.9, 1.0/blocks)), equivalent_range(c, m, neq > 0.0 ? neq : T));
+                if(curve) std::printf(" %15.4g", T/(fatigue_damage(c, sn)*365.25*86400.0));
+                std::printf("\n");
+            }
+            return 0;
+        }
         coral_case c;
         c.check_only = check;
         c.read(file);
@@ -93,6 +200,11 @@ int main(int argc, char **argv)
         if(c.fluid)
             std::printf("fluid_body: no resolved fluid in the standalone run, the fluid loads are zero\n");
         const run_settings &r = c.run;
+        // threads: one for every net system with its own work, at most 8 of the cores
+        int own = 0;
+        for(const auto &l : c.m.load_list) own += l->threading() == 2 ? 1 : 0;
+        set_threads(r.threads > 0 ? r.threads : std::min({own, 8, (int)std::thread::hardware_concurrency()}));
+        if(threads() > 1) std::printf("threads: %d\n", threads());
         const auto w0 = std::chrono::steady_clock::now();
         if(r.static_ini)
         {
@@ -135,30 +247,26 @@ int main(int argc, char **argv)
             stats->open(r.stats_file, c.m, r.stats_only, r.stats_from, r.out_shift);
             stats->sample(c.m, r.t_start);
         }
+        std::unique_ptr<cable_fatigue> fat;
+        if(!r.fatigue.empty())
+        {
+            fat = std::make_unique<cable_fatigue>();
+            fat->open(r.fatigue_file, c.m, r.fatigue, r.fatigue_from, r.fatigue_every, r.out_shift);
+            fat->sample(c.m, r.t_start);
+        }
         const long n = std::lround((r.t_end - r.t_start)/r.dt);
         const long nout = r.out_dt > 0.0 ? std::max(1L, std::lround(r.out_dt/r.dt)) : 1L;
         long next_report = n/10;
         for(long i=0; i<n; ++i)
         {
             const double t = r.t_start + i*r.dt;
-            if(!ti.step(c.m, t, r.dt))
+            if(!ti.advance(c.m, t, r.dt))
             {
-                // sub-steps of the failed step
-                bool ok = false;
-                for(int level=1; level<=6 && !ok; ++level)
-                {
-                    const int k = 1<<level;
-                    ok = true;
-                    for(int s=0; s<k && ok; ++s)
-                        ok = ti.step(c.m, t + s*r.dt/k, r.dt/k);
-                }
-                if(!ok)
-                {
-                    std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
-                    out.close();
-                    if(stats) stats->write();
-                    return 2;
-                }
+                std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
+                out.close();
+                if(stats) stats->write();
+                if(fat) fat->write();
+                return 2;
             }
             if((i+1)%nout==0)
                 out.write(c.m, r.t_start + (i+1)*r.dt);
@@ -167,6 +275,12 @@ int main(int argc, char **argv)
                 const double t1 = r.t_start + (i+1)*r.dt;
                 stats->sample(c.m, t1);
                 if(stats->due(t1)) {stats->write(); stats->written(t1);}
+            }
+            if(fat)
+            {
+                const double t1 = r.t_start + (i+1)*r.dt;
+                fat->sample(c.m, t1);
+                if(fat->due(t1)) {fat->write(); fat->written(t1);}
             }
             if(r.vtp_dt >= 0.0 && (i+1)%nvtp_every==0)
                 vtp();
@@ -182,6 +296,13 @@ int main(int argc, char **argv)
         {
             stats->write();
             std::printf("statistics: %s (%ld samples)\n", r.stats_file.c_str(), stats->samples());
+        }
+        if(fat)
+        {
+            fat->write();
+            std::fflush(stdout);
+            fat->summary(std::cout);
+            std::cout<<"cable fatigue: "<<r.fatigue_file<<" ("<<fat->time()<<" s)"<<std::endl;
         }
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
         std::printf("done: %ld steps, %ld Newton iterations, %ld Jacobians, %ld retries, %ld failures, max |g| %.1e, %.2f s\n",

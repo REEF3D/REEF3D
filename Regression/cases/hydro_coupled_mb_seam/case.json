@@ -1,0 +1,34 @@
+{
+ "base": "sflow_2d_si_mb_edges",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "R 90 0.5",
+  "R 100 2",
+  "R 101 0.5",
+  "R 102 0.5",
+  "R 106 1"
+ ],
+ "files": [
+  "hydro_grid.dat",
+  "hydro_param.dat",
+  "hydro_forcing.dat"
+ ],
+ "description": "REEF3D::HYDRO on a multi-block grid (R 100 2): 29 river mouths along the tidal channel of three blocks (sflow_2d_si_mb_edges), across both seams. A mouth goes into the cell of the grid that owns it. Before, a mouth in the ring of the native grid around the blocks gave its water to a cell that is overwritten by the block: the coupled budget lost it.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "catchment",
+  "coupled",
+  "multiblock",
+  "semi_implicit"
+ ],
+ "covers": [
+  "hydro_sflow::own, locate",
+  "hydro_couple::cells",
+  "sflow_amr::hydro_grids: the cells a grid owns"
+ ],
+ "architect": "Hans Bihs"
+}

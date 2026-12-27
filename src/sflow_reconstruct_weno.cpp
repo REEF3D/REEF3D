@@ -26,26 +26,26 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"patchBC_interface.h"
 
-sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC) : weno_nug_func(p)
+sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC) : weno_nug_func(p), blend(false), share(p), share_n(p)
 {
     pBC = ppBC;
     drs = false;
 
     uf=vf=wf=0;
 
-    // nonlinear weights (A 213: 0 WENO-JS, 1 WENO-Z, 2 TENO5)
-    set_weno_weights(p->A213,p->A222);
+    // nonlinear weights (A 213: 0 WENO-JS, 1 WENO-Z, 2 TENO5, 3 TENO5 limited at fronts: fronts(); WENO-Z without it)
+    set_weno_weights(p->A213==3 ? 1 : p->A213,p->A222);
 }
 
-sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC, int own) : weno_nug_func(p,own)
+sflow_reconstruct_weno::sflow_reconstruct_weno(lexer* p, patchBC_interface *ppBC, int own) : weno_nug_func(p,own), blend(false), share(p), share_n(p)
 {
     pBC = ppBC;
     drs = false;
 
     uf=vf=wf=0;
 
-    // nonlinear weights (A 213: 0 WENO-JS, 1 WENO-Z, 2 TENO5)
-    set_weno_weights(p->A213,p->A222);
+    // nonlinear weights (A 213: 0 WENO-JS, 1 WENO-Z, 2 TENO5, 3 TENO5 limited at fronts: fronts(); WENO-Z without it)
+    set_weno_weights(p->A213==3 ? 1 : p->A213,p->A222);
 }
 
 sflow_reconstruct_weno::~sflow_reconstruct_weno()
@@ -198,6 +198,154 @@ void sflow_reconstruct_weno::ytab_fill(lexer *p)
     }
 }
 
+// ---------------------------------------------------------------------------
+// A 213 3: f = share*f_limited + (1-share)*f_TENO5, f_limited with van Leer slopes (as A 527 3 of NHFLOW)
+// TENO5 keeps the short waves of a coarse grid but overshoots at bores; WENO-JS and WENO-Z overshoot there
+// too when the bore is lower than about the depth ahead (up to 5 % of its height), the limited value does not.
+// A front between two cells is steep (slope of the water level) or high (step over the depth, for cells much longer
+// than the depth):
+//                        slope        step/depth
+//   hydrostatic          0.2 to 0.3   0.15 to 0.3    every jump is a bore, a captured one gets steeper with every finer grid
+//   non-hydrostatic      0.5 to 0.7   0.4  to 0.8    dispersion carries steep waves up to a slope of 0.58 (30 deg, the
+//                                                    highest wave); lower limits damp short waves before they break
+// (the share is 0 at the first, 1 at the second value). The breaking cells (A 246) have no non-hydrostatic pressure, but the
+// hydrostatic limits there gave more wiggles behind a breaking solitary wave. Between a wet and a dry cell there is no front, prepare() treats those stencils.
+// The maximum over 2 cells on each side, then a taper over 2 more
+// ---------------------------------------------------------------------------
+void sflow_reconstruct_weno::fronts(lexer *p, ghostcell *pgc, fdm2D *b, slice &eta)
+{
+    blend = p->A213==3;
+
+    if(!blend)
+    return;
+
+    const bool hyd = p->A220==0;
+    const double slope0 = hyd ? 0.2 : 0.5, slope1 = hyd ? 0.3 : 0.7;
+    const double step0 = hyd ? 0.15 : 0.4, step1 = hyd ? 0.3 : 0.8;
+    const int cells = 2, taper = 2;
+
+    const int nj = p->jmax, ny = p->knoy;
+    const bool jdir = p->j_dir==1;
+    const double a244 = p->A244, sl = 1.0/(slope1-slope0), st = 1.0/(step1-step0);
+    const int *const wet = p->wet, *const flag = p->flagslice4;
+    const double *const et = eta.V, *const depth = b->depth.V;
+    double *const S = share.V, *const N = share_n.V;
+
+    // between the cells q and m, at the distance ds
+    auto step = [&](int q, int m, double ds)
+    {
+        const double de = fabs(et[m]-et[q]);
+        const double h = 0.5*(MAX(et[q]+depth[q],a244) + MAX(et[m]+depth[m],a244));
+        const double r = MIN(MAX(MAX((de/ds - slope0)*sl,(de/h - step0)*st),0.0),1.0);
+
+        return wet[q]==wet[m] ? r : 0.0;
+    };
+
+    auto dist = [&](int q, int m)
+    {
+        return MAX(hypot(p->XC2D[m]-p->XC2D[q],p->YC2D[m]-p->YC2D[q]),1.0e-20);
+    };
+
+    for(int ii=0; ii<p->knox; ++ii)
+    {
+    const int q0 = (ii - p->imin)*nj - p->jmin;
+    const double dm = p->DXP[ii+marge-1], dp = p->DXP[ii+marge];
+
+        if(p->geo_curv!=1)
+        {
+        #pragma omp simd
+        for(int q=q0; q<q0+ny; ++q)
+        N[q] = MAX(step(q,q-nj,dm),step(q,q+nj,dp));
+
+        if(jdir)
+        {
+        const double *const dy = p->DYP + marge;
+
+            #pragma omp simd
+            for(int jj=0; jj<ny; ++jj)
+            N[q0+jj] = MAX(N[q0+jj],MAX(step(q0+jj,q0+jj-1,dy[jj-1]),step(q0+jj,q0+jj+1,dy[jj])));
+        }
+        }
+
+        else
+        for(int q=q0; q<q0+ny; ++q)
+        {
+        N[q] = MAX(step(q,q-nj,dist(q,q-nj)),step(q,q+nj,dist(q,q+nj)));
+
+        if(jdir)
+        N[q] = MAX(N[q],MAX(step(q,q-1,dist(q,q-1)),step(q,q+1,dist(q,q+1))));
+        }
+
+        for(int q=q0; q<q0+ny; ++q)
+        if(flag[q]>0)
+        S[q] = N[q];
+    }
+    pgc->gcsl_start4(p,share,1);
+
+    for(int n=0; n<cells+taper; ++n)
+    {
+    const double drop = n<cells ? 0.0 : 1.0/double(taper+1);
+
+        for(int ii=0; ii<p->knox; ++ii)
+        {
+        const int q0 = (ii - p->imin)*nj - p->jmin;
+
+            for(int q=q0; q<q0+ny; ++q)
+            N[q] = MAX(S[q],MAX(S[q-nj],S[q+nj])-drop);
+
+            if(jdir)
+            for(int q=q0; q<q0+ny; ++q)
+            N[q] = MAX(N[q],MAX(S[q-1],S[q+1])-drop);
+        }
+
+        for(int ii=0; ii<p->knox; ++ii)
+        {
+        const int q0 = (ii - p->imin)*nj - p->jmin;
+
+            for(int q=q0; q<q0+ny; ++q)
+            if(flag[q]>0)
+            S[q] = N[q];
+        }
+
+    pgc->gcsl_start4(p,share,1);
+    }
+}
+
+// van Leer slope (harmonic mean), without a branch
+static inline __attribute__((always_inline)) double vanleer(const double a, const double b)
+{
+    const double ab = a*b;
+    const double sum = ab>0.0 ? a+b : 1.0;
+
+    return (ab>0.0 ? 2.0*ab : 0.0)/sum;
+}
+
+// One row of faces: the TENO5 values L, R mixed with the limited ones. r2..r5: the cells i-1,i | i+1,i+2 of the faces;
+// sl, sr: the shares of the two cells of a face; rm,r0,rp: 1/distance of the cell centres i-1,i / i,i+1 / i+1,i+2;
+// hl,hr: half the cell sizes
+void sflow_reconstruct_weno::blend_row(int n, const double *r2, const double *r3, const double *r4, const double *r5,
+                                       const double *sl, const double *sr, const double *rm, const double *r0, const double *rp,
+                                       const double *hl, const double *hr, double *L, double *R)
+{
+    bool any = false;
+
+    for(int n1=0; n1<n; ++n1)
+    any |= (sl[n1]>0.0) | (sr[n1]>0.0);
+
+    if(!any)
+    return;
+
+    #pragma omp simd
+    for(int n1=0; n1<n; ++n1)
+    {
+    const double sh = MAX(sl[n1],sr[n1]);
+    const double s0 = (r4[n1]-r3[n1])*r0[n1];
+
+    L[n1] = sh*(r3[n1] + hl[n1]*vanleer((r3[n1]-r2[n1])*rm[n1],s0)) + (1.0-sh)*L[n1];
+    R[n1] = sh*(r4[n1] - hr[n1]*vanleer(s0,(r5[n1]-r4[n1])*rp[n1])) + (1.0-sh)*R[n1];
+    }
+}
+
 // Left and right states of the x-faces of the SLICELOOP1 cells. The WENO values of a whole row of faces are
 // computed without branches (sflow_weno_row_x), then stored where the face is active; next to dry cells
 // (prepare) the cell value or the central stencil replaces them. The same values as the cell by cell
@@ -232,15 +380,27 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
     const double *const r1 = r3 - 2*nj, *const r2 = r3 - nj, *const r4 = r3 + nj, *const r5 = r3 + 2*nj, *const r6 = r3 + 3*nj;
     const int ip = ii + marge;
 
-    if(wtype==1)
+    if(wtype==1 && !blend)
     sflow_weno_row_x<1>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
 
     else
-    if(wtype==2)
+    if(wtype==2 || blend)
     sflow_weno_row_x<2>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
 
     else
     sflow_weno_row_x<0>(ny,r1,r2,r3,r4,r5,r6,L,R,isfx,cfx,qfx,ip,ps,ep,ct);
+
+    if(blend)
+    {
+    const double c[5] = {1.0/p->DXP[ip-1],1.0/p->DXP[ip],1.0/p->DXP[ip+1],0.5*p->DXN[ip],0.5*p->DXN[ip+1]};
+
+    // one value per face as for the y-faces; the same in the whole row
+    for(int m=0; m<5; ++m)
+    if(int(rx[m].size())!=ny || rx[m][0]!=c[m])
+    rx[m].assign(ny,c[m]);
+
+    blend_row(ny,r2,r3,r4,r5,share.V+q0,share.V+q0+nj,rx[0].data(),rx[1].data(),rx[2].data(),rx[3].data(),rx[4].data(),L,R);
+    }
 
     const int *const flag = p->flagslice1 + q0;
     double *const ws = fs.V + q0;
@@ -316,6 +476,21 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
     rowR.resize(je);
     }
 
+    if(blend)
+    {
+    for(int m=0; m<5; ++m)
+    ry[m].resize(je);
+
+    for(int jj=0; jj<je; ++jj)
+    {
+    ry[0][jj] = 1.0/p->DYP[jj+marge-1];
+    ry[1][jj] = 1.0/p->DYP[jj+marge];
+    ry[2][jj] = 1.0/p->DYP[jj+marge+1];
+    ry[3][jj] = 0.5*p->DYN[jj+marge];
+    ry[4][jj] = 0.5*p->DYN[jj+marge+1];
+    }
+    }
+
     double *const L = rowL.data();
     double *const R = rowR.data();
     const double *const yt = ytab.data();
@@ -326,15 +501,18 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
     const int q0 = (ii - p->imin)*nj - p->jmin;   // IJ of (ii,0)
     const double *const r = f.V + q0;
 
-    if(wtype==1)
+    if(wtype==1 && !blend)
     sflow_weno_row_y<1>(je,ny,r,L,R,yt,ps,ep,ct);
 
     else
-    if(wtype==2)
+    if(wtype==2 || blend)
     sflow_weno_row_y<2>(je,ny,r,L,R,yt,ps,ep,ct);
 
     else
     sflow_weno_row_y<0>(je,ny,r,L,R,yt,ps,ep,ct);
+
+    if(blend)
+    blend_row(je,r-1,r,r+1,r+2,share.V+q0,share.V+q0+1,ry[0].data(),ry[1].data(),ry[2].data(),ry[3].data(),ry[4].data(),L,R);
 
     const int *const flag = p->flagslice2 + q0;
     double *const we = fe.V + q0;

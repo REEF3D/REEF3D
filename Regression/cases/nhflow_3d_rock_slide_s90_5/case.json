@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_rock_slide_s90_2",
+ "description": "nhflow_3d_rock_slide_s90_2 with S 90 5: both cells of a pair see the rigid surface of the higher one.",
+ "np": 1,
+ "steps": 40,
+ "ctrl_set": {
+  "S 90": "5"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "sediment",
+  "sandslide"
+ ],
+ "covers": [
+  "sandslide_pde: sandslide_free"
+ ]
+}

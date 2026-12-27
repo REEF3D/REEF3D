@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "Still water (0.30 m) in a closed tank 0.6 x 0.6 m (dx 10 mm) with a block on the bed (S 10, x 0.203-0.397 m, up to z 0.153 m), direct forcing, one grid. Three force boxes (P 81): the left half of the block, the right half, the whole. The pressure of a piece of the surface from the cells in the fluid only (force::press_fluid): the cells inside the block hold another pressure (2712 Pa against 2892 Pa at the bed), and a sample point between a fluid and a solid cell took part of it: 3.270 N on one side for 3.349 N. Now 3.323 N per side (the surface of level 0 lies 1.2 mm under the top of the block), Fx of the whole block 5e-5 N.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed"
+ ],
+ "covers": [
+  "force::press_fluid (a sample point with a cell of the stencil inside a solid, a wall cell below the bed)",
+  "force::force_sum"
+ ]
+}

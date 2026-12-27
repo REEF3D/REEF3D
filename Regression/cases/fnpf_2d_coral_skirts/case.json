@@ -1,0 +1,20 @@
+{
+ "description": "The FNPF box of fnpf_2d_6dof_box driven by REEF3D::CORAL (planar joint) with the losses at the skirts of a pontoon (skirt_loss, one coefficient Cd) relative to the water beside it (fluid_kinematics, two points); REEF3D_FNPF_6DOF and REEF3D_CORAL (with the channels of the loss) compared.",
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral"
+ ],
+ "covers": [
+  "CORAL skirt_loss (Cd) with the sampled fluid"
+ ]
+}

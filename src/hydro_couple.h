@@ -69,7 +69,11 @@ the storage of both models with the return volumes of the last interval, residua
 
 Checkpoints (P 48, I 45): the catchment model, the coupling and the fields C, Bq, Fp of hydro_sflow.
 
-Not yet: mesh refinement and multi-block grids of SFLOW, NHFLOW (M6).
+Multi-block grids of SFLOW (G 50 1): the overlap, the entry points and the returns over the cells of all blocks, the
+river paths enter the block that holds them. With the pipe network (R 120 1) the discharge of a cell can go into a node of
+it (line river in hydro_sewer_inlets.dat): a river reach, a strait or a sewer between the catchment and the grid.
+
+Not yet: mesh refinement of SFLOW, NHFLOW (M6).
 */
 
 class hydro_couple : public increment
@@ -78,7 +82,7 @@ public:
     hydro_couple(lexer*, fdm2D*, ghostcell*);
     ~hydro_couple();
 
-    void ini(lexer*, fdm2D*, ghostcell*);
+    void ini(lexer*, fdm2D*, ghostcell*, const vector<pair<lexer*,fdm2D*>>&);   // the grids of this rank, the native one first
     void step(lexer*, fdm2D*, ghostcell*);      // the start of an SFLOW step
     void final(lexer*, fdm2D*, ghostcell*);     // the end of the run
 
@@ -93,21 +97,25 @@ private:
     void start_state(lexer*, fdm2D*, ghostcell*);
     void start_budget(lexer*, fdm2D*, ghostcell*);
     void budget(lexer*, fdm2D*, ghostcell*);
+    template<class F> void cells(F);
     double xw(lexer*, int, int) const;
     double yw(lexer*, int, int) const;
 
     hydro_core *hc;
+    vector<pair<lexer*,fdm2D*>> gr;
     double t0, tnext, warm;
     vector<int> hcell;              // hydrology cell of every SFLOW cell (SLICELOOP4 order), -1 none
     vector<int> rcell;              // return cell of the outflow of every SFLOW cell (SLICELOOP4 order), -1 out
     vector<double> aov;             // SFLOW area of every hydrology cell [m2]
     vector<double> Cw;              // river start state: the steady source rates (SLICELOOP4 order), ramped in
     double qw;
-    struct entry {int n, ci, cj; double area;};
+    vector<double> qwn;             // and the steady discharges into the pipe network
+    struct entry {int n, g, ci, cj; double area;};
     vector<entry> ent;              // entry points in cells of this rank
     int ret;                        // explicit SFLOW: the cell of the total outflow
     double Vqo0, Vleave, Vinfout, S0, Vadj, Vwarm;
     double b0[6];                   // SFLOW volumes at the start of the coupled budget: rain, sources, coupled, inflow, evaporation, abstraction
+    double n0[5];                   // pipe network at the start of the coupled budget
     int nexch;
     bool started, opened;
     ofstream fout;

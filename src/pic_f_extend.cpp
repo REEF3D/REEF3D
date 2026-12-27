@@ -29,6 +29,9 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"pic_gfm.h"
+#include"solid_closed.h"
+#include<algorithm>
+#include<utility>
 #include<vector>
 
 // The velocity of the water for the particles (F 81 1, 2; Kelly et al. 2015, section 3.3):
@@ -50,6 +53,153 @@ void pic_f::water_velocity(lexer *p, fdm *a, ghostcell *pgc)
     extend(p,a,pgc,a->u,*uw,0,3,single);
     extend(p,a,pgc,a->v,*vw,1,3,single);
     extend(p,a,pgc,a->w,*ww,2,3,single);
+    wall_velocity(p,a,pgc);
+}
+
+// F 81 1 with closed solids and bed (D 1 2, D 32): the velocity extended into them (pic_f::extend) along
+// the wall only, v - (v.n) n with the normal n of the wall. With its normal part the particles at a bed
+// kept a velocity into it, and in the thin film at the water line of a beach it grew to 2 m/s in 2 s
+//
+// The walls of the domain: the velocity along them goes on unchanged into their ghost faces. The particles in
+// the half cell at a wall take up to half of their velocity from there; with the ghost values of the
+// no-slip wall that part of the pressure force was lost, 1/8 of a cell of water at the bottom (a bore of
+// 0.2 m into 0.05 m of water: 2.5 % of its momentum with 8 cells of 25 mm). The friction of the wall
+// stays in the diffusion and the wall law of the grid
+void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(!single)
+    return;
+
+    wall_ghost(p);
+
+    if(!solid_walls(p))
+    return;
+
+    std::vector<std::pair<int,double>> val[3];
+    wall_values(p,a,val);
+
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==0 ? static_cast<field&>(*uw) : (c==1 ? static_cast<field&>(*vw) : static_cast<field&>(*ww));
+
+        for(const auto &q : val[c])
+        e.V[q.first] = q.second;
+
+        if(c==0)
+        pgc->start1(p,e,10);
+        if(c==1)
+        pgc->start2(p,e,11);
+        if(c==2)
+        pgc->start3(p,e,12);
+    }
+
+    wall_ghost(p);
+}
+
+// the velocities along the wall at the closed faces: index and value per component
+void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *val)
+{
+    for(int c=0; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        const int di = c==0, dj = c==1, dk = c==2;
+
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int g = cell_index(p,i,j,k);
+
+            if(layer[c].empty() || layer[c][g]==0 || !solid_face_closed(p,a,i,j,k,di,dj,dk))
+            continue;
+
+            double X[3], f, n[3];
+            node(p,c+1,i,j,k,X);
+
+            if(!solid_distance(p,a,X[0],X[1],X[2],f,n))
+            continue;
+
+            double v[3];
+            velocity(p,a,X[0],X[1],X[2],v[0],v[1],v[2]);
+
+            const double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
+
+            val[c].push_back(std::make_pair(g,v[c]-vn*n[c]));
+        }
+    }
+}
+
+// the tangential velocities in the ghost faces of the walls of the domain: bottom, top, the sides in y and,
+// where they are walls (C 11, C 14: 3, 21), the ends in x. A drop at an end wall hung there with the ghost
+// values of the no-slip wall
+void pic_f::wall_ghost(lexer *p)
+{
+    const int i0 = -fmarg, i1 = p->knox+fmarg;
+    const int j0 = p->j_dir==1 ? -fmarg : 0, j1 = p->j_dir==1 ? p->knoy+fmarg : 1;
+
+    const bool bottom = p->ZN[marge]<=zglo_s && p->periodic3==0;
+    const bool top = p->ZN[p->knoz+marge]>=zglo_e && p->periodic3==0;
+
+    for(int c=0; c<2; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==0 ? static_cast<field&>(*uw) : static_cast<field&>(*vw);
+
+        for(int i=i0; i<i1; ++i)
+        for(int j=j0; j<j1; ++j)
+        {
+            if(bottom)
+            e.V[cell_index(p,i,j,-1)] = e.V[cell_index(p,i,j,0)];
+            if(top)
+            e.V[cell_index(p,i,j,p->knoz)] = e.V[cell_index(p,i,j,p->knoz-1)];
+        }
+    }
+
+    const bool end_s = p->XN[marge]<=xglo_s && p->periodic1==0 && (p->bcside1==3 || p->bcside1==21);
+    const bool end_e = p->XN[p->knox+marge]>=xglo_e && p->periodic1==0 && (p->bcside4==3 || p->bcside4==21);
+
+    for(int c=1; c<3; ++c)
+    {
+        if(c==1 && p->j_dir==0)
+        continue;
+
+        field &e = c==1 ? static_cast<field&>(*vw) : static_cast<field&>(*ww);
+
+        for(int j=j0; j<j1; ++j)
+        for(int k=-fmarg; k<p->knoz+fmarg; ++k)
+        {
+            if(end_s)
+            e.V[cell_index(p,-1,j,k)] = e.V[cell_index(p,0,j,k)];
+            if(end_e)
+            e.V[cell_index(p,p->knox,j,k)] = e.V[cell_index(p,p->knox-1,j,k)];
+        }
+    }
+
+    if(p->j_dir==0 || p->periodic2==1)
+    return;
+
+    const bool side_s = p->YN[marge]<=yglo_s, side_e = p->YN[p->knoy+marge]>=yglo_e;
+
+    for(int c=0; c<3; c+=2)
+    {
+        field &e = c==0 ? static_cast<field&>(*uw) : static_cast<field&>(*ww);
+
+        for(int i=i0; i<i1; ++i)
+        for(int k=-fmarg; k<p->knoz+fmarg; ++k)
+        {
+            if(side_s)
+            e.V[cell_index(p,i,-1,k)] = e.V[cell_index(p,i,0,k)];
+            if(side_e)
+            e.V[cell_index(p,i,p->knoy,k)] = e.V[cell_index(p,i,p->knoy-1,k)];
+        }
+    }
 }
 
 // F 81 1 (single phase): after a projection the faces between two cells in the air take the
@@ -73,13 +223,11 @@ void pic_f::air_velocity(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, f
 
 // dst = src on the known faces, extended layer by layer into the others (see above). zero (single
 // phase): the known faces are those next to a cell in the water (phi >= 0 there), the extension is
-// the mean of the neighbours and the rest beyond the layers 0; else the known faces are those with
+// the mean of the neighbours and the rest beyond the layers 0 (the faces in the air that particles
+// carry, pic_f::step_begin, keep their velocity there); else the known faces are those with
 // phi >= 0 at the face (the mean of its two cells), extended linearly.
 void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int c, int layers, bool zero)
 {
-    const int fm = fmarg;
-    const int jlo = p->j_dir==1 ? -fm : 0;
-    const int jhi = p->j_dir==1 ? p->knoy+fm-1 : 0;
     const int size = p->imax*p->jmax*p->kmax;
 
     if(c==1 && p->j_dir==0)
@@ -89,84 +237,18 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         return;
     }
 
-    const int di = c==0, dj = c==1, dk = c==2;
+    ext_known(p,a,src,dst,c,zero,zero && &dst!=&src);
 
-    if(&dst!=&src)
-    for(int n=0; n<size; ++n)
-    dst.V[n] = src.V[n];
-
-    // the known faces, with the margin (phi is known there)
-    std::vector<char> known(size,0);
-
-    for(int i=-fm; i<p->knox+fm-di; ++i)
-    for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
-    for(int k=-fm; k<p->knoz+fm-dk; ++k)
-    {
-        const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
-
-        // single phase: the cells in the water as for the pressure (pic_gfm_water)
-        const double wet = PIC_GFM_WET*p->DXM;
-
-        if(zero ? (f0>=wet || f1>=wet) : (0.5*(f0+f1) >= 0.0))
-        known[cell_index(p,i,j,k)] = 1;
-    }
-
-    field &km = c==0 ? static_cast<field&>(*km1) : (c==1 ? static_cast<field&>(*km2) : static_cast<field&>(*km3));
+    std::vector<char> &known = kn1;
+    field &km = marks(c);
+    const bool alone = p->M10==1 && p->periodic1==0 && p->periodic2==0 && p->periodic3==0;
 
     for(int L=0; L<layers; ++L)
     {
-        std::vector<char> next = known;
+        ext_layer(p,dst,c,L,zero);
 
-        // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
+        if(!alone)
         {
-            const int f = cell_index(p,i,j,k);
-
-            if(known[f])
-            continue;
-
-            double sum=0.0;
-            int cnt=0;
-
-            // from the neighbour in a direction: linear from the two faces there, else its value
-            auto add = [&](int si, int sj, int sk)
-            {
-                const int g1 = cell_index(p,i+si,j+sj,k+sk);
-
-                if(!known[g1])
-                return;
-
-                const int i2 = i+2*si, j2 = j+2*sj, k2 = k+2*sk;
-                const bool inside = i2>=-fm && i2<p->knox+fm && k2>=-fm && k2<p->knoz+fm
-                                 && (p->j_dir==0 || (j2>=jlo && j2<=jhi));
-
-                if(!zero && inside && known[cell_index(p,i2,j2,k2)])
-                sum += 2.0*dst.V[g1] - dst.V[cell_index(p,i2,j2,k2)];
-                else
-                sum += dst.V[g1];
-
-                ++cnt;
-            };
-
-            add(-1,0,0); add(1,0,0);
-            add(0,0,-1); add(0,0,1);
-
-            if(p->j_dir==1)
-            {
-            add(0,-1,0); add(0,1,0);
-            }
-
-            if(cnt>0)
-            {
-            dst.V[f] = sum/double(cnt);
-            next[f] = 1;
-            }
-        }
-
-        known.swap(next);
-
         for(int n=0; n<size; ++n)
         km.V[n] = known[n] ? 1.0 : 0.0;
 
@@ -174,6 +256,7 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
 
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
+        }
 
         if(c==0)
         pgc->start1(p,dst,10);
@@ -183,14 +266,22 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         pgc->start3(p,dst,12);
     }
 
-    // single phase: the air beyond the layers at rest
+    // single phase: the faces around the water that took the velocity of particles (step_begin). The
+    // particles in the half cell below the surface and at the front of a breaker give a part of
+    // their momentum to the faces in the air next to the water (at a wall: to the faces in the solid).
+    // With the extended velocity in place of theirs this part was lost in every step: the front was slowed
+    // down to the water behind it, and in the spilling breaker of Ting & Kirby the momentum lost was
+    // all that the breaking waves give off, the set-up of the mean water level at the beach was missing.
+    // In the first layer they keep the difference (excess) and get the change of the water over the step
+    // from the extension; in the others they keep the velocity of the particles and fall with gravity
+    if(zero)
+    ext_carried(p,a,dst,c,&dst!=&src);
+
+    // the air beyond the layers at rest, but not the faces of the particles: drops and thin sheets
+    // without a cell in the water keep their velocity and fall with gravity
     if(zero)
     {
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
-        if(!known[cell_index(p,i,j,k)])
-        dst.V[cell_index(p,i,j,k)] = 0.0;
+        ext_rest(p,dst,c);
 
         if(c==0)
         pgc->start1(p,dst,10);
@@ -198,5 +289,183 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         pgc->start2(p,dst,11);
         if(c==2)
         pgc->start3(p,dst,12);
+    }
+}
+
+field& pic_f::marks(int c)
+{
+    return c==0 ? static_cast<field&>(*km1) : (c==1 ? static_cast<field&>(*km2) : static_cast<field&>(*km3));
+}
+
+field& pic_f::ext(int c)
+{
+    return c==0 ? static_cast<field&>(*uw) : (c==1 ? static_cast<field&>(*vw) : static_cast<field&>(*ww));
+}
+
+field& pic_f::old(int c)
+{
+    return c==0 ? static_cast<field&>(*uo) : (c==1 ? static_cast<field&>(*vo) : static_cast<field&>(*wo));
+}
+
+// dst = src and the known faces (kn1). sol: into the closed solids too
+void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero, bool sol)
+{
+    const int fm = fmarg;
+    const int jlo = p->j_dir==1 ? -fm : 0;
+    const int jhi = p->j_dir==1 ? p->knoy+fm-1 : 0;
+    const int size = p->imax*p->jmax*p->kmax;
+    const int di = c==0, dj = c==1, dk = c==2;
+
+    if(&dst!=&src)
+    std::copy(src.V,src.V+size,dst.V);
+
+    // the faces closed by the solids and the bed (D 1 2, D 32) are 0 for the projection. The particles
+    // take the velocity of the water there as in the air, extended from the open faces: interpolated
+    // between the water and 0, a particle at the wall was slowed down and took the momentum out of
+    // the water next to it. The way through the wall is closed by pic_f::slide, the friction comes from
+    // the wall law and the diffusion
+    const bool walls = sol && solid_walls(p);
+
+    // the steps between the neighbours in the arrays
+    const int sx = p->jmax*p->kmax, sy = p->kmax, sz = 1;
+    const int up = di*sx + dj*sy + dk*sz;
+    const double *phi = a->phi.V;
+
+    // the known faces, with the margin (phi is known there); single phase: the cells in the water as
+    // for the pressure (pic_gfm_water)
+    const double wet = PIC_GFM_WET*p->DXM;
+    std::vector<char> &known = kn1;
+    known.assign(size,0);
+
+    for(int i=-fm; i<p->knox+fm-di; ++i)
+    for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
+    {
+        const int row = cell_index(p,i,j,0);
+
+        for(int k=-fm; k<p->knoz+fm-dk; ++k)
+        {
+            const double f0 = phi[row+k], f1 = phi[row+k+up];
+
+            // a patch of the mesh refinement: the faces around it between two fluid cells have the
+            // extended velocity of the coarser level (pic_f_amr::extend)
+            const bool around = patch && (i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
+                             && p->flag4[row+k]>0 && p->flag4[row+k+up]>0;
+
+            if(!around && (zero ? !(f0>=wet || f1>=wet) : !(0.5*(f0+f1) >= 0.0)))
+            continue;
+
+            if(walls && solid_face_closed(p,a,i,j,k,di,dj,dk))
+            continue;
+
+            known[row+k] = 1;
+        }
+    }
+
+    // single phase: what the particles gave to the faces around the water (see below)
+    if(zero && !carried[c].empty())
+    ext0.assign(dst.V,dst.V+size);
+
+    layer[c].assign(size,0);
+}
+
+// layer L of the extension: the faces of this grid next to known ones
+void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
+{
+    const int fm = fmarg;
+    const int jlo = p->j_dir==1 ? -fm : 0;
+    const int jhi = p->j_dir==1 ? p->knoy+fm-1 : 0;
+    const int sx = p->jmax*p->kmax, sy = p->kmax, sz = 1;
+    double *D = dst.V;
+    std::vector<char> &known = kn1;
+    std::vector<char> &next = kn2;
+
+    const int st[6] = {-sx, sx, -sz, sz, -sy, sy};      // x, z, y: the order of the sum
+    const int nd = p->j_dir==1 ? 6 : 4;
+
+    next = known;
+
+    // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const int row = cell_index(p,i,j,0);
+
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int f = row+k;
+            const char *kn = known.data()+f;
+
+            if(*kn || !(kn[-sx] | kn[sx] | kn[-sz] | kn[sz] | (nd==6 ? (kn[-sy] | kn[sy]) : 0)))
+            continue;
+
+            double sum=0.0;
+            int cnt=0;
+
+            // from the neighbour in a direction: linear from the two faces there, else its value
+            for(int q=0; q<nd; ++q)
+            {
+                const int g1 = f+st[q];
+
+                if(!known[g1])
+                continue;
+
+                bool two = false;
+
+                if(!zero)
+                {
+                const int sg = q%2==0 ? -2 : 2;
+                const int i2 = i + (q<2 ? sg : 0), k2 = k + (q==2 || q==3 ? sg : 0), j2 = j + (q>3 ? sg : 0);
+                two = i2>=-fm && i2<p->knox+fm && k2>=-fm && k2<p->knoz+fm
+                   && (p->j_dir==0 || (j2>=jlo && j2<=jhi)) && known[g1+st[q]];
+                }
+
+                sum += two ? 2.0*D[g1] - D[g1+st[q]] : D[g1];
+                ++cnt;
+            }
+
+            D[f] = sum/double(cnt);
+            next[f] = 1;
+            layer[c][f] = L+1;
+        }
+    }
+
+    known.swap(next);
+}
+
+void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
+{
+    if(carried[c].empty())
+    return;
+
+    const bool walls = sol && solid_walls(p);
+    const int di = c==0, dj = c==1, dk = c==2;
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0, row=cell_index(p,i,j,0); k<p->knoz; ++k)
+    {
+        const int f = row+k;
+
+        if(!carried[c][f] || layer[c][f]==0)
+        continue;
+
+        if(layer[c][f]==1)
+        dst.V[f] += excess[c].empty() ? 0.0 : excess[c][f];
+        else
+        if(!walls || !solid_face_closed(p,a,i,j,k,di,dj,dk))
+        dst.V[f] = ext0[f];
+    }
+}
+
+void pic_f::ext_rest(lexer *p, field &dst, int c)
+{
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const int row = cell_index(p,i,j,0);
+
+        for(int f=row; f<row+p->knoz; ++f)
+        if(!kn1[f] && (carried[c].empty() || !carried[c][f]))
+        dst.V[f] = 0.0;
     }
 }

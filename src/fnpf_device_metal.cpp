@@ -65,6 +65,7 @@ typedef float sfr;
 typedef uchar fnk_u8;
 inline float fnk_fma(float a, float b, float c){return fma(a,b,c);}
 inline float fnk_exp(float a){return exp(a);}
+inline float fnk_log(float a){return log(a);}
 inline float fnk_sqrt(float a){return sqrt(a);}
 )MSL";
 

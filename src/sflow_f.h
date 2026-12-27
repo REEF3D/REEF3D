@@ -103,6 +103,16 @@ private:
     void device_gauges(lexer*, fdm2D*, ghostcell*);     // the cells around the wave gauges (P 51) in a step without device_pull
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
+    void device_press(lexer*, fdm2D*);
+    void device_windows(lexer*, fdm2D*);                // ... the water in the windows around the hulls to the host
+    void device_loads(lexer*, fdm2D*, ghostcell*);      // ... the loads at the end of the step
+    // ... X 402 2/3: the rigid hull and the cross flow below it (sflow_device_hull.cpp)
+    struct device_hull;
+    device_hull *pdhull = nullptr;
+    void device_hull_ini(lexer*, fdm2D*, ghostcell*);
+    void device_hull_head(lexer*, fdm2D*, ghostcell*);
+    void device_hull_stage(lexer*, fdm2D*, ghostcell*, int, int, double, bool);
+    void device_hull_level(lexer*, fdm2D*, bool);
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
     void device_max(lexer*, fdm2D*, bool);              // the maxima of the run (P 112, P 115) on the device
     int dmax = -1;                                      // device_max: -1 not decided, 0 on the host, 1 on the device
@@ -126,6 +136,10 @@ private:
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
+    int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)
+    void device_mb_waves_set(lexer*, ghostcell*);       // ... to the devices of the blocks, their force of the step
+    void device_mb_waves_step(lexer*, double ramp);
     void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
     void device_mb_max_step(lexer*, bool);
     void device_mb_max_pull();

@@ -63,6 +63,10 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
     pgc->start4V(p,UHdiff,gcval_uh);
     
     pflow->rkinflow_nhflow(p,d,pgc,UHdiff,UHin);
+    
+    // the mixed terms of diff_u, diff_v and diff_w read the diagonal neighbours
+    pgc->start4V_edges(p,UH);
+    pgc->start4V_edges(p,WH);
 
     n=0;
     LOOP
@@ -185,6 +189,13 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
         d->M.b[n] = 0.0;
         
         d->rhsvec.V[n] =  0.0;
+
+        // X 15 11: a cell with its centre in the hull is water by up to one half and the forcing hardly sets its
+        // velocity (6DOF_obj_forcing_nhflow.cpp): it keeps its momentum. With zero here the change by the explicit
+        // fluxes of the stage came on top of the loss of the whole momentum, and the velocity towards the hull grew
+        // from step to step from about N 47 0.65
+        if(p->X15==11 && p->X10>0 && p->wet[IJ]==1 && p->flag4[IJK]>0 && p->DF[IJK]==-2)
+        d->rhsvec.V[n] = UHin[IJK];
         }
         
 	++n;

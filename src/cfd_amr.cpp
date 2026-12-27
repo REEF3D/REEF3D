@@ -25,16 +25,19 @@ Architect: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cell_index.h"
 #include"cfd_amr.h"
+#include"pic_f_amr.h"
+#include"cfd_amr_column.h"
 #include"cfd_gravitywave_dt.h"
 #include"reef3d_mpmd.h"
 #include"patchBC_codes.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heaviside.h"
 #include"interface_width.h"
 #include"momentum_rk.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include"pjm_corr.h"
 #include"poisson_pcorr.h"
 #include"convection.h"
@@ -256,10 +259,9 @@ bool cfd_amr::scope(lexer *p, ghostcell *pgc)
 }
 
 // --------------------------------------------------------------------- nets
-//  The nets (X 320; of a floating body or fixed, sixdof_void) are moved on level 0 with the fluid
-//  velocity of level 0 at their knots (under a patch the restricted one), where their forces on the
-//  fluid are spread to the faces around every knot (net_interface::dlm_cfd, into Fext, Gext, Hext,
-//  which the momentum of the next stage takes).  The patches get the same forces at their faces:
+//  The nets (X 320 and coral.txt) and the fish of X 340 take the fluid velocity of level 0 (under a patch
+//  the restricted one), where their forces on the water are spread to the faces around every point
+//  (momentum_sink, into Fext, Gext, Hext, which the momentum of the next stage takes).  The patches get the same forces at their faces:
 //  without them the fluid of a patch did not feel the net, and level 0 under it takes the
 //  velocities of the patch.  The kernel of a knot: that of the cells of the finest level that
 //  reaches well around the knot, with its coarser levels (reefamr3d::kernel_level), on that level
@@ -289,12 +291,13 @@ void cfd_amr::net_forces()
         std::fill(fa->Gext.V, fa->Gext.V + n, 0.0);
         std::fill(fa->Hext.V, fa->Hext.V + n, 0.0);
 
-        nets6->amr_net_forces(pp,fa,fmax,width);
+        cfd_amr_scope ps(pgc0,fa,a0);
+        momentum_sink::cfd_patch(pp,fa,fmax,width);
     }
 }
 
 // --------------------------------------------------------------------- rod trees
-//  The rod trees (Z 20) live on level 0 (momentum_forcing, rodtree_coupling::start_cfd): sampled
+//  The rod trees (Z 20) live on level 0 (momentum_forcing, coral_rodtree_link::start_cfd): sampled
 //  there, loaded, their reaction spread to the faces of level 0, advanced in the final stage.  With
 //  the refinement every point takes the velocity of the patch whose leaf cells hold it (the level of
 //  kernel_level, as the kernel of the nets), sampled before the momentum of level 0 (the velocity of
@@ -303,7 +306,7 @@ void cfd_amr::net_forces()
 //  with the kernel of net_forces, so the momentum of the patches in the same stage takes it.
 void cfd_amr::rod_sample()
 {
-    rodtree_coupling *rc = mom0->rodtrees();
+    coral_rodtree_link *rc = mom0->rodtrees();
     if(rc==nullptr)
     return;
 
@@ -338,7 +341,7 @@ void cfd_amr::rod_sample()
 
 void cfd_amr::rod_forces()
 {
-    rodtree_coupling *rc = mom0->rodtrees();
+    coral_rodtree_link *rc = mom0->rodtrees();
     if(rc==nullptr)
     return;
 
@@ -349,7 +352,7 @@ void cfd_amr::rod_forces()
         const int L = CP(id)->lev;
 
         // net_forces zeroes the external forces of the patches before the momentum of level 0
-        if(nets6==nullptr)
+        if(!momentum_sink::any())
         {
         const size_t n = size_t(pp->imax)*pp->jmax*pp->kmax;
         std::fill(fa->Fext.V, fa->Fext.V + n, 0.0);
@@ -397,9 +400,6 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
-
-    // nets (X 320): their forces on the fluid on the patches as well (net_forces)
-    nets6 = (p->X320>0) ? p6dof : nullptr;
 
     // rod trees (Z 20): sampled and forced on the patches as well (rod_sample, rod_forces)
     rods = (p->Z20>0) ? 1 : 0;
@@ -735,6 +735,9 @@ void free_lexer_cells(lexer *q)
 // boundary lists and slices of the lexer are left)
 void cfd_amr::free_patch(cfd_amr_patch *c)
 {
+    if(pic!=nullptr)
+    pic->drop(c);
+
     delete c->ts;
     for(field4 *f : c->kv)
     delete f;
@@ -1100,12 +1103,6 @@ void cfd_amr::fill(int l, vector<fspec> &fs, bool siblings_only, int maxdepth)
                      v[m] = S(m,g).V[qs];
                      return;
                  }
-                 if(siblings_only)
-                 {
-                     for(int m=0; m<nv; ++m)
-                     v[m] = 0.0;
-                     return;
-                 }
                  const long st[3] = {(long)q->jmax*q->kmax, (long)q->kmax, 1};
                  const int rd[3] = {r0,r1,r2};
                  for(int m=0; m<nv; ++m)
@@ -1134,13 +1131,11 @@ void cfd_amr::fill(int l, vector<fspec> &fs, bool siblings_only, int maxdepth)
              },
              [&](r3patch *c, int id, const r3fill &f, const double *v)
              {
-                 if(siblings_only && f.kind==1)
-                 return;
                  const long qd = cell_index(c->pp,f.d[0],f.d[1],f.d[2]);
                  for(int m=0; m<nv; ++m)
                  D(m,id).V[qd] = v[m];
              },
-             maxdepth);
+             maxdepth,siblings_only);
 }
 
 void cfd_amr::fill_all(vector<fspec> &fs, int maxdepth)
@@ -2149,26 +2144,47 @@ void cfd_amr::restrict_press_hydro(int l)
                     if(p0->G17==1)
                     {
                         const double hold = hc;
-                        double A = 0.0;
-                        int na = 0;
+                        double A = 0.0, Af = 0.0;
+                        int na = 0, nf = 0;
                         const cfd_amr_cf *F0 = nullptr;
                         for(int a=0; a<rr[0]; ++a)
                         for(int b=0; b<rr[1]; ++b)
                         {
                             const int fi = P[0]*rr[0]+a-c->lo[0], fj = P[1]*rr[1]+b-c->lo[1], fk = pp->knoz-1;
+                            if(pp->flag4[cell_index(pp,fi,fj,fk)]>0)
+                            {
+                                Af += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge];
+                                ++nf;
+                            }
                             auto it = topf.find((long long)fi*1048576 + fj);
                             if(it==topf.end())
                             continue;
                             F0 = it->second;
-                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - g*F0->rog*F0->dist;
+                            A += g*rho(pp,af->phi(fi,fj,fk),interface_width(pp,af->phi,fi,fj,fk))*0.5*pp->DZN[fk+marge] - pr_between(pp,af->phi,fi,fj,fk,F0->dist)
+                               + pr_above(F0->gc,F0->ci,interface_width(pp,af->phi,fi,fj,fk),gfd(F0->gc)->phi);
                             ++na;
                         }
-                        if(na==nch && F0!=nullptr)
+                        // the plane inside the interface band of the coarser grid, or under another
+                        // patch of the level: one reference for both grids, as pr_hydro
+                        double T, wgt = 0.0;
+                        bool same;
+                        const bool nat = (na==nch && F0!=nullptr);
+                        const bool abs1 = (p0->G9==1 && rr[0]==2 && nf==nch && cfd_amr_column_shift(q,ac->phi,i,j,k+1,g,T,same,wgt) && !(same && nat));
+                        if(abs1 && (wgt>=1.0 || !nat))
+                        {
+                            const double habs = Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge];
+                            hc = hold + wgt*(habs-hold);
+                            if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
+                            hc = hold;
+                        }
+                        else if(nat)
                         {
                             lexer *qa = glex(F0->gc);
                             fdm *aa = gfd(F0->gc);
                             const int *ci = F0->ci;
                             hc = A/double(na) + g*rho(qa,0.5*(aa->phi(ci[0],ci[1],ci[2]-1)+aa->phi(ci[0],ci[1],ci[2])),interface_width_face(qa,aa->phi,ci[0],ci[1],ci[2]-1,0,0,1))*qa->DZP[ci[2]-1+marge];
+                            if(abs1)
+                            hc += wgt*(Af/double(nf) - T + g*rho(q,0.5*(ph+ac->phi(i,j,k+1)),interface_width_face(q,ac->phi,i,j,k,0,0,1))*q->DZP[k+marge] - hc);
                             if(fabs(hc-hold)<=1.0e-12*(fabs(hold)+1.0e-30))
                             hc = hold;
                         }
@@ -2345,7 +2361,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     const double t0 = MPI_Wtime();
 
     // composite volume of the level set at the start of the step (F 46 2, 3)
-    if(p->F46==2 || p->F46==3)
+    // (not with PIC: the particles keep the water)
+    if((p->F46==2 || p->F46==3) && pic==nullptr)
     {
         double V, dV;
         volume(V,dV);
@@ -2404,6 +2421,19 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     {
         lbar();
         double ta = MPI_Wtime();
+
+        // PIC (F 81 1): the particles and their surface to the time of the stage, phi of all grids from them
+        if(pic!=nullptr)
+        {
+            if(s>0)
+            pic->stage(s);
+
+            for(int l=1; l<=maxlev; ++l)
+            fill_stage_in(l,s);
+
+            tm[0] += MPI_Wtime()-ta;
+            return;
+        }
 
         // N 63 2, 3 (the one-step schemes): the SSP-RK stages of the level set on all grids in step,
         // the cells around the patches of every stage from the coarser level at the same stage
@@ -2525,7 +2555,7 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
         // the forces of the nets on the patches: those of their last stage, which level 0 holds for
         // this stage (before its forcing takes the nets to this stage)
-        if(nets6!=nullptr)
+        if(momentum_sink::any())
         net_forces();
 
         // the rod trees: the velocity of the patches at their points, for level 0
@@ -2651,6 +2681,15 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         end_block(s);
     }
 
+    // PIC: the particles to the end of the step; the rest of their step and the regrid follow after it
+    // (pic_f_amr::start)
+    if(pic!=nullptr)
+    {
+        const double ta = MPI_Wtime();
+        pic->stage(3);
+        tm[0] += MPI_Wtime()-ta;
+    }
+
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
 
@@ -2658,6 +2697,7 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
+    if(pic==nullptr)
     volume_correct(p,pgc);
 
     if(turb)
@@ -2669,9 +2709,23 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     }
 
     // adaptive refinement: regrid every G 2 steps
+    if(pic==nullptr)
+    {
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);
     replace_static(p,pgc);
+    }
 
     tm[7] += MPI_Wtime()-t0;
+}
+
+bool cfd_amr::pic_regrid(lexer *p, ghostcell *pgc)
+{
+    if(!(adapt && p->G2>0 && p->count%p->G2==0))
+    return false;
+
+    const long n = nregrid;
+    regrid(p,pgc);
+
+    return nregrid!=n;
 }

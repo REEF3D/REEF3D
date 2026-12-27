@@ -182,7 +182,9 @@ bool nhflow_device_mb::kbuild(lexer *p, void *ext0, std::string &err)
     if(ext0!=nullptr)
     {
         std::string e;
+        kmg->use_buffer(be->bytes_buffer(),long((char*)ext0-(char*)ar->B));
         kinb = kmg->build(desc,0,0,true,ext0,e);
+        kshare = kinb && kmg->one_buffer() && nhflow_device::one_queue() && be->share_queue();
         if(!kinb)
         kbmsg = e;
     }
@@ -712,7 +714,15 @@ bool nhflow_device_mb::gsolve(lexer *p)
     if(!gown[n].empty() && !sm[n]->psi->wd_warm)
     gwarm = false;
 
-    auto launch = [&](int kernel, long items, int pass)
+    // go 1: queued behind the solve, it runs only if the solve has stopped (nhf_kgo)
+    auto gate = [&](nhf_host_par &K, int go)
+    {
+        K.ti[1] = go;
+        K.a[19] = go==1 ? int((const char*)kmg->krylov_done() - (const char*)ar->B) : 0;
+        K.a[20] = go==1 ? int((const char*)kmg->krylov_norm() - (const char*)ar->B) : 0;
+    };
+
+    auto launch = [&](int kernel, long items, int pass, int go=0)
     {
         nhf_host_par K = *x0->H0;
         K.n = int(items);
@@ -736,14 +746,47 @@ bool nhflow_device_mb::gsolve(lexer *p)
         }
         else
         a[4] = int(bU);
+        gate(K,kernel==NHK_kupd ? go : 0);
         K.ti[0] = (pass==0 && !gwarm) ? 1 : 0;
         x0->run(kernel,K);
     };
     (void)b0;
 
+    // eta += the correction, the cells around the grids, the ghost cells of the open water level
+    auto update = [&](int pass, int go)
+    {
+        launch(NHK_kupd,gn,pass,go);
+        fill({S_ETI});
+        if(gnb>0)
+        launch(NHK_kbcl,gnb,pass);
+    };
+
+    // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the counts
+    auto pattern = [&](int go)
+    {
+        const int nps = int((gn+255)/256);
+        nhf_host_par K = *x0->H0;
+        K.n = int(gn);
+        int *a = K.a;
+        a[0] = int(gI); a[2] = int(gW); a[3] = int(gT); a[11] = int(gW0); a[12] = int(gN); a[13] = int(gR);
+        a[14] = int(gP); a[15] = 256; a[16] = int(gn); a[17] = int(gS); a[18] = nps;
+        gate(K,go);
+        x0->run(NHK_kwd,K);
+        x0->run(NHK_kseed,K);
+        for(int sw=0; sw<8; ++sw)
+        x0->run(NHK_kreach,K);
+        K.n = nps;
+        x0->run(NHK_kcnt,K);
+        K.n = 1;
+        x0->run(NHK_ksum,K);
+    };
+
     int done = 0, iters = 0;
     std::vector<int> chg;
     bool whost = false;                     // the host has the arrays of this solve (gwet)
+    static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+    const int sp = dev[0]->sipass>0 ? 1 : 0;
+    kfollowed = false;
 
     for(int pass=0; pass<itmax; ++pass)
     {
@@ -753,6 +796,12 @@ bool nhflow_device_mb::gsolve(lexer *p)
         fill({S_ETI});
         launch(NHK_kbz,ksk,pass);
         launch(NHK_krows,gn,pass);
+
+        // one queue: the solve follows the rows without a wait (with one pass per solve the last use of the levels below may
+        // still run: wait)
+        if(kshare && itmax>1)
+        be->flush();
+        else
         be->sync(err);
         double tb = kclock();
         gtp[0] += tb-ta;
@@ -766,6 +815,10 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
         // the correction from 0 to the reduction of the host's first correction, max(ktol, N 44 |b| / |r|): one correction, the
         // device keeps eta in single precision
+        // the counts of the pattern: not 0 until this solve has them (the device is done with those of the solve before)
+        if(itmax>1)
+        Fa[gS] = 1.0f;
+
         kmg->coarsen(klev);
         const int kb = pass>0 ? 3 : ((dev[0]->sipass>0 && sm[0]->eta_warm) ? 2 : 0);
         kmg->set_batch(kbatch_of(kb));
@@ -776,7 +829,29 @@ bool nhflow_device_mb::gsolve(lexer *p)
         const bool ewarm = sm[0]->eta_warm;
         const bool first = pass==0 && (dev[0]->sipass==0 || !ewarm);
         kmg->set_target(first || !ewarm ? 0.0f : float(ktol*gr0));
+        // one queue: the update and the wet pattern on their way behind the iterations, one wait for all
+        const bool behind = kshare && itmax>1;
+        // and what follows the solve, where the last solve of this pass of the step was done after as many passes
+        const bool follow = behind && !wdhost && kfollow && pass+1>=klast[sp];
+        if(follow)
+        ++nfollow;
+        if(behind)
+        kmg->set_after([&]()
+        {
+        update(pass,1);
+        pattern(1);
+        if(follow)
+        {
+        nhflow_device::gate_now = int(gS);
+        kfollow();
+        nhflow_device::gate_now = 0;
+        }
+        be->flush();
+        });
+        kmg->set_margin(follow ? 0.5 : 1.0);
         const int it = kmg->krylov_gpu(klev,kpre,kpost,0,16,1,ktol,std::max(std::min(p->N46,1000),1),rel);
+        kmg->set_after(nullptr);
+        const bool sent = behind && *kmg->krylov_done()!=0.0f;
         kmg->set_floor(0.0f);
         kmg->set_target(0.0f);
         khist[kb][khn[kb]%8] = std::max(it,1);
@@ -795,17 +870,14 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
         iters += it;
         {
-        const double r0 = kmg->start_residual();
+        const double r0 = kmg->krylov_start();
         if(first)
         gr0 = r0;
         kworst = std::max(kworst,((gr0>0.0 && r0<gr0) ? rel*r0/gr0 : rel)/ktol);
         }
 
-        // eta += the correction, the cells around the grids, the ghost cells of the open water level
-        launch(NHK_kupd,gn,pass);
-        fill({S_ETI});
-        if(gnb>0)
-        launch(NHK_kbcl,gnb,pass);
+        if(!sent)
+        update(pass,0);
         ++done;
 
         ta = tb;
@@ -815,28 +887,20 @@ bool nhflow_device_mb::gsolve(lexer *p)
         if(itmax==1)
         break;
 
-        // the new wet pattern on the device (nhk_kwd), the dry islands reached from their exits (nhk_kseed, nhk_kreach), the
-        // counts; the host waits for the counts and settles the dry islands itself where a dry row was not reached
-        {
-            const int nps = int((gn+255)/256);
-            nhf_host_par K = *x0->H0;
-            K.n = int(gn);
-            int *a = K.a;
-            a[0] = int(gI); a[2] = int(gW); a[3] = int(gT); a[11] = int(gW0); a[12] = int(gN); a[13] = int(gR);
-            a[14] = int(gP); a[15] = 256; a[16] = int(gn); a[17] = int(gS); a[18] = nps;
-            x0->run(NHK_kwd,K);
-            x0->run(NHK_kseed,K);
-            for(int sw=0; sw<8; ++sw)
-            x0->run(NHK_kreach,K);
-            K.n = nps;
-            x0->run(NHK_kcnt,K);
-            K.n = 1;
-            x0->run(NHK_ksum,K);
-        }
+        // the counts of the new wet pattern; the host waits for them and settles the dry islands itself where a dry row was not
+        // reached
+        if(!sent)
+        pattern(0);
         be->sync(err);
 
         int change = int(Fa[gS]+0.5f);
-        static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
+        // the launches behind this solve have run (the condition of nhf_par::gate)
+        if(follow && sent && Fa[gS]==0.0f && Fa[gS+1]==0.0f)
+        {
+        kfollowed = true;
+        ++nfollowed;
+        }
+
         if(Fa[gS+1]>0.5f || wdhost)
         {
             if(!whost)
@@ -873,6 +937,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
         m->wd_cells = dry;
     }
 
+    klast[sp] = std::max(done,1);
     ++gsolves;
     gits += iters;
     gpasses += done;

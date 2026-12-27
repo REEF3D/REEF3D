@@ -36,7 +36,7 @@ Architect: Hans Bihs
 //   [mode <j> name <name> body <i> [frequency <Hz>] [mass <modal mass>]]     (j = 1..M)
 //   hydrostatics <6N x 6N>
 //   frequencies <n> <w_1 .. w_n>                       (rad/s, ascending)
-//   headings <m> <beta_1 .. beta_m>                    (degrees)
+//   headings <m> <beta_1 .. beta_m>                    (degrees, ascending)
 //   [added_mass_inf <6N x 6N>]
 //   frequency <k>  added_mass <6N x 6N>  damping <6N x 6N>
 //                  excitation <j> <6N pairs re im>  (one per heading)       (k = 1..n)

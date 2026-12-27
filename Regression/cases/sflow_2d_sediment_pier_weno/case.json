@@ -1,0 +1,16 @@
+{
+ "description": "SFLOW closed basin with a pier on the axis, dam break over the whole width, WENO flux (S 32 4) with S 31 2: the bed is symmetric to round-off (flux splitting; 2.5e-6 m before) and its volume conserved.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "closed"
+ ],
+ "covers": [
+  "sediment_wenoflux: upwind, bound"
+ ]
+}

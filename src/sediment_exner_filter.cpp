@@ -30,18 +30,19 @@ Author: Hans Bihs
 #include"sediment_fdm.h"
 #include"sediment_xfilter.h"
 
-void sediment_exner::filter(lexer *p,ghostcell *pgc, slice &f, int outer_iter, int inner_iter)
+void sediment_exner::filter(lexer *p,ghostcell *pgc, sediment_fdm *s, slice &f, int outer_iter, int inner_iter)
 {
     // curvilinear grid (G 50): sediment_curv.h
     if(p->geo_curv==1)
     {
-    filter_curv(p,pgc,f,outer_iter,inner_iter);
+    filter_curv(p,pgc,s,f,outer_iter,inner_iter);
     return;
     }
 
     // Conservative, mask-aware smoothing of the bed velocity f (vz).
     //
-    // Only sediment cells (DFBED>0, flagslice4>0) inside the S77 window take part.
+    // Only sediment cells (DFBED>0, flagslice4>0) inside the S77 window whose bed the Exner
+    // step may change (sediment_xfilter::free_bed) take part.
     // Faces to structure/inactive cells, to cells outside the window and to the
     // domain boundary carry no flux (zero-gradient), so no bed change leaks into
     // cells where it is never applied.
@@ -76,7 +77,7 @@ void sediment_exner::filter(lexer *p,ghostcell *pgc, slice &f, int outer_iter, i
     m(i,j)=0.0;
 
     SEDSLICELOOP
-    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe)
+    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && sediment_xfilter::free_bed(p,s,i,j))
     m(i,j)=1.0;
 
     pgc->gcsl_start4(p,m,1);
@@ -171,8 +172,8 @@ void sediment_exner::filter(lexer *p,ghostcell *pgc, slice &f, int outer_iter, i
 // ---- curvilinear grid (G 50): the filter in the symmetric form of sediment_xfilter (independent of which
 // index family is i; the same transfer as filter() on a uniform grid)
 
-void sediment_exner::filter_curv(lexer *p,ghostcell *pgc, slice &f, int outer_iter, int inner_iter)
+void sediment_exner::filter_curv(lexer *p,ghostcell *pgc, sediment_fdm *s, slice &f, int outer_iter, int inner_iter)
 {
     sediment_xfilter xf(p);
-    xf.run(p,pgc,f,outer_iter,inner_iter);
+    xf.run(p,pgc,s,f,outer_iter,inner_iter);
 }

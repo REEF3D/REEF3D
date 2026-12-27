@@ -1,0 +1,33 @@
+{
+ "base": "cfd_2d_bedshear_wave_s16_9",
+ "ctrl_add": [
+  "S 200 1",
+  "S 201 1.333e7",
+  "S 202 0.3333333333 0.3333333333",
+  "S 204 1.0e-5 1.0e-5 1.0e-5",
+  "S 205 0.4",
+  "S 206 0.95",
+  "S 208 1.1e5",
+  "S 217 50.0 0.08 2.0",
+  "S 218 1",
+  "S 216 0.035 0.0 -0.005",
+  "S 216 0.075 0.0 -0.005"
+ ],
+ "np": 1,
+ "steps": 300,
+ "description": "cfd_2d_bedshear_wave_s16_9 (oscillating flow over an MPM bed, Exner) with the soil stress model below the bed (fine, partly saturated sand) loaded by a progressive bed pressure 50 cos(kx - wt) Pa (S 217, L 0.08 m, T 2 s; upward gradients up to about 0.5 i_c) and the critical Shields number of the bed from the seepage at the bed, S 218 1 (Cheng and Chiew 1999: theta_c (1 - i/i_c)) (needs Soil Stress patch 0004)",
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic",
+  "singlephase"
+ ],
+ "covers": [
+  "soil_stress::critical_shields",
+  "sediment_algorithm_cfd S 218"
+ ],
+ "architect": "Hans Bihs"
+}

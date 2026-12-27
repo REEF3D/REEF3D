@@ -1,0 +1,9 @@
+{
+ "description": "NHFLOW 2D floating box of nhflow_2d_6dof_box_x15_11 (X 15 11, surge, heave and pitch free in waves) driven by REEF3D::CORAL (Z 40 1, fluid_body, two-way, a planar joint): the added mass of the hull on the grid goes to CORAL with the loads (sixdof_nhflow::ext_loads), no artificial added mass; the motion as with REEF3D's own 6DOF (over 20 s: 5 mm of 420 mm surge, 0.3 of 52 mm heave, 0.06 of 5.2 deg pitch). Without the added mass from the grid the run fails within a few steps.",
+ "base": "nhflow_2d_6dof_box",
+ "ctrl_add": ["X 15 11", "X 19 1", "Z 40 1"],
+ "files": ["coral.txt"],
+ "tags": ["2d", "nhflow", "6dof", "floating", "coral"],
+ "covers": ["6DOF_nhflow_external two-way with X 15 11", "sixdof_obj_nhflow::external_stage_velocity, external_load_implicit", "sixdof_nhflow::added_mass_nhflow for an externally driven body"],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,119 @@
+[TITLE]
+;; Sewer network of hydro_sewer_test.cpp: a trunk with a loop, a drop manhole, an overflow weir to the sea,
+;; a basin behind an orifice, two outfalls (free, tide with a flap gate). The storm of 90 min puts the trunk under pressure.
+;; Architect: Hans Bihs
+
+[OPTIONS]
+FLOW_UNITS           CMS
+INFILTRATION         HORTON
+FLOW_ROUTING         DYNWAVE
+LINK_OFFSETS         DEPTH
+MIN_SLOPE            0
+ALLOW_PONDING        NO
+START_DATE           01/01/2026
+START_TIME           00:00:00
+REPORT_START_DATE    01/01/2026
+REPORT_START_TIME    00:00:00
+END_DATE             01/01/2026
+END_TIME             04:00:00
+REPORT_STEP          00:01:00
+ROUTING_STEP         0.5
+INERTIAL_DAMPING     NONE
+NORMAL_FLOW_LIMITED  BOTH
+FORCE_MAIN_EQUATION  H-W
+VARIABLE_STEP        0
+LENGTHENING_STEP     0
+MIN_SURFAREA         1.167
+MAX_TRIALS           20
+HEAD_TOLERANCE       0.0001
+THREADS              1
+
+[JUNCTIONS]
+;;name  invert  maxdepth  inidepth  surdepth  ponded
+J1      8.00    4.0       0         0         0
+J2      7.40    4.0       0         0         0
+J3      6.70    4.0       0         0         0
+J4      5.20    5.0       0         0         0
+J5      4.60    5.0       0         0         0
+J6      7.90    3.5       0         0         0
+J7      7.00    3.5       0         0         0
+J8      3.90    5.0       0         0         0
+J9      1.20    3.0       0         0         0
+
+[OUTFALLS]
+O1      0.40    FREE                      NO
+O2      1.00    TIMESERIES  TIDE          YES
+
+[STORAGE]
+;;name  invert  maxdepth  inidepth  curve    values
+S1      4.00    4.5       0         TABULAR  BASIN   0 0
+
+[CONDUITS]
+;;name  from  to  length  n      in   out  initflow maxflow
+C1      J1    J2  120     0.013  0    0    0        0
+C2      J2    J3  140     0.013  0    0    0        0
+C3      J3    J4  150     0.013  0    0.6  0        0
+C4      J4    J5  150     0.013  0    0    0        0
+C5      J5    J8  160     0.013  0    0    0        0
+C6      J6    J7  180     0.013  0    0    0        0
+C7      J7    J4  170     0.013  0    0.5  0        0
+C8      J2    J7  90      0.013  0.2  0    0        0
+C9      J8    O1  300     0.013  0    0    0        0
+C10     J9    O2  60      0.015  0    0    0        0
+
+[ORIFICES]
+;;name  from  to  type  crest  cd    gate
+R1      J5    S1  SIDE  0.9    0.62  NO
+
+[WEIRS]
+;;name  from  to  type        crest  cw    gate
+W1      J8    J9  TRANSVERSE  1.3    1.84  NO
+
+[XSECTIONS]
+C1      CIRCULAR     0.5   0    0  0  1
+C2      CIRCULAR     0.5   0    0  0  1
+C3      CIRCULAR     0.6   0    0  0  1
+C4      CIRCULAR     0.8   0    0  0  1
+C5      CIRCULAR     0.8   0    0  0  1
+C6      CIRCULAR     0.4   0    0  0  1
+C7      CIRCULAR     0.5   0    0  0  1
+C8      CIRCULAR     0.3   0    0  0  1
+C9      CIRCULAR     0.6   0    0  0  1
+C10     RECT_CLOSED  0.7   1.2  0  0  1
+R1      CIRCULAR     0.4   0    0  0
+W1      RECT_OPEN    1.5   1.5  0  0
+
+[CURVES]
+BASIN   STORAGE  0    150
+BASIN            4.5  250
+
+[INFLOWS]
+J1      FLOW  STORM  FLOW  1.0  0.30  0.01
+J3      FLOW  STORM  FLOW  1.0  0.25  0.01
+J5      FLOW  STORM  FLOW  1.0  0.30  0.02
+J6      FLOW  STORM  FLOW  1.0  0.18  0.005
+
+[TIMESERIES]
+STORM   0:00  0.0
+STORM   0:20  0.0
+STORM   0:50  1.0
+STORM   1:10  1.0
+STORM   1:50  0.0
+STORM   4:00  0.0
+TIDE    0:00  1.0
+TIDE    1:30  2.1
+TIDE    4:00  1.3
+
+[COORDINATES]
+J1  0    0
+J2  120  0
+J3  260  0
+J4  410  0
+J5  560  0
+J6  120  150
+J7  250  90
+J8  720  0
+J9  740  30
+S1  560  40
+O1  1020 0
+O2  800  30

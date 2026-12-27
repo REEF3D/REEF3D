@@ -33,6 +33,7 @@ Author: Elyas Larkermani
 #include"diffusion.h"
 #include"ioflow.h"
 #include"convection.h"
+#include"turb_single.h"
 
 LES_WALE::LES_WALE(lexer* p, fdm* a) : LES(p,a)
 {
@@ -72,6 +73,9 @@ void LES_WALE::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,sol
     }
 
     pgc->start4(p,a->eddyv,gcval_sgs);
+
+    // F 41: from the water into the air (the jump of the extended velocities to the air at rest is no shear)
+    turb_single_extend(p,a,pgc,{&a->eddyv},gcval_sgs);
 }
 
 void LES_WALE::ktimesave(lexer* p, fdm* a, ghostcell *pgc)

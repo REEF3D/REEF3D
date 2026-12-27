@@ -53,6 +53,8 @@ public:
     // FNPF on a device (fnpf_device): the coefficients of the absorbing pressure of A 350 5 (absorb), per cell of the
     // slice; nullptr without
     virtual const double* absorb_pa() {return nullptr;}
+    // ... the least viscosity vb of the coastline (A 358 1) for the present wet flags, without the thin film of A 337 2, 3
+    virtual void coast_floor(lexer*,fdm_fnpf*,ghostcell*,slice&) {}
     virtual void coastline_eta(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi_ini(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;

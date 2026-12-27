@@ -26,12 +26,31 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"hydro_sflow.h"
 #include"sflow_memory.h"
+#include"sflow_subgrid.h"
 
 void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
 {
     // A 243  0: no wetting-drying, 1: depth criterion, 2: depth criterion + wetting from higher wet neighbours
     
-    if(p->count==0)
+    // subgrid bathymetry (A 237 1): wet where the deepest point of the cell has more water than A 244, no film on dry cells
+    const bool sub = (b->sg!=nullptr);
+    
+    if(sub)
+    {
+        SLICELOOP4
+        {
+        p->wet_n[IJ] = p->wet[IJ];
+        p->wet[IJ] = temp[IJ] = (WL(i,j)>0.0 && b->sg->level(i,j,WL(i,j)) - b->sg->low(i,j) > wd_criterion) ? 1 : 0;
+        }
+        
+        SLICEBASELOOP
+        if(p->flagslice4[IJ]<0)
+        p->wet[IJ] = temp[IJ] = 0;
+    
+    pgc->gcsl_start4Vint(p,p->wet,50);
+    }
+    
+    if(p->count==0 && !sub)
     {
         SLICELOOP4
         if(WL(i,j)<=wd_criterion+eps && p->A243>0)
@@ -57,6 +76,8 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     const double *const depth = b->depth.V;
     const double wdc = wd_criterion;
     
+    if(!sub)
+    {    
     for(int ii=0; ii<p->knox; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
@@ -206,6 +227,7 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
         }
         
         pgc->gcsl_start4Vint(p,p->wet,50);
+    }
     }
     
     pgc->gcsl_start4(p,b->eta,gcval_eta);

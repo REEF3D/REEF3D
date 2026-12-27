@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_hydro_sewer_leaves_ckpt",
+ "np": 2,
+ "steps": 400,
+ "same_as": "sflow_2d_hydro_sewer_leaves_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_hydro_sewer_leaves_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "150"
+ },
+ "description": "the restart of sflow_2d_hydro_sewer_leaves_ckpt at step 150 (I 45 150): leaves on the ground, in the water and on the grate bitwise.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_sewer::ckpt_restore with leaves"
+ ]
+}

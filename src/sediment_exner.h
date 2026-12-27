@@ -68,16 +68,18 @@ public:
     // the cell fields of the Exner step that the cells around the grids take from their sources: qb, and
     // the bend fields qb/f(theta) (S 86), tan(delta) (S 95), the bed of the slope flux and its open flag
     // (P7) and the lagged fields the upwind relaxation of a grid starts from at its edges: the spiral-flow
-    // intensity (S 95 2), the suspended load (S 64) and (P8a) the non-equilibrium bed load (S 33)
-    static const int amr_nfield = 8;
+    // intensity (S 95 2), the suspended load (S 64) and (P8a) the non-equilibrium bed load (S 33), and the Froude
+    // number of the flow (fast_flux)
+    static const int amr_nfield = 10;
     double& amr_field(sediment_fdm*, int n, int ii, int jj);
     // S 98: the intensity of the spiral flow (S 95 1: h |U| K_c, S 95 2: the lagged one), m/s
     double spiral_I(lexer*, int, int);
-    slice4& bend_slice(int n) { return (n==1) ? bK : (n==2 ? btd : (n==3 ? bz : (n==4 ? bg : (n==5 ? Isp : (n==6 ? qsn : qbn))))); }
+    slice4& bend_slice(int n) { return (n==1) ? bK : (n==2 ? btd : (n==3 ? bz : (n==4 ? bg : (n==5 ? Isp : (n==6 ? qsn : (n==7 ? qbn : (n==8 ? fr1 : fr2))))))); }
     void amr_flux(lexer*, ghostcell*, sediment_fdm*, slice&, slice&);
     double amr_vz(lexer*, ghostcell*, sediment_fdm*, slice&, slice&, slice*);
     double amr_vzmax(lexer*, sediment_fdm*, slice*);
     void amr_bed(lexer*, ghostcell*, sediment_fdm*);
+    void amr_morfac(const sediment_exner *q) {morfac = q->morfac;}   // the factor of the bed update for the dry deposit
     double amr_dx(lexer*);
     double amr_maxvz = 0.0, amr_mindx = 0.0;
     // the bed celerity of a grid for S 103 / S 104 (rank-local maxima of c, c/dx and the flow speed; mask: the cells with
@@ -99,6 +101,7 @@ private:
     void qb_inflow_vec(lexer*,sediment_fdm*);
     void dry_deposit(lexer*,sediment_fdm*);
     
+    void rate_check(lexer*,ghostcell*,sediment_fdm*);
     double ramp_dt(lexer*);
     double ramp_morph(lexer*);   // S 105: sin^2 ramp of the morphological factor after the sediment start
     void  non_equillibrium_solve(lexer*,ghostcell*,sediment_fdm*);
@@ -112,6 +115,9 @@ private:
     void bend_prep(lexer*,ghostcell*,sediment_fdm*);
     double bend_flux(lexer*,sediment_fdm*,int,int,int);
     double bend_div(lexer*,sediment_fdm*,int,int);
+    // supercritical flow (S 32 1): the upwind side of the bed is the downstream cell (sediment_exner_bend.cpp)
+    double fast_flux(lexer*,sediment_fdm*,int,int,int);
+    slice4 fr1,fr2;
     bool bend_open(lexer*,int,int);
     double bend_td(lexer*,int,int,int);
     static double bend_turn(double un, double ut, double mag, double td);
@@ -135,18 +141,19 @@ private:
     void spiral_lag(lexer*,ghostcell*,sediment_fdm*);
     void spiral_apply(lexer*,ghostcell*,sediment_fdm*);
     void bend_K(lexer*,ghostcell*,sediment_fdm*);
+    void slope_rate(lexer*,sediment_fdm*);
     slice4 Ie,Isp,qse,qsn,qbb,lss,lsa;
     int spiral_ini=0, susp_ini=0, lag_print=1;
     double lag_d0=0.0, lag_f0=0.0, lag_d[3]={0.0,0.0,0.0}, lag_f[3]={0.0,0.0,0.0};
-    // the largest qb/f (1/dx^2 + 1/dy^2) of the grid (rank-local): the slope flux is an explicit diffusion of the
-    // bed, timestep() keeps dtsed below its stability limit; amr_bendrate: that of the other grids
+    // the largest rate of the bed diffusion of the grid (rank-local), slope_rate(): the slope terms S 86 and S 85 1 are
+    // an explicit diffusion of the bed, timestep() keeps dtsed below its stability limit; amr_bendrate: that of the other grids
 public:
     double bend_rate = 0.0, amr_bendrate = 0.0;
 private:
     int p_S95=0;
 
-    void filter(lexer*,ghostcell*,slice&,int,int);
-    void filter_curv(lexer*,ghostcell*,slice&,int,int);     // curvilinear grid (G 50)   
+    void filter(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);
+    void filter_curv(lexer*,ghostcell*,sediment_fdm*,slice&,int,int);     // curvilinear grid (G 50)
     topo_relax *prelax;
     sediment_exnerdisc *pdx;
     solver2D *psolv;
@@ -174,8 +181,8 @@ private:
     
     double maxvz_k=0.0;   // multi-fraction bed: max |vz| of the single fractions (time step)
     double simtime_last=-1.0;   // flow time of the previous bed update
-    double morfac=0.0, c_U=0.0; // effective morphological factor S35*dtsed/flow time, bed celerity/flow speed
-    int cu_warned=0;    // the warning of c/U > 2 (cu_warn, once per run)
+    double morfac=0.0, c_U=0.0, c_dx=0.0; // effective morphological factor S35*dtsed/flow time, bed celerity/flow speed, bed Courant number
+    int cu_warned=0;    // the warnings of cu_warn, once per run
     void cu_warn(lexer*);
 };
 

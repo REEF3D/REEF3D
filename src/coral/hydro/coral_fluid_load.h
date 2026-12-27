@@ -38,8 +38,10 @@ Architect: Hans Bihs
 // without the acceleration term (FNPF: psi_0 = phi_t or chi without the body accelerations), so the
 // added mass is implicit in CORAL's Newton iterations and the coupling is stable for light bodies.
 // The loads act at the CoG of each body, or at a point of application given by set_attachment.
-// A fluid without the instantaneous added mass (NHFLOW, CFD) delivers loads that contain the reaction of
-// the body accelerations it imposed, one stage late; a staggered coupling of light bodies is then unstable.
+// NHFLOW with X 15 11 (the body in its pressure projection) delivers the same: its loads without the reaction to the
+// acceleration in the projection, and the added mass of the hull on the grid (6DOF_nhflow_external.cpp).
+// A fluid without the instantaneous added mass (NHFLOW with the other forcings, CFD) delivers loads that contain
+// the reaction of the body accelerations it imposed, one stage late; a staggered coupling of light bodies is then unstable.
 // The artificial added mass A_s (set_artificial_added_mass) makes it implicit with compensation:
 //   F_total(t) = P(t) - A_s a,   P: the polynomial through the samples F_k + A_s a_k
 // a_k: the accelerations of the bodies the fluid saw in the step that produced sample k (the coupling

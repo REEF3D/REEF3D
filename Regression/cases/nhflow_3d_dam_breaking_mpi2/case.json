@@ -1,0 +1,20 @@
+{
+ "solver": "nhflow",
+ "np": 2,
+ "same_as": "nhflow_3d_dam_breaking",
+ "same_as_rtol": 1e-06,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "quick",
+  "mpi"
+ ],
+ "description": "nhflow_3d_dam_breaking on 2 ranks, the same water levels as on one rank (same_as, 1e-6): the flags of the stage in the partition halos and the edges of the halos for the mixed terms of the diffusion.",
+ "covers": [
+  "nhflow_breaking::breaking_baquet: halo of brkflag",
+  "ghostcell::start4V_edges"
+ ],
+ "architect": "Hans Bihs"
+}

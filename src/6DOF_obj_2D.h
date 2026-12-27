@@ -27,6 +27,43 @@ Authors: Hans Bihs, Tobias Martin
 #include<functional>
 #include<fstream>
 #include<vector>
+#include<cmath>
+#include<algorithm>
+
+//  The cells of one grid for the loads on the hull (ship waves, X 10 3; 6DOF_obj_2D_squat.cpp): a cell belongs to one part
+//  only. A single grid: its cells. Multi-block (sflow_amr::ship_parts): the native grid without its ring (hide), which
+//  repeats cells of the blocks, and the own cells of the blocks 1.. of the rank, each block with its own grid.
+
+class sixdof_sflow;
+
+struct sflow_hull_part
+{
+    lexer *p;
+    fdm2D *b;
+    slice *press;
+    int i0, i1, j0, j1;                 // i0 <= i < i1, j0 <= j < j1
+    const char *hide = nullptr;          // 1: the cell of another part
+    const double *H = nullptr;          // the solid heaviside of the hull; none: from the level set of the body
+    const double *zeta = nullptr;       // eta + draft with the cells around the part, znone: dry or no cell; none: from eta
+    static constexpr double znone = 1.0e20;
+};
+
+//  The rectangle around the submerged part of a hull in the axes of the body. Several ships (X 20): a cell belongs to the
+//  hull with the nearest rectangle, so the loads go to that ship only (6DOF_obj_2D_squat.cpp).
+
+struct sflow_hull_box
+{
+    double cx, cy, cs, sn;              // centre of gravity, heading
+    double x0, x1, y0, y1;
+
+    double distance(double x, double y) const
+    {
+        const double rx = x-cx, ry = y-cy;
+        const double a = cs*rx + sn*ry, b = -sn*rx + cs*ry;
+        const double da = std::max(x0-a,a-x1), db = std::max(y0-b,b-y1);
+        return da>0.0 && db>0.0 ? std::sqrt(da*da + db*db) : std::max(da,db);
+    }
+};
 
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
 //  patch of the hull (ship waves, X 400) for SFLOW and the NHFLOW ship-wave mode (X 10 3).
@@ -48,8 +85,28 @@ public:
     void solve_eqmotion_sflow(lexer*,ghostcell*,int,bool);
     void solve_eqmotion_oneway_sflow(lexer*,ghostcell*,int,bool);
     slice& amr_fs() {return fs;}
+    // several ships (X 20): the pressure of this hull alone; the rectangles of all hulls, this one is number n6DOF
+    slice& own_press() {return press;}
+    sflow_hull_box hull_box(lexer*);
+    sflow_hull_box hull_axes() const;       // ... centre of gravity and heading alone
+    void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
+    bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
+    // X 402 2: the plane of the rigid hull (sixdof_sflow::rigid_plane)
+    bool rig = false;
+    double rigc[3] = {0.0,0.0,0.0};
+    // X 402 3: the force of the cross flow on the hull and its yaw moment (6DOF_sflow_cross.cpp); the draft of the hull at rest
+    // over a rectangle in the axes of the ship, from x0, y0 with nx, ny points at the distance dx, dy
+    double crossf[3] = {0.0,0.0,0.0};
+    // ... its added mass (x, y, yaw) and the acceleration in crossf, for the external dynamics
+    Eigen::Matrix3d crossm = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d crossa = Eigen::Vector3d::Zero();
+    void hull_draft(lexer*, double, double, double, double, int, int, std::vector<double>&) const;
     // ship waves of SFLOW (X 10 3): the loads on the hull and its squat (6DOF_obj_2D_squat.cpp)
-    void squat_sflow(lexer*, fdm2D*, ghostcell*, slice&);
+    void squat_sflow(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, sixdof_sflow*);
+    void squat_sum(const sflow_hull_part&, double*, double&, sixdof_sflow*);
+    // ... mass and inertia of the displaced water, uniform over the draft, and the horizontal loads (6DOF_sflow_external.cpp)
+    void external_displacement(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, double&, Eigen::Matrix3d&);
+    void external_horizontal_load(double, lexer*, Eigen::Matrix<double,6,1>&) const;
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix
     void ckpt_2D_fields(const char*, const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&);
@@ -60,6 +117,7 @@ protected:
     void update_trimesh_2D(lexer*, ghostcell*);
     void ray_cast_2D(lexer*, ghostcell*);
     void draft_extension(lexer*, ghostcell*);   // X 411 1
+    void draft_volume(lexer*, ghostcell*);      // X 411 2
     void ray_cast_2D_io_x(lexer*, ghostcell*,int,int);
     void ray_cast_2D_io_ycorr(lexer*, ghostcell*,int,int);
     void ray_cast_2D_x(lexer*, ghostcell*,int,int);
@@ -78,9 +136,17 @@ public:
     // SFLOW on a device (N 60) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
     // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
     void window_on(bool on) {wfirst = wfirst || (on && !wwin); wwin = on;}
-    //  ... with the semi-implicit step (the threads of the ship, ship_threads)
+    //  ... at the place the body has now, before the first step (a restart: the windows of the set-up are at its start)
+    void window_here(lexer *p) {rbb = false; still = false; ship_window(p);}
+    //  ... with the device idle meanwhile (the threads of the ship, ship_threads)
     void window_si(bool si) {wsi = si;}
     void window(int &i0, int &i1, int &j0, int &j1) const {i0 = wi0; i1 = wi1; j0 = wj0; j1 = wj1;}
+    //  ... the cells the pressure of the hull can reach, at its place and the one of the step before: the window without the
+    //  margin of the level set
+    void window_hull(int &i0, int &i1, int &j0, int &j1) const
+    {
+        i0 = MIN(wh[0],wh[4]); i1 = MAX(wh[1],wh[5]); j0 = MIN(wh[2],wh[6]); j1 = MAX(wh[3],wh[7]);
+    }
     //  ... the boundary values of a slice that changes only in the window: the boundary cells near the windows of this
     //  step and the last (ghostcell::gcsl_start4_box), the others keep theirs; without the window, or in the step it
     //  is switched on (the whole grid set), all of them (ghostcell::gcsl_start4)
@@ -104,6 +170,12 @@ protected:
     bool wfirst = false;        // the window has just been switched on: the cells outside it far from the hull
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    int wh[8] = {0,0,0,0,0,0,0,0};      // window_hull: now, the step before
+    bool still = false;                 // the pose of the last update_trimesh_2D
+    Eigen::Matrix3d Rs;
+    Eigen::Vector3d cs;
+    double wds = 0.0;
+    std::vector<sflow_hull_box> boxes;
     std::ofstream printsquat;
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells

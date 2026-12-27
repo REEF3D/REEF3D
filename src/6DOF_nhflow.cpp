@@ -318,8 +318,8 @@ void sixdof_nhflow::added_mass_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, solv
     
     starttime = pgc->timer();
     
+    // (also of the bodies an external solver moves: it gets the added mass with the loads, ext_loads)
     for (int nb=0; nb<number6DOF;++nb)
-    if(!ext_drives(nb))
     fb_obj[nb]->added_mass_nhflow(p,d,pgc,psolv,WL);
     
     p->fbtime+=pgc->timer()-starttime;

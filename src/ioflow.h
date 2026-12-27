@@ -46,6 +46,8 @@ struct fnpf_device_waves;
 
 using namespace std;
 
+class idiff2_FS_device;
+
 class ioflow
 {
 public:
@@ -72,6 +74,10 @@ public:
     
     virtual void wavegen_precalc(lexer*,ghostcell*)=0;
     virtual void u_relax(lexer*,fdm*,ghostcell*,field&)=0;
+    // u_relax, v_relax and w_relax in one, on velocities the diffusion holds on the device (idiff2_FS_device::hold);
+    // false: nothing is changed, the caller relaxes on the host
+    virtual bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) {return false;}
+    virtual bool vel_relax_start_device(lexer*,fdm*,ghostcell*) {return false;}
     virtual void v_relax(lexer*,fdm*,ghostcell*,field&)=0;
     virtual void w_relax(lexer*,fdm*,ghostcell*,field&)=0;
     virtual void p_relax(lexer*,fdm*,ghostcell*,field&)=0;
@@ -106,6 +112,10 @@ public:
     //  SFLOW on a device: the relaxation wave generation (B 98 2), its cells, weights and switches; the targets of a step
     virtual bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) {return false;}
     virtual double device_gen_targets(lexer*,std::vector<double>&) {return 0.0;}
+    //  ... the wave as its components, for the device to evaluate the targets itself (sflow_device_waves.h): false if it
+    //  is not a plain first-order irregular wave; and the ramp of a step
+    virtual bool device_gen_waves(lexer*,struct sflow_device_waves&) {return false;}
+    virtual double device_gen_ramp(lexer*) {return 0.0;}
     virtual void device_background(lexer*) {}
     virtual bool device_edge_level(lexer*,int,int,int,double&) {return false;}
     // B 95: relaxation targets at the time of the stage output, relaxation factor for the step (iowave only)
@@ -128,6 +138,8 @@ public:
     virtual void wavegen_precalc_fnpf(lexer*,fdm_fnpf*,ghostcell*)=0;
     virtual void ini_fnpf(lexer*,fdm_fnpf*,ghostcell*)=0;
     virtual void inflow_fnpf(lexer*,fdm_fnpf*,ghostcell*,double*,double*,slice&,slice&)=0;
+    //  ... reads eta away from the faces too (the gauges of B 98 8, B 99 8)
+    virtual bool fnpf_edge_gauges() const {return false;}
     
     
     // nhflow

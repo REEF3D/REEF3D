@@ -330,6 +330,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->ice!=nullptr)
     b->ice->stage(p,b,pgc,UHs,VHs);
 
+    // ship waves (X 10 3) with X 402 2: the rigid hull at the stage input
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
     reconstruct(p,b,pgc,WLs,UHs,VHs,WHs);
     
     // FSF flux
@@ -347,6 +350,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WLs);
     p6dof->isource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,0);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,0,b->F);
     if(b->wave!=nullptr)
@@ -369,6 +373,7 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WLs);
     p6dof->jsource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,1);
     if(b->ice!=nullptr)
     b->ice->source(p,b,WLs,1,b->G);
     if(b->wave!=nullptr)
@@ -448,6 +453,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ship waves (X 10 3) with X 402 3: the cross flow below the hull
+    p6dof->sflow_hull_cross(p,b,pgc,WLo,UHo,VHo,a,iter,finalize);
+
     // rheology core: implicit basal friction on the stage momenta
     prheo->implicit(p,b,pgc,UHo,VHo,WLo,alpha,finalize);
     
@@ -564,6 +572,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     // eta and face water depth
     if(b->pbhon==0)
     {
+    precon->fronts(p, pgc, b, b->eta);
     precon->reconstruct_x(p, pgc, b, b->eta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, b->eta, b->ETAe, b->ETAw);
     }
@@ -578,6 +587,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     zeta(i,j) = b->eta(i,j) - b->pbh(i,j);
     
+    precon->fronts(p, pgc, b, zeta);
     precon->reconstruct_x(p, pgc, b, zeta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, zeta, b->ETAe, b->ETAw);
     

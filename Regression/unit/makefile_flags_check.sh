@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The stamp of the compiler flags in the Makefile (build/<config>/flags.txt): other flags recompile the precompiled header
-# and every object, the same flags nothing. A small tree of four sources with the Makefile and src/reef3d_pch.h of this
+# and every object, the same flags nothing. A small tree of seven sources with the Makefile and src/reef3d_pch.h of this
 # repository in a temporary folder; needs mpicxx and a compiler with OpenMP (else the OMP steps are skipped).
 #   Regression/unit/makefile_flags_check.sh          (about half a minute; exit code = failed checks)
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -13,6 +13,7 @@ echo 'int f(); int g(); int main(){return f()+g();}' > src/driver.cpp
 echo 'int g(){return 0;}' > src/driver_log.cpp
 echo 'int f(){return 0;}' > src/a.cpp
 echo 'int main(){return 0;}' > src/coral/app/coral_main.cpp
+for f in dem_core dem_core_detect dem_shape; do echo "int $f(){return 0;}" > src/$f.cpp; done      # in the list of CORAL too
 git init -q . && git add -A > /dev/null 2>&1 && git -c user.name=t -c user.email=t@localhost commit -qm t
 
 fail=0
@@ -28,21 +29,21 @@ step()
 }
 
 omp=$(make info 2>/dev/null | sed -n 's|.*PCH / LTO / OMP: .* / .* / ||p')
-step "first build" 4 OMP=0
+step "first build" 7 OMP=0
 step "the same flags" 0 OMP=0
 if [ "$omp" = 1 ]; then
-    step "OpenMP on, as after libomp was installed: the header and every object" 4
+    step "OpenMP on, as after libomp was installed: the header and every object" 7
     sleep 1; touch src/a.cpp
     step "one source changed: accepted by the header" 1
     step "the same flags" 0
-    step "OpenMP off again" 4 OMP=0
+    step "OpenMP off again" 7 OMP=0
 fi
 step "LTO=thin is the default: a variable with an n in it" 0 OMP=0 LTO=thin
-step "LTO=0" 4 OMP=0 LTO=0
+step "LTO=0" 7 OMP=0 LTO=0
 make -n OMP=0 > /dev/null 2>&1; make info > /dev/null 2>&1
 step "make -n and make info with other flags leave the stamp" 0 OMP=0 LTO=0
-step "the coral configuration" 1 coral OMP=0
+step "the coral configuration" 4 coral OMP=0
 step "the same flags" 0 coral OMP=0
-[ "$omp" = 1 ] && step "OpenMP on in the coral configuration" 1 coral
+[ "$omp" = 1 ] && step "OpenMP on in the coral configuration" 4 coral
 [ $fail -eq 0 ] && echo "all passed" || echo "FAILED: $fail"
 exit $fail

@@ -34,6 +34,7 @@ class ghostcell;
 class field;
 class density;
 class reefmg_device;
+class idiff2_FS_device;
 struct cfd_host_par;
 
 using namespace std;
@@ -86,6 +87,8 @@ public:
     bool solve(lexer*, fdm*, ghostcell*, field &u, field &v, field &w, double alpha, int &iter, double &relres);
 
     // REEF3D_CFD_DEVICE_PCHECK=1: a->M and a->rhsvec of the host against level 0
+    // rows() takes the velocities where the diffusion holds them on the device (not with the check)
+    bool takes_held() const {return !failed && !chk;}
     bool check() const {return chk;}
     void compare(lexer*, fdm*);
 
@@ -95,6 +98,8 @@ private:
     void par(lexer*, cfd_host_par&, double alpha) const;
     void off(lexer*, const char *why);
 
+    idiff2_FS_device *hd = nullptr;       // the velocities of this projection are held by the diffusion
+    bool abs = false;                     // the kernels run on the device of the rank, offsets from its start
     cfd_device *dev = nullptr;
     reefmg_device *rmg = nullptr;
     unsigned char *fx = nullptr;          // the fixed block: level 0, then the bytes of the kernels

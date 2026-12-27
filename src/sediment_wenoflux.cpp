@@ -51,27 +51,23 @@ double sediment_wenoflux::sx(lexer *p, slice &f, double ivel1, double ivel2)
     
     // face i-1/2
     if(i+p->origin_i==0)
-    fu1 = ivel1>=0.0?f(i-1,j):f(i,j);
+    fu1 = upwind(p,f(i-1,j),f(i,j),ivel1);
     
     if(i+p->origin_i>0)
     {
     i-=1;
-    fu1 = ffx(p,f,ivel1);
+    fu1 = face_x(p,f,ivel1);
     i+=1;
     }
     
     // face i+1/2
     if(i+p->origin_i>=p->gknox-1)
-    fu2 = ivel2>=0.0?f(i,j):f(i+1,j);
+    fu2 = upwind(p,f(i,j),f(i+1,j),ivel2);
     
     if(i+p->origin_i<p->gknox-1)
-    fu2 = ffx(p,f,ivel2);
+    fu2 = face_x(p,f,ivel2);
     
-        if(p->S31==1)
-        grad = ((fu2*ivel2-fu1*ivel1)/p->DXN[IP]);
-        
-        if(p->S31>=2)
-        grad = ((fu2*(ivel2!=0.0?1.0:0.0) - fu1*(ivel1!=0.0?1.0:0.0))/p->DXN[IP]);
+    grad = (fu2-fu1)/p->DXN[IP];
         
     return grad;
 }
@@ -82,29 +78,83 @@ double sediment_wenoflux::sy(lexer *p, slice &f, double jvel1, double jvel2)
     
     // face j-1/2
     if(j+p->origin_j==0)
-    fv1 = jvel1>=0.0?f(i,j-1):f(i,j);
+    fv1 = upwind(p,f(i,j-1),f(i,j),jvel1);
     
     if(j+p->origin_j>0)
     {
     j-=1;
-    fv1 = ffy(p,f,jvel1);
+    fv1 = face_y(p,f,jvel1);
     j+=1;
     }
     
     // face j+1/2
     if(j+p->origin_j>=p->gknoy-1)
-    fv2 = jvel2>=0.0?f(i,j):f(i,j+1);
+    fv2 = upwind(p,f(i,j),f(i,j+1),jvel2);
     
     if(j+p->origin_j<p->gknoy-1)
-    fv2 = ffy(p,f,jvel2);
+    fv2 = face_y(p,f,jvel2);
+
+    grad = (fv2-fv1)/p->DYN[JP];
         
-        if(p->S31==1)
-        grad = ((fv2*jvel2-fv1*jvel1)/p->DYN[JP]);
-        
-        if(p->S31>=2)
-        grad = ((fv2*(jvel2!=0.0?1.0:0.0) - fv1*(jvel1!=0.0?1.0:0.0))/p->DYN[JP]);
-			  
     return grad;  
+}
+
+// the flux through a face between the values fl and fr of its two cells or their reconstructions, advec: the transport
+// direction of the face (0: closed)
+//   S 31 1: the upwind value of qb times the direction
+//   S 31 2: f is the flux component of the cells; flux splitting max(f_left,0) + min(f_right,0) as sediment_fou: the upwind
+//           side by the sign of the face velocity gave the flux of the one or the other cell at symmetry lines and
+//           stagnation points, where that velocity is round-off (symmetric beds became asymmetric)
+//   S 31 3: the upwind value of qb
+double sediment_wenoflux::upwind(lexer *p, double fl, double fr, double advec)
+{
+    if(advec==0.0)
+    return 0.0;
+
+    if(p->S31==2)
+    return MAX(fl,0.0) + MIN(fr,0.0);
+
+    return (advec>=0.0 ? fl : fr)*(p->S31==1 ? advec : 1.0);
+}
+
+// a reconstruction at the face, bounded by 0 and twice the value of the cell it belongs to: a cell without bed load
+// (not active, below the threshold of motion) sends none through its faces, next to a front the reconstruction did
+double sediment_wenoflux::bound(double rec, double fc)
+{
+    return fc>=0.0 ? MAX(0.0,MIN(rec,2.0*fc)) : MIN(0.0,MAX(rec,2.0*fc));
+}
+
+// face i+1/2, j+1/2
+double sediment_wenoflux::face_x(lexer *p, slice &f, double advec)
+{
+    if(advec==0.0)
+    return 0.0;
+
+    double fl=0.0, fr=0.0;
+
+    if(p->S31==2 || advec>0.0)
+    fl = bound(ffx(p,f,1.0),f(i,j));
+
+    if(p->S31==2 || advec<0.0)
+    fr = bound(ffx(p,f,-1.0),f(i+1,j));
+
+    return upwind(p,fl,fr,advec);
+}
+
+double sediment_wenoflux::face_y(lexer *p, slice &f, double advec)
+{
+    if(advec==0.0)
+    return 0.0;
+
+    double fl=0.0, fr=0.0;
+
+    if(p->S31==2 || advec>0.0)
+    fl = bound(ffy(p,f,1.0),f(i,j));
+
+    if(p->S31==2 || advec<0.0)
+    fr = bound(ffy(p,f,-1.0),f(i,j+1));
+
+    return upwind(p,fl,fr,advec);
 }
 
 double sediment_wenoflux::ffx(lexer *p, slice &f, double advec)

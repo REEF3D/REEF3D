@@ -39,7 +39,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"sound_cfd.h"
 #include"benchmark_header.h"
 #include"6DOF_header.h"
-#include"FSI_header.h"
+#include"fsi_interface.h"
 #include"waves_header.h"
 #include"6DOF_cfd.h"
 #include"6DOF_obj.h"
@@ -80,7 +80,7 @@ void driver::driver_ini_cfd()
     
     // underwater sound (W 60): before the bodies, whose brains hear it
     if(p->W60>0)
-    psound = new sound_cfd(p,a,pgc);
+    psound = new sound_cfd(p,a,pgc,p6dof);
     
     p6dof->initialize(p, a, pgc);
      

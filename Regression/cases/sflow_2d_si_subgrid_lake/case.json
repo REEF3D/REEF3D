@@ -1,0 +1,22 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1): lakes at rest between hills, most cells partly wet; the velocities stay at round-off (well balanced).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 200,
+ "files": [
+  "geo.dat",
+  "subgrid-topo.asc"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_subgrid: water level and volume of partly wet cells"
+ ],
+ "architect": "Hans Bihs"
+}

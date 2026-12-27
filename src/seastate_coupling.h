@@ -176,6 +176,10 @@ public:
     slice4& div_m() {return divM;}
     int updates() const {return nupd;}
 
+    // the next start of the host makes a wave step or an exchange, for which it reads the host's fields (SFLOW on a
+    // device, N 60: they come from the device only then)
+    bool step_due(lexer*) const;
+
     // Stokes (wave and roller) transport M [m^2/s] of the cells and the wave-active flag, for the transport of
     // suspended sediment with the vortex force (A 751 2): the host velocity is then the Eulerian one and the
     // continuity carries -div(M) in flux form between wave-active cells

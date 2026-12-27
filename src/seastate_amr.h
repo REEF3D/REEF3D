@@ -300,6 +300,7 @@ public:
     bool locate(double x, double y, lexer *&q, fdm_seastate *&ee, int &ci, int &cj);
 
     void print(lexer*, ghostcell*);
+    bool print_lagoon(lexer*, ghostcell*);      // P 18
     void convergence(lexer*, int iteration, double change, double percent);
     void log(lexer*, ghostcell*, int iterations);
 
@@ -317,6 +318,9 @@ public:
     void work_fields();
     // the work of the patch cells added into the level-0 columns of this rank (col: i*knoy+j of level 0); reset: zero
     void work_columns(lexer*, vector<double> &col, bool reset);
+    // Phase 50: a second solution on the grids of the run (A 718 3, seastate_f_transfer_amr.cpp): the solver of level 0 for the
+    // next iterations, returns the present one; the spectra and the settings of the patches are exchanged by the caller
+    seastate_implicit *level0_solver(seastate_implicit *s) {seastate_implicit *o = L0.solv; L0.solv = s; return o;}
     int print_count() const {return printcount_amr;}
     void print_count(int n) {printcount_amr = n;}
     void flush_logs() {logout.flush(); convout.flush();}
@@ -442,6 +446,8 @@ private:
     int fills, sweeps;
     vector<double> bed0;                    // level-0 bed of the whole domain (global index I*GNY+J)
     vector<double> width0;                  // water width of the level-0 cells [m] (A 762)
+    vector<unsigned char> wet0g;            // level-0 wet flags of the whole domain (global index I*GNY+J): the coast
+                                            // test of A 792 across the rank boundaries
     seastate_store *fasT = nullptr, *fasN = nullptr, *fasR = nullptr, *fasC = nullptr;   // FAS: tau, restricted spectra, coarse and composite residual (level 0)
     double fas_change = 0.0;                // FAS: largest relative change of the coarse correction (log)
     void water_width(const vector<unsigned char> &wet0, double dx, double dy);

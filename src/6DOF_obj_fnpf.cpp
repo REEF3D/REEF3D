@@ -32,11 +32,6 @@ Architect: Hans Bihs
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
-#include"mooring_void.h"
-#include"mooring_barQuasiStatic.h"
-#include"mooring_Catenary.h"
-#include"mooring_Spring.h"
-#include"mooring_dynamic.h"
 #include"ckpt_pack.h"
 
 sixdof_obj_fnpf::sixdof_obj_fnpf(lexer *p, ghostcell *pgc, int number) : sixdof_obj(p,pgc,number)
@@ -96,50 +91,7 @@ void sixdof_obj_fnpf::initialize_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 	update_fbvel(p,pgc);
     
 	// Mooring (vtk output of the lines is only written for NHFLOW/CFD)
-	if(p->X310==0)
-	{
-		pmooring.push_back(new mooring_void());
-	}
-	else
-	{
-		pgc->bcast_int(&p->mooring_count,1);	
-		
-		Xme.resize(p->mooring_count);
-		Yme.resize(p->mooring_count);
-		Zme.resize(p->mooring_count);
-		Kme.resize(p->mooring_count);
-		Mme.resize(p->mooring_count);
-		Nme.resize(p->mooring_count);
-		
-		pmooring.reserve(p->mooring_count);
-		
-		X311_xen.resize(p->mooring_count,0.0);
-		X311_yen.resize(p->mooring_count,0.0);
-		X311_zen.resize(p->mooring_count,0.0);
-
-		for (int ii=0; ii<p->mooring_count; ii++)
-		{
-			if(p->X310==1)
-			pmooring.push_back(new mooring_Catenary(ii));
-			
-			else if(p->X310==2)
-			pmooring.push_back(new mooring_barQuasiStatic(ii)); 
-			
-			else if(p->X310==3)
-            pmooring.push_back(new mooring_dynamic(ii));
-			
-			else if(p->X310==4)
-			pmooring.push_back(new mooring_Spring(ii));
-			
-			Eigen::Vector3d fl(p->X311_xe[ii] - p->xg, p->X311_ye[ii] - p->yg, p->X311_ze[ii] - p->zg);
-			fl = R_.transpose()*fl;
-			X311_xen[ii] = fl(0);
-			X311_yen[ii] = fl(1);
-			X311_zen[ii] = fl(2);
-
-			pmooring[ii]->initialize(p,pgc);
-		}
-	}	
+    ini_mooring(p,pgc);	
     
     // t = 0 frame of the body after the mooring set-up, so both series share the
     // index of the initial fluid output (printcount_sixdof); not on a restart from a checkpoint

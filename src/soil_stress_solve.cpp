@@ -89,10 +89,11 @@ double shear(int tA, int tB, int tC, int tD,
 }
 }
 
-// the preconditioner: per rank (block Jacobi over the ranks) the Cholesky factors of the elastic block A
-// (+ c0 rho M) and of the pressure block S + beta V + T/a0, beta V standing for B A^-1 B^T
-// (beta = 1/(Ev C33), the constrained modulus); refactorised when the soil region changes or a0, c0 change
-// by more than 20 %
+// the preconditioner: the Cholesky factors of the elastic block A (+ c0 rho M) and of the pressure block
+// S + beta V + T/a0, beta V standing for B A^-1 B^T (beta = 1/(Ev C33), the constrained modulus);
+// refactorised when the soil region changes or a0, c0 change by more than 20 %.
+// S 220 1: per rank (block Jacobi over the ranks); S 220 2 (the default on several ranks): the whole soil,
+// gathered on rank 0 (its rows assembled by the ranks in a global numbering), the iterations of one rank
 struct soil_stress::factor
 {
     Eigen::SimplicialLLT<Eigen::SparseMatrix<double> > llt_u, llt_p;
@@ -102,11 +103,29 @@ struct soil_stress::factor
     double a0f=0.0, c0f=0.0;
     bool ok_u=false, ok_p=false;
     Eigen::VectorXd ru, rp, zu, zp;
+
+    // S 220 2
+    bool global=false;
+    std::vector<double> gu, gp;     // global number of the unknowns of the rank and of its halo (-1 none)
+    int ou=0, op=0, nut=0, npt=0;   // first global number of the rank, totals
+    std::vector<int> cnt_u, dsp_u, cnt_p, dsp_p;   // rank 0: the pieces of the ranks
+    Eigen::VectorXd fu, fp, gzu, gzp;              // rank 0: the whole vectors
 };
 
 soil_stress::~soil_stress()
 {
     delete fac;
+}
+
+// the region and a0, c0 of the factors, for the checkpoints
+void soil_stress::factor_state(double &a0f, double &c0f, bool &have, std::vector<double> &ct) const
+{
+    have = fac!=nullptr && !fac->ctype_f.empty();
+    if(!have)
+    return;
+    a0f = fac->a0f;
+    c0f = fac->c0f;
+    ct = fac->ctype_f;
 }
 
 // txz at x between the cells i, i+1 and z between k, k+1; dxe, dze: the extent of its volume
@@ -397,18 +416,44 @@ void soil_stress::diagonal()
     }
 }
 
-void soil_stress::factorize()
+void soil_stress::factorize(ghostcell *pgc)
 {
+    // a restart: the factors of the run that wrote the checkpoint (its region, a0, c0)
+    bool restored = false;
     if(fac==nullptr)
-    fac = new factor;
+    {
+        fac = new factor;
+        if(ck_fac)
+        {
+            fac->ctype_f = ck_ctype;
+            fac->a0f = ck_a0f;
+            fac->c0f = ck_c0f;
+            restored = true;
+            ck_fac = false;
+        }
+    }
     factor &F = *fac;
 
-    const bool region = F.ctype_f!=ctype;
+    F.global = (p->S220==0 ? (p->mpi_size>1 ? 2 : 1) : p->S220)==2;
+
+    // (the same decision on all ranks)
+    int changed = F.ctype_f!=ctype ? 1 : 0;
+    if(F.global)
+    MPI_Allreduce(MPI_IN_PLACE,&changed,1,MPI_INT,MPI_MAX,comm);
+    const bool region = changed>0;
     const bool new_u = region || !F.ok_u || (model==2 && fabs(c0/F.c0f-1.0)>0.2);
     const bool new_p = region || !F.ok_p || fabs(a0/F.a0f-1.0)>0.2;
 
     if(!new_u && !new_p)
     return;
+
+    // the factors of the checkpoint again: assembled with its a0, c0 where the run that wrote it kept them
+    const double a0s = a0, c0s = c0;
+    const bool same = restored && !region;
+    if(same && !(model==2 && fabs(c0/F.c0f-1.0)>0.2))
+    c0 = F.c0f;
+    if(same && !(fabs(a0/F.a0f-1.0)>0.2))
+    a0 = F.a0f;
 
     auto ijk = [&](int q, int &i, int &j, int &k)
     {
@@ -434,6 +479,41 @@ void soil_stress::factorize()
             F.lp.push_back(3*N+q);
         }
         F.ctype_f = ctype;
+
+        // the global numbers: the rank's unknowns in the order of lu, lp from its first number; the halo from
+        // the neighbours (a serial periodic direction: the rank's own)
+        if(F.global)
+        {
+            int n[2] = {int(F.lu.size()),int(F.lp.size())}, o[2] = {0,0}, t[2] = {0,0};
+            MPI_Exscan(n,o,2,MPI_INT,MPI_SUM,comm);
+            MPI_Allreduce(n,t,2,MPI_INT,MPI_SUM,comm);
+            if(p->mpirank==0)
+            o[0] = o[1] = 0;
+            F.ou = o[0];
+            F.op = o[1];
+            F.nut = t[0];
+            F.npt = t[1];
+
+            F.gu.assign(size_t(3)*N,-1.0);
+            F.gp.assign(N,-1.0);
+            for(size_t r=0;r<F.lu.size();++r)
+            F.gu[F.lu[r]] = double(F.ou + int(r));
+            for(size_t r=0;r<F.lp.size();++r)
+            F.gp[F.lp[r]-3*N] = double(F.op + int(r));
+            for(int c=0;c<3;++c)
+            if(c!=1 || dim3)
+            halo(pgc,F.gu.data()+size_t(c)*N);
+            halo(pgc,F.gp.data());
+
+            F.cnt_u.assign(p->mpi_size,0);
+            F.dsp_u.assign(p->mpi_size,0);
+            F.cnt_p.assign(p->mpi_size,0);
+            F.dsp_p.assign(p->mpi_size,0);
+            MPI_Gather(&n[0],1,MPI_INT,F.cnt_u.data(),1,MPI_INT,0,comm);
+            MPI_Gather(&F.ou,1,MPI_INT,F.dsp_u.data(),1,MPI_INT,0,comm);
+            MPI_Gather(&n[1],1,MPI_INT,F.cnt_p.data(),1,MPI_INT,0,comm);
+            MPI_Gather(&F.op,1,MPI_INT,F.dsp_p.data(),1,MPI_INT,0,comm);
+        }
     }
 
     // a ghost of a serial periodic direction (periodic 1) is an unknown of the rank: its number
@@ -449,7 +529,7 @@ void soil_stress::factorize()
             if(j<0) j += knoy;
             if(j>=knoy) j -= knoy;
         }
-        if(p->periodic3==1 && p->nb5==-2 && p->nb6==-2)
+        if(perz==1 && nbzm==-2 && nbzp==-2)
         {
             if(k<0) k += knoz;
             if(k>=knoz) k -= knoz;
@@ -457,6 +537,56 @@ void soil_stress::factorize()
         if(i<0 || i>=knox || j<0 || j>=knoy || k<0 || k>=knoz)
         return -1;
         return F.lidx[c*N+id(i,j,k)];
+    };
+
+    // S 220 2: the global numbers (the halo included)
+    auto number = [&](int c, int i, int j, int k) -> int
+    {
+        if(!F.global)
+        return local(c,i,j,k);
+        const int q = id(i,j,k);
+        return int(c<3 ? F.gu[c*N+q] : F.gp[q]);
+    };
+
+    // rank 0: the matrix from the rows of all ranks (lower triangle), factorised
+    auto gathered = [&](std::vector<Eigen::Triplet<double> > &trip, int nt, Eigen::SimplicialLLT<Eigen::SparseMatrix<double> > &llt) -> bool
+    {
+        const int m = int(trip.size());
+        std::vector<int> ri(m), ci(m);
+        std::vector<double> vv(m);
+        for(int t=0;t<m;++t)
+        {
+            ri[t] = trip[t].row();
+            ci[t] = trip[t].col();
+            vv[t] = trip[t].value();
+        }
+        std::vector<int> cnt(p->mpi_size,0), dsp(p->mpi_size,0);
+        MPI_Gather(&m,1,MPI_INT,cnt.data(),1,MPI_INT,0,comm);
+        int tot = 0;
+        for(int r=0;r<p->mpi_size;++r)
+        {
+            dsp[r] = tot;
+            tot += cnt[r];
+        }
+        std::vector<int> RI(p->mpirank==0 ? tot : 0), CI(p->mpirank==0 ? tot : 0);
+        std::vector<double> VV(p->mpirank==0 ? tot : 0);
+        MPI_Gatherv(ri.data(),m,MPI_INT,RI.data(),cnt.data(),dsp.data(),MPI_INT,0,comm);
+        MPI_Gatherv(ci.data(),m,MPI_INT,CI.data(),cnt.data(),dsp.data(),MPI_INT,0,comm);
+        MPI_Gatherv(vv.data(),m,MPI_DOUBLE,VV.data(),cnt.data(),dsp.data(),MPI_DOUBLE,0,comm);
+        int ok = 1;
+        if(p->mpirank==0)
+        {
+            std::vector<Eigen::Triplet<double> > all;
+            all.reserve(tot);
+            for(int t=0;t<tot;++t)
+            all.emplace_back(RI[t],CI[t],VV[t]);
+            Eigen::SparseMatrix<double> M(nt,nt);
+            M.setFromTriplets(all.begin(),all.end());
+            llt.compute(M);
+            ok = llt.info()==Eigen::Success ? 1 : 0;
+        }
+        MPI_Bcast(&ok,1,MPI_INT,0,comm);
+        return ok==1;
     };
 
     const int nu = int(F.lu.size());
@@ -473,6 +603,7 @@ void soil_stress::factorize()
         for(int r=0;r<nu;++r)
         {
             const int c = F.lu[r]/N, q = F.lu[r]%N;
+            const int R = F.global ? F.ou + r : r;
             int i,j,k;
             ijk(q,i,j,k);
             for(int cc=0;cc<3;++cc)
@@ -481,18 +612,23 @@ void soil_stress::factorize()
             for(int k2=k-1;k2<=k+1;++k2)
             {
                 const int q2 = id(i2,j2,k2);
-                const int col = local(cc,i2,j2,k2);
-                if(col<0 || col<r)
+                const int col = number(cc,i2,j2,k2);
+                if(col<0 || col<R)
                 continue;
                 const double val = mech_row(c,i,j,k,vget{nullptr,cc,q2});
                 if(val!=0.0)
-                trip.emplace_back(col,r,val);   // lower triangle
+                trip.emplace_back(col,R,val);   // lower triangle
             }
         }
+        if(F.global)
+        F.ok_u = gathered(trip,F.nut,F.llt_u);
+        else
+        {
         Eigen::SparseMatrix<double> A(nu,nu);
         A.setFromTriplets(trip.begin(),trip.end());
         F.llt_u.compute(A);
         F.ok_u = F.llt_u.info()==Eigen::Success;
+        }
         F.c0f = c0;
     }
 
@@ -508,6 +644,7 @@ void soil_stress::factorize()
         for(int r=0;r<np;++r)
         {
             const int q = F.lp[r]%N;
+            const int R = F.global ? F.op + r : r;
             int i,j,k;
             ijk(q,i,j,k);
             const double V = DXN(i)*DYN(j)*DZN(k);
@@ -523,24 +660,68 @@ void soil_stress::factorize()
                 d += T;
                 if(nt==SOIL)
                 {
-                    const int col = local(3,i+nbx[dir],j+nby[dir],k+nbz[dir]);
-                    if(col>r)
-                    trip.emplace_back(col,r,-T);
+                    const int col = number(3,i+nbx[dir],j+nby[dir],k+nbz[dir]);
+                    if(col>R)
+                    trip.emplace_back(col,R,-T);
                 }
             }
-            trip.emplace_back(r,r,d);
+            trip.emplace_back(R,R,d);
         }
+        if(F.global)
+        F.ok_p = gathered(trip,F.npt,F.llt_p);
+        else
+        {
         Eigen::SparseMatrix<double> Pm(np,np);
         Pm.setFromTriplets(trip.begin(),trip.end());
         F.llt_p.compute(Pm);
         F.ok_p = F.llt_p.info()==Eigen::Success;
+        }
         F.a0f = a0;
     }
+
+    a0 = a0s;
+    c0 = c0s;
 }
 
 void soil_stress::precon(const std::vector<double> &x, std::vector<double> &out) const
 {
     const factor &F = *fac;
+
+    // S 220 2: the pieces of the ranks to rank 0, the solve there, back
+    auto whole = [&](const std::vector<int> &lst, int nt, const std::vector<int> &cnt, const std::vector<int> &dsp,
+                     Eigen::VectorXd &rl, Eigen::VectorXd &zl, Eigen::VectorXd &fv, Eigen::VectorXd &gz,
+                     const Eigen::SimplicialLLT<Eigen::SparseMatrix<double> > &llt)
+    {
+        const int n = int(lst.size());
+        for(int r=0;r<n;++r)
+        rl[r] = x[lst[r]];
+        if(p->mpirank==0)
+        fv.resize(nt);
+        MPI_Gatherv(rl.data(),n,MPI_DOUBLE,p->mpirank==0 ? fv.data() : nullptr,cnt.data(),dsp.data(),MPI_DOUBLE,0,comm);
+        if(p->mpirank==0)
+        gz = llt.solve(fv);
+        MPI_Scatterv(p->mpirank==0 ? gz.data() : nullptr,cnt.data(),dsp.data(),MPI_DOUBLE,zl.data(),n,MPI_DOUBLE,0,comm);
+        for(int r=0;r<n;++r)
+        out[lst[r]] = zl[r];
+    };
+
+    if(F.global)
+    {
+        factor &G = *fac;
+        if(F.ok_u)
+        whole(F.lu,F.nut,F.cnt_u,F.dsp_u,G.ru,G.zu,G.fu,G.gzu,F.llt_u);
+        else
+        for(int c=0;c<3;++c)
+        for(int q : own[c])
+        out[c*N+q] = x[c*N+q]/D[c*N+q];
+
+        if(F.ok_p)
+        whole(F.lp,F.npt,F.cnt_p,F.dsp_p,G.rp,G.zp,G.fp,G.gzp,F.llt_p);
+        else
+        for(int q : own[3])
+        out[3*N+q] = x[3*N+q]/D[3*N+q];
+        return;
+    }
 
     if(F.ok_u)
     {
@@ -622,7 +803,7 @@ void soil_stress::solve(lexer *p, ghostcell *pgc)
         D[3*N+q] = d;
     }
 
-    factorize();
+    factorize(pgc);
 
     rhs(b);
 

@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_dirichlet_slope",
+ "ctrl_set": {
+  "B 99": "3"
+ },
+ "description": "fnpf_3d_dirichlet_slope with the active beach B 99 3 at x+ over the sloping bed: the bed row and the cross-derivative of the Laplace equation at the beach. The CPU run of the device cases.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "awa",
+  "geodat"
+ ],
+ "covers": [
+  "active_beach_fnpf B 99 3 with a sloping bed in 3D"
+ ],
+ "architect": "Hans Bihs"
+}

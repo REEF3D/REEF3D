@@ -1,0 +1,32 @@
+{
+ "description": "A 10 m yacht with a main sail and a jib of cloth (sail_cloth, sail_sheet: finite element shells under the pressure of the lifting line), keel, rudder with autopilot and hull friction in REEF3D::CORAL; the hull is a two-way body of FNPF (fluid_body own_mass, 6 DOF). Regular waves that travel to 132 deg (B 105), imposed along all four sides (B 108) and at the start (I 30 1). Static start of the cloth (static rig), a push during the first seconds. REEF3D_FNPF_6DOF and REEF3D_CORAL compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 15,
+ "files": [
+  "coral.txt",
+  "wind.txt",
+  "main.txt",
+  "jib.txt",
+  "p00.txt",
+  "p12.txt",
+  "p15.txt",
+  "foil.txt",
+  "hull_friction.txt",
+  "floating.stl"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral",
+  "wind"
+ ],
+ "covers": [
+  "coral sail_cloth and sail_sheet on a two-way fluid body of FNPF",
+  "static rig beside a fluid body",
+  "FNPF B 105 with B 108 generation zones on all four sides"
+ ],
+ "architect": "Hans Bihs"
+}

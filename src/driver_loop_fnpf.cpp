@@ -96,6 +96,10 @@ void driver::loop_fnpf()
         if(pfice!=nullptr)
         pfice->prestep(p,c,pgc);
         
+        // CORAL: pressures on the free surface for this step (losses at skirts)
+        if(piw==nullptr && pcoral!=nullptr)
+        pcoral->surface_step(p,pgc);
+
         // FNPF: single layer, or the two-layer internal wave model
         if(piw==nullptr && pcoral!=nullptr && pcoral->has_sheet())
         {

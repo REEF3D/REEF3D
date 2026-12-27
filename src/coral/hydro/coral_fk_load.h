@@ -78,6 +78,8 @@ namespace coral
         bool hydrostatic = true;      // the hydrostatic pressure -rho g z
         bool dynamic = true;          // the waves' dynamic pressure
         bool linear_fk = false;       // subtract the linear Froude-Krylov force on the mean wetted surface
+        bool displaced = false;       // that force where the body is now (its horizontal displacement), as hydro ... displaced_excitation:
+                                      // for a boat that sails; without it a body that stays about its place
     };
 
     // the disturbance of the waterline's elevation per unit wave amplitude, D[frequency][side (0: y >= 0)][station],
@@ -125,8 +127,13 @@ namespace coral
         // force and moment about the body's centre of gravity (global): the integral over the wetted surface at the
         // body's position; wet (if given): the wetted area
         Vec6 force(const model&, double t, double *wet=nullptr) const;
-        // the linear Froude-Krylov force on the mean wetted surface, moment about the initial centre of gravity
+        // another mean wetted surface for linear_fk (global, the centre of gravity at x0): that of the database when it is of the
+        // heeled hull (a sailing boat)
+        void set_mean(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &x0) {mean_ = tri; xm_ = x0;}
+        // the linear Froude-Krylov force on the mean wetted surface, moment about the centre of gravity there
         Vec6 linear_fk(double t) const;
+        // the same, with 'displaced' at the body's present horizontal position (the moment about its centre of gravity)
+        Vec6 linear_fk(const model&, double t) const;
         // the load of eval: force - linear_fk (if set)
         Vec6 total(const model&, double t) const;
 
@@ -137,7 +144,8 @@ namespace coral
         // -int p n dS and its moment about x0 over the triangles cut at f = z - eta = 0 (eta: the waves, or 0 with linear)
         // (then the modes' generalized forces; q: the modes' amplitudes, the surface deformed, or null)
         VecX integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
-                       bool linear, double *wet, const VecX *q=nullptr) const;
+                       bool linear, double *wet, const VecX *q=nullptr, const Vec3 &shift=Vec3::Zero()) const;
+        Vec3 shift(const model&) const;
         // force and moment, then the modes' generalized forces, of eval
         VecX all(const model&, double t, double *wet=nullptr) const;
 
@@ -145,7 +153,7 @@ namespace coral
         int b_;
         std::vector<std::array<Vec3,3>> tri_;      // body frame
         std::vector<std::array<Vec3,3>> mean_;     // global, initial position
-        Vec3 x0_;
+        Vec3 x0_, xm_;                             // the initial centre of gravity, that of mean_
         Mat3 R0_ = Mat3::Identity();
         int nm_ = 0, c0_ = -1;
         std::vector<std::array<Eigen::Matrix<double,3,Eigen::Dynamic>,3>> mu_;    // per triangle and vertex: u_j, body axes

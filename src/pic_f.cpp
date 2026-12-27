@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"pic_gfm.h"
 #include<utility>
 #include"lexer.h"
 #include"fdm.h"
@@ -35,12 +36,13 @@ Architect: Hans Bihs
 #include"field1.h"
 #include"field2.h"
 #include"field3.h"
+#include"field4.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 #include<iostream>
 #include<string>
 
-pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc)
+pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc, poisson *pppois, solver *ppsolv)
 {
     static_assert(sizeof(pic_data)==NF*sizeof(double),"pic_data must be plain doubles");
 
@@ -82,6 +84,8 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     relaxzones = surface && p->B90>0 && (p->B98==2 || p->B99==1 || p->B99==2);
     inflowsrc = surface && p->B60>0;
     preini = ppreini;
+    ppois = pppois;
+    psolv = ppsolv;
     pflow = ppflow;
     pupdate = nullptr;
     dfull = 1.0;
@@ -136,6 +140,9 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
         wo = new field3(p);
     }
 
+    if(single && p->F41==2)
+    pocket_ini(p);
+
     if(p->mpirank==0)
     {
     mkdir("./REEF3D_CFD_PIC",0777);
@@ -155,12 +162,20 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
 
 pic_f::~pic_f()
 {
+    if(ppa!=nullptr)
+    pic_gfm_air_field(nullptr,ppa);
+
+    delete plab;
+    delete ppid;
+    delete ppa;
+
     if(logout.is_open())
     logout.close();
 }
 
 void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
+    solids(p,a);
     seed(p,a,pgc);
 
     // B 60: the particles of the inflow in its ghost cells
@@ -186,6 +201,17 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     print(p,pgc);
 }
 
+// the positions at the start of the step and those now
+void pic_f::swap_xn()
+{
+    for(auto &q : P)
+    {
+    std::swap(q.x,q.xn[0]);
+    std::swap(q.y,q.xn[1]);
+    std::swap(q.z,q.xn[2]);
+    }
+}
+
 void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 {
 
@@ -193,26 +219,17 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(surface)
     water_velocity(p,a,pgc);
 
+    // F 81 1: the horizontal momentum of the columns at the free surface
+    column_momentum(p,a,pgc);
+
     // F 81 1, 2: the particles take the velocity (APIC) or its change (FLIP) of the water, at
     // their position at the start of the step: the momentum step gives the velocity of the water
     // that was at the faces then (no convection on the grid)
     if(flipmode && staged)
     {
-        for(auto &q : P)
-        {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
-        }
-
+        swap_xn();
         g2p(p,a);
-
-        for(auto &q : P)
-        {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
-        }
+        swap_xn();
     }
     else
     if(flipmode)
@@ -250,12 +267,15 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(relaxzones)
     zone_stretch(p,a);
 
-    // the particles in the water (F 86)
-    if(p->F86>0 && p->count%p->F86==0)
+    // the particles in the water of the relaxation zones (F 86)
+    if(relaxzones && p->F86>0 && p->count%p->F86==0)
     reseed(p,a,pgc,true);
 
     if(inflowsrc)
     inflow_seed(p,a,pgc);
+
+    // F 81 1, 2: the particles moved apart where they are too dense, together where too thin (pic_f_volume.cpp)
+    volume_correct(p,a,pgc);
     }
 
     if(print_due(p))

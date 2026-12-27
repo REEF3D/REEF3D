@@ -113,6 +113,9 @@ private:
     void ckpt_unpack_full(dem_reader&, dem_body&, vector<int>&);
     bool ckpt_pending = false;
     bool ckpt_same = false;
+    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded
+    void ckpt_check(ghostcell*, const vector<dem_body>&);
+    vector<int> idshape, idmat;     // shape and material of every particle of dem.txt, by its id
     vector<double> ckpt_global;
     vector<vector<double>> ckpt_ranks;
 
@@ -126,6 +129,10 @@ private:
     void set_loads(lexer*, ghostcell*);
     void sync(lexer*, ghostcell*);
     void deactivate(lexer*);
+    bool outside(lexer*, const dem_body&) const;
+    void check_state(lexer*, ghostcell*, const string&);
+    void floor_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    double zfloor = -1.0e30;    // NHFLOW: lowest point of the bed and of the wall planes of dem.txt that carry
     // release times of dem.txt (by particle id, 0: from the start): a particle with a release time
     // waits inactive at its place and takes part from the first step that starts at or after that time
     void release(lexer*, ghostcell*);
@@ -139,19 +146,27 @@ private:
     void fluid_cfd(lexer*, fdm*, ghostcell*);
     void feedback_cfd(lexer*, fdm*, ghostcell*);
     void walls_cfd(lexer*, fdm*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_cfd(lexer*, fdm*, double, double, double);
+    // distance to the grid walls; surf 0: the nearest, 1: topo (bed), 2: solid only
+    double wallphi_cfd(lexer*, fdm*, double, double, double, int surf=0);
 
     // NHFLOW coupling
     void fluid_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void feedback_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    bool solid_nhflow(lexer*) const;
     void walls_nhflow(lexer*, fdm_nhf*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double);
+    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double, int surf=0);
+    // the contacts of all particles with the grid walls: dist(x,y,z,surf) is the distance, has[surf] tells
+    // whether there is the surface 1 (topo, bed), 2 (solid)
+    void walls_grid(lexer*, ghostcell*, double, vector<dem_contact>&, const bool*,
+                    const std::function<double(double,double,double,int)>&);
+    static const int solid_feature = 1<<27;     // in the feature number of a contact with the solid
 
     // domain decomposition
     void decomp_ini(lexer*, ghostcell*);
     double halo(const dem_body&);
     bool in_box(int, const dem_vec&);
     int find_owner(const dem_vec&);
+    int nearest_owner(const dem_vec&);
     double boxdist(int, const dem_vec&);
     void p2p(ghostcell*, vector<vector<double>>&, vector<vector<double>>&);
     void rebuild_maps();
@@ -166,6 +181,7 @@ private:
     void mass_split(ghostcell*);
     void route_walls(lexer*, ghostcell*, const vector<double>&, vector<dem_contact>&);
     void global_stats(ghostcell*, double&, double&, double&);
+    void mark_loaded(ghostcell*);
     void gather_output(ghostcell*, vector<dem_body>&);
     void run_step(lexer*, ghostcell*, const dem_core::wallfunc&);
 

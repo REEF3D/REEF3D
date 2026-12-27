@@ -502,6 +502,10 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     cu = MIN(cu,cw);
 
    	p->dt=p->N47*cu;
+
+    // both horizontal directions together, as nhflow_timestep::start
+    p->dt=MIN(p->dt,nhflow_timestep::limit_xy(p,p->umax + sqrt(9.81*depthmax),p->vmax + sqrt(9.81*depthmax),
+                                              pgc->globalmin(dev->dxmin_x()),pgc->globalmin(dev->dxmin_y())));
 	p->dt=pgc->timesync(p->dt);
 
     if(p->N48==0)

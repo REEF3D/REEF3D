@@ -679,6 +679,10 @@ private:
     void gauges(lexer*, fdm_nhf*, ghostcell*);
     double mass(lexer*, fdm_nhf*, ghostcell*);
     ofstream gaugeout, logout;
+    // P 51: the cell of every gauge in every grid (native, then P; -1 none), searched again for a new layout only
+    vector<int> gauge_i, gauge_j;
+    vector<lexer*> gauge_key;
+    int gauge_layout=-1;
 
     fdm_nhf *d0;
     nhflow_momentum_func *mom0;

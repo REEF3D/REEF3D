@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"sediment.h"
 #include"nhflow_print_wsf.h"
+#include"gage_discharge_section.h"
 #include"nhflow_vtp_fsf.h"
 #include"nhflow_vtp_bed.h"
 #include"nhflow_scour.h"
@@ -108,6 +109,13 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
         plagoon = new lagoon_output(p,pgc,"NHFLOW");
 
     pwsf = new nhflow_print_wsf(p,d);
+
+    if(p->P167>0 && gage_discharge_section::available(p))
+    pdischarge = new gage_discharge_section(p,pgc,"NHFLOW");
+
+    else
+    if(p->P167>0 && p->mpirank==0)
+    cout<<"!!! P 167: the discharge gauges are for a Cartesian grid of one block without mesh refinement; no gauges !!!"<<endl;
 
     pwsf_theory = new nhflow_print_wsf_theory(p,d,pgc);
 
@@ -207,6 +215,18 @@ void printer_nhflow::start(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pflow, 
     // Gages
     if(p->P51>0)
     pwsf->height_gauge(p,d,pgc,d->eta);
+
+    // discharge gauges: the layer transports of the continuity equation
+    if(pdischarge!=nullptr)
+    pdischarge->start(p,pgc,[this,p,d](int ii, int jj)
+    {
+        double q=0.0;
+        i=ii;
+        j=jj;
+        for(k=0;k<p->knoz;++k)
+        q += p->DZN[KP]*d->FEx[IJK];
+        return q;
+    });
 
     if(p->P50>0)
     pwsf_theory->height_gauge(p,d,pgc,pflow);
@@ -1075,4 +1095,7 @@ void printer_nhflow::flush_outputs()
 {
     if(pwsf!=nullptr)
     pwsf->flush_files();
+
+    if(pdischarge!=nullptr)
+    pdischarge->flush_files();
 }

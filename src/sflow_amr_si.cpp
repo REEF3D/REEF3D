@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"sflow_timestep_SI.h"
 #include"sflow_curv.h"
 #include"sflow_amr_ship.h"
+#include"6DOF_sflow.h"
 #include"sflow_fsf.h"
 #include"si_eta2D.h"
 #include"lexer.h"
@@ -374,7 +375,7 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     // the water column of the step before, then the state of t^n around the grids
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_restore(q,bb,pgc); });
 
-    // X 10 3: the ship pressure of the step, the mean of its start and end (step_single); the patches evaluate the
+    // X 10 3: the ship pressure of the step, of the time n+theta (step_single); the patches evaluate the
     // body of level 0 before and after it moves (ship_patches, sflow_amr_ship.cpp)
     if(shipmode==3)
     {
@@ -428,6 +429,12 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
         c->b->eta(ii,jj) = -c->b->depth(ii,jj);
         }
     }
+
+    // X 402 2/3: the level of the rigid hull once more, now that the cells around the grids have the water of t^n (ship_begin was
+    // before that: the two sides of a rank boundary had different levels there, and the step broke down)
+    if(psim0->hull)
+    for(int g : rsi_grids())
+    gsi(g)->hull_level(glex(g),g<0 ? b0 : SP(g)->b);
 
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_begin(q,bb,pgc); });
 
@@ -509,7 +516,31 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     else
+    {
     rsi_solve(p,pgc,p->A229==1 ? 20 : 1,r);
+
+        // X 402 2/3: the position of the rigid hull on the new water level, over the leaf cells of all grids, once more
+        // (sflow_momentum_SI::step_single)
+        if(psim0->hull)
+        {
+            for(int nb=0; nb<ship6->objects(); ++nb)
+            {
+            double s[9] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+
+                for(int g : rsi_grids())
+                ship6->rigid_sum(glex(g),g<0 ? b0 : SP(g)->b,gsi(g)->hull_eta(glex(g)),g<0 ? ship6->press_level0() : SP(g)->pship->press,
+                                 nb,s,[&](int ii, int jj) {return rsi_leaf(g,ii,jj);});
+
+            ship6->rigid_fit(p,pgc,s,ship6->rigid_pos(nb));
+            }
+
+            for(int g : rsi_grids())
+            gsi(g)->hull_level(glex(g),g<0 ? b0 : SP(g)->b);
+
+        si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_rhs(q,bb,pgc); });
+        rsi_solve(p,pgc,p->A229==1 ? 20 : 1,r);
+        }
+    }
 
     for(int g : rsi_grids())
     {
@@ -528,6 +559,10 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_end_cells(q,bb,pgc); });
 
+    // X 402 3, no patches in this step
+    if(!si_lv && shipmode==3 && ship6->cross())
+    ship_cross_SI(p,pgc);
+
     // the covered cells: the mean of their children; the end of the step of the patches (as level 0 in the main loop)
     if(si_lv)
     {
@@ -539,6 +574,9 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
         // 10-1000 per step from the fourth step on, overflowed after about 20 steps, and the NaN reached the eta system
         // (sflow_2d_si_amr_finebed: N 61)
         si_qrestrict();
+
+        if(shipmode==3 && ship6->cross())
+        ship_cross_SI(p,pgc);
 
         exchange_level0(p,b,pgc,2);
 
@@ -601,6 +639,19 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     load_step(p);
+}
+
+// X 402 3: the cross flow below the hull after the step of all grids, as ship_cross: the impulses from the discharge of level 0,
+// the mean of the patches, to the cells and faces of every grid
+void sflow_amr::ship_cross_SI(lexer *p, ghostcell *pgc)
+{
+    ship6->cross_stage(p,b0,pgc,psim0->hdr,b0->WL,b0->UH,b0->VH,0.0,0,true);
+
+    for(int g : rsi_grids())
+    {
+    fdm2D *bb = (g<0) ? b0 : SP(g)->b;
+    gsi(g)->hull_cross_grid(glex(g),bb,pgc,ship6);
+    }
 }
 
 // the log of all grids: the volume of the leaf cells, the discharges over the open boundaries, the eta solve. The

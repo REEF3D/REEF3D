@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_ships_moored_coral",
+ "steps": 60,
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "ctrl_add": [
+  "X 402 3"
+ ],
+ "description": "The moored ship of sflow_2d_ships_moored_coral in the semi-implicit step with X 402 3: the largest time step with a ship moved by REEF3D::CORAL.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "coral"
+ ],
+ "covers": [
+  "sixdof_sflow::ext_dt, sflow_dt_cap"
+ ],
+ "architect": "Hans Bihs"
+}

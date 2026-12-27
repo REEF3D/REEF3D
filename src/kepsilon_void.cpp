@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"kepsilon_void.h"
+#include"cfd_rowloop.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -40,20 +41,17 @@ void kepsilon_void::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdif
 }
 void kepsilon_void::isource(lexer* p, fdm* a)
 {
-	ULOOP
-	a->F(i,j,k)=0.0;
+	cfd_rows(p,0).set(a->F.V,0.0);
 }
 
 void kepsilon_void::jsource(lexer *p,fdm* a)
 {
-	VLOOP
-	a->G(i,j,k)=0.0;
+	cfd_rows(p,1).set(a->G.V,0.0);
 }
 
 void kepsilon_void::ksource(lexer *p,fdm* a)
 {
-	WLOOP
-	a->H(i,j,k)=0.0;
+	cfd_rows(p,2).set(a->H.V,0.0);
 }
 
 void kepsilon_void::ktimesave(lexer *p, fdm* a, ghostcell *pgc)

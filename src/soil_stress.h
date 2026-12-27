@@ -54,37 +54,70 @@ Architect: Hans Bihs
 // (a cell of a staircase bed one cell wide or thick has no shear connection) and soil not connected through
 // faces to a wall (it would float); their bed pressure is that of the fluid above. The reference of the bed
 // pressure in cells that the bed uncovers later: the hydrostatic continuation of the fluid at the start.
-// A cell that enters or leaves the soil gives a short pore pressure transient (undrained response to the
-// sudden load or unloading of one cell), decaying within the consolidation time of a cell.
+// A cell that enters the soil starts with the pore pressure it had as a fluid cell and with the displacement
+// of its faces that were there (no strain), so the cell itself enters without a jump. The cells around it
+// still see the bed move by one cell: a short undrained transient, as when a cell leaves (unloading), decaying
+// within the consolidation time of a cell.
+//
+// Soil box (S 219): bed cells outside the box are rigid below it (WALL) and rollers beside it.
+// Preconditioner on several ranks (S 220): per rank (block Jacobi) or the whole soil on rank 0 (the
+// iterations of one rank on any number of ranks).
+// Residual pore pressure of cyclic loading (S 221 T Dr, Sumer et al. 2012, Seed and Rahman 1978):
+//   S_r dp_r/dt - div(k/gamma_w grad p_r) = S_r f,   f = sigma'_0/(N_l T),   N_l = (tau/(alpha sigma'_0))^(1/beta)
+//   S_r = 1/(Ev C33) + n beta, tau the amplitude of the vertical shear stress over the last period,
+//   sigma'_0 = (1+2 K0)/3 gamma' d, alpha = 0.34 Dr + 0.084, beta = 0.37 Dr - 0.46; p_r = 0 at the bed,
+//   p_r <= sigma'_0 (liquefied). The pore pressure of the soil for other models and the liquefaction
+//   potential: p_e + p_r.
+// Critical Shields number of the bed (S 218, Exner S 10 1 with CFD and NHFLOW): the seepage gradient
+// i = (p_2 - p_1)/(gamma_w dz) between the two top soil cells of a column (one cell: to the bed pressure over
+// half the cell), theta_c' = theta_c (1 - i/i_c), i_c = (s-1)(1-n) (Cheng and Chiew 1999), at least 0.05;
+// S 218 1: upward seepage only (factor <= 1), 2 both.
+// Checkpoints (P 48, I 45): the state of the soil on any decomposition.
+// NHFLOW (S 225 H n): the soil is a layer of n cells of its own below the bed (the NHFLOW grid ends at
+// the bed): the horizontal cells of NHFLOW, uniform in the depth below the bed (mild bed slopes: no
+// metric terms), the bed pressure the hydrostatic plus the non-hydrostatic pressure of NHFLOW at the bed.
 
 #ifndef SOIL_STRESS_H_
 #define SOIL_STRESS_H_
 
 #include<vector>
 #include<fstream>
+#include<string>
 #include<mpi.h>
 
 class lexer;
 class fdm;
+class fdm_nhf;
 class ghostcell;
+class reefckpt;
+class sediment_fdm;
 
 class soil_stress
 {
 public:
     soil_stress(lexer*, fdm*, ghostcell*);
+    soil_stress(lexer*, fdm_nhf*, ghostcell*);
     virtual ~soil_stress();
 
-    // at the new time level of a CFD step (after simtime += dt)
+    // at the new time level of a CFD or NHFLOW step (after simtime += dt)
     void step(lexer*, fdm*, ghostcell*);
+    void step(lexer*, fdm_nhf*, ghostcell*);
+
+    // checkpoints (driver_ckpt.cpp)
+    void ckpt_write(reefckpt&);
+    bool ckpt_read(reefckpt&);
+
+    // the critical Shields number of the bed from the seepage (S 218), after bedshear::taucritbed
+    void critical_shields(lexer*, sediment_fdm*);
 
     // for other models (CPM Q 69 2): the model of the run (nullptr without S 200), whether it has started
-    // (S 213), the excess pore pressure of a cell of the rank (0 outside the soil)
+    // (S 213), the pore pressure of a cell of the rank (excess and residual; 0 outside the soil)
     static soil_stress *instance;
     bool running() const {return active;}
     double pore(int i, int j, int k) const
     {
         const int q = id(i,j,k);
-        return int(ctype[q])==SOIL ? X[3*N+q] : 0.0;
+        return int(ctype[q])==SOIL ? X[3*N+q] + (residual ? pr[q] : 0.0) : 0.0;
     }
 
     enum celltype : int {NOCELL=0, SOIL=1, FREE=2, WALL=3, ROLLER=4};
@@ -100,11 +133,16 @@ private:
     };
 
     // set-up (soil_stress.cpp)
-    void ini(lexer*, fdm*, ghostcell*);
-    void classify(lexer*, fdm*, ghostcell*);
-    void bed_pressure(lexer*, fdm*, ghostcell*);
+    void setup(lexer*, ghostcell*);
+    void step_all(lexer*, ghostcell*);
+    void ini(lexer*, ghostcell*);
+    void classify(lexer*, ghostcell*);
+    void enter(const std::vector<double>&, const std::vector<double>*);
+    void bed_pressure(lexer*, ghostcell*);
+    void open_probes(lexer*);
     void halo(ghostcell*, double*);
     void halo_all(ghostcell*, std::vector<double>&);
+    bool inbox(int,int,int) const;
 
     // solver (soil_stress_solve.cpp)
     void solve(lexer*, ghostcell*);
@@ -113,7 +151,7 @@ private:
     void precon(const std::vector<double>&, std::vector<double>&) const;
     double dot(ghostcell*, const std::vector<double>&, const std::vector<double>&) const;
     void diagonal();
-    void factorize();
+    void factorize(ghostcell*);
     double mech_row(int, int,int,int, const vget&) const;
     double flow_row(int,int,int, const vget&) const;
     double flow_trans(int,int,int, int&) const;
@@ -123,6 +161,11 @@ private:
     double edge_yz(int,int,int, const vget&, double&, double&) const;
     double edge_xy(int,int,int, const vget&, double&, double&) const;
     double face_mass(int, int,int,int) const;
+
+    // the bed of the columns, residual pore pressure, critical Shields number (soil_stress_bed.cpp)
+    void columns(lexer*);
+    double shear_vertical(int,int,int) const;
+    void residual_step(lexer*, ghostcell*);
 
     // output (soil_stress_print.cpp)
     void postprocess(lexer*);
@@ -156,12 +199,24 @@ private:
     double DXP(int) const;
     double DYP(int) const;
     double DZP(int) const;
+    // vertical node k and cell centre k of column (i,j) (NHFLOW: below its bed)
+    double ZN(int,int,int) const;
+    double ZP(int,int,int) const;
+    inline int col(int i, int j) const {return i*knoy + j;}
 
     lexer *p;
+    fdm *a = nullptr;           // CFD
+    fdm_nhf *d = nullptr;       // NHFLOW
+    bool layer = false;         // NHFLOW: the soil layer of its own below the bed (S 225)
     int knox,knoy,knoz,NY,NZ,N;
+    int nbzm,nbzp,perz;         // the neighbours in z (NHFLOW: none)
+    std::vector<double> zn;     // NHFLOW: the nodes in z, relative to the bed, k = -2 .. knoz+2 at k+2
+    std::vector<double> zbed;   // NHFLOW: the bed level of the columns
     bool dim3;
     bool active=false;
     int model;
+    MPI_Comm comm;
+    std::string outdir, outname;
 
     // material
     double Ev,C11,C12,C13,C33,Gh,Gv,Kx,Ky,Kz,rho,rhof,grav,gsub,K0,patm;
@@ -171,12 +226,31 @@ private:
     std::vector<double> kind[3];            // dof kind of the faces i+1/2, j+1/2, k+1/2 (dofkind)
     std::vector<double> X, Xn, Xnn;         // ux, uy, uz, p now, at n and n-1
     std::vector<double> pb;                 // pore pressure at the bed: at the fluid cells
-    std::vector<double> pref;               // CFD pressure at the start time
+    std::vector<double> pref;               // fluid pressure at the start time
     std::vector<double> stor;               // storage n beta of the cells
     std::vector<double> D;                  // diagonal (fallback preconditioner)
     struct factor;                          // the block preconditioner: Cholesky of A and of S + T/a0 + beta (Eigen)
     factor *fac = nullptr;
     std::vector<int> own[4];                // owned unknowns: faces and soil cells of the rank
+
+    // a restart (ckpt_read): the region and the a0, c0 of the factors at the checkpoint, so that the
+    // preconditioner is the one of the run that wrote it
+    bool ck_fac = false;
+    std::vector<double> ck_ctype;
+    double ck_a0f = 0.0, ck_c0f = 0.0;
+    void arrays(std::vector<std::pair<std::string,double*> >&);
+    void factor_state(double&, double&, bool&, std::vector<double>&) const;
+
+    // residual pore pressure (S 221)
+    bool residual = false;
+    std::vector<double> pr;                 // residual pore pressure
+    std::vector<double> tauwin, tauamp;     // largest vertical shear stress in the period running, of the last one
+    double win_t0 = 0.0;
+    int pr_iter = 0;
+
+    // the columns (columns()): top of the soil, bed pressure and pore pressure of the top cell, critical
+    // Shields factor
+    std::vector<double> ctop, cpb, cpt, cdz, cp2, cdz2, bedfac;
 
     // MINRES vectors
     std::vector<double> b, r1, r2, y, v, w, w1, w2;
@@ -193,7 +267,7 @@ private:
 
     // output
     std::vector<double> post;               // cell outputs (postprocess)
-    static constexpr int npost = 14;
+    static constexpr int npost = 16;
     double printtime;
     int printcount;
     std::ofstream probefile;

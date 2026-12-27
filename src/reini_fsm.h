@@ -29,8 +29,9 @@ class ghostcell;
 class field;
 
 // The level set of the start made a signed distance: fast sweeping with closest-point propagation
-// from the cells next to the interface (reini_fsm.cpp), called by reini_RK3 at count 0 before a few
-// iterations of the reinitialisation PDE.  Returns the number of outer iterations of the sweeping.
+// from the cells next to the interface (reini_fsm.cpp), called at count 0 before a few iterations of
+// the reinitialisation PDE: by reini_RK3 for the free surface, by reinitopo_RK3 for the solid and the
+// topography.  Returns the number of outer iterations of the sweeping.
 int reini_fsm(lexer *p, fdm *a, ghostcell *pgc, field &f);
 
 #endif

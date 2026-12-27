@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_ships_cross_si",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_ships_cross_si",
+ "same_as_rtol": 0.002,
+ "description": "sflow_2d_ships_cross_si on the reference device in single precision (N 60 2): the storage of the rigid hulls in the eta system, the second solve, the cross flow after the step, within 0.002 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships",
+  "semi_implicit"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device_hull.cpp, k_sis_hull, semi-implicit step (X 402 2/3)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -48,9 +48,10 @@ Architect: Hans Bihs
 // Where the windmill root has passed phi = 0 (a -> 1: the residual positive from eps on, no root in (0, pi/2]),
 // AeroDyn switches to the propeller-brake root, whose load jumps; CORAL takes the state at phi = eps (the inductions of
 // the momentum balance there), continuous where the root leaves the interval, for the implicit time step (region 4).
-// Skewed wake (Pitt-Peters, AeroDyn's SkewMod 1): a (1 + skew) after the solution, with
+// Skewed wake (Pitt-Peters, AeroDyn's SkewMod 1): a (1 + F skew) after the solution, with
 // skew = 15 pi/32 (r/R) tan(chi/2) cos(psi) given by the caller (chi the wake skew, psi the azimuth from the most
-// downwind position of the blade).
+// downwind position of the blade) and F the tip and hub loss, as AeroDyn's BEM_Mod 2 (skew_loss false: a (1 + skew),
+// as its BEM_Mod 1).
 //
 // rotor_steady: the rotor in uniform axial inflow U at the speed Omega and pitch, rigid and straight blades (no cone,
 // tilt or yaw): the elements at the blade stations, thrust and torque by the trapezoid rule over the stations.
@@ -73,6 +74,7 @@ namespace coral
         bool buhl = true;              // Buhl's high-induction correction, else the momentum relation a = k/(1 + k) for all k
         double tol = 1.0e-10;          // on phi
         double induction_fade = 0.05;  // the inductions fade out within this fraction of W0 from Vx = 0 and Vy = 0 (0: off)
+        bool skew_loss = true;         // the skewed-wake correction times the tip and hub loss F (AeroDyn's BEM_Mod 2)
     };
 
     struct bem_element

@@ -163,7 +163,11 @@ private:
     vector<vector<double>> fP, fT, fE;          // per row, per station
     bool fhasE;
     vector<double> mP, mT, mE;                  // mean over the step, per station
-    vector<double> wgt;                         // inverse distance weights per owned cell and station
+    // inverse distance weights per owned cell of its nw stations, and their numbers (nw>0 stations of a cell: all of them up to
+    // 32, else the 8 nearest: the cells of a gridded analysis as stations)
+    int nw;
+    vector<double> wgt;
+    vector<int> wst;
 
     // states, per owned cell (and band)
     vector<double> SP, WC, SM;                  // per band: dry snow, liquid water in snow, soil moisture [mm]

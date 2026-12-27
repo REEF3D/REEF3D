@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"field.h"
+#include"ghostcell.h"
 #include<algorithm>
 #include<map>
 
@@ -78,6 +79,11 @@ double pic_gfm_theta(double fin, double fout)
     return theta(fin,fout);
 }
 
+double pic_gfm_theta(lexer *p, double fin, double fout)
+{
+    return theta(p,fin,fout);
+}
+
 void pic_gfm_keep(const std::function<bool(lexer*,int,int,int,int)> *keep)
 {
     gfm_keep = keep;
@@ -107,6 +113,45 @@ double pic_gfm_wet41_level(lexer *p)
 bool pic_gfm_water(lexer *p, fdm *a, int i, int j, int k)
 {
     return a->phi(i,j,k) >= pic_gfm_wet_level(p);
+}
+
+bool pic_gfm_fluid(lexer *p, int i, int j, int k)
+{
+    if(p->flag4[cell_index(p,i,j,k)]>0)
+    return true;
+
+    if(p->periodic1==0 && p->periodic2==0 && p->periodic3==0)
+    return false;
+
+    // outside of the domain, and only across periodic sides
+    const int I[3] = {i+p->origin_i, j+p->origin_j, k+p->origin_k};
+    const int n[3] = {p->gknox, p->gknoy, p->gknoz};
+    const int per[3] = {p->periodic1, p->periodic2, p->periodic3};
+    bool out = false;
+    for(int d=0; d<3; ++d)
+    if(I[d]<0 || I[d]>=n[d])
+    {
+        if(per[d]==0)
+        return false;
+        out = true;
+    }
+    return out;
+}
+
+void pic_gfm_exchange(lexer *p, ghostcell *pgc, field &f, int gcv)
+{
+    pgc->gcparax(p,f,gcv);
+
+    if(p->periodic1==0 && p->periodic2==0 && p->periodic3==0)
+    return;
+
+    pgc->gcperiodicx(p,f,gcv);
+    if(p->periodic1==1)
+    pgc->gc_periodic(p,f,gcv,1);
+    if(p->periodic2==1)
+    pgc->gc_periodic(p,f,gcv,2);
+    if(p->periodic3==1)
+    pgc->gc_periodic(p,f,gcv,3);
 }
 
 bool gfm_single(lexer *p)
@@ -150,7 +195,9 @@ void pic_gfm_matrix(lexer *p, fdm *a)
 
             const int ni = i+di[s], nj = j+dj[s], nk = k+dk[s];
 
-            if(p->flag4[cell_index(p,ni,nj,nk)]<0 || *coef[s]==0.0)
+            // (across a periodic side as between two cells: with the row left as it is there the pressure had
+            // no surface, but the correction of the velocities had, and the first step blew up)
+            if((p->flag4[cell_index(p,ni,nj,nk)]<0 && !pic_gfm_fluid(p,ni,nj,nk)) || *coef[s]==0.0)
             continue;
 
             const double f1 = a->phi(ni,nj,nk);
@@ -191,4 +238,14 @@ double pic_gfm_grad(lexer *p, fdm *a, field &pr, int i, int j, int k, int di, in
     return (pr(i+di,j+dj,k+dk) - (air ? pic_gfm_air(p,i,j,k) : 0.0))/(theta(p,f1,f0)*dx);
 
     return 0.0;
+}
+
+double pic_gfm_density(lexer *p, fdm *a, double x, double y, double z)
+{
+    const double ro = p->ccipol4a(a->ro,x,y,z);
+
+    if(!gfm_single(p))
+    return ro;
+
+    return ro*std::max(0.0,std::min(1.0,0.5 + p->ccipol4a(a->phi,x,y,z)/p->DXM));
 }

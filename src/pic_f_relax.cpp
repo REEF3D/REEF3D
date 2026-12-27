@@ -39,6 +39,7 @@ Architect: Hans Bihs
 // the particles in a column changes a little; pic_f::reseed keeps the water filled): adding them
 // in the gaps of the zones and removing the surplus (the first two versions) pumped water into the
 // tank at the edge of the zone of the wave generation, where the flow leaves it every half period.
+// Only the 3 cells at the boundary of the wave generation are filled and emptied (pic_f::reservoir).
 // The surface of a column is its lowest zero from the water to the air, and the stretch moves it by
 // at most half a cell per step. The columns and their bottoms are those of the whole domain (one value
 // per column, reduced over the ranks), so a split in z gives the same.
@@ -125,6 +126,10 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
         const double ep = etap[g], zb = zbot[g];
 
         if(ep>1.0e29 || etar[g]>1.0e29 || zb>1.0e29 || ep-zb<=0.0 || etar[g]-zb<=0.0)
+        continue;
+
+        // a drop above the surface is not part of the column
+        if(q.z>ep+p->DXM)
         continue;
 
         // at most half a cell per step

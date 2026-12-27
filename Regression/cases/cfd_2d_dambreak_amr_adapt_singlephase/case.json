@@ -10,7 +10,7 @@
   "N 54 1",
   "F 41 1"
  ],
- "description": "cfd_2d_dambreak_amr_adapt with the single-phase level set (F 41 1) and N 40 5: the reference of the placed runs (_place_mpi3_singlephase, _place3_singlephase).",
+ "description": "cfd_2d_dambreak_amr_adapt with the single-phase level set (F 41 1) and N 40 5: the reference of the placed runs (_place_mpi3_singlephase, _place3_singlephase). F 66, F 67, G 18 and G 19 are the defaults of F 41 1.",
  "tags": [
   "quick",
   "2d",

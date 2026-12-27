@@ -895,6 +895,11 @@ void nhflow_breaking::breaking_baquet(lexer *p, fdm_nhf *d, ghostcell *pgc, slic
 
     breaking_detect(p,d,pgc,eta,eta_n,WL,alpha);
     breaking_flags(p,d,pgc);
+    
+    // the viscosity reaches two cells beyond the flags: the flags of this stage in the partition halos (without it
+    // the band of the viscosity ended at the partition boundary in the first stage of a front)
+    pgc->gcsl_start4int(p,brkflag,50);
+    
     breaking_vb(p,d,pgc,WL);
 }
 

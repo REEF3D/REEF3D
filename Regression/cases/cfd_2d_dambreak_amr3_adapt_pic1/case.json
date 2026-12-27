@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_dambreak_amr3_adapt",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "F 81": "1"
+ },
+ "description": "cfd_2d_dambreak_amr3_adapt with the single phase of the PIC particles (F 81 1): two refined levels.",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "adaptive",
+  "singlephase"
+ ],
+ "covers": [
+  "pic_f_amr with two levels: the extension and phi of level 2 from level 1, ghosts over two levels"
+ ],
+ "architect": "Hans Bihs"
+}

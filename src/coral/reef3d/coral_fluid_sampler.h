@@ -32,11 +32,13 @@ Architect: Hans Bihs
 
 #include<functional>
 #include<vector>
+#include<Eigen/Dense>
 
 class lexer;
 class fdm2D;
 class fdm_fnpf;
 class fdm_nhf;
+class fdm;
 class ghostcell;
 
 class coral_fluid_sampler
@@ -49,6 +51,17 @@ public:
     virtual void sample(const std::vector<double> &xyz, std::vector<double> &out) = 0;
     virtual const char* name() const = 0;
 };
+
+// the samples of all ranks at the points: velocity, surface height, inside (0 no, 1 yes, 2 breaking there), bed height
+// (NaN outside of the fluid), velocity potential (empty: the fluid has none); the same on all ranks. Returns how many
+// points lie in the fluid domain
+struct coral_fluid_sample
+{
+    std::vector<Eigen::Vector3d> u;
+    std::vector<double> eta, bed, phi;
+    std::vector<int> in;
+};
+int coral_sample_fluid(coral_fluid_sampler&, ghostcell*, const std::vector<Eigen::Vector3d> &points, coral_fluid_sample&);
 
 // FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag, potential Fi
 // (sample() is collective: it first exchanges the heights of the sigma nodes ZSN, which fnpf_sigma_update sets in the
@@ -84,6 +97,21 @@ public:
 private:
     lexer *p_;
     fdm_nhf *d_;
+};
+
+// CFD: velocities of the staggered grid of level 0 (under a patch of the mesh refinement the restricted ones). The free
+// surface over a point: the highest zero of the level set in its column, on all ranks of the column (collective); a
+// column of water only: the top of the domain, of air only: the bed. Without a free surface (F 30 0): the top of the domain.
+class coral_sampler_cfd : public coral_fluid_sampler
+{
+public:
+    coral_sampler_cfd(lexer *p, fdm *a, ghostcell *pgc) : p_(p), a_(a), pgc_(pgc) {}
+    void sample(const std::vector<double>&, std::vector<double>&) override;
+    const char* name() const override {return "CFD";}
+private:
+    lexer *p_;
+    fdm *a_;
+    ghostcell *pgc_;
 };
 
 // SFLOW: the depth-averaged velocities of the cells (U, V, the same at every height, W = 0), free surface WL + bed. With

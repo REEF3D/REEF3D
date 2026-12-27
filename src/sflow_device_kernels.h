@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  sfl_u8, structs, no long, no double, no library calls, no preprocessor
 //  directives.  Literals carry the suffix f (exact in double, except the
 //  thresholds 1.0e-10f, 1.0e10f and 1.0e20f, where it does not matter).
-//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt and SFL_INL are defined outside the text.
+//  sfr, sfl_u8, sfl_sqrt, sfl_cbrt, sfl_exp, sfl_log and SFL_INL are defined outside the text.
 //
 //  The scheme is the one of sflow_momentum_func::stage for A 210 2/3,
 //  A 220 0, A 211 4 with A 213 1 (WENO-Z), A 225 1 (HLL), A 218 0/1,
@@ -109,10 +109,14 @@ Architect: Hans Bihs
     static const char *const sfl_kernel_source = #__VA_ARGS__;               \
     namespace sfk32 { typedef float sfr; typedef unsigned char sfl_u8;       \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
+                      SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
+                      SFL_INL sfr sfl_log(sfr x){return std::log(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::cbrt(x);}      \
                       __VA_ARGS__ }                                          \
     namespace sfk64 { typedef double sfr; typedef unsigned char sfl_u8;      \
                       SFL_INL sfr sfl_sqrt(sfr x){return std::sqrt(x);}      \
+                      SFL_INL sfr sfl_exp(sfr x){return std::exp(x);}        \
+                      SFL_INL sfr sfl_log(sfr x){return std::log(x);}        \
                       SFL_INL sfr sfl_cbrt(sfr x){return std::pow(x,1.0/3.0);} \
                       __VA_ARGS__ }
 
@@ -168,23 +172,37 @@ struct sfl_par
                          // the relaxation zone, its velocities of zero gradient (vel_bc: neumann for B 98 2, not
                          // mirrored at a wall)
     sfr gr, gpad;        // ... the ramp of the step (iowave::ramp)
+    int gwm, gwl;        // ... a first-order irregular wave the device evaluates (sis_gwave): its components, 0 the
+                         // targets come from the host; the levels of the mean over the depth (B 160)
+    sfr gwd, gwpad;      // ... the still water depth
     int curv, cvpad;     // a curvilinear grid (G 50): the faces in the frame of their normals, the metric of the cells
                          // and faces in met (7 numbers per cell: SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D, sflow_curv)
-    int io, iopad;       // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
+    int io, fall;        // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
                          // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
-                         // waterlevel2D)
+                         // waterlevel2D); fall 1: the semi-implicit step, a cell of an outflow side whose bed is at or
+                         // above that level (depth at most A 244) is a free outfall and keeps its level (sfl_outlevel)
     int tg, nlv;         // the kernels of one group of work items (sfl_launch::one): the work items of the group (1 on
                          // the host; the backend sets it), the levels of the coarse part of a V cycle in one launch
     int nnu, nnc;        // ... the sweeps of the multigrid of the coupled solve before and after a coarser level, and
                          // on its coarsest level
     int gno, gnpad;      // curvilinear grid: the first normal of the single copies of the solid ghost cells in gn (SIA_GN)
-    int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient, from fc (SFA_FC: f,
+    int mw, mwpad;       // W 200 (met_forcing): bit 0 the wind stress, bit 1 the air pressure gradient (bit 2: wvf, bit 3: the
+                         // friction of a hull, X 10 3 with A 218 1), from fc (SFA_FC: f,
                          // Tx, Ty, Gx, Gy per cell, set by the host at the start of every step: sflow_device::met_set)
     int mev, mlaw;       // ... 1: evaluated on the device from the file of W 200 2 (sis_mcell, sis_mgrad); the drag law
     int mnw, mcurv;      // ... the nodes of the window of a record; 1 the gradient on a curvilinear grid
     sfr mtw, mra;        // ... the weight of the second record in time; the ramp times rho_a/rho_w (the stress)
     sfr mrp, mcap;       // ... the ramp over rho_w (the pressure gradient); the cap of the drag (W 213)
     sfr mflo, mfpad;     // ... the floor of the drag (W 214)
+    int a246, a248;      // wave breaking (sflow_eta::breaking) with the non-hydrostatic pressure: 0 off, 1 the rise of the
+                         // level, 2 its slope as well; 1 the flags persist (breaking_persist)
+    sfr a247, a249;      // ... the rise over sqrt(g h) that starts it, and the one that ends it
+    sfr a355, dxm;       // ... the slope of the level (A 246 2) over 2 dxm
+    int wvf, mzf;        // REEF3D::SEASTATE (A 750): bit 0 the wave force (added to fc 1, 2: sfx_wvf, bit 2 of mw), bit 1 the
+                         // Stokes mass source -div(M) (A 751 2), bit 2 the roughness of the sea state (W 207 7; mzf W 229)
+    sfr wvr, mzc;        // ... the ramp (A 752); the cap of the drag of W 207 7 (W 228)
+    sfr nub, bg;         // ... the viscosity of a breaking cell in the diffusion A 212 2 (A 246 2: A 250, else 0); 9.81
+    int rig, rgpad;      // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -353,33 +371,20 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
                       const device sfr *mn, const device sfr *mt,
                       const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *dwf,
                       device sfr *FE, device sfr *FN, device sfr *FT, const device sfr *sp,
-                      const device sfr *ot, const device sfr *met, int mo)
+                      const device sfr *ot, const device sfr *met, int mo, const device sfr *lid)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
     const int wL = int(wet[q]), wR = int(wet[q4]);
     const int ww = wL*wR;
 
-    const int cl = sfl_code(wet,flg,q,st);
-    const int cr = sfl_code(wet,flg,q4,st);
-
     //  face states (both cells wet); X 402 1: the surface of the pressure head zeta = eta - pbh (sps = -pbh), the
-    //  level of the face from it with the pressure head of the face ps (sflow_momentum_func::reconstruct)
+    //  level of the face from it with the pressure head of the face ps (sflow_momentum_func::reconstruct).  A face
+    //  with a dry cell takes none of them (below): its WENO states are left out, on dry land and at the fronts
+    //  (P.mode bit 2, REEF3D_SFLOW_DEVICE_DRYSKIP 0: computed and thrown away as before; the same numbers)
     const int xs = P.xps;
     const sfr ps = xs!=0 ? -0.5f*(sp[q] + sp[q4]) : 0.0f;
-    sfr el = xs!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
-                   : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
-    sfr er = xs!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
-                   : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
-    sfr ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr ml = sfl_weno_l(mn[q1],mn[q2],mn[q],mn[q4],mn[q5],c,o,cs,cl,P.psi);
-    sfr mr = sfl_weno_r(mn[q2],mn[q],mn[q4],mn[q5],mn[q6],c,o+18*cs,cs,cr,P.psi);
-
-    sfr tl = sfl_weno_l(mt[q1],mt[q2],mt[q],mt[q4],mt[q5],c,o,cs,cl,P.psi);
-    sfr tr = sfl_weno_r(mt[q2],mt[q],mt[q4],mt[q5],mt[q6],c,o+18*cs,cs,cr,P.psi);
+    sfr el = 0.0f, er = 0.0f, ul = 0.0f, ur = 0.0f, ml = 0.0f, mr = 0.0f, tl = 0.0f, tr = 0.0f;
 
     //  curvilinear grid (sflow_curv::normal, normal_velocities): the unit normal of the face (mo 0: an i-face, SX1 SY1
     //  LEN1; 3: a j-face, SX2 SY2 LEN2), cn its component along the face direction of the row, ct the other one; the
@@ -391,12 +396,35 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
         const sfr fsx = met[7*q+mo], fsy = met[7*q+mo+1], fln = met[7*q+mo+2];
         nxf = fln>0.0f ? fsx/fln : nxf;
         nyf = fln>0.0f ? fsy/fln : nyf;
+    }
 
-        const sfr vl = sfl_weno_l(ot[q1],ot[q2],ot[q],ot[q4],ot[q5],c,o,cs,cl,P.psi);
-        const sfr vr = sfl_weno_r(ot[q2],ot[q],ot[q4],ot[q5],ot[q6],c,o+18*cs,cs,cr,P.psi);
+    if(ww==1 || (P.mode&4)!=0)
+    {
+        const int cl = sfl_code(wet,flg,q,st);
+        const int cr = sfl_code(wet,flg,q4,st);
 
-        ul = mo==0 ? ul*nxf + vl*nyf : vl*nxf + ul*nyf;
-        ur = mo==0 ? ur*nxf + vr*nyf : vr*nxf + ur*nyf;
+        el = xs!=0 ? sfl_weno_l(e[q1]+sp[q1],e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],c,o,cs,cl,P.psi) + ps
+                   : sfl_weno_l(e[q1],e[q2],e[q],e[q4],e[q5],c,o,cs,cl,P.psi);
+        er = xs!=0 ? sfl_weno_r(e[q2]+sp[q2],e[q]+sp[q],e[q4]+sp[q4],e[q5]+sp[q5],e[q6]+sp[q6],c,o+18*cs,cs,cr,P.psi) + ps
+                   : sfl_weno_r(e[q2],e[q],e[q4],e[q5],e[q6],c,o+18*cs,cs,cr,P.psi);
+
+        ul = sfl_weno_l(un[q1],un[q2],un[q],un[q4],un[q5],c,o,cs,cl,P.psi);
+        ur = sfl_weno_r(un[q2],un[q],un[q4],un[q5],un[q6],c,o+18*cs,cs,cr,P.psi);
+
+        ml = sfl_weno_l(mn[q1],mn[q2],mn[q],mn[q4],mn[q5],c,o,cs,cl,P.psi);
+        mr = sfl_weno_r(mn[q2],mn[q],mn[q4],mn[q5],mn[q6],c,o+18*cs,cs,cr,P.psi);
+
+        tl = sfl_weno_l(mt[q1],mt[q2],mt[q],mt[q4],mt[q5],c,o,cs,cl,P.psi);
+        tr = sfl_weno_r(mt[q2],mt[q],mt[q4],mt[q5],mt[q6],c,o+18*cs,cs,cr,P.psi);
+
+        if(P.curv!=0)
+        {
+            const sfr vl = sfl_weno_l(ot[q1],ot[q2],ot[q],ot[q4],ot[q5],c,o,cs,cl,P.psi);
+            const sfr vr = sfl_weno_r(ot[q2],ot[q],ot[q4],ot[q5],ot[q6],c,o+18*cs,cs,cr,P.psi);
+
+            ul = mo==0 ? ul*nxf + vl*nyf : vl*nxf + ul*nyf;
+            ur = mo==0 ? ur*nxf + vr*nyf : vr*nxf + ur*nyf;
+        }
     }
     const sfr cn = mo==0 ? nxf : nyf, ct = mo==0 ? nyf : nxf;
 
@@ -424,7 +452,13 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
     tl = ww==1 ? tl : 0.0f;
     tr = ww==1 ? tr : 0.0f;
 
-    const sfl_speeds s = sfl_signal(ul,ur,Dl,Dr,wL,wR,P.g);
+    //  X 402 2: below a rigid hull the long waves run with the depth plus the draft lid (sflow_signal_speed), and the jump
+    //  of the depth in the mass flux is that of the level, not of the pressure head (sflow_HLL: lid_jump)
+    const sfr lf = P.rig!=0 ? 0.5f*(lid[q] + lid[q4]) : 0.0f;
+    const sfr hm = 0.5f*(Dl + Dr);
+    dD = lf>0.0f ? dD*hm/sfl_max(hm + lf,1.0e-20f) : dD;
+
+    const sfl_speeds s = sfl_signal(ul,ur,Dl+lf,Dr+lf,wL,wR,P.g);
 
     //  X 402 1: the pre-balanced form 0.5 g zeta^2 + g zeta (d + ps), zeta = eta - ps (ps 0 without it)
     const sfr zl = el - ps, zr = er - ps;
@@ -520,11 +554,11 @@ SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
                        device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwx,
-                       const device sfr *sp, const device sfr *V, const device sfr *met)
+                       const device sfr *sp, const device sfr *V, const device sfr *met, const device sfr *lid)
 {
     const int i = gi - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV,sp,V,met,0);
+    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV,sp,V,met,0,lid);
 }
 
 SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
@@ -532,11 +566,11 @@ SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
                        device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwy,
-                       const device sfr *sp, const device sfr *U, const device sfr *met)
+                       const device sfr *sp, const device sfr *U, const device sfr *met, const device sfr *lid)
 {
     const int j = gj - 1;
 
-    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU,sp,U,met,3);
+    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU,sp,U,met,3,lid);
 }
 
 //  sflow_eta::positivity_limit: the outflow of a cell is at most its water
@@ -570,7 +604,8 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
                      device sfr *etao, device sfr *elo,
                      const device sfl_u8 *wet,
                      const device sfr *FEx, const device sfr *FEy, const device sfr *KL,
-                     const device sfr *rdx, const device sfr *rdy, const device sfr *met)
+                     const device sfr *rdx, const device sfr *rdy, const device sfr *met,
+                     const device sfr *wvf)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -584,6 +619,8 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     //  curvilinear grid: the fluxes times the lengths of the faces over the area of the cell (sflow_eta::update)
     sfr K = P.curv==0 ? -(fe - fw)*rdx[i+3] - (fn - fs)*rdy[j+3]
                       : -(fe*met[7*q+2] - fw*met[7*(q-nj)+2] + fn*met[7*q+5] - fs*met[7*(q-1)+5])/met[7*q+6];
+    //  REEF3D::SEASTATE, vortex force (A 751 2): the Stokes transport (seastate_sflow::mass_source)
+    K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[4*q+2] : K;
     K = int(wet[q])==1 ? K : 0.0f;
 
     const sfr es = etas[q];
@@ -775,7 +812,8 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 
     //  wind stress and air pressure gradient (W 200, met_forcing::source_sflow): Tx - WL Gx with the depth of the
     //  stage state; the Coriolis force: f VH, -f UH of the stage state
-    if((P.mw & 1)!=0)
+    //  (bit 3: the shear stress between a hull and the water below it, hull_fric)
+    if((P.mw & 13)!=0)
     {
         F += fc[5*q+1];
         G += fc[5*q+2];
@@ -1024,7 +1062,8 @@ SFL_INL void sfl_dry(const sfl_par P, int j, int i,
 SFL_INL void sfl_reduce(const sfl_par P, int bj, int i,
                         const device sfr *eta, const device sfr *el, const device sfr *dep,
                         const device sfr *U, const device sfr *V, const device sfl_u8 *wet,
-                        const device sfr *rdx, const device sfr *rdy, device sfr *red, const device sfr *met)
+                        const device sfr *rdx, const device sfr *rdy, device sfr *red, const device sfr *met,
+                        const device sfr *lid)
 {
     const int nb = (P.ny + P.rb - 1)/P.rb;
     const int j0 = P.rb*bj;
@@ -1035,7 +1074,7 @@ SFL_INL void sfl_reduce(const sfl_par P, int bj, int i,
     {
         const int q = sfl_q(i,j,P.nj);
         const sfr u = sfl_abs(U[q]), v = sfl_abs(V[q]);
-        const sfr c = sfl_sqrt(P.g*sfl_max(sfl_wl(eta[q],el[q],dep[q]),P.wdc));
+        const sfr c = sfl_sqrt(P.g*(sfl_max(sfl_wl(eta[q],el[q],dep[q]),P.wdc) + (P.rig!=0 ? lid[q] : 0.0f)));
         sfr s = (u + c)*rdx[i+3] + (v + c)*rdy[j+3];
 
         //  curvilinear grid (sflow_curv::sigma): the mean vectors of the opposite faces of the cell
@@ -1120,7 +1159,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15]);                \
+        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16]);           \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_YFACE)                                                                                        \
@@ -1128,7 +1167,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int gj=0;gj<P.ny+1;++gj)                                                                          \
-        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15]);                \
+        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16]);           \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_LIMIT)                                                                                        \
@@ -1144,7 +1183,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12]);                         \
+        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13]);                   \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WETDRY_A)                                                                                     \
@@ -1193,7 +1232,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     if(L.k==SFK_REDUCE)                                                                                       \
     for(int i=r0;i<r1;++i)                                                                                    \
     for(int bj=0;bj<(P.ny+P.rb-1)/P.rb;++bj)                                                                  \
-    sfl_reduce(P,bj,i,f[0],f[1],f[2],f[3],f[4],b[5],f[6],f[7],f[8],f[9]);                                          \
+    sfl_reduce(P,bj,i,f[0],f[1],f[2],f[3],f[4],b[5],f[6],f[7],f[8],f[9],f[10]);                                    \
 }
 
 //  (instantiated in sflow_device_si_kernels.h, after the kernels of the semi-implicit step)

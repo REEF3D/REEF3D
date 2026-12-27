@@ -205,6 +205,27 @@ void structure_shape(const model &m, double t, shape_mesh &o, int sides)
                 if(p.rotor)
                     continue;
                 const int i0 = (int)o.points.size();
+                const std::vector<Vec3> cl = ls->cloth(m, i, ls->control_at(i, ls->time()));
+                if(!cl.empty())
+                {
+                    // a soft sail by its shape
+                    const int M = (int)(cl.size()/p.node.size());
+                    for(const Vec3 &x : cl)
+                    {
+                        o.points.push_back(x);
+                        o.body.push_back(p.body);
+                    }
+                    for(int k=0; k+1<(int)p.node.size(); ++k)
+                        for(int j=0; j+1<M; ++j)
+                        {
+                            const int a = i0 + k*M + j;
+                            o.tri.push_back({a, a + 1, a + M + 1});
+                            o.tri.push_back({a, a + M + 1, a + M});
+                            o.part.push_back(shape_mesh::blade);
+                            o.part.push_back(shape_mesh::blade);
+                        }
+                    continue;
+                }
                 for(size_t k=0; k<p.node.size(); ++k)
                 {
                     o.points.push_back(p.node[k] + 0.25*p.c[k]*p.chord[k]);

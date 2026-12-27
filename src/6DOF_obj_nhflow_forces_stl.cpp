@@ -21,6 +21,8 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj_nhflow.h"
+#include<array>
+#include<vector>
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -164,13 +166,100 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // the loads of the last stage belong to the end of the step (simtime is advanced after it)
     curr_time = finalize ? p->simtime + p->dt : p->simtime;
     
+    // Triangles longer than two cells are halved at their longest edge until they are not (the smallest cells of each
+    // direction, the same on all ranks, vertically the smaller of the two; at least 0.5 % of the size of the hull). A
+    // triangle belongs to the rank of its centroid and is integrated with the fields there: the quadrature points of a long
+    // one (X 185 0 with an STL of few triangles, 30 m along the side of a barge) lay far beyond the halo, where the
+    // interpolation is held at the edge of the subdomain, and the loads depended on the partition (barge in a lock chamber,
+    // 2 ranks against 1: 1 % along, 5 % across the ship). Three points on 30 m do not see the pressure on the hull either:
+    // the transverse force was off by a quarter. The triangles of the remeshing (X 185 4, default) are shorter on grids
+    // of one cell size and are not touched.
+    if(dtri_[0]<0.0)
+    {
+        double hx = 1.0e20, hy = 1.0e20;
+        
+        if(p->geo_curv==1)
+        hx = hy = p->DXM;
+        
+        else
+        {
+        ILOOP
+        hx = MIN(hx,p->DXN[IP]);
+        
+        JLOOP
+        hy = MIN(hy,p->DYN[JP]);
+        }
+        
+        double Astl = 0.0;
+        for(int n=0; n<tricount; ++n)
+        {
+            const double ax = tri_x[n][1]-tri_x[n][0], ay = tri_y[n][1]-tri_y[n][0], az = tri_z[n][1]-tri_z[n][0];
+            const double bx = tri_x[n][2]-tri_x[n][0], by = tri_y[n][2]-tri_y[n][0], bz = tri_z[n][2]-tri_z[n][0];
+            Astl += 0.5*sqrt(pow(ay*bz-az*by,2.0) + pow(az*bx-ax*bz,2.0) + pow(ax*by-ay*bx,2.0));
+        }
+        
+        hx = MAX(amr_hfac*pgc->globalmin(hx), 0.005*sqrt(Astl));
+        hy = MAX(amr_hfac*pgc->globalmin(hy), 0.005*sqrt(Astl));
+        
+        dtri_[0] = 1.0/hx;
+        dtri_[1] = p->j_dir==1 ? 1.0/hy : 0.0;       // 2D: the width of the STL does not count
+        dtri_[2] = 1.0/(p->j_dir==1 ? MIN(hx,hy) : hx);
+    }
+    
+    const double Lmax = 2.0;
+    std::vector<std::array<double,9>> part;
+    
+    loads_halo(p,d,pgc,WL);
+    
     for(int n=0; n<tricount; ++n)
+    {
+    part.clear();
+    part.push_back({tri_x[n][0],tri_y[n][0],tri_z[n][0], tri_x[n][1],tri_y[n][1],tri_z[n][1], tri_x[n][2],tri_y[n][2],tri_z[n][2]});
+    
+    while(!part.empty())
     {     
+        const std::array<double,9> T = part.back();
+        part.pop_back();
+        
+        double lm=0.0;
+        int qm=0;
         for(int q=0; q<3; ++q)
         {
-            vx[q] = tri_x[n][q];
-            vy[q] = tri_y[n][q];
-            vz[q] = tri_z[n][q];
+            const int r = 3*((q+1)%3);
+            const double l = sqrt(pow(dtri_[0]*(T[r]-T[3*q]),2.0) + pow(dtri_[1]*(T[r+1]-T[3*q+1]),2.0) + pow(dtri_[2]*(T[r+2]-T[3*q+2]),2.0));
+            
+            if(l>lm)
+            {
+            lm = l;
+            qm = q;
+            }
+        }
+        
+        if(lm>Lmax)
+        {
+            // no part of it on this rank
+            if(!amr_owner_nhflow && p->geo_curv==0)
+            if(MAX(T[0],MAX(T[3],T[6]))<p->originx || MIN(T[0],MIN(T[3],T[6]))>p->endx
+            || (p->j_dir==1 && (MAX(T[1],MAX(T[4],T[7]))<p->originy || MIN(T[1],MIN(T[4],T[7]))>p->endy)))
+            continue;
+            
+            // the edge qm - qr halved, the orientation kept
+            const int qr = (qm+1)%3;
+            std::array<double,9> T1 = T, T2 = T;
+            
+            for(int c=0; c<3; ++c)
+            T1[3*qr+c] = T2[3*qm+c] = 0.5*(T[3*qm+c] + T[3*qr+c]);
+            
+            part.push_back(T2);
+            part.push_back(T1);
+            continue;
+        }
+        
+        for(int q=0; q<3; ++q)
+        {
+            vx[q] = T[3*q];
+            vy[q] = T[3*q+1];
+            vz[q] = T[3*q+2];
         }
         
 		// Center of triangle
@@ -440,6 +529,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
             Ye_v += Fv_y;
             Ze_v += Fv_z;
         }
+    }
 	}
     
 	// Communication with other processors
@@ -533,6 +623,109 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     {
         printforce<<curr_time<<" \t "<<Xe<<" \t "<<Ye<<" \t "<<Ze<<" \t "<<Ke
         <<" \t "<<Me<<" \t "<<Ne<<" \t "<<Xe_p<<" \t "<<Ye_p<<" \t "<<Ze_p<<" \t "<<Xe_v<<" \t "<<Ye_v<<" \t "<<Ze_v<<endl;   
+    }
+}
+
+// The ghost cells of the fields that the loads sample, three layers with the corners, as on one rank. The halo of P has two
+// current layers, and the ghost cells of the neighbour beyond a wall are in no halo: beside a wall (a ship in a lock, a body in
+// a flume) the samples at the boundary of two ranks took old values or zeros from there.
+void sixdof_obj_nhflow::loads_halo(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
+{
+    if(p->mpi_size==1 || amr_owner_nhflow || p->geo_curv==1 || loads_halo_==0)
+    return;
+    
+    const int h = 3;
+    const int nbm[2] = {p->nb1, p->j_dir==1 ? p->nb3 : -1};
+    const int nbp[2] = {p->nb4, p->j_dir==1 ? p->nb2 : -1};
+    
+    auto rank = [](int q) {return q<0 ? MPI_PROC_NULL : q;};
+    
+    // only for neighbours with the same extent along the boundary
+    if(loads_halo_<0)
+    {
+        const int own[2][2] = {{p->origin_j,p->knoy},{p->origin_i,p->knox}};
+        int ok=1;
+        
+        for(int dir=0; dir<2; ++dir)
+        for(int side=0; side<2; ++side)
+        {
+            int nb[2] = {own[dir][0],own[dir][1]};
+            MPI_Sendrecv(own[dir],2,MPI_INT,rank(side==0 ? nbm[dir] : nbp[dir]),7710+2*dir+side,
+                         nb,2,MPI_INT,rank(side==0 ? nbp[dir] : nbm[dir]),7710+2*dir+side,pgc->mpi_comm,MPI_STATUS_IGNORE);
+            
+            if(nb[0]!=own[dir][0] || nb[1]!=own[dir][1])
+            ok=0;
+        }
+        
+        loads_halo_ = pgc->globalimin(ok);
+        
+        if(loads_halo_==0)
+        return;
+    }
+    
+    // field, values per column
+    std::vector<std::pair<double*,int>> F;
+    
+    if(load_P!=nullptr)
+    F.push_back({load_P,p->kmaxF});
+    
+    else
+    F = {{d->P,p->kmaxF},{p->ZSN,p->kmaxF},{d->U,p->kmax},{d->V,p->kmax},{d->W,p->kmax},{d->eta.V,1},{WL.V,1},{d->bed.V,1}};
+    
+    int nv=0;
+    for(auto &f : F)
+    nv += f.second;
+    
+    std::vector<double> sb,rb;
+    
+    // x with the rows beyond the walls, then y with the new halo of x: the corners come with it
+    for(int dir=0; dir<2; ++dir)
+    {
+        if(dir==1 && p->j_dir==0)
+        break;
+        
+        const int nd = dir==0 ? p->knox : p->knoy;
+        const int nt = dir==0 ? p->knoy : p->knox;
+        const int ht = (dir==0 && p->j_dir==0) ? 0 : h;
+        const int len = h*(nt+2*ht)*nv;
+        
+        sb.resize(len);
+        rb.resize(len);
+        
+        auto pack = [&](std::vector<double> &b, int i0, bool put)
+        {
+            size_t c=0;
+            
+            for(auto &f : F)
+            for(int a=i0; a<i0+h; ++a)
+            for(int t=-ht; t<nt+ht; ++t)
+            {
+                const int ia = dir==0 ? a : t;
+                const int ja = dir==0 ? t : a;
+                double *v = f.first + ((ia-p->imin)*p->jmax + (ja-p->jmin))*f.second;
+                
+                for(int q=0; q<f.second; ++q, ++c)
+                {
+                    if(put)
+                    v[q] = b[c];
+                    
+                    else
+                    b[c] = v[q];
+                }
+            }
+        };
+        
+        for(int side=0; side<2; ++side)
+        {
+            const int to = rank(side==0 ? nbm[dir] : nbp[dir]);
+            const int from = rank(side==0 ? nbp[dir] : nbm[dir]);
+            
+            pack(sb,side==0 ? 0 : nd-h,false);
+            MPI_Sendrecv(sb.data(),len,MPI_DOUBLE,to,7720+2*dir+side,rb.data(),len,MPI_DOUBLE,from,7720+2*dir+side,pgc->mpi_comm,MPI_STATUS_IGNORE);
+            
+            if(from!=MPI_PROC_NULL)
+            pack(rb,side==0 ? nd : -h,true);
+        }
     }
 }
 

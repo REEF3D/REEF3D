@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"driver.h"
+#include"cfd_rowloop.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -35,20 +36,8 @@ void driver::stop(lexer *p, fdm *a, ghostcell *pgc)
     {
     int check=0;
     
-    ULOOP
-    if(a->u(i,j,k)!=a->u(i,j,k))
-    check=1;
-    
-    VLOOP
-    if(a->v(i,j,k)!=a->v(i,j,k))
-    check=1;
-    
-    WLOOP
-    if(a->w(i,j,k)!=a->w(i,j,k))
-    check=1;
-    
-    LOOP
-    if(a->press(i,j,k)!=a->press(i,j,k))
+    if(cfd_rows(p,0).has_nan(a->u.V) || cfd_rows(p,1).has_nan(a->v.V) || cfd_rows(p,2).has_nan(a->w.V)
+       || cfd_rows(p,3).has_nan(a->press.V))
     check=1;
     
     if(check==1)

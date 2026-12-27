@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_lock_ship_x15_11",
+ "np": 2,
+ "description": "nhflow_3d_lock_ship_x15_11 on two ranks with the 12 triangles of the box as they are (X 185 0, 45 m long, across the boundary of the ranks and 0.4 m from the walls): the loads do not depend on the partition (triangles split for the loads, sixdof_obj_nhflow::force_calc_stl; the halo of the sampled fields with the corners beyond the walls, loads_halo).",
+ "ctrl_set": {
+  "X 185": "0"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "lock",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_obj_nhflow::loads_halo",
+  "sixdof_obj_nhflow::force_calc_stl"
+ ]
+}

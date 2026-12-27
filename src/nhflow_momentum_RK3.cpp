@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"seastate_nhflow.h"
 #include"ghostcell.h"
 #include"nhflow_bcmom.h"
+#include"nhflow_bodyflux.h"
 #include"nhflow_reconstruct.h"
 #include"nhflow_convection.h"
 #include"nhflow_signal_speed.h"
@@ -41,6 +42,7 @@ Author: Hans Bihs
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_fsf_hull.h"
+#include"nhflow_lock.h"
 #include"wind_f.h"
 #include"wind_v.h"
 #include"met_forcing.h"
@@ -295,6 +297,8 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pmet->source_nhflow(p,pgc,d->F,0,WL,UHi,VHi);
     if(d->wave!=nullptr)
     d->wave->u_source(p,d);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,0,d->F);
     roughness_u(p,d,d->U,d->F,WL);
     irhs(p,d,pgc);
     pconvec->start(p,d,1,WL,UHo);
@@ -344,6 +348,8 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pmet->source_nhflow(p,pgc,d->G,1,WL,UHi,VHi);
     if(d->wave!=nullptr)
     d->wave->v_source(p,d);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,1,d->G);
     roughness_v(p,d,d->V,d->G,WL);
     jrhs(p,d,pgc);
     pconvec->start(p,d,2,WL,VHo);
@@ -386,6 +392,8 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pflow->ksource_nhflow(p,d,pgc,pvrans,WL); 
     ppress->wpgrad(p,d,WL);
     p6dof->ksource(p,d,pgc,WL);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,2,d->H);
     roughness_w(p,d,d->W,d->H,WL);   // side-wall friction on w (A519 2)
     krhs(p,d,pgc);
     pconvec->start(p,d,3,WL,WHo);
@@ -466,6 +474,9 @@ void nhflow_momentum_RK3::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     sigma_update(p,d,pgc,WL);
     
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
+    
+    if(p->X15==11 && p->X10>0)
+    nhflow_bodyflux::rc_gravity(p,d,pgc,alpha*p->dt);
 }
 
 // stage s: velocities, reforcing (after the pressure projection)

@@ -1,0 +1,16 @@
+{
+ "description": "NHFLOW, water at rest over a steep rigid block (S 134 1) in a flat sand bed, sand slide S 90 2: the block does not slide, the bed stays as it is. Before, 34 mm of the block were moved into the sand.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "sediment",
+  "sandslide"
+ ],
+ "covers": [
+  "sandslide_f2: SLIDE_DONOR"
+ ]
+}

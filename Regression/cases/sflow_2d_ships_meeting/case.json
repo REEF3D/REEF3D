@@ -1,0 +1,25 @@
+{
+ "description": "Two barges meet in a canal (X 20 2: floating.stl, floating-1.stl, each with its own motion file, X 240 11, X 111): the pressure of both hulls on one water surface, loads, squat and motion per ship (REEF3D_SFLOW_6DOF, files _0 and _1). mpi4: the same to the last bit on four ranks.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 200,
+ "files": [
+  "floating.stl",
+  "floating-1.stl",
+  "6DOF_motion.dat",
+  "6DOF_motion-1.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships"
+ ],
+ "covers": [
+  "sixdof_sflow::hull_sum, hull_boxes",
+  "sixdof_obj_2D::own_cell"
+ ],
+ "architect": "Hans Bihs"
+}

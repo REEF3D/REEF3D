@@ -213,7 +213,7 @@ bem_result bem_solve(const bem_element &e, double Vx, double Vy, double rho, con
     }
     if(skew != 0.0 && res.region >= 1 && res.region <= 3)
     {
-        res.a *= 1.0 + skew;
+        res.a *= 1.0 + (o.skew_loss ? res.F : 1.0)*skew;
         phi = std::atan2(Vx*(1.0 - res.a), Vy*(1.0 + res.ap));
     }
     // the inductions fade out towards Vx = 0 and Vy = 0, where the element switches to no induction

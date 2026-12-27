@@ -1,0 +1,14 @@
+{
+ "base": "nhflow_3d_lock_filling",
+ "np": 2,
+ "description": "nhflow_3d_lock_filling on two ranks: the network solved on all ranks, ports and gauges on both.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "lock",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_lock on several ranks"
+ ]
+}

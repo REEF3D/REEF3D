@@ -27,6 +27,10 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/structure/coral_superelement.h"
 #include"coral/mooring/coral_mooring.h"
+#include"coral/aqua/coral_net.h"
+#include"coral/aero/coral_lifting.h"
+#include<algorithm>
+#include<array>
 #include<fstream>
 #include<iomanip>
 #include<vector>
@@ -39,6 +43,9 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     std::vector<Vec3> pts;
     std::vector<std::vector<int>> lines;
     std::vector<int> kind;
+    std::vector<double> tension;            // per line and triangle
+    std::vector<std::array<int,3>> tri;
+    std::vector<double> fabric;
     for(const auto &b : m.bodies)
         pts.push_back(b.x);
     const int nverts = (int)pts.size();
@@ -80,7 +87,27 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
                 kind.push_back(2);
             }
         }
+        else if(const auto *ns = dynamic_cast<const net_system*>(l.get()))
+        {
+            const int i0 = (int)pts.size();
+            for(int i=0; i<ns->nnodes(); ++i) pts.push_back(ns->position(m, i));
+            tension.resize(lines.size(), 0.0);
+            for(int b=0; b<ns->nbars(); ++b)
+            {
+                const auto &q = ns->bars()[b];
+                lines.push_back({i0 + q.a, i0 + q.b});
+                kind.push_back(ns->part_kind(q.part) == net_system::kind::net ? 5 : 6);
+                tension.push_back(ns->twine_tension(m, b));
+            }
+            for(size_t k=0; k<ns->cloths().size(); ++k)
+            {
+                const auto &q = ns->cloths()[k];
+                tri.push_back({i0 + q.n[0], i0 + q.n[1], i0 + q.n[2]});
+                fabric.push_back(ns->fabric_force(m, (int)k));
+            }
+        }
     }
+    tension.resize(lines.size(), 0.0);
     // shells: their cells as polygons (kind 4) with the displacement of the nodes, the largest von Mises stress and the
     // normal forces and moments of the cells, and the pressure of the water under them (fluid_sheet)
     std::vector<std::vector<int>> polys;
@@ -114,6 +141,30 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             if(sf->pressure().size()==(index)polys.size())
                 for(size_t c=0; c<polys.size(); ++c)
                     pr[c] = sf->pressure()(c);
+    // fabric (closed cages, skirts): triangles after the cells of the shells
+    const size_t nshell = polys.size();
+    for(const auto &q : tri) polys.push_back({q[0], q[1], q[2]});
+    // soft sails with their shape, and the pressure over them
+    const size_t nfab = polys.size();
+    std::vector<double> sail;
+    for(const auto &l : m.load_list)
+        if(const auto *ls = dynamic_cast<const lifting_system*>(l.get()))
+        {
+            std::vector<sail_sheet> s;
+            ls->pressures(m, ls->time(), s);
+            for(const sail_sheet &q : s)
+            {
+                const int i0 = (int)pts.size(), M = q.nc + 1;
+                pts.insert(pts.end(), q.node.begin(), q.node.end());
+                for(int k=0; k<q.ns; ++k)
+                    for(int j=0; j<q.nc; ++j)
+                    {
+                        const int a = i0 + k*M + j;
+                        polys.push_back({a, a + 1, a + M + 1, a + M});
+                    }
+                sail.insert(sail.end(), q.dp.begin(), q.dp.end());
+            }
+        }
     std::ofstream out(file);
     if(!out)
         return false;
@@ -130,8 +181,9 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
         out<<p(0)<<" "<<p(1)<<" "<<p(2)<<"\n";
     }
     out<<"</DataArray>\n</Points>\n";
-    if(!polys.empty())
+    if(nshell > 0)
     {
+        disp.resize(pts.size(), Vec3::Zero());
         out<<"<PointData Vectors=\"displacement\">\n<DataArray type=\"Float64\" Name=\"displacement\" NumberOfComponents=\"3\" format=\"ascii\">\n";
         for(const Vec3 &p : disp) out<<p(0)<<" "<<p(1)<<" "<<p(2)<<"\n";
         out<<"</DataArray>\n</PointData>\n";
@@ -139,9 +191,9 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     out<<"<CellData Scalars=\"kind\">\n<DataArray type=\"Int32\" Name=\"kind\" format=\"ascii\">\n";
     for(int i=0; i<nverts; ++i) out<<"0\n";
     for(int k : kind) out<<k<<"\n";
-    for(size_t i=0; i<polys.size(); ++i) out<<"4\n";
+    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : "8\n"));
     out<<"</DataArray>\n";
-    if(!polys.empty())
+    if(nshell > 0)
     {
         const size_t n0 = nverts + lines.size();
         auto scalar = [&](const char *name, const std::vector<double> &v)
@@ -149,6 +201,7 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             out<<"<DataArray type=\"Float64\" Name=\""<<name<<"\" format=\"ascii\">\n";
             for(size_t i=0; i<n0; ++i) out<<"0\n";
             for(double a : v) out<<a<<"\n";
+            for(size_t i=nshell; i<polys.size(); ++i) out<<"0\n";
             out<<"</DataArray>\n";
         };
         auto vector = [&](const char *name, Vec3 shell_resultants::*q)
@@ -156,12 +209,31 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             out<<"<DataArray type=\"Float64\" Name=\""<<name<<"\" NumberOfComponents=\"3\" format=\"ascii\">\n";
             for(size_t i=0; i<n0; ++i) out<<"0 0 0\n";
             for(const auto &r : res) out<<(r.*q)(0)<<" "<<(r.*q)(1)<<" "<<(r.*q)(2)<<"\n";
+            for(size_t i=nshell; i<polys.size(); ++i) out<<"0 0 0\n";
             out<<"</DataArray>\n";
         };
         scalar("von_Mises", vm);
         scalar("pressure", pr);
         vector("membrane_force_xx_yy_xy", &shell_resultants::N);
         vector("moment_xx_yy_xy", &shell_resultants::M);
+    }
+    // only with nets, ropes or fabric: the files of other structures stay as they are
+    if(!tri.empty() || std::find_if(kind.begin(), kind.end(), [](int k) {return k > 3;}) != kind.end())
+    {
+        out<<"<DataArray type=\"Float64\" Name=\"tension\" format=\"ascii\">\n";
+        for(int i=0; i<nverts; ++i) out<<"0\n";
+        for(double t : tension) out<<t<<"\n";
+        for(size_t i=0; i<nshell; ++i) out<<"0\n";
+        for(double t : fabric) out<<t<<"\n";
+        for(size_t i=nfab; i<polys.size(); ++i) out<<"0\n";
+        out<<"</DataArray>\n";
+    }
+    if(!sail.empty())
+    {
+        out<<"<DataArray type=\"Float64\" Name=\"sail_pressure\" format=\"ascii\">\n";
+        for(size_t i=0; i<nverts + lines.size() + nfab; ++i) out<<"0\n";
+        for(double p : sail) out<<p<<"\n";
+        out<<"</DataArray>\n";
     }
     out<<"</CellData>\n";
     out<<"<Verts>\n<DataArray type=\"Int32\" Name=\"connectivity\" format=\"ascii\">\n";

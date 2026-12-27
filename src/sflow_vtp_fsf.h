@@ -35,6 +35,7 @@ class ghostcell;
 class ioflow;
 class sediment;
 class sflow_print_wsf;
+class gage_discharge_section;
 class sflow_print_wsf_theory;
 class sflow_print_wsfline;
 class sflow_print_wsfline_y;
@@ -77,6 +78,7 @@ private:
     long conn_key[6] = {0,0,0,0,0,0};
 
     sflow_print_wsf *pwsf;
+    gage_discharge_section *pdischarge = nullptr;    // P 167
     sflow_print_wsf_theory *pwsf_theory;
     sflow_print_wsfline *pwsfline;
     sflow_print_wsfline_y *pwsfline_y;

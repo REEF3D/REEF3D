@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Layering of REEF3D::CORAL (src/coral/): checks the include rules of src/coral/README.md, no build needed.
 #   * a folder includes only from itself and the folders it may use (table ALLOWED below = README "Layers")
-#   * quoted includes outside src/coral/reef3d/ start with "coral/" (no REEF3D headers there)
+#   * quoted includes outside src/coral/reef3d/ start with "coral/" (no REEF3D headers there; rock/: dem_core.h)
 #   * <mpi.h> only in src/coral/reef3d/
 #   * file names are unique across the folders
 #   python3 coral_layering_check.py     exit 1 with the violations
@@ -12,10 +12,11 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.normpath(os.path.join(here, '..', '..', 'src', 'coral'))
 
 PHYSICS = ['core', 'structure', 'linear', 'wind', 'aero', 'control', 'hydro', 'panel',
-           'mooring', 'pto', 'soil', 'ice']
+           'mooring', 'pto', 'soil', 'ice', 'aqua', 'heli', 'sail', 'solid', 'rock']
 ALLOWED = {
     'core':      ['core'],
     'structure': ['core'],
+    'solid':     ['core'],
     'wind':      ['core'],
     'control':   ['core'],
     'hydro':     ['core'],
@@ -24,10 +25,14 @@ ALLOWED = {
     'pto':       ['core', 'structure'],
     'soil':      ['core', 'structure'],
     'ice':       ['core', 'structure'],
+    'rock':      ['core', 'hydro', 'mooring'],
+    'aqua':      ['core', 'structure', 'hydro', 'mooring', 'wind'],
     'aero':      ['core', 'structure', 'wind'],
+    'heli':      ['core', 'structure', 'wind'],
+    'sail':      ['core', 'structure', 'wind', 'aero', 'hydro', 'mooring', 'aqua'],
     'panel':     ['core', 'hydro'],
     'io':        PHYSICS + ['io'],
-    'loadcase':  PHYSICS + ['io', 'loadcase'],
+    'loadcase':  PHYSICS + ['io', 'post', 'loadcase'],
     'post':      PHYSICS + ['io', 'post'],
     'app':       PHYSICS + ['io', 'loadcase', 'post', 'app'],
     'reef3d':    PHYSICS + ['io', 'loadcase', 'post', 'reef3d'],
@@ -76,6 +81,8 @@ for d in sorted(os.listdir(root)):
                         errors.append('%s: "%s" is not a CORAL folder' % (rel, target))
                     elif parts[1] != d and parts[1] not in ALLOWED[d]:
                         errors.append('%s: %s/ may not include from %s/ ("%s")' % (rel, d, parts[1], target))
+                elif d == 'rock' and target == 'dem_core.h':
+                    pass        # the core of REEF3D::DEM: no flow solver, no MPI
                 elif d != 'reef3d':
                     errors.append('%s: "%s" (REEF3D headers only in reef3d/; CORAL includes start with "coral/")' % (rel, target))
 

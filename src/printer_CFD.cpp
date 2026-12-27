@@ -280,7 +280,7 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
     if(((p->count%p->P181==0 && p->P182<0.0 && p->P180==1 )|| (p->count==0 &&  p->P182<0.0 && p->P180==1)) && p->P181>0)
     print_fsf(p,a,pgc);
 
-    if((p->simtime>p->fsfprinttime && p->P182>0.0 && p->P180==1) || (p->count==0 &&  p->P182>0.0))
+    if(p->P180==1 && p->P182>0.0 && (p->simtime>p->fsfprinttime || p->count==0))
     {
         print_fsf(p,a,pgc);
         p->fsfprinttime+=p->P182;

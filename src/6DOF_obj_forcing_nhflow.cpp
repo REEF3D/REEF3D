@@ -643,6 +643,23 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
     pgc->start4V(p,d->FBUX,1);
     pgc->start4V(p,d->FBUY,1);
     pgc->start4V(p,d->FBWZ,1);
+    
+    // the faces of the walls at the lower end of x and y (of the cell in front of the first one) are open for the links as
+    // those at the upper end, and at rest; the exchange of the ghost cells copies the first inner face
+    LOOP
+    {
+        if(p->flag4[Im1JK]<0)
+        {
+        d->MBX[Im1JK] = 1.0;
+        d->FBUX[Im1JK] = 0.0;
+        }
+        
+        if(p->j_dir==1 && p->flag4[IJm1K]<0)
+        {
+        d->MBY[IJm1K] = 1.0;
+        d->FBUY[IJm1K] = 0.0;
+        }
+    }
 }
 
 // X 15 11: add the tangential velocity of the water relative to the body to the target (uf,vf,wf) of the cut cell

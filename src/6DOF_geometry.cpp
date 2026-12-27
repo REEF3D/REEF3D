@@ -120,6 +120,8 @@ void sixdof_geometry::primitives(lexer *p, ghostcell *pgc)
     int qn;
     
 	for(qn=0;qn<p->X110;++qn)
+    // ship waves with several ships (X 10 3, X 20): one box each
+    if(p->A10!=2 || p->X10!=3 || p->X20<=1 || qn==id)
     {
         box(p,qn);
         ++entity_count;

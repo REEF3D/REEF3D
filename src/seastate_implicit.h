@@ -317,6 +317,9 @@ public:
     void ring_width(int w) {rwid = std::max(w,1);}
     void skip(sliceint *s) {skp = s;}
     void faces(const seastate_faces *f) {fcs = f;}
+    // Phase 48: cells with hold(i,j) == 1 are not solved and keep their spectrum; for their neighbours they are cells as
+    // the others (no covered cells of a finer grid, as skip)
+    void hold(sliceint *s) {hld = s;}
 
     // Phase 7: spectral sparsity (A 795, threshold relative to the energy of the cell, 0 off; stationary)
     // and second-order geographic fluxes (A 796 2)
@@ -390,6 +393,9 @@ public:
     // Phase 12: the settings of another solver of the same grid (a copy that works a thread: everything the cell
     // kernel reads besides its own work arrays)
     void copy_config(const seastate_implicit &o);
+    // Phase 48: the settings of the solver o for a second solution on the same grid with its own source terms s: its own
+    // state of the settled cells, the ranges of the sparsity, the kept source terms and the wind input; no device
+    void second_config(const seastate_implicit &o, seastate_source *s);
     int thread_minimum() const {return thread_min;}
 
     // Phase 12: f(t), t = 0 .. nt-1, t = 0 on the calling thread, the others on the persistent worker threads of the
@@ -543,6 +549,7 @@ private:
     int ri0 = 0, ri1 = -1, rj0 = 0, rj1 = -1;
     int rwid = 1;
     sliceint *skp = nullptr;
+    sliceint *hld = nullptr;
     const seastate_faces *fcs = nullptr;
     vector<double> P, D;                // source terms of the cell (src != nullptr)
     vector<double> Ar;                  // sig/sinh(2kd) of the cell per frequency

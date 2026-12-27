@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_channel_kepsilon",
+ "np": 1,
+ "steps": 200,
+ "ctrl_add": [
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2"
+ ],
+ "description": "cfd_2d_channel_kepsilon with the single phase (F 41 1): the air takes no part in the turbulence model, k, epsilon and the eddy viscosity extended from the water into it. Before, the jump of the extended velocities to the air at rest made turbulence, k 30 times that of two phases (validation CFD AMR speed/35).",
+ "tags": [
+  "quick",
+  "2d",
+  "singlephase",
+  "turbulence",
+  "inflow"
+ ],
+ "covers": [
+  "turb_single_rows, turb_single_extend with k-epsilon"
+ ],
+ "architect": "Hans Bihs"
+}

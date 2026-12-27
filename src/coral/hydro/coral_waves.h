@@ -27,6 +27,10 @@ Architect: Hans Bihs
 //   eta = a cos(theta),  theta = omega t - k (x cos(beta) + y sin(beta)) + phase
 // (the excitation of the hydrodynamic database refers to the wave elevation at the origin).
 // Above the still water level the kinematics of z = 0 are used.
+// With set_return_flow, two or more components, finite depth: under the groups of high waves the water flows back against them, a
+// slow part of the velocity that takes load off a net in a current where the waves put the most on it. It has no mean and
+// there is none in regular waves. The input file switches it on for models with nets; other models keep the linear waves, as
+// the codes they are compared with have them.
 
 #ifndef CORAL_WAVES_H_
 #define CORAL_WAVES_H_
@@ -64,6 +68,18 @@ namespace coral
         virtual double elevation_at(const void*, int, const Vec3 &p, double t) const {return elevation(p(0), p(1), t);}
         virtual void kinematics_at(const void*, int, const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &p_rho) const
         {kinematics(p, t, u, du, p_rho);}
+        // both at the points first .. first + n - 1 of owner; eta: elevation (a batch: wave_field evaluates it several times
+        // faster than point by point)
+        virtual void sample(const void *owner, int first, const Vec3 *p, int n, double t, Vec3 *u, Vec3 *du, double *p_rho,
+                            double *eta) const
+        {
+            for(int i=0; i<n; ++i)
+            {
+                p_rho[i] = 0.0;
+                eta[i] = elevation_at(owner, first + i, p[i], t);
+                kinematics_at(owner, first + i, p[i], t, u[i], du[i], p_rho[i]);
+            }
+        }
         // z of the bed under point index of owner (a resolved fluid's bed); NaN: not known
         virtual double bed_at(const void*, int, const Vec3&) const {return std::numeric_limits<double>::quiet_NaN();}
         // the resolved fluid flags breaking at point index of owner (REEF3D::FNPF's breaking model); false: not known
@@ -94,10 +110,14 @@ namespace coral
         // smooth start: 0.5 (1 - cos(pi t / t_ramp)) for t < t_ramp
         void set_ramp(double t_ramp) {t_ramp_ = t_ramp;}
         double ramp(double t) const;
+        // the return flow under wave groups (off at first)
+        void set_return_flow(bool on);
 
         double elevation(double x, double y, double t) const override;
         // velocity u, acceleration du (local, linear), dynamic pressure / rho at the point p
         void kinematics(const Vec3 &p, double t, Vec3 &u, Vec3 &du, double &p_rho) const override;
+        void sample(const void *owner, int first, const Vec3 *p, int n, double t, Vec3 *u, Vec3 *du, double *p_rho,
+                    double *eta) const override;
         // linear: the gradients of the components (at z = 0 above the still water level, like the kinematics)
         bool has_gradients() const override {return true;}
         void gradients(const Vec3 &p, double t, Mat3 &G, Vec3 &slope) const override;
@@ -118,11 +138,20 @@ namespace coral
         static double own_frequency(double we, double Uc, double depth, double g);
         // the group velocity dw/dk
         static double group_velocity(double k, double depth, double g);
+        // the flow below a group of waves of frequency w and amplitude a is -q a^2 (against the waves): q [1/(m s)]
+        static double return_coefficient(double w, double k, double depth, double g);
 
     private:
+        Vec3 return_flow(double pc, double ps, double xc, double xs, double yc, double ys) const;
+
         double depth_, g_;
         double t_ramp_ = 0.0;
         std::vector<wave_component> comp_;
+        // the components for sample(): wave number vector, a w, a w^2, g a, frequency, phase, wave number, e^(-2 k depth) (0: deep),
+        // direction, a sqrt(q) of the return flow
+        struct {std::vector<double> kx, ky, aw, aww, ga, a, w, ph, k, q, cb, sb, b;} s_;
+        double bx_ = 0.0, by_ = 0.0;   // mean of the return flow, that is left out
+        bool return_ = false, groups_ = false;   // the return flow is asked for; and there is one
     };
 }
 

@@ -1,7 +1,7 @@
 # REEF3D::CORAL
 
 **C**oupled **O**ffshore **R**otor **A**nalysis and **L**oads: the structural solver of REEF3D for
-offshore wind (fixed and floating) and wave energy, built natively in REEF3D.
+offshore wind (fixed and floating), wave energy and aquaculture, built natively in REEF3D.
 
 CORAL holds everything that moves, deforms or carries a load: rigid and flexible bodies, joints,
 mooring lines, power take-offs, controllers, foundations, and the aerodynamic and engineering
@@ -21,15 +21,20 @@ Architect: Hans Bihs
 | `aero/` | airfoil polars, blade element momentum with corrections, dynamic inflow, dynamic stall, tower and nacelle influence; later vortex wake |
 | `control/` | wind turbine controller (torque, pitch, peak shaving, floating feedback, individual pitch), pitch and yaw actuators, brakes, faults, tuned mass dampers, wave energy controllers |
 | `hydro/` | engineering hydrodynamics: hydrostatics, Cummins equation and radiation state-space models, wave excitation, drift forces, Morison, MacCamy–Fuchs, slamming, nonlinear Froude–Krylov loads, long waves and passing ships on a moored hull, the hydrodynamic database |
-| `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers) |
+| `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers); linear waves at floating breakwaters (2D sections) and in the plan of a harbour |
 | `mooring/` | quasi-static and dynamic lines, seabed contact and friction, buoys, clump weights, anchors, winches |
+| `rock/` | movable rocks under and on the lines (scour protection, rock berm on a cable) with the discrete elements of REEF3D::DEM |
 | `pto/` | power take-offs in joints or between two points: linear, Coulomb, end stops, losses, hydraulic (cylinder, valves, accumulators, motor), electrical generator (gear, efficiency map, permanent-magnet machine), wave energy controllers (latching, declutching, tuned, gain schedule, user library, MPC), prescribed joint motion and force |
 | `soil/` | foundations: p-y, t-z and Q-z springs, apparent fixity, 6x6 foundation matrices |
 | `ice/` | ice loads on structures |
+| `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
+| `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
+| `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
+| `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
-| `loadcase/` | load case definitions and batch runs (IEC 61400-1/-3 design load cases, wave energy power matrices) |
-| `post/` | statistics, rainflow counting, damage-equivalent loads, extremes, power matrices |
-| `reef3d/` | the link to REEF3D: driver hook, fluid interfaces (CFD, NHFLOW, FNPF), loads from the resolved fluid, body motion back to the fluid, adapters to existing REEF3D code (6DOF, beam, mooring, PTO) |
+| `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
+| `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |
+| `reef3d/` | the link to REEF3D: driver hook, fluid interfaces (CFD, NHFLOW, FNPF), loads from the resolved fluid, body motion back to the fluid, adapters to existing REEF3D code (6DOF, mooring, PTO) |
 | `app/` | standalone CORAL executable (no fluid grid); not part of the REEF3D build: `CORAL coral.txt` runs it, `CORAL coral.txt check` only reads it (the model built, the panel solver's work left out; errors with their line, exit 1), `CORAL coral.txt replay <journal>` replays a coupled run |
 
 Each folder has a README with its scope and planned content.
@@ -41,7 +46,7 @@ Each folder has a README with its scope and planned content.
                |                     |
    io/   loadcase/   post/  <--------+
                |
-  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ pto/ soil/ ice/
+  structure/ linear/ wind/ aero/ control/ hydro/ panel/ mooring/ rock/ pto/ soil/ ice/ aqua/ heli/ solid/ sail/
                |
              core/
 ```
@@ -51,13 +56,18 @@ A folder includes only from itself and the folders below it:
 | folder | may include from |
 |---|---|
 | `core` | `core` |
-| `structure`, `wind`, `control`, `hydro` | `core` |
+| `structure`, `solid`, `wind`, `control`, `hydro` | `core` |
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
+| `rock` | `core`, `hydro`, `mooring`, and `dem_core.h` of REEF3D::DEM (no flow solver in it) |
+| `aqua` | `core`, `structure`, `hydro`, `mooring`, `wind` |
+| `heli` | `core`, `structure`, `wind` |
+| `sail` | `core`, `structure`, `wind`, `aero`, `hydro`, `mooring`, `aqua` |
 | `aero` | `core`, `structure`, `wind` |
 | `panel` | `core`, `hydro` |
 | `io` | all physics folders |
-| `loadcase`, `post` | all physics folders, `io` |
+| `post` | all physics folders, `io` |
+| `loadcase` | all physics folders, `io`, `post` |
 | `app` | everything except `reef3d` |
 | `reef3d` | everything, and REEF3D's own headers |
 
@@ -78,9 +88,8 @@ its own. `Regression/unit/coral_layering_check.py` checks these rules.
 
 ## Reuse of existing REEF3D code
 
-CORAL does not copy existing code. The geometrically exact beam (`beam.h`), the dynamic mooring
-lines (`mooring_*`) and the 6DOF force integration on the body surface (`6DOF_obj_*`) are used
-through adapters in `reef3d/` until they are moved into CORAL. The 6DOF bodies of FNPF and NHFLOW can be
+CORAL does not copy existing code. The 6DOF force integration on the body surface (`6DOF_obj_*`) is used
+through adapters in `reef3d/`. The 6DOF bodies of FNPF and NHFLOW can be
 driven by CORAL (`fluid_body`): REEF3D keeps the geometry and the loads, CORAL the equations of motion
 (for NHFLOW, which has no instantaneous added mass, with an artificial added mass for light bodies).
 SFLOW hands the depth-averaged velocity and the surface to CORAL's points (`fluid_kinematics`, one-way), e.g. the
@@ -88,7 +97,10 @@ water along a moored ship while another one passes on the grid (`hull_flow`). On
 resolved velocity and surface at CORAL's points (`fluid_kinematics`) to CORAL, and a journal of
 this input replays a run without the fluid (`fluid_coupling record`, `CORAL coral.txt replay`). Moved so far: the PTO joint,
 elements and controllers of the 6DOF bodies (formerly `6DOF_pto_*`, now `pto/coral_pto_*`; the
-6DOF side of X 500 - X 508 is `reef3d/coral_sixdof_pto.cpp`). Without CORAL switched on, REEF3D
+6DOF side of X 500 - X 508 is `reef3d/coral_sixdof_pto.cpp`), and the mooring lines (X 310) and nets (X 320) of the 6DOF
+bodies, rewritten in `aqua/` and `mooring/` (adapters `reef3d/coral_sixdof_mooring`, `reef3d/coral_sixdof_net`). The flexible strips of CFD (`Z 10`) are rewritten on
+CORAL's beams (`structure/coral_strip`, `reef3d/coral_strips`), the rod trees (`Z 20`: `structure/coral_rodtree`,
+`reef3d/coral_rodtree_*`) and the FEM solids (`Z 30`: `solid/`, `reef3d/coral_fem_*`) moved with their own solvers. Without CORAL switched on, REEF3D
 runs as before.
 
 ## Roadmap

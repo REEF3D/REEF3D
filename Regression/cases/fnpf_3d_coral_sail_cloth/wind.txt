@@ -1,0 +1,3 @@
+! t U dir w hs shear lvs gust
+0 7 -132 0 0 0 0 0
+1000 7 -132 0 0 0 0 0

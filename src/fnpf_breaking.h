@@ -57,6 +57,7 @@ public:
     // A 350 5: Fi_t -= pa, pa = bt_pa eta_t on the front faces of the deep-water breakers
     void absorb(lexer*,fdm_fnpf*,slice&,slice&) override;
     const double* absorb_pa() override {return bt_pa.V;}
+    void coast_floor(lexer*,fdm_fnpf*,ghostcell*,slice&) override;
 
     void filter(lexer*, fdm_fnpf*,ghostcell*, slice&, int, int);
     

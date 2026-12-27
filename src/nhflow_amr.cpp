@@ -368,7 +368,7 @@ int nhflow_amr::keys_ok(lexer *p)
     // forcing of the water level at the solids (A 516 2/4: the slice lists of level 0)
     if(solids && (p->G7==1 || p->A516==2 || p->A516==4)) ok=0;
     if(p->A580==1) ok=0;
-    if(p->E10>0 || p->L10>0 || p->Z20>0 || p->Z30>0) ok=0;
+    if(p->E10>0 || p->L10>0 || p->Z20>0 || p->Z30>0 || p->Z50>0) ok=0;
     if(p->j_dir!=1 && (p->geo_mb>0 || p->geo_curv==1)) ok=0;     // 2D grid (one cell in y): Cartesian
 
     // X 15 8 / X 15 10 (hb): one body, the full projection (A 520 1), Cartesian grids (no multi-block or curvilinear
@@ -677,6 +677,10 @@ void nhflow_amr::build_lexer3D(nhflow_amr_patch &c)
     pp->Darray(pp->ZSP,n3);
     pp->Darray(pp->bed,nsl);
     pp->Darray(pp->WL,nsl);
+    // sediment (S 134 1, sediment_f::active_solid_nhflow): no solids on the patches and blocks, the bed is the erodible bed
+    pp->Darray(pp->solidbed,nsl);
+    for(int q=0; q<nsl; ++q)
+    pp->solidbed[q] = -1.0e10;
     // sediment (S 10): the erodible-bed flag of the columns (sediment_f::active_nhflow sets it)
     pp->Iarray(pp->DFBED,nsl);
     for(int q=0; q<nsl; ++q)
@@ -846,6 +850,7 @@ void nhflow_amr::free_lexer3D(nhflow_amr_patch &c)
     pp->del_Darray(pp->ZSN,pp->imax*pp->jmax*(pp->kmax+1));
     pp->del_Darray(pp->ZSP,n3);
     pp->del_Darray(pp->bed,nsl);
+    pp->del_Darray(pp->solidbed,nsl);
     pp->del_Darray(pp->WL,nsl);
     pp->del_Iarray(pp->DFBED,nsl);
     pp->del_Iarray(pp->gcb4,MAX(pp->gcb4_count,1),6);
@@ -2284,7 +2289,8 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         for(auto q : oldP)
         if(std::find(P.begin(),P.end(),q)==P.end())
         changed = true;
-        if(changed)
+        // the same number on all ranks (as fnpf_amr): the rows of a rank also change with the patches of the others
+        if(pgc->globalimax(changed ? 1 : 0)>0)
         ++layout_id;
     }
 

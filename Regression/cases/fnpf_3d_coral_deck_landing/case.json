@@ -1,0 +1,26 @@
+{
+ "description": "A helicopter of ten tonnes lands on a frigate in an irregular sea (30 deg off the bow, wind 8 m/s): the ship is a two-way body of FNPF, rotor in ground effect, its jet on the deck, three wheels on oleo struts and the pilot in REEF3D::CORAL (src/coral/heli). It starts 0.7 m above the deck, touches down after about 1.5 s and lowers the collective; coarse grid (6 m), 1 rank. REEF3D_FNPF_6DOF and REEF3D_CORAL compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 25,
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt",
+  "floating.stl"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral",
+  "heli",
+  "wind"
+ ],
+ "covers": [
+  "coral/heli (heli_rotor, oleo, deck_pilot) on a two-way fluid body of FNPF"
+ ],
+ "architect": "Hans Bihs"
+}

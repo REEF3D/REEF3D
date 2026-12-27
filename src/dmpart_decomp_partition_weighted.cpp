@@ -574,17 +574,7 @@ void decomp::partition_weighted(lexer* p, dive* a)
     for(bb=0;bb<=a->my;++bb)
     ddout<<"ynode: "<<a->ynode[bb]<<"  yorig: "<<a->yorig[bb]<<endl;
 
-    MALOOP
-    {
-        a->subgrid(i,j,k)=-1;
-        a->subslice(i,j)=-1;
-    }
-
-    NLOOP
-    SUBLOOP
-    {
-        a->subgrid(i,j,k)=PARANUM;
-        a->subslice(i,j)=PARANUM;
-    }
+    // the subdomain of every cell from the cuts (-1 outside the grid, PARANUM inside)
+    a->subgrid.set(a->xnode,a->ynode,a->znode,a->mx,a->my,a->mz);
 }
 }

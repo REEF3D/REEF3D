@@ -19,7 +19,7 @@ PCH          ?= 1
 LTO          ?= 1
 
 # ── configuration from the goal ───────────────────────────────────────────────
-CONFIG       := $(firstword $(filter release all dev debug coral,$(MAKECMDGOALS)))
+CONFIG       := $(firstword $(filter release all dev debug coral,$(MAKECMDGOALS:coral_fmu=coral)))
 ifeq ($(CONFIG),)
 CONFIG       := release
 endif
@@ -170,7 +170,7 @@ endif
 $(VERSION_OBJS): $(VERSION_STAMP)
 $(VERSION_OBJS): CXXFLAGS += -DVERSION=\"$(GIT_VERSION)\" -DBRANCH=\"$(GIT_BRANCH)\"
 
-.PHONY: all clean debug dev info release coral
+.PHONY: all clean debug dev info release coral coral_fmu
 
 .DEFAULT_GOAL := release
 
@@ -183,7 +183,8 @@ release all dev debug: $(OBJ_DIR)/$(TARGET)
 # These files have their own language flags and therefore do not use the precompiled header.
 WAVE_SIMD_OBJS := $(OBJ_DIR)/src/wave_lib_irregular_1st.o $(OBJ_DIR)/src/wave_lib_irregular_2nd_a.o $(OBJ_DIR)/src/wave_lib_irregular_2nd_b.o
 $(WAVE_SIMD_OBJS): PCH_FLAGS :=
-ifeq ($(shell uname -s),Linux)
+# x86-64 only: on ARM (aarch64) glibc has libmvec from 2.38 on
+ifeq ($(shell uname -s)-$(shell uname -m),Linux-x86_64)
 $(OBJ_DIR)/src/wave_lib_irregular_1st.o: CXXFLAGS += -fopenmp-simd -fno-math-errno -DREEF3D_SIMD_MATH
 LDFLAGS += -lmvec
 else
@@ -219,6 +220,8 @@ $(OBJ_DIR)/$(TARGET): $(OBJECTS)
 # REEF3D::CORAL standalone executable (bin/CORAL): src/coral without reef3d/, with app/; no MPI needed
 CORAL_APP     := $(APP_DIR)/CORAL
 CORAL_SRC     := $(shell find src/coral -name '*.cpp' -not -path 'src/coral/reef3d/*' 2>/dev/null | sort)
+# the rocks of CORAL (src/coral/rock): the core of REEF3D::DEM, which knows no flow solver
+CORAL_SRC     += src/dem_core.cpp src/dem_core_detect.cpp src/dem_shape.cpp
 CORAL_OBJECTS := $(CORAL_SRC:%.cpp=$(OBJ_DIR)/%.o)
 
 coral: $(CORAL_APP)
@@ -227,10 +230,24 @@ $(CORAL_OBJECTS): $(FLAGS_STAMP)
 
 $(CORAL_APP): $(CORAL_OBJECTS)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(OMPLIBS) $(DL_LIBS) -pthread
+
+# the library of the FMUs that CORAL <input> fmu <file> writes (src/coral/app/coral_fmu.cpp), beside the executable
+CORAL_FMU     := $(APP_DIR)/libcoral_fmu$(if $(filter Darwin,$(shell uname -s)),.dylib,.so)
+CORAL_FMU_OBJ := $(patsubst %.cpp,$(OBJ_DIR)/fmu/%.o,$(filter-out src/coral/app/coral_main.cpp,$(CORAL_SRC)))
+
+coral_fmu: $(CORAL_FMU)
+
+$(CORAL_FMU): $(CORAL_FMU_OBJ)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -shared -o $@ $^ $(OMPLIBS) $(DL_LIBS) -pthread
+
+$(OBJ_DIR)/fmu/%.o: %.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(INCLUDE) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
 ifeq ($(CONFIG),coral)
--include $(CORAL_OBJECTS:.o=.d)
+-include $(CORAL_OBJECTS:.o=.d) $(CORAL_FMU_OBJ:.o=.d)
 else
 -include $(DEPENDENCIES)
 endif

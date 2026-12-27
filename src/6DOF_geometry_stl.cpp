@@ -139,15 +139,16 @@ void sixdof_geometry::read_stl(lexer *p, ghostcell *pgc)
 	}
     
     // rotate STL model
-    p->X183_phi *= -(PI/180.0);
-    p->X183_theta *= -(PI/180.0);
-    p->X183_psi *= -(PI/180.0);
+    // (the control values stay as they are: the next body reads them too)
+    const double r_phi = -(PI/180.0)*p->X183_phi;
+    const double r_theta = -(PI/180.0)*p->X183_theta;
+    const double r_psi = -(PI/180.0)*p->X183_psi;
 
     for(int qr=0;qr<tricount;++qr)
     {
-        rotation_tri(p->X183_phi,p->X183_theta,p->X183_psi,tri_x[qr][0],tri_y[qr][0],tri_z[qr][0],p->X183_x,p->X183_y,p->X183_z);
-        rotation_tri(p->X183_phi,p->X183_theta,p->X183_psi,tri_x[qr][1],tri_y[qr][1],tri_z[qr][1],p->X183_x,p->X183_y,p->X183_z);
-        rotation_tri(p->X183_phi,p->X183_theta,p->X183_psi,tri_x[qr][2],tri_y[qr][2],tri_z[qr][2],p->X183_x,p->X183_y,p->X183_z);
+        rotation_tri(r_phi,r_theta,r_psi,tri_x[qr][0],tri_y[qr][0],tri_z[qr][0],p->X183_x,p->X183_y,p->X183_z);
+        rotation_tri(r_phi,r_theta,r_psi,tri_x[qr][1],tri_y[qr][1],tri_z[qr][1],p->X183_x,p->X183_y,p->X183_z);
+        rotation_tri(r_phi,r_theta,r_psi,tri_x[qr][2],tri_y[qr][2],tri_z[qr][2],p->X183_x,p->X183_y,p->X183_z);
     }
 }
 

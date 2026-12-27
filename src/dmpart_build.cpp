@@ -28,23 +28,26 @@ Author: Hans Bihs
 #include"dmpart_api.h"
 #include"gridfile_v2.h"
 #include<span>
+#include<functional>
 #include<string>
 
 namespace dmpart
 {
 namespace
 {
-    // indices 0..num-1 grouped by a key 1..nsub; each group keeps ascending order (as in print_grid)
+    // indices 0..num-1 grouped by a key 1..nsub; each group keeps ascending order (as in print_grid);
+    // I: the index type, 64-bit for the surfaces of the whole grid (more than INT_MAX on large grids)
+    template<class I>
     struct index_lists
     {
-        std::vector<int> start, idx;
+        std::vector<I> start, idx;
 
         template<class Key>
-        void build(int nsub, int num, Key key)
+        void build(int nsub, I num, Key key)
         {
             start.assign(nsub+2,0);
 
-            for(int r=0;r<num;++r)
+            for(I r=0;r<num;++r)
             {
                 const int m=key(r);
                 if(m>=1 && m<=nsub)
@@ -54,24 +57,32 @@ namespace
             for(int m=1;m<nsub+2;++m)
             start[m]+=start[m-1];
 
-            idx.resize(start[nsub+1]);
-            std::vector<int> pos(start.begin(),start.end());
+            idx.resize(size_t(start[nsub+1]));
+            std::vector<I> pos(start.begin(),start.end());
 
-            for(int r=0;r<num;++r)
+            for(I r=0;r<num;++r)
             {
                 const int m=key(r);
                 if(m>=1 && m<=nsub)
-                idx[pos[m]++]=r;
+                idx[size_t(pos[m]++)]=r;
             }
         }
 
-        std::span<const int> list(int m) const { return {idx.data()+start[m], idx.data()+start[m+1]}; }
+        std::span<const I> list(int m) const { return {idx.data()+start[m], idx.data()+start[m+1]}; }
         size_t size(int m) const { return size_t(start[m+1]-start[m]); }
     };
 }
 
-static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<char>> &rankbuf, std::string &msg, int weighted,
-                       std::vector<int> *boxes, bool boxes_only, const std::vector<double> *wcell=nullptr);
+static bool build_from(gridv2::reader &gf, int nranks, const sink &out, std::string &msg, int weighted,
+                       std::vector<int> *boxes, bool boxes_only, const std::vector<double> *wcell=nullptr,
+                       const std::function<void()> *ready=nullptr);
+
+// all grid files collected (callers that keep them: the rebalance restart, CPM on the mesh refinement)
+static sink collect(std::vector<std::vector<char>> &rankbuf, int nranks)
+{
+    rankbuf.assign(size_t(nranks>0 ? nranks : 0),std::vector<char>());
+    return [&rankbuf](int r, std::vector<char> &&b){ rankbuf[size_t(r)] = std::move(b); };
+}
 
 bool build(const char *fname, int nranks, std::vector<std::vector<char>> &rankbuf, std::string &msg, int weighted,
            std::vector<int> *boxes, bool boxes_only)
@@ -83,7 +94,19 @@ bool build(const char *fname, int nranks, std::vector<std::vector<char>> &rankbu
         msg = gf.error;
         return false;
     }
-    return build_from(gf,nranks,rankbuf,msg,weighted,boxes,boxes_only);
+    return build_from(gf,nranks,collect(rankbuf,nranks),msg,weighted,boxes,boxes_only);
+}
+
+bool build_stream(const char *fname, int nranks, const sink &out, const std::function<void()> &ready, std::string &msg, int weighted)
+{
+    gridv2::reader gf;
+
+    if(!gf.open(fname,gridv2::magic_glob))
+    {
+        msg = gf.error;
+        return false;
+    }
+    return build_from(gf,nranks,out,msg,weighted,nullptr,false,nullptr,&ready);
 }
 
 bool build_mem(std::vector<char> &&glob, int nranks, std::vector<std::vector<char>> &rankbuf, std::string &msg,
@@ -96,11 +119,12 @@ bool build_mem(std::vector<char> &&glob, int nranks, std::vector<std::vector<cha
         msg = gf.error;
         return false;
     }
-    return build_from(gf,nranks,rankbuf,msg,0,nullptr,false,wcell);
+    return build_from(gf,nranks,collect(rankbuf,nranks),msg,0,nullptr,false,wcell);
 }
 
-static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<char>> &rankbuf, std::string &msg, int weighted,
-                       std::vector<int> *boxes, bool boxes_only, const std::vector<double> *wcell)
+static bool build_from(gridv2::reader &gf, int nranks, const sink &out, std::string &msg, int weighted,
+                       std::vector<int> *boxes, bool boxes_only, const std::vector<double> *wcell,
+                       const std::function<void()> *ready)
 {
 
     gridv2::section sc;
@@ -132,7 +156,7 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
     L.M30_x = iv[ip++]; L.M30_y = iv[ip++]; L.M30_z = iv[ip++];
     L.M34 = iv[ip++]; L.M35 = iv[ip++];
     ip++;                                   // M 10 of DIVEMesh (not used: the ranks of the run)
-    const int nsurf = iv[ip++];
+    long long nsurf = iv[ip++];               // the count of record: the rows of the SURF table (header: min(count, INT_MAX))
 
     const double DXM = dv[dp++], DR = dv[dp++], DS = dv[dp++], DT = dv[dp++];
     L.xmin = dv[dp++]; L.ymin = dv[dp++]; L.zmin = dv[dp++];
@@ -240,24 +264,20 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
     const size_t n3 = size_t(L.knox+2*increment::xma)*size_t(L.knoy+2*increment::yma)*size_t(L.knoz+2*increment::zma);
     const size_t n2 = size_t(L.knox+2*increment::xma)*size_t(L.knoy+2*increment::yma);
 
-    if(!gf.find("GFLG",sc) || !sc.get_rle(A.flag.feld,n3))
+    // the cell and column flags in one byte each (section GSOL, the solid flags, is not used by the decomposition)
+    if(!gf.find("GFLG",sc) || !sc.get_rle_as(A.flag.feld,n3))
     {
-        msg = "section GFLG missing or inconsistent";
+        msg = "section GFLG missing or inconsistent (or a flag outside -128 .. 127)";
         return false;
     }
-    if(!gf.find("GSOL",sc) || !sc.get_rle(A.solid.feld,n3))
+    if(!gf.find("GSLF",sc) || !sc.get_rle_as(A.flagslice.feld,n2))
     {
-        msg = "section GSOL missing or inconsistent";
-        return false;
-    }
-    if(!gf.find("GSLF",sc) || !sc.get_rle(A.flagslice.feld,n2))
-    {
-        msg = "section GSLF missing or inconsistent";
+        msg = "section GSLF missing or inconsistent (or a flag outside -128 .. 127)";
         return false;
     }
 
     std::vector<int> surf;
-    if(!gf.find("SURF",sc) || !sc.get_table(surf,nsurf,5))
+    if(!gf.find("SURF",sc) || !sc.get_table_rows(surf,nsurf,5))
     {
         msg = "section SURF missing or inconsistent";
         return false;
@@ -319,8 +339,15 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
     const int nsub = a->mx*a->my*a->mz;
     const int marge = increment::marge;
 
-    index_lists bsurf, bpara[6], bparaco[6], bparaslice[4], bparacoslice[4];
-    bsurf.build(nsub,nsurf,[&](int r){const size_t q=5*size_t(r); return a->subgrid(surf[q],surf[q+1],surf[q+2]);});
+    // the file is no longer needed: its bytes (mapped) are given back before the grid files are built
+    gf.release();
+
+    if(ready!=nullptr && *ready)
+    (*ready)();
+
+    index_lists<long long> bsurf;
+    index_lists<int> bpara[6], bparaco[6], bparaslice[4], bparacoslice[4];
+    bsurf.build(nsub,nsurf,[&](long long r){const size_t q=5*size_t(r); return a->subgrid(surf[q],surf[q+1],surf[q+2]);});
 
     const int_table *parasf[6] = {&a->para1sf,&a->para2sf,&a->para3sf,&a->para4sf,&a->para5sf,&a->para6sf};
     const int_table *paraco[6] = {&a->para1co,&a->para2co,&a->para3co,&a->para4co,&a->para5co,&a->para6co};
@@ -346,8 +373,7 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
         bparacoslice[d].build(nsub,paracoslicecount[d],[&](int r){return co[r][2];});
     }
 
-    rankbuf.assign(nsub,std::vector<char>());
-
+    // the grid file of every rank, handed on (sent and freed) one at a time
     for(int aa=1;aa<=a->mx;++aa)
     for(int bb=1;bb<=a->my;++bb)
     for(int cc=1;cc<=a->mz;++cc)
@@ -484,7 +510,7 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
         pos = w.begin("SURF");
         {
             const auto lst = bsurf.list(count);
-            w.put_table((long long)lst.size(),5,[&](long long r, int c){return surf[5*lst[r]+c] - (c==0 ? i0 : (c==1 ? j0 : (c==2 ? k0 : 0)));});
+            w.put_table((long long)lst.size(),5,[&](long long r, int c){return surf[5*size_t(lst[r])+size_t(c)] - (c==0 ? i0 : (c==1 ? j0 : (c==2 ? k0 : 0)));});
         }
         w.end(pos);
 
@@ -557,7 +583,7 @@ static bool build_from(gridv2::reader &gf, int nranks, std::vector<std::vector<c
         }
 
         w.finish();
-        rankbuf[count-1] = std::move(w.buf);
+        out(count-1,std::move(w.buf));
     }
 
     return true;

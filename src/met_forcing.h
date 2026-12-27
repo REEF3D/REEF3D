@@ -106,6 +106,10 @@ public:
     // after every change of the sea state: the roughness of the waves per cell (Taylor and Yelland)
     void waves_update(lexer*);
 
+    // ... the roughness of the waves of the cells (nullptr without), the table of the Charnock roughness (sflow_device)
+    const slice4 *wave_roughness() const {return z0w;}
+    const std::vector<double>& charnock_table() const {return z0c;}
+
     slice4 U10, V10, Pa, Tx, Ty, Gx, Gy, Fc;
 
     bool wind = false, pressure = false, coriolis = false;

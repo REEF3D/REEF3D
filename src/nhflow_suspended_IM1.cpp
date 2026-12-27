@@ -468,6 +468,25 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         return eps*(x*(1.0+e)/(1.0-e) - 1.0 - x);
     };
     
+    // bedforms (S 28 2) with the reference level z = a above the bottom cell: the water below a carries c_a (van Rijn; in
+    // Delft3D the layers under the reference layer), the settling-diffusion balance acts from a to the centre above
+    // only. Without it the profile started in the bottom cell, and thin layers lost suspended load: flume of van Rijn,
+    // a = 0.025 m, 20 layers of 0.02 m: 20 % less. The exchange between the layers below a is limited to 50 ws (the
+    // concentration changes by 2 % per layer): it does not make the implicit solve stiff
+    auto dist = [&](double eps, double zdn, double zup, double aref, double dzp, double wl)
+    {
+        const double dmin = MIN(dzp, 0.02*eps/MAX(s->ws*wl,1.0e-20));
+
+        return MAX(zup - MAX(zdn,aref), dmin);
+    };
+
+    auto below = [&](double eps, double w, double zdn, double zup, double aref, double dzp, double wl)
+    {
+        const double dzn = dist(eps,zdn,zup,aref,dzp,wl);
+
+        return (eps + fit(eps, w*dzn*wl))/dzn - eps/dzp;
+    };
+
     double eps,c;
     
     // S 135: the share of the breaking viscosity on the sigma faces (as diffusion())
@@ -493,6 +512,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
         const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
         const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
+        // the reference level z = a above the bottom cell (bedconc_VR: rbz = a, else at most the top of the bottom cell),
+        // sigma units; 0: a in the bottom cell
+        const double aref = (bedcell && s->rbz(i,j)>1.0000001*p->DZN[marge]*d->WL(i,j)) ? s->rbz(i,j)/MAX(d->WL(i,j),1.0e-20) : 0.0;
         
             // the face between the bottom cell and the cell above, seen from either cell
             if(bedcell && (k==0 || k==1) && p->DF[k==0 ? IJKp1 : IJKm1]>0)
@@ -509,10 +531,11 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             k=kb;
             
             // sigma distance from the node of the bottom cell to the centre above
-            const double dzn = MAX(dzs - MAX(s->rbz(i,j)-zc,0.0)/MAX(d->WL(i,j),1.0e-20), 0.25*dzs);
             const double phi = s->rbf(i,j);
             
             const double epv = eps + vbv2(0,1);
+            const double dzn = aref>0.0 ? dist(epv, p->ZP[marge], p->ZP[marge+1], aref, dzs, d->WL(i,j))
+                                        : MAX(dzs - MAX(s->rbz(i,j)-zc,0.0)/MAX(d->WL(i,j),1.0e-20), 0.25*dzs);
             const double a_old = (eps*(sface2 - sz2) + epv*sz2)/(dzs*p->DZN[KP]);
             const double a_new = (eps*(sface2 - sz2) + epv*sz2 + fit(epv, wface*dzn*d->WL(i,j))*sz2)/(dzn*p->DZN[KP]);
             
@@ -535,6 +558,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             eps = 0.5*(epsP + esed(p,d,i,j,k+1,d->VISC[IJKp1] + d->EV0[IJKp1])) + vbv2(k,k+1);
             c = fit(eps, fabs(WVEL[FIJKp1])*p->DZP[KP]*d->WL(i,j))*sz2/(p->DZP[KP]*p->DZN[KP]);
             
+            if(aref>p->ZP[KP])
+            c = below(eps, fabs(WVEL[FIJKp1]), p->ZP[KP], p->ZP[KP1], aref, p->DZP[KP], d->WL(i,j))*sz2/p->DZN[KP];
+
             d->M.t[n] -= c;
             d->M.p[n] += c;
             }
@@ -545,6 +571,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             eps = 0.5*(epsP + esed(p,d,i,j,k-1,d->VISC[IJKm1] + d->EV0[IJKm1])) + vbv2(k,k-1);
             c = fit(eps, fabs(WVEL[FIJK])*p->DZP[KM1]*d->WL(i,j))*sz2/(p->DZP[KM1]*p->DZN[KP]);
             
+            if(aref>p->ZP[KM1])
+            c = below(eps, fabs(WVEL[FIJK]), p->ZP[KM1], p->ZP[KP], aref, p->DZP[KM1], d->WL(i,j))*sz2/p->DZN[KP];
+
             d->M.b[n] -= c;
             d->M.p[n] += c;
             }

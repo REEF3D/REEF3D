@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "Still water in a closed tank with a refined box through the free surface and the single phase of the PIC particles (F 81 1): at rest within 1e-3 m/s. The velocities of the particles at the patch edges grew from step to step with the gradients of the fine particles on the coarser grid, or with all of the difference of the faces in the air.",
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "amr",
+  "singlephase",
+  "still"
+ ],
+ "covers": [
+  "pic_f_amr::ghosts: the gradients of the coarser grid",
+  "pic_f_amr::step_begin: the faces in the air at the patch edges",
+  "cfd_amr::pr_weights with the water level and theta of F 81 1"
+ ],
+ "architect": "Hans Bihs"
+}

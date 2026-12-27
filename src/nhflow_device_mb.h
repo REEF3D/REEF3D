@@ -111,6 +111,7 @@ private:
     void tr_setup();
     void tr_fill(bool flushed);
     void tr_run(lexer*,int phase);
+    void tr_lead(lexer*,int phase);         // tr_run up to the ratios of the substeps
     void tr_log(lexer*);
     void fill(std::initializer_list<int> slots);
     void mbrun(long off, long n, std::initializer_list<int> slots);
@@ -175,6 +176,7 @@ private:
     long klay0 = 0;                         // the bytes of level 0, in B at kB0 (0: not in B)
     long kB0 = 0;
     bool kinb = false;                      // level 0 is in B
+    bool kshare = false;                    // one queue and one buffer for the step and the solve (nhflow_device::one_queue)
     std::string kbmsg;
 
     //  the eta system of all level-0 grids on the GPU alone (gsolve, single precision without patches): the rows of the own
@@ -196,6 +198,12 @@ private:
     std::vector<gbcell> gbc;
     void glists(std::vector<reefamr::rsi_kgrid>&);
     bool gsolve(lexer*);
+    //  the launches after a solve up to the next wait, queued behind it and run only if it was the last one (gsolve): one wait
+    //  for both. klast: the passes of the last solve of each pass of the step, kfollowed: they have run
+    std::function<void()> kfollow;
+    bool kfollowed = false;
+    int klast[2] = {1,1};
+    long nfollow = 0, nfollowed = 0;
     void gwet(lexer*, int pass, std::vector<int> &chg);
     long gsolves = 0, gits = 0, gpasses = 0, gfail = 0;
     double gt = 0.0;
@@ -221,6 +229,8 @@ private:
     };
     std::vector<hostbc> hb;
     void host_bc(hostbc&,int);
+    void host_bc_ahead();                   // the boundary values of all blocks before the first launch of the step
+    bool filled = false;                    // the cells around the grids hold the state since the end of the step before
     long nhbc = 0;
     double thbc = 0.0;
 

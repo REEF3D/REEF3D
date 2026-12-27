@@ -38,10 +38,12 @@ Author: Hans Bihs
 #include"benchmark_header.h"
 #include"6DOF_header.h"
 #include"dem_header.h"
-#include"FSI_header.h"
+#include"fsi_interface.h"
+#include"coral/reef3d/coral_strips.h"
 #include"vrans_header.h"
 #include"waves_header.h"
 #include"pic_f.h"
+#include"pic_f_amr.h"
 #include"pic_void.h"
 #include"pic_gfm.h"
 
@@ -173,6 +175,16 @@ void driver::logic_cfd()
 
 
 	// Convection Turbulence
+    // subcycling (G 7 1): every level at the time step limit of its own cells, 2 to 4 times the step per cell of
+    // the coarser levels with G 7 0. The WENO convection (T 12 5) with one Euler step is not bounded there: omega
+    // ran off to -1e13 and k to 1e9 m2/s2 in deep water, and the weir stopped (validation CFD AMR speed/35)
+    if(p->G1>0 && p->G7==1 && (p->T10==1 || p->T10==21 || p->T10==2 || p->T10==22) && (p->T12==5 || p->T12==55))
+    {
+        if(p->mpirank==0)
+        cout<<"T 12 "<<p->T12<<": the WENO convection of k and epsilon/omega is not bounded with subcycling (G 7 1): first-order upwind T 12 1 used"<<endl;
+        p->T12=1;
+    }
+
 	if(p->T12==0)
 	pturbdisc=new convection_void(p);
 
@@ -717,6 +729,11 @@ void driver::logic_cfd()
     if(p->X49>0 && p->X10>0 && p->X197<=0.0 && p->X198==0)
     p->X197 = 1.0;
 
+    // so with the free surface from the particles (F 81 1, 2) and SSP-RK3 (N 40 3, control_parse): a box of density
+    // 500 in heave ran away at a small time step (N 47 0.025) without it
+    if((p->F81==1 || p->F81==2) && p->N40==3 && p->X10>0 && p->X197<=0.0 && p->X198==0)
+    p->X197 = 1.0;
+
     // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD
     // module has the body X 10 1, a prescribed motion with X 11 2 (X 210, X 211 or the motion file X 240). Any other
     // X 10 left p6dof unset and the run stopped with a segmentation fault in driver_ini_cfd
@@ -748,13 +765,18 @@ void driver::logic_cfd()
     const bool picfsf = (p->F81==1 || p->F81==2);
     removed_option(p,pgc,p->F81!=0 && p->F81!=1 && p->F81!=2 && p->F81!=10,"F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
     removed_option(p,pgc,p->F81>0 && (p->F30<=0 || p->F80>0),"F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
-    removed_option(p,pgc,p->F81>0 && p->G1>0,"F 81: PIC is not available with the mesh refinement (G 1) yet.");
+
+    // with the mesh refinement (pic_f_amr.h)
+    if(p->F81>0 && p->G1>0)
+    if(const char *w = pic_f_amr::why(p))
+    removed_option(p,pgc,true,(std::string("F 81: PIC with the mesh refinement (G 1) needs ")+w+".").c_str());
+
     removed_option(p,pgc,p->F81>0 && p->F83<1,"F 83: PIC needs at least 1 particle per cell and direction.");
     removed_option(p,pgc,picfsf && p->B90>0 && ((p->B98!=0 && p->B98!=2) || (p->B99!=0 && p->B99!=1 && p->B99!=2)),"F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
     removed_option(p,pgc,p->F81==1 && p->F75!=0 && p->F75!=1,"F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
     removed_option(p,pgc,picfsf && p->F76!=0 && p->F76!=1,"F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
     removed_option(p,pgc,picfsf && (p->F77<0 || p->F77>2),"F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");
-    removed_option(p,pgc,picfsf && (p->N40==0 || p->N40==33),"F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 44).");
+    removed_option(p,pgc,picfsf && (p->N40==0 || p->N40==33),"F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 5, 12, 13, 22, 23, 24, 44).");
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
@@ -765,11 +787,30 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0,"F 69 1: the local volume correction with the mesh refinement works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
+// F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them
+// waves lost 30 % of their height over 20 wavelengths, and still water moved at the patch edges
+    {
+    const bool on = (p->F41==1 && p->F30>0);
+    if(p->F66<0.0)
+    p->F66 = on ? 0.05 : 0.0;
+    if(p->F67<0)
+    p->F67 = on ? 2 : 0;
+    // (G 18 with the single phase of PIC, F 81 1, as well)
+    if(p->G18<0)
+    p->G18 = (on || p->F81==1) ? 1 : 0;
+    if(p->G19<0)
+    p->G19 = on ? 1 : 0;
+    // the level set in a narrow band (below), not with the mesh refinement: at the patch edges the surface
+    // moved by up to a tenth of a cell in 60 steps, without it by a thousandth (validation CFD AMR speed/39)
+    if(p->F48<0.0)
+    p->F48 = (on && p->G1==0 && (p->F40==3 || p->F40==23)) ? 6.0 : 0.0;
+    }
+
 // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
     if(p->F41!=0)
     {
     removed_option(p,pgc,p->F41!=1 && p->F41!=2,"F 41: the single-phase level set is F 41 1, with the closed air pockets F 41 2 (0: two phases).");
-    removed_option(p,pgc,p->F30<=0 || p->F80>0 || p->F81>0,"F 41 1: the single phase of the level set needs the level set (F 30), without VOF (F 80) or PIC (F 81; F 81 1 is the single phase of PIC).");
+    removed_option(p,pgc,p->F30<=0 || p->F80>0 || (p->F81>0 && !(p->F81==1 && p->F41==2)),"F 41 1: the single phase of the level set needs the level set (F 30), without VOF (F 80) or PIC (F 81; F 81 1 is the single phase of PIC, with F 41 2 its closed air pockets).");
     removed_option(p,pgc,p->D30<1 || p->D30>3 || p->W32>0 || p->W30>0,"F 41 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 30 or W 32).");
     removed_option(p,pgc,p->F41==2 && p->G1>0 && p->G7!=0,"F 41 2: the closed air pockets with the mesh refinement (G 1) need one time step for all levels (G 7 0) yet.");
     removed_option(p,pgc,p->F41==2 && p->G1>0 && p->G40!=0,"F 41 2: the closed air pockets with the mesh refinement need the patches on the ranks of their level-0 cells (G 40 0) yet.");
@@ -798,37 +839,56 @@ void driver::logic_cfd()
         }
 
         if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface"<<endl;
+        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface (F 66 "<<p->F66<<", F 67 "<<p->F67<<", G 18 "<<p->G18<<", G 19 "<<p->G19<<", F 48 "<<p->F48<<")"<<endl;
         if(p->mpirank==0 && p->F41==2)
-        cout<<"F 41 2: single-phase level set, the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
+        cout<<"F 41 2: "<<(p->F81==1 ? "PIC single phase (F 81 1)" : "single-phase level set")<<", the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
+    }
+
+    // F 81 1, as F 41 1: the air takes the density and viscosity of the water. The faces of the water
+    // at the surface have then the density of the water in the projection and the pressure gradient; the
+    // smoothed Heaviside of density_f gave them less, down to that of the air: the pressure of the
+    // whole water was that of 0.36 cells less of it (a floating body sat too deep by it), and the
+    // water at the surface was too light in the waves
+    if(p->F81==1)
+    {
+    p->W3 = p->W1;
+    p->W4 = p->W2;
     }
 
     if(p->F81>0)
-    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc);
+    {
+    pic_f *ppart = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
+
+    if(p->G1>0)
+    ppic = new pic_f_amr(ppart,preini,pflow);
+    else
+    ppic = ppart;
+    }
     else
     ppic = new pic_void();
     momentum_rk::ppic = ppic;
 
 // FSI
     if(p->Z10==0)
-    pfsi = new fsi_void(p,pgc);
+    pfsi = new fsi();
 	
     if(p->Z10==1)
-    pfsi = new fsi_strips(p,pgc);
+    pfsi = new coral_strips(p,pgc);
 
 
 // Velocities
 	if(p->N40==0)
 	pmom = new momentum_void();
 
-    // the one-step schemes (N 40 5, 6): the level set or single phase flow, no VOF or particles yet;
+    // the one-step schemes (N 40 5, 6): the level set or single phase flow, no VOF yet; PIC (F 81) with N 40 5: the
+    // particles move with the projected velocity after the step (pic_f::start), as the level set does;
     // floating bodies (X 10 1, with their mooring lines X 310 and nets X 320): with N 40 6 the bodies
     // take position Verlet with the half step and the full step (sixdof_obj::rkmid), with
     // N 40 5 one semi-implicit Euler step (sixdof_rigidbody::step_symplectic)
-    if((p->N40==5 || p->N40==6) && (p->X10>1 || p->F80>0 || p->F81>0 || p->F300>0 || p->Z10>0 || p->E10>0))
+    if((p->N40==5 || p->N40==6) && (p->X10>1 || p->F80>0 || (p->F81>0 && p->N40==6) || p->F300>0 || p->Z10>0 || p->E10>0))
     {
         if(p->mpirank==0)
-        cout<<"N 40 "<<p->N40<<" (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1"<<endl;
+        cout<<"N 40 "<<p->N40<<" (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81; with N 40 5 it works), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1"<<endl;
 
         exit(1);
     }
@@ -908,7 +968,7 @@ void driver::logic_cfd()
     p->G17 = 1;
     p->G9 = 1;
     p->G29 = 1;
-    if(p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc))
+    if(p->F30<=0 || p->F80>0 || p->F41>0 || p->F81>0 || !cfd_amr::scope(p,pgc))
     p->G9 = p->G29 = 0;
     if(p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || p->G7!=0)
     p->G29 = 0;
@@ -917,9 +977,17 @@ void driver::logic_cfd()
     // and the transport of the level set of momentum_rk with F 35 5.  At least the cells that read
     // the level set as a distance: the smoothed interface and the stencil next to it (F 45 + 3), the
     // flag of the mesh refinement (G 24 interface thicknesses), the band of the time step (N 57)
+    // The free surface from the particles (F 81 1, 2): always. The particles set phi in the 2 cells at the
+    // surface (pic_f::phi_build), the reinitialisation continues it from there, and nothing of F 81 reads
+    // it further away than a few cells
+    const bool picband = p->F81==1 || p->F81==2;
+
+    if(picband && p->F48<=0.0 && (p->F40==3 || p->F40==23))
+    p->F48=6.0;
+
     if(p->F48>0.0)
     {
-        if(p->F30<=0 || p->F80>0 || p->F81>0 || !(p->F40==3 || p->F40==23))
+        if((p->F30<=0 && !picband) || p->F80>0 || (p->F81>0 && !picband) || !(p->F40==3 || p->F40==23))
         {
             if(p->mpirank==0)
             cout<<"F 48 (the narrow band of the level set) needs the level set (F 30) with the reinitialisation F 40 3: not used"<<endl;
@@ -940,7 +1008,7 @@ void driver::logic_cfd()
                 cout<<"F 48 "<<p->F48<<": the narrow band is at least F 45 + 3 (G 28: the interface width + 3), G 24 F 45 + 1 and N 57 + 2 cells: F 48 "<<wmin<<endl;
                 p->F48=wmin;
             }
-            if(p->mpirank==0)
+            if(p->mpirank==0 && !picband)
             cout<<"F 48 "<<p->F48<<": the level set in a narrow band, the reinitialisation"<<(p->F35==5 ? " and the transport" : " (the transport on all cells: F 35 is not 5)")<<" within "<<p->F48<<" cells of the free surface"<<endl;
         }
     }

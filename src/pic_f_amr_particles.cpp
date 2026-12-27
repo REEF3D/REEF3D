@@ -1,0 +1,721 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"pic_f_amr.h"
+#include"pic_f.h"
+#include"cfd_amr.h"
+#include"lexer.h"
+#include"fdm.h"
+#include"ghostcell.h"
+#include<algorithm>
+#include<cmath>
+#include<cstring>
+#include<map>
+#include<mpi.h>
+
+// The particles between the grids of the mesh refinement (pic_f_amr.h): the leaf cell of a position, the
+// ghosts, the particles from grid to grid with their split, and the merge.
+
+namespace
+{
+const int GB = 4;       // the ghosts: within 4 cells of a leaf cell of the grid (the kernel of phi 2, a particle up to a cell outside its grid)
+const int NREC = sizeof(pic_data)/sizeof(double);
+
+inline int fdiv(int a, int b)
+{
+    return a>=0 ? a/b : -((-a+b-1)/b);
+}
+}
+
+// per cell of the grids of this rank: under a finer patch or not, and the grids for which a particle
+// there is a ghost (every rank knows all patches, so no messages)
+void pic_f_amr::tables()
+{
+    const int nr = pamr->nranks, ngp = (int)pamr->GP.size();
+    tab.assign(pamr->npat+1,gtable());
+
+    sib.assign(pamr->maxlev+1,0);
+    for(int id=0; id<pamr->npat; ++id)
+    for(const r3fill &q : pamr->P[id]->fill)
+    if(q.kind==0 || q.kind==2)
+    sib[pamr->P[id]->lev] = 1;
+    MPI_Allreduce(MPI_IN_PLACE,sib.data(),int(sib.size()),MPI_INT,MPI_MAX,pgc0->mpi_comm);
+
+    for(int g=-1; g<pamr->npat; ++g)
+    {
+        gtable &T = tab[g+1];
+        lexer *p = pamr->glex(g);
+        const int lg = pamr->glevel(g);
+        const int n[3] = {p->knox,p->knoy,p->knoz};
+        const size_t nc = size_t(n[0])*n[1]*n[2];
+        int o[3];
+        pamr->goff(g,o);
+
+        T.head.assign(nc,-1);
+        T.cov.assign(nc,0);
+        T.edge.assign(nc,0);
+        std::vector<int> last(nc,-1);
+
+        auto id = [&](const int *c) { return (size_t(c[0])*n[1] + c[1])*n[2] + c[2]; };
+
+        for(int i=0; i<n[0]; ++i)
+        for(int j=0; j<n[1]; ++j)
+        for(int k=0; k<n[2]; ++k)
+        {
+            const int c[3] = {i,j,k}, I[3] = {i+o[0],j+o[1],k+o[2]};
+            T.cov[id(c)] = pamr->covered(lg,I) ? 1 : 0;
+        }
+
+        // next to a patch edge, on either side
+        T.rim.assign(nc,0);
+
+        for(int i=0; i<n[0]; ++i)
+        for(int j=0; j<n[1]; ++j)
+        for(int k=0; k<n[2]; ++k)
+        {
+            const int c[3] = {i,j,k};
+            bool rim = false;
+
+            for(int a=(n[0]>1 ? -2 : 0); a<=(n[0]>1 ? 2 : 0) && !rim; ++a)
+            for(int b=(p->j_dir==1 ? -2 : 0); b<=(p->j_dir==1 ? 2 : 0) && !rim; ++b)
+            for(int e=-2; e<=2 && !rim; ++e)
+            {
+                const int I[3] = {i+a+o[0],j+b+o[1],k+e+o[2]};
+
+                if(!pamr->in_domain(lg,I))
+                continue;
+
+                rim = (lg>0 && !pamr->refined(lg,I)) || pamr->covered(lg,I);
+            }
+
+            T.rim[id(c)] = rim ? 1 : 0;
+        }
+
+        for(int D=0; D<nr+ngp; ++D)
+        {
+            const int l = D<nr ? 0 : pamr->GP[D-nr].lev;
+
+            // the grid itself
+            if(D<nr ? (g<0 && D==pamr->myrank) : (g>=0 && pamr->GP[D-nr].rank==pamr->myrank && pamr->GP[D-nr].lid==g))
+            continue;
+
+            // the box of D, and the part of it with a band around that this grid reaches (cells of level l)
+            int B0[3], B1[3], R0[3], R1[3], m[3];
+            bool any = true;
+
+            for(int d=0; d<3; ++d)
+            {
+                if(D<nr)
+                {
+                B0[d] = pamr->rbox[6*D+d];
+                B1[d] = B0[d] + pamr->rbox[6*D+3+d] - 1;
+                }
+                else
+                {
+                B0[d] = pamr->GP[D-nr].lo[d];
+                B1[d] = pamr->GP[D-nr].hi[d];
+                }
+
+                const int act = pamr->gn(0,d)>1 ? 1 : 0;
+                const int rl = pamr->ratio(l,d), rg = pamr->ratio(lg,d);
+                R0[d] = std::max(B0[d]-GB*act, std::max(0, fdiv(o[d]*rl,rg)-act));
+                R1[d] = std::min(B1[d]+GB*act, std::min(pamr->gn(l,d)-1, fdiv((o[d]+n[d])*rl-1,rg)+act));
+                m[d] = R1[d]-R0[d]+1;
+                any = any && m[d]>0;
+            }
+
+            if(!any)
+            continue;
+
+            // its cells within GB of a leaf cell of D
+            int E0[3], E1[3], e[3];
+            for(int d=0; d<3; ++d)
+            {
+                E0[d] = R0[d]-GB;
+                E1[d] = R1[d]+GB;
+                e[d] = E1[d]-E0[d]+1;
+            }
+
+            std::vector<char> near(size_t(e[0])*e[1]*e[2],0);
+            const long st[3] = {(long)e[1]*e[2],e[2],1};
+
+            for(int I=std::max(E0[0],B0[0]); I<=std::min(E1[0],B1[0]); ++I)
+            for(int J=std::max(E0[1],B0[1]); J<=std::min(E1[1],B1[1]); ++J)
+            for(int K=std::max(E0[2],B0[2]); K<=std::min(E1[2],B1[2]); ++K)
+            {
+                const int C[3] = {I,J,K};
+                near[(I-E0[0])*st[0] + (J-E0[1])*st[1] + (K-E0[2])] = pamr->covered(l,C) ? 0 : 1;
+            }
+
+            for(int d=0; d<3; ++d)
+            {
+                const std::vector<char> q = near;
+
+                for(size_t c=0; c<q.size(); ++c)
+                if(q[c])
+                {
+                    const int at = int((c/st[d])%e[d]);
+
+                    for(int s=std::max(-GB,-at); s<=std::min(GB,e[d]-1-at); ++s)
+                    near[c + s*st[d]] = 1;
+                }
+            }
+
+            for(int I=R0[0]; I<=R1[0]; ++I)
+            for(int J=R0[1]; J<=R1[1]; ++J)
+            for(int K=R0[2]; K<=R1[2]; ++K)
+            {
+                if(!near[(I-E0[0])*st[0] + (J-E0[1])*st[1] + (K-E0[2])])
+                continue;
+
+                // the cells of g there; those just outside of it (a particle in the stages) to the edge cell
+                const int C[3] = {I,J,K};
+                int a[3], b[3];
+                for(int d=0; d<3; ++d)
+                {
+                    const int rl = pamr->ratio(l,d), rg = pamr->ratio(lg,d);
+                    a[d] = std::min(std::max(fdiv(C[d]*rg,rl)-o[d],0),n[d]-1);
+                    b[d] = std::min(std::max(fdiv((C[d]+1)*rg-1,rl)-o[d],0),n[d]-1);
+                }
+
+                int c[3];
+                for(c[0]=a[0]; c[0]<=b[0]; ++c[0])
+                for(c[1]=a[1]; c[1]<=b[1]; ++c[1])
+                for(c[2]=a[2]; c[2]<=b[2]; ++c[2])
+                {
+                    const size_t q = id(c);
+
+                    if(l>lg)
+                    T.edge[q] = 1;
+
+                    if(last[q]==D)
+                    continue;
+
+                    last[q] = D;
+                    T.dest.push_back(D);
+                    T.next.push_back(T.head[q]);
+                    T.head[q] = int(T.dest.size())-1;
+                }
+            }
+        }
+    }
+}
+
+double pic_f_amr::volref(int l, const int *I) const
+{
+    double V = 1.0;
+
+    for(int d=0; d<3; ++d)
+    if(d!=1 || p0->j_dir==1)
+    V *= pamr->node(l,d,I[d]+1) - pamr->node(l,d,I[d]);
+
+    return V/double(g0->npc);
+}
+
+// the leaf cell of a position: level l, cell I of the level; false outside of the domain
+bool pic_f_amr::leaf(double x, double y, double z, int &l, int *I) const
+{
+    const double X[3] = {x,y,z};
+
+    for(int d=0; d<3; ++d)
+    {
+        const std::vector<double> &N = pamr->gx[d];
+        const int n = pamr->gn0[d];
+
+        if(d==1 && p0->j_dir==0)
+        {
+        I[d] = 0;
+        continue;
+        }
+
+        if(X[d]<N[marge] || X[d]>=N[n+marge])
+        return false;
+
+        I[d] = int(std::upper_bound(N.begin()+marge,N.begin()+marge+n+1,X[d]) - (N.begin()+marge)) - 1;
+    }
+
+    for(l=0; pamr->covered(l,I); ++l)
+    for(int d=0; d<3; ++d)
+    if(pamr->rr[d]==2)
+    I[d] = 2*I[d] + (X[d]>=pamr->node(l+1,d,2*I[d]+1) ? 1 : 0);
+
+    return true;
+}
+
+// 2 per direction, each with its part of the water, at the quarter points of the square (cube) of the particle;
+// the velocity there from the gradients (APIC), the same gradients
+void pic_f_amr::children(const pic_data &q, std::vector<pic_data> &out)
+{
+    const double s = 0.25*(dim==3 ? std::cbrt(q.vol) : std::sqrt(q.vol));
+
+    for(int a=0; a<2; ++a)
+    for(int b=0; b<(dim==3 ? 2 : 1); ++b)
+    for(int e=0; e<2; ++e)
+    {
+        pic_data c = q;
+        const double d[3] = {a==0 ? -s : s, dim==3 ? (b==0 ? -s : s) : 0.0, e==0 ? -s : s};
+
+        c.x += d[0];
+        c.y += d[1];
+        c.z += d[2];
+
+        for(int m=0; m<3; ++m)
+        c.xn[m] += d[m];
+
+        c.u += q.b[0]*d[0] + q.b[1]*d[1] + q.b[2]*d[2];
+        c.v += q.b[3]*d[0] + q.b[4]*d[1] + q.b[5]*d[2];
+        c.w += q.b[6]*d[0] + q.b[7]*d[1] + q.b[8]*d[2];
+        c.vol = q.vol/(dim==3 ? 8.0 : 4.0);
+        out.push_back(c);
+    }
+}
+
+// the grid of level l under cell c of patch g (on this rank: G 40 0)
+int pic_f_amr::parent(int g, int l, const int *c) const
+{
+    int I[3];
+    for(int d=0; d<3; ++d)
+    I[d] = c[d]+pamr->P[g]->lo[d];
+
+    for(int m=pamr->P[g]->lev; m>l; --m)
+    {
+        for(int d=0; d<3; ++d)
+        I[d] /= pamr->rr[d];
+
+        if(m==1)
+        return -1;
+
+        for(int q : pamr->lev[m-1])
+        {
+            const r3patch *P = pamr->P[q];
+            if(I[0]>=P->lo[0] && I[0]<=P->hi[0] && I[1]>=P->lo[1] && I[1]<=P->hi[1] && I[2]>=P->lo[2] && I[2]<=P->hi[2])
+            g = q;
+        }
+    }
+
+    return g;
+}
+
+// the velocity of the water of grid g (uw, vw, ww of the last step) at x and its gradients
+void pic_f_amr::field_at(int g, const double *x, double *v, double *b)
+{
+    pic_f &f = F(g);
+    lexer *p = pamr->glex(g);
+
+    for(int c=0; c<3; ++c)
+    {
+        v[c] = b[3*c] = b[3*c+1] = b[3*c+2] = 0.0;
+
+        if(c!=1 || p->j_dir==1)
+        f.ipol_grad(p,f.ext(c),c+1,x[0],x[1],x[2],v[c],b+3*c);
+    }
+}
+
+// gh of every grid: the particles of the other grids around it, those of a coarser level split. vel: with the
+// velocities and gradients (records of pic_f::halo)
+void pic_f_amr::ghosts(bool vel)
+{
+    const int st = vel ? pic_f::NH+12 : pic_f::NH;
+    const int nr = pamr->nranks, me = pamr->myrank;
+
+    for(int g=-1; g<pamr->npat; ++g)
+    F(g).gh.clear();
+
+    std::vector<std::vector<double>> sb(nr);    // records with the grid (-1: level 0) in front
+    std::vector<std::vector<double>> up(pamr->npat+1);     // per grid: those from a coarser level, to finish below
+    std::vector<pic_data> one, two;
+
+    for(int g=-1; g<pamr->npat; ++g)
+    {
+        pic_f &f = F(g);
+        lexer *p = pamr->glex(g);
+        const gtable &T = tab[g+1];
+        const int lg = pamr->glevel(g);
+
+        for(const auto &q : f.P)
+        {
+            const int c[3] = {std::min(std::max(f.cell(p->XN,p->knox,q.x),0),p->knox-1),
+                              p->j_dir==1 ? std::min(std::max(f.cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0,
+                              std::min(std::max(f.cell(p->ZN,p->knoz,q.z),0),p->knoz-1)};
+
+            for(int h=T.head[f.lid(p,c[0],c[1],c[2])]; h>=0; h=T.next[h])
+            {
+                const int D = T.dest[h];
+                const int l = D<nr ? 0 : pamr->GP[D-nr].lev;
+                const int rk = D<nr ? D : pamr->GP[D-nr].rank;
+                const int gd = D<nr ? -1 : pamr->GP[D-nr].lid;
+
+                one.assign(1,q);
+
+                if(l>lg)
+                {
+                    const double Vl = f.cellvolume(p,c[0],c[1],c[2])/double(f.npc)/std::pow(2.0,dim*(l-lg));
+
+                    while(one[0].vol>2.0*Vl)
+                    {
+                        two.clear();
+                        for(const auto &t : one)
+                        children(t,two);
+                        one.swap(two);
+                    }
+                }
+
+                // the velocity and the gradients at the start of the step (xn, where the particle took them) from
+                // the field of the grid it goes to, and what the particle has more than the field of its own grid
+                // there. With its own velocity and gradients a particle brought the other resolution of a shear layer
+                // with it, and the faces next to a patch edge went past their own velocity by a part of the
+                // difference across it. In 1D (a shear layer along the edge, transfer to the particles and back) the
+                // largest eigenvalue was 1.027 per step, with the gradients alone of the grid it goes to 1.004, now 1:
+                // still water had 0.03 m/s after 1.4 s, and in the spilling breaker a jet of 1.4 m/s grew between the
+                // bottom of a patch and the bed. Finer to coarser here, the coarser grid is on this rank; coarser to
+                // finer on the rank of the patch (below)
+                const bool other = vel && l!=lg;
+
+                if(other)
+                for(auto &t : one)
+                {
+                    double v[3], b[9];
+                    field_at(g,t.xn,v,b);
+                    t.u -= v[0];
+                    t.v -= v[1];
+                    t.w -= v[2];
+
+                    if(l<lg)
+                    {
+                    field_at(parent(g,l,c),t.xn,v,t.b);
+                    t.u += v[0];
+                    t.v += v[1];
+                    t.w += v[2];
+                    }
+                    else
+                    for(int m=0; m<3; ++m)
+                    t.b[m] = t.xn[m];
+                }
+
+                std::vector<double> &out = rk==me ? (other && l>lg ? up[gd+1] : F(gd).gh) : sb[rk];
+
+                for(const auto &t : one)
+                {
+                    const double r[pic_f::NH+12] = {t.x,t.y,t.z,t.vol,t.u,t.v,t.w,t.b[0],t.b[1],t.b[2],t.b[3],t.b[4],t.b[5],t.b[6],t.b[7],t.b[8]};
+
+                    if(rk!=me)
+                    out.push_back(double(gd) + (other && l>lg ? 0.5 : 0.0));
+
+                    out.insert(out.end(),r,r+st);
+                }
+            }
+        }
+    }
+
+    if(nr>1)
+    {
+        std::vector<int> sc(nr), rc(nr), sd(nr,0), rd(nr,0);
+        for(int r=0; r<nr; ++r)
+        sc[r] = int(sb[r].size());
+        MPI_Alltoall(sc.data(),1,MPI_INT,rc.data(),1,MPI_INT,pgc0->mpi_comm);
+
+        std::vector<double> s, v;
+        for(int r=0; r<nr; ++r)
+        {
+            sd[r] = int(s.size());
+            s.insert(s.end(),sb[r].begin(),sb[r].end());
+            rd[r] = r>0 ? rd[r-1]+rc[r-1] : 0;
+        }
+        v.resize(rd[nr-1]+rc[nr-1]+1);
+        s.push_back(0.0);
+        pamr->xchg(s.data(),sc.data(),sd.data(),v.data(),rc.data(),rd.data());
+
+        for(size_t m=0; m+st+1<v.size(); m+=st+1)
+        {
+            const int gd = int(std::floor(v[m]));
+            std::vector<double> &gh = v[m]>double(gd) ? up[gd+1] : F(gd).gh;
+            gh.insert(gh.end(),&v[m+1],&v[m+1]+st);
+        }
+    }
+
+    // from a coarser level: the field of the patch at the start of the step
+    for(int g=0; g<pamr->npat; ++g)
+    {
+        std::vector<double> &q = up[g+1];
+
+        for(size_t m=0; m+st<=q.size(); m+=st)
+        {
+            const double xn[3] = {q[m+pic_f::NH+3],q[m+pic_f::NH+4],q[m+pic_f::NH+5]};
+            double v[3];
+            field_at(g,xn,v,&q[m+pic_f::NH+3]);
+
+            for(int c=0; c<3; ++c)
+            q[m+pic_f::NH+c] += v[c];
+        }
+
+        F(g).gh.insert(F(g).gh.end(),q.begin(),q.end());
+    }
+}
+
+// a particle to the grid of its leaf cell, split until it has the size of the level
+void pic_f_amr::place(const pic_data &q, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
+{
+    int l, I[3];
+
+    if(!leaf(q.x,q.y,q.z,l,I))
+    return;
+
+    if(depth<8 && l>0 && q.vol>2.0*volref(l,I))
+    {
+        std::vector<pic_data> ch;
+        children(q,ch);
+        ++nsplit;
+
+        for(size_t m=0; m<ch.size(); ++m)
+        {
+            pic_data &t = ch[m];
+
+            if(m>0)
+            {
+            t.id = idnext;
+            idnext += double(idstep);
+            }
+
+            // out of the domain or in a solid: next to the parent instead
+            int lt, It[3];
+            bool ok = leaf(t.x,t.y,t.z,lt,It);
+
+            if(ok && (g0->insolid || g0->intopo))
+            ok = !g0->blocked(p0,a0,t.x,t.y,t.z);
+
+            if(!ok)
+            {
+            const double x[3] = {t.x-q.x,t.y-q.y,t.z-q.z};
+            t.x = q.x + 0.01*x[0];
+            t.y = q.y + 0.01*x[1];
+            t.z = q.z + 0.01*x[2];
+            for(int d=0; d<3; ++d)
+            t.xn[d] -= 0.99*x[d];
+            }
+
+            place(t,depth+1,fresh,sb);
+        }
+
+        return;
+    }
+
+    int rk = pamr->myrank, g = -1;
+
+    if(l>0)
+    {
+        const r3gpatch &G = pamr->GP[pamr->gpatch_at(l,I)];
+        rk = G.rank;
+        g = G.lid;
+    }
+    else
+    {
+        for(int r=0; r<pamr->nranks; ++r)
+        {
+            const int *b = &pamr->rbox[6*r];
+            if(I[0]>=b[0] && I[0]<b[0]+b[3] && I[1]>=b[1] && I[1]<b[1]+b[4] && I[2]>=b[2] && I[2]<b[2]+b[5])
+            {
+            rk = r;
+            break;
+            }
+        }
+    }
+
+    if(rk==pamr->myrank)
+    fresh[g+1].push_back(q);
+    else
+    {
+        const double *v = reinterpret_cast<const double*>(&q);
+        sb[rk].push_back(double(g));
+        sb[rk].insert(sb[rk].end(),v,v+NREC);
+    }
+}
+
+// the particles that left the leaf cells of their grid to the one they are in, with the split; all: every particle
+// is looked at (the patches are new), with those of the patches that went (pool)
+void pic_f_amr::rehome(bool all)
+{
+    const int nr = pamr->nranks;
+    std::vector<std::vector<pic_data>> fresh(pamr->npat+1);
+    std::vector<std::vector<double>> sb(nr);
+
+    for(int g=-1; g<pamr->npat; ++g)
+    {
+        pic_f &f = F(g);
+        lexer *p = pamr->glex(g);
+        const gtable &T = tab[g+1];
+
+        size_t w = 0;
+        for(size_t n=0; n<f.P.size(); ++n)
+        {
+            const pic_data &q = f.P[n];
+            const bool in = !all && q.x>=f.xloc_s && q.x<f.xloc_e && q.z>=f.zloc_s && q.z<f.zloc_e
+                         && (p->j_dir==0 || (q.y>=f.yloc_s && q.y<f.yloc_e))
+                         && !T.cov[f.lid(p,f.cell(p->XN,p->knox,q.x),p->j_dir==1 ? f.cell(p->YN,p->knoy,q.y) : 0,f.cell(p->ZN,p->knoz,q.z))];
+
+            if(in)
+            {
+            if(w!=n)
+            f.P[w] = q;
+            ++w;
+            continue;
+            }
+
+            place(q,0,fresh,sb);
+        }
+        f.P.resize(w);
+    }
+
+    for(const auto &q : pool)
+    place(q,0,fresh,sb);
+    pool.clear();
+
+    if(nr>1)
+    {
+        std::vector<int> sc(nr), rc(nr), sd(nr,0), rd(nr,0);
+        for(int r=0; r<nr; ++r)
+        sc[r] = int(sb[r].size());
+        MPI_Alltoall(sc.data(),1,MPI_INT,rc.data(),1,MPI_INT,pgc0->mpi_comm);
+
+        std::vector<double> s, v;
+        for(int r=0; r<nr; ++r)
+        {
+            sd[r] = int(s.size());
+            s.insert(s.end(),sb[r].begin(),sb[r].end());
+            rd[r] = r>0 ? rd[r-1]+rc[r-1] : 0;
+        }
+        v.resize(rd[nr-1]+rc[nr-1]+1);
+        s.push_back(0.0);
+        pamr->xchg(s.data(),sc.data(),sd.data(),v.data(),rc.data(),rd.data());
+
+        for(size_t m=0; m+NREC+1<v.size(); m+=NREC+1)
+        {
+            pic_data q;
+            std::memcpy(&q,&v[m+1],sizeof(pic_data));
+            fresh[int(v[m])+1].push_back(q);
+        }
+    }
+
+    for(int g=-1; g<pamr->npat; ++g)
+    F(g).P.insert(F(g).P.end(),fresh[g+1].begin(),fresh[g+1].end());
+}
+
+// the small particles of a sub-cell of a coarser grid, away from the finer patches and from the surface, into one
+void pic_f_amr::merge()
+{
+    for(int g=-1; g<pamr->npat; ++g)
+    {
+        pic_f &f = F(g);
+        lexer *p = pamr->glex(g);
+        fdm *a = pamr->gfd(g);
+        const gtable &T = tab[g+1];
+        const int ny = p->j_dir==1 ? f.npd : 1;
+        std::map<long,std::vector<size_t>> sub;
+
+        for(size_t n=0; n<f.P.size(); ++n)
+        {
+            const pic_data &q = f.P[n];
+            const int ci = f.cell(p->XN,p->knox,q.x);
+            const int cj = p->j_dir==1 ? f.cell(p->YN,p->knoy,q.y) : 0;
+            const int ck = f.cell(p->ZN,p->knoz,q.z);
+
+            if(ci<0 || ci>=p->knox || cj<0 || cj>=p->knoy || ck<0 || ck>=p->knoz)
+            continue;
+
+            const int l = f.lid(p,ci,cj,ck);
+
+            if(T.edge[l] || q.vol>0.6*f.cellvolume(p,ci,cj,ck)/double(f.npc) || a->phi(ci,cj,ck)<p->DXM)
+            continue;
+
+            const int qi = std::min(f.npd-1,std::max(0,int(double(f.npd)*(q.x-p->XN[ci+marge])/p->DXN[ci+marge])));
+            const int qj = p->j_dir==1 ? std::min(ny-1,std::max(0,int(double(ny)*(q.y-p->YN[cj+marge])/p->DYN[cj+marge]))) : 0;
+            const int qk = std::min(f.npd-1,std::max(0,int(double(f.npd)*(q.z-p->ZN[ck+marge])/p->DZN[ck+marge])));
+
+            sub[long(l)*f.npc + (qi*ny + qj)*f.npd + qk].push_back(n);
+        }
+
+        std::vector<char> gone(f.P.size(),0);
+        bool any = false;
+
+        for(auto &s : sub)
+        {
+            const std::vector<size_t> &m = s.second;
+
+            if(m.size()<2)
+            continue;
+
+            const int l = int(s.first/f.npc);
+            const int ck = l%p->knoz, cj = (l/p->knoz)%p->knoy, ci = l/p->knoz/p->knoy;
+            const double Vl = f.cellvolume(p,ci,cj,ck)/double(f.npc);
+
+            // groups of at most 1.25 particles of the level
+            for(size_t b=0; b<m.size(); )
+            {
+                pic_data t = f.P[m[b]];
+                double V = t.vol;
+                size_t e = b+1;
+
+                while(e<m.size() && V+f.P[m[e]].vol<=1.25*Vl)
+                V += f.P[m[e++]].vol;
+
+                if(e>b+1)
+                {
+                    // the mean of all its values with the volumes; the velocity is linear between them
+                    double *v = reinterpret_cast<double*>(&t);
+                    std::vector<double> sum(NREC,0.0);
+
+                    for(size_t q=b; q<e; ++q)
+                    {
+                        const double *w = reinterpret_cast<const double*>(&f.P[m[q]]);
+                        for(int c=0; c<NREC; ++c)
+                        sum[c] += f.P[m[q]].vol/V*w[c];
+                        if(q>b)
+                        gone[m[q]] = 1;
+                    }
+
+                    const double id = t.id;
+                    for(int c=0; c<NREC; ++c)
+                    v[c] = sum[c];
+                    t.id = id;
+                    t.vol = V;
+                    f.P[m[b]] = t;
+                    any = true;
+                    ++nmerge;
+                }
+
+                b = e;
+            }
+        }
+
+        if(!any)
+        continue;
+
+        size_t w = 0;
+        for(size_t n=0; n<f.P.size(); ++n)
+        if(!gone[n])
+        {
+            if(w!=n)
+            f.P[w] = f.P[n];
+            ++w;
+        }
+        f.P.resize(w);
+    }
+}

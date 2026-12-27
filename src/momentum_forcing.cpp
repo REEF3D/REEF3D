@@ -24,15 +24,20 @@ Author: Hans Bihs
 #include"momentum_forcing.h"
 #include<algorithm>
 #include"6DOF.h"
+#include"idiff2_FS_device.h"
+#include"solid_forcing_cells.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"turbulence.h"
-#include"FSI.h"
-#include"rodtree_coupling.h"
-#include"fem_coupling.h"
+#include"fsi_interface.h"
+#include"coral/reef3d/coral_rodtree_link.h"
+#include"coral/reef3d/coral_fem_link.h"
 #include"dem.h"
 #include"sediment.h"
+#include"6DOF_void.h"
+#include"dem_void.h"
 
 momentum_forcing::momentum_forcing(lexer* p) : prodtree(nullptr), pfem(nullptr)
 {
@@ -45,6 +50,33 @@ momentum_forcing::~momentum_forcing()
 {
     delete prodtree;
     delete pfem;
+}
+
+// no body, mooring, net or fish (momentum_sink), no structure, rod tree or FEM solid, no DEM and no particle sediment
+static bool forcing_no_bodies(lexer *p, sixdof *p6dof, dem *pdem, bool sed)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_FORCING_QUIET"); return !(e!=nullptr && e[0]=='0');}();
+
+    return on && dynamic_cast<sixdof_void*>(p6dof)!=nullptr && p->X310==0 && p->X320==0 && p->X340==0
+        && p->Z10==0 && p->Z20==0 && p->Z30==0 && !momentum_sink::any()
+        && (pdem==nullptr || dynamic_cast<dem_void*>(pdem)!=nullptr) && !sed;
+}
+
+bool momentum_forcing::quiet(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+{
+    return forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed) && pgc->solid_forcing_idle(p,a);
+}
+
+int momentum_forcing::forcing_state(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
+{
+    if(!forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed))
+    return FORCES;
+
+    // (each of the two compares the fields only where its lists are empty or not)
+    if(solid_forcing_cells(p,a,scell,sweight,sgen))
+    return STATIC;
+
+    return pgc->solid_forcing_idle(p,a) ? QUIET : FORCES;
 }
 
 void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, sixdof* p6dof, fsi* pfsi,
@@ -67,10 +99,35 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
         lap(0);
          
+        // nothing forces (REEF3D_FORCING_QUIET=0: the loops as before): the forces stay 0, the
+        // velocities are not touched
+        const bool idle = (quiet_pre>=0) ? (quiet_pre==QUIET) : quiet(p,a,pgc,p6dof,pfsi);
+
+        // solids and a bed that do not move, and the velocities on the device: forced there. Where the device
+        // cannot, the velocities come to the host first
+        bool fdev = false;
+
+        if(quiet_pre==STATIC)
+        if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+        {
+        fdev = hd->force(p,a,scell,sweight,sgen);
+
+        if(!fdev)
+        hd->flush();
+        }
+
+        quiet_pre = -1;
+
+        if(!idle && !fdev)
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
         lap(1);
         
         p6dof->start_cfd(p,a,pgc,iter,u,v,w,fx,fy,fz,final);
+        
+        // nets and fish: their forces on the water, for the momentum of the next stage (the patches of the mesh
+        // refinement: cfd_amr::net_forces)
+        if(momentum_sink::any() && p->amr_patch==0)
+        momentum_sink::cfd(p,a,pgc);
         
         pfsi->forcing(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         
@@ -79,7 +136,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         if(p->Z20>0 && p->amr_patch==0)
         {
             if(prodtree==nullptr)
-            prodtree = new rodtree_coupling(p,pgc);
+            prodtree = new coral_rodtree_link(p,pgc);
             
             prodtree->start_cfd(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         }
@@ -88,12 +145,14 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         if(p->Z30>0)
         {
             if(pfem==nullptr)
-            pfem = new fem_coupling(p,pgc);
+            pfem = new coral_fem_link(p,pgc);
 
             pfem->start_cfd(p,a,pgc,alpha,u,v,w,fx,fy,fz,final);
         }
         lap(2);
  
+        if(!idle && !fdev)
+        {
         ULOOP
         {
         u(i,j,k) += alpha*p->dt*CPOR1*fx(i,j,k);
@@ -124,6 +183,8 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         p->fbmax = MAX(fabs(alpha*CPOR3*fz(i,j,k)), p->fbmax);
         }
         
+        }
+
         p->fbtime+=pgc->timer()-starttime;
         lap(3);
 
@@ -140,7 +201,9 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         
         
     // ghostcell update: the flags depend on the geometry only (solid, topo, fb), rebuild when it changed
-    if(pgc->geometry_changed(p,a))
+    const bool newflags = pgc->geometry_changed(p,a);
+    
+    if(newflags)
     {
     pgc->solid_forcing_flag_update(p,a);
     pgc->gcdf_update(p,a);
@@ -152,9 +215,21 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     // sets the ghost cells of the stage velocities before the forcing, so the outflow/wall ghost
     // cells inside solids and the bed would keep the unforced values for the projection
     // (D 22 2 with topo: unstable at the outflow); refresh them from the forced interior
+    // (forced on the device: idiff2_FS_device::force has set them there)
+    // Nothing forced and the flags as before, velocities the diffusion holds on the device: it set these ghost
+    // cells last, from the values that are still there
+    // (new flags: the host sets them, from the velocities of the host)
+    if(newflags)
+    if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+    if(hd->device_ghosts())
+    hd->flush();
+
+    if((!idle && !fdev) || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
+    {
     pgc->start1(p,u,gcval_u);
     pgc->start2(p,v,gcval_v);
     pgc->start3(p,w,gcval_w);
+    }
     lap(6);
 
     if(tm && final)

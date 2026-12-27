@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_hydro_sewer_ckpt",
+ "np": 1,
+ "steps": 240,
+ "same_as": "sflow_2d_hydro_sewer_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_hydro_sewer_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "120"
+ },
+ "description": "the restart of sflow_2d_hydro_sewer_ckpt from its checkpoint at step 120 (I 45 120); regression.py ranks: the final state and the budgets bitwise those of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_sewer::ckpt_restore"
+ ]
+}

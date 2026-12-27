@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"solver.h"
 #include"increment.h"
 
+#include"solver_rows.h"
 #include<vector>
 
 using namespace std;
@@ -57,6 +58,7 @@ public:
 	void matvec_axb(lexer*, double*, double*, matrix_diag&);
 	void matvec_std(lexer*, double*, double*, matrix_diag&);
     
+    void rows_make(lexer*, matrix_diag&);
     void precon_setup(lexer*,ghostcell*, matrix_diag&);
     void precon_solve(lexer*,ghostcell*,double*,double*, matrix_diag&);
 	
@@ -75,6 +77,7 @@ private:
     int ulast,vlast,wlast;
     int *flag;
     double stop_crit;
+    solver_rows rows;
     int nan_warn=0;
 	
 	double alpha,beta,w1,w2,w,residual,norm_vj,norm_r0,norm_sj,norm_rj ;

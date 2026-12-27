@@ -312,6 +312,8 @@ void shell::kinematics(const triangle &T, const pose &p, kin &k) const
         k.x[a][0] = c*x[a][0] + s*x[a][1];
         k.x[a][1] = -s*x[a][0] + c*x[a][1];
     }
+    // the initial strain of the pretension, as displacements of the corners from the unstressed triangle
+    const double e0 = s_.T0/(s_.Cm*(1.0 + s_.nu));
     const double A2 = (k.x[1][0]-k.x[0][0])*(k.x[2][1]-k.x[0][1]) - (k.x[2][0]-k.x[0][0])*(k.x[1][1]-k.x[0][1]);
     for(int a=0; a<3; ++a)
     {
@@ -319,7 +321,7 @@ void shell::kinematics(const triangle &T, const pose &p, kin &k) const
         k.dN[a][0] = (k.x[b][1] - k.x[g][1])/A2;
         k.dN[a][1] = (k.x[g][0] - k.x[b][0])/A2;
         k.th[a] = log_small(k.E.transpose()*p.R[a]*T.Q[a]);
-        k.d.segment<3>(6*a) = Vec3(k.x[a][0] - T.X[a][0], k.x[a][1] - T.X[a][1], 0.0);
+        k.d.segment<3>(6*a) = Vec3(k.x[a][0] - T.X[a][0] + e0*T.X[a][0], k.x[a][1] - T.X[a][1] + e0*T.X[a][1], 0.0);
         k.d.segment<3>(6*a+3) = k.th[a];
     }
 }

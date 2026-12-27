@@ -393,7 +393,7 @@ static void test_keyword()
         return false;
     };
     check(err("hydro h panel sphere 1 8 4 bodies b", "'frequencies") && err("hydro h panel sphere 1 8 4 panel sphere 1 8 4 bodies b frequencies 1 2 2", "more 'panel'")
-          && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 slow_drift mean", "has no drift") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 drift loose", "drift fixed|free"),
+          && err("hydro h panel sphere 1 8 4 heel 5 bodies b frequencies 1 2 2", "heel: one body") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 slow_drift mean", "has no drift") && err("hydro h panel sphere 1 8 4 bodies b frequencies 1 2 2 drift loose", "drift fixed|free"),
           "errors: no frequencies, more meshes than bodies, slow_drift without drift forces, drift mode");
     // drift free with the model's mass properties, and slow_drift newman
     coral_case c2;
@@ -663,6 +663,45 @@ static void test_drift_control()
     const double ey = std::max(std::fabs(s3.drift_ctrl(2,0)), std::fabs(s3.drift_ctrl(5,0)))/fn;
     check(e2 < 0.03 && std::fabs(s3.drift_ctrl(1,0) - s3.drift_ctrl(4,0)) > 0.05*fn && ey < 0.02,
           fmt("two hemispheres: the sum of the control surfaces against the far field of the pair %.1e; yaw about their axes %.1e of the force", e2, ey));
+}
+
+// two barges side by side, 0.6 m apart (each longer than its distance from the other: the fitted control surface): the sum over the
+// bodies is the far field's, without and with a damping lid in the gap; outlines that overlap in the plan are refused
+static void test_drift_side_by_side()
+{
+    const panel_mesh a = panel_mesh::box(10.0, 2.0, 0.8, 16, 4, 3), b = panel_mesh::box(7.0, 1.6, 0.6, 12, 4, 3);
+    panel_options o; o.rho = 1000.0; o.g = 9.81; o.verbose = false; o.ainf = false; o.depth = 5.0; o.beta = {M_PI/2, 5.0*M_PI/6}; o.w = {2.8};
+    o.ref = {Vec3::Zero(), Vec3(0.5, 2.4, 0.0)}; o.drift = 1; o.drift_method = 4;
+    o.b_ext = MatX::Zero(12, 12);       // the far field's interaction term itself, not the energy balance
+    double e[2] = {0.0, 0.0}, near = 0.0, sway[2] = {0.0, 0.0};
+    for(int c = 0; c < 2; ++c)
+    {
+        panel_mesh m;
+        m.append(a, 0);
+        m.append(b, 1, 1.0, 0.0, Vec3(0.5, 2.4, 0.0));
+        if(c == 1) m.add_gap_lid(-3.0, 4.0, 1.0, 1.6, 0.05, 28, 4);
+        panel_solver s(m, o);
+        s.solve();
+        for(int j = 0; j < 2; ++j)
+        {
+            const double fx = s.drift_ctrl(0,j) + s.drift_ctrl(3,j), fy = s.drift_ctrl(1,j) + s.drift_ctrl(4,j);
+            const double fn = std::hypot(s.drift_far(0,j), s.drift_far(1,j));
+            e[c] = std::max(e[c], std::hypot(fx - s.drift_far(0,j), fy - s.drift_far(1,j))/fn);
+            if(c == 0) near = std::max(near, std::hypot(s.drift_near(0,j) + s.drift_near(6,j) - s.drift_far(0,j), s.drift_near(1,j) + s.drift_near(7,j) - s.drift_far(1,j))/fn);
+        }
+        sway[c] = s.drift_ctrl(4,0);
+    }
+    const double lid = std::fabs(sway[1] - sway[0])/std::fabs(sway[0]);
+    check(e[0] < 6e-3 && e[1] < 6e-3 && near > 0.1 && lid > 0.2,
+          fmt("two barges side by side: the sum of the fitted control surfaces against the far field %.1e, with a damping lid %.1e", e[0], e[1])
+          + fmt(" (pressure integration %.1e; the lid changes the sway of the second by %.2f)", near, lid));
+    panel_mesh m;
+    m.append(a, 0);
+    m.append(b, 1, 1.0, 0.3, Vec3(0.5, 2.2, 0.0));
+    bool refused = false;
+    try {o.b_ext = MatX(); panel_solver s(m, o); s.solve();}
+    catch(const std::exception &x) {refused = std::string(x.what()).find("overlap in the plan") != std::string::npos;}
+    check(refused, "control surface: outlines that overlap in the plan refused");
 }
 
 // symmetry about x = 0 and y = 0 (quarter solve, four parities) against the full solve; the QTF for pairs of headings
@@ -3797,8 +3836,8 @@ static void test_fs_damping_drift()
     m2.add_damping(1.5, 2.5, -0.5, 0.5, 0.25);
     const int c2 = refused(m2, 0.1, 2.0), n2 = refused(m2, 0.1, 1.2), z2 = refused(m2, 0.0, 2.0);
     check(c2 == 1 && n2 == 0 && z2 == 0, "two bodies: refused if the cylinder of body 2 cuts the patch");
-    // the input: two boxes side by side with the gap damped take the near field without drift_method (as with gap_lid), with
-    // drift_control the control surface (here refused); eps 0 leaves the default, the control surface
+    // the input: two boxes side by side with the gap damped take the near field without drift_method, with drift_control the
+    // control surface (refused: it would be fitted between the boxes, where the patch is); eps 0 leaves the default, the control surface
     auto input = [](const std::string &gap, const std::string &words, hydro_db &d)
     {
         const std::string db = "coral_panel_test_gap.db", bx = " panel box 1.0 0.3 0.1 8 3 2 at 0 ";
@@ -3820,7 +3859,7 @@ static void test_fs_damping_drift()
     const std::string ea = input("0.2", "fs_damping 0.05" + patch, da), en = input("0.2", "drift_method near fs_damping 0.05" + patch, dn);
     const std::string er = input("0.2", "drift_control 1.2 fs_damping 0.05" + patch, dc);
     const std::string e0 = input("0.8", "fs_damping 0" + patch, d0), e0c = input("0.8", "drift_method control fs_damping 0" + patch, d0c);
-    check(ea.empty() && en.empty() && same(da, dn) && er.find("control surface") != std::string::npos,
+    check(ea.empty() && en.empty() && same(da, dn) && er.find("fitted between bodies does not go with fs_damping") != std::string::npos,
           fmt("input: two boxes with a damped gap: the near field by itself (sway of box a %.2f N/m^2)", ea.empty() ? da.D[1][0](1) : 0.0) + ea + en);
     check(e0.empty() && e0c.empty() && same(d0, d0c), "input: eps 0 leaves the control surface " + e0 + e0c);
 }
@@ -4628,6 +4667,7 @@ int main()
     test_rankine_kochin_strip_all();
     test_rankine_control();
     test_rankine_fs_wave();
+    test_drift_side_by_side();
     test_qtf();
     test_symmetry_qtf2();
     test_sum_current();

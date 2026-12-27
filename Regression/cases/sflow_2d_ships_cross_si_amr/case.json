@@ -1,0 +1,31 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 85,
+ "ctrl_set": {
+  "A 210": "12",
+  "N 47": "0.25"
+ },
+ "ctrl_add": [
+  "X 402 3",
+  "G 1 1",
+  "G 2 4",
+  "G 3 2",
+  "G 4 8",
+  "G 12 0.5"
+ ],
+ "description": "sflow_2d_ships_cross_si with one level of refinement that follows each ship: the hull planes over the leaf cells of all grids.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "amr"
+ ],
+ "covers": [
+  "sflow_amr::si_step, ship_cross_SI"
+ ],
+ "architect": "Hans Bihs"
+}

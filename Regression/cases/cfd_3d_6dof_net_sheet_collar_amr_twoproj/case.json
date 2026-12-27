@@ -16,7 +16,7 @@
   "G 7 0",
   "G 12 0.15"
  ],
- "description": "The set-up of the OF1 case in small: cfd_3d_6dof_net_sheet_collar (floating thin-walled collar, net sheet X 320 4 below it) with four catenary mooring lines (X 310 1, X 311), the mesh refinement around the body (G 1 1, the zone G 12 0.15, G 7 0) and the one-step scheme with two projections (N 40 6), 2 ranks: level 0 advances the body with the midpoint rule and the loads of the patches, the mooring forces and the net forces; the net forces on the fluid are spread onto the patches as well (before, the fluid of a patch did not feel the net). The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
+ "description": "The set-up of a fish cage in small: cfd_3d_6dof_net_sheet_collar (floating thin-walled collar, net sheet X 320 4 below it) with four catenary mooring lines (X 310 1, X 311), the mesh refinement around the body (G 1 1, the zone G 12 0.15, G 7 0) and the one-step scheme with two projections (N 40 6), 2 ranks: level 0 advances the body with the midpoint rule and the loads of the patches, the mooring forces and the net forces; the net forces on the fluid are spread onto the patches as well (before, the fluid of a patch did not feel the net). The nets and lines of X 320 and X 310 are those of REEF3D::CORAL (patch CORAL/0202 on).",
  "tags": [
   "3d",
   "6dof",

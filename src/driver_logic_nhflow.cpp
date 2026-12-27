@@ -41,8 +41,10 @@ Architect: Hans Bihs
 #include"6DOF_void.h"
 #include"6DOF_nhflow.h"
 #include"dem_header.h"
+#include"human_coupling.h"
 #include"nhflow_amr.h"
 #include"nhflow_longrun.h"
+#include"coral/reef3d/coral_reef3d.h"
 #include<fstream>
 #include<sstream>
 #include<string>
@@ -259,6 +261,15 @@ void driver::logic_nhflow()
     {
         if(p->mpirank==0)
         cout<<"X 330: moving membrane, pressure scheme A 520 2 -> A 520 1 (full projection)"<<endl;
+
+        p->A520=1;
+    }
+    
+    // closed cages and skirts of coral.txt as walls: the same
+    if(p->Z40>0 && p->A520==2 && coral_reef3d::text_has_walls(pgc->mpi_comm))
+    {
+        if(p->mpirank==0)
+        cout<<"CORAL: bags or skirts as walls of the water, pressure scheme A 520 2 -> A 520 1 (full projection)"<<endl;
 
         p->A520=1;
     }
@@ -526,6 +537,12 @@ void driver::logic_nhflow()
     pdem = new dem_void();
 
     pnhfdf->pdem = pdem;
+
+// people in the flood
+    if(p->Z50>0)
+    phuman = new human_coupling(p,pgc);
+
+    pnhfdf->phuman = phuman;
     
 // Sediment
     // S 10 for NHFLOW: 1 the sediment step every S 44 flow steps (every momentum solver), 12 the bed advanced in both

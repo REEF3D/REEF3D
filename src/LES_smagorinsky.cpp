@@ -32,6 +32,7 @@ Author: Hans Bihs
 #include"diffusion.h"
 #include"ioflow.h"
 #include"convection.h"
+#include"turb_single.h"
 
 LES_smagorinsky::LES_smagorinsky(lexer* p, fdm* a) : LES(p,a)
 {
@@ -67,6 +68,9 @@ void LES_smagorinsky::start(fdm* a, lexer* p, convection* pconvec, diffusion* pd
     a->eddyv(i,j,k) = pow(c_sgs,2.0) * (p->j_dir==1?pow(p->DXN[IP]*p->DYN[JP]*p->DZN[KP],2.0/3.0):p->DXN[IP]*p->DZN[KP]) * strainterm(p,uprime,vprime,wprime);
 
     pgc->start4(p,a->eddyv,gcval_sgs);
+
+    // F 41: from the water into the air (the jump of the extended velocities to the air at rest is no shear)
+    turb_single_extend(p,a,pgc,{&a->eddyv},gcval_sgs);
 }
 
 void LES_smagorinsky::ktimesave(lexer* p, fdm* a, ghostcell *pgc)

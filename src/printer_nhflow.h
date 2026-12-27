@@ -32,6 +32,7 @@ class fdm_nhf;
 class ioflow;
 class sediment;
 class nhflow_print_wsf;
+class gage_discharge_section;
 class nhflow_print_wsf_theory;
 class nhflow_print_wsfline;
 class nhflow_print_wsfline_y;
@@ -103,6 +104,7 @@ private:
     int nP35 = 0, nP185 = 0;        // sizes of printtime_wT, printfsftime_wT
 
     nhflow_print_wsf *pwsf = nullptr;
+    gage_discharge_section *pdischarge = nullptr;    // P 167
     nhflow_print_wsf_theory *pwsf_theory;
     nhflow_print_wsfline *pwsfline;
     nhflow_print_wsfline_y *pwsfline_y;

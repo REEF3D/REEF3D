@@ -58,6 +58,20 @@ Architect: Hans Bihs
 //                                         reflected at the toe and at the head, r of it each time (default 0: none)
 //    force x y z  file                    a dipole: the force of a structure on the water, lines "t Fx Fy Fz" [N], e.g.
 //                                         from the force log of the flow
+//
+//  Floating bodies (bodies rigid | soft | moving | none; set_bodies): the share of each cell that a body takes comes from
+//  its triangles (4 x 4 rays per cell, exact along z), so a body that moves through the grid does so smoothly.
+//    rigid   the faces are closed by the share of the body
+//    soft    p = 0 in the body: a thin hull full of air
+//    moving  rigid, and its motion is heard: the velocity of the hull goes into the water (dv/dt at a face, share x of the
+//            body: (1-x) that of the water, x that of the body). The near field of a body that heaves or a hull that
+//            shakes: rho a R^3/(2 r^2) of a sphere, the infrasound that a fish feels close to it.
+//            The free surface of the sound is flat (p = 0), it carries no waves: right for w^2 r/g >> 1 (1 m from the hull
+//            above about 2 Hz). Of a slower heave the waves it makes move the water as well: those are in the flow only
+//
+//  The flow itself is no source here: at the Mach number of water (1e-3) its turbulence radiates nothing that counts, and
+//  what a structure in it radiates is the force on it ("force"). The pressure close to it is that of the flow solver.
+//
 //  2D (one cell in y): the sources are lines along y; p1 is again the amplitude at 1 m (by the far field of the line).
 
 class sound_field
@@ -90,6 +104,13 @@ public:
     // the cells of a region changed by the flow (its free surface and solids): fn(x, y, z, now) for every cell within
     // the box of this rank, called on the rank's own cells only
     void set_cells(const std::function<int(double,double,double,int)> &fn);
+
+    // the floating bodies: their triangles (x y z of the three corners, 9 numbers each), centre, velocity and rate of
+    // rotation, the same on every rank; the shares of the cells are taken anew when a body has moved by a fiftieth of a cell
+    struct body {std::vector<double> tri; double c[3] = {}, v[3] = {}, w[3] = {};};
+    enum body_kind {BODY_NONE = 0, BODY_RIGID = 1, BODY_SOFT = 2, BODY_MOVING = 3};
+    void set_bodies(const std::vector<body>&, int kind);
+    double body_volume() const;                              // of the bodies on the grid [m^3] (2D: per m)
 
     // t0 to t1 in steps of its own (the sources are functions of the time); quiet: nothing sounds, nothing done
     int advance(double t0, double t1);
@@ -124,6 +145,7 @@ public:
         std::vector<source> src;
         std::vector<std::array<double,3> > probes;
         double ear_lo = 0.0, ear_hi = 0.0; bool ear = false;
+        int bodies = BODY_RIGID;
     };
     static bool read(const std::string &name, file&, std::string &msg);
 
@@ -134,6 +156,8 @@ private:
     double Y(int j) const {return S_.twoD ? 0.5*(S_.y0 + S_.y1) : S_.y0 + (j - spy_ + 0.5)*S_.dx;}
     double Z(int k) const {return S_.z0 + (k - spb_ + 0.5)*S_.dx;}
     void material();
+    void compose();                                          // the cells with the bodies on them
+    void cast(const std::vector<body>&);                     // the share of the bodies of every cell
     void halo(std::vector<double>&, bool up);                // the halo in x: from the left (up) or from the right
     void step(double t, double dt);
     void add_sources(double t, double dt);
@@ -155,7 +179,18 @@ private:
     std::vector<double> K_, bx_, by_, bz_;                   // rho c^2 at the cells, 1/rho at the faces (0: closed)
     std::vector<double> dx_, dy_, dz_, fx_, fy_, fz_;        // the damping of the layers at the cells and at the faces
     std::vector<double> pk_, E_, ap_;
-    std::vector<unsigned char> m_;
+    std::vector<unsigned char> m_, m0_;                      // the cells, and without the floating bodies
+    // the floating bodies: their share of the cells, and of the faces with the place of the face from the centre
+    struct wall_face {size_t q; int d, b; double s, r[3];};
+    std::vector<float> sh_;
+    std::vector<wall_face> wf_;
+    std::vector<body> bo_, bo0_;                             // now (without triangles) and at the last cast
+    std::vector<double> U0_;                                 // the velocities at the start of the step: v, w of every body
+    struct kick {size_t q; int d; double v;};
+    std::vector<kick> dv_;                                   // the change of the faces with the new shares, over a step
+    double Tst_ = 1.0;
+    std::vector<double> acc_;                                // the accelerations in this step
+    int kind_ = BODY_NONE;
     double dtm_ = 0.0, tq_ = -1.0e30, Emax_ = 0.0, Tact_ = 0.0;
     bool on_ = false;
     std::vector<std::array<double,3> > pb_;

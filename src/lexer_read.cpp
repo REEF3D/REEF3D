@@ -22,6 +22,8 @@ Author: Hans Bihs
 
 #include"lexer.h"
 #include"ghostcell.h"
+#include<fstream>
+#include<string>
 
 void lexer::lexer_read(ghostcell *pgc)
 {
@@ -188,6 +190,18 @@ void lexer::lexer_read(ghostcell *pgc)
         N10=1;
     }
 #endif
+
+    // the buffers have to hold the values of all repeated keys (F 72, A 581, R 40, P 51, ...): at most the number of
+    // words in ctrl.txt on top of the single keys. With a fixed size, 6378 boxes F 72 wrote past the end of the
+    // buffer, with no message: a corrupted heap, and a NaN in the solver some steps later
+    if(mpirank==0)
+    {
+        std::ifstream words("ctrl.txt");
+        std::string w;
+        while(words>>w)
+        ++ctrlsize;
+    }
+    ctrlsize = pgc->globalimax(ctrlsize);
 
     Iarray(ictrl,ctrlsize);
     Darray(dctrl,ctrlsize);

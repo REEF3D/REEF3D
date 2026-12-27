@@ -88,6 +88,22 @@ public:
     return (1.0/kappa)*log(r>2.718281828459045?r:2.718281828459045);
     }
     
+    // S 28 2 (NHFLOW): the flow has the total roughness ks_f of the bed (B 50, B 58: grains and bedforms), the sediment
+    // the grain roughness ks_g (S 21 d50). The grains feel the share mu = (C/C')^2 of the total bed shear stress, with
+    // C = 18 log10(12 h/ks_f) and C' = 18 log10(12 h/ks_g) of the local depth (van Rijn 1984, 1993); 1 where the flow
+    // is not rougher than the grains
+    static double skin_share(double h, double ksf, double ksg)
+    {
+    if(!(ksf>ksg) || !(ksg>0.0))
+    return 1.0;
+
+    // log >= 1 in thin water, as uplus
+    const double cf = log(MAX(12.0*h/ksf,2.718281828459045));
+    const double cg = log(MAX(12.0*h/ksg,2.718281828459045));
+
+    return MIN((cf*cf)/(cg*cg),1.0);
+    }
+
     // S 16 9: wave friction bed shear stress 0.5 rho fw |u|^2 of the near-bed velocity sample (u,v)
     double tau_wave(lexer*, double, double, double, double);
     void tau_wave_step(lexer*);

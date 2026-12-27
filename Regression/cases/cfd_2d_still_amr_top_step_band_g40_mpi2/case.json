@@ -1,0 +1,20 @@
+{
+ "np": 2,
+ "steps": 150,
+ "description": "cfd_2d_still_amr_top_step_band on 2 ranks with the patches placed for the load of the ranks (G 40 1) and the free surface (0.42 m) half a coarse cell above the lower top: the plane of that top lies in the water inside the interface band of level 0, the reference of the columns is the air above the surface. 1e-3 m/s after 150 steps (0.57 m/s with the columns tied across the plane on top of each patch).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "closed",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr_column.h: cfd_amr_column_shift, the weight between the fine cell under the plane on top of a patch and the coarse cell above it on both grids, from one height with the same fluid",
+  "cfd_amr::pr_hydro: the anchor of the columns of a patch from that weight (anchf), also under another patch of the level",
+  "cfd_amr::restrict_press_hydro: the same anchor",
+  "the plane under the free surface inside the band: the reference up through the surface",
+  "G 40: the coarser level of a patch a shadow"
+ ]
+}

@@ -1,0 +1,9 @@
+# push of 2 s through the floor of a deep chamber
+# Architect: Hans Bihs
+junction a
+discharge at a schedule 0 0 1 0 2 20 3 0 1e5 0
+ports P at a nozzles 20 6 3 2.2 1.8 2 diameter 0.4 zeta 1.7 length 1.5
+gauge 2 6.25
+gauge 58 6.25
+gauge 6 6.25
+output 0.2

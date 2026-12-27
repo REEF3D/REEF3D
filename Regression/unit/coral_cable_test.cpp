@@ -13,7 +13,10 @@
 // curvature (a cantilever in a current that turns: the damage of N equal cycles in closed form, the place around the
 // cross-section, tension alone, restart, the table and the sum over sea states, the keywords), stick and slip of the armour (a bending bench: the
 // closed form of a layer of helical wires, loops and their energy, restart, sections, a bench that turns, bending that goes
-// around, the limit over the tension, its stress in the fatigue, the keywords).
+// around, the limit over the tension, its stress in the fatigue, the keywords), a tether on the junction of a cable's sections
+// (a beam over a middle support with a bend stiffener on both sides of it against beam theory, the same as lines that meet
+// in a point, the keywords), a cable beside a monopile (the flow around the pile against potential theory, the drag on a line
+// beside it, a loose cable on the bed: when a current moves it, how fast, the path and the contact force counted, restart).
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_timeint.h"
@@ -738,6 +741,189 @@ static void test_armour()
           && !err_of("M_slip 500").empty(), "keywords EI_stick, M_slip, M_slip_T: a stick stiffness below EI, one without the other refused");
 }
 
+// a tether that ends on the junction of the sections of a cable, bend stiffeners on both sides of it
+static const mooring_system* system_of(const coral_case &c)
+{
+    for(const auto &l : c.m.load_list)
+        if(const auto *q = dynamic_cast<const mooring_system*>(l.get()))
+            return q;
+    return nullptr;
+}
+static void test_tether()
+{
+    std::cout<<"a tether on the junction of a cable's sections"<<std::endl;
+    // a beam of 20 m in air (10 kg/m) pinned at both ends and hung up in its middle: each half a propped cantilever. The
+    // reaction R of the pinned end: R int x^2/EI ds = w/2 int x^3/EI ds, x from that end; M = R L - w L^2/2 at the tether
+    const double L = 10.0, EI = 2.0e5, w = 10.0*9.80665;
+    for(int k=0; k<2; ++k)
+    {
+        double i2 = 0.0, i3 = 0.0, E0 = EI;
+        const int n = 20000;
+        for(int i=0; i<n; ++i)
+        {
+            const double s = (i + 0.5)*L/n, D = 0.30 + (0.08 - 0.30)*s/3.0, x = L - s;
+            const double e = k==1 && s < 3.0 ? EI + 5.0e9*M_PI/64.0*(std::pow(D, 4) - std::pow(0.05, 4)) : EI;
+            if(i==0) E0 = e;
+            i2 += x*x/e*L/n;
+            i3 += x*x*x/e*L/n;
+        }
+        const double R = 0.5*w*i3/i2, M = 0.5*w*L*L - R*L, T = 2.0*(w*L - R);
+        coral_case c;
+        c.read_string("gravity 0 0 -9.80665\nrho 0.001\ntime dt 0.01 end 1\nline_type beam d 0.05 mass 10 EA 1e6 EI 2e5 Cdn 0 Cdt 0 Can 0\n"
+                      "mooring q dynamic a ground -10 0 0 b ground 10 0 0 no_seabed section beam 10 40 section beam 10 40"
+                      + std::string(k==1 ? " bend_stiffener_p1 3 0.30 0.08 5e9" : "") + "\n"
+                      "mooring t dynamic a ground 0 0 5 b q.p1 L 5 nseg 2 no_seabed d 0.01 mass 0.01 EA 1e8 Cdn 0 Cdt 0 Can 0\n");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        const mooring_system *s = system_of(c);
+        const bool ok = s && s->nlines()==3 && s->npoints()==1;
+        const double Tt = ok ? s->line_tension(2, 1) : 0.0;
+        const std::vector<double> a = ok ? s->line_curvature(0) : std::vector<double>(1), b = ok ? s->line_curvature(1) : std::vector<double>(1);
+        check(ok && std::fabs(Tt - T) < 0.002*T && std::fabs(a.back()*E0/M - 1.0) < 0.01 && std::fabs(a.back() - b.front()) < 1.0e-9,
+              fmt(k==0 ? "beam over a middle support: tether %.1f N (%.1f N), moment there %.1f N m (%.1f N m)"
+                       : "with bend stiffeners on both sides of it: %.1f N (%.1f N), %.1f N m (%.1f N m)", Tt, T, a.back()*E0, M));
+    }
+    // without bending the same as lines that meet in a point
+    {
+        const std::string head = "time dt 0.05 end 5\nrho 1025\nbody b mass 1e7 cog 0 0 0\njoint f fixed ground b point 0 0 0\n"
+                                 "waves depth 50\nwaves regular H 4 T 8\n",
+                          p = "d 0.1 mass 20 EA 1e7 BA -0.5 Cdn 1.2 ", rope = " L 21 nseg 6 d 0.04 mass 2 EA 1e6 BA -0.5 current 0.5 0 0\n";
+        coral_case A, B;
+        A.read_string(head + "line_type c " + p + "\nmooring q dynamic a ground 80 0 -50 b b 0 0 0 section c 40 20 section c 65 32 current 0.5 0 0\n"
+                      "mooring t dynamic a ground 40 10 -50 b q.p1" + rope);
+        B.read_string(head + "point j 45 0 -40\nmooring q1 dynamic a ground 80 0 -50 b j L 40 nseg 20 " + p + "current 0.5 0 0\n"
+                      "mooring q2 dynamic a j b b 0 0 0 L 65 nseg 32 " + p + "current 0.5 0 0\nmooring t dynamic a ground 40 10 -50 b j" + rope);
+        double d = 1.0e9, v = 0.0;
+        const mooring_system *sa = system_of(A), *sb = system_of(B);
+        if(sa && sb && sa->nlines()==3 && sb->nlines()==3)
+        {
+            timeint ta(A.run.ti), tb(B.run.ti);
+            ta.initialize(A.m, 0.0);
+            tb.initialize(B.m, 0.0);
+            const Vec3 x0 = sa->point_position(0);
+            for(int i=0; i<100; ++i) {ta.step(A.m, 0.05*i, 0.05); tb.step(B.m, 0.05*i, 0.05);}
+            d = (sa->point_position(0) - sb->point_position(0)).norm();
+            for(int k=0; k<3; ++k) d = std::max(d, std::fabs(sa->line_tension(k, 0) - sb->line_tension(k, 0))/1.0e4);
+            v = (sa->point_position(0) - x0).norm();
+        }
+        check(d < 1.0e-4 && v > 0.01, fmt("5 s in waves as lines that meet in a point: within %.1e m, moved %.3f m", d, v));
+    }
+    auto err = [](const std::string &t) -> std::string
+    {
+        try {coral_case c; c.read_string("time dt 0.05 end 1\nline_type c d 0.1 mass 20 EA 1e7 EI 1e3\n" + t, ".");}
+        catch(const std::exception &e) {return e.what();}
+        return "";
+    };
+    const std::string q = "mooring q dynamic a ground 80 0 -50 b ground 0 0 0 section c 40 20 section c 65 32",
+                      t = "mooring t dynamic a ground 40 0 -50 b q.p1 L 21 d 0.04 mass 2 EA 1e6\n";
+    check(err(q + "\n" + t).empty() && err(t + q + "\n").find("must stand before") != std::string::npos, "the tether after the cable; before it refused");
+    check(err(q + " bend_stiffener_p2 2 0.3 0.12 1e8\n").find("no such junction") != std::string::npos
+          && !err("point q.p1 0 0 0\n" + q + "\n").empty() && !err(q + "\nmooring t dynamic a ground 40 0 -50 b q.p2 L 21 d 0.04 mass 2 EA 1e6\n").empty(),
+          "a junction that is not there, a point with its name refused");
+}
+
+static void test_monopile()
+{
+    std::cout<<"a cable beside a monopile, on the bed"<<std::endl;
+    // the flow around the pile: at rest in front, twice the velocity at the side, the convective acceleration that of the
+    // potential flow (the gradient of |u|^2/2)
+    {
+        const pile_flow P(3.0, -2.0, 10.0);
+        const Vec3 U(1.2, 0.5, 0.1), A(0.3, -0.2, 0.05), e = Vec3(1.2, 0.5, 0.0).normalized(), s(-e(1), e(0), 0.0), c(3.0, -2.0, 0.0);
+        auto vel = [&](const Vec3 &p) {Vec3 u = U, a = Vec3::Zero(); P.around(p, u, a); return u;};
+        const Vec3 f = vel(c - 5.0*e), g = vel(c + 5.0*s);
+        check(std::hypot(f(0), f(1)) < 1.0e-12 && (g - Vec3(2.0*U(0), 2.0*U(1), U(2))).norm() < 1.0e-12, "no flow in front of the pile, twice the flow at its side");
+        double err = 0.0;
+        for(int k=0; k<12; ++k)
+        {
+            const double q = 0.55*k, r = 5.2 + 0.8*k, h = 1.0e-4;
+            const Vec3 p = c + Vec3(r*std::cos(q), r*std::sin(q), 1.0);
+            Vec3 u = U, a = A, u0 = A, z = Vec3::Zero();
+            P.around(p, u, a);
+            P.around(p, u0, z);           // the unsteady part: A goes around like U
+            auto half = [&](const Vec3 &x) {const Vec3 v = vel(x); return 0.5*(v(0)*v(0) + v(1)*v(1));};
+            const Vec3 n((half(p + Vec3(h, 0, 0)) - half(p - Vec3(h, 0, 0)))/(2.0*h), (half(p + Vec3(0, h, 0)) - half(p - Vec3(0, h, 0)))/(2.0*h), 0.0);
+            err = std::max(err, (a - u0 - n).norm());
+        }
+        check(err < 1.0e-7, fmt("the acceleration: that of the water without the pile, turned, and the gradient of u^2/2 (within %.1e m/s^2)", err));
+    }
+    // the drag on a taut line that stands beside the pile, at 1.5 R from its axis across the current
+    {
+        double D[2];
+        for(int k=0; k<2; ++k)
+        {
+            coral_case c;
+            c.read_string("rho 1025\ntime dt 0.01 end 1\nwaves depth 50\n" + std::string(k ? "pile_flow 0 0 10\n" : "") +
+                          "mooring q dynamic a ground 0 7.5 -40 b ground 0 7.5 -30 no_seabed L 9.9 nseg 20 d 0.1 mass 20 EA 1e8 Can 0 current 1 0 0\n");
+            timeint ti(c.run.ti);
+            ti.initialize(c.m, 0.0);
+            Vec3 a, b;
+            system_of(c)->line_end_forces(0, a, b);
+            D[k] = std::fabs(a(0) + b(0));
+        }
+        const double f = std::pow(1.0 + 1.0/2.25, 2.0);
+        check(std::fabs(D[1]/D[0] - f) < 0.002*f, fmt("the drag on a line at 1.5 radii beside it: %.4f times that without the pile (%.4f)", D[1]/D[0], f));
+    }
+    // a loose cable on a flat bed in a current across it: it stays while 1/2 rho d Cd U^2 < mu (w - 1/2 rho d Cl U^2); faster, it
+    // slides with U - Uc
+    {
+        const double d = 0.2, mass = 40.0, mu = 0.6, Cd = 1.2, Cl = 0.9, g = 9.80665, q = 0.5*1025.0*d;
+        const double w = (mass - 1025.0*0.25*M_PI*d*d)*g, Uc = std::sqrt(mu*w/(q*(Cd + mu*Cl))), Fn = w - q*Cl*Uc*Uc;
+        double y[3], path = 0.0, work = 0.0;
+        const double F[3] = {0.97, 1.03, 1.3};
+        for(int k=0; k<3; ++k)
+        {
+            coral_case c;
+            char t[600];
+            std::snprintf(t, sizeof(t), "gravity 0 0 -9.80665\nrho 1025\ntime dt 0.01 end 1\nwaves depth 50\npoint e 0 0 -50\npoint f 10 0 -50\n"
+                          "mooring q dynamic a e b f seabed -50 L 10 nseg 20 d %g mass %g EA 1e6 BA -0.5 EI 1e4 Cdn %g Cdt 0 kb 1e5 cb 1e4 mu %g near_bed %g current 0 %.10g 0 outputs s\n",
+                          d, mass, Cd, mu, Cl, F[k]*Uc);
+            c.read_string(t);
+            timeint ti(c.run.ti);
+            ti.initialize(c.m, 0.0);
+            const mooring_system *s = system_of(c);
+            double y0 = 0.0;
+            for(int i=0; i<2000; ++i)
+            {
+                if(i==1000) {y0 = s->line_nodes(0)[10](1); path = s->slid(0, 10); work = s->slid_work(0, 10);}
+                ti.step(c.m, 0.01*i, 0.01);
+            }
+            y[k] = (s->line_nodes(0)[10](1) - y0)/10.0;
+            path = s->slid(0, 10) - path;
+            work = s->slid_work(0, 10) - work;
+        }
+        check(std::fabs(y[0]) < 1.0e-6 && y[1] > 0.5*0.03*Uc, fmt("a loose cable on the bed stays at %.2f and slides at %.2f of the current of the closed form (%.3f m/s)", F[0], F[1], Uc));
+        check(std::fabs(y[2]/(0.3*Uc) - 1.0) < 0.01 && std::fabs(path/(10.0*y[2]) - 1.0) < 1.0e-3 && std::fabs(work/(Fn*path) - 1.0) < 0.01,
+              fmt("at 1.3 times it slides at %.4f m/s (%.4f), the path counted %.3f m, the contact force %.1f N/m", y[2], 0.3*Uc, path, work/path) + fmt(" (%.1f)", Fn));
+    }
+    // the path goes on after a restart
+    {
+        const std::string t = "rho 1025\ntime dt 0.01 end 1\nwaves depth 50\npoint e 0 0 -50\npoint f 10 0 -50\n"
+                              "mooring q dynamic a e b f seabed -50 L 10 nseg 10 d 0.2 mass 40 EA 1e6 BA -0.5 EI 1e4 kb 1e5 cb 1e4 mu 0.6 current 0 1 0 outputs s viv coupled near_bed 0.9\n";
+        coral_case A, B;
+        A.read_string(t);
+        B.read_string(t);
+        timeint ta(A.run.ti), tb(B.run.ti);
+        ta.initialize(A.m, 0.0);
+        tb.initialize(B.m, 0.0);
+        std::vector<double> v;
+        for(int i=0; i<200; ++i) ta.step(A.m, 0.01*i, 0.01);
+        system_of(A)->save_state(v);
+        size_t k = 0;
+        const bool ok = const_cast<mooring_system*>(system_of(B))->load_state(v, k) && k==v.size();
+        const double p = system_of(A)->slid(0, 5);
+        check(ok && p > 0.01 && system_of(B)->slid(0, 5)==p && system_of(B)->slid_work(0, 5)==system_of(A)->slid_work(0, 5), fmt("the path is in the state of a restart (%.3f m)", p));
+    }
+    auto err = [](const std::string &t) -> std::string
+    {
+        try {coral_case c; c.read_string("time dt 0.05 end 1\n" + t, ".");}
+        catch(const std::exception &e) {return e.what();}
+        return "";
+    };
+    check(!err("pile_flow 0 0 0\n").empty() && !err("pile_flow 0 0 5\npile_flow 9 0 5\n").empty()
+          && !err("mooring q dynamic a ground 0 0 -5 b ground 9 0 -5 L 10 d 0.1 mass 20 EA 1e7 near_bed -1\n").empty(), "a pile without a diameter, two piles, a negative lift refused");
+}
+
 int main()
 {
     test_joint();
@@ -748,6 +934,8 @@ int main()
     test_coupled();
     test_fatigue();
     test_armour();
+    test_tether();
+    test_monopile();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

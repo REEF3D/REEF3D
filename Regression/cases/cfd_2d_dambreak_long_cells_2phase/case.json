@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak_long_cells",
+ "np": 1,
+ "steps": 1500,
+ "ctrl_set": {
+  "F 41": "0"
+ },
+ "ctrl_add": [
+  "N 59 2",
+  "N 57 1"
+ ],
+ "description": "cfd_2d_dambreak_long_cells with air and water.",
+ "tags": [
+  "2d",
+  "levelset",
+  "dambreak"
+ ],
+ "covers": [
+  "reini_RK3::front_mask in two phases"
+ ]
+}

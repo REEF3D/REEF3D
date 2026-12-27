@@ -33,8 +33,9 @@ class lexer;
 class fdm;
 class fdm_nhf;
 class ghostcell;
-class mooring;
+class coral_sixdof_mooring;
 class net_interface;
+class coral_membranes;
 class fish_forcing;
 
 using namespace std;
@@ -74,8 +75,6 @@ public:
     void isource2D(lexer*,fdm2D*,ghostcell*) override final;
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
 
-    // CFD mesh refinement: the forces of the fixed nets onto the grid of a patch
-    void amr_net_forces(lexer*,fdm*,int,const std::function<void(const double*,int*)>&) override final;
 
     // checkpoints (P 48, I 45): the fixed nets (X 320) and mooring lines (X 310) without a floating body
     void ckpt_state(lexer*, std::vector<double>&) override final;
@@ -83,13 +82,14 @@ public:
     
 private:
     net_interface *pnetinter;
+    coral_membranes *pmembranes = nullptr;   // impermeable membranes (X 330)
     fish_forcing *pfish;           // X 340: the forces of a school of fish
     
     Eigen::Matrix3d quatRotMat;
 
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
-	vector<mooring*> pmooring;
+	vector<coral_sixdof_mooring*> pmooring;
     
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
 	vector<double> Xne, Yne, Zne, Kne, Mne, Nne;    

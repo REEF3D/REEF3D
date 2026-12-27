@@ -26,14 +26,14 @@ Author: Hans Bihs
 sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
                                        bedzh(p),bedzh0(p),bedch(p),bedsole(p),
                                        vz(p),dh(p),reduce(p),
-                                       ks(p),ks_eff(p),ro(p),
+                                       ks(p),ks_eff(p),ks_bed(p),skin(p),ro(p),
                                        tau_eff(p),tau_crit(p),shearvel_eff(p),shearvel_crit(p),shields_eff(p),shields_crit(p),
                                        qb(p),qbe(p),qbs(p),
                                        alpha(p),teta(p),gamma(p),beta(p),phi(p),
                                        active(p),
                                        bedk(p),slide_fh(p),
                                        cbe(p),cb(p),cbn(p),conc(p),rbe(p),wsx(p),rbf(p),rbz(p),ub(p),vb(p),dryd(p),
-                                       waterlevel(p),guard(p),MOB(p),tau_i(p),tau_x(p),tau_y(p)
+                                       waterlevel(p),frx(p),fry(p),guard(p),MOB(p),tau_i(p),tau_x(p),tau_y(p)
 {
     dk = p->S20;
     pmix = nullptr;
@@ -41,9 +41,12 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
     for(int n=0; n<p->imax*p->jmax; ++n)
     {
     rbe.V[n] = 1.0;
+    ks_bed.V[n] = p->S21*p->S20;
+    skin.V[n] = 1.0;
     wsx.V[n] = 0.0;
     rbf.V[n] = 1.0;
     rbz.V[n] = 0.0;
+    frx.V[n] = fry.V[n] = 0.0;
     }
 
 }
@@ -65,4 +68,15 @@ bool sediment_fdm::started(lexer *p)
     return p->simtime/p->wT>=p->S47 && p->count>0;
     
     return p->count>p->S43;
+}
+
+double sediment_fdm::rigid_level(lexer *p, int ii, int jj)
+{
+    if(p->A10==6)
+    return p->global_zmin;
+
+    if(p->solidbed==nullptr || (p->A10!=2 && !(p->A10==5 && p->S134==1 && p->A580!=1)))
+    return -1.0e10;
+
+    return p->solidbed[(ii-p->imin)*p->jmax + (jj-p->jmin)];
 }

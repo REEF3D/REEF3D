@@ -1,0 +1,28 @@
+{
+ "base": "cfd_3d_heave_sphere_6dof",
+ "np": 2,
+ "steps": 12,
+ "ctrl_add": [
+  "W 60 1",
+  "P 48 6",
+  "P 49 0"
+ ],
+ "files": [
+  "sound_sources.dat"
+ ],
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "sound",
+  "mpi",
+  "checkpoint"
+ ],
+ "description": "cfd_3d_heave_sphere_6dof (a floating sphere released above its equilibrium, 2 ranks) with the underwater sound W 60 1 and \"bodies moving\": the sphere is a rigid body in the sound, its share of the cells from its triangles, and its motion goes into the water; two hydrophones below it, a tone behind it; a checkpoint at step 6 (the first stage of cfd_3d_sound_bodies_restart).",
+ "covers": [
+  "sound_cfd::bodies",
+  "sound_field::set_bodies, cast, compose, body_volume",
+  "sound_field::advance with moving bodies",
+  "sound_cfd::ckpt_write with bodies"
+ ]
+}

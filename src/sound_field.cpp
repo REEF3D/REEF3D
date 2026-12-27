@@ -99,6 +99,7 @@ sound_field::sound_field(MPI_Comm c, const setup &S, const std::vector<source> &
         m = RIGID;
         m_[id(i,j,k)] = m;
     }
+    m0_ = m_;
 
     material();
 
@@ -124,8 +125,9 @@ void sound_field::material()
         if(m_[a]==RIGID || m_[b]==RIGID || (m_[a]==AIR && m_[b]==AIR)) return 0.0;
         // to the surface (p = 0 in the air cell at half the distance from the face): the gradient over half a cell
         // and half the mass, 1/rho over dx as inside but p = 0 at the face: twice
-        if(m_[a]==AIR || m_[b]==AIR) return 2.0/rho(m_[a]==AIR ? m_[b] : m_[a]);
-        return 2.0/(rho(m_[a]) + rho(m_[b]));
+        double r = (m_[a]==AIR || m_[b]==AIR) ? 2.0/rho(m_[a]==AIR ? m_[b] : m_[a]) : 2.0/(rho(m_[a]) + rho(m_[b]));
+        if(!sh_.empty() && kind_!=BODY_SOFT) r *= 1.0 - 0.5*(double(sh_[a]) + double(sh_[b]));      // the part a floating body leaves open
+        return r;
     };
     for(int k=-1; k<nk_; ++k)
     for(int j=-1; j<nj_; ++j)
@@ -137,10 +139,256 @@ void sound_field::material()
         bz_[q] = face(q,q+sz);
     }
 
+    // a cell that a floating body takes a part of has less water: stiffer by its open volume, but not by less than the mean
+    // of its open faces (the time step stays that of the water)
+    if(!sh_.empty() && kind_!=BODY_SOFT)
+    for(int k=0; k<nk_; ++k)
+    for(int j=0; j<nj_; ++j)
+    for(int i=0; i<ni_; ++i)
+    {
+        const size_t q = id(i,j,k);
+        if(sh_[q]<=0.0f) continue;
+        double g = 2.0*sh_[q] + 0.5*(double(sh_[q+sx]) + double(sh_[q-sx]) + double(sh_[q+sz]) + double(sh_[q-sz]));
+        g = S_.twoD ? g/4.0 : (g + sh_[q] + 0.5*(double(sh_[q+sy]) + double(sh_[q-sy])))/6.0;
+        K_[q] /= std::max(1.0e-3, std::max(1.0 - double(sh_[q]), 1.0 - g));
+    }
+
     MPI_Allreduce(MPI_IN_PLACE,&cm,1,MPI_DOUBLE,MPI_MAX,com_);
     // (the surface faces with twice 1/rho: the limit of the leapfrog a little lower, 1/sqrt(2 d + 1) for one such face)
     dtm_ = 0.95*S_.dx/(cm*std::sqrt((S_.twoD ? 2.0 : 3.0) + (S_.surf ? 0.5 : 0.0)));
+
+    // a soft body: a cell may have such a face on several sides
+    if(kind_==BODY_SOFT && !sh_.empty())
+    {
+        double g = 0.0;
+        for(int k=0; k<nk_; ++k)
+        for(int j=0; j<nj_; ++j)
+        for(int i=0; i<ni_; ++i)
+        {
+            const size_t q = id(i,j,k);
+            g = std::max(g, K_[q]*(bx_[q] + bx_[q-sx] + by_[q] + by_[q-sy] + bz_[q] + bz_[q-sz]));
+        }
+        MPI_Allreduce(MPI_IN_PLACE,&g,1,MPI_DOUBLE,MPI_MAX,com_);
+        if(g>0.0) dtm_ = std::min(dtm_, 0.95*S_.dx*std::sqrt(2.0/g));
+    }
 }
+
+// ---------------------------------------------------------------------------------------------
+// the floating bodies
+// ---------------------------------------------------------------------------------------------
+
+void sound_field::compose()
+{
+    m_ = m0_;
+    if(kind_==BODY_SOFT && !sh_.empty())
+    for(size_t q=0; q<m_.size(); ++q)
+    if(sh_[q]>0.5f && m_[q]!=RIGID)
+    {
+        m_[q] = AIR;
+        p_[q] = py_[q] = pz_[q] = 0.0;
+    }
+}
+
+void sound_field::cast(const std::vector<body> &B)
+{
+    // rays along z, ns x ns per column of cells: a body is between the crossings of its triangles; the share of a cell is the
+    // length of the rays in it. Several closed parts may overlap: the crossings are counted with their direction (and by
+    // turns where the triangles of a ray are not all turned outwards)
+    const int ns = 4, nr = S_.twoD ? 1 : ns;
+    const double h = S_.dx;
+    sh_.assign(m_.size(), 0.0f);
+    wf_.clear();
+
+    const size_t sy = size_t(ni_+2), sz = sy*size_t(nj_+2), st[3] = {1, sy, sz};
+    std::vector<float> one(B.size()>1 ? m_.size() : 0);
+    std::vector<std::vector<std::pair<double,int> > > hit;
+
+    for(size_t b=0; b<B.size(); ++b)
+    {
+        const std::vector<double> &T = B[b].tri;
+        double lo[2] = {1.0e30,1.0e30}, hi[2] = {-1.0e30,-1.0e30};
+        for(size_t t=0; t<T.size(); t+=3)
+        for(int d=0; d<2; ++d)
+        {
+            lo[d] = std::min(lo[d],T[t+d]);
+            hi[d] = std::max(hi[d],T[t+d]);
+        }
+        // the columns of this rank (with the halo) under the body; the rays a hair off the lattice, so that they meet no edge
+        const double ox = 1.3e-6*h, oy = 0.7e-6*h;
+        const int ia = std::max(-1, int(std::floor((lo[0] - X(0))/h - 0.5))), ib = std::min(ni_, int(std::ceil((hi[0] - X(0))/h + 0.5)));
+        const int ja = S_.twoD ? 0 : std::max(-1, int(std::floor((lo[1] - Y(0))/h - 0.5))), jb = S_.twoD ? 0 : std::min(nj_, int(std::ceil((hi[1] - Y(0))/h + 0.5)));
+        std::vector<float> &f = (B.size()>1) ? one : sh_;
+        if(B.size()>1) std::fill(one.begin(), one.end(), 0.0f);
+
+        if(ib>=ia && jb>=ja && !T.empty())
+        {
+            const int mx = (ib - ia + 1)*ns, my = (jb - ja + 1)*nr;
+            const double x0 = X(ia) - 0.5*h + 0.5*h/ns + ox, y0 = S_.twoD ? Y(0) + oy : Y(ja) - 0.5*h + 0.5*h/nr + oy, hs = h/ns;
+            hit.assign(size_t(mx)*my, {});
+            for(size_t t=0; t<T.size(); t+=9)
+            {
+                const double *P = &T[t], *Q = P + 3, *R = P + 6;
+                const double D = (Q[0] - P[0])*(R[1] - P[1]) - (R[0] - P[0])*(Q[1] - P[1]);
+                if(D==0.0) continue;
+                const double xa = std::min(P[0],std::min(Q[0],R[0])), xb = std::max(P[0],std::max(Q[0],R[0]));
+                const double ya = std::min(P[1],std::min(Q[1],R[1])), yb = std::max(P[1],std::max(Q[1],R[1]));
+                const int i0 = std::max(0, int(std::ceil((xa - x0)/hs))), i1 = std::min(mx-1, int(std::floor((xb - x0)/hs)));
+                const int j0 = S_.twoD ? ((y0>=ya && y0<=yb) ? 0 : 1) : std::max(0, int(std::ceil((ya - y0)/hs)));
+                const int j1 = S_.twoD ? 0 : std::min(my-1, int(std::floor((yb - y0)/hs)));
+                for(int j=j0; j<=j1; ++j)
+                for(int i=i0; i<=i1; ++i)
+                {
+                    const double x = x0 + i*hs, y = y0 + j*hs;
+                    const double u = ((x - P[0])*(R[1] - P[1]) - (R[0] - P[0])*(y - P[1]))/D, v = ((Q[0] - P[0])*(y - P[1]) - (x - P[0])*(Q[1] - P[1]))/D;
+                    if(u<0.0 || v<0.0 || u + v>1.0) continue;
+                    hit[size_t(i) + size_t(mx)*j].push_back({P[2] + u*(Q[2] - P[2]) + v*(R[2] - P[2]), D>0.0 ? 1 : -1});
+                }
+            }
+            const double w = 1.0/(ns*nr), zb = Z(-1) - 0.5*h;
+            for(int j=0; j<my; ++j)
+            for(int i=0; i<mx; ++i)
+            {
+                std::vector<std::pair<double,int> > &H = hit[size_t(i) + size_t(mx)*j];
+                if(H.size()<2) continue;
+                std::sort(H.begin(), H.end());
+                int sum = 0, in = 0;
+                for(const auto &q : H) sum += q.second;
+                for(size_t n=0; n+1<H.size(); ++n)
+                {
+                    in += (sum==0) ? H[n].second : (n%2==0 ? 1 : -1);
+                    if(in==0) continue;
+                    const double a = (H[n].first - zb)/h, c = (H[n+1].first - zb)/h;
+                    for(int k=std::max(0,int(std::floor(a))); k<=std::min(nk_+1,int(std::floor(c))); ++k)
+                    f[id(ia + i/ns, ja + j/nr, k-1)] += float(w*std::max(0.0, std::min(c,k+1.0) - std::max(a,double(k))));
+                }
+            }
+        }
+
+        // the faces of this body, with its share of them
+        const int jc = S_.twoD ? 1 : std::max(ja-1,-1);
+        if(kind_==BODY_MOVING)
+        for(int k=-1; k<nk_; ++k)
+        for(int j=(S_.twoD ? 0 : jc); j<=(S_.twoD ? 0 : std::min(jb,nj_-1)); ++j)
+        for(int i=std::max(ia-1,-1); i<=std::min(ib,ni_-1); ++i)
+        for(int d=0; d<3; ++d)
+        {
+            if(S_.twoD && d==1) continue;
+            const size_t q = id(i,j,k), q2 = q + st[d];
+            const double s = 0.5*(double(f[q]) + double(f[q2]));
+            if(s<=0.0 || m0_[q]==RIGID || m0_[q2]==RIGID || (m0_[q]==AIR && m0_[q2]==AIR)) continue;
+            wall_face F;
+            F.q = q; F.d = d; F.b = int(b); F.s = std::min(s,1.0);
+            F.r[0] = X(i) + (d==0 ? 0.5*h : 0.0) - B[b].c[0];
+            F.r[1] = Y(j) + (d==1 ? 0.5*h : 0.0) - B[b].c[1];
+            F.r[2] = Z(k) + (d==2 ? 0.5*h : 0.0) - B[b].c[2];
+            if(S_.twoD) F.r[1] = 0.0;
+            wf_.push_back(F);
+        }
+        if(B.size()>1)
+        for(size_t q=0; q<sh_.size(); ++q)
+        sh_[q] += one[q];
+    }
+    for(float &x : sh_)
+    x = std::min(x,1.0f);
+}
+
+double sound_field::body_volume() const
+{
+    double V = 0.0;
+    if(!sh_.empty())
+    for(int k=0; k<nk_; ++k)
+    for(int j=0; j<nj_; ++j)
+    for(int i=0; i<ni_; ++i)
+    V += sh_[id(i,j,k)];
+    MPI_Allreduce(MPI_IN_PLACE,&V,1,MPI_DOUBLE,MPI_SUM,com_);
+    return V*S_.dx*S_.dx*(S_.twoD ? 1.0 : S_.dx);
+}
+
+void sound_field::set_bodies(const std::vector<body> &B, int kind)
+{
+    if(kind==BODY_NONE || B.empty())
+    return;
+
+    // moved by a fiftieth of a cell since the last cast?
+    bool now = (kind!=kind_ || B.size()!=bo0_.size() || sh_.empty());
+    for(size_t b=0; !now && b<B.size(); ++b)
+    {
+        now = B[b].tri.size()!=bo0_[b].tri.size();
+        for(size_t t=0; !now && t<B[b].tri.size(); ++t)
+        now = std::fabs(B[b].tri[t] - bo0_[b].tri[t])>0.02*S_.dx;
+    }
+
+    auto vel = [](const body &o, const wall_face &F)
+    {
+        const double *w = o.w, *r = F.r;
+        const double c[3] = {w[1]*r[2] - w[2]*r[1], w[2]*r[0] - w[0]*r[2], w[0]*r[1] - w[1]*r[0]};
+        return o.v[F.d] + c[F.d];
+    };
+    std::vector<double> *V[3] = {&vx_,&vy_,&vz_};
+    dv_.clear();
+
+    if(now)
+    {
+        // the velocity at a face is that of the water in its open part and of the body in the rest: taken apart with the
+        // old shares and put together with the new ones (over the next step: all at once would be a click)
+        const bool first = bo_.size()!=B.size();
+        std::vector<double> so[3], uo[3];
+        if(kind==BODY_MOVING)
+        {
+            auto gather = [&](const std::vector<body> &O, std::vector<double> *s, std::vector<double> *u)
+            {
+                for(int d=0; d<3; ++d)
+                {
+                    s[d].assign(m_.size(),0.0);
+                    u[d].assign(m_.size(),0.0);
+                }
+                for(const wall_face &F : wf_)
+                {
+                    s[F.d][F.q] += F.s;
+                    u[F.d][F.q] += F.s*vel(O[F.b],F);
+                }
+            };
+            if(!first) gather(bo_,so,uo);
+            kind_ = kind;
+            cast(B);
+            std::vector<double> sn[3], un[3];
+            const std::vector<body> &O = first ? B : bo_;    // (the step begins with the velocity the last one ended with)
+            gather(O,sn,un);
+            for(int d=0; d<3; ++d)
+            for(size_t q=0; q<m_.size(); ++q)
+            if(sn[d][q]>0.0 || (!first && so[d][q]>0.0))
+            {
+                const double a = first ? 0.0 : std::min(1.0,so[d][q]), u0 = first ? 0.0 : uo[d][q];
+                const double c = std::min(1.0,sn[d][q]);
+                // (the water where the body filled the face: with the body)
+                const double vw = (a<0.98) ? ((*V[d])[q] - u0)/(1.0 - a) : u0/a;
+                dv_.push_back({q, d, (1.0 - c)*vw + un[d][q] - (*V[d])[q]});
+            }
+        }
+        else
+        {
+            kind_ = kind;
+            cast(B);
+        }
+        bo0_ = B;
+        compose();
+        material();
+    }
+
+    // from the velocities of the last step to these, over the next one
+    const bool first = bo_.size()!=B.size();
+    U0_.clear();
+    for(size_t b=0; b<B.size(); ++b)
+    {
+        const body &o = first ? B[b] : bo_[b];
+        for(int q=0; q<3; ++q) U0_.push_back(o.v[q]);
+        for(int q=0; q<3; ++q) U0_.push_back(o.w[q]);
+    }
+    bo_ = B;
+    for(body &o : bo_) {o.tri.clear(); o.tri.shrink_to_fit();}
+}
+
+// ---------------------------------------------------------------------------------------------
 
 void sound_field::set_cells(const std::function<int(double,double,double,int)> &fn)
 {
@@ -150,10 +398,10 @@ void sound_field::set_cells(const std::function<int(double,double,double,int)> &
     for(int i=0; i<ni_; ++i)
     {
         const size_t q = id(i,j,k);
-        const int m = fn(X(i),Y(j),Z(k),m_[q]);
-        if(m!=m_[q])
+        const int m = fn(X(i),Y(j),Z(k),m0_[q]);
+        if(m!=m0_[q])
         {
-            m_[q] = (unsigned char)(m);
+            m0_[q] = (unsigned char)(m);
             if(m==AIR || m==RIGID)
             p_[q] = py_[q] = pz_[q] = 0.0;
             ch = 1;
@@ -164,15 +412,16 @@ void sound_field::set_cells(const std::function<int(double,double,double,int)> &
     return;
 
     // the halo of the cells in x
-    std::vector<double> a(m_.begin(), m_.end());
+    std::vector<double> a(m0_.begin(), m0_.end());
     halo(a,true);
     halo(a,false);
     for(int k=0; k<nk_; ++k)
     for(int j=0; j<nj_; ++j)
     {
-        if(rank_>0) m_[id(-1,j,k)] = (unsigned char)(a[id(-1,j,k)]);
-        if(rank_<np_-1) m_[id(ni_,j,k)] = (unsigned char)(a[id(ni_,j,k)]);
+        if(rank_>0) m0_[id(-1,j,k)] = (unsigned char)(a[id(-1,j,k)]);
+        if(rank_<np_-1) m0_[id(ni_,j,k)] = (unsigned char)(a[id(ni_,j,k)]);
     }
+    compose();
     material();
 }
 
@@ -268,7 +517,7 @@ double sound_field::wall(const source &s, double t) const
 
 bool sound_field::quiet(double t0, double t1) const
 {
-    if(on_)
+    if(on_ || kind_==BODY_MOVING)
     return false;
     for(const source &s : src_)
     {
@@ -409,6 +658,18 @@ void sound_field::step(double t, double dt)
         }
     }
 
+    // the hull of a moving body: its acceleration, by its share of the face
+    if(!acc_.empty())
+    for(const wall_face &F : wf_)
+    {
+        const double *A = &acc_[6*F.b], *r = F.r;
+        const double c[3] = {A[4]*r[2] - A[5]*r[1], A[5]*r[0] - A[3]*r[2], A[3]*r[1] - A[4]*r[0]};
+        (F.d==0 ? vx_ : (F.d==1 ? vy_ : vz_))[F.q] += dt*F.s*(A[F.d] + c[F.d]);
+    }
+
+    for(const kick &F : dv_)
+    (F.d==0 ? vx_ : (F.d==1 ? vy_ : vz_))[F.q] += dt/Tst_*F.v;
+
     halo(vx_,true);
 
     for(int k=0; k<nk_; ++k)
@@ -470,6 +731,13 @@ int sound_field::advance(double t0, double t1)
     const size_t np = pb_.size();
     std::vector<double> b(4*np*size_t(n), 0.0);
 
+    Tst_ = t1 - t0;
+    acc_.clear();
+    if(kind_==BODY_MOVING)
+    for(size_t o=0; o<bo_.size(); ++o)
+    for(int q=0; q<6; ++q)
+    acc_.push_back(((q<3 ? bo_[o].v[q] : bo_[o].w[q-3]) - U0_[6*o+q])/(t1 - t0));
+
     // (a sample is at the middle of the step, where v is: p the mean of its two ends)
     for(int m=0; m<n; ++m)
     {
@@ -500,6 +768,8 @@ int sound_field::advance(double t0, double t1)
             tr_[q].push_back({t0 + (m + 0.5)*dt, o[0], {o[1], o[2], o[3]}});
         }
     }
+
+    dv_.clear();
 
     // quiet again: no source and the energy a millionth of its largest value; the water is still then
     const double e = energy();
@@ -576,12 +846,25 @@ void sound_field::state(std::vector<double> &v) const
     v.push_back(x);
     for(const std::vector<double> *a : {&p_,&py_,&pz_,&vx_,&vy_,&vz_,&pk_,&E_,&ap_})
     v.insert(v.end(), a->begin(), a->end());
+
+    // the cells as the flow left them, the bodies at their last cast and their velocities
+    v.insert(v.end(), m0_.begin(), m0_.end());
+    v.push_back(double(kind_));
+    v.push_back(double(bo_.size()));
+    for(size_t b=0; b<bo_.size(); ++b)
+    {
+        v.push_back(double(bo0_[b].tri.size()));
+        v.insert(v.end(), bo0_[b].tri.begin(), bo0_[b].tri.end());
+        for(const body *o : {&bo0_[b], &bo_[b]})
+        for(const double *x : {o->c, o->v, o->w})
+        v.insert(v.end(), x, x+3);
+    }
 }
 
 bool sound_field::restore(const std::vector<double> &v)
 {
     const size_t n = p_.size();
-    if(v.size()!=4 + 9*n || size_t(v[0])!=n)
+    if(v.size()<6 + 10*n || size_t(v[0])!=n)
     return false;
     on_ = v[1]!=0.0;
     Emax_ = v[2];
@@ -592,6 +875,28 @@ bool sound_field::restore(const std::vector<double> &v)
         std::copy(v.begin()+o, v.begin()+o+n, a->begin());
         o += n;
     }
+    for(size_t q=0; q<n; ++q)
+    m0_[q] = (unsigned char)(v[o++]);
+    kind_ = int(v[o++]);
+    const size_t nb = size_t(v[o++]);
+    bo_.assign(nb,body());
+    bo0_.assign(nb,body());
+    for(size_t b=0; b<nb; ++b)
+    {
+        const size_t m = size_t(v[o++]);
+        bo0_[b].tri.assign(v.begin()+o, v.begin()+o+m);
+        o += m;
+        for(body *w : {&bo0_[b], &bo_[b]})
+        for(double *x : {w->c, w->v, w->w})
+        for(int q=0; q<3; ++q)
+        x[q] = v[o++];
+    }
+    if(nb>0) cast(bo0_);
+    // (the restored water, not that of compose)
+    const std::vector<double> p0 = p_, p1 = py_, p2 = pz_;
+    compose();
+    p_ = p0; py_ = p1; pz_ = p2;
+    material();
     return true;
 }
 
@@ -652,6 +957,12 @@ bool sound_field::read(const std::string &name, file &F, std::string &msg)
             F.src.push_back(q);
         }
         else if(k=="probe") {std::array<double,3> v; ok = bool(s>>v[0]>>v[1]>>v[2]); F.probes.push_back(v);}
+        else if(k=="bodies")
+        {
+            std::string w;
+            ok = bool(s>>w) && (w=="none" || w=="rigid" || w=="soft" || w=="moving");
+            F.bodies = (w=="none") ? BODY_NONE : (w=="soft" ? BODY_SOFT : (w=="moving" ? BODY_MOVING : BODY_RIGID));
+        }
         else if(k=="ear") {ok = bool(s>>F.ear_lo>>F.ear_hi); F.ear = true;}
         else ok = false;
 

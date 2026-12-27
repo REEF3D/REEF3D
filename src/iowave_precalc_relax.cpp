@@ -59,131 +59,14 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
     }
     pgc->gcsl_start4(p,eta,50);
     
-    count=0;
-    if(!zc_built) zonecol_build(p);
-    ZULOOP
-    {
-        xg = xgen1(p);
-        yg = ygen1(p);
-        dg = distgen(p);
-        db = distbeach(p);
-
-        zloc1 = p->pos1_z();
-        fsfloc = 0.5*(eta(i,j)+eta(i+1,j)) + p->phimean;
+    // the velocities of the wave theory in the cells of the generation zone: here, or the device evaluates
+    // them in its relaxation kernel (N 60, iowave_relax_device.cpp); then uval, vval, wval are not filled,
+    // and u_relax, v_relax, w_relax fill them when the host relaxes after all (velpre_valid)
+    velpre_valid = false;
     
-        if(zloc1<=fsfloc)
-        z = zloc1-p->phimean;
-        
-        if(zloc1>fsfloc)
-        z = 0.5*(eta(i,j)+eta(i+1,j));
-		
-		// Wave Generation
-		if(p->B98==2 && u_switch==1)
-        {
-            // Zone 1
-            if(dg<1.0e20)
-            {
-            if(zsel)
-            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
-            if(zloc1<=fsfloc+epsi)
-            {
-            double uw,vw,ww;
-            wave_uvw_c(p,pgc,3*gen_idx[IJ]+1,z,uw,vw,ww);
-            uval[count] = uw + p->Ui;
-            }
-            
-            if(zloc1>fsfloc+epsi)
-            uval[count] = 0.0;
-            
-            ++count;
-            }
-		}
-    }
-		
-    count=0;
-    if(!zc_built) zonecol_build(p);
-    ZVLOOP
-    {
-        xg = xgen2(p);
-        yg = ygen2(p);
-        dg = distgen(p);
-        db = distbeach(p);
-
-        zloc2 = p->pos2_z();
-        fsfloc = 0.5*(eta(i,j)+eta(i,j+1)) + p->phimean;
+    if(!relax_dev_wave(p,pgc))
+    wavegen_precalc_relax_vel(p,pgc);
     
-
-        if(zloc2<=fsfloc)
-        z = zloc2-p->phimean;
-        
-        if(zloc2>fsfloc)
-        z = 0.5*(eta(i,j)+eta(i,j+1));
-
-		// Wave Generation
-		if(p->B98==2 && v_switch==1)
-        {
-            // Zone 1
-            if(dg<1.0e20)
-            {
-            if(zsel)
-            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
-            if(zloc2<=fsfloc+epsi)
-            {
-            double uw,vw,ww;
-            wave_uvw_c(p,pgc,3*gen_idx[IJ]+2,z,uw,vw,ww);
-            vval[count] = vw;
-            }
-            
-            if(zloc2>fsfloc+epsi)
-            vval[count] = 0.0;
-            
-            ++count;
-            }
-		}
-    }
-
-    count=0;
-    if(!zc_built) zonecol_build(p);
-    ZWLOOP
-    {
-        xg = xgen(p);
-        yg = ygen(p);
-        dg = distgen(p);
-        db = distbeach(p);
-
-        zloc3 = p->pos3_z();
-        fsfloc = eta(i,j) + p->phimean;
-    
-        if(zloc3<=fsfloc)
-        z = zloc3-p->phimean;
-        
-        if(zloc3>fsfloc)
-        z = eta(i,j);
-
-
-		// Wave Generation		
-		if(p->B98==2 && w_switch==1)
-        {
-            // Zone 1
-            if(dg<1.0e20)
-            {
-            if(zsel)
-            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
-            if(zloc3<=fsfloc+epsi)
-            {
-            double uw,vw,ww;
-            wave_uvw_c(p,pgc,3*gen_idx[IJ],z,uw,vw,ww);
-            wval[count] = ww;
-            }
-            
-            if(zloc3>fsfloc+epsi)
-            wval[count] = 0.0;
-            
-            ++count;
-            }
-		}
-    }	
-
     count=0;
     if(!zc_built) zonecol_build(p);
     ZLOOP
@@ -311,3 +194,140 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
     select_sources(nullptr);
 }
     
+
+
+void iowave::wavegen_precalc_relax_vel(lexer *p, ghostcell *pgc)
+{
+    double fsfloc;
+    const bool zsel = zones.has_sources();
+    
+    count=0;
+    if(!zc_built) zonecol_build(p);
+    ZULOOP
+    {
+        xg = xgen1(p);
+        yg = ygen1(p);
+        dg = distgen(p);
+        db = distbeach(p);
+
+        zloc1 = p->pos1_z();
+        fsfloc = 0.5*(eta(i,j)+eta(i+1,j)) + p->phimean;
+    
+        if(zloc1<=fsfloc)
+        z = zloc1-p->phimean;
+        
+        if(zloc1>fsfloc)
+        z = 0.5*(eta(i,j)+eta(i+1,j));
+		
+		// Wave Generation
+		if(p->B98==2 && u_switch==1)
+        {
+            // Zone 1
+            if(dg<1.0e20)
+            {
+            if(zsel)
+            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
+            if(zloc1<=fsfloc+epsi)
+            {
+            double uw,vw,ww;
+            wave_uvw_c(p,pgc,3*gen_idx[IJ]+1,z,uw,vw,ww);
+            uval[count] = uw + p->Ui;
+            }
+            
+            if(zloc1>fsfloc+epsi)
+            uval[count] = 0.0;
+            
+            ++count;
+            }
+		}
+    }
+		
+    count=0;
+    if(!zc_built) zonecol_build(p);
+    ZVLOOP
+    {
+        xg = xgen2(p);
+        yg = ygen2(p);
+        dg = distgen(p);
+        db = distbeach(p);
+
+        zloc2 = p->pos2_z();
+        fsfloc = 0.5*(eta(i,j)+eta(i,j+1)) + p->phimean;
+    
+
+        if(zloc2<=fsfloc)
+        z = zloc2-p->phimean;
+        
+        if(zloc2>fsfloc)
+        z = 0.5*(eta(i,j)+eta(i,j+1));
+
+		// Wave Generation
+		if(p->B98==2 && v_switch==1)
+        {
+            // Zone 1
+            if(dg<1.0e20)
+            {
+            if(zsel)
+            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
+            if(zloc2<=fsfloc+epsi)
+            {
+            double uw,vw,ww;
+            wave_uvw_c(p,pgc,3*gen_idx[IJ]+2,z,uw,vw,ww);
+            vval[count] = vw;
+            }
+            
+            if(zloc2>fsfloc+epsi)
+            vval[count] = 0.0;
+            
+            ++count;
+            }
+		}
+    }
+
+    count=0;
+    if(!zc_built) zonecol_build(p);
+    ZWLOOP
+    {
+        xg = xgen(p);
+        yg = ygen(p);
+        dg = distgen(p);
+        db = distbeach(p);
+
+        zloc3 = p->pos3_z();
+        fsfloc = eta(i,j) + p->phimean;
+    
+        if(zloc3<=fsfloc)
+        z = zloc3-p->phimean;
+        
+        if(zloc3>fsfloc)
+        z = eta(i,j);
+
+
+		// Wave Generation		
+		if(p->B98==2 && w_switch==1)
+        {
+            // Zone 1
+            if(dg<1.0e20)
+            {
+            if(zsel)
+            select_sources(gen_src[gen_idx[IJ]]);   // zone sources (B 524)
+            if(zloc3<=fsfloc+epsi)
+            {
+            double uw,vw,ww;
+            wave_uvw_c(p,pgc,3*gen_idx[IJ],z,uw,vw,ww);
+            wval[count] = ww;
+            }
+            
+            if(zloc3>fsfloc+epsi)
+            wval[count] = 0.0;
+            
+            ++count;
+            }
+		}
+    }	
+
+    if(zones.has_sources())
+    select_sources(nullptr);
+    
+    velpre_valid = true;
+}

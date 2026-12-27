@@ -57,6 +57,11 @@ void sflow_f::logic(lexer *p, fdm2D* b, ghostcell* pgc)
     if(p->N48>=1 && p->A226==0)
 	ptime = new sflow_etimestep(p,b);
     
+    // SSP-RK2 with the 5th order reconstruction (A 211 4) amplifies short waves of 4 to 12 cells. Linear theory, 2D: per time
+    // step 0.01 % at N 47 0.3, 0.2 % at 0.4, 2 % at 0.5; 1D: 0.7 % at 0.3. SSP-RK3 is stable up to N 47 0.5
+    if(p->N48>=1 && p->A210==2 && p->A211>=4 && p->N47>0.301 && p->mpirank==0)
+    cout<<"SFLOW warning: A 210 2 (RK2) with N 47 "<<p->N47<<": short waves of 4 to 12 cells grow slowly on their own. Use A 210 3 (RK3), or N 47 0.25"<<endl;
+
     // semi-implicit free surface (A 210 11/12/13): advective time step
     if(p->N48>=1 && p->A226==1)
 	ptime = new sflow_timestep_SI(p,b);

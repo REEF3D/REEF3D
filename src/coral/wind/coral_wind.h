@@ -54,6 +54,13 @@ namespace coral
         virtual double hub_speed(double t) const = 0;
         // unit vector of the mean wind at p (the axis of the wakes); default: the horizontal direction of velocity()
         virtual Vec3 mean_direction(const Vec3 &p, double t) const;
+        // a medium with motions of its own at the points of a load (the waves at the foils, sampled by a resolved fluid at
+        // point index of owner): the velocity with them at p, and their acceleration du; default: velocity(), none.
+        // kinematics_source: whose points load::kinematics_points then has to give (nullptr: none)
+        virtual Vec3 velocity_at(const void*, int, const Vec3 &p, double t, Vec3 &du) const {du.setZero(); return velocity(p, t);}
+        virtual const void *kinematics_source() const {return nullptr;}
+        // height of the surface of such a medium over its still level at the point (the waves; default 0)
+        virtual double surface_at(const void*, int, const Vec3&, double) const {return 0.0;}
     };
 
     // IEC 61400-1 ed. 3 wind turbine class and the turbulence models
@@ -102,7 +109,8 @@ namespace coral
         struct series_row {double t, U, dir, w, alpha, hshear, vshear, gust;};
         void set_series(const std::vector<series_row> &rows, double L_ref);
         // InflowWind's uniform wind file (.hh/.wnd): t U dir(deg, positive clockwise from above) [w] [h-shear]
-        // [alpha] [lin. v-shear] [gust] [upflow]; comment lines start with '!' or '#'
+        // [alpha] [lin. v-shear] [gust] [upflow]; comment lines start with '!' or '#'; the direction turns the short
+        // way round from row to row
         static bool read_uniform(const std::string &file, std::vector<series_row> &rows, std::string &msg);
 
         void set_event(iec_event e, const iec_turbine &tc, double t0) {event_ = e; iec_ = tc; t_event_ = t0;}

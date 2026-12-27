@@ -63,6 +63,64 @@ void force::force_calc(lexer* p, fdm *a, ghostcell *pgc)
     A_tot = pgc->globalsum(F[3]);
 }
 
+// The pressure at the sample point of a piece (P 91 cells off the surface): linear between the cell centres
+// around it (ccipol4a) where all of them lie in the fluid.  With the direct forcing the pressure of the
+// cells inside a solid is not that of the fluid: the projection runs through the solid, whose cells hold
+// no gravity (a block on the bed in still water, 1 cm cells: 2712 Pa in the first cell inside against 2892 Pa
+// outside, at the bed), and a sample point between a fluid and a solid cell took part of it: the force on one
+// side of the block 2.3 % low.  On a body with both sides on one grid the two errors cancel; with the mesh
+// refinement and a patch edge through the body they do not (0.082 N across a block with 3.35 N per side).
+// Now from the cells of the stencil in the fluid only (the solid and the bed positive, no wall cell), their
+// weights kept, and from their centre to the point with the weight of the fluid (rho g).  No fluid cell in
+// the stencil: as before
+double force::press_fluid(lexer *p, fdm *a, double xp, double yp, double zp)
+{
+    const int is = i, js = j, ks = k;
+
+    i = p->posf_i(xp);
+    j = p->posf_j(yp);
+    k = p->posf_k(zp);
+
+    const double wa = (p->XP[IP1]-xp)/p->DXP[IP];
+    const double wb = (p->j_dir==1) ? (p->YP[JP1]-yp)/p->DYP[JP] : 1.0;
+    const double wc = (p->ZP[KP1]-zp)/p->DZP[KP];
+    const int i0 = i, j0 = j, k0 = k;
+    const int nb = (p->j_dir==1) ? 2 : 1;
+
+    double sw = 0.0, sp = 0.0, sr = 0.0, sx = 0.0, sy = 0.0, sz = 0.0;
+    int nfluid = 0;
+    for(int qa=0; qa<2; ++qa)
+    for(int qb=0; qb<nb; ++qb)
+    for(int qc=0; qc<2; ++qc)
+    {
+        i = i0+qa;
+        j = j0+qb;
+        k = k0+qc;
+        const double w = (qa==0 ? wa : 1.0-wa)*(qb==0 ? wb : 1.0-wb)*(qc==0 ? wc : 1.0-wc);
+        if(!(a->solid(i,j,k)>0.0 && a->topo(i,j,k)>0.0 && p->flag4[IJK]>0))
+        continue;
+        ++nfluid;
+        sw += w;
+        sp += w*a->press(i,j,k);
+        sr += w*a->ro(i,j,k);
+        sx += w*p->XP[IP];
+        sy += w*p->YP[JP];
+        sz += w*p->ZP[KP];
+    }
+
+    i = is;
+    j = js;
+    k = ks;
+
+    if(nfluid==2*nb*2 || sw<1.0e-6)
+    return p->ccipol4a(a->press,xp,yp,zp);
+
+    double val = sp/sw + sr/sw*(p->W20*(xp-sx/sw) + p->W22*(zp-sz/sw));
+    if(p->j_dir==1)
+    val += sr/sw*p->W21*(yp-sy/sw);
+    return val;
+}
+
 // the pieces of this grid: F = Fx, Fy, Fz, area, Ax, Ay, Px (added)
 void force::force_sum(lexer* p, fdm *a, double *F)
 {
@@ -223,7 +281,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             dv = (vval - un*ny)/dn;
             dw = (wval - un*nz)/dn;
             
-            pval =      p->ccipol4a(a->press,xloc,yloc,zloc) - p->pressgage;
+            pval =      press_fluid(p,a,xloc,yloc,zloc) - p->pressgage;
 
             if(hyd>0)
             {

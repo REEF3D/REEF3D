@@ -1,0 +1,22 @@
+{
+ "description": "sflow_1d_si_seiche with the linear drag of internal waves at a sill (R 50 2, drag.asc, cl = 0.02 m/s in the whole basin, h = 10 m): the seiche decays with exp(-cl t/(2 h)), 1.00e-3 1/s, on top of the damping of the theta scheme (measured 1.23e-3 with and 0.23e-3 without the drag).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 202,
+ "files": [
+  "drag.asc"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "hydro",
+  "closed",
+  "semi_implicit"
+ ],
+ "covers": [
+  "R 50 2 raster of the linear drag",
+  "sflow_momentum_SI::friction"
+ ],
+ "architect": "Hans Bihs"
+}

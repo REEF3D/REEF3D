@@ -1,0 +1,21 @@
+{
+ "description": "REEF3D::SEASTATE diffraction from the FNPF transfer functions of two water levels (seastate-transfer.r3k at -2 m, seastate-transfer-2.r3k at +2 m) for a still water level of +1 m (F 60): the transfer function is linear between the two (seastate_transfer::blend); check of the depth in the box against the files. Validation in Dropbox SEASTATE/validation/93_fnpf_transfer_hardening.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat",
+  "seastate-spcout.dat",
+  "seastate-transfer-2.r3k",
+  "seastate-transfer.r3k"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_f::transfer_level",
+  "seastate_transfer::blend, same"
+ ]
+}

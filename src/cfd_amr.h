@@ -67,6 +67,7 @@ class field3;
 class weno_flux_nug;
 class fluid_update_fsf_heat;
 class force;
+class pic_f_amr;
 struct cfd_amr_cpm;
 
 using namespace std;
@@ -140,6 +141,9 @@ struct cfd_amr_field
 //    velocities of all leaf cells are divergence free together
 //    the end of the stage on every grid (level set, density, viscosity), then the restriction of
 //    velocities, level set, pressure onto the cells and faces under a patch
+//
+//  PIC, single phase (F 81 1, G 7 0, G 40 0): the particles of all grids, the level set and the velocities at the
+//  surface from them in place of the level set transport (pic_f_amr.h).
 //
 //  The step size is the minimum of all levels.  Scope of this version: two-phase or single-phase
 //  flow (F 30, N 40 2/3), RANS turbulence, solids and topography (the entities of the grid file
@@ -294,6 +298,8 @@ struct cfd_amr_wclock
 
 class cfd_amr : public reefamr3d, public amr_grid_lookup
 {
+    friend class pic_f_amr;
+
 public:
     cfd_amr(lexer*, fdm*, ghostcell*, momentum*, pressure*, poisson*, ioflow*, vrans*, fsi*, initialize*, turbulence*, sixdof*);
     virtual ~cfd_amr();
@@ -358,6 +364,11 @@ public:
     // after the composite projection of stage s, over all patches of a level with the fills of the
     // siblings between the layers (cfd_singlephase::ext_begin, ext_layer, ext_end)
     void single_extend(ghostcell*, int);
+
+    // PIC (F 81 1, pic_f_amr.h): the particles on all grids. They bring phi and move in the stages of step_comp;
+    // the regrid of the step waits for them (true: there are new patches)
+    bool pic_regrid(lexer*, ghostcell*);
+    pic_f_amr *pic = nullptr;
     void single_extend_level(ghostcell*, int l, int s, bool bc=true);   // (one level: G 7 1 after pr_level)
 
     double tm[8] = {0,0,0,0,0,0,0,0};
@@ -539,10 +550,11 @@ private:
     void advance(int l, double dtc, double tc);
     void patch_step(int l, double dt, double th0, double t);
     void save_old(int l);
-    void interp(int l, double th);
+    void interp(int l, double th, int only=-1);     // only: this field alone (a time level index)
     void fill_level(int l, double th);
     void restrict_sub(int l);
     double tin[3], tout[3];         // stage input and output times in units of the step
+    vector<vector<double>> th_in;   // per level and field: the time of tsf (interp; -1 none)
     vector<double> th_end;          // per level: end of its last step in the step of the coarser level
 
     // composite volume of the level set (F 46 2/3): leaf cells of all grids
@@ -564,6 +576,8 @@ private:
     void pr_setup();
     void pr_stencils();
     void pr_weights();
+    double pr_above(int gc, const int *ci, double wfine, field &phi);
+    double pr_between(lexer *pp, field &pf, int i, int j, int kt, double dist);   // pr_hydro: the weight between the top cell of a patch and the coarse cell above   // pr_hydro: the weight above a patch, coarse less fine
     void pr_hydro(int lsub=-1);         // lsub >= 0 (G 7 1, the projection of level lsub): the coarser grids at the time of the stage
     double pr_xs(const cfd_amr_cf&, int k);
     double pr_ps(const cfd_amr_cf&);
@@ -575,7 +589,9 @@ private:
     void pr_apertures();                // D 1 2: the open fractions of the faces at the patch edges
     double cf_weight(const cfd_amr_cf &F);  // the share of a fine face in the velocity of its coarse face
     void cf_coarse_faces(int s);        // D 1 2: the coarse faces at the patch edges from their fine faces
-    void pr_project(lexer*, ghostcell*, int s);
+    // (src: with this right-hand side (rhsvec of every grid, after its matrix) and the velocities 0 given: the
+    // displacement of the particles, pic_f_amr::volume)
+    void pr_project(lexer*, ghostcell*, int s, const std::function<void()> *src=nullptr);
     void pr_sync(int k, int lmin=0, bool sh1=false);     // sh1: the shadows only where the operator reads them (pr_apply)
     void pr_covered_coef();                              // the coarse couplings under the finer patches from the fine faces
     void pr_halo0(field &f);                             // the halo of a level-0 vector (ranks, periodic edges)
@@ -642,8 +658,7 @@ private:
     void body_loads(int s, double t, bool fin);
     void body_end();
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
-    // the nets (X 320, of the bodies or fixed): their forces on the fluid on every patch, G 7 0
-    sixdof *nets6 = nullptr;
+    // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();
     // flexible rod trees (Z 20, G 7 0): sampled on the finest grid that holds a point, their reaction
     // on the faces of the patches as well (rod_sample before, rod_forces after the momentum of level 0)
@@ -786,6 +801,7 @@ private:
     void sc_kappa(int g);
     void sc_save(int g);
     void sc_flux(int g);
+    void sc_source(int g, double dt);
     void sc_record(int g, double w, bool coarse, int lfine);
     void sc_record_diff(int g, double w, bool coarse, int lfine);
     void sc_update(int g, int s, double dt);

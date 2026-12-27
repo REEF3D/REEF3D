@@ -42,6 +42,8 @@ sflow_rough_manning::~sflow_rough_manning()
 // of the deep cells, e.g. 2 cm of sheet flow on a floodplain with 20 m cells (dt gamma 2.8: velocities of +-2 m/s
 // instead of 0.05 m/s) and the film of a wetting front. The steady state is unchanged (L = gamma UH).
 
+// b->cl [m/s]: the linear drag of internal waves (HYDRO R 50 2/3), gamma = (c_f |u| + cl)/h; zero without
+
 void sflow_rough_manning::factor(lexer *p, fdm2D *b, slice &fr, slice &U, slice &V, slice &WL)
 {
     SLICELOOP4
@@ -53,7 +55,7 @@ void sflow_rough_manning::factor(lexer *p, fdm2D *b, slice &fr, slice &U, slice 
         manning = pow(b->ks(i,j),1.0/6.0)/20.0;
         cf = pow(manning,2.0)*fabs(p->W22)/pow(WLIJ,1.0/3.0);
 
-        fr(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(U(i,j)*U(i,j) + V(i,j)*V(i,j))/WLIJ);
+        fr(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(U(i,j)*U(i,j) + V(i,j)*V(i,j))/WLIJ + p->dt*b->cl(i,j)/WLIJ);
         }
     }
 }

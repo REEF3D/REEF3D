@@ -117,10 +117,32 @@ void flux_face_CDS2::w_flux(fdm* a, int ipol, field& wvel, double &wflux1, doubl
     // no vertical flux next to a solid or the topography (static geometry).  Not next to a
     // floating body (flagsf4 < 0 in fb < 0 too): the x and y fluxes are not cut there, and a body
     // moving in z (a propeller turning about x) then builds up a spurious jet in w at its surface
-    if(p->flagsf4[IJKm1]<0 && static_geometry(a,i,j,k-1))
+    // u and v (ipol 1, 2) lie between two columns, each half of the flux is cut by the cell of its own
+    // column: with the column i,j alone the two sides of a symmetric structure differed
+    const bool c1 = p->flagsf4[IJKm1]<0 && static_geometry(a,i,j,k-1);
+    const bool c2 = p->flagsf4[IJKp1]<0 && static_geometry(a,i,j,k+1);
+
+    if(ipol==1 || ipol==2)
+    {
+    const int ii = i + (ipol==1), jj = j + (ipol==2);
+    const long n = (ipol==1) ? long(p->jmax)*p->kmax : long(p->kmax);
+
+    const bool d1 = p->flagsf4[IJKm1+n]<0 && static_geometry(a,ii,jj,k-1);
+    const bool d2 = p->flagsf4[IJKp1+n]<0 && static_geometry(a,ii,jj,k+1);
+
+    if(c1 || d1)
+    wflux1 = 0.5*((c1 ? 0.0 : wvel(i,j,k-1)) + (d1 ? 0.0 : wvel(ii,jj,k-1)));
+
+    if(c2 || d2)
+    wflux2 = 0.5*((c2 ? 0.0 : wvel(i,j,k)) + (d2 ? 0.0 : wvel(ii,jj,k)));
+
+    return;
+    }
+
+    if(c1)
     wflux1=0.0;
-    
-    if(p->flagsf4[IJKp1]<0 && static_geometry(a,i,j,k+1))
+
+    if(c2)
     wflux2=0.0;
 }
 
