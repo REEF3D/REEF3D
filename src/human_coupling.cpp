@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //
 //   person <name> x y heading [options]        a person at x, y, looking along heading [deg]
 //   group <name> n x1 x2 y1 y2 [options]       n persons at random places in the box, heights and masses of a population
-//      options: male | female  child | elderly  height <m>  mass <kg>  speed <m/s>  run <m/s> (2.5 men, 2.3 women, 2.1 children)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
+//      options: male | female  child | elderly  height <m>  mass <kg>  speed <m/s>  run <m/s> (3.3 men, 3.0 women, 2.7 children)  react <s>  hv <m2/s>  power <W> (75 men, 40 women)  sight <m>
 //               strength <1 = trained adult>  density <1000 kg/m3>
 //               task evacuate | stand | free | walk <deg>
 //   refuge x y r                               a place to reach
@@ -221,7 +221,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         if(o.M<=0.0) o.M = (o.child ? 16.0 : 24.5)*o.H*o.H;
         if(o.strength<=0.0) o.strength = o.old ? 0.67 : 1.0;
         if(o.speed<=0.0) o.speed = o.old ? 1.1 : 1.4*std::sqrt(std::min(1.0,o.H/1.66));
-        if(o.run<=0.0) o.run = o.old ? 0.0 : (o.child ? 2.1 : (o.female==1 ? 2.3 : 2.5));
+        if(o.run<=0.0) o.run = o.old ? 0.0 : (o.child ? 2.7 : (o.female==1 ? 3.0 : 3.3));
         std::unique_ptr<person> q(new person);
         q->name = e.name;
         q->x = e.x; q->y = e.y; q->heading = e.head*PI/180.0;

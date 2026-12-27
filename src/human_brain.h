@@ -59,7 +59,7 @@ public:
     // the person
     int task = EVACUATE;
     double speed = 1.4;                             // walking speed wanted [m/s]
-    double srun = 2.5;                              // running away from water that comes [m/s]
+    double srun = 3.3;                              // running away from water that comes [m/s]
     double react = 2.0;                             // reaction time [s]
     double warned = 1.0e20;                         // time of a warning
     double sight = 40.0;                            // sight distance [m]
@@ -113,6 +113,7 @@ private:
     double zmax_ = -1.0e20;                         // the highest water seen
     double hm_ = 0.0, tdeep_ = 0.0;                 // the depth over the last seconds; how long it has been too deep to stand
     double twave_ = -1.0e20;                        // the last front that arrived, and where it came from
+    vec2 way_ = vec2::Zero();                       // the velocity asked of the body, which changes with 2 m/s2 at most
     bool run_ = false; double trun_ = -1.0e20, tired_ = 0.0;    // running, when it last had a reason to, for how long
     vec2 um_ = vec2::Zero(), wave_ = vec2::UnitX();
     vec2 uc_ = vec2::Zero(), dir_ = vec2::UnitX();

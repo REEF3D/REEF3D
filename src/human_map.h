@@ -53,6 +53,8 @@ public:
     size_t id(int i, int j) const {return size_t(j)*size_t(nx)+size_t(i);}
     size_t at(double x, double y) const {return id(ci(x),cj(y));}
     bool inside(double x, double y) const {return x>=x0 && x<x0+nx*dx && (slab || (y>=y0 && y<y0+ny*dy));}
+    // beyond a border that is closed
+    bool closed(double x, double y) const {return (!open[0] && x<x0) || (!open[1] && x>=x0+nx*dx) || (!slab && ((!open[2] && y<y0) || (!open[3] && y>=y0+ny*dy)));}
     double depth(size_t c) const {return wet[c] ? std::max(0.0,zs[c]-zg[c]) : 0.0;}
 
     // the height of the ground: bilinear, but not across a step (a wall, a kerb higher than hstep)

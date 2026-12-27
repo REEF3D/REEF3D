@@ -314,7 +314,8 @@ human_brain::vec2 human_brain::follow()
             {
             const vec2 w = x+s*e+(g->slab ? 0.0 : o)*f;
             const double z = g->zg[g->at(w(0),w(1))];
-            if(std::fabs(z-z0)>human_map::hstep || risk(rid(w(0),w(1)))>1.1*worst+0.03) ok = false;
+            // (nor over the edge of a bank or a kerb that the way itself goes round)
+            if(std::fabs(z-z0)>std::max(0.12,0.4*g->dx) || risk(rid(w(0),w(1)))>1.1*worst+0.03) ok = false;
             z0 = z;
             }
         }
@@ -392,14 +393,24 @@ void human_brain::decide(double t, double dt, human_motor &mot)
     // (and slows down in time before the refuge)
     run_ = going && t-trun_<3.0 && h_<0.10*b->H && srun>speed && (task!=EVACUATE || tleft_>4.0);
     if(run_) tired_ += step; else tired_ = std::max(0.0,tired_-0.3*step);
-    const double sp = run_ ? srun : speed;
+    // (nobody runs onto a steep bank or over a high kerb: at a walk before it)
+    bool bank = false;
+    if(run_)
+    for(double q=0.0; q<3.1 && !bank; q+=0.6)
+    {
+        const vec2 x = b->com.head<2>()+q*dir_, f(-dir_(1),dir_(0));
+        const double d = std::max(0.4,g->dx), a1 = g->ground(x(0)+d*dir_(0),x(1)+d*dir_(1))-g->ground(x(0)-d*dir_(0),x(1)-d*dir_(1)),
+                     a2 = g->slab ? 0.0 : g->ground(x(0)+d*f(0),x(1)+d*f(1))-g->ground(x(0)-d*f(0),x(1)-d*f(1));
+        bank = (std::fabs(a1)<human_map::hstep && std::fabs(a1)>0.36*d) || (std::fabs(a2)<human_map::hstep && std::fabs(a2)>0.36*d);
+    }
+    const double sp = run_ && !bank ? srun : speed;
 
     // ----------------------------------------------------------------------------------------------------
     // the pace: the work against the water
     // ----------------------------------------------------------------------------------------------------
     const double v = b->vcom.head<2>().dot(dir_);
     const double D = std::max(0.0,-b->Fw.head<2>().dot(dir_));
-    const double vq = run_ ? sp : wade(h_,-uc_.dot(dir_));
+    const double vq = run_ && !bank ? sp : wade(h_,-uc_.dot(dir_));
     // the drag now, against the one of the estimate: the estimate, corrected by what is felt
     const double P = D*std::max(v,0.05);
     if(P>1.15*Pmax) vk_ = std::max(0.1,vk_*(1.0-0.25*step));
@@ -439,6 +450,9 @@ void human_brain::decide(double t, double dt, human_motor &mot)
         const double d = std::remainder(a-b->heading(),2.0*pi), turn = pi/3.0;
         return a+(d>0.0 ? -turn : turn);
     };
+
+    // the way starts again from what the person does
+    if(!going || mode==human_motor::FALL || mode==human_motor::DOWN || mode==human_motor::GETUP || mode==human_motor::SWIM) way_.setZero();
 
     mot.brace = 0.0;
     if(front) {twave_ = t; wave_ = fdir.normalized();}
@@ -525,31 +539,53 @@ void human_brain::decide(double t, double dt, human_motor &mot)
             w += std::min(k,0.8)*(r/d + (a>0.7 ? (r.dot(side)>=0.0 ? 1.0 : -1.0) : 0.0)*side);
         }
         if(w.norm()>sp) w *= sp/w.norm();
+        // it turns first and goes then: slower as long as the way is not where the body faces
+        if(w.norm()>0.15)
+        {
+            const double off = std::fabs(std::remainder(std::atan2(w(1),w(0))-m->head(),2.0*pi));
+            const double lim = 0.5+(sp-0.5)*clamp((1.6-off)/1.1,0.0,1.0);
+            if(w.norm()>lim) w *= lim/w.norm();
+        }
+        // nobody can change the way at once: neither to the side nor to and fro when others are passed
+        {
+            const vec2 d = w-way_;
+            const double q = d.norm(), lim = 2.0*step;
+            way_ += q>lim ? vec2(d*(lim/q)) : d;
+            w = way_;
+        }
         // nobody walks into a wall that is seen: slower towards it from an arm's length on, along it as before
+        double dw[16];
         for(int k=0; k<16; ++k)
         {
             const double an = k*0.39269908169872414;
             const vec2 e(std::cos(an),std::sin(an));
+            dw[k] = 1.0e3;
             if(g->slab && std::fabs(e(1))>1.0e-6) continue;
-            const double to = w.dot(e);
-            if(to<=0.0) continue;
             const double ds = 0.4*std::min(g->dx,g->slab ? g->dx : g->dy);
-            double z0 = g->zg[a], d = 0.0;
-            bool wall = false;
-            while(d<1.0 && !wall)
+            double z0 = g->zg[a];
+            for(double d=ds; d<1.0+ds && dw[k]>1.0e2; d+=ds)
             {
-                d += ds;
-                const double z = g->zg[g->at(x(0)+d*e(0),x(1)+d*e(1))];
-                wall = std::fabs(z-z0)>human_map::hstep; z0 = z;
+                const vec2 y = x+d*e;
+                const double z = g->zg[g->at(y(0),y(1))];
+                if(std::fabs(z-z0)>human_map::hstep || g->closed(y(0),y(1))) dw[k] = d;
+                z0 = z;
             }
-            const double lim = std::max(-0.15,(d-0.20*b->H)/0.7);
-            if(wall && to>lim) w -= (to-lim)*e;
+        }
+        // (the way to the wall is the shortest one: who walks along it is not held back)
+        for(int k=0; k<16; ++k)
+        if(dw[k]<1.0e2 && dw[k]<=dw[(k+1)%16] && dw[k]<=dw[(k+15)%16])
+        {
+            const vec2 e(std::cos(k*0.39269908169872414),std::sin(k*0.39269908169872414));
+            const double to = w.dot(e), lim = std::max(-0.15,(dw[k]-0.20*b->H)/0.7);
+            if(to>lim) w -= (to-lim)*e;
         }
         mot.vwant = w;
         mot.hwant = w.norm()>0.15 ? std::atan2(w(1),w(0)) : std::atan2(dir_(1),dir_(0));
     }
     else
     {
+        // (it stops as it faces, and does not turn on)
+        if(mot.vwant.norm()>0.05) mot.hwant = m->head();
         mot.vwant.setZero();
         mot.brace = t-twave_<12.0 || (U>0.4 && h_>0.2) ? 1.0 : 0.0;
         if(t-twave_<12.0) mot.hwant = sideways(std::atan2(wave_(1),wave_(0)));
@@ -559,7 +595,7 @@ void human_brain::decide(double t, double dt, human_motor &mot)
 
 void human_brain::pack(std::vector<double> &v) const
 {
-    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1),double(run_),trun_,tired_}) v.push_back(x);
+    for(double x : {double(act_),tnext_,troute_,tlook_,tgo_,tseen_,tact_,tno_,hv_,h_,tleft_,vk_,zmax_,uc_(0),uc_(1),dir_(0),dir_(1),hm_,um_(0),um_(1),tdeep_,twave_,wave_(0),wave_(1),double(run_),trun_,tired_,way_(0),way_(1)}) v.push_back(x);
     for(size_t c=0; c<kh_.size(); ++c) {v.push_back(kh_[c]); v.push_back(ku_[c]); v.push_back(kv_[c]); v.push_back(T_[c]); v.push_back(to_[c]);}
 }
 
@@ -567,6 +603,6 @@ void human_brain::unpack(const double *&v)
 {
     act_ = int(std::lround(*v++));
     for(double *x : {&tnext_,&troute_,&tlook_,&tgo_,&tseen_,&tact_,&tno_,&hv_,&h_,&tleft_,&vk_,&zmax_,&uc_(0),&uc_(1),&dir_(0),&dir_(1),&hm_,&um_(0),&um_(1),&tdeep_,&twave_,&wave_(0),&wave_(1)}) *x = *v++;
-    run_ = *v++>0.5; trun_ = *v++; tired_ = *v++;
+    run_ = *v++>0.5; trun_ = *v++; tired_ = *v++; way_(0) = *v++; way_(1) = *v++;
     for(size_t c=0; c<kh_.size(); ++c) {kh_[c] = float(*v++); ku_[c] = float(*v++); kv_[c] = float(*v++); T_[c] = float(*v++); to_[c] = int(std::lround(*v++));}
 }
