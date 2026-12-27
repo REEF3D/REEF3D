@@ -32,6 +32,7 @@
 #include"coral/hydro/coral_roll_damping.h"
 #include"coral/hydro/coral_fk_load.h"
 #include"coral/hydro/coral_hull_slam.h"
+#include"coral/hydro/coral_hull_strips.h"
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_modes.h"
 #include"coral/io/coral_input.h"
@@ -1778,6 +1779,20 @@ static void test_fk_load()
             for(double t : {0.0, 0.4, 0.8, 1.2}) left[j] = std::max(left[j], std::fabs((fh.total(mh, t) - still.force(mh, t))(3))/(rho*g*a*B*L*B));
         }
         check(left[1] < 0.02 && left[0] > 5.0*left[1], fmt("heeled 0.3 rad in beam waves: roll moment left %.4f of rho g a B^2 L with the heeled mean surface, %.4f with the upright", left[1], left[0]));
+        // vertical: heave, roll and pitch as before, no horizontal force and no yaw moment
+        {
+            model mh;
+            rigid_body b;
+            b.mass = rho*L*B*T; b.inertia = Vec3(b.mass, b.mass, b.mass).asDiagonal(); b.x = G;
+            mh.add_body(b);
+            fk_settings fv = fs;
+            fv.vertical = true;
+            fk_load f0(mh, 0, up, beam, fs, "fk"), f1(mh, 0, up, beam, fv, "fk");
+            mh.bodies[0].R = exp_so3(Vec3(0.1, 0.05, 0.0));
+            const Vec6 A = f0.total(mh, 0.3), C = f1.total(mh, 0.3);
+            check(C(0) == 0.0 && C(1) == 0.0 && C(5) == 0.0 && (A - C).segment<3>(2).norm() < 1.0e-9*A.norm() && std::fabs(A(1)) > 1.0,
+                  fmt("vertical: the horizontal part (%.0f N) left out, heave, roll and pitch the same", A(1)));
+        }
         fs.displaced = false;
         fs.linear_fk = false;
     }
@@ -2219,6 +2234,138 @@ static void test_hull_slam()
     }
 }
 
+// a hull that travels in waves by strip theory: the mean drag of the waves from the energy that she radiates, the terms of speed
+static void test_hull_strips()
+{
+    std::cout<<"hull that travels in waves, strip theory (hull_strips)"<<std::endl;
+    const double g = 9.81, a = 0.2, w = 1.4, k = w*w/g, d = 0.5, be = 2.2, B0 = 3.0e4;
+    auto wf = std::make_shared<wave_field>(-1.0, g);
+    wf->add_component(a, w, be, 0.3);
+    // so that the frequency they are taken at shows
+    const auto A3 = [&](double x) -> Vec6 {Vec6 c; c<<0.0, -2.0e3/x, 4.0e4/x, 5.0e3/x, 0.0, 0.0; return c;};
+    const auto B3 = [&](double x) -> Vec6 {Vec6 c; c<<0.0, -1.5e3*x, B0*x, 4.0e3*x, 0.0, 0.0; return c;};
+    std::vector<strip_section> sec;
+    for(int i=0; i<20; ++i) sec.push_back({Vec3(-4.75 + 0.5*i, 0.0, -d), 1.0, 0.3});
+    // mode 0: held at speed U; 1: U = 0; 2: goes up and down with the water; 3: held above the water; 4: held with a trim
+    double F[5], we[5], N[5], ang = 0.0;
+    const double U = 3.0;
+    for(int j=0; j<5; ++j)
+    {
+        model m;
+        rigid_body b;
+        b.mass = 1.0e4; b.inertia = Vec3(1.0e4, 1.0e5, 1.0e5).asDiagonal();
+        m.add_body(b);
+        hull_strips dr(m, 0, sec, A3, B3, wf, true, false, 4.0, "wd");
+        const double dt = 0.02, u = j == 1 ? 0.0 : U;
+        rigid_body &q = m.bodies[0];
+        if(j == 3) q.x(2) = 2.0;
+        if(j == 4) q.R = exp_so3(Vec3(0.0, 0.1, 0.0));
+        double s = 0.0;
+        F[j] = N[j] = we[j] = 0.0;
+        for(int i=0; i<=6000; ++i)
+        {
+            const double t = i*dt;
+            q.x(0) = u*t; q.v = Vec3(u, 0.0, 0.0);
+            if(j == 2)
+            {
+                Vec3 uw, du; double p;
+                wf->kinematics(Vec3(q.x(0), 0.0, -d), t, uw, du, p);
+                q.v(2) = uw(2); q.x(2) = 0.0;
+            }
+            if(i == 0) dr.initialize(m, 0.0); else dr.commit(m, t, dt);
+            if(i > 3000)
+            {
+                s += 1.0; F[j] += dr.force().norm(); N[j] += dr.moment(); we[j] += dr.encounter_frequency();
+                if(j == 0) ang = std::atan2(dr.force().y(), dr.force().x());
+            }
+        }
+        F[j] /= s; N[j] /= s; we[j] /= s;
+    }
+    const double w0 = w - k*U*std::cos(be), V2 = 0.5*a*a*w*w*std::exp(-2.0*k*d);
+    check(std::fabs(we[0]/w0 - 1.0) < 2.0e-3 && std::fabs(we[1]/w - 1.0) < 2.0e-3, fmt("encounter frequency from the motion of the water %.4f rad/s (%.4f), at rest %.4f (%.1f)", we[0], w0, we[1], w));
+    const double e0 = F[0]/(k/w0*B0*w0*V2) - 1.0, e1 = F[1]/(k/w*B0*w*V2) - 1.0;
+    check(std::fabs(e0) < 0.01 && std::fabs(e1) < 0.01, fmt("held hull: k/w_e B33 <w^2>, error %.1e at 3 m/s, %.1e at rest", e0, e1));
+    check(std::fabs(ang - be) < 1.0e-9 && std::fabs(N[0]) < 0.02*F[0]*5.0, fmt("in the direction of the waves (%.4f rad), yaw moment of a symmetric hull %.1e of F L/2", ang, N[0]/(5.0*F[0])));
+    // a hull that goes with the water at her middle has only the difference over her length left
+    double lo = 0.0;
+    for(int i=0; i<20; ++i) lo += (1.0 - std::cos(k*std::cos(be)*(-4.75 + 0.5*i)))*2.0/20.0;
+    check(std::fabs(F[2]/(F[0]*lo) - 1.0) < 0.05 && F[2] < 0.5*F[0], fmt("hull that goes up and down with the water at her middle: %.3f of the held hull's (%.3f)", F[2]/F[0], lo));
+    check(F[3] == 0.0 || F[3] < 1.0e-9*F[0], "none above the water");
+    check(std::fabs(F[4]/F[0] - 1.0) < 0.1, fmt("a steady trim of 0.1 rad at 3 m/s: %.3f of the drag without (its mean velocity does not count)", F[4]/F[0]));
+    // with the waves: the smaller root, and at the maximum of w - k U its wave number
+    model m;
+    rigid_body b; b.mass = 1.0; b.inertia = Mat3::Identity();
+    m.add_body(b);
+    const hull_strips dr(m, 0, sec, A3, B3, wf, true, false, 4.0, "wd");
+    const double k1 = dr.wave_number(w - k*2.0, 2.0), k2 = dr.wave_number(5.0, 2.0);
+    check(std::fabs(k1/k - 1.0) < 1.0e-6 && std::fabs(k2 - g/16.0) < 1.0e-9, fmt("following waves: k %.5f (%.5f), beyond the largest encounter frequency %.4f", k1, k, k2));
+    // the speed terms against strip theory written out: 0: heave and pitch without waves, 1: held in the waves
+    for(int j=0; j<2; ++j)
+    {
+        auto wv = std::make_shared<wave_field>(-1.0, g);
+        wv->add_component(j == 0 ? 1.0e-9 : a, w, be, 0.3);
+        model n;
+        n.add_body(b);
+        rigid_body &q = n.bodies[0];
+        hull_strips st(n, 0, sec, A3, B3, wv, false, true, 20.0, "st"), s2(n, 0, sec, A3, B3, wv, false, true, 20.0, "st");
+        const double om = w0, dt = 0.01, Z = 0.1, T = 0.02;
+        const Vec6 M = A3(om), B = B3(om), M0 = A3(w), Bw = B3(w);
+        const double M2 = M(2), B2 = B(2);
+        const auto water = [&](double t, double x) {Vec3 u, du; double pr; wv->kinematics(Vec3(U*t + x, 0.0, -d), t, u, du, pr); return u(2);};
+        const auto fixed = [&](double t, double x) {Vec3 u, du; double pr; wv->kinematics(Vec3(U*t + x, 0.0, -d), t, u, du, pr); return du(2);};
+        double e[4] = {0.0, 0.0, 0.0, 0.0}, r[4] = {0.0, 0.0, 0.0, 0.0}, hor = 0.0, start = 0.0, sm = 0.0, back = 1.0;
+        for(int i=0; i<=36000; ++i)
+        {
+            const double t = i*dt, th = j == 0 ? T*std::sin(om*t) : 0.0, dth = j == 0 ? T*om*std::cos(om*t) : 0.0;
+            const double z = j == 0 ? Z*std::cos(om*t) : 0.0, dz = j == 0 ? -Z*om*std::sin(om*t) : 0.0;
+            q.x = Vec3(U*t, 0.0, z); q.v = Vec3(U, 0.0, dz);
+            q.R = exp_so3(Vec3(0.0, th, 0.0)); q.w = Vec3(0.0, dth, 0.0);
+            if(i == 0) st.initialize(n, 0.0); else st.commit(n, t, dt);
+            VecX f = VecX::Zero(6);
+            st.eval(n, t, f);
+            if(t < 20.0) start = std::max(start, f.norm());
+            if(t < 320.0) continue;
+            Vec6 S = Vec6::Zero();
+            if(j == 0)
+            {
+                S = -(M*U*dth + B*U*th);
+                S(4) = U*(M2*(dz + U*th) + B2*(z - U*T/om*std::cos(om*t)));
+            }
+            else
+            {
+                double mv = 0.0, v = 0.0;
+                for(const strip_section &x : sec)
+                {
+                    const double h = 1.0e-4, W = water(t, x.p.x())/20.0, D = (water(t + h, x.p.x()) - water(t - h, x.p.x()))/(2.0*h)/20.0, P = fixed(t, x.p.x())/20.0;
+                    S += M*D + B*W - M0*P - Bw*W;
+                    mv -= x.p.x()*(M2*D + B2*W - M0(2)*P - Bw(2)*W);
+                    v -= W;
+                    // int V dt of a wave: -w at a quarter period before, over the frequency of encounter
+                    mv += U*B2*(-water(t - 0.5*M_PI/om, x.p.x())/om)/20.0;
+                }
+                S(4) = mv + U*M2*v;
+            }
+            const double c[4] = {S(1), S(2), S(3), S(4)}, o[4] = {f(1), f(2), f(3), f(4)};
+            for(int l=0; l<4; ++l) {e[l] += (o[l] - c[l])*(o[l] - c[l]); r[l] += c[l]*c[l];}
+            hor += std::fabs(f(0)); sm += std::fabs(f(2));
+            if(i == 36000)
+            {
+                std::vector<double> state;
+                st.save_state(state);
+                size_t at = 0;
+                VecX f2 = VecX::Zero(6);
+                const bool ok = s2.load_state(state, at);
+                s2.eval(n, t, f2);
+                back = ok && at == state.size() ? (f2 - f).norm()/f.norm() : 1.0;
+            }
+        }
+        for(int l=0; l<4; ++l) e[l] = std::sqrt(e[l]/r[l]);
+        check(std::max({e[0], e[1], e[2], e[3]}) < 0.05, fmt(j == 0 ? "heave and pitch at 3 m/s: sway %.3f heave %.3f roll %.3f pitch %.3f off strip theory" :
+              "held at 3 m/s in the waves: sway %.3f heave %.3f roll %.3f pitch %.3f off strip theory", e[0], e[1], e[2], e[3]));
+        check(hor < 1.0e-9*sm && start < 1.0e-12*sm && back < 1.0e-12, "   no force along the course, none before the means have settled, the same after a restart");
+    }
+}
+
 // the Froude-Krylov and hydrostatic loads on a flexible hull (fk_load::set_modes): the derivative of the generalized forces
 // at rest against the hydrostatic restoring of the modes (flex_restoring), the still-water load taken off, linear_fk
 static void test_fk_modes()
@@ -2545,6 +2692,7 @@ int main()
     test_drag();
     test_roll_damping();
     test_fk_load();
+    test_hull_strips();
     test_fk_modes();
     test_hull_slam();
     test_modal();
