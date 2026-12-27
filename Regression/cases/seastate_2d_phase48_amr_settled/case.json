@@ -1,0 +1,20 @@
+{
+ "base": "seastate_2d_phase17_composite_ns",
+ "ctrl_set": {
+  "N 60": "2",
+  "N 62": "1",
+  "A 707": "8",
+  "A 782": "0.01"
+ },
+ "same_as": "seastate_2d_phase30_composite",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase30_composite (settled cells left out, A 782 0.01, 8 iterations per step) on the reference device (0127): a cell is solved again if it or a cell next to it on any level changed",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127 with A 782"
+ ]
+}

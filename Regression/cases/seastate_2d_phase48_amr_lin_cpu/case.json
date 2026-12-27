@@ -1,0 +1,27 @@
+{
+ "base": "seastate_2d_amr_static",
+ "ctrl_set": {
+  "A 797": "1",
+  "A 730": "1",
+  "A 731": "0.001 0.0",
+  "A 732": "1",
+  "A 733": "0",
+  "A 735": "0.0",
+  "A 740": "0",
+  "A 744": "0",
+  "A 709": "100.0",
+  "A 707": "3",
+  "A 708": "1.0e-12",
+  "B 93": "0.01 10.0"
+ },
+ "description": "the refined shoal and island of seastate_2d_amr_static (2 levels) with waves of 1 cm and a wind of 1 mm/s (the source terms next to nothing), 3 iterations of the composite sweep (A 797 1) on the CPU: the partner of seastate_2d_phase48_amr_lin",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "composite sweep"
+ ]
+}

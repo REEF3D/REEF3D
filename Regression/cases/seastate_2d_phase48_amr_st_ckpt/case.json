@@ -1,0 +1,30 @@
+{
+ "base": "seastate_2d_amr_static",
+ "ctrl_set": {
+  "A 797": "1",
+  "A 707": "30",
+  "A 708": "1.0e-9",
+  "A 709": "100.0",
+  "A 730": "1",
+  "A 731": "10.0 0.0",
+  "A 733": "1",
+  "A 783": "1",
+  "A 706": "600.0",
+  "A 737": "0",
+  "N 60": "2",
+  "N 62": "1",
+  "P 48": "10",
+  "A 735": "0.1"
+ },
+ "same_as": "seastate_2d_phase48_amr_st",
+ "same_as_rtol": 1e-05,
+ "description": "seastate_2d_phase48_amr_st with a checkpoint every 10 iterations (P 48): the spectra of the list into the grids and back within the step (device_sync)",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127 with checkpoints within a stationary step"
+ ]
+}

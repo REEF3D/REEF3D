@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase17_composite_ns",
+ "ctrl_set": {
+  "A 707": "20",
+  "A 782": "0.0"
+ },
+ "description": "the refined island case with wind from rest (seastate_2d_phase17_composite_ns, 6 steps; Komen, the DIA of A 769 0) with 20 iterations per step on the CPU: the partner of seastate_2d_phase48_amr_ns_dia",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "composite sweep with source terms"
+ ]
+}
