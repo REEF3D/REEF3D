@@ -262,7 +262,7 @@ private:
     void convection_conservative(lexer*, fdm*, ghostcell*, int);
     void component_lowstorage(lexer*, fdm*, ghostcell*, vrans*, int, int);
 
-    void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&);
+    void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&, field&, field&, field&);
     bool sources_device(lexer*, fdm*, int, idiff2_FS_device*);
     void rhs(lexer*, fdm*, int);
     void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);

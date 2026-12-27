@@ -380,7 +380,7 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
             if(capw[d]>0)
             {
             wm[d].b = nb; nb += 6*capw[d];
-            wm[d].t = o;  o += cfd_wall_list::TMAX;
+            wm[d].t = o;  o += cfd_wall_list::TYPE*cfd_wall_list::TMAX;
             }
         }
 
@@ -779,6 +779,15 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     // the convection kept on the device of the rank, the same one (REEF3D_CFD_DEVICE_SHARED). Each
     // rank on its own: the solve that follows makes the same calls between the ranks either way
     const bool here = g->arrays(c,gv,gun,gconv,gfl) && gv!=nullptr && gv->root()==dev->root() && dev->root()!=dev;
+    long gvel[3] = {0,0,0};
+
+    if(here)
+    for(int d=0; d<3; ++d)
+    {
+    cfd_device *vd = nullptr;
+    long ad=0, bd=0;
+    g->arrays(d,vd,gvel[d],ad,bd);
+    }
 
     if(!here)
     return false;
@@ -845,6 +854,9 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
         H.aYO=int(db+oX0);
         H.aX0=int(db+wm[c].t);
         H.bM=int(dev->view_bytes()+wm[c].b);
+
+        // the three velocities of the stage: the other component along the wall
+        H.aF=int(gb+gvel[0]); H.aV=int(gb+gvel[1]); H.aW=int(gb+gvel[2]);
 
         for(size_t l=0; l+1<wpass[c].size(); ++l)
         {

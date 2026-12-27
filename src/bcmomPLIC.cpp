@@ -28,9 +28,9 @@ Author: Hans Bihs
 #include "VOF_PLIC.h"
 #include "bc_noflux.h"
 
-void bcmom::bcmomPLIC_start(fdm* a, lexer* p, ghostcell *pgc, turbulence *pturb, VOF_PLIC *pplic, field& b, int gcval)
+void bcmom::bcmomPLIC_start(fdm* a, lexer* p, ghostcell *pgc, turbulence *pturb, VOF_PLIC *pplic, field& b, field &U, field &V, field &W, int gcval)
 {
-    wall_laws(p,a,pturb,b,gcval);
+    wall_laws(p,a,pturb,b,U,V,W,gcval);
 
     pplic->surface_tension2D(p,a,pgc,gcval);
 }

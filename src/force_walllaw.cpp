@@ -25,10 +25,11 @@ Architect: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"roughness.h"
+#include"wall_speed.h"
 #include<math.h>
 
 // The friction on the solids with the wall law (B 10): the stress that the momentum equations take from the
-// fluid at the direct forcing faces of the solid (bcmom::wall_law_u, _v, _w), rho |u| u / u+^2 on the area of
+// fluid at the direct forcing faces of the solid (bcmom::wall_law_u, _v, _w), rho |U| u / u+^2 on the area of
 // the face, summed over the faces in the box.  The diffusion has no gradient through these faces
 // (diff_walllaw), so this is all the friction there is.  The slope of the velocity at the surface times the
 // molecular viscosity gave 1/250 of it in a channel with 20 cells over its height
@@ -36,6 +37,7 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
 {
     const double kappa = 0.4;
     roughness rough(p);
+    field *const vf[3] = {&a->u,&a->v,&a->w};
 
     for(int c=0; c<3; ++c)
     {
@@ -91,11 +93,13 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
             z0 = kr/30.0;
             const double uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/kr)));
 
-            const double vel = (c==0) ? a->u(i,j,k) : ((c==1) ? a->v(i,j,k) : a->w(i,j,k));
+            const int d = wall_other(c,cs);
+            const double vel = (*vf[c])(i,j,k);
+            const double vt = (d!=1 || p->j_dir==1) ? wall_mean(*vf[d],c,d,i,j,k) : 0.0;
             const double ro = 0.5*(a->ro(i,j,k) + a->ro(i+ci,j+cj,k+ck));
 
 if(getenv("WLD")&&p->count==5) printf("Q %d c%d %d %d %d cs%d x %g xs %g xe %g\n",ID,c,i,j,k,cs,x,xs,xe);
-            F[c] += ro*fabs(vel)*vel/(uplus*uplus)*area;
+            F[c] += ro*wall_square(vel,vt)/(uplus*uplus)*area;
         }
     }
 }

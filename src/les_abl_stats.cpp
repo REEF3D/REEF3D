@@ -183,7 +183,7 @@ void les_abl_stats::sample(lexer *p, fdm *a, ghostcell *pgc)
         s2[n2*gk+7] -= A*nut*(dvdz + dwdy);
         }
 
-        // wall law of bcmom (B 10) at the bottom of the domain: tau = |u| u / uplus^2 in the first cell
+        // wall law of bcmom (B 10) at the bottom of the domain: tau = |U| u / uplus^2 in the first cell
         if(gk==0 && p->B10!=0)
         {
         double z0 = 0.5*p->DZN[KP];
@@ -191,8 +191,9 @@ void les_abl_stats::sample(lexer *p, fdm *a, ghostcell *pgc)
         const double uplus = (1.0/kappa)*MAX(1.0,log(30.0*(z0/ks)));
         const double uc = UC(i,j,k);
         const double vc = VC(i,j,k);
-        s2[n2*nz+0] += A*fabs(uc)*uc/(uplus*uplus);
-        s2[n2*nz+1] += A*fabs(vc)*vc/(uplus*uplus);
+        const double us = sqrt(uc*uc + vc*vc);
+        s2[n2*nz+0] += A*us*uc/(uplus*uplus);
+        s2[n2*nz+1] += A*us*vc/(uplus*uplus);
         s2[n2*nz+2] += A;
         }
     }

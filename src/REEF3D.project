@@ -305,6 +305,7 @@
           <File Name="momentum_FC3_PLIC.h"/>
           <File Name="momentum.h"/>
           <File Name="bcmom.h"/>
+          <File Name="wall_speed.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Free Surface">
           <File Name="freesurface.h"/>

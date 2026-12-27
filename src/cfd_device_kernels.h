@@ -128,8 +128,10 @@ Architect: Hans Bihs
 //  before the face and the number of its type:
 //    cfk_gface    one face: the ghost cells beyond it in the field aU from the three cells before it, with the
 //                 stride, the bits of the ghost cells to set and the weights of the type (16 numbers from aX0)
-//    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |u| u/den with u at aU
-//                 and den = u+^2 times the size of the cell from the type (one number from aX0)
+//    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |U| u/den with u at aU
+//                 and den = u+^2 times the size of the cell from the type (two numbers from aX0: den and the other
+//                 component along the wall, -1 none); |U| from u and the mean of the other component over its four
+//                 points around u, the three velocities at aF, aV, aW
 //    cfk_force    one cell of a list (four bytes per cell at bM): the direct forcing of a solid that does not move,
 //                 r = w u and u -= r in the field aU with the weights from aX0; r into the list aYO
 //    cfk_rsum     one column: the sum of aOUT over its cells into the slice aF (the residual of a sweep)
@@ -1416,10 +1418,25 @@ CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int o = P.bM + 6*(g + P.i0);
     const int q = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
-    const sfr den = F[P.aX0 + B[o+4] + 256*B[o+5]];
+    const int t = P.aX0 + 2*(B[o+4] + 256*B[o+5]);
+    const sfr den = F[t];
     const sfr u = F[P.aU + q];
+    const sfr od = F[t+1];
 
-    F[P.aYO + q] = F[P.aYO + q] - P.dtu*(((u<0 ? -u : u)*u)/den);
+    sfr s = u<0 ? -u : u;
+
+    if(od>=0)
+    {
+    const int d = int(od + P.hlf);
+    const int sd = d==0 ? P.si : (d==1 ? P.sj : 1);
+    const int sc = P.ipol==1 ? P.si : (P.ipol==2 ? P.sj : 1);
+    const int a = (d==0 ? P.aF : (d==1 ? P.aV : P.aW)) + q;
+    const sfr v = P.quarter*(F[a] + F[a-sd] + F[a+sc] + F[a+sc-sd]);
+
+    s = cfk_sqrt(u*u + v*v);
+    }
+
+    F[P.aYO + q] = F[P.aYO + q] - P.dtu*((s*u)/den);
 }
 
 CFK_INL void cfk_force(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)

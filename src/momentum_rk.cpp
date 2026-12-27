@@ -599,6 +599,7 @@ void momentum_rk::amr_twoproj_mid(lexer *p, fdm *a, ghostcell *pgc)
 // one component of a step of the one-step schemes with the weight w of dt:
 // out = uin + w dt [C(uin; U, V, W) + S + forces] + w dt D(out)                      (cn false)
 // out = uin + w dt [C + S + forces] + w dt/2 [D(uin) + D(out)], D(uin) in DC(c)       (cn true)
+// uin is a component of u(n) in urk1, vrk1, wrk1
 void momentum_rk::component_onestep(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &uin,
                                     field &U, field &V, field &W, field &out, double w, bool cn)
 {
@@ -606,7 +607,7 @@ void momentum_rk::component_onestep(lexer *p, fdm *a, ghostcell *pgc, vrans *pvr
 
     field &F = FGH(a,c);
 
-	sources(p,a,pgc,pvrans,c,uin);
+	sources(p,a,pgc,pvrans,c,uin,urk1,vrk1,wrk1);
 	rhs(p,a,c);
     convection_start(p,a,c,uin,U,V,W);
 
@@ -1468,7 +1469,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     const bool fdev = pgdevice && sources_device(p,a,c,dd);
 
     if(!fdev)
-	sources(p,a,pgc,pvrans,c,uin);
+	sources(p,a,pgc,pvrans,c,uin,U,V,W);
     pgskip = false;
     mom_lap(MT_SRC);
 
@@ -1523,7 +1524,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
                 if(fdev)
                 {
                 pgskip = true;
-                sources(p,a,pgc,pvrans,c,uin);
+                sources(p,a,pgc,pvrans,c,uin,U,V,W);
                 pgskip = false;
                 }
 
@@ -1890,7 +1891,7 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
     const double gs = ls_gamma[s];
     const double zs = ls_zeta[s];
 
-    sources(p,a,pgc,pvrans,c,un);
+    sources(p,a,pgc,pvrans,c,un,a->u,a->v,a->w);
     rhs(p,a,c);
 
     // combine the explicit terms first (sources, pressure, convection), then solve the implicit diffusion
@@ -1930,8 +1931,8 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
 // common parts of a stage
 // ---------------------------------------------------------------------------------------------
 
-// ust: the velocity component c of the stage, used by the explicit wall shear
-void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &ust)
+// ust: the velocity component c of the stage, U, V, W: the three of them, used by the explicit wall shear
+void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &ust, field &U, field &V, field &W)
 {
     // N 67 1 (N 40 5): the pressure gradient of p(n) over the face density of the level set before its
     // last transport (frk1), the one the projection of p(n) divided by. With the current level set the
@@ -1949,7 +1950,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->isource(p,a);
 	pflow->isource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_u);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_u);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{
@@ -1964,7 +1965,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->jsource(p,a);
 	pflow->jsource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_v);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_v);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{
@@ -1979,7 +1980,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->ksource(p,a);
 	pflow->ksource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_w);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_w);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{

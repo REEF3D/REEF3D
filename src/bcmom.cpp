@@ -27,86 +27,91 @@ Author: Hans Bihs
 #include "fdm.h"
 #include "ghostcell.h"
 #include "turbulence.h"
+#include "wall_speed.h"
 
 bcmom::bcmom(lexer *p) : surftens(p), roughness(p), kappa(0.4)
 {
 }
 
-void bcmom::bcmom_start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb, field &b, int gcval)
+void bcmom::bcmom_start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb, field &b, field &U, field &V, field &W, int gcval)
 {
-    wall_laws(p,a,pturb,b,gcval);
+    wall_laws(p,a,pturb,b,U,V,W,gcval);
     surface_tension(a,p,a->phi,gcval);
 }
 
-void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, int gcval)
+void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, field &U, field &V, field &W, int gcval)
 {
     if(p->B10!=0)
     {
         int q;
+        field *const vel[3] = {&U,&V,&W};
 
         if(gcval==10)
         {
             QGC1LOOP
             if((p->gcb1[q][4]==5 || p->gcb1[q][4]==21 || p->gcb1[q][4]==22 || p->gcb1[q][4]==41 || p->gcb1[q][4]==42 || p->gcb1[q][4]==43) && p->gcb1[q][3]!=1 && p->gcb1[q][3]!=4 && !bc_periodic_face(p,p->gcb1[q][0],p->gcb1[q][1],p->gcb1[q][2],p->gcb1[q][3]))
-            wall_law_u(p,a,pturb,b,p->gcb1[q][0], p->gcb1[q][1], p->gcb1[q][2], p->gcb1[q][3], p->gcb1[q][4]);
+            wall_law_u(p,a,b,vel,p->gcb1[q][0], p->gcb1[q][1], p->gcb1[q][2], p->gcb1[q][3], p->gcb1[q][4],false);
 
             QGCDF1LOOP
             if(p->gcdf1[q][3]!=1 && p->gcdf1[q][3]!=4)   // tangential faces only, as in the gcb1 loop above
-            wall_law_u(p,a,pturb,b,p->gcdf1[q][0], p->gcdf1[q][1], p->gcdf1[q][2], p->gcdf1[q][3], p->gcdf1[q][4],
-                       body_vel(p,a,b,0,p->gcdf1[q][0], p->gcdf1[q][1], p->gcdf1[q][2], p->gcdf1[q][3]));
+            wall_law_u(p,a,b,vel,p->gcdf1[q][0], p->gcdf1[q][1], p->gcdf1[q][2], p->gcdf1[q][3], p->gcdf1[q][4],true);
         }
         else if(gcval==11 && p->j_dir==1)
         {
             QGC2LOOP
             if((p->gcb2[q][4]==5 || p->gcb2[q][4]==21 || p->gcb2[q][4]==22 || p->gcb2[q][4]==41 || p->gcb2[q][4]==42 || p->gcb2[q][4]==43) && p->gcb2[q][3]!=2 && p->gcb2[q][3]!=3 && !bc_periodic_face(p,p->gcb2[q][0],p->gcb2[q][1],p->gcb2[q][2],p->gcb2[q][3]))
-            wall_law_v(p,a,pturb,b,p->gcb2[q][0], p->gcb2[q][1], p->gcb2[q][2], p->gcb2[q][3], p->gcb2[q][4]);
+            wall_law_v(p,a,b,vel,p->gcb2[q][0], p->gcb2[q][1], p->gcb2[q][2], p->gcb2[q][3], p->gcb2[q][4],false);
 
             QGCDF2LOOP
             if(p->gcdf2[q][3]!=2 && p->gcdf2[q][3]!=3)   // tangential faces only, as in the gcb2 loop above
-            wall_law_v(p,a,pturb,b,p->gcdf2[q][0], p->gcdf2[q][1], p->gcdf2[q][2], p->gcdf2[q][3], p->gcdf2[q][4],
-                       body_vel(p,a,b,1,p->gcdf2[q][0], p->gcdf2[q][1], p->gcdf2[q][2], p->gcdf2[q][3]));
+            wall_law_v(p,a,b,vel,p->gcdf2[q][0], p->gcdf2[q][1], p->gcdf2[q][2], p->gcdf2[q][3], p->gcdf2[q][4],true);
         }
         else if(gcval==12)
         {
             QGC3LOOP
             if((p->gcb3[q][4]==5 || p->gcb3[q][4]==21 || p->gcb3[q][4]==22 || p->gcb3[q][4]==41 || p->gcb3[q][4]==42 || p->gcb3[q][4]==43) && p->gcb3[q][3]!=5 && p->gcb3[q][3]!=6 && !bc_periodic_face(p,p->gcb3[q][0],p->gcb3[q][1],p->gcb3[q][2],p->gcb3[q][3]))
-            wall_law_w(p,a,pturb,b,p->gcb3[q][0], p->gcb3[q][1], p->gcb3[q][2], p->gcb3[q][3], p->gcb3[q][4]);
+            wall_law_w(p,a,b,vel,p->gcb3[q][0], p->gcb3[q][1], p->gcb3[q][2], p->gcb3[q][3], p->gcb3[q][4],false);
 
             QGCDF3LOOP
             if(p->gcdf3[q][3]!=5 && p->gcdf3[q][3]!=6)   // tangential faces only, as in the gcb3 loop above
-            wall_law_w(p,a,pturb,b,p->gcdf3[q][0], p->gcdf3[q][1], p->gcdf3[q][2], p->gcdf3[q][3], p->gcdf3[q][4],
-                       body_vel(p,a,b,2,p->gcdf3[q][0], p->gcdf3[q][1], p->gcdf3[q][2], p->gcdf3[q][3]));
+            wall_law_w(p,a,b,vel,p->gcdf3[q][0], p->gcdf3[q][1], p->gcdf3[q][2], p->gcdf3[q][3], p->gcdf3[q][4],true);
         }
     }
 }
 
-// velocity of a 6DOF body (X 10) at the direct-forcing face cs of the velocity point (ii,jj,kk) of component c:
-// the velocity of the point on the other side of the face if it lies inside a body (fb < 0 there; the direct
-// forcing holds it at the body velocity); 0 at the faces of solids and topography. The wall law then acts on the
-// velocity relative to the moving surface (it used the absolute velocity: a moving body braked the fluid next to
-// it towards rest instead of dragging it along)
-double bcmom::body_vel(lexer *p, fdm *a, field &b, int c, int ii, int jj, int kk, int cs)
+// |U| u at the face cs of the velocity point (ii,jj,kk) of component c, with the speed along the wall (wall_speed.h)
+// and the velocities of the RK stage. At a direct-forcing face of a 6DOF body (X 10) relative to the body: the
+// velocities of the points on the other side of the face if they lie inside a body (fb < 0 there; the direct
+// forcing holds them at the body velocity); solids and topography are at rest. With the absolute velocity a moving
+// body braked the fluid next to it towards rest instead of dragging it along
+double bcmom::wall_vel(lexer *p, fdm *a, field &b, field *const *vel, int c, int ii, int jj, int kk, int cs, bool df)
 {
-    if(p->X10==0)
-    return 0.0;
+    const int d = wall_other(c,cs);
+    const bool two = (d!=1 || p->j_dir==1);
 
-    if(cs==1) --ii;
-    else if(cs==4) ++ii;
-    else if(cs==3) --jj;
-    else if(cs==2) ++jj;
-    else if(cs==5) --kk;
-    else if(cs==6) ++kk;
+    double ur = b(ii,jj,kk);
+    double ut = two ? wall_mean(*vel[d],c,d,ii,jj,kk) : 0.0;
 
-    // level set of the bodies at the velocity point: the mean of its two cells
-    const double phib = 0.5*(a->fb(ii,jj,kk) + a->fb(ii+(c==0),jj+(c==1),kk+(c==2)));
+    if(df && p->X10>0)
+    {
+    ii += (cs==4) - (cs==1);
+    jj += (cs==2) - (cs==3);
+    kk += (cs==6) - (cs==5);
 
-    if(phib<0.0)
-        return b(ii,jj,kk);
-    else
-        return 0.0;
+        // level set of the bodies at the velocity point: the mean of its two cells
+        if(0.5*(a->fb(ii,jj,kk) + a->fb(ii+(c==0),jj+(c==1),kk+(c==2)))<0.0)
+        {
+        ur -= b(ii,jj,kk);
+
+        if(two)
+        ut -= wall_mean(*vel[d],c,d,ii,jj,kk);
+        }
+    }
+
+    return wall_square(ur,ut);
 }
 
-void bcmom::wall_law_u(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, int jj, int kk, int cs, int bc, double ub)
+void bcmom::wall_law_u(lexer *p, fdm *a, field &b, field *const *vel, int ii, int jj, int kk, int cs, int bc, bool df)
 {
     double uplus,ks,z0;
     double deltaZ = 0.0;
@@ -129,12 +134,10 @@ void bcmom::wall_law_u(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
 
     uplus = uplus_wall(z0,ks);
 
-    // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
-    const double ur = b(i,j,k) - ub;
-    a->F(i,j,k) -= ((fabs(ur)*ur)/(uplus*uplus*deltaZ));
+    a->F(i,j,k) -= wall_vel(p,a,b,vel,0,ii,jj,kk,cs,df)/(uplus*uplus*deltaZ);
 }
 
-void bcmom::wall_law_v(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, int jj, int kk, int cs, int bc, double ub)
+void bcmom::wall_law_v(lexer *p, fdm *a, field &b, field *const *vel, int ii, int jj, int kk, int cs, int bc, bool df)
 {
     double uplus,ks,z0;
     double deltaZ = 0.0;
@@ -157,12 +160,10 @@ void bcmom::wall_law_v(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
 
     uplus = uplus_wall(z0,ks);
 
-    // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
-    const double ur = b(i,j,k) - ub;
-    a->G(i,j,k) -= ((fabs(ur)*ur)/(uplus*uplus*deltaZ));
+    a->G(i,j,k) -= wall_vel(p,a,b,vel,1,ii,jj,kk,cs,df)/(uplus*uplus*deltaZ);
 }
 
-void bcmom::wall_law_w(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, int jj, int kk, int cs, int bc, double ub)
+void bcmom::wall_law_w(lexer *p, fdm *a, field &b, field *const *vel, int ii, int jj, int kk, int cs, int bc, bool df)
 {
     double uplus,ks,z0;
     double deltaZ = 0.0;
@@ -185,9 +186,7 @@ void bcmom::wall_law_w(lexer *p, fdm *a, turbulence *pturb, field &b, int ii, in
 
     uplus = uplus_wall(z0,ks);
 
-    // b: velocity of the RK stage, relative to the wall (ub: a moving 6DOF body, 0 otherwise)
-    const double ur = b(i,j,k) - ub;
-    a->H(i,j,k) -= ((fabs(ur)*ur)/(uplus*uplus*deltaZ));
+    a->H(i,j,k) -= wall_vel(p,a,b,vel,2,ii,jj,kk,cs,df)/(uplus*uplus*deltaZ);
 }
 
 bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
@@ -228,7 +227,8 @@ bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
 
             const double uplus = uplus_wall(z0,ks);
 
-            if(!L.add((long(g[0])-p->imin)*p->jmax*p->kmax + (long(g[1])-p->jmin)*p->kmax + g[2]-p->kmin,uplus*uplus*dz))
+            if(!L.add((long(g[0])-p->imin)*p->jmax*p->kmax + (long(g[1])-p->jmin)*p->kmax + g[2]-p->kmin,uplus*uplus*dz,
+                      (p->j_dir==1 || wall_other(c,cs)!=1) ? wall_other(c,cs) : -1))
             return false;
         }
     }
