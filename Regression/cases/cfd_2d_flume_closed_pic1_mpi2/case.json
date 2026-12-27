@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_flume_closed_pic1",
+ "np": 2,
+ "steps": 300,
+ "description": "cfd_2d_flume_closed_pic1 on 2 ranks: the return current and the water are sums over the ranks.",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "beach",
+  "pic",
+  "mpi"
+ ],
+ "covers": [
+  "iowave::water_balance on more than one rank"
+ ],
+ "architect": "Hans Bihs"
+}
