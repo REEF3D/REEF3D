@@ -583,8 +583,11 @@
             <File Name="sflow_structure_laws.h"/>
             <File Name="sflow_structures.h"/>
             <File Name="sflow_vegetation.h"/>
+            <File Name="sflow_transport.h"/>
             <File Name="vegetation_law.h"/>
             <File Name="vegetation_map.h"/>
+            <File Name="water_quality_laws.h"/>
+            <File Name="weather_series.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.h"/>
@@ -2400,6 +2403,8 @@
             <File Name="sflow_subgrid.cpp"/>
             <File Name="sflow_structures.cpp"/>
             <File Name="sflow_vegetation.cpp"/>
+            <File Name="sflow_transport.cpp"/>
+            <File Name="sflow_transport_read.cpp"/>
             <File Name="vegetation_map.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">

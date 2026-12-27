@@ -64,6 +64,7 @@ void control::ini_default()
     A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
     A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
     A239=0;      // int SFLOW, NHFLOW: 1 vegetation from vegetation.dat, the drag of rigid plants (vegetation_map.h, vegetation_law.h); 0 off
+    A245=0;      // int SFLOW: 1 transport of substances from transport.dat: tracers, temperature, oxygen, bacteria, mud (sflow_transport.h); 0 off
     A235=-1.0;   // double SFLOW semi-implicit: flow Courant number of the step, dt max(|u|/dx + |v|/dy); not given (< 0): 0.8 N 47 (A 210 11), 2 N 47 (A 210 12/13)
     A251=0;    // double fsf-slope in x-dir
     A260=0;      // int turbulence model

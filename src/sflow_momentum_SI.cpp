@@ -3080,7 +3080,7 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // depth-averaged suspended load (S 120 > 0): the face discharges of this continuity step,
     // theta q + (1-theta) q^n, the mass flux of the suspended load (as FEacc of the explicit scheme)
-    if(b->FEacc_x!=nullptr && p->geo_curv==0)
+    if(b->FEacc_x!=nullptr && (p->geo_curv==0 || b->trans!=nullptr))
     {
         for(i=-1; i<p->knox; ++i)
         for(j=0; j<p->knoy; ++j)

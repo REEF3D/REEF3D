@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"met_forcing.h"
 #include"hydro_sflow.h"
+#include"sflow_transport.h"
 #include"slide2D.h"
 #include"sediment.h"
 #include"runlog.h"
@@ -62,6 +63,8 @@ void sflow_vtp_fsf::pvtp(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence *p
         b->hydro->name_pvtp(result);
     if(b->slide!=nullptr)
         slide2D::name_pvtp(result);
+    if(b->trans!=nullptr)
+        b->trans->name_pvtp(result);
     result<<"</PPointData>\n";
 
     char pname[200];

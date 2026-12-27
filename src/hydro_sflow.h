@@ -210,6 +210,14 @@ public:
     bool store0_leaf = false;   // mesh refinement: the storage at the start over the leaf cells of all grids (sflow_amr_hydro.cpp)
     void step_rain(double q) {qrain = q;}
 
+    // the point sources (Q > 0) of the step in cells of this grid: ID, cell, rate [m/s] (sflow_transport)
+    template<class F> void point_cells(F f) const
+    {
+        for(const cell &c : cells)
+        if(in->src[c.n].q>0.0)
+        f(in->src[c.n].ID,c.ci,c.cj,in->src[c.n].q/c.area);
+    }
+
 private:
     struct source
     {

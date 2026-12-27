@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"met_forcing.h"
 #include"hydro_sflow.h"
+#include"sflow_transport.h"
 #include"slide2D.h"
 #include"ghostcell.h"
 #include"sediment.h"
@@ -374,6 +375,10 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     if(b->slide!=nullptr)
         b->slide->offset_vtp(p,offset,n);
 
+    // substances (A 245)
+    if(b->trans!=nullptr)
+        b->trans->offset_vtp(p,offset,n);
+
     // Cells
     offset[n]=offset[n-1] + sizeof(int)*p->polygon_sum*3+sizeof(int);
     ++n;
@@ -432,6 +437,8 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         b->hydro->name_vtp(result,offset,n);
     if(b->slide!=nullptr)
         b->slide->name_vtp(result,offset,n);
+    if(b->trans!=nullptr)
+        b->trans->name_vtp(result,offset,n);
     result<<"</PointData>\n";
 
     vtp3D::polys(result,offset,n);
@@ -550,6 +557,8 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         {std::ostringstream part(std::ios::out | std::ios::binary); b->hydro->print_vtp(p,part); bin.s += part.str();}
     if(b->slide!=nullptr)
         {std::ostringstream part(std::ios::out | std::ios::binary); b->slide->print_vtp(p,part); bin.s += part.str();}
+    if(b->trans!=nullptr)
+        {std::ostringstream part(std::ios::out | std::ios::binary); b->trans->print_vtp(p,part); bin.s += part.str();}
 
     //  Connectivity and its offsets: the same for every output of a fixed grid, built once (they were 8 values per
     //  cell written one by one). Not kept with mesh refinement and multi-block grids, whose pieces change

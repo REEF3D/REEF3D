@@ -116,7 +116,7 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     
     // depth-averaged suspended load (S 120 > 0): the mass flux of the step, weighted as the stages, so that
     // WL^n+1 = WL^n - dt div(FEacc) (stage output a WL0 + (1-a)(WLs + dt K): FEacc = (1-a)(FEacc + FE))
-    if(b->FEacc_x!=nullptr && p->geo_curv==0)
+    if(b->FEacc_x!=nullptr && (p->geo_curv==0 || b->trans!=nullptr))
     {
     const double w = 1.0-a;
     

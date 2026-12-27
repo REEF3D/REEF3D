@@ -55,6 +55,7 @@ Author: Hans Bihs
 #include"sflow_memory.h"
 #include"sflow_subgrid.h"
 #include"sflow_structures.h"
+#include"sflow_transport.h"
 #include"nhflow_rankprof.h"
 #include"coral/reef3d/coral_reef3d.h"
 
@@ -191,6 +192,10 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         
         breaking_count(p,b,pgc);
 
+        // transport of substances, water quality, mud (A 245)
+        if(b->trans!=nullptr)
+        b->trans->start(p,b,pgc);
+
         // sediment transport
         psed->start_sflow(p,b,pgc,pflow,b->P,b->Q);
 
@@ -288,6 +293,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
 	if(b->struc!=nullptr)
 	b->struc->flush();
+
+	if(b->trans!=nullptr)
+	b->trans->flush();
 
 	// a checkpoint at the end of the run (P 48): it can be continued with a later end (I 45 1)
 	ckpt(p,b,pgc).finish();

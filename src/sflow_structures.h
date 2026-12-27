@@ -125,6 +125,14 @@ public:
     static const int ITMAX = 15;
     int iterations = 0;
 
+    // culverts and pumps of the step: rank, cell and cell area of the two ends, discharge from 1 to 2 (sflow_transport)
+    template<class F> void conduits(F f) const
+    {
+        for(const structure &s : st)
+        if(s.type==CULVERT || s.type==PUMP)
+        f(s.r1,s.i1,s.j1,s.A1,s.r2,s.i2,s.j2,s.A2,s.Q);
+    }
+
     // the step: source of the cells [m/s], discharges of the faces for the advection of the next step
     double source(int ii, int jj) {return src(ii,jj);}
     void sources(lexer*);

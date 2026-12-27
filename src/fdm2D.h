@@ -48,6 +48,7 @@ class sflow_ice;
 class sflow_subgrid;
 class sflow_structures;
 class sflow_vegetation;
+class sflow_transport;
 
 using namespace std;
 
@@ -170,6 +171,7 @@ public:
 
     // vegetation (A 239 1, sflow_vegetation.h) and the transport of substances (A 245 1, sflow_transport.h), nullptr otherwise
     sflow_vegetation *veg = nullptr;
+    sflow_transport *trans = nullptr;
 
     // cells along the open edges whose water level at the edge is above their bed: the water that wets them comes from outside
     // the grid (sflow_eta::wetdry)

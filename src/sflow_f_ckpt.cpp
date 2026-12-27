@@ -56,6 +56,7 @@ Author: Hans Bihs
 #include"hydro_sflow_sewer.h"
 #include"sflow_subgrid.h"
 #include"sflow_structures.h"
+#include"sflow_transport.h"
 #include"slide2D.h"
 #include"sflow_device.h"
 #include"hydro_couple.h"
@@ -104,6 +105,9 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         // subgrid bathymetry (A 237 1): the largest level of the run
         if(b->sg!=nullptr)
         fd("subgrid_emax",'S',b->sg->emax.V);
+        // transport of substances (A 245 1)
+        if(b->trans!=nullptr)
+        b->trans->ckpt_fields(fd);
     };
 
     h.write = [this,p,b,pgc,fields](reefckpt &ck)
@@ -197,6 +201,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             vector<double> ss;
             b->struc->ckpt_state(ss);
             ck.blob("structures",ss);
+        }
+
+        // transport of substances (A 245 1): the balance, the same on all ranks
+        if(b->trans!=nullptr)
+        {
+            vector<double> ts;
+            b->trans->ckpt_state(ts);
+            ck.blob("transport",ts);
         }
 
         // the state of the boundary conditions (local to the rank)
@@ -322,6 +334,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             return false;
         }
 
+        // transport of substances (A 245 1)
+        if(b->trans!=nullptr)
+        if(!ck.has("transport") || !b->trans->ckpt_restore(ck.get_blob("transport")))
+        {
+            msg = "the checkpoint has no substances that fit this run (A 245, transport.dat)";
+            return false;
+        }
+
         // the state of the boundary conditions: on the same decomposition (else they start again)
         if(ck.same_decomposition())
         pflow->ckpt_restore(p,ck.get_rank_blob("ioflow",p->mpirank));
@@ -351,6 +371,8 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         b->ice->flush_outputs();
         if(b->struc!=nullptr)
         b->struc->flush();
+        if(b->trans!=nullptr)
+        b->trans->flush();
         if(pamr!=nullptr)
         pamr->flush_outputs();
         if(pcpl!=nullptr)

@@ -46,6 +46,7 @@ Author: Hans Bihs
 #include"sflow_subgrid.h"
 #include"sflow_structures.h"
 #include"sflow_vegetation.h"
+#include"sflow_transport.h"
 #include"reefrun_ckpt.h"
 
 void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
@@ -311,6 +312,10 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // vegetation (A 239 1)
     if(sflow_vegetation::on(p))
     b->veg = new sflow_vegetation(p,b,pgc);
+
+    // transport of substances (A 245 1): before a restart reads their state
+    if(sflow_transport::on(p))
+    b->trans = new sflow_transport(p,b,pgc);
 
     //sediment ini
     psed->ini_sflow(p,b,pgc);
