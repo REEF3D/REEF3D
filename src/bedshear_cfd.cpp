@@ -264,7 +264,13 @@ static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double 
     if(k0<0)
     return 0.0;
     
-    double zref = zw + zk;
+    // at least one cell above the wall: the k of the first cell alone is the one that the wall law makes from the
+    // velocity next to the bed. With 3.5 d50 below the first cell centre (fine sand on coarse cells) the k term took
+    // that k alone: Mao pipeline (CPM, 0.36 mm sand on 5 mm cells), k in the gap under the pipe 8 times lower than
+    // in the cell above it, S/D at 30 min 0.32 (with the earlier reference cell of the log law and the earlier CPM
+    // 0.41, with this 0.47 in two realisations; Mao 0.44). Where 3.5 d50 is more than a cell (TUM weir: 2.98 mm on
+    // 2.5 and 2.78-2.86 mm cells; piano key weir: 23 mm on 12.5 mm) nothing changes
+    double zref = zw + MAX(zk, p->DZN[k0+increment::marge]);
     
     // top of the fluid column: solid body or free surface, at most half way
     for(int kk=k0+1; kk<p->knoz; ++kk)
