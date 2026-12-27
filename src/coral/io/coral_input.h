@@ -798,13 +798,17 @@ Architect: Hans Bihs
 //        drag areas [m^2] ahead and abeam, at a point (global in the set-up); channels <name>_u _v _leeway _X _Y _N
 //        [_wind_drive _wind_side])
 //   hull_wind <name> body <b> length <L> area_front <AF> area_side <AL> (type <ship> | coefficients <file>) [point <x y z>]
-//        [centroid <s_L> <s_H>] [height <z>]
+//        [centroid <s_L> <s_H>] [height <z>] [strips <file> [front <speed>] [shelter <port|starboard> <z_quay> [gaps <P>] [z0 <z0>]]]
 //        (the wind on hull and superstructure of a ship, coral/aero/coral_hull_wind.h: the inflow (wind ...) at the height z
 //        (10 m) above the point (default: the cog's x, y at z = 0; amidships) relative to the ship; areas above the water;
 //        centroid: of the lateral area, forward of the point and above the water (0, half of AL/L); type: Blendermann's
 //        coefficients, car_carrier cargo_loaded container_loaded ferry gas_tanker supply_vessel tanker_loaded tanker_ballast;
 //        coefficients: a file of 'angle CX CY CN' per line, 0 (from ahead) to 180 deg, CX on AF (< 0 from ahead), CY on AL
 //        (towards the lee side), CN on AL L (its lever forward of the point);
+//        strips: the ship's side in pieces, rows 'x0 x1 h [H d]': from x0 to x1 forward of the point, height h above the water
+//        (the centroid follows from them); in one wind the same loads as without. front: speed at which a squall travels over
+//        the ship. shelter: the wind from this side has crossed stacks of the height H, d from the ship's side, on a quay
+//        z_quay above the water; gaps: the share of openings, weakens their wake, z0: roughness (0, 0.03 m);
 //        channels <name>_V, _angle (apparent wind, deg from ahead, positive from port), _X, _Y, _N (ship's axes))
 //   beam_sensor <name> element <beam element>      (output channels <name>_Fx _Fy _Fz _Mx _My _Mz: the loads the element
 //        exerts on its end a with the half element lumped there (the section at the end point, as ElastoDyn's TwrBs and

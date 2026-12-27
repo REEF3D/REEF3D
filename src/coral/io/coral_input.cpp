@@ -4428,6 +4428,47 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(ym < 0.0) it.fail("coefficients: CY is positive towards the lee side");
                 if(std::fabs(s.CY.front()) + std::fabs(s.CY.back()) > 0.1*std::fabs(ym)) it.fail("coefficients: CY has to vanish at 0 and 180 deg");
             }
+            if(it.has("strips"))
+            {
+                // rows x0 x1 h [H d]: the side above the water along the ship, and what stands beside it on the quay
+                std::ifstream in(path(it.word("strips")));
+                if(!in) it.fail("cannot open '" + it.word("strips") + "'");
+                std::string line;
+                double A0 = 0.0, A1 = 0.0, Ah = 0.0;
+                while(std::getline(in, line))
+                {
+                    const size_t i0 = line.find_first_not_of(" \t\r");
+                    if(i0==std::string::npos || line[i0]=='#') continue;
+                    std::istringstream ls(line);
+                    hull_wind_settings::strip q;
+                    if(!(ls >> q.x0 >> q.x1 >> q.h) || !std::isfinite(q.x0 + q.x1 + q.h)) it.fail("strips: rows x0 x1 h [H d]");
+                    if(ls >> q.H && (!(ls >> q.d) || !std::isfinite(q.H + q.d))) it.fail("strips: rows x0 x1 h [H d]");
+                    if(q.x1 <= q.x0 || q.h <= 0.0 || q.H < 0.0 || (q.H > 0.0 && q.d <= 0.0)) it.fail("strips: x1 > x0, h > 0, H >= 0, d > 0");
+                    if(!s.strips.empty() && q.x0 < s.strips.back().x1 - 1.0e-6*s.L) it.fail("strips: the rows go forward and do not overlap");
+                    const double dA = (q.x1 - q.x0)*q.h;
+                    A0 += dA; A1 += dA*0.5*(q.x0 + q.x1); Ah += dA*0.5*q.h;
+                    s.strips.push_back(q);
+                }
+                if(s.strips.size() < 2) it.fail("strips: at least two rows");
+                if(std::fabs(A0/s.AL - 1.0) > 0.1) it.fail("strips: their area is more than 10 % off area_side");
+                if(ic < 0) {s.sL = A1/A0; s.sH = Ah/A0;}
+            }
+            s.front = it.get("front", 0.0);
+            const int ih = it.find("shelter");
+            if(ih >= 0)
+            {
+                const std::string side = ih + 1 < (int)it.t.size() ? it.t[ih+1] : "";
+                if(side!="port" && side!="starboard") it.fail("shelter <port|starboard> <height of the quay above the water>");
+                s.lee = side=="port" ? 1 : -1;
+                s.zq = it.num(ih+2);
+                s.gaps = it.get("gaps", s.gaps);
+                s.z0 = it.get("z0", s.z0);
+                if(s.gaps < 0.0 || s.gaps > 1.0 || s.z0 <= 0.0) it.fail("shelter: 0 <= gaps <= 1, z0 > 0");
+                for(const hull_wind_settings::strip &q : s.strips)
+                    if(q.H > 0.0 && q.H < 3.0*s.z0) it.fail("shelter: obstacles of three times z0 and more");
+            }
+            if(s.strips.empty() && (s.front != 0.0 || s.lee)) it.fail("front and shelter need strips <file>");
+            if(s.front < 0.0) it.fail("front >= 0");
             m.add_load(std::make_unique<hull_wind>(m, b, wind, s, it.word(1)));
         }
         else if(k=="resistance" || k=="seakeeping")
