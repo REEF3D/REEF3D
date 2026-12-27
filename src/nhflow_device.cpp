@@ -1913,7 +1913,8 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
             const double v = 0.5*gg*e*e + gg*e*dd;
             (void)kk;
 
-            if(v!=c0)
+            // to round-off: the compiler may form the sum with or without fused multiply-add here and in ghostcell::start1V
+            if(fabs(v-c0)>1.0e-12*fabs(c0))
             {
             ++bad;
             continue;
