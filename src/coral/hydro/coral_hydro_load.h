@@ -28,6 +28,8 @@ Architect: Hans Bihs
 // centre of buoyancy about it where the database knows that centre (panel solver, CORAL format): a body with its
 // centre of gravity above the centre of buoyancy floats level whatever its reference point; gravity is a separate
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
+// The hydrostatics (C and the buoyancy's moment) turn with the heading psi of each body, R = Rz(psi) Q': heave and the tilt
+// log(Q') in the turned axes, their forces turned back (as HydroDyn's); surge, sway and yaw in the fixed axes.
 // Radiation memory by convolution with the committed velocity history or by state-space.
 // Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
 // (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
@@ -36,8 +38,8 @@ Architect: Hans Bihs
 // coordinates from coord0, their forces go to these coordinates (A_inf, the memory and C couple them with the bodies).
 //
 // ship_axes: the database turns and moves with the body (a moored ship that swings round, a drifting one). The linear theory above
-// holds for small motions about the first position and heading; a ship that has yawed keeps the added mass, damping and roll
-// stiffness of her first axes and her roll can grow by itself. With ship_axes, psi the heading since the start, R = Rz(psi):
+// holds for small motions about the first position and heading; a ship that has yawed keeps the added mass and damping of her
+// first axes and her roll can grow by itself. With ship_axes, psi the heading since the start, R = Rz(psi):
 //   v' = R^T v,   heel and trim from R^T Q (Q the rotation since the start), no restoring by surge, sway (and yaw but C66 psi)
 //   F  = R F',    F' = -C xi' - A_inf dv'/dt - int K(t - tau) v'(tau) dtau - r k x P - (0; v' x P)_yaw,   P = A(w_1) v'
 // dv'/dt = R^T a - r k x v', r the yaw rate: the inertia of the water carried with the ship (Kirchhoff), with the low-frequency
