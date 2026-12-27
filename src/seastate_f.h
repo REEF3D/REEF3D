@@ -306,6 +306,14 @@ private:
 
     // surfbeat
     seastate_surfbeat *sb;
+
+    // storm (A 770 1 with A 711 3): one generator per record of seastate-boundary.spc, the wave groups of two
+    // successive records blended in time; model times of the records
+    std::vector<seastate_surfbeat*> sbt;
+    std::vector<std::vector<float>> Nint;
+    std::vector<double> sbtime;
+    void surfbeat_records(lexer*, ghostcell*);
+    void surfbeat_at(int jj, double t, double &E, double &zeta, double &qx, double &qy, double &w, int &a, int &b) const;
     seastate_grid *gin;         // multi-frequency grid of the boundary spectrum
     seastate_roller *proll;
     std::vector<float> Nin;     // boundary spectrum on gin

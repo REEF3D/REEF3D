@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"met_forcing.h"
 #include"seastate_ice.h"
+#include"background_state.h"
 #include<algorithm>
 #include<iomanip>
 #include<mpi.h>
@@ -623,6 +624,38 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     pmetw->waves_update(p);
 }
 
+double seastate_coupling::edge_level(lexer *p, double t)
+{
+    static background_state bg;
+    static int id = -2;
+
+    if(id==-2)
+    {
+    id = -1;
+
+        for(int q=0; q<p->B521; ++q)
+        if(p->B521_edge[q]==1)
+        for(int n=0; n<p->B520; ++n)
+        if(p->B520_id[n]==p->B521_id[q] && p->B520_method[n]>=3 && p->B520_method[n]<=5)
+        for(int m=0; m<p->B523; ++m)
+        if(p->B523_id[m]==p->B520_id[n])
+        id = p->B523_bg[m];
+
+        if(id>0)
+        {
+        bg.read(p);
+        id = bg.index(id);
+        }
+    }
+
+    if(id<0)
+    return 0.0;
+
+    bg.update(p,t);
+
+    return bg.eta(id,p->global_xmin,p->global_ymin);
+}
+
 bool seastate_coupling::longwave_bc(lexer *p, int jj, double h, double eta1, double v1, double &etag, double &ug, double &vg)
 {
     if(pwave==nullptr || !pwave->surfbeat() || p->origin_i!=0 || !(h>p->A705))
@@ -630,6 +663,9 @@ bool seastate_coupling::longwave_bc(lexer *p, int jj, double h, double eta1, dou
 
     double z=0.0, qx=0.0, qy=0.0;
     pwave->longwave(p,jj,p->simtime,z,qx,qy);
+
+    // tide and surge outside: a level that the long waves ride on
+    z += edge_level(p,p->simtime);
 
     etag = eta1;
     ug = qx/h - std::sqrt(std::fabs(p->W22)/h)*(eta1 - z);

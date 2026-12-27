@@ -281,6 +281,12 @@ protected:
     // long-wave ghost cell values of row j at the x- side; false: no long-wave boundary
     bool longwave_bc(lexer*, int j, double h, double eta1, double v1, double &etag, double &ug, double &vg);
 
+public:
+    // the water level (tide, surge) of the x- side against F 60, model time t: background B 523 of the B 520 edge there
+    static double edge_level(lexer*, double t);
+
+protected:
+
     double ramp(lexer*) const;
 
     // layered hosts (NHFLOW, layers = true before ini_wave): the momentum and the energy that breaking and whitecapping

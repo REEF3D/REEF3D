@@ -102,7 +102,11 @@ seastate_f::~seastate_f()
     delete wdir;
     delete wUx;
     delete wUy;
+    if(sbt.empty())
     delete sb;
+
+    for(seastate_surfbeat *q : sbt)
+    delete q;
     delete gin;
     delete e->cg;
     delete e->kw;

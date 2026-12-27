@@ -139,7 +139,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     kinematics(p,pgc,0.0);
     initial(p,pgc);
 
-    if(p->A711==3 || p->A730==2)
+    if((p->A711==3 && p->A770!=1) || p->A730==2)
     forcing_ini(p,pgc);
 
     boundary(p,pgc);
@@ -650,8 +650,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "G 4: the tile size must be even and at least 4";
     else if(p->A791<0.0 || p->A792<0 || p->A792>3 || p->A793<0.0 || p->A794<0 || p->A762<0)
     msg = "A 791-794, A 762: the refinement criteria must not be negative (A 792 at most 3)";
-    else if(p->A770==1 && p->A711!=1 && p->A711!=2)
-    msg = "A 770 1: the surfbeat model needs a boundary spectrum (A 711 1 parametric or 2 SWAN file)";
+    else if(p->A770==1 && p->A711<1)
+    msg = "A 770 1: the surfbeat model needs a boundary spectrum (A 711 1 parametric, 2 SWAN file or 3 time series)";
+    else if(p->A770==1 && p->A711==3 && (p->A712_xp==1 || p->A712_ym==1 || p->A712_yp==1))
+    msg = "A 770 1 with A 711 3: the time series of spectra acts on the x- side only (A 712 1 with 0 or 2 on the other sides)";
     else if(p->A770==1 && p->A712_xm!=1)
     msg = "A 770 1: the wave groups enter through the x- side (A 712 1 ...)";
     else if(p->A770==1 && !(p->A772>0.0))
