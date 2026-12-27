@@ -658,6 +658,25 @@ int main()
         check(way>2.5,"set down in "+num(d)+" m of water, facing four ways: at least "+num(way)+" m on the way in 25 s");
     }
 
+    // in water in which the feet reach the ground, leant back, upright and lying the wrong way round, a current across: onto the way
+    for(double d : {1.02,1.15})
+    {
+        double worst = 1.0e20;
+        for(double tilt : {-0.7,0.0,1.2})
+        for(int k=0; k<4; ++k)
+        {
+            const double H = 1.82;
+            sim s(H,84.0,false,0.5*3.14159265*k);
+            s.b.quat = (s.b.quat*Eigen::Quaterniond(Eigen::AngleAxisd(tilt,vec::UnitY()))).normalized();
+            s.b.pos(2) = std::max(0.15+0.5*H*std::cos(tilt),d-0.25-0.35*H*std::cos(tilt)); s.b.kinematics();
+            s.m.force(human_motor::SWIM); s.m.swim = true; s.m.hwant = 0.5*3.14159265; s.m.vwant = vec2(0.0,0.6);
+            double y0 = 0.0;
+            for(int n=0; n<14000; ++n) {if(n==5000) y0 = s.b.com(1); s.water(d,vec(0.6,0.0,0.0)); s.step();}
+            worst = std::min(worst,(s.b.com(1)-y0)/9.0);
+        }
+        check(worst>0.25,"a tall man swims off in "+num(d)+" m of water from any attitude: at least "+num(worst)+" m/s across a current of 0.6 m/s");
+    }
+
     // waves of 4 s, 0.5 m high, over 0.65 m of water (and 0.80 m for the taller one): up again on the own feet, no swimming
     double upmean = 0.0;
     for(int k=0; k<3; ++k)

@@ -2,7 +2,7 @@
 // the water is given.
 // Build:  g++ -O2 -std=c++20 -I../../src -I../../ThirdParty/eigen-5.0.0 -DEIGEN_MPL2_ONLY car_test.cpp \
 //         ../../src/car_body.cpp ../../src/car_driver.cpp ../../src/car_skin.cpp ../../src/human_map.cpp \
-//         ../../src/human_body.cpp -o car_test
+//         ../../src/human_body.cpp ../../src/human_exit.cpp -o car_test
 // Run:    ./car_test
 // Checks: a car stands on its wheels with its weight, on a slope too, and slides down one that is steeper than its grip; it
 // stops from 10 m/s in the distance of its grip; free flight keeps the momentum; two cars that hit each other keep theirs,
@@ -10,13 +10,16 @@
 // et al. (WRL TR 2017/07: Toyota Yaris, Nissan Patrol); model cars float at the depth of the tests of Martinez-Gomariz et
 // al. (2018), and begin to slide where theirs did; a car that is hit by the water from the side turns over only when tripped;
 // a leaking car floats and sinks; the state from a checkpoint continues bitwise; the driver finds the way round a block, turns
-// where the way is closed by water, stops at the water, for a person, and the engine dies in deep water; the skins are
+// where the way is closed by water, stops at the water, for a person, and the engine dies in deep water; people in
+// the car: the depth up to which a man and a woman open the door against the tests with a real car (Kyoto University), the
+// other door beside a wall, out of the window of a car that floats, waiting until the water stands as high inside; the skins are
 // closed to the size of the car.
 // Architect: Hans Bihs
 
 #include"car_body.h"
 #include"car_driver.h"
 #include"car_skin.h"
+#include"human_exit.h"
 
 #include<cstdio>
 #include<cmath>
@@ -220,6 +223,92 @@ int main()
         drive(flat,c,d,15.0);
         const double gap = 5.0-c.world(vec(0.5*c.L,0.0,0.0))(0);
         check(gap>0.3 && gap<3.0 && c.v.norm()<0.1,"he stops for a person, "+num(gap,"%.2f")+" m before");
+    }
+    // people in the car
+    {
+        struct ride {human_body b; human_exit e;};
+        auto seat = [&](ride &r, car_body &c, bool woman, int k)
+        {
+            r.b.setup(woman ? 1.66 : 1.80,woman ? 62.0 : 80.0,woman,0.98,1000.0,9.81,1.5,0.012); r.b.place(0.0,0.0,0.0,0.0);
+            r.e.stand = r.b.pos(2); r.e.stage = human_exit::SEATED; r.e.car = 0; r.e.seat = k; r.e.push = woman ? 370.0 : 600.0; r.e.react = 1.0;
+            c.seat[k] = r.b.M;
+        };
+        // the car stands in water at rest, h deep; how they get out, and when
+        auto leave = [&](const human_map &m, car_body &c, std::vector<ride*> R, double h, double T, bool floats, std::vector<int> &log)
+        {
+            c.w.wet = true; double t = 0.0, last = -1.0;
+            const double u0 = m.ground(c.com(0),c.com(1));
+            for(int k=0; k<int(T/0.02); ++k, t+=0.02)
+            {
+                c.w.z0 = u0+std::min(h,0.5*t);
+                if(floats) run({&c},m,0.02); else {c.begin(); const vec x = c.com; const Eigen::Quaterniond q = c.quat; for(int s=0; s<2; ++s) {std::vector<car_body*> one{&c}; car_body::step(one,m,0.01); c.com = x; c.quat = q; c.R = q.toRotationMatrix(); c.v.setZero(); c.om.setZero();} c.finish(0.02);}
+                bool busy[8] = {false,false,false,false,false,false,false,false};
+                for(ride *r : R) if(r->e.inside() && r->e.stage!=human_exit::SEATED) busy[r->e.way()] = true;
+                bool all = true;
+                for(ride *r : R)
+                {
+                    r->e.afloat = floats && c.w.z0>0.9;
+                    const int ev = r->e.step(t,0.02,t>1.0,c,m,{},busy);
+                    if(ev==human_exit::SHUT || ev==human_exit::OPENS || ev==human_exit::THROUGH) log.push_back(ev*10+r->e.way());
+                    if(ev==human_exit::OUT) last = t;
+                    if(r->e.inside()) {r->e.pose(r->b,c,m,t); all = false;}
+                }
+                if(all) return last;
+            }
+            return -1.0;
+        };
+        // (sedan: the edge of the door is 0.25 m above the road)
+        double lim[2];
+        for(int f=0; f<2; ++f)
+        {
+            double a = 0.3, b = 1.2;
+            for(int n=0; n<9; ++n)
+            {
+                const double h = 0.5*(a+b);
+                car_body c; c.setup(car_body::SEDAN,0,0,0,0,0,false,1000.0,9.81); c.place(0.0,0.0,0.0,flat); c.w.wet = true; c.w.z0 = h;
+                (human_exit::force(c,1)<(f ? 370.0 : 600.0) ? a : b) = h;
+            }
+            lim[f] = a;
+        }
+        check(lim[0]>0.65 && lim[0]<0.80 && lim[1]>0.55 && lim[1]<0.75,"the front door opens up to "+num(lim[0],"%.2f")+" m of water for a man, "+num(lim[1],"%.2f")+" m for a woman (tests with a real car: 0.7 to 0.8 m)");
+        {
+            car_body c; c.setup(car_body::SEDAN,0,0,0,0,0,false,1000.0,9.81); c.place(0.0,0.0,0.0,flat);
+            ride a, b; seat(a,c,false,1); seat(b,c,true,0); std::vector<int> log;
+            const double t = leave(flat,c,{&a,&b},0.45,60.0,false,log);
+            check(t>3.0 && t<16.0 && log.size()==2 && log[0]/10==human_exit::OPENS && c.door[1]>0.9 && c.door[0]>0.9 && c.seat[0]+c.seat[1]==0.0,"two in 0.45 m of water are out through their doors after "+num(t,"%.0f")+" s");
+            const vec p = c.local(a.b.pos);
+            check(p(1)>0.5*c.B+0.2 && std::fabs(a.b.pos(2)-a.e.stand)<0.05,"the driver stands "+num(p(1)-0.5*c.B,"%.2f")+" m beside the car");
+        }
+        {
+            human_map m = plain();
+            for(int j=0; j<m.ny; ++j) for(int i=0; i<m.nx; ++i) if(m.y0+(j+0.5)*m.dy>1.1) m.zg[m.id(i,j)] = 3.0;
+            car_body c; c.setup(car_body::SMALL,0,0,0,0,0,false,1000.0,9.81); c.place(0.0,0.0,0.0,m);
+            ride a; seat(a,c,false,1); std::vector<int> log;
+            const double t = leave(m,c,{&a},0.3,60.0,false,log);
+            check(t>0.0 && log.size()==1 && log[0]==human_exit::OPENS*10,"beside a wall the driver takes the other door: "+num(t,"%.0f")+" s");
+        }
+        {
+            car_body c; c.setup(car_body::SEDAN,0,0,0,0,0,false,1000.0,9.81); c.place(0.0,0.0,0.0,flat);
+            ride a, b, d; seat(a,c,false,1); seat(b,c,true,0); seat(d,c,true,3); std::vector<int> log;
+            const double t = leave(flat,c,{&a,&b,&d},1.5,120.0,true,log);
+            int win = 0; for(int e : log) if(e/10==human_exit::THROUGH) ++win;
+            check(t>0.0 && t<60.0 && win==3 && log.size()==3,"three are out of a car that floats in 1.5 m of water, "+std::to_string(win)+" through the windows, after "+num(t,"%.0f")+" s (tests with people: four in 53 s through one window)");
+        }
+        {
+            car_body c; c.setup(car_body::SMALL,0,0,0,0,0,false,1000.0,9.81); c.place(0.0,0.0,0.0,flat);
+            ride a; seat(a,c,true,1); a.e.react = 6.0; std::vector<int> log;
+            const double t = leave(flat,c,{&a},1.10,900.0,false,log);
+            check(log.size()==2 && log[0]/10==human_exit::SHUT && log[1]/10==human_exit::OPENS && t>30.0,"in 1.10 m, over the edge of the window, the door is held shut; it gives way after "+num(t,"%.0f")+" s, with "+num(c.cabin(),"%.2f")+" m in the car");
+        }
+        {
+            car_body c, d; for(car_body *q : {&c,&d}) {q->setup(car_body::SEDAN,0,0,0,0,0,false,1000.0,9.81); q->place(0.0,0.0,0.0,flat);}
+            ride a, b; seat(a,c,false,1); seat(b,d,false,1); std::vector<int> l1;
+            leave(flat,c,{&a},0.45,7.0,false,l1);
+            std::vector<double> s; c.pack(s); a.e.pack(s); const double *q = s.data(); d.unpack(q); b.e.unpack(q);
+            bool y1[8] = {}, y2[8] = {}; bool same = q==s.data()+s.size();
+            for(double t=7.0; t<16.0; t+=0.02) {const int e1 = a.e.step(t,0.02,true,c,flat,{},y1), e2 = b.e.step(t,0.02,true,d,flat,{},y2); if(a.e.inside()) {a.e.pose(a.b,c,flat,t); b.e.pose(b.b,d,flat,t);} same = same && e1==e2 && a.b.pos==b.b.pos;}
+            check(same && !a.e.inside(),"the way out from a checkpoint continues bitwise");
+        }
     }
     // the skins
     for(int t=0; t<car_body::NTYPE; ++t)

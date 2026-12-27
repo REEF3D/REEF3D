@@ -1,0 +1,13 @@
+# a dam break in a street with people in the cars: two in a parked one, one in a van beside a wall, two in a small one afloat
+car parked 11.0 6.0 60 sedan
+car van 20.5 4.1 180 van
+car small 14.5 2.2 180 small
+person anna in parked female height 1.66 mass 61 react 0.2
+person bert in parked male height 1.80 mass 82 react 0.5
+person carl in van male height 1.78 mass 77 react 0.2
+person dora in small female height 1.64 mass 58 react 0.3
+person emil in small male height 1.84 mass 88 react 0.1
+warning 0.2
+refuge 26.5 8.0 1.0
+print 0
+log 0.02
