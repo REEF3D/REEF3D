@@ -48,6 +48,11 @@ void nhflow_fsf_f::rk3_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     K(i,j) += -p->DZN[KP]*((d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
     }
     
+    // ship lock (lock.txt): the discharge of the ports, before the rate of the level: under a hull that covers the column in
+    // part it raises the water over the open part only
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     // VRANS: d/dt int_{-h}^{eta} n dz = n(eta) deta/dt -> divide the column divergence by the
     // porosity at the free surface, not layer by layer (mass error for vertically varying n)
     SLICELOOP4
@@ -61,9 +66,9 @@ void nhflow_fsf_f::rk3_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
     
-    // ship lock (lock.txt): the discharge of the ports
+    // ship lock (lock.txt): the correction of the volume of a closed chamber
     if(d->lock!=nullptr)
-    d->lock->mass_source(p,K);
+    d->lock->mass_correction(p,K);
     
     SLICELOOP4
     WLRK1(i,j) = d->WL(i,j) + p->dt*K(i,j);
@@ -105,6 +110,11 @@ void nhflow_fsf_f::rk3_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     K(i,j) += -p->DZN[KP]*((d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
     }
     
+    // ship lock (lock.txt): the discharge of the ports, before the rate of the level: under a hull that covers the column in
+    // part it raises the water over the open part only
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     // VRANS: d/dt int_{-h}^{eta} n dz = n(eta) deta/dt -> divide the column divergence by the
     // porosity at the free surface, not layer by layer (mass error for vertically varying n)
     SLICELOOP4
@@ -118,9 +128,9 @@ void nhflow_fsf_f::rk3_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
     
-    // ship lock (lock.txt): the discharge of the ports
+    // ship lock (lock.txt): the correction of the volume of a closed chamber
     if(d->lock!=nullptr)
-    d->lock->mass_source(p,K);
+    d->lock->mass_correction(p,K);
     
     SLICELOOP4
     WLRK2(i,j) = 0.75*d->WL(i,j) + 0.25*WLRK1(i,j) + 0.25*p->dt*K(i,j);
@@ -159,6 +169,11 @@ void nhflow_fsf_f::rk3_step3(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     K(i,j) += - p->DZN[KP]*((d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
     }
     
+    // ship lock (lock.txt): the discharge of the ports, before the rate of the level: under a hull that covers the column in
+    // part it raises the water over the open part only
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     // VRANS: d/dt int_{-h}^{eta} n dz = n(eta) deta/dt -> divide the column divergence by the
     // porosity at the free surface, not layer by layer (mass error for vertically varying n)
     SLICELOOP4
@@ -172,9 +187,9 @@ void nhflow_fsf_f::rk3_step3(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
     
-    // ship lock (lock.txt): the discharge of the ports
+    // ship lock (lock.txt): the correction of the volume of a closed chamber
     if(d->lock!=nullptr)
-    d->lock->mass_source(p,K);
+    d->lock->mass_correction(p,K);
     
     SLICELOOP4
     // = 1/3 WL + 2/3 (WLRK2 + dt K), as an increment on WLRK2: fl(1/3) + fl(2/3) = 1 - 2^-54, so the convex form

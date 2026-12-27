@@ -91,7 +91,8 @@ public:
     void print(lexer*, fdm_nhf*, ghostcell*, bool);     // after the time step
 
     // hooks in the Runge-Kutta stages
-    void mass_source(lexer*, slice&);                   // K of the water level
+    void mass_source(lexer*, slice&);                   // K of the water level: the ports
+    void mass_correction(lexer*, slice&);               // and the correction of a closed chamber
     void omega(lexer*, fdm_nhf*);                       // vertical velocity of the sigma faces
     void projection(lexer*, fdm_nhf*, double);          // right-hand side of the Poisson equation (alpha dt)
     void faces(lexer*, fdm_nhf*, ghostcell*, slice&, double*, double*, double*);   // the face states at a gate under water

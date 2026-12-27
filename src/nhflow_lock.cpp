@@ -827,7 +827,10 @@ void nhflow_lock::mass_source(lexer *p, slice &K)
     if(have_ports)
     LOOP
     K(i,j) += SQ[IJK];
-    
+}
+
+void nhflow_lock::mass_correction(lexer *p, slice &K)
+{
     if(cv!=0.0)
     SLICELOOP4
     if(p->wet[IJ]==1)

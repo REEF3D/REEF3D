@@ -260,12 +260,14 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         if(e1 + d->depth(i,j) < 2.0*p->A544)
         e1 = e0;
 
-        // the water over the open part of the column, with the open part of nhflow_bodyflux::level_rate
+        // the water over the open part b of the column at the new level, less the water that came in: the continuity has
+        // raised the level by that over the open part MAX(b,bshare) (nhflow_bodyflux::level_rate)
         if(cut)
         {
         k = p->knoz-1;
         const double b = d->MBZ[IJK];
-        dwater(i,j) = b>nhflow_bodyflux::bopen ? MIN(2.0*surface_open(p,d,WL)/b,1.0)*MAX(b,nhflow_bodyflux::bshare)*(e1 - e0)*dA : 0.0;
+        const double de = alpha*p->dt*d->detadt(i,j);     // by the continuity in this stage
+        dwater(i,j) = b>nhflow_bodyflux::bopen ? MIN(2.0*surface_open(p,d,WL)/b,1.0)*(b*(e1 - e0 + de) - MAX(b,nhflow_bodyflux::bshare)*de)*dA : 0.0;
         }
 
         if(Hb(i,j)>=1.0)
