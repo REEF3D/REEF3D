@@ -373,6 +373,81 @@ bool CPM::bedload_grain(lexer *p, int ic, int jc, double d, double &ub, double &
     ub = tm>1.0e-12 ? sp*tx/tm : 0.0;
     vb = tm>1.0e-12 ? sp*ty/tm : 0.0;
 
+    // Q 68 1 and 2: the grains move with the instantaneous bed shear stress, tau' ~ N(tau, (0.4 tau)^2) on a flat bed
+    // (Grass 1970), as the probabilistic bed load of S 16 10 and 11 (bedload_stochastic): the pickup rate takes the
+    // mean of V_m* u_b = (theta'-theta_c) d/mu_s u_b(theta') over the distribution (quadrature over 33 points in -4..4
+    // standard deviations, the slope term unchanged), the grains hop with the mean speed of the moving grains.
+    // TUM submerged weir, k at 3.5 d50: with the sharp threshold 4.4 mm at 1 h against 7 mm measured, with this
+    // pickup 9.3 mm at 1 h and 16.5 mm at 2.9 h against 10 mm at 3 h. The grain velocity of the layer does not
+    // vanish at the threshold, so near it the layer carries 3-12 times the van Rijn rate that S 16 10 uses
+    if(p->Q68==1 || p->Q68==2)
+    {
+        // quadrature nodes and weights (initialised once, thread-safe)
+        struct nodes
+        {
+            double x[33], w[33];
+
+            nodes()
+            {
+                double wsum=0.0;
+
+                for(int q=0;q<33;++q)
+                {
+                    x[q] = -4.0 + 8.0*double(q)/32.0;
+                    w[q] = exp(-0.5*x[q]*x[q]);
+                    wsum += w[q];
+                }
+
+                for(int q=0;q<33;++q)
+                w[q] /= wsum;
+            }
+        };
+
+        static const nodes nq;
+        const double *xq = nq.x, *wq = nq.w;
+
+        const double txf = blTx(ic,jc)/rg, tyf = p->j_dir==1 ? blTy(ic,jc)/rg : 0.0;
+        const double sx = tx - txf, sy = ty - tyf;
+        double sw=0.0, ssp=0.0, sq=0.0, qx=0.0, qy=0.0;
+
+        for(int q=0;q<33;++q)
+        {
+            if(wq[q]<1.0e-6)
+            continue;
+
+            const double fac = MAX(0.0, 1.0 + 0.4*xq[q]);
+            const double tqx = fac*txf + sx, tqy = fac*tyf + sy;
+            const double tqm = sqrt(tqx*tqx + tqy*tqy);
+            const double teq = tqm - tc;
+            const double spq = p->Q59*sqrt(R*gmag*d)*MAX(0.0, sqrt(tqm) - 0.7*sqrt(tc));
+
+            if(teq<=0.0 || spq<=0.0)
+            continue;
+
+            sw += wq[q];
+            ssp += wq[q]*spq;
+            sq += wq[q]*teq*spq;
+            qx += wq[q]*teq*spq*tqx/tqm;
+            qy += wq[q]*teq*spq*tqy/tqm;
+        }
+
+        const double qm = sqrt(qx*qx + qy*qy);
+
+        if(sw<=0.0 || sq<=0.0 || qm<=0.0)
+        {
+            ub = vb = 0.0;
+            return false;
+        }
+
+        const double spc = ssp/sw;
+
+        te = sq/spc;
+        ub = spc*qx/qm;
+        vb = spc*qy/qm;
+
+        return true;
+    }
+
     return te>0.0 && sp>0.0;
 }
 
