@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_device.h"
 #include"sflow_curv.h"
 #include"sflow_momentum_SI.h"
+#include"sflow_timestep_SI.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -171,7 +172,8 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     //  sflow_timestep_SI: factor of the advective limit (in fast flow the limit of the stage state), gravity wave
     //  Courant number or the cap in seconds
     P.ff=(p->A235>0.0) ? 2.0*p->N47/p->A235 : ((srk==1) ? 2.5 : 1.0);
-    P.ffm=2.0*p->N47/((p->A210==2) ? 0.5 : 0.8);
+    const double lim=sflow_timestep_SI::fast_limit(p);
+    P.ffm=lim>0.0 ? 2.0*p->N47/lim : 0.0;
     wavecr=(p->A228<0.0) ? -p->A228 : 10.0;
     dtcap=(p->A228>0.0) ? p->A228 : 0.0;
 
@@ -916,6 +918,7 @@ void sflow_device::si_stage_b(int s)
          launch(SIK_XFLUX,a,22,ny,nx+1);}
         {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
          launch(SIK_YFLUX,a,22,ny+1,nx);}
+        jump_exchange();
         //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
         //  the stages of the SSP-RK predictors
         if(idiff)
@@ -931,7 +934,7 @@ void sflow_device::si_stage_b(int s)
             diffusion(p,E,L,W,SFA_UH0,SFA_VH0);
         }
 
-        waves_vortex(W);
+        waves_vortex(E,L,W);
 
         {const int a[22]={SFA_UH0,SFA_VH0,SFA_UH0,SFA_VH0,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                           idiff ? SIA_UHD : SFA_UH0,idiff ? SIA_VHD : SFA_VH0,SFA_MET,E,L,SFA_DEP};
@@ -942,6 +945,17 @@ void sflow_device::si_stage_b(int s)
 
     si_stage_g(s);
     si_stage_f(s);
+}
+
+//  ... the exchange of momentum along hydraulic jumps (with the mass flux dissipation A 231), added to the fluxes
+void sflow_device::jump_exchange()
+{
+    if(!(P.adis>0.0) || nh)
+    return;
+
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+    const int a[18]={E,L,SFA_DEP,SFA_FL,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_HX,SIA_HY,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SIA_DPX,SIA_DPY,SFA_MET,SIA_CG};
+    launch(SIK_JUMP,a,18,ny,nx);
 }
 
 //  ... SSP-RK: the ghost cells of the stage velocities (walls, open edges, solids)
@@ -977,10 +991,11 @@ void sflow_device::si_stage_f(int s)
     {const int a[20]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
                       UHs,SFA_UH0,SFA_MET,SIA_CG};
      launch(SIK_YFLUXR,a,20,ny+1,nx);}
+    jump_exchange();
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
 
-    waves_vortex(W);
+    waves_vortex(E,L,W);
 
     {const int a[22]={SFA_UH0,SFA_VH0,UHs,VHs,W,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,UHo,VHo,SFA_UH2,SFA_VH2,SFA_RDX,SFA_RDY,SFA_FC,
                       idiff ? SIA_UHD : UHs,idiff ? SIA_VHD : VHs,SFA_MET,E,L,SFA_DEP};

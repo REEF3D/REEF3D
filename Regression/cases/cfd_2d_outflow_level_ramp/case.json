@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_still_outflow_b77_4",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "F 62": "0.34",
+  "F 64": "6",
+  "N 47": "0.3"
+ },
+ "description": "cfd_2d_still_outflow_b77_4 with the level at the outflow drawn down from 0.38 m (F 60) to 0.34 m (F 62) in the first 6 s (F 64, a time): the tank follows it within 5 mm. Before patch CFD AMR speed/0211 F 64 did nothing in CFD with N 40 2 to 6 (the outflow at F 62 from the start).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "outflow"
+ ],
+ "covers": [
+  "ioflow::fsfoutflow (driver::loop_cfd), outflow_level.h, outflow_pressure.h with the level of the step"
+ ]
+}

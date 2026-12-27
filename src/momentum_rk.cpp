@@ -381,6 +381,20 @@ void momentum_rk::start(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 // SSP Runge-Kutta
 // ---------------------------------------------------------------------------------------------
 
+// N 40 5 with PIC: the time over which the velocities go in this step (step_ssp), the particles go over dtpos
+double momentum_rk::pic_dt_velocity(lexer *p, double dtpos)
+{
+    // the first step from a start: the velocities half a step (they are at the time of the positions)
+    if(dtlast<0.0)
+    dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
+
+    const double dtv = 0.5*(dtlast + dtpos);
+    dtlast = dtpos;
+    pic::dtposition = dtpos;
+
+    return dtv;
+}
+
 void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
 {
     amr_step_begin(p,a,pgc);
@@ -406,13 +420,7 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
 
         if(ppic!=nullptr && ppic->flip())
         {
-        // the first step from a start: the velocities half a step (they are at the time of the positions)
-        if(dtlast<0.0)
-        dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
-
-        p->dt = 0.5*(dtlast + dtpos);
-        dtlast = dtpos;
-        pic::dtposition = dtpos;
+        p->dt = pic_dt_velocity(p,dtpos);
         }
 
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);

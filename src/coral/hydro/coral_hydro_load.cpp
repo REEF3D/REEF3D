@@ -347,14 +347,34 @@ VecX hydro_load::hydrostatic_force(const model &m) const
         if(set_.buoyancy) {F(2) += buoy_[0]; F.segment<3>(3) += buoy_m_[0];}
         return turn(F, psi, 1);
     }
+    // heave, heel and trim in the axes that turn with the body's heading (psi, R = Rz(psi) Q'): the restoring of a tilted
+    // body acts in the plane of its tilt, wherever it heads. (The components of log(R) in the fixed axes hold half of the
+    // product yaw x trim only; the rest is a moment across the tilt, large against the stiffness of a spar, which is the
+    // small difference of the buoyancy's and the weight's.) Surge, sway and yaw from the start in the fixed axes
+    VecX xh = displacement(m), xg = VecX::Zero(db_->ndof());
+    std::vector<double> psi(N);
+    for(int i=0; i<N; ++i)
+    {
+        const Mat3 Q = m.body(map_[i]).R*R0_[i].transpose();
+        psi[i] = std::atan2(Q(1,0), Q(0,0));
+        xh.segment<3>(6*i+3) = log_so3(exp_so3(Vec3(0.0, 0.0, -psi[i]))*Q);
+        xg.segment<2>(6*i) = xh.segment<2>(6*i);
+        xg(6*i+5) = psi[i];
+        xh.segment<2>(6*i).setZero();
+        xh(6*i+5) = 0.0;
+    }
     if(set_.hydrostatics)
-        F -= db_->C*displacement(m);
+        F -= db_->C*xh;
     if(set_.buoyancy)
         for(int i=0; i<N; ++i)
         {
             F(6*i+2) += buoy_[i];
             F.segment<3>(6*i+3) += buoy_m_[i];
         }
+    for(int i=0; i<N; ++i)
+        F.segment<6>(6*i) = turn(F.segment<6>(6*i), psi[i], 1);
+    if(set_.hydrostatics)
+        F -= db_->C*xg;
     return F;
 }
 

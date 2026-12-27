@@ -11,7 +11,7 @@
 // realization of K, database file round trip, WAMIT reader (nondimensional files), heave response in
 // regular waves against the frequency-domain RAO (convolution and state-space), decay with
 // convolution against state-space, hydrostatic pitch stiffness with the reference point away from
-// the centre of gravity (buoyancy at the reference point), two bodies with hydrodynamic coupling
+// the centre of gravity (buoyancy at the reference point) and of a body that has turned, two bodies with hydrodynamic coupling
 // against the 2-DOF frequency-domain solution; Morison: inertia force on a submerged vertical
 // cylinder in deep-water waves, drag in a current, added mass of a free member (Newton with
 // acceleration-dependent loads).
@@ -1205,6 +1205,55 @@ static void test_fluid_drift()
         catch(const std::exception &e) {refused = true; line = std::string(e.what()).find("line 7") != std::string::npos;}
         check(ok && refused && line, "slow_drift newman with excitation fluid accepted, slow_drift mean refused (line 7)");
     }
+}
+
+// the restoring of a body that has turned: tilted by th about the horizontal axis n after a turn psi about its own axis, a
+// body of revolution is brought back about n whatever psi (a spar that yaws while it leans: its tilt keeps its plane); a ship
+// (roll and pitch stiffness, their coupling and the centre of buoyancy off the reference point) feels in her own axes the
+// same at every heading
+static void test_restoring_heading()
+{
+    std::cout<<"hydrostatic restoring of a body that has turned"<<std::endl;
+    auto moment = [&](const MatX &C, const Vec3 &cob, const Mat3 &R)
+    {
+        auto db = std::make_shared<hydro_db>();
+        db->resize(1, 2, 1); db->rho = rho; db->g = grav; db->w = {0.5, 1.0};
+        db->body[0].volume = 10.0;
+        db->body[0].cob = cob;
+        db->body[0].has_cob = true;
+        db->C = C;
+        model m;
+        rigid_body b; b.mass = rho*10.0; b.inertia = Mat3::Identity();
+        m.add_body(b);
+        hydro_settings s; s.radiation = false; s.excitation = false;
+        m.add_load(std::make_unique<hydro_load>(m, db, std::vector<int>{0}, nullptr, s));
+        m.bodies[0].R = R;
+        VecX f = VecX::Zero(6);
+        m.forces(0.0, f);
+        return Vec3(R*f.segment<3>(3));
+    };
+    const double deg = M_PI/180.0, th = 5.0*deg;
+    MatX C = MatX::Zero(6, 6);
+    C(3,3) = C(4,4) = -5.0e6;                  // a spar's: the buoyancy below the reference point
+    double e = 0.0;
+    for(double psi : {-3.0, 3.0, 20.0, 60.0, 150.0})
+        for(double al : {0.0, 40.0, 90.0})
+        {
+            const Vec3 n(std::cos(al*deg), std::sin(al*deg), 0.0);
+            const Vec3 M = moment(C, Vec3::Zero(), exp_so3(th*n)*exp_so3(Vec3(0.0, 0.0, psi*deg)));
+            e = std::max(e, (M - 5.0e6*th*n).norm()/(5.0e6*th));
+        }
+    check(e < 0.005, fmt("body of revolution leaning 5 deg: the moment about the axis of the tilt at any turn (off by %.2e)", e));
+    C(3,3) = 2.0e6; C(4,4) = 9.0e7; C(3,4) = C(4,3) = 3.0e5; C(2,2) = 1.0e6; C(2,4) = C(4,2) = -4.0e6;
+    const Mat3 Q = exp_so3(Vec3(0.0, 0.02, 0.0))*exp_so3(Vec3(0.06, 0.0, 0.0));
+    const Vec3 M0 = moment(C, Vec3(0.3, 0.0, -0.4), Q);
+    e = 0.0;
+    for(double psi : {-120.0, 5.0, 45.0, 90.0, 170.0})
+    {
+        const Mat3 Rz = exp_so3(Vec3(0.0, 0.0, psi*deg));
+        e = std::max(e, (Rz.transpose()*moment(C, Vec3(0.3, 0.0, -0.4), Rz*Q) - M0).norm()/M0.norm());
+    }
+    check(e < 1e-12, fmt("a ship with heel and trim: the same moment in her axes at every heading (off by %.1e)", e));
 }
 
 static void test_buoyancy_cob()
@@ -2790,6 +2839,7 @@ int main()
     test_fluid_excitation_speed();
     test_fluid_drift();
     test_buoyancy_cob();
+    test_restoring_heading();
     test_float_point();
     test_recent_source();
     test_rao(false);

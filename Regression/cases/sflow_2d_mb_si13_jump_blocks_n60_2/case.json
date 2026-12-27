@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_mb_si13_jump_blocks",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_mb_si13_jump_blocks",
+ "same_as_rtol": 0.005,
+ "same_as_atol": 0.0005,
+ "description": "sflow_2d_mb_si13_jump_blocks on the reference device in single (N 60 2): the exchange along the bore between the blocks as on the CPU.",
+ "covers": [
+  "sis_jump (SIK_JUMP) on the blocks of a multi-block grid"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

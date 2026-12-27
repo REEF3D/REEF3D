@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_si13_jump_wide",
+ "np": 2,
+ "description": "sflow_2d_si13_jump_wide on two ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "mpi"
+ ],
+ "covers": [
+  "momentum exchange along a hydraulic jump at a partition"
+ ],
+ "architect": "Hans Bihs"
+}

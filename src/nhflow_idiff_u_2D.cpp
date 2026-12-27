@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_idiff_2D.h"
+#include"nhflow_idiff_cons.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"nhflow_breaking_profile.h"
@@ -150,8 +151,14 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
             }
             
             
-            d->M.p[n]  =   2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP])
-                        + 2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP])
+            // stresses in terms of the velocities, the same flux for both cells of a face (nhflow_idiff_cons.h)
+            const double cn = 2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP]);
+            const double cs = 2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP]);
+            const double rp = nhflow_idiff_cons::r(p,WL,i,j,i+1,j);
+            const double rm = nhflow_idiff_cons::r(p,WL,i,j,i-1,j);
+
+            d->M.p[n]  =  cn*nhflow_idiff_cons::w(p,WL,i,j,k,i+1,j,i,j)
+                        + cs*nhflow_idiff_cons::w(p,WL,i,j,k,i-1,j,i,j)
                         
                         + cvt/(p->DZP[KP]*p->DZN[KP])
                         + cvb/(p->DZP[KM1]*p->DZN[KP])
@@ -159,23 +166,19 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
                         + CPORNH/(alpha*p->dt);
             
 
-            d->M.n[n] = -2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP]);
-            d->M.s[n] = -2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP]);
+            d->M.n[n] = -cn*nhflow_idiff_cons::w(p,WL,i,j,k,i+1,j,i+1,j);
+            d->M.s[n] = -cs*nhflow_idiff_cons::w(p,WL,i,j,k,i-1,j,i-1,j);
 
-            d->M.t[n] = -cvt/(p->DZP[KP]*p->DZN[KP])
-                        - visc_KP1h*p->sigxx[FIJK]/((p->DZP[KP]+p->DZP[KM1]));
+            d->M.t[n] = -cvt/(p->DZP[KP]*p->DZN[KP]);
                         
-            d->M.b[n] = -cvb/(p->DZP[KM1]*p->DZN[KP])
-                        + visc_KM1h*p->sigxx[FIJK]/((p->DZP[KP]+p->DZP[KM1]));
+            d->M.b[n] = -cvb/(p->DZP[KM1]*p->DZN[KP]);
             
             
-            d->rhsvec.V[n] = visc_IP*((WH[Ip1JKp1]-WH[Im1JKp1]) - (WH[Ip1JKm1]-WH[Im1JKm1]))/((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]))*p->sigz[IJ]
+            d->rhsvec.V[n] = visc_IP*((WH[Ip1JKp1]*rp-WH[Im1JKp1]*rm) - (WH[Ip1JKm1]*rp-WH[Im1JKm1]*rm))/((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]))*p->sigz[IJ]
 
 						 + (CPORNH*UHin[IJK])/(alpha*p->dt)
                             
-                            
-                            + visc_IPh*2.0*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*(UH[Ip1JKp1] - UH[Im1JKp1] - UH[Ip1JKm1] + UH[Im1JKm1])
-                            /((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]));
+                            + nhflow_idiff_cons::mixed(p,WL,UH,p->sigx,i,j,k,1,0,p->DXP[IP],p->DXP[IM1],p->DXN[IP],visc_IM1,visc_IP1,visc_KM1h,visc_KP1h);
         }
         
         if(p->wet[IJ]==0 || p->flag4[IJK]<0 || p->DF[IJK]<0)

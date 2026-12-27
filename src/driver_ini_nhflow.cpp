@@ -275,7 +275,7 @@ void driver::driver_ini_nhflow()
 
     // soil stress model below the bed (S 200, the soil layer S 225)
     if(p->S200>0)
-    psoil = new soil_stress(p,d,pgc);
+    psoil = new soil_stress(p,d,pgc,pnhfdf);
 
     // restart from the latest checkpoint (I 45), on any decomposition
     if(p->I45==1)

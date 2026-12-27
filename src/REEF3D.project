@@ -796,6 +796,7 @@
           <File Name="nhflow_diff_void.h"/>
           <File Name="nhflow_idiff_2D.h"/>
           <File Name="nhflow_idiff.h"/>
+          <File Name="nhflow_idiff_cons.h"/>
           <File Name="nhflow_diffusion.h"/>
         </VirtualDirectory>
       </VirtualDirectory>
@@ -3298,6 +3299,9 @@
           <File Name="soil_stress_solve.cpp"/>
           <File Name="soil_stress_print.cpp"/>
           <File Name="soil_stress_bed.cpp"/>
+          <File Name="soil_stress_mg.cpp"/>
+          <File Name="soil_stress_mg.h"/>
+          <File Name="soil_stress_structure.cpp"/>
           <File Name="soil_stress_ckpt.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Bedslope">

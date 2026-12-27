@@ -44,7 +44,8 @@ Architect: Hans Bihs
 //
 // with MINRES and a block-diagonal preconditioner: per rank the Cholesky factors of A + c0 rho M and of
 // S + T/a0 + V/(Ev C33) (for B A^-1 B^T), block Jacobi over the ranks (S 220 1), or of the whole soil on
-// rank 0 (S 220 2, the default on several ranks up to 50000 3D / 1e6 2D soil cells). The model has its own fields and a
+// rank 0 (S 220 2, the default on several ranks up to 1e6 2D soil cells); large 3D soils (S 220 0, from 3000 soil
+// cells, 20000 on a narrow strip) a multigrid V-cycle per block, on any number of ranks (soil_stress_mg.h). The model has its own fields and a
 // one-layer halo of its own (edges and corners included); nothing of the fluid solver is changed.
 //
 // Boundaries: bed surface (cell face to a fluid cell): p = p_b, sigma'.n = 0; in CFD the pore pressure
@@ -85,6 +86,14 @@ Architect: Hans Bihs
 // NHFLOW (S 225 H n): the soil is a layer of n cells of its own below the bed (the NHFLOW grid ends at
 // the bed): the horizontal cells of NHFLOW, uniform in the depth below the bed (mild bed slopes: no
 // metric terms), the bed pressure the hydrostatic plus the non-hydrostatic pressure of NHFLOW at the bed.
+// The solids of NHFLOW (A 580 1, A 581-590) go on into the soil layer as deep as their geometry (monopile,
+// caisson, buried cable): rigid and impermeable; a solid that ends at the bed lies on it as an impermeable lid.
+// Structures (the solids in contact with the soil, numbered from the inflow; soil_stress_structure.cpp):
+// REEF3D_*_Soil/*-Soil-Structure.dat, one line per soil step (with S 215 or S 216): the liquefaction potential of
+// the soil cells at the structure, the force of the soil on it (excess and residual pore pressure, effective
+// stress) and, for a structure completely in the soil (cable, pipeline), the density below which the pore
+// pressure lifts it: rho_float = rho_w + Fz/(g V). The columns of soil below a structure have no bed of their
+// own: sigma'_0 and the liquefaction potential there with the bed level around the structure.
 
 #ifndef SOIL_STRESS_H_
 #define SOIL_STRESS_H_
@@ -100,12 +109,13 @@ class fdm_nhf;
 class ghostcell;
 class reefckpt;
 class sediment_fdm;
+class nhflow_geometry;
 
 class soil_stress
 {
 public:
     soil_stress(lexer*, fdm*, ghostcell*);
-    soil_stress(lexer*, fdm_nhf*, ghostcell*);
+    soil_stress(lexer*, fdm_nhf*, ghostcell*, nhflow_geometry*);
     virtual ~soil_stress();
 
     // at the new time level of a CFD or NHFLOW step (after simtime += dt)
@@ -163,6 +173,7 @@ private:
     double dot(ghostcell*, const std::vector<double>&, const std::vector<double>&) const;
     void diagonal();
     void factorize(ghostcell*);
+    void multigrid_setup(bool, bool);
     double mech_row(int, int,int,int, const vget&) const;
     double flow_row(int,int,int, const vget&) const;
     double flow_trans(int,int,int, int&, bool pc=false) const;
@@ -174,12 +185,18 @@ private:
     double face_mass(int, int,int,int) const;
 
     // the bed of the columns, residual pore pressure, critical Shields number (soil_stress_bed.cpp)
-    void columns(lexer*);
+    void columns(lexer*, ghostcell*);
     double shear_vertical(int,int,int) const;
     void residual_step(lexer*, ghostcell*);
+    void columns_covered(lexer*, ghostcell*);
+
+    // structures in the soil (soil_stress_structure.cpp)
+    void embedded(lexer*);
+    void structure_number(lexer*, ghostcell*);
+    void structure_print(lexer*, ghostcell*);
 
     // output (soil_stress_print.cpp)
-    void postprocess(lexer*);
+    void postprocess(lexer*, ghostcell*);
     void print_vtu(lexer*);
     void print_probes(lexer*, ghostcell*);
 
@@ -223,6 +240,16 @@ private:
     int nbzm,nbzp,perz;         // the neighbours in z (NHFLOW: none)
     std::vector<double> zn;     // NHFLOW: the nodes in z, relative to the bed, k = -2 .. knoz+2 at k+2
     std::vector<double> zbed;   // NHFLOW: the bed level of the columns
+    nhflow_geometry *geom = nullptr;    // NHFLOW: the solids
+    std::vector<int> embed;     // NHFLOW: the solid that holds the cell, 0 for none
+    std::vector<double> zembed; // NHFLOW: the bed level of embed
+
+    // structures: the number of the structure of a cell (0 none; with halo), the structures in contact with the
+    // soil at the start (the columns of the file); -1: not numbered yet
+    std::vector<double> struc;
+    int nstruc = -1;
+    std::vector<int> slist;
+    std::ofstream strucfile;
     bool dim3;
     bool active=false;
     int model;
@@ -283,6 +310,7 @@ private:
     int nfail = 0, nnoconv = 0, nbadbed = 0, nbadfac = 0;
     bool probes_checked = false;
     bool global_limited = false;            // S 220 0: the whole soil too large for rank 0, per rank instead
+    bool multigrid = false;                 // S 220 0: large 3D soils, the multigrid preconditioner
     std::ofstream logfile;                  // REEF3D_*_Soil/REEF3D-*-Soil-Solver.log: one line per soil step
     int n_in = 0, n_out = 0;                // cells that entered and left the soil in the step
     double pbmin = 0.0, pbmax = 0.0;        // the range of the bed pressure over the top soil faces

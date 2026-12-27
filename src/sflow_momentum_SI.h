@@ -243,6 +243,23 @@ private:
     double dissipation(lexer*, fdm2D*, int, int, int, double, double, double, double&);
     double adiss;
 
+    // momentum exchange along a hydraulic jump (with A 231, all predictors of the hydrostatic step). A row of cells
+    // takes the momentum of the face discharge, upwind: along a jump, where no water crosses from row to row, nothing
+    // couples the rows, and small differences of the place of the jump grew into a cross flow (0.3 m/s in a wide
+    // frictionless channel at Froude number 4.4 with A 210 12/13, with A 210 11 at larger steps; the carbuncle of shock
+    // capturing schemes). The faces across a jump get the dissipation of the Rusanov flux for U and V, there alone:
+    //   F_n -= w K (u_R - u_L),   K = H 0.5 (|u| + c), at most 0.2 dn/dt times the smaller depth of the two cells (a
+    //   film next to a deep cell cannot take more)
+    // w from the larger one of the two cells (shx: a jump along x, for the j-faces; shy along y, for the i-faces):
+    // Froude number above 1 in the cell or its neighbour, the flow slows down from the one to the other, and level and
+    // depth both rise by the share r of the smaller depth, 0 at r 0.2, 1 at 0.5 (a slope of the bed or a bed step
+    // changes only one of the two)
+    void jump_cells(lexer*, fdm2D*, ghostcell*);
+    double jump_cell(lexer*, fdm2D*, int dir, int, int);
+    void jump_exchange(lexer*, fdm2D*);
+    bool jmp = false;
+    slice4 shx, shy;
+
     si_eta2D *psi;
 
     // face discharges (prognostic) and the face quantities of the step:

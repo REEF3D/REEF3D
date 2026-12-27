@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_add": [
+  "A 246 4"
+ ],
+ "description": "sflow_2d_break_rk3_nh with the eddy viscosity of Kennedy et al. (2000) (A 246 4) and the explicit step A 210 3: the events of breaking start at deta/dt > 0.6 c and live down to 0.15 c, with deta/dt of every Runge-Kutta stage; the non-hydrostatic pressure stays on.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_breaking_kb with the explicit step (A 246 4, A 210 3)",
+  "sflow_momentum_func::stage: deta/dt of the stage"
+ ],
+ "architect": "Hans Bihs"
+}

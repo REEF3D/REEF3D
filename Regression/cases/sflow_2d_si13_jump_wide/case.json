@@ -1,0 +1,20 @@
+{
+ "description": "SFLOW semi-implicit with the SSP-RK3 predictor (A 210 13): the steady jump of sflow_1d_si_steady_jump ten cells wide, at the start one cell further downstream in every other row. The exchange of momentum along the jump (sflow_momentum_SI::jump_exchange) brings the rows together; without it the cross flow grew to 0.3 m/s.",
+ "covers": [
+  "momentum exchange along a hydraulic jump"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "steps": 1500,
+ "files": [
+  "geo.dat",
+  "sflow-level.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "architect": "Hans Bihs"
+}

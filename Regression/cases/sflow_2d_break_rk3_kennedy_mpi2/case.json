@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_break_rk3_kennedy",
+ "np": 2,
+ "same_as": "sflow_2d_break_rk3_kennedy",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_break_rk3_kennedy on 2 ranks: the ages of the events and the band of the viscosity across a rank boundary, within 1e-06 of one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_breaking_kb across rank boundaries"
+ ],
+ "architect": "Hans Bihs"
+}

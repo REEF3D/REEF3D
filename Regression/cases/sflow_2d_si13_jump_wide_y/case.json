@@ -1,0 +1,20 @@
+{
+ "description": "sflow_2d_si13_jump_wide with the flow along y: the i-faces of the exchange.",
+ "covers": [
+  "momentum exchange along a hydraulic jump, flow along y"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "steps": 1500,
+ "files": [
+  "geo.dat",
+  "sflow-level.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "architect": "Hans Bihs"
+}

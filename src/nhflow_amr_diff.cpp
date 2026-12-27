@@ -255,6 +255,7 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
             nhflow_stage_obj S = c->S;
             S.psolv = dcap;
             dcur = n;
+            dg[n+1].wl = (c->pp->geo_curv==1) ? nullptr : &c->pmom->stage_WLi(c->d,s);
             c->pmom->phase_D(c->pp,c->d,pgc,S,s,m);
         }
         }
@@ -262,10 +263,14 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
         nhflow_stage_obj S = *S0p;
         S.psolv = dcap;
         dcur = -1;
+        dg[0].wl = (p->geo_curv==1) ? nullptr : &mom0->stage_WLi(d0,s);
         mom0->phase_D(p,d0,pgc,S,s,m);
         }
 
         df_core(p);
+
+        for(dgrid &D : dg)
+        D.wl = nullptr;
 
         // the increment with the covered cells and the cells around the patches onto the arrays
         // of the grids, then their ghost cells
@@ -1095,10 +1100,20 @@ double nhflow_amr::df_fine(int id, int side, int r, int K, int k, int kx)
             else if(side==1) { a_f = -M.n[rw]; qo = qq+sI; }
             else if(side==2) { a_f = -M.e[rw]; qo = qq-sJ; }
             else             { a_f = -M.w[rw]; qo = qq+sJ; }
-            sum += area*pp->DZN[kf+marge]*a_f*(x[qo]-x[qq]);
+            const int io = ii + (side==0 ? -1 : (side==1 ? 1 : 0)), jo = jj + (side==2 ? -1 : (side==3 ? 1 : 0));
+            sum += area*pp->DZN[kf+marge]*a_f*(x[qo]-df_ratio(pp,D,qq,qo,ii,jj,io,jo)*x[qq]);
         }
     }
     return sum;
+}
+
+double nhflow_amr::df_ratio(lexer *pp, const dgrid &D, int q, int o, int i, int j, int io, int jo)
+{
+    if(D.wl==nullptr || pp->DF[q]<0 || pp->DF[o]<0)
+    return 1.0;
+
+    slice &WL = *D.wl;
+    return MAX(WL(io,jo),pp->A544)/MAX(WL(i,j),pp->A544);
 }
 
 // y += sg * (T_c + sum V_f T_f / V_c) for every coarse face next to a finer patch (x of vector kx with its cells
@@ -1166,7 +1181,8 @@ void nhflow_amr::df_fix(int kx, int ky, double sg)
                 else if(m.side==1) { a_c = -M.s[rw]; qn = qq-sI; }
                 else if(m.side==2) { a_c = -M.w[rw]; qn = qq+sJ; }
                 else               { a_c = -M.e[rw]; qn = qq-sJ; }
-                const double Tc = a_c*(x[qn]-x[qq]);
+                const int in = ii + (m.side==0 ? 1 : (m.side==1 ? -1 : 0)), jn = jj + (m.side==2 ? 1 : (m.side==3 ? -1 : 0));
+                const double Tc = a_c*(x[qn]-df_ratio(q,D,qq,qn,ii,jj,in,jn)*x[qq]);
                 const double Vc = area*q->DZN[k+marge];
                 y[qq] += sg*(Tc + fine(k)/Vc);
             }

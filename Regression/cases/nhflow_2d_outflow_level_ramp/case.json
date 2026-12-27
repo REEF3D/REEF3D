@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_2d_si_river_kepsilon",
+ "np": 1,
+ "steps": 200,
+ "ctrl_set": {
+  "A 510": "2",
+  "F 64": "100"
+ },
+ "description": "nhflow_2d_si_river_kepsilon with the explicit scheme (A 510 2), the level at the outflow from 3.5 m (F 60) to 1.5 m (F 62) in the first 100 s (F 64, a time).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "river"
+ ],
+ "covers": [
+  "outflow_level.h: F 64 in ioflow_f::fsfinflow_nhflow"
+ ]
+}

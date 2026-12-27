@@ -1,0 +1,33 @@
+{
+ "base": "seastate_sflow_surf_remote",
+ "ctrl_add": [
+  "G 50 1"
+ ],
+ "control_add": [
+  "R 20 1"
+ ],
+ "control_set": {
+  "S 61": null
+ },
+ "files": [
+  "blocks.dat"
+ ],
+ "remote": {
+  "case": "seastate_remote_waves_surf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_surf_remote on two curvilinear blocks joined at x = 100 m, block 0 the beach of 70 x 8 cells: the lateral mixing in the curvilinear step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "wetdry",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "seastate_sflow::mixing on a curvilinear grid of two blocks"
+ ],
+ "architect": "Hans Bihs"
+}

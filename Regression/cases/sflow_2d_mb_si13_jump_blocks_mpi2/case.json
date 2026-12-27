@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_mb_si13_jump_blocks",
+ "np": 2,
+ "same_as": "sflow_2d_mb_si13_jump_blocks",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_mb_si13_jump_blocks on 2 ranks.",
+ "covers": [
+  "momentum exchange along a hydraulic jump across the seams of a multi-block grid, 2 ranks"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -60,7 +60,7 @@ void control::ini_default()
     A233=0;      // int SFLOW semi-implicit, hydrostatic eta system: 0 BiCGStab with one V(1,1) cycle as preconditioner, started from eta^n; 1 V(2,2) cycles (BiCGStab where they stall), started from the level extrapolated from the last two steps
     A234=1;      // int SFLOW semi-implicit with the non-hydrostatic pressure (A 220 2/3), coupled eta-P solve: the preconditioner (its matrices and multigrid levels) is set up again after at most this many steps; 1 every step. Earlier when the non-hydrostatic cells change, the time step changes by more than a quarter, a cell dries, or the solve needs two iterations more than with the new preconditioner
     A231=-1.0;   // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off, -1 automatic: 1 with the hydrostatic step, 0 with the non-hydrostatic pressure (A 220 2/3)
-    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
+    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12; A 210 11 too, also with A 220 2/3); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
     A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
     A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
     A239=0;      // int SFLOW, NHFLOW: 1 vegetation from vegetation.dat, the drag of rigid plants (vegetation_map.h, vegetation_law.h); 0 off
@@ -1575,7 +1575,7 @@ void control::ini_default()
     S219=0;                // int soil region limited to a box (S 219 xs xe ys ye zs ze)
     S219_xs=S219_ys=S219_zs=-1.0e20;  // double box of the soil region
     S219_xe=S219_ye=S219_ze=1.0e20;
-    S220=0;                // int preconditioner on several ranks: 0 automatic (2), 1 per rank (block Jacobi), 2 the whole soil on rank 0
+    S220=0;                // int preconditioner: 0 automatic (2 on several ranks, multigrid for large 3D soils), 1 per rank (block Jacobi), 2 the whole soil on rank 0
     S221=0;                // int residual pore pressure of cyclic loading (S 221 T Dr)
     S221_T=0.0;            // double period of the cyclic loading [s]
     S221_Dr=0.5;           // double relative density of the sand
@@ -1738,7 +1738,7 @@ void control::ini_default()
     W164=0.0;        // double slide layer dilatancy: shear rate W 164 |u|/h (0 off; 3 parabolic, 2 linear profile), W 145, W 144 k
     W163=0;          // int slide layer: the non-hydrostatic water pressure at the bed on the slide (1 on, 0 off)
     W161=0;          // int slide top level from the file slide-level.dat (1; format of sflow-level.dat, F 73)
-    W170=0;          // int slide layer with prescribed kinematics: a rigid body (Tinti et al. 2001, App. B) moved by slide-motion.dat (t X) (1 on, 0 off)
+    W170=0;          // int slide layer with prescribed kinematics: a rigid body (Tinti et al. 2001, App. B) moved by slide-motion.dat (t X) (1 on, 0 off), 2: the thickness over a straight track and the time from slide-profile.dat
     W171_A=1.0;      // double W 170: the height A [m], the length L_S [m] and the initial rear end x_i [m] of the rigid slide
     W171_L=1000.0;
     W171_xi=0.0;

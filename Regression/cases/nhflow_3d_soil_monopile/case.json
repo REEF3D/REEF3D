@@ -1,0 +1,20 @@
+{
+ "description": "NHFLOW linear waves (H 0.03 m, L 2.8 m, h 0.5 m) at a vertical cylinder A 584 of 0.4 m diameter that reaches 0.2 m into the 0.4 m deep soil layer (S 225): the solid in the soil from its geometry, soil below its foot (the bed level and pressure from the columns around it), the multigrid preconditioner of large 3D soils, the forces of the soil on the structure (REEF3D-NHFLOW-Soil-Structure.dat), soil probes in front of, behind and below it (needs Soil Stress patch 0006)",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "waves",
+  "soil"
+ ],
+ "covers": [
+  "soil_stress::embedded",
+  "soil_stress::columns_covered",
+  "soil_stress::structure_print",
+  "soil_mg"
+ ],
+ "architect": "Hans Bihs"
+}

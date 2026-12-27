@@ -687,8 +687,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mcurv=(p->geo_curv==1) ? 1 : 0;
     P.mlaw=met_drag_law(p->W207,p->W200);
     P.mcap=p->W213;
-    //  REEF3D::SEASTATE (A 750): the wave force, the Stokes mass source (A 751 2), the drag of the sea state (W 207 7)
-    P.wvf=(b->wave!=nullptr) ? (1 | (p->A751==2 ? 2 : 0)
+    //  REEF3D::SEASTATE (A 750): the wave force, the Stokes mass source (A 751 2), the drag of the sea state (W 207 7), the
+    //  mixing by the breaking waves (A 748 1)
+    P.wvf=(b->wave!=nullptr) ? (1 | (p->A751==2 ? 2 : 0) | (p->A770!=1 && p->A748==1 ? 8 : 0)
           | (b->met!=nullptr && b->met->wind && P.mlaw==7 && b->met->wave_roughness()!=nullptr ? 4 : 0)) : 0;
     P.mzc=p->W228;
     P.mzf=(p->W229==1) ? 1 : 0;
@@ -843,8 +844,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
-            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 7L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&10)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -917,8 +918,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
-            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 7L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&10)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -1494,7 +1495,7 @@ void sflow_device::stage(int in,int out,double a)
         if(brk>0)
         brk_flag(E+out,L+out,E+in,L+in);
 
-        waves_vortex(W);
+        waves_vortex(E+in,L+in,W);
 
         const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,

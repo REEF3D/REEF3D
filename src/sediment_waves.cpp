@@ -334,15 +334,29 @@ void sediment_waves::eulerian(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *
     return;
     
     const double r = b->wave->stokes_ramp(p);
+
+    // The return flow carries the Stokes transport of the waves back: transport/depth. In the last centimetres of water
+    // at the shoreline, where the waves are higher than the water is deep, this velocity had no bound and stirred up
+    // more sand the finer the grid was (dune erosion Delta Flume T01: 7.3, 9.6, 10.5 m3/m with 1, 0.5, 0.25 m cells).
+    // The waves and the return flow take at least the wave height H_rms as depth, hm: the transport goes with 1/c, c the
+    // wave speed sqrt(g h), so it is less by sqrt(h/hm), and it spreads over hm (XBeach: a fixed 0.2 m in both)
+    seastate(p,b->wave);
+    pgc->gcsl_start4(p,Hs,1);
+
+    auto depth = [](double h, double H1, double H2)
+    {
+    const double hm = MAX(h,MAX(H1,H2)/sqrt(2.0));
+    return hm*sqrt(hm/h);
+    };
     
     SLICELOOP1
     if(b->wave->wave_active(i,j)==1 && b->wave->wave_active(i+1,j)==1 && b->hx(i,j)>=p->S128)
-    s->P(i,j) -= r*0.5*(b->wave->stokes_x()(i,j) + b->wave->stokes_x()(i+1,j))/b->hx(i,j);
+    s->P(i,j) -= r*0.5*(b->wave->stokes_x()(i,j) + b->wave->stokes_x()(i+1,j))/depth(b->hx(i,j),Hs(i,j),Hs(i+1,j));
     
     if(p->j_dir==1)
     SLICELOOP2
     if(b->wave->wave_active(i,j)==1 && b->wave->wave_active(i,j+1)==1 && b->hy(i,j)>=p->S128)
-    s->Q(i,j) -= r*0.5*(b->wave->stokes_y()(i,j) + b->wave->stokes_y()(i,j+1))/b->hy(i,j);
+    s->Q(i,j) -= r*0.5*(b->wave->stokes_y()(i,j) + b->wave->stokes_y()(i,j+1))/depth(b->hy(i,j),Hs(i,j),Hs(i,j+1));
     
     pgc->gcsl_start1(p,s->P,10);
 	pgc->gcsl_start2(p,s->Q,11);

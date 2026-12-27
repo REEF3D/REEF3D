@@ -1,0 +1,26 @@
+{
+ "base": "seastate_sflow_surf_remote_curv",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "seastate_sflow_surf_remote_curv",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-10,
+ "remote": {
+  "case": "seastate_remote_waves_surf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_surf_remote_curv with SFLOW on the reference device in double (N 60 3): the lateral mixing of the breaking waves in sfx_wvj.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "sfx_wvj, sfx_mixw"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -38,6 +38,11 @@ The kernel makes the particle wider than the markers, so they lie 0.7 cells belo
 Breugem 2012; from the settling spheres of ten Cate, Re 1.5 to 32, 4.8 cells across), less where the particle
 is thin.
 
+The order is interior, markers, interior. The forcing step M (u -> M u for a particle at rest) has then the form B A B with
+symmetric A and B between 0 and 1, and with the pressure increment of the projection the step cannot grow. Without the
+second pass over the interior M is not symmetric where the markers reach into it, and the flow normal to the face of
+a cube of 10 cells grew by 3 % per step, whatever the time step, to 500 m/s.
+
 Not in the single phase (F 81 1, F 41): the loads there (picfsf 30 and 37: density_cfd, internal_cfd, set_loads) go with
 the band. With the markers a cylinder that entered the water was thrown back out of it.
 --------------------------------------------------------------------*/
@@ -109,8 +114,9 @@ double overlap(double s)
 
 // The markers of a shape in its own frame. The surface is cut into the pieces that lie in the cubes of a grid of the spacing;
 // every cube gives a marker at the centre of its piece, moved onto the surface and then inwards.
-// The weight of a marker is the inverse of the sum of the kernels of all markers at its place, so that the forcing neither
-// falls short nor overshoots at edges, in thin particles and where markers lie closer. In 2D the particle is a section: the markers of its outline, axis is the
+// The weight of a marker is the inverse of the sum of its overlaps with all markers. The forcing is stable then: with these
+// weights no velocity is overcorrected (the column sums of overlap times weight are 1, so no eigenvalue is above it),
+// at edges, in thin particles and where markers lie closer. The markers of other particles nearby come in marker_cells. In 2D the particle is a section: the markers of its outline, axis is the
 // direction across in the frame of the shape
 const vector<dem_f::marker>& dem_f::markers(int shape, const dem_vec &across)
 {
@@ -236,13 +242,40 @@ void dem_f::marker_cells(lexer *p, int comp, slice *WL, vector<marker_support> &
     sup.clear();
 
     vector<marker_cell> C;
+    const double box = 3.0*dxs;     // reach of the overlap of two kernels
 
+    // the markers of the particles that come close to another one, in boxes of that size
+    std::map<std::array<long,3>,vector<std::pair<int,dem_vec>>> near;
+    const auto at = [&](const dem_vec &X, int q) {return core.plane2D && q==1 ? 0L : long(std::floor(X(q)/box));};
+    vector<char> crowded(nb,0);
+
+    vector<int> resolved;
     for(int n=0; n<nb; ++n)
+    if(core.bodies[n].active && core.bodies[n].mode==1)
+    resolved.push_back(n);
+
+    for(size_t q=0; q<resolved.size(); ++q)
+    for(size_t l=q+1; l<resolved.size(); ++l)
+    {
+        const dem_body &A = core.bodies[resolved[q]], &B = core.bodies[resolved[l]];
+        if((A.x-B.x).norm()<core.shapes[A.shape].rbound+core.shapes[B.shape].rbound+box)
+        crowded[resolved[q]] = crowded[resolved[l]] = 1;
+    }
+
+    for(int n : resolved)
+    if(crowded[n])
     {
         const dem_body &B = core.bodies[n];
-        if(!B.active || B.mode!=1)
-        continue;
+        for(const marker &m : markers(B.shape,B.R.transpose()*dem_vec::UnitY()))
+        {
+            const dem_vec X = B.x + B.R*m.x;
+            near[{at(X,0),at(X,1),at(X,2)}].push_back({n,X});
+        }
+    }
 
+    for(int n : resolved)
+    {
+        const dem_body &B = core.bodies[n];
         const double reach = core.shapes[B.shape].rbound + 1.5*dxs;
         if(B.x(0)+reach<p->originx || B.x(0)-reach>p->endx || (p->j_dir==1 && (B.x(1)+reach<p->originy || B.x(1)-reach>p->endy)))
         continue;
@@ -299,6 +332,27 @@ void dem_f::marker_cells(lexer *p, int comp, slice *WL, vector<marker_support> &
             s.r = r;
             s.sum = sum;
             s.w = m.w;
+
+            // the markers of the other particles here, see markers()
+            if(crowded[n])
+            {
+                double others = 0.0;
+                for(int q0=-1; q0<=1; ++q0)
+                for(int q1=(core.plane2D ? 0 : -1); q1<=(core.plane2D ? 0 : 1); ++q1)
+                for(int q2=-1; q2<=1; ++q2)
+                {
+                    const auto it = near.find({at(X,0)+q0,at(X,1)+q1,at(X,2)+q2});
+                    if(it==near.end())
+                    continue;
+                    for(const auto &o : it->second)
+                    if(o.first!=n)
+                    {
+                        const dem_vec d = (o.second-X)/dxs;
+                        others += overlap(d(0))*overlap(d(2))*(core.plane2D ? 1.0 : overlap(d(1)));
+                    }
+                }
+                s.w = 1.0/(1.0/m.w + others);
+            }
             s.cells = C;
             sup.push_back(s);
         }
@@ -346,6 +400,28 @@ void dem_f::markers_cfd(lexer *p, fdm *a, ghostcell *pgc, double dt, int st, fie
             }
         }
 
+        auto place = [&](const marker_cell &q, const dem_body &B)
+        {
+            i = q.i;
+            j = q.j;
+            k = q.k;
+            return relpos(p,c==0 ? p->pos1_x() : p->pos_x(),c==1 ? p->pos2_y() : p->pos_y(),c==2 ? p->pos3_z() : p->pos_z(),B.x);
+        };
+
+        // the velocity of a point of the grid changes by du: force on the particle
+        auto add = [&](int n, const marker_cell &q, double du)
+        {
+            if(!q.mine || flag[c][q.q]<=0)
+            return;
+
+            f.V[q.q] += du;
+
+            dem_vec dF = dem_vec::Zero();
+            dF(c) = -du*q.m/dt;
+            core.bodies[n].cpl.Fs[st] += dF;
+            core.bodies[n].cpl.Ts[st] += place(q,core.bodies[n]).cross(dF);
+        };
+
         for(int it=0; it<iterations; ++it)
         {
             if(c==0)
@@ -362,28 +438,18 @@ void dem_f::markers_cfd(lexer *p, fdm *a, ghostcell *pgc, double dt, int st, fie
             slip[m] = marker_slip(sup[m],c,[&](const marker_cell &q) {return f.V[q.q];});
 
             for(size_t m=0; m<sup.size(); ++m)
-            {
-                const marker_support &s = sup[m];
-                dem_cpl &cpl = core.bodies[s.body].cpl;
+            for(const marker_cell &q : sup[m].cells)
+            add(sup[m].body,q,slip[m]*sup[m].w*q.w);
+        }
 
-                for(const marker_cell &q : s.cells)
-                {
-                    if(!q.mine || flag[c][q.q]<=0)
-                    continue;
-
-                    i = q.i;
-                    j = q.j;
-                    k = q.k;
-                    const double du = slip[m]*s.w*q.w;
-                    f.V[q.q] += du;
-
-                    dem_vec dF = dem_vec::Zero();
-                    dF(c) = -0.5*(rho(i,j,k)+rho(i+(c==0),j+(c==1),k+(c==2)))*du*q.dV/dt;
-                    cpl.Fs[st] += dF;
-                    cpl.Ts[st] += relpos(p,c==0 ? p->pos1_x() : p->pos_x(),c==1 ? p->pos2_y() : p->pos_y(),
-                                         c==2 ? p->pos3_z() : p->pos_z(),core.bodies[s.body].x).cross(dF);
-                }
-            }
+        // the interior again, where the markers reach into it (see above)
+        for(const marker_support &s : sup)
+        for(const marker_cell &q : s.cells)
+        {
+            const dem_body &B = core.bodies[s.body];
+            const dem_vec r = place(q,B);
+            if(forced(B,r)>0.0)
+            add(s.body,q,(B.v + B.w.cross(r))(c) - f.V[q.q]);
         }
     }
 }
@@ -397,6 +463,31 @@ void dem_f::markers_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double dt, int 
     marker_cells(p,3,&WL,sup);
     vector<dem_vec> slip(sup.size(),dem_vec::Zero());
 
+    auto place = [&](const marker_cell &q, const dem_body &B)
+    {
+        i = q.i;
+        j = q.j;
+        k = q.k;
+        return relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x);
+    };
+
+    auto add = [&](int n, const marker_cell &q, const dem_vec &du)
+    {
+        const dem_vec r = place(q,core.bodies[n]);
+        if(!q.mine || p->flag4[q.q]<=0 || p->wet[IJ]==0)
+        return;
+
+        for(int c=0; c<3; ++c)
+        {
+            vel[c][q.q] += du(c);
+            hvel[c][q.q] += du(c)*WL(i,j);
+        }
+
+        const dem_vec dF = -p->W1*du*q.dV/dt;
+        core.bodies[n].cpl.Fs[st] += dF;
+        core.bodies[n].cpl.Ts[st] += r.cross(dF);
+    };
+
     for(int it=0; it<iterations; ++it)
     {
         pgc->start4V(p,d->U,10);
@@ -409,30 +500,22 @@ void dem_f::markers_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double dt, int 
         slip[m](c) = marker_slip(sup[m],c,[&](const marker_cell &q) {return vel[c][q.q];});
 
         for(size_t m=0; m<sup.size(); ++m)
-        {
-            const marker_support &s = sup[m];
-            dem_cpl &cpl = core.bodies[s.body].cpl;
+        for(const marker_cell &q : sup[m].cells)
+        add(sup[m].body,q,slip[m]*sup[m].w*q.w);
+    }
 
-            for(const marker_cell &q : s.cells)
-            {
-                i = q.i;
-                j = q.j;
-                k = q.k;
-                if(!q.mine || p->flag4[q.q]<=0 || p->wet[IJ]==0)
-                continue;
-
-                const dem_vec du = slip[m]*s.w*q.w;
-                for(int c=0; c<3; ++c)
-                {
-                    vel[c][q.q] += du(c);
-                    hvel[c][q.q] += du(c)*WL(i,j);
-                }
-
-                const dem_vec dF = -p->W1*du*q.dV/dt;
-                cpl.Fs[st] += dF;
-                cpl.Ts[st] += relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),core.bodies[s.body].x).cross(dF);
-            }
-        }
+    // the interior again, where the markers reach into it
+    for(const marker_support &s : sup)
+    for(const marker_cell &q : s.cells)
+    {
+        const dem_body &B = core.bodies[s.body];
+        const dem_vec r = place(q,B);
+        if(!(forced(B,r)>0.0))
+        continue;
+        dem_vec du = B.v + B.w.cross(r) - dem_vec(d->U[q.q],d->V[q.q],d->W[q.q]);
+        if(p->j_dir==0)
+        du(1) = 0.0;
+        add(s.body,q,du);
     }
 }
 

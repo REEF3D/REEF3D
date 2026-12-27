@@ -2783,8 +2783,23 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         for(int l=1; l<=maxlev; ++l)
         fill_stage_in(l,0);
 
+        if(pic!=nullptr)
+        {
+            // PIC: the velocities over the mean of the last and this time step (momentum_rk::step_ssp); the
+            // particles move and give the level set after the step (pic_f_amr::start)
+            const double dtpos = p->dt, dtv = mom0->pic_dt_velocity(p,dtpos);
+            auto setdt = [&](double dt) { p->dt = dt; for(auto q : P) q->pp->dt = dt; };
+
+            setdt(dtv);
+            mom_block(0);
+            pic::dtvelocity = dtv;
+            setdt(dtpos);
+        }
+        else
+        {
         mom_block(0);
         ls_block(0,true);
+        }
         end_block(0);
     }
     else
@@ -2797,7 +2812,7 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
     // PIC: the particles to the end of the step; the rest of their step and the regrid follow after it
     // (pic_f_amr::start)
-    if(pic!=nullptr)
+    if(pic!=nullptr && stages==3)
     {
         const double ta = MPI_Wtime();
         pic->stage(3);

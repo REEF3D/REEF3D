@@ -181,9 +181,11 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         
         // dissipation of nu f(sig) per unit viscosity, crest length and ray length at (x, y): the column of the nearest
         // cell, int f (|grad u|^2 + |grad v|^2 + |grad w|^2) dz (sigma layers, horizontal derivatives along the layers),
-        // the normal stresses with the factor 2 of the explicit implicit diffusion (nhflow_idiff); the semi-implicit
-        // horizontal and vertical diffusion is of the Laplacian form (factor 1)
-        const double fn = si ? 1.0 : 2.0;
+        // the normal stresses with the factor 2 of the implicit diffusion of the explicit step (nhflow_idiff) and of
+        // the horizontal diffusion of the semi-implicit step (hdiffusion_brk; 1 on a curvilinear grid); the vertical
+        // diffusion of the semi-implicit step is of the Laplacian form (factor 1)
+        const double fn = (si && p->geo_curv==1) ? 1.0 : 2.0;
+        const double fz = si ? 1.0 : 2.0;
         
         auto integrand5 = [&](const bc3_point &R, double x, double y) -> double
         {
@@ -234,7 +236,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
                     const double ay = (p->j_dir==1) ? (A[idx(ii,jc+1,kk)] - A[idx(ii,jc-1,kk)])/dyy : 0.0;
                     const double az = (kp>km && dz>0.0) ? (A[idx(ii,jc,kp)] - A[idx(ii,jc,km)])/dz : 0.0;
                     
-                    phi += ((c==0) ? fn : 1.0)*ax*ax + ((c==1) ? fn : 1.0)*ay*ay + ((c==2) ? fn : 1.0)*az*az;
+                    phi += ((c==0) ? fn : 1.0)*ax*ax + ((c==1) ? fn : 1.0)*ay*ay + ((c==2) ? fz : 1.0)*az*az;
                 }
                 
                 D += f*phi*h*p->DZN[kk+marge];

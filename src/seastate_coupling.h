@@ -121,6 +121,13 @@ host's time scale.
   differences between wave-active cells, one-sided next to dry cells
   and at the domain edge.
 
+Lateral mixing of SFLOW by the breaking waves (with the roller, A 748 1):
+the energy the roller loses becomes turbulence, which mixes the current
+sideways (Battjes 1975; Reniers et al. 2004; the default of XBeach),
+  nu = h (g D_r)^(1/3),  D_r the roller dissipation [m^2/s] per rho g,
+  d(hu)/dt = ... + div(h nu grad u)       (seastate_sflow::mixing),
+on every grid and on the device, whatever A 212 and A 260 say.
+
 Bed friction of SFLOW (A 218 1): the current feels the orbital motion of
 the waves at the bed (friction_speed2),
   tau/rho = c_f u sqrt(|u|^2 + (1.16 u_rms)^2),
@@ -132,8 +139,8 @@ on its own grid, in the same MPI job as the host (reef3d_mpmd, e.g.
 mpirun -np 4 -wdir surge REEF3D : -np 2 -wdir waves REEF3D), the same
 model frame and clock. Every A 706 s of host time the host sends eta,
 WL, U, V (global fields, root to root, seastate_remote) and receives the
-wave force, div(M), M, Hs, Tp, the orbital velocity at the bed and the
-wet cells of the wave grid:
+wave force, div(M), M, Hs, Tp, the orbital velocity at the bed, the
+velocity of the breaker turbulence and the wet cells of the wave grid:
   waves -> host   bilinear between the wet wave cell centres
   host -> waves   the area mean over the host cells inside the wave cell (eta,
                   U, V over the wet ones, WL over all), bilinear where the
@@ -164,7 +171,7 @@ class seastate_coupling;
 class seastate_roller;
 
 // remote waves (A 750 2) with a curvilinear or multi-block host: one grid of the host on this rank (level 0, a block of
-// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My)
+// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr)
 struct seastate_host_grid
 {
     lexer *p;
@@ -209,6 +216,7 @@ public:
     slice4& force_y() {return Gw;}
     slice4& div_m() {return divM;}
     slice4& orbital() {return Urw;}     // (with force_x .. div_m, stokes_x, stokes_y, Hsw, Tpw)
+    slice4& breaker_speed() {return Vbr;}
     int updates() const {return nupd;}
 
     // the next start of the host makes a wave step or an exchange, for which it reads the host's fields (SFLOW on a
@@ -296,6 +304,7 @@ protected:
     slice4 Rxx,Rxy,Ryy;
 
     slice4 Fw,Gw,divM;          // wave force [m^2/s^2] and div(M) [m/s]
+    slice4 Vbr;                 // velocity of the turbulence of the breaking waves [m/s], (g Dr)^(1/3) (breaker_speed)
     slice4 Urw;                 // rms orbital velocity at the bed [m/s], sqrt(sum sig^2/sinh^2(kd) E)
     slice4 Sxx,Sxy,Syy;         // radiation stress / (rho) [m^3/s^2]
     slice4 Mx,My;               // wave (and roller) mass flux [m^2/s]
@@ -307,13 +316,13 @@ protected:
     // remote waves (A 750 2)
     bool remote;                            // this object talks to the other app
     bool host_wind;                         // the host gets a wind stress (the wind input of the dissipation force)
-    static const int nwf = 8;               // fields from the waves to the host: Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My (fields_at)
+    static const int nwf = 9;               // fields from the waves to the host: Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr (fields_at)
     std::vector<double> rx, ry;             // global cell centres of the other model
     std::vector<double> sbuf, rbuf;         // send / receive buffers (header: flag, simtime)
     double t_wait;                          // rank 0: time spent waiting for the other app [s]
 
     met_forcing *pmetw = nullptr;           // wave-dependent drag W 207 7: told after every change of Hsw, Tpw
-    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw, Urw (updates)
+    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr (updates)
 
     // remote waves with a curvilinear or multi-block host (the host side, seastate_coupling_grids.cpp)
     bool hgrids = false;                    // the host maps at the physical cell centres of its grids

@@ -23,9 +23,11 @@ Architect: Hans Bihs
 #include"soil_stress.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"soil_stress_mg.h"
 #include<cmath>
 #include<algorithm>
 #include<iostream>
+#include<memory>
 #include<Eigen/Sparse>
 
 using namespace std;
@@ -94,7 +96,8 @@ double shear(int tA, int tB, int tC, int tD,
 // S + beta V + T/a0, beta V standing for B A^-1 B^T (beta = 1/(Ev C33), the constrained modulus);
 // refactorised when the soil region changes or a0, c0 change by more than 20 %.
 // S 220 1: per rank (block Jacobi over the ranks); S 220 2 (the default on several ranks): the whole soil,
-// gathered on rank 0 (its rows assembled by the ranks in a global numbering), the iterations of one rank
+// gathered on rank 0 (its rows assembled by the ranks in a global numbering), the iterations of one rank;
+// large 3D soils (S 220 0): a multigrid V-cycle for each block instead of the factors (soil_stress_mg.h)
 struct soil_stress::factor
 {
     Eigen::SimplicialLLT<Eigen::SparseMatrix<double> > llt_u, llt_p;
@@ -104,6 +107,9 @@ struct soil_stress::factor
     double a0f=0.0, c0f=0.0;
     bool ok_u=false, ok_p=false;
     Eigen::VectorXd ru, rp, zu, zp;
+
+    // multigrid
+    std::unique_ptr<soil_mg> mgu, mgp;
 
     // S 220 2
     bool global=false;
@@ -444,20 +450,23 @@ void soil_stress::factorize(ghostcell *pgc)
     }
     factor &F = *fac;
 
-    // S 220 0: the whole soil on rank 0 on several ranks, unless it is too large for one Cholesky factorisation
-    // there (decided once, with the soil of the first factorisation, the same in a restart)
+    // S 220 0 in 3D: multigrid from 3000 soil cells (the factorisation: 4 s with 10^4, 4 min with 5 10^4 cells; from
+    // 20000 on a strip less than 8 cells wide, which is as cheap to factorise as in 2D); in 2D
+    // the whole soil on rank 0 on several ranks, unless it is too large for one Cholesky factorisation there
+    // (decided once, with the soil of the first factorisation, the same in a restart)
     if(restored || F.ctype_f.empty())
     {
-        const int limit = dim3 ? 50000 : 1000000;
-        global_limited = p->S220==0 && p->mpi_size>1 && soilcells>limit;
+        const int limit = 1000000;
+        multigrid = p->S220==0 && dim3 && soilcells>(std::min(p->gknox,p->gknoy)<8 ? 20000 : 3000);
+        global_limited = p->S220==0 && !dim3 && p->mpi_size>1 && soilcells>limit;
         if(global_limited && p->mpirank==0)
         cout<<"soil: "<<soilcells<<" soil cells, more than "<<limit<<" for one factorisation on rank 0: the preconditioner per rank (S 220 2 forces the whole soil)"<<endl;
     }
-    F.global = !global_limited && (p->S220==0 ? (p->mpi_size>1 ? 2 : 1) : p->S220)==2;
+    F.global = !multigrid && !global_limited && (p->S220==0 ? (p->mpi_size>1 ? 2 : 1) : p->S220)==2;
 
     // (the same decision on all ranks)
     int changed = F.ctype_f!=ctype ? 1 : 0;
-    if(F.global)
+    if(F.global || multigrid)
     MPI_Allreduce(MPI_IN_PLACE,&changed,1,MPI_INT,MPI_MAX,comm);
     const bool region = changed>0;
     const bool new_u = region || !F.ok_u || (model==2 && fabs(c0/F.c0f-1.0)>0.2);
@@ -613,7 +622,10 @@ void soil_stress::factorize(ghostcell *pgc)
     F.ru.resize(nu); F.zu.resize(nu);
     F.rp.resize(np); F.zp.resize(np);
 
-    if(new_u)
+    if(multigrid)
+    multigrid_setup(new_u,new_p);
+
+    if(new_u && !multigrid)
     {
         std::vector<Eigen::Triplet<double> > trip;
         trip.reserve(size_t(nu)*(dim3?40:12));
@@ -651,7 +663,7 @@ void soil_stress::factorize(ghostcell *pgc)
         F.c0f = c0;
     }
 
-    if(new_p)
+    if(new_p && !multigrid)
     {
         static const int nbx[6] = {-1,1,0,0,0,0};
         static const int nby[6] = {0,0,-1,1,0,0};
@@ -714,9 +726,141 @@ void soil_stress::factorize(ghostcell *pgc)
     c0 = c0s;
 }
 
+// the rows of the two blocks for the multigrid preconditioner (the same matrices as for the factors)
+void soil_stress::multigrid_setup(bool new_u, bool new_p)
+{
+    factor &F = *fac;
+
+    soil_mg::grid gr;
+    gr.n[0] = knox;
+    gr.n[1] = knoy;
+    gr.n[2] = knoz;
+    const int nb[6] = {p->nb1,p->nb4,p->nb3,p->nb2,nbzm,nbzp};
+    for(int d=0;d<6;++d)
+    gr.nb[d] = nb[d];
+    gr.per[0] = p->periodic1==1;
+    gr.per[1] = p->periodic2==1;
+    gr.per[2] = perz==1;
+    gr.dim3 = dim3;
+    gr.comm = comm;
+    double hs[6] = {0.0,0.0,0.0,double(knox),double(knoy),double(knoz)};
+    for(int i=0;i<knox;++i)
+    hs[0] += DXN(i);
+    for(int j=0;j<knoy;++j)
+    hs[1] += DYN(j);
+    for(int k=0;k<knoz;++k)
+    hs[2] += DZN(k);
+    MPI_Allreduce(MPI_IN_PLACE,hs,6,MPI_DOUBLE,MPI_SUM,comm);
+    for(int d=0;d<3;++d)
+    gr.h[d] = hs[d]/hs[3+d];
+
+    const int e[3] = {NY*NZ,NZ,1};
+
+    if(new_u)
+    {
+        // a face: itself, its six neighbours, the four faces of each other component next to it
+        soil_mg::matrix A;
+        A.row = F.lu;
+        A.ptr.assign(1,0);
+        for(int u : F.lu)
+        {
+            const int c = u/N, q = u%N;
+            const int i = q/(NY*NZ) - 1, j = (q/NZ)%NY - 1, k = q%NZ - 1;
+            auto put = [&](int cc, int q2)
+            {
+                if(int(kind[cc][q2])!=UNK)
+                return;
+                const double val = mech_row(c,i,j,k,vget{nullptr,cc,q2});
+                if(val!=0.0 || (cc==c && q2==q))
+                {
+                    A.col.push_back(cc*N+q2);
+                    A.val.push_back(val);
+                }
+            };
+            put(c,q);
+            for(int d=0;d<3;++d)
+            if(d!=1 || dim3)
+            {
+                put(c,q-e[d]);
+                put(c,q+e[d]);
+            }
+            for(int cc=0;cc<3;++cc)
+            if(cc!=c && (cc!=1 || dim3))
+            {
+                put(cc,q);
+                put(cc,q+e[c]);
+                put(cc,q-e[cc]);
+                put(cc,q+e[c]-e[cc]);
+            }
+            A.ptr.push_back(int(A.col.size()));
+            A.mass.push_back(model==2 ? c0*face_mass(c,i,j,k) : 0.0);
+        }
+        F.mgu.reset(new soil_mg(gr,3));
+        F.ok_u = F.mgu->setup(std::move(A));
+        F.c0f = c0;
+    }
+
+    if(new_p)
+    {
+        soil_mg::matrix A;
+        A.ptr.assign(1,0);
+        for(int u : F.lp)
+        {
+            const int q = u%N;
+            const int i = q/(NY*NZ) - 1, j = (q/NZ)%NY - 1, k = q%NZ - 1;
+            const double m = DXN(i)*DYN(j)*DZN(k)*(stor[q] + 1.0/(Ev*C33));
+            const size_t dg = A.col.size();
+            A.row.push_back(q);
+            A.col.push_back(q);
+            A.val.push_back(m);
+            for(int dir=0;dir<6;++dir)
+            {
+                if(!dim3 && (dir==2 || dir==3))
+                continue;
+                int nt = dir;
+                const double T = flow_trans(i,j,k,nt,true)/a0;
+                if(T==0.0)
+                continue;
+                A.val[dg] += T;
+                if(nt==SOIL)
+                {
+                    A.col.push_back(q + (dir%2==0 ? -e[dir/2] : e[dir/2]));
+                    A.val.push_back(-T);
+                }
+            }
+            A.ptr.push_back(int(A.col.size()));
+            A.mass.push_back(m);
+        }
+        F.mgp.reset(new soil_mg(gr,1));
+        F.ok_p = F.mgp->setup(std::move(A));
+        F.a0f = a0;
+    }
+
+    if((new_u && F.ok_u) && nsolve==0 && p->mpirank==0)
+    cout<<"soil: "<<soilcells<<" soil cells, multigrid preconditioner with "<<F.mgu->levels()<<" levels (displacements), "
+        <<F.mgp->levels()<<" (pore pressure)"<<endl;
+}
+
 void soil_stress::precon(const std::vector<double> &x, std::vector<double> &out) const
 {
     const factor &F = *fac;
+
+    if(multigrid)
+    {
+        if(F.ok_u)
+        F.mgu->cycle(x.data(),out.data());
+        else
+        for(int c=0;c<3;++c)
+        for(int q : own[c])
+        out[c*N+q] = x[c*N+q]/D[c*N+q];
+
+        if(F.ok_p)
+        F.mgp->cycle(x.data()+size_t(3)*N,out.data()+size_t(3)*N);
+        else
+        for(int q : own[3])
+        out[3*N+q] = x[3*N+q]/D[3*N+q];
+        return;
+    }
 
     // S 220 2: the pieces of the ranks to rank 0, the solve there, back
     auto whole = [&](const std::vector<int> &lst, int nt, const std::vector<int> &cnt, const std::vector<int> &dsp,

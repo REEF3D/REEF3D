@@ -257,6 +257,7 @@ public:
     void phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) override final;
     double stage_alpha(int) const override final { return 1.0; }
     slice& stage_WL(fdm_nhf*,int) override final;
+    slice& stage_WLi(fdm_nhf*,int) override final;
 
     // checkpoints (P 48, I 45): the face discharges and the state of the step
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override
@@ -362,6 +363,7 @@ private:
     double hd_time = 0.0;
     std::vector<double> hdU, hdV, hdW, hdN;
     std::vector<double> hdu_, hdv_, hdw_, hdpu_, hdpv_, hdpw_;     // hdiffusion_brk: the stages, Y_{j-2} of RKL
+    std::vector<double> hdE;     // hdiffusion_brk: the part vb u dh/dx of the breaking term, per face
     std::vector<double> hdF, hdG, hdH;      // hdiffusion_brk: the forcing of the first pass (tl2, A 510 11)
     int hd_count = -1;                      // p->count of the step that hdF, hdG, hdH belong to
     void face_update(lexer*, fdm_nhf*, ghostcell*);

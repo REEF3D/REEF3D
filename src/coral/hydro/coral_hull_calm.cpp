@@ -65,30 +65,36 @@ hull_calm::result hull_calm::loads(const model &m, double t) const
     q.r = b.omega_global().z();
     // the orbital motion of the waves across the hull at the sections, below the still water level
     const int n = 20;
-    double vw[n] = {}, vs = 0.0;
+    wave_line &w = line_;
     if(set_.water)
     {
         const bool line = set_.x1 > set_.x0;
         const Vec3 P = b.point(s_);
-        const double z = -0.5*std::max(set_.draught, set_.side_T);
-        const auto at = [&](double x, double &uw, double &w)
+        const double l = std::max(std::fabs(set_.x0), std::fabs(set_.x1));
+        if(!w.on || t != w.t || std::hypot(P.x() - w.x, P.y() - w.y) + l*std::fabs(psi - w.psi) > 0.01)
         {
-            const Vec3 W = set_.water(Vec3(P.x() + c*x, P.y() + s*x, z), t);
-            uw = c*W.x() + s*W.y();
-            w = -s*W.x() + c*W.y();
-        };
-        double um = 0.0, vm = 0.0, uw;
-        for(int i=0; i<(line ? n : 1); ++i)
-        {
-            at(line ? set_.x0 + (i + 0.5)*(set_.x1 - set_.x0)/n : 0.0, uw, vw[i]);
-            um += uw; vm += vw[i];
+            const double z = -0.5*std::max(set_.draught, set_.side_T);
+            const auto at = [&](double x, double &uw, double &vo)
+            {
+                const Vec3 W = set_.water(Vec3(P.x() + c*x, P.y() + s*x, z), t);
+                uw = c*W.x() + s*W.y();
+                vo = -s*W.x() + c*W.y();
+            };
+            w = wave_line();
+            w.on = true; w.t = t; w.x = P.x(); w.y = P.y(); w.psi = psi;
+            double uw;
+            for(int i=0; i<(line ? n : 1); ++i)
+            {
+                at(line ? set_.x0 + (i + 0.5)*(set_.x1 - set_.x0)/n : 0.0, uw, w.vw[i]);
+                w.um += uw; w.vm += w.vw[i];
+            }
+            if(line) {w.um /= n; w.vm /= n;}
+            if(set_.side_T > 0.0) at(set_.side_x, uw, w.vs);
+            for(double &v : w.vw) v -= w.vm;     // from the mean, as q.v is relative to it
+            w.vs -= w.vm;
         }
-        if(line) {um /= n; vm /= n;}
-        if(set_.side_T > 0.0) at(set_.side_x, uw, vs);
-        q.u -= um;
-        q.v -= vm;
-        for(double &w : vw) w -= vm;     // from the mean, as q.v is relative to it
-        vs -= vm;
+        q.u -= w.um;
+        q.v -= w.vm;
     }
     q.X = -resistance(q.u);
     q.Y = q.N = 0.0;
@@ -97,13 +103,13 @@ hull_calm::result hull_calm::loads(const model &m, double t) const
         const double dx = (set_.x1 - set_.x0)/n, K = 0.5*set_.rho*set_.Cd*set_.draught*dx;
         for(int i=0; i<n; ++i)
         {
-            const double x = set_.x0 + (i + 0.5)*dx, vx = q.v + q.r*x - vw[i], dY = -K*std::fabs(vx)*vx;
+            const double x = set_.x0 + (i + 0.5)*dx, vx = q.v + q.r*x - w.vw[i], dY = -K*std::fabs(vx)*vx;
             q.Y += dY;
             q.N += x*dY;
         }
     }
     q.N -= set_.dm*q.u*q.v;
-    q.Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(q.u)*(q.v + q.r*set_.side_x - vs);
+    q.Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(q.u)*(q.v + q.r*set_.side_x - w.vs);
     q.Y += q.Ys;
     q.N += set_.side_x*q.Ys;
     return q;
