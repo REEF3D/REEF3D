@@ -49,6 +49,38 @@ public:
     std::vector<solver_run> r;
 };
 
+// The rows of these systems divided by their diagonal.  bcepsilon_matrix and bcomega_matrix set the wall values with
+// 1e20 on the diagonal and the right-hand side: without the scaling these rows alone made the residual, the round-off
+// of 1e20 hid the cells between, and every criterion was met after one iteration.  With it the residual has the unit
+// of the solution.
+template<class matrix>
+inline void solver_line_scale(const solver_rows &rows, matrix &M, double *rhs, bool ydir)
+{
+    for(const solver_run &rr : rows.r)
+    {
+        int m=rr.n;
+
+        for(long q=rr.q; q<rr.q+rr.len; ++q, ++m)
+        {
+        const double f = M.p[m]!=0.0 ? 1.0/M.p[m] : 1.0;
+
+        M.p[m]*=f;
+        M.n[m]*=f;
+        M.s[m]*=f;
+        M.t[m]*=f;
+        M.b[m]*=f;
+
+            if(ydir)
+            {
+            M.w[m]*=f;
+            M.e[m]*=f;
+            }
+
+        rhs[q]*=f;
+        }
+    }
+}
+
 // The columns of the implicit diffusion as preconditioner (NHFLOW, startV with var 4): along each run the tridiagonal
 // part of the matrix (diagonal, t, b) is solved exactly.  On the sigma grid the vertical coefficients grow with 1/WL^2:
 // in the film-thin columns of a steep bank they reach some thousand times 1/dt, while the horizontal ones stay below

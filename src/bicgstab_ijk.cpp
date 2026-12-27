@@ -141,6 +141,9 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 
 	rows_make(p,M);
 
+    if(line)
+    solver_line_scale(rows,M,rhs,true);
+
 	// -----------------
 	precon_setup(p,pgc,M);
 	// -----------------
@@ -160,6 +163,22 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 
     r_j=pgc->globalsum(r_j);
     norm_r0=sqrt(r_j);
+
+    // N 43 is a residual per cell, for k, epsilon, omega and the concentration it can be met before anything is
+    // solved.  The systems with the columns as preconditioner go on until the residual (here in the unit of the
+    // solution, solver_line_scale) has also fallen to 1e-8 of the one at the start, or to the round-off of the
+    // right-hand side: two or three iterations
+    if(line && solveriter==0)
+    {
+    double norm_rhs=0.0;
+    
+	ROWLOOP
+    norm_rhs += rhs[q]*rhs[q];
+    
+    norm_rhs = sqrt(pgc->globalsum(norm_rhs));
+    
+    stop_crit = MIN(stop_crit, MAX3(1.0e-8*norm_r0, 1.0e-14*norm_rhs, 1.0e-290)/double(p->cellnumtot));
+    }
 
     if((residual>=stop_crit) && (solveriter<maxiter))
 	{
