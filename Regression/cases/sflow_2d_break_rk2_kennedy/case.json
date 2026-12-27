@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_add": [
+  "A 210 2",
+  "A 246 4"
+ ],
+ "description": "sflow_2d_break_rk3_kennedy with the second-order step A 210 2.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_breaking_kb with the explicit step (A 246 4, A 210 2)"
+ ],
+ "architect": "Hans Bihs"
+}
