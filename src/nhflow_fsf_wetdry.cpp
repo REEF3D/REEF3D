@@ -243,5 +243,9 @@ void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, doub
     if(WL(i,j)<=p->A545*p->A544)
     p->deep[IJ]=0;
 
+    // ship lock (lock.txt): gates that are nearly closed
+    if(d->lock!=nullptr)
+    d->lock->shallow(p,d,pgc);
+
     pgc->gcsl_start4Vint(p,p->deep,50);
 }

@@ -61,6 +61,13 @@ using namespace std;
 //    the wall next to deep water), open they are the sill. The volume of the gate is exchanged in the gate columns: lowering
 //    a gate between equal levels moves no water.
 //
+//    The water over the crest: the edge of a gate is a step of the bed within one cell. The face there has the depth over the
+//    higher side, and each side its own level and velocity over this depth (hydrostatic reconstruction, Audusse et al. 2004):
+//    the water below the crest does not flow through the gate and pushes against it. With the mean bed of the two columns and
+//    the reconstructed depth-integrated velocities the face carried the whole stream of the deep column onto a crest with
+//    a few centimetres of water, which left it at up to 17 m/s, and the water in front of the gate rose by metres.
+//    When the opening over the crest is less than half of the open one, the columns within two cells are hydrostatic.
+//
 // 4. Operation: valve schedules (opening against time), saving-basin sequences (the next valve when the difference of level
 //    is down to a residual), and valves that open as fast as the slope of the water surface between two gauges allows.
 //
@@ -87,6 +94,8 @@ public:
     void mass_source(lexer*, slice&);                   // K of the water level
     void omega(lexer*, fdm_nhf*);                       // vertical velocity of the sigma faces
     void projection(lexer*, fdm_nhf*, double);          // right-hand side of the Poisson equation (alpha dt)
+    void faces(lexer*, fdm_nhf*, ghostcell*, slice&, double*, double*, double*);   // the face states at a gate under water
+    void shallow(lexer*, fdm_nhf*, ghostcell*);         // hydrostatic columns at a gate that is nearly closed
     void momentum(lexer*, fdm_nhf*, int, double*);      // 0 U into F, 1 V into G, 2 W into H
     void dry(lexer*);                                   // the closed gates, wet-dry flags
 
@@ -124,6 +133,7 @@ private:
     {
         string name; double x0,x1,y0,y1; vector<double> t,z; double crest=0.0,lev=0.0; bool held=false;
         vector<int> ci,cj; vector<double> bed0;
+        double sill=0.0;                                // lowest bed of the open gate
     };
     struct gauge { double x,y; };
 
@@ -141,6 +151,7 @@ private:
     void solve(double,double);
     void sources(lexer*, fdm_nhf*, ghostcell*);
     void gates(lexer*, fdm_nhf*, ghostcell*, bool);
+    static bool inside(lexer*, const gate&, int, int);
     double volume(lexer*, fdm_nhf*, ghostcell*);
     void balance(lexer*, fdm_nhf*, ghostcell*);
 
@@ -154,6 +165,7 @@ private:
     vector<inflow> P;
 
     double *SQ,*SU,*SV,*SW;     // source of the layer [m/s], times the jet velocity
+    double *PX,*PY;             // pressure of the water below the crest of a gate on the gate, faces()
     bool have_ports,have_gates;
     bool volset=false;
     double volw0=0.0;

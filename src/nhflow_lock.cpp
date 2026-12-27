@@ -34,6 +34,8 @@ nhflow_lock::nhflow_lock(lexer *p, fdm_nhf *d, ghostcell *pgc) : have_ports(fals
 {
     const int n3 = p->imax*p->jmax*(p->kmax+2);
     p->Darray(SQ,n3);
+    p->Darray(PX,p->imax*p->jmax);
+    p->Darray(PY,p->imax*p->jmax);
     p->Darray(SU,n3);
     p->Darray(SV,n3);
     p->Darray(SW,n3);
@@ -157,12 +159,15 @@ void nhflow_lock::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
     g.crest = table(g.t,g.z,p->simtime);
     g.bed0.clear();
+    g.sill = 1.0e10;
         for(size_t q=0; q<g.ci.size(); ++q)
         {
         i=g.ci[q];
         j=g.cj[q];
         g.bed0.push_back(d->bed(i,j));
+        g.sill = MIN(g.sill,d->bed(i,j));
         }
+    g.sill = pgc->globalmin(g.sill);
     }
     
     gates(p,d,pgc,true);
@@ -672,6 +677,138 @@ void nhflow_lock::gates(lexer *p, fdm_nhf *d, ghostcell *pgc, bool start)
     }
 }
 
+// is the column (i,j), also of the halo, in the gate
+bool nhflow_lock::inside(lexer *p, const gate &g, int ii, int jj)
+{
+    const double x = p->XP[ii+marge], y = p->YP[jj+marge];
+    
+    return x>=g.x0 && x<g.x1 && y>=g.y0 && y<g.y1;
+}
+
+// the faces at the edge of a gate under water: the depth over the higher bed, the level and the velocity of each side
+// (nhflow_lock.h, 3.); after the reconstruction, before the wave speeds
+void nhflow_lock::faces(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &E, double *U, double *V, double *W)
+{
+    if(!have_gates)
+    return;
+    
+    const double tol = 1.0e-3;      // steps of the bed below this are none
+    
+    // pressure of the depth a of a side over the crest (negative: the level lies below it) without that of the depth of the face
+    auto below = [&](double a, double D) {return a<0.0 ? 0.5*grav*(a*a - D*D) : 0.0;};
+    
+    for(int q=0; q<p->imax*p->jmax; ++q)
+    PX[q] = PY[q] = 0.0;
+    
+    for(const auto &g : G)
+    {
+    if(g.held || g.crest<=g.sill+tol)
+    continue;
+    
+        for(i=-1; i<p->knox; ++i)
+        for(j=0; j<p->knoy; ++j)
+        if(p->flagslice4[IJ]>0 && p->flagslice4[Ip1J]>0 && p->wet[IJ]==1 && p->wet[Ip1J]==1 && inside(p,g,i,j)!=inside(p,g,i+1,j) && fabs(d->depth(i+1,j)-d->depth(i,j))>tol)
+        {
+        const double h = MIN(d->depth(i,j),d->depth(i+1,j));
+        
+        d->dfx(i,j) = h;
+        d->Ds(i,j) = MAX(E(i,j) + h,p->A544);
+        d->Dn(i,j) = MAX(E(i+1,j) + h,p->A544);
+        d->ETAs(i,j) = d->Ds(i,j) - h;
+        d->ETAn(i,j) = d->Dn(i,j) - h;
+        
+        // water below the crest: its pressure on the gate, which the clipped level of the face does not have
+        PX[IJ]   -= below(E(i,j) + h,d->Ds(i,j))/p->DXN[IP];
+        PX[Ip1J] += below(E(i+1,j) + h,d->Dn(i,j))/p->DXN[IP1];
+        
+            KLOOP
+            {
+            d->Us[IJK] = U[IJK];
+            d->Un[IJK] = U[Ip1JK];
+            d->UHs[IJK] = d->Ds(i,j)*U[IJK];
+            d->UHn[IJK] = d->Dn(i,j)*U[Ip1JK];
+            d->VHs[IJK] = d->Ds(i,j)*V[IJK];
+            d->VHn[IJK] = d->Dn(i,j)*V[Ip1JK];
+            d->WHs[IJK] = d->Ds(i,j)*W[IJK];
+            d->WHn[IJK] = d->Dn(i,j)*W[Ip1JK];
+            
+            if(d->Vs!=nullptr) {d->Vs[IJK] = V[IJK]; d->Vn[IJK] = V[Ip1JK];}
+            if(d->Ws!=nullptr) {d->Ws[IJK] = W[IJK]; d->Wn[IJK] = W[Ip1JK];}
+            }
+        }
+        
+        if(p->j_dir==1)
+        for(i=0; i<p->knox; ++i)
+        for(j=-1; j<p->knoy; ++j)
+        if(p->flagslice4[IJ]>0 && p->flagslice4[IJp1]>0 && p->wet[IJ]==1 && p->wet[IJp1]==1 && inside(p,g,i,j)!=inside(p,g,i,j+1) && fabs(d->depth(i,j+1)-d->depth(i,j))>tol)
+        {
+        const double h = MIN(d->depth(i,j),d->depth(i,j+1));
+        
+        d->dfy(i,j) = h;
+        d->De(i,j) = MAX(E(i,j) + h,p->A544);
+        d->Dw(i,j) = MAX(E(i,j+1) + h,p->A544);
+        d->ETAe(i,j) = d->De(i,j) - h;
+        d->ETAw(i,j) = d->Dw(i,j) - h;
+        
+        PY[IJ]   -= below(E(i,j) + h,d->De(i,j))/p->DYN[JP];
+        PY[IJp1] += below(E(i,j+1) + h,d->Dw(i,j))/p->DYN[JP1];
+        
+            KLOOP
+            {
+            d->Ve[IJK] = V[IJK];
+            d->Vw[IJK] = V[IJp1K];
+            d->UHe[IJK] = d->De(i,j)*U[IJK];
+            d->UHw[IJK] = d->Dw(i,j)*U[IJp1K];
+            d->VHe[IJK] = d->De(i,j)*V[IJK];
+            d->VHw[IJK] = d->Dw(i,j)*V[IJp1K];
+            d->WHe[IJK] = d->De(i,j)*W[IJK];
+            d->WHw[IJK] = d->Dw(i,j)*W[IJp1K];
+            
+            if(d->Ue!=nullptr) {d->Ue[IJK] = U[IJK]; d->Uw[IJK] = U[IJp1K];}
+            if(d->We!=nullptr) {d->We[IJK] = W[IJK]; d->Ww[IJK] = W[IJp1K];}
+            }
+        }
+    }
+    
+    // the bed slope source reads the faces of the neighbour ranks
+    pgc->gcsl_start1(p,d->dfx,1);
+    pgc->gcsl_start2(p,d->dfy,1);
+}
+
+// no non-hydrostatic pressure within two cells of a gate whose opening is less than half of the open one: the sigma layers of
+// a column of 4 m and of one of 0.4 m next to it have nothing in common
+void nhflow_lock::shallow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!have_gates)
+    return;
+    
+    for(const auto &g : G)
+    {
+    if(g.held || g.lev-g.crest>=0.5*(g.lev-g.sill))
+    continue;
+    
+        SLICELOOP4
+        if(p->deep[IJ]==1)
+        {
+        bool near = false;
+        
+            for(int a=-2; a<=2; ++a)
+            for(int b=(p->j_dir==1 ? -2 : 0); b<=(p->j_dir==1 ? 2 : 0); ++b)
+            near = near || inside(p,g,i+a,j+b);
+            
+            if(near)
+            {
+            p->deep[IJ] = 0;
+            
+                FKLOOP
+                d->P[FIJK] = 0.0;
+            }
+        }
+    
+    pgc->start7P(p,d->P,540);
+    }
+}
+
 // the columns of the gates with the crest above the water on both sides stay dry (nhflow_fsf_f::wetdry)
 void nhflow_lock::dry(lexer *p)
 {
@@ -742,6 +879,10 @@ void nhflow_lock::projection(lexer *p, fdm_nhf *d, double adt)
 
 void nhflow_lock::momentum(lexer *p, fdm_nhf *d, int comp, double *F)
 {
+    if(have_gates && comp<2)
+    LOOP
+    F[IJK] += comp==0 ? PX[IJ] : PY[IJ];
+    
     if(!have_ports)
     return;
     

@@ -41,6 +41,7 @@ Author: Hans Bihs
 #include"vrans.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_fsf_hull.h"
+#include"nhflow_lock.h"
 
 // the velocity of a column at the dry level A 544 is 0 (UH/1e20). The bound is A 544 + 1e-6, the bound of
 // nhflow_fsf_f::wetdry (eps): a dry column that wets again keeps WL = A 544 up to round-off, and with the bound A 544
@@ -128,6 +129,10 @@ void nhflow_momentum_func::reconstruct(lexer *p, fdm_nhf *d, ghostcell *pgc, nhf
     
     // wetdry
     pfsf->wetdry_fluxes(p,d,pgc,WL,U,V,W,UH,VH,WH);
+    
+    // ship lock (lock.txt): the edges of the gates under water
+    if(d->lock!=nullptr)
+    d->lock->faces(p,d,pgc,E,U,V,W);
     
     // curvilinear grid: Us/Un, Ve/Vw become the face-normal velocities
     if(p->geo_curv==1)
