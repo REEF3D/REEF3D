@@ -67,7 +67,7 @@ soil_stress::soil_stress(lexer *pp, fdm *aa, ghostcell *pgc) : p(pp), a(aa)
     ini(p,pgc);
 }
 
-soil_stress::soil_stress(lexer *pp, fdm_nhf *dd, ghostcell *pgc) : p(pp), d(dd)
+soil_stress::soil_stress(lexer *pp, fdm_nhf *dd, ghostcell *pgc, nhflow_geometry *gg) : p(pp), d(dd), geom(gg)
 {
     if(p->S225<1 || p->S225_H<=0.0)
     {
@@ -435,12 +435,12 @@ void soil_stress::step_all(lexer *p, ghostcell *pgc)
 
     // residual pore pressure (S 221), then the critical Shields factor of the columns (S 218, with p_r)
     if(residual || p->S218>0)
-    columns(p);
+    columns(p,pgc);
     if(residual)
     {
         residual_step(p,pgc);
         if(p->S218>0)
-        columns(p);
+        columns(p,pgc);
     }
 
     soiltime = pgc->timer() - starttime;
@@ -473,7 +473,10 @@ void soil_stress::step_all(lexer *p, ghostcell *pgc)
     printnow = true;
 
     if(p->S216>0 || (p->S215>0 && printnow))
-    postprocess(p);
+    postprocess(p,pgc);
+
+    if(p->S216>0 || p->S215>0)
+    structure_print(p,pgc);
 
     if(p->S216>0)
     print_probes(p,pgc);
@@ -569,7 +572,7 @@ void soil_stress::ini(lexer *p, ghostcell *pgc)
 
     if(p->S215>0)
     {
-        postprocess(p);
+        postprocess(p,pgc);
         print_vtu(p);
     }
 }
@@ -632,6 +635,9 @@ void soil_stress::classify(lexer *p, ghostcell *pgc)
     // NHFLOW: a rank above the bottom of the grid has no soil
     const bool none = layer && p->nb5!=-2;
 
+    if(layer && !none)
+    embedded(p);
+
     // the cells of the rank
     soilcells = 0;
     for(int i=-1;i<=knox;++i)
@@ -647,7 +653,9 @@ void soil_stress::classify(lexer *p, ghostcell *pgc)
         {
             if(layer)
             {
-                if(k==knoz-1)
+                if(embed[id(i,j,k)])
+                t = WALL;
+                else if(k==knoz-1)
                 t = FREE;
                 else if(!inbox(i,j,k))
                 t = lateral==WALL ? WALL : ROLLER;

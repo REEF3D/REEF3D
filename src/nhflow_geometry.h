@@ -65,6 +65,9 @@ public:
     // the x and y extent of the surface triangles of the solids (entity n < solid_entities())
     int solid_entities() const { return solid_flag==1 ? entity_sum : 0; }
     void entity_box(int n, double *b) const;
+    // the solid (1 .. solid_entities()) that holds a point (at any level, also below the bed), 0 for none: the
+    // soil stress model (S 200)
+    int in_solid(lexer*, double, double, double);
     
     
 private:

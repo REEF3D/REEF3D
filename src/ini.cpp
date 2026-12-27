@@ -1575,7 +1575,7 @@ void control::ini_default()
     S219=0;                // int soil region limited to a box (S 219 xs xe ys ye zs ze)
     S219_xs=S219_ys=S219_zs=-1.0e20;  // double box of the soil region
     S219_xe=S219_ye=S219_ze=1.0e20;
-    S220=0;                // int preconditioner on several ranks: 0 automatic (2), 1 per rank (block Jacobi), 2 the whole soil on rank 0
+    S220=0;                // int preconditioner: 0 automatic (2 on several ranks, multigrid for large 3D soils), 1 per rank (block Jacobi), 2 the whole soil on rank 0
     S221=0;                // int residual pore pressure of cyclic loading (S 221 T Dr)
     S221_T=0.0;            // double period of the cyclic loading [s]
     S221_Dr=0.5;           // double relative density of the sand

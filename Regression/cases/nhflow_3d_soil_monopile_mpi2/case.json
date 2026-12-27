@@ -1,0 +1,16 @@
+{
+ "base": "nhflow_3d_soil_monopile",
+ "np": 2,
+ "steps": 60,
+ "description": "nhflow_3d_soil_monopile on 2 ranks: the multigrid preconditioner over the ranks (needs Soil Stress patch 0006)",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "soil"
+ ],
+ "covers": [
+  "soil_mg on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "description": "two cables (0.2 m diameter) in a 0.5 m seabed under a prescribed progressive wave (S 217) with the residual pore pressure (S 221): one half in the bed (sigma'_0 below it from the bed level around it), one buried (rho_float); their forces and liquefaction in REEF3D-CFD-Soil-Structure.dat (needs Soil Stress patch 0006)",
+ "solver": "cfd",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic"
+ ],
+ "covers": [
+  "soil_stress::columns_covered",
+  "soil_stress::structure_number",
+  "soil_stress::structure_print",
+  "soil_stress::residual_step"
+ ],
+ "architect": "Hans Bihs"
+}

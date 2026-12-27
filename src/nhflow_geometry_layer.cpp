@@ -120,6 +120,26 @@ bool nhflow_geometry::point_inside(lexer *p, int qn, double Px, double Py, doubl
     return inside;
 }
 
+// the embedded part of the solids A 581-590 (and A 580 1): the NHFLOW grid ends at the bed, the soil layer of
+// the soil stress model (S 225) goes on below it. A solid reaches as deep into the soil as its own geometry
+int nhflow_geometry::in_solid(lexer *p, double Px, double Py, double Pz)
+{
+    double b[4];
+
+    for(int qn=0; qn<solid_entities(); ++qn)
+    {
+        const bool inv = qn<int(ent_invert.size()) && ent_invert[qn]==1;
+        entity_box(qn,b);
+        if(!inv && (Px<b[0] || Px>b[1] || (p->j_dir==1 && (Py<b[2] || Py>b[3]))))
+        continue;
+
+        if(point_inside(p,qn,Px,Py,Pz))
+        return qn+1;
+    }
+
+    return 0;
+}
+
 void nhflow_geometry::layer_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     int qn,qe,n;

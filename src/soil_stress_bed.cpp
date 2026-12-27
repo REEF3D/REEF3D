@@ -33,7 +33,7 @@ using namespace std;
 // the columns: the top of the soil (the highest face soil - fluid), the bed pressure there, the pore pressure
 // (excess and residual) of the two top soil cells and their distances, over the ranks of a column; the factor of
 // the critical Shields number from the seepage gradient at the bed (S 218)
-void soil_stress::columns(lexer *p)
+void soil_stress::columns(lexer *p, ghostcell *pgc)
 {
     const int nc = knox*knoy;
     std::fill(ctop.begin(),ctop.end(),-1.0e30);
@@ -77,6 +77,8 @@ void soil_stress::columns(lexer *p)
     MPI_Allreduce(MPI_IN_PLACE,cp2.data(),nc,MPI_DOUBLE,MPI_SUM,colcomm);
     MPI_Allreduce(MPI_IN_PLACE,cdz2.data(),nc,MPI_DOUBLE,MPI_SUM,colcomm);
 
+    columns_covered(p,pgc);
+
     // critical Shields factor: i = (p_2 - p_1)/(gamma_w dz), upward positive, between the centres of the two top soil
     // cells (with one soil cell (p_1 - p_b)/(gamma_w dz/2)): continuous when the bed moves through a cell (the
     // half cell to the bed jumps then: the pressure of the new top cell against the bed pressure one cell lower,
@@ -94,6 +96,93 @@ void soil_stress::columns(lexer *p)
             f = p->S218==1 ? std::min(std::max(f,fmin),1.0) : std::max(f,fmin);
         }
         bedfac[n] = f;
+    }
+}
+
+// the columns of soil covered by a structure (below a cable half in the bed, a slab on it): no face soil - fluid,
+// so no bed level; the bed level and the bed pressure around the structure instead, averaged inwards from the
+// columns next to it. Without it sigma'_0 was zero there, the residual pore pressure cut to zero (the soil below
+// a cable drained) and the liquefaction potential not defined
+void soil_stress::columns_covered(lexer *p, ghostcell *pgc)
+{
+    const int nc = knox*knoy;
+    std::vector<double> soil(nc,0.0);
+    for(int q : own[3])
+    soil[col(q/(NY*NZ)-1,(q/NZ)%NY-1)] = 1.0;
+    MPI_Allreduce(MPI_IN_PLACE,soil.data(),nc,MPI_DOUBLE,MPI_MAX,colcomm);
+
+    // the plane k = 0 of the arrays with halo; set: 1 with a bed level
+    std::vector<double> set, zt, pt;
+    static const int nx[4] = {-1,1,0,0};
+    static const int ny[4] = {0,0,-1,1};
+    int last = -1;
+
+    for(int it=0; it<10000; ++it)
+    {
+        int open = 0;
+        for(int n=0;n<nc;++n)
+        if(soil[n]>0.0 && (it==0 ? ctop[n]<=-1.0e29 : set[id(n/knoy,n%knoy,0)]==0.0))
+        ++open;
+        open = pgc->globalisum(open);
+        if(open==0)
+        break;
+
+        if(it==0)
+        {
+            set.assign(N,0.0);
+            zt.assign(N,0.0);
+            pt.assign(N,0.0);
+            for(int n=0;n<nc;++n)
+            if(ctop[n]>-1.0e29)
+            {
+                const int q = id(n/knoy,n%knoy,0);
+                set[q] = 1.0;
+                zt[q] = ctop[n];
+                pt[q] = cpb[n];
+            }
+        }
+
+        halo(pgc,set.data());
+        halo(pgc,zt.data());
+        halo(pgc,pt.data());
+        const std::vector<double> s0 = set, z0 = zt, p0 = pt;
+        int filled = 0;
+        for(int i=0;i<knox;++i)
+        for(int j=0;j<knoy;++j)
+        if(s0[id(i,j,0)]==0.0)
+        {
+            double ns=0.0, zs=0.0, ps=0.0;
+            for(int m=0;m<(dim3?4:2);++m)
+            {
+                const int q = id(i+nx[m],j+ny[m],0);
+                ns += s0[q];
+                zs += s0[q]*z0[q];
+                ps += s0[q]*p0[q];
+            }
+            if(ns>0.0)
+            {
+                const int q = id(i,j,0);
+                set[q] = 1.0;
+                zt[q] = zs/ns;
+                pt[q] = ps/ns;
+                ++filled;
+            }
+        }
+        last = pgc->globalisum(filled);
+        if(last==0)
+        break;
+    }
+
+    if(!set.empty())
+    for(int n=0;n<nc;++n)
+    if(soil[n]>0.0 && ctop[n]<=-1.0e29)
+    {
+        const int q = id(n/knoy,n%knoy,0);
+        if(set[q]>0.0)
+        {
+            ctop[n] = zt[q];
+            cpb[n] = pt[q];
+        }
     }
 }
 

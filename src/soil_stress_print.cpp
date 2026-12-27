@@ -37,13 +37,13 @@ using namespace std;
 // LP = (p - p_b) / ((1+2 K0)/3 gamma' d), d the depth below the bed, p_b the pore pressure at the bed
 // of the column (Jeng 1997, Zen and Yamazaki 1990), p the excess and residual pore pressure: LP >= 1
 // liquefied
-void soil_stress::postprocess(lexer *p)
+void soil_stress::postprocess(lexer *p, ghostcell *pgc)
 {
     const vget g{X.data(),-1,0};
     std::fill(post.begin(),post.end(),0.0);
 
     // bed of the columns: the highest face soil-fluid, its pore pressure (over the ranks of the column)
-    columns(p);
+    columns(p,pgc);
     const std::vector<double> &zbed = ctop;
     const std::vector<double> &pbed = cpb;
 
