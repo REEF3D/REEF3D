@@ -71,6 +71,8 @@ namespace
                                            // by the angle to its wanted heading [rad], [L] further each time that it is stuck there, for at most [1/f0] each
     const double brain_spot[6] = {0.5, 2.5, 0.8, 5.0, 0.35, 2.0};  // ... with the wall at its snout it turns on the spot: the amplitude and the bias of the C-start, down
                                            // to this angle [rad]; turned by less than [rad] in [1/f0] (the 5th in the 4th), it drifts with the water for [1/f0]
+    const double brain_loop[2] = {2.0, 25.0};      // ... it circles: no further than [L] in [1/f0]
+    const double brain_mem[3] = {0.75, 100.0, 1.5};  // ... it knows a place again within [L], for [1/f0], and gives up there after [1/f0]
     const double brain_cd = 0.1;           // ... not while the bias is more than this off the target of the last decision
                                            // (the own bending: the corollary discharge, validation 28)
 }
@@ -1054,17 +1056,54 @@ bool sixdof_brain::leave(double t, const Eigen::Vector3d &vw, const Eigen::Vecto
         pa_ = c_;
     }
 
+    // it circles between walls: not still, but no further either
+    if(tb_<0.0 || !wants || far(pb_)>brain_loop[0]*L_)
+    {
+        tb_ = t;
+        pb_ = c_;
+    }
+    const bool circles = wall_ && t - tb_>=brain_loop[1]*tf_;
+
+    // a place that it knows (within R): it gives up sooner
+    std::array<double,7> *known = nullptr;
+    for(std::array<double,7> &m : mem_)
+    if(t - m[3]<brain_mem[1]*tf_ && std::hypot(c_(p0) - m[p0], c_(p1) - m[p1])<brain_mem[0]*L_ && (known==nullptr || m[3]>(*known)[3]))
+    known = &m;
+
     const double v = std::hypot(vw(p0), vw(p1));
-    if((!closed && t - ta_<brain_leave[0]*tf_) || v<=0.0)
+    if((!closed && !circles && t - ta_<(known!=nullptr ? brain_mem[2] : brain_leave[0])*tf_) || v<=0.0)
     return false;
 
-    // along the wall and a little back, first to the side where it sees further; stuck there again (within 1.5 L): to the
-    // other side, and further each time
+    // along the wall and back, first to the side where it sees further; stuck there again (within 1.5 L, or at a place that it
+    // knows): to the other side, unless it knows that one closed, and further each time, after the third as the first
     const double sg = (ex(p0)*el(p1) - ex(p1)*el(p0)>=0.0) ? 1.0 : -1.0;
-    if(nlv_>0 && far(lpos_)<1.5*L_)
+    const bool again = nlv_>0 && far(lpos_)<1.5*L_;
+    double open = (known!=nullptr) ? (*known)[6] : 0.0;
+    if(closed)
     {
-        ++nlv_;
+        // this side is closed here, it remembers that; the other one, as far
         lside_ = -lside_;
+        open = (open==0.0 || open==lside_) ? lside_ : 0.0;
+    }
+    else if(circles)
+    {
+        // as far as it searches, to the other side than last
+        nlv_ = 3;
+        lside_ = -lside_;
+        tside_ = 0.0;
+        open = 0.0;
+    }
+    else if(again || known!=nullptr)
+    {
+        nlv_ = (known!=nullptr ? int((*known)[4]) : nlv_) + 1;
+        if(nlv_>3)
+        {
+            nlv_ = 1;
+            open = 0.0;
+        }
+        lside_ = (open!=0.0) ? open : -((known!=nullptr) ? (*known)[5] : lside_);
+        if(!again)
+        tside_ = 0.0;
     }
     else
     {
@@ -1073,12 +1112,25 @@ bool sixdof_brain::leave(double t, const Eigen::Vector3d &vw, const Eigen::Vecto
         lside_ = (free_[1]>=free_[2]) ? 1.0 : -1.0;
     }
     lpos_ = c_;
+    if(known==nullptr)
+    {
+        known = &mem_[0];
+        for(std::array<double,7> &m : mem_)
+        if(m[3]<(*known)[3])
+        known = &m;
+        for(int k=0; k<3; ++k)
+        (*known)[k] = c_(k);
+    }
+    (*known)[3] = t;
+    (*known)[4] = nlv_;
+    (*known)[5] = lside_;
+    (*known)[6] = open;
     const double th = sg*lside_*brain_leave[2];
     ldir_.setZero();
     ldir_(p0) = (std::cos(th)*vw(p0) - std::sin(th)*vw(p1))/v;
     ldir_(p1) = (std::cos(th)*vw(p1) + std::sin(th)*vw(p0))/v;
-    lend_ = t + brain_leave[4]*std::min(5, nlv_)*tf_;
-    ta_ = -1.0;
+    lend_ = t + brain_leave[4]*nlv_*tf_;
+    ta_ = tb_ = -1.0;
     return true;
 }
 
@@ -1136,7 +1188,7 @@ void sixdof_brain::kf_row(const double H[4], double y, double R)
 
 void sixdof_brain::ckpt_state(std::vector<double> &v) const
 {
-    v.push_back(12.0);     // version
+    v.push_back(13.0);     // version
     for(double x : {T_, Uax_, llT_, t_start_, next_, refr_, side_, kf_on_ ? 1.0 : 0.0, ug_, tdec_, bdec_, Tset_ ? 1.0 : 0.0, glide_ ? 1.0 : 0.0, adec_, tauc_, tburst_, bside_, double(nkf_), E0_})
     v.push_back(x);
     for(int k=0; k<3; ++k)
@@ -1187,6 +1239,11 @@ void sixdof_brain::ckpt_state(std::vector<double> &v) const
     for(int k=0; k<3; ++k)
     for(double x : {pa_(k), lpos_(k), ldir_(k), lax_(k)})
     v.push_back(x);
+    // version 13: the places without a way on, and since when and where it circles (patch 0065)
+    for(double x : {tb_, pb_(0), pb_(1), pb_(2)})
+    v.push_back(x);
+    for(const std::array<double,7> &m : mem_)
+    v.insert(v.end(), m.begin(), m.end());
 }
 
 bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
@@ -1195,7 +1252,7 @@ bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
     // without the water that passed the body at the start (0); version 6 (0031-0035) without the window of the
     // escape (empty); version 7 (0036-0038) without the slip of B1 and the flow at the probes
     const int ver = v.empty() ? 0 : int(v[0]);
-    if(v.size()<55 || ver<4 || ver>12)
+    if(v.size()<55 || ver<4 || ver>13)
     return false;
 
     size_t k = 1;
@@ -1317,6 +1374,20 @@ bool sixdof_brain::ckpt_restore(const std::vector<double> &v)
         for(int j=0; j<3; ++j)
         for(Eigen::Vector3d *x : {&pa_, &lpos_, &ldir_, &lax_})
         (*x)(j) = v[k++];
+    }
+    // version 13: the places without a way on (before: none)
+    for(std::array<double,7> &m : mem_)
+    m = {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0};
+    tb_ = -1.0;
+    if(ver>=13)
+    {
+        if(v.size()<k+4+7*mem_.size())
+        return false;
+        for(double *x : {&tb_, &pb_(0), &pb_(1), &pb_(2)})
+        *x = v[k++];
+        for(std::array<double,7> &m : mem_)
+        for(double &x : m)
+        x = v[k++];
     }
     return true;
 }

@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef SIXDOF_BRAIN_H_
 #define SIXDOF_BRAIN_H_
 
+#include<array>
 #include<vector>
 #include<Eigen/Dense>
 #include"6DOF_brain_net.h"
@@ -120,10 +121,13 @@ Architect: Hans Bihs
 //      fish takes the free heading closest to the wanted one, also through a gap with walls close on both sides (the
 //      body needs 0.12 L to each side), as through the slot of a fish pass.
 //      A flight that starts with a turn-around (more than 90 deg) still swerves from the closest ray
-//   2d. stuck at a wall (mode 11, patch 0064): with a wall in sight and less than 0.5 L gained in 4 T it searches along the wall
-//      and back (137 deg to its wanted heading): 1 L to the side where it sees further; stuck there again, to the other
-//      side and 1 L further each time. With the wall at its snout it turns on the spot by a C-start; held there by the
-//      current it drifts for 2 T and turns the other way round. Not at its target, not with a learnt goal
+//   2d. stuck at a wall (mode 11, patches 0064, 0065): with a wall in sight and less than 0.5 L gained in 4 T it searches along
+//      the wall and back (137 deg to its wanted heading): 1 L to the side where it sees further; stuck there again, to the
+//      other side and 1 L further each time, after 3 L with 1 L again. It remembers the last 6 such places for 100 T: how
+//      far and to which side it has searched there and which side was closed; within 0.75 L of one it goes on from there
+//      and gives up after 1.5 T instead of 4. If it circles between walls (no further than 2 L in 25 T) it searches 3 L.
+//      With the wall at its snout it turns on the spot by a C-start; held there by the current it drifts for 2 T and
+//      turns the other way round. Not at its target, not with a learnt goal
 //   3. the target (X 192 id t x y z, linear in t): the wanted velocity over the ground is U_des towards
 //      the target (slower within 1.5 L; beyond, U_des/cos of the angle between axis and target up to
 //      60 deg, the closing speed on a detour) plus the velocity of the target as seen; the fish swims
@@ -314,16 +318,20 @@ private:
     // the way: the free heading closest to the wanted one, its clear length over the range of the vision
     double free_way(const std::vector<double> &vis, double psi, double &clear) const;
 
-    // stuck at a wall: since when and where it has not come forward; the search: its end, its direction, from where, the number
+    // stuck at a wall: since when and where it has not come forward (tb_, pb_: when it circles); the search: its end, its direction, from where, the number
     // of the search there and its side, the side through which it turns, the last look
     // at whether it turns (in the future: the end of its drift) and its axis then; a wall in sight,
     // the searched side closed at the last decision
     bool leave(double t, const Eigen::Vector3d &vw, const Eigen::Vector3d &ex, const Eigen::Vector3d &el, int p0, int p1, bool wants);
-    double ta_ = -1.0, lbeg_ = -1.0, lend_ = -1.0, lside_ = 1.0, tside_ = 0.0;
+    double ta_ = -1.0, tb_ = -1.0, lbeg_ = -1.0, lend_ = -1.0, lside_ = 1.0, tside_ = 0.0;
     int nlv_ = 0;
     bool wall_ = false, lblk_ = false;
-    Eigen::Vector3d pa_ = Eigen::Vector3d::Zero(), lpos_ = Eigen::Vector3d::Zero(), ldir_ = Eigen::Vector3d::Zero(),
+    Eigen::Vector3d pa_ = Eigen::Vector3d::Zero(), pb_ = Eigen::Vector3d::Zero(), lpos_ = Eigen::Vector3d::Zero(), ldir_ = Eigen::Vector3d::Zero(),
                     lax_ = Eigen::Vector3d::Zero();
+
+    // the last places where it got no further: x, y, z, when, the number and the side of its search there, the only open side (0: not known)
+    std::array<std::array<double,7>,6> mem_ = {{{0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0},
+                                                {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, -1.0e30, 0.0, 1.0, 0.0}}};
 
     // the learnt goal: the network, the scent level of the last decision, the way to the target then, the free space seen
     // at the last decision (ahead, to both sides, over D)
