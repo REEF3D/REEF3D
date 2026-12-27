@@ -1701,14 +1701,14 @@ bool CPM::bedload_nodisp(lexer *p, fdm *a, int q)
     
     double h = p->DZN[KP];
     
-    return ptopo(p,a,P.X[q],P.Y[q],P.Z[q]) < h;
+    return ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]) < h;
 }
 
 // a grain at rest in the bed or on the bed surface (within one cell above the bed level): with the
 // bedload layer it is moved by the layer only (no resolved drag, no turbulent dispersion)
 bool CPM::bedload_rest(lexer *p, fdm *a, int q)
 {
-    double topo = ptopo(p,a,P.X[q],P.Y[q],P.Z[q]);
+    double topo = ptopo_p(p,a,q,P.X[q],P.Y[q],P.Z[q]);
 
     if(topo<0.0)
     return true;

@@ -47,15 +47,25 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
     By = p->W21;
     Bz = p->W22;
 
+    // Q 74 1: a grain of the bed that was not released into the suspension sees the fluid at rest (below): neither the
+    // velocity at the grain nor that of the near-bed closure is needed (almost all parcels)
+    const bool bedgrain = p->S10!=2 && p->Q58>0 && p->Q74==1 && P.Hop[n]==0.0 && p->Q50!=1;
+
     // fluid velocity
+    if(bedgrain)
+    uf=vf=wf=0.0;
+    
+    else
+    {
     uf = p->ccipol1c(a->u,PX[n],PY[n],PZ[n]);
     vf = p->j_dir==1 ? p->ccipol2c(a->v,PX[n],PY[n],PZ[n]) : 0.0;
     wf = p->ccipol3c(a->w,PX[n],PY[n],PZ[n]);
+    }
     
     // S 10 1: the bed is a solid boundary for the fluid
     liftx=lifty=liftz=0.0;
     
-    if(p->S10!=2)
+    if(p->S10!=2 && !bedgrain)
     {
         shelter = shelter_factor(p,s,PX[n],PY[n],PZ[n],PU[n],PV[n],PW[n]);
         // (parcels added since the ranking, by the suspension or a split: at rest on the bed, not exposed. The whole
@@ -88,7 +98,7 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
         
         else if(p->Q58>0)
         {
-            double topo = ptopo(p,a,PX[n],PY[n],PZ[n]);
+            double topo = ptopo_p(p,a,int(n),PX[n],PY[n],PZ[n]);
 
             if(topo>=0.0)
             {
@@ -183,7 +193,7 @@ void CPM::advec_mppic(lexer *p, fdm *a, part &P, sediment_fdm *s, turbulence *pt
         k = pck(p,n,PZ[n]);
         
         double psi = p->Q64*p->DZN[KP];
-        double phi = ptopo(p,a,PX[n],PY[n],PZ[n]);
+        double phi = ptopo_p(p,a,int(n),PX[n],PY[n],PZ[n]);
         
         if(p->solidread>0)
         phi = MIN(phi, p->ccipol4_b(a->solid,PX[n],PY[n],PZ[n]));
@@ -253,7 +263,7 @@ void CPM::nearbed_velocity(lexer *p, fdm *a, double xp, double yp, double zp, do
     liftx=lifty=liftz=0.0;
     nb_w=nb_fac=0.0;
     
-    double topo = ptopo(p,a,xp,yp,zp);
+    double topo = ptopo_p(p,a,int(n),xp,yp,zp);
     
     if(topo>=0.0)
     return;

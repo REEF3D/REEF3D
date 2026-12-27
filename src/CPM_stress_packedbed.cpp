@@ -629,8 +629,16 @@ void CPM::friction(lexer *p, fdm *a, double xp, double yp, double zp, double &up
     if(p->j_dir==1 && (ys<p->global_ymin || ys>p->global_ymax))
     wall=true;
     
-    if(p->ccipol4_b(a->solid,xs,ys,zs)<0.0)
-    wall=true;
+    // (no solid cell among the eight around the point: the interpolated level set is not negative)
+    if(!wall && p->solidread>0)
+    {
+        const int ii=pfi(p,n,xs), jj=pfj(p,n,ys), kq=pfk(p,n,zs);
+        const double *s00=&a->solid(ii,jj,kq), *s10=&a->solid(ii+1,jj,kq), *s01=&a->solid(ii,jj+1,kq), *s11=&a->solid(ii+1,jj+1,kq);
+        
+        if(s00[0]<0.0 || s00[1]<0.0 || s10[0]<0.0 || s10[1]<0.0 || s01[0]<0.0 || s01[1]<0.0 || s11[0]<0.0 || s11[1]<0.0)
+        if(p->ccipol4_b(a->solid,xs,ys,zs)<0.0)
+        wall=true;
+    }
     
     if(wall)
     {
@@ -649,7 +657,8 @@ void CPM::friction(lexer *p, fdm *a, double xp, double yp, double zp, double &up
     }
     
     // a grain resting on a packed substrate or a wall: see the static friction below
-    bool packed = wall || Tsub >= cip4a(p,T0e,xs,ys,zs) - 0.05;
+    // (interpolated only where the answer is needed)
+    auto packed = [&]() -> bool { return wall || Tsub >= cip4a(p,T0e,xs,ys,zs) - 0.05; };
     
     // normal load per unit mass: support by the contact network
     double Tsp = MAX(cip4a(p,Ts,xp,yp,zp),theta_bed);
@@ -679,7 +688,7 @@ void CPM::friction(lexer *p, fdm *a, double xp, double yp, double zp, double &up
     // contact stays (a slow grain does not move into a packed substrate)
     if(p->Q88>0.0 && Ts(i,j,k)>=theta_bed)
     {
-        if(packed && sn>0.0 && smag <= fac*dt*mu_s*aN)
+        if(sn>0.0 && smag <= fac*dt*mu_s*aN && packed())
         {
             up -= sn*ex;
             vp -= sn*ey;
@@ -701,7 +710,9 @@ void CPM::friction(lexer *p, fdm *a, double xp, double yp, double zp, double &up
         // cell-centred stress gradient is exact only on average over the cell), gather at the
         // faces of the full cells below and jitter on the bottom. Sliding grains keep their
         // normal velocity, so slopes can avalanche.
-        if(packed && sn>0.0)
+        const bool pk = packed();
+        
+        if(pk && sn>0.0)
         {
             up -= sn*ex;
             vp -= sn*ey;
@@ -711,7 +722,7 @@ void CPM::friction(lexer *p, fdm *a, double xp, double yp, double zp, double &up
         // inside the packed bed (own cell packed as well) the sticking grain is jammed:
         // it moves with its substrate, also no drift away from it (the stress gradient
         // balances gravity only on average over a cell, near the bottom with the ghost cells)
-        if(packed && cip4a(p,Ts,xp,yp,zp) >= cip4a(p,T0e,xp,yp,zp) - 0.05)
+        if(pk && cip4a(p,Ts,xp,yp,zp) >= cip4a(p,T0e,xp,yp,zp) - 0.05)
         {
             up = Usub;
             vp = Vsub;
