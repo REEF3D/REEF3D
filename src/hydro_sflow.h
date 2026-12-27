@@ -173,6 +173,9 @@ public:
     void add_boundary(double qin, double qout) {bq_in += qin; bq_out += qout;}     // the blocks 1.. of a multi-block grid
     void add_coupled() {qsrc += qcpl;}
 
+    // explicit scheme: at most the time step of the cells a point source fills
+    void timestep(lexer*, fdm2D*, ghostcell*);
+
     // K += S, all fluid cells (continuity of a stage)
     void mass_source(lexer*, fdm2D*, slice &K);
 
@@ -237,6 +240,7 @@ private:
     static double ga_step(double F0, double P, double Ksdt);
     static bool read_series(const std::string &file, std::vector<double> &t, std::vector<double> &v);
     static double ipol(const std::vector<double> &t, const std::vector<double> &v, double tt, int mode);
+    static double mean(const std::vector<double> &t, const std::vector<double> &v, double a, double b, int mode);
     static double rate(const hydro_raster &r, double x, double y);
 
     const hydro_sflow *in;                  // the inputs: level 0 (this on level 0)

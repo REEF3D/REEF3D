@@ -37,6 +37,7 @@ Author: Hans Bihs
 #include"looping.h"
 #include<iostream>
 #include<memory>
+#include<vector>
 
 class lexer;
 class seastate_sflow;
@@ -165,6 +166,10 @@ public:
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
+
+    // cells along the open edges whose water level at the edge is above their bed: the water that wets them comes from outside
+    // the grid (sflow_eta::wetdry)
+    std::vector<int> edgewet;
 
 	matrix2D M;
 

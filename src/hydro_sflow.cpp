@@ -132,6 +132,38 @@ double hydro_sflow::ipol(const vector<double> &t, const vector<double> &v, doubl
     return (1.0-w)*v[n] + w*v[n+1];
 }
 
+// the mean of a series over a..b: the volume of a step is that of the series, however long the step is
+double hydro_sflow::mean(const vector<double> &t, const vector<double> &v, double a, double b, int mode)
+{
+    if(!(b>a))
+    return ipol(t,v,a,mode);
+
+    // no point of the series inside: the value, the middle of a straight line
+    const size_t k = size_t(upper_bound(t.begin(),t.end(),a) - t.begin());
+
+    if(k==t.size() || t[k]>=b)
+    return mode==0 ? ipol(t,v,a,0) : 0.5*(ipol(t,v,a,1) + ipol(t,v,b,1));
+
+    double s = 0.0, x = a;
+
+    while(x<b)
+    {
+        // to the next point of the series
+        const size_t n = size_t(upper_bound(t.begin(),t.end(),x) - t.begin());
+        const double y = n<t.size() ? MIN(t[n],b) : b;
+
+        if(mode==0)
+        s += (y-x)*ipol(t,v,x,0);
+
+        else
+        s += (y-x)*0.5*(ipol(t,v,x,1) + ipol(t,v,y,1));
+
+        x = y;
+    }
+
+    return s/(b-a);
+}
+
 // the rain rate [m/s] of a raster [mm/h] at a point, 0 outside and at NODATA
 double hydro_sflow::rate(const hydro_raster &r, double x, double y)
 {
@@ -513,7 +545,7 @@ void hydro_sflow::inputs_step(lexer *p, ghostcell *pgc)
     rw = MAX(p->R11,0.0)/3.6e6;
 
     if(p->R10==2)
-    rw = MAX(ipol(rt,rv,t,p->R12==1 ? 1 : 0),0.0)/3.6e6;
+    rw = MAX(mean(rt,rv,t,t+p->dt,p->R12==1 ? 1 : 0),0.0)/3.6e6;
 
     if(p->R10==3)
     {
@@ -556,11 +588,49 @@ void hydro_sflow::inputs_step(lexer *p, ghostcell *pgc)
 
     for(source &s : src)
     {
-        s.q = s.ht.empty() ? s.Q : ipol(s.ht,s.hq,t,1);
+        s.q = s.ht.empty() ? s.Q : mean(s.ht,s.hq,t,t+p->dt,1);
 
         if(s.q>0.0)
         qsrc += s.q;
     }
+}
+
+// explicit scheme: the step in which a source fills its cell. The time step comes from the water that is there: a source on
+// dry land would pour in for the long step of a film (a flood wave of 30 s in one step)
+void hydro_sflow::timestep(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(p->A226==1 || p->N48==0 || in->src.empty())
+    return;
+
+    double dt = p->dt;
+    const double g = fabs(p->W22);
+
+    for(const cell &c : cells)
+    {
+        const source &s = in->src[c.n];
+        double q = s.Q;
+
+        // the largest discharge until the end of the step
+        if(!s.ht.empty())
+        {
+            q = MAX(ipol(s.ht,s.hq,p->simtime,1),ipol(s.ht,s.hq,p->simtime+p->dt,1));
+
+            for(size_t n=0; n<s.ht.size(); ++n)
+            if(s.ht[n]>p->simtime && s.ht[n]<p->simtime+p->dt)
+            q = MAX(q,s.hq[n]);
+        }
+
+        if(q<=0.0)
+        continue;
+
+        const double rl = sqrt(c.area), h = MAX(b->WL(c.ci,c.cj),p->A244);
+
+        // only where the source at least doubles the depth: a source in deep water is part of the flow
+        while(q/c.area*dt > h && dt*sqrt(g*(h + q/c.area*dt))*(1.0 + p->y_dir)/rl > 2.0*p->N47 && dt>1.0e-9*p->dt)
+        dt *= 0.9;
+    }
+
+    p->dt = pgc->globalmin(dt);
 }
 
 void hydro_sflow::grid_prepare(lexer *p)

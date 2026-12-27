@@ -228,6 +228,9 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
         // time step of the next step
         ptime->start(p,b,pgc);
 
+        if(b->hydro!=nullptr)
+        b->hydro->timestep(p,b,pgc);
+
         if(b->ice!=nullptr)
         b->ice->timestep(p,b,pgc);
 

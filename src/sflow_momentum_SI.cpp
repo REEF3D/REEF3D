@@ -1547,6 +1547,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
     bcf.clear();
     bco.clear();
+    b->edgewet.clear();
 
     // eta with the boundary values: water level outflow (ioflow), open edges (iowave)
     if(dev_strips)
@@ -1691,7 +1692,13 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // a dry boundary cell: only an inflowing discharge. REEF3D::HYDRO (R 10, R 40): dry by the water column
         // of the step; the outflow cell takes the level of the outflow in sflow_eta::depth_update, and with a level at
         // or below the bed (a free outfall of rain-on-grid) its wet flag is that of the film, not of its water
-        if((b->sg!=nullptr ? p->wet[IJ]==0 : (hydro_sflow::wetting(p) ? hi<=p->A244 : (p->wet[IJ]==0 || hi<=p->A244))) && f.type!=bc_flux)
+        // A water level at the edge above the bed of the cell floods it (a river, a surge that rises over dry land)
+        const bool flood = f.type==bc_level && p->N60==0 && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
+
+        if(flood)
+        b->edgewet.push_back(IJ);
+
+        if((b->sg!=nullptr ? p->wet[IJ]==0 : (hydro_sflow::wetting(p) ? hi<=p->A244 : (p->wet[IJ]==0 || hi<=p->A244))) && f.type!=bc_flux && !flood)
         {
         qf(f.fi,f.fj) = 0.0;
         bco.push_back(f);
