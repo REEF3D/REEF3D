@@ -774,7 +774,7 @@ void driver::logic_cfd()
     removed_option(p,pgc,true,(std::string("F 81: PIC with the mesh refinement (G 1) needs ")+w+".").c_str());
 
     removed_option(p,pgc,p->F81>0 && p->F83<1,"F 83: PIC needs at least 1 particle per cell and direction.");
-    removed_option(p,pgc,picfsf && p->B90>0 && ((p->B98!=0 && p->B98!=2) || (p->B99!=0 && p->B99!=1 && p->B99!=2)),"F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
+    removed_option(p,pgc,picfsf && p->B90>0 && (p->B98<0 || p->B98>4 || p->B98==1 || p->B99<0 || p->B99>5),"F 81 1/2: the waves with the free surface from the particles come from the relaxation zones (B 98 2, B 99 1 or 2) or from the boundary (B 98 3 or 4, active absorption B 99 3, 4 or 5).");
     removed_option(p,pgc,p->F81==1 && p->F75!=0 && p->F75!=1,"F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
     removed_option(p,pgc,picfsf && p->F76!=0 && p->F76!=1,"F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
     removed_option(p,pgc,picfsf && (p->F77<0 || p->F77>2),"F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");

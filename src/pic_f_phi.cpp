@@ -419,7 +419,10 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         xs[nx++] = 2.0*xglo_s - x;
         }
         else if(xglo_e-x<band[0])
+        {
+        if(!outflowsrc)
         xs[nx++] = 2.0*xglo_e - x;
+        }
 
         if(p->j_dir==1)
         {
@@ -444,7 +447,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     // it has left the water of the domain (the particles of the inflow in its ghost cells, B 60, count)
     auto beyond = [&](double x)
     {
-        return x>=xglo_e || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
+        return (x>=xglo_e && (!outflowsrc || x>p->XN[p->knox+marge+3])) || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
     };
 
     for(const auto &q : P)

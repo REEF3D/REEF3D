@@ -224,7 +224,7 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
     // within 3 cells of the inflow with particles (B 60) or of an outflow
     auto open_end = [&](int ci, int cj, int ck)
     {
-        if(inflowsrc && ci+p->origin_i<3)
+        if(inflowsrc && !wavein && ci+p->origin_i<3)
         return true;
 
         return ci+p->origin_i>=p->gknox-3 && xloc_e==xglo_e

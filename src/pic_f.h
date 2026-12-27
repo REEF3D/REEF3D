@@ -176,6 +176,16 @@ private:
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)
     void inflow_seed(lexer*, fdm*, ghostcell*);
 
+    // the waves at the boundary (pic_f_waves.cpp; B 98 3, 4 at x-min, B 99 3, 4, 5 at x-max)
+    void waves_ini(lexer*);
+    void wave_rows(lexer*, fdm*, ghostcell*);
+    long long wave_rows_side(lexer*, fdm*, int);
+    bool openend(lexer*, int, int) const;
+    bool beyond_waves(double x) const { return (wavein && x<xglo_s) || (outflowsrc && x>=xglo_e); }
+    bool wavein = false;                                // the ghost cells of x-min have particles for the waves (with inflowsrc)
+    bool outflowsrc = false;                            // those of x-max
+    std::vector<char> awaend;                           // per boundary cell (y, z) at x-max: active absorption
+
     // output (pic_f_print.cpp)
     void print(lexer*, ghostcell*);
     bool print_due(lexer*) const;

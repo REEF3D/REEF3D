@@ -81,7 +81,7 @@ void pic_f::redist_begin(lexer *p, fdm *a)
         const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
         const double h = crad[lid(p,ci,cj,ck)]/2.0;
 
-        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s;
+        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s && q.x<xglo_e;
         rx0[3*m] = q.x;
         rx0[3*m+1] = q.y;
         rx0[3*m+2] = q.z;
@@ -134,9 +134,13 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int mx=1, my=1, mz=1;
 
+        // (the waves at the boundary have particles behind it, pic_f_waves.cpp)
         if(x-xglo_s<bx)
+        {
+        if(!wavein)
         xs[mx++] = 2.0*xglo_s - x;
-        else if(xglo_e-x<bx)
+        }
+        else if(xglo_e-x<bx && !outflowsrc)
         xs[mx++] = 2.0*xglo_e - x;
 
         if(d3)

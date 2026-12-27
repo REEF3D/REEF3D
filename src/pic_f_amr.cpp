@@ -78,7 +78,7 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     staged = false;
     redist_clock = 0.0;
     relaxzones = false;     // the zones stay on level 0
-    inflowsrc = false;
+    inflowsrc = wavein = outflowsrc = false;
     amr = patch = true;
 
     preini = ppreini;
@@ -125,6 +125,8 @@ const char* pic_f_amr::why(lexer *p)
     return "no resolved DEM bodies (E 11 2, 3)";
     if(p->B60>0)
     return "no inflow boundary (B 60); waves by the relaxation zones (B 98 2)";
+    if(p->B90>0 && (p->B98>2 || p->B99>2))
+    return "the waves by the relaxation zones (B 98 2, B 99 1, 2)";
     if(p->periodic1!=0 || p->periodic2!=0 || p->periodic3!=0)
     return "no periodic boundaries";
     return nullptr;

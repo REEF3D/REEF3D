@@ -58,6 +58,9 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         }
         else
         {
+        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+        const bool xonly = beyond_waves(x0);
+
         velocity(p,a,x0,y0,z0,u1,v1,w1);
         velocity(p,a,x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
         velocity(p,a,x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
@@ -65,6 +68,13 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
         q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
         q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
         q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
+
+            if(xonly)
+            {
+            q.x = x0 + dt*u1;
+            q.y = y0;
+            q.z = z0;
+            }
         }
 
         if(!domain(p,q.x,q.y,q.z))
@@ -161,6 +171,10 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
         }
         else
         velocity(p,a,x0,y0,z0,up,vp,wp);
+
+        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+        if(beyond_waves(x0))
+        vp = wp = 0.0;
 
         q.x = c0*q.xn[0] + (1.0-c0)*(x0 + dt*up);
         q.y = p->j_dir==1 ? c0*q.xn[1] + (1.0-c0)*(y0 + dt*vp) : y0;
@@ -264,7 +278,7 @@ void pic_f::solids(lexer *p, fdm *a)
 bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
 {
     // B 60: the ghost cells of the inflow (pic_f_inflow.cpp)
-    if(inflowsrc && xp<xglo_s)
+    if((inflowsrc && xp<xglo_s) || (outflowsrc && xp>=xglo_e))
     return ipol(p,a->topo,4,xp,yp,zp)<0.0;
 
     const int ii = cell(p->XN,p->knox,xp);
@@ -304,9 +318,9 @@ bool pic_f::domain(lexer *p, double &xp, double &yp, double &zp)
             const int f = p->flag1[(ib-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin];
 
             // B 60: the particles of the inflow live in its three ghost layers (pic_f_inflow.cpp)
-            if(inflowsrc && f==INFLOW_FLAG && xp<xglo_s)
+            if((inflowsrc && f==INFLOW_FLAG && xp<xglo_s) || (outflowsrc && xp>=xglo_e && openend(p,jj,kk)))
             {
-                if(xp<p->XN[marge-3])
+                if(xp<p->XN[marge-3] || xp>p->XN[p->knox+marge+3])
                 return false;
 
                 auto clampw = [](double &c, double s, double e)
