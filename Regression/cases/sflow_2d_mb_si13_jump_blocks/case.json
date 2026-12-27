@@ -1,0 +1,20 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "files": [
+  "blocks.dat"
+ ],
+ "description": "SFLOW semi-implicit with the SSP-RK3 predictor (A 210 13) on four blocks, three of them turned by 90, 180 and 270 deg: a bore of 1 m onto 0.05 m runs along the seam y = 0.6 m and across the seam x = 6 m, every other row of cells starts one cell further downstream. The exchange of momentum along the bore (sflow_momentum_SI::jump_exchange) also acts between the blocks: the same solution as on one block, on the CPU to 1e-13 and on the reference device to 3e-11 (validation SFLOW SI Fast Flow/04_jump_over_blocks); without the exchange at the seam they differ by 0.07.",
+ "covers": [
+  "momentum exchange along a hydraulic jump across the seams of a multi-block grid"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "multiblock",
+  "semi_implicit"
+ ],
+ "architect": "Hans Bihs"
+}

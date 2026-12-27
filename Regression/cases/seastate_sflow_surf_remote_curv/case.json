@@ -1,0 +1,35 @@
+{
+ "base": "seastate_sflow_surf_remote",
+ "ctrl_add": [
+  "G 50 1"
+ ],
+ "control_add": [
+  "R 20 1"
+ ],
+ "control_set": {
+  "S 61": null
+ },
+ "files": [
+  "blocks.dat"
+ ],
+ "remote": {
+  "case": "seastate_remote_waves_surf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_surf_remote on a curvilinear grid of one block (G 50 1, DIVEMesh R 20 1) with the nodes of the Cartesian grid: the lateral mixing in the curvilinear step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "wetdry",
+  "curvilinear"
+ ],
+ "covers": [
+  "seastate_sflow::mixing on a curvilinear grid"
+ ],
+ "same_as": "seastate_sflow_surf_remote",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 5e-06,
+ "architect": "Hans Bihs"
+}

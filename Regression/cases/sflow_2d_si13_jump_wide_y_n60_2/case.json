@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si13_jump_wide_y",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si13_jump_wide_y",
+ "same_as_rtol": 0.01,
+ "same_as_atol": 0.005,
+ "description": "sflow_2d_si13_jump_wide_y on the reference device (N 60 2) against the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): momentum exchange along a hydraulic jump"
+ ],
+ "architect": "Hans Bihs"
+}
