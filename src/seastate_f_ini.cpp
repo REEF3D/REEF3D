@@ -856,7 +856,10 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
     // the cells with spectral storage: the wet ones. Surfbeat in a host (A 750 1): all cells of the grid without
     // solids. The run-up of the long waves, the set-up and an eroding dune wet cells that are dry at the start, and
     // the waves follow the water there (one frequency: 0.1 kB per cell)
-    const bool flood = p->A770==1 && coupled && !remote && p->G1==0;
+    // Full spectra in a host with a changing water level (A 753): the ground up to 10 m above the still water level, more
+    // than any tide, storm surge and set-up. Without it a rising tide had no waves above the first water line. Higher
+    // ground gets no storage (some kB per cell)
+    const bool flood = coupled && !remote && p->G1==0 && (p->A770==1 || (p->A753>=1 && e->bed(i,j)<=p->wd+10.0));
     e->wet0(i,j) = (flood && inside && p->flagslice4[IJ]>0) ? 1 : e->wet(i,j);
     }
 
