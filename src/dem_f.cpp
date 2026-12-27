@@ -72,7 +72,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     quad_res = 6;
     gridwalls = 1;
 
-    hybrid_ratio = p->E12;
+    hybrid_ratio = p->E12*(1.0-1.0e-6);     // a particle of exactly E 12 cells is resolved, whatever the round-off of dx
     Ca = p->E17;
     hs_factor = p->E18>0.0 ? std::max(p->E18,0.1) : -1.0;   // E 18 -1: set by the flow solver at start
     travel = std::max(p->E20,0.01);
