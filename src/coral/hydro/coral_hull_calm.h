@@ -91,6 +91,11 @@ namespace coral
         int b_;
         Vec3 s_, sw_;
         hull_calm_settings set_;
+
+        // the orbital motion along the hull at one time: 20 sections times all waves, kept over the iterations of a time step,
+        // while the hull moves by less than a centimetre
+        struct wave_line {bool on = false; double t = 0.0, x = 0.0, y = 0.0, psi = 0.0, um = 0.0, vm = 0.0, vs = 0.0, vw[20] = {};};
+        mutable wave_line line_;
     };
 }
 

@@ -604,6 +604,18 @@ static void test_hull()
         r.m.bodies[0].w = Vec3::Zero();
         check(std::fabs(q1.X) + std::fabs(q1.Y) + std::fabs(q1.N) < 1e-9 && std::fabs(q2.X + 50.0) < 1e-9 && std::fabs(q2.N) < 1e-9
               && std::fabs(q3.Y) < 1e-9 && std::fabs(q3.N) < 1e-9 && std::fabs(q3.X + 225.0) < 1e-9, "in waves: the loads relative to the water's motion");
+        // the waves along the hull are summed once per time, again when she has moved by more than a centimetre
+        int calls = 0;
+        a.water = [&](const Vec3 &p, double t) -> Vec3 {++calls; return (0.1*p.x() + t)*ey;};
+        const hull_calm k(r.m, 0, a);
+        const double y0 = k.loads(r.m, 1.0).v; const int c0 = calls;
+        r.m.bodies[0].x.x() += 0.001;
+        const double y1 = k.loads(r.m, 1.0).v; const int c1 = calls;
+        r.m.bodies[0].x.x() += 1.0;
+        const double y2 = k.loads(r.m, 1.0).v; const int c2 = calls;
+        const double y3 = k.loads(r.m, 2.0).v; const int c3 = calls;
+        r.m.bodies[0].x.x() -= 1.001;
+        check(c0==20 && c1==20 && y1==y0 && c2==40 && std::fabs(y2 - y0 + 0.1001) < 1e-9 && c3==60 && std::fabs(y3 - y2 + 1.0) < 1e-9, "in waves: summed once per time and place");
     }
     // the hull as a slender wing at 3 m ahead of the point, and the wind on it
     hull_calm_settings g;
