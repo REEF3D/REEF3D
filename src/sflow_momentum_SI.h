@@ -68,8 +68,8 @@ using namespace std;
 //     drift apart and oscillates in steady river flow for theta < 0.6)
 //  5. q^E = alpha_f ( q^ - dt g H_f (1-theta) grad_f eta^n )
 //  6. r(WL(eta^{n+1})) - div( a_f grad_f eta^{n+1} ) = WL^n - dt div( theta q^E + (1-theta) q^n )
-//     a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp_f,  K_f: optional mass flux
-//     dissipation (A 231) at faces with Froude number > 0.5
+//     a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp_f,  K_f: mass flux dissipation (A 231) of the
+//     hydrostatic step at faces with Froude number > 0.5, on the jump of the reconstructed levels (dissipation)
 //     wetting and drying (A 243 > 0): WL(eta) = max(eta + d, 0), Newton iteration on the
 //     wet/dry pattern (Casulli 2009): non-negative water depth, exact volume
 //  7. q^{n+1} = q^E - (alpha_f dt g H_f theta + K_f) grad_f eta^{n+1}
@@ -240,7 +240,8 @@ private:
     void exchange2(lexer*, ghostcell*, slice&);
     void exchange4(lexer*, ghostcell*, slice&);
     double div(lexer*, slice&, slice&);
-    double dissipation(lexer*, double, double, double);
+    double dissipation(lexer*, fdm2D*, int, int, int, double, double, double, double&);
+    double adiss;
 
     si_eta2D *psi;
 
@@ -376,6 +377,7 @@ private:
     void fast_discharge(lexer*, fdm2D*, ghostcell*, slice&, slice&);
 
 public:
+    static double dissipation_on(lexer*);   // the coefficient of the mass flux dissipation (A 231)
     static double fast_weight(lexer*, double fr, double cg);
     static bool fast_on(lexer*);
 
