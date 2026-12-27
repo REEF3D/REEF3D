@@ -202,6 +202,15 @@ void seastate_sflow::u_source(lexer *p, fdm2D *b)
     SLICELOOP4
     WETDRY
     b->F(i,j) += r*Fw(i,j);
+
+    if(p->A751==2)
+    SLICELOOP4
+    WETDRY
+    {
+    double fx,fy;
+    vortex(p,b,i,j,fx,fy);
+    b->F(i,j) += r*fx;
+    }
 }
 
 void seastate_sflow::v_source(lexer *p, fdm2D *b)
@@ -211,6 +220,53 @@ void seastate_sflow::v_source(lexer *p, fdm2D *b)
     SLICELOOP4
     WETDRY
     b->G(i,j) += r*Gw(i,j);
+
+    if(p->A751==2)
+    SLICELOOP4
+    WETDRY
+    {
+    double fx,fy;
+    vortex(p,b,i,j,fx,fy);
+    b->G(i,j) += r*fy;
+    }
+}
+
+void seastate_sflow::vortex(lexer *p, fdm2D *b, int ii, int jj, double &fx, double &fy)
+{
+    const double mx = Mx(ii,jj), my = My(ii,jj), dm = divM(ii,jj);
+
+    fx = fy = 0.0;
+
+    if(mx==0.0 && my==0.0 && dm==0.0)
+    return;
+
+    const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
+    const double u = b->U(ii,jj), v = b->V(ii,jj);
+
+    auto face = [&](int a, int c, slice &f, double own)
+    {
+        const int n = (a-p->imin)*p->jmax + (c-p->jmin);
+        return (p->flagslice4[n]>0 && p->wet[n]==1) ? 0.5*(own + f(a,c)) : own;
+    };
+
+    const double ve = face(ii+1,jj,b->V,v), vw = face(ii-1,jj,b->V,v);
+    const double un = face(ii,jj+1,b->U,u), us = face(ii,jj-1,b->U,u);
+    double chi;
+
+    if(p->geo_curv==1)
+    {
+    const double vn = face(ii,jj+1,b->V,v), vs = face(ii,jj-1,b->V,v);
+    const double ue = face(ii+1,jj,b->U,u), uw = face(ii-1,jj,b->U,u);
+    const int qw = q - p->jmax, qs = q - 1;
+
+    chi = ((ve*p->SX1[q] - vw*p->SX1[qw] + vn*p->SX2[q] - vs*p->SX2[qs])
+         - (ue*p->SY1[q] - uw*p->SY1[qw] + un*p->SY2[q] - us*p->SY2[qs]))/p->AREA2D[q];
+    }
+    else
+    chi = (ve-vw)/p->DXN[ii+marge] - (un-us)/p->DYN[jj+marge];
+
+    fx =  chi*my - u*dm;
+    fy = -chi*mx - v*dm;
 }
 
 void seastate_sflow::mass_source(lexer *p, fdm2D *b, slice &K)

@@ -98,6 +98,12 @@ host's time scale.
                  - d/dx_i [g sum E (n - 1/2)]      (wave pressure)
                  + J_i - u_i div(M)                (vortex force)
              J = chi (M_y, -M_x),  chi = dv/dx - du/dy
+           SFLOW adds J - u div(M) itself, with its current of every
+           stage (seastate_sflow::vortex): held over the interval of the
+           wave steps these terms are an advection with the Stokes drift
+           over hundreds of time steps, which is unstable for
+           M/h A 706 > dx and made longshore currents meander. NHFLOW
+           takes them from the last wave step.
            div(M) in flux form with no Stokes transport through the
            domain edges, walls and the shoreline.
 
@@ -126,8 +132,8 @@ on its own grid, in the same MPI job as the host (reef3d_mpmd, e.g.
 mpirun -np 4 -wdir surge REEF3D : -np 2 -wdir waves REEF3D), the same
 model frame and clock. Every A 706 s of host time the host sends eta,
 WL, U, V (global fields, root to root, seastate_remote) and receives the
-wave force, div(M), Hs, Tp, the orbital velocity at the bed and the wet
-cells of the wave grid:
+wave force, div(M), M, Hs, Tp, the orbital velocity at the bed and the
+wet cells of the wave grid:
   waves -> host   bilinear between the wet wave cell centres
   host -> waves   the area mean over the host cells inside the wave cell (eta,
                   U, V over the wet ones, WL over all), bilinear where the
@@ -158,7 +164,7 @@ class seastate_coupling;
 class seastate_roller;
 
 // remote waves (A 750 2) with a curvilinear or multi-block host: one grid of the host on this rank (level 0, a block of
-// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw)
+// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My)
 struct seastate_host_grid
 {
     lexer *p;
@@ -202,7 +208,7 @@ public:
     slice4& force_x() {return Fw;}
     slice4& force_y() {return Gw;}
     slice4& div_m() {return divM;}
-    slice4& orbital() {return Urw;}
+    slice4& orbital() {return Urw;}     // (with force_x .. div_m, stokes_x, stokes_y, Hsw, Tpw)
     int updates() const {return nupd;}
 
     // the next start of the host makes a wave step or an exchange, for which it reads the host's fields (SFLOW on a
@@ -277,6 +283,7 @@ protected:
     double ddx(lexer*, slice&, int, int);
     double ddy(lexer*, slice&, int, int);
 
+    bool vstage = false;        // vortex force: the host adds J - u div(M) at every stage (SFLOW), not here
     seastate_f *pwave;
     void transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D);
     std::vector<double> P0,D0,Sl,El;
@@ -300,6 +307,7 @@ protected:
     // remote waves (A 750 2)
     bool remote;                            // this object talks to the other app
     bool host_wind;                         // the host gets a wind stress (the wind input of the dissipation force)
+    static const int nwf = 8;               // fields from the waves to the host: Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My (fields_at)
     std::vector<double> rx, ry;             // global cell centres of the other model
     std::vector<double> sbuf, rbuf;         // send / receive buffers (header: flag, simtime)
     double t_wait;                          // rank 0: time spent waiting for the other app [s]

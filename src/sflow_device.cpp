@@ -843,7 +843,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -916,7 +917,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a>=SIA_MXE && a<=SIA_MXC) n=mxon ? N*w : w;
             if(a==SIA_MXW || a==SIA_MXPA) n=(mxon && mev) ? N*w : w;
             if(a==SIA_MST) n=mev ? 6L*N*w : w;
-            if(a==SIA_WVF) n=P.wvf!=0 ? 4L*N*w : w;
+            if(a==SIA_WVF) n=P.wvf!=0 ? 6L*N*w : w;
+            if(a==SIA_WVJ) n=(P.wvf&2)!=0 ? 2L*N*w : w;
             if(a==SIA_WVS) n=(P.wvf&2)!=0 ? N*w : w;
             if(a==SIA_Z0C) n=((P.wvf&4)!=0 ? 3001L : 1L)*w;
             if(a==SIA_MGG) n=mev ? 5L*N*w : w;
@@ -1491,6 +1493,8 @@ void sflow_device::stage(int in,int out,double a)
         //  wave breaking: the rise of the level over the stage (sflow_eta::breaking)
         if(brk>0)
         brk_flag(E+out,L+out,E+in,L+in);
+
+        waves_vortex(W);
 
         const int am[30]={E+in,L+in,E+out,L+out,UH,UH+in,UH+out,VH,VH+in,VH+out,SFA_U,SFA_V,SFA_DEP,W,Wn,
                           SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY,SFA_RDX,SFA_RDY,SFA_KS2,SFA_FC,SFA_FL,SFA_DWX,SFA_DWY,

@@ -807,19 +807,62 @@ SFL_INL void sis_gwave(const sfl_par P, int g, device sfr *gen, const device sfr
 
 //  REEF3D::SEASTATE (A 750; seastate_sflow): the wave force of the step into the stress of the cells (fc 1, 2: with W 200 on
 //  top of the wind stress the kernels or the host just set), and for the semi-implicit step the Stokes mass source of the
-//  cells wet at t^n.  wvf: force x, y, div(M), roughness of the sea state
+//  cells wet at t^n.  wvf: force x, y, div(M), roughness of the sea state, Stokes transport x, y
 SFL_INL void sfx_wvf(const sfl_par P, int jj, int ii, device sfr *fc, const device sfr *wvf, const device sfl_u8 *wet,
-                     device sfr *wvs)
+                     device sfr *wvs, device sfr *wvj)
 {
     const int q = ii*P.nj + jj;
     const sfr tx = (P.mw & 1)!=0 ? fc[5*q+1] : 0.0f;
     const sfr ty = (P.mw & 1)!=0 ? fc[5*q+2] : 0.0f;
 
-    fc[5*q+1] = tx + P.wvr*wvf[4*q];
-    fc[5*q+2] = ty + P.wvr*wvf[4*q+1];
+    fc[5*q+1] = tx + P.wvr*wvf[6*q];
+    fc[5*q+2] = ty + P.wvr*wvf[6*q+1];
 
     if((P.wvf & 2)!=0)
-    wvs[q] = int(wet[q])==1 ? -P.wvr*wvf[4*q+2] : 0.0f;
+    {
+        wvs[q] = int(wet[q])==1 ? -P.wvr*wvf[6*q+2] : 0.0f;
+        wvj[2*q] = 0.0f;
+        wvj[2*q+1] = 0.0f;
+    }
+}
+
+//  the value of a face for the gradients of the vortex force: the mean with a wet neighbour, else that of the cell
+SFL_INL sfr sfx_wvm(const device sfr *f, const device sfl_u8 *wet, const device sfl_u8 *fl, int q, int n)
+{
+    return (int(fl[n])==1 && int(wet[n])==1) ? 0.5f*(f[q] + f[n]) : f[q];
+}
+
+//  A 751 2: J - u div(M) with the current of the stage (seastate_sflow::vortex) into the stress of the cells, in place of
+//  that of the stage before (wvj)
+SFL_INL void sfx_wvj(const sfl_par P, int j, int i, device sfr *fc, device sfr *wvj, const device sfr *wvf,
+                     const device sfr *U, const device sfr *V, const device sfl_u8 *wet, const device sfl_u8 *fl,
+                     const device sfr *rdx, const device sfr *rdy, const device sfr *met)
+{
+    const int nj = P.nj;
+    const int q = sfl_q(i,j,nj);
+    const sfr dm = wvf[6*q+2], mx = wvf[6*q+4], my = wvf[6*q+5];
+    const sfr ve = sfx_wvm(V,wet,fl,q,q+nj), vw = sfx_wvm(V,wet,fl,q,q-nj);
+    const sfr un = sfx_wvm(U,wet,fl,q,q+1), us = sfx_wvm(U,wet,fl,q,q-1);
+    sfr chi = (ve - vw)*rdx[i+3] - (un - us)*rdy[j+3];
+
+    if(P.curv!=0)
+    {
+        const int m = 7*q, mw = 7*(q-nj), ms = 7*(q-1);
+        const sfr vn = sfx_wvm(V,wet,fl,q,q+1), vs = sfx_wvm(V,wet,fl,q,q-1);
+        const sfr ue = sfx_wvm(U,wet,fl,q,q+nj), uw = sfx_wvm(U,wet,fl,q,q-nj);
+
+        chi = ((ve*met[m] - vw*met[mw] + vn*met[m+3] - vs*met[ms+3])
+             - (ue*met[m+1] - uw*met[mw+1] + un*met[m+4] - us*met[ms+4]))/met[m+6];
+    }
+
+    const sfr w = int(wet[q])==1 ? P.wvr : 0.0f;
+    const sfr jx = w*(chi*my - U[q]*dm);
+    const sfr jy = w*(-chi*mx - V[q]*dm);
+
+    fc[5*q+1] += jx - wvj[2*q];
+    fc[5*q+2] += jy - wvj[2*q+1];
+    wvj[2*q] = jx;
+    wvj[2*q+1] = jy;
 }
 
 //  Wave breaking (A 246 1/2; sflow_eta::breaking): the cells the level of which rises faster than A 247 sqrt(g h) since
@@ -3828,9 +3871,9 @@ SFL_INL void sis_mcell(const sfl_par P, int jj, int ii, const device sfr *st, co
 
     //  W 207 7: the drag over the sea state (met_forcing::update, met_drag_z0): the roughness of the waves, at least that of
     //  Charnock (W 229 1; the table of met_forcing over the wind speed, steps of 0.05 m/s); without waves law 5
-    if((P.wvf & 4)!=0 && wvf[4*q+3]>=0.0f)
+    if((P.wvf & 4)!=0 && wvf[6*q+3]>=0.0f)
     {
-        sfr z = wvf[4*q+3];
+        sfr z = wvf[6*q+3];
         if(P.mzf!=0)
         {
             const sfr x = speed*20.0f;
@@ -5238,7 +5281,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     NHK_ROWS, NHK_RES, NHK_PRE_B, NHK_PRE_R, NHK_SMOOTH, NHK_COARSEN, NHK_RESREST, NHK_PROLONG, NHK_PRE_Z,
                     NHK_DOT, NHK_AXPY, NHK_SCALE, NHK_ADD, NHK_XQN, NHK_YQN, NHK_FIN, SIK_CLIFF, SIK_SGHOST, SIK_RELAX, SIK_XRELAX, SIK_YRELAX, NHK_RELAX,
                     SIK_DSET, SIK_DJAC, SIK_DFIN, SIK_SGHOSTP, SIK_SUM2A, NHK_ROWS_F, NHK_PRE_BR, NHK_PRE_ZB, NHK_PACK, NHK_SMOOTH_P, SFK_SGHOST_E, SFK_SGHOST_EP, SFK_OUTLV, SFK_RLXE, SFK_RLXM,
-                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_GWAVE, XK_WVF, SIK_HULL, SIK_N};
+                    XK_BEGIN, XK_WXFACE, XK_WYFACE, XK_ACT, XK_GRAD, XK_HX, XK_HY, XK_SNEU, XK_SNEU1, XK_LD, XK_DISP, XK_WMOM, XK_WGHOST, XK_WGHOST1, XK_WHX, XK_WHY, XK_QUAD, XK_PHI, XK_ROWS, XK_RES, XK_PUPD, XK_CORR, XK_VEL, XK_DRYW, XK_DTD, XK_PRELAX, XK_DADD, XK_CGINI, XK_CGSAVE, NHK_GINI, NHK_GIVENS, NHK_YSOLVE, NHK_ADDS, XK_COPY, XK_COPYB, SFK_GENE, SFK_GENM, SIK_GENE, SIK_GENM, SFK_OUTRS, NHK_CVEC, SIK_COARSE, SIK_SUMS, NHK_COARSE, SIK_WDBACK, SIK_MBMASK, SIK_PUPDM, SIK_MAX, SIK_MCELL, SIK_MGRAD, SIK_XCP, SIK_XCPB, SIK_XFPP, SIK_XSUM, SIK_APM, SIK_SUMS2, SIK_SMOOTH01, SIK_GUESS, XK_BRK, XK_BRKEND, SIK_GWAVE, XK_WVF, SIK_HULL, XK_WVJ, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -5390,7 +5433,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_SMOOTH01,sil_smooth01(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(SIK_GUESS,sis_guess(P,x,y,f[0],f[1],f[2],f[3],b[4])) \
     SFL_SI_LOOP(XK_BRK,sfx_brk(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],b[8])) \
-    SFL_SI_LOOP(XK_WVF,sfx_wvf(P,x,y,f[0],f[1],b[2],f[3])) \
+    SFL_SI_LOOP(XK_WVF,sfx_wvf(P,x,y,f[0],f[1],b[2],f[3],f[4])) \
+    SFL_SI_LOOP(XK_WVJ,sfx_wvj(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6],f[7],f[8],f[9])) \
     SFL_SI_LOOP(SIK_HULL,sis_hull(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5])) \
     SFL_SI_LOOP(SIK_GWAVE,sis_gwave(P,x,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(XK_BRKEND,sfx_brkend(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6])) \
@@ -5413,6 +5457,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_nhs_smooth","k_nhs_coarsen","k_nhs_resrest","k_nhs_prolong","k_nhs_pre_z","k_nhs_dot","k_nhs_axpy",
                                                    "k_nhs_scale","k_nhs_add","k_nhs_xqn","k_nhs_yqn","k_nhs_fin","k_sis_cliff","k_sis_solid_ghost","k_sis_relax","k_sis_xrelax","k_sis_yrelax","k_nhs_relax",
                                                    "k_sis_dset","k_sis_djac","k_sis_dfin","k_sis_solid_ghost_p","k_sil_sum2a","k_nhs_rows_f","k_nhs_pre_br","k_nhs_pre_zb","k_nhs_pack","k_nhs_smooth_p","k_sfl_solid_ghost_e","k_sfl_solid_ghost_ep","k_sfl_outlevel","k_sfl_relax_eta","k_sfl_relax_mom",
-                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave","k_sfx_wvf","k_sis_hull"};
+                                                   "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave","k_sfx_wvf","k_sis_hull","k_sfx_wvj"};
 
 #endif

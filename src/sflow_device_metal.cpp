@@ -824,9 +824,21 @@ kernel void k_sis_guess(constant sfl_par &P [[buffer(0)]],
 kernel void k_sfx_wvf(constant sfl_par &P [[buffer(0)]],
                   device float *fc [[buffer(1)]], const device float *wvf [[buffer(2)]],
                   const device uchar *wet [[buffer(3)]], device float *wvs [[buffer(4)]],
+                  device float *wvj [[buffer(5)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfx_wvf(P,int(g.x),int(g.y),fc,wvf,wet,wvs);
+    sfx_wvf(P,int(g.x),int(g.y),fc,wvf,wet,wvs,wvj);
+}
+
+kernel void k_sfx_wvj(constant sfl_par &P [[buffer(0)]],
+                  device float *fc [[buffer(1)]], device float *wvj [[buffer(2)]],
+                  const device float *wvf [[buffer(3)]], const device float *U [[buffer(4)]],
+                  const device float *V [[buffer(5)]], const device uchar *wet [[buffer(6)]],
+                  const device uchar *fl [[buffer(7)]], const device float *rdx [[buffer(8)]],
+                  const device float *rdy [[buffer(9)]], const device float *met [[buffer(10)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfx_wvj(P,int(g.x),int(g.y),fc,wvj,wvf,U,V,wet,fl,rdx,rdy,met);
 }
 
 kernel void k_sis_hull(constant sfl_par &P [[buffer(0)]],

@@ -234,7 +234,7 @@ void seastate_remote_wave::run(lexer *p, ghostcell *pgc)
         wetd(i,j) = e->wet(i,j);
 
         // send the wave fields of this wave time, receive the host fields of the host's exchange time (or the stop)
-        gather(p,pgc,{&Fw,&Gw,&divM,&Hsw,&Tpw,&Urw,&wetd},sbuf,1.0);
+        gather(p,pgc,{&Fw,&Gw,&divM,&Hsw,&Tpw,&Urw,&Mx,&My,&wetd},sbuf,1.0);
         exchange(p,pgc,sbuf,rbuf,4962,4961);
 
         if(rbuf[0]<0.5)

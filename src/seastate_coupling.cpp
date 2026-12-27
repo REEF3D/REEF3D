@@ -65,6 +65,8 @@ seastate_coupling::~seastate_coupling()
 
 void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
 {
+    vstage = std::string(host)=="SFLOW";
+
     if(p->mpirank==0)
     {
     cout<<endl<<"REEF3D::SEASTATE coupled with "<<host<<(remote ? " (A 750 2, its own grid): " : " (A 750 1): ");
@@ -574,8 +576,18 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         j = jc;
 
         divM(i,j) = dM;
-        Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx + chi*My(i,j) - U(i,j)*dM;
-        Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy - chi*Mx(i,j) - V(i,j)*dM;
+
+            // SFLOW adds the part with the current itself, with that of every stage
+            if(vstage)
+            {
+            Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx;
+            Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy;
+            }
+            else
+            {
+            Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx + chi*My(i,j) - U(i,j)*dM;
+            Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy - chi*Mx(i,j) - V(i,j)*dM;
+            }
         }
     }
 
@@ -806,7 +818,7 @@ void seastate_coupling::remote_setup(lexer *p, ghostcell *pgc)
 
     // buffers: host fields eta, WL, U, V out; wave force, div(M), Hs, Tp, wet in
     const size_t Nw = rx.size()*ry.size();
-    rbuf.assign(2+7*Nw,0.0);
+    rbuf.assign(2+(nwf+1)*Nw,0.0);
 
     tlast = p->simtime;
     tnext = p->simtime;
@@ -848,15 +860,17 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
     // the receive buffer of this object (rbuf: the wave fields and the wet cells of the wave grid), the fields of w
     const int nxw = int(rx.size()), nyw = int(ry.size());
     const size_t Nw = size_t(nxw)*size_t(nyw);
-    const double *F[6] = {&rbuf[2], &rbuf[2+Nw], &rbuf[2+2*Nw], &rbuf[2+3*Nw], &rbuf[2+4*Nw], &rbuf[2+5*Nw]};
-    const double *W = &rbuf[2+6*Nw];
-    slice4 *T[6] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw};
+    const double *F[nwf];
+    for(int n=0; n<nwf; ++n)
+    F[n] = &rbuf[2+n*Nw];
+    const double *W = &rbuf[2+nwf*Nw];
+    slice4 *T[nwf] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw, &w->Mx, &w->My};
 
     IMALOOP
     JMALOOP
     {
     int a, b;
-    double wx, wy, v[6] = {0,0,0,0,0,0}, ws = 0.0;
+    double wx, wy, v[nwf] = {0.0}, ws = 0.0;
     double xc, yc;
 
         if(phys && p->geo_curv==1)
@@ -873,7 +887,7 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
         // host cells outside the wave grid: no waves
         if(!covers(rx,ry,xc,yc))
         {
-            for(int n=0; n<6; ++n)
+            for(int n=0; n<nwf; ++n)
             (*T[n])(i,j) = 0.0;
         continue;
         }
@@ -890,13 +904,13 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
             if(ww<=0.0 || W[q]<0.5)
             continue;
 
-            for(int n=0; n<6; ++n)
+            for(int n=0; n<nwf; ++n)
             v[n] += ww*F[n][q];
 
         ws += ww;
         }
 
-        for(int n=0; n<6; ++n)
+        for(int n=0; n<nwf; ++n)
         (*T[n])(i,j) = ws>0.0 ? v[n]/ws : 0.0;
     }
 }
