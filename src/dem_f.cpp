@@ -858,6 +858,16 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
         {
             aold = (B.F + B.m*g + B.madd*B.af)/(B.m + B.madd);
             alold = B.invI*B.T;
+
+            // a particle that a contact holds, slows down or carries: the acceleration it had. With that
+            // of the loads alone the virtual mass pressed a resting particle on its support with 1 + m_v/m times
+            // its weight in the water. Only where it is the smaller one: no impact
+            if(dt_old>0.0)
+            {
+                dem_vec ap = (B.v - B.cpl.vprev)/dt_old;
+                if(ap.squaredNorm()<aold.squaredNorm() && (ap-aold).squaredNorm()>1.0e-12*aold.squaredNorm())
+                aold = ap;
+            }
         }
 
         core.bodies[n].cpl.Flift.setZero();
