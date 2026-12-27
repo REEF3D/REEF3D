@@ -775,6 +775,11 @@ void nhflow_momentum_SI::phase_D(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,in
 void nhflow_momentum_SI::phase_P1(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
 void nhflow_momentum_SI::phase_P2(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
 void nhflow_momentum_SI::phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
+slice& nhflow_momentum_SI::stage_WLi(fdm_nhf *d, int s)
+{
+    return stage_WL(d,s);   // the horizontal diffusion of this scheme has its own form (hdiffusion)
+}
+
 slice& nhflow_momentum_SI::stage_WL(fdm_nhf *d, int) { return d->WL; }
 double* nhflow_momentum_SI::stage_UH(fdm_nhf *d, int, int m) { return m==0?d->UH:(m==1?d->VH:d->WH); }
 

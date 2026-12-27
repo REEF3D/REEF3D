@@ -796,6 +796,7 @@
           <File Name="nhflow_diff_void.h"/>
           <File Name="nhflow_idiff_2D.h"/>
           <File Name="nhflow_idiff.h"/>
+          <File Name="nhflow_idiff_cons.h"/>
           <File Name="nhflow_diffusion.h"/>
         </VirtualDirectory>
       </VirtualDirectory>

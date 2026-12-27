@@ -257,6 +257,7 @@ public:
     void phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) override final;
     double stage_alpha(int) const override final { return 1.0; }
     slice& stage_WL(fdm_nhf*,int) override final;
+    slice& stage_WLi(fdm_nhf*,int) override final;
 
     // checkpoints (P 48, I 45): the face discharges and the state of the step
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override

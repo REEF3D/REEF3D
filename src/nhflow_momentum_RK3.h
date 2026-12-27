@@ -53,6 +53,7 @@ public:
     double stage_alpha(int s) const override final { return s==0?1.0:(s==1?0.25:2.0/3.0); }
     void phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) override final;
     slice& stage_WL(fdm_nhf*,int) override final;
+    slice& stage_WLi(fdm_nhf*,int) override final;
     double* stage_UH(fdm_nhf*,int,int) override final;
 
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override

@@ -603,6 +603,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_ZN] = tm>0 ? p->knoz+1+4*mg : 0;
     len[NA_WLN] = tm>0 ? NS : 0;
     }
+    len[NA_WLI] = dif ? NS : 0;
     len[NA_ZBE] = 2*nz;
     len[NA_ZBU] = 4*nz*p->knoz;
     len[NA_EBG] = 3*ne;
@@ -2769,6 +2770,16 @@ void nhflow_device::stage(lexer *p, int s)
     if(!ofl.empty())
     oflux(0,Eo);
 
+    // the level of the momenta UHi, VHi, WHi (nhflow_momentum_RK2::stage_WLi) for the implicit diffusion
+    if(dif)
+    {
+    nhf_host_par K = H;
+    cells(K,-1,H.knox+1,-1,H.knoy+1,0,1);     // with the ghost columns next to the grid
+    K.nk = 1;
+    K.a[0] = offF[NA_WL]; K.a[1] = offF[NA_WLI];
+    run(NHK_efcopy,K);
+    }
+
     // the level of the stage
     {
     nhf_host_par K = H;
@@ -2955,7 +2966,7 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     a[0]=offF[NA_VISC]; a[1]=offF[NA_EV]; a[2]=offF[UHi]; a[3]=offF[VHi]; a[4]=offF[WHi]; a[5]=offF[Fs[c]];
     a[6]=offF[NA_SGX]; a[7]=offF[NA_SGY]; a[8]=offF[NA_SGZ]; a[9]=offF[NA_SGXX];
     a[10]=offF[NA_DXP]; a[11]=offF[NA_DXN]; a[12]=offF[NA_DYP]; a[13]=offF[NA_DYN]; a[14]=offF[NA_DZP]; a[15]=offF[NA_DZN];
-    a[16]=offF[NA_WL]; a[17]=offF[NA_U]; a[18]=offF[NA_V]; a[19]=offF[NA_KS];
+    a[16]=offF[NA_WLI]; a[17]=offF[NA_U]; a[18]=offF[NA_V]; a[19]=offF[NA_KS];
     a[20]=offB[NB_F4]; a[21]=offB[NB_DF]; a[22]=offB[NB_WET]; a[23]=c;
     a[24] = -1;
     a[40] = int(offF[offF[NA_EVH+1]>offF[NA_EVH] ? NA_EVH : NA_EV]);

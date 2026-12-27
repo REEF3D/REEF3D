@@ -138,6 +138,13 @@ void nhflow_momentum_RK2::start(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pf
     sigma_update(p,d,pgc,d->WL);
 }
 
+slice& nhflow_momentum_RK2::stage_WLi(fdm_nhf *d, int s)
+{
+    if(s==0)
+    return d->WL;
+    return WLRK1;
+}
+
 slice& nhflow_momentum_RK2::stage_WL(fdm_nhf *d, int s)
 {
     if(s==0)
@@ -245,6 +252,7 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     double *VHo = stage_UH(d,s,1);
     double *WHo = stage_UH(d,s,2);
     slice &WL = stage_WL(d,s);
+    slice &WLi = stage_WLi(d,s);
     const double alpha = s==0?1.0:0.5;
     
 	// U
@@ -267,7 +275,7 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     roughness_u(p,d,d->U,d->F,WL);
     irhs(p,d,pgc);
     pconvec->start(p,d,1,WL,UHo);
-    pnhfdiff->diff_u(p,d,pgc,pflow,psolv,UHDIFF,UHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_u(p,d,pgc,pflow,psolv,UHDIFF,UHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
 
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -313,7 +321,7 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     roughness_v(p,d,d->V,d->G,WL);
     jrhs(p,d,pgc);
     pconvec->start(p,d,2,WL,VHo);
-    pnhfdiff->diff_v(p,d,pgc,pflow,psolv,VHDIFF,VHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_v(p,d,pgc,pflow,psolv,VHDIFF,VHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
 
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -352,7 +360,7 @@ void nhflow_momentum_RK2::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     roughness_w(p,d,d->W,d->H,WL);   // side-wall friction on w (A519 2)
     krhs(p,d,pgc);
     pconvec->start(p,d,3,WL,WHo);
-    pnhfdiff->diff_w(p,d,pgc,pflow,psolv,WHDIFF,WHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_w(p,d,pgc,pflow,psolv,WHDIFF,WHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
     
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -384,13 +392,14 @@ void nhflow_momentum_RK2::phase_D(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     double *VHi = s==0?d->VH:VHRK1;
     double *WHi = s==0?d->WH:WHRK1;
     slice &WL = stage_WL(d,s);
+    slice &WLi = stage_WLi(d,s);
 
     if(m==0)
-    S.pdiff->diff_u(p,d,pgc,S.pflow,S.psolv,UHDIFF,UHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_u(p,d,pgc,S.pflow,S.psolv,UHDIFF,UHi,UHi,VHi,WHi,WLi,1.0);
     if(m==1)
-    S.pdiff->diff_v(p,d,pgc,S.pflow,S.psolv,VHDIFF,VHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_v(p,d,pgc,S.pflow,S.psolv,VHDIFF,VHi,UHi,VHi,WHi,WLi,1.0);
     if(m==2)
-    S.pdiff->diff_w(p,d,pgc,S.pflow,S.psolv,WHDIFF,WHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_w(p,d,pgc,S.pflow,S.psolv,WHDIFF,WHi,UHi,VHi,WHi,WLi,1.0);
 }
 
 // stage s: velocities, forcing (before the pressure projection)
