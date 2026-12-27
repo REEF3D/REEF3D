@@ -271,3 +271,28 @@ wave_lib_parameters::wave_lib_parameters(lexer *p, ghostcell *pgc) : pshift(p->B
 wave_lib_parameters::~wave_lib_parameters()
 {
 }
+
+// B 92 6, 7: a warning where the first-order cnoidal theory does not fit the wave: its elliptic modulus runs into the cap,
+// or its speed wC is not that of the wave, wL/wT, with wL from the linear dispersion relation. H 0.128 m, T 5 s in 0.4 m of
+// water: modulus at the cap, L 9.80 m in place of 10.66 m, and a wave that grew by 15 % over a flat bed. The run goes on as before
+void wave_lib_parameters::cnoidal_check(lexer *p, double modulus, bool converged)
+{
+    if(p->mpirank!=0)
+    return;
+
+    const double c = wL/wT;
+    const double dc = 100.0*(c/wC - 1.0);
+
+    if(converged && fabs(dc)<3.0)
+    return;
+
+    cout<<endl<<"!!! WARNING: B 92 "<<p->B92<<", the first-order cnoidal theory does not fit this wave"<<endl;
+
+    if(!converged)
+    cout<<"    the elliptic modulus does not converge, it stops at "<<modulus<<endl;
+
+    if(!(fabs(dc)<3.0))
+    cout<<"    the wave travels with L/T = "<<c<<" m/s, its theory gives "<<wC<<" m/s ("<<dc<<" %)"<<endl;
+
+    cout<<"    use B 92 70 (steady wave) or B 92 8 (cnoidal, 5th order)"<<endl<<endl;
+}
