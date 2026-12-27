@@ -354,6 +354,26 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             dv = (vval - un*ny)/dn;
             dw = (wval - un*nz)/dn;
             
+            // no-slip walls in the diffusion (D 22 other than 1, no wall law): the slope at the wall of the parabola
+            // through 0 at the surface and the velocities one and two cells off it.  The slope to the first of them
+            // alone is that half a cell off the surface (a tenth less with 20 cells over a cylinder)
+            if(p->D22!=1 && p->B10==0)
+            {
+                const double x2 = xc + 2.0*nx*p->DXP[IP], y2 = yc + 2.0*ny*p->DYP[JP], z2 = zc + 2.0*nz*p->DZP[KP];
+                
+                if(p->ccipol4a(a->solid,x2,y2,z2)>0.0 && p->ccipol4a(a->topo,x2,y2,z2)>0.0)
+                {
+                const double u2 = p->ccipol1_a(a->u,x2,y2,z2);
+                const double v2 = p->ccipol2_a(a->v,x2,y2,z2);
+                const double w2 = p->ccipol3_a(a->w,x2,y2,z2);
+                const double u2n = u2*nx + v2*ny + w2*nz;
+                
+                du = 2.0*du - 0.5*(u2 - u2n*nx)/dn;
+                dv = 2.0*dv - 0.5*(v2 - u2n*ny)/dn;
+                dw = 2.0*dw - 0.5*(w2 - u2n*nz)/dn;
+                }
+            }
+            
             // no fluid around the sample point (the pieces that cut an edge or a corner of a body lie up to half
             // a cell under its surface): further out along the normal, a quarter of a cell at a time.  With
             // D 32 2 the closed cells hold no pressure (0 Pa), and these pieces took none
