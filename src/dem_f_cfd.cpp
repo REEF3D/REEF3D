@@ -420,7 +420,9 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
         un[2].assign(a->w.V,a->w.V+size);
     }
 
-    // resolved: direct forcing of the rigid body velocity inside the particle
+    // resolved: direct forcing of the rigid body velocity, here the interior of the particle; single phase: the band of the
+    // indicator with the interior (dem_f_markers.cpp)
+    const bool band = &rho!=&a->ro;
     int i0,i1,j0,j1,k0,k1;
     double eps = hs_factor*dxs;
     int st = std::min(std::max(iter,0),2);
@@ -442,7 +444,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
             Hval = 0.0;
             if(r.squaredNorm()>rlim*rlim)
             return;
-            Hval = heaviside(bodydist(B,r),eps);
+            Hval = band ? heaviside(bodydist(B,r),eps) : forced(B,r);
             if(Hval<=0.0)
             return;
             dem_vec ub = B.v + B.w.cross(r);
@@ -506,6 +508,10 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
             }
         }
     }
+
+    // the surface of the particles (halo exchange: on all ranks)
+    if((coupling==2 || coupling==3) && !band)
+    markers_cfd(p,a,pgc,alpha*p->dt,st,rho,u,v,w);
 
     // global condition: combine_stages communicates
     if(finalize && (coupling==2 || coupling==3))

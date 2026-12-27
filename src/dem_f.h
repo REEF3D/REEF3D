@@ -31,8 +31,8 @@ Coupling modes (ctrl E 11):
               (E 32 shear lift Saffman-Mei or bed grains, E 33 Magnus); the reaction is
               spread to the fluid momentum with a compact kernel
  2 resolved   particles larger than the grid: direct forcing of the fluid velocity
-              inside the particle level set, hydrodynamic force from the volume
-              integral of the forcing (Uhlmann 2005)
+              at markers on the particle surface (dem_f_markers.cpp), hydrodynamic
+              force from the volume integral of the forcing (Uhlmann 2005)
  3 hybrid     per particle, resolved if d_eq/dx >= E 12, else unresolved
 
 Domain decomposition (dem_f_mpi.cpp): small particles are owned by the rank
@@ -52,6 +52,7 @@ that owns the evaluation point and returned to the particle's owner.
 #include<unordered_map>
 #include<map>
 #include<functional>
+#include<array>
 
 class lexer;
 class fdm;
@@ -262,6 +263,18 @@ private:
     double bodydist(const dem_body&, const dem_vec&) const;
     void internal_nhflow(lexer*, fdm_nhf*, ghostcell*);
     double dt_old;
+
+    // resolved: forcing at markers on the surface (dem_f_markers.cpp)
+    struct marker {dem_vec x; double w;};               // place in the frame of the shape, weight
+    struct marker_cell {int i,j,k,q; double w,dV,m; bool mine;};     // kernel, volume, mass (NHFLOW: volume)
+    struct marker_support {int body; dem_vec r; double sum, w; vector<marker_cell> cells;};
+    std::map<std::array<long,4>,vector<marker>> markerset;
+    const vector<marker>& markers(int, const dem_vec&);
+    void marker_cells(lexer*, int, slice*, vector<marker_support>&);
+    double marker_slip(const marker_support&, int, const std::function<double(const marker_cell&)>&) const;
+    void markers_cfd(lexer*, fdm*, ghostcell*, double, int, field&, field&, field&, field&);
+    void markers_nhflow(lexer*, fdm_nhf*, ghostcell*, double, int, double*, double*, double*, slice&);
+    double forced(const dem_body&, const dem_vec&) const;
 
 
     // CFD source fields and solid fraction

@@ -674,7 +674,7 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
         WH[IJK]   += a*SZ[IJK]*WL(i,j);
     }
 
-    // resolved: direct forcing
+    // resolved: direct forcing, here the interior of the particle
     int i0,i1,j0,j1,k0,k1;
     double eps = hs_factor*dxs;
     int st = std::min(std::max(iter,0),2);
@@ -705,10 +705,11 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
             continue;
 
             dem_vec ub = B.v + B.w.cross(r);
+            const double Hf = forced(B,r);
             dem_vec f;
-            f(0) = H*(ub(0) - d->U[IJK])/(alpha*p->dt);
-            f(1) = p->j_dir==1 ? H*(ub(1) - d->V[IJK])/(alpha*p->dt) : 0.0;
-            f(2) = H*(ub(2) - d->W[IJK])/(alpha*p->dt);
+            f(0) = Hf*(ub(0) - d->U[IJK])/(alpha*p->dt);
+            f(1) = p->j_dir==1 ? Hf*(ub(1) - d->V[IJK])/(alpha*p->dt) : 0.0;
+            f(2) = Hf*(ub(2) - d->W[IJK])/(alpha*p->dt);
 
             d->U[IJK] += alpha*p->dt*f(0);
             d->V[IJK] += alpha*p->dt*f(1);
@@ -732,6 +733,10 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
             }
         }
     }
+
+    // the surface of the particles (halo exchange: on all ranks)
+    if(coupling==2 || coupling==3)
+    markers_nhflow(p,d,pgc,alpha*p->dt,st,UH,VH,WH,WL);
 
     // global condition: combine_stages communicates
     if(finalize && reforce && (coupling==2 || coupling==3))
