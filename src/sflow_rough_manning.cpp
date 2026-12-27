@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sflow_rough_manning.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_vegetation.h"
 
 #define WLIJ (WL(i,j)>p->A244?WL(i,j):1.0e20)
 
@@ -54,6 +55,10 @@ void sflow_rough_manning::factor(lexer *p, fdm2D *b, slice &fr, slice &U, slice 
         {
         manning = pow(b->ks(i,j),1.0/6.0)/20.0;
         cf = pow(manning,2.0)*fabs(p->W22)/pow(WLIJ,1.0/3.0);
+
+        // vegetation (A 239 1): bed and plants as one resistance
+        if(b->veg!=nullptr)
+        cf = b->veg->cell(i,j,cf,WLIJ);
 
         fr(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(U(i,j)*U(i,j) + V(i,j)*V(i,j))/WLIJ + p->dt*b->cl(i,j)/WLIJ);
         }

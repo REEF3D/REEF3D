@@ -582,6 +582,9 @@
             <File Name="sflow_subgrid.h"/>
             <File Name="sflow_structure_laws.h"/>
             <File Name="sflow_structures.h"/>
+            <File Name="sflow_vegetation.h"/>
+            <File Name="vegetation_law.h"/>
+            <File Name="vegetation_map.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.h"/>
@@ -2396,6 +2399,8 @@
             <File Name="sflow_timestep_SI.cpp"/>
             <File Name="sflow_subgrid.cpp"/>
             <File Name="sflow_structures.cpp"/>
+            <File Name="sflow_vegetation.cpp"/>
+            <File Name="vegetation_map.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Flux">
             <File Name="sflow_flux_face_CDS.cpp"/>

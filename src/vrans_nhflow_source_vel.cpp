@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"vegetation_law.h"
 #include"slice.h"
 
 #define VRANS_NHFLOW_DRAG_EXPLICIT (p->B204==0)
@@ -56,6 +57,10 @@ void vrans_nhflow_f::porous_coeff(lexer *p, fdm_nhf *d)
     porval  = 1.0 - H*(1.0 - porval);
     Aporval = Apor(porval,partval,alphaval,d->VISC[IJK]);
     Bporval = Bpor(porval,partval,betaval);
+
+    // vegetation (A 239 1)
+    vegval = vegK.empty() || vegK[IJ]<=0.0 ? 0.0
+           : vegK[IJ]*vegetation_law::layer_share(p->ZN[KP]*d->WL(i,j),p->ZN[KP1]*d->WL(i,j),vegh[IJ]);
 }
 
 void vrans_nhflow_f::u_source(lexer *p, fdm_nhf *d, slice &WL)
@@ -66,10 +71,11 @@ void vrans_nhflow_f::u_source(lexer *p, fdm_nhf *d, slice &WL)
 	{
         porous_coeff(p,d);
         
-        if(H<1.0e-12)
+        if(H<1.0e-12 && vegval<=0.0)
         continue;
 
-        porousterm = Aporval*d->U[IJK] + Bporval*d->U[IJK]*fabs(d->U[IJK]); 
+        porousterm = Aporval*d->U[IJK] + Bporval*d->U[IJK]*fabs(d->U[IJK])
+                   + vegval*d->U[IJK]*sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]*p->y_dir);
     	
         d->Fext[IJK] -= WL(i,j)*porousterm;
     
@@ -85,10 +91,11 @@ void vrans_nhflow_f::v_source(lexer *p, fdm_nhf *d, slice &WL)
 	{
         porous_coeff(p,d);
         
-        if(H<1.0e-12)
+        if(H<1.0e-12 && vegval<=0.0)
         continue;
 
-        porousterm = Aporval*d->V[IJK] + Bporval*d->V[IJK]*fabs(d->V[IJK]); 
+        porousterm = Aporval*d->V[IJK] + Bporval*d->V[IJK]*fabs(d->V[IJK])
+                   + vegval*d->V[IJK]*sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]*p->y_dir);
     	
         d->Gext[IJK] -= WL(i,j)*porousterm;
     
@@ -104,7 +111,7 @@ void vrans_nhflow_f::w_source(lexer *p, fdm_nhf *d, slice &WL)
 	{
         porous_coeff(p,d);
         
-        if(H<1.0e-12)
+        if(H<1.0e-12 && vegval<=0.0)
         continue;
 
         porousterm = Aporval*d->W[IJK] + Bporval*d->W[IJK]*fabs(d->W[IJK]); 
@@ -134,10 +141,13 @@ void vrans_nhflow_f::implicit_drag(lexer *p, fdm_nhf *d, double *UH, double fac,
 	{
         porous_coeff(p,d);
         
-        if(H<1.0e-12)
+        if(H<1.0e-12 && vegval<=0.0)
         continue;
         
-        UH[IJK] /= 1.0 + fac*p->dt*CPORNH*(Aporval + Bporval*fabs(VEL[IJK]));
+        // the plants: the speed of both horizontal components, no drag along the stems
+        const double veg = (vegval>0.0 && comp<2) ? vegval*sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]*p->y_dir) : 0.0;
+
+        UH[IJK] /= 1.0 + fac*p->dt*CPORNH*(Aporval + Bporval*fabs(VEL[IJK]) + veg);
 	}
 }
 
@@ -154,11 +164,11 @@ void vrans_nhflow_f::si_coeff(lexer *p, fdm_nhf *d, int ii, int jj, int kk, doub
     
     porous_coeff(p,d);
     
-    if(H<1.0e-12)
+    if(H<1.0e-12 && vegval<=0.0)
     return;
     
     A = Aporval;
-    B = Bporval;
+    B = Bporval + vegval;
 }
 
 double vrans_nhflow_f::Apor(double por, double part, double alpha, double visc)

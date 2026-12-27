@@ -211,7 +211,7 @@ private:
     // subgrid bathymetry (A 237 1, sflow_subgrid.h), hydraulic structures (A 238 1, sflow_structures.h)
     void face_depth_sub(lexer*, fdm2D*, ghostcell*);
     void friction_sub(lexer*, fdm2D*);
-    double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl);
+    double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl, double cv=0.0);
     void sub_velocity(lexer*, fdm2D*, ghostcell*);
     double sub_edge(lexer*, const bc_face&);
     void sub_inflow(lexer*, fdm2D*, ghostcell*);

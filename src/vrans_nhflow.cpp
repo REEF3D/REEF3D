@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"vrans_nhflow_f.h"
+#include"vegetation_map.h"
 #include"nhflow_por_ghost.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -59,6 +60,7 @@ vrans_nhflow_f::vrans_nhflow_f(lexer *p, fdm_nhf *d, ghostcell *pgc) : nhflow_ge
     }
     
     print_force_ini(p,d,pgc);
+    vegetation_ini(p,d,pgc);
     
     // UN is set at the first force_calc, dU/dt starts with the second call
     cmfac=0.0;
@@ -71,6 +73,37 @@ vrans_nhflow_f::~vrans_nhflow_f()
     delete [] LD50;
     delete [] LALPHA;
     delete [] LBETA;
+}
+
+void vrans_nhflow_f::vegetation_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // vegetation (A 239 1): plants with the drag K |u| u in the layers they fill, next to the porous structures (B 200,
+    // switched on by A 239 in lexer_read) and with the same implicit treatment
+    if(p->A239!=1)
+    return;
+
+    const vegetation_map map(p,pgc);
+    vegK.assign(size_t(p->imax)*p->jmax,0.0);
+    vegh.assign(size_t(p->imax)*p->jmax,0.0);
+    double kmax = 0.0;
+
+    SLICELOOP4
+    {
+        double K,h;
+        bool plain;
+
+        if(map.cell(p,i,j,K,h,plain))
+        {
+        vegK[IJ] = K;
+        vegh[IJ] = h;
+        kmax = MAX(kmax,K);
+        }
+    }
+
+    kmax = pgc->globalmax(kmax);
+
+    if(p->mpirank==0)
+    cout<<"NHFLOW vegetation (A 239 1): largest 1/2 C_D m D "<<kmax<<" 1/m"<<endl;
 }
 
 void vrans_nhflow_f::update(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, int val)

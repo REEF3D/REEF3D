@@ -63,6 +63,7 @@ public:
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
     int A237;               // SFLOW semi-implicit: subgrid bathymetry (sflow_subgrid.h)
     int A238;               // SFLOW semi-implicit: hydraulic structures (sflow_structures.h)
+    int A239;               // SFLOW, NHFLOW: vegetation (vegetation_map.h)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;

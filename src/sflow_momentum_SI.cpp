@@ -35,6 +35,7 @@ Author: Hans Bihs
 #include"hydro_sflow.h"
 #include"sflow_subgrid.h"
 #include"sflow_structures.h"
+#include"sflow_vegetation.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"reefckpt.h"
@@ -1172,13 +1173,13 @@ void sflow_momentum_SI::face_depth_sub(lexer *p, fdm2D *b, ghostcell *pgc)
     exchange2(p,pgc,Hy);
 }
 
-double sflow_momentum_SI::sub_alpha(lexer *p, double n, double A, double C, double u, double grad, double v, double cl)
+double sflow_momentum_SI::sub_alpha(lexer *p, double n, double A, double C, double u, double grad, double v, double cl, double cv)
 {
     // subgrid bathymetry (A 237 1): 1/(1 + dt gamma), gamma = g n^2 |u| (A/C)^2 (friction_sub). The speed in gamma is the
     // one the friction leaves at the end of the step, u (1 + dt k |u|) = u^n - dt g d_n eta^n: with the speed of t^n a
     // thin face at a step of the level started without friction and reached the free fall speed
     const double r = C>0.0 ? A/C : 0.0;
-    const double k = p->dt*g*n*n*r*r;
+    const double k = p->dt*g*n*n*r*r + p->dt*cv;     // cv [1/m]: the plants (A 239 1)
     const double w = fabs(u - p->dt*g*grad);
     double s = k>1.0e-12 ? 2.0*w/(1.0 + sqrt(1.0 + 4.0*k*w)) : w;
 
@@ -1194,8 +1195,18 @@ void sflow_momentum_SI::friction_sub(lexer *p, fdm2D *b)
     // C = sum of w h^{5/3} (a plane bed: g n^2 |u|/h^{4/3}, as friction)
     sflow_subgrid &sg = *b->sg;
 
-    auto alpha = [&](double n, double A, double C, double u, double grad, double v, double cl)
-    { return sub_alpha(p,n,A,C,u,grad,v,cl); };
+    // vegetation (A 239 1): what the plants add to the resistance, with the mean depth of the wet part of the face
+    auto plants = [&](int dir, int a, int c, double n, double A, double e)
+    {
+        if(b->veg==nullptr)
+        return 0.0;
+
+        const double h = A/MAX(sg.fshare(dir,a,c,e),1.0e-3), cb = g*n*n/pow(h,1.0/3.0);
+        return (b->veg->face(a,c,dir==1 ? a+1 : a,dir==1 ? c : c+1,cb,h) - cb)/h;
+    };
+
+    auto alpha = [&](int dir, double n, double A, double u, double grad, double v, double cl, double e)
+    { return sub_alpha(p,n,A,sg.fconvey(dir,i,j,e),u,grad,v,cl,plants(dir,i,j,n,A,e)); };
 
     auto lev = [&](int dir, int a, int c)
     {
@@ -1205,13 +1216,13 @@ void sflow_momentum_SI::friction_sub(lexer *p, fdm2D *b)
 
     SLICELOOP1
     if(Hx(i,j)>0.0)
-    alx(i,j) = alpha(pow(0.5*(b->ks(i,j) + b->ks(i+1,j)),1.0/6.0)/20.0,Hx(i,j),sg.fconvey(1,i,j,lev(1,i,j)),
-                     fxU(i,j),(b->eta(i+1,j) - b->eta(i,j))/p->DXP[IP],0.5*(b->V(i,j) + b->V(i+1,j)),0.5*(b->cl(i,j) + b->cl(i+1,j)));
+    alx(i,j) = alpha(1,pow(0.5*(b->ks(i,j) + b->ks(i+1,j)),1.0/6.0)/20.0,Hx(i,j),
+                     fxU(i,j),(b->eta(i+1,j) - b->eta(i,j))/p->DXP[IP],0.5*(b->V(i,j) + b->V(i+1,j)),0.5*(b->cl(i,j) + b->cl(i+1,j)),lev(1,i,j));
 
     SLICELOOP2
     if(Hy(i,j)>0.0)
-    aly(i,j) = alpha(pow(0.5*(b->ks(i,j) + b->ks(i,j+1)),1.0/6.0)/20.0,Hy(i,j),sg.fconvey(2,i,j,lev(2,i,j)),
-                     fyU(i,j),(b->eta(i,j+1) - b->eta(i,j))/p->DYP[JP],0.5*(b->U(i,j) + b->U(i,j+1)),0.5*(b->cl(i,j) + b->cl(i,j+1)));
+    aly(i,j) = alpha(2,pow(0.5*(b->ks(i,j) + b->ks(i,j+1)),1.0/6.0)/20.0,Hy(i,j),
+                     fyU(i,j),(b->eta(i,j+1) - b->eta(i,j))/p->DYP[JP],0.5*(b->U(i,j) + b->U(i,j+1)),0.5*(b->cl(i,j) + b->cl(i,j+1)),lev(2,i,j));
 }
 
 // The source cell of a face (upwind of its discharge, without flow the cell with the higher surface) holds only the
@@ -1380,6 +1391,10 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     v = -0.5*(b->U(i,j) + b->U(i+1,j))*ny + 0.5*(b->V(i,j) + b->V(i+1,j))*nx;
     }
 
+    // vegetation (A 239 1): bed and plants as one resistance
+    if(b->veg!=nullptr)
+    cf = b->veg->face(i,j,i+1,j,cf,h);
+
     alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
     }
 
@@ -1400,6 +1415,9 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = -0.5*(b->U(i,j) + b->U(i,j+1))*ny + 0.5*(b->V(i,j) + b->V(i,j+1))*nx;
     }
 
+    if(b->veg!=nullptr)
+    cf = b->veg->face(i,j,i,j+1,cf,h);
+
     aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
     }
 
@@ -1412,6 +1430,9 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     cf = manning*manning*g/pow(h,1.0/3.0);
     u = b->U(i,j);
     v = b->V(i,j)*p->y_dir;
+
+    if(b->veg!=nullptr)
+    cf = b->veg->cell(i,j,cf,h);
 
     alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*b->cl(i,j)/h);
     }

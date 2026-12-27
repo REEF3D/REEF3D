@@ -89,6 +89,7 @@ public:
     // face between (i,j) and (i+1,j) (dir 1) or (i,j+1) (dir 2), i, j from -1
     double area(int dir, int ii, int jj, double eta) const {return tab(dir).volume(fid(dir,ii,jj),eta+wd);}
     double fconvey(int dir, int ii, int jj, double eta) const {return tab(dir).convey(fid(dir,ii,jj),eta+wd);}
+    double fshare(int dir, int ii, int jj, double eta) const {return tab(dir).share(fid(dir,ii,jj),eta+wd);}
     double face_bot(int dir, int ii, int jj) const {return tab(dir).low(fid(dir,ii,jj))-wd;}
     double face_low(const lexer*, int dir, int ii, int jj) const {return tab(dir).low(fid(dir,ii,jj));}
 
