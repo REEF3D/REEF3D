@@ -1191,6 +1191,15 @@ void nhflow_amr::tag(int l, vector<unsigned char> &M)
 
     const int lf = l+1;
 
+    // shoreline (G 22): the wet flags of level 0 around the rank box with their corners (corner_halo0; -1: no fluid cell)
+    vector<double> h0;
+    if(l==0 && nshore>0)
+    corner_halo0(3,1,7450,h0,[&](int ii, int jj, double *v)
+    {
+        const int n = lij(p0,ii,jj);
+        v[0] = (p0->flagslice4[n]>0) ? double(p0->wet[n]) : -1.0;
+    });
+
     auto test = [&](lexer *q, fdm_nhf *d, int ii, int jj)
     {
         const double wmin = q->A545*q->A544;
@@ -1211,6 +1220,13 @@ void nhflow_amr::tag(int l, vector<unsigned char> &M)
             for(int a=-nshore; a<=nshore; ++a)
             for(int b=-nshore; b<=nshore; ++b)
             {
+                if(q==p0)
+                {
+                    const double h = h0[(size_t)(ii+a+3)*(NY0+6)+jj+b+3];
+                    if(h>=0.0 && h!=double(w0))
+                    return true;
+                    continue;
+                }
                 const int n = lij(q,ii+a,jj+b);
                 if(q->flagslice4[n]>0 && q->wet[n]!=w0)
                 return true;

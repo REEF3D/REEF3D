@@ -634,6 +634,85 @@ protected:
     int my_rank() const;
     int n_ranks() const;
 
+    // nv values of the level-0 cells of the rank box and of w cells around it, corners included, as the ranks that
+    // hold the cells have them (the slices of level 0 get one corner cell only: gcslparacox): H[((ii+w)*(NY0+2w)+jj+w)*nv],
+    // pack(int ii, int jj, double*) gives the values of a cell of this rank.  The cells outside the domain are those of
+    // the rank whose box they adjoin, so that the refinement flags do not depend on the ranks.  w: at most the ghost
+    // cells of level 0
+    template<class PK>
+    void corner_halo0(int w, int nv, int tag, vector<double> &H, PK &&pack)
+    {
+        const int me = my_rank();
+        const int np = n_ranks();
+        const int ny = NY0+2*w;
+        H.resize((size_t)(NX0+2*w)*ny*nv);
+        for(int ii=-w; ii<NX0+w; ++ii)
+        for(int jj=-w; jj<NY0+w; ++jj)
+        pack(ii,jj,&H[((size_t)(ii+w)*ny+jj+w)*nv]);
+        if(np<2)
+        return;
+
+        // the box of rank r with the cells outside the domain next to it (ext) or with the w cells around it
+        auto box = [&](int r, bool ext, int *b)
+        {
+            b[0] = (!ext || rbx0[r]==0) ? rbx0[r]-w : rbx0[r];
+            b[1] = (!ext || rbx1[r]==GNX-1) ? rbx1[r]+w : rbx1[r];
+            b[2] = (!ext || rby0[r]==0) ? rby0[r]-w : rby0[r];
+            b[3] = (!ext || rby1[r]==GNY-1) ? rby1[r]+w : rby1[r];
+        };
+        auto cut = [&](const int *a, const int *b, int *c)
+        {
+            c[0] = std::max(a[0],b[0]); c[1] = std::min(a[1],b[1]);
+            c[2] = std::max(a[2],b[2]); c[3] = std::min(a[3],b[3]);
+            return c[0]<=c[1] && c[2]<=c[3];
+        };
+
+        reefamr_xplan X;
+        vector<std::array<int,4>> rb;
+        int mg[4], mx[4], b[4], c[4];
+        box(me,false,mg);
+        box(me,true,mx);
+        for(int r=0; r<np; ++r)
+        if(r!=me)
+        {
+            box(r,false,b);
+            if(cut(mx,b,c))
+            {
+                vector<double> sb;
+                sb.reserve((size_t)(c[1]-c[0]+1)*(c[3]-c[2]+1)*nv);
+                for(int I=c[0]; I<=c[1]; ++I)
+                for(int J=c[2]; J<=c[3]; ++J)
+                {
+                    const double *h = &H[((size_t)(I-O0i+w)*ny+J-O0j+w)*nv];
+                    sb.insert(sb.end(),h,h+nv);
+                }
+                X.speer.push_back(r);
+                X.sitem.push_back(vector<int>());
+                X.sbuf.push_back(sb);
+            }
+            box(r,true,b);
+            if(cut(mg,b,c))
+            {
+                X.rpeer.push_back(r);
+                X.rcount.push_back((c[1]-c[0]+1)*(c[3]-c[2]+1));
+                rb.push_back({c[0],c[1],c[2],c[3]});
+            }
+        }
+
+        xrun(X,nv,tag);
+
+        for(size_t k=0; k<X.rpeer.size(); ++k)
+        {
+            const double *v = X.rbuf[k].data();
+            for(int I=rb[k][0]; I<=rb[k][1]; ++I)
+            for(int J=rb[k][2]; J<=rb[k][3]; ++J)
+            {
+                std::copy(v,v+nv,&H[((size_t)(I-O0i+w)*ny+J-O0j+w)*nv]);
+                v += nv;
+            }
+        }
+    }
+
     // the cells of the fresh level-l patches that an old patch of the same level held (regrid_state,
     // old patches still alive): pack(reefamr_patch *old, int io, int jo, double*) gives nv values of
     // the old patch on its rank, unpack(reefamr_patch*, int id, int ii, int jj, const double*) puts

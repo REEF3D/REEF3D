@@ -1130,9 +1130,39 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
     // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
     // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
     const double ushore = 0.05*sqrt(9.81*hfilm);
+    // level 0: from the cells around the rank box with their corners (corner_halo0; h0: wet fluid cell, WL, U, V)
+    vector<double> h0;
+    const int ny0 = NY0+6;
+    if(l==0 && shore>0)
+    corner_halo0(3,4,7450,h0,[&](int ii, int jj, double *v)
+    {
+        const int c = lij(p0,ii,jj);
+        v[0] = (p0->flagslice4[c]>=0 && p0->wet[c]==1) ? 1.0 : 0.0;
+        v[1] = b0->WL(ii,jj);
+        v[2] = b0->U(ii,jj);
+        v[3] = b0->V(ii,jj);
+    });
     auto deep_near = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj)
     {
         bool deep = false, moving = (shore!=1);
+
+        if(q==p0)
+        {
+            auto h = [&](int a, int d) { return &h0[((size_t)(a+3)*ny0+d+3)*4]; };
+            for(int a=ii-2; a<=ii+2; ++a)
+            for(int d=jj-2*sy; d<=jj+2*sy; ++d)
+            if(h(a,d)[0]>0.5 && h(a,d)[1]>hfilm)
+            {
+                deep = true;
+                if(!moving && (fabs(h(a,d)[2])>ushore || fabs(h(a-1,d)[2])>ushore
+                            || (sy==1 && (fabs(h(a,d)[3])>ushore || fabs(h(a,d-1)[3])>ushore))))
+                moving = true;
+                if(moving)
+                return true;
+            }
+            return false;
+        }
+
         for(int a=ii-2; a<=ii+2; ++a)
         for(int d=jj-2*sy; d<=jj+2*sy; ++d)
         if(q->flagslice4[lij(q,a,d)]>=0 && q->wet[lij(q,a,d)]==1 && WL(a,d)>hfilm)
