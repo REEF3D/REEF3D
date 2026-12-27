@@ -147,6 +147,7 @@ class idiff2_FS_device;
 class momentum_rk final : public momentum, public momentum_forcing, public bcmom
 {
 public:
+    double pic_dt_velocity(lexer*, double);
 	momentum_rk(lexer*, fdm*, ghostcell*, convection*, convection*, diffusion*, pressure*, poisson*,
                 turbulence*, solver*, solver*, ioflow*, heat*&, concentration*&, reini*, fsi*);
 	virtual ~momentum_rk();

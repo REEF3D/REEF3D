@@ -83,6 +83,7 @@ private:
 
     // motion (pic_f_move.cpp)
     void move(lexer*, fdm*, ghostcell*);
+    void move_all(lexer*, fdm*);
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);
     bool domain(lexer*, double&, double&, double&);

@@ -107,8 +107,8 @@ const char* pic_f_amr::why(lexer *p)
 {
     if(p->F81!=1)
     return "the single phase F 81 1 (F 81 2 and F 81 10 not yet)";
-    if(p->N40!=3 || p->F76!=1)
-    return "the particles in the stages of SSP-RK3 (N 40 3, F 76 1)";
+    if(!(p->N40==3 && p->F76==1) && p->N40!=5)
+    return "the particles in the stages of SSP-RK3 (N 40 3, F 76 1) or the one-step scheme (N 40 5)";
     if(p->F77!=1)
     return "the APIC transfer (F 77 1): its gradients split the particles at a patch edge";
     if(p->F75!=0)
@@ -376,13 +376,18 @@ void pic_f_amr::stage(int s)
     return;
     }
 
+    count_lost();
+    rehome(false);
+}
+
+// the particles that left the domain, of all grids and ranks
+void pic_f_amr::count_lost()
+{
     double lost = 0.0;
     each([&](pic_f &f, lexer*, fdm*, int) { lost += double(f.lost); });
 
     g0->lost = (long long)pgc0->globalsum(lost);
     g0->lost_total += g0->lost;
-
-    rehome(false);
 }
 
 void pic_f_amr::air(int s)
@@ -411,13 +416,35 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
 
     column_momentum();
 
-    // the velocities at the positions of the start of the step
-    each([](pic_f &f, lexer *q, fdm *fa, int)
+    // the velocities at the positions of the start of the step (N 40 5: the particles are still there)
+    const bool onestep = p->N40==5;
+
+    each([&](pic_f &f, lexer *q, fdm *fa, int)
     {
+        if(!onestep)
         f.swap_xn();
         f.g2p(q,fa);
+        if(!onestep)
         f.swap_xn();
     });
+
+    // N 40 5: the particles move with the projected velocity (pic_f::start); xn: where they took it (ghosts)
+    if(onestep)
+    {
+        each([](pic_f &f, lexer *q, fdm *fa, int)
+        {
+            for(auto &t : f.P)
+            {
+            t.xn[0] = t.x;
+            t.xn[1] = t.y;
+            t.xn[2] = t.z;
+            }
+
+            f.move_all(q,fa);
+        });
+        count_lost();
+        rehome(false);
+    }
 
     if(p->F78>0)
     {
@@ -443,6 +470,13 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     volume();
+
+    // N 40 5: the surface of the corrected particles (pic_f::start)
+    if(onestep)
+    {
+        ghosts(false);
+        phi(false);
+    }
 
     log();
 
@@ -971,17 +1005,18 @@ void pic_f_amr::volume()
         each([&](pic_f &f, lexer *p, fdm *a, int g) { f.volume_source(p,a,r[g+1]); });
     };
 
+    const int last = pamr->mom0->amr_stages() - 1;    // the last stage: its velocities are a->u, v, w
     const double N44 = p0->N44, res = p0->final_res;
     const int iter = p0->solveriter, piter = p0->poissoniter;
     p0->N44 = std::max(N44,1.0e-3);
-    pamr->pr_project(p0,pgc0,2,&src);
+    pamr->pr_project(p0,pgc0,last,&src);
     p0->N44 = N44;
     p0->solveriter = iter;
     p0->poissoniter = piter;
     p0->final_res = res;
 
     // u = - alpha dt grad q / rho: the displacement
-    const double f1 = 1.0/(pamr->mom0->amr_alpha(2)*p0->dt);
+    const double f1 = 1.0/(pamr->mom0->amr_alpha(last)*p0->dt);
 
     each([&](pic_f &f, lexer *p, fdm *a, int g)
     {

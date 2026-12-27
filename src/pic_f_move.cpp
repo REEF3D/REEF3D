@@ -38,6 +38,15 @@ Architect: Hans Bihs
 
 void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 {
+    move_all(p,a);
+
+    lost = (long long)pgc->globalsum(double(lost));
+    lost_total += lost;
+}
+
+// the same without the count over the ranks (the grids of the mesh refinement, pic_f_amr::start)
+void pic_f::move_all(lexer *p, fdm *a)
+{
     const double dt = p->dt;
     lost = 0;
 
@@ -110,9 +119,6 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 
         ++n;
     }
-
-    lost = (long long)pgc->globalsum(double(lost));
-    lost_total += lost;
 }
 
 // F 81 1, 2 with F 76 1: the particles move with the stages of the SSP-RK3 step of the momentum

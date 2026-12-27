@@ -42,7 +42,8 @@ struct r3patch;
 struct pic_data;
 
 // The PIC particles with the mesh refinement (G 1 > 0, cfd_amr): single phase, F 81 1, with one time step
-// for all levels (G 7 0) and the particles in the stages of SSP-RK3 (N 40 3, F 76 1).
+// for all levels (G 7 0) and the particles in the stages of SSP-RK3 (N 40 3, F 76 1)
+// or once per step with the projected velocity (N 40 5).
 //
 // Every grid (level 0 of this rank, each patch) has its own pic_f with the particles in its leaf cells,
 // the cells that no finer patch covers. A particle stands for the water of its seeding (pic_data::vol),
@@ -117,6 +118,7 @@ private:
     void restrict_phi();
     void water();
     void column_momentum();
+    void count_lost();
     void redistribute();
     void volume();
     void wall_velocity(int l);
