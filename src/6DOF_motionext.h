@@ -56,6 +56,10 @@ public:
     // time it ends, with the pose of the body (CoG c, quaternion e) at its start.  A motion table (the motion
     // files X 240 1 and 11) takes its velocities there; not set: at p->simtime, the start of the step
     void stage_begin(lexer*, double t, const Eigen::Vector3d &c, const Eigen::Vector4d &e, bool twoD);
+    // the acceleration of the prescribed DOFs at the time of the last stage (the state the fluid sees; before
+    // the first stage: p->simtime): a in the inertial frame, alpha of the angular velocity in the body frame, for
+    // the orientation e.  Motion tables and velocity ramps (X 206), otherwise 0
+    virtual void acceleration(lexer*, const Eigen::Vector4d &e, bool twoD, Eigen::Vector3d &a, Eigen::Vector3d &alpha);
     // the prescribed translations and orientation at that time into the pose of the body (motion tables)
     void stage_position(lexer*, Eigen::Vector3d &c, Eigen::Vector4d &e);
 
@@ -71,6 +75,9 @@ protected:
     int rcol[3] = {-1,-1,-1};
 
     double table_vel(int col, double t);
+    double table_acc(int col, double t);
+    // time derivative of the velocity ramp X 205, X 206 at p->simtime, and the ramp
+    static double ramp_rate(lexer*, double &f);
     double table_pos(int col, double t);
     // the stage time is set and inside the table, the offsets of the body are taken, no velocity ramp (X 206)
     bool table_stage() const;

@@ -38,7 +38,8 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   (`sixdof_obj::external_strips_*`, filled by `forces_fnpf` and `force_calc_stl`: the pressure of each
   triangle of the load integration, linear through its quadrature values, is integrated exactly over
   the parts of the triangle in each strip, so the strips do not depend on the size of the STL
-  triangles), reduced over the ranks. FNPF delivers the loads of the first stage (t^n), so CORAL runs one fluid step behind; NHFLOW
+  triangles), reduced over the ranks. FNPF delivers the loads of the first stage (t^n), so CORAL runs one fluid step behind,
+  with the load from the acceleration of a moving body, also on the patches of the mesh refinement (G 1); NHFLOW
   at the end of the step (`sixdof_nhflow::ext_loads`)
 * lines on the stones of REEF3D::DEM (`rocks <name> fluid`, CFD and NHFLOW with E 10 1): `coral_dem_link.h/.cpp`: once per fluid step the stones near the lines
   to every rank (`dem::line_bodies`), the mean force and moment of the lines on each stone back (`dem::line_loads`, `dem_f_lines.cpp`), taken by the DEM in its

@@ -77,6 +77,7 @@ void sixdof_obj::external_strips_set(const Eigen::Vector3d &a, const Eigen::Vect
     strip_L_ = L>0.0 ? L : 1.0;
     strip_n_ = n>0 ? n : 0;
     strip_F_.assign(3*strip_n_,0.0);
+    strip_A_.assign(18*strip_n_,0.0);
 }
 
 void sixdof_obj::external_strips_zero()
@@ -85,10 +86,13 @@ void sixdof_obj::external_strips_zero()
 }
 
 void sixdof_obj::external_strips_tri(const double a[3], const double b[3], const double c[3], const double pm[3],
-                                     double nx, double ny, double nz)
+                                     double nx, double ny, double nz, double *Fs)
 {
     if(strip_n_<=0)
     return;
+    
+    if(Fs==nullptr)
+    Fs = strip_F_.data();
     
     // polygon vertices: position, pressure (linear through the edge-midpoint values), strip coordinate
     struct vtx {double x[3]; double p; double u;};
@@ -169,8 +173,15 @@ void sixdof_obj::external_strips_tri(const double a[3], const double b[3], const
             continue;
             I = integral(cur, n2);
         }
-        strip_F_[3*k]   -= I*nx;
-        strip_F_[3*k+1] -= I*ny;
-        strip_F_[3*k+2] -= I*nz;
+        Fs[3*k]   -= I*nx;
+        Fs[3*k+1] -= I*ny;
+        Fs[3*k+2] -= I*nz;
     }
+}
+
+void sixdof_obj::external_strips_acceleration()
+{
+    for(int m=0; m<6; ++m)
+    for(int k=0; k<3*strip_n_; ++k)
+    strip_F_[k] += acc_(m)*strip_A_[m*3*strip_n_+k];
 }

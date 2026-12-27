@@ -480,6 +480,8 @@ void sixdof_obj::apply_added_mass(lexer *p, const Eigen::Matrix<double,6,6> *A_e
 void sixdof_obj::finish_added_mass(const Eigen::Matrix<double,6,1> &acc, const Eigen::Matrix3d &II,
                                    const Eigen::Vector3d &gyro, const bool *fixed)
 {
+    acc_ = acc;
+    
     Ffb_ = Mass_fb*acc.head<3>();
     Mfb_ = II*acc.tail<3>() + gyro;
     

@@ -161,6 +161,8 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
     //           grad(V.grad(phi)) = (V.grad)grad(phi) - w x grad(phi) for a rigid V): no second
     //           derivatives of phi, no m-terms to neglect
     //           otherwise psi_0 = phi_t with  w x (w x r)  (m-terms neglected)
+    //           both with the acceleration of the prescribed DOFs (X 11 2), a + alpha x r: known, so it
+    //           needs no unit mode; that of the free DOFs comes with the added mass
     //  mode 0-2: unit translation             e_j             (added-mass modes)
     //  mode 3-5: unit rotation                e_j x r
     
@@ -184,7 +186,7 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
         
         else if(mode==-2)
         {
-        v = w.cross(w.cross(r));
+        v = apre_.head<3>() + Eigen::Vector3d(apre_.tail<3>()).cross(r) + w.cross(w.cross(r));
         
         if(chi_on)
         v += (uc + w.cross(r)).cross(w);
@@ -378,7 +380,8 @@ void sixdof_obj_fnpf::forces_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     // Pressure from Bernoulli with psi = phi_t split as psi = psi_0 + sum_j a_j psi_j:
     //   p = -rho*(psi_0 + 0.5|grad phi|^2) + rho*g*(wd - z)  - rho*sum_j a_j psi_j
     // (chi_on: psi_0 - V.grad(phi) instead of psi_0, see face_data_fnpf mode -2)
-    // F_0 = -int p_0 N dS goes to Xe..Ne, the last term is -A a with
+    // F_0 = -int p_0 N dS goes to Xe..Ne (with the acceleration of the prescribed DOFs, which psi_0 has; a_j: the
+    // free DOFs only), the last term is -A a with
     //   A_ij = -rho int psi_j N_i dS,   N = (n, r x n),  n pointing into the fluid.
     // Integration over the trimesh clipped at the local free surface (as NHFLOW),
     // fluid quantities sampled half a mean cell off the hull.
@@ -387,14 +390,24 @@ void sixdof_obj_fnpf::forces_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     forces_fnpf_zero(p,S);
     
     // distributed loads (fluid_member): the hull forces binned along the member, this rank's part
-    external_strips_zero();
-    strip_collect_ = true;
+    strips_collect_fnpf(true,computeA);
     
     forces_fnpf_sum(p,c,psi0,psi,computeA,0.5*DSM,nullptr,S);
     
-    strip_collect_ = false;
+    strips_collect_fnpf(false,false);
     
     forces_fnpf_set(p,pgc,S,computeA);
+}
+
+void sixdof_obj_fnpf::strips_collect_fnpf(bool on, bool computeA)
+{
+    strip_collect_ = on;
+    
+    if(on)
+    external_strips_zero();
+    
+    if(on && computeA)
+    std::fill(strip_A_.begin(),strip_A_.end(),0.0);
 }
 
 void sixdof_obj_fnpf::forces_fnpf_zero(lexer *p, fnpf_force_sum &S)
@@ -555,6 +568,7 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             const double my[3] = {0.5*(ay + by), 0.5*(by + cy), 0.5*(cy + ay)};
             const double mz[3] = {0.5*(az + bz), 0.5*(bz + cz), 0.5*(cz + az)};
             double pq[3];
+            double pqm[6][3];   // strips: the pressure of the unit accelerations
             
             for(int q=0; q<3; ++q)
             {
@@ -607,6 +621,7 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                     if(psi[jj]!=nullptr)
                     {
                         const double pj = p->ccipol7V(psi[jj], c->WL, c->bed, xp, yp, zp);
+                        pqm[jj][q] = -rho*pj;
                         
                         for(int ii=0; ii<6; ++ii)
                         Am[ii*6+jj] += -rho*pj*N[ii]*wgt;
@@ -618,6 +633,11 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             {
                 const double ta[3] = {ax,ay,az}, tb[3] = {bx,by,bz}, tc[3] = {cx,cy,cz};
                 external_strips_tri(ta,tb,tc,pq,nx,ny,nz);
+                
+                if(computeA && strip_n_>0)
+                for(int jj=0; jj<6; ++jj)
+                if(psi[jj]!=nullptr)
+                external_strips_tri(ta,tb,tc,pqm[jj],nx,ny,nz,strip_A_.data()+jj*3*strip_n_);
             }
             
             Atot += A_sub;
@@ -661,10 +681,16 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
         
         for(int ii=0; ii<6; ++ii)
         for(int jj=0; jj<6; ++jj)
+        {
         Aadd_(ii,jj) = 0.5*(Am[ii*6+jj] + Am[jj*6+ii]);
+        Araw_(ii,jj) = (p->j_dir==0 && (ii==1 || ii==3 || ii==5)) ? 0.0 : Am[ii*6+jj];
+        }
         
         am_on_ = true;
     }
+    
+    for(int ii=0; ii<6; ++ii)
+    amfree_[ii] = !p_fixed_dof(p,ii);
     
     (void)Atot;
 }

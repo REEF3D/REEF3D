@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_6DOF.h"
+#include"6DOF_external.h"
 #include"6DOF_obj_fnpf.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -723,6 +724,9 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
                        slice &Keta, slice &Kfi, int iter)
 {
     const double t0 = MPI_Wtime();
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->prescribed_acceleration_fnpf(p);
 
     // psi_0: phi_t at fixed z on the free surface, phi_t|z = dFifsf/dt - Fz*deta/dt
     // (one body: + V.grad(phi), the body-following derivative chi, see face_data_fnpf)
@@ -803,10 +807,15 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
         fb_obj[nb2]->added_mass_block_fnpf(p,c,pgc,zero,pm,Across[nb2*nbody+nb]);
 
         fb_obj[nb]->forces_fnpf(p,c,pgc,psi0,pm,computeA);
+    }
 
-        // force log: first stage = state at the current time level
-        if(iter==0)
-        fb_obj[nb]->print_force_fnpf(p);
+    // force log: first stage = state at the current time level, written with the accelerations (motion)
+    if(iter==0)
+    {
+        for(int nb=0; nb<nbody; ++nb)
+        fb_obj[nb]->hold_force_fnpf();
+        
+        force_due = true;
     }
 
     t_loads += MPI_Wtime()-t0;
@@ -836,6 +845,55 @@ void fnpf_6DOF::motion(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter)
         if(finalize)
         fb_obj[nb]->print_fnpf(p,pgc,iter);
     }
+    
+    print_forces(p);
+}
+
+void fnpf_6DOF::print_forces(lexer *p)
+{
+    // the line of the force log of every body, once its acceleration is known: the loads of the last evaluation and
+    // the part from the accelerations of the bodies, - A_ii a_i - sum_j A_ij a_j
+    if(!force_due)
+    return;
+    
+    force_due = false;
+    
+    for(int i=0; i<nbody; ++i)
+    fb_obj[i]->print_force_fnpf(p,acceleration_load(p,i,false));
+}
+
+Eigen::Matrix<double,6,1> fnpf_6DOF::acceleration_load(lexer *p, int i, bool oneway) const
+{
+    Eigen::Matrix<double,6,1> Fa = Eigen::Matrix<double,6,1>::Zero();
+    
+    for(int j=0; j<nbody; ++j)
+    {
+        if(oneway && !pext->one_way(j))
+        continue;
+        
+        if(i==j)
+        {
+        Fa += fb_obj[i]->acceleration_load_fnpf();
+        continue;
+        }
+        
+        if((int)Across.size()!=nbody*nbody)
+        continue;
+        
+        const Eigen::Matrix<double,6,6> &Aij = Across[i*nbody+j], &Aji = Across[j*nbody+i];
+        const Eigen::Matrix<double,6,1> &aj = fb_obj[j]->fnpf_acceleration();
+        
+        // as in motion_coupled where both DOFs are free; the load on a DOF that is held as integrated
+        for(int n=0; n<6; ++n)
+        for(int m=0; m<6; ++m)
+        if(fb_obj[j]->fnpf_free(m))
+        Fa(n) -= (fb_obj[i]->fnpf_free(n) ? 0.5*(Aij(n,m) + Aji(m,n)) : Aij(n,m))*aj(m);
+    }
+    
+    if(p->j_dir==0)
+    Fa(1) = Fa(3) = Fa(5) = 0.0;
+    
+    return Fa;
 }
 
 void fnpf_6DOF::motion_coupled(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter, bool finalize)
@@ -2124,6 +2182,9 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
                            slice &Keta, slice &Kfi, int iter)
 {
     const double t0 = MPI_Wtime();
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->prescribed_acceleration_fnpf(p);
 
     amr_grids(p,pgc);
     
@@ -2358,7 +2419,10 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         }
 
         sixdof_obj_fnpf::fnpf_force_sum S;
+        
+        fb_obj[nb]->strips_collect_fnpf(true,computeA);
         hull_sum(nb,nb,on,computeA,S,false);
+        fb_obj[nb]->strips_collect_fnpf(false,false);
         
         fb_obj[nb]->forces_fnpf_set(p,pgc,S,computeA);
 
@@ -2371,10 +2435,6 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             cal_dA[nb] = Ag - Aw;
             fb_obj[nb]->fnpf_added_mass_restore(Aw + cal_dA[nb]);
         }
-
-        // force log: first stage = state at the current time level
-        if(iter==0)
-        fb_obj[nb]->print_force_fnpf(p);
     }
 
     if(cal)
@@ -2382,6 +2442,15 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         cal_have = true;
         cal_stale = false;
         cal_refresh = am_refreshes;
+    }
+
+    // force log: first stage = state at the current time level, written with the accelerations (motion)
+    if(iter==0)
+    {
+        for(int nb=0; nb<nbody; ++nb)
+        fb_obj[nb]->hold_force_fnpf();
+        
+        force_due = true;
     }
 
     t_loads += MPI_Wtime()-t0;
