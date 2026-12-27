@@ -771,7 +771,7 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     sl_head.assign(sl_off.begin(), sl_off.end()-1);
     
     for(size_t c=0;c<ncol;++c)
-    std::sort(sl_list.begin()+sl_off[c], sl_list.begin()+sl_off[c+1], [&](int q1, int q2){return P.Z[q1] > P.Z[q2];});
+    std::sort(sl_list.begin()+sl_off[c], sl_list.begin()+sl_off[c+1], [&](int q1, int q2){return P.Z[q1]!=P.Z[q2] ? P.Z[q1]>P.Z[q2] : q1<q2;});
     
     // beyond the sides: the number of surface grains left in the columns, the occupancy of the cells for the grains
     // placed there, and the rise of the columns by these grains (kept in the end column of this subdomain, read by

@@ -49,6 +49,10 @@ void CPM::boundcheck(lexer *p, int mode)
     for(n=0;n<P.index;++n)
     if(P.Flag[n]==ACTIVE)
     {
+        // a position that is not a number has no cell: stop here, not in the search of its cell
+        if(!(PX[n]-PX[n]==0.0 && PY[n]-PY[n]==0.0 && PZ[n]-PZ[n]==0.0))
+        nan_stop(p,int(n),"position of a parcel");
+        
         // open boundaries
         if((PX[n]<p->global_xmin && open_side[0]==1) || (PX[n]>p->global_xmax && open_side[3]==1)
         || (p->j_dir==1 && ((PY[n]<p->global_ymin && open_side[2]==1) || (PY[n]>p->global_ymax && open_side[1]==1))))

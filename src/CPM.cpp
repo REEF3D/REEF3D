@@ -112,6 +112,8 @@ CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy
     mu_2 = p->Q37;
     I0 = p->Q38;
     
+    input_check(p,pgc);
+    
     Vp = (1.0/6.0)*PI*pow(p->S20,3.0);
     
     mixture_ini(p);

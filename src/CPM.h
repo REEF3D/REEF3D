@@ -440,6 +440,8 @@ private:
     void bedload_column(lexer*, double, double, int&, int&, int=-1);
     bool bedload_away(lexer*, double, double, int&, int&, int=-1);
     double settling_velocity(lexer*, double);
+    void input_check(lexer*, ghostcell*);
+    void nan_stop(lexer*, int, const char*);
     void bedload_occupancy(lexer*);
     bool bedload_solid(lexer*, fdm*, double, double, double, double, int, int);
     void bedload_arrivals(lexer*, fdm*, sediment_fdm*);
