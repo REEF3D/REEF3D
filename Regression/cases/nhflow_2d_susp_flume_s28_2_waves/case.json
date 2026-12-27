@@ -8,7 +8,7 @@
   "S 113 0.0"
  ],
  "steps": 300,
- "description": "nhflow_2d_susp_flume_s28_2 with prescribed waves following the current (S 110 2: Hs 0.10 m, Tp 2.5 s) and the van Rijn bed load of the mean stress (S 11 1, S 115 1): the reference concentration takes tau_max of current and waves, the suspended load is mixed by the waves after van Rijn (2007). Validated with the 22 flume tests of van Rijn et al. (1993).",
+ "description": "nhflow_2d_susp_flume_s28_2 with prescribed waves following the current (S 110 2: Hs 0.10 m, Tp 2.5 s) and the van Rijn bed load of the mean stress (S 11 1, S 115 1): the reference concentration takes the current stress and the efficient wave stress over bedforms, the suspended load is mixed by the waves after van Rijn (2007). Validated with the 22 flume tests of van Rijn et al. (1993).",
  "tags": ["quick", "2d", "nhflow", "sediment", "suspended", "waves", "semi_implicit"],
  "covers": ["sediment_waves::stirring in bedconc_VR with S 115 1", "nhflow_suspended_IM1::wavemix_mean"]
 }
