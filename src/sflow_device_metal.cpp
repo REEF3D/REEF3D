@@ -1702,6 +1702,21 @@ kernel void k_nhs_fin(constant sfl_par &P [[buffer(0)]],
     nhs_fin(P,int(g.x),int(g.y),wetn,whp,cc,p,wlq,phi,wh,etan,eln,dep,fl);
 }
 
+kernel void k_sis_jump(constant sfl_par &P [[buffer(0)]],
+                  const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device uchar *fl [[buffer(4)]],
+                  const device float *uh [[buffer(5)]], const device float *vh [[buffer(6)]],
+                  const device float *U [[buffer(7)]], const device float *V [[buffer(8)]],
+                  const device float *hx [[buffer(9)]], const device float *hy [[buffer(10)]],
+                  device float *fxu [[buffer(11)]], device float *fxv [[buffer(12)]],
+                  device float *fyu [[buffer(13)]], device float *fyv [[buffer(14)]],
+                  const device float *dpx [[buffer(15)]], const device float *dpy [[buffer(16)]],
+                  const device float *met [[buffer(17)]], const device float *cg [[buffer(18)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sis_jump(P,int(g.x),int(g.y),eta,el,dep,fl,uh,vh,U,V,hx,hy,fxu,fxv,fyu,fyv,dpx,dpy,met,cg);
+}
+
 kernel void k_sis_cliff(constant sfl_par &P [[buffer(0)]],
                   const device float *eta [[buffer(1)]], const device float *el [[buffer(2)]],
                   const device float *dep [[buffer(3)]], const device uchar *wet [[buffer(4)]],

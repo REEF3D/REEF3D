@@ -395,6 +395,7 @@ public:
     void si_begin(lexer*);
     void si_stage_a(int s);
     void si_stage_b(int s);
+    void jump_exchange();
     void si_stage_g(int s);                 // ... SSP-RK: si_stage_b is si_stage_g (ghost cells), si_stage_f (fluxes)
     void si_stage_f(int s);
     void si_assemble();

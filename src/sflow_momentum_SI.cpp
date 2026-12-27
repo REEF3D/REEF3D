@@ -83,7 +83,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                      solver2D *ppsolv, solver2D *pppoissonsolv, ioflow *ppflow, sflow_fsf *ppfsf,
                                      sflow_forcing *ppsfdf, sixdof *pp6dof, bool block)
                                     : sflow_momentum_func(p,b,pgc,pphll,ppss,pprecon,ppdiff,pppress,ppsolv,pppoissonsolv,ppflow,ppfsf,ppsfdf,pp6dof),
-                                      qx(p),qxn(p),qxE(p),Hx(p),alx(p),ax(p),kx(p),gx0(p),qy(p),qyn(p),qyE(p),Hy(p),
+                                      shx(p),shy(p),qx(p),qxn(p),qxE(p),Hx(p),alx(p),ax(p),kx(p),gx0(p),qy(p),qyn(p),qyE(p),Hy(p),
                                       aly(p),ay(p),ky(p),gy0(p),fxU(p),fxV(p),fyU(p),fyV(p),eta0(p),WL0(p),UH0(p),
                                       VH0(p),UHa(p),VHa(p),UHb(p),VHb(p),UHp(p),VHp(p),WHz(p),dUH(p),dVH(p),etaI(p),
                                       alc(p),rhs(p),rhsW(p),bdiag(p),wsrc(p),hsrc(p),tU(p),tV(p),tUH(p),tVH(p),WLk(p),
@@ -695,6 +695,97 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     // A 236 1: the cells of fast flow, from the state of t^n
     if(fast)
     fast_begin(p,b,pgc);
+
+    // A 231: the cells at hydraulic jumps, from the state of t^n
+    if(adiss>0.0 && p->j_dir==1 && b->sg==nullptr)
+    jump_cells(p,b,pgc);
+}
+
+void sflow_momentum_SI::jump_cells(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the cells of this rank and the first cells around it (their neighbours are filled, with the corners)
+    if(!fast && !amrgrid)
+    {
+    exchange4(p,pgc,UH0);
+    exchange4(p,pgc,VH0);
+    }
+
+    jmp = false;
+
+    for(int a=-1; a<=p->knox; ++a)
+    for(int c=-1; c<=p->knoy; ++c)
+    {
+    shx(a,c) = (a>=0 && a<p->knox) ? jump_cell(p,b,1,a,c) : 0.0;
+    shy(a,c) = (c>=0 && c<p->knoy) ? jump_cell(p,b,2,a,c) : 0.0;
+
+        if(shx(a,c)>0.0 || shy(a,c)>0.0)
+        jmp = true;
+    }
+}
+
+double sflow_momentum_SI::jump_cell(lexer *p, fdm2D *b, int dir, int a, int c)
+{
+    // the weight of a jump along x (dir 1) or y (dir 2) next to the cell (sflow_momentum_SI.h)
+    auto ok = [&](int ii, int jj) { return p->flagslice4[(ii-p->imin)*p->jmax + jj-p->jmin]>0 && WL0(ii,jj)>10.0*p->A244; };
+
+    if(!ok(a,c))
+    return 0.0;
+
+    const double h = WL0(a,c), u2 = UH0(a,c)*UH0(a,c) + VH0(a,c)*VH0(a,c);
+    double w = 0.0;
+
+    for(int s=-1; s<=1; s+=2)
+    {
+        const int an = dir==1 ? a+s : a, cn = dir==2 ? c+s : c;
+
+        if(!ok(an,cn))
+        continue;
+
+        const double hn = WL0(an,cn), dh = hn - h, de = eta0(an,cn) - eta0(a,c), hm = MIN(h,hn);
+
+        // level and depth rise to the same side
+        if(dh*de<=0.0 || MIN(fabs(dh),fabs(de))<=0.2*hm)
+        continue;
+
+        // fast flow in one of the two cells
+        if(MAX(u2/(h*h*h),(UH0(an,cn)*UH0(an,cn) + VH0(an,cn)*VH0(an,cn))/(hn*hn*hn))<=g)
+        continue;
+
+        // that slows down from the one to the other
+        double nx,ny;
+        fnorm(p,dir,s>0 ? a : an,s>0 ? c : cn,nx,ny);
+
+        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=0.0)
+        continue;
+
+        w = MAX(w,MIN((MIN(fabs(dh),fabs(de))/hm - 0.2)/0.3,1.0));
+    }
+
+    return w;
+}
+
+void sflow_momentum_SI::jump_exchange(lexer *p, fdm2D *b)
+{
+    // the fluxes of U and V along a jump (sflow_momentum_SI.h), added to those of the advection
+    auto add = [&](int dir, double w, double H, slice &fu, slice &fv)
+    {
+        const int i2 = dir==1 ? i+1 : i, j2 = dir==2 ? j+1 : j;
+
+        if(w<=0.0 || H<=p->A244 || WL0(i,j)<=10.0*p->A244 || WL0(i2,j2)<=10.0*p->A244)
+        return;
+
+        const double u = 0.5*(sqrt(b->U(i,j)*b->U(i,j) + b->V(i,j)*b->V(i,j)) + sqrt(b->U(i2,j2)*b->U(i2,j2) + b->V(i2,j2)*b->V(i2,j2)));
+        const double k = w*MIN(0.5*adiss*(u + sqrt(g*H))*H,0.2*fdn(p,dir,i,j)/p->dt*MIN(WL0(i,j),WL0(i2,j2)));
+
+        fu(i,j) -= k*(b->U(i2,j2) - b->U(i,j));
+        fv(i,j) -= k*(b->V(i2,j2) - b->V(i,j));
+    };
+
+    SLICELOOP1
+    add(1,MAX(shy(i,j),shy(i+1,j)),Hx(i,j),fxU,fxV);
+
+    SLICELOOP2
+    add(2,MAX(shx(i,j),shx(i,j+1)),Hy(i,j),fyU,fyV);
 }
 
 bool sflow_momentum_SI::fast_on(lexer *p)
@@ -2206,6 +2297,10 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
         }
         }
     }
+
+    // hydraulic jumps: the exchange of momentum along them
+    if(jmp)
+    jump_exchange(p,b);
 
     exchange1(p,pgc,fxU);
     exchange1(p,pgc,fxV);
