@@ -245,6 +245,12 @@ protected:
     bool longwave_bc(lexer*, int j, double h, double eta1, double v1, double &etag, double &ug, double &vg);
 
     double ramp(lexer*) const;
+
+    // layered hosts (NHFLOW, layers = true before ini_wave): the momentum and the energy that breaking and whitecapping
+    // (with the roller: the roller) give to the water at the surface, Tsx, Tsy [m^2/s^2] (part of Fw, Gw) and Dsf [m^3/s^3]
+    bool layers = false;
+    seastate_source *psurf = nullptr;
+    slice4 Tsx,Tsy,Dsf;
     double ddx(lexer*, slice&, int, int);
     double ddy(lexer*, slice&, int, int);
 

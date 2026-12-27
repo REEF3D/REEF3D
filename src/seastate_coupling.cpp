@@ -42,7 +42,7 @@ Architect: Hans Bihs
 #include<vector>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
-                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),
+                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
                 tlast(0.0), tnext(0.0), tprint(0.0), nstep(0), remote(false), host_wind(false), t_wait(0.0)
 {
 }
@@ -55,6 +55,7 @@ bool seastate_coupling::surfbeat() const
 seastate_coupling::~seastate_coupling()
 {
     delete pnet;
+    delete psurf;
     delete pwave;
 }
 
@@ -101,6 +102,20 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
 
     if(prm.any())
     pnet = new seastate_source(*pwave->e->grid,prm);
+    }
+
+    // layered host: the dissipation at the surface alone
+    if(layers && pwave->source()!=nullptr)
+    {
+    seastate_source_param prm = pwave->source()->param();
+    prm.wind = prm.dia = prm.dia_mp = prm.friction = prm.triads = prm.ice = false;
+    prm.vegetation = 0;
+
+    if(pwave->roller()!=nullptr)
+    prm.breaking = false;
+
+    if(prm.any())
+    psurf = new seastate_source(*pwave->e->grid,prm);
     }
 
     tlast = p->simtime;
@@ -312,6 +327,7 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     JMALOOP
     {
     Sxx(i,j)=Sxy(i,j)=Syy(i,j)=Mx(i,j)=My(i,j)=Fdx(i,j)=Fdy(i,j)=Q(i,j)=B(i,j)=0.0;
+    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=0.0;
 
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
@@ -376,6 +392,22 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
             }
         }
 
+        // layered host: breaking and whitecapping at the surface, force -g sum S k and energy -g sum S sig
+        if(psurf!=nullptr)
+        {
+        psurf->compute(N,d,kc,cc,P.data(),D.data());
+
+            for(int l=0; l<g.nsig; ++l)
+            for(int m=0; m<g.ndir; ++m)
+            {
+            const int bb = g.bin(l,m);
+            const double S = (P[bb] - D[bb]*double(N[bb]))*g.dsig[l]*g.dtheta*g.wth[m];
+            Tsx(i,j) -= grav*S*double(kc[l])*g.costh[m];
+            Tsy(i,j) -= grav*S*double(kc[l])*g.sinth[m];
+            Dsf(i,j) -= grav*S*g.sig[l];
+            }
+        }
+
         // roller (surfbeat, one frequency): stress, mass flux 2 g R/c, dissipation force
         if(proll!=nullptr && proll->spec(i,j)!=nullptr)
         {
@@ -393,6 +425,14 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
             Mx(i,j) += 2.0*grav*Rm/c*cs;
             My(i,j) += 2.0*grav*Rm/c*sn;
 
+                if(layers)
+                {
+                const double Dr = 2.0*grav*proll->beta/c*Rm;      // roller dissipation [m^2/s]
+                Tsx(i,j) += grav*Dr/c*cs;
+                Tsy(i,j) += grav*Dr/c*sn;
+                Dsf(i,j) += grav*Dr;
+                }
+
                 if(!vf)
                 {
                 Sxx(i,j) += grav*Rm*cs*cs;
@@ -408,6 +448,10 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
             }
         }
     }
+
+    SLICELOOP4
+    if(Dsf(i,j)<=0.0 || e->wet(i,j)==0)
+    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=0.0;
 
     // forces in the host cells
     SLICELOOP4
