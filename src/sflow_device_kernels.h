@@ -719,8 +719,8 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 //  the wet flags of the stage (wet), Manning friction implicit in the Euler
 //  step of the stage (sflow_rough_manning::factor), the Froude limiter and
 //  the velocities with the flags after wetdry (wetn) and the depth of the
-//  stage output (velcalc).  ks2: g n^2 of the cell, fc: its Coriolis
-//  parameter
+//  stage output (velcalc).  ks2: g n^2 of the cell and
+//  (1.16 u_rms)^2 of the waves at the bed (REEF3D::SEASTATE, P.wvr the ramp), fc: its Coriolis parameter
 //  the Froude limiter of the momenta of a wet cell (velcalc): A 531 h sqrt(g h); with in- and outflow (B 60) 0.1 of it
 //  in thin water (below A 232) next to a dry cell (beyond the edge of the grid the flag of the cell itself, the ghost
 //  cells of the wet flags of zero gradient)
@@ -834,8 +834,9 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     const sfr hs = sfl_wl(etas[q],els[q],d);
     const sfr hf = hs>P.a244 ? hs : 1.0e20f;
     const sfr u = U[q], v = V[q];
-    const sfr cf = ks2[q]/sfl_cbrt(hf);
-    const sfr fr = (P.fric!=0 && wn==1) ? 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v)/hf) : 1.0f;
+    const sfr cf = ks2[2*q]/sfl_cbrt(hf);
+    const sfr uw2 = P.wvr*P.wvr*ks2[2*q+1];
+    const sfr fr = (P.fric!=0 && wn==1) ? 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v + uw2)/hf) : 1.0f;
 
     const sfr us = uhs[q];
     const sfr vs = vhs[q];

@@ -161,13 +161,15 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     if(P.fric!=0 && H>0.0f)
     {
         const sfr hb = deep==1 ? hm : H;
-        const sfr cf = P.g*sfl_cbrt(0.5f*(ks[q] + ks[qr]))/(400.0f*sfl_cbrt(hb));
+        const sfr cf = P.g*sfl_cbrt(0.5f*(ks[2*q] + ks[2*qr]))/(400.0f*sfl_cbrt(hb));
         const sfr un = qq/hb;
         //  curvilinear grid: the tangential part of the mean cell velocity (sflow_momentum_SI::friction)
         const sfr um = mo==0 ? 0.5f*(T2[q] + T2[qr]) : 0.5f*(T[q] + T[qr]);
         const sfr vm = mo==0 ? 0.5f*(T[q] + T[qr]) : 0.5f*(T2[q] + T2[qr]);
         const sfr ut = P.curv!=0 ? -um*nyf + vm*nxf : 0.5f*(T[q] + T[qr]);
-        al = 1.0f/(1.0f + P.dt*cf*sfl_sqrt(un*un + ut*ut)/hb);
+        //  the waves at the bed (SFA_KS2)
+        const sfr uw2 = 0.5f*P.wvr*P.wvr*(ks[2*q+1] + ks[2*qr+1]);
+        al = 1.0f/(1.0f + P.dt*cf*sfl_sqrt(un*un + ut*ut + uw2)/hb);
     }
 
     const int mf = (H>0.0f && deep==1) ? 1 : 0;
@@ -296,7 +298,7 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     sfr al = 1.0f;
 
     if(P.fric!=0 && w==1 && h>P.a244)
-    al = 1.0f/(1.0f + P.dt*(ks2[q]/sfl_cbrt(h))*sfl_sqrt(u*u + v*v)/h);
+    al = 1.0f/(1.0f + P.dt*(ks2[2*q]/sfl_cbrt(h))*sfl_sqrt(u*u + v*v + P.wvr*P.wvr*ks2[2*q+1])/h);
 
     alc[q] = al;
 

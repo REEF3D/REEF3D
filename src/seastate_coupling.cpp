@@ -42,7 +42,7 @@ Architect: Hans Bihs
 #include<vector>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
-                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
+                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
                 tlast(0.0), tnext(0.0), tprint(0.0), nstep(0), remote(false), host_wind(false), t_wait(0.0)
 {
 }
@@ -327,7 +327,7 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     JMALOOP
     {
     Sxx(i,j)=Sxy(i,j)=Syy(i,j)=Mx(i,j)=My(i,j)=Fdx(i,j)=Fdy(i,j)=Q(i,j)=B(i,j)=0.0;
-    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=0.0;
+    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=Urw(i,j)=0.0;
 
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
@@ -360,12 +360,16 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         const double n = double(cc[l])*k/sig;
         const double A = seastate_refraction(sig,k,d);          // sig/sinh(2kd)
         const double w = g.dsig[l]*g.dtheta;
+        const double sh = k*d<25.0 ? std::sinh(k*d) : 0.0;
+        const double to = sh>0.0 ? sig*sig/(sh*sh) : 0.0;       // orbital velocity at the bed squared, per E
 
             for(int m=0; m<g.ndir; ++m)
             {
             const int bb = g.bin(l,m);
             const double cs = g.costh[m], sn = g.sinth[m];
             const double E = sig*double(N[bb])*w*g.wth[m];      // [m^2]
+
+            Urw(i,j) += to*E;
 
             Mx(i,j) += grav*E*k/sig*cs;
             My(i,j) += grav*E*k/sig*sn;
@@ -391,6 +395,8 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
                 }
             }
         }
+
+        Urw(i,j) = std::sqrt(MAX(Urw(i,j),0.0));
 
         // layered host: breaking and whitecapping at the surface, force -g sum S k and energy -g sum S sig
         if(psurf!=nullptr)
@@ -720,7 +726,7 @@ void seastate_coupling::remote_setup(lexer *p, ghostcell *pgc)
 
     // buffers: host fields eta, WL, U, V out; wave force, div(M), Hs, Tp, wet in
     const size_t Nw = rx.size()*ry.size();
-    rbuf.assign(2+6*Nw,0.0);
+    rbuf.assign(2+7*Nw,0.0);
 
     tlast = p->simtime;
     tnext = p->simtime;
@@ -762,15 +768,15 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
     // the receive buffer of this object (rbuf: the wave fields and the wet cells of the wave grid), the fields of w
     const int nxw = int(rx.size()), nyw = int(ry.size());
     const size_t Nw = size_t(nxw)*size_t(nyw);
-    const double *F[5] = {&rbuf[2], &rbuf[2+Nw], &rbuf[2+2*Nw], &rbuf[2+3*Nw], &rbuf[2+4*Nw]};
-    const double *W = &rbuf[2+5*Nw];
-    slice4 *T[5] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw};
+    const double *F[6] = {&rbuf[2], &rbuf[2+Nw], &rbuf[2+2*Nw], &rbuf[2+3*Nw], &rbuf[2+4*Nw], &rbuf[2+5*Nw]};
+    const double *W = &rbuf[2+6*Nw];
+    slice4 *T[6] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw};
 
     IMALOOP
     JMALOOP
     {
     int a, b;
-    double wx, wy, v[5] = {0,0,0,0,0}, ws = 0.0;
+    double wx, wy, v[6] = {0,0,0,0,0,0}, ws = 0.0;
     double xc, yc;
 
         if(phys && p->geo_curv==1)
@@ -787,7 +793,7 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
         // host cells outside the wave grid: no waves
         if(!covers(rx,ry,xc,yc))
         {
-            for(int n=0; n<5; ++n)
+            for(int n=0; n<6; ++n)
             (*T[n])(i,j) = 0.0;
         continue;
         }
@@ -804,13 +810,13 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
             if(ww<=0.0 || W[q]<0.5)
             continue;
 
-            for(int n=0; n<5; ++n)
+            for(int n=0; n<6; ++n)
             v[n] += ww*F[n][q];
 
         ws += ww;
         }
 
-        for(int n=0; n<5; ++n)
+        for(int n=0; n<6; ++n)
         (*T[n])(i,j) = ws>0.0 ? v[n]/ws : 0.0;
     }
 }

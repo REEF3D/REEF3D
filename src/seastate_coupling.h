@@ -107,12 +107,19 @@ host's time scale.
   differences between wave-active cells, one-sided next to dry cells
   and at the domain edge.
 
+Bed friction of SFLOW (A 218 1): the current feels the orbital motion of
+the waves at the bed (friction_speed2),
+  tau/rho = c_f u sqrt(|u|^2 + (1.16 u_rms)^2),
+  u_rms = sqrt(sum sig^2/sinh^2(kd) E), ramped up as the force
+(Feddersen et al. 2000, as XBeach), on every grid and on the device.
+
 Remote waves (A 750 2): SEASTATE runs as its own model (A 10 7, A 750 2)
 on its own grid, in the same MPI job as the host (reef3d_mpmd, e.g.
 mpirun -np 4 -wdir surge REEF3D : -np 2 -wdir waves REEF3D), the same
 model frame and clock. Every A 706 s of host time the host sends eta,
 WL, U, V (global fields, root to root, seastate_remote) and receives the
-wave force, div(M), Hs, Tp and the wet cells of the wave grid:
+wave force, div(M), Hs, Tp, the orbital velocity at the bed and the wet
+cells of the wave grid:
   waves -> host   bilinear between the wet wave cell centres
   host -> waves   the area mean over the host cells inside the wave cell (eta,
                   U, V over the wet ones, WL over all), bilinear where the
@@ -142,7 +149,7 @@ enters, everything else leaves through the side.
 class seastate_coupling;
 
 // remote waves (A 750 2) with a curvilinear or multi-block host: one grid of the host on this rank (level 0, a block of
-// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw)
+// a multi-block grid), its fields and the object that holds its wave fields (Fw, Gw, divM, Hsw, Tpw, Urw)
 struct seastate_host_grid
 {
     lexer *p;
@@ -186,6 +193,7 @@ public:
     slice4& force_x() {return Fw;}
     slice4& force_y() {return Gw;}
     slice4& div_m() {return divM;}
+    slice4& orbital() {return Urw;}
     int updates() const {return nupd;}
 
     // the next start of the host makes a wave step or an exchange, for which it reads the host's fields (SFLOW on a
@@ -199,6 +207,12 @@ public:
     slice4& stokes_y() {return My;}
     int wave_active(int ii, int jj) const;
     double stokes_ramp(lexer *p) const {return ramp(p);}
+
+    // bed friction of SFLOW with waves: the current feels the bed through the orbital motion too, the mean of |u| u over
+    // the random waves (Feddersen et al. 2000, as XBeach)
+    //   tau/rho = c_f u sqrt(|u|^2 + (1.16 u_rms)^2)
+    // this is the added term (1.16 u_rms)^2 [m^2/s^2] of the cell, r the ramp of the forces (stokes_ramp)
+    double friction_speed2(int ii, int jj, double r) {const double w = 1.16*r*Urw(ii,jj); return w*w;}
 
 protected:
     // wave model set-up; the host then calls forces
@@ -260,6 +274,7 @@ protected:
     seastate_source *pnet;      // net source terms of the dissipation force (A 751 2)
 
     slice4 Fw,Gw,divM;          // wave force [m^2/s^2] and div(M) [m/s]
+    slice4 Urw;                 // rms orbital velocity at the bed [m/s], sqrt(sum sig^2/sinh^2(kd) E)
     slice4 Sxx,Sxy,Syy;         // radiation stress / (rho) [m^3/s^2]
     slice4 Mx,My;               // wave (and roller) mass flux [m^2/s]
     slice4 Fdx,Fdy,Q,B;         // vortex force: dissipation force, wave pressure, bottom-slope coefficient
@@ -275,7 +290,7 @@ protected:
     double t_wait;                          // rank 0: time spent waiting for the other app [s]
 
     met_forcing *pmetw = nullptr;           // wave-dependent drag W 207 7: told after every change of Hsw, Tpw
-    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw (updates)
+    int nupd = 0;                           // changes of Fw, Gw, divM, Hsw, Tpw, Urw (updates)
 
     // remote waves with a curvilinear or multi-block host (the host side, seastate_coupling_grids.cpp)
     bool hgrids = false;                    // the host maps at the physical cell centres of its grids

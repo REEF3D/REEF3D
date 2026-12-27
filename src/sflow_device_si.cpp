@@ -204,7 +204,8 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
         set(SFA_ETA1,q,get(SFA_ETA0,q));
         set(SFA_EL1,q,get(SFA_EL0,q));
-        set(SIA_KS,q,std::max(b->ks.V[q+qo],0.0));
+        set(SIA_KS,2*q,std::max(b->ks.V[q+qo],0.0));
+        set(SIA_KS,2*q+1,get(SFA_KS2,2*q+1));     // waves (waves_set)
     }
 
     if(nh)

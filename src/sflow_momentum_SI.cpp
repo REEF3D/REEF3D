@@ -1205,8 +1205,19 @@ void sflow_momentum_SI::friction_sub(lexer *p, fdm2D *b)
         return (b->veg->face(a,c,dir==1 ? a+1 : a,dir==1 ? c : c+1,cb,h) - cb)/h;
     };
 
+    // REEF3D::SEASTATE (A 750): the orbital motion of the waves at the bed in the speed (friction)
+    seastate_sflow *w = b->wave;
+    const double r = w!=nullptr ? w->stokes_ramp(p) : 0.0;
+    auto side = [&](int dir, double v)
+    {
+        if(w==nullptr)
+        return v;
+
+        return sqrt(v*v + 0.5*(w->friction_speed2(i,j,r) + w->friction_speed2(dir==1 ? i+1 : i,dir==1 ? j : j+1,r)));
+    };
+
     auto alpha = [&](int dir, double n, double A, double u, double grad, double v, double cl, double e)
-    { return sub_alpha(p,n,A,sg.fconvey(dir,i,j,e),u,grad,v,cl,plants(dir,i,j,n,A,e)); };
+    { return sub_alpha(p,n,A,sg.fconvey(dir,i,j,e),u,grad,side(dir,v),cl,plants(dir,i,j,n,A,e)); };
 
     auto lev = [&](int dir, int a, int c)
     {
@@ -1346,7 +1357,12 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     // step (dt gamma >> 1: thin flow on floodplains, steep rivers, large time steps). Shoreline faces and
     // REEF3D::HYDRO (the depth of the higher bed) keep the depth of face_depth
     // b->cl [m/s] is the linear drag of internal waves at a sill (HYDRO R 50 2/3): gamma = (c_f |u| + cl)/H
+    // REEF3D::SEASTATE (A 750): |u| with the orbital motion of the waves at the bed (seastate_coupling::friction_speed2)
     double manning,cf,u,v,h;
+    seastate_sflow *w = b->wave;
+    const double r = w!=nullptr ? w->stokes_ramp(p) : 0.0;
+    auto uw2 = [&](int a, int c, int e, int f)
+    { return w!=nullptr ? 0.5*(w->friction_speed2(a,c,r) + w->friction_speed2(e,f,r)) : 0.0; };
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
 
@@ -1395,7 +1411,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     if(b->veg!=nullptr)
     cf = b->veg->face(i,j,i+1,j,cf,h);
 
-    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
+    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i+1,j))/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
     }
 
     if(p->j_dir==1)
@@ -1418,7 +1434,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     if(b->veg!=nullptr)
     cf = b->veg->face(i,j,i,j+1,cf,h);
 
-    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
+    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i,j+1))/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
     }
 
     SLICELOOP4
@@ -1434,7 +1450,7 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     if(b->veg!=nullptr)
     cf = b->veg->cell(i,j,cf,h);
 
-    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h + p->dt*b->cl(i,j)/h);
+    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i,j))/h + p->dt*b->cl(i,j)/h);
     }
 }
 
@@ -1827,11 +1843,12 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
             manning = pow(0.5*(b->ks(i,j) + b->ks(f.gi,f.gj)),1.0/6.0)/20.0;
             cf = manning*manning*g/pow(h,1.0/3.0);
             u = qf(f.fi,f.fj)/h;
-            alf(f.fi,f.fj) = 1.0/(1.0 + dt*cf*fabs(u)/h);
+            const double uw2 = b->wave!=nullptr ? b->wave->friction_speed2(i,j,b->wave->stokes_ramp(p)) : 0.0;     // waves (friction)
+            alf(f.fi,f.fj) = 1.0/(1.0 + dt*cf*(uw2>0.0 ? sqrt(u*u + uw2) : fabs(u))/h);
 
                 if(b->sg!=nullptr)
                 alf(f.fi,f.fj) = sub_alpha(p,manning,h,b->sg->fconvey(xf ? 1 : 2,f.fi,f.fj,eu),xf ? fxU(f.fi,f.fj) : fyU(f.fi,f.fj),
-                                           f.s*(etai - etab)/f.dxp,xf ? b->V(i,j) : b->U(i,j),0.0);
+                                           f.s*(etai - etab)/f.dxp,uw2>0.0 ? sqrt(pow(xf ? b->V(i,j) : b->U(i,j),2.0) + uw2) : (xf ? b->V(i,j) : b->U(i,j)),0.0);
             }
 
         // the boundary value for the face gradients of t^n and t^{n+1} (held over the step)

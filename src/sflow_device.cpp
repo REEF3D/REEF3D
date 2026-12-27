@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
@@ -724,7 +725,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_EDX) n=10L*ny*w;
         if(a==SFA_EDY) n=10L*nx*w;
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
-            if(a==SFA_FC) n=5L*N*w;
+        if(a==SFA_FC) n=5L*N*w;
+        if(a==SFA_KS2) n=2L*N*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -794,6 +796,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -894,6 +897,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
@@ -1236,7 +1240,8 @@ void sflow_device::push(lexer *p,fdm2D *b)
 
         //  g n^2, n = ks^(1/6)/20 (sflow_rough_manning)
         const double mn=pow(std::max(b->ks.V[h],0.0),1.0/6.0)/20.0;
-        set(SFA_KS2,q,g*mn*mn);
+        set(SFA_KS2,2*q,g*mn*mn);
+        set(SFA_KS2,2*q+1,b->wave!=nullptr ? 1.16*1.16*b->wave->orbital().V[h]*b->wave->orbital().V[h] : 0.0);
 
         set(SFA_FC,5*q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
         for(int k=1;k<5;++k)

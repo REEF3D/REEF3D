@@ -52,6 +52,12 @@ void sflow_device::waves_set(lexer *p,fdm2D *b)
         set(SIA_WVF,4*q+1,Gw.V[h]);
         set(SIA_WVF,4*q+2,dM.V[h]);
         set(SIA_WVF,4*q+3,z0!=nullptr ? z0->V[h] : -1.0);
+
+        //  the orbital motion at the bed in the bed friction (seastate_coupling::friction_speed2), the ramp in the kernels
+        const double ur=b->wave->orbital().V[h], uw2=1.16*1.16*ur*ur;
+        set(SFA_KS2,2*q+1,uw2);
+        if(si)
+        set(SIA_KS,2*q+1,uw2);
     }
 
     //  W 207 7: the table of the Charnock roughness (met_forcing::charnock)

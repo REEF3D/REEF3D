@@ -70,7 +70,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_UH0, SFA_UH1, SFA_UH2, SFA_VH0, SFA_VH1, SFA_VH2,
                 SFA_U, SFA_V,
                 SFA_DEP,                            // still water depth
-                SFA_KS2,                            // g n^2 (Manning)
+                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed
+                                                    //     (A 750): 2 per cell
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
                 SFA_FC,                             // Coriolis parameter (W 211), wind stress Tx, Ty and air pressure
@@ -93,7 +94,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
 enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth,
                    SIA_QXD, SIA_QYD,                // ... rate of change of the discharge of the faces (sis_face_a)
-                   SIA_KS,                          // roughness height (friction of the faces)
+                   SIA_KS,                          // roughness height (friction of the faces), the waves as SFA_KS2: 2 per cell
                    SIA_HX, SIA_HY, SIA_ALX, SIA_ALY, SIA_MFX, SIA_MFY, SIA_QXA, SIA_QYA, SIA_QXN, SIA_QYN,
                    SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,
                    SIA_AXS, SIA_AYS, SIA_RR, SIA_DG, SIA_Z, SIA_R,  // eta solve, level 0
