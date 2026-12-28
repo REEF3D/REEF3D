@@ -48,6 +48,7 @@ void fnpf_ckpt_fields(lexer *p, fdm_fnpf *c, FD &&fd, FI &&fi)
 
     // resolved bodies (X 10): body nodes and the Neumann data of the body faces (fnpf_6DOF)
     fd("FBF",'F',c->FBF); fd("FBu",'F',c->FBu); fd("FBv",'F',c->FBv); fd("FBw",'F',c->FBw);
+    fd("FBx",'F',c->FBx); fd("FBy",'F',c->FBy); fd("FBz",'F',c->FBz);
 
     // the sigma grid and the flags of the lexer that change in time (wetting and drying)
     fd("sig",'F',p->sig); fd("sigx",'F',p->sigx); fd("sigy",'F',p->sigy); fd("sigxx",'F',p->sigxx);

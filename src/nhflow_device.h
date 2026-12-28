@@ -421,7 +421,6 @@ public:
     void si_maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
 private:
     void run(int kernel,nhf_host_par &H);
-    static int gate_now;                    // the gate of the launches queued now (nhf_par::gate), 0 none
     void cells(nhf_host_par &H,int i0,int i1,int j0,int j1,int k0,int k1);
     void columns(nhf_host_par &H);
     template<class R> void put(int a,const double *v,long n);
@@ -489,6 +488,7 @@ private:
     // (REEF3D_NHFLOW_DEVICE_PLAG=0: a new hierarchy at every solve, as before)
     bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_PLAG"))!=0;
     long plagre=0;          // solves done again with a new hierarchy
+    long pdiv=0;                 // pressure solves that ended above their start
     bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
     int plagit=0;           // the iterations of the solve of the first stage
     int plagwait=0;         // steps without the lag after a solve that needed more iterations with it

@@ -218,10 +218,6 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(g1==0)
         psolv->device(pdev);
         psolv->device_sweep_from(p->N62);
-        psolv->device_sweep_qc(p->N69==1);
-        if(p->N69==1 && p->mpirank==0)
-        cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"
-            <<(n69auto ? " (the default with A 769 2)" : "")<<endl;
 
         // the device covers the other terms too (seastate_device::terms_supported; the source object comes later; 0101:
         // ST4, A 732 3, 4, as well)
@@ -382,7 +378,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(pdev!=nullptr)
         {
         std::string why;
-            if(!pamr->device(pdev,p->N62,p->N69==1,why))
+            if(!pamr->device(pdev,p->N62,why))
             {
             if(p->mpirank==0)
             cout<<"SEASTATE on a device (N 60 "<<p->N60<<"): "<<why<<"; the CPU"<<endl;
@@ -487,12 +483,6 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     a767auto = (p->A767<0);
     if(p->A767<0)
     p->A767 = (p->N60>0) ? 1 : 0;
-
-    // N 69 not given: the quadrants at the same time on the device with the conservative DIA (A 769 2), where it was the
-    // faster order in the cases measured (stages 31 and 35 of handoff 11), else one after the other
-    n69auto = (p->N69<0);
-    if(p->N69<0)
-    p->N69 = (p->N60>0 && p->A769==2) ? 1 : 0;
 
     if(p->A700!=1 && p->A700!=2)
     msg = "A 700: mode must be 1 (nonstationary) or 2 (stationary)";
@@ -789,6 +779,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         dev_why = "with mesh refinement (G 1) the device needs wind input (A 730) and no vegetation (A 754)";
         else if(g1>0 && (p->G45>0 || p->G46>0.0))
         dev_why = "with mesh refinement (G 1) the device does not measure the work of the cells (G 45, G 46)";
+        else if((p->A720>0 || (p->A750==2 && p->A753==2)) && (p->A732>=1 || p->A740==1))
+        dev_why = "the device does not cover the breaking of the waves on an opposing current (A 720, A 753 2)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
         dev_why = "the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     }

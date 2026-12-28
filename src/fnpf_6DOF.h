@@ -74,7 +74,6 @@ struct fnpf_6DOF_grid
     int serial = -1;                // fnpf_amr patch serial number (the grid follows its patch)
     bool fresh = false;             // body geometry not yet built
     bool l0 = true;                 // level 0: MPI exchange and global reductions; patch: local
-    double del = 0.0;               // load sampling distance off the hull
     double *psi0 = nullptr;
     double *psi[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
     // several bodies (X 20): the unit modes of the bodies 1, 2, ... [6*(nb-1)+m] (body 0: psi), each
@@ -82,6 +81,8 @@ struct fnpf_6DOF_grid
     vector<double*> psib;
     double *cal[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};    // X 36 1: scratch of the calibration
     double *zero = nullptr;
+    vector<int> hullcol;            // the columns (i, j) within 2 of one with a body node or a closed face
+    vector<char> hullmark;
     int *mark = nullptr;
     vector<int> todo;               // scratch: the open body nodes (extrapolate, body_velocities), the footprint columns
     slice4 *foot = nullptr, *psiD = nullptr, *zeroslice = nullptr, *eta_ext = nullptr, *fi_ext = nullptr;
@@ -174,8 +175,10 @@ private:
     bool dev_D = false;     // ... made by devdata for the solve
     void geometry(fnpf_6DOF_grid&, ghostcell*);
     void extrapolate(fnpf_6DOF_grid&, ghostcell*, double*);
+    void close_slivers(fnpf_6DOF_grid&, ghostcell*);
     void close_pockets(fnpf_6DOF_grid&, ghostcell*, double *FBF);
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
+    void hull_velocities(fnpf_6DOF_grid&);
     void ini(lexer*, fdm_fnpf*, ghostcell*);
     void sigma_aspect(lexer*, fdm_fnpf*, ghostcell*);   // top sigma layer against the finest cell at the bodies, X 47 auto
     void forces(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int);

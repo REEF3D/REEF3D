@@ -1,0 +1,39 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 11": "0 0 2 0 0 0",
+  "X 110": null,
+  "X 21": null,
+  "B 90": "0",
+  "B 92": null,
+  "B 93": null
+ },
+ "ctrl_add": [
+  "X 22 6.2832",
+  "X 23 6.0 0.025 0.5",
+  "X 24 1.0 0.39 1.0",
+  "X 180 1",
+  "X 182 6.0 0.025 0.5",
+  "X 185 0",
+  "X 240 1"
+ ],
+ "files": [
+  "floating.stl",
+  "6DOF_motion.dat"
+ ],
+ "np": 1,
+ "steps": 200,
+ "description": "A half ellipse (0.8 m x 0.2 m) from an STL file in still water in forced heave from a motion file (X 240 1, 4 mm, T 1 s): the faces of the cells closed by the part the hull covers, the open part of the top face at the waterline, the exchange of eta and Fifsf next to the footprint (X 17), the loads from the water at the hull.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "motionfile"
+ ],
+ "covers": [
+  "sixdof_obj_fnpf::face_cuts_fnpf, hull_point_set",
+  "fnpf_body_bc partly closed faces",
+  "fnpf_6DOF::close_slivers, hull_velocities, footprint X 17"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -38,6 +38,8 @@ public:
     // runtime coupling (reefcouple, I 243): state of the bodies
     int body_count() const override {return int(fb_obj.size());}
     void body_state(int, double*) const override;
+    bool contact_body(int, contact_hull&) const override;
+    void contact_load(int, const double*, const double*) override;
     
 	sixdof_cfd(lexer*, fdm*, ghostcell*);
 	virtual ~sixdof_cfd();

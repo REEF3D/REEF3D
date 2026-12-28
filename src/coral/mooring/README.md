@@ -43,6 +43,8 @@ Mooring lines and cables.
   nonlinear elasticity from a stress-strain table (`mooring_props::EA_strain`, `EA_tension`; input `EA_curve`), a
   current profile over the height (`mooring_system::set_current_profile`; input `current_profile`), outputs at the
   nodes (`set_line_outputs`: node positions, segment tensions; input `outputs p|t`)
+* sub-step: from the stiffest of axial spring, bending and contact. `kb` and `cb` count also for a line that touches nothing: a light wire (some grams per metre) needs
+  small ones of its own (`kb 1 cb 0`), else the default contact slows the whole system down
 * pretension (`pretension <T> [pretension_end a|b]`, `mooring_system::set_pretension`): the unstretched length of a
   line from the tension of its end segment at an end, in the static equilibrium between the start positions of its ends
   (`attach_t::r0`, the same after a restart or a displaced start); a bracketed secant on the discretized line (the
@@ -62,7 +64,8 @@ jumper of Lowe and Langley (2006, top tension in motion and waves) and the chain
 static tension, the ratios of the dynamic peaks); `Regression/unit/coral_moordyn_test.cpp` checks CORAL against
 the stored MoorDyn time series and the published values. `Regression/unit/coral_cable_test.cpp`: cantilevers of two sections and with a bend
 stiffener against beam theory, the static start of a lazy-wave power cable, the fatigue of a cantilever in closed form, a tether on a junction, the armour's stick and slip in a bending bench (loops, their energy, restart,
-bending around, the limit over the tension); CORAL/validation 85: the bench against the finite elements of a 66 kV cable. Known differences:
+bending around, the limit over the tension); CORAL/validation 85: the bench against the finite elements of a 66 kV cable. CORAL/validation 125:
+a lazy-wave cable in a current against the FloWave test (shape, vibration). Known differences:
 MoorDyn's seabed damping also pulls a node that rises from the seabed (CORAL's contact only pushes: snap loads of
 a chain lifting off differ a little), MoorDyn's points take their whole volume above the free surface (CORAL: the
 submerged part), MoorDyn's initial condition leaves the current out (CORAL's static start takes it), MoorDyn holds

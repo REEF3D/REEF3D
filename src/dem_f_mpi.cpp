@@ -894,11 +894,12 @@ void dem_f::global_stats(ghostcell *pgc, double &vmax, double &rmin, double &afl
         if(B.ghost || !B.active || B.fixed)
         continue;
         double rb = core.shapes[B.shape].rbound;
+        if(!B.structure)
         rmin = std::min(rmin,rb);
         vmax = std::max(vmax, B.v.norm() + rb*B.w.norm());
 
         // free flight (E 37): acceleration of a particle without contact over its bounding radius
-        if(flight>0.0 && !B.loaded && rb>0.0)
+        if(flight>0.0 && !B.loaded && !B.structure && rb>0.0)
         {
             double meff = B.m + B.madd;
             if(meff>0.0)

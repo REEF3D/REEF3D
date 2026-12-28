@@ -332,6 +332,12 @@ void fnpf_ice::contact(lexer *p)
     cout<<mdl<<" ice: floe "<<fl.id<<" left the domain at t = "<<p->simtime+dt<<" and is removed"<<endl;
     }
 
+    // large loose floes that the hull has cut: free motion over the step
+    map<int,ice_plate> pl;
+    plates(pl);
+    if(!pl.empty())
+    plate_free(p,pl);
+
     // a hull with a sloping bow breaks level ice and presses free ice down, it is not part of the planar contact
     hull_loads(p);
 
@@ -381,7 +387,46 @@ void fnpf_ice::contact(lexer *p)
         }
     }
 
+    // plates: one body for the parts together, behind the bodies of the floes
+    plates(pl);
+    if(!pl.empty())
+    {
+        std::map<int,int> own;
+        for(size_t nb=0; nb<map.size(); ++nb)
+        own[map[nb]] = int(nb);
+        for(auto &kv : pl)
+        {
+        const ice_plate &P = kv.second;
+        ice_body2D m;
+        m.x  = P.x;
+        m.y  = P.y;
+        m.vx = P.u;
+        m.vy = P.v;
+        m.w  = P.w;
+        m.im = 1.0/P.m;
+        m.iI = 1.0/P.I;
+        for(int f : P.part)
+        {
+        ice_body2D &b = body[own[f]];
+        b.ma = int(body.size());
+        b.im = m.im;
+        b.iI = m.iI;
+        }
+        body.push_back(m);
+        }
+    }
+
     pcontact->solve(body,dt,is2D);
+
+    {
+    size_t nb=map.size();
+    for(auto &kv : pl)
+    {
+    const ice_body2D &m = body[nb++];
+    if(m.ncontact>0)
+    plate_move(kv.second,m.vx,m.vy,m.w,dt);
+    }
+    }
 
     if(crushout.is_open())
     for(const auto &rc : pcontact->records())

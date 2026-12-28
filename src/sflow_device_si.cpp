@@ -1167,6 +1167,7 @@ void sflow_device::si_solve()
 void sflow_device::si_finish()
 {
     si_end();
+    bed_here();
     si_sweep();
 }
 

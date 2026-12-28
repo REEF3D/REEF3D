@@ -1,0 +1,31 @@
+{
+ "base": "seastate_sflow_setup_sed",
+ "np": 1,
+ "description": "seastate_sflow_setup_sed 4 cells across, hydrostatic, bed load only (S 120 0), A 767 1 as the device of SEASTATE, a bed update every 5 steps; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "seastate",
+  "waves",
+  "wetdry"
+ ],
+ "covers": [
+  "sediment transport with SFLOW, the CPU run of the device cases"
+ ],
+ "control_set": {
+  "B 10": "0.0 800.0 0.0 40.0 0.0 15.0",
+  "S 61": null,
+  "T 61": "200.0 800.0 -1.0 41.0 0.0 12.0"
+ },
+ "ctrl_set": {
+  "S 44": "5",
+  "S 120": null
+ },
+ "ctrl_add": [
+  "A 220 0",
+  "A 767 1"
+ ],
+ "steps": 600,
+ "architect": "Hans Bihs"
+}

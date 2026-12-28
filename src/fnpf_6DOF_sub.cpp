@@ -262,7 +262,7 @@ void fnpf_6DOF::forces_level(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int i
             {
                 return amr->owns_point(x,y,id);
             };
-            fb_obj[nb]->forces_fnpf_sum(G.p,G.c,G.psi0,G.psi,false,G.del,&own,S);
+            fb_obj[nb]->forces_fnpf_sum(G.p,G.c,G.psi0,G.psi,false,&own,S);
         }
         
         fb_obj[nb]->strips_collect_fnpf(false,false);

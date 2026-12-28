@@ -47,6 +47,10 @@ void sixdof_obj::update_forces(lexer *p)
     // Forces in inertial system: external loads, linear damping, DOF modes
     double Fext[6] = {Xext + Xe, Yext + Ye, Zext + Ze, Kext + Ke, Mext + Me, Next + Ne};
     
+    // contacts with the particles of REEF3D::DEM, constant over the time step
+    for(int qn=0; qn<6; ++qn)
+    Fext[qn] += Fcon[qn];
+
     // load models (ship module): evaluated with the state of the stage
     bool am_load = false;
     Eigen::Matrix<double,6,6> A_load;
@@ -503,3 +507,56 @@ bool sixdof_obj::p_fixed_dof(lexer *p, int n)
     return rb.fixed(n);
 }
 
+// ---------------------------------------------------------------------------------------------
+// contacts with the particles of REEF3D::DEM (E 10 1)
+// ---------------------------------------------------------------------------------------------
+
+bool sixdof_obj::contact_body(sixdof::contact_hull &H) const
+{
+    H.mass = rb.mass;
+    H.twoD = rb.twoD;
+    H.tricount = geom.tricount;
+    H.entities = geom.entity_count;
+    H.x = geom.tri_x0;
+    H.y = geom.tri_y0;
+    H.z = geom.tri_z0;
+    H.tstart = geom.tstart;
+    H.tend = geom.tend;
+
+    for(int qn=0; qn<9; ++qn)
+    H.I[qn] = rb.I(qn/3,qn%3);
+
+    for(int qn=0; qn<6; ++qn)
+    H.dof[qn] = rb.dof[qn];
+
+    // (a swimming fish changes its shape)
+    return geom.deform==nullptr;
+}
+
+void sixdof_obj::contact_load(const double *F, const double *shift)
+{
+    for(int qn=0; qn<6; ++qn)
+    Fcon[qn] = F[qn];
+
+    bool move = false;
+
+    for(int qn=0; qn<6; ++qn)
+    move = move || (shift!=nullptr && shift[qn]!=0.0);
+
+    if(!move)
+    return;
+
+    // free directions only (the shift of the others is zero)
+    rb.c += Eigen::Vector3d(shift[0],shift[1],shift[2]);
+
+    const Eigen::Vector3d r(shift[3],shift[4],shift[5]);
+    const double an = r.norm();
+
+    if(an>1.0e-14)
+    {
+        const Eigen::Quaterniond q = Eigen::Quaterniond(Eigen::AngleAxisd(an,r/an))*Eigen::Quaterniond(rb.e(0),rb.e(1),rb.e(2),rb.e(3));
+        rb.e << q.w(), q.x(), q.y(), q.z();
+        rb.e.normalize();
+        rb.quat_matrices();
+    }
+}

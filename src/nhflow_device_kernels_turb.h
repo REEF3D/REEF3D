@@ -515,7 +515,8 @@ NHF_INL void nhk_tmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
         if(ke==1)
         {
-        mp += tc[TC_C2]*nhf_max(ev,0.0f)/(kv>tc[TC_E10] ? nhf_abs(kv) : tc[TC_P20]);
+        // the lower bound of k of the k equation (nhflow_kepsilon_func::epssource)
+        mp += tc[TC_C2]*nhf_max(ev,0.0f)/(kv>tc[TC_E10] ? kv : tc[TC_E10]);
 
         const sfr kpos = nhf_max(kv,0.0f);
 
@@ -819,6 +820,19 @@ NHF_INL void nhk_tev(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
 
     if(f4[n]==0)
     return;
+
+    // a solid and a dry column (the end of nhflow_kepsilon_func / nhflow_komega_func::eddyvisc): no eddy viscosity
+    if(B[P.a[30]+q]==0 || df[n]==2)
+    {
+    F[P.a[6]+n] = 0.0f;
+    F[P.a[7]+n] = 0.0f;
+
+    if(P.a[25]>=0 && nhf_ti(tc,TC_A559)>0)
+    for(int m=0; m<6; ++m)
+    F[P.a[25]+m*P.a[27]+n] = 0.0f;
+
+    return;
+    }
 
     const int jdir = P.jdir;
     const int ke = nhf_ti(tc,TC_MODEL)==1 ? 1 : 0;

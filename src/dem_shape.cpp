@@ -293,6 +293,19 @@ bool dem_shape::build_mesh(const string &file, double scale, int res, double pad
     type = DEM_MESH;
     build_sdf_grid(res,pad);
 
+    // hollow: a vertex in front of the plane of a triangle
+    hollow = false;
+    for(size_t t=0; t<tri.size() && !hollow; t+=3)
+    {
+        dem_vec nt = (vert[tri[t+1]]-vert[tri[t]]).cross(vert[tri[t+2]]-vert[tri[t]]);
+        double nn = nt.norm();
+        if(nn<=1.0e-12*rbound*rbound)
+        continue;
+        nt /= nn;
+        for(size_t v=0; v<vert.size() && !hollow; ++v)
+        hollow = nt.dot(vert[v]-vert[tri[t]]) > 1.0e-3*rbound;
+    }
+
     // the winding number of a closed surface is 0 outside and 1 inside. A missing, doubled or turned
     // triangle gives values between them, and with them a wrong sign of the level set (a point 4 mm below a
     // cube of 20 mm was 0.8 mm inside it) and a wrong volume, mass and inertia
@@ -599,7 +612,7 @@ double dem_shape::sdf_grid(const dem_vec &y) const
     return (y-cs).norm();
 }
 
-dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
+dem_vec dem_shape::sdf_grid_grad(const dem_vec &y, double *length) const
 {
     dem_vec s = (y-g0)/gdx;
     dem_vec sc;
@@ -613,6 +626,8 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
         dem_vec cs = xb - sdf_grid(xb)*sdf_grid_grad(xb);
         dem_vec d = y-cs;
         double nd = d.norm();
+        if(length)
+        *length = 1.0;
         return nd>1.0e-300 ? dem_vec(d/nd) : dem_vec((s-sc).normalized());
     }
 
@@ -630,7 +645,75 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
 
     dem_vec g(gx,gy,gz);
     double nn = g.norm();
+    if(length)
+    *length = nn/gdx;
     return nn>1.0e-12 ? dem_vec(g/nn) : dem_vec(y.normalized());
+}
+
+// The level set of a hollow shape is the distance to the nearest face. In an inner corner a sphere had one contact,
+// with one face in this step and with the other one in the next, and never came to rest. The faces are
+// found from the level set at six points around the centre, at the distance h of 0.2 r or 1.5 cells of the level-set
+// grid: near a convex or flat surface its gradient turns by not more than about h/r between them, so
+// a direction that differs by clearly more belongs to another face. A point where the gradient is
+// shorter than 1 lies between two faces and tells nothing; at the centre itself such a gradient held the
+// sphere 0.6 mm away from a face as if there were a third one. Not for spheres with a radius below two
+// cells: the grid does not resolve the corner for them
+int dem_shape::hollow_faces(const dem_vec &y, double r, double margin, dem_vec n[3], double gap[3]) const
+{
+    if(!hollow || type!=DEM_MESH || r<2.0*gdx)
+    return 0;
+
+    const double h = std::max(0.2*r,1.5*gdx);
+    const double same = cos(1.2*h/r + 0.09);
+    dem_vec cn[7];
+    double cg[7];
+    int nc = 0, faces = 0;
+    bool between = false;       // the centre itself
+    for(int k=0; k<7; ++k)
+    {
+        dem_vec s = dem_vec::Zero();
+        if(k>0)
+        s((k-1)/2) = k%2==1 ? h : -h;
+        double length;
+        dem_vec g = sdf_grid_grad(y+s,&length);
+        if(length<0.97)
+        {
+            if(k==0)
+            between = true;
+            continue;
+        }
+        ++faces;
+        // the plane of that face seen from the centre
+        double d = sdf_grid(y+s) - s.dot(g) - r;
+        if(d>=margin)
+        continue;
+        cn[nc] = g;
+        cg[nc] = d;
+        ++nc;
+    }
+
+    // the nearest first, each direction once
+    int nf = 0;
+    while(nf<3)
+    {
+        int best = -1;
+        for(int k=0; k<nc; ++k)
+        {
+            bool seen = false;
+            for(int q=0; q<nf; ++q)
+            seen = seen || cn[k].dot(n[q])>same;
+            if(!seen && (best<0 || cg[k]<cg[best]))
+            best = k;
+        }
+        if(best<0)
+        break;
+        n[nf] = cn[best];
+        gap[nf] = cg[best];
+        ++nf;
+    }
+    if(between && faces>0)
+    return nf>0 ? nf : -1;
+    return nf>1 ? nf : 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,6 +743,9 @@ double dem_shape::sdf(const dem_vec &y) const
         dem_vec x;
         return ellipsoid_closest(y,x);
     }
+
+    if(hull())
+    return hull_distance(y,nullptr);
 
     return sdf_grid(y);
 }
@@ -694,6 +780,13 @@ dem_vec dem_shape::sdf_grad(const dem_vec &y) const
         dem_vec g(x(0)/(dim(0)*dim(0)),x(1)/(dim(1)*dim(1)),x(2)/(dim(2)*dim(2)));
         double nn = g.norm();
         return nn>1.0e-300 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
+    }
+
+    if(hull())
+    {
+        dem_vec g;
+        hull_distance(y,&g);
+        return g;
     }
 
     return sdf_grid_grad(y);
@@ -1148,5 +1241,514 @@ void dem_shape::icosphere(int levels)
             nt.insert(nt.end(),{a,ab,ca, b,bc,ab, c,ca,bc, ab,bc,ca});
         }
         tri = nt;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// hull of a floating body (6DOF)
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+    // closest point of a triangle and what it lies on: 0 the face, 1..3 the edge ab, bc, ca, 4..6 the corner a, b, c
+    dem_vec closest_on_triangle(const dem_vec &p, const dem_vec &a, const dem_vec &b, const dem_vec &c, int &on)
+    {
+        const dem_vec ab = b-a, ac = c-a, ap = p-a;
+        const double d1 = ab.dot(ap), d2 = ac.dot(ap);
+        if(d1<=0.0 && d2<=0.0) {on=4; return a;}
+        const dem_vec bp = p-b;
+        const double d3 = ab.dot(bp), d4 = ac.dot(bp);
+        if(d3>=0.0 && d4<=d3) {on=5; return b;}
+        const double vc = d1*d4 - d3*d2;
+        if(vc<=0.0 && d1>=0.0 && d3<=0.0) {on=1; return a + (d1/(d1-d3))*ab;}
+        const dem_vec cp = p-c;
+        const double d5 = ab.dot(cp), d6 = ac.dot(cp);
+        if(d6>=0.0 && d5<=d6) {on=6; return c;}
+        const double vb = d5*d2 - d1*d6;
+        if(vb<=0.0 && d2>=0.0 && d6<=0.0) {on=3; return a + (d2/(d2-d6))*ac;}
+        const double va = d3*d6 - d5*d4;
+        if(va<=0.0 && (d4-d3)>=0.0 && (d5-d6)>=0.0) {on=2; return b + ((d4-d3)/((d4-d3)+(d5-d6)))*(c-b);}
+        const double den = 1.0/(va+vb+vc);
+        on = 0;
+        return a + ab*(vb*den) + ac*(vc*den);
+    }
+
+    double box_dist2(const dem_vec &y, const dem_vec &lo, const dem_vec &hi)
+    {
+        return (lo-y).cwiseMax(y-hi).cwiseMax(0.0).squaredNorm();
+    }
+}
+
+bool dem_shape::build_hull(const vector<double> &xyz, const vector<int> &group, double spacing, string &err)
+{
+    const int nraw = int(xyz.size()/9);
+    type = DEM_MESH;
+    vert.clear(); tri.clear(); tree.clear(); order.clear(); root.clear(); hole.clear();
+    nodes.clear(); nodeside.clear(); nodeedge.clear(); corners.clear();
+    edgeend.clear(); edgenode.clear(); edgens.clear(); edgehmax = 0.0;
+
+    if(nraw<4)
+    {
+        err = "it has no surface";
+        return false;
+    }
+
+    dem_vec lo = dem_vec::Constant(1.0e30), hi = -lo;
+    for(int n=0; n<3*nraw; ++n)
+    {
+        dem_vec v(xyz[3*n],xyz[3*n+1],xyz[3*n+2]);
+        lo = lo.cwiseMin(v);
+        hi = hi.cwiseMax(v);
+    }
+    bblo = lo;
+    bbhi = hi;
+    const double tolw = 1.0e-7*(hi-lo).norm();
+
+    // vertices, welded within each group (two boxes of one hull that touch stay two closed surfaces)
+    {
+        map<array<long long,4>,int> index;
+        for(int t=0; t<nraw; ++t)
+        {
+            int id[3];
+            for(int m=0; m<3; ++m)
+            {
+                dem_vec v(xyz[9*t+3*m],xyz[9*t+3*m+1],xyz[9*t+3*m+2]);
+                array<long long,4> key = {group[t],llround(v(0)/tolw),llround(v(1)/tolw),llround(v(2)/tolw)};
+                id[m] = -1;
+                for(int c=0; c<27 && id[m]<0; ++c)
+                {
+                    auto in = index.find({key[0],key[1]+c%3-1,key[2]+(c/3)%3-1,key[3]+c/9-1});
+                    if(in!=index.end() && (vert[in->second]-v).norm()<=tolw)
+                    id[m] = in->second;
+                }
+                if(id[m]<0)
+                {
+                    id[m] = int(vert.size());
+                    index[key] = id[m];
+                    vert.push_back(v);
+                }
+            }
+            // triangles without an area are left out
+            if(id[0]==id[1] || id[1]==id[2] || id[2]==id[0])
+            continue;
+            if(((vert[id[1]]-vert[id[0]]).cross(vert[id[2]]-vert[id[0]])).norm()<=1.0e-14*(hi-lo).squaredNorm())
+            continue;
+            tri.insert(tri.end(),{id[0],id[1],id[2]});
+        }
+    }
+    const int nt = int(tri.size()/3);
+    if(nt<4)
+    {
+        err = "it has no surface";
+        return false;
+    }
+
+    // closed parts: triangles connected over their vertices
+    vector<int> up(vert.size());
+    for(size_t v=0; v<up.size(); ++v)
+    up[v] = int(v);
+    auto top = [&](int v)
+    {
+        while(up[v]!=v)
+        v = up[v] = up[up[v]];
+        return v;
+    };
+    for(int t=0; t<nt; ++t)
+    for(int m=1; m<3; ++m)
+    up[top(tri[3*t+m])] = top(tri[3*t]);
+
+    map<int,int> partof;
+    vector<vector<int>> part;
+    for(int t=0; t<nt; ++t)
+    {
+        auto in = partof.insert({top(tri[3*t]),int(part.size())});
+        if(in.second)
+        part.push_back({});
+        part[in.first->second].push_back(t);
+    }
+
+    // volume and area vector of every part. A closed surface has no resulting area; an open one with two equal
+    // holes neither, there the winding number at places next to the surface is no whole number
+    auto winding = [&](const dem_vec &y, const vector<int> &list)
+    {
+        double om = 0.0;
+        for(int t : list)
+        {
+            dem_vec a = vert[tri[3*t]]-y, b = vert[tri[3*t+1]]-y, c = vert[tri[3*t+2]]-y;
+            double la=a.norm(), lb=b.norm(), lc=c.norm();
+            om += 2.0*atan2(a.dot(b.cross(c)),la*lb*lc + a.dot(b)*lc + a.dot(c)*lb + b.dot(c)*la);
+        }
+        return om/(4.0*dem_pi);
+    };
+
+    vector<double> vol(part.size(),0.0);
+    area = 0.0;
+    for(size_t k=0; k<part.size(); ++k)
+    {
+        dem_vec sum = dem_vec::Zero();
+        double ak = 0.0;
+        const dem_vec o = vert[tri[3*part[k][0]]];
+        for(int t : part[k])
+        {
+            dem_vec a = vert[tri[3*t]]-o, b = vert[tri[3*t+1]]-o, c = vert[tri[3*t+2]]-o;
+            dem_vec s = 0.5*(b-a).cross(c-a);
+            sum += s;
+            ak += s.norm();
+            vol[k] += a.dot(b.cross(c))/6.0;
+        }
+        area += ak;
+        bool open = sum.norm()>1.0e-3*ak;
+        const int step = std::max(1,int(part[k].size())/32);
+        for(size_t q=0; q<part[k].size() && !open; q+=step)
+        {
+            const int t = part[k][q];
+            const dem_vec &a = vert[tri[3*t]], &b = vert[tri[3*t+1]], &c = vert[tri[3*t+2]];
+            dem_vec s = (b-a).cross(c-a);
+            double w = winding((a+b+c)/3.0 + 1.0e-3*s/sqrt(s.norm()),part[k]);
+            open = fabs(w-round(w))>0.1;
+        }
+        if(open)
+        {
+            err = "its surface is not closed, or some of its triangles are turned";
+            return false;
+        }
+        if(fabs(vol[k])<=1.0e-9*ak*sqrt(ak))
+        {
+            err = "a part of its surface encloses no volume";
+            return false;
+        }
+    }
+
+    // a part with inward normals: the wall of a cavity if it lies within the others, otherwise turned round
+    hole.assign(part.size(),0);
+    volume = 0.0;
+    for(size_t k=0; k<part.size(); ++k)
+    {
+        if(vol[k]<0.0)
+        {
+            double w = 0.0;
+            for(size_t j=0; j<part.size(); ++j)
+            if(vol[j]>0.0)
+            w += winding(vert[tri[3*part[k][0]]],part[j]);
+            if(w>0.5)
+            hole[k] = 1;
+            else
+            for(int t : part[k])
+            std::swap(tri[3*t+1],tri[3*t+2]);
+        }
+        volume += hole[k] ? vol[k] : fabs(vol[k]);
+    }
+
+    rbound = 0.0;
+    for(auto &v : vert)
+    rbound = std::max(rbound,v.norm());
+    deq = pow(6.0*std::max(volume,1.0e-12*rbound*rbound*rbound)/dem_pi,1.0/3.0);
+    sphericity = 1.0;
+
+    // normals
+    fnormal.assign(nt,dem_vec::Zero());
+    vnormal.assign(vert.size(),dem_vec::Zero());
+    enormal.assign(3*nt,dem_vec::Zero());
+    map<pair<int,int>,vector<int>> edges;       // the triangles of each edge (3 t + number of the edge)
+    for(int t=0; t<nt; ++t)
+    {
+        const int *v = &tri[3*t];
+        fnormal[t] = (vert[v[1]]-vert[v[0]]).cross(vert[v[2]]-vert[v[0]]).normalized();
+        for(int m=0; m<3; ++m)
+        {
+            const int a = v[m], b = v[(m+1)%3], c = v[(m+2)%3];
+            edges[{std::min(a,b),std::max(a,b)}].push_back(3*t+m);
+            double ca = (vert[b]-vert[a]).normalized().dot((vert[c]-vert[a]).normalized());
+            vnormal[a] += acos(std::max(-1.0,std::min(1.0,ca)))*fnormal[t];
+        }
+    }
+    for(auto &v : vnormal)
+    v.normalize();
+
+    // flat faces and sharp edges
+    vector<int> fup(nt);
+    for(int t=0; t<nt; ++t)
+    fup[t] = t;
+    auto ftop = [&](int t)
+    {
+        while(fup[t]!=t)
+        t = fup[t] = fup[fup[t]];
+        return t;
+    };
+    vector<int> node(vert.size(),-1);
+    tricor.assign(3*nt,-1);
+    triedge.assign(3*nt,-1);
+    triedgeid.assign(3*nt,-1);
+    spacing = std::max(spacing,1.0e-4*rbound);
+    int ne = 0;
+    for(auto &ed : edges)
+    {
+        const vector<int> &l = ed.second;
+        dem_vec s = dem_vec::Zero();
+        for(int e : l)
+        s += fnormal[e/3];
+        s = s.norm()>1.0e-12 ? dem_vec(s.normalized()) : fnormal[l[0]/3];
+        for(int e : l)
+        {
+            enormal[e] = s;
+            triedgeid[e] = ne;
+        }
+        ++ne;
+
+        if(l.size()==2 && fnormal[l[0]/3].dot(fnormal[l[1]/3])>1.0-1.0e-6)
+        {
+            fup[ftop(l[0]/3)] = ftop(l[1]/3);
+            continue;
+        }
+
+        const int va = ed.first.first, vb = ed.first.second;
+        for(int v : {va,vb})
+        if(node[v]<0)
+        {
+            node[v] = int(nodes.size());
+            corners.push_back(node[v]);
+            nodes.push_back(vert[v]);
+            nodeside.push_back(0);
+            nodeedge.push_back(-1);
+        }
+        for(int e : l)
+        triedge[e] = int(edgens.size());
+        const double len = (vert[vb]-vert[va]).norm();
+        edgeend.push_back(vert[va]);
+        edgeend.push_back(vert[vb]);
+        edgenode.push_back(node[va]);
+        edgenode.push_back(node[vb]);
+        edgens.push_back(std::max(2,int(ceil(len/spacing))));
+        edgehmax = std::max(edgehmax,len/double(edgens.back()));
+    }
+    face.resize(nt);
+    for(int t=0; t<nt; ++t)
+    {
+        face[t] = ftop(t);
+        for(int m=0; m<3; ++m)
+        tricor[3*t+m] = node[tri[3*t+m]];
+    }
+    polyhedron = true;
+
+    // trees
+    vector<dem_vec> mid(nt);
+    for(int t=0; t<nt; ++t)
+    mid[t] = (vert[tri[3*t]]+vert[tri[3*t+1]]+vert[tri[3*t+2]])/3.0;
+    for(auto &l : part)
+    {
+        const int first = int(order.size());
+        order.insert(order.end(),l.begin(),l.end());
+        root.push_back(build_tree(first,int(l.size()),mid));
+    }
+    return true;
+}
+
+int dem_shape::build_tree(int first, int count, const vector<dem_vec> &mid)
+{
+    const int id = int(tree.size());
+    tree.push_back({dem_vec::Constant(1.0e30),dem_vec::Constant(-1.0e30),first,count,-1});
+    dem_vec lo = tree[id].lo, hi = tree[id].hi, ml = lo, mh = hi;
+    for(int q=first; q<first+count; ++q)
+    {
+        for(int m=0; m<3; ++m)
+        {
+            lo = lo.cwiseMin(vert[tri[3*order[q]+m]]);
+            hi = hi.cwiseMax(vert[tri[3*order[q]+m]]);
+        }
+        ml = ml.cwiseMin(mid[order[q]]);
+        mh = mh.cwiseMax(mid[order[q]]);
+    }
+    tree[id].lo = lo;
+    tree[id].hi = hi;
+    if(count<=4)
+    return id;
+
+    int d;
+    (mh-ml).maxCoeff(&d);
+    const int half = count/2;
+    std::nth_element(order.begin()+first,order.begin()+first+half,order.begin()+first+count,[&](int a, int b)
+    {
+        return mid[a](d)!=mid[b](d) ? mid[a](d)<mid[b](d) : a<b;
+    });
+    build_tree(first,half,mid);
+    const int r = build_tree(first+half,count-half,mid);
+    tree[id].count = 0;
+    tree[id].right = r;
+    return id;
+}
+
+// signed distance to the hull: the distance to the closest triangle, with the sign from the normal of the
+// face, edge or corner there (angle-weighted normal in a corner: Baerentzen and Aanaes 2005). Several
+// closed parts: their union, without the cavities
+double dem_shape::hull_distance(const dem_vec &y, dem_vec *grad) const
+{
+    double phi = 1.0e30;
+    dem_vec gphi = dem_vec::UnitZ();
+
+    for(int turn=0; turn<2; ++turn)
+    for(size_t k=0; k<root.size(); ++k)
+    {
+        if(int(hole[k])!=turn)
+        continue;
+
+        // a part farther away than the closest one so far: no need to look
+        double best = 1.0e60;
+        if(turn==0 && phi<1.0e29 && box_dist2(y,tree[root[k]].lo,tree[root[k]].hi)>std::max(phi,0.0)*std::max(phi,0.0))
+        continue;
+        int bt = -1, bon = 0;
+        dem_vec bx = y;
+
+        int stack[128], n = 0;
+        stack[n++] = root[k];
+        while(n>0)
+        {
+            const hull_node &N = tree[stack[--n]];
+            if(box_dist2(y,N.lo,N.hi)>=best)
+            continue;
+            if(N.count==0)
+            {
+                const int l = int(&N-&tree[0])+1, r = N.right;
+                const bool lf = box_dist2(y,tree[l].lo,tree[l].hi) <= box_dist2(y,tree[r].lo,tree[r].hi);
+                stack[n++] = lf ? r : l;
+                stack[n++] = lf ? l : r;
+                continue;
+            }
+            for(int q=N.first; q<N.first+N.count; ++q)
+            {
+                const int t = order[q];
+                int on;
+                dem_vec x = closest_on_triangle(y,vert[tri[3*t]],vert[tri[3*t+1]],vert[tri[3*t+2]],on);
+                const double d2 = (x-y).squaredNorm();
+                if(d2<best)
+                {
+                    best = d2;
+                    bt = t;
+                    bon = on;
+                    bx = x;
+                }
+            }
+        }
+        if(bt<0)
+        continue;
+
+        const dem_vec &nn = bon==0 ? fnormal[bt] : (bon<4 ? enormal[3*bt+bon-1] : vnormal[tri[3*bt+bon-4]]);
+        const double d = sqrt(best), s = (y-bx).dot(nn)<0.0 ? -1.0 : 1.0;
+        if(turn==0 ? s*d<phi : s*d>phi)
+        {
+            phi = s*d;
+            gphi = (bon==0 || d<=1.0e-9*rbound) ? nn : dem_vec(s*(y-bx)/d);
+        }
+    }
+
+    if(grad!=nullptr)
+    *grad = gphi;
+    return phi;
+}
+
+void dem_shape::hull_triangles(const dem_vec &y, double r, vector<int> &out) const
+{
+    out.clear();
+    for(int rt : root)
+    {
+        int stack[128], n = 0;
+        stack[n++] = rt;
+        while(n>0)
+        {
+            const int id = stack[--n];
+            const hull_node &N = tree[id];
+            if(box_dist2(y,N.lo,N.hi)>r*r)
+            continue;
+            if(N.count==0)
+            {
+                stack[n++] = N.right;
+                stack[n++] = id+1;
+                continue;
+            }
+            for(int q=N.first; q<N.first+N.count; ++q)
+            {
+                const int t = order[q];
+                if((closest_point_triangle(y,vert[tri[3*t]],vert[tri[3*t+1]],vert[tri[3*t+2]])-y).squaredNorm()<=r*r)
+                out.push_back(t);
+            }
+        }
+    }
+}
+
+void dem_shape::hull_near(const dem_vec &y, double r, vector<int> &cor, vector<int> &edg) const
+{
+    vector<int> l;
+    hull_triangles(y,r,l);
+    cor.clear();
+    edg.clear();
+    for(int t : l)
+    for(int m=0; m<3; ++m)
+    {
+        if(tricor[3*t+m]>=0)
+        cor.push_back(tricor[3*t+m]);
+        if(triedge[3*t+m]>=0)
+        edg.push_back(triedge[3*t+m]);
+    }
+    for(vector<int> *v : {&cor,&edg})
+    {
+        std::sort(v->begin(),v->end());
+        v->erase(std::unique(v->begin(),v->end()),v->end());
+    }
+}
+
+void dem_shape::hull_touch(const dem_vec &y, double reach, vector<hull_point> &out) const
+{
+    out.clear();
+    vector<int> l;
+    hull_triangles(y,reach,l);
+
+    struct cand {dem_vec x; double d; int t,on;};
+    vector<cand> c;
+    for(int t : l)
+    {
+        cand e;
+        e.t = t;
+        e.x = closest_on_triangle(y,vert[tri[3*t]],vert[tri[3*t+1]],vert[tri[3*t+2]],e.on);
+        e.d = (y-e.x).norm();
+        // the back of a face
+        if((y-e.x).dot(fnormal[t])<=0.0 && e.on==0)
+        continue;
+        c.push_back(e);
+    }
+    const int nt = int(tri.size()/3);
+    auto feature = [&](const cand &e)
+    {
+        if(e.on==0 || (e.on<4 && triedge[3*e.t+e.on-1]<0))
+        return face[e.t];
+        if(e.on<4)
+        return nt + triedgeid[3*e.t+e.on-1];
+        return nt + 3*nt + tri[3*e.t+e.on-4];
+    };
+    std::sort(c.begin(),c.end(),[&](const cand &a, const cand &b)
+    {
+        return a.d!=b.d ? a.d<b.d : (feature(a)!=feature(b) ? feature(a)<feature(b) : a.t<b.t);
+    });
+
+    const double tol = 1.0e-7*rbound;
+    for(const cand &e : c)
+    {
+        bool take = e.d>0.0;
+        // the same point from the neighbouring triangle
+        for(const hull_point &H : out)
+        if((H.x-e.x).squaredNorm()<tol*tol)
+        take = false;
+        // on an edge or a corner: another triangle there comes closer, so the distance falls along it
+        if(e.on>0)
+        for(size_t j=0; j<l.size() && take; ++j)
+        {
+            const int t = l[j];
+            if(t==e.t)
+            continue;
+            const dem_vec &a = vert[tri[3*t]], &b = vert[tri[3*t+1]], &g = vert[tri[3*t+2]];
+            if((closest_point_triangle(e.x,a,b,g)-e.x).squaredNorm()<tol*tol
+               && (closest_point_triangle(y,a,b,g)-y).norm()<e.d-tol)
+            take = false;
+        }
+        if(take)
+        out.push_back({e.x,(y-e.x)/e.d,e.d,feature(e)});
     }
 }

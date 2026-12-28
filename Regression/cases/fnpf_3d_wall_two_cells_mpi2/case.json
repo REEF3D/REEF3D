@@ -1,0 +1,17 @@
+{
+ "description": "FNPF 3D on 2 ranks, linear regular waves (H 0.02 m, T 1.3 s, 0.46 m depth) against a solid wall (S 10) two cells thick from side to side, 1.7 wave lengths of still water behind it: nothing passes (before the patch the waves behind the wall were as high as in front of it).",
+ "solver": "fnpf",
+ "np": 2,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "solid"
+ ],
+ "covers": [
+  "ghostcell::fivec: ghost nodes only as deep as the wall"
+ ],
+ "architect": "Hans Bihs"
+}

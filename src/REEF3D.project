@@ -2297,6 +2297,7 @@
         <File Name="sflow_f.cpp"/>
         <File Name="sflow_f_device.cpp"/>
         <File Name="sflow_f_device_mb.cpp"/>
+        <File Name="sflow_f_device_sed.cpp"/>
         <File Name="sflow_device.cpp"/>
         <File Name="sflow_device_seastate.cpp"/>
         <File Name="sflow_device_si.cpp"/>
@@ -3096,6 +3097,7 @@
         <File Name="dem_f_print.cpp"/>
         <File Name="dem_f_lines.cpp"/>
         <File Name="dem_f_markers.cpp"/>
+        <File Name="dem_f_6dof.cpp"/>
         <File Name="dem_f_mpi.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Ice">
@@ -3110,6 +3112,7 @@
         <File Name="sflow_ice.cpp"/>
         <File Name="cfd_ice.cpp"/>
         <File Name="seastate_ice.cpp"/>
+        <File Name="fnpf_ice_plate.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Particles">
         <File Name="nhflow_particle_f.cpp"/>
@@ -3525,6 +3528,7 @@
           <VirtualDirectory Name="Forces FNPF">
             <File Name="6DOF_obj_amr.cpp"/>
             <File Name="6DOF_obj_fnpf.cpp"/>
+            <File Name="6DOF_obj_fnpf_faces.cpp"/>
             <File Name="6DOF_obj_fnpf_forces.cpp"/>
           </VirtualDirectory>
           <File Name="6DOF_obj.cpp"/>
@@ -4114,6 +4118,7 @@
             <File Name="iowave_nhflow_precalc_ini.cpp"/>
             <File Name="iowave_nhflow_precalc_dirichlet.cpp"/>
             <File Name="iowave_nhflow_inflow.cpp"/>
+            <File Name="iowave_nhflow_lateral.cpp"/>
             <File Name="iowave_nhflow_fullini.cpp"/>
             <File Name="iowave_nhflow_dirichlet-wavegen.cpp"/>
             <File Name="iowave_nhflow_active-wavegen.cpp"/>

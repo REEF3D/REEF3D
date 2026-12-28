@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_sediment_basin",
+ "np": 1,
+ "description": "sflow_2d_sediment_basin with the non-hydrostatic pressure A 220 2, a bed update every 5 steps; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "quick",
+  "closed",
+  "non_hydrostatic"
+ ],
+ "covers": [
+  "sediment transport with SFLOW, the CPU run of the device cases"
+ ],
+ "ctrl_set": {
+  "S 44": "5",
+  "A 220": "2"
+ },
+ "steps": 200,
+ "architect": "Hans Bihs"
+}

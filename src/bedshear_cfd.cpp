@@ -232,13 +232,9 @@ k at the height z_k above the wall of the fluid at the bed of column (i,j), for 
   diameters above the bed takes in this turbulence; on a flat bed in equilibrium it is close to the k of the
   first cell, so the log law decides as before. Linear between the cell centres of the column, at most half way
   to a solid body or the free surface above.
-  Where the centre of the first fluid cell lies higher than z_k (fine sand on coarse cells) the grid does not
-  resolve z_k: k of the reference cell of the log law, kr0 (the first centre at least half a cell above the bed
-  level). The first fluid cell itself, with its centre less than half a cell above the bed level, has the k of the
-  wall law, the one z_k is to avoid (pipeline of Mao 1986, d50 0.36 mm on 5 mm cells: with it the mean bed shear
-  stress fell by 20 % and the scour at 10 min from 0.37 to 0.30 D).
+  At least one cell above that wall (fine sand on coarse cells).
 --------------------------------------------------------------------*/
-static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double zbed, double zk, int kr0)
+static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double zbed, double zk)
 {
     if(pt==nullptr)
     return 0.0;
@@ -276,10 +272,6 @@ static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double 
     // 0.41, with this 0.47 in two realisations; Mao 0.44). Where 3.5 d50 is more than a cell (TUM weir: 2.98 mm on
     // 2.5 and 2.78-2.86 mm cells; piano key weir: 23 mm on 12.5 mm) nothing changes
     double zref = zw + MAX(zk, p->DZN[k0+increment::marge]);
-    
-    // z_k below the first cell centre: not resolved
-    if(zref<=p->ZP[k0+increment::marge])
-    return MAX(pt->kinval(i,j,kr0),0.0);
     
     // top of the fluid column: solid body or free surface, at most half way
     for(int kk=k0+1; kk<p->knoz; ++kk)
@@ -632,7 +624,7 @@ bed shear stress of a bed column from the flow above the bed level set (S 16 10 
   under-resolved in an accelerated flow, e.g. the gap below a pipeline)
   log law:  tau = rho (u / u+)^2,  u+ = ln(30 z_r/k_s)/kappa
   kmode 1:  tau = max(tau, 0.3 rho k) with k at z_k = 3.5 d50 above the wall of the fluid at the bed (kin_height,
-            the reference cell where the first fluid cell centre lies higher): in a separated or reattaching flow the
+            at least one cell above it): in a separated or reattaching flow the
             near-bed turbulence moves the grains while the mean velocity next to the bed is small
             (backward-facing step: the log law gives 0-13 % of the measured skin friction in the
             recirculation, 0.3 rho k its size, validation 16)
@@ -770,12 +762,12 @@ bool bedshear::column_tau(lexer *p, fdm *a, turbulence *pt, int i, int j, double
     double um = sqrt(ur*ur + vr*vr);
     
     // k of the k term: at the reference height (kref 1), else at z_k = 3.5 d50 above the wall of the fluid at
-    // the bed (kin_height; the reference cell k where the first fluid cell centre lies higher)
+    // the bed, at least one cell above it (kin_height)
     int km = (pt!=nullptr && !rest) ? kmode : 0;
     double kin = 0.0;
 
     if(km>0)
-    kin = kin_ref>=0.0 ? kin_ref : kin_height(p,a,pt,i,j,zbed,3.5*p->S20,k);
+    kin = kin_ref>=0.0 ? kin_ref : kin_height(p,a,pt,i,j,zbed,3.5*p->S20);
 
     double tau = tau_logk(um, zr, ks, kin, km, rho);
 

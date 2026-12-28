@@ -1409,10 +1409,19 @@ void slide2D::presc_read_profile(lexer *p, ghostcell *pgc)
         M += w*0.5*(psg[m] + psg[m+1]);
         }
 
-    pcm[n] = A>0.0 ? M/A : 0.0;
+    pcm[n] = A>0.0 ? M/A : 1.0e30;
     vmin = MIN(vmin,A*pB);
     vmax = MAX(vmax,A*pB);
     }
+
+    // lines without a slide: the centre of mass of the next (at the end: the last) line with one
+    for(int n=nt-2; n>=0; --n)
+    if(pcm[n]>1.0e29)
+    pcm[n] = pcm[n+1];
+
+    for(int n=0; n<nt; ++n)
+    if(pcm[n]>1.0e29)
+    pcm[n] = n>0 ? pcm[n-1] : 0.0;
 
     pvmax = 0.0;
 

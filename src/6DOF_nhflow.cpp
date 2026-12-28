@@ -530,3 +530,14 @@ void sixdof_nhflow::body_state(int n, double *s) const
     for(int q=0; q<3; ++q)
     s[9+3*r+q] = b.R(r,q);
 }
+
+bool sixdof_nhflow::contact_body(int n, contact_hull &H) const
+{
+    return fb_obj[n]->contact_body(H);
+}
+
+void sixdof_nhflow::contact_load(int n, const double *F, const double *shift)
+{
+    // (a body of an external solver takes the load, its place belongs to that solver)
+    fb_obj[n]->contact_load(F,ext_drives(n) ? nullptr : shift);
+}

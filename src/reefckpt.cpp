@@ -222,7 +222,7 @@ string reefckpt::restart_folder()
 }
 
 // the sizes of the output files of this rank (flushed by the modules before), with the checkpoint
-void reefckpt::outputs_write()
+bool reefckpt::outputs_write()
 {
     vector<string> names(out_files.begin(),out_files.end());
     for(const string &d : out_dirs)
@@ -231,7 +231,7 @@ void reefckpt::outputs_write()
 
     // rank 0 always (the checkpoint has the tables), the others when they write outputs
     if(names.empty() && p->mpirank>0)
-    return;
+    return true;
 
     char nm[64];
     snprintf(nm,sizeof(nm),"/outputs-%06i.txt",p->mpirank);
@@ -242,6 +242,21 @@ void reefckpt::outputs_write()
         if(stat(n.c_str(),&st)==0 && S_ISREG(st.st_mode))
         t<<(long long)st.st_size<<" "<<n<<"\n";
     }
+    t.close();
+    return t.good();
+}
+
+// REEF3D_Checkpoint/latest: by a file beside it, so that it is never half written (rank 0)
+bool reefckpt::set_latest(const string &dir)
+{
+    const char *tmp = "./REEF3D_Checkpoint/latest.tmp";
+    ofstream l(tmp);
+    l<<dir<<endl;
+    l.close();
+    if(l.good() && rename(tmp,"./REEF3D_Checkpoint/latest")==0)
+    return true;
+    remove(tmp);
+    return false;
 }
 
 // ------------------------------------------------------------------------------------------- write
@@ -319,13 +334,16 @@ void reefckpt::put_Fi(const string &name, const int *V)    { put(name,TFI,V,coun
 void reefckpt::put_C(const string &name, const double *V)  { put(name,TC,V,count_of(TC),sizeof(double)); }
 void reefckpt::put_Ci(const string &name, const int *V)    { put(name,TCI,V,count_of(TCI),sizeof(int)); }
 
-void reefckpt::write_close(lexer *pp)
+bool reefckpt::write_close(lexer *pp)
 {
     p = pp;
     const string endtag = "END";
     wstr(out,endtag);
+    // the last bytes go to the disk with the close: only then a full disk is known for certain
     out.close();
-    outputs_write();
+    int ok = out.good() ? 1 : 0;
+    if(!outputs_write())
+    ok = 0;
 
     const int np = p->mpi_size;
     int mybox[6] = {p->origin_i,p->origin_j,p->origin_k,p->knox,p->knoy,p->knoz};
@@ -357,19 +375,43 @@ void reefckpt::write_close(lexer *pp)
             m.write((const char*)b.second.data(),(streamsize)(n*8));
         }
         m.close();
+        if(!m.good())
+        ok = 0;
     }
 
     // every piece and the main file are complete: the latest checkpoint
-    MPI_Barrier(reef3d_comm());
+    int all = 0;
+    MPI_Allreduce(&ok,&all,1,MPI_INT,MPI_MIN,reef3d_comm());
+    if(p->mpirank==0 && all==1)
+    all = set_latest(dirname) ? 1 : 0;
+    MPI_Bcast(&all,1,MPI_INT,0,reef3d_comm());
+    if(all==1)
+    return true;
+
+    // not complete: removed, the checkpoint before stays the latest
     if(p->mpirank==0)
     {
+        remove_folder(dirname,0);
+
+        // the folder was the latest one itself (the same step written again): the newest one still there
+        string latest, d, last;
         {
-            ofstream l("./REEF3D_Checkpoint/latest.tmp");
-            l<<dirname<<endl;
+            ifstream l("./REEF3D_Checkpoint/latest");
+            l>>latest;
         }
-        rename("./REEF3D_Checkpoint/latest.tmp","./REEF3D_Checkpoint/latest");
+        if(folder_name(latest)==dirname)
+        {
+            ifstream h("./REEF3D_Checkpoint/history");
+            struct stat st;
+            while(h>>d)
+            if(stat((d+"/main.dat").c_str(),&st)==0)
+            last = d;
+            if(last.empty() || !set_latest(last))
+            remove("./REEF3D_Checkpoint/latest");
+        }
     }
     MPI_Barrier(reef3d_comm());
+    return false;
 }
 
 void reefckpt::remove_folder(const string &dir, int np)
@@ -446,6 +488,12 @@ void reefckpt::prune(const string &dir, int keep)
         ofstream h((hist+".tmp").c_str());
         for(const string &d : kept)
         h<<d<<endl;
+        h.close();
+        if(!h.good())
+        {
+            remove((hist+".tmp").c_str());
+            return;
+        }
     }
     rename((hist+".tmp").c_str(),hist.c_str());
 }

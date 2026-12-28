@@ -582,10 +582,10 @@ void fnpf_amr::walls_fi(fnpf_amr_patch &c, double *f)
     {
         const int q = fidx(pp,c.wall[n],c.wall[n+1],kk);
 
-        if(fl[q-sI]<0) { f[q-sI] = f[q]; f[q-2*sI] = f[q]; f[q-3*sI] = f[q]; }
-        if(fl[q+sI]<0) { f[q+sI] = f[q]; f[q+2*sI] = f[q]; f[q+3*sI] = f[q]; }
-        if(fl[q-sJ]<0) { f[q-sJ] = f[q]; f[q-2*sJ] = f[q]; f[q-3*sJ] = f[q]; }
-        if(fl[q+sJ]<0) { f[q+sJ] = f[q]; f[q+2*sJ] = f[q]; f[q+3*sJ] = f[q]; }
+        // only as deep as the wall: behind a wall of one or two cells is the water of the other side
+        for(const int st : {-sI, sI, -sJ, sJ})
+        for(int m=1; m<=3 && fl[q+m*st]<0; ++m)
+        f[q+m*st] = f[q];
     }
 }
 
@@ -679,6 +679,9 @@ void fnpf_amr::patch_delete(reefamr_patch *q)
         pp->del_Darray(cc->FBu,n7);
         pp->del_Darray(cc->FBv,n7);
         pp->del_Darray(cc->FBw,n7);
+        pp->del_Darray(cc->FBx,n7);
+        pp->del_Darray(cc->FBy,n7);
+        pp->del_Darray(cc->FBz,n7);
         }
     }
     delete c->c;

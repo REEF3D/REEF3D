@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 1,
+ "steps": 600,
+ "ctrl_set": {
+  "P 48": "300",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_open_coast with a checkpoint every 300 steps, all kept: the uninterrupted run of nhflow_3d_open_coast_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "wetdry",
+  "checkpoint"
+ ],
+ "covers": [
+  "iowave::ckpt_state version 5"
+ ],
+ "architect": "Hans Bihs"
+}

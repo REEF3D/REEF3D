@@ -4,13 +4,13 @@
   "N 62 0"
  ],
  "same_as": "seastate_2d_phase37_qc_mp_settled",
- "description": "seastate_2d_phase34_device_mp_settled (A 769 2, N 60 2) with the sweeps on the device and N 69 not given: the quadrants at the same time are the default with A 769 2; bitwise seastate_2d_phase37_qc_mp_settled (N 69 1).",
+ "description": "seastate_2d_phase34_device_mp_settled (A 769 2, N 60 2) with the sweeps on the device: the quadrants at the same time without being asked for; bitwise seastate_2d_phase37_qc_mp_settled.",
  "tags": [
   "quick",
   "2d",
   "seastate"
  ],
  "covers": [
-  "0113: N 69 not given is 1 with A 769 2 on the device"
+  "0139: the quadrants at the same time where nothing speaks against it"
  ]
 }

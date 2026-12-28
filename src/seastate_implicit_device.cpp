@@ -531,10 +531,21 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
     // 0107: no kept terms where the terms are local (no DIA, no triads, no ST4): the sweeps of the device evaluate P
     // and D of their rows. Every cell is then solved by the device: with the maximum energy (A 737 1) not with the
-    // limiter of Hersbach and Janssen (its scaled cells are solved by the CPU) nor with N 69 1
+    // limiter of Hersbach and Janssen (its scaled cells are solved by the CPU) nor with the quadrants at the same time
     const bool lim2 = sk.komen && sk.limiter>0.0 && sk.limiter_type==1;
     // (REEF3D_SEASTATE_KEPT in the environment: the kept terms as before, for a comparison)
     static const bool keptenv = (std::getenv("REEF3D_SEASTATE_KEPT")!=nullptr);
+
+    // All quadrants of an iteration at the same time: more cells per step of the device (a key until 0139, N 69). One after
+    // the other: with cells to scale (A 737 1), where the terms are local (without kept terms it is faster) or the CPU solves
+    // those cells; with the frequency shift (0099) and the tail of ST4 (0101), which take the values of the sweep before.
+    // (REEF3D_SEASTATE_QUADRANTS in the environment: 0 one after the other, 1 at the same time, for a comparison)
+    {
+    static const char *qenv = std::getenv("REEF3D_SEASTATE_QUADRANTS");
+    dsw.qc = qenv!=nullptr ? std::atoi(qenv)!=0 : !(dsw.cap && (lim2 || dv.terms_local()));
+    if(dsw.fs || (sk.st4 && sk.st4p.tail && sk.wind))
+    dsw.qc = false;
+    }
     dsw.jit = !keptenv && dsw.on && device_terms() && dv.terms_local() && (!dsw.cap || (!lim2 && !dsw.qc));
     dv.sweep_jit(dsw.jit);
     dsw.jit = dv.sweep_jit();
@@ -545,7 +556,7 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
         if(p->mpirank==0 && (top==nullptr || dsw.on) && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
         {
         if(dsw.on)
-        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<(top!=nullptr ? " (the cells of the refined grid as one list" : " (cell diagonals")<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
+        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<(top!=nullptr ? " (the cells of the refined grid as one list" : " (cell diagonals")<<(dsw.qc ? ", all quadrants at the same time" : ", one quadrant after the other")<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
         else
         cout<<"SEASTATE solver (N 60): the sweeps on the CPU: "<<why<<endl;
         }
@@ -846,11 +857,10 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.gcells += long(cv.size());
     };
 
-    // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
+    // All quadrants of the iteration at the same time (dsw.qc), in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
-    // the steps up to theirs without them. 0099: not with the frequency shift (the quadrants one after the other); 0101:
-    // nor with the tail of ST4
-    if(dsw.qc && !dsw.fs && !(sp.st4 && sp.st4p.tail && sp.wind))
+    // the steps up to theirs without them
+    if(dsw.qc)
     {
         if(dsw.qgen==sgen)
         {

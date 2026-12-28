@@ -37,11 +37,13 @@ Architect: Hans Bihs
 #include"seastate_ice.h"
 #include"background_state.h"
 #include<algorithm>
+#include<chrono>
 #include<iomanip>
 #include<mpi.h>
 #include<cmath>
 #include<vector>
 #include<string>
+#include<thread>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
                 Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Vbr(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
@@ -111,8 +113,8 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     pnet = new seastate_source(*pwave->e->grid,prm);
     }
 
-    // the roller of the random waves with SFLOW: what breaking takes from the waves reaches the current further inshore
-    if(std::string(host)=="SFLOW" && p->A770!=1 && p->A748==1 && pwave->source()!=nullptr
+    // the roller of the random waves: what breaking takes from the waves reaches the current further inshore
+    if(p->A770!=1 && p->A748==1 && pwave->source()!=nullptr
        && pwave->source()->param().breaking && pwave->source()->param().breaking_model==1)
     {
     seastate_source_param prm = pwave->source()->param();
@@ -135,7 +137,7 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     prm.wind = prm.dia = prm.dia_mp = prm.friction = prm.triads = prm.ice = false;
     prm.vegetation = 0;
 
-    if(pwave->roller()!=nullptr)
+    if(pwave->roller()!=nullptr || psrol!=nullptr)
     prm.breaking = false;
 
     if(prm.any())
@@ -387,6 +389,11 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     const float *cc = e->cg->spec(i,j);
     const double d  = e->depth(i,j);
 
+        // the breaking on an opposing current, as in the solver
+        for(seastate_source *q : {pnet,psurf})
+        if(q!=nullptr)
+        q->set_current(e->dUdx(i,j),e->dUdy(i,j),e->dVdx(i,j),e->dVdy(i,j),e->dddt(i,j) + e->U(i,j)*e->ddx(i,j) + e->V(i,j)*e->ddy(i,j));
+
         if(terms && pnet!=nullptr)
         {
             // the wind of the cell (met forcing)
@@ -481,6 +488,16 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
 
             Mx(i,j) += 2.0*grav*Rm/c*cs;
             My(i,j) += 2.0*grav*Rm/c*sn;
+
+                // layered host: the roller gives its momentum and its energy to the water at the surface
+                if(layers)
+                {
+                const double Dr = 2.0*grav*psrol->beta/c*Rm;      // roller dissipation [m^2/s]
+                Tsx(i,j) += grav*Dr/c*cs;
+                Tsy(i,j) += grav*Dr/c*sn;
+                Dsf(i,j) += grav*Dr;
+                }
+
             Rxx(i,j) += grav*Rm*cs*cs;
             Rxy(i,j) += grav*Rm*cs*sn;
             Ryy(i,j) += grav*Rm*sn*sn;
@@ -711,20 +728,45 @@ void seastate_coupling::gather(lexer *p, ghostcell *pgc, const std::vector<slice
     out[1] = p->simtime;
 }
 
+namespace
+{
+    // MPI_Wait that sleeps: while one model waits for the other its ranks leave the cores (and on a Mac the power and
+    // the memory the GPU shares with them) to the model that computes; the first 0.2 ms without a sleep
+    void quiet_wait(MPI_Request *rq)
+    {
+        int done = 0;
+        const double t0 = MPI_Wtime();
+
+        for(;;)
+        {
+        MPI_Test(rq,&done,MPI_STATUS_IGNORE);
+
+            if(done!=0)
+            return;
+
+            if(MPI_Wtime()-t0 > 2.0e-4)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+}
+
 void seastate_coupling::exchange(lexer *p, ghostcell *pgc, std::vector<double> &out, std::vector<double> &in, int tag_out, int tag_in)
 {
     // root to root over the intercommunicator (send and receive at once: no order between the apps), then to all ranks
     if(p->mpirank==0)
     {
     const double t0 = MPI_Wtime();
-    MPI_Request rq;
+    MPI_Request rq, rr;
     MPI_Isend(out.data(),int(out.size()),MPI_DOUBLE,0,tag_out,seastate_remote::ic,&rq);
-    MPI_Recv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,MPI_STATUS_IGNORE);
-    MPI_Wait(&rq,MPI_STATUS_IGNORE);
+    MPI_Irecv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,&rr);
+    quiet_wait(&rr);
+    quiet_wait(&rq);
     t_wait += MPI_Wtime() - t0;
     }
 
-    MPI_Bcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm);
+    MPI_Request rb;
+    MPI_Ibcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm,&rb);
+    quiet_wait(&rb);
 }
 
 void seastate_coupling::bilinear(const std::vector<double> &xs, const std::vector<double> &ys, double x, double y,

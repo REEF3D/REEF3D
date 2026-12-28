@@ -133,7 +133,8 @@ private:
                         double&, double&, double&, double);
                         
     void nearbed_velocity(lexer*, fdm*, double, double, double, double);
-    double seed_diameter(lexer*, double);
+    double seed_diameter(lexer*, double, long long=-1);
+    void seed_order(lexer*, const std::vector<int>&, std::vector<long long>&);
     
     // graded sediment (S 51), see CPM_mixture.cpp
     int mx_nf=0;                       // fractions of the mixture; 0: one grain size S 20

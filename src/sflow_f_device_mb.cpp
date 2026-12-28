@@ -115,6 +115,51 @@ bool mb_wait(const std::vector<sflow_device*> &D, bool serial)
 }
 }
 
+// the still water depth of the wall faces of a block (as device_walls)
+void sflow_f::device_mb_walls(lexer *pp, fdm2D *pb, ghostcell *pgc, sflow_device *d)
+{
+    slice1 fx(pp);
+    slice2 fy(pp);
+    for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
+    for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+    fx(ii,jj) = 0.5*(pb->depth(ii+1,jj)+pb->depth(ii,jj));
+    for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+    for(int jj=pp->jmin; jj<pp->jmin+pp->jmax-1; ++jj)
+    fy(ii,jj) = 0.5*(pb->depth(ii,jj+1)+pb->depth(ii,jj));
+    pgc->gcsl_start1(pp,fx,1);
+    pgc->gcsl_start2(pp,fy,1);
+    std::vector<double> dx(size_t(pp->imax*pp->jmax),0.0), dy(size_t(pp->imax*pp->jmax),0.0);
+    for(long q=0; q<long(pp->imax*pp->jmax); ++q)
+    {
+    dx[q] = fx.V[q];
+    dy[q] = fy.V[q];
+    }
+    d->set_walls(pp,dx,dy);
+}
+
+// sediment transport (S 10, sflow_f_device_sed.cpp): the fields of the blocks to the host at the bed update ...
+void sflow_f::device_mb_sed_pull(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(pdmb->kept)
+    pdev->mb_cells_kept(pdmb->rq,pdmb->ru,pdmb->rv,pdmb->rw);
+
+    device_mb_pull(p,b,pgc);
+}
+
+// ... their new beds to the devices, the wetting and drying of the blocks with them
+void sflow_f::device_mb_sed_set(ghostcell *pgc)
+{
+    reefamr_comms_off guard(pgc);
+
+    for(size_t k=0; k<pdmb->dev.size(); ++k)
+    {
+        sflow_device *d = pdmb->dev[k];
+        d->bed_set(pdmb->blk[k].b);
+        device_mb_walls(pdmb->blk[k].pp,pdmb->blk[k].b,pgc,d);
+        d->bed_sweep();
+    }
+}
+
 void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     std::string why;
@@ -177,27 +222,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
                 pgc->final(true);
             }
 
-            // the still water depth of the wall faces (as device_ini)
-            {
-                slice1 fx(pp);
-                slice2 fy(pp);
-                for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
-                for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
-                fx(ii,jj) = 0.5*(pb->depth(ii+1,jj)+pb->depth(ii,jj));
-                for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
-                for(int jj=pp->jmin; jj<pp->jmin+pp->jmax-1; ++jj)
-                fy(ii,jj) = 0.5*(pb->depth(ii,jj+1)+pb->depth(ii,jj));
-                pgc->gcsl_start1(pp,fx,1);
-                pgc->gcsl_start2(pp,fy,1);
-                std::vector<double> dx(size_t(pp->imax*pp->jmax),0.0), dy(size_t(pp->imax*pp->jmax),0.0);
-                for(long q=0; q<long(pp->imax*pp->jmax); ++q)
-                {
-                dx[q] = fx.V[q];
-                dy[q] = fy.V[q];
-                }
-                d->set_walls(pp,dx,dy);
-            }
-
+            device_mb_walls(pp,pb,pgc,d);
             d->push(pp,pb);
             M.dev.push_back(d);
             M.cells += long(d->grid_nx())*pp->knoy;
@@ -900,6 +925,7 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 
     device_mb_fill_arrays(st,wb);
 
+    pdev->bed_here();
     pdev->si_sweep();
 
     // the host time of the step without the fills, the open faces and the solve: the launches

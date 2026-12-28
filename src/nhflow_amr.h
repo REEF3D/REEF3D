@@ -526,10 +526,12 @@ private:
         vector<int> aq;             // all computed cells (LOOP): IJK
         vector<int> row;            // IJK -> matrix row (the index in aq), -1 none
         slice *wl = nullptr;        // momenta: the level of the stage input; nullptr: a scalar, or a curvilinear grid
+        fdm_nhf *fd = nullptr;      // ... the fields (breaking viscosity) and the component 0 u, 1 v, 2 w
+        int comp = 0;
     };
-    // the value of cell q (i,j) as it stands in the flux of its face to the cell o (io,jo) with the coefficient of o:
-    // the stresses of a momentum Q = h q are those of q (nhflow_idiff_cons.h)
-    static double df_ratio(lexer *pp, const dgrid &D, int q, int o, int i, int j, int io, int jo);
+    // the value of cell q (i,j,k) as it stands in the flux of its face to the cell o (io,jo) with the coefficient cf of o:
+    // the stresses of a momentum Q = h q are those of q, those of the breaking viscosity of Q (nhflow_idiff_cons.h)
+    static double df_ratio(lexer *pp, const dgrid &D, double cf, int q, int o, int i, int j, int k, int io, int jo);
     // the viscous flux across the coarse-fine interfaces (df_fix): the coarse face of a leaf cell next to a
     // finer patch takes the sum of the fine faces, so that the diffusion conserves momentum there
     void df_fix(int kx, int ky, double sg);

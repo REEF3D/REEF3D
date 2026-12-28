@@ -143,6 +143,7 @@ public:
         fd("momentum_SI_AWo",'S',AWo.V); fd("momentum_SI_nEb",'S',nEb.V); fd("momentum_SI_nEo",'S',nEo.V);
         fd("momentum_SI_nPo",'S',nPo.V); fd("momentum_SI_dNx",'S',dNx.V); fd("momentum_SI_dNy",'S',dNy.V);
         fd("momentum_SI_acU",'S',acU.V); fd("momentum_SI_acV",'S',acV.V); fd("momentum_SI_hoEo",'S',hoEo.V);
+        fd("momentum_SI_hoDo",'S',hoDo.V);
     }
 	sflow_momentum_SI(lexer*, fdm2D*, ghostcell*, sflow_HLL*, sflow_signal_speed*, sflow_reconstruct*, sflow_diffusion*, sflow_pressure*,
                         solver2D*, solver2D*, ioflow*, sflow_fsf*, sflow_forcing*, sixdof*, bool block=false);
@@ -402,9 +403,9 @@ private:
 
     // fourth-order horizontal operators on one uniform Cartesian grid (sflow_momentum_SI_ho.cpp, as NHFLOW v15 / 0004):
     // hoC the wet deep fluid cells of the stencils (with those of the neighbouring ranks), hoEx eta^{n+1} extrapolated
-    // from t^n and t^{n-1} (hoEo) for the explicit part of its gradient, cx0, cy0 that explicit part of the faces
+    // from t^n and t^{n-1} (hoEo; hoDo the still water depth of t^{n-1}) for the explicit part of its gradient, cx0, cy0 that explicit part of the faces
     bool ho = false, ho_ux = false, ho_uy = false, ho_grid = false, ho_eo = false;
-    slice4 hoC, hoEx, hoEo;
+    slice4 hoC, hoEx, hoEo, hoDo;
     slice1 cx0;
     slice2 cy0;
     void ho_begin(lexer*, fdm2D*, ghostcell*);

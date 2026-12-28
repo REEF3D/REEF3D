@@ -577,6 +577,11 @@ void dem_f::contact_loads()
         }
 
         const dem_body &A = core.bodies[C.a], &B = core.bodies[C.b];
+        const int nf = np+1+int(fixedid.size());
+        if(A.structure)
+        add(nf+A.id-nglobal,P,C.ra.cross(P)+M);
+        if(B.structure)
+        add(nf+B.id-nglobal,-P,-C.rb.cross(P)-M);
         if(B.fixed)
         {
             auto it = fixedslot.find(B.id);
@@ -1535,7 +1540,7 @@ void dem_f::walls_grid(lexer *p, ghostcell *pgc, double margin, vector<dem_conta
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
-        if(B.active && !B.fixed && owns(p,B.x(0),B.x(1),B.x(2)))
+        if(B.active && !B.fixed && !B.structure && owns(p,B.x(0),B.x(1),B.x(2)))
         phic[n] = dist(B.x(0),B.x(1),B.x(2),0);
     }
     reduce_owner(pgc,phic,1,true,true);
@@ -1916,6 +1921,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     for(auto &B : core.bodies)
     line_apply(B,p->dt);
 
+    hull_insert(p,pgc);
     nsub = substeps(p,pgc);
     maxiter_used = 0;
     std::fill(cload.begin(),cload.end(),0.0);
@@ -1931,6 +1937,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
 
     lineload.clear();
     mark_loaded(pgc);
+    hull_remove(p,pgc);
     check_state(p,pgc,"after the DEM step");
 
     // hydrodynamic force over the step (drag and added mass evaluated with the new velocity)
@@ -2012,9 +2019,19 @@ void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
         return;
     }
 
-    g.push_back(2.0);   // version (ckpt_version)
+    g.push_back(hulls.empty() ? 2.0 : 3.0);   // version (ckpt_version)
     for(double x : {printtime,double(printcount),dt_old,double(porinit),rkwarn?1.0:0.0,double(nsub),double(maxiter_used)})
     g.push_back(x);
+    // floating bodies: velocities and contact loads of the last step
+    dem_writer w(g);
+    for(const auto &H : hulls)
+    {
+        w.d(H.seen?1:0);
+        w.v(H.v);
+        w.v(H.w);
+        w.v(H.F);
+        w.v(H.T);
+    }
 
     rk.push_back(double(core.bodies.size()));
     for(size_t n=0; n<core.bodies.size(); ++n)
@@ -2029,7 +2046,7 @@ bool dem_f::ckpt_restore(lexer *p, const vector<double> &g, const vector<vector<
     // a checkpoint before the first step: the run starts from dem.txt
     if(g[0]==0.0)
     return true;
-    if((g[0]!=1.0 && g[0]!=2.0) || g.size()<8 || ranks.empty())
+    if((g[0]!=1.0 && g[0]!=2.0 && g[0]!=3.0) || g.size()<8 || ranks.empty())
     return false;
 
     ckpt_version = int(g[0]);
@@ -2098,6 +2115,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
     // length of the last DEM step, for the warm start of the first step after the restart
     core.cachedt = nsub>0 ? dt_old/double(nsub) : 0.0;
     maxiter_used = int(ckpt_global[7]);
+    hullstate.assign(ckpt_global.begin()+8,ckpt_global.end());
 
     // the replicated particles after the set-up (tier 1 on this decomposition)
     std::set<int> tier1;

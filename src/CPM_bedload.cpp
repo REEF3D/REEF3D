@@ -42,8 +42,7 @@ grading, slopes and exchange with the suspension follow from the parcels):
       theta = tau_b/((rho_s-rho_f) g d) - theta_c,d/mu_s grad(z_b)
       tau_b       : bed shear stress, log law at the first fluid cell at least 0.5 h above the bed
                     (distance from the bed level set, ks = S 21 d50); Q 68 1: at least 0.3 rho k, with k
-                    at 3.5 d50 above the wall of the fluid at the bed (the reference cell of the log law where
-                    the first fluid cell centre lies higher), as the Eulerian S 16 10
+                    at 3.5 d50 above the wall of the fluid at the bed (at least one cell above it), as the Eulerian S 16 10
       theta_c,d   : Q 60 (d/d50)^(-0.8)  (hiding of the small grains, equal mobility tendency)
                     graded sediment (S 51): Q 60 times the hiding and exposure factor of Wu, Wang & Jia
                     (2000) with the composition of the surface of the column (S 54, S 55)
@@ -209,7 +208,7 @@ void CPM::bedload_columns(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     // log law at the first cell centre at least half a cell above the bed level set, or Q 66 cells above the bed,
     // the distance measured from the face under the first fluid cell (Q 79 1: the wall of the fluid's k-omega wall
     // law; Q 79 0: from the bed level set); Q 68 1: max(log law, 0.3 rho k) with k at 3.5 d50 above the wall of the
-    // fluid at the bed (the reference cell where the first fluid cell centre lies higher)
+    // fluid at the bed (at least one cell above it)
     for(i=0;i<p->knox;++i)
     for(j=0;j<p->knoy;++j)
     {

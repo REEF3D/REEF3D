@@ -592,7 +592,7 @@ void fnpf_ice::set_state(fnpf_ice_floe &fl, const double *y)
 // restart continues bit for bit; the per-step quantities (footprint, stage loads) are rebuilt in prestep.
 namespace
 {
-    constexpr double ICE_CKPT_VERSION = 3.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0; 3: ship hull, level ice
+    constexpr double ICE_CKPT_VERSION = 4.0;     // 2: overwash volume per floe (A 414); 1 is read with V_o = 0; 3: ship hull, level ice; 4: plates, turning pieces
 }
 
 void fnpf_ice::ckpt_state(vector<double> &v) const
@@ -652,6 +652,15 @@ void fnpf_ice::ckpt_state(vector<double> &v) const
         v.push_back(fl.muh);
         v.push_back(fl.hd[0]);
         v.push_back(fl.hd[1]);
+        v.push_back(double(fl.cone));
+        v.push_back(double(fl.plate));
+        v.push_back(double(fl.from));
+        v.push_back(fl.rl);
+        v.push_back(fl.rb);
+        v.push_back(fl.rz);
+        v.push_back(fl.rn[0]);
+        v.push_back(fl.rn[1]);
+        v.push_back(fl.rt);
         v.push_back(double(fl.bx.size()));
         for(double b : fl.bx) v.push_back(b);
         for(double b : fl.by) v.push_back(b);
@@ -750,6 +759,18 @@ bool fnpf_ice::ckpt_restore(lexer *p, const vector<double> &v)
         fl.muh    = get();
         fl.hd[0]  = get();
         fl.hd[1]  = get();
+        }
+        if(version>=4.0)
+        {
+        fl.cone   = int(get());
+        fl.plate  = int(get());
+        fl.from   = int(get());
+        fl.rl     = get();
+        fl.rb     = get();
+        fl.rz     = get();
+        fl.rn[0]  = get();
+        fl.rn[1]  = get();
+        fl.rt     = get();
         }
         const int nv = int(get());
         if(!ok || nv<0 || pos+2*size_t(nv)>v.size())

@@ -425,6 +425,7 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 
     // the weights: min(|kappa| h, 1) h in the interface band of the leaf cells not left out
     vector<vector<double>> wh(ng);
+    int tip = 0;    // a tip on any grid
     for(int g=-1; g<npat; ++g)
     {
         lexer *q = glex(g);
@@ -461,8 +462,12 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
             const double h = y ? cbrt(dx*dy*dz) : sqrt(dx*dz);
             const double kap = fabs(num)/pow(g2,1.5);
             w[qq] = MIN(kap*h,1.0)*h;
+            if(momentum_rk::lvc_tip(kap*h))
+            tip = 1;
         }
     }
+
+    MPI_Allreduce(MPI_IN_PLACE,&tip,1,MPI_INT,MPI_MAX,reef3d_comm());
 
     // lambda: the composite volume of phi + lambda w h (all leaf cells) equal to that now plus the loss
     auto vol_lam = [&](double lam, double &Vl, double &dV)
@@ -516,8 +521,9 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         lam += (Vt0-Vl)/dV;
     }
 
-    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved; no correction
-    if(fabs(lam)>0.5)
+    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved; no correction. Nor without a tip
+    // (momentum_rk::lvc_tip)
+    if(fabs(lam)>0.5 || tip==0)
     ok = false;
 
     // REEF3D_AMR_LVC=1 in the environment (a diagnostic): per step the composite volume, the loss,

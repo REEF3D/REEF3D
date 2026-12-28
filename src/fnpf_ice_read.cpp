@@ -45,7 +45,11 @@ Author: Hans Bihs
 //   hull     T phi mu                          the previous obstacle is a ship with draft T, stem angle phi to the
 //                                              horizontal and hull-ice friction mu: it breaks level ice in bending
 //                                              and presses free ice under the hull (fnpf_ice_hull.cpp)
+//   cone     T psi mu                          the previous obstacle is a structure (fixed or moving) with the slope psi
+//                                              to the horizontal all around, down to the draft T; else as hull
 //   sheet    xs xe ys ye h seed                level ice, frozen in place, breaks off in pieces at a hull
+//
+// A hull also breaks loose floes: small ones are turned, medium ones crack in two, large ones break like level ice.
 //
 // 2D flume (j_dir 0): only rect is meaningful, yc and yaw are ignored, Ly is the floe width
 // the pressure acts on (per-unit-width results for Ly = 1).
@@ -233,10 +237,10 @@ void fnpf_ice::read_file(lexer *p)
         }
         }
         
-        else if((key=="hull" || key=="sheet") && planar==1)
-        cout<<mdl<<" ice: hull and sheet not with planar floes (A 381 0, SEASTATE), ignored, ice_floes.dat line "<<lnum<<endl;
+        else if((key=="hull" || key=="cone" || key=="sheet") && planar==1)
+        cout<<mdl<<" ice: hull, cone and sheet not with planar floes (A 381 0, SEASTATE), ignored, ice_floes.dat line "<<lnum<<endl;
 
-        else if(key=="hull")
+        else if(key=="hull" || key=="cone")
         {
         double T=0.0,phi=0.0,mu=0.0;
         ss>>T>>phi>>mu;
@@ -246,9 +250,10 @@ void fnpf_ice::read_file(lexer *p)
         floe.back().Th   = T;
         floe.back().phih = MIN(phi,85.0)*deg;
         floe.back().muh  = MAX(mu,0.0);
+        floe.back().cone = (key=="cone") ? 1 : 0;
         }
         else
-        cout<<mdl<<" ice: hull needs an obstacle before it, a 3D domain, T > 0 and phi > 0, ice_floes.dat line "<<lnum<<endl;
+        cout<<mdl<<" ice: hull and cone need an obstacle before them, a 3D domain, T > 0 and phi > 0, ice_floes.dat line "<<lnum<<endl;
         }
 
         else if(key=="sheet")
@@ -619,6 +624,7 @@ void fnpf_ice::serialize_geometry(vector<double> &buf)
     buf.push_back(fl.muh);
     buf.push_back(fl.hd[0]);
     buf.push_back(fl.hd[1]);
+    buf.push_back(double(fl.cone));
     }
 }
 
@@ -647,6 +653,7 @@ void fnpf_ice::deserialize_geometry(lexer *p, vector<double> &buf)
     fl.muh    = buf[pos++];
     fl.hd[0]  = buf[pos++];
     fl.hd[1]  = buf[pos++];
+    fl.cone   = int(buf[pos++]);
 
     // vertices are already centred and counter-clockwise, geometry() leaves them unchanged
     geometry(fl);

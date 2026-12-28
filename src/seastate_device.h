@@ -115,7 +115,7 @@ struct seastate_sweep_par
 };
 
 // 0094: a cell the maximum energy (A 737 1) scales within the sweeps of the device: its slot, its cell of the fill (the
-// order of cslot()), the diagonal of its quadrant (N 69 1: the step), the quadrant; mode 3: the terms of all directions
+// order of cslot()), the diagonal of its quadrant (the quadrants at the same time: the step), the quadrant; mode 3: the terms of all directions
 // (the sweep of qfill, a cell the fill left), 2: of all directions where the cell is scaled (the sweep of qfill), 1: of
 // the directions of its quadrant where it is scaled
 struct seastate_cap
@@ -223,7 +223,7 @@ public:
     int *sw_need() {return pneed;}
     const float *sw_act() const {return pact;}
     // 0106: act summed over the frequencies per slot by the device after the last diagonal of a sweep (3 floats per
-    // slot: the change, the energy of the quadrant, the change of E_tot; N 69 1: of quadrant q at 3 q nslot)
+    // slot: the change, the energy of the quadrant, the change of E_tot; the quadrants at the same time: of quadrant q at 3 q nslot)
     const float *sw_asum() const {return pasum;}
     // 0106: per slot and frequency the sum of the spectrum over the directions of each quadrant (4 floats), kept by the
     // device with the quadrant blocks (sweep_load, the sweeps, the scaled cells); the host updates the rows of the slots
@@ -238,7 +238,7 @@ public:
     // (sdw_jrow); kept() is then not written (it is allocated by the first fill that keeps the terms, or when the caller
     // first asks for it: has_kept()). The caller writes before the sweeps of an iteration, per slot: sw_jx() 5 ints (the cell of the fill, -1:
     // none; then 0 per quadrant: the device marks there a cell it scaled for that quadrant alone) and sw_sc() 1 (the
-    // device keeps the factor that scaled the spectrum since the fill). Not with N 69 1 and scaled cells
+    // device keeps the factor that scaled the spectrum since the fill). Not with the quadrants at the same time and scaled cells
     bool terms_local() const {return tlocal;}
     void sweep_jit(bool on) {jit = on && tlocal;}
     bool sweep_jit() const {return jit;}
@@ -264,7 +264,7 @@ public:
     const int *cap_s() const {return pcapS;}
     // the diagonals d0 <= d < d1 of quadrant P.q (d1 < 0: to the last), one command buffer, then the wait
     virtual bool sweep(const seastate_sweep_par &P, int d0, int d1, std::string &err) = 0;
-    // N 69 1: all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
+    // all quadrants qs[0..nq) at the same time, step k holding diagonal k of every quadrant; the solves of a
     // step in place, the inflow at the theta ends from the spectra before the sweep (taken when k0 = 0); steps k0 to
     // k1-1 (k1 < 0: to the last), one command buffer, then the wait; the act of quadrant q at sw_act() + q*3*nslot*nsig
     virtual bool sweep_qc(const seastate_sweep_par *P, const int *qs, int nq, int k0, int k1, std::string &err)

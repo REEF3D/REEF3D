@@ -63,7 +63,6 @@ namespace
 #define NHF_INL inline
 #define NHF_RED 8
 #define NHF_TP constant nhf_par &
-#define NHF_GATED(P,F) ((P).gate>0 && ((F)[(P).gate]!=0 || (F)[(P).gate+1]!=0))
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
@@ -83,7 +82,7 @@ inline float nhf_acos(float x){return precise::acos(x);}
         std::string s = "kernel void k_";
         s += name;
         s += "(constant nhf_par &P [[buffer(0)]], device float *F [[buffer(1)]], device uchar *B [[buffer(2)]],\n"
-             "      device int *I [[buffer(3)]], uint g [[thread_position_in_grid]])\n{\n    if(NHF_GATED(P,F)) return;\n    nhk_";
+             "      device int *I [[buffer(3)]], uint g [[thread_position_in_grid]])\n{\n    nhk_";
         s += name;
         s += "(P,int(g),F,B,I);\n}\n";
         return s;
@@ -97,7 +96,7 @@ inline float nhf_acos(float x){return precise::acos(x);}
         s += name;
         s += "(constant nhf_par *P [[buffer(0)]], device float *F [[buffer(1)]], device uchar *B [[buffer(2)]],\n"
              "      device int *I [[buffer(3)]], constant int *st [[buffer(4)]], uint g [[thread_position_in_grid]])\n{\n"
-             "    const int G = int(g);\n    int m = 0;\n    while(G>=st[m+1]) ++m;\n    if(NHF_GATED(P[m],F)) return;\n    nhk_";
+             "    const int G = int(g);\n    int m = 0;\n    while(G>=st[m+1]) ++m;\n    nhk_";
         s += name;
         s += "(P[m],G-st[m],F,B,I);\n}\n";
         return s;

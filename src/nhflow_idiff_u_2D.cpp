@@ -151,14 +151,18 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
             }
             
             
-            // stresses in terms of the velocities, the same flux for both cells of a face (nhflow_idiff_cons.h)
+            // stresses in terms of the velocities, the same flux for both cells of a face (nhflow_idiff_cons.h),
+            // the breaking viscosity (vbn .. on the faces) on the momentum
+            const double vbn = nhflow_idiff_cons::vbf(p,d,i,j,k,i+1,j);
+            const double vbs = nhflow_idiff_cons::vbf(p,d,i,j,k,i-1,j);
+            const double vm = nhflow_vbsig(p) ? 1.0 : 0.0;     // A 556 < 1: no breaking viscosity in the mixed terms
             const double cn = 2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP]);
             const double cs = 2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP]);
             const double rp = nhflow_idiff_cons::r(p,WL,i,j,i+1,j);
             const double rm = nhflow_idiff_cons::r(p,WL,i,j,i-1,j);
 
-            d->M.p[n]  =  cn*nhflow_idiff_cons::w(p,WL,i,j,k,i+1,j,i,j)
-                        + cs*nhflow_idiff_cons::w(p,WL,i,j,k,i-1,j,i,j)
+            d->M.p[n]  =  cn*nhflow_idiff_cons::wb(p,WL,i,j,k,i+1,j,i,j,vbn,visc_IP1)
+                        + cs*nhflow_idiff_cons::wb(p,WL,i,j,k,i-1,j,i,j,vbs,visc_IM1)
                         
                         + cvt/(p->DZP[KP]*p->DZN[KP])
                         + cvb/(p->DZP[KM1]*p->DZN[KP])
@@ -166,8 +170,8 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
                         + CPORNH/(alpha*p->dt);
             
 
-            d->M.n[n] = -cn*nhflow_idiff_cons::w(p,WL,i,j,k,i+1,j,i+1,j);
-            d->M.s[n] = -cs*nhflow_idiff_cons::w(p,WL,i,j,k,i-1,j,i-1,j);
+            d->M.n[n] = -cn*nhflow_idiff_cons::wb(p,WL,i,j,k,i+1,j,i+1,j,vbn,visc_IP1);
+            d->M.s[n] = -cs*nhflow_idiff_cons::wb(p,WL,i,j,k,i-1,j,i-1,j,vbs,visc_IM1);
 
             d->M.t[n] = -cvt/(p->DZP[KP]*p->DZN[KP]);
                         
@@ -178,7 +182,7 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
 
 						 + (CPORNH*UHin[IJK])/(alpha*p->dt)
                             
-                            + nhflow_idiff_cons::mixed(p,WL,UH,p->sigx,i,j,k,1,0,p->DXP[IP],p->DXP[IM1],p->DXN[IP],visc_IM1,visc_IP1,visc_KM1h,visc_KP1h);
+                            + nhflow_idiff_cons::mixed(p,WL,UH,p->sigx,i,j,k,1,0,p->DXP[IP],p->DXP[IM1],p->DXN[IP],visc_IM1-vm*vbs,visc_IP1-vm*vbn,visc_KM1h,visc_KP1h);
         }
         
         if(p->wet[IJ]==0 || p->flag4[IJK]<0 || p->DF[IJK]<0)

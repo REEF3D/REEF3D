@@ -113,6 +113,13 @@ in brackets):
   (A 732 4)        Janssen and Bidlot (2023), ecWAM operational: A 732 3 with
                    the gravity-capillary background roughness and the
                    renormalised growth rate (Phase 21)               -> P, D
+  breaking on an   van der Westhuysen (2012) (SWCAP, WCAPping CURRENT): where
+  opposing         the current shortens the waves (c_sig > 0) and steepens them
+  current          C max(c_sig/sig,0) (B_k/B_r)^(p/2), C 0.8, B_k, B_r and p
+                   of A 732 2; with any A 732 and with A 740 1, zero without
+                   currents and with a constant depth in time (set_current).
+                   The limit of A 740 1 knows the depth only: without this
+                   term waves near the blocking point grow far too high   -> D
   quadruplets     DIA (Hasselmann et al. 1985) (FAC4WW, SWSNL1):
                    lambda 0.25, C 3e7, shallow-water scaling
                    1 + 5.5/x (1 - 0.833 x) exp(-1.25 x),
@@ -219,6 +226,13 @@ public:
 
     // ice floes (A 380): concentration, thickness and floe diameter of the cell before compute
     void set_ice(double c, double h, double D) {prm.icec = c; prm.iceh = h; prm.iced = D;}
+    // currents: the gradients of the current of the cell and dd/dt + U dd/dx + V dd/dy before compute (c_sigma of the
+    // breaking on an opposing current); all zero: none
+    void set_current(double ux, double uy, double vx, double vy, double dep)
+    {
+        cu[0] = ux; cu[1] = uy; cu[2] = vx; cu[3] = vy; cu[4] = dep;
+        cuon = ux!=0.0 || uy!=0.0 || vx!=0.0 || vy!=0.0;
+    }
     // energy attenuation of the ice per wave path [1/m]: 2 k_i, for floes of diameter D (1 - exp(-2 k_i D))/D
     static double ice_rate(double sig, double h, double D);
 
@@ -312,6 +326,9 @@ public:
     double ustar_of(double U10) const;                // friction velocity of the drag prm.drag
 
 private:
+    double cu[5] = {0.0,0.0,0.0,0.0,0.0};       // the current gradients of the cell (set_current)
+    bool cuon = false;
+    void current_breaking(double depth, const float *k, const float *cg, double *D) const;
     double hjs = 0.0;                   // A 769 1: u* f_ref of the last compute (or taken)
     bool xdia = false;                  // N 60: the quadruplets from outside (external_dia)
     const float *xS = nullptr, *xL = nullptr;

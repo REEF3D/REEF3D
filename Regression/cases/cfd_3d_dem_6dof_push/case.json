@@ -1,0 +1,19 @@
+{
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "A plate with a prescribed motion (X 11 2, X 210 0.3 m/s) pushes spheres and boxes along the floor of a tank, on 2 ranks: contacts of DEM particles with a body whose motion does not give way (inverse mass zero). REEF3D-DEM-contact.dat, target 3: the load on the plate, in the mean the friction of the stones on the floor.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "6dof",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::hull_insert (prescribed motion)",
+  "dem_shape::hull_touch"
+ ]
+}

@@ -268,7 +268,7 @@ bool reefrun_ckpt::signal_stop()
     return true;
 }
 
-void reefrun_ckpt::write()
+bool reefrun_ckpt::write()
 {
     const string un = h.unsupported ? h.unsupported() : string();
     if(!un.empty())
@@ -276,7 +276,7 @@ void reefrun_ckpt::write()
         if(p->mpirank==0 && !told)
         cout<<"!!! P 48: "<<un<<" -- no checkpoint !!!"<<endl;
         told = true;
-        return;
+        return false;
     }
 
     const double t0 = pgc->timer();
@@ -307,7 +307,18 @@ void reefrun_ckpt::write()
     if(h.flush)
     h.flush();
 
-    ck.write_close(p);
+    if(!ck.write_close(p))
+    {
+        if(p->mpirank==0)
+        {
+            string dir;
+            ifstream l("./REEF3D_Checkpoint/latest");
+            l>>dir;
+            cout<<endl<<"!!! P 48: checkpoint "<<ck.folder()<<" could not be written completely (disk full?), removed; "
+                <<(dir.empty() ? string("there is no other checkpoint") : "the latest is still "+dir)<<" !!!"<<endl<<endl;
+        }
+        return false;
+    }
     write_s = pgc->timer()-t0;
     last_count = p->count;
     last_sub = sub;
@@ -324,6 +335,7 @@ void reefrun_ckpt::write()
         cout<<"checkpoint "<<ck.folder()<<" (P 48) "<<setprecision(3)<<pgc->timer()-t0<<" s"<<endl;
         cout.precision(pr);
     }
+    return true;
 }
 
 // the state in memory (reefckpt in memory): the scalars, the counters of the outputs and the arrays of
@@ -583,7 +595,15 @@ void reefrun_ckpt::rebalance(bool due, bool last)
 
     rebal_L = L;
     ++rebal_n;
-    write();
+    if(!write())
+    {
+        // without the checkpoint the stop would lose the run: it goes on as it is
+        rebal_L = 0.0;
+        --rebal_n;
+        if(p->mpirank==0)
+        cout<<"G 46: no checkpoint -- no rebalance, the run goes on"<<endl;
+        return;
+    }
 
     if(h.flush)
     h.flush();

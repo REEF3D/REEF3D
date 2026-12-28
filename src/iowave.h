@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef IOWAVE_RELAX_H_
 #define IOWAVE_RELAX_H_
 
+#include<deque>
 #include"ioflow.h"
 #include"wave_interface.h"
 #include"bc_zone.h"
@@ -287,6 +288,47 @@ private:
     void nhflow_gen_edge(lexer*, ghostcell*);
     bool nhf_gen_edge = false;      // NHFLOW B 98 6: Riemann edge with the waves at x-
     sliceint4 wgflag;
+
+    // open sides of a coast (NHFLOW): relaxation zones at y- / y+ over a bed that rises to the shore, with the
+    // waves carried over the depth profile and a free mean flow (iowave_nhflow_lateral.cpp)
+    struct lateral_side
+    {
+        int zone = 0, edge = 0;
+        bool on = false;
+        double d = 0.0, xz = 0.0, ta = 0.0;             // width, end of the zone along x-, travel time of the waves
+        int mn = 0;                                     // number of averages of the strip
+
+        // per grid column in x (psi, a, k, kx: per component and column)
+        std::vector<double> xx, hs, D, eb, H, fade, wn, wx;     // x, still water depth, depth, set-up, H, weights
+        std::vector<double> r2, b2, ky, psi;            // second harmonic, k_y, phase
+        std::vector<float> a, k, kx;                    // amplitude, wave number
+        std::vector<double> ac, as;                     // the waves at the columns of this rank
+        std::vector<float> tv;                          //   and their velocities
+        std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
+        std::vector<double> mw, mm, lv;                 // mean flow of the strip: sums, mean, level
+        std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
+    };
+    std::vector<lateral_side> lat;
+    std::vector<double> lat_w;      // frequency of the components
+    std::vector<int> lat_col;       // side of the column, -1: none
+    int lat_harm = 1, lat_sc = -1;
+    double lat_T = 0.0, lat_t0 = -1.0, lat_ts = 0.0, lat_dl = 0.0;
+    struct lateral_hist {double t; std::vector<double> f;};
+    std::deque<lateral_hist> lat_hist[5];       // the last states of the edge cells, per side, and their mean
+    std::vector<double> lat_mean[5];
+    std::vector<double> lat_ck;
+    void nhflow_lateral_restore();
+    double lat_cy = 0.0;                        // speed of the crests along the coast
+    void nhflow_lateral_edge(lexer*, fdm_nhf*, int, int, int, double*, double*, double*, double*, double*, double*, slice&);
+    void nhflow_lateral_print(lexer*, const lateral_side&);
+    void nhflow_lateral_tables(lexer*, lateral_side&, bool);
+    void nhflow_lateral_strip(lexer*, fdm_nhf*, ghostcell*);
+    bool lat_on = false, lat_built = false;
+    lowpass lat_wl, lat_u, lat_uh, lat_v, lat_vh, lat_wv, lat_wh;
+    void nhflow_lateral_ini(lexer*);
+    void nhflow_lateral_build(lexer*, fdm_nhf*, ghostcell*);
+    void nhflow_lateral_targets(lexer*, fdm_nhf*, ghostcell*);
+    double nhflow_lateral_relax(lexer*, lowpass&, int, int, double, double, int, double);
 	
     
     double rb1_ext(lexer*,int);
@@ -463,8 +505,11 @@ private:
     bool relax_dev_open(lexer*);
     bool relax_dev_wave(lexer*,ghostcell*);
 
-    // B 98 2 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the zone
+    // B 98 2, 3, 4 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the waves
     bool balance_applies(lexer*) const;
+    double balance_transport(lexer*,ghostcell*);
+    double bal_width = 0.0;     // B 98 3, 4: width of the boundary [m]
+    double bal_mean = 0.0;      // B 98 3: water over that of the start, mean over the last periods [m3]
     int bal = -1;               // -1 not asked yet, 0 off, 1 on
     double bal_cur = 0.0;       // return current [m/s]
     double bal_lev = 0.0;       // shift of the level [m]

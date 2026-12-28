@@ -100,7 +100,7 @@ version 3 or later (see seastate_source.cpp).
 //  per diagonal gives the serial sweep. nb: W E S N per slot, >= 0 a slot, <= -3 the boundary spectrum -3-code, -2
 //  the cell itself (a zero-gradient side, A 711 2), -1 none. dd: per slot d/dx and d/dy of the depth, 1/dx and 1/dy.
 //  A diagonal: cnt cells from off in the list. act (P.act): per slot and frequency the change and the energy of the
-//  quadrant (A 782) and the change of E_tot (A 737 1). N 69 1 (P.snap): all quadrants at the same time, the inflow at
+//  quadrant (A 782) and the change of E_tot (A 737 1). P.snap: all quadrants at the same time, the inflow at
 //  the theta ends of a quadrant from the spectrum of the cell before the sweep (Te, sdw_snap), so that the solves of
 //  the quadrants of a cell do not read each other's bins.
 
@@ -2628,7 +2628,7 @@ inline void sdc_scale(const sdw_par P, int s, int b, const device float *tab, de
     Np[off[s] + b] = v;
 }
 
-// N 69 1 (the quadrants at the same time): the spectrum at the theta ends of quadrant P.q of cell s before the sweep
+// The quadrants at the same time: the spectrum at the theta ends of quadrant P.q of cell s before the sweep
 inline void sdw_snap(const sdw_par P, int s, int l, const device float *Npool, const device float *tab, const device int *need,
                      device float *Te)
 {

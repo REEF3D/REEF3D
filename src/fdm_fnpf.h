@@ -87,9 +87,12 @@ public:
     vec2D xvec,rvec;
     double *Fi,*Uin,*U,*V,*W;
     
-    // resolved 6DOF bodies (X 10 > 0): body id per sigma node (0 = fluid) and the
-    // Neumann data of the staircase body faces, see fnpf_6DOF
+    // resolved 6DOF bodies (X 10 > 0): body id per sigma node (0: fluid, < 0: fluid, a part of the faces of the
+    // cell closed by the hull), the Neumann data of the hull at these nodes, see fnpf_6DOF
     double *FBF=nullptr,*FBu=nullptr,*FBv=nullptr,*FBw=nullptr;
+    // the part of the face between a node and the next one in x, y and sigma that the hull closes (0 .. 1),
+    // sixdof_obj_fnpf::face_cuts_fnpf
+    double *FBx=nullptr,*FBy=nullptr,*FBz=nullptr;
 
     matrix2D N;
 	matrix_diag M;    

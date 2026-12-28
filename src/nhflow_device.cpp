@@ -2210,12 +2210,8 @@ void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
 // the step
 // ---------------------------------------------------------------------------------------------------------------------
 
-int nhflow_device::gate_now = 0;
-
 void nhflow_device::run(int kernel, nhf_host_par &H)
 {
-    H.gate = gate_now;
-
     if(nhf_items(kernel,H)<=0)
     return;
 
@@ -3471,6 +3467,19 @@ void nhflow_device::device_solve(lexer *p)
     ++plagre;
     }
 
+    // a solve that ends above its start (diverged, or not a number) is not a correction: again on the fine level alone
+    // (vertical lines, no coarse levels)
+    if(!(rel<=1.0))
+    {
+    ++pdiv;
+    if(pdiv==1)
+    cout<<"!!! NHFLOW device: a pressure solve diverged (step "<<p->count<<", the residual "<<rel<<" of its start), solved again without coarse levels !!!"<<endl;
+
+    it += rmg->krylov_gpu(1,0,0,0,16,1,ptol,pmaxit,rel);
+    if(!(rel<=1.0) && pdiv==1)
+    cout<<"!!! NHFLOW device: this solve diverged as well (the residual "<<rel<<" of its start) !!!"<<endl;
+    }
+
     if(pstage==0)
     plagit = it;
 
@@ -3529,7 +3538,7 @@ std::string nhflow_device::solve_info() const
     std::ostringstream o;
     o<<"the projection solved on "<<rmg->name()<<": "<<rmglev<<" levels, BiCGStab in single precision to "<<ptol
      <<", "<<setprecision(3)<<(psolves>0 ? double(piters)/double(psolves) : 0.0)<<" iterations per solve, the worst "
-     <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s, "
+     <<pworst<<", "<<psolves<<" solves"<<(pdiv>0 ? ", "+std::to_string(pdiv)+" diverged and solved again without coarse levels" : "")<<", GPU busy "<<rmg->gpu_time()<<" s, "
      <<(khost ? std::string("the scalars on the host (REEF3D_NHFLOW_DEVICE_HOSTKRYLOV)")
               : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits")
      <<(qshare ? ", one queue with the step" : "")

@@ -134,6 +134,7 @@ public:
     // SFLOW interface
     void start_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, slice&, slice&) override;
     void ini_sflow(lexer*, fdm2D*, ghostcell*) override final;
+    bool due_sflow(lexer*) override;
     void update_sflow(lexer*,fdm2D*,ghostcell*,ioflow*) override final;
     void sediment_algorithm_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, slice&, slice&);
     void prep_sflow(lexer*, fdm2D*, ghostcell*,slice&,slice&);

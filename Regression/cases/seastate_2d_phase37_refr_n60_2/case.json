@@ -4,6 +4,9 @@
   "N 60 2",
   "N 62 0"
  ],
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "same_as": "seastate_2d_phase37_refr",
  "same_as_rtol": 0.0001,
  "description": "seastate_2d_phase37_refr with the source terms and the sweeps on the reference device (N 60 2, N 62 0), the quadrants one after the other; within 1e-4 of the CPU run (regression.py ranks)",

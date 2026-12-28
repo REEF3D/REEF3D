@@ -77,7 +77,7 @@ public:
 
     reefrun_ckpt(lexer*, ghostcell*, hooks);
 
-    void write();
+    bool write();               // false: no checkpoint (a case not covered, or not written completely: disk full)
     void read();                // I 45 1, exits on a failure
     void step();                // after the outputs of a step: P 48, a stop signal and G 46
     void finish();              // the end of the run: a checkpoint, unless the last step wrote one

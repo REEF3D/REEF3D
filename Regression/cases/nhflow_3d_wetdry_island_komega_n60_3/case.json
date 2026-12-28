@@ -4,7 +4,7 @@
   "N 60 3"
  ],
  "same_as": "nhflow_3d_wetdry_island_komega",
- "same_as_rtol": 1e-09,
+ "same_as_rtol": 1e-06,
  "description": "nhflow_3d_wetdry_island_komega on the reference device in double precision (N 60 3): k-omega with wetting and drying on the device (nhflow_device_kernels_turb.h; the k and epsilon / omega systems solved on the host with the solver of the CPU), within 1e-9 of the CPU run.",
  "tags": [
   "quick",

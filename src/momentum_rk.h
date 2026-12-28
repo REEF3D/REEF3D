@@ -224,6 +224,10 @@ public:
     void lvc_start(lexer*, fdm*);
     static bool lvc_grids(std::vector<lvc_grid>&, const std::function<double(double)> &sum, double &rest);
     void lvc_volume(lexer*, field&, double lam, double &Vl, double &dV);
+    // F 69: |kappa| h of a cell at a tip. Without one on the grids of the balance no correction: a calm surface and waves
+    // lose nothing there, but the small kinks at patch edges in the band of the surface were pushed around: a sloshing
+    // tank with subcycling 1.8 instead of 0.4 m/s
+    static bool lvc_tip(double x) { return x>=0.2; }
     double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
     bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
     void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
@@ -254,6 +258,7 @@ private:
     void lvc_loss(lexer*, fdm*, field&, double &Vt, double &Vn, double &Vr);
     std::vector<char> lvc_ex;    // F 69: the cells left out of the balance
     std::vector<double> lvc_w;   // F 69: the weights of the correction, |kappa| h in the interface band
+    bool lvc_tips = false;       // F 69: a tip among them (lvc_tip)
     // F 69 with floating bodies (X 10): the share of the cell outside of the hull, 1 - fbh4, at the last correction and
     // now. The balance counts the water outside of the hull: H(phi) times this share
     field4 *lvc_b0 = nullptr, *lvc_b1 = nullptr;

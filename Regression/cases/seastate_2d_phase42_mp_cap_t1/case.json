@@ -3,6 +3,9 @@
  "ctrl_set": {
   "A 798": "1"
  },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "description": "seastate_2d_phase42_mp_cap with one thread: bitwise.",
  "same_as": "seastate_2d_phase42_mp_cap",
  "same_as_rtol": 0.0,

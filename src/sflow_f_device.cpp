@@ -155,25 +155,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pdev->set_beach(p,w);
     }
 
-    // the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
-    // the two cells, the ghost faces from gcsl_start1/2)
-    {
-        slice1 fx(p);
-        slice2 fy(p);
-        SLICELOOP1
-        fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
-        SLICELOOP2
-        fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
-        pgc->gcsl_start1(p,fx,1);
-        pgc->gcsl_start2(p,fy,1);
-        std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
-        for(long q=0;q<long(p->imax*p->jmax);++q)
-        {
-        dx[q] = fx.V[q];
-        dy[q] = fy.V[q];
-        }
-        pdev->set_walls(p,dx,dy);
-    }
+    device_walls(p,b,pgc);
 
     pdev->push(p,b);
     device_pulled = p->count;
@@ -397,6 +379,76 @@ void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
     }
 }
 
+// the ghost cells of the fields from the device, the wet faces; stag: the staggered diagnostics of the end of the step
+void sflow_f::device_fields(lexer *p, fdm2D *b, ghostcell *pgc, bool stag)
+{
+    const int gcval_eta = 50 + p->F50;
+
+    pgc->gcsl_start4Vint(p,p->wet,50);
+
+    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
+    // after the step as the device left them, sflow_eta::depth_update below)
+    {
+    std::vector<double> ek(size_t(p->gcslout_count)), hk(size_t(p->gcslout_count));
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
+        hk[n] = b->hp(p->gcslout[n][0],p->gcslout[n][1]);
+        }
+
+    device_waterlevel(p,b,pgc);
+
+        // (the depth hp as well: the bed shear stress of the sediment takes it)
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
+        b->hp(p->gcslout[n][0],p->gcslout[n][1]) = hk[n];
+        }
+    }
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,b->WL,gcval_eta);
+    pgc->gcsl_start4(p,b->hp,gcval_eta);
+
+    SLICELOOP1
+    b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
+
+    SLICELOOP2
+    b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
+
+    pgc->gcsl_start1int(p,b->wet1,50);
+    pgc->gcsl_start2int(p,b->wet2,50);
+
+    SLICELOOP4
+    b->eta_n(i,j) = b->eta(i,j);
+
+    pgc->gcsl_start4(p,b->eta_n,gcval_eta);
+
+    if(stag)
+    pmom->device_fields(p,b,pgc);
+}
+
+// the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
+// the two cells, the ghost faces from gcsl_start1/2)
+void sflow_f::device_walls(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    slice1 fx(p);
+    slice2 fy(p);
+    SLICELOOP1
+    fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
+    SLICELOOP2
+    fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
+    pgc->gcsl_start1(p,fx,1);
+    pgc->gcsl_start2(p,fy,1);
+    std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
+    for(long q=0;q<long(p->imax*p->jmax);++q)
+    {
+    dx[q] = fx.V[q];
+    dy[q] = fy.V[q];
+    }
+    pdev->set_walls(p,dx,dy);
+}
+
 void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     if(device_pulled==p->count)
@@ -419,43 +471,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         wout[n] = p->wet[IJ];
         }
 
-    const int gcval_eta = 50 + p->F50;
-
-    pgc->gcsl_start4Vint(p,p->wet,50);
-
-    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
-    // after the step as the device left them, sflow_eta::depth_update below)
-    {
-    std::vector<double> ek(size_t(p->gcslout_count));
-
-        for(int n=0; n<p->gcslout_count; ++n)
-        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
-
-    device_waterlevel(p,b,pgc);
-
-        for(int n=0; n<p->gcslout_count; ++n)
-        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
-    }
-    pgc->gcsl_start4(p,b->eta,gcval_eta);
-    pgc->gcsl_start4(p,b->WL,gcval_eta);
-    pgc->gcsl_start4(p,b->hp,gcval_eta);
-
-    SLICELOOP1
-    b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
-
-    SLICELOOP2
-    b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
-
-    pgc->gcsl_start1int(p,b->wet1,50);
-    pgc->gcsl_start2int(p,b->wet2,50);
-
-    SLICELOOP4
-    b->eta_n(i,j) = b->eta(i,j);
-
-    pgc->gcsl_start4(p,b->eta_n,gcval_eta);
-
-        if(pass==0 || !pdev->semi_implicit())
-        pmom->device_fields(p,b,pgc);
+    device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
@@ -619,6 +635,9 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         if(pdmb!=nullptr)
         device_mb_waves_step(p,r);
     }
+
+    // sediment transport (S 10): a step with a bed update
+    device_sediment_set(p,b,pgc);
 
     if(pdev->semi_implicit())
     {
@@ -1064,6 +1083,9 @@ void sflow_f::device_end(lexer *p)
 
     if(pdev->met_forcing_on())
     cout<<"; wind and air pressure (W 200: met_forcing on the host, to the devices) "<<dev_out.met<<" s";
+
+    if(device_sed_n>0)
+    cout<<"; sediment (S 10: "<<device_sed_n<<" bed updates on the host) "<<device_sed_t<<" s";
 
     cout<<endl;
 

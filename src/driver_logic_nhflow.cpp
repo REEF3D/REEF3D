@@ -544,6 +544,7 @@ void driver::logic_nhflow()
     pdem = new dem_void();
 
     pnhfdf->pdem = pdem;
+    pdem->structures(p6dof);
 
 // people in the flood
     if(p->Z50>0)

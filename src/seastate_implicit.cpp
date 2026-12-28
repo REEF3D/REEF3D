@@ -1415,6 +1415,9 @@ void seastate_implicit::device_cell(lexer *p, fdm_seastate *e, int cslot, int dc
     if(icC!=nullptr)
     src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
 
+    src->set_current(e->dUdx(ic,jc),e->dUdy(ic,jc),e->dVdx(ic,jc),e->dVdy(ic,jc),
+                     e->dddt(ic,jc) + e->U(ic,jc)*e->ddx(ic,jc) + e->V(ic,jc)*e->ddy(ic,jc));
+
     // the maximum energy would scale the spectrum: evaluated by the solve of the cell
     if(src->cap_needed(N,d))
     {
@@ -2383,6 +2386,10 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
     // ice floes: the ice of the cell
     if(src!=nullptr && icC!=nullptr)
     src->set_ice((*icC)(ic,jc),(*icH)(ic,jc),(*icD)(ic,jc));
+
+    // currents: breaking on an opposing current (the gradients are zero next to land)
+    if(src!=nullptr)
+    src->set_current(dUdx,dUdy,dVdx,dVdy,dep);
 
     // directions solved per frequency: the whole quadrant, or (spectral sparsity, A 795) the window
     // of the bins that can hold energy

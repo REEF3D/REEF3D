@@ -65,7 +65,7 @@ Two uses:
 
 step()     surfbeat (A 770 1): one frequency, c = sig/k, a time step
            after every wave step
-balance()  the random waves of a spectrum (seastate_coupling with SFLOW,
+balance()  the random waves of a spectrum (seastate_coupling, SFLOW and NHFLOW,
            breaking A 740 1): the breaking dissipation of a cell is
            shared by all its waves in proportion to their energy, D_w
            (theta) = (D/E) sum sig N dsig, c the mean of sig/k weighted

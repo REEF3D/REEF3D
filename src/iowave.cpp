@@ -380,6 +380,7 @@ iowave::iowave(lexer *p, ghostcell *pgc, patchBC_interface *ppBC)  : wave_interf
     paddle_ini(p,pgc);
     nhflow_active_beach_edge(p,pgc);
     nhflow_gen_edge(p,pgc);
+    nhflow_lateral_ini(p);
     
     // tidal / current background (NHFLOW)
     if(zones.has_background() || nhf_active_edge || nhf_gen_edge)

@@ -21,14 +21,26 @@ Authors: Alexander Hanke, Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"CPM.h"
+#include"reef3d_mpmd.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include<mpi.h>
+#include<vector>
+#include<set>
 
 // seed parcels in the cells below the initial bed (topo<0) and in the boxes Q 110 (suspension)
 // Q 29 1: regular lattice, 2: lattice with jitter, 3: random
 // the parcel factor is set such that the seeded bed has the solid fraction 1-S 24
+// The bed is the same on any decomposition: the random numbers of the jitter (rand) and the sequence of the grain
+// sizes of a mixture (seed_diameter) are taken at the place the parcel has in a run on one subdomain, where the seed
+// cells are filled in the order i, j, k of the whole grid. Each subdomain knows the number of parcels of the seed
+// cells before each of its own (seed_order) and skips the random numbers of the others. On one subdomain nothing is
+// skipped: the same bed as before. Before, each subdomain began its own sequences: the jitter of the parcels and the
+// grain sizes of a subdomain depended on the decomposition, and with them the result (sand ridge of 12 mm on 1 and
+// 2 ranks, 51 runs each: mean bed level up to 2.3 mm apart, 7 of 20 columns beyond 2 standard errors; with the same
+// bed 1 of 20, validation 82)
 void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
     const int irand(100000);
@@ -156,11 +168,46 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 
     P.resize(p,int(double(npar+100*nppc)*MAX(p->Q25,1.0)));
     
+    // the number of parcels of the seed cells before the first seed cell of each column of this subdomain, in the
+    // order i, j, k of the whole grid
+    std::vector<long long> ord(size_t(p->knox)*p->knoy, 0);
+    {
+        std::vector<int> cnt(size_t(p->knox)*p->knoy, 0);
+        
+        BASELOOP
+        if(seedcell())
+        cnt[size_t(i)*p->knoy + j] += npc();
+        
+        seed_order(p,cnt,ord);
+    }
+    
+    // random numbers per parcel (Q 29 2, 3), and those drawn by this subdomain so far
+    const long long nrand = p->j_dir==1 ? 3 : 2;
+    long long drawn = 0;
+    
+    auto draw_from = [&](long long first)
+    {
+        while(drawn<first)
+        {
+            rand();
+            ++drawn;
+        }
+    };
+    
+    auto draw = [&]()
+    {
+        ++drawn;
+        return double(rand() % irand)/drand;
+    };
+    
     double xs,ys,zs;
     
     BASELOOP
     if(seedcell())
     {
+        // the place of the next parcel in the order of one subdomain
+        long long &place = ord[size_t(i)*p->knoy + j];
+        
         if(p->Q29==1 || p->Q29==2)
         {
             const int nx=npx(), ny=npy(), nz=npz();
@@ -173,13 +220,17 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
                 ys = p->j_dir==1 ? p->YN[JP] + (double(jj)+0.5)*p->DYN[JP]/double(ny) : p->YP[JP];
                 zs = p->ZN[KP] + (double(kk)+0.5)*p->DZN[KP]/double(nz);
                 
+                const long long pl = place++;
+                
                 if(p->Q29==2)
                 {
-                    xs += 0.5*(double(rand() % irand)/drand-0.5)*p->DXN[IP]/double(nx);
-                    zs += 0.5*(double(rand() % irand)/drand-0.5)*p->DZN[KP]/double(nz);
+                    draw_from(pl*nrand);
+                    
+                    xs += 0.5*(draw()-0.5)*p->DXN[IP]/double(nx);
+                    zs += 0.5*(draw()-0.5)*p->DZN[KP]/double(nz);
                     
                     if(p->j_dir==1)
-                    ys += 0.5*(double(rand() % irand)/drand-0.5)*p->DYN[JP]/double(ny);
+                    ys += 0.5*(draw()-0.5)*p->DYN[JP]/double(ny);
                 }
                 
                 if(P.index_empty<=0)
@@ -193,7 +244,7 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
                 P.Z[n] = zs;
                 P.U[n] = P.V[n] = P.W[n] = 0.0;
 
-                P.D[n] = seed_diameter(p,-p->ccipol4_b(a->topo,xs,ys,zs));
+                P.D[n] = seed_diameter(p,-p->ccipol4_b(a->topo,xs,ys,zs),pl);
                 P.RO[n] = p->S22;
 
                 P.Flag[n] = ACTIVE;
@@ -205,18 +256,22 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         if(p->Q29==3)
         for(int qn=0;qn<npc();++qn)
         {
+            const long long pl = place++;
+            
             if(P.index_empty<=0)
             break;
             
             --P.index_empty;
             n=P.Empty[P.index_empty];
             
-            P.X[n] = p->XN[IP] + p->DXN[IP]*double(rand() % irand)/drand;
-            P.Y[n] = p->j_dir==1 ? p->YN[JP] + p->DYN[JP]*double(rand() % irand)/drand : p->YP[JP];
-            P.Z[n] = p->ZN[KP] + p->DZN[KP]*double(rand() % irand)/drand;
+            draw_from(pl*nrand);
+            
+            P.X[n] = p->XN[IP] + p->DXN[IP]*draw();
+            P.Y[n] = p->j_dir==1 ? p->YN[JP] + p->DYN[JP]*draw() : p->YP[JP];
+            P.Z[n] = p->ZN[KP] + p->DZN[KP]*draw();
             P.U[n] = P.V[n] = P.W[n] = 0.0;
 
-            P.D[n] = seed_diameter(p,-p->ccipol4_b(a->topo,P.X[n],P.Y[n],P.Z[n]));
+            P.D[n] = seed_diameter(p,-p->ccipol4_b(a->topo,P.X[n],P.Y[n],P.Z[n]),pl);
             P.RO[n] = p->S22;
 
             P.Flag[n] = ACTIVE;
@@ -279,6 +334,76 @@ void CPM::seed_particles(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
     P.Flag[n]=BEDBC;
 }
 
+// cnt: the parcels to seed in each column (i,j) of this subdomain. ord: for each of these columns the number of
+// parcels in all seed cells that come before its first cell in the order i, j, k of the whole grid: the columns
+// before it (all subdomains) and the cells below it in its own column (a decomposition in z)
+void CPM::seed_order(lexer *p, const std::vector<int> &cnt, std::vector<long long> &ord)
+{
+    const size_t ny = size_t(p->knoy);
+    
+    if(p->mpi_size<=1)
+    {
+        long long sum = 0;
+        
+        for(size_t c=0;c<cnt.size();++c)
+        {
+            ord[c] = sum;
+            sum += cnt[c];
+        }
+        
+        return;
+    }
+    
+    // the subdomains above each other in a column begin at different cells k: one layer of counts per first cell
+    int np = 1;
+    MPI_Comm_size(reef3d_comm(),&np);
+    
+    std::vector<int> ok(np,0);
+    int myk = p->origin_k;
+    MPI_Allgather(&myk,1,MPI_INT,ok.data(),1,MPI_INT,reef3d_comm());
+    
+    const std::set<int> kset(ok.begin(),ok.end());
+    const std::vector<int> ks(kset.begin(),kset.end());
+    
+    int layer = 0;
+    while(ks[layer]!=p->origin_k)
+    ++layer;
+    
+    const size_t gny = size_t(p->gknoy);
+    const size_t ncol = size_t(p->gknox)*gny;
+    std::vector<int> mine(ncol*ks.size(),0), all(ncol*ks.size(),0);
+    
+    for(int ii=0;ii<p->knox;++ii)
+    for(int jj=0;jj<p->knoy;++jj)
+    mine[size_t(layer)*ncol + size_t(p->origin_i+ii)*gny + size_t(p->origin_j+jj)] = cnt[size_t(ii)*ny + jj];
+    
+    MPI_Allreduce(mine.data(),all.data(),int(mine.size()),MPI_INT,MPI_SUM,reef3d_comm());
+    
+    // the columns of the whole grid in the order i, j
+    std::vector<long long> before(ncol,0);
+    long long sum = 0;
+    
+    for(size_t c=0;c<ncol;++c)
+    {
+        before[c] = sum;
+        
+        for(size_t q=0;q<ks.size();++q)
+        sum += all[q*ncol + c];
+    }
+    
+    for(int ii=0;ii<p->knox;++ii)
+    for(int jj=0;jj<p->knoy;++jj)
+    {
+        const size_t c = size_t(p->origin_i+ii)*gny + size_t(p->origin_j+jj);
+        long long below = 0;
+        
+        for(int q=0;q<layer;++q)
+        below += all[size_t(q)*ncol + c];
+        
+        ord[size_t(ii)*ny + jj] = before[c] + below;
+    }
+}
+
 void CPM::ini_fields(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
     grid_update(p,a,pgc,s,P.X,P.Y,P.Z,P.U,P.V,P.W);
@@ -293,8 +418,9 @@ void CPM::ini_fields(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 // fractions of the bed: fa in the surface layer L_a (depth below the initial bed up to L_a, and
 // the seed boxes Q 110), fs below it (fa where no fs is given); all parcels have the same volume,
 // so the number of parcels of a fraction follows its volume fraction. A golden ratio sequence
-// gives an even mixture.
-double CPM::seed_diameter(lexer *p, double depth)
+// gives an even mixture. place: the place of the parcel in the seeding of one subdomain (seed_particles), which
+// sets the place in the sequence on any decomposition
+double CPM::seed_diameter(lexer *p, double depth, long long place)
 {
     if(mx_nf<=0)
     return p->S20;
@@ -319,7 +445,11 @@ double CPM::seed_diameter(lexer *p, double depth)
     }
     
     static long seq=0;
-    double u = fmod(0.6180339887498949*double(seq + 7919*p->mpirank) + 0.5, 1.0);
+    
+    if(place>=0)
+    seq = long(place);
+    
+    double u = fmod(0.6180339887498949*double(seq + (place>=0 ? 0 : 7919*p->mpirank)) + 0.5, 1.0);
     ++seq;
     
     double cum=0.0;

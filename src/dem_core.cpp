@@ -133,6 +133,13 @@ void dem_core::step(double dt, const wallfunc &walls, const dem_hooks *hooks)
         if(!B.active || B.fixed)
         continue;
 
+        if(B.structure)
+        {
+            B.v += dt*B.acc;
+            B.w += dt*B.alp;
+            continue;
+        }
+
         double meff = B.m + B.madd + dt*B.K + B.me;
         B.v = ((B.m + B.madd + B.me)*B.v + dt*(B.F + B.Fe + B.m*gravity + B.K*B.uf + B.madd*B.af))/meff;
 
@@ -215,6 +222,25 @@ void dem_core::update_mass(double dt)
         {
             B.invm.setZero();
             B.invI.setZero();
+            continue;
+        }
+
+        if(B.structure)
+        {
+            // only the free directions: the inverse of the inertia about the free axes
+            B.invm = B.mov/B.m;
+            dem_mat Iw = B.R*B.Is*B.R.transpose();
+            for(int q=0; q<3; ++q)
+            if(B.mow(q)==0.0)
+            {
+                Iw.row(q).setZero();
+                Iw.col(q).setZero();
+                Iw(q,q) = 1.0;
+            }
+            B.invI = Iw.inverse();
+            for(int q=0; q<3; ++q)
+            if(B.mow(q)==0.0)
+            B.invI(q,q) = 0.0;
             continue;
         }
 
@@ -1311,6 +1337,11 @@ void dem_core::integrate(double dt)
         continue;
 
         B.x += dt*(B.v + B.vp);
+        if(B.structure)
+        {
+            B.shift += dt*B.vp;
+            B.turn += dt*B.wp;
+        }
 
         dem_vec wt = B.w + B.wp;
         double wn = wt.norm();

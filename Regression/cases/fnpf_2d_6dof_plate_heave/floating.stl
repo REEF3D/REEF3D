@@ -1,0 +1,1794 @@
+solid s
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.025
+   vertex -0.4 -0.025 0.021875
+   vertex -0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.025
+   vertex -0.4 0.025 0.021875
+   vertex -0.4 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.021875
+   vertex -0.4 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.025
+   vertex -0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.021875
+   vertex -0.4 -0.025 0.01875
+   vertex -0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.021875
+   vertex -0.4 0.025 0.01875
+   vertex -0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.01875
+   vertex -0.4 -0.025 0.021875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.021875
+   vertex -0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.01875
+   vertex -0.4 -0.025 0.015625
+   vertex -0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.01875
+   vertex -0.4 0.025 0.015625
+   vertex -0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.015625
+   vertex -0.4 -0.025 0.01875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.01875
+   vertex -0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.015625
+   vertex -0.4 -0.025 0.0125
+   vertex -0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.015625
+   vertex -0.4 0.025 0.0125
+   vertex -0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.0125
+   vertex -0.4 -0.025 0.015625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.015625
+   vertex -0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.0125
+   vertex -0.4 -0.025 0.009375
+   vertex -0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.0125
+   vertex -0.4 0.025 0.009375
+   vertex -0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.009375
+   vertex -0.4 -0.025 0.0125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.0125
+   vertex -0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.009375
+   vertex -0.4 -0.025 0.00625
+   vertex -0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.009375
+   vertex -0.4 0.025 0.00625
+   vertex -0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.00625
+   vertex -0.4 -0.025 0.009375
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.009375
+   vertex -0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.00625
+   vertex -0.4 -0.025 0.003125
+   vertex -0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.00625
+   vertex -0.4 0.025 0.003125
+   vertex -0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.003125
+   vertex -0.4 -0.025 0.00625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.00625
+   vertex -0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0.003125
+   vertex -0.4 -0.025 0
+   vertex -0.4 0.025 0
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0.003125
+   vertex -0.4 0.025 0
+   vertex -0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0
+   vertex -0.4 -0.025 0.003125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0.003125
+   vertex -0.4 0.025 0
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 0
+   vertex -0.4 -0.025 -0.003125
+   vertex -0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 0
+   vertex -0.4 0.025 -0.003125
+   vertex -0.4 0.025 0
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.003125
+   vertex -0.4 -0.025 0
+  endloop
+ endfacet
+ facet normal -0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 0
+   vertex -0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.003125
+   vertex -0.4 -0.025 -0.00625
+   vertex -0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.003125
+   vertex -0.4 0.025 -0.00625
+   vertex -0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.00625
+   vertex -0.4 -0.025 -0.003125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.003125
+   vertex -0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.00625
+   vertex -0.4 -0.025 -0.009375
+   vertex -0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.00625
+   vertex -0.4 0.025 -0.009375
+   vertex -0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.009375
+   vertex -0.4 -0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.00625
+   vertex -0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.009375
+   vertex -0.4 -0.025 -0.0125
+   vertex -0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.009375
+   vertex -0.4 0.025 -0.0125
+   vertex -0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.0125
+   vertex -0.4 -0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.009375
+   vertex -0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.0125
+   vertex -0.4 -0.025 -0.015625
+   vertex -0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.0125
+   vertex -0.4 0.025 -0.015625
+   vertex -0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.015625
+   vertex -0.4 -0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.0125
+   vertex -0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.015625
+   vertex -0.4 -0.025 -0.01875
+   vertex -0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.015625
+   vertex -0.4 0.025 -0.01875
+   vertex -0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.01875
+   vertex -0.4 -0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.015625
+   vertex -0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.01875
+   vertex -0.4 -0.025 -0.021875
+   vertex -0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.01875
+   vertex -0.4 0.025 -0.021875
+   vertex -0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.021875
+   vertex -0.4 -0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.01875
+   vertex -0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex -0.4 -0.025 -0.021875
+   vertex -0.4 -0.025 -0.025
+   vertex -0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 1 -0 0
+  outer loop
+   vertex -0.4 -0.025 -0.021875
+   vertex -0.4 0.025 -0.025
+   vertex -0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 -0.025
+   vertex -0.4 -0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.021875
+   vertex -0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.4 -0.025 -0.025
+   vertex -0.35 -0.025 -0.025
+   vertex -0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.4 -0.025 -0.025
+   vertex -0.35 0.025 -0.025
+   vertex -0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.35 -0.025 -0.025
+   vertex -0.4 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.4 0.025 -0.025
+   vertex -0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.35 -0.025 -0.025
+   vertex -0.3 -0.025 -0.025
+   vertex -0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.35 -0.025 -0.025
+   vertex -0.3 0.025 -0.025
+   vertex -0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.3 -0.025 -0.025
+   vertex -0.35 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.35 0.025 -0.025
+   vertex -0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.3 -0.025 -0.025
+   vertex -0.25 -0.025 -0.025
+   vertex -0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.3 -0.025 -0.025
+   vertex -0.25 0.025 -0.025
+   vertex -0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.25 -0.025 -0.025
+   vertex -0.3 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.3 0.025 -0.025
+   vertex -0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.25 -0.025 -0.025
+   vertex -0.2 -0.025 -0.025
+   vertex -0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.25 -0.025 -0.025
+   vertex -0.2 0.025 -0.025
+   vertex -0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.2 -0.025 -0.025
+   vertex -0.25 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.25 0.025 -0.025
+   vertex -0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.2 -0.025 -0.025
+   vertex -0.15 -0.025 -0.025
+   vertex -0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.2 -0.025 -0.025
+   vertex -0.15 0.025 -0.025
+   vertex -0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.15 -0.025 -0.025
+   vertex -0.2 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.2 0.025 -0.025
+   vertex -0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.15 -0.025 -0.025
+   vertex -0.1 -0.025 -0.025
+   vertex -0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.15 -0.025 -0.025
+   vertex -0.1 0.025 -0.025
+   vertex -0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.1 -0.025 -0.025
+   vertex -0.15 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.15 0.025 -0.025
+   vertex -0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.1 -0.025 -0.025
+   vertex -0.05 -0.025 -0.025
+   vertex -0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.1 -0.025 -0.025
+   vertex -0.05 0.025 -0.025
+   vertex -0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.05 -0.025 -0.025
+   vertex -0.1 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.1 0.025 -0.025
+   vertex -0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.05 -0.025 -0.025
+   vertex 0 -0.025 -0.025
+   vertex 0 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex -0.05 -0.025 -0.025
+   vertex 0 0.025 -0.025
+   vertex -0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0 -0.025 -0.025
+   vertex -0.05 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 -0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.05 0.025 -0.025
+   vertex 0 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0 -0.025 -0.025
+   vertex 0.05 -0.025 -0.025
+   vertex 0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0 -0.025 -0.025
+   vertex 0.05 0.025 -0.025
+   vertex 0 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.05 -0.025 -0.025
+   vertex 0 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0 0.025 -0.025
+   vertex 0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.05 -0.025 -0.025
+   vertex 0.1 -0.025 -0.025
+   vertex 0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.05 -0.025 -0.025
+   vertex 0.1 0.025 -0.025
+   vertex 0.05 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.1 -0.025 -0.025
+   vertex 0.05 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.05 0.025 -0.025
+   vertex 0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.1 -0.025 -0.025
+   vertex 0.15 -0.025 -0.025
+   vertex 0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.1 -0.025 -0.025
+   vertex 0.15 0.025 -0.025
+   vertex 0.1 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.15 -0.025 -0.025
+   vertex 0.1 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.1 0.025 -0.025
+   vertex 0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.15 -0.025 -0.025
+   vertex 0.2 -0.025 -0.025
+   vertex 0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.15 -0.025 -0.025
+   vertex 0.2 0.025 -0.025
+   vertex 0.15 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.2 -0.025 -0.025
+   vertex 0.15 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.15 0.025 -0.025
+   vertex 0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.2 -0.025 -0.025
+   vertex 0.25 -0.025 -0.025
+   vertex 0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.2 -0.025 -0.025
+   vertex 0.25 0.025 -0.025
+   vertex 0.2 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.25 -0.025 -0.025
+   vertex 0.2 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.2 0.025 -0.025
+   vertex 0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.25 -0.025 -0.025
+   vertex 0.3 -0.025 -0.025
+   vertex 0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.25 -0.025 -0.025
+   vertex 0.3 0.025 -0.025
+   vertex 0.25 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.3 -0.025 -0.025
+   vertex 0.25 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.25 0.025 -0.025
+   vertex 0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.3 -0.025 -0.025
+   vertex 0.35 -0.025 -0.025
+   vertex 0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.3 -0.025 -0.025
+   vertex 0.35 0.025 -0.025
+   vertex 0.3 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.35 -0.025 -0.025
+   vertex 0.3 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.3 0.025 -0.025
+   vertex 0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.35 -0.025 -0.025
+   vertex 0.4 -0.025 -0.025
+   vertex 0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 0.35 -0.025 -0.025
+   vertex 0.4 0.025 -0.025
+   vertex 0.35 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.025
+   vertex 0.35 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.35 0.025 -0.025
+   vertex 0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.025
+   vertex 0.4 -0.025 -0.021875
+   vertex 0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.025
+   vertex 0.4 0.025 -0.021875
+   vertex 0.4 0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.021875
+   vertex 0.4 -0.025 -0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.025
+   vertex 0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.021875
+   vertex 0.4 -0.025 -0.01875
+   vertex 0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.021875
+   vertex 0.4 0.025 -0.01875
+   vertex 0.4 0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.01875
+   vertex 0.4 -0.025 -0.021875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.021875
+   vertex 0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.01875
+   vertex 0.4 -0.025 -0.015625
+   vertex 0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.01875
+   vertex 0.4 0.025 -0.015625
+   vertex 0.4 0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.015625
+   vertex 0.4 -0.025 -0.01875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.01875
+   vertex 0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.015625
+   vertex 0.4 -0.025 -0.0125
+   vertex 0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.015625
+   vertex 0.4 0.025 -0.0125
+   vertex 0.4 0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.0125
+   vertex 0.4 -0.025 -0.015625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.015625
+   vertex 0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.0125
+   vertex 0.4 -0.025 -0.009375
+   vertex 0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.0125
+   vertex 0.4 0.025 -0.009375
+   vertex 0.4 0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.009375
+   vertex 0.4 -0.025 -0.0125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.0125
+   vertex 0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.009375
+   vertex 0.4 -0.025 -0.00625
+   vertex 0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.009375
+   vertex 0.4 0.025 -0.00625
+   vertex 0.4 0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.00625
+   vertex 0.4 -0.025 -0.009375
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.009375
+   vertex 0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.00625
+   vertex 0.4 -0.025 -0.003125
+   vertex 0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.00625
+   vertex 0.4 0.025 -0.003125
+   vertex 0.4 0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 -0.003125
+   vertex 0.4 -0.025 -0.00625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.00625
+   vertex 0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.003125
+   vertex 0.4 -0.025 0
+   vertex 0.4 0.025 0
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 -0.003125
+   vertex 0.4 0.025 0
+   vertex 0.4 0.025 -0.003125
+  endloop
+ endfacet
+ facet normal -0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0
+   vertex 0.4 -0.025 -0.003125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 -0.003125
+   vertex 0.4 0.025 0
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0
+   vertex 0.4 -0.025 0.003125
+   vertex 0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0
+   vertex 0.4 0.025 0.003125
+   vertex 0.4 0.025 0
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.003125
+   vertex 0.4 -0.025 0
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0
+   vertex 0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.003125
+   vertex 0.4 -0.025 0.00625
+   vertex 0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.003125
+   vertex 0.4 0.025 0.00625
+   vertex 0.4 0.025 0.003125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.00625
+   vertex 0.4 -0.025 0.003125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.003125
+   vertex 0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.00625
+   vertex 0.4 -0.025 0.009375
+   vertex 0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.00625
+   vertex 0.4 0.025 0.009375
+   vertex 0.4 0.025 0.00625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.009375
+   vertex 0.4 -0.025 0.00625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.00625
+   vertex 0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.009375
+   vertex 0.4 -0.025 0.0125
+   vertex 0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.009375
+   vertex 0.4 0.025 0.0125
+   vertex 0.4 0.025 0.009375
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.0125
+   vertex 0.4 -0.025 0.009375
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.009375
+   vertex 0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.0125
+   vertex 0.4 -0.025 0.015625
+   vertex 0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.0125
+   vertex 0.4 0.025 0.015625
+   vertex 0.4 0.025 0.0125
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.015625
+   vertex 0.4 -0.025 0.0125
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.0125
+   vertex 0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.015625
+   vertex 0.4 -0.025 0.01875
+   vertex 0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.015625
+   vertex 0.4 0.025 0.01875
+   vertex 0.4 0.025 0.015625
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.01875
+   vertex 0.4 -0.025 0.015625
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.015625
+   vertex 0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.01875
+   vertex 0.4 -0.025 0.021875
+   vertex 0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.01875
+   vertex 0.4 0.025 0.021875
+   vertex 0.4 0.025 0.01875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.021875
+   vertex 0.4 -0.025 0.01875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.01875
+   vertex 0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.021875
+   vertex 0.4 -0.025 0.025
+   vertex 0.4 0.025 0.025
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0.4 -0.025 0.021875
+   vertex 0.4 0.025 0.025
+   vertex 0.4 0.025 0.021875
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.4 -0.025 0.025
+   vertex 0.4 -0.025 0.021875
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.021875
+   vertex 0.4 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.4 -0.025 0.025
+   vertex 0.35 -0.025 0.025
+   vertex 0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.4 -0.025 0.025
+   vertex 0.35 0.025 0.025
+   vertex 0.4 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.35 -0.025 0.025
+   vertex 0.4 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.4 0.025 0.025
+   vertex 0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.35 -0.025 0.025
+   vertex 0.3 -0.025 0.025
+   vertex 0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.35 -0.025 0.025
+   vertex 0.3 0.025 0.025
+   vertex 0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.3 -0.025 0.025
+   vertex 0.35 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.35 0.025 0.025
+   vertex 0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.3 -0.025 0.025
+   vertex 0.25 -0.025 0.025
+   vertex 0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.3 -0.025 0.025
+   vertex 0.25 0.025 0.025
+   vertex 0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.25 -0.025 0.025
+   vertex 0.3 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.3 0.025 0.025
+   vertex 0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.25 -0.025 0.025
+   vertex 0.2 -0.025 0.025
+   vertex 0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.25 -0.025 0.025
+   vertex 0.2 0.025 0.025
+   vertex 0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.2 -0.025 0.025
+   vertex 0.25 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.25 0.025 0.025
+   vertex 0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.2 -0.025 0.025
+   vertex 0.15 -0.025 0.025
+   vertex 0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.2 -0.025 0.025
+   vertex 0.15 0.025 0.025
+   vertex 0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.15 -0.025 0.025
+   vertex 0.2 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.2 0.025 0.025
+   vertex 0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.15 -0.025 0.025
+   vertex 0.1 -0.025 0.025
+   vertex 0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.15 -0.025 0.025
+   vertex 0.1 0.025 0.025
+   vertex 0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.1 -0.025 0.025
+   vertex 0.15 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.15 0.025 0.025
+   vertex 0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.1 -0.025 0.025
+   vertex 0.05 -0.025 0.025
+   vertex 0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.1 -0.025 0.025
+   vertex 0.05 0.025 0.025
+   vertex 0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0.05 -0.025 0.025
+   vertex 0.1 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.1 0.025 0.025
+   vertex 0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.05 -0.025 0.025
+   vertex 0 -0.025 0.025
+   vertex 0 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0.05 -0.025 0.025
+   vertex 0 0.025 0.025
+   vertex 0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex 0 -0.025 0.025
+   vertex 0.05 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0.05 0.025 0.025
+   vertex 0 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0 -0.025 0.025
+   vertex -0.05 -0.025 0.025
+   vertex -0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0 -0.025 0.025
+   vertex -0.05 0.025 0.025
+   vertex 0 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 -0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.05 -0.025 0.025
+   vertex 0 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex 0 0.025 0.025
+   vertex -0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.05 -0.025 0.025
+   vertex -0.1 -0.025 0.025
+   vertex -0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.05 -0.025 0.025
+   vertex -0.1 0.025 0.025
+   vertex -0.05 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.1 -0.025 0.025
+   vertex -0.05 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.05 0.025 0.025
+   vertex -0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.1 -0.025 0.025
+   vertex -0.15 -0.025 0.025
+   vertex -0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.1 -0.025 0.025
+   vertex -0.15 0.025 0.025
+   vertex -0.1 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.15 -0.025 0.025
+   vertex -0.1 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.1 0.025 0.025
+   vertex -0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.15 -0.025 0.025
+   vertex -0.2 -0.025 0.025
+   vertex -0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.15 -0.025 0.025
+   vertex -0.2 0.025 0.025
+   vertex -0.15 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.2 -0.025 0.025
+   vertex -0.15 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.15 0.025 0.025
+   vertex -0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.2 -0.025 0.025
+   vertex -0.25 -0.025 0.025
+   vertex -0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.2 -0.025 0.025
+   vertex -0.25 0.025 0.025
+   vertex -0.2 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.25 -0.025 0.025
+   vertex -0.2 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.2 0.025 0.025
+   vertex -0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.25 -0.025 0.025
+   vertex -0.3 -0.025 0.025
+   vertex -0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.25 -0.025 0.025
+   vertex -0.3 0.025 0.025
+   vertex -0.25 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.3 -0.025 0.025
+   vertex -0.25 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.25 0.025 0.025
+   vertex -0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.3 -0.025 0.025
+   vertex -0.35 -0.025 0.025
+   vertex -0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.3 -0.025 0.025
+   vertex -0.35 0.025 0.025
+   vertex -0.3 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.35 -0.025 0.025
+   vertex -0.3 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.3 0.025 0.025
+   vertex -0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.35 -0.025 0.025
+   vertex -0.4 -0.025 0.025
+   vertex -0.4 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex -0.35 -0.025 0.025
+   vertex -0.4 0.025 0.025
+   vertex -0.35 0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 -0.025 0
+   vertex -0.4 -0.025 0.025
+   vertex -0.35 -0.025 0.025
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0.025 0
+   vertex -0.35 0.025 0.025
+   vertex -0.4 0.025 0.025
+  endloop
+ endfacet
+endsolid s

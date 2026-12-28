@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"fnpf_pockets.h"
 #include"fnpf_6DOF.h"
+#include"fnpf_laplace_body_bc.h"
+#include"fnpf_sigma_col.h"
 #include"6DOF_external.h"
 #include"6DOF_obj_fnpf.h"
 #include"lexer.h"
@@ -469,7 +471,7 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     // of Fi there with 4th-order stencils that reach two nodes into the body, where the
     // extrapolation is only a continuation; at the free-surface node of a footprint column
     // W is Fz from the extended Fifsf over the body interior.  Both give large velocities
-    // that alternate from column to column.  The hull loads sample U,V,W half a cell off
+    // that alternate from column to column.  The hull loads sample U,V,W at
     // the hull with trilinear weights that include these nodes, and umax/wmax (time step,
     // N 61 stop, output) took them up.  The fluid velocity continued into the body keeps the
     // slip velocity at the hull and the normal velocity of the fluid next to it.
@@ -482,6 +484,15 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     const int size = p->imax*p->jmax*(p->kmax+2);
     const int sI = p->jmax*p->kmaxF;
     const int sJ = p->kmaxF;
+    
+    hull_velocities(G);
+    
+    if(G.l0)
+    {
+    pgc->gcparax7(p,c->U,7);
+    pgc->gcparax7(p,c->V,7);
+    pgc->gcparax7(p,c->W,7);
+    }
     
     // the device's band: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
     const signed char *bm = band(G);
@@ -599,6 +610,144 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
         
         if(filled==0)
         break;
+    }
+}
+
+void fnpf_6DOF::hull_velocities(fnpf_6DOF_grid &G)
+{
+    // Velocities at the nodes whose stencil in velcalc_sig meets the hull: in the directions in which a face within two
+    // nodes is closed, the mean of the differences to the neighbours on both sides, weighted with the open parts 1 - a
+    // of the faces. The central stencil reads across the hull there: from the continued values of the body nodes, and
+    // across a part of the hull thinner than two cells from the water on its other side. The component normal to the
+    // hull is set where the loads are taken (forces_fnpf_sum). At the free-surface node, whose hull side is mostly
+    // upright, a closed face has the velocity of the hull. A node with (almost) no open face in a direction, e.g. in a cell
+    // that is open to one side only, takes that component from its neighbours through its open faces.
+    // Before the fill of the body nodes (body_velocities); FBu, FBv, FBw hold the velocity of the hull (geometry).
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    const double *const f = c->Fi;
+    const double *const FBF = c->FBF;
+    const int sI = p->jmax*p->kmaxF;
+    const int sJ = p->kmaxF;
+    const fnpf_body_bc body(true,c->FBF,c->FBu,c->FBv,c->FBw,c->FBx,c->FBy,c->FBz,p->flag7);
+    
+    vector<int> &shut = G.todo;     // node and direction (0 x, 1 y, 2 z) without an open face
+    shut.clear();
+    int dir = 0;
+    
+    for(size_t n=0; n<G.hullcol.size(); n+=2)
+    {
+        i = G.hullcol[n];
+        j = G.hullcol[n+1];
+        k = 0;
+        const int c0 = FIJK;
+        const double sz = p->sigz[IJ];
+        
+        fnpf_sigma_col col;
+        col.set(p,c,i,j);
+        
+        // the face between q and r = q + s, A at the lower node of the two
+        auto closed = [&](int q, int s, const double *A) {return body.closed(q+s,A[s<0 ? q+s : q]);};
+        
+        // a closed face within two nodes along s
+        auto near = [&](int q, int s, const double *A) -> bool
+        {
+            return closed(q,s,A)>0.0 || closed(q,-s,A)>0.0 || closed(q+s,s,A)>0.0 || closed(q-s,-s,A)>0.0;
+        };
+        
+        // the gradient at the node from the faces at the distances dm (towards -s) and dp (towards +s)
+        auto grad = [&](int q, int s, const double *A, const double *Vh, double dm, double dp) -> double
+        {
+            const double am = closed(q,-s,A), ap = closed(q,s,A);
+            const double gm = (f[q]-f[q-s])/dm, gp = (f[q+s]-f[q])/dp;
+            
+            if(k==p->knoz)
+            return ((am>=1.0 ? body.vel(q,q-s,Vh) : gm)*dp + (ap>=1.0 ? body.vel(q,q+s,Vh) : gp)*dm)/(dm+dp);
+            
+            const double wm = (1.0-am)*dp, wp = (1.0-ap)*dm;
+            
+            if(wm+wp < 0.05*(dm+dp))
+            {
+            shut.push_back(q);
+            shut.push_back(dir);
+            return am>ap ? body.vel(q,q-s,Vh) : body.vel(q,q+s,Vh);
+            }
+            
+            return ((am<1.0 ? wm*gm : 0.0) + (ap<1.0 ? wp*gp : 0.0))/(wm+wp);
+        };
+        
+        for(k=0; k<=p->knoz; ++k)
+        {
+            const int q = c0 + k;
+            
+            if(p->flag7[q]<=0 || FBF[q]>0.5)
+            continue;
+            
+            // the free-surface node keeps w = Fz
+            bool nz = false;
+            if(k<p->knoz)
+            {
+                nz = closed(q,1,c->FBz)>0.0 || (k>0 && closed(q,-1,c->FBz)>0.0)
+                  || (k<p->knoz-1 && closed(q+1,1,c->FBz)>0.0) || (k>1 && closed(q-1,-1,c->FBz)>0.0);
+                
+                dir = 2;
+                if(nz)
+                c->W[q] = grad(q,1,c->FBz,c->FBw,p->DZN[KM1]/sz,p->DZN[KP]/sz);
+            }
+            
+            const bool nx = near(q,sI,c->FBx);
+            const bool ny = p->j_dir==1 && near(q,sJ,c->FBy);
+            
+            if(!nx && !ny && !nz)
+            continue;
+            
+            // at constant sigma, and the part of the slope of the sigma lines
+            const double fs = k<p->knoz ? (nz ? c->W[q]/sz : (f[q+1]-f[q-1])/(p->DZN[KP]+p->DZN[KM1])) : (f[q]-f[q-1])/p->DZN[KP];
+            const double sgx = p->sigx!=nullptr ? p->sigx[q] : col.sx(p->ZN[KP]);
+            const double sgy = p->sigy!=nullptr ? p->sigy[q] : col.sy(p->ZN[KP]);
+            
+            dir = 0;
+            const double fx = nx ? grad(q,sI,c->FBx,c->FBu,p->DXP[IM1],p->DXP[IP])
+                                 : (-f[q+2*sI] + 8.0*f[q+sI] - 8.0*f[q-sI] + f[q-2*sI])/(-p->XP[IP2] + 8.0*p->XP[IP1] - 8.0*p->XP[IM1] + p->XP[IM2]);
+            
+            c->U[q] = fx + sgx*fs;
+            
+            if(p->j_dir==1)
+            {
+            dir = 1;
+            const double fy = ny ? grad(q,sJ,c->FBy,c->FBv,p->DYP[JM1],p->DYP[JP])
+                                 : (-f[q+2*sJ] + 8.0*f[q+sJ] - 8.0*f[q-sJ] + f[q-2*sJ])/(-p->YP[JP2] + 8.0*p->YP[JP1] - 8.0*p->YP[JM1] + p->YP[JM2]);
+            
+            c->V[q] = fy + sgy*fs;
+            }
+        }
+    }
+    
+    double *const vel[3] = {c->U,c->V,c->W};
+    const int sd[3] = {sI,sJ,1};
+    const double *const FA[3] = {c->FBx,c->FBy,c->FBz};
+    
+    for(size_t n=0; n<shut.size(); n+=2)
+    {
+        const int q = shut[n], d = shut[n+1];
+        double s=0.0, w=0.0;
+        
+        for(int m=0; m<3; ++m)
+        if(m!=d && !(m==1 && p->j_dir==0))
+        for(int e=-1; e<=1; e+=2)
+        {
+            const int r = q + e*sd[m];
+            
+            if(p->flag7[r]<=0 || FBF[r]>0.5)
+            continue;
+            
+            const double a = 1.0-body.closed(r,FA[m][e<0 ? r : q]);
+            s += a*vel[d][r];
+            w += a;
+        }
+        
+        if(w>0.05)
+        vel[d][q] = s/w;
     }
 }
 
@@ -1080,42 +1229,70 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
         pgc->gcsl_start4(p,eta,gcval_eta);
         pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
         
-        // X 17 w: relaxation of eta in the free-surface columns next to the footprint,
-        //     eta = (1 - w) eta + w (mean of the 4 neighbours),
-        // once per stage. A hull moving at speed uncovers columns at its waterline (stern
-        // quarters) every step; there a 2-cell disturbance of eta grows until the emergency stop
-        // (smooth hull, Fr 0.14, from about 10 s on). The relaxation of eta alone stabilises it
-        // without changing the hull loads noticeably; Fifsf is left alone (relaxing the
-        // potential next to the hull changes phi_t and the hull pressure).
-        // On by default (0.5): on fine grids (0.05 m patch or uniform grid at a 1 m float, LUPA)
-        // the columns at the hull also blow up in the first deep wave trough, without forward
-        // speed, and a smaller time step does not help. X 17 0 switches it off.
+        // X 17 w: exchange of eta and Fifsf between the free-surface columns next to the footprint and their
+        //     neighbours on the free surface, once per stage: over each face w/4 (2D: w/2) of the difference goes from
+        //     the higher to the lower column, the volume of the water stays.
+        // A hull moving at speed uncovers columns at its waterline (stern quarters) every step; there a 2-cell
+        // disturbance grows until the emergency stop (smooth hull, Fr 0.14, from about 10 s on), on fine grids (0.05 m
+        // patch or uniform grid at a 1 m float, LUPA) also in the first deep wave trough without forward speed, and a
+        // smaller time step does not help. On by default (0.5), X 17 0 switches it off.
+        // The former relaxation of eta alone towards the mean of the 4 neighbours, the values continued over the
+        // footprint among them, was a source of volume at the waterline: it took part of the wave a moving hull makes,
+        // and a floating section in waves could be carried off by the mean flow under it. Without Fifsf, eta can no
+        // longer balance a 2-cell disturbance of the potential, which then grows.
         if(p->X17>0.0)
         {
-            const double w = MIN(p->X17,1.0);
+            const double w = MIN(p->X17,1.0)/(p->j_dir==1 ? 4.0 : 2.0);
             
             SLICELOOP4
-            if(within(2))
+            if(within(3))
+            {
             eta_ext(i,j) = eta(i,j);
+            fi_ext(i,j)  = Fifsf(i,j);
+            }
             
             pgc->gcsl_start4(p,eta_ext,gcval_eta);
+            pgc->gcsl_start4(p,fi_ext,gcval_fifsf);
+            
+            // a free-surface column next to the footprint
+            auto edge = [&](int ii, int jj) -> bool
+            {
+                return foot(ii,jj)<0.5 && (foot(ii-1,jj)>0.5 || foot(ii+1,jj)>0.5
+                                       || (p->j_dir==1 && (foot(ii,jj-1)>0.5 || foot(ii,jj+1)>0.5)));
+            };
             
             SLICELOOP4
-            if(within(1) && foot(i,j)<0.5 && (foot(i-1,j)>0.5 || foot(i+1,j)>0.5 || (p->j_dir==1 && (foot(i,j-1)>0.5 || foot(i,j+1)>0.5))))
+            if(within(2) && foot(i,j)<0.5)
             {
-                double se = eta_ext(i-1,j) + eta_ext(i+1,j);
-                double nn = 2.0;
+                const bool here = edge(i,j);
+                const double A = p->DXN[IP]*p->DYN[JP];
+                double de = 0.0, df = 0.0;
+                
+                auto face = [&](int ii, int jj, double An)
+                {
+                    if(p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0 && foot(ii,jj)<0.5 && (here || edge(ii,jj)))
+                    {
+                    const double a = w*MIN(A,An)/A;
+                    de += a*(eta_ext(ii,jj) - eta_ext(i,j));
+                    df += a*(fi_ext(ii,jj) - fi_ext(i,j));
+                    }
+                };
+                
+                face(i-1,j,p->DXN[IM1]*p->DYN[JP]);
+                face(i+1,j,p->DXN[IP1]*p->DYN[JP]);
                 
                 if(p->j_dir==1)
                 {
-                se += eta_ext(i,j-1) + eta_ext(i,j+1);
-                nn += 2.0;
+                face(i,j-1,p->DXN[IP]*p->DYN[JM1]);
+                face(i,j+1,p->DXN[IP]*p->DYN[JP1]);
                 }
                 
-                eta(i,j) = (1.0 - w)*eta_ext(i,j) + w*se/nn;
+                eta(i,j)   = eta_ext(i,j) + de;
+                Fifsf(i,j) = fi_ext(i,j) + df;
             }
 
             pgc->gcsl_start4(p,eta,gcval_eta);
+            pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
         }
 
         // X 47 w n: sawtooth filter of eta and Fifsf in the free-surface columns within n columns of
@@ -1215,23 +1392,32 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     {
         ILOOP
         JLOOP
-        if(bm[IJ]==0)
+        if(bm[IJ]<=1)
         FKLOOP
-        c->FBF[FIJK] = 0.0;
+        c->FBF[FIJK] = c->FBx[FIJK] = c->FBy[FIJK] = c->FBz[FIJK] = 0.0;
     }
     
     else
     for(int n=0; n<size; ++n)
-    c->FBF[n] = 0.0;
+    c->FBF[n] = c->FBx[n] = c->FBy[n] = c->FBz[n] = 0.0;
     
     SLICELOOP4
     foot(i,j) = 0.0;
     
     int outside = 0;
     for(int nb=0; nb<nbody; ++nb)
-    outside += fb_obj[nb]->ray_cast_fnpf(p,c,pgc,c->FBF,foot,bm!=nullptr ? band_geo : -1);
+    outside += fb_obj[nb]->ray_cast_fnpf(p,c,pgc,c->FBF,foot,bm!=nullptr ? band_geo : -1,G.l0);
     
     geo_full = (bm==nullptr || outside>0);
+    
+    if(G.l0)
+    {
+    pgc->gcparax7(p,c->FBx,7);
+    pgc->gcparax7(p,c->FBy,7);
+    pgc->gcparax7(p,c->FBz,7);
+    }
+    
+    close_slivers(G,pgc);
     
     // the pocket search looks at the ghost nodes towards the neighbour ranks
     if(G.l0)
@@ -1242,6 +1428,41 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     if(G.l0)
     pgc->gcparax7(p,c->FBF,7);
     pgc->gcsl_start4(p,foot,50);
+    
+    // the columns near the hull (hull_velocities)
+    G.hullcol.clear();
+    {
+        const int nx = p->knox+4, ny = (p->j_dir==1) ? p->knoy+4 : 1, oy = (p->j_dir==1) ? 2 : 0;
+        const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+        vector<char> &hc = G.hullmark;
+        hc.assign(size_t(nx)*ny,0);
+        
+        for(int a=0; a<nx; ++a)
+        for(int b=0; b<ny; ++b)
+        {
+            const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
+            for(int kk=0; kk<=p->knoz; ++kk)
+            if(F[kk]!=0.0)
+            {
+                hc[size_t(a)*ny+b] = 1;
+                break;
+            }
+        }
+        
+        SLICELOOP4
+        {
+            bool near = false;
+            for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
+            for(int b=MAX(j-oy,-oy); b<=MIN(j+oy,p->knoy-1+oy) && !near; ++b)
+            near = hc[size_t(a+2)*ny+b+oy]!=0;
+            
+            if(near)
+            {
+            G.hullcol.push_back(i);
+            G.hullcol.push_back(j);
+            }
+        }
+    }
     
     int count=0;
     SLICELOOP4
@@ -1258,6 +1479,63 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     exchange_face(G,pgc);
 }
 
+// The faces to body nodes count as closed (fnpf_body_bc): a node next to the hull whose other faces are open to less
+// than open_min becomes a body node as well. Two passes, each from the state of the one before on all ranks.
+void fnpf_6DOF::close_slivers(fnpf_6DOF_grid &G, ghostcell *pgc)
+{
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    double *&FBF = c->FBF;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+    const signed char *bm = geo_full ? nullptr : band(G);
+    vector<int> &shut = G.todo;
+    
+    for(int pass=0; pass<2; ++pass)
+    {
+        if(G.l0)
+        pgc->gcparax7(p,FBF,7);
+        
+        shut.clear();
+        
+        ILOOP
+        JLOOP
+        if(bm==nullptr || bm[IJ]<=band_geo)
+        for(k=0; k<p->knoz; ++k)
+        {
+            const int q = FIJK;
+            
+            if(FBF[q]>-0.5 || p->flag7[q]<=0)
+            continue;
+            
+            // the free-surface node of a footprint column is a body node, but the open part below it has the free
+            // surface of the columns next to it
+            auto open = [&](int r, double a) {return (p->flag7[r]>0 && FBF[r]<0.5) ? 1.0-a : 0.0;};
+            double o = MAX(open(q-sI,c->FBx[q-sI]),open(q+sI,c->FBx[q]));
+            
+            if(p->j_dir==1)
+            o = MAX(o,MAX(open(q-sJ,c->FBy[q-sJ]),open(q+sJ,c->FBy[q])));
+            
+            if(k>0)
+            o = MAX(o,open(q-1,c->FBz[q-1]));
+            
+            if(k==p->knoz-1 && FBF[q+1]>0.5)
+            {
+            const int s = q+1;
+            if(FBF[s-sI]<0.5 || FBF[s+sI]<0.5 || (p->j_dir==1 && (FBF[s-sJ]<0.5 || FBF[s+sJ]<0.5)))
+            o = MAX(o,1.0-c->FBz[q]);
+            }
+            else
+            o = MAX(o,open(q+1,c->FBz[q]));
+            
+            if(o<fnpf_body_bc::open_min)
+            shut.push_back(q);
+        }
+        
+        for(int q : shut)
+        FBF[q] = -FBF[q];
+    }
+}
+
 // Fluid pockets enclosed by the hull: fluid nodes that reach neither the free surface nor the edge of the
 // grid through other fluid nodes, e.g. a thin gap between two hull parts that a vertical ray crosses
 // several times (the flank of a pitched column just above a pontoon), or a single node where the hull
@@ -1271,7 +1549,8 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 // nodes until no rank opens one, those left are closed. Before, a side towards a neighbour rank counted as
 // open: Windmoor decay U2_dyn, one fluid node at (118,99,10) with six body neighbours on two ranks, phi
 // of 1.2e11, 1e24 N on the hull at t = 13.42 s (R3 failure); OC5 wave 1 U3_dyn at t = 292 s.
-// Needs FBF exchanged (geometry). On a patch (no exchange) every side is an edge, as before.
+// A face that the hull closes in full (close_slivers, FBx, FBy, FBz) is no way out, also between two fluid nodes.
+// Needs FBF, FBx, FBy and FBz exchanged (geometry). On a patch (no exchange) every side is an edge, as before.
 void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, ghostcell *pgc, double *FBF)
 {
     lexer *p = G.p;
@@ -1281,6 +1560,14 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, ghostcell *pgc, double *FBF)
     auto fluid = [&](int q) {return p->flag7[q]>0 && FBF[q]<0.5;};
     auto fbf = [&](int q) {return FBF[q];};
     auto set = [&](int q, double bid) {FBF[q]=bid;};
+    
+    // the face from q in the direction d closed by the hull
+    const fdm_fnpf *c = G.c;
+    auto shut = [&](int q, int d) -> bool
+    {
+        const double a = d==0 ? c->FBx[q-sI] : (d==1 ? c->FBx[q] : (d==2 ? c->FBy[q-sJ] : (d==3 ? c->FBy[q] : (d==4 ? c->FBz[q-1] : c->FBz[q]))));
+        return a>=1.0;
+    };
     
     fnpf_pockets::block B;
     B.nx = p->knox;
@@ -1308,7 +1595,7 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, ghostcell *pgc, double *FBF)
     seen.assign(size,0);
     
     std::vector<fnpf_pockets::undecided> und;
-    int closed = fnpf_pockets::local_pass(B,idx,fluid,fbf,set,seen,G.pocket_stamp,und);
+    int closed = fnpf_pockets::local_pass(B,idx,fluid,fbf,shut,set,seen,G.pocket_stamp,und);
     
     // pockets across rank boundaries
     if(G.l0 && pgc->globalisum(int(und.size()))>0)
@@ -1338,7 +1625,7 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, ghostcell *pgc, double *FBF)
         for(it=0; it<maxit; ++it)
         {
             pgc->gcparax7(p,po,7);
-            const int opened = fnpf_pockets::resolve_sweep(B,idx,po,und);
+            const int opened = fnpf_pockets::resolve_sweep(B,idx,shut,po,und);
             if(pgc->globalisum(opened)==0)
             break;
         }
@@ -1721,7 +2008,6 @@ void fnpf_6DOF::amr_grids(lexer *p, ghostcell *pgc)
         G.id = n;
         G.serial = serial;
         G.l0 = false;
-        G.del = 0.5*fb_obj[0]->fnpf_dsm()/double(1<<amr->patch_level(n));
         
         pp->Darray(G.psi0,size);
         pp->Darray(G.zero,size);
@@ -2310,6 +2596,7 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     auto hull_sum = [&](int nbi, int nbm, const bool *on, bool computeA, sixdof_obj_fnpf::fnpf_force_sum &S, bool zero_psi0)
     {
         fb_obj[nbi]->forces_fnpf_zero(p,S);
+        S.own = (nbi==nbm);
         
         for(int g=-1; g<(int)gp.size(); ++g)
         {
@@ -2319,10 +2606,9 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             {
                 return amr->owns_point(x,y,id);
             };
-            const double del = (g<0) ? 0.5*fb_obj[nbi]->fnpf_dsm() : G.del;
             double *pm[6];
             modes(G,nbm,on,pm);
-            fb_obj[nbi]->forces_fnpf_sum(G.p,G.c,zero_psi0 ? G.zero : G.psi0,pm,computeA,del,&own,S);
+            fb_obj[nbi]->forces_fnpf_sum(G.p,G.c,zero_psi0 ? G.zero : G.psi0,pm,computeA,&own,S);
         }
     };
 

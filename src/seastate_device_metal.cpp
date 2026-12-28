@@ -1074,7 +1074,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             bcu = buffer(8*size_t(swn+xrow)*4,err);
             bhj = buffer(size_t(swn)*4,err);
             bact = buffer(12*size_t(swn)*ns*4,err);
-            //  0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
+            //  0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, at the same time)
             //  0107: per slot the cell of the fill and the marks of the scaled cells, the factor of the scaling
             bjx = buffer(5*size_t(swn)*4,err);
             bsc = buffer(size_t(swn)*4,err);
@@ -1259,7 +1259,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             return ok;
         }
 
-        //  N 69 1: the quadrants at the same time (see seastate_device::sweep_qc): the snapshot of the theta ends, then
+        //  the quadrants at the same time (see seastate_device::sweep_qc): the snapshot of the theta ends, then
         //  one dispatch per step (diagonal k of every quadrant), one command buffer
         bool sweep_qc(const seastate_sweep_par *Q, const int *qs, int nq, int k0, int k1, std::string &err) override
         {

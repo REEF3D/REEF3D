@@ -91,6 +91,18 @@ static const std::vector<int>& fivec_get(ghostcell *g, lexer *p, bool three, std
 // there (zero), which put the potential itself, not a difference of it, into that row.
 #define FIVEC_BEDNODE(Q) if(k==0) f[(Q)-1] = f[FIJK-1];
 
+// A wall: three ghost nodes, but only as deep as the wall. Behind a wall of one or two cells the next node belongs to
+// the water on the other side: the fill took its potential for that of this side, and the waves went through the
+// wall (the slices have the same limit: gcsl_depth in gcsl_start.cpp).
+#define FIVEC_WALL(Q1,Q2,Q3) \
+    f[Q1] = f[FIJK]; \
+    if(p->flag7[Q2]<0) \
+    { \
+    f[Q2] = f[FIJK]; \
+    if(p->flag7[Q3]<0) \
+    f[Q3] = f[FIJK]; \
+    }
+
 #define FIVEC_LOOP3D std::vector<int> fivec_T3, fivec_T2; \
     const std::vector<int> &fivec_L = fivec_get(this,p,true,fivec_T3,fivec_T2); \
     for(size_t qq=0; qq<fivec_L.size(); qq+=3) \
@@ -108,9 +120,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         if(p->B98<3||bc(i-1,j)==0)
         if(p->flag7[FIm1JK]<0)
         {
-        f[FIm1JK] = f[FIJK];
-        f[FIm2JK] = f[FIJK];
-        f[FIm3JK] = f[FIJK];
+        FIVEC_WALL(FIm1JK,FIm2JK,FIm3JK)
         FIVEC_BEDNODE(FIm1JK)
         }
         
@@ -126,9 +136,7 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         if(p->B99<3||bc(i+1,j)==0)
         if(p->flag7[FIp1JK]<0)
         {
-        f[FIp1JK] = f[FIJK];
-        f[FIp2JK] = f[FIJK];
-        f[FIp3JK] = f[FIJK];
+        FIVEC_WALL(FIp1JK,FIp2JK,FIp3JK)
         FIVEC_BEDNODE(FIp1JK)
         }
         
@@ -143,17 +151,13 @@ void ghostcell::fivec(lexer *p, double *f, sliceint &bc)
         
         if(p->flag7[FIJm1K]<0)
         {
-        f[FIJm1K] = f[FIJK];
-        f[FIJm2K] = f[FIJK];
-        f[FIJm3K] = f[FIJK];
+        FIVEC_WALL(FIJm1K,FIJm2K,FIJm3K)
         FIVEC_BEDNODE(FIJm1K)
         }
         
         if(p->flag7[FIJp1K]<0)
         {
-        f[FIJp1K] = f[FIJK];
-        f[FIJp2K] = f[FIJK];
-        f[FIJp3K] = f[FIJK];
+        FIVEC_WALL(FIJp1K,FIJp2K,FIJp3K)
         FIVEC_BEDNODE(FIJp1K)
         }
     }
@@ -166,9 +170,7 @@ void ghostcell::fivec2D(lexer *p, double *f, sliceint &bc)
         if(p->B98<3||bc(i-1,j)==0)
         if(p->flag7[FIm1JK]<0)
         {
-        f[FIm1JK] = f[FIJK];
-        f[FIm2JK] = f[FIJK];
-        f[FIm3JK] = f[FIJK];
+        FIVEC_WALL(FIm1JK,FIm2JK,FIm3JK)
         FIVEC_BEDNODE(FIm1JK)
         }
         
@@ -184,9 +186,7 @@ void ghostcell::fivec2D(lexer *p, double *f, sliceint &bc)
         if(p->B99<3||bc(i+1,j)==0)
         if(p->flag7[FIp1JK]<0)
         {
-        f[FIp1JK] = f[FIJK];
-        f[FIp2JK] = f[FIJK];
-        f[FIp3JK] = f[FIJK];
+        FIVEC_WALL(FIp1JK,FIp2JK,FIp3JK)
         FIVEC_BEDNODE(FIp1JK)
         }
         
@@ -207,30 +207,22 @@ void ghostcell::fivec_vel(lexer *p, double *f, sliceint &bc)
     {  
         if(p->flag7[FIm1JK]<0)
         {
-        f[FIm1JK] = f[FIJK];
-        f[FIm2JK] = f[FIJK];
-        f[FIm3JK] = f[FIJK];
+        FIVEC_WALL(FIm1JK,FIm2JK,FIm3JK)
         }
           
         if(p->flag7[FIp1JK]<0)
         {
-        f[FIp1JK] = f[FIJK];
-        f[FIp2JK] = f[FIJK];
-        f[FIp3JK] = f[FIJK];
+        FIVEC_WALL(FIp1JK,FIp2JK,FIp3JK)
         }
         
         if(p->flag7[FIJm1K]<0)
         {
-        f[FIJm1K] = f[FIJK];
-        f[FIJm2K] = f[FIJK];
-        f[FIJm3K] = f[FIJK];
+        FIVEC_WALL(FIJm1K,FIJm2K,FIJm3K)
         }
         
         if(p->flag7[FIJp1K]<0)
         {
-        f[FIJp1K] = f[FIJK];
-        f[FIJp2K] = f[FIJK];
-        f[FIJp3K] = f[FIJK];
+        FIVEC_WALL(FIJp1K,FIJp2K,FIJp3K)
         }
     }
 }
@@ -241,16 +233,12 @@ void ghostcell::fivec2D_vel(lexer *p, double *f, sliceint &bc)
     {
         if(p->flag7[FIm1JK]<0)
         {
-        f[FIm1JK] = f[FIJK];
-        f[FIm2JK] = f[FIJK];
-        f[FIm3JK] = f[FIJK];
+        FIVEC_WALL(FIm1JK,FIm2JK,FIm3JK)
         }
         
         if(p->flag7[FIp1JK]<0)
         {
-        f[FIp1JK] = f[FIJK];
-        f[FIp2JK] = f[FIJK];
-        f[FIp3JK] = f[FIJK];
+        FIVEC_WALL(FIp1JK,FIp2JK,FIp3JK)
         }
     }
 }

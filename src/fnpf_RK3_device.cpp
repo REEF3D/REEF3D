@@ -849,7 +849,7 @@ void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c)
         const double *const fb = &c->FBF[FIJK];
 
         for(int kk=0; kk<=nz; ++kk)
-        if(fb[kk]>0.5)
+        if(fb[kk]!=0.0)
         {
         b[size_t(i)*ny+j] = 1;
         i0 = MIN(i0,i); i1 = MAX(i1,i);

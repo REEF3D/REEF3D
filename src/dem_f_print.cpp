@@ -290,27 +290,33 @@ void dem_f::print_contact(lexer *p, ghostcell *pgc)
 
     const int np = core.planes.size();
     const int nf = fixedid.size();
+    const int nh = hulls.size();
 
     if(head)
     {
         out<<"# force and moment of the particles on walls and fixed particles, mean over the last fluid time step"<<endl;
         out<<"# target 0: wall plane of dem.txt (id: number of the wall line, from 1), 1: grid walls (topo, solid, bed; id 0),"<<endl;
         out<<"# 2: fixed particle (id: particle id; with more than 100 fixed particles only those with a load)"<<endl;
-        out<<"# moment about the origin for target 0 and 1, about the centroid for a fixed particle"<<endl;
+        if(p6dof!=nullptr && p->X10>0)
+        out<<"# 3: floating body (id: number of the body, from 1), the load that the 6DOF module takes"<<endl;
+        out<<"# moment about the origin for target 0 and 1, about the centroid for a fixed particle"<<(p6dof!=nullptr && p->X10>0 ? " and a floating body" : "")<<endl;
         out<<"# time target id Fx Fy Fz Mx My Mz"<<endl;
     }
 
     const double dtinv = p->dt>0.0 ? 1.0/p->dt : 0.0;
     out<<setprecision(10);
-    for(int s=0; s<np+1+nf; ++s)
+    for(int s=0; s<np+1+nf+nh; ++s)
     {
         const double *v = &sum[6*s];
         bool load = false;
         for(int k=0; k<6; ++k)
         load = load || v[k]!=0.0;
-        if(s>np && nf>100 && !load)
+        if(s>np && s<=np+nf && nf>100 && !load)
         continue;
 
+        if(s>np+nf)
+        out<<tstate<<" 3 "<<hulls[s-np-nf-1].nb+1;
+        else
         out<<tstate<<" "<<(s<np ? 0 : (s==np ? 1 : 2))<<" "<<(s<np ? s+1 : (s==np ? 0 : fixedid[s-np-1]));
         for(int k=0; k<6; ++k)
         out<<" "<<v[k]*dtinv;

@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 2,
+ "same_as": "nhflow_3d_open_coast",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_open_coast on 2 ranks: the strips next to the zones, their harmonics and mean flow summed over the ranks; the water levels of one rank (same_as).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "mpi"
+ ],
+ "covers": [
+  "iowave::nhflow_lateral_strip: globalsum"
+ ],
+ "architect": "Hans Bihs"
+}

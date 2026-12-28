@@ -40,6 +40,7 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     // B 98 0: iowave::nhflow_inflow_plain sets the x- ghost cells at the start of the step; the device has that only
     // where the x- side is an open edge (B 520 methods 3-6, nhflow_device_edges)
     no(p->B98==0 && p->gcin_count>0 && p->open_xm==0,"an inflow without wave generation (B 98 0) that is not an open edge (B 520)");
+    no(!lat.empty(),"the open side of a coast (B 520 zones at y-, y+)");
     no(p->B99!=0 && p->B99!=1 && p->B99!=2,"a beach other than the relaxation zone (B 99 1, 2)");
     no(p->B89!=0,"the decomposed wave generation (B 89 1)");
     no(p->B95!=0.0,"the step-size consistent zones (B 95)");

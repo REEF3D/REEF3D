@@ -13,6 +13,8 @@
 //  - the body id of a closed pocket is the one of the body next to it,
 //  - with a start filter (block::start, the device's band in fnpf_6DOF::close_pockets) a pocket in a column
 //    outside it stays fluid, one inside is closed, also where it reaches outside; no filter = every column.
+//  - a face closed by the hull between two fluid nodes is no way out: a node behind such faces is closed, inside
+//    a rank, towards the neighbour rank and across the rank boundary; one open face keeps the pocket fluid.
 // Architect: Hans Bihs
 
 #include<cstdio>
@@ -37,6 +39,7 @@ struct rank_block
 {
     int i0, nx;
     std::vector<double> fbf, opn;
+    std::vector<char> face[3];      // the face between a node and the next one in x, y, z closed by the hull
     std::vector<int> seen;
     int stamp=0;
     fnpf_pockets::block B;
@@ -46,11 +49,22 @@ struct rank_block
     int size() const {return (nx+2*G)*sx();}
 };
 
-// global body marker: id > 0 body, 0 fluid
+// global body marker: id > 0 body, 0 fluid, -id fluid with faces closed by the hull
 struct grid
 {
     std::vector<double> f;
-    grid() : f(NX*NY*(NZ+1),0.0) {}
+    std::vector<char> face[3];
+    grid() : f(NX*NY*(NZ+1),0.0) {for(auto &a : face) a.assign(f.size(),0);}
+    // the face from a fluid node in the direction d (0..5) closed by body id, the marker of both fluid nodes
+    void shut(int i, int j, int k, int d, double id)
+    {
+        using namespace fnpf_pockets;
+        const int a=i+di[d], b=j+dj[d], e=k+dk[d];
+        const bool lo = d%2==0;
+        face[d/2][((lo ? a : i)*NY+(lo ? b : j))*(NZ+1)+(lo ? e : k)] = 1;
+        if(at(i,j,k)<0.5) at(i,j,k)=-id;
+        if(at(a,b,e)<0.5) at(a,b,e)=-id;
+    }
     double &at(int i, int j, int k) {return f[(i*NY+j)*(NZ+1)+k];}
     // a box of body nodes
     void box(int i0, int i1, int j0, int j1, int k0, int k1, double id)
@@ -68,6 +82,7 @@ rank_block make(grid &g, int i0, int nx, bool newrule)
     rank_block r;
     r.i0=i0; r.nx=nx;
     r.fbf.assign(r.size(),0.0);
+    for(auto &a : r.face) a.assign(r.size(),0);
     r.opn.assign(r.size(),0.0);
     r.seen.assign(r.size(),0);
     r.B.nx=nx; r.B.ny=NY; r.B.nz=NZ; r.B.maxp=64;
@@ -81,9 +96,20 @@ rank_block make(grid &g, int i0, int nx, bool newrule)
     for(int i=-G;i<nx+G;++i) for(int j=0;j<NY;++j) for(int k=0;k<=NZ;++k)
     {
         const int gi=i0+i;
-        if(gi>=0 && gi<NX) r.fbf[r.idx(i,j,k)] = g.at(gi,j,k);
+        if(gi>=0 && gi<NX)
+        {
+        r.fbf[r.idx(i,j,k)] = g.at(gi,j,k);
+        for(int m=0;m<3;++m) r.face[m][r.idx(i,j,k)] = g.face[m][(gi*NY+j)*(NZ+1)+k];
+        }
     }
     return r;
+}
+
+// the face from q in the direction d closed (FBx, FBy, FBz >= 1 in the solver)
+bool shut(const rank_block &r, int q, int d)
+{
+    const int st[3] = {r.sx(),r.sy(),1};
+    return r.face[d/2][d%2==0 ? q-st[d/2] : q]!=0;
 }
 
 // one rank's local pass; fluid: inside the global grid and no body (flag7 > 0 in the solver)
@@ -93,7 +119,8 @@ int pass(rank_block &r, std::vector<fnpf_pockets::undecided> &und)
     auto fluid = [&](int q) {return r.fbf[q]<0.5;};
     auto fbf = [&](int q) {return r.fbf[q];};
     auto set = [&](int q, double bid) {r.fbf[q]=bid;};
-    return fnpf_pockets::local_pass(r.B,idx,fluid,fbf,set,r.seen,r.stamp,und);
+    auto sh = [&](int q, int d) {return shut(r,q,d);};
+    return fnpf_pockets::local_pass(r.B,idx,fluid,fbf,sh,set,r.seen,r.stamp,und);
 }
 
 // ghost copy of opn between the two blocks (gcparax7)
@@ -133,7 +160,8 @@ grid run(grid g, bool newrule)
             {
                 rank_block &r=*rs[n];
                 auto idx = [&](int i, int j, int k) {return r.idx(i,j,k);};
-                opened += fnpf_pockets::resolve_sweep(r.B,idx,r.opn.data(),*us[n]);
+                auto sh = [&](int q, int d) {return shut(r,q,d);};
+                opened += fnpf_pockets::resolve_sweep(r.B,idx,sh,r.opn.data(),*us[n]);
             }
             if(opened==0) break;
         }
@@ -227,6 +255,46 @@ int main()
         check(oh.at(2,4,2)==1.0 && oh.at(2,5,2)==1.0, "start filter: pocket started inside, reaching outside: closed whole");
         grid oa = run(g,true);
         check(oa.at(1,2,2)==1.0 && oa.at(1,8,2)==1.0, "no filter: both pockets closed");
+    }
+
+    // faces closed between two fluid nodes (no body node near)
+    {
+        grid g;
+        for(int d=0;d<6;++d) g.shut(1,5,3,d,3.0);
+        grid o = run(g,true);
+        check(o.at(1,5,3)==3.0 && o.at(1,6,3)==-3.0, "six closed faces inside rank 0: closed, body id 3, its neighbours fluid");
+        for(int d=0;d<6;++d) if(d!=3) g.shut(1,8,3,d,3.0);
+        o = run(g,true);
+        check(o.at(1,8,3)==-3.0, "five closed faces: fluid");
+    }
+    {
+        // body nodes on five sides; the sixth, a closed face, is the rank boundary, open water behind it
+        grid g = shell(3,3,2,2,2,2,1.0);
+        g.box(4,4,1,3,1,3,0.0);
+        grid a = run(g,true);
+        g.shut(3,2,2,1,1.0);
+        grid o = run(g,true);
+        check(a.at(3,2,2)==0.0, "node open to the neighbour rank: fluid");
+        check(o.at(3,2,2)==1.0 && o.at(4,2,2)==-1.0, "same node, that face closed: closed, the water behind it fluid");
+    }
+    {
+        // two nodes across the rank boundary, open to each other, closed faces to the open water around them
+        grid g;
+        for(int d=0;d<6;++d) {if(d!=1) g.shut(3,5,3,d,2.0); if(d!=0) g.shut(4,5,3,d,2.0);}
+        grid o = run(g,true);
+        check(o.at(3,5,3)==2.0 && o.at(4,5,3)==2.0 && o.at(3,6,3)==-2.0 && o.at(5,5,3)==-2.0, "two nodes across the rank boundary behind closed faces: closed on both ranks");
+        grid h;
+        for(int d=0;d<6;++d) {if(d!=1) h.shut(3,5,3,d,2.0); if(d!=0 && d!=5) h.shut(4,5,3,d,2.0);}
+        o = run(h,true);
+        check(o.at(3,5,3)==-2.0 && o.at(4,5,3)==-2.0, "same with one open face on rank 1: fluid on both ranks");
+    }
+    {
+        // the node at the edge of the grid and the one below the free surface
+        grid g;
+        for(int d=0;d<6;++d) if(d!=2) g.shut(1,0,3,d,1.0);
+        for(int d=0;d<6;++d) g.shut(1,5,NZ-1,d,1.0);
+        grid o = run(g,true);
+        check(o.at(1,0,3)==-1.0 && o.at(1,5,NZ-1)==1.0, "open to the edge of the grid: fluid; closed face to the free surface: closed");
     }
 
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);

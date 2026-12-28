@@ -37,6 +37,10 @@ Author: Hans Bihs
 // exchanged open marker). Before, every side of the block counted as open: a pocket that touched a rank
 // boundary was never closed (one fluid node with six body neighbours on two ranks, Windmoor decay U2_dyn
 // at t = 13.42 s: phi of 1.2e11 there, 1e24 N on the hull).
+//
+// shut(q,d): the face from node q in the direction d is closed by the hull (FBx, FBy, FBz >= 1), also between
+// two fluid nodes: the search does not pass it, neither to a node, nor to an edge, nor to a neighbour rank.
+// fbf(q) < -0.5: a fluid node with a part of its faces closed by body -fbf(q); it starts a search as well.
 namespace fnpf_pockets
 {
 
@@ -65,8 +69,8 @@ struct undecided
 // body). seen: stamps per node, stamp the running stamp counter. Closed pockets get the body id of the
 // body next to them (set(q,bid)); the nodes of undecided pockets are appended to und. Returns the number
 // of nodes closed.
-template<class Idx, class Fluid, class Fbf, class Set>
-int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Set set, std::vector<int> &seen, int &stamp, std::vector<undecided> &und)
+template<class Idx, class Fluid, class Fbf, class Shut, class Set>
+int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Shut shut, Set set, std::vector<int> &seen, int &stamp, std::vector<undecided> &und)
 {
     const int nn = B.jdir ? 6 : 4;
     const int ndir[4] = {0,1,4,5};
@@ -109,6 +113,7 @@ int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Set set, std::vect
             const double f = fbf(idx(a,b,e));
             if(f>0.5) {nearbody=true; bid=f;}
         }
+        if(fbf(q0)<-0.5) {nearbody=true; bid=-fbf(q0);}
         if(!nearbody)
         continue;
 
@@ -122,13 +127,14 @@ int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Set set, std::vect
         {
             const int a0=cells[n], b0=cells[n+1], e0=cells[n+2];
             if(e0>=B.nz) {open=true; break;}
+            const int qc = idx(a0,b0,e0);
 
             for(int m=0; m<nn && !open; ++m)
             {
                 const int d = B.jdir ? m : ndir[m];
                 const int a=a0+di[d], b=b0+dj[d], e=e0+dk[d];
 
-                if(e<0)
+                if(e<0 || shut(qc,d))
                 continue;
 
                 const int s = side(a,b);
@@ -175,10 +181,10 @@ int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Set set, std::vect
 
 // The open marker opn: 1 at every open fluid node, 0 at the body nodes and the undecided nodes; the ghost
 // nodes from the neighbour ranks. One sweep: an undecided node with an open neighbour (interior or ghost)
-// becomes open, repeated until the block has no change. Returns the number of nodes opened. The caller
+// behind a face that is not shut becomes open, repeated until the block has no change. Returns the number of nodes opened. The caller
 // exchanges opn and sweeps again until no rank opens a node; the undecided nodes left are closed.
-template<class Idx>
-int resolve_sweep(const block &B, Idx idx, double *opn, const std::vector<undecided> &und)
+template<class Idx, class Shut>
+int resolve_sweep(const block &B, Idx idx, Shut shut, double *opn, const std::vector<undecided> &und)
 {
     const int nn = B.jdir ? 6 : 4;
     const int ndir[4] = {0,1,4,5};
@@ -198,7 +204,7 @@ int resolve_sweep(const block &B, Idx idx, double *opn, const std::vector<undeci
             {
                 const int d = B.jdir ? m : ndir[m];
                 const int e = e0+dk[d];
-                if(e<0 || e>B.nz)
+                if(e<0 || e>B.nz || shut(q,d))
                 continue;
                 if(opn[idx(a0+di[d],b0+dj[d],e)]>0.5)
                 {

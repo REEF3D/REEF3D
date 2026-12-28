@@ -321,6 +321,7 @@ public:
     void step_begin(lexer*);
     void step_stage(int s);
     void step_finish();
+    void step_sweep();
     int rk_stages() const {return rk;}
     //  waits for the device (false: it failed)
     bool wait();
@@ -455,6 +456,16 @@ public:
 
     //  REEF3D::SEASTATE (A 750 1/2; sflow_device_seastate.cpp): the wave fields of the grid from the host after a wave step
     //  or an exchange (the device idle), and every step, after the met forcing, the force with its ramp
+    //  Sediment transport (S 10, sflow_f_device_sed.cpp): the bed update is host work at the end of a step, after the last
+    //  stage and before the wetting and drying sweep, as in the CPU step.  bed_step: set for the steps with a bed update,
+    //  the device is at that point when it is called; bed_pull: the fields there; bed_set: the still water depth of
+    //  b to the device, the water column of the cells is kept
+    std::function<void()> bed_step;
+    void bed_pull(lexer*,fdm2D*);
+    void bed_set(fdm2D*);
+    void bed_here();
+    //  ... a block of a multi-block grid, its step and sweep done: the sweep again with the new bed
+    void bed_sweep();
     bool waves_on() const {return P.wvf!=0;}
     void waves_set(lexer*,fdm2D*);
     void waves_step(double ramp);

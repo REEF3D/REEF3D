@@ -15,6 +15,9 @@
   "N 62": "1",
   "A 735": "0.1"
  },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "description": "the refined shoal and island of seastate_2d_amr_static, stationary with wind and the DIA, 30 iterations on the reference device (0127): Hs of the stop test from the device",
  "tags": [
   "2d",

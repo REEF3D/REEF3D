@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slice.h"
+#include"nhflow_breaking_profile.h"
 
 // The horizontal stresses of the implicit diffusion (nhflow_idiff) in terms of the velocity q = Q/h of a momentum Q = h q:
 //
@@ -34,6 +35,9 @@ Author: Hans Bihs
 // With the gradient of the momentum itself, nu dQ/dx = nu h dq/dx + nu q dh/dx, a uniform current over an uneven bed or
 // under a wave had a stress nu q dh/dx: momentum went from deep to shallow water, from the trough of a barred beach to
 // the bar. The fluxes are the same for both cells of a face, their sum over the domain is zero.
+// The breaking viscosity vb is the exception: Kennedy et al. (2000) define the breaking term on the momentum, d/dx( vb dQ/dx ),
+// and its strength belongs to that form. On the horizontal faces vb takes the gradient of Q (wb), as the semi-implicit step
+// (nhflow_momentum_SI::hdiffusion_brk).
 // Cartesian grid. A face to a dry column or to a cell in a solid (DF < 0) has no exchange over the layers here.
 namespace nhflow_idiff_cons
 {
@@ -56,6 +60,28 @@ inline double w(lexer *p, slice &WL, int i, int j, int k, int ii, int jj, int a,
     return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0 ? 1.0 : 0.0;
 }
 
+// the breaking viscosity of the face to the column (ii,jj) as nhflow_idiff adds it: the mean of the two cells, A 550 1 in the top
+// layer only
+inline double vbf(lexer *p, fdm_nhf *d, int i, int j, int k, int ii, int jj)
+{
+    if(p->A550<3 && k!=p->knoz-1)
+    return 0.0;
+
+    const double sig = p->ZP[k+increment::marge];
+    return 0.5*(nhflow_vbz(p,d,i,j,sig) + nhflow_vbz(p,d,ii,jj,sig));
+}
+
+// w with the share vb/nu of the breaking viscosity in the face viscosity nu: that share on Q (weight 1), the rest on q
+inline double wb(lexer *p, slice &WL, int i, int j, int k, int ii, int jj, int a, int b, double vb, double nu)
+{
+    const double v = w(p,WL,i,j,k,ii,jj,a,b);
+
+    if(vb<=0.0 || nu<=0.0 || !open(p,i,j,k,ii,jj))
+    return v;
+
+    return v + (1.0 - v)*vb/nu;
+}
+
 // depth of the column over the depth of the column (a,b): Q(a,b) as the velocity there times the depth here
 inline double r(lexer *p, slice &WL, int i, int j, int a, int b)
 {
@@ -64,7 +90,8 @@ inline double r(lexer *p, slice &WL, int i, int j, int a, int b)
 }
 
 // the mixed terms of one horizontal direction (explicit): di, dj the direction, sg = sigx or sigy, nm, np the viscosity
-// of the faces at -1/2 and +1/2, nb, nt that of the layer faces k-1/2 and k+1/2
+// of the faces at -1/2 and +1/2, nb, nt that of the layer faces k-1/2 and k+1/2. With A 556 < 1 all four without the breaking
+// viscosity (nhflow_vbsig): these terms are explicit, with vb in them noise of the grid scale grew at the bore front
 inline double mixed(lexer *p, slice &WL, const double *Q, const double *sg, int i, int j, int k,
                     int di, int dj, double dp, double dm, double dn, double nm, double np, double nb, double nt)
 {

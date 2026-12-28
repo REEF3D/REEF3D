@@ -297,6 +297,7 @@ void fnpf_ice::footprint(lexer *p)
             e.pl = 0.0;
             e.pl1 = 0.0;
             e.off = 0.0;
+            e.ks = 1.0;
             e.area = is2D ? p->DXN[IP]*fl.width2D : p->DXN[IP]*p->DYN[JP];
             
             e.xc = xc;
@@ -392,6 +393,18 @@ void fnpf_ice::footprint(lexer *p)
     for(auto &e : cell)
     cover(e.i,e.j) = MIN(1.0, cover(e.i,e.j) + e.phi);
 
+    // Ice in layers (broken pieces under a hull): the lid springs of the layers add up, the time step limit is
+    // made for one. Above 1.5 layers they share the stiffness, each still carries its weight.
+    SLICELOOP4
+    dtot(i,j) = 0.0;
+
+    for(auto &e : cell)
+    dtot(e.i,e.j) += e.phi;
+
+    for(auto &e : cell)
+    if(dtot(e.i,e.j)>1.5)
+    e.ks = 1.5/dtot(e.i,e.j);
+
     // equilibrium depression of the surface, sum over the floes sharing a cell
     SLICELOOP4
     dtot(i,j) = 0.0;
@@ -451,7 +464,7 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         const double zb  = zbottom(fl,e.xc,e.yc) + e.off;
         const double zbt = zbottom_t(fl,e.xc,e.yc,zb);
         
-        double arg = pwe + fl.klid*(wd + eta(i,j) - zb) + fl.clid*(etat(i,j) - zbt);
+        double arg = pwe + e.ks*(fl.klid*(wd + eta(i,j) - zb) + fl.clid*(etat(i,j) - zbt));
         
         // planar floes: the weight, on the surface as it is
         if(planar==1)
@@ -722,8 +735,8 @@ void fnpf_ice::stage_forces(lexer *p, slice &K, slice &eta)
         double fy = -pA*ey;
         double fz = pA;
         
-        // pieces of the size of a cell: the surface slope between them is not resolved
-        if(fl.upright)
+        // pieces of the size of a cell: the surface slope between them is not resolved; plates stay level
+        if(fl.upright || fl.plate>0)
         fx = fy = 0.0;
 
         // ice-water skin drag on the relative horizontal velocity at the surface

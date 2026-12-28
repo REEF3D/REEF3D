@@ -44,6 +44,7 @@ Author: Tobias Martin
 #include"6DOF_geometry.h"
 #include"6DOF_load.h"
 #include"6DOF_deform.h"
+#include"6DOF.h"
 #include<fstream>
 #include<iostream>
 #include<vector>
@@ -139,6 +140,10 @@ public:
     // solver, the fluid loads and the added mass to it (6DOF_obj_external.cpp)
     void external_set_state(const Eigen::Vector3d&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const Eigen::Vector3d&);
     void external_fluid_load(lexer*, Eigen::Matrix<double,6,1>&) const;
+
+    // contacts with the particles of REEF3D::DEM (6DOF_obj_forces.cpp, see sixdof::contact_body)
+    bool contact_body(sixdof::contact_hull&) const;
+    void contact_load(const double*, const double*);
     void external_properties(double&, Eigen::Vector3d&, Eigen::Matrix3d&, Eigen::Matrix3d&) const;
     const Eigen::Matrix<double,6,6> &external_added_mass() const {return Aadd_;}
     bool external_added_mass_on() const {return am_on_;}
@@ -364,6 +369,7 @@ protected:
     
     // Forces
     double Xext, Yext, Zext, Kext, Mext, Next;
+    double Fcon[6] = {0.0,0.0,0.0,0.0,0.0,0.0};     // contacts with the particles of REEF3D::DEM
     Eigen::Vector3d &Ffb_, &Mfb_;   // = rb.F, rb.M
     double Xe, Ye, Ze, Ke, Me, Ne;
     

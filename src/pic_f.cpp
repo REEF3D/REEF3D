@@ -198,7 +198,7 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     water_velocity(p,a,pgc);
     }
 
-    if(relaxzones)
+    if(relaxzones || wavein)
     water_balance(p,a,pgc);
 
     for(auto &q : P)
@@ -298,8 +298,8 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     if(p->N40==5)
     phi_build(p,a,pgc);
 
-    // the waves in a closed flume (B 98 2): its water stays the same (pic_f_relax.cpp)
-    if(relaxzones)
+    // the waves in a closed flume (B 98 2, 3, 4): its water stays the same (pic_f_relax.cpp)
+    if(relaxzones || wavein)
     water_balance(p,a,pgc);
     }
 

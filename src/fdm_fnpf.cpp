@@ -129,6 +129,9 @@ fdm_fnpf::fdm_fnpf(lexer *p) : test(p,p->P23==1),Fifsf(p),
     p->Darray(FBu,p->imax*p->jmax*(p->kmax+2));
     p->Darray(FBv,p->imax*p->jmax*(p->kmax+2));
     p->Darray(FBw,p->imax*p->jmax*(p->kmax+2));
+    p->Darray(FBx,p->imax*p->jmax*(p->kmax+2));
+    p->Darray(FBy,p->imax*p->jmax*(p->kmax+2));
+    p->Darray(FBz,p->imax*p->jmax*(p->kmax+2));
     }
 }
 

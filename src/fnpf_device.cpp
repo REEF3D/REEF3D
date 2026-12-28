@@ -3319,7 +3319,7 @@ void fnpf_device::body_rows(lexer *p, fdm_fnpf *c)
         for(int kk=0; kk<=nz && !at; ++kk)
         {
             const int r = c0 + kk;
-            at = c->FBF[r]>0.5 || c->FBF[r-sI]>0.5 || c->FBF[r+sI]>0.5 || c->FBF[r-sJ]>0.5 || c->FBF[r+sJ]>0.5;
+            at = c->FBF[r]!=0.0 || c->FBF[r-sI]!=0.0 || c->FBF[r+sI]!=0.0 || c->FBF[r-sJ]!=0.0 || c->FBF[r+sJ]!=0.0;
         }
 
         if(at)
@@ -3804,7 +3804,7 @@ void fnpf_device::check(lexer *p, fdm_fnpf *c)
         for(int kk=0; kk<=nz && !near; ++kk)
         {
             const int r = c0 + kk;
-            near = c->FBF[r]>0.5 || c->FBF[r-sI]>0.5 || c->FBF[r+sI]>0.5 || c->FBF[r-sJ]>0.5 || c->FBF[r+sJ]>0.5;
+            near = c->FBF[r]!=0.0 || c->FBF[r-sI]!=0.0 || c->FBF[r+sI]!=0.0 || c->FBF[r-sJ]!=0.0 || c->FBF[r+sJ]!=0.0;
         }
 
         if(near)

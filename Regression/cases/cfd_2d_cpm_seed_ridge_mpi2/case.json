@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_cpm_seed_ridge",
+ "np": 2,
+ "same_as": "cfd_2d_cpm_seed_ridge",
+ "same_as_rtol": 1e-06,
+ "same_as_skip": [
+  "REEF3D_CFD_CPM_Particle/REEF3D-CFD-CPM-Bed-*"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cpm",
+  "mpi"
+ ],
+ "description": "cfd_2d_cpm_seed_ridge on 2 ranks (the side at x = 0.05 m, on the stoss face of the ridge): the seeded bed is that of the run on 1 rank (patch 0092); regression.py ranks: the CPM log (parcels and sediment volume exactly, bed shear stress and transport within 1e-6) against cfd_2d_cpm_seed_ridge",
+ "covers": [
+  "CPM seed_order: the jitter (rand) and the grain sizes of a mixture at the place of the parcel in the seeding of one subdomain, on 2 ranks"
+ ]
+}
