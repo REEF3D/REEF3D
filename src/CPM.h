@@ -329,6 +329,7 @@ private:
     void dispersion(lexer*, double, double, double, double&, double&, double&, double);
     field4a Kt,dKx,dKy,dKz;
     double Ktmax;
+    static unsigned long long rng_start(lexer*);   // start value of rng on this rank (Q 94)
     std::mt19937_64 rng;
     std::normal_distribution<double> gauss;
     

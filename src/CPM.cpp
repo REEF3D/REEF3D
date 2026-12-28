@@ -25,10 +25,19 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<sstream>
 
+// the random numbers of the parcels (hops and pickups Q 58, depth of deposits S 51, dispersion Q 52): every rank has
+// its own generator, and Q 94 is the number of the realisation. The realisations are a million start values apart,
+// so none of them has the generator of another rank of another one. The seeding (rand, CPM_seed.cpp) does not use
+// it: runs that differ in Q 94 only start from the same bed
+unsigned long long CPM::rng_start(lexer *p)
+{
+    return 20261003ULL + (unsigned long long)(p->mpirank) + 1000000ULL*(unsigned long long)(p->Q94);
+}
+
 CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy(p), blGx(p), blGy(p), blH(p), blC(p), blCs(p), ksbed(p), blNc(p), blSr(p), blMc(p), zbf(p), blZb(p), zbt(p), slX(p), slDx(p), slDy(p), Tau(p), Ts(p),
                                                cellSum(p), Us(p), Vs(p), Ws(p), Pov(p), Gd(p), In(p), Fxy(p), Yr(p), Pse(p), Gsz(p), Pnos(p), Pse0(p), Kc(p), KUx(p), KUy(p), KUz(p), Dsrc(p), dSx(p), dSy(p), dSz(p), Locc(p), Lout(p), Lin(p), Ltc(p), Lloc(p), LA(p), Lh0(p), Lh1(p), Lh2(p), Lh3(p),
                                                dPx(p),dPy(p),dPz(p),dTx(p),dTy(p),dTz(p),
-                                               Kt(p),dKx(p),dKy(p),dKz(p),T0e(p),Tiso(p),rng(20261003ULL+p->mpirank),gauss(0.0,1.0)
+                                               Kt(p),dKx(p),dKy(p),dKz(p),T0e(p),Tiso(p),rng(rng_start(p)),gauss(0.0,1.0)
 {
     pgc_print = pgc;
     relax_ini(p);
@@ -143,6 +152,8 @@ CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy
 // ---------------------------------------------------------------------------------------------
 //  rank blob: the scalars of the model (several are counters of the rank), the random generator (Q 52
 //  dispersion, Q 58 bedload layer) as its text state, one character per value, and the parcel slots.
+//  Version 2: with the number of the realisation Q 94 after the generator; written where Q 94 is not 0, so
+//  the checkpoints without the card are the same as before.
 
 #define CPM_INTS zbf_ini,zbl_ok,seep_ini,st_last,timestep_ini,nsub,zsplit,nrej_step,nclip_step,nit_step,restored, \
                  printcount,bag_count,blMc_ok,bl_nsleep,bl_nupd,bl_npick,bl_ndep,bl_nsus,bl_nset,bl_nslide,rs_nmerge,rs_nsplit
@@ -150,7 +161,7 @@ CPM::CPM(lexer *p, ghostcell *pgc) : P(p,pgc), bedch(p), tauGf(p), blTx(p), blTy
 
 void CPM::ckpt_rank_state(lexer *p, std::vector<double> &v)
 {
-    v.push_back(1.0);   // version
+    v.push_back(p->Q94==0 ? 1.0 : 2.0);   // version
     for(int x : {CPM_INTS})
     v.push_back(double(x));
     for(double x : {CPM_DOUBLES})
@@ -162,6 +173,9 @@ void CPM::ckpt_rank_state(lexer *p, std::vector<double> &v)
     v.push_back(double(r.size()));
     for(char c : r)
     v.push_back(double((unsigned char)c));
+    
+    if(p->Q94!=0)
+    v.push_back(double(p->Q94));
 
     P.ckpt_state(v);
 }
@@ -173,7 +187,7 @@ bool CPM::ckpt_rank_restore(lexer *p, ghostcell *pgc, const std::vector<std::vec
     const size_t me = same ? 0 : (size_t(p->mpirank)<pieces.size() ? size_t(p->mpirank) : 0);
     auto head = [&](const std::vector<double> &v, size_t &k, bool set)
     {
-        if(v.empty() || v[0]!=1.0)
+        if(v.empty() || (v[0]!=1.0 && v[0]!=2.0))
         return false;
         k = 1;
         for(int *x : {&zbf_ini,&zbl_ok,&seep_ini,&st_last,&timestep_ini,&nsub,&zsplit,&nrej_step,&nclip_step,&nit_step,&restored,
@@ -197,6 +211,18 @@ bool CPM::ckpt_rank_restore(lexer *p, ghostcell *pgc, const std::vector<std::vec
             is>>rng>>gauss;
         }
         k += n;
+        
+        // another realisation than that of the run that wrote the checkpoint: new random numbers from here on
+        const int q94 = v[0]==2.0 ? int(v[k++]) : 0;
+        
+        if(set && q94!=p->Q94)
+        {
+            rng.seed(rng_start(p));
+            gauss.reset();
+            
+            if(p->mpirank==0)
+            cout<<"CPM restart: random numbers start anew, Q 94 "<<p->Q94<<" (checkpoint: "<<q94<<")"<<endl;
+        }
         return true;
     };
 
