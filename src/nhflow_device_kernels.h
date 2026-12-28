@@ -1501,6 +1501,15 @@ NHF_INL sfr nhf_pgrad(const nhf_par P, const device sfr *pr, int f, int s, int q
     return (mp - mm)/den;
 }
 
+//  the conservative form of the horizontal pressure force (nhflow_pjm_cons::x, y): p (dh/dx + d(h sigx)/dsig)/h, to be added
+//  to dp/dx + sigx dp/dsig; pr the pressure, sg sigx or sigy, wl the level of the stage output, sq the step of a column to its
+//  neighbour, dx2 the distance of the two neighbours
+NHF_INL sfr nhf_pcons(const nhf_par P, const device sfr *pr, const device sfr *sg, const device sfr *wl, int f, int q, int sq,
+                      sfr dx2, sfr dzn)
+{
+    return 0.5f*(pr[f] + pr[f+1])*((wl[q+sq] - wl[q-sq])/(dx2*nhf_max(wl[q],P.a544)) + (sg[f+1] - sg[f])/dzn);
+}
+
 //  the corrections of the momenta (nhflow_pjm_corr::ucorr, vcorr, wcorr): a: PCORR, sigx, sigy, DXP, DYP, DZN, WL (of
 //  the stage output), UH, VH, WH; b: flag4, wet, deep, flagslice4 > 0 (dry walls of A 541: dp/dn = 0, nhflow_drywall::gradx)
 NHF_INL void nhk_pvel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -1529,12 +1538,18 @@ NHF_INL void nhk_pvel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const device nhf_u8 *wt = B + P.a[11];
     const sfr dpdx = nhf_pgrad(P,pc,f,P.sjf,q,P.jmax,F[P.a[3]+i+P.mg] + F[P.a[3]+i-1+P.mg],fs4,wt);
 
-    F[P.a[7]+n] -= c*(dpdx + 0.5f*(F[P.a[1]+f] + F[P.a[1]+f+1])*dpz);
+    const bool cons = P.cv<0;
+    const sfr dx2 = F[P.a[3]+i+P.mg] + F[P.a[3]+i-1+P.mg];
+    const sfr cx = cons ? nhf_pcons(P,pc,F+P.a[1],F+P.a[6],f,q,P.jmax,dx2,dzn) : 0.0f;
+
+    F[P.a[7]+n] -= c*(dpdx + 0.5f*(F[P.a[1]+f] + F[P.a[1]+f+1])*dpz + cx);
 
     if(P.jdir==1)
     {
     const sfr dpdy = nhf_pgrad(P,pc,f,P.kmaxF,q,1,F[P.a[4]+j+P.mg] + F[P.a[4]+j-1+P.mg],fs4,wt);
-    F[P.a[8]+n] -= c*(dpdy + 0.5f*(F[P.a[2]+f] + F[P.a[2]+f+1])*dpz);
+    const sfr dy2 = F[P.a[4]+j+P.mg] + F[P.a[4]+j-1+P.mg];
+    const sfr cy = cons ? nhf_pcons(P,pc,F+P.a[2],F+P.a[6],f,q,1,dy2,dzn) : 0.0f;
+    F[P.a[8]+n] -= c*(dpdy + 0.5f*(F[P.a[2]+f] + F[P.a[2]+f+1])*dpz + cy);
     }
 
     F[P.a[9]+n] -= P.alf*P.dt*P.rw1*dpz;
@@ -2036,12 +2051,16 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     const device nhf_u8 *wt = B + P.a[25];
     const sfr dpdx = nhf_pgrad(P,pr,f,P.sjf,q,P.jmax,F[P.a[31]+i+P.mg] + F[P.a[31]+i-1+P.mg],fs4,wt);
 
-    fu -= P.rw1*wl*(dpdx + 0.5f*(sx[f] + sx[f+1])*dpz);
+    const bool cons = P.cv<0;
+    const sfr cx = cons ? nhf_pcons(P,pr,sx,F+P.a[29],f,q,P.jmax,F[P.a[31]+i+P.mg] + F[P.a[31]+i-1+P.mg],dzn) : 0.0f;
+
+    fu -= P.rw1*wl*(dpdx + 0.5f*(sx[f] + sx[f+1])*dpz + cx);
 
     if(P.jdir==1)
     {
     const sfr dpdy = nhf_pgrad(P,pr,f,P.kmaxF,q,1,F[P.a[32]+j+P.mg] + F[P.a[32]+j-1+P.mg],fs4,wt);
-    fv -= P.rw1*wl*(dpdy + 0.5f*(sy[f] + sy[f+1])*dpz);
+    const sfr cy = cons ? nhf_pcons(P,pr,sy,F+P.a[29],f,q,1,F[P.a[32]+j+P.mg] + F[P.a[32]+j-1+P.mg],dzn) : 0.0f;
+    fv -= P.rw1*wl*(dpdy + 0.5f*(sy[f] + sy[f+1])*dpz + cy);
     }
 
     fw -= P.rw1*dpz;
