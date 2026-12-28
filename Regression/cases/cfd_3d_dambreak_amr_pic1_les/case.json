@@ -1,0 +1,27 @@
+{
+ "base": "cfd_3d_dambreak_amr",
+ "np": 2,
+ "steps": 20,
+ "ctrl_set": {
+  "T 10": "33",
+  "W 2": "1.0e-6",
+  "F 81": "1",
+  "N 40": "5"
+ },
+ "description": "cfd_3d_dambreak_amr with F 81 1, N 40 5 and LES (T 10 33): the set-up of a 3D breaking wave with refinement.",
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep",
+  "les",
+  "mpi"
+ ],
+ "covers": [
+  "pic_f_amr with LES on the patches"
+ ],
+ "architect": "Hans Bihs"
+}
