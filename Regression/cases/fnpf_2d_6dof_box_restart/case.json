@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_2d_6dof_box_ckpt",
+ "same_as": "fnpf_2d_6dof_box_ckpt",
+ "same_as_rtol": 1e-06,
+ "chain": [
+  {
+   "case": "fnpf_2d_6dof_box_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_6DOF",
+    "REEF3D_FNPF_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of fnpf_2d_6dof_box_ckpt from its checkpoint at step 100: the potential at the hull and the running mean of the load from phi_t (momentum_rate) go on.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "checkpoint"
+ ],
+ "covers": [
+  "sixdof_obj_fnpf::ckpt_fnpf_restore version 4"
+ ],
+ "architect": "Hans Bihs"
+}
