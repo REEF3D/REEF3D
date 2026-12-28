@@ -95,6 +95,8 @@ public:
     // B 98 2, 3, 4 in a closed flume: the wave generation keeps the water of the flume (iowave_balance.cpp). In: the surplus of water
     // over that of the start and the area of the water surface, once per step; the first call switches it on
     virtual void water_balance(lexer*,ghostcell*,double,double) {}
+    // its state (the same on all ranks) for a checkpoint, and back
+    virtual void water_balance_state(std::vector<double>&,bool) {}
     // the zones relax towards low-passed states (B 98 6, B 99 6): their targets depend on the state and carry filters
     virtual bool relax_lowpass() const {return false;}
     virtual void fifsf_relax(lexer*, ghostcell*, slice&)=0;

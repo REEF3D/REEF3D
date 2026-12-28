@@ -401,7 +401,7 @@ double momentum_rk::pic_dt_velocity(lexer *p, double dtpos)
 {
     // the first step from a start: the velocities half a step (they are at the time of the positions)
     if(dtlast<0.0)
-    dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
+    dtlast = (p->I45>0 && pic::dtposition>0.0) ? pic::dtposition : ((p->I40>0 || p->I45>0) ? dtpos : 0.0);   // I 45: that of the checkpoint
 
     const double dtv = 0.5*(dtlast + dtpos);
     dtlast = dtpos;

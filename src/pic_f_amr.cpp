@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f_amr.h"
+#include"reefckpt.h"
 #include"pic_f.h"
 #include"pic_gfm.h"
 #include"solid_closed.h"
@@ -218,6 +219,7 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
     }
 
     sync_grids();
+    still_level();
     rehome(true);
     ghosts(false);
     phi(false);
@@ -552,7 +554,7 @@ void pic_f_amr::log()
 
     if(!logout.is_open())
     {
-    logout.open("./REEF3D_CFD_PIC/REEF3D-CFD-PIC-AMR-Log.dat");
+    if(reefckpt_open(logout,"./REEF3D_CFD_PIC/REEF3D-CFD-PIC-AMR-Log.dat",p0->I45))
     logout<<"t \t level_0 \t patches \t splits \t merges \t water \t x \t z \t momentum_x \t momentum_z \t kinetic \t potential"<<std::endl;
     logout.precision(12);
     }

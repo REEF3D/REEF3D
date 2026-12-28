@@ -511,7 +511,7 @@ void pic_f::g2p(lexer *p, fdm *a)
         // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
         // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
         // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-        if(single && ballistic(p,a,q))
+        if(ballistic(p,a,q))
         {
         q.u += dtv*p->W20;
         q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
@@ -621,7 +621,29 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
 // F 81 1: a particle more than 2 cells away from the water
 bool pic_f::ballistic(lexer *p, fdm *a, const pic_data &q) const
 {
+    if(single)
     return ipol(p,a->phi,4,q.x,q.y,q.z) < -2.0*p->DXM;
+
+    // F 81 2: a drop too small for a face in the water, and away from the velocity of the water extended into the
+    // air. With the velocity of the grid there, that of the air, it came back to the water with the speed of the air
+    // blown out between the fragments and the mass of the water: a dam break in a closed box went to hundreds of m/s
+    for(int c=0; c<3; ++c)
+    if((c!=1 || p->j_dir==1) && !reach[c].empty())
+    {
+        int ii[8], jj[8], kk[8];
+        double ww[8];
+        const int n = stencil(p,c+1,q.x,q.y,q.z,ii,jj,kk,ww);
+        double w = 0.0;
+
+        for(int m=0; m<n; ++m)
+        if(reach[c][cell_index(p,ii[m],jj[m],kk[m])]==1)
+        w += ww[m];
+
+        if(w<=1.0e-6)
+        return true;
+    }
+
+    return false;
 }
 
 // APIC: the gradients of the water velocity (extended into the air) at the particle
@@ -640,6 +662,24 @@ void pic_f::affine(lexer *p, pic_data &q)
     q.b[3] = q.b[4] = q.b[5] = 0.0;
 
     ipol_grad(p,fw,3,q.x,q.y,q.z,val,q.b+6);
+
+    // F 81 2: next to a face with the velocity of the air no gradient (pic_f::ipol_water)
+    if(!single)
+    for(int c=0; c<3; ++c)
+    if((c!=1 || p->j_dir==1) && !reach[c].empty())
+    {
+        int ii[8], jj[8], kk[8];
+        double ww[8];
+        const int n = stencil(p,c+1,q.x,q.y,q.z,ii,jj,kk,ww);
+        bool all = true;
+
+        for(int m=0; m<n; ++m)
+        if(reach[c][cell_index(p,ii[m],jj[m],kk[m])]==0)
+        all = false;
+
+        if(!all)
+        q.b[3*c] = q.b[3*c+1] = q.b[3*c+2] = 0.0;
+    }
 }
 
 // momentum_rk: no convection on the faces in the water (the particles carry the momentum there)

@@ -23,6 +23,8 @@ Architect: Hans Bihs
 #ifndef PIC_H_
 #define PIC_H_
 
+#include<vector>
+
 class lexer;
 class fdm;
 class ghostcell;
@@ -95,6 +97,11 @@ public:
     // SSP-RK3 step (momentum_rk::step_ssp): before stages 1 and 2 (s = 1, 2) with the input
     // velocity of the stage before, after the step (s = 3) with that of the last stage
     virtual void stage(lexer*, fdm*, ghostcell*, int, field&, field&, field&) {}
+
+    // checkpoints (P 48, I 45; pic_f_ckpt.cpp): the counters (the same on all ranks), the particles of the rank;
+    // same: the decomposition of the checkpoint, else the particles of all its ranks go where they are
+    virtual void ckpt_state(lexer*, std::vector<double>&, std::vector<double>&) {}
+    virtual bool ckpt_restore(lexer*, fdm*, ghostcell*, const std::vector<double>&, const std::vector<std::vector<double> >&, bool) { return true; }
 };
 
 #endif

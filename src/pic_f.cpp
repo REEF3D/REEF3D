@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"reefckpt.h"
 #include"pic_gfm.h"
 #include<utility>
 #include"lexer.h"
@@ -150,7 +151,7 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     {
     mkdir("./REEF3D_CFD_PIC",0777);
 
-    logout.open("./REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat");
+    if(reefckpt_open(logout,"./REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat",p->I45))
     logout<<"t \t particles \t left_domain \t sent_between_ranks \t added \t removed \t phi_time"<<endl;
 
     if(flipmode)
@@ -208,7 +209,8 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     affine(p,q);
     }
 
-    // the first output (on a restart, I 45 1, too: the particles are seeded again)
+    // the first output (on a restart, I 45 1: the particles come from the checkpoint, which was printed)
+    if(p->I45!=1)
     print(p,pgc);
 }
 

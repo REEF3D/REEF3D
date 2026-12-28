@@ -471,6 +471,86 @@ void pic_f_amr::ghosts(bool vel)
     }
 }
 
+// Still water of F 60 whose level lies between the sub-cells: the upper particle of a column has the water up to the
+// level (pic_f::seed). In a patch it becomes rows of the sub-cells of the patch, the uppermost again up to the level.
+// Split as it is, all its children had more or less water than their sub-cells, and the surface moved from the start:
+// a tank with a level of 10.25 cells and a refined box had 0.1 m/s after 2 s, now as without the box
+void pic_f_amr::still_level()
+{
+    if(p0->F60<=-1.0e20)
+    return;
+
+    const double level = p0->phimean;
+    std::vector<pic_data> &P = g0->P;
+
+    size_t w = 0;
+    for(size_t n=0; n<P.size(); ++n)
+    {
+        const pic_data q = P[n];
+        const int ci = g0->cell(p0->XN,p0->knox,q.x);
+        const int cj = p0->j_dir==1 ? g0->cell(p0->YN,p0->knoy,q.y) : 0;
+        const int ck = g0->cell(p0->ZN,p0->knoz,q.z);
+        const double npd = double(g0->npd);
+        const double dz = p0->DZN[ck+marge]/npd;
+        const double zb = p0->ZN[ck+marge];
+        const double zc = zb + (std::floor((q.z-zb)/dz)+0.5)*dz;    // the middle of its sub-cell
+        const double full = 0.5 + (level-zc)/dz;                    // the rows of the particle up to the level
+
+        int l, I[3];
+        const bool upper = full>=0.25 && full<1.25 && std::fabs(full-1.0)>1.0e-6;
+
+        if(!upper || !leaf(q.x,q.y,q.z,l,I) || l==0)
+        {
+        if(w!=n)
+        P[w] = q;
+        ++w;
+        continue;
+        }
+
+        const int m = 1<<l;
+        const double dx = p0->DXN[ci+marge]/npd/double(m);
+        const double dy = p0->j_dir==1 ? p0->DYN[cj+marge]/npd/double(m) : 0.0;
+        const double dzf = dz/double(m);
+        const int my = p0->j_dir==1 ? m : 1;
+
+        // the water of a whole sub-cell of the patch (in a porous layer its share)
+        const double vol = q.vol/full/double(m*m*my);
+
+        for(int a=0; a<m; ++a)
+        for(int b=0; b<my; ++b)
+        for(int e=0; e<2*m; ++e)
+        {
+            double z = zc - 0.5*dz + (double(e)+0.5)*dzf;
+            const double top = level - z;
+            const bool part = top<0.75*dzf;
+
+            if(top<-0.25*dzf)
+            break;
+
+            if(part)
+            z += 0.5*(top-0.5*dzf);
+
+            pic_data t = q;
+            const double d[3] = {(double(a)-0.5*double(m-1))*dx, (double(b)-0.5*double(my-1))*dy, z-q.z};
+
+            t.x += d[0];
+            t.y += d[1];
+            t.z = z;
+            t.u += q.b[0]*d[0] + q.b[1]*d[1] + q.b[2]*d[2];
+            t.v += q.b[3]*d[0] + q.b[4]*d[1] + q.b[5]*d[2];
+            t.w += q.b[6]*d[0] + q.b[7]*d[1] + q.b[8]*d[2];
+            t.xn[0] = t.x;
+            t.xn[1] = t.y;
+            t.xn[2] = t.z;
+            t.vol = vol*(part ? 0.5+top/dzf : 1.0);
+            t.id = idnext;
+            idnext += double(idstep);
+            pool.push_back(t);
+        }
+    }
+    P.resize(w);
+}
+
 // a particle to the grid of its leaf cell, split until it has the size of the level
 void pic_f_amr::place(const pic_data &q, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
 {

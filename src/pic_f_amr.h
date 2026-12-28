@@ -80,11 +80,14 @@ public:
     bool flip() const override { return true; }
     bool singlephase() const override { return true; }
     void stage_convection(lexer*, int, double, field&) override;
+    void ckpt_state(lexer*, std::vector<double>&, std::vector<double>&) override;
+    bool ckpt_restore(lexer*, fdm*, ghostcell*, const std::vector<double>&, const std::vector<std::vector<double> >&, bool) override;
 
     // called by cfd_amr::step_comp, pr_project, free_patch
     void stage(int s);          // the particles before the stages 1, 2 and to the end of the step (3), as pic_f::stage
     void air(int s);            // the velocity of the water extended into the air after the projection of stage s
     void drop(r3patch*);        // the patch goes (regrid): its particles are kept and placed anew
+    void ckpt_grids();          // a restart: the patches of the checkpoint are there, their fields not yet (cfd_amr::ckpt_read)
 
     static const char* why(lexer*);     // what the run needs for F 81 with G 1 (nullptr: covered)
 
@@ -102,6 +105,7 @@ private:
     // the particles
     void ghosts(bool vel);
     void rehome(bool all);
+    void still_level();
     int parent(int g, int l, const int *c) const;
     void field_at(int g, const double *x, double *v, double *b);
     void merge();

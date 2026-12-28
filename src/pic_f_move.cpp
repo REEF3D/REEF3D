@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"pic_f.h"
 #include"lexer.h"
 #include"fdm.h"
+#include"cell_index.h"
 #include"ghostcell.h"
 #include"levelset_solid_extend.h"
 #include<algorithm>
@@ -58,8 +59,8 @@ void pic_f::move_all(lexer *p, fdm *a)
         const double x0=q.x, y0=q.y, z0=q.z;
         double u1,v1,w1, u2,v2,w2, u3,v3,w3;
 
-        // F 81 1: spray more than 2 cells away from the water with its own velocity (pic_f::g2p)
-        if(single && ballistic(p,a,q))
+        // spray away from the water with its own velocity (pic_f::ballistic, g2p)
+        if(flipmode && ballistic(p,a,q))
         {
         q.x = x0 + dt*q.u;
         q.y = y0 + dt*q.v;
@@ -181,8 +182,8 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
         const double x0=q.x, y0=q.y, z0=q.z;
         double up,vp,wp;
 
-        // F 81 1: spray more than 2 cells away from the water with its own velocity (pic_f::g2p)
-        if(single && ballistic(p,a,q))
+        // spray away from the water with its own velocity (pic_f::ballistic, g2p)
+        if(flipmode && ballistic(p,a,q))
         {
         up = q.u;
         vp = q.v;
@@ -247,9 +248,40 @@ void pic_f::velocity(lexer *p, fdm *a, double xp, double yp, double zp, double &
     field &fv = surface ? (field&)*vw : (field&)a->v;
     field &fw = surface ? (field&)*ww : (field&)a->w;
 
+    // F 81 2: of the faces that have the velocity of the water, not of the air next to them
+    if(flipmode && !single)
+    {
+    up = ipol_water(p,fu,0,xp,yp,zp);
+    vp = p->j_dir==1 ? ipol_water(p,fv,1,xp,yp,zp) : 0.0;
+    wp = ipol_water(p,fw,2,xp,yp,zp);
+    return;
+    }
+
     up = ipol(p,fu,1,xp,yp,zp);
     vp = p->j_dir==1 ? ipol(p,fv,2,xp,yp,zp) : 0.0;
     wp = ipol(p,fw,3,xp,yp,zp);
+}
+
+double pic_f::ipol_water(lexer *p, field &f, int c, double xp, double yp, double zp) const
+{
+    int ii[8], jj[8], kk[8];
+    double ww[8];
+    const int n = stencil(p,c+1,xp,yp,zp,ii,jj,kk,ww);
+    double w=0.0, v=0.0, s=0.0;
+
+    for(int m=0; m<n; ++m)
+    {
+        const double fv = f(ii[m],jj[m],kk[m]);
+        v += ww[m]*fv;
+
+        if(reach[c].empty() || reach[c][cell_index(p,ii[m],jj[m],kk[m])])
+        {
+        w += ww[m];
+        s += ww[m]*fv;
+        }
+    }
+
+    return (w<1.0-1.0e-12 && w>1.0e-6) ? s/w : v;
 }
 
 // the distance to the nearest solid surface (a->solid, a->topo) and its normal out of the solid;

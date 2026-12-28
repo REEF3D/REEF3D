@@ -3146,6 +3146,7 @@
         <File Name="pic_f_phi.cpp"/>
         <File Name="pic_f_pocket.cpp"/>
         <File Name="pic_f_reseed.cpp"/>
+        <File Name="pic_f_ckpt.cpp"/>
         <File Name="pic_f_extend.cpp"/>
         <VirtualDirectory Name="Human">
           <File Name="human_body.cpp"/>

@@ -71,20 +71,26 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
             q.vol = cellvolume(p,i,j,k)/double(npc);
             q.id = double(id);
 
-            if(ipol(p,a->phi,4,q.x,q.y,q.z)<=0.0)
+            // still water of F 60: the level is not at the top of a sub-cell in general, and whole particles
+            // only rounded it by up to a quarter of a cell (F 83 2). The upper particle of the column has
+            // the water up to the level, 0.25 to 1.25 of its sub-cell, and lies in the middle of it (in the middle of
+            // the sub-cell the surface from the particles was 0.03 cells too low, other than that of a patch of
+            // the mesh refinement there)
+            const double phi0 = ipol(p,a->phi,4,q.x,q.y,q.z);
+            const double top = p->phimean-q.z, dzs = p->DZN[KP]/double(npd);
+            const bool still = surface && p->F60>-1.0e20 && std::fabs(phi0-top)<1.0e-9;
+
+            if(still ? top<-0.25*dzs : phi0<=0.0)
             continue;
 
             if(blocked(p,a,q.x,q.y,q.z))
             continue;
 
-            // still water of F 60: the level is not at the top of a sub-cell in general, and whole particles
-            // only rounded it by up to a quarter of a cell (F 83 2). The upper particle of the column has
-            // the water up to the level
-            const double top = p->phimean-q.z, dzs = p->DZN[KP]/double(npd);
-
-            if(surface && p->F60>-1.0e20 && top<dzs && std::fabs(ipol(p,a->phi,4,q.x,q.y,q.z)-top)<1.0e-9
-               && std::fabs(0.5+top/dzs-1.0)>1.0e-6)
+            if(still && top<0.75*dzs && std::fabs(0.5+top/dzs-1.0)>1.0e-6)
+            {
             q.vol *= 0.5+top/dzs;
+            q.z += 0.5*(top-0.5*dzs);
+            }
 
             q.vol *= pore(p,a,q.x,q.y,q.z);
 

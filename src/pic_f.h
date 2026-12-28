@@ -75,6 +75,8 @@ public:
     void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&) override;
     void stage(lexer*, fdm*, ghostcell*, int, field&, field&, field&) override;
     void mask_convection(lexer*, fdm*, int, const double*, field&) override;
+    void ckpt_state(lexer*, std::vector<double>&, std::vector<double>&) override;
+    bool ckpt_restore(lexer*, fdm*, ghostcell*, const std::vector<double>&, const std::vector<std::vector<double> >&, bool) override;
 
 private:
     // seeding (pic_f_seed.cpp)
@@ -144,6 +146,8 @@ private:
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
+    std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
+    double ipol_water(lexer*, field&, int, double, double, double) const;
     void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 
@@ -195,6 +199,11 @@ private:
     bool wavein = false;                                // the ghost cells of x-min have particles for the waves (with inflowsrc)
     bool outflowsrc = false;                            // those of x-max
     std::vector<char> awaend;                           // per boundary cell (y, z) at x-max: active absorption
+
+    // checkpoints (pic_f_ckpt.cpp)
+    void ckpt_counters(lexer*, std::vector<double>&) const;
+    bool ckpt_counters_restore(lexer*, const std::vector<double>&, size_t&);
+    void ckpt_mine(const std::vector<std::vector<double> >&, std::vector<pic_data>&) const;
 
     // output (pic_f_print.cpp)
     void print(lexer*, ghostcell*);

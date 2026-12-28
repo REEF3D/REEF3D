@@ -70,6 +70,7 @@ Author: Hans Bihs
 #include"6DOF.h"
 #include"coral/reef3d/coral_reef3d.h"
 #include"soil_stress.h"
+#include"pic.h"
 
 using namespace std;
 
@@ -220,6 +221,15 @@ reefrun_ckpt& driver::ckpt()
             pdem->ckpt_state(p,dg,dr);
             ck.blob("dem",dg);
             ck.rank_blob("dem_rank",dr);
+        }
+
+        // PIC (F 81): the counters, the particles of the rank
+        if(p->A10==6 && p->F81>0 && ppic!=nullptr)
+        {
+            vector<double> pg, pr;
+            ppic->ckpt_state(p,pg,pr);
+            ck.blob("pic",pg);
+            ck.rank_blob("pic_rank",pr);
         }
 
         // underwater sound (W 60)
@@ -421,6 +431,23 @@ reefrun_ckpt& driver::ckpt()
             if(!ck.has("dem") || !pdem->ckpt_restore(p,ck.get_blob("dem"),dr,ck.same_decomposition()))
             {
                 msg = "the checkpoint has no DEM state that fits this run (E 10)";
+                return false;
+            }
+        }
+
+        // PIC (F 81): after the fields and the patches
+        if(p->A10==6 && p->F81>0 && ppic!=nullptr)
+        {
+            if(!ck.has("pic"))
+            {
+                msg = "the checkpoint has no PIC particles (F 81)";
+                return false;
+            }
+            const vector<vector<double>> pr = ck.same_decomposition() ? vector<vector<double>>{ck.get_rank_blob("pic_rank",p->mpirank)}
+                                                                      : ck.get_rank_blobs("pic_rank");
+            if(!ppic->ckpt_restore(p,a,pgc,ck.get_blob("pic"),pr,ck.same_decomposition()))
+            {
+                msg = "the PIC particles of the checkpoint do not fit this run (F 81, F 83)";
                 return false;
             }
         }
