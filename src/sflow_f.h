@@ -146,6 +146,7 @@ private:
     bool device_mb_si_guess(const std::vector<class sflow_device*>&);
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
+    void device_mb_mass();
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
     void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
     int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)

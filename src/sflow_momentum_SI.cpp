@@ -117,6 +117,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     g = fabs(p->W22);
     rk = (p->A210==2)?2:3;
     qini = false;
+    wini = false;
 
     // A 210 11 (inside A210 = 1): one stage, the BCG advection with its source term (second order in time also for the
     // nonlinear terms: the RK stages of A 210 12/13 see neither the gravity nor the non-hydrostatic pressure of the step)
@@ -505,7 +506,7 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     // outflow cells (F 50 2/3) and passes eta through gcsl_start4, whose ghost cells reach the
     // fluid behind a solid one or two cells thick (gcsl_neumann, three cells deep); the
     // semi-implicit step keeps its volume and treats the water level as a boundary value
-    if(qini)
+    if(qini || wini)
     {
         SLICELOOP4
         {
@@ -523,7 +524,8 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     }
 
-    // the first step of the grid (the start; a patch new at a regrid): sflow_eta::wetdry has given the dry cells
+    // (wini: a patch new at a regrid, sflow_amr::si_water_new)
+    // the first step of the grid: sflow_eta::wetdry has given the dry cells
     // the film of the wetting criterion (WL = A 244, eta = A 244 - d). It is no water: a face between a film cell
     // and its neighbour has the depth eta_up + min(d) = A 244 and opens with the round-off of eta (H_f > A 244),
     // so the film of a dry slope drains into the thin shoreline cells, whose velocities UH/WL then reach

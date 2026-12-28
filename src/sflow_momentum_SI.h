@@ -307,6 +307,7 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells;
     bool qini;
+    bool wini;              // WLk holds the water of a patch new at a regrid (qini: of the step before)
     bool dev_strips = false;    // bc_setup for the device: only the cells along the edges hold the state
 
     // A 210 11 (inside A210 = 1): one predictor stage, the advection by the BCG scheme with its source term (as NHFLOW

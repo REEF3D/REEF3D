@@ -512,6 +512,104 @@ void sflow_amr::si_pdep(sflow_amr_patch &c)
     }
 }
 
+// --------------------------------------------------------------------- the water at a regrid
+// The dry cells of the semi-implicit step hold no water (si_restore); the film A 244 that sflow_eta::depth_update puts on
+// them after the step is for the other modules only, the water of the step is WLk.  Before a regrid the patches take WLk,
+// so that the new ones get the water of the cells they replace (with the film a fresh patch lost the water below A 244 of its thin
+// cells, and the film of the dry children was taken from that of their parent).  si_water_new: the water of the new patches
+// for their first step, then the film again.  Not with REEF3D::HYDRO rain and sources (the film is part of its budget) and
+// with subgrid bathymetry (no film)
+bool sflow_amr::si_water(const vector<reefamr_patch*> &oldP)
+{
+    film = p0->A244;
+
+    // (the initial hierarchy: level 0 has the film as well, si_restore takes it off at the first step)
+    if(si!=1 || ini_pass || hydro_sflow::wetting(p0) || b0->sg!=nullptr)
+    return false;
+
+    film = 0.0;
+
+    auto take = [&](reefamr_patch *q)
+    {
+        sflow_amr_patch *c = SP(q);
+        if(q->lev<1 || c->psim==nullptr || !(c->psim->qini || c->psim->wini))
+        return;
+        lexer *pp = c->pp;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        if(pp->flagslice4[lij(pp,ii,jj)]>0)
+        {
+        c->b->WL(ii,jj) = c->psim->WLk(ii,jj);
+        c->b->eta(ii,jj) = c->psim->WLk(ii,jj) - c->b->depth(ii,jj);
+        }
+    };
+
+    for(auto q : oldP)
+    take(q);
+    for(auto q : P)
+    if(!q->fresh)
+    take(q);
+
+    return true;
+}
+
+void sflow_amr::si_water_new()
+{
+    film = p0->A244;
+
+    for(auto q : P)
+    {
+        if(q->lev<1)
+        continue;
+        sflow_amr_patch *c = SP(q);
+        lexer *pp = c->pp;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        if(pp->flagslice4[lij(pp,ii,jj)]>0)
+        {
+            double &wl = c->b->WL(ii,jj);
+
+            if(q->fresh)
+            c->psim->WLk(ii,jj) = wl;
+
+            if(pp->wet[lij(pp,ii,jj)]==0 && wl<p0->A244)
+            {
+            wl = p0->A244;
+            c->b->eta(ii,jj) = wl - c->b->depth(ii,jj);
+            }
+        }
+        if(q->fresh)
+        c->psim->wini = true;
+    }
+}
+
+// the water of all grids for the log: WLk on the leaf cells, without the film
+double sflow_amr::si_mass()
+{
+    double m = 0.0;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        lexer *q = (g<0) ? p0 : SP(g)->pp;
+        fdm2D *bb = (g<0) ? b0 : SP(g)->b;
+        sflow_momentum_SI *sm = gsi(g);
+        const bool wk = (sm!=nullptr && (sm->qini || sm->wini));
+        const int i0 = (g<0) ? 0 : EXT, j0 = (g<0) ? 0 : EY;
+        const int ni = (g<0) ? q->knox : P[g]->nx, nj = (g<0) ? q->knoy : P[g]->ny;
+
+        for(int ii=i0; ii<i0+ni; ++ii)
+        for(int jj=j0; jj<j0+nj; ++jj)
+        if(q->flagslice4[lij(q,ii,jj)]>0 && rsi_leaf(g,ii,jj))
+        {
+            double wl = wk ? sm->WLk(ii,jj) : bb->WL(ii,jj);
+            if(!wk && b0->sg==nullptr && !hydro_sflow::wetting(p0) && wl<=p0->A244+1.0e-6)
+            wl = 0.0;
+            m += wl*((q->geo_curv==1) ? q->AREA2D[lij(q,ii,jj)] : q->DXN[ii+marge]*q->DYN[jj+marge]);
+        }
+    }
+    return m;
+}
+
 // --------------------------------------------------------------------- the step
 void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 {

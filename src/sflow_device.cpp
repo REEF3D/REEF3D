@@ -2174,30 +2174,18 @@ void sflow_device::max_pull(const std::function<void(long,const double*)> &f)
     }
 }
 
-//  the water depth of pull_range after a step (pre false), summed with the weights a over the cells q
-template<class R> static double sfl_mb_mass(const char *base,const std::vector<long> &off,int wc,int le,bool si,int a243,double wdc,
-                                            double eps,const std::vector<long> &qs,const std::vector<double> &as)
+//  the water of a step, summed with the weights a over the cells q (sflow_amr::mass). Semi-implicit step: without the film
+//  that pull_range puts on the dry cells for the other modules
+template<class R> static double sfl_mb_mass(const char *base,const std::vector<long> &off,int le,const std::vector<long> &qs,
+                                            const std::vector<double> &as)
 {
-    const unsigned char *wetp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
     const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
-    const double lim=wdc + eps;
     double m=0.0;
 
     for(size_t k=0;k<qs.size();++k)
     {
         const long q=qs[k];
-        double wl=std::max((double(E[q]) + double(D[q])) + double(L[q]),0.0);
-
-        if(si)
-        {
-            const int wp=wetp[q];
-            const bool dried=(a243==2) ? (wp==1 && wl<=lim) : (a243==1 ? wl<lim : wl<wdc);
-
-            if(dried && (a243!=2 || wl<wdc))
-            wl=wdc;
-        }
-
-        m+=wl*as[k];
+        m+=std::max((double(E[q]) + double(D[q])) + double(L[q]),0.0)*as[k];
     }
     return m;
 }
@@ -2205,8 +2193,8 @@ template<class R> static double sfl_mb_mass(const char *base,const std::vector<l
 double sflow_device::mb_mass(const std::vector<long> &q,const std::vector<double> &a) const
 {
     if(bits==32)
-    return sfl_mb_mass<float>(base,off,wc,le,si,P.a243,P.wdc,P.eps,q,a);
-    return sfl_mb_mass<double>(base,off,wc,le,si,P.a243,P.wdc,P.eps,q,a);
+    return sfl_mb_mass<float>(base,off,le,q,a);
+    return sfl_mb_mass<double>(base,off,le,q,a);
 }
 
 template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)

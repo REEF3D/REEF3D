@@ -635,6 +635,11 @@ private:
     void sfc_stage(int);
     void si_pdep(sflow_amr_patch&);
     bool dryfill = false;
+    // the water of a dry cell of the patches in a regrid: the film A 244, in the semi-implicit step none (si_water)
+    double film = 0.0;
+    bool si_water(const vector<reefamr_patch*>&);
+    void si_water_new();
+    double si_mass();
     bool ini_pass = false;          // the initial hierarchy (sflow_amr::ini)
     void apply_bc(ghostcell*, sflow_amr_patch&, int);
     void restrict_levels(lexer*, int);   // all patches into their parents, finest first (block plans)

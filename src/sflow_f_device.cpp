@@ -844,7 +844,13 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     b->met->update(p,pgc);
 
     if(pdmb!=nullptr)
+    {
     device_mb_pull(p,b,pgc);
+
+    // semi-implicit step: the water without the film of the dry cells, which is not on the host
+    if(p->A226==1)
+    device_mb_mass();
+    }
 
     ++dev_out.pulls;
     dev_out.pull+=pgc->timer()-pullstart;

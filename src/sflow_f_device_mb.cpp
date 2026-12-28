@@ -625,6 +625,20 @@ void sflow_f::device_mb_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 }
 
+// the mass of the log of sflow_amr::print from the devices
+void sflow_f::device_mb_mass()
+{
+    device_mb &M = *pdmb;
+    std::vector<sflow_device*> D(1,pdev);
+    D.insert(D.end(),M.dev.begin(),M.dev.end());
+    mb_wait(D,M.serial);
+
+    double m = 0.0;
+    for(size_t d=0; d<D.size(); ++d)
+    m += D[d]->mb_mass(M.mq[d],M.ma[d]);
+    pamr->device_mass(m);
+}
+
 // a step without the fields on the host: the mass of the log of sflow_amr::print from the devices, the cells around the
 // gauges (the outputs read only those); false if a gauge needs the fields of the whole grid
 bool sflow_f::device_mb_outputs(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -634,14 +648,7 @@ bool sflow_f::device_mb_outputs(lexer *p, fdm2D *b, ghostcell *pgc)
     return false;
 
     const double t0 = mb_now();
-    std::vector<sflow_device*> D(1,pdev);
-    D.insert(D.end(),M.dev.begin(),M.dev.end());
-    mb_wait(D,M.serial);
-
-    double m = 0.0;
-    for(size_t d=0; d<D.size(); ++d)
-    m += D[d]->mb_mass(M.mq[d],M.ma[d]);
-    pamr->device_mass(m);
+    device_mb_mass();
 
     for(size_t n=0; n<M.gd.size(); ++n)
     {

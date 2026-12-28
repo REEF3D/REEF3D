@@ -152,6 +152,7 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     if(bous==1)
     pmom0->bous_amr = this;
     NV = bous==1 ? 17 : 13;
+    film = p->A244;
     IPW = NV-3;
     ISF = NV-2;
     ISC = NV-1;
@@ -810,6 +811,9 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
     // A 750: the wave fields of the patches again at the next step (wave_sync)
     wave_dirty = true;
 
+    // semi-implicit step: the patches hand on their water, not the film of the wetting criterion (sflow_amr_si.cpp)
+    const bool siw = si_water(oldP);
+
     cache_stage(0);
 
     for(int l=1; l<=maxlev; ++l)
@@ -858,6 +862,9 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         if(P[n]->fresh)
         sed_patch_ini(pgc,*SP(n));
     }
+
+    if(siw)
+    si_water_new();
 }
 
 // X 10 3 without draft ramp (X 207 0): the initial water level of the patches of a level (the initial hierarchy). Level 0
@@ -1299,7 +1306,7 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
 {
     lexer *pp = c.pp;
     fdm2D *b = c.b;
-    const double wd = p0->A244;
+    const double wd = film;
 
     // defaults for all cells (cells outside the interior are filled afterwards)
     for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
@@ -1472,7 +1479,7 @@ void sflow_amr::ini_block(sflow_amr_patch &c, int bi, int bj, const double *pv)
     // although it is deep (sflow_eta::wetdry: a channel one cell wide, both neighbours across it dry): its children
     // take its surface over their own bed, not its water level (a lake at rest; the water level of a 400 m channel
     // cell over the beds of its 50 m children put the surface metres above and below the lake)
-    if((int)w[0]==0 && pv[0]==0.0 && w[1]>wd)
+    if((int)w[0]==0 && pv[0]==0.0 && w[1]>film)
     {
         for(int a=0;a<2;++a)
         for(int d=0;d<=sy;++d)
@@ -1480,11 +1487,26 @@ void sflow_amr::ini_block(sflow_amr_patch &c, int bi, int bj, const double *pv)
             if(dryfill)
             {
             const double h = w[1] - w[7] + b->depth(i0+a,j0+d);
-            b->WL(i0+a,j0+d) = h>wd ? h : wd;
+            b->WL(i0+a,j0+d) = h>wd ? h : film;
             pp->wet[lij(pp,i0+a,j0+d)] = h>wd ? 1 : 0;
             }
             else
             b->WL(i0+a,j0+d) = w[1];
+        }
+    }
+    else
+    // a wet parent without water: semi-implicit step, a dry cell (WL 0) that its higher neighbour has just wetted
+    // (sflow_eta::wetdry).  Its children hold none (the scaling below divided 0 by 0: NaN in the eta system, which was then
+    // not solved until the next regrid)
+    if((int)w[0]==1 && !(w[1]>0.0))
+    {
+        for(int a=0;a<2;++a)
+        for(int d=0;d<=sy;++d)
+        {
+            b->WL(i0+a,j0+d) = 0.0;
+            b->UH(i0+a,j0+d) = b->VH(i0+a,j0+d) = b->WH(i0+a,j0+d) = 0.0;
+            if(bous==1)
+            b->MX(i0+a,j0+d) = b->MY(i0+a,j0+d) = 0.0;
         }
     }
     else
@@ -1566,7 +1588,7 @@ void sflow_amr::ini_block(sflow_amr_patch &c, int bi, int bj, const double *pv)
     for(int d=0;d<=sy;++d)
     if(pp->flagslice4[lij(pp,i0+a,j0+d)]<0)
     {
-        b->WL(i0+a,j0+d) = wd;
+        b->WL(i0+a,j0+d) = film;
         b->UH(i0+a,j0+d) = b->VH(i0+a,j0+d) = b->WH(i0+a,j0+d) = 0.0;
         if(bous==1)
         b->UA(i0+a,j0+d) = b->VA(i0+a,j0+d) = b->MX(i0+a,j0+d) = b->MY(i0+a,j0+d) = 0.0;
@@ -1601,6 +1623,7 @@ void sflow_amr::shore_fit(sflow_amr_patch &c, int i0, int j0, const double *pv)
     lexer *pp = c.pp;
     fdm2D *b = c.b;
     const double wd = p0->A244;
+    const double fl = film;     // on the dry children (semi-implicit step: none)
     const double *w = &pv[4*NPR];
     const int n = 2<<sy;
 
@@ -1618,9 +1641,9 @@ void sflow_amr::shore_fit(sflow_amr_patch &c, int i0, int j0, const double *pv)
         at += A[k];
     }
 
-    // the surface: f(s) = sum_k A_k max(s + dep_k, wd) increases piecewise linearly; on the segment where the
-    // children up to m (by the levels wd - dep_k where they start to take water) are wet,
-    // s = (V - wd sum_dry A - sum_wet A dep) / sum_wet A
+    // the surface: f(s) = sum_k A_k max(s + dep_k, fl) increases piecewise linearly; on the segment where the
+    // children up to m (by the levels fl - dep_k where they start to take water) are wet,
+    // s = (V - fl sum_dry A - sum_wet A dep) / sum_wet A
     const double V = at*w[1];
     int ord[4];
     for(int k=0; k<n; ++k)
@@ -1642,8 +1665,8 @@ void sflow_amr::shore_fit(sflow_amr_patch &c, int i0, int j0, const double *pv)
             else
             ad += A[k];
         }
-        s = (V - wd*ad - ab)/aw;
-        if(m==n || s <= wd - dep[ord[m]])
+        s = (V - fl*ad - ab)/aw;
+        if(m==n || s <= fl - dep[ord[m]])
         break;
     }
 
@@ -1651,7 +1674,7 @@ void sflow_amr::shore_fit(sflow_amr_patch &c, int i0, int j0, const double *pv)
     int wt[4], nw=0;
     for(int k=0; k<n; ++k)
     {
-        h[k] = MAX(s + dep[k], wd);
+        h[k] = MAX(s + dep[k], fl);
         wt[k] = (h[k]>wd+eps) ? 1 : 0;
         nw += wt[k];
         if(wt[k]==1)
@@ -2344,7 +2367,7 @@ void sflow_amr::prolong_finish(const double *r, double depthf, double *v)
 
     auto dry = [&]()
     {
-        v[0]=wd; v[1]=v[2]=0.0; v[3]=wd-depthf; v[4]=v[5]=0.0; v[6]=0.0; v[7]=0.0; v[8]=v[9]=0.0;
+        v[0]=film; v[1]=v[2]=0.0; v[3]=film-depthf; v[4]=v[5]=0.0; v[6]=0.0; v[7]=0.0; v[8]=v[9]=0.0;
         if(bous==1)
         v[10]=v[11]=v[12]=v[13]=0.0;
     };
@@ -3802,6 +3825,9 @@ void sflow_amr::sub_choose(lexer *p, ghostcell *pgc, const vector<double> &a, do
 // --------------------------------------------------------------------- output
 double sflow_amr::mass(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    if(si==1)
+    return pgc->globalsum(si_mass());
+
     double m=0.0;
     SLICELOOP4
     if(nblk==0 || nring[IJ]==0)

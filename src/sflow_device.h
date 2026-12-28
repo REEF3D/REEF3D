@@ -486,7 +486,7 @@ public:
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
     void max_pull(const std::function<void(long,const double*)> &f);
-    //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
+    //  the water of the cells q with the weights a, without the film of the semi-implicit step (sflow_amr::mass)
     double mb_mass(const std::vector<long> &q,const std::vector<double> &a) const;
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
     void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
