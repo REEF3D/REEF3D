@@ -278,7 +278,14 @@ inline void rmg_smooth(const rmg_lp P, int colour, int m, int i, int zero,
         break;
     }
     if(!any)
-    return;
+    {
+        //  no cell of the system in the column: from zero its u is zero too, not what an earlier solve left there
+        //  (a column that has fallen dry since): the residual and the matrix product read it
+        if(zero!=0)
+        for(int k=0; k<nz; ++k)
+        u[q0+k*sk] = 0.0f;
+        return;
+    }
 
     float prev = 0.0f;
     for(int k=0; k<nz; ++k)
@@ -339,7 +346,14 @@ inline void rmg_smooth_h(const rmg_lp P, int colour, int m, int i, int zero,
         break;
     }
     if(!any)
-    return;
+    {
+        //  no cell of the system in the column: from zero its u is zero too, not what an earlier solve left there
+        //  (a column that has fallen dry since): the residual and the matrix product read it
+        if(zero!=0)
+        for(int k=0; k<nz; ++k)
+        u[q0+k*sk] = 0.0f;
+        return;
+    }
 
     float prev = 0.0f;
     for(int k=0; k<nz; ++k)
@@ -2186,7 +2200,12 @@ inline void rmg_tile_column(constant rmg_tile &X, int i, int j, int t0, int zero
         break;
     }
     if(!any)
-    return;
+    {
+        if(zero!=0)
+        for(int k=0; k<nz; ++k)
+        U[t0+k*R] = 0.0f;
+        return;
+    }
 
     float prev = 0.0f;
     if(P.h16!=0)
