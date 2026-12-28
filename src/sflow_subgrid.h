@@ -76,6 +76,7 @@ Multi-block grid (G 50 1 with blocks): one Newton iteration over the cells of al
 Open edges of the tide (B 520 methods 3-6): the area and the depth of the wet part of the boundary face from the raster, on
          the edges of the grid (B 90 1 without waves, B 92 0) and of the blocks (B 522). A dry face takes the level of the
          background and is flooded by it once it is above its ground
+Wind (W 200): on the wet share of a cell
 Not with mesh refinement, the non-hydrostatic pressure, waves (B 92, B 98, A 750) and their relaxation zones, sediment, the
 device (N 60); groundwater (R 130 1) not on multi-block grids
 --------------------------------------------------------------------*/

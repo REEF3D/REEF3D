@@ -325,6 +325,7 @@ private:
     bool dw_told = false;
     void drywall_cells(lexer*, fdm2D*, ghostcell*);
     slice4 FSx, FSy;
+    slice4 wshare;                  // subgrid bathymetry (A 237 1): wet share of the cells (wind)
     // A 210 11 with A 220 2/3: the non-hydrostatic increment of the cell momentum of the step before (nh_cell), the
     // NH part of the BCG source term
     slice4 dNx, dNy;

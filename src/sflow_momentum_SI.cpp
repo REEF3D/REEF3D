@@ -87,7 +87,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       aly(p),ay(p),ky(p),gy0(p),fxU(p),fxV(p),fyU(p),fyV(p),eta0(p),WL0(p),UH0(p),
                                       VH0(p),UHa(p),VHa(p),UHb(p),VHb(p),UHp(p),VHp(p),WHz(p),dUH(p),dVH(p),etaI(p),
                                       alc(p),rhs(p),rhsW(p),bdiag(p),wsrc(p),hsrc(p),tU(p),tV(p),tUH(p),tVH(p),WLk(p),
-                                      etaB(p),bcA(p),bcS(p),dwC(p),FSx(p),FSy(p),dNx(p),dNy(p),mfx(p),mfy(p),acU(p),acV(p),
+                                      etaB(p),bcA(p),bcS(p),dwC(p),FSx(p),FSy(p),wshare(p,p->A237==1),dNx(p),dNy(p),mfx(p),mfy(p),acU(p),acV(p),
                                       hoC(p),hoEx(p),hoEo(p),hoDo(p),cx0(p),cy0(p),qxN(p),Hxo(p),qxo(p),qxa(p),qxd(p),nxR(p),nxL(p),
                                       nxB(p),nx0(p),kxEL(p),kxER(p),kxPL(p),kxPR(p),kx1(p),kx2(p),qyN(p),Hyo(p),
                                       qyo(p),qya(p),qyd(p),nyR(p),nyL(p),nyB(p),ny0(p),kyEL(p),kyER(p),kyPL(p),kyPR(p),
@@ -2224,13 +2224,18 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     FSy(i,j) = b->G(i,j);
     }
 
+    // subgrid bathymetry (A 237 1): the wind acts on the water surface of a cell, not on its dry part
+    if(b->sg!=nullptr)
+    SLICELOOP4
+    wshare(i,j) = b->sg->share(i,j,eta0(i,j));
+
     // sources and diffusion (as the explicit stage, without gravity and bed friction; the ship pressure X 10 3 with
     // the gravity term, si_assemble and cell_update)
     prheo->u_source(p,b,b->U,b->V,WL0);
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WL0);
     if(pmet!=nullptr)
-    pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs);
+    pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs,b->sg!=nullptr ? &wshare : nullptr);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
     if(b->ice!=nullptr)
@@ -2252,7 +2257,7 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WL0);
     if(pmet!=nullptr)
-    pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs);
+    pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs,b->sg!=nullptr ? &wshare : nullptr);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
     if(b->ice!=nullptr)
