@@ -1097,6 +1097,7 @@
           <File Name="coral/pto/coral_pto_elements.h"/>
           <File Name="coral/pto/coral_pto_joint.h"/>
           <File Name="coral/pto/coral_joint_drive.h"/>
+          <File Name="coral/pto/coral_flywheel.h"/>
           <File Name="coral/pto/coral_joint_force.h"/>
           <File Name="coral/pto/coral_pto_hydraulic.h"/>
           <File Name="coral/pto/coral_generator.h"/>
@@ -3022,6 +3023,7 @@
           <File Name="coral/pto/coral_pto_elements.cpp"/>
           <File Name="coral/pto/coral_pto_joint.cpp"/>
           <File Name="coral/pto/coral_joint_drive.cpp"/>
+          <File Name="coral/pto/coral_flywheel.cpp"/>
           <File Name="coral/pto/coral_joint_force.cpp"/>
           <File Name="coral/pto/coral_pto_hydraulic.cpp"/>
           <File Name="coral/pto/coral_generator.cpp"/>

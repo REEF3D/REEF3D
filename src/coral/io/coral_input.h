@@ -279,6 +279,14 @@ Architect: Hans Bihs
 //   jforce <name> joint <joint> file <t F table> [scale <s>] [ramp <t>] [periodic] [rotational]
 //        (prescribed force along the joint axis, or torque about it, interpolated in the table, 0 outside
 //        it unless periodic; system identification with a multisine or chirp force, coral/pto/coral_joint_force.h)
+//   flywheel <name> body <b> axis <ex ey ez> J <J> (speed | torque) (sine <amplitude> <period> [phase <deg>] | file <t y table>)
+//        [scale <s>] [periodic] [rpm0 <n>] [ramp <t>]
+//        (a balanced wheel on board, its axis in the axes of the body (1 0 0: roll), inertia J about it [kg m^2]; mass and
+//        inertia of the body include the wheel at rest on board. speed: relative to the body, in rpm (table: C1 curve, held at its
+//        end values), plus rpm0; ramp: cosine ramp of the sine or table. torque: of the motor on the wheel [N m] (table: linear,
+//        zero outside), rpm0 the speed at t = 0. The body gets the reaction -J W' e and the gyroscopic moment -w x J W e: roll
+//        exciters of model tests, gyroscopic stabilisers, coral/pto/coral_flywheel.h.
+//        Channels <name>_rpm, _T (motor torque), _P (its power), _Mx _My _Mz (moment on the body, axes of the body))
 //   spring <name> a <body> <x y z> b <body> <x y z> (k <k> [T0 <T>] [tension_only] | EA_curve <file>) [c <c>] [L0 <L>]
 //        [break_time <t>] [break_tension <T>]
 //                                                 (EA_curve: a rope or hawser by its table of strain and tension, as the mooring
@@ -382,7 +390,7 @@ Architect: Hans Bihs
 //        file: plus a force and moment in time (global, at the point moving with the body, linear in time, zero outside
 //        the table), e.g. another code's wave excitation replayed on the body; periodic: the table repeats; frame body:
 //        F, M and the table in the axes of the body (those of its inertia) and turning with it: loads made on board, e.g. the
-//        measured moment of an exciter in a ship model)
+//        measured moment of an exciter in a ship model; for a flywheel see 'flywheel')
 //   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...) [strips <n>] [span <x0> <x1>]
 //        [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending ... modal <name>]
 //        (viscous roll damping M = -(B1 p + B2 |p| p) about the body's x axis, p the roll velocity [N m s, N m s^2];

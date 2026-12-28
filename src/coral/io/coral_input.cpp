@@ -62,6 +62,7 @@ Architect: Hans Bihs
 #include"coral/pto/coral_pto.h"
 #include"coral/pto/coral_joint_drive.h"
 #include"coral/pto/coral_joint_force.h"
+#include"coral/pto/coral_flywheel.h"
 #include"coral/pto/coral_pto_wec_control.h"
 #include"coral/pto/coral_generator.h"
 #include"coral/hydro/coral_radiation.h"
@@ -198,7 +199,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "flywheel", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "line_contact", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "modal_damping"};
@@ -2465,6 +2466,49 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             s.ramp = it.get("ramp", 0.0);
             s.periodic = it.has("periodic");
             m.add_load(std::make_unique<joint_force>(*joints[jn], it.has("rotational"), s, name));
+        }
+        else if(k=="flywheel")
+        {
+            // a balanced wheel on board, its speed or its motor's torque prescribed
+            flywheel_settings s;
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("a flywheel is on a body, not on the ground");
+            s.axis = it.need_vec("axis");
+            if(!(s.axis.norm() > 0.0)) it.fail("the axis must not be zero");
+            s.J = it.need("J");
+            if(!(s.J > 0.0)) it.fail("J must be positive");
+            const int i = it.find("speed"), j = it.find("torque");
+            if((i < 0) == (j < 0)) it.fail("'speed' or 'torque' is required, one of them");
+            s.torque = j >= 0;
+            const int q = s.torque ? j : i;
+            const double rpm = M_PI/30.0, unit = s.torque ? 1.0 : rpm, scale = it.get("scale", 1.0);
+            const std::string how = it.word(q+1);
+            if(how=="sine")
+            {
+                s.amp = scale*unit*it.num(q+2);
+                s.period = it.num(q+3);
+                if(!(s.period > 0.0)) it.fail("the period must be positive");
+                s.phase = it.get("phase", 0.0);
+                if(it.has("periodic")) it.fail("periodic needs a table (file)");
+            }
+            else if(how=="file")
+            {
+                for(const auto &r : read_table(it, it.word(q+2), 2))
+                {
+                    if(!s.t.empty() && r[0] <= s.t.back()) it.fail(it.word(q+2) + ": the times must increase");
+                    s.t.push_back(r[0]);
+                    s.y.push_back(scale*unit*r[1]);
+                }
+                if(s.t.size() < 2) it.fail(it.word(q+2) + ": at least two lines needed");
+                s.periodic = it.has("periodic");
+                if(it.has("phase")) it.fail("phase belongs to the sine");
+            }
+            else
+                it.fail("'sine <amplitude> <period>' or 'file <table>' is required after speed or torque");
+            s.W0 = rpm*it.get("rpm0", 0.0);
+            s.ramp = it.get("ramp", 0.0);
+            if(s.torque && s.ramp > 0.0) it.fail("ramp goes with speed; a torque starts as its table does");
+            m.add_load(std::make_unique<flywheel>(b, s, it.word(1)));
         }
         else if(k=="spring")
         {
