@@ -10,7 +10,9 @@
 // against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
 // Bernoulli's pressure; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
 // ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input. The part of the
-// disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand.
+// disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand. Synthetic turbulence: the
+// field against von Karman's spectrum, short gusts against Sears' function, a gust on the blades; as a load: against the same by hand, on a
+// ship, left-handed, restart, twin screws; the sound between the tones, the files and their total with the strips, errors.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -27,6 +29,7 @@
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_load.h"
 #include"coral/prop/coral_prop_permeable.h"
+#include"coral/prop/coral_prop_turbulence.h"
 #include"coral/prop/coral_prop_vapour.h"
 #include<algorithm>
 #include<array>
@@ -2398,6 +2401,365 @@ static void test_swept()
     for(const char *n : {"coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(n);
 }
 
+// ---- turbulence in the inflow
+
+static void test_turbulence()
+{
+    std::cout<<"synthetic turbulence"<<std::endl;
+    // the field alone: length 0.1, waves down to 0.01
+    {
+        const double w = 2.0, L = 0.1, ke = 0.7468/L;
+        const prop_turbulence a(w, L, 0.01), b(w, L, 0.01, 600, 2), c(w, L, 0.01, 600, 2);
+        double all = 0.0, across = 0.0, f = 0.0, sum = 0.0;
+        Mat3 R = Mat3::Zero();
+        for(double x = std::log(1e-4*ke); x < std::log(1e7*ke); x += 1e-3) {const double k = std::exp(x), e = 1e-3*k*prop_turbulence::energy(k, w, L)/(1.5*w*w); all += e; if(k < 2.0*M_PI/0.01) sum += e;}
+        for(int m = 0; m < a.waves(); ++m)
+        {
+            const Vec3 k = a.wave_number(m), u = a.amplitude(m);
+            across = std::max(across, std::fabs(k.dot(u))/(k.norm()*u.norm()));
+            R += 0.5/(w*w)*u*u.transpose();
+            f += 0.5/(w*w)*u(0)*u(0)*std::cos(0.05*k(0));
+        }
+        // of von Karman's spectrum: f = 2^(2/3)/Gamma(1/3) (ke r)^(1/3) K_1/3(ke r)
+        const double y = 0.05*ke;
+        double K = 0.0;
+        for(double x = 5e-4; x < 12.0; x += 1e-3) K += 1e-3*std::exp(-y*std::cosh(x))*std::cosh(x/3.0);
+        const double exact = std::pow(2.0, 2.0/3.0)/std::tgamma(1.0/3.0)*std::cbrt(y)*K;
+        const double even = std::max({std::fabs(R(0, 0)/a.resolved() - 1.0), std::fabs(R(1, 1)/a.resolved() - 1.0), std::fabs(R(2, 2)/a.resolved() - 1.0), std::fabs(R(0, 1)), std::fabs(R(0, 2)), std::fabs(R(1, 2))});
+        check(std::fabs(all - 1.0) < 1e-3 && std::fabs(a.resolved() - sum) < 1e-3 && even < 0.02 && std::fabs(f - exact) < 0.05,
+              fmt("the waves have %.4f of w^2, the spectrum %.4f; the same in all directions to %.3f; correlation half a length apart %.3f (von Karman %.3f)", a.resolved(), sum, even, f, exact));
+        double same = 0.0, other = 0.0, turned = 0.0, div = 0.0, m2 = 0.0;
+        const int n = 4000;
+        for(int i = 0; i < n; ++i)
+        {
+            const Vec3 x(0.37*i, 0.11*i, -0.23*i), u = a.at(x);
+            m2 += u.squaredNorm()/(3.0*n*w*w);
+            same = std::max(same, (b.at(x) - c.at(x)).norm());
+            other = std::max(other, (u - b.at(x)).norm());
+            turned = std::max(turned, (u - a.at(-x)).norm());
+            if(i%400) continue;
+            Mat3 G;
+            for(int k = 0; k < 3; ++k) G.col(k) = (a.at(x + 1e-5*Vec3::Unit(k)) - a.at(x - 1e-5*Vec3::Unit(k)))/2e-5;
+            div = std::max(div, std::fabs(G.trace())/G.norm());
+        }
+        check(across < 1e-12 && div < 1e-4 && std::fabs(m2/a.resolved() - 1.0) < 0.05 && same == 0.0 && other > w && turned > w,
+              fmt("no divergence: %.1e of the gradient; mean square at %.0f points %.3f of w^2; the same seed the same, another one other water", div, n, m2));
+        check(throws([] {prop_turbulence(-1.0, 0.1, 0.01);}) && throws([] {prop_turbulence(1.0, 0.0, 0.01);}) && throws([] {prop_turbulence(1.0, 0.1, 0.0);}) && throws([] {prop_turbulence(1.0, 0.1, 0.01, 50);}) && throws([] {prop_turbulence(1.0, 0.01, 1.0);}),
+              "velocity, length, shortest wave and number out of range: errors");
+    }
+
+    // short gusts on a wing: a quarter of the chord long
+    {
+        std::string t;
+        double worst = 0.0;
+        for(double k : {3.0, 12.0})
+        {
+            const double om = 2.0*k, T = 2.0*M_PI/om, w0 = 0.01;
+            const int m = 40, cyc = (int)std::ceil(8.0/T);
+            const double d = T/m;
+            std::vector<double> rows;
+            for(int i = 0; i <= (int)std::ceil(2.0/d); ++i) rows.push_back(i*d);
+            wing w;
+            w.make(28, 400.0, [](double x) {return naca(x, 0.02);}, rows, true);
+            const int N = w.b.panels();
+            w.b.steady(std::vector<Vec3>(N, Vec3::UnitX()));
+            w.b.start(d, m, true);
+            cd S = 0.0;
+            for(int i = 1; i <= cyc*m; ++i)
+            {
+                std::vector<Vec3> V(N);
+                for(int q = 0; q < N; ++q) V[q] = Vec3(1.0, 0.0, w0*std::cos(om*(i*d - w.b.panel()[q].c(0) + 0.5)));
+                w.b.step({V});
+                if(i > (cyc - 1)*m) S += 2.0/m*2.0*w.force()(2)*std::polar(1.0, -om*i*d)/(2.0*M_PI*w0);
+            }
+            const cd J(::j0(k), -::j1(k)), E = J*theodorsen(k) + cd(0.0, ::j1(k));
+            const double e = 20.0*std::log10(std::abs(S)/std::abs(E));
+            worst = std::max(worst, std::fabs(e));
+            t += fmt(" k %.0f: %.4f (%.4f, %+.2f dB)", k, std::abs(S), std::abs(E), e);
+        }
+        check(worst < 1.0, "short gusts, lift over 2 pi w0 (Sears):" + t);
+    }
+
+    // a gust on the blades: nothing new flows through the closed surface, twice the gust twice the change, water that is only faster as such
+    {
+        const prop_geometry g = e779a();
+        prop_settings s;
+        s.nc = 10; s.ns = 6; s.nh = 4; s.revs = 1.0; s.far = 2.0; s.steps = 60; s.nu = 0.0;
+        const double n = 25.0, V0 = 0.71*n*g.D;
+        const prop_turbulence tu(0.02*V0, 0.1*g.D, 0.05*g.D);
+        double f[4] = {}, net = 0.0, change = 0.0;
+        std::vector<double> T[4];
+        for(int i = 0; i < 4; ++i)
+        {
+            propeller p(g, s, true);
+            p.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+            if(i) p.set_gust([&](const Vec3 &X) {return i < 3 ? Vec3((double)i*tu.at(X - Vec3(V0*p.time(), 0.0, 0.0))) : Vec3(0.02*V0, 0.0, 0.0);});
+            for(int k = 0; k < 90; ++k)
+            {
+                p.step();
+                T[i].push_back(-p.blades().F(0));
+                if(!i) f[0] = std::max(f[0], std::fabs(p.flow().flux()));
+                else if(i == 1) net = std::max(net, std::fabs(p.flow().flux() - f[0]));
+            }
+        }
+        double e = 0.0;
+        for(size_t k = 0; k < 90; ++k) {change = std::max(change, std::fabs(T[1][k] - T[0][k])); e = std::max(e, std::fabs(T[2][k] - 2.0*T[1][k] + T[0][k]));}
+        propeller q(g, s, true);
+        q.start([&](const Vec3&) {return Vec3(1.02*V0, 0.0, 0.0);}, n);
+        const double slope = -q.blades().F(0) - T[0].back(), got = T[3].back() - T[0].back();
+        // every blade where it is, in its own axes: a shear and a flow across, once as a gust, once as the inflow
+        auto part = [&](const Vec3 &X) {return Vec3(0.05*V0*Vec3(X(2)/g.tip_radius(), 0.0, 0.5));};
+        double eb = 0.0, mb = 0.0;
+        propeller a(g, s, true), b(g, s, true);
+        a.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+        a.set_gust(part);
+        b.start([&](const Vec3 &X) {return Vec3(Vec3(V0, 0.0, 0.0) + part(X));}, n);
+        for(int k = 0; k < 90; ++k)
+        {
+            a.step();
+            b.step();
+            if(k < 60) continue;
+            for(int i = 0; i < 2; ++i) {eb = std::max(eb, std::fabs(a.blade(i).F(0) - b.blade(i).F(0))); mb = std::max(mb, std::fabs(b.blade(i).F(0) + 0.25*T[0].back()));}
+        }
+        check(mb > 0.01*T[0].back() && eb < 0.1*mb, fmt("a shear and a flow across as a gust and as the inflow: thrust of a blade changes by up to %.2f N, %.2f N apart", mb, eb));
+        check(change > 0.01*T[0].back() && e < 0.05*change, fmt("turbulence of 2 %% of the speed: thrust %.2f N, change up to %.2f N; twice of it: twice the change to %.1e", T[0].back(), change, e/change));
+        check(std::fabs(got/slope - 1.0) < 0.1, fmt("a gust that is the same everywhere: thrust %+.3f N, an inflow with it %+.3f N", got, slope));
+        check(net < 1e-3*0.02*V0*M_PI*g.tip_radius()*g.tip_radius(), fmt("what flows through the blades and the hub changes by %.1e of the gust through the disc", net/(0.02*V0*M_PI*g.tip_radius()*g.tip_radius())));
+    }
+
+    // as a load: 120 steps, tunnel, ship, left-handed
+    write_wake("coral_prop_test_wake.txt");
+    write_wake("coral_prop_test_wake2.txt", true);
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+    }
+    const double w = 0.1, L = 0.02;
+    auto text = [&](const std::string &body, const std::string &more, const std::string &lines="", const std::string &wake="coral_prop_test_wake.txt", const std::string &geo="coral_prop_e779a.txt", double y=-1.0)
+    {
+        std::ostringstream o;
+        o.precision(15);
+        o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*40) << " end 1\n";
+        const bool ship = body != "ground";
+        if(ship) o << "body ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\n";
+        o << "propeller P body " << body << " file " << geo << " hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps 120 panels 8 6 4 wake_length 1 1 wake_field " << wake;
+        if(!ship) o << " speed " << Va;
+        o << more << "\nacoustics c0 1500 from 0.17\n" << lines << "acoustic_observer H 1 " << y << " -3" << (ship ? " moving ship" : "") << "\n";
+        return o.str();
+    };
+    auto load_of = [](const coral_case &c, int k=0) {for(const auto &q : c.m.load_list) if(auto *l = dynamic_cast<const prop_load*>(q.get()); l && k-- == 0) return l; return (const prop_load*)nullptr;};
+    struct turned {std::vector<double> T, Y, p; double t0 = 0.0;};
+    // a from step on, from a saved state if there is one
+    auto go = [&](coral_case &c, const std::string &t, int steps, std::ostream &out, std::vector<double> *state=nullptr, int at=0, bool from=false)
+    {
+        c.msg_out = &out;
+        c.m.msg = &out;
+        c.read_string(t, ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        if(size_t k = 0; from && !(ti.load_state(c.m, *state, k) && c.m.load_state(*state, k))) throw std::runtime_error("state");
+        turned r;
+        for(int i = from ? at : 0; i < steps; ++i)
+        {
+            if(state && !from && i == at) {ti.save_state(*state); c.m.save_state(*state);}
+            if(!ti.advance(c.m, i*c.run.dt, c.run.dt)) throw std::runtime_error("step failed");
+            std::vector<double> v;
+            load_of(c)->channel_values(c.m, (i + 1)*c.run.dt, v);
+            r.T.push_back(v[0]);
+            r.Y.push_back(v[5]);
+        }
+        if(c.sound) c.sound->signal(0, -1, -1, r.t0, r.p);
+        return r;
+    };
+    const std::string tu = " turbulence 0.1 0.02";
+    std::ostringstream out;
+    std::vector<double> state;
+    coral_case c0, c1, c2, c3, c4, c5;
+    const turned calm = go(c0, text("ground", ""), 60, out), a = go(c1, text("ground", tu), 60, out), ship = go(c2, text("ship", tu), 60, out);
+    double shake = 0.0, side = 0.0, off = 0.0;
+    for(size_t k = 0; k < a.T.size(); ++k) shake = std::max(shake, std::fabs(a.T[k] - calm.T[k]));
+    check(shake > 0.01*calm.T.back() && differ(a.T, ship.T) < 1e-6 && differ(a.p, ship.p) < 1e-5, fmt("as a load: thrust %.2f N, shaken by up to %.2f N; on a ship as in a tunnel: thrust %.1e, sound %.1e", calm.T.back(), shake, differ(a.T, ship.T), differ(a.p, ship.p)));
+    // by hand: the ramp of the first revolution, the drift with the mean speed of the wake field, the shortest wave
+    {
+        const prop_load &l = *load_of(c1);
+        const prop_geometry &g = l.flow().geometry();
+        prop_inflow wake;
+        std::string msg;
+        wake.read("coral_prop_test_wake.txt", msg);
+        wake.free_of_divergence(true, 2.0);
+        const double R = g.tip_radius(), mean = Va*wake.mean(g.root_radius()/R, 1.0), U = std::hypot(mean, 1.4*M_PI*rps*R);
+        const double top = std::min({12.0*rps, U/(M_PI*(R - g.root_radius())/6.0), U/(1.5*M_PI*g.section(0.7*R).chord/8.0)});
+        const prop_turbulence q(w, L, 0.5*U/top);
+        prop_settings s = l.settings().flow;
+        propeller p(g, s, true);
+        p.start([&](const Vec3 &X) {return Vec3(Va*wake.at(X, R));}, rps);
+        p.set_gust([&](const Vec3 &X) {const double x = std::min(1.0, p.time()*rps); return Vec3(x*x*x*(10.0 + x*(6.0*x - 15.0))*q.at(X - Vec3(mean*p.time(), 0.0, 0.0)));});
+        double e = 0.0;
+        for(int k = 0; k < 60; ++k)
+        {
+            double T = 0.0;
+            for(int i = 0; i < 3; ++i) {p.step(); T -= p.blades().F(0)/3.0;}
+            e = std::max(e, std::fabs(T - a.T[k])/shake);
+        }
+        check(e < 1e-6 && std::fabs(l.turbulence_top()/top - 1.0) < 1e-12 && std::fabs(l.turbulence()->shortest()/q.shortest() - 1.0) < 1e-12, fmt("the same by hand: %.1e of the shaking; resolved up to %.1f Hz, %.1f blade rates, waves longer than %.1f mm", e, top, top/(4.0*rps), 1e3*q.shortest()));
+    }
+    // the mirror image; a restart
+    {
+        const turned left = go(c3, text("ground", tu, "", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", 1.0), 60, out);
+        for(size_t k = 0; k < a.Y.size(); ++k) {side = std::max(side, std::fabs(a.Y[k] + left.Y[k])); off = std::max(off, std::fabs(a.Y[k]));}
+        check(differ(a.T, left.T) < 1e-9 && side < 1e-9*off && differ(a.p, left.p) < 1e-9, fmt("left-handed: the mirror image, thrust %.1e, side force %.1e, sound %.1e", differ(a.T, left.T), side/off, differ(a.p, left.p)));
+        // a ship of 100 kg: the speed changes; the steps set the shortest wave, not the panels
+        std::string light = text("ship", tu);
+        light.replace(light.find("mass 1e9"), 8, "mass 100");
+        light.replace(light.find("steps 120"), 9, "steps 60");
+        coral_case c6;
+        const turned full = go(c6, light, 60, out, &state, 30), again = go(c4, light, 60, out, &state, 30, true);
+        const double d = differ(std::vector<double>(full.T.begin() + 30, full.T.end()), again.T), faster = c6.m.body(0).v(0)/Va - 1.0;
+        std::vector<double> less(state.begin(), state.begin() + 40);
+        check(d < 1e-12 && faster > 0.005 && load_of(c6)->turbulence_top() == 6.0*rps && load_of(c4)->turbulence()->shortest() == load_of(c6)->turbulence()->shortest()
+              && throws([&] {coral_case q; go(q, light, 60, out, &less, 30, true);}, "state"), fmt("restart in the first revolution, a ship that gets faster by %.1f %%: thrust %.1e", 100.0*faster, d));
+        const int nt = threads();
+        set_threads(1);
+        const turned one = go(c5, text("ground", tu), 10, out);
+        set_threads(nt);
+        check(differ(std::vector<double>(a.T.begin(), a.T.begin() + 10), one.T) == 0.0, "one thread: the same to the last digit");
+    }
+
+    // twin screws: other eddies for each, unless the seed is given; the files
+    {
+        auto twin = [&](const std::string &p, const std::string &q, const std::string &lines)
+        {
+            std::string t = text("ground", p, lines);
+            const size_t i = t.find("propeller P"), j = t.find('\n', i);
+            std::string second = t.substr(i, j - i);
+            second.replace(second.find("propeller P"), 11, "propeller Q");
+            second.replace(second.find("hub 0 0 0"), 9, "hub 0 2 0");
+            if(const size_t k = second.find(" turbulence"); k != std::string::npos) second.erase(k);
+            t.insert(j + 1, second + q + "\n");
+            return t;
+        };
+        auto thrusts = [&](const std::string &t)
+        {
+            coral_case c;
+            go(c, t, 12, out);
+            std::vector<double> x, y;
+            load_of(c, 0)->channel_values(c.m, 0.0, x);
+            load_of(c, 1)->channel_values(c.m, 0.0, y);
+            return std::array<double, 2>{x[0], y[0]};
+        };
+        const auto u = thrusts(twin(tu, tu, "")), v = thrusts(twin(tu, tu + " turbulence_seed 1", ""));
+        check(std::fabs(u[0] - u[1]) > 1e-3*u[0] && std::fabs(v[0] - v[1]) < 1e-9*v[0] && u[0] == v[0], fmt("twin screws: %.3f and %.3f N, with the same seed %.3f and %.3f N", u[0], u[1], v[0], v[1]));
+
+        // P with panels and strips, Q with strips alone
+        coral_case c;
+        std::ostringstream log;
+        go(c, twin(tu, "", "acoustic_broadband P turbulence 0.1 0.02 to 1000\nacoustic_broadband Q turbulence 0.1 0.02\n"), 280, log);
+        c.sound->write(".", 7.0/rps, &log);
+        // the density by hand: the signal of P without its first harmonics
+        double t0;
+        std::vector<double> x;
+        c.sound->signal(0, 0, -1, t0, x);
+        const double dt = c.sound->dt(), top = load_of(c)->turbulence_top();
+        const sound_density S = c.sound->between_tones(0, 0);
+        const long n = std::lround(1.0/(rps*dt)), len = (long)((x.size() - std::ceil((0.17 - t0)/dt))/n + 1e-9)*n;
+        std::vector<double> y(x.end() - len, x.end());
+        const auto to = sound_tones(y, 0.0, dt, 4.0*rps, 4);
+        for(long k = 0; k < len; ++k) for(int h = 0; h <= 4; ++h) y[k] -= to[h].a*std::cos(2.0*M_PI*to[h].f*k*dt) + to[h].b*std::sin(2.0*M_PI*to[h].f*k*dt);
+        const sound_density H = sound_power_density(y, dt, (int)(4*n));
+        double low = 0.0, dl = 0.0;
+        for(int k = 1; k*S.df < top; ++k) {low += H.S[k]; dl += std::fabs(H.S[k] - S.S[k]);}
+        check(len >= 4*n && S.S.size() == H.S.size() && dl < 1e-3*low && c.sound->between_tones(0, 1).S.empty(), fmt("the sound between the tones over %.0f revolutions, as by hand to %.1e; none for a propeller in calm water", (double)len/n, dl/low));
+        // the files: columns turbulence_panels, turbulence, tones, total
+        struct row {double f0, f1, p, s, t, all;};
+        std::map<std::string, std::vector<row>> rows;
+        std::ifstream f("sound_broadband.dat"), h("sound_broadband_density.dat");
+        std::string l, head;
+        while(std::getline(f, l))
+        {
+            if(l[0] == '#') {head += l + "\n"; continue;}
+            std::istringstream q(l);
+            std::string o, name, d;
+            double fc;
+            row r;
+            q >> o >> name >> fc >> r.f0 >> r.f1 >> r.p >> d >> r.s >> d >> r.t >> d >> r.all;
+            rows[name].push_back(r);
+        }
+        // of the total as far as the panels go: their cells, a quarter of a third octave
+        double wrong = 0.0, sums = 0.0, part = 0.0, end = 0.0;
+        int below = 0, above = 0, mixed = 0;
+        for(const row &r : rows["P"])
+        {
+            const double q = r.all - r.t;
+            if(r.f1 <= top) {++below; wrong = std::max(wrong, std::fabs(q/r.p - 1.0)); part = std::max(part, std::fabs(sound_mean_square(S, r.f0, r.f1)/r.p - 1.0));}
+            else if(r.f0 >= top) {++above; wrong = std::max({wrong, std::fabs(q/r.s - 1.0), r.p});}
+            else {++mixed; end = q - r.p; if(!(end > 0.0) || !(end < r.s)) wrong = 1.0;}
+        }
+        for(size_t k = 0; k < rows["all"].size() && k < rows["Q"].size(); ++k)
+        {
+            const row &A = rows["all"][k], &P = rows["P"][k], &Q = rows["Q"][k];
+            sums = std::max({sums, std::fabs((P.all - P.t + Q.all - Q.t)/(A.all - A.t) - 1.0), std::fabs((P.s + Q.s)/A.s - 1.0), std::fabs((Q.all - Q.t)/Q.s - 1.0), Q.p});
+        }
+        check(below >= 2 && above >= 5 && mixed <= 1 && wrong < 1e-3 && part < 1e-3 && sums < 1e-3 && rows["all"].size() == rows["P"].size(),
+              fmt("sound_broadband.dat: the total takes the panels in %.0f third octaves, the strips in %.0f above, never both (%.1e); with the second propeller %.1e", below, above, wrong, sums));
+        bool dens = false;
+        while(std::getline(h, l)) dens = dens || l.find("f[Hz] turbulence_panels[Pa^2/Hz]") != std::string::npos;
+        check(dens && head.find("P, turbulence_panels: modelled inflow") != std::string::npos && head.find("'turbulence' above") != std::string::npos && head.find("Q, turbulence_panels") == std::string::npos && head.find("seed 1") != std::string::npos,
+              "the heads of the files say what is computed, what is modelled and where the one ends");
+        for(const char *q : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat"}) std::remove(q);
+        // with a cavity: its empirical level counts where the panels do, too
+        {
+            write_cavity(1e-4);
+            coral_case k;
+            go(k, text("ground", tu + " cavity " + cavity_file, "acoustic_broadband P cavitation from 60 to 1000\n"), 240, log);
+            k.sound->write(".", 6.0/rps, &log);
+            std::ifstream z("sound_broadband.dat");
+            double e = 0.0;
+            int n = 0;
+            while(std::getline(z, l))
+            {
+                if(l[0] == '#') continue;
+                std::istringstream q(l);
+                std::string o, d;
+                double fc, f0, f1, p, b, t, all;
+                q >> o >> d >> fc >> f0 >> f1 >> p >> d >> b >> d >> t >> d >> all;
+                e = std::max(e, std::fabs(p + b + t - all)/all);
+                n += f1 < top && p > 0.0 && b > 0.0;
+            }
+            check(n >= 2 && e < 2e-6, fmt("with sheet cavitation, %.0f third octaves with both: panels + cavitation + tones = total to %.1e", n, e));
+        }
+        for(const char *q : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat", cavity_file}) std::remove(q);
+        // too short; steps too long for the blade rate
+        std::ostringstream m1, m2;
+        coral_case d, e;
+        go(d, text("ground", tu), 200, m1);
+        d.sound->write(".", 5.0/rps, &m1);
+        const bool file = (bool)std::ifstream("sound_broadband.dat");
+        for(const char *q : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat"}) std::remove(q);
+        std::string t = text("ground", tu);
+        t.replace(t.find("steps 120"), 9, "steps 40");
+        go(e, t, 120, m2);
+        e.sound->write(".", 3.0/rps, &m2);
+        check(file && m1.str().find("less than 4 revolutions") != std::string::npos && m2.str().find("more steps or panels") != std::string::npos && !std::ifstream("sound_broadband.dat"), "a run that is too short, steps that are too long: said, no numbers");
+        for(const char *q : {"sound_tones.dat", "sound_H.dat"}) std::remove(q);
+    }
+    auto read = [&](const std::string &more, const std::string &word)
+    {
+        coral_case c;
+        c.msg_out = &out;
+        c.m.msg = &out;
+        try {c.read_string(text("ground", more), ".");}
+        catch(const std::exception &x) {return std::string(x.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    check(read(" turbulence 0.1", "missing") && read(" turbulence -0.1 0.02", "velocity") && read(" turbulence 0.1 0", "length") && read(tu + " turbulence_waves 50", "turbulence_waves") && read(tu + " turbulence_sed 2", "turbulence_sed")
+          && read(" turbulence_seed 2", "turbulence_seed"), "errors of the input name what is wrong");
+    for(const char *q : {"coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt"}) std::remove(q);
+}
+
 int main()
 {
     if(threads() < 2) set_threads(4);
@@ -2417,6 +2779,7 @@ int main()
     test_vapour();
     test_vapour_load();
     test_swept();
+    test_turbulence();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;
 }

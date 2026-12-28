@@ -229,6 +229,23 @@ void propeller::relative(const std::function<Vec3(const Vec3&)> &inflow)
             flux_(i, k) = flux(i, R, inflow);
         }
     });
+    if(!gust_) return;
+    const int nb = blade_.panels();
+    MatX q(nb, geo_.blades);
+    parallel_for(nb, [&](int i)
+    {
+        for(int k = 0; k < geo_.blades; ++k)
+        {
+            const Mat3 R = turn(angle(k));
+            vin_[k][i] += R.transpose()*gust_(R*bem_.panel()[i].c);
+            q(i, k) = 0.0;
+            for(int g = 0; g < 4; ++g) q(i, k) += (R.transpose()*gust_(R*gp_[(size_t)4*i + g].x)).dot(gp_[(size_t)4*i + g].a);
+        }
+    });
+    double S = 0.0;
+    for(int i = nb; i < N; ++i) S += bem_.panel()[i].S;
+    flux_.topRows(nb) += q;
+    for(int k = 0; k < geo_.blades; ++k) for(int i = nb; i < N; ++i) flux_(i, k) -= q.col(k).sum()*bem_.panel()[i].S/S;
 }
 
 void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)

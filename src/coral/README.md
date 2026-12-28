@@ -32,7 +32,7 @@ Architect: Hans Bihs
 | `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
 | `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |
 | `acoustic/` | underwater sound of moving surfaces (propeller blades, surfaces around them): Ffowcs Williams-Hawkings in the time domain, levels and spectra; broadband sound of blades in turbulence from a model, of sheet cavitation from an empirical formula |
-| `prop/` | propellers: geometry, steady and unsteady panel method, wake field of the ship, as a load on a body |
+| `prop/` | propellers: geometry, steady and unsteady panel method, wake field of the ship, synthetic turbulence, sheet cavities, as a load on a body |
 | `io/` | CORAL input file, model description, readers of the data formats CORAL uses, time-series and VTP output |
 | `loadcase/` | load case definitions and batch runs (NS 9415 for fish farms; planned: IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | fatigue damage, damage-equivalent loads, extremes of results, the fatigue of cables over several sea states |

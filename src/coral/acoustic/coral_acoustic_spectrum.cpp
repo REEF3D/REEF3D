@@ -146,6 +146,14 @@ std::vector<sound_band> sound_third_octaves(double from, double to)
     return r;
 }
 
+double sound_mean_square(const sound_density &d, double f0, double f1)
+{
+    double q = 0.0;
+    for(int m = std::max(0, (int)std::floor(f0/d.df - 0.5)); m < (int)d.S.size() && (m - 0.5)*d.df < f1; ++m)
+        q += d.S[m]*std::max(0.0, std::min(f1, (m + 0.5)*d.df) - std::max(f0, (m - 0.5)*d.df));
+    return q;
+}
+
 std::vector<sound_band> sound_third_octaves(const sound_density &d, double fmax)
 {
     std::vector<sound_band> r;
@@ -155,8 +163,7 @@ std::vector<sound_band> sound_third_octaves(const sound_density &d, double fmax)
     {
         sound_band b = third_octave(k);
         if(b.f1 - b.f0 < 2.0*d.df || b.f1 > top) continue;
-        for(int m = std::max(0, (int)std::floor(b.f0/d.df - 0.5)); m < (int)d.S.size() && (m - 0.5)*d.df < b.f1; ++m)
-            b.mean_square += d.S[m]*std::max(0.0, std::min(b.f1, (m + 0.5)*d.df) - std::max(b.f0, (m - 0.5)*d.df));
+        b.mean_square = sound_mean_square(d, b.f0, b.f1);
         r.push_back(b);
     }
     return r;

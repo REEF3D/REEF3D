@@ -6,7 +6,7 @@ every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
 `io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
-models beside them (`acoustic_broadband`); of these there is one, the leading edges in turbulence.
+models beside them (`acoustic_broadband`): the leading edges in turbulence and, empirical, sheet cavitation.
 
 ## Content
 
@@ -122,6 +122,8 @@ Against measurements, all with turbulence that was measured too; nothing is fitt
 * **Humps:** where an eddy is cut by more than one blade (blades x n x length/axial speed > 1) the sound has humps at the harmonics of the blade rate. The model has their
   mean only: at the first hump of the thrust above (1.6 and 2.1 blades) it is 14 to 17 dB too low, a part of which is a resonance of the blades there.
 * **There is no measurement of the sound in water behind it.**
+* **For wide or swept blades, those of ships, it is probably too loud:** the panel method in synthetic turbulence (`prop/README.md`, Turbulence in the inflow) gives 6.9 dB less for E779A, 1.2 dB less for a narrow blade without sweep. The strips
+  know neither the sweep of the leading edge (3.5 of the 6.9 dB) nor the short span. The measurements above are of a section without sweep and of propellers with narrow blades. Nothing is corrected for it.
 
 Against exact fields and other ways to the same number:
 
@@ -184,7 +186,7 @@ Broadband: 0.3 us per strip, time and frequency on one thread, with a free surfa
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
 * Broadband sound of trailing edges and of the vortex from the tip, with a cavity in it or without. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
-  numerical noise is not broadband sound. In the turbulence noise: humps, eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
+  numerical noise is not broadband sound. In the turbulence noise: humps, the sweep of the leading edge and the short blade (all three, at low frequency: `propeller ... turbulence`), eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
 
 ## May include from
 

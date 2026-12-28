@@ -45,7 +45,13 @@ Author: Ahmet Soydan
 //                          mean squares are added, for the broadband sound has no phase to the tones. More than one propeller: also their
 //                          sum, as 'all'. sound_broadband_density.dat: the same mechanisms as densities [Pa^2/Hz], 4 values per third octave.
 //                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones.
-//                          Cavitation is empirical and begins at a frequency of its own: below it the total is without it
+//                          Cavitation is empirical and begins at a frequency of its own: below it the total is without it.
+//                          Of a propeller in turbulence (word turbulence of its line, coral/prop/coral_prop_turbulence.h) also 'turbulence_panels': what its
+//                          signal has between the tones, as a power density (Hann, segments of 4 revolutions), up to the frequency that steps
+//                          and panels resolve. The inflow is a model, the answer of the blades is computed. Never written without that word:
+//                          then what is there is numerical. If the same propeller has 'turbulence' by Amiet's strips as well, both are shown, but
+//                          the total takes the panels as far as they go and the strips above, never both. The random signal is in
+//                          sound_<observer>.dat too, and a little of it in the tones: the density times 1/(time of the tones)
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -98,6 +104,8 @@ namespace coral
         double dt() const {return dt_;}
         // density [Pa^2/Hz] of mechanism k of a propeller at observer o, mean over the cells between the edges and the time t0 < t <= t1
         std::vector<double> broadband(int o, int propeller, int k, double t0, double t1, const std::vector<double> &edges) const;
+        // of a propeller in turbulence: the density of its signal without the tones, over the whole revolutions at the end; empty: less than four
+        sound_density between_tones(int o, int propeller) const;
         const std::vector<sound_strips> &strips(int propeller) const {return src_[propeller]->strips;}  // that are kept for it
         double swept(int propeller) const;                      // the part of the disc swept with a sheet cavity in the time of the tones
 
@@ -129,8 +137,10 @@ namespace coral
         void step(source&, double t, const std::vector<prop_surface>&);
         void keep_strips(source&, double t);
         sound_medium medium(const source&) const;
+        static bool has(const source&, const std::string &mechanism);
         bool one_rate() const;
         bool cavity() const;                                    // of any propeller
+        double computed() const;                                // highest frequency of the turbulence of all propellers in it, 0: none
         static bool range(const std::vector<const source*>&, int o, double dt, long &k0, long &k1);
         static void add(const source&, int o, int part, long k0, std::vector<double> &p);
         // whole revolutions at the end of a signal of n values from the time from on: the number of values, 0: less than one

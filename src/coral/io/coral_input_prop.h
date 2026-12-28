@@ -24,7 +24,7 @@ Author: Ahmet Soydan
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
 //        [wake_continuity <2>] [cavity <file> | cavitation <Pa>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
-//        [wake_length <revs> <far revs>]
+//        [wake_length <revs> <far revs>] [turbulence <w> <length> [turbulence_seed <k>] [turbulence_waves <600>]]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
@@ -37,7 +37,11 @@ Author: Ahmet Soydan
 //        solution); with both, last, _cavity_swept: mean over a revolution = part of the disc swept with a cavity. Its accuracy: coral/prop/README.md, read it first;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
-//        with 24 rows; density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
+//        with 24 rows; turbulence: the inflow is shaken by frozen turbulence made of waves, coral/prop/coral_prop_turbulence.h; w: rms velocity of a
+//        component [m/s], length: integral length [m], the user's, the same over the disc: the random part only, the mean is the wake_field.
+//        Forces and sound are computed from it, up to a tenth of the steps per revolution times rps or what the panels carry: steps 240 or
+//        more, 10 revolutions or more. What is between the tones: sound_broadband.dat, column turbulence_panels (coral_sound.h). Other
+//        seeds: other turbulence of the same kind (default: 1 for the first propeller, 2 for the second); density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
 //        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade)
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]

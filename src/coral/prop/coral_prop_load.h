@@ -36,6 +36,11 @@ Author: Ahmet Soydan
 // _cavity_swept: propeller::swept, its mean over a revolution is the part of the disc swept with a cavity (of a given one from the start as in
 // its file).
 //
+// With turbulence (coral_prop_turbulence.h): frozen, carried along the shaft with the mean speed of the water through the disc, in the axes of the
+// propeller; it rises from 0 to its strength over the first revolution. It shakes the forces on the body, the blades and the sound. Resolved up to
+// turbulence_top(): 10 steps per period, two of the widest strips and three of the longest panels per wave length at 0.7 R; the shortest wave has
+// half that length.
+//
 // Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
 // free surface; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
 // speed through the disc over n D).
@@ -49,8 +54,10 @@ Author: Ahmet Soydan
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_permeable.h"
+#include"coral/prop/coral_prop_turbulence.h"
 #include<functional>
 #include<memory>
+#include<optional>
 #include<string>
 #include<vector>
 
@@ -66,6 +73,8 @@ namespace coral
         double thrust_deduction = 0.0;
         prop_settings flow;
         std::shared_ptr<const prop_inflow> wake;
+        struct turbulence_settings {double w = 0.0, length = 0.0; int waves = 600, seed = 1;};     // rms of a component [m/s], integral length [m]
+        std::optional<turbulence_settings> turbulence;
     };
 
     class prop_load : public load
@@ -91,6 +100,8 @@ namespace coral
         double blade_rate() const {return s_.n*p_->geometry().blades;}  // [Hz]
         double time() const {return t0_ + (double)k_*dt();}             // of its last step
         Vec3 water() const {return s_.speed*down_;}                     // global velocity of the water far away
+        const prop_turbulence *turbulence() const {return turb_.get();}         // after the start
+        double turbulence_top() const {return top_;}                    // highest frequency resolved [Hz]
         // the cavities as volumes, per blade and strip, global at its last step
         std::vector<prop_volume> cavities() const;
         std::vector<prop_strip> strips() const;                         // of the blades, likewise
@@ -108,6 +119,7 @@ namespace coral
         static pose between(const pose&, const pose&, double dt, double q);
         Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
         std::vector<prop_surface> global(const std::vector<prop_surface>&) const;       // of the propeller's axes into global ones, now_
+        void make_turbulence();
         double advance() const;                                         // Ua, of the water along the shaft without the wake field
 
         std::string name_;
@@ -124,6 +136,9 @@ namespace coral
         pose old_, now_;
         prop_load_sum f_;                               // mean of the last steps, in the propeller's axes
         double blade_ = 0.0;                            // thrust of the first blade at the last step
+        std::shared_ptr<const prop_turbulence> turb_;
+        double top_ = 0.0, drift_ = 0.0;                // way of the turbulence along the shaft [m]
+        double speed0_ = 0.0, speed_ = 0.0;             // mean speed through the disc at the start, at the last step
     };
 }
 

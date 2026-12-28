@@ -115,6 +115,20 @@ namespace
             if(!(c.pressure > 0.0)) it.fail("cavitation: the static pressure minus that of vapour must be positive");
             s.flow.vapour = c;
         }
+        if(const int i = it.find("turbulence"); i >= 0)
+        {
+            prop_load_settings::turbulence_settings u;
+            u.w = it.num(i + 1);
+            u.length = it.num(i + 2);
+            // propellers side by side do not meet the same eddies
+            u.seed = 1;
+            for(const auto &l : m.load_list) if(dynamic_cast<const prop_load*>(l.get())) ++u.seed;
+            u.seed = (int)it.get("turbulence_seed", u.seed);
+            u.waves = (int)it.get("turbulence_waves", u.waves);
+            if(!(u.w >= 0.0) || !(u.length > 0.0)) it.fail("turbulence: velocity >= 0, length > 0");
+            if(u.waves < 100) it.fail("turbulence_waves: 100 or more");
+            s.turbulence = u;
+        }
         const prop_geometry g = geometry(it, dir);
         it.finish();
         if(check_only) return;

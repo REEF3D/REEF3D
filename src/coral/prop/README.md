@@ -21,6 +21,7 @@ The permeable surface and the given cavity are checks of the method against itse
 * `coral_prop_cavity.h/.cpp`, `prop_cavity`: the file of a given sheet cavity (format in the header); `prop_sheet`: its sources and volumes on
   the grid of a blade.
 * `coral_prop_vapour.h/.cpp`, `prop_vapour`: a sheet cavity that follows from the pressure, solved together with the flow.
+* `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run.
 
 ## Use
@@ -37,6 +38,8 @@ The permeable surface and the given cavity are checks of the method against itse
 
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
+
+    propeller T body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt steps 360 panels 28 20 8 wake_length 1 6 turbulence 0.45 0.79     # shaken by turbulence: rms m/s, length m
 
     propeller_open_water E file e779a.txt rps 11.79 nu 1.11e-6 J 0.3 1.1 9       # KT, KQ, efficiency
 
@@ -451,6 +454,72 @@ The example above with `cavitation 159957` (sigma_n 1.95; a = 0.63), dB re 1 uPa
 | 300 m beside, 20 m deep | 94.8 | 100.0 | 139.2 | 139.2 |
 | on the hull, 6 m away | 166.6 | 157.5 | 176.2 | 176.7 |
 
+### Turbulence in the inflow
+
+`propeller ... turbulence <w> <length>`: a sum of 600 frozen waves with von Karman's spectrum goes through the propeller with the water; the panel method gives the forces, the kernel the
+sound. The inflow is a **model**, the answer of the blades is computed: several blades in one eddy, the finite, swept and thick blade, small distances, the free surface. What is between the tones of the signal is
+the column `turbulence_panels` of `sound_broadband.dat`. **It is not compared with a measurement of the sound; there is none in water that we know of.** The one measurement of the thrust is not met, see below.
+All numbers here: `fnpf-coral/acoustics/checks/12_*`, E779A at J 0.71, turbulence 5 % of the speed.
+
+**How to use it.** Resolved are 10 steps per period, two of the widest strips and three of the longest panels per wave length at 0.7 R; the head of the file says up to which frequency. The default 120 steps reach 12 times the
+shaft rate only, `steps 360 panels 28 20 8 wake_length 1 6` 9 blade rates of E779A. Ten revolutions or more: a third octave at the blade rate is known to 4.34/sqrt(0.23 f T) dB, 1.4 dB for 4 blades and 10 revolutions.
+
+| the field | |
+|---|---|
+| energy in the waves against the spectrum | 1e-4 |
+| variance in the three directions; covariances | equal to 0.6 %; below 0.5 % of w^2 |
+| correlation along and across a line, 0.2 to 3 lengths, against von Karman | within 0.04, 3 seeds |
+| divergence | 1e-6 of the gradient |
+
+| a long wing in a sinusoidal gust, against Sears' function, k = pi f chord/U | k 1 | 3 | 6 | 10 | 17 |
+|---|---|---|---|---|---|
+| 2 % thick, 28 panels along the chord, 40 steps per period | +0.7 | +0.2 | +0.5 | -0.2 | -0.2 dB |
+| the same, 10 steps per period | +1.8 | +0.8 | +1.6 | -0.1 | +0.3 dB |
+| 12 % thick, 40 steps per period | -0.6 | +0.9 | +1.2 | -0.3 | -1.8 dB |
+
+E779A at 9 blade rates is at k 17 (0.7 R). 14 panels: 1 dB more at k 3 and 6. Target from here on: 1 dB for a thin wing with 28 panels and 40 steps per period, met.
+
+| change of a third octave from the blade rate on, thrust; plane of the disc | |
+|---|---|
+| 240, 160 against 360 steps, up to 6 and 4 blade rates | 0.5, 0.4; 0.4, 0.6 dB |
+| 20, 14 against 28 panels along the chord | 0.1, 0.3; 0.3, 0.8 dB |
+| 16, 12, 8 against 24 strips | 0.1, 0.2, 0.9; 0.1, 0.3, 1.0 dB |
+| near wake of 2 against 1 revolution | below 0.1 dB |
+| w = 0; ten times w | the tones without the word, to the last digit; +20.0 dB, to 0.1 |
+
+**Against the strips of `acoustic/`** (Amiet, what `acoustic_broadband ... turbulence` uses), sound on the axis, mean from 2.5 blade rates on, length 0.08 D; 5 or 8 seeds, standard error 0.2 to 0.7 dB in a third octave:
+
+| propeller | panels minus strips | minus strips across a swept edge |
+|---|---|---|
+| **E779A**, swept by 22 degrees at 0.74 R and 50 at 0.91 R, 2.5 to 8 blade rates | **-6.9 dB** | -3.2 dB |
+| plates without sweep, chord 0.1 D | -1.2 dB | -1.2 dB |
+| chord 0.35 D | -4.7 dB | -4.5 dB |
+| chord 0.2 D, swept by 40 degrees | -6.4 dB | -2.9 dB |
+
+* **The strips are too loud for wide and swept blades**, those of ships. Two reasons, both seen on their own: the sweep of the leading edge, which Amiet's strip does not know (taking speed and chord across the edge explains 3.5 dB), and
+  the short blade: a wing that does not turn has 3.3 dB less than its strips at a span of 1.15 chords, 0.4 dB at 4 (k 1.5). The target, 3 dB, is met by narrow blades without sweep only. `acoustic/` is not changed.
+* **Several blades in one eddy** (Z length/(J D) > 1): with a length of 0.4 D the thrust of E779A has a hump just above the blade rate and a gap at half of it. Strips correlated by the exact tensor of the turbulence (`12_correlated.h`, independent of
+  the waves and the panels) have the same: blades together against blades on their own +2.5 dB at the blade rate, -13 dB at half of it. Panels minus these strips from 2.5 blade rates on: -0.5 to -1 dB for the narrow plate, -3.5 dB for E779A.
+* **The one measurement in water is not met:** the thrust of Sevik's ten-bladed propeller behind two grids (NASA SP-304, 1974). Panels minus measurement: -6 to -10 dB away from the humps, -15 to -20 dB at them (at the first, 200 Hz, the panels have a hump of 2 and 4 dB
+  instead of 10). Half or twice the length of the eddies does not help. The correlated strips give the same within 3 dB, so it is not the panels. The paper does not give the length, the sections and the hub, and its author reports a resonance of the blades in this
+  range. This is no validation, neither for nor against; the strips of `acoustic/` are nearer (-3.4, -1.5 dB between the humps).
+
+| as a load | |
+|---|---|
+| against the same built by hand (ramp, drift, shortest wave) | 2e-13 of the shaking |
+| on a ship as in a tunnel; left-handed, the mirror image | thrust 1e-8, sound 2e-8; 1e-13 |
+| restart, also of a ship that gets faster; 1 thread | the same to the last digit |
+| a shear and a flow across as a gust and as the inflow, thrust of a blade | 9 % of its change apart: the hub |
+
+* **The gust is on the blades only,** what flows into their open roots leaves evenly through the hub. With the gust on it too, a hub of 4 panels between two blades gives up to 2.4 dB more sound in the plane of the disc than one of 16 (2.5 to 4 blade rates); on the
+  blades only the two agree to 0.3 dB, but for 1.8 dB in one third octave (0.63 blade rates). What is left out with it, the hub of 16 panels in the gust: up to 1.3 dB in the plane up to the blade rate, 0.5 dB elsewhere (one field, `12_hub.sh`).
+* **The tones have a random part:** the density times 1/(time of the tones). Compare tones without the word.
+* **A body that moves in waves** changes the sound of its propeller, and what that puts between the tones is in the column too.
+* **Total with the strips:** if the same propeller has both, the total takes the panels as far as they go and the strips above, never both. With the 7 dB above, the level steps up there.
+* **w and the length are yours,** the same over the disc; the level goes with w^2. Not in it: eddies stretched by the hull and by the suction of the propeller, turbulence that changes on its way.
+
+44 deliberate errors in this part were each found by the test. **Cost:** 12.8 instead of 8.8 ms per step (`steps 360 panels 28 20 8 wake_length 1 6`, 10 threads, M4 Pro), 1 GB: 12 revolutions of a ship's propeller with 3 observers in 55 s.
+
 ## Cost
 
 Default panels, 120 steps per revolution, Apple M4 Pro, 8 threads: 2 s for the start, 8 ms per step, 0.6 GB. Four
@@ -465,7 +534,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
   of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the section above; levels above the second harmonic of the blade rate are not to be used.
   A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
-* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. `acoustic_broadband` puts models and an empirical level beside it.
+* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it.
 * Friction stays that of the wetted blade under a cavity.
 * The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above.
 * Inflow from the resolved fluid of REEF3D: the wake field is a file and stays as it is. Its effect on the propeller's own

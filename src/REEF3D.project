@@ -992,6 +992,9 @@
         <VirtualDirectory Name="Aero">
           <File Name="coral/aero/README.md"/>
           <File Name="coral/aero/coral_airfoil.h"/>
+          <File Name="coral/acoustic/coral_acoustic_broadband.h"/>
+          <File Name="coral/acoustic/coral_acoustic_kernel.h"/>
+          <File Name="coral/acoustic/coral_acoustic_spectrum.h"/>
           <File Name="coral/aero/coral_bem.h"/>
           <File Name="coral/aero/coral_rotor.h"/>
           <File Name="coral/aero/coral_rotor_aero.h"/>
@@ -1071,6 +1074,15 @@
           <File Name="coral/post/coral_extremes.h"/>
           <File Name="coral/post/coral_fatigue.h"/>
           <File Name="coral/post/coral_results.h"/>
+          <File Name="coral/prop/coral_prop_bem.h"/>
+          <File Name="coral/prop/coral_prop_cavity.h"/>
+          <File Name="coral/prop/coral_prop_flow.h"/>
+          <File Name="coral/prop/coral_prop_geometry.h"/>
+          <File Name="coral/prop/coral_prop_inflow.h"/>
+          <File Name="coral/prop/coral_prop_load.h"/>
+          <File Name="coral/prop/coral_prop_permeable.h"/>
+          <File Name="coral/prop/coral_prop_turbulence.h"/>
+          <File Name="coral/prop/coral_prop_vapour.h"/>
           <File Name="coral/panel/coral_panel_hull_quay.h"/>
           <File Name="coral/panel/coral_panel_quay.h"/>
         </VirtualDirectory>
@@ -1117,12 +1129,14 @@
           <File Name="coral/io/coral_input_farm.h"/>
           <File Name="coral/io/coral_input_heli.h"/>
           <File Name="coral/io/coral_input_plan.h"/>
+          <File Name="coral/io/coral_input_prop.h"/>
           <File Name="coral/io/coral_input_item.h"/>
           <File Name="coral/io/coral_live.h"/>
           <File Name="coral/io/coral_modes_out.h"/>
           <File Name="coral/io/coral_output.h"/>
           <File Name="coral/io/coral_runner.h"/>
           <File Name="coral/io/coral_shape.h"/>
+          <File Name="coral/io/coral_sound.h"/>
           <File Name="coral/io/coral_vtp.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Load Cases">
@@ -2903,6 +2917,9 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Aero">
           <File Name="coral/aero/coral_airfoil.cpp"/>
+          <File Name="coral/acoustic/coral_acoustic_broadband.cpp"/>
+          <File Name="coral/acoustic/coral_acoustic_kernel.cpp"/>
+          <File Name="coral/acoustic/coral_acoustic_spectrum.cpp"/>
           <File Name="coral/aero/coral_bem.cpp"/>
           <File Name="coral/aero/coral_rotor.cpp"/>
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
@@ -2984,6 +3001,15 @@
           <File Name="coral/post/coral_extremes.cpp"/>
           <File Name="coral/post/coral_fatigue.cpp"/>
           <File Name="coral/post/coral_results.cpp"/>
+          <File Name="coral/prop/coral_prop_bem.cpp"/>
+          <File Name="coral/prop/coral_prop_cavity.cpp"/>
+          <File Name="coral/prop/coral_prop_flow.cpp"/>
+          <File Name="coral/prop/coral_prop_geometry.cpp"/>
+          <File Name="coral/prop/coral_prop_inflow.cpp"/>
+          <File Name="coral/prop/coral_prop_load.cpp"/>
+          <File Name="coral/prop/coral_prop_permeable.cpp"/>
+          <File Name="coral/prop/coral_prop_turbulence.cpp"/>
+          <File Name="coral/prop/coral_prop_vapour.cpp"/>
           <File Name="coral/panel/coral_panel_hull_quay.cpp"/>
           <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>
@@ -3036,11 +3062,13 @@
           <File Name="coral/io/coral_input_farm.cpp"/>
           <File Name="coral/io/coral_input_heli.cpp"/>
           <File Name="coral/io/coral_input_plan.cpp"/>
+          <File Name="coral/io/coral_input_prop.cpp"/>
           <File Name="coral/io/coral_live.cpp"/>
           <File Name="coral/io/coral_modes_out.cpp"/>
           <File Name="coral/io/coral_output.cpp"/>
           <File Name="coral/io/coral_runner.cpp"/>
           <File Name="coral/io/coral_shape.cpp"/>
+          <File Name="coral/io/coral_sound.cpp"/>
           <File Name="coral/io/coral_vtp.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Load Cases"/>

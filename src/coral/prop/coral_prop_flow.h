@@ -109,6 +109,10 @@ namespace coral
         // circumference for the wake and the first solution. Called from several threads. It must be free of divergence, or the blades
         // are sources (coral_prop_inflow.h; prop_bem::flux)
         void start(const std::function<Vec3(const Vec3&)> &inflow, double n);
+        // more water that comes to the blades, in time (turbulence, coral_prop_turbulence.h; free of divergence): asked for in every step at its
+        // time(). It is not in the means of start(), the wake and water(). The hub does not feel it: with few panels it would
+        // add false sound in the plane of the disc (up to 2.4 dB, README). What goes through the open roots of the blades leaves evenly through the hub
+        void set_gust(const std::function<Vec3(const Vec3&)> &g) {gust_ = g;}
         void step();                                            // by 1/steps of a revolution
         double time() const {return t_;}
         void save(state_out&) const;                            // in time; load instead of start, with the same inflow
@@ -185,7 +189,7 @@ namespace coral
         MatX ux_, wt_;                                          // [m/s], ut/r [1/s]; ages x (ns + 1)
         std::vector<double> va_strip_;                          // inflow per edge
         int nalign_ = 0;
-        std::function<Vec3(const Vec3&)> inflow_;
+        std::function<Vec3(const Vec3&)> inflow_, gust_;
         std::vector<std::vector<Vec3>> vin_;
         MatX flux_;                                             // panels x sectors
         struct gauss {Vec3 x, a;};                              // 2 x 2 points and their area vectors per panel, on the bilinear surface

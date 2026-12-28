@@ -63,6 +63,7 @@ namespace coral
         double mean_square() const;
     };
     sound_density sound_power_density(const std::vector<double> &p, double dt, int nseg);
+    double sound_mean_square(const sound_density&, double f0, double f1);       // between two frequencies, each bin spread evenly over df
 
     struct sound_band {double fc = 0.0, f0 = 0.0, f1 = 0.0, mean_square = 0.0;};
     std::vector<sound_band> sound_third_octaves(const sound_density&, double fmax);
