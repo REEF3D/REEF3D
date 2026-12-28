@@ -77,6 +77,8 @@ namespace
         }
     }
 
+    struct diverged : std::runtime_error {using std::runtime_error::runtime_error;};
+
     double interpolate(const std::vector<std::pair<double, double>> &p, double x)      // x increasing, constant beyond the ends
     {
         if(p.empty()) return 0.0;
@@ -153,6 +155,26 @@ void nonlinear_waves::cut(double s, double th, const std::function<double(double
 }
 
 void nonlinear_waves::solve(double U, resistance_result &r)
+{
+    // a step that diverges is taken again from the start with half of the change of the surface
+    double relax = o_.nl_relax;
+    for(int k=0; ; ++k)
+    {
+        try
+        {
+            iterate(U, relax, r);
+            return;
+        }
+        catch(const diverged &e)
+        {
+            if(k==2) throw std::runtime_error(std::string(e.what()) + ", also with smaller steps; the stern line must be closed (no transom)");
+            relax *= 0.5;
+            if(o_.verbose) std::printf("%s: again with nl_relax %.3g\n", e.what(), relax);
+        }
+    }
+}
+
+void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
 {
     const auto t0 = std::chrono::steady_clock::now();
     const double g = o_.g, rho = o_.rho;
@@ -359,7 +381,7 @@ void nonlinear_waves::solve(double U, resistance_result &r)
             lu_n = N;
             sg = lu.solve(b);
         }
-        if(!sg.allFinite()) throw std::runtime_error("resistance (nonlinear): the linear system has no solution");
+        if(!sg.allFinite()) throw diverged("resistance (nonlinear): the linear system has no solution");
         VecX vx = GX*sg, vy = GY*sg, vz = GZ*sg;
         vx.array() -= U;
         // the residuals on the surface where this solution was made
@@ -376,8 +398,7 @@ void nonlinear_waves::solve(double U, resistance_result &r)
         }
         // no water rises higher than the stagnation height: four times of it is no wave any more
         if(!(dz < 2.0*U*U/g))
-            throw std::runtime_error("resistance (nonlinear): U " + std::to_string(U) + " m/s: the iteration diverges (step " + std::to_string(it) + "); a smaller nl_relax, a finer mesh "
-                                     "at the waterline or a closed stern line may help");
+            throw diverged("resistance (nonlinear): U " + std::to_string(U) + " m/s: the iteration diverges (step " + std::to_string(it) + ")");
         // the loads on the hull up to this surface
         double R = 0.0, Fz = 0.0, My = 0.0, Aw = 0.0, Sx = 0.0, Ixx = 0.0, S = 0.0;
         for(int i=0; i<nH; ++i)
@@ -409,15 +430,15 @@ void nonlinear_waves::solve(double U, resistance_result &r)
         r.nl_converged = ek < o_.nl_tol && ed < 2.0*o_.nl_tol && !moved;
         if(r.nl_converged || it == std::max(o_.nl_iter, 1)) break;
         // the next surface, the hull moved and cut at it
-        for(int k=0; k<nF; ++k) H[k] += o_.nl_relax*(Hn[k] - H[k]);
+        for(int k=0; k<nF; ++k) H[k] += relax*(Hn[k] - H[k]);
         if(o_.running_trim && it > 2) {s += 0.8*ds; th += 0.8*dt;}
         along();
         for(const auto &p : wave)
             if(p.first > wl.front().first && p.first < wl.back().first && p.second > top_ + s)
-                throw std::runtime_error("resistance (nonlinear): the wave along the side (" + std::to_string(p.second) + " m) is higher than the freeboard of the mesh ("
+                throw diverged("resistance (nonlinear): the wave along the side (" + std::to_string(p.second) + " m) is higher than the freeboard of the mesh ("
                                          + std::to_string(top_ + s) + " m)");
         cut(s, th, [&](double x) {return interpolate(wave, x);}, hull, we);
-        if(we.empty() || hull.empty()) throw std::runtime_error("resistance (nonlinear): the hull has left the water (step " + std::to_string(it) + ")");
+        if(we.empty() || hull.empty()) throw diverged("resistance (nonlinear): the hull has left the water (step " + std::to_string(it) + ")");
         wl = line(we);
         grid();
     }

@@ -176,8 +176,8 @@ Architect: Hans Bihs
 //        nonlinear (all: the three of them): both conditions of the water surface on the surface itself, the hull wet up to the wave along
 //        her side, by iteration (coral/panel/coral_panel_nonlinear.h); the mesh then reaches above the water (freeboard, higher than
 //        the bow wave; a mesh in two halves with a closed stern line, no dry transom); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
-//        the residual of the kinematic condition over U; nl_relax: share of each change of the surface, less than 1 if it does not
-//        converge; fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
+//        the residual of the kinematic condition over U; nl_relax: share of each change of the surface (halved by itself, twice at most, if it
+//        diverges); fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
 //        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.
 //        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
 //   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]

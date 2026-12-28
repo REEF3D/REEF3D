@@ -41,7 +41,7 @@ Architect: Hans Bihs
 // difference let waves grow from the after end of the grid, and the iteration diverges (Raven shifts them for the same reason).
 //
 // Hulls whose waterline closes at the stern: a dry transom is not in it. A steep bow wave that would break has no steady solution: the
-// iteration then stops at the limit of its steps and says so.
+// iteration then stops at the limit of its steps and says so. If it diverges it starts again with half of relax, twice at most.
 
 #ifndef CORAL_PANEL_NONLINEAR_H_
 #define CORAL_PANEL_NONLINEAR_H_
@@ -64,6 +64,8 @@ namespace coral
 
     private:
         struct edge {Vec3 a, b;};
+        // the iteration with the share relax of each change of the surface
+        void iterate(double U, double relax, resistance_result &r);
         // the wetted half hull (y > 0) raised by s and turned by th (bow down) below z = f(x); the cut edges
         void cut(double s, double th, const std::function<double(double)> &f, std::vector<panel> &h, std::vector<edge> &e) const;
 
