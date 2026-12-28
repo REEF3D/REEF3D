@@ -179,6 +179,9 @@ public:
     std::vector<int> pwlq;
     double pwlf = 1.0;
 
+    // semi-implicit step: the still water depth of that coarse cell (its bed the mean of its children), NaN elsewhere
+    std::vector<double> pdep;
+
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;

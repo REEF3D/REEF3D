@@ -129,7 +129,7 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     
     // the surface of a neighbour; below a finer patch at a shoreline that of its wet children: its mean water level
     // plus mean bed lies above the water and wetted the dry cells next to the patch, a lake at rest ran up the beach
-    const double *const off = b->shore;
+    const double *const off = eta_mean ? b->shore : nullptr;
     auto sfc = [&](int q) { return (off!=nullptr && !std::isnan(off[q])) ? eta[q] + off[q] : eta[q]; };
     
     for(int ii=0; ii<p->knox; ++ii)

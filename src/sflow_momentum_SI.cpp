@@ -1154,6 +1154,12 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
     // drops and the sheet drains several times too fast.
     double df,eu,h;
     const bool hbed = hydro_sflow::wetting(p);
+    
+    // mesh refinement: a dry cell next to a patch is a coarse cell, and its bed counts, not that of its child at the face.
+    // With the bed of the child, below the water where that of the cell lies above it, the patch filled a dry cell
+    // from a lake at rest
+    const double *const pd = b->pdep.empty() ? nullptr : b->pdep.data();
+    auto dry_bed = [&](int q) { if(pd!=nullptr && p->wet[q]==0 && !std::isnan(pd[q])) df = MIN(df,pd[q]); };
 
     // subgrid bathymetry (A 237 1): the flow area of the face from the raster (face_depth_sub)
     if(b->sg!=nullptr)
@@ -1172,7 +1178,11 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         df = 0.5*(b->depth(i,j) + b->depth(i+1,j));
 
         else
+        {
         df = MIN(b->depth(i,j),b->depth(i+1,j));
+        dry_bed(IJ);
+        dry_bed(Ip1J);
+        }
 
         int su;
         if(qini && qx(i,j)>1.0e-12)
@@ -1208,7 +1218,11 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         df = 0.5*(b->depth(i,j) + b->depth(i,j+1));
 
         else
+        {
         df = MIN(b->depth(i,j),b->depth(i,j+1));
+        dry_bed(IJ);
+        dry_bed(IJp1);
+        }
 
         int su;
         if(qini && qy(i,j)>1.0e-12)

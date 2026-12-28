@@ -633,6 +633,7 @@ private:
     double *sfc_of(int);
     void sfc_reset(int);
     void sfc_stage(int);
+    void si_pdep(sflow_amr_patch&);
     bool dryfill = false;
     bool ini_pass = false;          // the initial hierarchy (sflow_amr::ini)
     void apply_bc(ghostcell*, sflow_amr_patch&, int);

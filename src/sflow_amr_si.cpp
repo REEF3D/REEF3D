@@ -482,6 +482,36 @@ void sflow_amr::si_match(int what)
     }
 }
 
+// the still water depth of the coarse cells the cells around a patch lie in: the mean of their children (bed_at, sediment)
+void sflow_amr::si_pdep(sflow_amr_patch &c)
+{
+    lexer *pp = c.pp;
+    fdm2D *b = c.b;
+    const int nx = c.nx+2*EXT, ny = c.ny+2*EY;
+
+    if(b->pdep.empty())
+    b->pdep.assign((size_t)pp->imax*pp->jmax,NAN);
+
+    for(int i0=0; i0<nx; i0+=2)
+    for(int j0=0; j0<ny; j0+=(1<<sy))
+    {
+        if(i0>=EXT && i0<EXT+c.nx && j0>=EY && j0<EY+c.ny)
+        continue;
+
+        double s=0.0, w=0.0;
+        for(int a=0; a<2; ++a)
+        for(int d=0; d<=sy; ++d)
+        {
+            const double A = (pp->geo_curv==1) ? pp->AREA2D[lij(pp,i0+a,j0+d)] : 1.0;
+            s += A*b->depth(i0+a,j0+d);
+            w += A;
+        }
+        for(int a=0; a<2; ++a)
+        for(int d=0; d<=sy; ++d)
+        b->pdep[lij(pp,i0+a,j0+d)] = s/w;
+    }
+}
+
 // --------------------------------------------------------------------- the step
 void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -517,6 +547,12 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // the water column of the step before, then the state of t^n around the grids
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_restore(q,bb,pgc); });
+
+    // shoreline: the covered cells start the step with the surface of their wet children (depth_update at the end of the last
+    // step set it from the mean water level and the mean bed)
+    if(si_lv)
+    for(int l=0; l<maxlev; ++l)
+    sfc_stage(l);
 
     // X 10 3: the ship pressure of the step, of the time n+theta (step_single); the patches evaluate the
     // body of level 0 before and after it moves (ship_patches, sflow_amr_ship.cpp)
@@ -572,6 +608,12 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
         c->b->eta(ii,jj) = -c->b->depth(ii,jj);
         }
     }
+
+    // the bed of the coarse cells around the patches for the faces next to dry ones (sflow_momentum_SI::face_depth)
+    if(si_lv)
+    for(auto q : P)
+    if(q->lev>=1)
+    si_pdep(*SP(q));
 
     // X 402 2/3: the level of the rigid hull once more, now that the cells around the grids have the water of t^n (ship_begin was
     // before that: the two sides of a rank boundary had different levels there, and the step broke down)

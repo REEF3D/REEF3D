@@ -68,6 +68,7 @@ private:
 	slice4 K;
     sliceint4 brkn;                     // A 248 1: the breaking cells before the stage
     int *temp;
+    bool eta_mean = false;              // wetdry: eta is WL - depth in every cell (fdm2D::shore), not that of the eta system (A 210 11/12/13)
     std::vector<double> edgeFEx, edgeFEy;                // edge_limit: the fluxes of the faces next to finer patches
     std::vector<std::pair<int,double>> edgeout;          // and the outflow of the cells through them
 };

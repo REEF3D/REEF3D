@@ -189,7 +189,9 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     pgc->gcsl_start4(p,WLout,gcval_eta);
     
     // wetting & drying
+    eta_mean = true;
     wetdry(p,b,pgc,WLout);
+    eta_mean = false;
     
     p->lsmtime+=pgc->timer()-starttime;
 }
@@ -450,7 +452,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     pgc->gcsl_start4(p,WL,gcval_eta);
     
     // wetdry
+    eta_mean = true;
     wetdry(p,b,pgc,WL);
+    eta_mean = false;
 }
 
 void sflow_eta::ini(lexer *p, fdm2D *b , ghostcell *pgc, ioflow *pflow)
