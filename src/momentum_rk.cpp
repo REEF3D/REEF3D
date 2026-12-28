@@ -1239,6 +1239,16 @@ bool momentum_rk::lvc_grids(std::vector<lvc_grid> &G, const std::function<double
     for(lvc_grid &g : G)
     g.m->lvc_loss(g.p,g.a,*g.f,Vt,Vn,Vr);
 
+    // no tip, no loss there: a calm surface, waves
+    double tips = 0.0;
+    for(lvc_grid &g : G)
+    tips += g.m->lvc_tips ? 1.0 : 0.0;
+    if(!(sum(tips)>0.0))
+    {
+        rest = 0.0;
+        return false;
+    }
+
     // the volume the step lost (over the cells away from the open boundaries), the change of the
     // relaxation, the boundary values and the solids not counted
     const double dVr = sum(Vr);
@@ -1394,6 +1404,7 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
     // the weights: |kappa| h in the interface band
     std::vector<double> &wh = lvc_w;
     wh.assign(n,0.0);
+    lvc_tips = false;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
@@ -1423,6 +1434,7 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
         const double h = y ? cbrt(dx*dy*dz) : sqrt(dx*dz);
         const double kap = fabs(num)/pow(g2,1.5);
         wh[cell_index(p,i,j,k)] = MIN(kap*h,1.0)*h;
+        lvc_tips = lvc_tips || lvc_tip(kap*h);
     }
 }
 
