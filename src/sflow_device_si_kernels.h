@@ -1321,6 +1321,15 @@ SFL_INL sis_v2 sfx_gd(const sfl_par P, int q, const device sfr *dep, const devic
     return sis_g5(q,dep[q+nj] - d,dep[q-nj] - d,dep[q+1] - d,dep[q-1] - d,cg);
 }
 
+//  sflow_pjm_quad::quad_limit: the Froude limiter A 531 of the velocities for their estimates
+SFL_INL void sfx_qlim(const sfl_par P, int q, sfr h, device sfr *ue, device sfr *ve)
+{
+    const sfr lim = P.a531*sfl_sqrt(P.g*(h>0.0f ? h : 0.0f));
+
+    ue[q] = ue[q]>lim ? lim : (ue[q]<-lim ? -lim : ue[q]);
+    ve[q] = ve[q]>lim ? lim : (ve[q]<-lim ? -lim : ve[q]);
+}
+
 //  sflow_pjm_quad::quad_calc: the velocities estimated with the pressure of before (Uest, Vest); other cells and the
 //  ghost cells their velocity
 SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, const device sfr *uh, const device sfr *vh,
@@ -1357,6 +1366,7 @@ SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, c
 
             ue[q] = (uh[q] - ad*(gq.x - 1.5f*pn[q]*gd.x))/hp;
             ve[q] = (vh[q] - ad*(gq.y - 1.5f*pn[q]*gd.y))/hp;
+            sfx_qlim(P,q,h,ue,ve);
         }
         else
         {
@@ -1379,6 +1389,7 @@ SFL_INL void sfx_quad(const sfl_par P, int j, int i, const device sfl_u8 *act, c
                          - cb*pn[q]*(sfx_nd(P,q,q+nj,dep,wet,fl) - sfx_nd(P,q,q-nj,dep,wet,fl))/dx))/hp;
         ve[q] = (vh[q] - ad*((sfx_hq(P,q,q+1,eta,el,dep,pn,wet,fl) - sfx_hq(P,q,q-1,eta,el,dep,pn,wet,fl))/dy
                          - cb*pn[q]*(sfx_nd(P,q,q+1,dep,wet,fl) - sfx_nd(P,q,q-1,dep,wet,fl))/dy))/hp;
+        sfx_qlim(P,q,h,ue,ve);
     }
     else
     {

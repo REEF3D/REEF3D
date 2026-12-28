@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_heave_amr_adapt_sub",
+ "ctrl_add": [
+  "F 41 1"
+ ],
+ "description": "cfd_2d_heave_amr_adapt_sub (a heaving box, adaptive patches, G 7 1) with the single phase F 41 1.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "F 41 1 with X 10 on the patches, subcycling"
+ ]
+}

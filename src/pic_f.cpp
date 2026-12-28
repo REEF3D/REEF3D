@@ -198,6 +198,9 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     water_velocity(p,a,pgc);
     }
 
+    if(relaxzones)
+    water_balance(p,a,pgc);
+
     for(auto &q : P)
     {
     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
@@ -294,6 +297,10 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     // 0.7 % with the surface built again). With N 40 3 the stages build it
     if(p->N40==5)
     phi_build(p,a,pgc);
+
+    // the waves in a closed flume (B 98 2): its water stays the same (pic_f_relax.cpp)
+    if(relaxzones)
+    water_balance(p,a,pgc);
     }
 
     if(print_due(p))

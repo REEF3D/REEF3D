@@ -56,6 +56,18 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
 {
     if(p->mpirank==0)
     cout<<"6DOF_df_ini "<<endl;
+
+    // X 14 11: the pressures of the unit accelerations (added_mass_cfd starts each solve from the last one) are there
+    // from the start, so that a restart from a checkpoint (I 45) finds them
+    if(p->X14==11 && p->G1==0)
+    for(int qn=0; qn<6; ++qn)
+    if(!p_fixed_dof(p,qn) && !(p->j_dir==0 && (qn==1 || qn==3 || qn==5)) && am_p_[qn]==nullptr)
+    {
+        am_p_[qn] = new field4(p);
+
+        LOOP
+        (*am_p_[qn])(i,j,k) = 0.0;
+    }
     
     
     // Initialise folder structure

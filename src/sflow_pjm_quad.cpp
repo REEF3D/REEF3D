@@ -164,6 +164,8 @@ void sflow_pjm_quad::quad_calc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH, sl
     if(p->j_dir==1)
     Vest(i,j) = (VH(i,j) - alpha*p->dt*(1.0/p->W1)*((hqy(p,b,WL,1) - hqy(p,b,WL,-1))/dy
                                                - cb*b->press(i,j)*(nby(p,b->depth,1) - nby(p,b->depth,-1))/dy))/HP;
+    
+    quad_limit(p,WL);
     }
     
     // ghost cells: boundary velocities
@@ -242,6 +244,17 @@ void sflow_pjm_quad::quad_calc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH, sl
             }
         }
     }
+}
+
+void sflow_pjm_quad::quad_limit(lexer *p, slice &WL)
+{
+    // The velocities themselves are limited (A 531, sflow_momentum_func::velcalc); the estimate takes the same limit. In a film
+    // of millimetres next to deep water at a steep shore the pressure of the neighbours over the depth of the film gave
+    // an estimate of 100 m/s, its bed acceleration a larger pressure in the next stage, and the run broke down within ten stages
+    const double lim = p->A531*sqrt(fabs(p->W22)*MAX(WL(i,j),0.0));
+    
+    Uest(i,j) = MAX(-lim,MIN(lim,Uest(i,j)));
+    Vest(i,j) = MAX(-lim,MIN(lim,Vest(i,j)));
 }
 
 void sflow_pjm_quad::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alpha)
@@ -548,6 +561,8 @@ void sflow_pjm_quad::quad_calc_curv(lexer *p, fdm2D *b, ghostcell *pgc, slice &U
     
     Uest(i,j) = (UH(i,j) - alpha*p->dt*(1.0/p->W1)*(gx - cb*b->press(i,j)*dddx))/HP;
     Vest(i,j) = (VH(i,j) - alpha*p->dt*(1.0/p->W1)*(gy - cb*b->press(i,j)*dddy))/HP;
+    
+    quad_limit(p,WL);
     }
     
     // ghost cells: boundary velocities

@@ -1,0 +1,21 @@
+{
+ "base": "seastate_2d_phase17_composite_ns",
+ "ctrl_set": {
+  "A 707": "20",
+  "A 782": "0.0",
+  "A 732": "4",
+  "N 60": "2",
+  "N 62": "1"
+ },
+ "same_as": "seastate_2d_phase48_amr_ns_st4_cpu",
+ "same_as_rtol": 0.002,
+ "description": "seastate_2d_phase48_amr_ns_st4_cpu on the reference device (0127): N_old and the source terms of the cells of all levels once per iteration (the composite sweep of the CPU: in every quadrant), so compared after 20 iterations per step",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127, nonstationary with source terms"
+ ]
+}

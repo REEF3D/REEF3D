@@ -254,6 +254,12 @@ private:
     void lvc_loss(lexer*, fdm*, field&, double &Vt, double &Vn, double &Vr);
     std::vector<char> lvc_ex;    // F 69: the cells left out of the balance
     std::vector<double> lvc_w;   // F 69: the weights of the correction, |kappa| h in the interface band
+    // F 69 with floating bodies (X 10): the share of the cell outside of the hull, 1 - fbh4, at the last correction and
+    // now. The balance counts the water outside of the hull: H(phi) times this share
+    field4 *lvc_b0 = nullptr, *lvc_b1 = nullptr;
+    bool lvc_b_set = false;      // lvc_b0 filled (false after a restart: the values of the checkpoint)
+    void lvc_body(lexer*, fdm*, field4&);
+    double lvc_open(const field4 *b, int q) const { return b==nullptr ? 1.0 : b->V[q]; }
     bool lvc_r0_set = false;     // F 69: lvc_r0 taken before the relaxation of the patch (lvc_pre_relax)
     void levelset_h(lexer*, field&, std::vector<double>&);
     double levelset_volume(lexer*, ghostcell*, field&);

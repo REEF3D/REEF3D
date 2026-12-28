@@ -1,0 +1,32 @@
+{
+ "base": "seastate_2d_amr_static",
+ "ctrl_set": {
+  "A 797": "1",
+  "A 730": "1",
+  "A 731": "0.001 0.0",
+  "A 732": "1",
+  "A 733": "0",
+  "A 735": "0.0",
+  "A 740": "0",
+  "A 744": "0",
+  "A 709": "100.0",
+  "A 707": "3",
+  "A 708": "1.0e-12",
+  "B 93": "0.01 10.0",
+  "N 60": "2",
+  "N 62": "1",
+  "N 69": "0"
+ },
+ "same_as": "seastate_2d_phase48_amr_lin_cpu",
+ "same_as_rtol": 1e-05,
+ "description": "seastate_2d_phase48_amr_lin_cpu on the reference device (N 60 2, 0127): the cells of all levels as one list. After 3 iterations, far from converged, every bin within 1e-5 of the composite sweep: the neighbours across the refinement boundaries, their c_g and the order of the cells are those of the CPU",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127: seastate_amr_device.cpp, seastate_topology"
+ ]
+}

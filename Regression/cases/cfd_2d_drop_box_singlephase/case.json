@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_heave_onestep_singlephase",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "X 110": "0.9 1.1 0.0 0.02 0.55 0.7"
+ },
+ "description": "a box of half the density of the water dropped from 5 cm above the water with the single phase F 41 1: free fall, then the impact on the water without a cushion of air. With the coupling X 14 1 the box went 18 % too deep; with X 14 11 (on by itself) as with small time steps and N 40 3 (validation CFD AMR speed/43).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep"
+ ],
+ "covers": [
+  "X 14 11 at a water entry",
+  "F 41 1 with X 10: a body above the water"
+ ]
+}

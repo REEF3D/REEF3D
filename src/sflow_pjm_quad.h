@@ -80,6 +80,7 @@ private:
 	void wcorr(lexer*, fdm2D*, slice&, slice&, double);
     void grad_q(lexer*, fdm2D*, slice&, double&, double&);
     void quad_calc_curv(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&, slice&, double);
+    void quad_limit(lexer*,slice&);   // Froude limiter of Uest, Vest (cell i,j)
     
 	double starttime;
     int gcval_press,q;

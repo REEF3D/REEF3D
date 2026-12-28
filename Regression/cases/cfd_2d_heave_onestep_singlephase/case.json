@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_heave_onestep",
+ "np": 1,
+ "steps": 120,
+ "ctrl_add": [
+  "F 41 1"
+ ],
+ "description": "cfd_2d_heave_onestep (heave decay of a floating box, N 40 5) with the single phase F 41 1: p = 0 at the free surface, the loads on the hull with the water only, the coupling with the added mass of the hull on the grid X 14 11 on by itself, F 69 1 with the balance of the water outside of the hull. Over 4 s within 1 mm of two phases (validation CFD AMR speed/43).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep"
+ ],
+ "covers": [
+  "driver_logic_cfd: F 41 1 with X 10, X 14 11",
+  "momentum_rk::lvc_body (F 69 with a body)"
+ ]
+}

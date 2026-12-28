@@ -179,6 +179,8 @@ private:
     bool inzone(lexer*, double, double);
     void zone_surface(lexer*, fdm*, ghostcell*, std::vector<double>&, const std::vector<double>&);
     void zone_stretch(lexer*, fdm*);
+    void water_balance(lexer*, fdm*, ghostcell*);           // the water of the flume kept by the wave generation
+    double water_start = -1.0, area_start = 0.0;            // at the start: water, area of its surface
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)

@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "Waves (B 92 2, H 0.05 m, T 1 s) in a flume that ends at a beach of 1:10 (B 98 2, B 99 0), PIC single phase, N 40 5, dx 25 mm: the generation zone gives its velocities the return current of a closed flume and keeps the water (iowave_balance.cpp); before, the waves carried water into the flume. The still water level 0.205 m lies between the sub-cells of the seeding: the upper particles have the water up to the level (PICFSF validation 24).",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "beach",
+  "pic"
+ ],
+ "covers": [
+  "iowave::water_balance, pic_f::water_balance",
+  "pic_f::seed: the water of the upper particles"
+ ],
+ "architect": "Hans Bihs"
+}
