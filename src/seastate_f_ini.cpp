@@ -789,6 +789,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
         dev_why = "with mesh refinement (G 1) the device needs wind input (A 730) and no vegetation (A 754)";
         else if(g1>0 && (p->G45>0 || p->G46>0.0))
         dev_why = "with mesh refinement (G 1) the device does not measure the work of the cells (G 45, G 46)";
+        else if((p->A720>0 || (p->A750==2 && p->A753==2)) && (p->A732>=1 || p->A740==1))
+        dev_why = "the device does not cover the breaking of the waves on an opposing current (A 720, A 753 2)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
         dev_why = "the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     }

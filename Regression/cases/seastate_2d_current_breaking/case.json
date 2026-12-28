@@ -1,0 +1,8 @@
+{
+ "description": "Random waves (Hm0 0.042 m, Tp 1.1 s) on an opposing current that grows from 0 to 0.42 m/s (A 720 1), partial blocking, as the flume of Suastika et al. (2000): breaking on an opposing current (van der Westhuysen 2012; seastate_source::current_breaking), whitecapping of van der Westhuysen, bottom friction for the losses of the perforated bottom of the flume. Without the term Hs grows to 0.07 m, measured 0.046 m. Validation in Dropbox SEASTATE/validation/100_wave_current_morphology.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "tags": ["quick", "2d", "seastate"],
+ "covers": ["seastate_source::current_breaking", "seastate_implicit::cell set_current"]
+}

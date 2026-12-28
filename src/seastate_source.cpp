@@ -583,6 +583,10 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
 
         icewater();
 
+        // breaking on an opposing current
+        if(cuon && depth>0.0 && (prm.komen || (prm.breaking && prm.breaking_model==1)))
+        current_breaking(depth,k,cg,D);
+
         // depth-induced breaking, Roelvink (1993) for the wave groups of the surfbeat mode (XBeach 'roelvink2'):
         // Qb = 1 - exp(-(H/(gamma h))^n), D/E = 2 alpha f_rep Qb H/h, H = sqrt(8 E) of the instantaneous group
         brk_rate = 0.0;
@@ -716,6 +720,34 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
 
     if(prm.st4)
     st4s.unlag();
+}
+
+// van der Westhuysen (2012), SWAN SWCAP (CURRENT): D += C max(c_sigma/sigma,0) (B_k/B_r)^(p/2), c_sigma as in the solver
+void seastate_source::current_breaking(double depth, const float *k, const float *cg, double *D) const
+{
+    const double cds3 = 0.8;
+
+    for(int l=fa; l<=fb; ++l)
+    {
+    const double sig = g.sig[l], kl = double(k[l]);
+
+        if(!(kl>0.0))
+        continue;
+
+    const double B = double(cg[l])*kl*kl*kl*row[l]*sig*g.dtheta;        // saturation spectrum
+    const double pp = 3.0 + std::tanh(25.76*(ustar*kl/sig - 0.1));
+    const double w = cds3/sig*std::pow(std::max(B,0.0)/prm.br,0.5*pp);
+    const double a = kl*seastate_refraction(sig,kl,depth)*cu[4], bk = double(cg[l])*kl;
+
+        for(int m=wa; m<=wb; ++m)
+        {
+        const double cs = g.costh[m], sn = g.sinth[m];
+        const double c = a - bk*(cs*cs*cu[0] + sn*cs*(cu[1]+cu[2]) + sn*sn*cu[3]);
+
+            if(c>0.0)
+            D[g.bin(l,m)] += w*c;
+        }
+    }
 }
 
 void seastate_source::project(float *N, const float *k, const float *cg, int ma, int mb) const

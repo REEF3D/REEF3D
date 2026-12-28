@@ -389,6 +389,11 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     const float *cc = e->cg->spec(i,j);
     const double d  = e->depth(i,j);
 
+        // the breaking on an opposing current, as in the solver
+        for(seastate_source *q : {pnet,psurf})
+        if(q!=nullptr)
+        q->set_current(e->dUdx(i,j),e->dUdy(i,j),e->dVdx(i,j),e->dVdy(i,j),e->dddt(i,j) + e->U(i,j)*e->ddx(i,j) + e->V(i,j)*e->ddy(i,j));
+
         if(terms && pnet!=nullptr)
         {
             // the wind of the cell (met forcing)
