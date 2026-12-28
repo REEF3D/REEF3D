@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_free_outfall_drain",
+ "np": 1,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "steps": 400,
+ "description": "sflow_2d_si_free_outfall_drain with the explicit step (A 210 3): the CPU run of its _n60 cases.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_HLL::boundary brink_flux, the CPU run of the device cases"
+ ],
+ "architect": "Hans Bihs"
+}

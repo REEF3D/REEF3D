@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_sed_amr_finebed",
+ "np": 4,
+ "same_as": "sflow_2d_sed_amr_finebed",
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_sed_amr_finebed on 4 ranks with the patches placed for the load (G 40 1): the result of one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "sediment",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "sflow_amr::sed_bed_regrid: the parent bed from another rank"
+ ],
+ "architect": "Hans Bihs"
+}

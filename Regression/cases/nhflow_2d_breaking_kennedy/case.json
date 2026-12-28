@@ -1,0 +1,19 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "2d",
+  "nhflow",
+  "breaking",
+  "wetdry",
+  "quick"
+ ],
+ "description": "Breaking viscosity of Kennedy et al. (2000), A 550 3, in the explicit step on one grid (SSP-RK2, one cell in y): a bore on a beach 1:20 with the filtered onset A 542, A 556 0, k-omega and the production A 543.",
+ "covers": [
+  "nhflow_breaking::breaking_kennedy, onset_filter",
+  "nhflow_idiff_2D with breaking viscosity, A 556 0",
+  "nhflow_strain A 543"
+ ],
+ "architect": "Hans Bihs"
+}

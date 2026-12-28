@@ -1,0 +1,16 @@
+# REEF3D::CORAL model for fnpf_2d_coral_line_contact: the FNPF box of fnpf_2d_coral_mooring on a chain fore and one aft, and a hose
+# that hangs across the aft chain, just above it: heavy slugs in its flow press it onto the chain; contact with friction, the wake of
+# the lines in a current.
+# Architect: Hans Bihs
+fluid_kinematics
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.5
+joint plane planar ground box point 6.0 0.025 0.5 axis 0 1 0
+line_type chain d 0.006 mass 0.12 EA 5000.0 BA 1.0 kb 1.0e5 cb 1.0e3 Cdn 1.2 Can 1.0
+line_type hose d 0.010 mass 0.08 EA 2000.0 BA 1.0 kb 1.0e5 cb 1.0e3 EI 0.001 Cdn 1.2 Can 1.0 contents 900 d_i 0.008
+mooring fore dynamic a ground 3.6 0.025 0.02 b box 5.6 0.025 0.4 type chain L 2.10 nseg 10 current 0.1 0 0
+mooring aft dynamic a ground 8.4 -0.2 0.02 b box 6.4 0.15 0.36 type chain L 2.075 nseg 10 current 0.1 0 0
+mooring hose dynamic a ground 8.4 0.25 0.032 b box 6.4 -0.1 0.372 type hose L 2.075 nseg 14 flow 0.15 slugs 4000 0.5 0.5 from 0.1 current 0.1 0 0
+line_contact cross lines aft against hose mu 0.3 wake
+fluid_body box

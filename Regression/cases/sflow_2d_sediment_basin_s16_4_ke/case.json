@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_sediment_basin_s44",
+ "np": 1,
+ "ctrl_set": {
+  "A 260": "1",
+  "A 212": "1",
+  "S 16": "4",
+  "N 43": "1.0e-14",
+  "N 44": "1.0e-14"
+ },
+ "ctrl_add": [],
+ "description": "sflow_2d_sediment_basin_s44 with k-epsilon (A 260 1), solved to 1e-14, and the explicit horizontal diffusion (A 212 1), the bed shear stress from k (S 16 4); the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "sediment"
+ ],
+ "covers": [
+  "SFLOW turbulence (A 260) and diffusion (A 212), the CPU run of the device cases"
+ ],
+ "architect": "Hans Bihs"
+}

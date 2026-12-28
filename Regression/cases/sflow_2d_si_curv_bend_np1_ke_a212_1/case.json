@@ -1,0 +1,27 @@
+{
+ "base": "sflow_2d_curv_bend_np1",
+ "np": 1,
+ "ctrl_set": {
+  "A 260": "1",
+  "A 212": "1",
+  "A 210": "13",
+  "N 43": "1.0e-14",
+  "N 44": "1.0e-14"
+ },
+ "ctrl_add": [],
+ "description": "sflow_2d_curv_bend_np1 with k-epsilon (A 260 1), solved to 1e-14, and the explicit horizontal diffusion (A 212 1), the semi-implicit step A 210 13; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "river",
+  "curvilinear",
+  "semi_implicit"
+ ],
+ "covers": [
+  "SFLOW turbulence (A 260) and diffusion (A 212), the CPU run of the device cases"
+ ],
+ "steps": 150,
+ "architect": "Hans Bihs"
+}

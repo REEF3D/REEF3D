@@ -1,0 +1,7 @@
+{
+ "description": "REEF3D::CORAL lines that touch each other on an FNPF body (Z 40 1, fluid_body, line_contact, contents, flow, slugs): the box of fnpf_2d_coral_mooring on a chain fore and one aft, and a hose that hangs across the aft chain just above it: heavy slugs in its flow press it onto the chain; contact with friction, the wake of the lines in a current; REEF3D_FNPF_6DOF and REEF3D_CORAL (line forces, gap, contact force, hits) compared.",
+ "base": "fnpf_2d_coral_mooring",
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "6dof", "floating", "mooring", "coral"],
+ "covers": ["CORAL line contact and wakes between lines", "CORAL flow and slugs inside lines"]
+}

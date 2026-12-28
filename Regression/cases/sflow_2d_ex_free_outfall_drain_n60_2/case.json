@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_ex_free_outfall_drain",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_ex_free_outfall_drain",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 0.0001,
+ "description": "sflow_2d_ex_free_outfall_drain with SFLOW on the reference device in single precision (N 60 2): the flux over the brink (sfl_face, P.bri); within 0.001 of the CPU run (needs the patch Metal GPU/SFLOW/0085).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "boundary",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): the free outfall of the explicit step"
+ ],
+ "architect": "Hans Bihs"
+}
