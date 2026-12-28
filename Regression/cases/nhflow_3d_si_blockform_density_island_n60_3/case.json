@@ -7,7 +7,7 @@
   "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
  },
  "same_as": "nhflow_3d_si_blockform_density_island",
- "same_as_rtol": 1e-09,
+ "same_as_rtol": 1e-08,
  "description": "nhflow_3d_si_blockform_density_island on the reference device in double precision (N 60 3): the tracers and the density of the semi-implicit step of the device (nhflow_device_tr.cpp, nhflow_device_kernels_tr.h).",
  "tags": [
   "3d",

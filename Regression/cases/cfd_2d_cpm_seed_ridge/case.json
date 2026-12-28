@@ -1,0 +1,35 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer",
+ "np": 1,
+ "steps": 20,
+ "control_add": [
+  "T 10 0.0250 0.0300 -0.1 0.1 -0.1 0.02150",
+  "T 10 0.0300 0.0350 -0.1 0.1 -0.1 0.02300",
+  "T 10 0.0350 0.0400 -0.1 0.1 -0.1 0.02450",
+  "T 10 0.0400 0.0450 -0.1 0.1 -0.1 0.02600",
+  "T 10 0.0450 0.0500 -0.1 0.1 -0.1 0.02750",
+  "T 10 0.0500 0.0550 -0.1 0.1 -0.1 0.02900",
+  "T 10 0.0550 0.0600 -0.1 0.1 -0.1 0.03050",
+  "T 10 0.0600 0.0650 -0.1 0.1 -0.1 0.03200",
+  "T 10 0.0650 0.0700 -0.1 0.1 -0.1 0.02900",
+  "T 10 0.0700 0.0750 -0.1 0.1 -0.1 0.02600",
+  "T 10 0.0750 0.0800 -0.1 0.1 -0.1 0.02300"
+ ],
+ "ctrl_set": {
+  "W 20": "2.0"
+ },
+ "ctrl_add": [
+  "S 51 0.00025 0.3 0.3",
+  "S 51 0.0005 0.4 0.4",
+  "S 51 0.001 0.3 0.3"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cpm"
+ ],
+ "description": "the sand ridge of cfd_2d_cpm_bedload_layer_ridge_mpi2 on 1 rank with a mixture of three grain sizes (S 51), seeded with jitter (Q 29 2), 20 steps: the run on one rank that cfd_2d_cpm_seed_ridge_mpi2 is compared with",
+ "covers": [
+  "CPM seed_particles, seed_diameter: jitter and grain sizes of a mixture on a sloping bed"
+ ]
+}

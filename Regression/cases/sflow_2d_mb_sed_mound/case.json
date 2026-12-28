@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_mb_sed_mpi2",
+ "np": 1,
+ "description": "sflow_2d_mb_sed_mpi2 on one rank with the variable time step (N 48 1), a bed update every 2 steps; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "multiblock",
+  "curvilinear"
+ ],
+ "covers": [
+  "sediment transport with SFLOW, the CPU run of the device cases"
+ ],
+ "ctrl_set": {
+  "N 48": "1",
+  "S 44": "2"
+ },
+ "steps": 100,
+ "architect": "Hans Bihs"
+}
