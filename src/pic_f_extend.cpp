@@ -71,6 +71,7 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     return;
 
     wall_ghost(p);
+    inflow_ghost(p,a);
 
     if(!solid_walls(p))
     return;
@@ -97,6 +98,7 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     wall_ghost(p);
+    inflow_ghost(p,a);
 }
 
 // the velocities along the wall at the closed faces: index and value per component

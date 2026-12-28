@@ -348,6 +348,7 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     wall_ghost(p);
+    inflow_ghost(p,a);
 }
 
 // col: NCOL values per column of faces: the momentum it is to take, its water times column_weight, whether it is left out, its

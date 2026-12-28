@@ -135,6 +135,7 @@ private:
     // the velocity of the water, extended into the air (pic_f_extend.cpp; F 81 1, 2)
     void wall_velocity(lexer*, fdm*, ghostcell*);
     void wall_ghost(lexer*);
+    void inflow_ghost(lexer*,fdm*);
     void column_momentum(lexer*, fdm*, ghostcell*);
     static double column_weight(lexer*, fdm*, int, int, int, int, int);
     static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double, bool perx=false, bool pery=false);
