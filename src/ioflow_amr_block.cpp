@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"wave_interface.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_subgrid.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"slice.h"
@@ -1025,9 +1026,21 @@ void ioflow_amr_block::edges2D(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, sli
             if(gsl[list][n][3]!=sc)
             continue;
 
-            const double h0 = b->depth(i,j);
-            const double hi = b->eta(i,j) + b->depth(i,j);
+            double h0 = b->depth(i,j);
+            double hi = b->eta(i,j) + b->depth(i,j);
+            bool dry = false;
 
+            // subgrid bathymetry (A 237 1): the depth of the wet part of the boundary face, the mean bed of the cell can lie
+            // above the water. Dry face: the level of the background alone, it floods the face once it reaches its ground
+            if(b->sg!=nullptr)
+            {
+            hi = p->wet[IJ]==1 ? b->sg->edge_depth(di,dj,b->eta(i,j)) : 0.0;
+            dry = hi<=p->A244;
+            hi = fmax(hi,p->A244);
+            h0 = hi - b->eta(i,j);
+            }
+
+            else
             if(p->wet[IJ]==0 || hi<=1.0e-6 || h0<=1.0e-6)
             continue;
 
@@ -1103,6 +1116,12 @@ void ioflow_amr_block::edges2D(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, sli
                 ung = z.has_Q ? uq : (ub*cx + vb*cy);
             }
 
+            if(dry)
+            {
+            hg = hi;
+            ung = 0.0;
+            }
+
             edge_h[size_t(f)*size_t(p->imax*p->jmax) + IJ] = hg;
 
             // inflow: tangential velocity of the background (+ waves), outflow: of the interior
@@ -1112,7 +1131,16 @@ void ioflow_amr_block::edges2D(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, sli
             const double ug = ung*cx + ut*tx;
             const double vg = ung*cy + ut*ty;
             const double wg = inflow ? wwc : b->W(i,j);
-            const double eg = (z.method==bc_method::riemann || z.method==bc_method::clamp_level) ? hg - h0 : b->eta(i,j);
+            double eg = (z.method==bc_method::riemann || z.method==bc_method::clamp_level) ? hg - h0 : b->eta(i,j);
+
+            if(b->sg!=nullptr)
+            {
+            if(dry)
+            eg = eb;
+
+            // a level of its own: Riemann and clamped level edges, a dry face (sflow_momentum_SI::bc_setup)
+            b->sg->set_edge(p,di,dj,(dry || z.method==bc_method::riemann || z.method==bc_method::clamp_level) ? eg : -1.0e20);
+            }
 
             for(int q=1; q<=3; ++q)
             {
@@ -1162,7 +1190,10 @@ void ioflow_amr_block::edges2D_eta(lexer *p, fdm2D *b, slice &eta)
                 continue;
 
                 const size_t q = size_t(f)*size_t(p->imax*p->jmax) + IJ;
-                const double eg = (own_h && !edge_h.empty() && edge_h[q]>0.0) ? edge_h[q] - b->depth(i,j) : eta(i,j);
+                double eg = (own_h && !edge_h.empty() && edge_h[q]>0.0) ? edge_h[q] - b->depth(i,j) : eta(i,j);
+
+                if(b->sg!=nullptr)
+                eg = b->sg->edge(p,di,dj)>-1.0e19 ? b->sg->edge(p,di,dj) : eta(i,j);
 
                 for(int q=1; q<=3; ++q)
                 eta(i+q*di,j+q*dj) = eg;

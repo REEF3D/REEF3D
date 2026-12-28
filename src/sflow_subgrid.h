@@ -27,7 +27,10 @@ Architect: Hans Bihs
 #include"increment.h"
 #include"slice4.h"
 #include"sflow_subgrid_table.h"
+#include<functional>
 #include<string>
+#include<utility>
+#include<vector>
 
 class lexer;
 class fdm2D;
@@ -35,6 +38,7 @@ class ghostcell;
 class si_eta2D;
 class solver2D;
 class slice;
+class hydro_raster;
 
 /*--------------------------------------------------------------------
 SFLOW: subgrid bathymetry in the semi-implicit step (A 237 1, A 210 11/12/13, hydrostatic)
@@ -64,14 +68,23 @@ Output at the end of the run: REEF3D_SFLOW_Subgrid/max-depth.asc and depth.asc, 
 raster of the input
 Limits: near structures and gaps the losses are those of the coarse cells; the bed shear and the turbulence models see cell
 means
-Not with multi-block grids, mesh refinement, curvilinear grids, the non-hydrostatic pressure, waves and their
-relaxation zones, sediment, the device (N 60)
+Curvilinear grid (G 50): the raster values at points between the four nodes of a cell and along its faces. The momentum of
+         a face is that of its normal velocity, the velocities of the faces around it are vectors (the normal velocity of the
+         face, the tangential one of its cells) turned into this normal
+Multi-block grid (G 50 1 with blocks): one Newton iteration over the cells of all blocks; the velocities and discharges of
+         the faces around a block come from the block that holds them (sflow_amr::si_subfaces)
+Open edges of the tide (B 520 methods 3-6): the area and the depth of the wet part of the boundary face from the raster, on
+         the edges of the grid (B 90 1 without waves, B 92 0) and of the blocks (B 522). A dry face takes the level of the
+         background and is flooded by it once it is above its ground
+Not with mesh refinement, the non-hydrostatic pressure, waves (B 92, B 98, A 750) and their relaxation zones, sediment, the
+device (N 60); groundwater (R 130 1) not on multi-block grids
 --------------------------------------------------------------------*/
 
 class sflow_subgrid : public increment
 {
 public:
     sflow_subgrid(lexer*, fdm2D*, ghostcell*);
+    sflow_subgrid(lexer*, fdm2D*, const hydro_raster&, double wd);     // a block of a multi-block grid
     static bool on(const lexer*);
 
     // cells with the first ghost cells. Levels eta relative to the still water level p->wd, as everywhere in SFLOW
@@ -100,18 +113,40 @@ public:
     // V(eta) + bdiag eta - div(a grad eta) = rhs; returns the number of solves
     int solve(lexer*, ghostcell*, si_eta2D*, solver2D*, slice &ax, slice &ay, slice &rhs, slice &bdiag, slice &eta, int &dry);
 
+    // the parts of it for one system over all blocks (reefamr::rsi_solve): the rows linearised at eta, and what the
+    // linearisation left of the volume of a cell at the new level [m]
+    static const int ITMAX = 30;
+    static constexpr double TOL = 1.0e-6;
+    void rows(lexer*, slice &rhs, slice &bdiag, slice &eta, slice &r, slice &react);
+    double change(int ii, int jj, double eta);
+
     void maximum(lexer*, fdm2D*);
-    void finish(lexer*, fdm2D*, ghostcell*);
+    // the raster of the depth at the end of the run from all grids of this rank, own(k,i,j): the cell belongs to grid k
+    void finish(lexer*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&, const std::function<bool(int,int,int)> &own);
 
     void set_datum(double w) {wd = w;}
+
+    // open edges (B 520 methods 3-6, ioflow_amr_block::edges2D, iowave::sflow_open_edges), the edge towards (di,dj) of the
+    // cell (i,j): the mean depth of the wet part of the boundary face at eta (0: dry), and the level behind the edge of the
+    // step (edge_eta; -1e20: none of its own)
+    double edge_depth(int di, int dj, double eta) const;
+    void set_edge(lexer*, int di, int dj, double eta);
+    double edge(lexer*, int di, int dj) const;
 
     slice4 emax;                    // largest level of the run (-1e20: never wet)
 
 private:
+    std::vector<double> edge_eta;
+    std::size_t edge_id(lexer*, int di, int dj) const;
     int id(int ii, int jj) const {return (ii+1)*(ny+2)+jj+1;}      // with one cell around the grid (neighbouring ranks)
     int fid(int dir, int ii, int jj) const {return dir==1 ? (ii+1)*ny+jj : ii*(ny+1)+jj+1;}
     const sflow_subgrid_table& tab(int dir) const {return dir==1 ? fx : fy;}
     void stop(lexer*, ghostcell*, const std::string&) const;
+    void build(lexer*, fdm2D*, const hydro_raster&);
+    void raster(lexer*, fdm2D*, const hydro_raster&, std::vector<float>&, std::vector<float>&, const std::function<bool(int,int)>&);
+    double Ve(int ii, int jj, double e) const;
+    double Pe(int ii, int jj, double e) const;
+    long long miss = 0, all = 0;    // points without data, all points
 
     int nx, ny;
     double wd;

@@ -289,7 +289,13 @@ void sflow_f::start(lexer *p, fdm2D* b, ghostcell* pgc)
 
 	// subgrid bathymetry (A 237 1): the water depth on its raster
 	if(b->sg!=nullptr)
-	b->sg->finish(p,b,pgc);
+	{
+	if(pamr!=nullptr)
+	pamr->sub_finish(p,pgc);
+
+	else
+	b->sg->finish(p,pgc,{{p,b}},[](int,int,int) {return true;});
+	}
 
 	if(b->struc!=nullptr)
 	b->struc->flush();

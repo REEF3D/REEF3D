@@ -309,6 +309,7 @@ public:
     // system over their leaf cells (reefamr_si.cpp)
     void si_attach(sflow_momentum_SI*);
     void si_step(lexer*, fdm2D*, ghostcell*);
+    void sub_finish(lexer*, ghostcell*);        // A 237 1: the depth on the raster at the end of the run
 
     // turbulence k-epsilon / k-omega (A 260 1/2, sflow_amr_turb.cpp): the level-0 model, the step of the patches after
     // the step of level 0 (sflow_f::mainloop)
@@ -424,6 +425,7 @@ private:
     void si_fillS(ghostcell*, int, int, const std::function<slice&(int,int)>&);
     double si_interp(lexer*, fdm2D*, slice&, int, int, int, int);
     void si_hooks(bool);
+    void si_subfaces(ghostcell*);       // A 237 1: the discharges and velocities of the faces around the blocks
     void si_match(int);                 // 0: q^E, q^n before the right-hand sides; 1: q after the face update
     // A 220 2/3 (sflow_amr_si.cpp): the coupled eta-P system over the leaf cells of all grids (FGMRES, the
     // preconditioner of every grid on its own cells, the covered cells with the mean residual of their children)

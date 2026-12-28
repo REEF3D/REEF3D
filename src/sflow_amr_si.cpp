@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"6DOF_sflow.h"
 #include"sflow_fsf.h"
 #include"si_eta2D.h"
+#include"sflow_subgrid.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -98,6 +99,7 @@ bool sflow_amr::rsi_rows_of(int g, rsi_rows &R)
     R.rhsW = &m->rhsW;
     R.depth = (g<0) ? &b0->depth : &SP(g)->b->depth;
     R.bdiag = &m->bdiag;
+    R.sg = (g<0) ? b0->sg : SP(g)->b->sg;
     return true;
 }
 
@@ -226,6 +228,147 @@ void sflow_amr::si_fillS(ghostcell *pgc, int nf, int tag, const std::function<sl
                  for(int k=0; k<nf; ++k)
                  F(id,k)(f.di,f.dj) = w[k];
              });
+}
+
+// Subgrid bathymetry (A 237 1): the momentum lives on the faces. The faces around the blocks (and of the ring of the native
+// grid) take the discharge of t^n and the velocity of the grid that holds the cell. Every cell sends those of its four faces,
+// outward positive: a block can be turned against its neighbour. Which face is which: from the midpoints of the faces, once
+void sflow_amr::si_subfaces(ghostcell *pgc)
+{
+    // side 0 +i, 1 -i, 2 +j, 3 -j
+    static const int ca[4] = {0,-1,0,0}, cc[4] = {0,0,0,-1};
+    auto F = [&](int g, int k) -> slice& { return *gsi(g)->sfl[k]; };
+
+    auto mid = [](lexer *q, int s, int a, int c, double &x, double &y)
+    {
+        const int o[4][4] = {{1,0,1,1},{0,0,0,1},{0,1,1,1},{0,0,1,0}};
+        const int n1 = q->nij(a+o[s][0],c+o[s][1]), n2 = q->nij(a+o[s][2],c+o[s][3]);
+        x = 0.5*(q->XN2D[n1]+q->XN2D[n2]);
+        y = 0.5*(q->YN2D[n1]+q->YN2D[n2]);
+    };
+
+    if(psim0->sfl.empty())
+    {
+        for(int g : rsi_grids())
+        {
+            sflow_momentum_SI *m = gsi(g);
+            lexer *q = glex(g);
+
+            for(int k=0; k<8; ++k)
+            m->sfl.push_back(new slice4(q));
+
+            for(int k=0; k<8; ++k)
+            for(int a=q->imin; a<q->imin+q->imax; ++a)
+            for(int c=q->jmin; c<q->jmin+q->jmax; ++c)
+            (*m->sfl[k])(a,c) = 1.0e30;
+
+            for(int a=0; a<q->knox; ++a)
+            for(int c=0; c<q->knoy; ++c)
+            if(rsi_own(g,a,c))
+            for(int s=0; s<4; ++s)
+            mid(q,s,a,c,(*m->sfl[2*s])(a,c),(*m->sfl[2*s+1])(a,c));
+        }
+
+        si_fillS(pgc,8,8900,F);
+
+        for(int g : rsi_grids())
+        {
+            sflow_momentum_SI *m = gsi(g);
+            lexer *q = glex(g);
+            m->sring.clear();
+
+            for(int a=0; a<q->knox; ++a)
+            for(int c=0; c<q->knoy; ++c)
+            if(q->flagslice4[lij(q,a,c)]>0 && !rsi_own(g,a,c))
+            {
+                std::array<int,6> e = {a,c,-1,-1,-1,-1};
+                const double tol = 1.0e-3*sqrt(m->carea(q,a,c));
+
+                for(int s=0; s<4; ++s)
+                {
+                double x,y;
+                mid(q,s,a,c,x,y);
+
+                    for(int k=0; k<4; ++k)
+                    if(fabs((*m->sfl[2*k])(a,c)-x)<tol && fabs((*m->sfl[2*k+1])(a,c)-y)<tol)
+                    e[2+s] = k;
+                }
+
+            m->sring.push_back(e);
+            }
+        }
+    }
+
+    if(!psim0->qini)
+    return;
+
+    for(int g : rsi_grids())
+    {
+        sflow_momentum_SI *m = gsi(g);
+        lexer *q = glex(g);
+
+        for(int a=0; a<q->knox; ++a)
+        for(int c=0; c<q->knoy; ++c)
+        for(int s=0; s<4; ++s)
+        {
+        const double sg = (s==0 || s==2) ? 1.0 : -1.0;
+        (*m->sfl[s])(a,c) = sg*(s<2 ? m->qx(a+ca[s],c) : m->qy(a,c+cc[s]));
+        (*m->sfl[4+s])(a,c) = sg*(s<2 ? m->fxU(a+ca[s],c) : m->fyU(a,c+cc[s]));
+        }
+    }
+
+    si_fillS(pgc,8,8900,F);
+
+    for(int g : rsi_grids())
+    {
+        sflow_momentum_SI *m = gsi(g);
+        lexer *q = glex(g);
+
+        for(const auto &e : m->sring)
+        for(int s=0; s<4; ++s)
+        {
+            const int a = e[0], c = e[1], k = e[2+s];
+            const int an = a + (s==0 ? 1 : (s==1 ? -1 : 0)), cn = c + (s==2 ? 1 : (s==3 ? -1 : 0));
+
+            // the faces of the own cells are those of this grid
+            if(k<0 || (an>=0 && an<q->knox && cn>=0 && cn<q->knoy && rsi_own(g,an,cn)))
+            continue;
+
+            const double sg = (s==0 || s==2) ? 1.0 : -1.0, Q = sg*(*m->sfl[k])(a,c), U = sg*(*m->sfl[4+k])(a,c);
+
+            if(s<2)
+            {
+            m->qx(a+ca[s],c) = Q;
+            m->fxU(a+ca[s],c) = U;
+            }
+
+            else
+            {
+            m->qy(a,c+cc[s]) = Q;
+            m->fyU(a,c+cc[s]) = U;
+            }
+        }
+    }
+
+    psim0->exchange1(p0,pgc,psim0->qx);
+    psim0->exchange1(p0,pgc,psim0->fxU);
+    psim0->exchange2(p0,pgc,psim0->qy);
+    psim0->exchange2(p0,pgc,psim0->fyU);
+}
+
+// the depth on the raster of the subgrid at the end of the run from all grids of this rank
+void sflow_amr::sub_finish(lexer *p, ghostcell *pgc)
+{
+    std::vector<std::pair<lexer*,fdm2D*>> grids;
+    std::vector<int> id;
+
+    for(int g : rsi_grids())
+    {
+    grids.push_back({glex(g),g<0 ? b0 : SP(g)->b});
+    id.push_back(g);
+    }
+
+    b0->sg->finish(p,pgc,grids,[&](int k, int a, int c) {return rsi_own(id[k],a,c);});
 }
 
 // the advection hooks: a coarse face next to a finer patch takes the mean of the two fine fluxes of UH and VH
@@ -435,6 +578,9 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     if(psim0->hull)
     for(int g : rsi_grids())
     gsi(g)->hull_level(glex(g),g<0 ? b0 : SP(g)->b);
+
+    if(b0->sg!=nullptr)
+    si_subfaces(pgc);
 
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_begin(q,bb,pgc); });
 

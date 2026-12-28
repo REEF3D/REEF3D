@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"slice1.h"
 #include"slice2.h"
 #include"slice4.h"
+#include<array>
 #include<vector>
 #include<fstream>
 #include<functional>
@@ -214,6 +215,7 @@ private:
     void friction_sub(lexer*, fdm2D*);
     double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl, double cv=0.0);
     void sub_velocity(lexer*, fdm2D*, ghostcell*);
+    void sub_velocity_curv(lexer*, fdm2D*, ghostcell*);
     double sub_edge(lexer*, const bc_face&);
     void sub_inflow(lexer*, fdm2D*, ghostcell*);
     void sub_faces(lexer*, fdm2D*, ghostcell*);
@@ -288,6 +290,8 @@ private:
     // A 233 1: eta^n of the step before and its time, for the start value of the eta solve (eta_guess)
     slice4 etaP;
     slice4 owe;     // A 237 1: the negative rest of the volume of drained cells (eta_update)
+    std::vector<slice4*> sfl;               // A 237 1 on several blocks (sflow_amr::si_subfaces): what the cells send,
+    std::vector<std::array<int,6>> sring;   // the cells around the grid and the side of their holder behind each of their sides
     double etaP_time, etaP_dt;
     bool etaP_ok;
     void eta_guess(lexer*);

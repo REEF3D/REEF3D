@@ -32,6 +32,8 @@ Author: Hans Bihs
 #include"sflow_boussinesq.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"hydro_raster.h"
+#include"sflow_subgrid.h"
 #include"ghostcell.h"
 #include"lagoon_output.h"
 #include"slice.h"
@@ -1736,6 +1738,13 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             <<" the fine bed next to the rank boundaries may differ"<<endl;
     }
 
+    // subgrid bathymetry (A 237 1): the raster for the tables of the blocks (that of level 0: sflow_f_ini)
+    hydro_raster subras;
+    string suberr;
+
+    if(b0->sg!=nullptr && !lev[0].empty())
+    subras.read("subgrid-topo.asc",suberr);
+
     comms_off guard(pgc);
 
     for(int id : lev[0])
@@ -1762,6 +1771,9 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             pb->cl(ii,jj) = 0.0;
         }
 
+        if(b0->sg!=nullptr)
+        pb->sg = new sflow_subgrid(pp,pb,subras,p->wd);
+
         for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
         for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
         pb->dfx(ii,jj) = 0.5*(pb->depth(ii+1,jj)+pb->depth(ii,jj));
@@ -1782,6 +1794,9 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             eta = p->F72_h[qn]-p->wd;
             pb->eta(ii,jj) = eta;
             pb->WL(ii,jj) = MAX(eta + pb->depth(ii,jj),0.0);
+
+            if(pb->sg!=nullptr && ii>=-1 && ii<=pp->knox && jj>=-1 && jj<=pp->knoy)
+            pb->WL(ii,jj) = pb->sg->volume(ii,jj,eta);
         }
 
         // X 10 3 (X 207 0): the draft of the ship depresses the water level at t = 0, as on level 0

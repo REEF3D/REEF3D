@@ -31,6 +31,7 @@ Author: Hans Bihs
 //  them over from level 0 during the step, some only after they are used) in the same way, and the output
 //  counters of the refinement (the interval P 182 / P 181 of the log and the grids).
 
+#include"sflow_subgrid.h"
 #include"sflow_amr.h"
 #include"sflow_momentum_SI.h"
 #include"reef3d_mpmd.h"
@@ -100,6 +101,8 @@ void patch_fields(sflow_amr_patch *c, const reefamr::ckpt_visit &v)
         for(int k=0; k<10; ++k)
         fd(mn[k],'S',c->mx[k].data());
     }
+    if(c->b->sg!=nullptr)
+    fd("subgrid_emax",'S',c->b->sg->emax.V);
     if(c->pmom!=nullptr)
     c->pmom->ckpt_fields(fd,fi);
     if(c->psim!=nullptr)
