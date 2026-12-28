@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pjm_corr_device.h"
+#include"outflow_pressure.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
 #include"idiff2_FS_device.h"
@@ -217,6 +218,8 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
     oP[d] = o; o += len[d];
     oS[d] = o; o += len[d];
     }
+    capo = long(p->knoy)*p->knoz + 64;
+    oOV = o; o += capo;
 
     // level 0 of the hierarchy: the smoother's couplings in half precision unless N 21 32, the vectors of
     // the Krylov solve
@@ -235,6 +238,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
     rU = lay.off[RMG_U]/4;
     rA = lay.off[RMG_ACT];
     bM = ((lay.bytes+page-1)/page)*page;
+    bO = ((bM + 3*nbox + 15)/16)*16;
 
     bool even = (lay.off[RMG_N]-lay.off[RMG_P])%4==0 && lay.off[RMG_P]%4==0 && lay.off[RMG_F]%4==0 && lay.off[RMG_U]%4==0;
     for(int m=1; m<7; ++m)
@@ -243,7 +247,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
 
     std::string err;
 
-    if(o>=long(INT_MAX) || bM+3*nbox>=long(INT_MAX) || lay.sk*long(p->knoz)>=long(INT_MAX))
+    if(o>=long(INT_MAX) || bO+4*capo>=long(INT_MAX) || lay.sk*long(p->knoz)>=long(INT_MAX))
     err = "the grid is too large for the offsets of the kernels";
     else if(!even)
     err = "the rows of the REEFMG level are not evenly spaced";
@@ -258,7 +262,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
 
     dev->build(o,16);
 
-    fx = dev->fixed(bM+3*nbox);
+    fx = dev->fixed(bO+4*capo);
 
     if(fx==nullptr)
     {
@@ -350,6 +354,7 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
 
     unsigned char *M = fx + bM;
     std::memset(M,0,size_t(3*nbox));
+    outc.clear();
 
     const char *why = nullptr;
     long ndirichlet = 0;
@@ -412,7 +417,22 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
             // an outflow face whose pressure is not that of the cell: the value of the correction there
             // is outflow_pressure() - p, not 0
             if(q==0 && p->IO[Ip1JK]==2 && pfix)
-            why = "an outflow with a fixed pressure (B 77)";
+            {
+                const long m = long(outc.size())/3;
+
+                if(m>=capo)
+                {
+                why = "more outflow faces with a fixed pressure (B 77) than a cross section";
+                continue;
+                }
+
+                for(int l=0; l<4; ++l)
+                fx[bO + 4*m + l] = (unsigned char)((g>>(8*l))&255);
+
+                outc.push_back(i);
+                outc.push_back(j);
+                outc.push_back(k);
+            }
             }
         }
 
@@ -552,7 +572,7 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     hd = chk ? nullptr : idiff2_FS_device::holding(u.V,v.V,w.V);
 
     if(hd!=nullptr && (dev->root()==dev || hd->held_root()!=dev->root()
-       || dev->view_base()+oS[2]+ncell>=long(INT_MAX) || MAX(hd->held_at(0),MAX(hd->held_at(1),hd->held_at(2)))+ncell>=long(INT_MAX)))
+       || dev->view_base()+oOV+capo>=long(INT_MAX) || MAX(hd->held_at(0),MAX(hd->held_at(1),hd->held_at(2)))+ncell>=long(INT_MAX)))
     hd = nullptr;
 
     if(hd==nullptr)
@@ -583,6 +603,24 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     dev->put(oPHI,a->phi.V,ncell);
     dev->put(oPR,a->press.V,ncell);
 
+    // the correction beyond the outflow faces: to the pressure of B 77 there
+    const int nout = int(outc.size()/3);
+
+    if(nout>0)
+    {
+    outv.resize(size_t(nout));
+
+        for(int m=0; m<nout; ++m)
+        {
+        i = outc[3*m];
+        j = outc[3*m+1];
+        k = outc[3*m+2];
+        outv[m] = outflow_pressure(p,a,i,j,k) - a->press(i,j,k);
+        }
+
+    dev->put(oOV,outv.data(),nout);
+    }
+
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
 
     if(abs && hd->device_ghosts())
@@ -592,6 +630,15 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     cfd_host_par H;
     par(p,H,alpha);
     (abs ? dev->root() : dev)->launch_fixed(CFK_prow,H);
+
+    if(nout>0)
+    {
+        cfd_host_par O = H;
+        O.ni = nout;
+        O.bM = int(bO);
+        O.aX0 = int((abs ? dev->view_base() : 0) + oOV);
+        (abs ? dev->root() : dev)->launch_fixed(CFK_pout,O);
+    }
 
     // the REEFMG device works on level 0 next
     if(!dev->sync(err))

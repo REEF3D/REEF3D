@@ -106,6 +106,8 @@ Architect: Hans Bihs
 //  2 y+, 3 y-, 4 z+, 5 z-), and the loops the cell is in (bit 0 LOOP, 1 ULOOP, 2 VLOOP, 3 WLOOP).
 //    cfk_prow     one cell: the row of poisson_pcorr from the density of its six faces (the level set, as
 //                 density_f::roface) and the right-hand side -div(u*)/(alpha dt), into level 0
+//    cfk_pout     one outflow face of a list (four bytes per cell at bM in the fixed block, cell number g): the value of
+//                 the correction beyond the face at aX0, coefficient x value to the right-hand side of the cell
 //    cfk_pvel     one cell: p += pcorr, and the correction of the three velocities of the cell,
 //                 u -= alpha dt (pcorr(i+1) - pcorr)/(DXP rho_face)
 //
@@ -1232,6 +1234,21 @@ CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     A[r] = 1;
 }
 
+CFK_INL void cfk_pout(CFK_TP P, int m, device sfr *F, device cfk_u8 *B)
+{
+    const int o = P.bM + 4*m;
+    const int g = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+
+    device float *G = (device float*)(B);
+    const sfr c = 1/(cfk_pfr(P,F,i,j,k,1,0,0)*F[P.aP0 + i+P.mg]*F[P.aN0 + i+P.mg]);
+    const int r = P.rF + cfk_prm(P,i,j,k);
+
+    G[r] = float(G[r] + c*F[P.aX0 + m]);
+}
+
 CFK_INL void cfk_pvel(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -1864,7 +1881,7 @@ CFK_INL void cfk_rsum(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -1942,7 +1959,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     if(kernel==CFK_gslope || kernel==CFK_grho || kernel==CFK_grslope)
     return long(H.ni)*H.nj*H.nk;
 
-    if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy)
+    if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout)
     return long(H.ni);
 
     if(kernel==CFK_rsum)
@@ -1967,6 +1984,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_djac:   for(long g=g0;g<g1;++g) cfk_djac(P,int(g),F,B); break;                  \
     case CFK_mpred:  for(long g=g0;g<g1;++g) cfk_mpred(P,int(g),F,B); break;                 \
     case CFK_prow:   for(long g=g0;g<g1;++g) cfk_prow(P,int(g),F,B); break;                  \
+    case CFK_pout:   for(long g=g0;g<g1;++g) cfk_pout(P,int(g),F,B); break;                  \
     case CFK_pvel:   for(long g=g0;g<g1;++g) cfk_pvel(P,int(g),F,B); break;                  \
     case CFK_vrelax: for(long g=g0;g<g1;++g) cfk_vrelax(P,int(g),F,B); break;                \
     case CFK_gface:  for(long g=g0;g<g1;++g) cfk_gface(P,int(g),F,B); break;                 \
