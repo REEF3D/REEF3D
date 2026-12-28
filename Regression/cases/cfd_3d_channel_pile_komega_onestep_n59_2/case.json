@@ -1,0 +1,27 @@
+{
+ "base": "cfd_3d_nwt_pile_onestep_n59_2",
+ "ctrl_set": {
+  "B 90": "0",
+  "B 98": "0",
+  "B 99": "0"
+ },
+ "ctrl_add": [
+  "B 60 1",
+  "W 10 0.16",
+  "F 62 0.5",
+  "T 10 2",
+  "T 36 2"
+ ],
+ "description": "open channel 400 x 16 x 20 with a free surface and a vertical cylinder: discharge inflow (B 60 1), outflow with the hydrostatic pressure (B 77 1, F 62), k-omega with the profiles at the inflow, N 40 5, N 59 2 and N 63 3 on one rank; the base of `cfd_3d_channel_pile_komega_onestep_n59_2_n60_2`",
+ "tags": [
+  "3d",
+  "channel",
+  "solid",
+  "turbulence",
+  "onestep"
+ ],
+ "covers": [
+  "B 60, B 77 1 with N 40 5",
+  "rans_io::inflow_turb"
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "base": "cfd_3d_nwt_pile_onestep_n59_2",
+ "ctrl_set": {
+  "B 98": "3",
+  "B 99": "3"
+ },
+ "ctrl_add": [
+  "T 10 2",
+  "T 36 2"
+ ],
+ "description": "`cfd_3d_nwt_pile_onestep_n59_2` without relaxation zones: the waves generated at the boundary (B 98 3) and absorbed at the other end (B 99 3), with the k-omega model; the base of the N 60 2 case",
+ "tags": [
+  "3d",
+  "waves",
+  "solid",
+  "turbulence",
+  "onestep"
+ ],
+ "covers": [
+  "B 98 3, B 99 3 with N 40 5"
+ ]
+}

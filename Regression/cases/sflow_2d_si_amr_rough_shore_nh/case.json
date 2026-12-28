@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore",
+ "ctrl_set": {
+  "A 220": "2"
+ },
+ "description": "sflow_2d_si_amr_rough_shore with the non-hydrostatic pressure (A 220 2): the volume stays within 1e-5.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::si_fillq with the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}

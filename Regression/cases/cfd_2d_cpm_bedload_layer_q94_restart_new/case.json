@@ -1,0 +1,30 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_mpi2_ckpt",
+ "np": 2,
+ "steps": 150,
+ "chain": [
+  {
+   "case": "cfd_2d_cpm_bedload_layer_mpi2_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_CPM_Particle"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100",
+  "Q 94": "1"
+ },
+ "description": "the restart of cfd_2d_cpm_bedload_layer_mpi2_ckpt (written with Q 94 0) from step 100 as realisation 1 (Q 94 1): the same parcels and flow at step 100, new random numbers from there on; an ensemble from one checkpoint.",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "cpm",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "CPM::ckpt_rank_restore: another Q 94 than the checkpoint, the generators start anew"
+ ]
+}

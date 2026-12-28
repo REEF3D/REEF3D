@@ -1,0 +1,30 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_q94_ckpt",
+ "np": 2,
+ "steps": 150,
+ "same_as": "cfd_2d_cpm_bedload_layer_q94_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_cpm_bedload_layer_q94_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_CPM_Particle"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of cfd_2d_cpm_bedload_layer_q94_ckpt from step 100 with the same realisation (Q 94 1): the random numbers go on where the checkpoint left them; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "cpm",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "CPM::ckpt_rank_restore: the same Q 94 as the checkpoint"
+ ]
+}

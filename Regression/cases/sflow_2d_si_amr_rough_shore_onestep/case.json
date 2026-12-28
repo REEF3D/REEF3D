@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore",
+ "ctrl_set": {
+  "A 210": "11"
+ },
+ "description": "sflow_2d_si_amr_rough_shore with the one-step advection (A 210 11): the time levels of the faces of a new patch from the patches it replaces.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI::levels, q_fresh: the time levels at a regrid"
+ ],
+ "architect": "Hans Bihs"
+}

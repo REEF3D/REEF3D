@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_amr_rough_shore (bowl with random 3 cm bumps, small patches on the moving shoreline, regrid every step) with the semi-implicit step (A 210 13): the volume in REEF3D_SFLOW_AMR_log.dat stays within 1e-8 (the tolerance of the eta system).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::ini_block: a wet parent without water",
+  "sflow_amr::si_water: the water of the step at a regrid",
+  "sflow_amr::si_fillq, si_pdep, sflow_momentum_SI::q_fresh: one depth and one discharge per face between two patches"
+ ],
+ "architect": "Hans Bihs"
+}
