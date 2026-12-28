@@ -59,6 +59,14 @@ propeller::propeller(const prop_geometry &g, const prop_settings &s, bool unstea
     }
     bem_.set_tip(tip);
     bem_.set_body(blade_, {hub_}, geo_.blades, unsteady);
+    for(const prop_panel &p : bem_.panel())
+        for(int k = 0; k < 4; ++k)
+        {
+            const double g = 0.5/std::sqrt(3.0), u = 0.5 + (k%2 ? g : -g), v = 0.5 + (k/2 ? g : -g);
+            const Vec3 &a = p.q[0], &b = p.q[1], &c = p.q[2], &d = p.q[3];
+            gp_.push_back({(1.0 - u)*(1.0 - v)*a + u*(1.0 - v)*b + u*v*c + (1.0 - u)*v*d,
+                           0.25*((1.0 - v)*(b - a) + v*(c - d)).cross((1.0 - u)*(d - a) + u*(c - b))});
+        }
     for(double a : {25.0, 35.0, 55.0, 80.0, 115.0, 160.0, 205.0, 250.0, 295.0, 340.0}) age_.push_back(a*M_PI/180.0);
     ux_.setZero((int)age_.size(), s.ns + 1);
     wt_ = ux_;
@@ -141,7 +149,7 @@ void propeller::align()
         }
 }
 
-void propeller::solve_steady(const std::vector<Vec3> &Vin)
+void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
 {
     vin_.assign(geo_.blades, Vin);
     // sections: chord, thickness, Reynolds number
@@ -157,7 +165,7 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin)
     for(nalign_ = 0; ; ++nalign_)
     {
         bem_.set_wake(wake(60), false);
-        bem_.steady(Vin, set_.kutta);
+        bem_.steady(Vin, set_.kutta, flux);
         const double k = KT();
         if(nalign_ >= set_.align || std::fabs(k - last) < set_.tol) break;
         last = k;
@@ -179,27 +187,42 @@ void propeller::steady(double Va, double n)
         for(int j = 0; j <= set_.ns; ++j) ux_.col(j).setConstant(0.5*std::max(0.0, geo_.section(std::hypot(blade_.at(0, j)(1), blade_.at(0, j)(2))).pitch*n - Va));
     }
     std::vector<Vec3> V(bem_.panels());
+    MatX Q(bem_.panels(), 1);
     for(size_t i = 0; i < V.size(); ++i)
     {
         const Vec3 &c = bem_.panel()[i].c;
         V[i] = Vec3(Va, 0.0, 0.0) - omega_*std::hypot(c(1), c(2))*tangent(c);
+        Q((index)i, 0) = flux((int)i, Mat3::Identity(), [Va](const Vec3&) {return Vec3(Va, 0.0, 0.0);});
     }
-    solve_steady(V);
+    solve_steady(V, Q);
+}
+
+double propeller::flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const
+{
+    double q = 0.0;
+    for(int k = 0; k < 4; ++k)
+    {
+        const gauss &g = gp_[(size_t)4*i + k];
+        q += (R.transpose()*inflow(R*g.x) - omega_*Vec3(0.0, g.x(2), -g.x(1))).dot(g.a);
+    }
+    return q;
 }
 
 // the inflow relative to the blades at the present angle, in the axes of sector 0
 void propeller::relative(const std::function<Vec3(const Vec3&)> &inflow)
 {
     const int N = bem_.panels();
-    for(int k = 0; k < geo_.blades; ++k)
+    flux_.resize(N, geo_.blades);
+    parallel_for(N, [&](int i)
     {
-        const Mat3 R = turn(angle(k));
-        for(int i = 0; i < N; ++i)
+        const Vec3 &c = bem_.panel()[i].c;
+        for(int k = 0; k < geo_.blades; ++k)
         {
-            const Vec3 &c = bem_.panel()[i].c;
+            const Mat3 R = turn(angle(k));
             vin_[k][i] = R.transpose()*inflow(R*c) - omega_*std::hypot(c(1), c(2))*tangent(c);
+            flux_(i, k) = flux(i, R, inflow);
         }
-    }
+    });
 }
 
 void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
@@ -213,14 +236,19 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     const int N = bem_.panels(), m = set_.steps;
     // means over the circumference
     std::vector<Vec3> V(N, Vec3::Zero());
+    MatX Q = MatX::Zero(N, 1);
     std::vector<Mat3> R(m);
     for(int k = 0; k < m; ++k) R[k] = turn(2.0*M_PI*k/m);
-    for(int i = 0; i < N; ++i)
+    parallel_for(N, [&](int i)
     {
         const Vec3 &c = bem_.panel()[i].c;
-        for(int k = 0; k < m; ++k) V[i] += R[k].transpose()*inflow(R[k]*c)/m;
+        for(int k = 0; k < m; ++k)
+        {
+            V[i] += R[k].transpose()*inflow(R[k]*c)/m;
+            Q(i, 0) += flux(i, R[k], inflow)/m;
+        }
         V[i] -= omega_*std::hypot(c(1), c(2))*tangent(c);
-    }
+    });
     double area = 0.0;
     va_ = 0.0;
     const double r0 = geo_.root_radius(), r1 = geo_.tip_radius();
@@ -239,10 +267,10 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     }
     if(ux_.cwiseAbs().maxCoeff() == 0.0 && set_.align > 0)
         for(int j = 0; j <= set_.ns; ++j) ux_.col(j).setConstant(0.5*std::max(0.0, geo_.section(std::hypot(blade_.at(0, j)(1), blade_.at(0, j)(2))).pitch*n - va_strip_[j]));
-    solve_steady(V);
+    solve_steady(V, Q);
     // the same wake with a row per time step
     bem_.set_wake(wake(set_.steps), true);
-    bem_.steady(V, true);
+    bem_.steady(V, true, Q);
     bem_.start(dt(), set_.steps);
 }
 
@@ -251,7 +279,7 @@ void propeller::step()
     if(!inflow_) throw std::runtime_error("propeller: step without start");
     t_ += dt();
     relative(inflow_);
-    bem_.step(vin_);
+    bem_.step(vin_, flux_);
 }
 
 void propeller::save(state_out &o) const

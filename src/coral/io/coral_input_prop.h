@@ -23,21 +23,28 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: keywords of propellers (coral/prop/) and of their sound (coral/acoustic/, coral_sound.h)
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
-//        [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [wake_length <revs> <far revs>]
+//        [wake_continuity <2>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [wake_length <revs> <far revs>]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow without cavitation; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
-//        wake_field: the flow behind the hull in the propeller plane as factors of that speed, coral/prop/coral_prop_inflow.h;
+//        wake_field: the flow behind the hull in the propeller plane as factors of that speed, coral/prop/coral_prop_inflow.h; ahead and
+//        behind of the plane it changes as continuity asks for, over wake_continuity radii (0: it does not change);
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
 //        with 24 rows; density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
-//        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade))
+//        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade)
+//        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
 //   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness and loading noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the
 //        files also during the run; files: coral_sound.h. The hull does not scatter the sound)
+//   acoustic_permeable <name> propeller <P> [radius <1.4>] [from <x>] [to <1>] [caps <4>] [spacing <0.1>] [core <0.1>] [points <n>]
+//        (after the lines acoustics and propeller: a closed cylinder around the propeller, for a check of the sound of the blades and for what
+//        that leaves out, the quadrupoles of the wake: coral/prop/coral_prop_permeable.h. Lengths over the radius of the propeller, from and to
+//        along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers must be outside. It is in no sum; files:
+//        coral_sound.h. About 1 GB of memory)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)
 

@@ -93,6 +93,26 @@ void prop_load::initialize(const model &m, double t0)
     p_->start([this](const Vec3 &X) {return water_at(X);}, s_.n);
     f_ = p_->blades();
     blade_ = -p_->blade(0).F(0);
+    for(surrounding &a : around_)
+    {
+        a.s = std::make_shared<prop_permeable>(*p_, a.set);
+        a.s->start(*p_);
+    }
+}
+
+std::vector<prop_surface> prop_load::global(const std::vector<prop_surface> &x) const
+{
+    std::vector<prop_surface> s = x;
+    const Mat3 A = A_*S_;
+    for(prop_surface &q : s)
+    {
+        const Vec3 y = sh_ + A*q.y, v = now_.v + now_.R*now_.w.cross(y);
+        q.v = v + now_.R*(A*q.v);
+        q.u = v + now_.R*(A*q.u);
+        q.n = now_.R*(A*q.n);
+        q.y = now_.x + now_.R*y;
+    }
+    return s;
 }
 
 void prop_load::commit(const model &m, double t, double dt)
@@ -111,19 +131,9 @@ void prop_load::commit(const model &m, double t, double dt)
         sum.F += f.F; sum.M += f.M; sum.Ff += f.Ff; sum.Mf += f.Mf;
         blade_ = -p_->blade(0).F(0);
         ++n;
-        if(listener)
-        {
-            std::vector<prop_surface> s = p_->surface();
-            const Mat3 A = A_*S_;
-            for(prop_surface &q1 : s)
-            {
-                const Vec3 y = sh_ + A*q1.y;
-                q1.v = now_.v + now_.R*(now_.w.cross(y) + A*q1.v);
-                q1.n = now_.R*(A*q1.n);
-                q1.y = now_.x + now_.R*y;
-            }
-            listener(time(), s);
-        }
+        if(listener) listener(time(), global(p_->surface()));
+        for(size_t i = 0; i < around_.size(); ++i)
+            if(around_[i].s->step(*p_) && permeable_listener) permeable_listener((int)i, time(), global(around_[i].s->surface(*p_)));
     }
     if(n) {f_.F = sum.F/n; f_.M = sum.M/n; f_.Ff = sum.Ff/n; f_.Mf = sum.Mf/n;}
     old_ = end;
@@ -142,7 +152,7 @@ void prop_load::eval(const model &m, double, VecX &f) const
 
 void prop_load::channel_names(std::vector<std::string> &n) const
 {
-    for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1"}) n.push_back(name_ + q);
+    for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1", "_flux"}) n.push_back(name_ + q);
 }
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
@@ -157,6 +167,7 @@ void prop_load::channel_values(const model&, double, std::vector<double> &v) con
     v.push_back(F(1));
     v.push_back(F(2));
     v.push_back(blade_);
+    v.push_back(p_->flow().flux());
 }
 
 void prop_load::save_state(std::vector<double> &v) const
@@ -166,6 +177,7 @@ void prop_load::save_state(std::vector<double> &v) const
     for(const Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
     o.m(old_.R); o.m(now_.R);
     p_->save(o);
+    for(const surrounding &a : around_) a.s->save(o);
 }
 
 bool prop_load::load_state(const std::vector<double> &v, size_t &k)
@@ -174,7 +186,14 @@ bool prop_load::load_state(const std::vector<double> &v, size_t &k)
     o.d(t0_); o.i(k_); o.d(blade_);
     for(Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
     o.m(old_.R); o.m(now_.R);
-    const bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
+    bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
+    for(surrounding &a : around_)
+    {
+        if(!ok) break;
+        if(!a.s) a.s = std::make_shared<prop_permeable>(*p_, a.set);
+        a.s->prepare(*p_);
+        ok = a.s->load(o);
+    }
     k = o.k;
     return ok;
 }

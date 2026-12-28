@@ -5,7 +5,7 @@ domain, and its levels and spectra. Nothing here knows where the pressures come 
 every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
-`io/coral_sound` (`acoustics`, `acoustic_observer`).
+`io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`).
 
 ## Content
 
@@ -31,6 +31,8 @@ every time step.
   frequency of a four-bladed propeller.
 * **p' is without the hydrostatic pressure**, and from the full Bernoulli equation.
 * **Do not add** the sound of a permeable surface to that of what is inside it, nor of nested surfaces.
+* **A closed permeable surface hears every net source inside.** An inflow that is not free of divergence makes a false monopole that is louder far
+  away than the rest (up to 26 dB, `prop/README.md`).
 * **Observers** need a distance of a few panel sizes: a panel is a point source at its centre.
 * **Observer in motion:** its pressure is p'(x(t),t). Casalino (2003, eq. 26) has further thickness terms for this case, from a
   derivative along the observer's path; they are not used here. The exact fields below confirm that.

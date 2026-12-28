@@ -102,10 +102,18 @@ bool prop_inflow::set(const std::vector<double> &r, const std::vector<double> &t
         const MatX x = lu.solve(b);
         for(int i = 0; i <= n; ++i) {u_.push_back(v(i)); m_.push_back(x.row(i%n).transpose());}
     }
+    axis_.setZero();
+    for(int k = 0; k < 360; ++k)
+    {
+        const double a = 2.0*M_PI*k/360.0;
+        Vec3 q, d;
+        ring(0, a, q, d);
+        axis_ += Vec3(q(0), q(1)*std::sin(a) + q(2)*std::cos(a), q(1)*std::cos(a) - q(2)*std::sin(a))/360.0;
+    }
     return true;
 }
 
-Vec3 prop_inflow::ring(int k, double t) const
+void prop_inflow::ring(int k, double t, Vec3 &u, Vec3 &ut) const
 {
     const int n = (int)t_.size();
     t = std::fmod(t - t_[0], 2.0*M_PI);
@@ -114,24 +122,78 @@ Vec3 prop_inflow::ring(int k, double t) const
     const int i = std::min(n - 2, std::max(0, (int)(std::upper_bound(t_.begin(), t_.end(), t) - t_.begin()) - 1));
     const double h = t_[i + 1] - t_[i], b = (t - t_[i])/h, a = 1.0 - b;
     const size_t q = (size_t)k*n + i;
-    return a*u_[q] + b*u_[q + 1] + h*h/6.0*((a*a*a - a)*m_[q] + (b*b*b - b)*m_[q + 1]);
+    u = a*u_[q] + b*u_[q + 1] + h*h/6.0*((a*a*a - a)*m_[q] + (b*b*b - b)*m_[q + 1]);
+    ut = (u_[q + 1] - u_[q])/h + h/6.0*((1.0 - 3.0*a*a)*m_[q] + (3.0*b*b - 1.0)*m_[q + 1]);
+}
+
+void prop_inflow::plane(double r, double t, Vec3 &u, Vec3 &ur, Vec3 &ut) const
+{
+    // the nodes: the shaft (0), then the radii
+    const int n = (int)r_.size();
+    const double s = std::sin(t), c = std::cos(t);
+    auto node = [&](int k, Vec3 &v, Vec3 &w)
+    {
+        if(k) {ring(k - 1, t, v, w); return;}
+        v = Vec3(axis_(0), axis_(1)*s + axis_(2)*c, axis_(1)*c - axis_(2)*s);
+        w = Vec3(0.0, v(2), -v(1));
+    };
+    auto rad = [&](int k) {return k ? r_[k - 1] : 0.0;};
+    if(r >= r_[n - 1]) {node(n, u, ut); ur.setZero(); return;}
+    const int i = (int)(std::upper_bound(r_.begin(), r_.end(), r) - r_.begin());        // between the nodes i and i + 1
+    // the weights of up to four nodes: the cubic with the slopes at its ends from parabolas, one-sided at the shaft and at the last radius
+    const int a = std::max(0, i - 1), m = std::min(n, i + 2) - a + 1;
+    double w[4] = {}, d[4] = {};
+    const double h = rad(i + 1) - rad(i), b = (r - rad(i))/h;
+    auto put = [&](int k, double val, double der) {w[k - a] += val; d[k - a] += der;};
+    put(i, 1.0 - b*b*(3.0 - 2.0*b), -6.0*b*(1.0 - b)/h);
+    put(i + 1, b*b*(3.0 - 2.0*b), 6.0*b*(1.0 - b)/h);
+    auto slope = [&](int k, double val, double der)
+    {
+        const int f = std::max(0, std::min(k - 1, n - 2));
+        if(n < 2) {put(0, -val/h, -der/h); put(1, val/h, der/h); return;}
+        for(int p = f; p < f + 3; ++p)
+        {
+            const int q = f + (p - f + 1)%3, g = f + (p - f + 2)%3;
+            const double x = ((rad(k) - rad(q)) + (rad(k) - rad(g)))/((rad(p) - rad(q))*(rad(p) - rad(g)));
+            put(p, val*x, der*x);
+        }
+    };
+    slope(i, h*b*(1.0 - b)*(1.0 - b), (1.0 - b)*(1.0 - 3.0*b));
+    slope(i + 1, -h*b*b*(1.0 - b), b*(3.0*b - 2.0));
+    u.setZero(); ur.setZero(); ut.setZero();
+    for(int k = 0; k < m; ++k)
+    {
+        Vec3 v, x;
+        node(a + k, v, x);
+        u += w[k]*v;
+        ur += d[k]*v;
+        ut += w[k]*x;
+    }
 }
 
 Vec3 prop_inflow::at(const Vec3 &p, double R) const
 {
-    const double s = std::hypot(p(1), p(2)), r = s/R, t = std::atan2(p(1), p(2));
-    const int n = (int)r_.size();
-    Vec3 q;
-    if(n == 1 || r <= r_[0]) q = ring(0, t);
-    else if(r >= r_[n - 1]) q = ring(n - 1, t);
-    else
+    const double s = std::hypot(p(1), p(2)), st = s > 0.0 ? p(1)/s : 0.0, ct = s > 0.0 ? p(2)/s : 1.0;
+    // on the shaft the divergence is a limit
+    const double r = free_ ? std::max(s/R, 1.0e-4*r_[0]) : s/R;
+    Vec3 u, ur, ut;
+    plane(r, std::atan2(p(1), p(2)), u, ur, ut);
+    if(free_)
     {
-        const int i = (int)(std::upper_bound(r_.begin(), r_.end(), r) - r_.begin()) - 1;
-        const double b = (r - r_[i])/(r_[i + 1] - r_[i]);
-        q = (1.0 - b)*ring(i, t) + b*ring(i + 1, t);
+        const double g = std::tanh(p(0)/(R*L_));
+        u(0) -= L_*g*(ur(1) + (u(1) + ut(2))/r);
+        u(1) *= 1.0 - g*g;
+        u(2) *= 1.0 - g*g;
     }
-    const double st = s > 0.0 ? p(1)/s : 0.0, ct = s > 0.0 ? p(2)/s : 1.0;
-    return Vec3(q(0), q(1)*st + q(2)*ct, q(1)*ct - q(2)*st);
+    return Vec3(u(0), u(1)*st + u(2)*ct, u(1)*ct - u(2)*st);
+}
+
+double prop_inflow::divergence(const Vec3 &p, double R) const
+{
+    const double r = std::max(std::hypot(p(1), p(2))/R, 1.0e-4*r_[0]);
+    Vec3 u, ur, ut;
+    plane(r, std::atan2(p(1), p(2)), u, ur, ut);
+    return ur(1) + (u(1) + ut(2))/r;
 }
 
 double prop_inflow::mean(double a, double b) const

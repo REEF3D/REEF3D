@@ -89,15 +89,7 @@ void prop_panel::potential(const Vec3 &P, double &s, double &d, bool own) const
 
 void prop_panel::gradient(const Vec3 &P, Vec3 &gs, Vec3 &gd, double core) const
 {
-    const Vec3 x = P - m;
-    const double r2 = x.squaredNorm();
-    if(r2 > 64.0*size*size)
-    {
-        const double ir2 = 1.0/r2, ir3 = ir2*std::sqrt(ir2);
-        gs = -S*ir3*x;
-        gd = ir3*(a - 3.0*a.dot(x)*ir2*x);
-        return;
-    }
+    // exact at any distance, as the potential: a formula for distant panels makes steps where a point turns past its limit
     double s, d;
     potential(P, s, d);
     gs = -d*n;
@@ -113,8 +105,9 @@ void prop_panel::gradient(const Vec3 &P, Vec3 &gs, Vec3 &gd, double core) const
         const double den = ra*rb*(ra*rb + A.dot(B));
         if(den > 1e-28*len*len*len*len)
         {
-            const double h2 = X.squaredNorm()/(len*len);
-            gd -= X*q1/den*(core > 0.0 ? h2/(h2 + core*core) : 1.0);
+            // from the edge, not from its line: distant edges in line with P count in full
+            const double at = A.dot(e), h2 = at < 0.0 ? ra*ra : at > len*len ? rb*rb : X.squaredNorm()/(len*len);
+            gd -= X*q1/den*(h2 < 40.0*core*core ? -std::expm1(-h2/(core*core)) : 1.0);
         }
     }
 }
@@ -285,6 +278,7 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
     if(w.near.nj != ns_ || (w.far.ni > 0 && w.far.nj != ns_)) throw std::runtime_error("prop_bem: the strips of the wake are not those of the blade");
     wn_.clear();
     wf_.clear();
+    near_ = w.near;
     panels_of(w.near, wn_);
     if(w.far.ni > 0) panels_of(w.far, wf_);
     nr_ = w.near.ni;
@@ -292,6 +286,7 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
     // the first row in parts, from half the length of the panels at the trailing edge on, each 1.4 times the last
     w1_.clear();
     x1_.clear();
+    s1_.clear();
     for(int s = 0; s < ns_; ++s)
     {
         const Vec3 a = w.near.at(0, s), b = w.near.at(1, s), c = w.near.at(1, s + 1), d = w.near.at(0, s + 1);
@@ -305,10 +300,9 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
             w1_.emplace_back();
             w1_.back().set(a + u*(b - a), a + v*(b - a), d + v*(c - d), d + u*(c - d));
             x1_.push_back(0.5*(u + v));
+            s1_.push_back(s);
         }
     }
-    std::vector<int> strip1(w1_.size());
-    for(size_t i = 0, s = 0; i < w1_.size(); ++i) {if(i && x1_[i] < x1_[i - 1]) ++s; strip1[i] = (int)s;}
     std::vector<MatX> W1(unsteady ? Z_ : 0);                    // of the present jump
     for(MatX &q : W1) q.setZero(panels(), ns_);
     const int N = panels();
@@ -327,10 +321,10 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
             for(size_t j = 0; j < w1_.size(); ++j)
             {
                 w1_[j].potential(P, s, d);
-                Ws_(i, strip1[j]) += d;
+                Ws_(i, s1_[j]) += d;
                 if(!unsteady) continue;
-                W1[k](i, strip1[j]) += (1.0 - x1_[j])*d;
-                W_[k](i, strip1[j]) += x1_[j]*d;
+                W1[k](i, s1_[j]) += (1.0 - x1_[j])*d;
+                W_[k](i, s1_[j]) += x1_[j]*d;
             }
             for(size_t j = (size_t)ns_; j < wn_.size(); ++j)
             {
@@ -490,13 +484,13 @@ double prop_bem::kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &ba
     return res;
 }
 
-double prop_bem::steady(const std::vector<Vec3> &Vin, bool pressure)
+double prop_bem::steady(const std::vector<Vec3> &Vin, bool pressure, const MatX &flux)
 {
     const int N = panels();
     if((int)Vin.size() != N) throw std::runtime_error("prop_bem: one inflow velocity per panel");
     if(Gs_.empty()) throw std::runtime_error("prop_bem: no wake");
     sig_.resize(N, Z_);
-    for(int i = 0; i < N; ++i) sig_.row(i).setConstant(-Vin[i].dot(pan_[i].n));
+    for(int i = 0; i < N; ++i) sig_.row(i).setConstant(-(flux.size() ? flux(i, 0)/pan_[i].S : Vin[i].dot(pan_[i].n)));
     const MatX base = lur_[0].solve(-S0_*sig_.col(0));
     const std::vector<std::vector<Vec3>> V(1, Vin);
     if(jump_.cols() != 1) jump_.resize(0, 0);
@@ -537,13 +531,13 @@ void prop_bem::wake_strength(MatX &mu) const
     mu.bottomRows(ns_) = m;
 }
 
-double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin)
+double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux)
 {
     if(!time_) throw std::runtime_error("prop_bem: step without start");
     const int N = panels();
     sig_.resize(N, Z_);
     for(int k = 0; k < Z_; ++k)
-        for(int i = 0; i < N; ++i) sig_(i, k) = -Vin[k][i].dot(pan_[i].n);
+        for(int i = 0; i < N; ++i) sig_(i, k) = -(flux.size() ? flux(i, k)/pan_[i].S : Vin[k][i].dot(pan_[i].n));
     wake_strength(mu_);
     // sector m as seen from k is the shift m - k
     MatX b(N, Z_);
@@ -575,6 +569,52 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin)
     phi1_ = phi_;
     ++nstep_;
     return res;
+}
+
+void prop_bem::strengths(MatX &q) const
+{
+    const int N = panels();
+    q.resize(strengths(), Z_);
+    q.topRows(N) = phi_;
+    q.middleRows(N, N) = sig_;
+    q.middleRows(2*N, ns_) = mu1_;
+    q.bottomRows((nr_ + 1)*ns_) = mu_;
+}
+
+void prop_bem::influence(const Vec3 &P, double core, std::vector<double> &phi, std::vector<Vec3> &grad) const
+{
+    const int N = panels(), m = 2*N + ns_;
+    phi.assign(strengths(), 0.0);
+    grad.assign(strengths(), Vec3::Zero());
+    const double f = 0.25/M_PI;
+    double s, d;
+    Vec3 gs, gd;
+    for(int j = 0; j < N; ++j)
+    {
+        pan_[j].potential(P, s, d);
+        pan_[j].gradient(P, gs, gd);
+        phi[j] = f*d;
+        phi[N + j] = -f*s;
+        grad[j] = f*gd;
+        grad[N + j] = -f*gs;
+    }
+    auto wake = [&](const prop_panel &p) {p.potential(P, s, d); p.gradient(P, gs, gd, core);};
+    auto add = [&](int k, double w) {phi[k] += f*w*d; grad[k] += f*w*gd;};
+    for(size_t j = 0; j < w1_.size(); ++j)
+    {
+        wake(w1_[j]);
+        add(2*N + s1_[j], 1.0 - x1_[j]);
+        add(m + s1_[j], x1_[j]);
+    }
+    for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wake(wn_[j]); add(m + (int)j, 1.0);}
+    for(size_t j = 0; j < wf_.size(); ++j) {wake(wf_[j]); add(m + nr_*ns_ + (int)j%ns_, 1.0);}
+}
+
+double prop_bem::flux() const
+{
+    double f = 0.0;
+    for(int k = 0; k < Z_; ++k) for(int j = 0; j < panels(); ++j) f += sig_(j, k)*pan_[j].S;
+    return f;
 }
 
 void prop_bem::save(state_out &o) const
@@ -610,12 +650,10 @@ double prop_bem::potential(const Vec3 &X) const
             pan_[j].potential(P, s, d);
             f += d*phi_(j, k) - s*sig_(j, k);
         }
-        int strip = 0;
         for(size_t j = 0; j < w1_.size(); ++j)
         {
-            if(j && x1_[j] < x1_[j - 1]) ++strip;
             w1_[j].potential(P, s, d);
-            f += d*((1.0 - x1_[j])*mu1_(strip, k) + x1_[j]*mu_(strip, k));
+            f += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu_(s1_[j], k));
         }
         for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].potential(P, s, d); f += d*mu_((int)j, k);}
         for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].potential(P, s, d); f += d*mu_(nr_*ns_ + (int)j%ns_, k);}
@@ -632,12 +670,10 @@ Vec3 prop_bem::gradient(const Vec3 &X, double core) const
         const Vec3 P = rot_[k].transpose()*X;
         Vec3 s, d, g = Vec3::Zero();
         for(int j = 0; j < N; ++j) {pan_[j].gradient(P, s, d); g += d*phi_(j, k) - s*sig_(j, k);}
-        int strip = 0;
         for(size_t j = 0; j < w1_.size(); ++j)
         {
-            if(j && x1_[j] < x1_[j - 1]) ++strip;
             w1_[j].gradient(P, s, d, core);
-            g += d*((1.0 - x1_[j])*mu1_(strip, k) + x1_[j]*mu_(strip, k));
+            g += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu_(s1_[j], k));
         }
         for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].gradient(P, s, d, core); g += d*mu_((int)j, k);}
         for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].gradient(P, s, d, core); g += d*mu_(nr_*ns_ + (int)j%ns_, k);}

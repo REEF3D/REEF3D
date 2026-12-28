@@ -3,7 +3,8 @@
 // theory); in time a sudden start (Wagner's function) and a sinusoidal gust (Sears' function); the geometry and the grids of the
 // INSEAN E779A propeller (coral_prop_e779a.txt), its thrust and torque against the open-water experiment; in time: uniform
 // inflow stays steady, in a wake only harmonics of the blade number; Bernoulli's pressure in the field against Ffowcs Williams
-// and Hawkings; wake files; as a load on a ship: the same as in a tunnel, left- and right-handed, reaction, restart; the input
+// and Hawkings; wake files, continuity; a permeable surface: its values against direct ones, its sound against Bernoulli's pressure,
+// the net source of the blades; as a load on a ship: the same as in a tunnel, left- and right-handed, reaction, restart; the input
 // and its errors, the files of the sound, threads.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -18,6 +19,7 @@
 #include"coral/prop/coral_prop_geometry.h"
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_load.h"
+#include"coral/prop/coral_prop_permeable.h"
 #include<algorithm>
 #include<cmath>
 #include<complex>
@@ -125,6 +127,14 @@ static void test_panel()
     p.potential(p.c, s0, d, true);
     p.potential(p.c + 1e-9*p.n, s1, d);
     check(std::fabs(s0/s1 - 1.0) < 1e-6, fmt("source at its own point %.8f, just above it %.8f", s0, s1));
+    // the core: nothing changes 4 of its radii from the edge, at the edge the velocity goes to 0
+    prop_panel v;
+    v.set(Vec3(0.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), Vec3(1.0, 1.0, 0.0), Vec3(0.0, 1.0, 0.0));
+    Vec3 gs, g0, g1, g2;
+    v.gradient(Vec3(0.5, -0.4, 0.0), gs, g0);
+    v.gradient(Vec3(0.5, -0.4, 0.0), gs, g1, 0.1);
+    v.gradient(Vec3(0.5, -1e-4, 0.0), gs, g2, 0.1);
+    check((g1 - g0).norm() < 1e-6*g0.norm() && g2.norm() < 0.02*2.0/0.1 + 2.0*8.0, fmt("core of the edges: %.1e of the velocity 4 radii away, at the edge %.2f (without core %.0f)", (g1 - g0).norm()/g0.norm(), g2.norm(), 2.0/1e-4));
 }
 
 // ---- two-dimensional sections as a long wing of three strips
@@ -485,18 +495,56 @@ static void test_inflow()
     prop_inflow w;
     std::string msg;
     const bool ok = w.read("coral_prop_test_wake.txt", msg);
-    auto u = [&](double r, double t) {return w.at(Vec3(3.0, r*std::sin(t), r*std::cos(t)), 1.0);};
-    const Vec3 a = u(0.6, 30.0*deg), b = u(0.8, 30.0*deg);
+    auto u = [&](double r, double t) {return w.at(Vec3(0.0, r*std::sin(t), r*std::cos(t)), 1.0);};
+    const Vec3 a = u(0.6, 30.0*deg);
     const double dd = std::remainder(30.0*deg, 2.0*M_PI);
-    const double x6 = 1.0 - 0.3*std::exp(-dd*dd/0.4)*0.6/0.7 - 0.05*0.5, x10 = 1.0 - 0.3*std::exp(-dd*dd/0.4) - 0.05*0.5;
+    const double x6 = 1.0 - 0.3*std::exp(-dd*dd/0.4)*0.6/0.7 - 0.05*0.5;
     const double ur = 0.03*std::cos(30.0*deg), ut = 0.03;
-    check(ok && std::fabs(a(0) - x6) < 1e-10 && std::fabs(a(1) - (0.5*ur + std::cos(30.0*deg)*ut)) < 1e-10 && std::fabs(a(2) - (std::cos(30.0*deg)*ur - 0.5*ut)) < 1e-10
-          && std::fabs(b(0) - 0.5*(x6 + x10)) < 1e-10, "values of the file, their directions, between the radii");
+    check(ok && std::fabs(a(0) - x6) < 1e-10 && std::fabs(a(1) - (0.5*ur + std::cos(30.0*deg)*ut)) < 1e-10 && std::fabs(a(2) - (std::cos(30.0*deg)*ur - 0.5*ut)) < 1e-10,
+          "values of the file, their directions");
     const double h = 1e-5;
     double k1 = 0.0;
     for(double t : {0.0, 15.0*deg, 180.0*deg})
         k1 = std::max(k1, ((u(1.0, t + h) - 2.0*u(1.0, t) + u(1.0, t - h))/h - (u(1.0, t + 3*h) - 2.0*u(1.0, t + 2*h) + u(1.0, t + h))/h).norm());
     check(k1 < 1e-3 && (u(1.0, 0.0) - u(1.0, 2.0*M_PI)).norm() < 1e-12 && (u(1.0, -1e-9) - u(1.0, 1e-9)).norm() < 1e-7, "smooth in the angle, also over 0 degrees");
+    // a parabola in r, met between the radii too; continuity by differences, also at the shaft and beyond the last radius
+    {
+        prop_inflow q;
+        std::vector<double> t;
+        std::vector<Vec3> x;
+        const std::vector<double> rr = {0.2, 0.5, 0.9, 1.1};
+        for(int k = 0; k < 24; ++k) t.push_back(15.0*k*deg);
+        for(double r : rr) for(double c : t) x.emplace_back(0.7 + 0.2*r*r*std::cos(2.0*c) + 0.1*r*std::cos(c), 0.02*std::cos(c) - 0.1*r, -0.02*std::sin(c));
+        q.set(rr, t, x, msg);
+        double e = 0.0;
+        for(double r : {0.05, 0.3, 0.6, 1.0}) for(double c : {0.4, 2.0})
+            e = std::max(e, (q.at(Vec3(0.0, r*std::sin(c), r*std::cos(c)), 1.0) - Vec3(0.7 + 0.2*r*r*std::cos(2.0*c) + 0.1*r*std::cos(c), -0.1*r*std::sin(c), 0.02 - 0.1*r*std::cos(c))).norm());
+        check(e < 1e-4, fmt("between the radii: %.1e", e));
+        auto div = [&](const prop_inflow &f)
+        {
+            double m = 0.0;
+            const double d = 1e-5;
+            for(double px : {-2.0, -0.4, 0.0, 0.3}) for(double r : {0.02, 0.07, 0.33, 0.8, 1.5}) for(double c : {0.3, 1.9, 4.4})
+            {
+                const Vec3 p(px, r*std::sin(c), r*std::cos(c));
+                double s = 0.0;
+                for(int i = 0; i < 3; ++i) s += (f.at(p + d*Vec3::Unit(i), 1.0)(i) - f.at(p - d*Vec3::Unit(i), 1.0)(i))/(2.0*d);
+                m = std::max(m, std::fabs(s));
+            }
+            return m;
+        };
+        prop_inflow f = w;
+        f.free_of_divergence(false);
+        const double d1 = std::max(div(w), div(q)), d0 = div(f);
+        double far = 0.0, same = 0.0;
+        for(double c : {0.3, 1.9, 4.4})
+        {
+            const Vec3 p(0.0, 0.7*std::sin(c), 0.7*std::cos(c));
+            same = std::max(same, (w.at(p, 1.0) - f.at(p, 1.0)).norm());
+            far = std::max(far, std::fabs(w.at(p + Vec3(-50.0, 0.0, 0.0), 1.0)(0) - f.at(p, 1.0)(0) - 2.0*w.divergence(p, 1.0)));
+        }
+        check(d1 < 1e-4 && d0 > 0.1 && same < 1e-14 && far < 1e-12, fmt("divergence %.1e, of the same field for all x %.2f; in the plane %.1e", d1, d0, same));
+    }
     auto bad = [&](const std::string &t)
     {
         {std::ofstream o("coral_prop_test_bad.txt"); o << t;}
@@ -508,6 +556,155 @@ static void test_inflow()
     const std::string g4 = "0.5 0 1 0 0\n0.5 90 1 0 0\n0.5 180 1 0 0\n0.5 270 1 0 0\n";
     check(!bad(g4) && bad(g4 + "0.5 360 1 0 0\n") && bad(g4 + "0.7 0 1 0 0\n") && bad("0.5 0 1 0\n") && bad("") && bad("0.5 0 1 0 0\n0.5 120 1 0 0\n0.5 200 1 0 0\n0.5 280 1 0 0\n"),
           "errors in the file are found");
+}
+
+// ---- a permeable surface
+
+static void test_permeable()
+{
+    std::cout<<"a permeable surface"<<std::endl;
+    const prop_geometry g = e779a();
+    const double n = 11.79, R = 0.5*g.D, om = 2.0*M_PI*n, V0 = 0.6*n*g.D;
+    prop_settings s;
+    s.nc = 14; s.ns = 8; s.nh = 6; s.nu = 0.0; s.steps = 60; s.revs = 2.0; s.far = 6.0;
+    prop_permeable_settings f;
+    f.spacing = 0.14; f.core = 0.1;
+    // uniform inflow: Bernoulli's pressure outside is that of the blades and of all quadrupoles
+    {
+        propeller p(g, s, true);
+        p.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+        prop_permeable S(p, f);
+        S.start(p);
+        const std::vector<Vec3> X = {Vec3(0.0, 0.0, 2.0*R), Vec3(0.0, 3.0*R, 0.0), Vec3(-1.0*R, 0.0, 2.0*R), Vec3(0.0, 0.0, 5.0*R)};
+        fwh_kernel k1(1.0e5, s.rho, p.dt()), k4(1.0e5, s.rho, p.dt());
+        k1.add_surface(fwh_surface::impermeable, (int)p.surface().size());
+        k4.add_surface(fwh_surface::permeable, S.panels());
+        for(fwh_kernel *k : {&k1, &k4}) {for(const Vec3 &x : X) k->add_observer(x); k->set_medium_velocity(Vec3(V0, 0.0, 0.0));}
+        auto put = [&](fwh_kernel &k, const std::vector<prop_surface> &x)
+        {
+            std::vector<fwh_panel> q(x.size());
+            for(size_t i = 0; i < x.size(); ++i) {q[i].y = x[i].y; q[i].v = x[i].v; q[i].n = x[i].n; q[i].dS = x[i].dS; q[i].p = x[i].p; q[i].u = x[i].u;}
+            k.step(p.time(), q);
+        };
+        std::vector<std::vector<double>> B(X.size());
+        double eu = 0.0, mu = 0.0, ep = 0.0, mp = 0.0, flux = 0.0, all = 0.0;
+        const int N = 38;
+        for(int i = 0; i < N; ++i)
+        {
+            p.step();
+            put(k1, p.surface());
+            if(S.step(p)) put(k4, S.surface(p));
+            for(size_t o = 0; o < X.size(); ++o)
+            {
+                const Vec3 u = p.velocity(X[o]);
+                B[o].push_back(-s.rho*((Vec3(V0, 0.0, 0.0) - om*Vec3(0.0, X[o](2), -X[o](1))).dot(u) + 0.5*u.squaredNorm()));
+            }
+            if(i != 6) continue;
+            const std::vector<prop_surface> &x = S.surface(p);
+            for(size_t j = 0; j < x.size(); ++j)
+            {
+                flux += x[j].u.dot(x[j].n)*x[j].dS;
+                all += std::fabs((x[j].u(0) - V0)*x[j].n(0) + x[j].u(1)*x[j].n(1) + x[j].u(2)*x[j].n(2))*x[j].dS;
+                // the side ahead of the wake: there the core does nothing
+                if(x[j].n(0) != 0.0 || x[j].y(0) > -0.3*R || j%7) continue;
+                const Vec3 u = p.velocity(x[j].y);
+                const double b = -s.rho*((Vec3(V0, 0.0, 0.0) - om*Vec3(0.0, x[j].y(2), -x[j].y(1))).dot(u) + 0.5*u.squaredNorm());
+                eu = std::max(eu, (x[j].u - Vec3(V0, 0.0, 0.0) - u).norm()); mu = std::max(mu, u.norm());
+                ep = std::max(ep, std::fabs(x[j].p - b)); mp = std::max(mp, std::fabs(b));
+            }
+        }
+        check(eu < 1e-5*mu && ep < 1e-5*mp && std::fabs(flux) < 0.02*all, fmt("velocity and pressure against the panels directly: %.1e %.1e; net flux %.1e", eu/mu, ep/mp, flux/all));
+        // Gauss' theorem with the position: three times the mean of the volumes that end at the caps
+        const double Rt = g.tip_radius();
+        double vol = 0.0, x0 = 1e9, x1 = -1e9;
+        for(const prop_surface &x : S.surface(p)) {vol += x.y.dot(x.n)*x.dS; x0 = std::min(x0, x.y(0)); x1 = std::max(x1, x.y(0));}
+        const double mean = M_PI*std::pow(f.radius*Rt, 2)*(0.5*(f.to*Rt + x1) - x0);
+        check(x1 > 1.01*f.to*Rt && std::fabs(vol/(3.0*mean) - 1.0) < 1e-12, fmt("volume inside, mean over the caps at x/R 1 to %.2f: error %.1e", x1/Rt, vol/(3.0*mean) - 1.0));
+        double e1 = 0.0, e4 = 0.0;
+        const int m = s.steps/g.blades;
+        for(size_t o = 0; o < X.size(); ++o)
+        {
+            auto tone = [&](const std::vector<double> &x, double t0)
+            {
+                cd a = 0.0;
+                for(size_t i = x.size() - m; i < x.size(); ++i) a += 2.0/m*x[i]*std::polar(1.0, -om*g.blades*(t0 + (double)i*p.dt()));
+                return a;
+            };
+            double t1, t4;
+            const std::vector<double> x1 = k1.complete_signal((int)o, t1), x4 = k4.complete_signal((int)o, t4);
+            const cd b = tone(B[o], p.dt());
+            e1 = std::max(e1, std::abs(tone(x1, t1) - b)/std::abs(b));
+            e4 = std::max(e4, std::abs(tone(x4, t4) - b)/std::abs(b));
+        }
+        check(e4 < 0.012 && e1 > 3.0*e4, fmt("its sound against Bernoulli's pressure at four points: %.4f; that of the blades alone %.4f", e4, e1));
+        auto wrong = [&](double radius, double from, double to, int points, const std::string &word)
+        {
+            prop_permeable_settings q = f;
+            q.radius = radius; q.from = from; q.to = to; q.points = points;
+            return throws([&] {prop_permeable x(p, q);}, word);
+        };
+        check(wrong(1.05, -2.5, 1.0, 0, "inside") && wrong(1.4, -1.0, 1.0, 0, "inside") && wrong(1.4, -2.5, 0.5, 0, "inside") && wrong(1.4, -2.5, 1.0, 16, "points") && wrong(1.4, -2.5, 1.0, 30, "points"),
+              "a surface through the propeller, points that do not fit the steps: errors");
+    }
+    // in a wake with flow towards the shaft in its peak: dphi/dt against differences at points that do not turn; the net source of the blades
+    std::vector<double> t, rr = {0.2, 0.4, 0.6, 0.8, 1.0, 1.2};
+    std::vector<Vec3> x;
+    for(int k = 0; k < 36; ++k) t.push_back(10.0*k*deg);
+    for(double r : rr) for(double c : t) {const double q = std::exp(-std::pow(2.0*std::sin(0.5*c)/0.6, 2))*std::min(1.0, r/0.5); x.emplace_back(0.95 - 0.3*q, -0.1*q, -0.08*std::sin(c)*q);}
+    double net[2] = {0.0, 0.0};
+    for(int free = 0; free < 2; ++free)
+    {
+        prop_inflow w;
+        std::string msg;
+        w.set(rr, t, x, msg);
+        w.free_of_divergence(free == 1);
+        propeller p(g, s, true);
+        p.start([&](const Vec3 &X) {return Vec3(V0*w.at(X, R));}, n);
+        cd a = 0.0;
+        std::vector<Vec3> Y;
+        std::vector<double> q[3];
+        prop_permeable S(p, f);
+        S.start(p);
+        for(const prop_surface &y : S.surface(p)) if(Y.size() < 40 && y.n(0) == 0.0 && y.y(0) < -0.2*R && y.y(0) > -0.5*R) Y.push_back(y.y);
+        double e = 0.0, m = 0.0, ev = 0.0, mv = 0.0;
+        for(int i = 0; i < 30; ++i)
+        {
+            p.step();
+            if(i >= 15) a += 2.0/15*p.flow().flux()*std::polar(1.0, -om*g.blades*p.time());
+            const bool on = S.step(p);
+            if(!free || i < 27) continue;
+            q[i - 27].resize(Y.size());
+            parallel_for((int)Y.size(), [&](int j) {q[i - 27][j] = p.potential(Y[j]);});
+            if(i < 29 || !on) continue;
+            size_t j = 0;
+            for(const prop_surface &y : S.surface(p))
+            {
+                if(j == Y.size() || (y.y - Y[j]).norm() > 0.0) continue;
+                const Vec3 u = p.velocity(y.y), W = V0*w.at(y.y, R);
+                const double b = -s.rho*(W.dot(u) + 0.5*u.squaredNorm() + (1.5*q[2][j] - 2.0*q[1][j] + 0.5*q[0][j])/p.dt());
+                e = std::max(e, std::fabs(y.p - b));
+                m = std::max(m, std::fabs(b));
+                ev = std::max(ev, (y.u - W - u).norm());
+                mv = std::max(mv, u.norm());
+                ++j;
+            }
+            check(j == Y.size() && e < 0.05*m && ev < 1e-5*mv, fmt("in the wake field, pressure at %.0f points against differences in time: %.3f, velocity %.1e", (double)j, e/m, ev/mv));
+        }
+        net[free] = std::abs(a)/(V0*M_PI*R*R);
+    }
+    check(net[0] > 1e-4 && net[1] < 0.02*net[0], fmt("net source of the blades at the blade rate over the flow through the disc: %.1e, with the same field for all x %.1e", net[1], net[0]));
+    // steps shorter than the panels at the trailing edge: one part in the first row of the wake, for every strip
+    double k[2];
+    for(int i = 0; i < 2; ++i)
+    {
+        prop_settings c = s;
+        c.nc = 10; c.ns = 6; c.nh = 4; c.revs = 1.0; c.far = 1.0; c.steps = i ? 480 : 60;
+        propeller p(g, c, true);
+        p.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+        p.step();
+        k[i] = p.KT();
+    }
+    check(std::fabs(k[1]/k[0] - 1.0) < 0.01, fmt("60 and 480 steps per revolution with 10 panels along the chord: KT %.4f %.4f", k[0], k[1]));
 }
 
 // ---- as a load, through the input
@@ -522,11 +719,11 @@ static std::string case_text(const std::string &body, double end, const std::str
     if(ship) o << "body ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\n";
     o << "propeller P body " << body << " file " << geo << " hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps 60 panels 12 8 5 wake_length 2 3 wake_field " << wake;
     if(!ship) o << " speed " << Va;
-    o << "\nacoustics c0 1500\nacoustic_observer H1 0 0 1" << (ship ? " moving ship" : "") << "\nacoustic_observer H2 0 " << H2y << " -3" << (ship ? " moving ship" : "") << "\n";
+    o << "\nacoustics c0 1500\nacoustic_permeable S propeller P spacing 0.3 core 0.3 caps 2 points 20\nacoustic_observer H1 0 0 1" << (ship ? " moving ship" : "") << "\nacoustic_observer H2 0 " << H2y << " -3" << (ship ? " moving ship" : "") << "\n";
     return o.str();
 }
 
-struct result {std::vector<std::vector<double>> v; std::vector<double> s1, s2; double t0 = 0.0, t1 = 0.0;};
+struct result {std::vector<std::vector<double>> v; std::vector<double> s1, s2, s3, s4; double t0 = 0.0, t1 = 0.0, t3 = 0.0;};
 static result run(const std::string &text, double end)
 {
     std::ostringstream msg;
@@ -547,6 +744,7 @@ static result run(const std::string &text, double end)
     }
     c.sound->signal(0, -1, -1, r.t1, r.s1);
     c.sound->signal(1, -1, -1, r.t0, r.s2);
+    c.sound->permeable_signal(1, 0, r.t3, r.s3, r.s4);
     return r;
 }
 static double differ(const std::vector<double> &a, const std::vector<double> &b)
@@ -576,8 +774,8 @@ static void test_load()
     for(int i = 0; i < 20; ++i) mean += a[a.size() - 20 + i]/20;
     const double other = std::max({h[1], h[2], h[3], h[5], h[6], h[7]});
     check(h[4] > 0.01*mean && other < 2e-3*h[4], fmt("thrust %.2f N, at the blade rate %.3f N, other harmonics %.1e N", mean, h[4], other));
-    check(differ(a, b) < 1e-6 && differ(g.s1, s.s1) < 1e-5 && differ(g.s2, s.s2) < 1e-5,
-          fmt("on a ship in water at rest as in a tunnel: thrust %.1e, sound %.1e %.1e", differ(a, b), differ(g.s1, s.s1), differ(g.s2, s.s2)));
+    check(differ(a, b) < 1e-6 && differ(g.s1, s.s1) < 1e-5 && differ(g.s2, s.s2) < 1e-5 && differ(g.s3, s.s3) < 1e-4,
+          fmt("on a ship in water at rest as in a tunnel: thrust %.1e, sound %.1e %.1e, of the permeable surface %.1e", differ(a, b), differ(g.s1, s.s1), differ(g.s2, s.s2), differ(g.s3, s.s3)));
 
     // three steps of the propeller in one of the run: the body gets their mean
     {
@@ -616,7 +814,10 @@ static void test_load()
         for(int i = 8; i < (int)g.v.size(); ++i) ok = ti.advance(c1.m, i*dt, dt) && ok;
         double t0;
         c1.sound->signal(0, -1, -1, t0, p);
-        check(ok && t0 == g.t1 && differ(g.s1, p) < 1e-12, fmt("steps done twice: sound %.1e", differ(g.s1, p)));
+        std::vector<double> p3, p4;
+        double t3;
+        c1.sound->permeable_signal(1, 0, t3, p3, p4);
+        check(ok && t0 == g.t1 && differ(g.s1, p) < 1e-12 && t3 == g.t3 && differ(g.s3, p3) < 1e-6, fmt("steps done twice: sound %.1e, of the permeable surface %.1e", differ(g.s1, p), differ(g.s3, p3)));
     }
 
     // left-handed in the mirrored wake
@@ -632,7 +833,8 @@ static void test_load()
     const result l = run(case_text("ground", end, "", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", 1.0), end);
     double e = 0.0;
     for(size_t i = 0; i < l.v.size(); ++i) {e = std::max(e, std::fabs(l.v[i][5] + side[i])/mean); c.push_back(l.v[i][0]);}
-    check(differ(a, c) < 1e-9 && e < 1e-9 && differ(g.s2, l.s2) < 1e-9, fmt("left-handed: the mirror image, thrust %.1e, side force %.1e, sound %.1e", differ(a, c), e, differ(g.s2, l.s2)));
+    check(differ(a, c) < 1e-9 && e < 1e-9 && differ(g.s2, l.s2) < 1e-9 && differ(g.s3, l.s3) < 1e-4,
+          fmt("left-handed: the mirror image, thrust %.1e, side force %.1e, sound %.1e, of the permeable surface %.1e", differ(a, c), e, differ(g.s2, l.s2), differ(g.s3, l.s3)));
     std::remove("coral_prop_test_wake2.txt");
 
     // threads
@@ -660,9 +862,17 @@ static void test_load()
     std::vector<double> vp, vr, st;
     for(const auto &q : p.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(p.m, 0.0, vp);
     double I = 0.8*vp[0]*dt, H = vp[1]*dt;      // of the first step
+    // pressures on the permeable surface right after the restart: from the strengths of the last three steps
+    auto around = [](const model &m)
+    {
+        std::vector<double> x;
+        for(const auto &q : m.load_list) if(const prop_load *l = dynamic_cast<const prop_load*>(q.get())) {prop_permeable c = *l->permeable(0); for(const prop_surface &y : c.surface(l->flow())) x.push_back(y.p);}
+        return x;
+    };
+    std::vector<double> op, orr;
     for(int i = 0; i < 30; ++i)
     {
-        if(i == 15) {ti.save_state(st); p.m.save_state(st);}
+        if(i == 15) {ti.save_state(st); p.m.save_state(st); op = around(p.m);}
         ti.advance(p.m, i*dt, dt);
         vp.clear();
         for(const auto &q : p.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(p.m, (i + 1)*dt, vp);
@@ -671,8 +881,19 @@ static void test_load()
     }
     size_t k = 0;
     const bool ok = tr.load_state(r.m, st, k) && r.m.load_state(st, k);
+    if(ok) orr = around(r.m);
     for(int i = 15; i < 30; ++i) tr.advance(r.m, i*dt, dt);
     for(const auto &q : r.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(r.m, 30*dt, vr);
+    // the permeable surface goes on from the saved strengths: the same sound later on
+    std::vector<double> sp, sr, dummy;
+    double tp, ts, es3 = 1e9, ms3 = 0.0;
+    if(p.sound->permeable_signal(1, 0, tp, sp, dummy) && r.sound->permeable_signal(1, 0, ts, sr, dummy))
+    {
+        const long off = std::lround((ts - tp)*rps*60);
+        es3 = 0.0;
+        for(size_t i = 6; i < sr.size(); ++i) {es3 = std::max(es3, std::fabs(sr[i] - sp[i + (size_t)off])); ms3 = std::max(ms3, std::fabs(sp[i + (size_t)off]));}
+        es3 /= ms3;
+    }
     const double dv = 100.0*(p.m.body(0).v(0) - Va);
     check(std::fabs(dv/I - 1.0) < 0.01, fmt("a ship of 100 kg: momentum %.4f N s, 0.8 x thrust x time %.4f", dv, I));
     // right-handed, clockwise seen from behind: the water turns the ship the other way, about -x
@@ -690,7 +911,7 @@ static void test_load()
         check(q.m.body(0).w(0) > 0.0 && q.m.body(0).v(0) > Va, "left-handed: the other way round, the same way ahead");
     }
     std::remove("coral_prop_test_left.txt");
-    check(ok && differ(vp, vr) < 1e-12 && (p.m.body(0).v - r.m.body(0).v).norm() < 1e-13, fmt("restart: channels %.1e", differ(vp, vr)));
+    check(ok && differ(vp, vr) < 1e-12 && (p.m.body(0).v - r.m.body(0).v).norm() < 1e-13 && es3 < 1e-5 && !op.empty() && differ(op, orr) < 1e-12, fmt("restart: channels %.1e, pressures on the permeable surface %.1e, its sound %.1e", differ(vp, vr), differ(op, orr), es3));
 }
 
 static void test_input()
@@ -704,7 +925,10 @@ static void test_input()
           && throws([&] {read("propeller P body ground file none.txt hub 0 0 0 rps 10\n");}, "none.txt") && throws([&] {read("propeller P body ground file coral_prop_e779a.txt hub 0 0 0\n");}, "rps")
           && throws([&] {read("acoustic_observer H 0 0 1\n");}, "acoustics") && throws([&] {read("acoustics c0 -1\n");}, "c0")
           && throws([&] {read("acoustics\nacoustic_observer H 0 0 1\nacoustic_observer H 0 0 2\n");}, "H") && throws([&] {read(p + "\n" + p + "\n", false);}, "twice") && throws([&] {read(p + " panels 2 2 2\n", false);}, "panels")
-          && throws([&] {read("acoustics surfce\n");}, "surfce"),
+          && throws([&] {read("acoustics surfce\n");}, "surfce") && throws([&] {read(p + " wake_field coral_prop_test_wake.txt wake_continuity -1\n");}, "wake_continuity")
+          && throws([&] {read(p + "\nacoustic_permeable S propeller P\n");}, "acoustics") && throws([&] {read("acoustics\n" + p + "\nacoustic_permeable S propeller Q\n", false);}, "'Q'")
+          && throws([&] {read("acoustics\n" + p + "\nacoustic_permeable S propeller P radus 1.5\n");}, "radus") && throws([&] {read("acoustics\n" + p + "\nacoustic_permeable S\n");}, "propeller")
+          && throws([&] {read("acoustics\n" + p + "\nacoustic_permeable S propeller P\nacoustic_permeable S propeller P\n", false);}, "there already"),
           "errors with their line");
     msg.str("");
     read("acoustics\n" + p + "\n");
@@ -735,6 +959,7 @@ static void test_input()
     t.replace(t.find("hub 0 0 0"), 9, "hub 0 0 -2");
     t.replace(t.find("c0 1500"), 7, "c0 1500 surface");
     t.replace(t.find("H1 0 0 1"), 8, "H1 1 2 0");
+    t += "acoustic_observer In 0 0.05 -2\n";
     c.read_string(t, ".");
     timeint ti(c.run.ti);
     ti.initialize(c.m, 0.0);
@@ -751,7 +976,7 @@ static void test_input()
         double fr, th, x1, lo, x2, su, x3, le;
         if(l[0] == '#' || !(q >> o >> name >> h >> fr >> th >> x1 >> lo >> x2 >> su >> x3 >> le) || h != 1) continue;
         if(o == "H1") a1 = lo + th;
-        else {a2 = su; f1 = fr; lev = le; tq = th; lq = lo; pt = x1; pl = x2; ps = x3;}
+        else if(o == "H2") {a2 = su; f1 = fr; lev = le; tq = th; lq = lo; pt = x1; pl = x2; ps = x3;}
     }
     s.close();
     const cd sum = std::polar(tq, pt*deg) + std::polar(lq, pl*deg);
@@ -760,7 +985,37 @@ static void test_input()
     std::ifstream s2("sound_H2.dat");
     check((bool)std::getline(s2, l) && l.find("P_thickness") != std::string::npos && l.find("P_loading") != std::string::npos && msg.str().find("dB") != std::string::npos, "sound_<observer>.dat, message");
     s2.close();
-    for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "coral_prop_test_wake.txt"}) std::remove(q);
+    // the file of the permeable surface: the blades beside it as in sound_tones.dat; the observer inside is left out
+    std::ifstream s3("sound_permeable.dat");
+    double p4 = 0.0, b4 = 0.0, l4 = 0.0;
+    bool in = false;
+    while(std::getline(s3, l))
+    {
+        std::istringstream q(l);
+        std::string o, name, prop;
+        int h;
+        double fr, ph, lp, amp, ph1, lb;
+        if(l[0] == '#' || !(q >> o >> name >> prop >> h >> fr >> amp >> ph >> lp >> tq >> ph1 >> lb)) continue;
+        in = in || o == "In";
+        if(o == "H2" && h == 1 && name == "S" && prop == "P") {p4 = amp; b4 = tq; l4 = lp;}
+    }
+    s3.close();
+    std::ifstream s4("sound_H2_S.dat"), s5("sound_In_S.dat");
+    check(!in && !s5.is_open() && s4.is_open() && msg.str().find("In is inside the surface S") != std::string::npos && std::fabs(b4/a2 - 1.0) < 0.02 && std::fabs(p4/b4 - 1.0) < 0.5
+          && std::fabs(l4 - 20.0*std::log10(p4/std::sqrt(2.0)/1e-6)) < 0.01, fmt("sound_permeable.dat: %.3e Pa, blades %.3e Pa; an observer inside is left out", p4, b4));
+    s4.close();
+    for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_In.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat"}) std::remove(q);
+    {
+        coral_case d;
+        d.msg_out = &msg;
+        d.m.msg = &msg;
+        t.replace(t.find("hub 0 0 -2"), 10, "hub 0 0 -0.14");
+        d.read_string(t, ".");
+        timeint td(d.run.ti);
+        td.initialize(d.m, 0.0);
+        check(throws([&] {for(int i = 0; i < 2; ++i) td.advance(d.m, i*d.run.dt, d.run.dt);}, "above the free surface"), "a permeable surface through the free surface: an error");
+    }
+    std::remove("coral_prop_test_wake.txt");
 }
 
 // rows of the first harmonic: amplitude of the sum
@@ -852,6 +1107,7 @@ int main()
     test_geometry();
     test_open_water();
     test_inflow();
+    test_permeable();
     test_load();
     test_input();
     test_coupled();

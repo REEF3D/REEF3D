@@ -30,6 +30,9 @@ Author: Ahmet Soydan
 //                          thickness, loading and both, level of both [dB re pref]. Only harmonics with at least 10 steps of the
 //                          propeller per period: above, the pressures are not resolved, and what is there is numerical noise, no sound.
 //                          Propellers with the same blade rate: also their sum, as 'all'
+//   sound_permeable.dat, sound_<observer>_<surface>.dat    of the permeable surfaces, if there are any (coral/prop/coral_prop_permeable.h),
+//                          beside the sound of the blades of the same propeller in the same time. Each is a total of its own: the sound
+//                          of a permeable surface has the blades inside it, it is in no sum. Observers inside a surface are left out
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -38,6 +41,7 @@ Author: Ahmet Soydan
 #define CORAL_SOUND_H_
 
 #include"coral/acoustic/coral_acoustic_kernel.h"
+#include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_load.h"
 #include<limits>
@@ -63,12 +67,17 @@ namespace coral
         // before the first step. An observer at x at t = 0 with a constant velocity
         void add_observer(const std::string &name, const Vec3 &x, const Vec3 &v=Vec3::Zero());
         void add_propeller(prop_load&);
+        // before the start of the propeller
+        void add_permeable(const std::string &name, prop_load&, const prop_permeable_settings&);
+        int permeables() const {return (int)per_.size();}
         int observers() const {return (int)obs_.size();}
         int propellers() const {return (int)src_.size();}
 
         // the common range of the signals of all propellers at observer o; false: nothing has arrived yet
         // part 0 thickness, 1 loading, -1 both; propeller -1: all
         bool signal(int o, int propeller, int part, double &t0, std::vector<double> &p) const;
+        // of permeable surface i, and that of the blades of its propeller at the same times; false also for an observer inside
+        bool permeable_signal(int o, int i, double &t0, std::vector<double> &p, std::vector<double> &blades) const;
         double dt() const {return dt_;}
 
         void restarted(double t);                               // before the first step
@@ -81,6 +90,8 @@ namespace coral
         {
             std::string name;
             const prop_load *p = nullptr;
+            int number = -1;                                    // of a permeable surface of p, -1: the blades
+            std::vector<bool> inside;                           // per observer, of that surface at its start: no sound there
             double f = 0.0;                                     // blade rate
             int nh = 1;                                         // harmonics resolved
             double from = 0.0, last = -std::numeric_limits<double>::infinity();
@@ -89,12 +100,17 @@ namespace coral
         };
         void step(source&, double t, const std::vector<prop_surface>&);
         bool one_rate() const;
+        static bool range(const std::vector<const source*>&, int o, double dt, long &k0, long &k1);
+        static void add(const source&, int o, int part, long k0, std::vector<double> &p);
+        // of whole revolutions at the end of a signal from the time from on; empty: less than one
+        std::vector<sound_tone> tones(const std::vector<double> &p, double t0, double from, const source&, int nh) const;
+        void write_permeable(const std::string &dir, std::ostream *msg);
 
         sound_settings s_;
         double dt_ = 0.0, next_ = 0.0;
         std::string label_;
         std::vector<observer> obs_;
-        std::vector<std::unique_ptr<source>> src_;
+        std::vector<std::unique_ptr<source>> src_, per_;
         std::vector<fwh_panel> buf_;
     };
 }

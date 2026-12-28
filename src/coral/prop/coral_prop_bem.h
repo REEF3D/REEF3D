@@ -67,7 +67,9 @@ namespace coral
         void set(const Vec3 &q0, const Vec3 &q1, const Vec3 &q2, const Vec3 &q3, const Vec3 *mid=nullptr);
         // int 1/r dS and int d/dn 1/r dS at P; own: P is c, only the first
         void potential(const Vec3 &P, double &s, double &d, bool own=false) const;
-        // their gradients with respect to P; core: radius within which the velocity of the edges is reduced
+        // their gradients with respect to P; core a: the velocity of the edges times 1 - exp(-h^2/a^2), h the distance from the edge
+        // (Lamb, Oseen). It still turns around the edge only, so the field stays free of divergence, and 4 a away 1e-7 of it is missing:
+        // the part of the harmonics falls exponentially with the distance, a core with a tail (h^-4) would cover it
         void gradient(const Vec3 &P, Vec3 &gs, Vec3 &gd, double core=0.0) const;
     };
 
@@ -90,15 +92,17 @@ namespace coral
         int rows() const {return nr_;}
         const std::vector<prop_panel> &panel() const {return pan_;}
         const prop_grid &blade() const {return blade_;}
+        const prop_grid &wake() const {return near_;}           // its rows near the blades
         bool on_blade(int i) const {return i < blade_.panels();}
 
         // steady flow, the same in all sectors: Vin at the panel centres of a sector. Returns the largest pressure difference at the
-        // trailing edge over 1/2 rho |Vin|^2. kutta false: Morino's condition
-        double steady(const std::vector<Vec3> &Vin, bool kutta=true);
+        // trailing edge over 1/2 rho |Vin|^2. kutta false: Morino's condition. flux: volume flux of the inflow through the panels (panels x 1,
+        // in time: x sectors); without it that of the velocity at the centre, whose sum over a closed body is not 0 if Vin varies
+        double steady(const std::vector<Vec3> &Vin, bool kutta=true, const MatX &flux=MatX());
 
         // in time: from the last steady solution (its dphi in the whole wake), or from rest (no wake). period: rows of a revolution
         void start(double dt, int period, bool from_rest=false);
-        double step(const std::vector<std::vector<Vec3>> &Vin); // per sector
+        double step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux=MatX());        // per sector
 
         // the solution, per sector (after steady() all are the same) and panel
         const MatX &phi() const {return phi_;}
@@ -109,6 +113,13 @@ namespace coral
         double potential(const Vec3 &P) const;
         Vec3 gradient(const Vec3 &P, double core=0.0) const;
         int newton_steps() const {return newton_;}
+        // the same as a linear function of the strengths of a sector: phi, dphi/dn of the panels, then dphi at the trailing edge and per
+        // row and strip of the wake, the far wake last. influence: per unit strength of sector 0 at P (its axes), phi and grad phi
+        int strengths() const {return 2*panels() + (nr_ + 2)*ns_;}
+        void strengths(MatX&) const;                            // strengths() x sectors
+        void influence(const Vec3 &P, double core, std::vector<double> &phi, std::vector<Vec3> &grad) const;
+        // net volume flux out of the body [m^3/s]: 0, or the inflow is not free of divergence
+        double flux() const;
         // the last strips (at the tip) that keep Morino's condition
         void set_tip(int strips) {tip_ = strips;}
 
@@ -125,11 +136,12 @@ namespace coral
         void wake_strength(MatX &mu) const;
 
         int Z_ = 1, ns_ = 0, nr_ = 0;
-        prop_grid blade_;
+        prop_grid blade_, near_;
         std::vector<prop_grid> other_;
         std::vector<prop_panel> pan_, wn_, wf_;                 // body, near wake (row by row), far wake
         std::vector<prop_panel> w1_;                            // parts of the first row, strip by strip
         std::vector<double> x1_;                                // of them: 0 at the trailing edge to 1
+        std::vector<int> s1_;                                   // their strips
         std::vector<stencil> grad_;
         std::vector<Mat3> rot_;                                 // sector 0 -> k
         MatX S0_;                                               // sum over the sectors

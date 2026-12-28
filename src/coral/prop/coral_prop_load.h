@@ -41,6 +41,7 @@ Author: Ahmet Soydan
 #include"coral/core/coral_load.h"
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_inflow.h"
+#include"coral/prop/coral_prop_permeable.h"
 #include<functional>
 #include<memory>
 #include<string>
@@ -84,17 +85,25 @@ namespace coral
         Vec3 water() const {return s_.speed*down_;}                     // global velocity of the water far away
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
+        // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number
+        int add_permeable(const prop_permeable_settings &s) {around_.push_back({s, nullptr}); return (int)around_.size() - 1;}
+        const prop_permeable *permeable(int i) const {return around_[i].s.get();}       // after the start
+        void clear_permeable() {around_.clear(); permeable_listener = nullptr;}
+        std::function<void(int number, double t, const std::vector<prop_surface>&)> permeable_listener;
 
     private:
         struct pose {Vec3 x = Vec3::Zero(); Mat3 R = Mat3::Identity(); Vec3 v = Vec3::Zero(), w = Vec3::Zero();};    // as rigid_body
         static pose of(const rigid_body &b) {return {b.x, b.R, b.v, b.w};}
         static pose between(const pose&, const pose&, double dt, double q);
         Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
+        std::vector<prop_surface> global(const std::vector<prop_surface>&) const;       // of the propeller's axes into global ones, now_
         double advance() const;                                         // Ua, of the water along the shaft without the wake field
 
         std::string name_;
         prop_load_settings s_;
         std::shared_ptr<propeller> p_;
+        struct surrounding {prop_permeable_settings set; std::shared_ptr<prop_permeable> s;};
+        std::vector<surrounding> around_;
         double R_, wm_ = 1.0;                           // radius; mean of the wake field over the disc
         Vec3 sh_, down_;                                // centre in the body's frame; downstream, global at the set-up
         Mat3 A_, S_;                                    // axes of the propeller in the body's frame; mirror for a left-handed one

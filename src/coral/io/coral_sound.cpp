@@ -27,6 +27,7 @@ Author: Ahmet Soydan
 #include<cmath>
 #include<cstdio>
 #include<stdexcept>
+#include<utility>
 
 namespace coral
 {
@@ -52,12 +53,41 @@ void sound_output::add_propeller(prop_load &p)
     src_.push_back(std::move(q));
 }
 
+void sound_output::add_permeable(const std::string &name, prop_load &p, const prop_permeable_settings &x)
+{
+    for(const auto &s : per_) if(s->name == name) throw std::runtime_error("the surface '" + name + "' is there already");
+    auto q = std::make_unique<source>();
+    q->name = name;
+    q->p = &p;
+    q->f = p.blade_rate();
+    q->U = p.water();
+    q->number = p.add_permeable(x);
+    per_.push_back(std::move(q));
+    p.permeable_listener = [this, &p](int i, double t, const std::vector<prop_surface> &y)
+    {
+        for(const auto &s : per_) if(s->p == &p && s->number == i) step(*s, t, y);
+    };
+}
+
 void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
 {
     if(!s.k)
     {
         s.k = std::make_unique<fwh_kernel>(s_.c0, s_.rho, dt_);
-        s.k->add_surface(fwh_surface::impermeable, (int)x.size());
+        s.k->add_surface(s.number < 0 ? fwh_surface::impermeable : fwh_surface::permeable, (int)x.size());
+        if(s.number >= 0)
+        {
+            const int Z = s.p->flow().geometry().blades, steps = s.p->settings().flow.steps;
+            s.nh = std::max(1, std::min(steps/(10*Z), steps/s.p->permeable(s.number)->every()/(7*Z)));
+            if(s_.surface) for(const prop_surface &q : x) if(q.y(2) > 0.0) throw std::runtime_error("the permeable surface '" + s.name + "' reaches above the free surface");
+            // the solid angle of the surface: 4 pi inside, 0 outside
+            for(const observer &o : obs_)
+            {
+                double w = 0.0;
+                for(const prop_surface &q : x) {const Vec3 d = q.y - o.x; w += q.dS*q.n.dot(d)/std::pow(d.squaredNorm(), 1.5);}
+                s.inside.push_back(w > 1.0);
+            }
+        }
         for(const observer &o : obs_)
         {
             const int i = s.k->add_observer(o.x, o.v);
@@ -78,39 +108,77 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
         buf_[i].n = x[i].n;
         buf_[i].dS = x[i].dS;
         buf_[i].p = x[i].p;
+        buf_[i].u = x[i].u;
     }
     s.k->step(t, buf_);
 }
 
-bool sound_output::signal(int o, int prop, int part, double &t0, std::vector<double> &p) const
+// the elements m with begin < m dt <= end for all of them
+bool sound_output::range(const std::vector<const source*> &q, int o, double dt, long &k0, long &k1)
 {
-    // the elements m with begin < m dt <= end for all propellers
     double a = -1.0e300, b = 1.0e300;
-    for(const auto &s : src_)
+    for(const source *s : q)
     {
         double x, y;
         if(!s->k || !s->k->complete_range(o, x, y)) return false;
         a = std::max(a, x);
         b = std::min(b, y);
     }
-    if(src_.empty()) return false;
-    const long k0 = (long)std::floor(a/dt_ + 1e-9) + 1, k1 = (long)std::floor(b/dt_ + 1e-9);
-    if(k1 < k0) return false;
+    if(q.empty()) return false;
+    k0 = (long)std::floor(a/dt + 1e-9) + 1;
+    k1 = (long)std::floor(b/dt + 1e-9);
+    return k1 >= k0;
+}
+
+void sound_output::add(const source &s, int o, int part, long k0, std::vector<double> &p)
+{
+    const std::vector<double> x = s.k->signal(o, 0, part);
+    const long f = s.k->first_index();
+    for(long k = 0; k < (long)p.size(); ++k)
+        if(k + k0 - f >= 0 && k + k0 - f < (long)x.size()) p[(size_t)k] += x[(size_t)(k + k0 - f)];
+}
+
+bool sound_output::signal(int o, int prop, int part, double &t0, std::vector<double> &p) const
+{
+    std::vector<const source*> q;
+    for(const auto &s : src_) q.push_back(s.get());
+    long k0, k1;
+    if(!range(q, o, dt_, k0, k1)) return false;
     t0 = k0*dt_;
     p.assign((size_t)(k1 - k0 + 1), 0.0);
     for(int i = 0; i < propellers(); ++i)
+        for(int a = 0; a < 2; ++a)
+            if((prop < 0 || prop == i) && (part < 0 || part == a)) add(*q[i], o, a, k0, p);
+    return true;
+}
+
+bool sound_output::permeable_signal(int o, int i, double &t0, std::vector<double> &p, std::vector<double> &blades) const
+{
+    std::vector<const source*> q(1, per_[i].get());
+    if(q[0]->k && q[0]->inside[o]) return false;
+    for(const auto &s : src_) if(s->p == q[0]->p) q.push_back(s.get());
+    long k0, k1;
+    if(!range(q, o, dt_, k0, k1)) return false;
+    t0 = k0*dt_;
+    p.assign((size_t)(k1 - k0 + 1), 0.0);
+    blades = p;
+    for(int a = 0; a < 2; ++a)
     {
-        if(prop >= 0 && prop != i) continue;
-        for(int q = 0; q < 2; ++q)
-        {
-            if(part >= 0 && part != q) continue;
-            const std::vector<double> x = src_[i]->k->signal(o, 0, q);
-            const long f = src_[i]->k->first_index();
-            for(long k = k0; k <= k1; ++k)
-                if(k - f >= 0 && k - f < (long)x.size()) p[(size_t)(k - k0)] += x[(size_t)(k - f)];
-        }
+        add(*q[0], o, a, k0, p);
+        for(size_t m = 1; m < q.size(); ++m) add(*q[m], o, a, k0, blades);
     }
     return true;
+}
+
+std::vector<sound_tone> sound_output::tones(const std::vector<double> &c, double t0, double from, const source &s, int nh) const
+{
+    // whole revolutions, by the shaft rate: every Z-th tone
+    const int Z = s.p->flow().geometry().blades;
+    const double T = Z/s.f;
+    const long n = (long)c.size(), k = std::max(0L, (long)std::ceil((from - t0)/dt_)), m = (long)std::floor((double)(n - k)*dt_/T + 1e-6);
+    if((double)(n - k)*dt_ < (1.0 + 1e-6)*T) return {};
+    const long len = std::min(n - k, std::lround(m*T/dt_));
+    return sound_tones(std::vector<double>(c.end() - len, c.end()), t0 + (double)(n - len)*dt_, dt_, s.f, nh);
 }
 
 void sound_output::restarted(double t)
@@ -170,26 +238,16 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
             double from = s.from;
             int nh = s.nh;
             if(all) for(const auto &q : src_) {from = std::max(from, q->from); nh = std::min(nh, q->nh);}
-            const long k = std::max(0L, (long)std::ceil((from - t0)/dt_));
             const size_t n = col[0].size();
-            if((double)((long)n - k)*dt_ < (1.0 + 1e-6)*s.p->flow().geometry().blades/s.f)
+            std::vector<double> th(n, 0.0), lo(n, 0.0);
+            for(int q = 0; q < propellers(); ++q)
+                if(all || q == i) for(size_t j = 0; j < n; ++j) {th[j] += col[2*q][j]; lo[j] += col[2*q + 1][j];}
+            const auto a = tones(th, t0, from, s, nh), b = tones(lo, t0, from, s, nh);
+            if(a.empty())
             {
                 if(msg) *msg << "sound: " << obs_[o].name << ": less than a revolution of " << name << " after t = " << from << " s, no tones" << std::endl;
                 continue;
             }
-            // whole revolutions, by the shaft rate: every Z-th tone
-            const int Z = s.p->flow().geometry().blades;
-            const double T = Z/s.f;
-            const long m = (long)std::floor((double)((long)n - k)*dt_/T + 1e-6);
-            const size_t len = std::min(n - (size_t)k, (size_t)std::lround(m*T/dt_));
-            auto tones = [&](const std::vector<double> &c)
-            {
-                return sound_tones(std::vector<double>(c.end() - (long)len, c.end()), t0 + (double)(n - len)*dt_, dt_, s.f, nh);
-            };
-            std::vector<double> th(n, 0.0), lo(n, 0.0);
-            for(int q = 0; q < propellers(); ++q)
-                if(all || q == i) for(size_t j = 0; j < n; ++j) {th[j] += col[2*q][j]; lo[j] += col[2*q + 1][j];}
-            const auto a = tones(th), b = tones(lo);
             double ms = 0.0;
             for(int h = 1; h <= nh; ++h)
             {
@@ -211,6 +269,39 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     }
     std::fclose(f);
     if(msg) *msg << "sound: " << file << ", sound_<observer>" << label_ << ".dat" << std::endl;
+    if(!per_.empty()) write_permeable(dir, msg);
+}
+
+void sound_output::write_permeable(const std::string &dir, std::ostream *msg)
+{
+    const std::string file = dir + "/sound_permeable" + label_ + ".dat";
+    FILE *f = std::fopen(file.c_str(), "w");
+    if(!f) throw std::runtime_error("cannot write " + file);
+    std::fprintf(f, "# REEF3D::CORAL sound of the permeable surfaces, each a total of its own (the blades are inside: do not add them), and of the blades alone\n"
+                    "# p = amplitude cos(2 pi f t + phase), level re %g Pa; harmonics with at least 7 evaluations of the surface per period\n"
+                    "# observer surface propeller harmonic f[Hz] permeable[Pa] phase[deg] level[dB] blades[Pa] phase[deg] level[dB]\n", s_.pref);
+    const double deg = 180.0/M_PI;
+    for(int o = 0; o < observers(); ++o)
+    {
+        for(int i = 0; i < permeables(); ++i)
+        {
+            const source &s = *per_[i];
+            double t0;
+            std::vector<double> p, b;
+            if(!permeable_signal(o, i, t0, p, b))
+            {
+                if(msg && s.k && s.inside[o]) *msg << "sound: " << obs_[o].name << " is inside the surface " << s.name << ", left out" << std::endl;
+                continue;
+            }
+            write_sound_signals(dir + "/sound_" + obs_[o].name + "_" + s.name + label_ + ".dat", t0, dt_, {s.name, s.p->name() + "_blades"}, {p, b});
+            const auto a = tones(p, t0, s.from, s, s.nh), c = tones(b, t0, s.from, s, s.nh);
+            for(int h = 1; h < (int)a.size(); ++h)
+                std::fprintf(f, "%s %s %s %d %.6g %.6e %.2f %.3f %.6e %.2f %.3f\n", obs_[o].name.c_str(), s.name.c_str(), s.p->name().c_str(), h, a[h].f, a[h].amplitude(),
+                             deg*a[h].phase(), sound_level(a[h].mean_square(), s_.pref), c[h].amplitude(), deg*c[h].phase(), sound_level(c[h].mean_square(), s_.pref));
+        }
+    }
+    std::fclose(f);
+    if(msg) *msg << "sound: " << file << ", sound_<observer>_<surface>" << label_ << ".dat" << std::endl;
 }
 
 }

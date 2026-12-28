@@ -34,7 +34,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_permeable"};
     return k;
 }
 
@@ -86,6 +86,9 @@ namespace
             auto w = std::make_shared<prop_inflow>();
             std::string msg;
             if(!w->read(in_folder(it.word("wake_field"), dir), msg)) it.fail(msg);
+            const double L = it.get("wake_continuity", 2.0);
+            if(L < 0.0) it.fail("wake_continuity: a length over the radius, or 0");
+            w->free_of_divergence(L > 0.0, L > 0.0 ? L : 1.0);
             s.wake = w;
         }
         const prop_geometry g = geometry(it, dir);
@@ -147,6 +150,26 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             if(!(s.c0 > 0.0) || !(s.pref > 0.0) || s.every < 0.0) it.fail("c0 and pref > 0, every >= 0");
             sound = std::make_shared<sound_output>(s);
         }
+        else if(k=="acoustic_permeable")
+        {
+            if(!sound) it.fail("a line 'acoustics' is needed before it");
+            const std::string of = it.word("propeller");
+            prop_load *p = nullptr;
+            for(const auto &l : m.load_list)
+                if(auto *q = dynamic_cast<prop_load*>(l.get()); q && q->name() == of) p = q;
+            prop_permeable_settings s;
+            s.radius = it.get("radius", s.radius);
+            s.from = it.get("from", s.from);
+            s.to = it.get("to", s.to);
+            s.caps = (int)it.get("caps", s.caps);
+            s.spacing = it.get("spacing", s.spacing);
+            s.core = it.get("core", s.core);
+            s.points = (int)it.get("points", s.points);
+            it.finish();
+            if(check_only) return;                      // no propellers then
+            if(!p) it.fail("no propeller '" + of + "' before this line");
+            sound->add_permeable(it.word(1), *p, s);
+        }
         else
         {
             if(!sound) it.fail("a line 'acoustics' is needed before the observers");
@@ -173,7 +196,7 @@ void finish_prop(model &m, std::shared_ptr<sound_output> &sound, std::ostream &o
     {
         out << "CORAL: WARNING acoustics: no " << (sound->propellers() ? "acoustic_observer" : "propeller") << ", nothing is written" << std::endl;
         for(const auto &l : m.load_list)
-            if(auto *p = dynamic_cast<prop_load*>(l.get())) p->listener = nullptr;
+            if(auto *p = dynamic_cast<prop_load*>(l.get())) {p->listener = nullptr; p->clear_permeable();}
         sound.reset();
     }
 }

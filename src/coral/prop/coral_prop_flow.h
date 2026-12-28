@@ -65,7 +65,8 @@ namespace coral
     };
 
     // a panel of the surface at a time, for the sound: position, velocity, normal into the water, area, pressure without the hydrostatic one
-    struct prop_surface {Vec3 y, v, n; double dS, p;};
+    // u: velocity of the water, on permeable surfaces (coral_prop_permeable.h)
+    struct prop_surface {Vec3 y, v, n; double dS, p; Vec3 u = Vec3::Zero();};
 
     class propeller
     {
@@ -75,7 +76,8 @@ namespace coral
         // steady at the speed of advance Va and n revolutions per second
         void steady(double Va, double n);
         // in time: velocity of the water at a point (frame of the propeller, not turning), without the propeller. It is averaged over the
-        // circumference for the wake and the first solution
+        // circumference for the wake and the first solution. Called from several threads. It must be free of divergence, or the blades
+        // are sources (coral_prop_inflow.h; prop_bem::flux)
         void start(const std::function<Vec3(const Vec3&)> &inflow, double n);
         void step();                                            // by 1/steps of a revolution
         double time() const {return t_;}
@@ -106,12 +108,17 @@ namespace coral
         const prop_settings &settings() const {return set_;}
         const prop_bem &flow() const {return bem_;}
         const std::vector<Vec3> &inflow() const {return vin_[0];}       // relative to the blade, of sector 0
+        Vec3 water(const Vec3 &X) const {return inflow_ ? inflow_(X) : Vec3(va_, 0.0, 0.0);}     // the inflow at a point that does not turn
+        long steps_done() const {return std::lround(t_*n_*set_.steps);}
+        const prop_grid &hub_shape() const {return hub_;}
 
     private:
         prop_wake wake(int steps) const;
         void align();
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
-        void solve_steady(const std::vector<Vec3> &Vin);
+        // through panel i of the inflow relative to the blades that are turned by R
+        double flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const;
+        void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
         prop_load_sum load(int first, int last, int sector) const;
 
         prop_geometry geo_;
@@ -128,6 +135,9 @@ namespace coral
         int nalign_ = 0;
         std::function<Vec3(const Vec3&)> inflow_;
         std::vector<std::vector<Vec3>> vin_;
+        MatX flux_;                                             // panels x sectors
+        struct gauss {Vec3 x, a;};                              // 2 x 2 points and their area vectors per panel, on the bilinear surface
+        std::vector<gauss> gp_;                                 // through its corners: neighbours have the same edges, so the body is closed
     };
 }
 
