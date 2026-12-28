@@ -117,6 +117,8 @@ void nhflow_force::patch_sum(lexer *p, fdm_nhf *d, ghostcell *pgc, double *F)
     F[4] += Ay;
     F[5] += Az;
     F[6] += A_tot;
+    F[7] += Mx;
+    F[8] += My;
     
     deallocate(p,d,pgc);
 }

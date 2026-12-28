@@ -34,7 +34,9 @@ void nhflow_force::print_force(lexer* p, fdm_nhf *d, ghostcell *pgc)
     fout<<setprecision(9)<<p->simtime<<"\t";
     fout<<Fx<<" \t ";
     fout<<Fy<<" \t ";
-	fout<<Fz;
+	fout<<Fz<<" \t ";
+    fout<<Mx<<" \t ";
+    fout<<My;
 
     fout<<endl;
 }
@@ -57,7 +59,7 @@ void nhflow_force::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     fout<<p->Xout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Xout(p->P81_xe[ID],p->P81_xe[ID])<<" . "<<p->Yout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Yout(p->P81_xe[ID],p->P81_ye[ID])<<" . "<<p->P81_zs[ID]<<" "<<p->P81_ze[ID]<<endl;
     fout<<endl<<endl;
     
-    fout<<"it \t time \t Fx \t Fy \t Fz ";
+    fout<<"it \t time \t Fx \t Fy \t Fz \t Mx \t My ";
 
     fout<<endl;
 	}

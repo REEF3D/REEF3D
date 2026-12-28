@@ -34,7 +34,7 @@ void nhflow_force::force_calc(lexer* p, fdm_nhf *d, ghostcell *pgc)
     // mesh refinement: the pieces on the patches of this rank
     if(amr!=nullptr)
     {
-        double F[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+        double F[9] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
         amr->solid_forces(ID,F);
         Fx += F[0];
         Fy += F[1];
@@ -43,6 +43,8 @@ void nhflow_force::force_calc(lexer* p, fdm_nhf *d, ghostcell *pgc)
         Ay += F[4];
         Az += F[5];
         A_tot += F[6];
+        Mx += F[7];
+        My += F[8];
     }
     
     Fx = pgc->globalsum(Fx);
@@ -53,6 +55,27 @@ void nhflow_force::force_calc(lexer* p, fdm_nhf *d, ghostcell *pgc)
     Ay = pgc->globalsum(Ay);
     Az = pgc->globalsum(Az);
     A_tot = pgc->globalsum(A_tot);
+    
+    // moments: summed about z = 0, moved to the bed at the box centre
+    Mx = pgc->globalsum(Mx);
+    My = pgc->globalsum(My);
+    mudline(p,d,pgc);
+    Mx += zmud*Fy;
+    My -= zmud*Fx;
+}
+
+// bed level at the box centre, on level 0 (one value for all grids and ranks)
+void nhflow_force::mudline(lexer* p, fdm_nhf *d, ghostcell *pgc)
+{
+    zmud = -1.0e20;
+    
+    if(xm>=p->originx && xm<p->endx && (p->j_dir==0 || (ym>=p->originy && ym<p->endy)))
+    zmud = p->ccslipol4(d->bed,xm,ym);
+    
+    zmud = pgc->globalmax(zmud);
+    
+    if(zmud<-1.0e19)
+    zmud = 0.0;
 }
 
 // the sums over the pieces of this grid on this rank
@@ -63,6 +86,7 @@ void nhflow_force::force_local(lexer* p, fdm_nhf *d, ghostcell *pgc)
     Az=0.0;
     
     Fx=Fy=Fz=0.0;
+    Mx=My=0.0;
     A_tot=0.0;
     
     for(n=0;n<polygon_num;++n)
@@ -163,6 +187,10 @@ void nhflow_force::add_triangle(lexer* p, fdm_nhf *d, int q1, int q2, int q3)
             Fy += -(pval + hspval)*A*ny;
                     
             Fz += -(pval + hspval)*A*nz;
+            
+            // Moment about the box centre at z = 0
+            Mx += -(pval + hspval)*A*((yc-ym)*nz - zc*ny);
+            My += -(pval + hspval)*A*(zc*nx - (xc-xm)*nz);
                       
     Ax+=fabs(A*nx);    
     Ay+=A*ny;

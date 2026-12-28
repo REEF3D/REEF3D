@@ -54,7 +54,7 @@ private:
 	double dvdxi(lexer*, fdm_nhf*, ghostcell*);
 	
     // force ale variabes
-    double Fx1,Fy1,Fx,Fy,xc,yc,rc,cd,cm,dtn,eta2n,ax1,ay1,ax2,ay2,ax3,ay3,ax,ay;
+    double Fx1,Fy1,Fx,Fy,Mx,My,xc,yc,rc,cd,cm,dtn,eta2n,ax1,ay1,ax2,ay2,ax3,ay3,ax,ay;
 	double *un, *unn, *vn,*vnn;
     const int ID;
     

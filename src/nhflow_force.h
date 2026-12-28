@@ -47,7 +47,7 @@ public:
     // mesh refinement (NHFLOW AMR): every piece of the surface is integrated on the finest grid at
     // its centre.  amr: the refinement, grid: nullptr for level 0, the patch for the force objects
     // of a patch (made without output files, out false); patch_sum adds the part of the patch in
-    // the box to F (Fx, Fy, Fz, Ax, Ay, Az, area), without the sums over the ranks
+    // the box to F (Fx, Fy, Fz, Ax, Ay, Az, area, Mx, My about z = 0), without the sums over the ranks
     void amr_attach(const amr_column_lookup *a, const void *grid) { amr=a; amr_grid=grid; }
     void patch_sum(lexer*,fdm_nhf*,ghostcell*,double*);
 
@@ -98,6 +98,9 @@ private:
     
     // force
     double Fx,Fy,Fz;
+    // moments about the box centre at the bed (mudline): Mx = y Fz - z Fy, My = z Fx - x Fz
+    double Mx,My,zmud;
+    void mudline(lexer*,fdm_nhf*,ghostcell*);
     double A_tot,A;
     
     double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;

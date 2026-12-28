@@ -79,11 +79,14 @@ void nhflow_force_ale::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     else
     {
         Fx = Fy = 0.0;
+        Mx = My = 0.0;
     }
 
     // Sum up to distribute forces
     Fx = pgc->globalsum(Fx);
     Fy = pgc->globalsum(Fy);
+    Mx = pgc->globalsum(Mx);
+    My = pgc->globalsum(My);
 
     // Print
     if(p->mpirank==0)

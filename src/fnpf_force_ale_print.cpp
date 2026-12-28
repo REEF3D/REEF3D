@@ -30,7 +30,7 @@ Author: Hans Bihs
 void fnpf_force_ale::print_force_ale(lexer* p, fdm_fnpf *c, ghostcell *pgc)
 {
     // write to force file
-    fout<<p->count<<" \t "<<setprecision(9)<<p->simtime<<" \t "<<Fx<<" \t "<<Fy<<endl;
+    fout<<p->count<<" \t "<<setprecision(9)<<p->simtime<<" \t "<<Fx<<" \t "<<Fy<<" \t "<<Mx<<" \t "<<My<<endl;
 }
 
 void fnpf_force_ale::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
@@ -51,7 +51,7 @@ void fnpf_force_ale::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         fout<<p->Xout(p->P85_x[ID],p->P85_y[ID])<<" \t "<<p->Yout(p->P85_x[ID],p->P85_y[ID])<<" \t "<<p->P85_cd[ID]<<" \t "<<p->P85_cm[ID] <<endl;
         fout<<endl<<endl;
      
-        fout<<"it \t time \t Fx \t Fy ";
+        fout<<"it \t time \t Fx \t Fy \t Mx \t My ";
 
         fout<<endl;
 	}
