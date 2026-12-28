@@ -34,6 +34,8 @@ namespace fnpf_prof
     double tstep = 0.0;
     int steps = 0;
     int active = N;
+    int bpart = N;
+    double bpart_t = 0.0;
     
     namespace
     {
@@ -51,6 +53,12 @@ namespace fnpf_prof
             "Fi halo exchange (start7V)", "Laplace solve", "fsfwvel", "velcalc_sig (+U,V,W halos)",
             "eta/Fifsf relaxation", "damping (vb: breaking, coastline)", "wetdry", "coastline", "breaking", "inflow_fnpf",
             "slice halo exchange (gcsl)", "body (6DOF/ALE)"
+        };
+        
+        const char *blabel[N-bd_velocity] =
+        {
+            "velocities", "loads without the psi solves", "psi solves", "CORAL (external dynamics)",
+            "motion of the hulls", "footprint extension", "geometry (ray cast, faces)", "extrapolation into the bodies"
         };
         
         // the rows nested in the Laplace scope, from the times of one rank: values that are differences
@@ -253,6 +261,24 @@ namespace fnpf_prof
         row("rest of the step",avg[N+NN+1],mx[N+NN+1],0);
         row("step",avg_step,mx[N+NN+2],0);
         std::cout<<std::endl;
+        
+        // the floating bodies: their work in the parts above (the motion and the loads in body, the geometry and the
+        // extrapolation in the Laplace solve)
+        double bsum = 0.0, bmax = 0.0;
+        for(int k=bd_velocity; k<N; ++k)
+        {
+        bsum += avg[k];
+        bmax = mx[k]>bmax ? mx[k] : bmax;
+        }
+        
+        if(bmax>0.0)
+        {
+        std::cout<<"FNPF floating bodies, in the parts above  [ms/step, as above]"<<std::endl;
+        for(int k=bd_velocity; k<N; ++k)
+        row(blabel[k-bd_velocity],avg[k],mx[k],0);
+        row("all parts of the bodies",bsum,bsum,0);
+        std::cout<<std::endl;
+        }
         
         // by rank [ms/step]: the parts outside the Laplace scope, the CPU parts of the Laplace solve and the
         // waiting in it (barriers: the ranks' wait for the device and for each other)

@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_fsf_update.h"
 #include"fnpf_amr.h"
+#include"fnpf_prof.h"
 #include"reefamr.h"
 #include"solver_print.h"
 #include<functional>
@@ -345,11 +346,14 @@ void fnpf_6DOF::stage(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf
     if(!ext_checked)
     ext_connect(p,pgc);
     
+    {
+    fnpf_prof::part pt_(fnpf_prof::bd_velocity);
     pvel->velcalc_sig(p,c,pgc,c->Fi);
     pgc->gcparax7(p,c->U,7);
     pgc->gcparax7(p,c->V,7);
     pgc->gcparax7(p,c->W,7);
     body_velocities(g0,pgc);
+    }
     
     // subcycling (G 7 1): level 0 steps first with a predicted copy of the body; the loads and
     // the added mass of all grids at the start of the step (all grids at the same time), the
@@ -872,6 +876,7 @@ void fnpf_6DOF::sigma_aspect(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf,
                        slice &Keta, slice &Kfi, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_loads);
     const double t0 = MPI_Wtime();
     
     for(int nb=0; nb<nbody; ++nb)
@@ -972,6 +977,7 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
 
 void fnpf_6DOF::motion(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_motion);
     if(pext!=nullptr)
     {
     motion_external(p,c,pgc,iter);
@@ -1109,6 +1115,7 @@ void fnpf_6DOF::motion_coupled(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter, 
 
 void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &Fifsf, int gcval_eta, int gcval_fifsf)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_footprint);
     // Harmonic extension of eta and Fifsf over the footprint, the surrounding free surface
     // acts as Dirichlet data.
     // The stage value in the footprint contains the RK tendency of columns whose free-surface
@@ -1370,6 +1377,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
 
 void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_geometry);
     lexer *p = G.p;
     fdm_fnpf *c = G.c;
     slice4 &foot = *G.foot;
@@ -1639,6 +1647,7 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
 
 void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_extra);
     // All body nodes, layer by layer from the fluid inwards. A body node takes the
     // average over its fluid (or already filled) neighbours r of the value continued
     // with the Neumann data of the face between them,
@@ -1801,6 +1810,7 @@ void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
 void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_laplace *plap, fnpf_fsf *pf,
                           double *f, slice &D, int slot)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     
@@ -2141,6 +2151,7 @@ void fnpf_6DOF::amr_surface(lexer *p, ghostcell *pgc, int id, slice &eta, slice 
 // nb with homogeneous free-surface data
 void fnpf_6DOF::solve_psi_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, int m, bool withD, int slot, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     const int ng = 1+(int)gp.size();
@@ -2307,6 +2318,7 @@ void fnpf_6DOF::windows(lexer *p, ghostcell *pgc)
 // hold 0 (their zero arrays, read only)
 void fnpf_6DOF::solve_psi_window(lexer *p, fdm_fnpf *c, ghostcell *pgc, int m, int slot, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     const vector<char> &out = wout[nb];
@@ -2384,6 +2396,7 @@ void fnpf_6DOF::solve_psi_window(lexer *p, fdm_fnpf *c, ghostcell *pgc, int m, i
 // patches (0 at the start); no start values of X 35 (psi_guess, psi_record: the window solves keep theirs)
 void fnpf_6DOF::solve_psi_cal(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, int m, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const int ng = 1+(int)gp.size();
     vector<double*> fs(ng);
@@ -2467,6 +2480,7 @@ void fnpf_6DOF::solve_psi_cal(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *pso
 void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf,
                            slice &Keta, slice &Kfi, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_loads);
     const double t0 = MPI_Wtime();
     
     for(int nb=0; nb<nbody; ++nb)

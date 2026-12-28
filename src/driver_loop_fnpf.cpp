@@ -119,7 +119,7 @@ void driver::loop_fnpf()
         
         // REEF3D::CORAL (Z 40): structural model from simtime to simtime + dt
         if(pcoral!=nullptr)
-        pcoral->step(p,pgc);
+        {fnpf_prof::part pt_(fnpf_prof::bd_external); pcoral->step(p,pgc);}
 
         //timestep control
         p->simtime+=p->dt;
