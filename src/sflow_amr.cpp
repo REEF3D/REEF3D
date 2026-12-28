@@ -371,6 +371,7 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // shoreline: restricted water surface of the covered level-0 cells
     sfs0 = new slice4(p);
     std::fill(sfs0->V,sfs0->V+(size_t)p->imax*p->jmax,NAN);
+    b->shore = sfs0->V;
 
     // multi-block grid: blocks 1.. as level-0 patches, their initial state, the fill plans
     if(p->geo_mb>0)
@@ -603,6 +604,7 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     }
 
     c->sfc.assign((size_t)pp->imax*pp->jmax,NAN);
+    c->b->shore = c->sfc.data();
     c->gsf.assign((size_t)pp->imax*pp->jmax,NAN);
 
     // A 260 1/2: the turbulence model of the patch
@@ -2924,6 +2926,12 @@ void sflow_amr::step_begin(lexer *p, fdm2D *b, ghostcell *pgc)
         }
         return;
     }
+
+    // shoreline: the covered cells start the step with the restricted surface, as with G 7 1 above (depth_update at the end of
+    // the last step set it from the mean water level and the mean bed)
+    if(patches_total>0)
+    for(int l=0; l<maxlev; ++l)
+    sfc_stage(l);
 
     comms_off guard(pgc);
 

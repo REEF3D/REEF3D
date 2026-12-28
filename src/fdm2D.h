@@ -165,6 +165,10 @@ public:
     // ice floes (A 380, sflow_ice.h), nullptr otherwise
     sflow_ice *ice = nullptr;
 
+    // mesh refinement (sflow_amr): the offset of the water surface of the cells below a finer patch at a shoreline from their
+    // mean water level plus mean bed (the dry children reach above the water), NaN elsewhere; nullptr without patches
+    const double *shore = nullptr;
+
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
