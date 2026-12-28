@@ -103,4 +103,20 @@ inline double heaviside_face(lexer *p, field &f, double x, int i, int j, int k, 
     return heaviside(x,interface_width_face(p,f,i,j,k,aa,bb,cc));
 }
 
+// heaviside(f(i,j,k), interface_width(..)) of the cell (i,j,k), away from the interface without computing the
+// width, as heaviside_face
+inline double heaviside_cell(lexer *p, field &f, int i, int j, int k)
+{
+    const int marge = increment::marge;
+    const double x = f(i,j,k);
+    double h = std::max(p->DXN[IP],p->DZN[KP]);
+    if(p->j_dir==1)
+    h = std::max(h,p->DYN[JP]);
+    if(p->psi_rho>0.0)
+    h = p->psi_rho/p->F45;
+    if(std::fabs(x) > p->F45*h*(1.0+1.0e-9))
+    return x>0.0 ? 1.0 : 0.0;
+    return heaviside(x,interface_width(p,f,i,j,k));
+}
+
 #endif

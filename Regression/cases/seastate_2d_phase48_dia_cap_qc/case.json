@@ -1,0 +1,14 @@
+{
+ "base": "seastate_2d_phase39_cap_dia",
+ "same_as": "seastate_2d_phase39_cap_dia_cpu",
+ "same_as_rtol": 0.01,
+ "description": "seastate_2d_phase39_cap_dia (the DIA of A 769 0 with the maximum energy A 737 1) with all quadrants of an iteration at the same time: the scaled cells evaluate the DIA on the device (0126, sdd_* in k_dcell and k_cdcell), no cell for the CPU",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "0126: the DIA of A 769 0 per cell, scaled cells, the quadrants at the same time"
+ ]
+}

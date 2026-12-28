@@ -22,6 +22,9 @@ Architect: Hans Bihs
 // REEF3D::CORAL: spring-damper between two points (body a, body b; -1 ground), e.g. a tether.
 //   tension T = T0 + k (L - L0) + c dL/dt,  L = |p_b - p_a|
 //   tension_only: T = max(T, 0) (slack line)
+//   a curve (set_curve): T = f((L - L0)/L0) + c dL/dt >= 0, a rope from its load-extension table (a nylon or polyester
+//   hawser), slack below L0, instead of T0 and k
+//   break_time: the spring is released for good at that time
 //   break_tension > 0: the spring lets go for good when T reaches it at the end of a step (T = 0 from then on; the time
 //   is printed and kept, channel <name>_broken), e.g. a mooring rope at its minimum breaking load
 // Points are given in the global frame in the configuration when the spring is created.
@@ -36,6 +39,8 @@ Architect: Hans Bihs
 #include"coral/core/coral_anchor.h"
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include"coral/structure/coral_curve.h"
+#include<limits>
 
 namespace coral
 {
@@ -66,6 +71,9 @@ namespace coral
         void set_moving_b(const moving_point*);
         void initialize(const model&, double t0) override;
         void set_break_tension(double T) {T_break_ = T;}
+        void set_break_time(double t) {t_release_ = t;}
+        // tension against strain; before the first step
+        void set_curve(const force_curve &f) {curve_ = f; curved_ = true; tension_only_ = true;}
         bool broken() const {return broken_;}
         double time_broken() const {return t_broken_;}
 
@@ -76,6 +84,10 @@ namespace coral
         double k_, c_, L0_, T0_;
         bool tension_only_;
         double T_break_ = 0.0;
+        double t_release_ = std::numeric_limits<double>::infinity();
+        force_curve curve_;
+        bool curved_ = false;
+        bool breaks() const {return T_break_ > 0.0 || t_release_ < std::numeric_limits<double>::infinity();}
         bool broken_ = false;
         double t_broken_ = -1.0;
         const moving_point *move_b_ = nullptr;

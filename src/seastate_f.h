@@ -46,7 +46,11 @@ class seastate_collocation;
 class seastate_fas2;
 class seastate_bathy;
 class slice4;
+class sliceint4;
 class seastate_obstacle;
+class seastate_ice;
+class ice_waves;
+class seastate_transfer;
 class regression_dump;
 class reefrun_ckpt;
 class reefckpt;
@@ -166,8 +170,9 @@ rebalance when the load max/mean of the ranks exceeds G 46 (checked every
 G 47 steps, stationary every G 47 iterations) and continues on the
 weighted partition (tools/reef3d_rebalance.sh, DIVEMesh M 50 1).
 
-Phase 6: phase-decoupled diffraction (A 718, A 719,
-seastate_f_diffraction.cpp), line obstacles (A 722) and, Phase 6b,
+Phase 6: phase-decoupled diffraction (A 718 1 and 2, A 719,
+seastate_f_diffraction.cpp), diffraction from an FNPF transfer function
+(A 718 3, seastate_f_transfer.cpp), line obstacles (A 722) and, Phase 6b,
 structures (A 725: d'Angremond, per frequency, porous; seastate_structure),
 diffuse reflection (A 726), reflecting coasts (A 723, A 724;
 seastate_obstacle), vegetation (A 754 - A 756, seastate_source), all of
@@ -200,6 +205,16 @@ public:
     void step_coupled(lexer*, ghostcell*, double dt);
 
     fdm_seastate *e;
+
+    // ice floes of the host model (A 380 with A 750 1): their ice in the source terms, the wave momentum for them
+    void ice_attach(ice_waves*);
+    ice_waves* ice() const {return pice;}
+
+    // the spectrum given out for a cell: that of the solver, with a transfer function (A 718 3) the corrected one, in its
+    // box and around it; the pointer holds until the next call
+    const float *spectrum(lexer*, int ii, int jj);
+    bool transferred() const {return ptrans!=nullptr;}
+    bool transferred(lexer*, int ii, int jj) const;     // the cell lies in the box
 
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
@@ -291,6 +306,14 @@ private:
 
     // surfbeat
     seastate_surfbeat *sb;
+
+    // storm (A 770 1 with A 711 3): one generator per record of seastate-boundary.spc, the wave groups of two
+    // successive records blended in time; model times of the records
+    std::vector<seastate_surfbeat*> sbt;
+    std::vector<std::vector<float>> Nint;
+    std::vector<double> sbtime;
+    void surfbeat_records(lexer*, ghostcell*);
+    void surfbeat_at(int jj, double t, double &E, double &zeta, double &qx, double &qy, double &w, int &a, int &b) const;
     seastate_grid *gin;         // multi-frequency grid of the boundary spectrum
     seastate_roller *proll;
     std::vector<float> Nin;     // boundary spectrum on gin
@@ -328,6 +351,71 @@ private:
     seastate_fas2 *pfas = nullptr;
     void transport_amr(lexer*, ghostcell*);
 
+    // diffraction from an FNPF transfer function (A 718 3, seastate_f_transfer.cpp)
+    void transfer_ini(lexer*, ghostcell*);
+    void transfer(lexer*, ghostcell*);
+    void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box
+    void transfer_report(lexer*);
+    seastate_transfer *ptrans = nullptr;
+    // Phase 49: the files of several water levels (more than one: ptrans is the transfer function between two of them)
+    std::vector<seastate_transfer*> tlev;
+    double tzl = -1.0e30;                   // the water level of ptrans [m]
+    double tzdm = 0.0;                      // mean depth of its box [m]
+    bool tzwarn = false;                    // the level has left the range of the files
+    void transfer_level(lexer*, ghostcell*, bool ini);
+    void transfer_hold(lexer*);
+    void transfer_dry(int ii, int jj);      // Phase 51: a cell that the host dries
+    void edge_waves(const seastate_transfer&, const std::vector<float> &Nin, const std::vector<double> &c0, int a, int b,
+                    bool off, const float *c, const float *N, float *M) const;
+    // Phase 50: the same on the patches of the mesh refinement (seastate_f_transfer_amr.cpp)
+    struct tpatch;
+    std::vector<tpatch*> tpat;
+    bool patches_ini(lexer*, std::string &err);
+    void patches_stores(bool carry, bool old);
+    void patches_delete();
+    void patches_level(lexer*, size_t b, double a);
+    void patches_hold();
+    void patches_edges(const std::vector<float> &Nin, const std::vector<double> &c0);
+    void patches_loss_add(std::vector<double> &sum, const double box[4]);
+    void patches_loss_finish(const std::vector<double> &sum, const double box[4]);
+    void patches_held(bool start);          // start: the spectra of the run; those of the held cells corrected
+    void patches_old();                     // the old time level of the waves around the box
+    bool second_act = false;
+    void patches_parameters(double &hmax);
+    void patches_count(double &held, double &out);
+    const float *patches_spectrum(fdm_seastate*, int ii, int jj);
+    const float *patches_merge(tpatch&, int ii, int jj, bool carried);
+    // a second solution (which 0: the companion, 1: the waves around the box) on all grids: begin and end around the
+    // iterations, one iteration, Hs of the solved leaf cells of the patches appended
+    seastate_implicit *second_l0 = nullptr;
+    seastate_store *second_N = nullptr;
+    bool p0A740 = false;                    // A 740 1, A 741: the limit by breaking on the patches
+    double p0A741 = 0.0;
+    void second_begin(lexer*, ghostcell*, int which);
+    void second_end(lexer*, ghostcell*, int which);
+    void current_still(lexer*, fdm_seastate*, std::vector<double> &c, bool out);
+    std::vector<double> still_c;            // the current of level 0 while the companion is solved without it
+    void second_iterate(lexer*, ghostcell*, int which, const seastate_store *N0w, double rdt, const std::vector<float> &Nbw);
+    void patches_hs(int which, std::vector<double> &h);
+    std::vector<int> tref_i, tref_j;        // the cells of the reference points on this rank
+    double tref_n = 0.0;                    // the number of reference points of all ranks
+    std::vector<float> tspec;               // the last corrected spectrum
+    slice4 *HsN = nullptr;                  // Hs of the solver, without the correction
+    seastate_store *tG = nullptr;           // the companion solution, its solver and the cells it does not solve
+    seastate_implicit *ptsolv = nullptr;
+    sliceint4 *thold = nullptr;
+    // Phase 48: the corrected waves carried on around the box (wake): the spectra of the run with the cells of the box held
+    // at the corrected ones, their old time level, the solver with its own source terms, the cells held
+    void wake(lexer*, ghostcell*);
+    seastate_store *tW = nullptr, *tW0 = nullptr;
+    seastate_implicit *pwsolv = nullptr;
+    seastate_source *pwsrc = nullptr;
+    sliceint4 *whold = nullptr;
+    bool wset = false;                      // the spectra set from those of the run (nonstationary: once)
+    int wit_w = 0;                          // its iterations in the last step
+    int tit = 0;                            // its iterations in the last step
+    double tbox[4] = {1.0e30,1.0e30,-1.0e30,-1.0e30};   // the cells of the box on this rank: x0, y0, x1, y1
+
     // Phase 6: diffraction (A 718), obstacles (A 722)
     void diffraction(lexer*, ghostcell*);
     void obstacles(lexer*, ghostcell*);
@@ -335,6 +423,10 @@ private:
     slice4 *dfS = nullptr, *dfT = nullptr, *dfK = nullptr, *dfC = nullptr;
     int dfsmooth = -1;                      // smoothing steps of the diffraction parameter (A 719)
     seastate_obstacle *pobs = nullptr;
+
+    // ice floes (A 380): the floes of a stand-alone run, the exchange with the spectra
+    seastate_ice *pfloes = nullptr;
+    ice_waves *pice = nullptr;
 
     // Phase 6b: diffraction with mesh refinement (smoothed energy of level 0 for the patches, the mean
     // wavelength and the smallest level-0 cell), vegetation field (A 756 1)

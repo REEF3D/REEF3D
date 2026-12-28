@@ -142,15 +142,12 @@ void reefmg2D::topology(lexer *p, ghostcell *pgc)
     //  one coupled horizontal direction for a 1D flume, two otherwise
     ndir = (p->gknoy>1) ? 2 : 1;
 
+    // no wraparound in the halo exchange: stops at the first solve (periodic_stop). The hydrostatic explicit SFLOW sets the
+    // solver up and does not use it
     if(p->periodic1>0 || p->periodic2>0 || p->periodic3>0)
     {
-        if(p->mpirank==0)
-        cout<<"REEFMG2D periodic boundaries are not supported yet - the halo "
-            <<"exchange has no wraparound.  "<<REEFMG2D_ALT<<endl;
-
-        // every rank stops here: the barrier lets rank 0 print before the abort of another rank
-        MPI_Barrier(pgc->mpi_comm);
-        MPI_Abort(MPI_COMM_WORLD,-2760);
+    no_periodic = true;
+    return;
     }
 
     if(npz>1)
@@ -244,8 +241,24 @@ int reefmg2D::screened_levels(double ldx, int nlev) const
     return need<nlev ? need : nlev;
 }
 
+void reefmg2D::periodic_stop(lexer *p, ghostcell *pgc)
+{
+    if(!no_periodic)
+    return;
+
+    if(p->mpirank==0)
+    cout<<"REEFMG2D periodic boundaries are not supported yet - the halo "
+        <<"exchange has no wraparound.  "<<REEFMG2D_ALT<<endl;
+
+    // every rank stops here: the barrier lets rank 0 print before the abort of another rank
+    MPI_Barrier(pgc->mpi_comm);
+    MPI_Abort(MPI_COMM_WORLD,-2760);
+}
+
 void reefmg2D::start(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, vec2D &xvec, vec2D &rhsvec, int var)
 {
+    periodic_stop(p,pgc);
+
     p->solveriter=0;
     starttime=pgc->timer();
 
@@ -289,6 +302,8 @@ void reefmg2D::start(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, vec2D &xve
 
 void reefmg2D::vcycle(lexer *p, ghostcell *pgc, slice &z, matrix2D &M, vec2D &r, bool rebuild)
 {
+    periodic_stop(p,pgc);
+
     // local indices, not the static i, j of increment: grids of a rank may cycle in threads (reefamr::rsi_ras)
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)

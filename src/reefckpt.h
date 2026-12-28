@@ -75,7 +75,9 @@ public:
     void put_Fi(const std::string&, const int*);
     void put_C(const std::string&, const double*);
     void put_Ci(const std::string&, const int*);
-    void write_close(lexer*);
+    // closes the checkpoint and makes it the latest; false (all ranks): a file could not be written (disk full), the
+    // folder is removed and the checkpoint before stays the latest
+    bool write_close(lexer*);
 
     // ---- in memory (the repeat of a time step, N 66): the same puts and gets on this object, every rank
     // keeps its own arrays, scalars and blobs (no files, the same decomposition).  mem_open starts a new
@@ -118,7 +120,7 @@ public:
     // a folder as written: a bare count (00001200, 1200, 1200_5) or a name without the path of the folders
     // gives ./REEF3D_Checkpoint/<count>
     static std::string folder_name(const std::string&);
-    // rank 0, after write_close: dir appended to REEF3D_Checkpoint/history; of the folders there only the
+    // rank 0, after a complete write_close: dir appended to REEF3D_Checkpoint/history; of the folders there only the
     // newest keep remain, the older ones are removed (never the latest); keep 0: all remain
     static void prune(const std::string &dir, int keep);
     std::string folder() const { return dirname; }
@@ -128,7 +130,8 @@ private:
     struct rec { std::string name; int type; long long n; };
 
     void put(const std::string&, int, const void*, long long, size_t);
-    void outputs_write();
+    bool outputs_write();
+    static bool set_latest(const std::string&);
     long long count_of(int) const;
     bool get(const std::string&, int, void*, size_t);
     bool get3d(const std::string&, void*, size_t, long long);

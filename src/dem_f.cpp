@@ -32,6 +32,8 @@ Author: Hans Bihs
 #include<map>
 #include<set>
 #include<random>
+#include<tuple>
+#include<cstdlib>
 #include<sys/stat.h>
 #include<mpi.h>
 
@@ -40,9 +42,28 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"DEM startup ..."<<endl;
 
+    {
+        string msg;
+        if(p->E11<0 || p->E11>3)
+        msg = "E 11 (fluid coupling) is not 0, 1, 2 or 3";
+        else if(p->E13<1 || !(p->E14>0.0))
+        msg = "E 13 (iterations) or E 14 (tolerance) of the contact solver is not positive";
+        else if(!(p->E19>=0.0 && p->E19<=1.0))
+        msg = "E 19 (penetration stabilisation) is not between 0 and 1";
+        else if(!(p->E17>=0.0) || !(p->E34>=0.0))
+        msg = "E 17 (added mass) or E 34 (lift coefficient) is negative";
+        if(!msg.empty())
+        {
+            if(p->mpirank==0)
+            cout<<endl<<"DEM: error in ctrl.txt: "<<msg<<endl<<endl;
+            pgc->final(true);
+        }
+    }
+
     solver = 0;
     coupling = p->E11;
     initialized = false;
+    started = false;
     nb = 0;
 
     infile = "dem.txt";
@@ -51,7 +72,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     quad_res = 6;
     gridwalls = 1;
 
-    hybrid_ratio = p->E12;
+    hybrid_ratio = p->E12*(1.0-1.0e-6);     // a particle of exactly E 12 cells is resolved, whatever the round-off of dx
     Ca = p->E17;
     hs_factor = p->E18>0.0 ? std::max(p->E18,0.1) : -1.0;   // E 18 -1: set by the flow solver at start
     travel = std::max(p->E20,0.01);
@@ -71,6 +92,7 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
     Sy = nullptr;
     Sz = nullptr;
     ALPHA = nullptr;
+    ROW = nullptr;
     SX = SY = SZ = ALPHAV = nullptr;
     SD = UFB = VFB = WFB = ALPHAP = nullptr;
     multipoint = p->E26;
@@ -143,7 +165,7 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     map<int,shapespec> shapedef;
     map<int,int> shapeindex, matindex;
     vector<dem_body> bodies;
-    vector<int> bshape, bmat, brandom;
+    vector<int> bshape, bmat, brandom, bline;
     // release <t0> [<dt> [<n>]]: the particles of the following lines wait until t0, in groups of n
     // (in the order of the lines and of a block) every dt
     vector<double> brelease;
@@ -177,8 +199,57 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         return q;
     };
 
+    // every line is checked: the number of the values, that they are finite numbers, and their range. A
+    // comma in a number, a forgotten value or a misspelled keyword would otherwise give a case with
+    // zeros in the place of the values, or without the particles of that line
     string line;
     int lineno=0;
+    vector<string> tok;
+    auto stop = [&](const string &msg)
+    {
+        if(p->mpirank==0)
+        cout<<endl<<"DEM: error in "<<infile<<", line "<<lineno<<": "<<msg<<endl<<"     "<<line<<endl<<endl;
+        pgc->final(true);
+    };
+    auto num = [&](size_t k) -> double
+    {
+        const char *c = tok[k].c_str();
+        char *end = nullptr;
+        double v = strtod(c,&end);
+        if(end==c || *end!='\0' || !std::isfinite(v))
+        stop("'"+tok[k]+"' is not a number");
+        return v;
+    };
+    auto integer = [&](size_t k) -> int
+    {
+        double v = num(k);
+        if(v!=floor(v) || fabs(v)>2.0e9)
+        stop("'"+tok[k]+"' is not an integer");
+        return int(v);
+    };
+    // number of the values after the keyword: one of the allowed ones
+    auto count = [&](std::initializer_list<int> allowed, const string &usage)
+    {
+        for(int n : allowed)
+        if(int(tok.size())-1==n)
+        return;
+        stop(to_string(tok.size()-1)+" values, expected: "+usage);
+    };
+    auto readmat = [&](dem_material &m, size_t k)
+    {
+        m.friction = num(k);
+        m.restitution = num(k+1);
+        // optional: rolling and twisting friction
+        if(tok.size()>k+2)
+        m.rolling = num(k+2);
+        if(tok.size()>k+3)
+        m.twisting = num(k+3);
+        if(m.friction<0.0 || m.rolling<0.0 || m.twisting<0.0)
+        stop("negative friction coefficient");
+        if(m.restitution<0.0 || m.restitution>1.0)
+        stop("the restitution coefficient is not between 0 and 1");
+    };
+
     while(getline(in,line))
     {
         ++lineno;
@@ -187,70 +258,105 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         line = line.substr(0,hash);
 
         istringstream ss(line);
-        string key;
-        if(!(ss>>key))
+        tok.clear();
+        string word;
+        while(ss>>word)
+        tok.push_back(word);
+        if(tok.empty())
         continue;
+        const string &key = tok[0];
 
         if(key=="material")
         {
-            int id;
+            count({4,5,6},"material <id> <density> <friction> <restitution> [<rolling> [<twisting>]]");
+            int id = integer(1);
             dem_material m;
-            ss>>id>>m.rho>>m.friction>>m.restitution;
-            // optional: rolling and twisting friction
-            double val;
-            if(ss>>val)
-            m.rolling = val;
-            if(ss>>val)
-            m.twisting = val;
+            m.rho = num(2);
+            if(m.rho<=0.0)
+            stop("the density is not positive");
+            readmat(m,3);
+            if(matindex.count(id)>0)
+            stop("material "+tok[1]+" is defined twice");
             matindex[id] = core.mats.size();
             core.mats.push_back(m);
         }
         else if(key=="wall_material")
         {
-            ss>>core.wallmat.friction>>core.wallmat.restitution;
-            double val;
-            if(ss>>val)
-            core.wallmat.rolling = val;
-            if(ss>>val)
-            core.wallmat.twisting = val;
+            count({2,3,4},"wall_material <friction> <restitution> [<rolling> [<twisting>]]");
+            readmat(core.wallmat,1);
         }
 
         else if(key=="shape")
         {
-            int id;
+            if(tok.size()<3)
+            stop("expected: shape <id> <type> <dimensions>");
+            int id = integer(1);
             shapespec s;
-            ss>>id>>s.type;
+            s.type = tok[2];
             if(s.type=="stl")
             {
-                double scale=1.0;
-                ss>>s.file;
-                if(!(ss>>scale)) scale=1.0;
-                s.par.push_back(scale);
+                count({3,4},"shape <id> stl <file> [<scale>]");
+                s.file = tok[3];
+                s.par.push_back(tok.size()>4 ? num(4) : 1.0);
             }
             else
             {
-                double v;
-                while(ss>>v)
-                s.par.push_back(v);
+                if(s.type=="sphere")
+                count({3},"shape <id> sphere <radius>");
+                else if(s.type=="box")
+                count({5},"shape <id> box <lx> <ly> <lz>");
+                else if(s.type=="cylinder")
+                count({4},"shape <id> cylinder <radius> <length>");
+                else if(s.type=="ellipsoid")
+                count({5},"shape <id> ellipsoid <a> <b> <c>");
+                else
+                stop("unknown shape type '"+s.type+"'");
+                for(size_t k=3; k<tok.size(); ++k)
+                s.par.push_back(num(k));
             }
+            for(double v : s.par)
+            if(v<=0.0)
+            stop("the dimensions (scale) of a shape are not positive");
+            if(shapedef.count(id)>0)
+            stop("shape "+tok[1]+" is defined twice");
             shapedef[id] = s;
         }
         else if(key=="node_spacing")
-        ss>>node_spacing_factor;
+        {
+            count({1},"node_spacing <factor>");
+            node_spacing_factor = num(1);
+            if(node_spacing_factor<=0.0)
+            stop("the node spacing is not positive");
+        }
 
         else if(key=="sdf_resolution")
-        ss>>sdf_res;
+        {
+            count({1},"sdf_resolution <cells>");
+            sdf_res = integer(1);
+            if(sdf_res<1)
+            stop("the resolution is not positive");
+        }
 
         else if(key=="quadrature")
-        ss>>quad_res;
+        {
+            count({1},"quadrature <points>");
+            quad_res = integer(1);
+            if(quad_res<1)
+            stop("the number of points is not positive");
+        }
 
         else if(key=="grid_walls")
-        ss>>gridwalls;
+        {
+            count({1},"grid_walls <0|1>");
+            gridwalls = integer(1);
+        }
 
         else if(key=="wall")
         {
-            dem_vec n,x;
-            ss>>n(0)>>n(1)>>n(2)>>x(0)>>x(1)>>x(2);
+            count({6},"wall <nx> <ny> <nz> <x> <y> <z>");
+            dem_vec n(num(1),num(2),num(3)), x(num(4),num(5),num(6));
+            if(n.norm()<=1.0e-12)
+            stop("the normal of the wall is zero");
             dem_plane pl;
             pl.n = n.normalized();
             pl.d = pl.n.dot(x);
@@ -258,49 +364,48 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         }
         else if(key=="particle" || key=="fixed")
         {
-            int sid, mid;
+            // optional: angles, velocity, angular velocity (world frame); the velocities of a fixed
+            // particle are not used
+            count({5,8,11,14},key+" <shape> <material> <x> <y> <z> [<rx> <ry> <rz> [<u> <v> <w> [<wx> <wy> <wz>]]]");
             dem_body B;
-            double rx=0,ry=0,rz=0;
-            ss>>sid>>mid>>B.x(0)>>B.x(1)>>B.x(2);
-            if(ss>>rx>>ry>>rz)
-            {
-                if(key=="particle" && (ss>>B.v(0)>>B.v(1)>>B.v(2)))
-                {
-                    // optional angular velocity (world frame)
-                    double wx,wy,wz;
-                    if(ss>>wx>>wy>>wz)
-                    B.w = dem_vec(wx,wy,wz);
-                }
-            }
-            B.q = rotation(rx,ry,rz);
+            double val[14] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+            for(size_t k=3; k<tok.size(); ++k)
+            val[k-1] = num(k);
             B.fixed = (key=="fixed");
+            B.x = dem_vec(val[2],val[3],val[4]);
+            B.q = rotation(val[5],val[6],val[7]);
+            if(!B.fixed)
+            {
+                B.v = dem_vec(val[8],val[9],val[10]);
+                B.w = dem_vec(val[11],val[12],val[13]);
+            }
             brelease.push_back(release_time(B.fixed));
             bodies.push_back(B);
             brandom.push_back(0);
-            bshape.push_back(sid);
-            bmat.push_back(mid);
+            bshape.push_back(integer(1));
+            bmat.push_back(integer(2));
+            bline.push_back(lineno);
         }
         else if(key=="release")
         {
-            rel_t0 = 0.0;
-            rel_dt = 0.0;
-            rel_n = 1;
+            count({0,1,2,3},"release [<t0> [<dt> [<n>]]]");
+            rel_t0 = tok.size()>1 ? num(1) : 0.0;
+            rel_dt = tok.size()>2 ? num(2) : 0.0;
+            rel_n = tok.size()>3 ? integer(3) : 1;
             rel_count = 0;
-            if(ss>>rel_t0)
-            if(ss>>rel_dt)
-            ss>>rel_n;
+            if(rel_dt<0.0 || rel_n<1)
+            stop("the interval is negative or the group has no particle");
         }
         else if(key=="block")
         {
-            int sid, mid, nx, ny, nz, randrot=0;
-            unsigned int seed=1;
-            dem_vec x0, dx;
-            ss>>sid>>mid>>nx>>ny>>nz>>x0(0)>>x0(1)>>x0(2)>>dx(0)>>dx(1)>>dx(2);
-            if(ss>>randrot)
-            {
-                if(ss>>seed)
-                rng.seed(seed);
-            }
+            count({11,12,13},"block <shape> <material> <nx> <ny> <nz> <x> <y> <z> <dx> <dy> <dz> [<random rotation> [<seed>]]");
+            int sid = integer(1), mid = integer(2), nx = integer(3), ny = integer(4), nz = integer(5);
+            dem_vec x0(num(6),num(7),num(8)), dx(num(9),num(10),num(11));
+            int randrot = tok.size()>12 ? integer(12) : 0;
+            if(tok.size()>13)
+            rng.seed((unsigned int)(integer(13)));
+            if(nx<1 || ny<1 || nz<1)
+            stop("the block has no particles");
 
             for(int k=0; k<nz; ++k)
             for(int j=0; j<ny; ++j)
@@ -314,11 +419,15 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
                 brandom.push_back(randrot ? 1 : 0);
                 bshape.push_back(sid);
                 bmat.push_back(mid);
+                bline.push_back(lineno);
             }
         }
-        else if(p->mpirank==0)
-        cout<<"DEM: unknown keyword '"<<key<<"' in line "<<lineno<<" of "<<infile<<endl;
+        else
+        stop("unknown keyword '"+key+"'");
     }
+
+    if(bodies.empty() && p->mpirank==0)
+    cout<<"DEM: warning, "<<infile<<" has no particles"<<endl;
 
     if(core.mats.empty())
     {
@@ -332,6 +441,8 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
     for(auto &sd : shapedef)
     if(sd.second.type=="sphere" && sd.second.par.size()>=1)
     rsphere_max = std::max(rsphere_max,sd.second.par[0]);
+    // and the lines of CORAL
+    rsphere_max = std::max(rsphere_max,linereach);
 
     // build shapes
     for(auto &sd : shapedef)
@@ -377,7 +488,8 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         if(shapeindex.find(bshape[n])==shapeindex.end() || matindex.find(bmat[n])==matindex.end())
         {
             if(p->mpirank==0)
-            cout<<"DEM: particle "<<n<<" refers to an undefined shape or material"<<endl;
+            cout<<"DEM: error in "<<infile<<", line "<<bline[n]<<": the particle refers to an undefined shape ("<<bshape[n]
+                <<") or material ("<<bmat[n]<<")"<<endl;
             pgc->final(true);
         }
         bodies[n].shape = shapeindex[bshape[n]];
@@ -390,6 +502,33 @@ void dem_f::read_input(lexer *p, ghostcell *pgc)
         bodies[n].active = !(brelease[n]>0.0);
     }
     trelease = brelease;
+    for(auto &B : bodies)
+    {
+        idshape.push_back(B.shape);
+        idmat.push_back(B.mat);
+    }
+
+    // particles in the same place from the start (a line twice, a block with the spacing 0)
+    {
+        vector<int> order;
+        for(size_t n=0; n<bodies.size(); ++n)
+        if(bodies[n].active)
+        order.push_back(n);
+        auto xyz = [&](int n) {const dem_vec &x = bodies[n].x; return std::make_tuple(x(0),x(1),x(2));};
+        std::sort(order.begin(),order.end(),[&](int a, int b) {return xyz(a)<xyz(b);});
+        int twins=0, first=-1;
+        for(size_t k=1; k<order.size(); ++k)
+        {
+            int a = order[k-1], b = order[k];
+            if(xyz(a)!=xyz(b) || (bodies[a].fixed && bodies[b].fixed))
+            continue;
+            ++twins;
+            if(first<0)
+            first = std::max(a,b);
+        }
+        if(twins>0 && p->mpirank==0)
+        cout<<"DEM: warning, "<<twins<<" particles are in the place of another one (the first in line "<<bline[first]<<" of "<<infile<<")"<<endl;
+    }
 
     core.bodies = bodies;
 
@@ -438,6 +577,11 @@ void dem_f::contact_loads()
         }
 
         const dem_body &A = core.bodies[C.a], &B = core.bodies[C.b];
+        const int nf = np+1+int(fixedid.size());
+        if(A.structure)
+        add(nf+A.id-nglobal,P,C.ra.cross(P)+M);
+        if(B.structure)
+        add(nf+B.id-nglobal,-P,-C.rb.cross(P)-M);
         if(B.fixed)
         {
             auto it = fixedslot.find(B.id);
@@ -497,6 +641,26 @@ void dem_f::ini(lexer *p, ghostcell *pgc)
     {
         B.cpl.vprev = B.v;
         B.cpl.wprev = B.w;
+    }
+
+    // NHFLOW, all particles resolved (E 11 2): the forcing band is 1.5 cells wide on both sides of the surface, and
+    // a particle of less than 2.5 cells is band only. Grains of 0.8 cells in a dam break of 2.8 m/s
+    // drove the flow to 12 m/s, of 2 cells to 4.1 m/s, from 2.5 cells on there is no effect. Such
+    // particles are coupled unresolved, as with E 11 3
+    if(solver==5 && coupling==2)
+    {
+        const double cells = 2.5;
+        int small=0;
+        for(auto &B : core.bodies)
+        if(core.shapes[B.shape].deq<cells*dxs)
+        ++small;
+        if(small>0)
+        {
+            coupling = 3;
+            hybrid_ratio = cells;
+            if(p->mpirank==0)
+            cout<<"DEM: "<<small<<" particles are smaller than "<<cells<<" cells, too small for the resolved coupling (E 11 2): unresolved as with E 11 3, E 12 "<<cells<<endl;
+        }
     }
 
     // coupling mode per particle
@@ -584,20 +748,35 @@ void dem_f::ini_nhflow(lexer *p, ghostcell *pgc)
 // driver entry points
 // ---------------------------------------------------------------------------------------------
 
-void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+// the particles of dem.txt, or those of the checkpoint after a restart (I 45), whose outputs continue
+void dem_f::setup(lexer *p, ghostcell *pgc)
 {
     if(!initialized)
     {
-        solver = 6;
+        solver = p->A10==5 ? 5 : 6;
         ini(p,pgc);
+        if(solver==5)
+        ini_nhflow(p,pgc);
+        else
         ini_cfd(p,pgc);
         initialized = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
+        started = false;
+    }
+
+    // (PIC: initialized before the water is seeded, ini_bodies_cfd)
+    if(!started)
+    {
+        started = true;
         if(ckpt_pending)
         ckpt_apply(p,pgc);
         else
         print(p,pgc,false);
     }
+}
+
+void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
@@ -610,6 +789,8 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
     wf = [&](dem_core &c, double margin, vector<dem_contact> &cts) {walls_cfd(p,a,pgc,margin,cts);};
 
     run_step(p,pgc,wf);
+
+    bodies_cfd(p,a,pgc);
 
     feedback_cfd(p,a,pgc);
 
@@ -628,21 +809,11 @@ void dem_f::start_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
 void dem_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    if(!initialized)
-    {
-        solver = 5;
-        ini(p,pgc);
-        ini_nhflow(p,pgc);
-        initialized = true;
-        // a restart (I 45): the particles of the checkpoint, the outputs continue
-        if(ckpt_pending)
-        ckpt_apply(p,pgc);
-        else
-        print(p,pgc,false);
-    }
+    setup(p,pgc);
 
     double starttime = pgc->timer();
 
+    floor_nhflow(p,d,pgc);
     fluid_nhflow(p,d,pgc);
     internal_nhflow(p,d,pgc);
     set_loads(p,pgc);
@@ -683,6 +854,26 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
 
         if(B.ghost)
         continue;
+
+        // acceleration and angular acceleration of the last step by the loads alone, without the contacts
+        // (resolved particles, below; the loads of the last step are still in the body). With the contacts an
+        // impact would act again in the next step, through the virtual mass
+        dem_vec aold = dem_vec::Zero(), alold = dem_vec::Zero();
+        if(B.madd>0.0 && B.mode==1 && B.m>0.0)
+        {
+            aold = (B.F + B.m*g + B.madd*B.af)/(B.m + B.madd);
+            alold = B.invI*B.T;
+
+            // a particle that a contact holds, slows down or carries: the acceleration it had. With that
+            // of the loads alone the virtual mass pressed a resting particle on its support with 1 + m_v/m times
+            // its weight in the water. Only where it is the smaller one: no impact
+            if(dt_old>0.0)
+            {
+                dem_vec ap = (B.v - B.cpl.vprev)/dt_old;
+                if(ap.squaredNorm()<aold.squaredNorm() && (ap-aold).squaredNorm()>1.0e-12*aold.squaredNorm())
+                aold = ap;
+            }
+        }
 
         core.bodies[n].cpl.Flift.setZero();
         B.F.setZero();
@@ -770,11 +961,73 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
             if(solver==6)
             B.F -= core.bodies[n].cpl.mfl*g;         // gravity acts on the forced fluid in CFD, Uhlmann (2005)
 
+            // CFD, first step: no forcing has been done yet, so there is no forcing integral and no forced
+            // fluid mass, and the particle would fall freely for one step (g dt for every density). Its
+            // buoyancy in the fluid at its centre instead
+            if(solver==6 && dt_old<=0.0 && core.bodies[n].cpl.mfl<=0.0 && core.bodies[n].cpl.fluidcount>0)
+            B.F -= core.bodies[n].cpl.rhof*S.volume*g;
 
             if(solver==5)
             {
                 B.F += core.bodies[n].cpl.Fb;        // hydrostatic pressure is not part of the NHFLOW pressure
                 B.T += core.bodies[n].cpl.Tb;
+            }
+
+            // virtual mass and inertia (Schwarz, Kempe & Froehlich 2015). The forcing integral of this step
+            // answers the motion of the particle in the step before: the fluid that is forced to move with
+            // the particle acts one step late. If that fluid outweighs the particle, the particle overshoots
+            // more in every step (CFD, density ratio 0.94: 17 m/s after 0.3 s instead of rising slowly;
+            // NHFLOW, density ratio 1.05: the sphere spun up from round-off to 5000 rad/s in 0.76 s). The
+            // inertia of the forced fluid is added on both sides, on the right with the acceleration of the
+            // last step: (m + m_v) a = F + m g + m_v a_old, and the same for the rotation. The equation is
+            // unchanged once the acceleration changes slowly, and the lagged load can no longer exceed the
+            // inertia. The forced fluid is that of the particle with the band of the indicator around it
+            // (half width eps): its mass is taken as (1 + 2 eps/d)^3 and its moment of inertia as
+            // (1 + 2 eps/d)^5 of those of the displaced fluid, which is all of the band and so on the safe side.
+            // Single phase (CFD, F 81 1, F 41): the density at the centre of the particle goes to 0 as the centre comes out
+            // of the water, and a floating particle lost its virtual mass there while the water below still moved
+            // with it: the loads changed sign from step to step and threw it up (a cylinder of half the density of
+            // the water: jumps of its own size). The density of the water as long as the particle has some
+            double rhov = core.bodies[n].cpl.rhof;
+            const bool sph = solver==6 && p->F30>0 && (p->F81==1 || p->F41>0);
+
+            if(sph)
+            rhov = core.bodies[n].cpl.mfl>0.0 ? p->W1 : 0.0;
+
+            if(core.bodies[n].cpl.fluidcount>0 && rhov>0.0 && B.m>0.0)
+            {
+                double fsub = solver==5 ? std::min(1.0,core.bodies[n].cpl.vsub/S.volume) : 1.0;
+                double band = 1.0 + 2.0*hs_factor*dxs/S.deq;
+                double mdis = rhov*S.volume*fsub;
+
+                B.madd = band*band*band*mdis;
+                B.af = aold;
+
+                // rotation: (I + I_v) alpha = T + I_v alpha_old with I_v = k I, as a torque on the particle
+                double k = band*band*band*band*band*mdis/B.m;
+                dem_mat Iw = B.R*B.Ib.asDiagonal()*B.R.transpose();
+
+                // Single phase: these loads are those of the middle of the last step, and the particle takes them over
+                // the next one, a step late. For a floating particle that is a force along its velocity: a
+                // cylinder of 10 cells across kept bobbing with 1/10 of its diameter, with a quarter of the
+                // time step it came to rest. To the middle of the next step with the change since the step before
+                if(sph)
+                {
+                    dem_cpl &c = core.bodies[n].cpl;
+                    const dem_vec G = B.F + B.madd*B.af, GT = B.T + k*(Iw*alold);
+
+                    if(c.Gsteps>=2)
+                    {
+                    B.F += G - c.Gold;
+                    B.T += GT - c.GTold;
+                    }
+
+                    c.Gold = G;
+                    c.GTold = GT;
+                    c.Gsteps = std::min(c.Gsteps+1,2);
+                }
+
+                B.T = (B.T + k*(Iw*alold))/(1.0 + k);
             }
         }
     }
@@ -1275,6 +1528,121 @@ bool dem_f::owns(lexer *p, double x, double y, double z)
     return true;
 }
 
+// contacts with the grid walls, used by walls_cfd and walls_nhflow. The bed and the solid are two surfaces with their
+// own contacts. As one level set (the smaller distance of the two) they gave a sphere one contact, where
+// the bed meets a pier with the bed in one step and with the pier in the next: a sphere of 30 mm
+// radius rocked there without end, 3.4 mm deep in the walls
+void dem_f::walls_grid(lexer *p, ghostcell *pgc, double margin, vector<dem_contact> &cts, const bool *has,
+                       const std::function<double(double,double,double,int)> &dist)
+{
+    // wall distance at the particle centres for a quick rejection
+    vector<double> phic(nb,1.0e20);
+    for(int n=0; n<nb; ++n)
+    {
+        const dem_body &B = core.bodies[n];
+        if(B.active && !B.fixed && !B.structure && owns(p,B.x(0),B.x(1),B.x(2)))
+        phic[n] = dist(B.x(0),B.x(1),B.x(2),0);
+    }
+    reduce_owner(pgc,phic,1,true,true);
+
+    double h = 0.5*dxs;
+    vector<double> loc;
+
+    auto normal = [&](const dem_vec &x, int surf)
+    {
+        dem_vec g;
+        g(0) = dist(x(0)+h,x(1),x(2),surf) - dist(x(0)-h,x(1),x(2),surf);
+        g(1) = p->j_dir==1 ? dist(x(0),x(1)+h,x(2),surf) - dist(x(0),x(1)-h,x(2),surf) : 0.0;
+        g(2) = dist(x(0),x(1),x(2)+h,surf) - dist(x(0),x(1),x(2)-h,surf);
+        double nn = g.norm();
+        return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
+    };
+
+    auto push = [&](int n, int feature, const dem_vec &x, const dem_vec &nrm, double gap)
+    {
+        loc.insert(loc.end(),{double(n),double(feature),x(0),x(1),x(2),nrm(0),nrm(1),nrm(2),gap});
+    };
+
+    for(int n=0; n<nb; ++n)
+    {
+        const dem_body &B = core.bodies[n];
+        const dem_shape &S = core.shapes[B.shape];
+
+        if(!B.active || B.fixed || phic[n]>1.0e19 || phic[n]-S.rbound>margin)
+        continue;
+
+        for(int surf=1; surf<=2; ++surf)
+        {
+        if(!has[surf])
+        continue;
+        const int fsurf = surf==2 ? solid_feature : 0;
+
+        if(S.type==DEM_SPHERE)
+        {
+            if(owns(p,B.x(0),B.x(1),B.x(2)))
+            {
+                double gap = dist(B.x(0),B.x(1),B.x(2),surf) - S.dim(0);
+                if(gap<margin)
+                {
+                    dem_vec nrm = normal(B.x,surf);
+                    push(n,fsurf,B.x - nrm*(S.dim(0)+0.5*gap),nrm,gap);
+                }
+            }
+            continue;
+        }
+
+        for(size_t q=0; q<S.nodes.size(); ++q)
+        {
+            dem_vec xw = B.x + B.R*S.nodes[q];
+            if(!owns(p,xw(0),xw(1),xw(2)))
+            continue;
+
+            double phi = dist(xw(0),xw(1),xw(2),surf);
+            if(phi<margin)
+            {
+                dem_vec nrm = normal(xw,surf);
+                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
+                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
+                continue;
+                push(n,int(q)+fsurf,xw - 0.5*phi*nrm,nrm,phi);
+            }
+        }
+
+        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
+        // wall planes: found with the wall normal at the centroid, once more with the normal at the
+        // point found, on the rank that owns the centroid
+        if(owns(p,B.x(0),B.x(1),B.x(2)))
+        {
+            dem_vec ys[2];
+            int fs[2];
+            int ns = S.support(-(B.R.transpose()*normal(B.x,surf)),ys,fs);
+            if(ns>0)
+            {
+                dem_vec xm = dem_vec::Zero();
+                for(int q=0; q<ns; ++q)
+                xm += (B.x + B.R*ys[q])/double(ns);
+                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm,surf)),ys,fs) : 0;
+            }
+            for(int q=0; q<ns; ++q)
+            {
+                dem_vec xw = B.x + B.R*ys[q];
+                if(!owns(p,xw(0),xw(1),xw(2)))
+                continue;
+
+                double phi = dist(xw(0),xw(1),xw(2),surf);
+                if(phi<margin)
+                {
+                    dem_vec nrm = normal(xw,surf);
+                    push(n,fs[q]+fsurf,xw - 0.5*phi*nrm,nrm,phi);
+                }
+            }
+        }
+        }
+    }
+
+    route_walls(p,pgc,loc,cts);
+}
+
 void dem_f::release(lexer *p, ghostcell *pgc)
 {
     // the particles whose release time (dem.txt) has come. A waiting particle lies inside the domain
@@ -1288,13 +1656,7 @@ void dem_f::release(lexer *p, ghostcell *pgc)
         if(!(trelease[B.id]>0.0) || trelease[B.id]>p->simtime+1.0e-9*std::max(p->dt,1.0e-12))
         continue;
 
-        double r = 2.0*core.shapes[B.shape].rbound;
-        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
-        if(solver==6)
-        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
-        if(p->j_dir==1)
-        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
-        if(out)
+        if(outside(p,B))
         continue;
 
         B.active = true;
@@ -1311,6 +1673,45 @@ void dem_f::release(lexer *p, ghostcell *pgc)
     cout<<"DEM: "<<int(count+0.5)<<" particles released at "<<p->simtime<<" s"<<endl;
 }
 
+// two bounding radii out of the domain. NHFLOW: also that far below the floor (floor_nhflow). There is no bed
+// beyond the open end of a flume, and a particle that had just passed it fell without an end: its
+// velocity set the number of DEM steps for all particles (63 after 1.5 s, up to the limit of 1000)
+bool dem_f::outside(lexer *p, const dem_body &B) const
+{
+    double r = 2.0*core.shapes[B.shape].rbound;
+    if(B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r)
+    return true;
+    if(p->j_dir==1 && (B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r))
+    return true;
+    if(solver==6)
+    return B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
+    return B.x(2)<zfloor-r;
+}
+
+// a particle whose state or load is not a finite number: the run stops and names it. Comparisons with NaN
+// are false, so such a particle was in no contact, never left the domain, and its reaction took the
+// NaN to the flow, while the DEM line of the log looked normal
+void dem_f::check_state(lexer *p, ghostcell *pgc, const string &when)
+{
+    int bad = 0;
+    for(const auto &B : core.bodies)
+    {
+        if(B.ghost || !B.active)
+        continue;
+        bool state = B.x.allFinite() && B.q.coeffs().allFinite() && B.v.allFinite() && B.w.allFinite();
+        bool load = B.F.allFinite() && B.T.allFinite() && B.uf.allFinite() && B.af.allFinite()
+                 && std::isfinite(B.K) && std::isfinite(B.Kr) && std::isfinite(B.madd);
+        if(state && load)
+        continue;
+        if(bad==0 && (B.tier==0 || p->mpirank==0))
+        cout<<endl<<"!!! EMERGENCY STOP  --  DEM: the "<<(state ? "fluid force" : "position or velocity")<<" of particle "<<B.id
+            <<" is not a finite number ("<<when<<", t "<<p->simtime<<" s, x "<<B.x.transpose()<<")  !!!"<<endl<<endl;
+        bad = 1;
+    }
+    if(pgc->globalimax(bad)>0)
+    pgc->final(true);
+}
+
 void dem_f::deactivate(lexer *p)
 {
     for(auto &B : core.bodies)
@@ -1318,14 +1719,7 @@ void dem_f::deactivate(lexer *p)
         if(!B.active || B.ghost)
         continue;
 
-        double r = 2.0*core.shapes[B.shape].rbound;
-        bool out = B.x(0)<p->global_xmin-r || B.x(0)>p->global_xmax+r;
-        if(solver==6)
-        out = out || B.x(2)<p->global_zmin-r || B.x(2)>p->global_zmax+r;
-        if(p->j_dir==1)
-        out = out || B.x(1)<p->global_ymin-r || B.x(1)>p->global_ymax+r;
-
-        if(out)
+        if(outside(p,B))
         {
             B.active = false;
             B.v.setZero();
@@ -1521,7 +1915,13 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     }
 
     release(p,pgc);
+    check_state(p,pgc,"before the DEM step");
 
+    // CORAL's lines, from its last step
+    for(auto &B : core.bodies)
+    line_apply(B,p->dt);
+
+    hull_insert(p,pgc);
     nsub = substeps(p,pgc);
     maxiter_used = 0;
     std::fill(cload.begin(),cload.end(),0.0);
@@ -1535,6 +1935,11 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         maxiter_used = std::max(maxiter_used,core.iterations);
     }
 
+    lineload.clear();
+    mark_loaded(pgc);
+    hull_remove(p,pgc);
+    check_state(p,pgc,"after the DEM step");
+
     // hydrodynamic force over the step (drag and added mass evaluated with the new velocity)
     for(auto &B : core.bodies)
     {
@@ -1542,6 +1947,9 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
         B.cpl.Fhyd = B.F + B.K*(B.uf - B.v) + B.madd*(B.af - ap);
+        // resolved: the load itself, the virtual mass is not a force of the fluid
+        if(B.mode==1)
+        B.cpl.Fhyd = B.F;
 
         // a fixed resolved particle takes no load in set_loads; its output is the force of the fluid on it,
         // with the terms of a moving resolved particle: forcing integral, rate of change of the fluid
@@ -1586,6 +1994,7 @@ void dem_f::ckpt_pack_full(vector<double> &v, const dem_body &B, const vector<in
     w.d(double(dest.size()));
     for(int k : dest)
     w.d(k);
+    w.d(B.loaded?1:0);
 }
 
 void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
@@ -1597,20 +2006,32 @@ void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
     dest.assign(size_t(r.i()),0);
     for(int &k : dest)
     k = r.i();
+    if(ckpt_version>=2)
+    B.loaded = r.i()==1;
 }
 
 void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
 {
     // a checkpoint before the first step: the particles of dem.txt are not set up yet
-    if(!initialized)
+    if(!started)
     {
         g.push_back(0.0);
         return;
     }
 
-    g.push_back(1.0);   // version
+    g.push_back(hulls.empty() ? 2.0 : 3.0);   // version (ckpt_version)
     for(double x : {printtime,double(printcount),dt_old,double(porinit),rkwarn?1.0:0.0,double(nsub),double(maxiter_used)})
     g.push_back(x);
+    // floating bodies: velocities and contact loads of the last step
+    dem_writer w(g);
+    for(const auto &H : hulls)
+    {
+        w.d(H.seen?1:0);
+        w.v(H.v);
+        w.v(H.w);
+        w.v(H.F);
+        w.v(H.T);
+    }
 
     rk.push_back(double(core.bodies.size()));
     for(size_t n=0; n<core.bodies.size(); ++n)
@@ -1625,14 +2046,60 @@ bool dem_f::ckpt_restore(lexer *p, const vector<double> &g, const vector<vector<
     // a checkpoint before the first step: the run starts from dem.txt
     if(g[0]==0.0)
     return true;
-    if(g[0]!=1.0 || g.size()<8 || ranks.empty())
+    if((g[0]!=1.0 && g[0]!=2.0 && g[0]!=3.0) || g.size()<8 || ranks.empty())
     return false;
 
+    ckpt_version = int(g[0]);
     ckpt_global = g;
     ckpt_ranks = ranks;
     ckpt_same = same;
     ckpt_pending = true;
     return true;
+}
+
+// the particles of the checkpoint against those of dem.txt: their number, and for each one its shape and material
+// with the mass and inertia that follow from them. With another dem.txt the run went on with the wrong
+// masses, or read outside the list of the shapes
+void dem_f::ckpt_check(ghostcell *pgc, const vector<dem_body> &bodies)
+{
+    int count = 0, bad = 0, first = nglobal;
+    for(const auto &B : bodies)
+    {
+        if(B.ghost)
+        continue;
+        if(B.tier==0 || myrank==0)
+        ++count;
+
+        bool ok = B.id>=0 && B.id<int(idshape.size()) && B.shape==idshape[B.id] && B.mat==idmat[B.id];
+        if(ok)
+        {
+            const dem_shape &S = core.shapes[B.shape];
+            double rho = core.mats[B.mat].rho;
+            ok = fabs(B.m - rho*S.volume)<=1.0e-9*rho*S.volume
+              && (B.Ib - rho*S.inertia_unit).norm()<=1.0e-9*rho*S.inertia_unit.norm();
+        }
+        if(!ok)
+        {
+            bad = 1;
+            first = std::min(first,std::max(B.id,0));
+        }
+    }
+    count = pgc->globalisum(count);
+    bad = pgc->globalimax(bad);
+    first = pgc->globalimin(first);
+    if(count==nglobal && bad==0)
+    return;
+
+    if(myrank==0)
+    {
+        cout<<endl<<"DEM: error, the checkpoint does not belong to this "<<infile<<": ";
+        if(count!=nglobal)
+        cout<<count<<" particles in the checkpoint, "<<nglobal<<" in "<<infile;
+        else
+        cout<<"particle "<<first<<" has another shape, size or density";
+        cout<<endl<<endl;
+    }
+    pgc->final(true);
 }
 
 void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
@@ -1648,6 +2115,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
     // length of the last DEM step, for the warm start of the first step after the restart
     core.cachedt = nsub>0 ? dt_old/double(nsub) : 0.0;
     maxiter_used = int(ckpt_global[7]);
+    hullstate.assign(ckpt_global.begin()+8,ckpt_global.end());
 
     // the replicated particles after the set-up (tier 1 on this decomposition)
     std::set<int> tier1;
@@ -1666,6 +2134,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
         for(size_t q=0; q<n; ++q)
         ckpt_unpack_full(r,core.bodies[q],ghostdest[q]);
         size_t pos = r.pos;
+        ckpt_check(pgc,core.bodies);
         core.cache_restore(v,pos);
         rebuild_maps();
     }
@@ -1693,8 +2162,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
             }
         }
 
-        // tiers of this decomposition (set-up), owners by the centroid; an inactive particle outside
-        // every subdomain stays with rank 0
+        // tiers of this decomposition (set-up), owners by the centroid
         vector<dem_body> keep;
         auto put = [&](dem_body B, bool replicated)
         {
@@ -1709,10 +2177,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
                 return;
             }
             B.tier = 0;
-            int r = find_owner(B.x);
-            if(r<0 && !B.active)
-            r = 0;
-            if(r==myrank)
+            if(nearest_owner(B.x)==myrank)
             {
                 B.owner = myrank;
                 keep.push_back(B);
@@ -1723,6 +2188,7 @@ void dem_f::ckpt_apply(lexer *p, ghostcell *pgc)
         // replicated first (as the set-up orders them)
         std::stable_sort(keep.begin(),keep.end(),[](const dem_body &a, const dem_body &b){ return a.tier>b.tier; });
         core.bodies.swap(keep);
+        ckpt_check(pgc,core.bodies);
         ghostdest.clear();
         rebuild_maps();
         if(nproc>1)

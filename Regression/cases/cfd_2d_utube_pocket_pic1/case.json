@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "closed"
+ ],
+ "description": "As cfd_2d_utube_pocket with PIC single phase (F 81 1 with F 41 2): the closed air pockets on the surface of the particles. The right chamber holds its water column (0.35 m against 0.27 m left) with the pressure of its expansion, -750 Pa in the mean; without F 41 2 the levels equalise.",
+ "covers": [
+  "pic_f_pocket: the pockets of F 41 2 with F 81 1, their pressure in the cells that become air in the stages of the step",
+  "cfd_pocket: the pressure from the predicted volume (F 81 1)"
+ ],
+ "architect": "Hans Bihs"
+}

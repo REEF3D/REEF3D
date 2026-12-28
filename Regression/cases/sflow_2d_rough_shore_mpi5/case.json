@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_rough_shore",
+ "np": 5,
+ "same_as": "sflow_2d_rough_shore",
+ "description": "sflow_2d_rough_shore on 5 ranks: the gauges bitwise those of one rank (the solid flags of three ghost cells in the WENO stencils next to dry cells).",
+ "tags": [
+  "2d",
+  "sflow",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_reconstruct_weno::prepare on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

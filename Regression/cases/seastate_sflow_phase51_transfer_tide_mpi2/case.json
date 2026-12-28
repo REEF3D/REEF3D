@@ -1,0 +1,16 @@
+{
+ "base": "seastate_sflow_phase51_transfer_tide",
+ "np": 2,
+ "description": "seastate_sflow_phase51_transfer_tide on 2 ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_coupling::forces with a transfer function across the ranks"
+ ],
+ "same_as": "seastate_sflow_phase51_transfer_tide"
+}

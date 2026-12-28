@@ -1,0 +1,18 @@
+{
+ "description": "REEF3D::SEASTATE coupled with SFLOW, periodic sides in y (DIVEMesh C 22 1) between two ranks, oblique sea on the plane beach of seastate_sflow_setup: the spectra, the water level and the longshore current go on across the sides. The sweeps of the ranks run from the halo of the last exchange (A 781 1 would wait for itself around the ring); the hydrostatic explicit SFLOW sets REEFMG2D up without using it.",
+ "solver": "sflow",
+ "np": 2,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "periodic sides in SFLOW and SEASTATE",
+  "A 781 with periodic sides",
+  "reefmg2D::periodic_stop"
+ ]
+}

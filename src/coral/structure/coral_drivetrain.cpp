@@ -72,9 +72,25 @@ double drivetrain::shaft_torque(const model &m) const
     return settings.k*d + settings.c*(shaft_->rotation_rate(m) - gen_->rotation_rate(m));
 }
 
+void drivetrain::static_mode(const model &m, double, bool on)
+{
+    static_ = on && hold_in_static;
+    if(static_)
+        ref_ = (gen_ ? gen_ : shaft_)->rotation_coordinate(m);
+}
+
+double drivetrain::brake_torque(const model &m) const
+{
+    if(!static_)
+        return 0.0;
+    const double kb = settings.k > 0.0 ? 100.0*settings.k : 1.0e10;
+    return -kb*std::remainder((gen_ ? gen_ : shaft_)->rotation_coordinate(m) - ref_, 2.0*M_PI);
+}
+
 void drivetrain::eval(const model &m, double, VecX &f) const
 {
-    const double Tl = -settings.N*generator_torque(m);
+    // held in the static equilibrium: the brake instead of the generator
+    const double Tl = static_ ? brake_torque(m) : -settings.N*generator_torque(m);
     if(gen_)
     {
         const double Ts = shaft_torque(m);
@@ -83,6 +99,24 @@ void drivetrain::eval(const model &m, double, VecX &f) const
     }
     else
         shaft_->add_axial_torque(m, Tl, f);
+
+    // the generator's gyroscopic moment: J_gen (N omega + omega_n . e) about the shaft, not N^2 J_gen (omega + omega_n . e)
+    const double N = settings.N;
+    if(settings.J_gen > 0.0 && N != 1.0 && shaft_->body_a >= 0)
+    {
+        const joint *j = gen_ ? gen_ : shaft_;
+        const Vec3 e = shaft_->axis(m);
+        const Vec3 wn = m.body(shaft_->body_a).omega_global();
+        const double dh = settings.J_gen*((N*N - N)*j->rotation_rate(m) + (N*N - 1.0)*wn.dot(e));
+        m.add_moment(f, j->body_b, dh*wn.cross(e));
+
+        // and its inertia about the shaft: 1/2 J_gen (N w_g - (N - 1) w_n)^2 with w_g, w_n the speeds about e of the
+        // body that carries it and of the nacelle; 1/2 N^2 J_gen w_g^2 of it is the body's own inertia
+        const rigid_body &A = m.body(shaft_->body_a), &B = m.body(j->body_b);
+        const double ag = (B.R*B.wd).dot(e), an = (A.R*A.wd).dot(e);
+        m.add_moment(f, j->body_b, settings.J_gen*N*(N - 1.0)*an*e);
+        m.add_moment(f, shaft_->body_a, settings.J_gen*(N - 1.0)*(N*ag - (N - 1.0)*an)*e);
+    }
 }
 
 void drivetrain::channel_names(std::vector<std::string> &c) const

@@ -47,6 +47,9 @@ zones given directly (ctrl.txt, repeatable; read into lexer, control.h):
                                6: clamped discharge edge (3-6 NHFLOW; y edges in 3D only)
   B 521 id edge s0 s1 width    edge 1: x-, 2: x+, 3: y-, 4: y+; along-edge range
                                [s0,s1] from the edge's start (s1 <= s0: whole edge)
+                               a relaxation zone along y- or y+ from the offshore depth to the shore, with the
+                               B 92 waves and an outflow side (C 13 2 / C 12 2): the open side of a coast in
+                               NHFLOW (iowave_nhflow_lateral.cpp)
   B 524 id source              source of the zone (repeatable; 1: the B 92 wave); a Riemann
                                edge carries the waves of its B 524 sources (none without B 524)
   B 523 id background          tidal / current background of the zone (B 510); a relaxation
@@ -65,7 +68,7 @@ zones given directly (ctrl.txt, repeatable; read into lexer, control.h):
                                the zones of the native grid (bedges, ioflow_amr_block)
 --------------------------------------------------------------------*/
 
-enum class bc_method {relax, beach, riemann, flather, clamp_level, clamp_q};
+enum class bc_method {relax, beach, riemann, flather, clamp_level, clamp_q, lateral};
 
 class bc_zone
 {

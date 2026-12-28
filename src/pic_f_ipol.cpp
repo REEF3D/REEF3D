@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"pic_f.h"
 #include"lexer.h"
 #include"field.h"
+#include"cell_index.h"
 #include<algorithm>
 
 // Trilinear interpolation for the particles on the non-uniform staggered grid, valid in the
@@ -37,15 +38,34 @@ Architect: Hans Bihs
 
 namespace
 {
+// the last of the n ascending values A that is <= x, within 0 ... n-2: from the place it has with equal
+// spacing, a few steps from there, else by bisection
+inline int find(const double *A, int n, double x)
+{
+    const double s = (x-A[0])/(A[n-1]-A[0])*double(n-1);
+    int q = s>0.0 ? (s<double(n-2) ? int(s) : n-2) : 0;
+
+    for(int m=0; m<4; ++m)
+    {
+        if(q<n-2 && A[q+1]<=x)
+        ++q;
+        else
+        if(q>0 && A[q]>x)
+        --q;
+        else
+        return q;
+    }
+
+    q = int(std::upper_bound(A,A+n,x) - A) - 1;
+
+    return std::max(0,std::min(q,n-2));
+}
+
 // the interval of x among the coordinates c(i) = A[i+base], i = lo ... hi: c(i) <= x < c(i+1),
 // clamped to the ends; t the weight of c(i+1), within [0,1] (no extrapolation)
 void bracket(const double *A, int base, int lo, int hi, double x, int &i, double &t)
 {
-    const double *first = A + lo + base;
-    const double *last  = A + hi + base + 1;
-
-    int q = int(std::upper_bound(first, last, x) - first) - 1 + lo;
-    q = std::max(lo, std::min(q, hi-1));
+    const int q = lo + find(A+lo+base, hi-lo+1, x);
 
     const double c0 = A[q+base];
     const double c1 = A[q+1+base];
@@ -58,19 +78,16 @@ void bracket(const double *A, int base, int lo, int hi, double x, int &i, double
 // the cell (with the margin) that holds x along an axis with the nodes N, n cells
 int pic_f::cell(const double *N, int n, double x) const
 {
-    const double *first = N;
-    const double *last  = N + n + 2*marge + 1;
-
-    const int q = int(std::upper_bound(first, last, x) - first) - 1 - marge;
+    const int q = find(N,n+2*marge+1,x) - marge;
 
     return std::max(-fmarg, std::min(q, n+fmarg-1));
 }
 
-// the corner values of the interpolation (pic_f::ipol) and their weights: n of them (8 in 3D, 4 in 2D)
-int pic_f::stencil(lexer *p, int type, double xp, double yp, double zp, int *ii, int *jj, int *kk, double *ww) const
+// the first corner of the interpolation and the weights of the ones next to it
+void pic_f::corner(lexer *p, int type, double xp, double yp, double zp, int &i0, int &j0, int &k0, double &tx, double &ty, double &tz) const
 {
-    int i0,j0=0,k0;
-    double tx,ty=0.0,tz;
+    j0 = 0;
+    ty = 0.0;
 
     // x: faces for u, centres else
     if(type==1)
@@ -90,6 +107,14 @@ int pic_f::stencil(lexer *p, int type, double xp, double yp, double zp, int *ii,
     bracket(p->ZN, 1+marge, -fmarg, p->knoz+fmarg-2, zp, k0, tz);
     else
     bracket(p->ZP, marge, -fmarg, p->knoz+fmarg-1, zp, k0, tz);
+}
+
+// the corner values of the interpolation (pic_f::ipol) and their weights: n of them (8 in 3D, 4 in 2D)
+int pic_f::stencil(lexer *p, int type, double xp, double yp, double zp, int *ii, int *jj, int *kk, double *ww) const
+{
+    int i0,j0,k0;
+    double tx,ty,tz;
+    corner(p,type,xp,yp,zp,i0,j0,k0,tx,ty,tz);
 
     const double wx[2] = {1.0-tx, tx};
     const double wy[2] = {1.0-ty, ty};
@@ -113,13 +138,31 @@ int pic_f::stencil(lexer *p, int type, double xp, double yp, double zp, int *ii,
 
 double pic_f::ipol(lexer *p, field &f, int type, double xp, double yp, double zp) const
 {
-    int ii[8], jj[8], kk[8];
-    double ww[8];
-    const int n = stencil(p,type,xp,yp,zp,ii,jj,kk,ww);
+    // the values and weights of pic_f::stencil, straight from the array
+    int i0,j0,k0;
+    double tx,ty,tz;
+    corner(p,type,xp,yp,zp,i0,j0,k0,tx,ty,tz);
 
+    const int sx = p->jmax*p->kmax, sy = p->kmax;
+    const double *V = f.V + cell_index(p,i0,j0,k0);
+    const double wx[2] = {1.0-tx, tx};
+    const double wz[2] = {1.0-tz, tz};
+
+    if(p->j_dir==0)
+    return wx[0]*wz[0]*V[0] + wx[0]*wz[1]*V[1] + wx[1]*wz[0]*V[sx] + wx[1]*wz[1]*V[sx+1];
+
+    const double wy[2] = {1.0-ty, ty};
     double val=0.0;
-    for(int m=0; m<n; ++m)
-    val += ww[m]*f(ii[m],jj[m],kk[m]);
+
+    for(int a=0; a<2; ++a)
+    for(int b=0; b<2; ++b)
+    {
+    const double wh = wx[a]*wy[b];
+    const double *q = V + a*sx + b*sy;
+
+    val += wh*wz[0]*q[0];
+    val += wh*wz[1]*q[1];
+    }
 
     return val;
 }

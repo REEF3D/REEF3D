@@ -33,6 +33,8 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_closed.h"
 #include"output_folder.h"
+#include"reefckpt.h"
+#include"pic_gfm.h"
 #include<sys/stat.h>
 
 // X 14 11: the added mass of the hull on the grid (CFD, as NHFLOW X 15 11, 6DOF_obj_nhflow_addedmass.cpp)
@@ -233,7 +235,8 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
             char str[200];
             snprintf(str,200,"./REEF3D_CFD_6DOF/REEF3D_6DOF_addedmass_%i.dat",n6DOF);
             output_folder_of(str);
-            amout_.open(str);
+            // (a restart, I 45: the log of the run goes on)
+            if(reefckpt_open(amout_,str,p->I45))
             amout_<<"time \t A11 \t A22 \t A33 \t A44 \t A55 \t A66 \t A15 \t A24 \t mass"<<endl;
         }
         
@@ -297,7 +300,7 @@ void sixdof_obj_cfd::added_mass_loads(lexer *p, fdm *a, ghostcell *pgc, field &P
         // to the hull with the pressure gradient at the wall, dp/dn = -rho n.a
         if(x34>=2 && x42>0.0)
         {
-            const double rho_m = p->ccipol4a(a->ro,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
+            const double rho_m = pic_gfm_density(p,a,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
             const double rx = xc - c_(0), ry = yc - c_(1), rz = zc - c_(2);
             double ax = 0.0, ay = 0.0, az = 0.0;
             

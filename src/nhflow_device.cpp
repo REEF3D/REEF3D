@@ -221,6 +221,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0 || p->A588>0 || p->A589>0 || p->A590>0
        || (p->A580==1 && p->gridgeo!=nullptr) || p->A599==1,"direct forcing solids (A 580-590, A 599)");
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
+    no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
     // the curvilinear grid (G 50): the explicit hydrostatic step on one block
     no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
@@ -232,6 +233,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
     no(p->E10>0,"DEM (E 10)");
+    no(p->Z60>0,"surfers (Z 60)");
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
     no(p->W200>0,"atmospheric forcing (W 200)");
@@ -239,7 +241,9 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P64>0 || p->P65>0 || p->P66>0,"pressure and velocity probes (P 64, P 65, P 66)");
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
+    no(p->P167>0,"discharge gauges (P 167)");
     no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
+    no(p->A380>0,"ice floes (A 380)");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
     // met_forcing with the Coriolis force only (W 211 without W 200): on the device
     no(d->wave!=nullptr || (d->met!=nullptr && (d->met->wind || d->met->pressure)) || d->slide!=nullptr || d->thinbody!=nullptr,
@@ -599,6 +603,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_ZN] = tm>0 ? p->knoz+1+4*mg : 0;
     len[NA_WLN] = tm>0 ? NS : 0;
     }
+    len[NA_WLI] = dif ? NS : 0;
     len[NA_ZBE] = 2*nz;
     len[NA_ZBU] = 4*nz*p->knoz;
     len[NA_EBG] = 3*ne;
@@ -839,6 +844,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         std::string e;
         rmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
 
+        if(rmg!=nullptr)
+        rmg->use_buffer(be->bytes_buffer(),rmgoff);
+
         if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
         {
         delete rmg;
@@ -866,8 +874,6 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int jj=0; jj<rdesc[l].ny+2; ++jj) hy[jj] = float(rhy[l][jj]);
         }
 
-        if(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")!=nullptr)
-        qshare = be->share_queue();
         }
     }
 
@@ -880,6 +886,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
         std::string e;
         srmg = reefmg_device_create(p->N60==1 ? 1 : 2,e);
+
+        if(srmg!=nullptr)
+        srmg->use_buffer(be->bytes_buffer(),srmgoff);
 
         if(srmg!=nullptr && !srmg->build(sdesc,0,0,true,B+srmgoff,e))
         {
@@ -930,6 +939,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         }
         }
     }
+
+    // one queue for the step and the solves, where every REEFMG device of this grid binds the buffer of B itself
+    if(one_queue() && (rmg!=nullptr || srmg!=nullptr) && (rmg==nullptr || rmg->one_buffer()) && (srmg==nullptr || srmg->one_buffer()))
+    qshare = be->share_queue();
 
     // the lists
     for(int g=0; g<NG_N; ++g)
@@ -1468,7 +1481,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(bits==64) put<double>(NA_FC,fc.data(),NS); else put<float>(NA_FC,fc.data(),NS);
     }
 
-    // the WENO coefficients of the faces of an index (weno_nug_func: staggering 1, the faces i+1/2): qf[6][2],
+    // the WENO coefficients of the faces of an index (weno_nug_func: set 0, cell values, the faces i+1/2
+    // on the grid lines, as nhflow_reconstruct_weno): qf[6][2],
     // isf[6][3], cf[6]
     {
     weno_nug_func wn(p);
@@ -1479,24 +1493,24 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         for(int r=0; r<nx; ++r)
         for(int m=0; m<6; ++m)
         {
-        cx[36*r + 2*m]   = wn.qfx[r][1][m][0];
-        cx[36*r + 2*m+1] = wn.qfx[r][1][m][1];
-        cx[36*r + 12 + 3*m]   = wn.isfx[r][1][m][0];
-        cx[36*r + 12 + 3*m+1] = wn.isfx[r][1][m][1];
-        cx[36*r + 12 + 3*m+2] = wn.isfx[r][1][m][2];
-        cx[36*r + 30 + m] = wn.cfx[r][1][m];
+        cx[36*r + 2*m]   = wn.qfx[r][0][m][0];
+        cx[36*r + 2*m+1] = wn.qfx[r][0][m][1];
+        cx[36*r + 12 + 3*m]   = wn.isfx[r][0][m][0];
+        cx[36*r + 12 + 3*m+1] = wn.isfx[r][0][m][1];
+        cx[36*r + 12 + 3*m+2] = wn.isfx[r][0][m][2];
+        cx[36*r + 30 + m] = wn.cfx[r][0][m];
         }
 
         if(p->j_dir)
         for(int r=0; r<ny; ++r)
         for(int m=0; m<6; ++m)
         {
-        cy[36*r + 2*m]   = wn.qfy[r][1][m][0];
-        cy[36*r + 2*m+1] = wn.qfy[r][1][m][1];
-        cy[36*r + 12 + 3*m]   = wn.isfy[r][1][m][0];
-        cy[36*r + 12 + 3*m+1] = wn.isfy[r][1][m][1];
-        cy[36*r + 12 + 3*m+2] = wn.isfy[r][1][m][2];
-        cy[36*r + 30 + m] = wn.cfy[r][1][m];
+        cy[36*r + 2*m]   = wn.qfy[r][0][m][0];
+        cy[36*r + 2*m+1] = wn.qfy[r][0][m][1];
+        cy[36*r + 12 + 3*m]   = wn.isfy[r][0][m][0];
+        cy[36*r + 12 + 3*m+1] = wn.isfy[r][0][m][1];
+        cy[36*r + 12 + 3*m+2] = wn.isfy[r][0][m][2];
+        cy[36*r + 30 + m] = wn.cfy[r][0][m];
         }
 
     put1(NA_CX,cx.data(),long(cx.size()));
@@ -1505,10 +1519,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     // the smallest horizontal cell of the wet cells (nhflow_timestep::start)
     dxm = 1.0e20;
+    dxm_x = dxm_y = 1.0e10;
 
     LOOP
     WETDRY
     {
+    dxm_x = MIN(dxm_x, p->geo_curv==1 ? nhflow_curv::width1(p,i,j) : p->DXN[IP]);
+    dxm_y = MIN(dxm_y, p->geo_curv==1 ? nhflow_curv::width2(p,i,j) : p->DYN[JP]);
+
     double dx = p->DXN[IP];
 
     if(p->j_dir==1 && p->knoy>1)
@@ -1895,7 +1913,8 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
             const double v = 0.5*gg*e*e + gg*e*dd;
             (void)kk;
 
-            if(v!=c0)
+            // to round-off: the compiler may form the sum with or without fused multiply-add here and in ghostcell::start1V
+            if(fabs(v-c0)>1.0e-12*fabs(c0))
             {
             ++bad;
             continue;
@@ -2377,6 +2396,18 @@ void nhflow_device::ghosts(const int *g, const int *a, int m)
     send();
 }
 
+bool nhflow_device::one_queue()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_ONEQUEUE"))!=0;
+    return on;
+}
+
+bool nhflow_device::early()
+{
+    static const bool on = getenv("REEF3D_NHFLOW_DEVICE_EARLY")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_EARLY"))!=0;
+    return on;
+}
+
 // before a solve on the REEFMG device: with one queue for both the launches so far are committed and the solve follows
 // them; with two queues the host waits for them
 void nhflow_device::before_solve()
@@ -2689,6 +2720,7 @@ void nhflow_device::stage(lexer *p, int s)
     a[6]=offF[NA_DS]; a[7]=offF[NA_DN]; a[8]=offF[NA_DE]; a[9]=offF[NA_DW]; a[10]=offF[NA_CX]; a[11]=offF[NA_CY];
     a[12]=offF[NA_DXP]; a[13]=offF[NA_DYP]; a[14]=offB[NB_WET]; a[15]=offB[NB_FS1]; a[16]=offB[NB_FS2];
     a[17]=offF[NA_WL]; a[18]=offF[NA_DFX]; a[19]=offF[NA_DFXD]; a[20]=offF[NA_DFY]; a[21]=offF[NA_DFYD];
+    a[22]=offF[NA_DXN]; a[23]=offF[NA_DYN];
     run(NHK_etaface,K);
     }
 
@@ -2734,6 +2766,16 @@ void nhflow_device::stage(lexer *p, int s)
     // the continuity fluxes of the boundary faces of the open edges (ghostcell::start1V 14, start2V 14)
     if(!ofl.empty())
     oflux(0,Eo);
+
+    // the level of the momenta UHi, VHi, WHi (nhflow_momentum_RK2::stage_WLi) for the implicit diffusion
+    if(dif)
+    {
+    nhf_host_par K = H;
+    cells(K,-1,H.knox+1,-1,H.knoy+1,0,1);     // with the ghost columns next to the grid
+    K.nk = 1;
+    K.a[0] = offF[NA_WL]; K.a[1] = offF[NA_WLI];
+    run(NHK_efcopy,K);
+    }
 
     // the level of the stage
     {
@@ -2921,7 +2963,7 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     a[0]=offF[NA_VISC]; a[1]=offF[NA_EV]; a[2]=offF[UHi]; a[3]=offF[VHi]; a[4]=offF[WHi]; a[5]=offF[Fs[c]];
     a[6]=offF[NA_SGX]; a[7]=offF[NA_SGY]; a[8]=offF[NA_SGZ]; a[9]=offF[NA_SGXX];
     a[10]=offF[NA_DXP]; a[11]=offF[NA_DXN]; a[12]=offF[NA_DYP]; a[13]=offF[NA_DYN]; a[14]=offF[NA_DZP]; a[15]=offF[NA_DZN];
-    a[16]=offF[NA_WL]; a[17]=offF[NA_U]; a[18]=offF[NA_V]; a[19]=offF[NA_KS];
+    a[16]=offF[NA_WLI]; a[17]=offF[NA_U]; a[18]=offF[NA_V]; a[19]=offF[NA_KS];
     a[20]=offB[NB_F4]; a[21]=offB[NB_DF]; a[22]=offB[NB_WET]; a[23]=c;
     a[24] = -1;
     a[40] = int(offF[offF[NA_EVH+1]>offF[NA_EVH] ? NA_EVH : NA_EV]);
@@ -3425,6 +3467,19 @@ void nhflow_device::device_solve(lexer *p)
     ++plagre;
     }
 
+    // a solve that ends above its start (diverged, or not a number) is not a correction: again on the fine level alone
+    // (vertical lines, no coarse levels)
+    if(!(rel<=1.0))
+    {
+    ++pdiv;
+    if(pdiv==1)
+    cout<<"!!! NHFLOW device: a pressure solve diverged (step "<<p->count<<", the residual "<<rel<<" of its start), solved again without coarse levels !!!"<<endl;
+
+    it += rmg->krylov_gpu(1,0,0,0,16,1,ptol,pmaxit,rel);
+    if(!(rel<=1.0) && pdiv==1)
+    cout<<"!!! NHFLOW device: this solve diverged as well (the residual "<<rel<<" of its start) !!!"<<endl;
+    }
+
     if(pstage==0)
     plagit = it;
 
@@ -3483,7 +3538,7 @@ std::string nhflow_device::solve_info() const
     std::ostringstream o;
     o<<"the projection solved on "<<rmg->name()<<": "<<rmglev<<" levels, BiCGStab in single precision to "<<ptol
      <<", "<<setprecision(3)<<(psolves>0 ? double(piters)/double(psolves) : 0.0)<<" iterations per solve, the worst "
-     <<pworst<<", "<<psolves<<" solves, GPU busy "<<rmg->gpu_time()<<" s, "
+     <<pworst<<", "<<psolves<<" solves"<<(pdiv>0 ? ", "+std::to_string(pdiv)+" diverged and solved again without coarse levels" : "")<<", GPU busy "<<rmg->gpu_time()<<" s, "
      <<(khost ? std::string("the scalars on the host (REEF3D_NHFLOW_DEVICE_HOSTKRYLOV)")
               : "the scalars and the stop on the device, "+std::to_string(rmg->krylov_polls())+" waits")
      <<(qshare ? ", one queue with the step" : "")

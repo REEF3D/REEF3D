@@ -37,8 +37,35 @@ void point_force::eval(const model &m, double t, VecX &f) const
     if(b_ < 0 || t >= until)
         return;
     const double r = ramp_ > 0.0 ? std::min(1.0, std::max(0.0, t/ramp_)) : 1.0;
-    m.add_force(f, b_, m.body(b_).point(s_), r*F);
-    m.add_moment(f, b_, r*M);
+    Vec3 Ft = Vec3::Zero(), Mt = Vec3::Zero();
+    table_at(t, Ft, Mt);
+    m.add_force(f, b_, m.body(b_).point(s_), r*(F + Ft));
+    m.add_moment(f, b_, r*(M + Mt));
+}
+
+void point_force::set_table(const std::vector<double> &t, const std::vector<Vec3> &F_t, const std::vector<Vec3> &M_t, double scale)
+{
+    tt_ = t;
+    Ft_.resize(t.size());
+    Mt_.resize(t.size());
+    for(size_t i=0; i<t.size(); ++i)
+    {
+        Ft_[i] = scale*F_t[i];
+        Mt_[i] = i < M_t.size() ? Vec3(scale*M_t[i]) : Vec3::Zero();
+    }
+}
+
+void point_force::table_at(double t, Vec3 &Ft, Vec3 &Mt) const
+{
+    Ft.setZero();
+    Mt.setZero();
+    if(tt_.size() < 2 || t < tt_.front() || t > tt_.back())
+        return;
+    const size_t j = std::min((size_t)(std::upper_bound(tt_.begin(), tt_.end(), t) - tt_.begin()), tt_.size() - 1);
+    const size_t i = j - 1;
+    const double dt = tt_[j] - tt_[i], w = dt > 0.0 ? (t - tt_[i])/dt : 0.0;
+    Ft = (1.0 - w)*Ft_[i] + w*Ft_[j];
+    Mt = (1.0 - w)*Mt_[i] + w*Mt_[j];
 }
 
 }

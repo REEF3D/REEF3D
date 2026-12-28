@@ -294,6 +294,9 @@ namespace
         // 0101 (ST4): with the wind field every third cell from the state of a last time step (A 768 1)
         auto lagged = [&](int c) {return prm.st4 && field && c%3==0;};
         auto lagtw = [&](int c) {return 0.002*U10[c]*U10[c]*(0.3+0.4*double(c%5)/4.0);};
+        // 0109 (ST4): every third cell with the fixed point from a root of before (seastate_st4::warm, q4[3], q4[4]),
+        // below and above the root of the cell; the others from 0
+        auto warmed = [&](int c) {return prm.st4 && c%3==1;};
         for(int c=0; c<ncell; ++c)
         {
             dv->wind()[3*c] = (prm.wind && U10[c]>0.0 && !prm.st4) ? float(src.ustar_of(U10[c])) : 0.0f;
@@ -306,8 +309,8 @@ namespace
                 q4[0] = float(U10[c]);
                 q4[1] = float(wd[c]);
                 q4[2] = lagged(c) ? 1.0f : 0.0f;
-                q4[3] = float(lagtw(c));
-                q4[4] = float(wd[c]+0.1);
+                q4[3] = (lagged(c) || warmed(c)) ? float(lagtw(c)) : 0.0f;
+                q4[4] = (lagged(c) || warmed(c)) ? float(wd[c]+0.1) : 0.0f;
                 q4[5] = float(0.04*U10[c]);
             }
         }
@@ -337,6 +340,8 @@ namespace
             src.set_wind(U10[c],wd[c]);
             if(lagged(c))
             src.lag(lagtw(c),wd[c]+double(float(0.1)),double(float(0.04*U10[c])));
+            if(warmed(c))
+            src.warm(double(float(lagtw(c))),double(float(wd[c]+0.1)));
             src.compute(Nc,d,&kc[size_t(c)*nsig],&cg[size_t(c)*nsig],P.data(),D.data());
             // 0101: u*, the wave stress and the first frequency of the tail of ST4
             if(prm.st4)
@@ -505,7 +510,7 @@ namespace
         }
 
         // the tables, FLMAX, the quadrants, the diagonals
-        std::vector<float> tab(size_t(10)*nd + 3*size_t(nsig));
+        std::vector<float> tab(size_t(11)*nd + 3*size_t(nsig));
         for(int m=0; m<nd; ++m)
         {
             tab[m] = float(g.costh[m]); tab[nd+m] = float(g.sinth[m]);
@@ -536,6 +541,7 @@ namespace
             const int q = g.quad[m];
             tab[8*nd+3*nsig+m] = float(m0[q]*nsig + m-m0[q]);
             tab[9*nd+3*nsig+m] = float(m1[q]-m0[q]+1);
+            tab[10*nd+3*nsig+m] = float(q);         // 0106: the quadrant of the direction (the sums of the rows)
         }
 
         std::vector<int> diag[4], start[4];
@@ -609,7 +615,7 @@ namespace
         std::vector<float> ref(pool.begin(),pool.end());
         std::vector<double> dEr(ns,0.0), Ear(4*size_t(ns),0.0), dEd(ns,0.0), Ead(4*size_t(ns),0.0), Etr(ns,0.0), Etd(ns,0.0);
         std::vector<double> di(nd), rh(nd), la(nd), up(nd), cp(nd), dp(nd), so(nd);
-        double eN = 0.0, eA = 0.0;
+        double eN = 0.0, eA = 0.0, eS = 0.0, eR = 0.0;
 
         for(int q=0; q<4; ++q)
         {
@@ -742,20 +748,25 @@ namespace
                 std::printf("%-46s sweep: %s\n",label,err.c_str());
                 return false;
             }
-            const float *act = dv->sw_act();
+            // 0106: act summed over the frequencies per slot by the device (sw_asum), against the sums of act here
+            const float *act = dv->sw_act(), *as = dv->sw_asum();
             for(int s=0; s<ns; ++s)
             if(need[s]!=0)
             {
-                double a = 0.0, e = 0.0, de = 0.0;
+                double a = 0.0, e = 0.0, de = 0.0, aa = 0.0;
                 for(int l=0; l<nsig; ++l)
                 {
                     a += act[(size_t(s)*nsig+l)*3];
                     e += act[(size_t(s)*nsig+l)*3+1];
                     de += act[(size_t(s)*nsig+l)*3+2];
+                    aa += std::fabs(double(act[(size_t(s)*nsig+l)*3+2]));
                 }
-                dEd[s] += a;
-                Ead[4*size_t(s)+q] = e;
-                Etd[s] += de;
+                eS = std::max(eS,std::fabs(a-double(as[3*size_t(s)]))/std::max(e,1.0e-30));
+                eS = std::max(eS,std::fabs(e-double(as[3*size_t(s)+1]))/std::max(e,1.0e-30));
+                eS = std::max(eS,std::fabs(de-double(as[3*size_t(s)+2]))/std::max(aa,1.0e-30));
+                dEd[s] += double(as[3*size_t(s)]);
+                Ead[4*size_t(s)+q] = double(as[3*size_t(s)+1]);
+                Etd[s] += double(as[3*size_t(s)+2]);
             }
         }
 
@@ -763,6 +774,23 @@ namespace
         {
             std::printf("%-46s sweep_store: %s\n",label,err.c_str());
             return false;
+        }
+
+        // 0106: the sums of the rows per quadrant the device keeps (sw_rs) against the spectra after the sweeps
+        {
+            const float *rs = dv->sw_rs();
+            for(int s=0; s<ns; ++s)
+            for(int l=0; l<nsig; ++l)
+            {
+                double sq[4] = {0.0,0.0,0.0,0.0}, tot = 0.0;
+                for(int m=0; m<nd; ++m)
+                {
+                    sq[g.quad[m]] += double(pool[size_t(off[s]) + size_t(g.bin(l,m))]);
+                    tot += std::fabs(double(pool[size_t(off[s]) + size_t(g.bin(l,m))]));
+                }
+                for(int q=0; q<4; ++q)
+                eR = std::max(eR,std::fabs(sq[q]-double(rs[(size_t(s)*nsig+l)*4+q]))/std::max(tot,1.0e-30));
+            }
         }
 
         // the spectra of all cells (relative to the largest value of the cell), the energies of the quadrants, and the
@@ -790,9 +818,9 @@ namespace
             eA = std::max(eA,std::fabs(Etd[s]-Etr[s])/std::max(et,1.0e-30));
         }
 
-        const bool pass = eN<2.0e-5 && eA<2.0e-5;
-        std::printf("%-46s N %.1e  A 782, E_tot %.1e  %d of %d cells solved, %d diagonals  %s\n",label,eN,eA,nsolved,ns,
-                    int(start[0].size())-1,pass ? "ok" : "FAIL");
+        const bool pass = eN<2.0e-5 && eA<2.0e-5 && eS<2.0e-5 && eR<2.0e-5;
+        std::printf("%-46s N %.1e  A 782, E_tot %.1e  sums of act %.1e, of the rows %.1e  %d of %d cells solved, %d diagonals  %s\n",
+                    label,eN,eA,eS,eR,nsolved,ns,int(start[0].size())-1,pass ? "ok" : "FAIL");
         return pass;
     }
 }
@@ -801,6 +829,7 @@ int main(int argc, char **argv)
 {
     const int type = (argc>1 && std::string(argv[1])=="metal") ? 1 : 2;
     bool ok = true;
+    std::setvbuf(stdout,nullptr,_IOLBF,0);      // 0109: the lines up to a crash are kept when the output goes to a file
 
     {
         seastate_grid g(32,0.04,1.0,36);

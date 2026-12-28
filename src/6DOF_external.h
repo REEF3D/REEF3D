@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include<Eigen/Dense>
 
 class lexer;
+class lagoon_bodies;
 
 //  External rigid-body dynamics of the 6DOF bodies (REEF3D::CORAL, coral/reef3d, coral.txt fluid_body).
 //
@@ -49,7 +50,9 @@ class lexer;
 //  the initialisation are the first committed sample; per step the first stage takes predict() (or,
 //  without predictor, advance(t0, t1) and state()), the loads at its end go over as provisional at
 //  t0 + dt, then advance(t0, t1); the later stages take state(); the loads at the end of the step are
-//  committed at t1. NHFLOW has no instantaneous added mass (A empty), its loads contain the reaction of
+//  committed at t1. With X 15 11 (explicit schemes) the loads are without the reaction of the body
+//  accelerations and A is the added mass of the hull on the grid, as FNPF. With the other forcings NHFLOW
+//  has no instantaneous added mass (A empty), its loads contain the reaction of
 //  the body accelerations (CORAL: artificial added mass, fluid_body ... added_mass). X 13 and the
 //  subcycling of the mesh refinement (G 7 1): the same calls, each finest step is a fluid step; coarser
 //  levels take predict() for their copies of the bodies.
@@ -64,13 +67,14 @@ class lexer;
 //  n from the accelerations of body m, index n*N + m (empty: none, or unchanged).
 //  Bodies are numbered as the solver's 6DOF objects (0 .. N-1). Every rank makes the same calls with the
 //  same (reduced) loads and gets the same states; the external solver needs no communication.
-//  FNPF hands over the loads without the acceleration part and with A; NHFLOW with the acceleration part
-//  and without A.
+//  FNPF and NHFLOW with X 15 11 hand over the loads without the acceleration part and with A; NHFLOW with the
+//  other forcings with the acceleration part and without A.
 //
 //  One-way bodies (one_way): the fluid solver keeps moving them itself (fixed, prescribed motion or its
 //  own dynamics) and only hands over their loads, once per fluid step (FNPF and CFD: first stage, at t0;
 //  NHFLOW: after the last stage, at t1, and the loads of the initialisation); the external solver does
-//  not return a state for them.
+//  not return a state for them.  Their loads are the whole pressure loads, FNPF: with the part from their own
+//  acceleration (prescribed or free), also in the strips; the matrices A concern the two-way bodies only.
 //
 //  The external solver registers itself (attach); the bodies look it up at their first step.
 
@@ -84,6 +88,11 @@ public:
     
     static sixdof_external* instance();
     static void attach(sixdof_external*);
+
+    // P 18 (LAGOON store): the solver whose objects go with the outputs of the bodies (store_output): the one attached, or
+    // one that drives no body of the grid and only writes its objects (REEF3D::CORAL beside a passing ship, X 10)
+    static sixdof_external* store();
+    static void attach_store(sixdof_external*);
     
     // body n is driven by the external solver (two-way), or only its loads go there (one_way)
     virtual bool drives(int n) const = 0;
@@ -112,5 +121,8 @@ public:
     // store, at the outputs of the bodies (rank 0 of the fluid solver, with the bodies' time and output number)
     virtual void store_output(lexer*, double, long long) {}
 };
+
+// the writer of the 6DOF bodies of this run in the LAGOON store (P 18, rank 0; 6DOF_obj_print_vtp.cpp), one for all bodies
+lagoon_bodies *sixdof_lagoon_bodies(lexer*);
 
 #endif

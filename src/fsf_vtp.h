@@ -27,12 +27,15 @@ Author: Hans Bihs
 #include"fieldint5.h"
 #include"field5.h"
 #include"vtp3D.h"
+#include<cstdint>
 #include<memory>
+#include<vector>
 
 class lexer;
 class fdm;
 class ghostcell;
 class plic_distance;
+class lagoon_particles;
 
 using namespace std;
 
@@ -50,8 +53,10 @@ private:
     void reconstruct(lexer*, fdm*, field&);
     void addpoint(lexer*,fdm*,int,int);
     void finalize(lexer*,fdm*);
+    bool store(lexer*,fdm*,ghostcell*,int);
 
     int **tri, **facet, *confac, *numfac,*numpt;
+    std::vector<int> factet;     // the tetrahedron of every polygon (its orientation in the store)
     double **ccpt, **pt, *ls;
     double   dV1,dV2,C1,C2,mi;
     int numtri,numvert, numtri_mem, numvert_mem;
@@ -65,8 +70,10 @@ private:
     std::shared_ptr<plic_distance> pplicd;  // VOF-PLIC (F 80 4): the surface of the PLIC planes
     field5 eta;
 
-    void print(lexer*,fdm*);
+    void print(lexer*,fdm*,int);
     void pvtp(lexer*,int);
+
+    std::unique_ptr<lagoon_particles> writer;   // P 18: the surface in the LAGOON store (rank 0)
 
     char name[100];
     int offset[100];

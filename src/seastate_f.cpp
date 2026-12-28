@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"seastate_grid.h"
 #include"seastate_store.h"
 #include"seastate_vtp.h"
+#include"lagoon_output.h"
 #include"seastate_exchange.h"
 #include"seastate_implicit.h"
 #include"seastate_device.h"
@@ -35,7 +36,10 @@ Architect: Hans Bihs
 #include"seastate_forcing.h"
 #include"seastate_amr.h"
 #include"seastate_bathy.h"
+#include"seastate_ice.h"
+#include"seastate_transfer.h"
 #include"slice4.h"
+#include"sliceint4.h"
 #include"regression_dump.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -65,6 +69,19 @@ seastate_f::~seastate_f()
     delete rck;
     delete wk0;
     delete pfas;
+    delete ptrans;
+    for(seastate_transfer *t : tlev)
+    delete t;
+    delete HsN;
+    delete tG;
+    delete ptsolv;
+    delete thold;
+    delete tW;
+    delete tW0;
+    delete pwsolv;
+    delete pwsrc;
+    patches_delete();
+    delete whold;
     delete pamr;
     delete bathy;
     delete pprint;
@@ -85,13 +102,23 @@ seastate_f::~seastate_f()
     delete wdir;
     delete wUx;
     delete wUy;
+    if(sbt.empty())
     delete sb;
+
+    for(seastate_surfbeat *q : sbt)
+    delete q;
     delete gin;
     delete e->cg;
     delete e->kw;
     delete e->N;
     delete e->grid;
     delete e;
+}
+
+void seastate_f::ice_attach(ice_waves *pi)
+{
+    pice = pi;
+    psolv->ice_field(&pi->c,&pi->h,&pi->D);
 }
 
 void seastate_f::start(lexer *p, ghostcell *pgc)
@@ -137,6 +164,10 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
 
         step(p,pgc);
 
+        // ice floes (A 380): over the wave step
+        if(pfloes!=nullptr)
+        pfloes->step(p,pgc,dtw);
+
         p->simtime+=p->dt;
 
         // 2D spectra for the wave generation of FNPF/NHFLOW
@@ -160,6 +191,7 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
         if(pamr!=nullptr)
         pamr->log(p,pgc,iter_done);
         log_step(p);
+        lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
         preg->seastate_step(p,e,pgc);
         p->printouttime=pgc->timer()-ptime;
 
@@ -188,12 +220,15 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
             cout<<endl<<"EMERGENCY STOP  --  SEASTATE: wave height is NaN or the action density negative"<<endl<<endl;
 
             pprint->print2D(p,e,pgc);
+            lagoon_output::finish_all(p,pgc);
             pgc->final(true);
         }
 
         // Phase 18: checkpoint and rebalance (nonstationary), the load map (G 45)
         ckpt_step(p,pgc);
     }
+
+    lagoon_output::finish_all(p,pgc);  // the last outputs of the LAGOON store (P 18)
 
     if(p->mpirank==0)
     {
@@ -215,21 +250,22 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     thread_report(p,pgc);
 
     // N 60: the time of the device
-    if(pdev!=nullptr && p->mpirank==0 && psolv->device_fills()>0)
+    seastate_implicit *ds = (pamr!=nullptr && pamr->device_solver()!=nullptr) ? pamr->device_solver() : psolv;     // 0127
+    if(pdev!=nullptr && p->mpirank==0 && ds->device_fills()>0)
     {
     const double T = p->totaltime>0.0 ? p->totaltime : 1.0;
-    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<psolv->device_fills()<<" fills of the source terms before the sweeps, "
-        <<setprecision(4)<<psolv->device_cells()/double(psolv->device_fills())<<" cells each; "<<psolv->device_fill_seconds()<<" s ("
-        <<100.0*psolv->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
+    cout<<"SEASTATE device (N 60 "<<p->N60<<", "<<pdev->name()<<"): "<<ds->device_fills()<<" fills of the source terms before the sweeps, "
+        <<setprecision(4)<<ds->device_cells()/double(ds->device_fills())<<" cells each; "<<ds->device_fill_seconds()<<" s ("
+        <<100.0*ds->device_fill_seconds()/T<<" % of the run), of that "<<pdev->seconds<<" s in the device; "
         <<pdev->megabytes()<<" MB"<<setprecision(6)<<endl;
-        if(psolv->device_sweeps()>0)
-        cout<<"SEASTATE device (N 60, stage 3): "<<psolv->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
-            <<psolv->device_sweep_seconds()<<" s ("<<100.0*psolv->device_sweep_seconds()/T<<" % of the run), of that "
-            <<pdev->sweep_seconds<<" s in the device; "<<psolv->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
-            <<psolv->device_sweep_breaks()<<" waits of the device for them); "<<psolv->device_sweep_gpu_caps()
-            <<" cells the maximum energy scaled on the device within them; "<<psolv->device_sweeps_cpu()<<" sweeps on the CPU ("
-            <<psolv->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
-            <<psolv->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<psolv->device_sweep_stores()
+        if(ds->device_sweeps()>0)
+        cout<<"SEASTATE device (N 60, stage 3): "<<ds->device_sweeps()<<" sweeps on the device, "<<setprecision(4)
+            <<ds->device_sweep_seconds()<<" s ("<<100.0*ds->device_sweep_seconds()/T<<" % of the run), of that "
+            <<pdev->sweep_seconds<<" s in the device; "<<ds->device_sweep_cpu_cells()<<" cells solved by the CPU within them ("
+            <<ds->device_sweep_breaks()<<" waits of the device for them); "<<ds->device_sweep_gpu_caps()
+            <<" cells the maximum energy scaled on the device within them; "<<ds->device_sweeps_cpu()<<" sweeps on the CPU ("
+            <<ds->device_sweep_rests()<<" times the rest of an iteration: more than half of the cells for the CPU); "
+            <<ds->device_sweep_loads()<<" copies of the spectra into the quadrant blocks, "<<ds->device_sweep_stores()
             <<" back into the pool"<<setprecision(6)<<endl;
     }
 
@@ -244,6 +280,9 @@ void seastate_f::start(lexer *p, ghostcell *pgc)
     if(p->mpirank==0 && nc>0.0)
     cout<<"SEASTATE settled cells (A 782 "<<p->A782<<"): "<<setprecision(4)<<100.0*ns/nc<<" % of the cells solved over all iterations"<<endl;
     }
+
+    if(ptrans!=nullptr)
+    transfer_report(p);
 
     // online collocation (A 787 1): a stationary run takes the final field; the statistics
     colloc_end(p,pgc);
@@ -381,6 +420,9 @@ void seastate_f::step_coupled(lexer *p, ghostcell *pgc, double dt)
         if(s!=nullptr)
         for(int b=0; b<nbin; ++b)
         s[b] = 0.0f;
+
+        if(ptrans!=nullptr)
+        transfer_dry(i,j);
         }
 
     e->wet(i,j) = w;
@@ -404,6 +446,10 @@ void seastate_f::step_coupled(lexer *p, ghostcell *pgc, double dt)
     surfbeat_step(p,pgc);
 
     parameters(p,pgc);
+
+    // ice floes of the host: wave momentum and Stokes drift
+    if(pice!=nullptr)
+    pice->update(p);
 
     log_step(p);
 

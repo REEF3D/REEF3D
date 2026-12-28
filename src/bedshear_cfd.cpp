@@ -222,6 +222,90 @@ double bedshear::waterdepth(lexer *p, fdm *a, sediment_fdm *s)
     return p->ZP[p->knoz-1+marge] - s->bedzh(i,j);
 }
 
+/*--------------------------------------------------------------------
+k at the height z_k above the wall of the fluid at the bed of column (i,j), for the k term of S 16 10 and 11 (z_k = 3.5 d50)
+
+  The wall law of k-omega (komega_bc) produces k in the first cell from the mean velocity next to the wall.
+  Where the flow separates and reattaches (behind a weir, a sill, a step) that velocity is small, and k of the
+  first cell stays low, while the turbulence of the shear layer above reaches the bed and moves the grains
+  (submerged weir, Zhang et al. 2021: the scour starts where the shear layer reattaches). k a few grain
+  diameters above the bed takes in this turbulence; on a flat bed in equilibrium it is close to the k of the
+  first cell, so the log law decides as before. Linear between the cell centres of the column, at most half way
+  to a solid body or the free surface above.
+  At least one cell above that wall (fine sand on coarse cells).
+--------------------------------------------------------------------*/
+static double kin_height(lexer *p, fdm *a, turbulence *pt, int i, int j, double zbed, double zk)
+{
+    if(pt==nullptr)
+    return 0.0;
+    
+    int kb = MAX(0,MIN(p->knoz-1, p->posc_k(zbed)));
+
+    // the wall of the fluid at the bed: the face under its first fluid cell (topo >= 0 at the centre), as the
+    // k-omega wall law and column_tau with wall 1; the bed level set inside a cell does not move it
+    int kf = kb;
+
+    while(kf>0 && a->topo(i,j,kf-1)>=0.0)
+    --kf;
+
+    while(kf+1<p->knoz && a->topo(i,j,kf)<0.0)
+    ++kf;
+
+    const double zw = p->ZN[kf+increment::marge];
+    int k0 = -1;
+    
+    // first fluid cell above that wall
+    for(int k=kf;k<p->knoz;++k)
+    if(a->topo(i,j,k)>=0.0 && a->phi(i,j,k)>=0.0 && !(p->solidread>0 && a->solid(i,j,k)<0.0))
+    {
+    k0=k;
+    break;
+    }
+    
+    if(k0<0)
+    return 0.0;
+    
+    // at least one cell above the wall: the k of the first cell alone is the one that the wall law makes from the
+    // velocity next to the bed. With 3.5 d50 below the first cell centre (fine sand on coarse cells) the k term took
+    // that k alone: Mao pipeline (CPM, 0.36 mm sand on 5 mm cells), k in the gap under the pipe 8 times lower than
+    // in the cell above it, S/D at 30 min 0.32 (with the earlier reference cell of the log law and the earlier CPM
+    // 0.41, with this 0.47 in two realisations; Mao 0.44). Where 3.5 d50 is more than a cell (TUM weir: 2.98 mm on
+    // 2.5 and 2.78-2.86 mm cells; piano key weir: 23 mm on 12.5 mm) nothing changes
+    double zref = zw + MAX(zk, p->DZN[k0+increment::marge]);
+    
+    // top of the fluid column: solid body or free surface, at most half way
+    for(int kk=k0+1; kk<p->knoz; ++kk)
+    {
+        double ztop = 1.0e20;
+        
+        if(p->solidread>0 && a->solid(i,j,kk)<0.0)
+        ztop = p->ZP[kk+increment::marge] + a->solid(i,j,kk);
+        
+        if(a->phi(i,j,kk)<0.0)
+        ztop = MIN(ztop, p->ZP[kk+increment::marge] + a->phi(i,j,kk));
+        
+        if(ztop<1.0e19)
+        {
+        zref = MIN(zref, zw + 0.5*(ztop - zw));
+        break;
+        }
+    }
+    
+    if(zref<=p->ZP[k0+increment::marge])
+    return MAX(pt->kinval(i,j,k0),0.0);
+    
+    int kr = k0;
+    while(kr+1<p->knoz && p->ZP[kr+1+increment::marge]<=zref)
+    ++kr;
+    
+    if(kr+1>=p->knoz)
+    return MAX(pt->kinval(i,j,kr),0.0);
+    
+    double f = (zref - p->ZP[kr+increment::marge])/(p->ZP[kr+1+increment::marge] - p->ZP[kr+increment::marge]);
+    
+    return MAX((1.0-f)*pt->kinval(i,j,kr) + f*pt->kinval(i,j,kr+1), 0.0);
+}
+
 // CFD
 void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
 {
@@ -468,16 +552,20 @@ void bedshear::taubed(lexer *p, fdm * a, ghostcell *pgc, sediment_fdm *s)
     }
     
     // S 16 10: the bed shear stress of the CPM bedload layer (bedshear::column_tau): log law at the first cell
-    // centre at least half a cell above the bed level, or S 63 cells above it, and max(log law, 0.3 rho k) with
-    // k of the first fluid cell (validation 16: in separated flow the log law gives a fraction of the skin friction);
+    // centre at least half a cell above the bed level, or S 63 cells above it, the distance measured from the wall
+    // of the fluid at the bed (wall 1, as the CPM bedload layer with Q 79 1), and max(log law, 0.3 rho k) with
+    // k at 3.5 d50 above that wall (kin_height: in separated flow the log law gives a fraction of the skin friction,
+    // validation 16, and k of the first cell does not see the turbulence of a reattaching shear layer; TUM
+    // submerged weir: 3.5 d50 follows the measured scour depth to 3 h); the bed load is then the mean over the
+    // distribution of the instantaneous stress (bedload_stochastic)
     // S 16 11: the same with two velocity scales, sqrt(log law * 0.3 rho k), zero where the flow reattaches
     if(p->S16==10 || p->S16==11)
     {
         double tx=0.0, ty=0.0, hc=0.0;
         bool rest=false;
         
-        bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty,hc,rest);
-        
+        bedshear::column_tau(p,a,pturb,i,j,s->bedzh(i,j),s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty,hc,rest,1);
+
         tau_eff = sqrt(tx*tx + ty*ty);
     }
     
@@ -535,12 +623,16 @@ bed shear stress of a bed column from the flow above the bed level set (S 16 10 
   the column, at most half way to a solid body or the free surface above (the first cell next to the bed is
   under-resolved in an accelerated flow, e.g. the gap below a pipeline)
   log law:  tau = rho (u / u+)^2,  u+ = ln(30 z_r/k_s)/kappa
-  kmode 1:  tau = max(tau, 0.3 rho k) with k of the reference cell: in a separated or reattaching flow the
+  kmode 1:  tau = max(tau, 0.3 rho k) with k at z_k = 3.5 d50 above the wall of the fluid at the bed (kin_height,
+            at least one cell above it): in a separated or reattaching flow the
             near-bed turbulence moves the grains while the mean velocity next to the bed is small
             (backward-facing step: the log law gives 0-13 % of the measured skin friction in the
             recirculation, 0.3 rho k its size, validation 16)
-  k is the value of the first fluid cell in both sediment models: the Eulerian S 16 2 interpolates k half a
-  cell above the bed level, which takes in the cell below the bed where the bed cuts through the cells
+  k of the first fluid cell does not see the turbulence of a reattaching shear layer, where the k-omega wall law
+  makes k from the mean velocity next to the bed (TUM submerged weir: 3.5 d50 follows the measured scour depth to
+  3 h with the Eulerian bed; with k of the first cell the CPM bedload layer saw 0.17 Pa at most behind the weir,
+  0.4 tau_c, and did not move); the Eulerian S 16 2 interpolates k half a cell above the bed level, which takes in
+  the cell below the bed where the bed cuts through the cells
   wall 1 (CPM bedload layer, Q 79 1): the same reference cell, but its distance is measured from the face under the
             first fluid cell of the direct forcing (topo >= 0 at its centre), the wall of the k-omega wall law of
             the fluid at the bed (komega_bc, gcdf4 cells: wall distance half a cell). The fluid sees the bed as the
@@ -669,8 +761,15 @@ bool bedshear::column_tau(lexer *p, fdm *a, turbulence *pt, int i, int j, double
 
     double um = sqrt(ur*ur + vr*vr);
     
+    // k of the k term: at the reference height (kref 1), else at z_k = 3.5 d50 above the wall of the fluid at
+    // the bed, at least one cell above it (kin_height)
     int km = (pt!=nullptr && !rest) ? kmode : 0;
-    double tau = tau_logk(um, zr, ks, km>0 ? (kin_ref>=0.0 ? kin_ref : pt->kinval(i,j,k)) : 0.0, km, rho);
+    double kin = 0.0;
+
+    if(km>0)
+    kin = kin_ref>=0.0 ? kin_ref : kin_height(p,a,pt,i,j,zbed,3.5*p->S20);
+
+    double tau = tau_logk(um, zr, ks, kin, km, rho);
 
     tx = um>1.0e-12 ? tau*ur/um : 0.0;
     ty = um>1.0e-12 ? tau*vr/um : 0.0;

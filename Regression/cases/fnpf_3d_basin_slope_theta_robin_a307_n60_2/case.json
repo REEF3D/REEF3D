@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_basin_slope_theta_robin_a307",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_basin_slope_theta_robin_a307",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_basin_slope_theta_robin_a307 on the reference device in single precision (N 60 2): the Robin problem of every pass solved by the REEFMG device to N 44, so that the device and the CPU solve the same problem to the same accuracy. The test of the Robin rows of the device (fnk_rob, the planes 16 to 19 of the column data, fnk_rhs, fnk_unp): same_as the CPU run within 1e-4.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60 2) with A 310 5: the Robin rows of the REEFMG device against the CPU, exact solves"
+ ],
+ "architect": "Hans Bihs"
+}

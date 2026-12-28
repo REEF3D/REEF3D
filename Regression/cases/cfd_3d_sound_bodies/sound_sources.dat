@@ -1,0 +1,7 @@
+# a floating sphere of 1 m that heaves, and a tone beside it
+grid 0.0 6.0 0.0 6.0 0.0 2.0 0.2
+surface 2.0
+bodies moving
+tone 1.0 3.0 1.0 120.0 50.0 0.0 10.0
+probe 3.0 3.0 0.7
+probe 4.6 3.0 1.0

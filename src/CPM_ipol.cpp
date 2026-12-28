@@ -72,19 +72,24 @@ double CPM::cip4a(lexer *p, field &f, double xp, double yp, double zp)
     
     if(p->j_dir==0)
     {
-        double x1 = wa*f(ii,0,kk)   + (1.0-wa)*f(ii+1,0,kk);
-        double x2 = wa*f(ii,0,kk+1) + (1.0-wa)*f(ii+1,0,kk+1);
+        // (the cells of a column lie next to each other)
+        const double *f0 = &f(ii,0,kk), *f1 = &f(ii+1,0,kk);
+        
+        double x1 = wa*f0[0] + (1.0-wa)*f1[0];
+        double x2 = wa*f0[1] + (1.0-wa)*f1[1];
         
         return wc*x1 +(1.0-wc)*x2;
     }
     
     const int jj=s.j;
     
-    double x1 = wa*f(ii,jj,kk)   + (1.0-wa)*f(ii+1,jj,kk);
-    double x2 = wa*f(ii,jj+1,kk) + (1.0-wa)*f(ii+1,jj+1,kk);
+    const double *f00 = &f(ii,jj,kk), *f10 = &f(ii+1,jj,kk), *f01 = &f(ii,jj+1,kk), *f11 = &f(ii+1,jj+1,kk);
+    
+    double x1 = wa*f00[0] + (1.0-wa)*f10[0];
+    double x2 = wa*f01[0] + (1.0-wa)*f11[0];
 
-    double x3 = wa*f(ii,jj,kk+1)   + (1.0-wa)*f(ii+1,jj,kk+1);
-    double x4 = wa*f(ii,jj+1,kk+1) + (1.0-wa)*f(ii+1,jj+1,kk+1);
+    double x3 = wa*f00[1] + (1.0-wa)*f10[1];
+    double x4 = wa*f01[1] + (1.0-wa)*f11[1];
 
     double y1 = wb*x1 +(1.0-wb)*x2;
     double y2 = wb*x3 +(1.0-wb)*x4;
@@ -100,7 +105,26 @@ at the start of every sub-step and recomputes only the coordinates that changed 
 almost none). pci ... pfk return the stored index when the coordinate is the stored one, otherwise
 they compute it. The index is a function of the coordinate alone, so the results are those of
 posc_* and posf_* whatever the parcel slot q holds (exchanged, removed or added parcels included).
+
+A coordinate that is not the stored one is mostly in the same or in the next lower interval (a creeping grain, its
+substrate one cell below): these two are tested before the search. Inside the grid the index is the only interval with
+A[c] <= x < A[c+1], so the answer is that of the search.
 --------------------------------------------------------------------*/
+namespace
+{
+// the interval of A that holds x if it is c or c-1 (within lo <= c < hi), else -9
+inline int near_index(const double *A, int m, int c, int hi, double x)
+{
+    if(c>=0 && c<hi && x>=A[c+m] && x<A[c+1+m])
+    return c;
+    
+    if(c>=1 && c<=hi && x>=A[c-1+m] && x<A[c+m])
+    return c-1;
+    
+    return -9;
+}
+}
+
 void CPM::index_cache(lexer *p)
 {
     const size_t N = P.index;
@@ -119,52 +143,106 @@ void CPM::index_cache(lexer *p)
         if(P.X[q]!=ixX[q])
         {
             ixX[q] = P.X[q];
-            ixCi[q] = p->posc_i(P.X[q]);
-            ixFi[q] = p->posf_i(P.X[q]);
+            int c = near_index(p->XN,marge,ixCi[q],p->knox,P.X[q]);
+            ixCi[q] = c>=0 ? c : p->posc_i(P.X[q]);
+            c = near_index(p->XP,marge,ixFi[q],p->knox-p->ulast,P.X[q]);
+            ixFi[q] = c>=0 ? c : p->posf_i(P.X[q]);
         }
         
         if(P.Y[q]!=ixY[q])
         {
             ixY[q] = P.Y[q];
-            ixCj[q] = p->posc_j(P.Y[q]);
-            ixFj[q] = p->posf_j(P.Y[q]);
+            int c = near_index(p->YN,marge,ixCj[q],p->knoy,P.Y[q]);
+            ixCj[q] = c>=0 ? c : p->posc_j(P.Y[q]);
+            c = near_index(p->YP,marge,ixFj[q],p->knoy-p->vlast,P.Y[q]);
+            ixFj[q] = c>=0 ? c : p->posf_j(P.Y[q]);
         }
         
         if(P.Z[q]!=ixZ[q])
         {
             ixZ[q] = P.Z[q];
-            ixCk[q] = p->posc_k(P.Z[q]);
-            ixFk[q] = p->posf_k(P.Z[q]);
+            int c = near_index(p->ZN,marge,ixCk[q],p->knoz,P.Z[q]);
+            ixCk[q] = c>=0 ? c : p->posc_k(P.Z[q]);
+            c = near_index(p->ZP,marge,ixFk[q],p->knoz-1,P.Z[q]);
+            ixFk[q] = c>=0 && p->G502==0 ? c : p->posf_k(P.Z[q]);
         }
     }
 }
 
 int CPM::pci(lexer *p, int q, double x)
 {
-    return (q>=0 && size_t(q)<ixX.size() && x==ixX[q]) ? ixCi[q] : p->posc_i(x);
+    if(q<0 || size_t(q)>=ixX.size())
+    return p->posc_i(x);
+    
+    if(x==ixX[q])
+    return ixCi[q];
+    
+    const int c = near_index(p->XN,marge,ixCi[q],p->knox,x);
+    
+    return c>=0 ? c : p->posc_i(x);
 }
 
 int CPM::pcj(lexer *p, int q, double y)
 {
-    return (q>=0 && size_t(q)<ixY.size() && y==ixY[q]) ? ixCj[q] : p->posc_j(y);
+    if(q<0 || size_t(q)>=ixY.size())
+    return p->posc_j(y);
+    
+    if(y==ixY[q])
+    return ixCj[q];
+    
+    const int c = near_index(p->YN,marge,ixCj[q],p->knoy,y);
+    
+    return c>=0 ? c : p->posc_j(y);
 }
 
 int CPM::pck(lexer *p, int q, double z)
 {
-    return (q>=0 && size_t(q)<ixZ.size() && z==ixZ[q]) ? ixCk[q] : p->posc_k(z);
+    if(q<0 || size_t(q)>=ixZ.size())
+    return p->posc_k(z);
+    
+    if(z==ixZ[q])
+    return ixCk[q];
+    
+    const int c = near_index(p->ZN,marge,ixCk[q],p->knoz,z);
+    
+    return c>=0 ? c : p->posc_k(z);
 }
 
 int CPM::pfi(lexer *p, int q, double x)
 {
-    return (q>=0 && size_t(q)<ixX.size() && x==ixX[q]) ? ixFi[q] : p->posf_i(x);
+    if(q<0 || size_t(q)>=ixX.size())
+    return p->posf_i(x);
+    
+    if(x==ixX[q])
+    return ixFi[q];
+    
+    const int c = near_index(p->XP,marge,ixFi[q],p->knox-p->ulast,x);
+    
+    return c>=0 ? c : p->posf_i(x);
 }
 
 int CPM::pfj(lexer *p, int q, double y)
 {
-    return (q>=0 && size_t(q)<ixY.size() && y==ixY[q]) ? ixFj[q] : p->posf_j(y);
+    if(q<0 || size_t(q)>=ixY.size())
+    return p->posf_j(y);
+    
+    if(y==ixY[q])
+    return ixFj[q];
+    
+    const int c = near_index(p->YP,marge,ixFj[q],p->knoy-p->vlast,y);
+    
+    return c>=0 ? c : p->posf_j(y);
 }
 
 int CPM::pfk(lexer *p, int q, double z)
 {
-    return (q>=0 && size_t(q)<ixZ.size() && z==ixZ[q]) ? ixFk[q] : p->posf_k(z);
+    if(q<0 || size_t(q)>=ixZ.size())
+    return p->posf_k(z);
+    
+    if(z==ixZ[q])
+    return ixFk[q];
+    
+    const int c = near_index(p->ZP,marge,ixFk[q],p->knoz-1,z);
+    
+    return c>=0 && p->G502==0 ? c : p->posf_k(z);
 }

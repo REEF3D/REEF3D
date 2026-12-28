@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt_pic1",
+ "np": 1,
+ "steps": 80,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "adaptive",
+  "singlephase",
+  "onestep"
+ ],
+ "description": "cfd_2d_dambreak_amr_adapt_pic1 with the one-step scheme N 40 5: the momentum and the composite projection first, then the particles of all grids move with the projected velocity and give the level set, the velocities over the mean of the last and this time step.",
+ "covers": [
+  "cfd_amr: the one step with PIC",
+  "pic_f_amr::start with N 40 5: xn for the ghosts, move_all, the surface after the volume correction",
+  "pic_f_amr::volume with the last stage of the scheme"
+ ],
+ "architect": "Hans Bihs"
+}

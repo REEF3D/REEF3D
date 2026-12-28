@@ -31,8 +31,8 @@ Coupling modes (ctrl E 11):
               (E 32 shear lift Saffman-Mei or bed grains, E 33 Magnus); the reaction is
               spread to the fluid momentum with a compact kernel
  2 resolved   particles larger than the grid: direct forcing of the fluid velocity
-              inside the particle level set, hydrodynamic force from the volume
-              integral of the forcing (Uhlmann 2005)
+              at markers on the particle surface (dem_f_markers.cpp), hydrodynamic
+              force from the volume integral of the forcing (Uhlmann 2005)
  3 hybrid     per particle, resolved if d_eq/dx >= E 12, else unresolved
 
 Domain decomposition (dem_f_mpi.cpp): small particles are owned by the rank
@@ -52,6 +52,7 @@ that owns the evaluation point and returned to the particle's owner.
 #include<unordered_map>
 #include<map>
 #include<functional>
+#include<array>
 
 class lexer;
 class fdm;
@@ -96,6 +97,7 @@ public:
     virtual ~dem_f();
 
     void start_cfd(lexer*, fdm*, ghostcell*) override final;
+    void ini_bodies_cfd(lexer*, fdm*, ghostcell*) override final;
     void start_nhflow(lexer*, fdm_nhf*, ghostcell*) override final;
 
     void forcing_cfd(lexer*, fdm*, ghostcell*, int, double, field&, field&, field&, bool) override final;
@@ -106,6 +108,15 @@ public:
     bool ckpt_restore(lexer*, const std::vector<double>&, const std::vector<std::vector<double>>&, bool) override final;
     double* ckpt_alpha() override final {return ALPHAV;}
 
+    // the lines of REEF3D::CORAL (dem_f_lines.cpp)
+    bool line_setup(lexer*, ghostcell*, double) override final;
+    const std::vector<dem_shape>* line_shapes() const override final {return &core.shapes;}
+    void line_bodies(lexer*, ghostcell*, const std::vector<double>&, std::vector<dem_body>&) override final;
+    void line_loads(const std::vector<dem_line_load>&) override final;
+
+    // floating bodies (dem_f_6dof.cpp)
+    void structures(sixdof*) override final;
+
 private:
     // checkpoints: the restore waits for the set-up of the first step (ckpt_apply)
     void ckpt_apply(lexer*, ghostcell*);
@@ -113,6 +124,9 @@ private:
     void ckpt_unpack_full(dem_reader&, dem_body&, vector<int>&);
     bool ckpt_pending = false;
     bool ckpt_same = false;
+    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded, 3: and the floating bodies
+    void ckpt_check(ghostcell*, const vector<dem_body>&);
+    vector<int> idshape, idmat;     // shape and material of every particle of dem.txt, by its id
     vector<double> ckpt_global;
     vector<vector<double>> ckpt_ranks;
 
@@ -126,11 +140,35 @@ private:
     void set_loads(lexer*, ghostcell*);
     void sync(lexer*, ghostcell*);
     void deactivate(lexer*);
+    bool outside(lexer*, const dem_body&) const;
+    void check_state(lexer*, ghostcell*, const string&);
+    void floor_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    double zfloor = -1.0e30;    // NHFLOW: lowest point of the bed and of the wall planes of dem.txt that carry
     // release times of dem.txt (by particle id, 0: from the start): a particle with a release time
     // waits inactive at its place and takes part from the first step that starts at or after that time
     void release(lexer*, ghostcell*);
     vector<double> trelease;
     int substeps(lexer*, ghostcell*);
+    void setup(lexer*, ghostcell*);             // once, at the first step or from line_setup
+    void line_apply(dem_body&, double dt) const;
+    unordered_map<int,dem_line_load> lineload;  // of every particle that a line pushed, by its id
+    double linereach = 0.0;
+
+    // contacts with the floating bodies of the 6DOF module (dem_f_6dof.cpp)
+    struct hullbody
+    {
+        int nb = 0, shape = 0, mat = 0;
+        bool seen = false, in = false;
+        dem_vec v = dem_vec::Zero(), w = dem_vec::Zero();   // velocities at the start of the last step
+        dem_vec F = dem_vec::Zero(), T = dem_vec::Zero();   // contact force and moment about the CoG
+    };
+    void hull_setup(lexer*, ghostcell*);
+    void hull_insert(lexer*, ghostcell*);
+    void hull_remove(lexer*, ghostcell*);
+    sixdof *p6dof = nullptr;
+    vector<hullbody> hulls;
+    vector<double> hullstate;           // of a checkpoint
+    bool hullini = false;
 
     // point ownership in the domain decomposition
     bool owns(lexer*, double, double, double);
@@ -139,19 +177,27 @@ private:
     void fluid_cfd(lexer*, fdm*, ghostcell*);
     void feedback_cfd(lexer*, fdm*, ghostcell*);
     void walls_cfd(lexer*, fdm*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_cfd(lexer*, fdm*, double, double, double);
+    // distance to the grid walls; surf 0: the nearest, 1: topo (bed), 2: solid only
+    double wallphi_cfd(lexer*, fdm*, double, double, double, int surf=0);
 
     // NHFLOW coupling
     void fluid_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void feedback_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    bool solid_nhflow(lexer*) const;
     void walls_nhflow(lexer*, fdm_nhf*, ghostcell*, double, vector<dem_contact>&);
-    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double);
+    double wallphi_nhflow(lexer*, fdm_nhf*, double, double, double, int surf=0);
+    // the contacts of all particles with the grid walls: dist(x,y,z,surf) is the distance, has[surf] tells
+    // whether there is the surface 1 (topo, bed), 2 (solid)
+    void walls_grid(lexer*, ghostcell*, double, vector<dem_contact>&, const bool*,
+                    const std::function<double(double,double,double,int)>&);
+    static const int solid_feature = 1<<27;     // in the feature number of a contact with the solid
 
     // domain decomposition
     void decomp_ini(lexer*, ghostcell*);
     double halo(const dem_body&);
     bool in_box(int, const dem_vec&);
     int find_owner(const dem_vec&);
+    int nearest_owner(const dem_vec&);
     double boxdist(int, const dem_vec&);
     void p2p(ghostcell*, vector<vector<double>>&, vector<vector<double>>&);
     void rebuild_maps();
@@ -166,6 +212,7 @@ private:
     void mass_split(ghostcell*);
     void route_walls(lexer*, ghostcell*, const vector<double>&, vector<dem_contact>&);
     void global_stats(ghostcell*, double&, double&, double&);
+    void mark_loaded(ghostcell*);
     void gather_output(ghostcell*, vector<dem_body>&);
     void run_step(lexer*, ghostcell*, const dem_core::wallfunc&);
 
@@ -202,7 +249,7 @@ private:
 
     // contact loads (REEF3D_DEM/REEF3D-DEM-contact.dat): impulse and angular impulse of the particles on
     // the wall planes of dem.txt, on the grid walls and on the fixed particles, summed over the DEM steps
-    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt)
+    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt), floating bodies
     void contact_loads();
     vector<double> cload;
     vector<int> fixedid;
@@ -215,6 +262,7 @@ private:
     int solver;                 // 6 CFD, 5 NHFLOW
     int coupling;
     bool initialized;
+    bool started;       // the first step has begun: checkpoint applied or first output written
     int nb;
 
     string infile;
@@ -229,8 +277,23 @@ private:
 
     // resolved: fluid momentum and angular momentum inside the particles (Kempe & Froehlich 2012)
     void internal_cfd(lexer*, fdm*, ghostcell*);
+    void bodies_cfd(lexer*, fdm*, ghostcell*);
+    field& density_cfd(lexer*, fdm*);
+    double bodydist(const dem_body&, const dem_vec&) const;
     void internal_nhflow(lexer*, fdm_nhf*, ghostcell*);
     double dt_old;
+
+    // resolved: forcing at markers on the surface (dem_f_markers.cpp)
+    struct marker {dem_vec x; double w;};               // place in the frame of the shape, weight
+    struct marker_cell {int i,j,k,q; double w,dV,m; bool mine;};     // kernel, volume, mass (NHFLOW: volume)
+    struct marker_support {int body; dem_vec r; double sum, w; vector<marker_cell> cells;};
+    std::map<std::array<long,4>,vector<marker>> markerset;
+    const vector<marker>& markers(int, const dem_vec&);
+    void marker_cells(lexer*, int, slice*, vector<marker_support>&);
+    double marker_slip(const marker_support&, int, const std::function<double(const marker_cell&)>&) const;
+    void markers_cfd(lexer*, fdm*, ghostcell*, double, int, field&, field&, field&, field&);
+    void markers_nhflow(lexer*, fdm_nhf*, ghostcell*, double, int, double*, double*, double*, slice&);
+    double forced(const dem_body&, const dem_vec&) const;
 
 
     // CFD source fields and solid fraction
@@ -238,6 +301,8 @@ private:
     field2 *Sy;
     field3 *Sz;
     field4a *ALPHA;
+    std::vector<double> un[3];   // single phase: the velocity at the start of the step (internal_cfd)
+    field4a *ROW;       // single phase: the density of the water, 0 without water (density_cfd)
 
     // NHFLOW source arrays and solid fraction
     double *SX,*SY,*SZ,*ALPHAV;

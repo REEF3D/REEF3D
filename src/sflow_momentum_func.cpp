@@ -49,6 +49,7 @@ Author: Hans Bihs
 #include"sflow_rheology_core.h"
 #include"solver2D.h"
 #include"6DOF.h"
+#include"sflow_ice.h"
 #include"sflow_boussinesq.h"
 
 #define WLVL (fabs(WL(i,j))>p->A244?WL(i,j):1.0e20)
@@ -103,9 +104,6 @@ sflow_momentum_func::sflow_momentum_func(lexer *p, fdm2D *b, ghostcell *pgc, sfl
     
     nhp  = (p->A220>=1 && p->A220<=3)?1:0;
     bous = (p->A220==4)?1:0;
-    
-    // well-balanced pressure patch (X 10 3, X 402 1)
-    wbpatch = (p->X10==3 && p->X402==1)?1:0;
     
     if(bous==1)
     {
@@ -328,6 +326,13 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ice floes (A 380): their loads and pressure head at the stage input
+    if(b->ice!=nullptr)
+    b->ice->stage(p,b,pgc,UHs,VHs);
+
+    // ship waves (X 10 3) with X 402 2: the rigid hull at the stage input
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
     reconstruct(p,b,pgc,WLs,UHs,VHs,WHs);
     
     // FSF flux
@@ -345,6 +350,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->u_source(p,b,b->U,b->V,WLs);
     p6dof->isource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,0);
+    if(b->ice!=nullptr)
+    b->ice->source(p,b,WLs,0,b->F);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
     if(pmet!=nullptr)
@@ -365,6 +373,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     if(b->slide!=nullptr)
     b->slide->v_source(p,b,b->U,b->V,WLs);
     p6dof->jsource2D(p,b,pgc);
+    p6dof->sflow_hull_friction(p,b,1);
+    if(b->ice!=nullptr)
+    b->ice->source(p,b,WLs,1,b->G);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
     if(pmet!=nullptr)
@@ -397,6 +408,14 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     // of the update (A 243)
     if(phll->amr!=nullptr)
     phll->amr->mass_hook(p,b,phll->amr_id);
+
+    // breaking with the events of A 246 4: deta/dt of the stage, dt L = (eta - ref)/alpha with ref = a eta^n + alpha eta_s
+    // (with the level of the stage input it was L in the first stage only: 0 in the second of RK2, -2 L and 3/4 L in the
+    // second and third of RK3, and the events of breaking lost their age in every step)
+    if(p->A246==4 && a>0.0)
+    SLICELOOP4
+    etaS(i,j) = a*b->eta_n(i,j) + alpha*etaS(i,j);
+
     pfsf->breaking(p,b,pgc,b->eta,etaS,alpha);
     
     // update momentum; the bed friction (A 218 1) implicit in the Euler step of the stage: fric = 1/(1 + dt gamma)
@@ -442,6 +461,9 @@ void sflow_momentum_func::stage(lexer *p, fdm2D *b, ghostcell *pgc,
     }
     
     
+    // ship waves (X 10 3) with X 402 3: the cross flow below the hull
+    p6dof->sflow_hull_cross(p,b,pgc,WLo,UHo,VHo,a,iter,finalize);
+
     // rheology core: implicit basal friction on the stage momenta
     prheo->implicit(p,b,pgc,UHo,VHo,WLo,alpha,finalize);
     
@@ -553,25 +575,27 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     starttime=pgc->timer();
     
     // the wet and dry cells of the stage for the reconstruction
-    precon->prepare(p);
+    precon->prepare(p,pgc);
     
     // eta and face water depth
-    if(wbpatch==0)
+    if(b->pbhon==0)
     {
+    precon->fronts(p, pgc, b, b->eta);
     precon->reconstruct_x(p, pgc, b, b->eta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, b->eta, b->ETAe, b->ETAw);
     }
     
-    // X 402 1: reconstruct the pressure-head surface zeta = eta - pbh, which is flat under a
+    // X 402 1 and ice floes (A 380): reconstruct the pressure-head surface zeta = eta - pbh, which is flat under a
     // hull at rest, and recover eta at the faces with the face pressure head (arithmetic mean,
     // the same as in sflow_flux_build_f and the hydrostatic source); then the HLL dissipation
     // (Dn - Ds = zeta_n - zeta_s) and the hydrostatic flux vanish for the equilibrium depression
-    if(wbpatch==1)
+    if(b->pbhon==1)
     {
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     zeta(i,j) = b->eta(i,j) - b->pbh(i,j);
     
+    precon->fronts(p, pgc, b, zeta);
     precon->reconstruct_x(p, pgc, b, zeta, b->ETAs, b->ETAn);
     precon->reconstruct_y(p, pgc, b, zeta, b->ETAe, b->ETAw);
     

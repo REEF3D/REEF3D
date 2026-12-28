@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"nhflow_poisson_pcorr.h"
 #include"nhflow_pjm_ho.h"
 #include"nhflow_drywall.h"
+#include"nhflow_pjm_cons.h"
 #include"solver.h"
 #include"ioflow.h"
 #include"nhflow_poisson.h"
@@ -42,6 +43,7 @@ Author: Hans Bihs
 void nhflow_cvbox_stage(lexer*, fdm_nhf*, ghostcell*, slice&);
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_lock.h"
 
 #define WLVL (fabs(WL(i,j))>(p->A544)?WL(i,j):1.0e20)
 
@@ -216,6 +218,9 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     
     pgc->start7P(p,PCORR,gcval_press);
     
+    const bool bf = nhflow_bodyflux::active(p,d);
+    const bool ho = nhflow_pjm_ho::active(p,d);
+    
     // EXPERIMENT NHF_SRC_VMATCH=3 (nhflow_srchull.h): the divergence of u - chi V, V the field inside the hull
     static std::vector<double> usv,vsv,wsv;
     const bool srcdiff = !nhflow_srchull::cv1.empty();
@@ -234,8 +239,6 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
         
         U = usv.data(); V = vsv.data(); W = wsv.data();
     }
-    
-    const bool ho = nhflow_pjm_ho::active(p,d);
 
     // NHF_SRC_PHELD (nhflow_srchull.h)
     const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
@@ -282,9 +285,15 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
                                 + dWdz)/(alpha*p->dt);
         else
         {
+        // beside a body (X 15 11) the difference of the two face velocities (means of two cells) over the width of the
+        // cell, the divergence of the continuity flux there. The central difference is the same on cells of one size
+        // only: in the columns of a hull next to narrower cells (the slits of a lock) the two differed, and the level of
+        // the hull columns, set to that of the water around them, made or lost the difference
+        const bool fv = bf && nhflow_bodyflux::near(p,d,i,j);
+        
         // fourth-order horizontal divergence (nhflow_pjm_ho.h)
-        double dUdx = (U2-U1)/(p->DXP[IP] + p->DXP[IM1]);
-        double dVdy = (V2-V1)/(p->DYP[JP] + p->DYP[JM1]);
+        double dUdx = (U2-U1)/(fv ? 2.0*p->DXN[IP] : p->DXP[IP] + p->DXP[IM1]);
+        double dVdy = (V2-V1)/(fv ? 2.0*p->DYN[JP] : p->DYP[JP] + p->DYP[JM1]);
         
         if(ho)
         {
@@ -360,15 +369,32 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     // source hull with the wall in the projection (NHF_SRC_WALL=5): the same terms with open fractions 0 or 1
     if(nhflow_bodyflux::proj(p,d))
+    {
+    // the face corrections of the old pressure, which the predictor of this stage took, with alpha dt of this stage and
+    // the open fractions of this stage. Those of the last projection have the alpha dt of the stage before (0.5 dt at the
+    // first stage of the RK2 scheme, dt at the second), while the part of the water level (rc_gravity) has that of this
+    // stage: in deep water, where the two cancel, half of the level part remained, over the whole depth
+    if(nhflow_bodyflux::active(p,d))
+    {
+    pgc->start7P(p,d->P,gcval_press);
+    nhflow_membrane_rc_store(p,d,pgc,d->P,alpha*p->dt);
+    }
+    
     nhflow_bodyflux::rhs(p,d,U,V,W,nhflow_bodyflux::pux(d),nhflow_bodyflux::puy(d),d->FBWZ,alpha*p->dt,nhflow_bodyflux::rcon(p,d));
+    }
 
     // NHF_SRC_WALLM: the slip velocity of the held wall cells in the mass balance (nhflow_bodyflux.h)
     nhflow_bodyflux::wallmass_rhs(p,d,alpha*p->dt);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->projection(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx, sigma faces
     // included), the correction of a cut cell per its water (nhflow_thinbody::ik), as nhflow_pjm
@@ -397,13 +423,15 @@ void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double 
     
                 (dPdx
                 
-                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP])));
+                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
+                + (cons ? nhflow_pjm_cons::x(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     if(p->j_dir==1)
@@ -428,7 +456,8 @@ void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double 
     
                 (dPdy
                 
-                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP])));
+                + (cut ? 0.0 : MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
+                + (cons ? nhflow_pjm_cons::y(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
@@ -436,12 +465,13 @@ void nhflow_pjm_corr::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double 
 {
     LOOP
     WETDRYDEEP
-	WH[IJK] -= MBETAVAL*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr && d->thinbody->cutmode ? d->thinbody->ik(IJK) : 1.0)*((PCORR[FIJKp1]-PCORR[FIJK])/(p->DZN[KP]));
+	WH[IJK] -= nhflow_bodyflux::mobility_w(p,d,MBETAVAL)*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr && d->thinbody->cutmode ? d->thinbody->ik(IJK) : 1.0)*((PCORR[FIJKp1]-PCORR[FIJK])/(p->DZN[KP]));
 }
 
 void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // curvilinear grid: g eta sum(d_face S_face)/A (nhflow_curv.h)
     if(p->geo_curv==1)
@@ -481,13 +511,15 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     
     d->F[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdx
-                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     if(p->geo_curv==1)
     LOOP
@@ -525,7 +557,8 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
     
 	d->G[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdy
-                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
@@ -533,6 +566,6 @@ void nhflow_pjm_corr::wpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     LOOP
     WETDRYDEEP
-    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr ? MBETAVAL : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr ? nhflow_bodyflux::mobility_w(p,d,MBETAVAL) : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 

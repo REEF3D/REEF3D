@@ -85,6 +85,36 @@ void member_morison::stencil_gradient(int i6, const Vec3 &pc, double t, const Ve
     }
 }
 
+void member_morison::init_ends(const std::vector<Vec3> &P) const
+{
+    if(ends_init_)
+        return;
+    ends_init_ = true;
+    ends_.clear();
+    const int ne = (int)elem_.size();
+    for(int ie=0; ie<ne; ++ie)
+        for(int k=0; k<2; ++k)
+        {
+            const int pi = k==0 ? elem_[ie].first : elem_[ie].second;
+            const Vec3 &p = P[2*ie + k];
+            const double tol = 1.0e-9*std::max(1.0, (P[2*ie+1] - P[2*ie]).norm());
+            bool shared = false;
+            for(int je=0; je<ne && !shared; ++je)
+                for(int q=0; q<2 && !shared; ++q)
+                    if(je != ie && ((q==0 ? elem_[je].first : elem_[je].second)==pi || (P[2*je + q] - p).norm() <= tol))
+                        shared = true;
+            if(shared)
+                continue;
+            // a face only where the end is in the water at the set-up: not at the seabed (a pile in the soil), not at
+            // the still water level (a member whose loads stop there, its structure going on above). The set-up
+            // position decides, so that an end at z = 0 stays out when the structure settles a few millimetres
+            const double zb = c_.seabed, band = 1.0e-3*std::max(c_.D, 1.0);
+            if((zb==zb && p(2) <= zb + band) || p(2) >= -band)
+                continue;
+            ends_.emplace_back(ie, k);
+        }
+}
+
 // sink(point a, point b, weight b, point, force)
 template<class Sink>
 void member_morison::strips(const model &m, double t, Sink sink, bool points) const
@@ -93,6 +123,7 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
     std::vector<Vec3> P, V, Ac;
     pts_->point_states(m, pidx_, P, V, Ac);
     init_waterline(P);
+    init_ends(P);
     const int ns = (int)elem_.size()*c_.n;
     const bool st = stencil();
     for(size_t ie=0; ie<elem_.size(); ++ie)
@@ -112,7 +143,7 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
             double s0 = (double)i/c_.n, s1 = (i + 1.0)/c_.n;
             const Vec3 pm = (1.0 - 0.5*(s0 + s1))*pa + 0.5*(s0 + s1)*pb;
             const int ik = (int)ie*c_.n + i;       // index of the strip for a sampled wave source
-            const double eta = waves_ ? waves_->elevation_at(this, ik, pm, t) : 0.0;
+            const double eta = waves_ && !c_.wet_to_swl ? waves_->elevation_at(this, ik, pm, t) : 0.0;
             const double z0 = pa(2) + s0*d(2), z1 = pa(2) + s1*d(2);
             if(z0 > eta && z1 > eta)
                 continue;
@@ -120,6 +151,19 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
             {
                 const double sw = s0 + (eta - z0)/(z1 - z0)*(s1 - s0);   // where the surface cuts the strip
                 if(z0 > eta) s0 = sw; else s1 = sw;
+            }
+            // in the soil: no load below the seabed
+            const double zb = c_.seabed;
+            if(zb==zb)
+            {
+                const double za = pa(2) + s0*d(2), zc = pa(2) + s1*d(2);
+                if(za < zb && zc < zb)
+                    continue;
+                if(za < zb || zc < zb)
+                {
+                    const double sb = s0 + (zb - za)/(zc - za)*(s1 - s0);
+                    if(za < zb) s0 = sb; else s1 = sb;
+                }
             }
             const double s = 0.5*(s0 + s1), L = Le*(s1 - s0);
             if(L <= 0.0)
@@ -145,9 +189,45 @@ void member_morison::strips(const model &m, double t, Sink sink, bool points) co
             const Vec3 ur = normal(uw + current_ - us);
             Vec3 f = L*(rho_*A*c_.Cm*normal(aw) - rho_*A*c_.Ca*normal(as) + 0.5*rho_*c_.Cd*c_.D*ur.norm()*ur + fx);
             if(c_.buoyancy)
-                f(2) += rho_*g_*A*L;
+            {
+                // Archimedes: rho g A per length upwards; wall_pressure: the pressure on the wall only, its component
+                // normal to the axis (the end faces below), so that the axial force is the wall's
+                if(c_.wall_pressure)
+                    f += rho_*g_*A*L*Vec3(Vec3::UnitZ() - e(2)*e);
+                else
+                    f(2) += rho_*g_*A*L;
+            }
             sink(el.first, el.second, s, p, f);
         }
+        // wall_pressure: the faces at the member's ends, where they are in the water (below the still water level, above
+        // the seabed): the hydrostatic pressure p = -rho g z and Cp_end times the waves' dynamic pressure (HydroDyn's
+        // AxCp), p A pushing into the member; at a node where two members meet they cancel
+        if(c_.buoyancy && c_.wall_pressure && ie < c_.inner_water.size() && c_.inner_water[ie] > 0.0)
+        {
+            // the inner water's weight (half on each node, as its mass) carried by the pressure under it
+            const double w = 0.5*c_.inner_water[ie]*g_;
+            sink(el.first, el.second, 0.0, pa, Vec3(0.0, 0.0, w));
+            sink(el.first, el.second, 1.0, pb, Vec3(0.0, 0.0, w));
+        }
+        const bool wallp = c_.buoyancy && c_.wall_pressure;
+        if(wallp || (c_.end_pressure && c_.Cp_end != 0.0 && waves_))
+            for(const auto &en : ends_)
+            {
+                if(en.first != (int)ie)
+                    continue;
+                const int k = en.second;
+                const Vec3 &pf = k==0 ? pa : pb;
+                double pr = wallp ? -rho_*g_*pf(2) : 0.0;
+                if(c_.Cp_end != 0.0 && waves_)
+                {
+                    Vec3 uf, af;
+                    double prho = 0.0;
+                    waves_->kinematics(pf, t, uf, af, prho);
+                    pr += c_.Cp_end*rho_*prho;
+                }
+                const double Aend = wallp ? A - 0.25*M_PI*c_.Din*c_.Din : A;    // flooded, open to the sea: the annulus
+                sink(el.first, el.second, (double)k, pf, Vec3((k==0 ? 1.0 : -1.0)*pr*Aend*e));
+            }
     }
     if(!points || !surface_point() || !waves_)
         return;

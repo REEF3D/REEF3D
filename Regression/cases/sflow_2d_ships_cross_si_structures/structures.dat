@@ -1,0 +1,6 @@
+# a gate across the channel ahead of the second ship, open by 0.1 m (depth 0.4 m)
+gate g1
+  line 1.5 -1 1.5 6
+  sill 0.0
+  opening 0.1
+end

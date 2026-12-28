@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "remote": {
+  "case": "seastate_remote_waves_surf",
+  "dir": "waves"
+ },
+ "description": "The surf zone of an oblique sea between two walls, 80 x 8 cells of 10 m, SFLOW explicit and hydrostatic with SEASTATE as its own model (A 750 2), vortex force and breaking: the longshore current turns at the walls, so that both components have shear along both directions for the lateral mixing of the breaking waves, nu = h (g Dr)^(1/3) of the roller (SEASTATE 0134). The Cartesian reference of the cases _n60_3, _curv and _mb.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "wetdry"
+ ],
+ "covers": [
+  "seastate_sflow::mixing with remote waves"
+ ],
+ "architect": "Hans Bihs"
+}

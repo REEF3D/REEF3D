@@ -1,0 +1,10 @@
+{
+ "base": "sflow_2d_basin_stretched_symmetric",
+ "ctrl_add": ["N 60 3"],
+ "same_as": "sflow_2d_basin_stretched_symmetric",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_basin_stretched_symmetric on the reference device in double (N 60 3): the WENO coefficients of the device on a stretched grid.",
+ "tags": ["2d", "sflow", "weno", "device"],
+ "covers": ["SFLOW device path (N 60): the WENO coefficients of the faces on a stretched grid"],
+ "architect": "Hans Bihs"
+}

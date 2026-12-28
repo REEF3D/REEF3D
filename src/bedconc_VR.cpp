@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include"sediment_waves.h"
 
 bedconc_VR::bedconc_VR(lexer *p)
 {
@@ -57,6 +58,14 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     {
     Ts = s->tau_crit(i,j);
     Tb = s->tau_i(i,j);                 // skin friction, not tau_eff
+    double us = s->shearvel_eff(i,j);
+
+    // phase-averaged waves (S 110): the waves lift the sand, tau_max of current and waves with every S 115
+    if(p->A10==5 && s->pwave!=nullptr)
+    {
+    Tb = s->pwave->stirring(p,s,i,j);
+    us = sqrt(Tb/rhowat);
+    }
 
     Ti = MAX((Tb-Ts)/Ts, 0.0);
 
@@ -67,12 +76,20 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
 
     // van Rijn reference height: physical, grid independent
     // evaluate van Rijn at a physical reference height, then transfer to the first cell centre.
-    adist = MAX(s->ks_eff(i,j), 0.01*h);
+    // S 28 2 (NHFLOW) with bedforms: a from the total roughness of the bed (van Rijn 1984: a = ks, at least 0.01 h),
+    // the mixing of the Rouse profile from the total shear velocity u*'/sqrt(mu)
+    const bool part = (p->A10==5 && s->skin(i,j)<1.0);
+    const double usr = part ? us/sqrt(s->skin(i,j)) : us;
+
+    adist = MAX(part ? s->ks_bed(i,j) : s->ks_eff(i,j), 0.01*h);
     adist = MAX(adist, 2.0*d50);
     adist = MIN(adist, 0.5*h);
 
     // reference concentration at z = a
-    ca = MIN( (0.015*d50*pow(Ti,1.5))/(pow(Ds,0.3)*adist), 0.05); // c_max = 0.05
+    // upper limit: 0.05 belongs to a reference height of about 1 cm. In NHFLOW a is 0.01 h or the grain roughness, a few mm
+    // in swash and thin overflow, and the sheet flow there carries much more sand: limit 0.30 (Garcia and Parker 1991)
+    const double cmax = p->A10==5 ? 0.30 : 0.05;
+    ca = MIN( (0.015*d50*pow(Ti,1.5))/(pow(Ds,0.3)*adist), cmax);
 
     // NHFLOW (ZP is sigma in [0,1]): the equilibrium concentration of the bottom cell is the mean of the Rouse
     // profile over the cell, c = c_a below z = a. The cell value of the suspended solve is a cell mean, and the
@@ -84,7 +101,7 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     {
     k  = 0;
     
-    P = s->ws/(kappa*MAX(s->shearvel_eff(i,j),1.0e-6));
+    P = s->ws/(kappa*MAX(usr,1.0e-6));
     P = MIN(P,5.0);
     
     const double zt = MIN(p->DZN[KP]*h, h);
@@ -93,7 +110,9 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     s->cbe(i,j) = ca*s->rbe(i,j);
     
     // the node of the bottom cell for the flux to the cell above: the cell centre, not below z = a
-    z1 = MIN(MAX(p->ZP[KP]*h, adist), zt);
+    // bedforms (S 28 2) with z = a above the bottom cell: the water below a carries c_a, the profile starts at z = a
+    // (nhflow_suspended_IM1::settling_fit)
+    z1 = (part && adist>zt) ? adist : MIN(MAX(p->ZP[KP]*h, adist), zt);
     
     s->rbz(i,j) = z1;
     s->rbf(i,j) = ((z1>adist && h>adist) ? pow((adist/(h-adist))*((h-z1)/z1), P) : 1.0)/s->rbe(i,j);

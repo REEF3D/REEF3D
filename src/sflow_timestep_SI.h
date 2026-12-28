@@ -58,7 +58,10 @@ public:
     // the factor of the advective limit (A 210 11, A 220 2/3, A 235 the flow Courant number)
     static double flowfac(lexer*);
 
-    // the factor of a cell with the velocities u, v and the depth h (A 236 1: fast flow)
+    // the largest flow Courant number in fast flow (Froude number 1), 0: no limit there (A 236 0)
+    static double fast_limit(lexer*);
+
+    // the factor of a cell with the velocities u, v and the depth h (fast flow: fast_limit)
     static double flowfac_cell(lexer*, double fac, double u, double v, double h);
 
 	double wd_criterion,cfl;

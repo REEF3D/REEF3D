@@ -46,35 +46,27 @@ void ioflow_f::gcio_update_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     ioflow_gcio_marks(p,p->DF,pBC);
 }
 
+// the log profile of the inflow and outflow (B 61 2, 4, 5) takes the distance to the wall from a->walld at its cells.
+// It was stored here at the start, in the order of the list of the inflow cells (gcin): when a bed at the inflow (sediment)
+// passes a cell centre, gcio_update makes the list anew and the cells took the distance of other cells, the last ones a value
+// from beyond the array (velocities of the inflow different from run to run)
 void ioflow_f::inflow_walldist(lexer *p, fdm *a, ghostcell *pgc, convection *pconvec, reini *preini, ioflow *pflow)
 {
+}
 
-	p->del_Darray(walldin, walldin_size);
-	p->del_Darray(walldout, walldout_size);
-	
-	walldin_size=p->gcin_count;
-	walldout_size=p->gcout_count;
-	
-	p->Darray(walldin, walldin_size);
-    p->Darray(walldout, walldout_size);
+// Distance to the wall for the log profile of the inflow and outflow (B 61 2, 4, 5), wd the distance to the faces of the
+// grid (a->walld). The sediment bed or topography is a level set inside the grid, walldistance() does not know it:
+// with the height above the grid bottom the profile was nearly uniform down to the bed, with several times the bed shear
+// stress of the flow behind it. The height above the bed is that of the present bed: a->walld is set once at the start, and
+// where the bed at the inflow moves (sediment) the profile kept the height above the first bed
+double ioflow_f::bed_distance(lexer *p, fdm *a, double wd, int ii, int jj, int kk)
+{
+    if(p->toporead==0)
+    return wd;
 
+    const double h = a->topo(ii,jj,kk);
 
-    for(n=0;n<p->gcin_count;++n)
-    {
-    i=p->gcin[n][0];
-    j=p->gcin[n][1];
-    k=p->gcin[n][2];
-    walldin[n] = a->walld(i,j,k);
-    }
-
-    for(n=0;n<p->gcout_count;++n)
-    {
-    i=p->gcout[n][0];
-    j=p->gcout[n][1];
-    k=p->gcout[n][2];
-
-    walldout[n] = a->walld(i,j,k);
-    }
+    return h>0.0 ? MIN(wd,h) : wd;
 }
 
 void ioflow_f::veltimesave(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)

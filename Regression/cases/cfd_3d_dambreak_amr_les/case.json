@@ -1,0 +1,24 @@
+{
+ "base": "cfd_3d_dambreak_amr",
+ "np": 2,
+ "steps": 20,
+ "ctrl_set": {
+  "T 10": "33",
+  "W 2": "1.0e-6"
+ },
+ "description": "cfd_3d_dambreak_amr with LES (T 10 33): the eddy viscosity of every grid from its own velocities.",
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "levelset",
+  "amr",
+  "les",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr: LES on the patches",
+  "LES_filter_box around a patch"
+ ],
+ "architect": "Hans Bihs"
+}

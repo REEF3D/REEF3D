@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_mooring",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_2d_coral_mooring",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_coral_mooring on the reference device in single precision with the state in double-float (N 60 2): a 2D flume (one cell in y), a CORAL mooring line on a resolved box; the Laplace equation on the REEFMG device with every coarsening in x only (patch FNPF_device/0040); same_as the CPU run within 0.001. (The line and the box amplify the solver tolerance: 1.1e-4 found.)",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "coral",
+  "6dof"
+ ],
+ "covers": [
+  "FNPF device (N 60 2), 2D grid: a CORAL mooring line on a resolved box"
+ ],
+ "architect": "Hans Bihs"
+}

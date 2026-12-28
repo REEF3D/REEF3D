@@ -131,13 +131,13 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     q.ring = true;
 
     // cells computed beyond the patch box: the wet-dry step of a stage needs the new state
-    // two cells further out, the discharge limiter (B 60) three
+    // two cells further out, the discharge limiter (B 60, G 54) three
     // (non-hydrostatic without the shallow-water switch A 221: the deep flag needs the
     // wet state three cells further out; the dispersion correction of A 220 3 two more:
     // without them a patch cut at a partition edge sees a 4e-4 relative difference to the serial run)
     // (Boussinesq A 220 4: the dispersive operators reach three cells, the flux M five through the
     // reconstruction; u_a is solved on the leaf cells of all levels together, bous_solve)
-    q.ext = (p->B60>=1) ? 3 : 2;
+    q.ext = (p->B60>=1 || p->G54>0) ? 3 : 2;
     if(p->A220>=1 && p->A220<=3 && p->A221==0)
     q.ext = 4;
     if(p->A220==3 && p->A224>1.0)
@@ -172,6 +172,9 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
         ship6 = dynamic_cast<sixdof_sflow*>(pp6dof);
         if(ship6!=nullptr)
         shipmode = p->X10;
+
+        if(shipmode==3)
+        ship6->rigid_press = [this,p,pgc]() -> slice& {return ship_rigid_press(p,pgc);};
     }
 
     // turbulence k-epsilon / k-omega (A 260 1/2): every patch has its own model (sflow_amr_turb.cpp); Cartesian grids
@@ -261,6 +264,8 @@ sflow_amr::~sflow_amr()
     delete nhmg0;
     delete nhr0;
     delete sfs0;
+    delete shp0;
+    delete shz0;
 }
 
 // --------------------------------------------------------------------- grids
@@ -352,6 +357,10 @@ void sflow_amr::ini(lexer *p, fdm2D *b, ghostcell *pgc)
     // fine bed of the refined levels (G 60 1: amr-bed.dat, 2: the geometry of the grid file)
     if(p->G60==1 || p->G60==2)
     fbed_read(p,pgc);
+
+    // G 60 2: the solid flags of the refined levels from the geometry (before the first patches)
+    if(p->G60==2)
+    fsolid_build(p,pgc);
 
     // bed and still water depth in the level-0 halo (the fine bed is prolonged from it)
     pgc->gcslparax(p,b->bed,4);
@@ -506,6 +515,7 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(shipmode>0)
     {
     c->pship = new sflow_amr_ship(pp);
+    c->pship->ship6 = ship6;
     p6 = c->pship;
     }
     if(bous==1)
@@ -536,6 +546,11 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
         pp->gridgeo = p0->gridgeo;
     }
     const bool eopen = zin>=0 || zout>=0 || zjm>=0 || zjp>=0;
+    // the G 54 faces of a block are open whatever B 60 of the native grid is (as nhflow_amr): with B 60 0 the
+    // explicit step (sflow_momentum_func, inflow_flag, outflow_flag) and the semi-implicit step
+    // (sflow_momentum_SI::bc_setup) had kept them closed, no discharge in and no water level out
+    if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0) && pp->B60<1)
+    pp->B60 = 1;
     if(c->blk>0 && c->lev==0 && (bopen[0][c->blk]>=0 || bopen[1][c->blk]>=0 || eopen || rin>=0 || rout>=0 || rjm>=0 || rjp>=0))
     {
         c->pio = new ioflow_amr_block(pp,pgc,pBC);
@@ -756,6 +771,7 @@ void sflow_amr::regrid_static(ghostcell *pgc)
             pb->solidbed(ii,jj) = pb->bed(ii,jj);
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
             pb->ks(ii,jj) = p->B50;
+            pb->cl(ii,jj) = 0.0;
         }
 
         // wall ghost cells as sflow_eta::depth_update sets them at the end of every step (mirrored);
@@ -811,6 +827,10 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         ini_patch_prolong(l);
         dryfill = false;
 
+        // X 10 3: the first water level of the patches from their own hull
+        if(ini_pass)
+        ship_ini_level(pgc,l);
+
         // A 260 1/2: k, epsilon/omega and the eddy viscosity of the fresh patches
         turb_regrid(pgc,l,oldP);
 
@@ -833,9 +853,55 @@ void sflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
     }
 }
 
+// X 10 3 without draft ramp (X 207 0): the initial water level of the patches of a level (the initial hierarchy). Level 0
+// starts from the equilibrium depression of its ship pressure, eta = pbh (sixdof_sflow::initialize); the patches start
+// from that of theirs, as the blocks 1.. do (blocks_ini). The level prolonged from level 0 is that of the hull on the
+// level-0 cells: against the pressure of the patch it is out of balance at the outline, and a ship at rest sent out waves
+void sflow_amr::ship_ini_level(ghostcell *pgc, int l)
+{
+    if(shipmode!=3 || p0->X207!=0)
+    return;
+
+    // collective: every rank (the placed patches take the level set of level 0)
+    ship_patches(true);
+
+    comms_off guard(pgc);
+
+    const bool volume = sixdof_obj::volume_draft(p0);
+
+    for(int n : lev[l])
+    if(P[n]->fresh)
+    {
+        sflow_amr_patch &c = *SP(n);
+        lexer *pp = c.pp;
+        fdm2D *b = c.b;
+
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        if(pp->wet[lij(pp,ii,jj)]==1 && b->WL(ii,jj)>p0->A244)
+        {
+            i=ii; j=jj;
+            const double H = volume ? 1.0 : c.pship->Hsolid(pp,b->fs);
+            const double eta = (p0->X402>=1) ? b->pbh(ii,jj) : -H*c.pship->draft(ii,jj);
+            const double h = MAX(eta + b->depth(ii,jj),p0->A244);
+
+            // the velocity stays
+            const double r = h/b->WL(ii,jj);
+            b->UH(ii,jj) *= r;
+            b->VH(ii,jj) *= r;
+            b->WH(ii,jj) *= r;
+
+            b->WL(ii,jj) = h;
+            b->eta(ii,jj) = h - b->depth(ii,jj);
+        }
+    }
+}
+
 // level 0 consistent with the patches
 void sflow_amr::regrid_finish(ghostcell *pgc, int old_total)
 {
+    sh_regrid = true;
+
     fsrc.g = fdst.g = -99;
     profile_layout();
 
@@ -908,7 +974,7 @@ double sflow_amr::bed_at(int l, int I, int J)
     // fine bed (G 60 1): the parent plus the deviation of the cell's sample mean from the mean of its
     // siblings, where the tiles resolve all children of the parent: the children average to the parent
     // (a lake at rest stays at rest), the detail below the parent comes from the tile
-    if(!fbed.empty() && flag0(fsh(I,l),fsh(J,ysh(l)))>=0)
+    if(!fbed.empty() && flagl(l,I,J)>=0)
     {
         double zs[4], zm=0.0, zself=0.0;
         int n=0;
@@ -941,14 +1007,14 @@ double sflow_amr::bed_at(int l, int I, int J)
         }
     }
 
-    if(flag0(fsh(I,l),fsh(J,ysh(l)))<0)
+    if(flagl(l,I,J)<0)
     {
         bedmemo[key]=bc;
         return bc;
     }
 
     const int lc = l-1;
-    auto fl = [&](int a, int d) { return flag0(fsh(a,lc),fsh(d,ysh(lc))); };
+    auto fl = [&](int a, int d) { return flagl(lc,a,d); };
 
     double sx=0.0, sy=0.0;
     if(fl(Ic+1,Jc)>0 && fl(Ic-1,Jc)>0)
@@ -1064,9 +1130,39 @@ void sflow_amr::tag(int l, vector<unsigned char> &M)
     // the shoreline is refined as soon as its water moves.  G 22 2: every shoreline.  ushore: 5 % of the wave speed
     // in hfilm (A 244 1 mm: 8.6 mm/s), far above the velocities of water at rest (round-off)
     const double ushore = 0.05*sqrt(9.81*hfilm);
+    // level 0: from the cells around the rank box with their corners (corner_halo0; h0: wet fluid cell, WL, U, V)
+    vector<double> h0;
+    const int ny0 = NY0+6;
+    if(l==0 && shore>0)
+    corner_halo0(3,4,7450,h0,[&](int ii, int jj, double *v)
+    {
+        const int c = lij(p0,ii,jj);
+        v[0] = (p0->flagslice4[c]>=0 && p0->wet[c]==1) ? 1.0 : 0.0;
+        v[1] = b0->WL(ii,jj);
+        v[2] = b0->U(ii,jj);
+        v[3] = b0->V(ii,jj);
+    });
     auto deep_near = [&](lexer *q, fdm2D *bb, slice &WL, int ii, int jj)
     {
         bool deep = false, moving = (shore!=1);
+
+        if(q==p0)
+        {
+            auto h = [&](int a, int d) { return &h0[((size_t)(a+3)*ny0+d+3)*4]; };
+            for(int a=ii-2; a<=ii+2; ++a)
+            for(int d=jj-2*sy; d<=jj+2*sy; ++d)
+            if(h(a,d)[0]>0.5 && h(a,d)[1]>hfilm)
+            {
+                deep = true;
+                if(!moving && (fabs(h(a,d)[2])>ushore || fabs(h(a-1,d)[2])>ushore
+                            || (sy==1 && (fabs(h(a,d)[3])>ushore || fabs(h(a,d-1)[3])>ushore))))
+                moving = true;
+                if(moving)
+                return true;
+            }
+            return false;
+        }
+
         for(int a=ii-2; a<=ii+2; ++a)
         for(int d=jj-2*sy; d<=jj+2*sy; ++d)
         if(q->flagslice4[lij(q,a,d)]>=0 && q->wet[lij(q,a,d)]==1 && WL(a,d)>hfilm)
@@ -1216,10 +1312,30 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
     c.blkold.assign((size_t)(c.nx/2)*(c.ny>>sy),0);
 }
 
-// a solid block (its first cell) keeps the defaults
+// a solid block keeps the defaults: all its cells solid (with the level-0 flags, flagl, the four children of a block
+// share the flag of their parent; with G 60 2 a block at the edge of a solid holds solid and fluid cells)
 bool sflow_amr::block_solid(sflow_amr_patch &c, int bi, int bj)
 {
-    return c.pp->flagslice4[lij(c.pp,EXT+2*bi,EY+ychild(bj))]<0;
+    const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
+    for(int a=0;a<2;++a)
+    for(int d=0;d<=sy;++d)
+    if(c.pp->flagslice4[lij(c.pp,i0+a,j0+d)]>=0)
+    return false;
+    return true;
+}
+
+// G 60 2 (fsolid_build): the solid and fluid flags of cell (I,J) of level l, from the geometry where the level has
+// them, otherwise of its level-0 cell
+int sflow_amr::flagl(int l, int I, int J)
+{
+    if(l>=1 && l<(int)fsol.size() && !fsol[l].empty())
+    {
+        const uint64_t key = (uint64_t(uint32_t(I))<<32) | uint64_t(uint32_t(J));
+        auto it = fsol[l].find(key);
+        if(it!=fsol[l].end())
+        return it->second;
+    }
+    return flag0(fsh(I,l),fsh(J,ysh(l)));
 }
 
 // the cells of the fresh level-l patches that an old patch held (all four cells of a block lie in
@@ -1438,6 +1554,18 @@ void sflow_amr::ini_block(sflow_amr_patch &c, int bi, int bj, const double *pv)
         }
     }
 
+    // G 60 2: the solid children of a block at the edge of a solid hold no water (the fluid ones the parent's)
+    for(int a=0;a<2;++a)
+    for(int d=0;d<=sy;++d)
+    if(pp->flagslice4[lij(pp,i0+a,j0+d)]<0)
+    {
+        b->WL(i0+a,j0+d) = wd;
+        b->UH(i0+a,j0+d) = b->VH(i0+a,j0+d) = b->WH(i0+a,j0+d) = 0.0;
+        if(bous==1)
+        b->UA(i0+a,j0+d) = b->VA(i0+a,j0+d) = b->MX(i0+a,j0+d) = b->MY(i0+a,j0+d) = 0.0;
+        pp->wet[lij(pp,i0+a,j0+d)] = 0;
+    }
+
     for(int a=0;a<2;++a)
     for(int d=0;d<=sy;++d)
     {
@@ -1631,6 +1759,7 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             pb->bed(ii,jj) = pb->bed0(ii,jj) = pb->topobed(ii,jj) = pb->solidbed(ii,jj) = MAX(zb,p->global_zmin);
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
             pb->ks(ii,jj) = p->B50;
+            pb->cl(ii,jj) = 0.0;
         }
 
         for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
@@ -1661,13 +1790,13 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
         if(shipmode==3 && p->X207==0)
         {
             zone_setup(p0);
-            ship_fields(*c,p->X402==1);
+            ship_fields(*c,p->X402>=1);
             for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
             for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
             {
                 i=ii; j=jj;
-                const double H = c->pship->Hsolid(pp,pb->fs);
-                pb->eta(ii,jj) = (p->X402==1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
+                const double H = sixdof_obj::volume_draft(p) ? 1.0 : c->pship->Hsolid(pp,pb->fs);
+                pb->eta(ii,jj) = (p->X402>=1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
                 pb->WL(ii,jj) = MAX(pb->eta(ii,jj) + pb->depth(ii,jj),0.0);
             }
         }
@@ -1684,6 +1813,9 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
 
         ini_patch_finish(p,*c);
     }
+
+    // X 10 3: the cells of the hull on the blocks
+    ship_parts(pgc,false);
 }
 
 // the cells around the blocks and the ring of level 0, from the stage input of their holders
@@ -2592,6 +2724,33 @@ void sflow_amr::restrict_level(lexer *p, int l, int s)
                  return;
                  }
 
+                 // G 60 2: a block at the edge of a solid (flagl): the mean of its fluid cells, as the parent stands for
+                 // the water of the block (its solid cells hold none)
+                 {
+                 lexer *pp = c.pp;
+                 int nfl = 0;
+                 for(int a=0;a<2;++a)
+                 for(int d=0;d<=sy;++d)
+                 if(pp->flagslice4[lij(pp,i0+a,j0+d)]>0)
+                 ++nfl;
+                 if(nfl>0 && nfl<(2<<sy))
+                 {
+                 auto fmean = [&](slice &f) { double s=0.0; for(int a=0;a<2;++a) for(int d=0;d<=sy;++d) if(pp->flagslice4[lij(pp,i0+a,j0+d)]>0) s += f(i0+a,j0+d); return s/double(nfl); };
+                 v[0] = fmean(*WLo);
+                 v[1] = fmean(*UHo);
+                 v[2] = fmean(*VHo);
+                 v[3] = fmean(*WHo);
+                 if(bous==1)
+                 {
+                 v[4] = fmean(b->UA);
+                 v[5] = fmean(b->VA);
+                 v[6] = fmean(b->MX);
+                 v[7] = fmean(b->MY);
+                 }
+                 return;
+                 }
+                 }
+
                  v[0] = (sy==0) ? 0.5*((*WLo)(i0,j0)+(*WLo)(i0+1,j0)) : 0.25*((*WLo)(i0,j0)+(*WLo)(i0+1,j0)+(*WLo)(i0,j0+1)+(*WLo)(i0+1,j0+1));
                  v[1] = (sy==0) ? 0.5*((*UHo)(i0,j0)+(*UHo)(i0+1,j0)) : 0.25*((*UHo)(i0,j0)+(*UHo)(i0+1,j0)+(*UHo)(i0,j0+1)+(*UHo)(i0+1,j0+1));
                  v[2] = (sy==0) ? 0.5*((*VHo)(i0,j0)+(*VHo)(i0+1,j0)) : 0.25*((*VHo)(i0,j0)+(*VHo)(i0+1,j0)+(*VHo)(i0,j0+1)+(*VHo)(i0+1,j0+1));
@@ -2767,10 +2926,23 @@ void sflow_amr::step_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     // body on the patches: X 10 3 updates the ship pressure once per step (as level 0),
     // X 10 2 moves the body in every stage
     ship_patches(shipmode==3);
+
+    // the ship at the start of the step, for the loads after a regrid (ship_loads)
+    if(shipmode==3 && regrid_int>0 && patches_total>0)
+    {
+    ship_save(sh_old);
+    sh_count = p->count;
+    sub_t0 = p->simtime;
+    sub_dt0 = p->dt;
+    }
 }
 
 void sflow_amr::stage_begin(lexer *p, fdm2D *b, ghostcell *pgc, int s)
 {
+    // X 402 3: with patches the cross flow below the hull after the stage of all grids (stage_end)
+    if(shipmode==3)
+    ship6->cross_amr = maxlev>=1 && patches_total>0;
+
     stage_begin_run(p,b,pgc,s);
 
     // profile: level 0 runs its stage until stage_end
@@ -2826,6 +2998,10 @@ void sflow_amr::stage_begin_run(lexer *p, fdm2D *b, ghostcell *pgc, int s)
     if(maxlev<1 || patches_total==0)
     return;
 
+    // ship waves with X 402 2: the position of the rigid hull at the stage input, for the patches
+    if(shipmode==3)
+    ship6->sflow_hull_rigid(p,b,pgc);
+
     // G 7 1: level 0 alone, its coarse face fluxes go into the flux registers (hll_hook)
     if(sub==1)
     {
@@ -2880,6 +3056,9 @@ void sflow_amr::stage_end(lexer *p, fdm2D *b, ghostcell *pgc, int s)
 
     double t0 = MPI_Wtime();
     restrict_levels(p,s);
+
+    if(shipmode==3 && ship6->cross())
+    ship_cross(p,pgc,s);
 
     exchange_level0(p,b,pgc,s);
     tm[3] += MPI_Wtime()-t0;
@@ -3087,7 +3266,8 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             c.rec[ipol][3][r] = Fy(EXT+r,jh);
         }
 
-        if(ipol==4)
+        // (G 7 1: the face depths of the bed, set once per step for all ranks, sub_dfx)
+        if(ipol==4 && sub!=1)
         {
             for(int r=0; r<c.ny; ++r)
             {
@@ -3167,11 +3347,13 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             cregR[id][5*k+ipol] += wdt*(m.dir==0 ? Fx(m.fi,m.fj) : Fy(m.fi,m.fj));
         }
 
-        // the same faces around the box of this grid (q.ring): the fine face depth, no register
+        // the same faces around the box of this grid (q.ring), level 0: on the rank of the covered cell: the fine face
+        // depth and no mass flux as above, no register
         if(ipol==4 && id<(int)xmatch.size())
         {
             for(auto &m : xmatch[id])
             {
+                dryface(m);
                 sflow_amr_patch &c = *SP(m.child);
                 const double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
                 if(m.dir==0)
@@ -3181,6 +3363,7 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
             }
             for(auto &m : xrmatch[id])
             {
+                dryface(m);
                 if(m.dir==0)
                 b->dfx(m.fi,m.fj) = m.val[0];
                 else
@@ -3705,7 +3888,7 @@ void sflow_amr::print(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!doprint)
     return;
 
-    // P 18: the grids in the LAGOON store; P 18 1: instead of the .vtr and .vtm files
+    // P 18: the grids in the LAGOON store; P 18 1: instead of the .vtr (curvilinear: .vts) and .vtm files
     bool stored = false;
     if(p->P18>0)
     stored = print_lagoon(p,b,pgc);
@@ -3930,6 +4113,13 @@ void sflow_amr::write_vtr0(lexer *p, fdm2D *b)
     }
     if(cv)
     {
+    out<<"</DataArray>\n<DataArray type=\"Int32\" Name=\"covered\" format=\"ascii\">\n";
+    for(int jj=0; jj<ny; ++jj)
+    {
+        for(int ii=0; ii<nx; ++ii)
+        out<<cover0(ii,jj)<<" ";
+        out<<"\n";
+    }
     out<<"</DataArray>\n</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
     for(int jj=0; jj<=ny; ++jj)
     for(int ii=0; ii<=nx; ++ii)
@@ -3996,7 +4186,14 @@ void sflow_amr::write_vtr(lexer *p, sflow_amr_patch &c, int id)
 
     if(cv)
     {
-    out<<"</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
+    out<<"<DataArray type=\"Int32\" Name=\"covered\" format=\"ascii\">\n";
+    for(int jj=EY; jj<EY+c.ny; ++jj)
+    {
+        for(int ii=EXT; ii<EXT+c.nx; ++ii)
+        out<<cover(&c,ii,jj)<<" ";
+        out<<"\n";
+    }
+    out<<"</DataArray>\n</CellData>\n<Points>\n<DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">\n";
     for(int jj=EY; jj<=EY+c.ny; ++jj)
     for(int ii=EXT; ii<=EXT+c.nx; ++ii)
     out<<setprecision(12)<<pp->XN2D[pp->nij(ii,jj)]<<" "<<pp->YN2D[pp->nij(ii,jj)]<<" 0\n";
@@ -4017,35 +4214,62 @@ void sflow_amr::write_vtr(lexer *p, sflow_amr_patch &c, int id)
     out.close();
 }
 
-// P 18: this rank's grids as its .vtr files have them (the fields of write_vtr0 and
+// curvilinear grid: which cells another grid shows (the cell field covered): 1 where a finer patch covers the cell, 2 in
+// the ring of block 0 of a multi-block grid (its cells the blocks 1.. have), 0 the leaf cells, as mass() counts them
+int sflow_amr::cover0(int ii, int jj)
+{
+    if(nblk>0 && nring[lij(p0,ii,jj)]==1)
+    return 2;
+    return (maxlev>=1 && covered(1,2*(ii+O0i),ychild(jj+O0j))) ? 1 : 0;
+}
+
+int sflow_amr::cover(reefamr_patch *q, int ii, int jj)
+{
+    const int I = ii-EXT+q->I0, J = jj-EY+q->J0;
+    return (q->lev<maxlev && covered(q->lev+1,2*I,ychild(J))) ? 1 : 0;
+}
+
+// P 18: this rank's grids as its .vtr (curvilinear: .vts) files have them (the fields of write_vtr0 and
 // write_vtr, wetdry as int32), gathered into the LAGOON store; true when the output is there
 bool sflow_amr::print_lagoon(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    // curvilinear grid: the LAGOON grids are rectilinear (x and y lines); the .vts files instead
-    if(p->geo_curv==1)
-    {
-        static bool told_curv = false;
-        if(p->mpirank==0 && !told_curv)
-        cout<<"LAGOON: P 18 not yet for curvilinear grids (G 50), the .vts files are written"<<endl;
-        told_curv = true;
-        return false;
-    }
+    // curvilinear grid (G 50; with blocks: G 50 1, DIVEMesh R 20 1): the x and y of every node, and which cells another
+    // grid shows (covered: cover0, cover)
+    const bool cv = (p->geo_curv==1);
 
     static lagoon_amr_output *writer = nullptr;
     if(writer==nullptr)
-    writer = new lagoon_amr_output("SFLOW", {{"eta",false}, {"elevation",false}, {"WL",false}, {"u",false}, {"v",false},
-                                             {"bed",false}, {"press",false}, {"w",false}, {"wetdry",true}});
+    {
+        vector<lagoon_amr::field> fields = {{"eta",false}, {"elevation",false}, {"WL",false}, {"u",false}, {"v",false},
+                                            {"bed",false}, {"press",false}, {"w",false}, {"wetdry",true}};
+        if(cv)
+        fields.push_back({"covered",true});
+        writer = new lagoon_amr_output("SFLOW",fields);
+    }
 
     const int m = marge;
     vector<lagoon_amr::grid> grids;
-    auto take = [&](lexer *q, fdm2D *f, int i0, int j0, int nx, int ny, int level)
+    auto take = [&](lexer *q, fdm2D *f, int i0, int j0, int nx, int ny, int level, auto hidden)
     {
         lagoon_amr::grid g;
         g.level = level;
         g.nx = nx;
         g.ny = ny;
-        for(int ii=i0; ii<=i0+nx; ++ii) g.x.push_back(q->XN[ii+m]);
-        for(int jj=j0; jj<=j0+ny; ++jj) g.y.push_back(q->YN[jj+m]);
+        g.curvilinear = cv;
+        if(cv)
+        {
+            for(int jj=j0; jj<=j0+ny; ++jj)
+            for(int ii=i0; ii<=i0+nx; ++ii)
+            {
+                g.x.push_back(q->XN2D[q->nij(ii,jj)]);
+                g.y.push_back(q->YN2D[q->nij(ii,jj)]);
+            }
+        }
+        else
+        {
+            for(int ii=i0; ii<=i0+nx; ++ii) g.x.push_back(q->XN[ii+m]);
+            for(int jj=j0; jj<=j0+ny; ++jj) g.y.push_back(q->YN[jj+m]);
+        }
         auto field = [&](slice &s, double shift)
         {
             for(int jj=j0; jj<j0+ny; ++jj)
@@ -4063,11 +4287,18 @@ bool sflow_amr::print_lagoon(lexer *p, fdm2D *b, ghostcell *pgc)
         for(int jj=j0; jj<j0+ny; ++jj)
         for(int ii=i0; ii<i0+nx; ++ii)
         g.values.push_back(double(q->wet[lij(q,ii,jj)]));
+        if(cv)
+        for(int jj=j0; jj<j0+ny; ++jj)
+        for(int ii=i0; ii<i0+nx; ++ii)
+        g.values.push_back(double(hidden(ii,jj)));
         grids.push_back(std::move(g));
     };
-    take(p,b,0,0,p->knox,p->knoy,0);
+    take(p,b,0,0,p->knox,p->knoy,0,[&](int ii, int jj) { return cover0(ii,jj); });
     for(int n=0; n<(int)P.size(); ++n)
-    take(SP(n)->pp,SP(n)->b,EXT,EY,SP(n)->nx,SP(n)->ny,SP(n)->lev);
+    {
+        reefamr_patch *q = P[n];
+        take(SP(n)->pp,SP(n)->b,EXT,EY,SP(n)->nx,SP(n)->ny,SP(n)->lev,[&](int ii, int jj) { return cover(q,ii,jj); });
+    }
 
     return writer->write(p,pgc,grids,printcount_amr);
 }

@@ -292,6 +292,11 @@ void reefamr::build_gtable()
     }
 }
 
+int reefamr::flagl(int l, int I, int J)
+{
+    return flag0(fsh(I,l),fsh(J,ysh(l)));
+}
+
 // level-0 solid flags of the rank box and a halo of FH cells (the ghostcell halo
 // of flagslice4 is only one cell deep)
 int reefamr::flag0(int I, int J)
@@ -980,7 +985,7 @@ void reefamr::build_lexer(lexer *p, reefamr_patch &c)
     for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
     {
         int I = ii-EXT+c.I0, J = jj-EY+c.J0;
-        pp->flagslice4[lij(pp,ii,jj)] = flag0(fsh(I,l),fsh(J,ly));
+        pp->flagslice4[lij(pp,ii,jj)] = flagl(l,I,J);
     }
 
     // face flags as mgcslice1/2::makemgc, over the whole array

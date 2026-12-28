@@ -29,9 +29,13 @@ Author: Hans Bihs
 #include"geo_mesh.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"met_forcing.h"
 #include"seastate_sflow.h"
 #include"hydro_sflow.h"
+#include"sflow_subgrid.h"
+#include"sflow_structures.h"
+#include"sflow_vegetation.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"reefckpt.h"
@@ -42,29 +46,57 @@ Author: Hans Bihs
 #include"sflow_curv.h"
 #include"sflow_amr.h"
 #include"6DOF.h"
+#include"6DOF_sflow.h"
 #include"sflow_forcing.h"
 #include"patchBC_codes.h"
 #include<sys/stat.h>
 #include<sys/types.h>
+
+// free outfall (F 50 2/3 with the level F 62 at or below the bed of the boundary cell): the discharge per width over
+// the brink from a cell of depth h and velocity u towards the edge, and its derivative with the depth. Subcritical:
+// critical flow for the specific energy of the cell, q = sqrt(g) (2E/3)^(3/2), E = h + u^2/2g (the brink of a free
+// overfall, Henderson 1966), dq/dh = 1.5 q/h; supercritical towards the edge: the discharge of the cell, q = h u
+// (no information comes back from the edge), dq/dh = u. Continuous at Froude number 1
+static double si_outfall(double g, double h, double u, double hmin, double &dqdh)
+{
+    dqdh = 0.0;
+
+    if(h<=hmin)
+    return 0.0;
+
+    const double ue = MAX(u,0.0);
+
+    if(ue*ue>g*h)
+    {
+    dqdh = ue;
+    return h*ue;
+    }
+
+    const double E = h + 0.5*ue*ue/g;
+    const double q = sqrt(g)*pow(2.0*E/3.0,1.5);
+    dqdh = 1.5*q/h;
+    return q;
+}
 
 sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_HLL *pphll, sflow_signal_speed *ppss,
                                      sflow_reconstruct *pprecon, sflow_diffusion *ppdiff, sflow_pressure *pppress,
                                      solver2D *ppsolv, solver2D *pppoissonsolv, ioflow *ppflow, sflow_fsf *ppfsf,
                                      sflow_forcing *ppsfdf, sixdof *pp6dof, bool block)
                                     : sflow_momentum_func(p,b,pgc,pphll,ppss,pprecon,ppdiff,pppress,ppsolv,pppoissonsolv,ppflow,ppfsf,ppsfdf,pp6dof),
-                                      qx(p),qxn(p),qxE(p),Hx(p),alx(p),ax(p),kx(p),gx0(p),qy(p),qyn(p),qyE(p),Hy(p),
+                                      shx(p),shy(p),qx(p),qxn(p),qxE(p),Hx(p),alx(p),ax(p),kx(p),gx0(p),qy(p),qyn(p),qyE(p),Hy(p),
                                       aly(p),ay(p),ky(p),gy0(p),fxU(p),fxV(p),fyU(p),fyV(p),eta0(p),WL0(p),UH0(p),
                                       VH0(p),UHa(p),VHa(p),UHb(p),VHb(p),UHp(p),VHp(p),WHz(p),dUH(p),dVH(p),etaI(p),
                                       alc(p),rhs(p),rhsW(p),bdiag(p),wsrc(p),hsrc(p),tU(p),tV(p),tUH(p),tVH(p),WLk(p),
                                       etaB(p),bcA(p),bcS(p),dwC(p),FSx(p),FSy(p),dNx(p),dNy(p),mfx(p),mfy(p),acU(p),acV(p),
-                                      hoC(p),hoEx(p),hoEo(p),cx0(p),cy0(p),qxN(p),Hxo(p),qxo(p),qxa(p),nxR(p),nxL(p),
+                                      hoC(p),hoEx(p),hoEo(p),hoDo(p),cx0(p),cy0(p),qxN(p),Hxo(p),qxo(p),qxa(p),qxd(p),nxR(p),nxL(p),
                                       nxB(p),nx0(p),kxEL(p),kxER(p),kxPL(p),kxPR(p),kx1(p),kx2(p),qyN(p),Hyo(p),
-                                      qyo(p),qya(p),nyR(p),nyL(p),nyB(p),ny0(p),kyEL(p),kyER(p),kyPL(p),kyPR(p),
+                                      qyo(p),qya(p),qyd(p),nyR(p),nyL(p),nyB(p),ny0(p),kyEL(p),kyER(p),kyPL(p),kyPR(p),
                                       ky1(p),ky2(p),phiN(p),WHp(p),Lc0(p),Unm1(p),Vnm1(p),WLh(p),WLo(p),AWo(p),WLq(p),
                                       nPW(p),nEb(p),nEo(p),nPo(p),nU(p),nV(p),nUs(p),nVs(p),nA(p),nsx(p),nsy(p),nE(p),
                                       nP(p),nL(p),nZ(p),nAE(p),nAP(p),nBE(p),nBP(p),nGx(p),nGy(p),sps(p),nF1x(p),
                                       nF2x(p),nF1y(p),nF2y(p),nH3(p),nW2(p),nCs(p),nRm(p),nRc(p),nZE(p),nZP(p),rUH(p),
-                                      rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),
+                                      rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),owe(p,sflow_subgrid::on(p)),
+                                      hkr(p,p->X10==3),hzd(p,p->X10==3),hdr(p,p->X10==3),he0(p,p->X10==3),
                                       fwc(p),hst(p),qxs(p),qys(p)
 {
     check(p);
@@ -105,20 +137,36 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     // the step before in the later stages (stage_vel). Not with REEF3D::HYDRO rain and point sources (wetting): there
     // only with the non-hydrostatic pressure (the extrapolated levels give a larger volume residual on rain-fed sheet flow)
     tl12 = !onestep && !hydro_sflow::wetting(p);
+    fallb = hydro_sflow::wetting(p);
     tlev = (nh || onestep || tl12);
 
+    // subgrid bathymetry (A 237 1): the momentum lives on the faces (sub_velocity), one stage for the sources
+    if(sflow_subgrid::on(p))
+    {
+    rk = 1;
+    onestep = tl12 = tlev = false;
+    }
+
+    // A 231: mass flux dissipation of fast flow, by default (-1) with the hydrostatic step: with the non-hydrostatic
+    // pressure (A 220 2/3) the front of a breaking wave has its own model (A 246)
+    adiss = dissipation_on(p);
+
     // A 236 1: the stage state of fast flow (A 210 12/13, hydrostatic; sflow_momentum_SI.h)
-    fast = fast_on(p);
+    fast = fast_on(p) && !sflow_subgrid::on(p);
 
     patch = block;
 
-    // X 10 3: the ship pressure of the step is the mean of its start and its end (ship_level; a refined patch: its
+    // X 10 3: the ship pressure of the step is that of the time n+theta (ship_level; a refined patch: its
     // sflow_amr_ship); X 10 2: the body moves once per step (sixdof_sflow::start_oneway)
     if(p->X10==2 || p->X10==3)
     p6dof->sflow_midpoint(true);
 
     if(p->mpirank==0 && !patch)
     {
+    if(sflow_subgrid::on(p))
+    cout<<"SFLOW semi-implicit free surface with subgrid bathymetry (A 237 1): theta "<<theta<<", momentum on the faces";
+
+    else
     if(onestep)
     cout<<"SFLOW semi-implicit free surface (A 210 11): theta "<<theta<<", one-step predictor (BCG advection)";
 
@@ -128,8 +176,8 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
     if(p->A229==1)
     cout<<", wetting and drying iteration";
 
-    if(p->A231>0.0)
-    cout<<", mass flux dissipation "<<p->A231;
+    if(adiss>0.0)
+    cout<<", mass flux dissipation "<<adiss<<" (A 231)";
 
     cout<<", thin-water velocities below "<<p->A232<<" m (A 232)";
 
@@ -226,6 +274,15 @@ void sflow_momentum_SI::check(lexer *p)
     cout<<"SFLOW A 227 "<<p->A227<<": theta < 0.5 is unstable for large time steps"<<endl;
 }
 
+double sflow_momentum_SI::dissipation_on(lexer *p)
+{
+    // the coefficient of the mass flux dissipation (A 231; -1: 1 with the hydrostatic step, 0 with A 220 2/3)
+    if(p->A231>=0.0)
+    return p->A231;
+
+    return (p->A220==2 || p->A220==3) ? 0.0 : 1.0;
+}
+
 void sflow_momentum_SI::bc_method(lexer *p)
 {
     // iowave open edge method per side (B 520 id method prio, B 521 id edge ...): 3 Riemann,
@@ -278,9 +335,13 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     si_restore(p,b,pgc);
 
     // X 10 3: the body moves to the end of the step, its pressure of the start is kept (sixdof_sflow::sflow_midpoint);
-    // the mean of the two goes with the gravity term (ship_level, si_assemble, cell_update)
+    // that of the time n+theta goes with the gravity term (ship_level, si_assemble, cell_update)
     if(p->X10==3)
     ship_begin(p,b,pgc,true);
+
+    // ice floes (A 380): their pressure as that of the ship
+    else if(b->ice!=nullptr)
+    ship_level(p,b,pgc);
 
     si_begin(p,b,pgc);
 
@@ -312,9 +373,44 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     wd_cells = nh_wd_dry;
     }
 
+    // subgrid bathymetry (A 237 1), hydraulic structures (A 238 1): eta_iterate
+    else
+    if(b->sg!=nullptr || b->struc!=nullptr)
+    {
+    eta_iterate(p,b,pgc);
+
+        // X 402 2/3: as below, the system without the structures of the first solve
+        if(hull)
+        {
+        p6dof->sflow_hull_plane_new(p,b,pgc,hull_eta(p));
+        hull_level(p,b);
+        si_assemble(p,b,pgc);
+        si_rhs(p,b,pgc);
+        eta_iterate(p,b,pgc);
+        }
+
+        for(rpass=1; rpass<rheo_passes(p); ++rpass)
+        {
+        si_assemble(p,b,pgc);
+        si_rhs(p,b,pgc);
+        eta_iterate(p,b,pgc);
+        }
+
+    rpass = 0;
+    }
+
     else
     {
     wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+
+        // X 402 2/3: the position of the rigid hull on the new water level, once more
+        if(hull)
+        {
+        p6dof->sflow_hull_plane_new(p,b,pgc,hull_eta(p));
+        hull_level(p,b);
+        si_rhs(p,b,pgc);
+        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+        }
 
         // rheology core (W 120): the friction factors with the driving force of the new level, the eta system again
         // (rheo_friction)
@@ -332,12 +428,70 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
     si_end_cells(p,b,pgc);
 }
 
+void sflow_momentum_SI::eta_iterate(lexer *p, fdm2D* b, ghostcell* pgc)
+{
+    // the eta system with subgrid bathymetry (sflow_subgrid::solve) and hydraulic structures: these enter linearised
+    // around the levels of the last iterate (sflow_structures::add), the system is solved again until their discharges
+    // agree with the new levels
+    auto solve = [&]()
+    {
+        if(b->sg!=nullptr)
+        return b->sg->solve(p,pgc,psi,ppoissonsolv,ax,ay,rhsW,bdiag,etaI,wd_cells);
+
+        return psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+    };
+
+    if(b->struc==nullptr)
+    {
+    wd_iter = solve();
+    return;
+    }
+
+    slice4 &bd = tUH, &rw = tVH;    // the diagonal and the right-hand side without the structures
+
+    SLICELOOP4
+    {
+    bd(i,j) = bdiag(i,j);
+    rw(i,j) = rhsW(i,j);
+    }
+
+    // the first iterate: the levels of t^n
+    exchange4(p,pgc,etaI);
+    wd_iter = 0;
+
+    for(int it=1; it<=sflow_structures::ITMAX; ++it)
+    {
+        if(it>1)
+        SLICELOOP4
+        {
+        bdiag(i,j) = bd(i,j);
+        rhsW(i,j) = rw(i,j);
+        }
+
+    b->struc->iterations = it-1;
+    b->struc->add(p,pgc,etaI,ax,ay,bdiag,rhsW);
+    exchange1(p,pgc,ax);
+    exchange2(p,pgc,ay);
+
+    wd_iter += solve();
+    b->struc->iterations = it;
+
+        if(b->struc->converged(p,pgc,etaI))
+        break;
+    }
+}
+
 void sflow_momentum_SI::ship_begin(lexer *p, fdm2D* b, ghostcell* pgc, bool move)
 {
     // X 10 3: the body of level 0 moves to the end of the step (move), the pressure of the step on this grid (a refined
     // patch: from the body at the start and the end of the step, sflow_amr::si_step and sflow_amr_ship)
     if(move)
+    {
+    // X 402 2/3: the position of the rigid hull from the water at the start of the step
+    p6dof->sflow_hull_plane(p,b,pgc);
+
     psfdf->forcing(p,b,pgc,p6dof,p->count,1.0,b->UH,b->VH,b->WH,b->WL,true);
+    }
 
     ship_level(p,b,pgc);
 }
@@ -354,11 +508,17 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
         SLICELOOP4
         {
         b->WL(i,j) = WLk(i,j);
-        b->eta(i,j) = WLk(i,j) - b->depth(i,j);
+        b->eta(i,j) = b->sg!=nullptr ? b->sg->level(i,j,WLk(i,j)) : WLk(i,j) - b->depth(i,j);
         }
 
     exchange4(p,pgc,b->WL);
     exchange4(p,pgc,b->eta);
+    }
+
+    // subgrid bathymetry (A 237 1): water and level of the start agree already (sflow_f::ini_wl), dry cells hold none
+    else
+    if(b->sg!=nullptr)
+    {
     }
 
     // the first step of the grid (the start; a patch new at a regrid): sflow_eta::wetdry has given the dry cells
@@ -434,6 +594,13 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     exchange4(p,pgc,WL0);
     }
 
+    // hydraulic structures (A 238 1): gates and breaches of the step, the faces they close
+    if(b->struc!=nullptr)
+    {
+    exchange4(p,pgc,b->eta);
+    b->struc->begin(p,b,pgc,p->simtime);
+    }
+
     // 1. face depths and implicit bed friction
     face_depth(p,b,pgc);
 
@@ -476,11 +643,19 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
 
     friction(p,b);
 
+    // hydraulic structures: the pier loss of the open bridges
+    if(b->struc!=nullptr)
+    b->struc->friction(p,b,qx,qy,Hx,Hy,alx,aly,alc);
+
     // 2. open boundaries (the first step also sets their face discharges)
     bc_setup(p,b,pgc);
 
     // 3. the face depths of the gravity term (multilayer flux)
     mlflux_faces(p,b,pgc);
+
+    // subgrid bathymetry (A 237 1): the first step
+    if(!qini && b->sg!=nullptr)
+    sub_faces(p,b,pgc);
 
     qini = true;
 
@@ -520,6 +695,97 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     // A 236 1: the cells of fast flow, from the state of t^n
     if(fast)
     fast_begin(p,b,pgc);
+
+    // A 231: the cells at hydraulic jumps, from the state of t^n
+    if(adiss>0.0 && p->j_dir==1 && b->sg==nullptr)
+    jump_cells(p,b,pgc);
+}
+
+void sflow_momentum_SI::jump_cells(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the cells of this rank and the first cells around it (their neighbours are filled, with the corners)
+    if(!fast && !amrgrid)
+    {
+    exchange4(p,pgc,UH0);
+    exchange4(p,pgc,VH0);
+    }
+
+    jmp = false;
+
+    for(int a=-1; a<=p->knox; ++a)
+    for(int c=-1; c<=p->knoy; ++c)
+    {
+    shx(a,c) = (a>=0 && a<p->knox) ? jump_cell(p,b,1,a,c) : 0.0;
+    shy(a,c) = (c>=0 && c<p->knoy) ? jump_cell(p,b,2,a,c) : 0.0;
+
+        if(shx(a,c)>0.0 || shy(a,c)>0.0)
+        jmp = true;
+    }
+}
+
+double sflow_momentum_SI::jump_cell(lexer *p, fdm2D *b, int dir, int a, int c)
+{
+    // the weight of a jump along x (dir 1) or y (dir 2) next to the cell (sflow_momentum_SI.h)
+    auto ok = [&](int ii, int jj) { return p->flagslice4[(ii-p->imin)*p->jmax + jj-p->jmin]>0 && WL0(ii,jj)>10.0*p->A244; };
+
+    if(!ok(a,c))
+    return 0.0;
+
+    const double h = WL0(a,c), u2 = UH0(a,c)*UH0(a,c) + VH0(a,c)*VH0(a,c);
+    double w = 0.0;
+
+    for(int s=-1; s<=1; s+=2)
+    {
+        const int an = dir==1 ? a+s : a, cn = dir==2 ? c+s : c;
+
+        if(!ok(an,cn))
+        continue;
+
+        const double hn = WL0(an,cn), dh = hn - h, de = eta0(an,cn) - eta0(a,c), hm = MIN(h,hn);
+
+        // level and depth rise to the same side
+        if(dh*de<=0.0 || MIN(fabs(dh),fabs(de))<=0.2*hm)
+        continue;
+
+        // fast flow in one of the two cells
+        if(MAX(u2/(h*h*h),(UH0(an,cn)*UH0(an,cn) + VH0(an,cn)*VH0(an,cn))/(hn*hn*hn))<=g)
+        continue;
+
+        // that slows down from the one to the other
+        double nx,ny;
+        fnorm(p,dir,s>0 ? a : an,s>0 ? c : cn,nx,ny);
+
+        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=0.0)
+        continue;
+
+        w = MAX(w,MIN((MIN(fabs(dh),fabs(de))/hm - 0.2)/0.3,1.0));
+    }
+
+    return w;
+}
+
+void sflow_momentum_SI::jump_exchange(lexer *p, fdm2D *b)
+{
+    // the fluxes of U and V along a jump (sflow_momentum_SI.h), added to those of the advection
+    auto add = [&](int dir, double w, double H, slice &fu, slice &fv)
+    {
+        const int i2 = dir==1 ? i+1 : i, j2 = dir==2 ? j+1 : j;
+
+        if(w<=0.0 || H<=p->A244 || WL0(i,j)<=10.0*p->A244 || WL0(i2,j2)<=10.0*p->A244)
+        return;
+
+        const double u = 0.5*(sqrt(b->U(i,j)*b->U(i,j) + b->V(i,j)*b->V(i,j)) + sqrt(b->U(i2,j2)*b->U(i2,j2) + b->V(i2,j2)*b->V(i2,j2)));
+        const double k = w*MIN(0.5*adiss*(u + sqrt(g*H))*H,0.2*fdn(p,dir,i,j)/p->dt*MIN(WL0(i,j),WL0(i2,j2)));
+
+        fu(i,j) -= k*(b->U(i2,j2) - b->U(i,j));
+        fv(i,j) -= k*(b->V(i2,j2) - b->V(i,j));
+    };
+
+    SLICELOOP1
+    add(1,MAX(shy(i,j),shy(i+1,j)),Hx(i,j),fxU,fxV);
+
+    SLICELOOP2
+    add(2,MAX(shx(i,j),shx(i,j+1)),Hy(i,j),fyU,fyV);
 }
 
 bool sflow_momentum_SI::fast_on(lexer *p)
@@ -771,7 +1037,7 @@ void sflow_momentum_SI::stage_accel(lexer *p, fdm2D *b, ghostcell *pgc)
     // TELEMAC-2D, HEC-RAS 2D benchmark). Each change alone halved it. An advecting discharge with the explicit
     // acceleration (the mean of the stage momenta) was unstable at the start of a channel with a 1 m drop to the
     // outflow level (RK3, dt 20 s)
-    src_setup(p,pgc);
+    src_setup(p,pgc,b->struc);
 
     SLICELOOP4
     {
@@ -835,8 +1101,9 @@ void sflow_momentum_SI::si_end_cells(lexer *p, fdm2D* b, ghostcell* pgc)
     // 8. WL, eta, wetting and drying
     eta_update(p,b,pgc);
 
-    // non-hydrostatic pressure: breaking persistence (A 248 1) with eta^{n+1} and eta^n, as the explicit stages
-    if(nh && p->A248==1)
+    // non-hydrostatic pressure: the breaking cells of the step for the output, their persistence (A 248 1) with eta^{n+1}
+    // and eta^n, as the explicit stages (without A 248 the output kept every cell that ever broke)
+    if(nh)
     pfsf->breaking_persist(p,b,pgc,b->eta,eta0,1.0);
 
     // 9.-10. cell momentum, relaxation zones, velocities, ghost cells
@@ -848,7 +1115,7 @@ void sflow_momentum_SI::si_end_cells(lexer *p, fdm2D* b, ghostcell* pgc)
     SLICELOOP4
     {
     b->eta_n(i,j) = b->eta(i,j);
-    WLk(i,j) = b->WL(i,j);
+    WLk(i,j) = b->sg!=nullptr ? b->WL(i,j) + owe(i,j) : b->WL(i,j);
     }
 
     pgc->gcsl_start4(p,b->eta_n,gcval_eta);
@@ -886,6 +1153,13 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
     // drops and the sheet drains several times too fast.
     double df,eu,h;
     const bool hbed = hydro_sflow::wetting(p);
+
+    // subgrid bathymetry (A 237 1): the flow area of the face from the raster (face_depth_sub)
+    if(b->sg!=nullptr)
+    {
+    face_depth_sub(p,b,pgc);
+    return;
+    }
 
     SLICELOOP1
     {
@@ -957,8 +1231,113 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         }
     }
 
+    if(b->struc!=nullptr)
+    b->struc->close_faces(p,Hx,Hy);
+
     exchange1(p,pgc,Hx);
     exchange2(p,pgc,Hy);
+}
+
+void sflow_momentum_SI::face_depth_sub(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // subgrid bathymetry (A 237 1): the flow area per length of the face at the mean level of its two cells where both
+    // stand above its lowest point (on a flat bed the mean of the two depths, as mlflux_faces), else at the level of the
+    // cell the water comes from; open where the deepest point of the face and of that cell have more water than A 244
+    sflow_subgrid &sg = *b->sg;
+
+    auto area = [&](int dir, int a, int c, double q)
+    {
+        const int a2 = dir==1 ? a+1 : a, c2 = dir==2 ? c+1 : c;
+
+        if(p->flagslice4[(a-p->imin)*p->jmax + c-p->jmin]<=0 || p->flagslice4[(a2-p->imin)*p->jmax + c2-p->jmin]<=0)
+        return 0.0;
+
+        const double e1 = b->eta(a,c), e2 = b->eta(a2,c2);
+        const bool first = (qini && fabs(q)>1.0e-12) ? q>0.0 : e1>=e2;
+        const double eu = first ? e1 : e2;
+        const double lu = first ? sg.low(a,c) : sg.low(a2,c2);
+        const double zf = sg.face_bot(dir,a,c);
+
+        if(eu-zf<=p->A244 || eu-lu<=1.01*p->A244)
+        return 0.0;
+
+        return sg.area(dir,a,c,MIN(e1,e2)>zf ? 0.5*(e1+e2) : eu);
+    };
+
+    SLICELOOP1
+    Hx(i,j) = area(1,i,j,qx(i,j));
+
+    SLICELOOP2
+    Hy(i,j) = area(2,i,j,qy(i,j));
+
+    if(b->struc!=nullptr)
+    b->struc->close_faces(p,Hx,Hy);
+
+    exchange1(p,pgc,Hx);
+    exchange2(p,pgc,Hy);
+}
+
+double sflow_momentum_SI::sub_alpha(lexer *p, double n, double A, double C, double u, double grad, double v, double cl, double cv)
+{
+    // subgrid bathymetry (A 237 1): 1/(1 + dt gamma), gamma = g n^2 |u| (A/C)^2 (friction_sub). The speed in gamma is the
+    // one the friction leaves at the end of the step, u (1 + dt k |u|) = u^n - dt g d_n eta^n: with the speed of t^n a
+    // thin face at a step of the level started without friction and reached the free fall speed
+    const double r = C>0.0 ? A/C : 0.0;
+    const double k = p->dt*g*n*n*r*r + p->dt*cv;     // cv [1/m]: the plants (A 239 1)
+    const double w = fabs(u - p->dt*g*grad);
+    double s = k>1.0e-12 ? 2.0*w/(1.0 + sqrt(1.0 + 4.0*k*w)) : w;
+
+    for(int q=0; q<4; ++q)
+    s = 0.5*(s + w/(1.0 + k*sqrt(s*s + v*v)));
+
+    return 1.0/(1.0 + k*sqrt(s*s + v*v) + p->dt*cl/A);
+}
+
+void sflow_momentum_SI::friction_sub(lexer *p, fdm2D *b)
+{
+    // subgrid bathymetry (A 237 1): Manning with one energy slope over the section, gamma = g n^2 |u| (A/C)^2 with
+    // C = sum of w h^{5/3} (a plane bed: g n^2 |u|/h^{4/3}, as friction)
+    sflow_subgrid &sg = *b->sg;
+
+    // vegetation (A 239 1): what the plants add to the resistance, with the mean depth of the wet part of the face
+    auto plants = [&](int dir, int a, int c, double n, double A, double e)
+    {
+        if(b->veg==nullptr)
+        return 0.0;
+
+        const double h = A/MAX(sg.fshare(dir,a,c,e),1.0e-3), cb = g*n*n/pow(h,1.0/3.0);
+        return (b->veg->face(a,c,dir==1 ? a+1 : a,dir==1 ? c : c+1,cb,h) - cb)/h;
+    };
+
+    // REEF3D::SEASTATE (A 750): the orbital motion of the waves at the bed in the speed (friction)
+    seastate_sflow *w = b->wave;
+    const double r = w!=nullptr ? w->stokes_ramp(p) : 0.0;
+    auto side = [&](int dir, double v)
+    {
+        if(w==nullptr)
+        return v;
+
+        return sqrt(v*v + 0.5*(w->friction_speed2(i,j,r) + w->friction_speed2(dir==1 ? i+1 : i,dir==1 ? j : j+1,r)));
+    };
+
+    auto alpha = [&](int dir, double n, double A, double u, double grad, double v, double cl, double e)
+    { return sub_alpha(p,n,A,sg.fconvey(dir,i,j,e),u,grad,side(dir,v),cl,plants(dir,i,j,n,A,e)); };
+
+    auto lev = [&](int dir, int a, int c)
+    {
+        const double e1 = b->eta(a,c), e2 = dir==1 ? b->eta(a+1,c) : b->eta(a,c+1);
+        return MIN(e1,e2)>sg.face_bot(dir,a,c) ? 0.5*(e1+e2) : MAX(e1,e2);
+    };
+
+    SLICELOOP1
+    if(Hx(i,j)>0.0)
+    alx(i,j) = alpha(1,pow(0.5*(b->ks(i,j) + b->ks(i+1,j)),1.0/6.0)/20.0,Hx(i,j),
+                     fxU(i,j),(b->eta(i+1,j) - b->eta(i,j))/p->DXP[IP],0.5*(b->V(i,j) + b->V(i+1,j)),0.5*(b->cl(i,j) + b->cl(i+1,j)),lev(1,i,j));
+
+    SLICELOOP2
+    if(Hy(i,j)>0.0)
+    aly(i,j) = alpha(2,pow(0.5*(b->ks(i,j) + b->ks(i,j+1)),1.0/6.0)/20.0,Hy(i,j),
+                     fyU(i,j),(b->eta(i,j+1) - b->eta(i,j))/p->DYP[JP],0.5*(b->U(i,j) + b->U(i,j+1)),0.5*(b->cl(i,j) + b->cl(i,j+1)),lev(2,i,j));
 }
 
 // The source cell of a face (upwind of its discharge, without flow the cell with the higher surface) holds only the
@@ -980,9 +1359,16 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     // g H_f (eta_R - eta_L) is a difference of g h^2/2 over a flat bed and the momentum is conserved across a bore; with
     // the upwind face depth of face_depth the bore of a dam break runs ahead and the plateau behind it sinks. Shoreline
     // faces keep the depth of face_depth (wetting and drying), and so do the open boundary faces (bc_setup: the ghost
-    // cells are not fluid cells) and REEF3D::HYDRO (the depth of the higher bed). mfx, mfy mark the faces (cell_update)
+    // cells are not fluid cells). mfx, mfy mark the faces (cell_update)
+    // REEF3D::HYDRO rain and point sources (R 10, R 40, R 100 2): the depth of the higher bed (face_depth) stays where the
+    // water does not stand over the bed step of the face: the lower of the two levels is not above the higher bed (a
+    // sheet on a slope, a channel below its bank). On every face, in deep water too, it made the gravity term of the
+    // face differ from that of its two cells (their own depth) by the bed step: in a river with sloping banks and one
+    // point source anywhere in the grid a cross wave of 10 s grew to 0.2 m (theta 0.55, A 227)
+    // (subgrid bathymetry, A 237 1: Hx, Hy are the areas of the faces already, none is changed here)
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
+    const bool sub = b->sg!=nullptr;
 
     // a fluid cell of the grid or of a neighbouring rank
     auto deep = [&](int a, int c)
@@ -991,11 +1377,16 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
         return p->flagslice4[q]>0 && p->wet[q]==1 && WL0(a,c)>hd;
     };
 
+    auto step = [&](int a, int c, int a2, int c2)
+    {
+        return sub || (hbed && MIN(eta0(a,c),eta0(a2,c2)) + MIN(b->depth(a,c),b->depth(a2,c2)) <= hd);
+    };
+
     SLICELOOP1
     {
     mfx(i,j) = 0.0;
 
-        if(!hbed && Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j))
+        if(Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j) && !step(i,j,i+1,j))
         {
         Hx(i,j) = 0.5*(WL0(i,j) + WL0(i+1,j));
         mfx(i,j) = 1.0;
@@ -1007,7 +1398,7 @@ void sflow_momentum_SI::mlflux_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     mfy(i,j) = 0.0;
 
-        if(!hbed && Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1))
+        if(Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1) && !step(i,j,i,j+1))
         {
         Hy(i,j) = 0.5*(WL0(i,j) + WL0(i,j+1));
         mfy(i,j) = 1.0;
@@ -1069,7 +1460,13 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     // drops, and uniform flow settles below the normal depth by up to 0.7 S dx/(2 h) where the friction dominates the
     // step (dt gamma >> 1: thin flow on floodplains, steep rivers, large time steps). Shoreline faces and
     // REEF3D::HYDRO (the depth of the higher bed) keep the depth of face_depth
+    // b->cl [m/s] is the linear drag of internal waves at a sill (HYDRO R 50 2/3): gamma = (c_f |u| + cl)/H
+    // REEF3D::SEASTATE (A 750): |u| with the orbital motion of the waves at the bed (seastate_coupling::friction_speed2)
     double manning,cf,u,v,h;
+    seastate_sflow *w = b->wave;
+    const double r = w!=nullptr ? w->stokes_ramp(p) : 0.0;
+    auto uw2 = [&](int a, int c, int e, int f)
+    { return w!=nullptr ? 0.5*(w->friction_speed2(a,c,r) + w->friction_speed2(e,f,r)) : 0.0; };
     const double hd = 10.0*p->A244;
     const bool hbed = hydro_sflow::wetting(p);
 
@@ -1091,6 +1488,12 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     if(p->A218!=1)
     return;
 
+    if(b->sg!=nullptr)
+    {
+    friction_sub(p,b);
+    return;
+    }
+
     SLICELOOP1
     if(Hx(i,j)>0.0)
     {
@@ -1108,7 +1511,11 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     v = -0.5*(b->U(i,j) + b->U(i+1,j))*ny + 0.5*(b->V(i,j) + b->V(i+1,j))*nx;
     }
 
-    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    // vegetation (A 239 1): bed and plants as one resistance
+    if(b->veg!=nullptr)
+    cf = b->veg->face(i,j,i+1,j,cf,h);
+
+    alx(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i+1,j))/h + p->dt*0.5*(b->cl(i,j) + b->cl(i+1,j))/h);
     }
 
     if(p->j_dir==1)
@@ -1128,7 +1535,10 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = -0.5*(b->U(i,j) + b->U(i,j+1))*ny + 0.5*(b->V(i,j) + b->V(i,j+1))*nx;
     }
 
-    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    if(b->veg!=nullptr)
+    cf = b->veg->face(i,j,i,j+1,cf,h);
+
+    aly(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i,j+1))/h + p->dt*0.5*(b->cl(i,j) + b->cl(i,j+1))/h);
     }
 
     SLICELOOP4
@@ -1141,7 +1551,10 @@ void sflow_momentum_SI::friction(lexer *p, fdm2D *b)
     u = b->U(i,j);
     v = b->V(i,j)*p->y_dir;
 
-    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v)/h);
+    if(b->veg!=nullptr)
+    cf = b->veg->cell(i,j,cf,h);
+
+    alc(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(u*u + v*v + uw2(i,j,i,j))/h + p->dt*b->cl(i,j)/h);
     }
 }
 
@@ -1275,6 +1688,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
     bcf.clear();
     bco.clear();
+    b->edgewet.clear();
 
     // eta with the boundary values: water level outflow (ioflow), open edges (iowave)
     if(dev_strips)
@@ -1353,6 +1767,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // boundary type
         f.type = 0;
+        f.section = false;
 
         if(open_side[f.cs]==1 && method[f.cs]>0)
         {
@@ -1364,7 +1779,10 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         else
         if((bc==1 || bc==6) && inflow_open==1)
+        {
         f.type = (p->B98==4 && p->B90>0) ? bc_flather : bc_flux;
+        f.section = (f.type==bc_flux);
+        }
 
         else
         if((bc==2 || bc==7 || bc==8) && outflow_open==1)
@@ -1378,6 +1796,18 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         if(patch_bc(bc))
         f.type = patch_inlet(bc) ? bc_flux : (patch_fsf(bc) ? bc_level : bc_riemann);
+
+        // free outfall: F 50 2/3 with the level of the outflow (etaB of the ghost cell, waterlevel2D) at or below the
+        // bed of the boundary cell (F 62 at the brink). A level there empties the cell and closes the face (a dry boundary
+        // cell; without REEF3D::HYDRO no outflow at all), and supercritical flow arriving at it jumps and ponds; the face
+        // takes the discharge over the brink instead (si_outfall), linearised in eta^{n+1} as a radiating face
+        // (q_in = A - B eta^{n+1}): implicit, as the time step of the SI step is not limited by the gravity waves
+        // Not with subgrid bathymetry (A 237 1): the bed of the cell is a mean there, a bank in the cell would turn the
+        // outlet of a river into an outfall. Its level face works with the area of the raster
+        const bool fall = f.type==bc_level && b->sg==nullptr && !patch_bc(bc) && etaB(f.gi,f.gj) + b->depth(i,j) <= p->A244;
+
+        if(fall)
+        f.type = bc_riemann;
 
         // B 98 4: generating-absorbing inflow (Flather with the wave of the ghost cell, sflow_momentum_SI::si_begin)
         const bool wgen = !(open_side[f.cs]==1 && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
@@ -1403,22 +1833,46 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // a dry boundary cell: only an inflowing discharge. REEF3D::HYDRO (R 10, R 40): dry by the water column
         // of the step; the outflow cell takes the level of the outflow in sflow_eta::depth_update, and with a level at
         // or below the bed (a free outfall of rain-on-grid) its wet flag is that of the film, not of its water
-        if((hydro_sflow::wetting(p) ? hi<=p->A244 : (p->wet[IJ]==0 || hi<=p->A244)) && f.type!=bc_flux)
+        // A water level at the edge above the bed of the cell floods it (a river, a surge that rises over dry land)
+        const bool flood = f.type==bc_level && p->N60==0 && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
+
+        if(flood)
+        b->edgewet.push_back(IJ);
+
+        if((b->sg!=nullptr ? p->wet[IJ]==0 : (hydro_sflow::wetting(p) ? hi<=p->A244 : (p->wet[IJ]==0 || hi<=p->A244))) && f.type!=bc_flux && !flood)
         {
         qf(f.fi,f.fj) = 0.0;
         bco.push_back(f);
         continue;
         }
 
+        if(fall)
+        {
+        double dq;
+        const double qo = si_outfall(g,hi,-uni,p->A244,dq);
+
+        // q_out = qo + dq (eta^{n+1} - eta^n), inward q_in = -q_out
+        f.B = dq;
+        f.A = -qo + dq*etai;
+
+            if(!qini)
+            qf(f.fi,f.fj) = -f.s*qo;
+        }
+
+        else
         if(f.type==bc_flux)
         {
         f.qin = ung*(hg>p->A244 ? hg : hi);
+
+        // subgrid bathymetry (A 237 1): the depth the discharge was shared with (ioflow_f::Qin2D)
+        if(b->sg!=nullptr)
+        f.qin = ung*b->hp(f.gi,f.gj);
 
             if(!qini)
             qf(f.fi,f.fj) = f.s*f.qin;
         }
 
-        if(f.type==bc_riemann)
+        if(f.type==bc_riemann && !fall)
         {
         const double ci = sqrt(g*hi);
         const double R = ung + 2.0*sqrt(g*MAX(hg,1.0e-6));
@@ -1475,7 +1929,11 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         h = eu + df;
 
-            if(h<=p->A244)
+        // subgrid bathymetry (A 237 1): the area of the boundary face
+        if(b->sg!=nullptr)
+        h = b->sg->area(xf ? 1 : 2,f.fi,f.fj,eu);
+
+            if(b->sg!=nullptr ? eu-b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj)<=p->A244 : h<=p->A244)
             {
             qf(f.fi,f.fj) = 0.0;
             bco.push_back(f);
@@ -1489,7 +1947,12 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
             manning = pow(0.5*(b->ks(i,j) + b->ks(f.gi,f.gj)),1.0/6.0)/20.0;
             cf = manning*manning*g/pow(h,1.0/3.0);
             u = qf(f.fi,f.fj)/h;
-            alf(f.fi,f.fj) = 1.0/(1.0 + dt*cf*fabs(u)/h);
+            const double uw2 = b->wave!=nullptr ? b->wave->friction_speed2(i,j,b->wave->stokes_ramp(p)) : 0.0;     // waves (friction)
+            alf(f.fi,f.fj) = 1.0/(1.0 + dt*cf*(uw2>0.0 ? sqrt(u*u + uw2) : fabs(u))/h);
+
+                if(b->sg!=nullptr)
+                alf(f.fi,f.fj) = sub_alpha(p,manning,h,b->sg->fconvey(xf ? 1 : 2,f.fi,f.fj,eu),xf ? fxU(f.fi,f.fj) : fyU(f.fi,f.fj),
+                                           f.s*(etai - etab)/f.dxp,uw2>0.0 ? sqrt(pow(xf ? b->V(i,j) : b->U(i,j),2.0) + uw2) : (xf ? b->V(i,j) : b->U(i,j)),0.0);
             }
 
         // the boundary value for the face gradients of t^n and t^{n+1} (held over the step)
@@ -1500,6 +1963,53 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
     bcf.push_back(f);
+    }
+
+    if(b->sg!=nullptr && p->B60>0 && p->B62==1)
+    sub_inflow(p,b,pgc);
+}
+
+void sflow_momentum_SI::sub_inflow(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // subgrid bathymetry (A 237 1), inflow by conveyance (B 62 1): the discharge of the section shared with the conveyance of
+    // its faces at one level, the mean of the section. With the level of each cell (ioflow_f::Qin2D) a cell that stands
+    // higher gets more water and rises further: a cross wave of 65 s and 0.8 m grew in a river of 300 m on cells of 20 m,
+    // which the subgrid step does not damp
+    double Q = 0.0, A = 0.0, E = 0.0, K = 0.0;
+
+    for(const bc_face &f : bcf)
+    if(f.section)
+    {
+        const double a = f.ds*b->sg->area((f.cs==1 || f.cs==4) ? 1 : 2,f.fi,f.fj,eta0(f.i,f.j));
+        Q += f.ds*f.qin;
+        A += a;
+        E += a*eta0(f.i,f.j);
+    }
+
+    Q = pgc->globalsum(Q);
+    A = pgc->globalsum(A);
+    E = pgc->globalsum(E)/MAX(A,1.0e-20);
+
+    if(A<1.0e-12)
+    return;
+
+    for(const bc_face &f : bcf)
+    if(f.section)
+    K += f.ds*b->sg->fconvey((f.cs==1 || f.cs==4) ? 1 : 2,f.fi,f.fj,E);
+
+    K = pgc->globalsum(K);
+
+    if(K<1.0e-12)
+    return;
+
+    for(bc_face &f : bcf)
+    if(f.section)
+    {
+        const bool xf = (f.cs==1 || f.cs==4);
+        f.qin = Q/K*b->sg->fconvey(xf ? 1 : 2,f.fi,f.fj,E);
+
+        if(!qini)
+        (xf ? (slice&)qx : (slice&)qy)(f.fi,f.fj) = f.s*f.qin;
     }
 }
 
@@ -1521,6 +2031,7 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     const double *const fw = fwc.V, *const hf = hst.V;
     const double a232 = p->A232, a244 = p->A244, dt = p->dt;
     const bool fst = (fts>0.0);    // A 236 1: the fast cells on their stage state
+    const bool sub = (b->sg!=nullptr);
     
     for(int ii=0; ii<p->knox; ++ii)
     {
@@ -1529,6 +2040,12 @@ void sflow_momentum_SI::stage_vel(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
         for(int q=q0; q<q0+p->knoy; ++q)
         if(flag[q]>0)
         {
+            // subgrid bathymetry (A 237 1): the velocities of t^n from the faces (cell_update_sub)
+            if(sub)
+            {
+            }
+
+            else
             if(wet[q]==1 && wl0[q]>a244)
             {
                 // a later stage of A 210 12/13 (stc > 0): the momentum with the acceleration of the gravity term at t^n
@@ -1626,7 +2143,8 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     if(fts>0.0)
     fast_discharge(p,b,pgc,UHs,VHs);
 
-    // advection with the face discharges of t^n
+    // advection with the face discharges of t^n (subgrid bathymetry: on the faces, sub_velocity)
+    if(b->sg==nullptr)
     advection(p,b,pgc);
 
     // the sources of the stage (FSx, FSy) for the wall sides of cell_update (SSP-RK: those of the last stage)
@@ -1645,9 +2163,12 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->F,0,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->u_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,0,b->F);
     // S 98: the dispersion of the main-flow momentum by the spiral flow (sflow_momentum_func::spiral_source)
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,0);
+    p6dof->sflow_hull_friction(p,b,0);
     irhs(p,b);
 
     SLICELOOP4
@@ -1664,8 +2185,11 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     pmet->source_sflow(p,pgc,b->G,1,WL0,UHs,VHs);
     if(b->wave!=nullptr)
     b->wave->v_source(p,b);
+    if(b->ice!=nullptr)
+    b->ice->drag(p,b,1,b->G);
     if(p->S98>0.0)
     spiral_source(p,b,pgc,WL0,1);
+    p6dof->sflow_hull_friction(p,b,1);
     jrhs(p,b);
 
         SLICELOOP4
@@ -1773,6 +2297,10 @@ void sflow_momentum_SI::advection(lexer *p, fdm2D *b, ghostcell *pgc)
         }
         }
     }
+
+    // hydraulic jumps: the exchange of momentum along them
+    if(jmp)
+    jump_exchange(p,b);
 
     exchange1(p,pgc,fxU);
     exchange1(p,pgc,fxV);
@@ -1897,18 +2425,19 @@ double sflow_momentum_SI::wall(lexer *p, int ii, int jj, int side)
     return (int(bcS(ii,jj)) & bit) ? 0.0 : 1.0;
 }
 
-void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc)
+void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc, sflow_structures *bs)
 {
-    // the cells the slopes may use: wet fluid cells (MPI: from the neighbouring ranks, flagslice4 marks only the first
+    // the cells the slopes may use: 1 wet fluid cells, 0 others, -1 no fluid cell (the edge of the grid, solids) (MPI: from the neighbouring ranks, flagslice4 marks only the first
     // ghost column of a rank boundary)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     {
     const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
-    bcA(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1 && WL0(ii,jj)>p->A244) ? 1.0 : 0.0;
+    bcA(ii,jj) = p->flagslice4[q]<=0 ? -1.0 : ((p->wet[q]==1 && WL0(ii,jj)>p->A244) ? 1.0 : 0.0);
     }
 
     exchange4(p,pgc,bcA);
+    pstruc = bs;
 
     // the open sides of the cells (wall)
     wall_sides(p);
@@ -1924,6 +2453,20 @@ void sflow_momentum_SI::src_setup(lexer *p, ghostcell *pgc)
     }
 }
 
+bool sflow_momentum_SI::src_ok(int a, int c, int sd)
+{
+    // the neighbour (a,c) of a cell on its side sd (1 x-, 2 x+, 3 y-, 4 y+): not behind a hydraulic structure (A 238 1)
+    if(pstruc!=nullptr)
+    {
+    const int ac = sd==1 ? a+1 : (sd==2 ? a-1 : a), cc = sd==3 ? c+1 : (sd==4 ? c-1 : c);
+
+        if(pstruc->side(ac,cc,sd))
+        return false;
+    }
+
+    return bcA(a,c)>0.5;
+}
+
 bool sflow_momentum_SI::src_ok(int a, int c)
 {
     return bcA(a,c)>0.5;
@@ -1931,7 +2474,46 @@ bool sflow_momentum_SI::src_ok(int a, int c)
 
 double sflow_momentum_SI::src_lev(int a, int c)
 {
-    return eta0(a,c) + (ship ? sps(a,c) : 0.0);
+    return eta0(a,c) + (ship ? sps(a,c) : 0.0) + (hull ? he0(a,c) : 0.0);
+}
+
+double sflow_momentum_SI::fall(lexer *p, int a, int c, int an, int cn, int ao, int co)
+{
+    // REEF3D::HYDRO rain and point sources (R 10, R 40, R 100 2): water that falls over the bed step of a face into the
+    // cell (a,c), the level of the cell at or below the bed of the neighbour (an,cn): a roof, a quay or a bank above a
+    // pool. The step is a wall for the pool below: the drop times the depth of the whole pool (cell_update) is no force
+    // on it. It pushed the pool away from the wall (a plane with rain 4 m above a pool of 1 m: 0.2 - 0.3 m lower at the
+    // wall) and made it slosh, up to 0.7 m with small steps. On a slope the level of the neighbour (ao,co) on the other
+    // side lies below the bed of the cell and the drop is the slope that drives the sheet: 1; 0 where the other side
+    // stands as high as the cell; linear in between. Levels of t^n
+    if(!fallb)
+    return 1.0;
+
+    auto dep = [&](int ii, int jj) { return WL0(ii,jj) - eta0(ii,jj); };
+
+    const double h = WL0(a,c);
+
+    if(h<=p->A244 || eta0(a,c) + dep(an,cn) > 0.0)
+    return 1.0;
+
+    // a closed side holds the water like a wall
+    if(p->flagslice4[(ao-p->imin)*p->jmax + co-p->jmin]<=0)
+    return 0.0;
+
+    return 1.0 - MIN(MAX((eta0(ao,co) + dep(a,c))/h,0.0),1.0);
+}
+
+double sflow_momentum_SI::fall_lev(lexer *p, int a, int c, int an, int cn, int ao, int co)
+{
+    // the level of the neighbour (an,cn) as the gravity term of the cell (a,c) takes it (fall)
+    const double f = fall(p,a,c,an,cn,ao,co);
+    const double ln = src_lev(an,cn);
+
+    if(f==1.0)
+    return ln;
+
+    const double l0 = src_lev(a,c);
+    return l0 + f*(ln - l0);
 }
 
 double sflow_momentum_SI::src_nh(lexer *p, int dir, int a, int c)
@@ -1952,14 +2534,14 @@ double sflow_momentum_SI::src_nlev(lexer *p, int a, int c, int sd)
     const int ao = sd==1 ? a+1 : (sd==2 ? a-1 : a), co = sd==3 ? c+1 : (sd==4 ? c-1 : c);
     const int so = sd==1 ? 2 : (sd==2 ? 1 : (sd==3 ? 4 : 3));
 
-    if(src_ok(an,cn))
-    return src_lev(an,cn);
+    if(src_ok(an,cn,sd))
+    return fall_lev(p,a,c,an,cn,ao,co);
 
     if(wall(p,a,c,sd)>0.5)
     return src_lev(a,c);
 
-    if(src_ok(ao,co) || wall(p,a,c,so)>0.5)
-    return 2.0*src_lev(a,c) - (src_ok(ao,co) ? src_lev(ao,co) : src_lev(a,c));
+    if(src_ok(ao,co,so) || wall(p,a,c,so)>0.5)
+    return 2.0*src_lev(a,c) - (src_ok(ao,co,so) ? src_lev(ao,co) : src_lev(a,c));
 
     return src_lev(a,c);
 }
@@ -1983,16 +2565,16 @@ double sflow_momentum_SI::src_cell(lexer *p, int dir, int a, int c)
 
     if(dir==1)
     {
-    const bool oe = src_ok(a+1,c), ow = src_ok(a-1,c), me = oe || w2>0.5, mw = ow || w1>0.5;
-    const double le = oe ? src_lev(a+1,c) : src_lev(a,c), lw = ow ? src_lev(a-1,c) : src_lev(a,c);
+    const bool oe = src_ok(a+1,c,2), ow = src_ok(a-1,c,1), me = oe || w2>0.5, mw = ow || w1>0.5;
+    const double le = oe ? fall_lev(p,a,c,a+1,c,a-1,c) : src_lev(a,c), lw = ow ? fall_lev(p,a,c,a-1,c,a+1,c) : src_lev(a,c);
     if(me && mw) return s - g*(le - lw)/(p->DXP[a-1+marge] + p->DXP[a+marge]);
     if(oe) return s - g*(le - src_lev(a,c))/p->DXP[a+marge];
     if(ow) return s - g*(src_lev(a,c) - lw)/p->DXP[a-1+marge];
     return s;
     }
 
-    const bool on = src_ok(a,c+1), os = src_ok(a,c-1), mn = on || w2>0.5, ms = os || w1>0.5;
-    const double ln = on ? src_lev(a,c+1) : src_lev(a,c), ls = os ? src_lev(a,c-1) : src_lev(a,c);
+    const bool on = src_ok(a,c+1,4), os = src_ok(a,c-1,3), mn = on || w2>0.5, ms = os || w1>0.5;
+    const double ln = on ? fall_lev(p,a,c,a,c+1,a,c-1) : src_lev(a,c), ls = os ? fall_lev(p,a,c,a,c-1,a,c+1) : src_lev(a,c);
     if(mn && ms) return s - g*(ln - ls)/(p->DYP[c-1+marge] + p->DYP[c+marge]);
     if(on) return s - g*(ln - src_lev(a,c))/p->DYP[c+marge];
     if(os) return s - g*(src_lev(a,c) - ls)/p->DYP[c-1+marge];
@@ -2019,7 +2601,7 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     const bool cv = (p->geo_curv==1);
 
     // the cells the slopes may use, the open sides of the cells, eta^n of the neighbouring ranks (src_setup)
-    src_setup(p,pgc);
+    src_setup(p,pgc,b->struc);
 
     auto ok = [&](int a, int c) { return src_ok(a,c); };
 
@@ -2069,6 +2651,15 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     fxU(i,j) = 0.0;
     fxV(i,j) = 0.0;
 
+        // over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+        if(b->struc!=nullptr && b->struc->side(i,j,2))
+        {
+        const int iu = qa(i,j)>=0.0 ? i : i+1;
+        fxU(i,j) = qa(i,j)*b->U(iu,j);
+        fxV(i,j) = qa(i,j)*b->V(iu,j);
+        }
+
+        else
         if(Hx(i,j)>0.0)
         {
         const double t = qa(i,j);
@@ -2118,6 +2709,14 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     fyU(i,j) = 0.0;
     fyV(i,j) = 0.0;
 
+        if(b->struc!=nullptr && b->struc->side(i,j,4))
+        {
+        const int ju = qb(i,j)>=0.0 ? j : j+1;
+        fyU(i,j) = qb(i,j)*b->U(i,ju);
+        fyV(i,j) = qb(i,j)*b->V(i,ju);
+        }
+
+        else
         if(Hy(i,j)>0.0)
         {
         const double t = qb(i,j);
@@ -2156,26 +2755,80 @@ void sflow_momentum_SI::advection_bcg(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     }
 }
 
-double sflow_momentum_SI::dissipation(lexer *p, double q, double h, double dxp)
+double sflow_momentum_SI::dissipation(lexer *p, fdm2D *b, int dir, int ii, int jj, double q, double h, double dxp, double &jump)
 {
-    // optional mass flux dissipation (A 231): K = A231 (|u| + c) dx/2, the Rusanov
-    // dissipation of the continuity equation, switched on from Froude number 0.5 to 1;
-    // implicit (in the eta system), for hydraulic jumps and transcritical flow
-    if(p->A231<=0.0 || h<=p->A244)
+    // mass flux dissipation of transcritical and supercritical flow (A 231): K = A231 (|u| + c) dx/2, the Rusanov
+    // dissipation of the continuity equation, switched on from Froude number 0.5 to 1, implicit (in the eta system). The
+    // gravity term is a central difference: in fast flow it left standing waves of 2 dx upstream of a hydraulic jump, the
+    // depth in front of the jump was wrong by 5-7 % and the jump stood 0.7-0.9 m off (steady jump at Froude number 4,
+    // validation 08). It acts on the jump between the levels reconstructed in the two cells (limited slopes of eta^n),
+    // not on their difference: a smooth surface slope keeps the discharge of the momentum equation. jump: the part of
+    // the difference of eta the slopes explain (explicit, with K in q^E).
+    // Not in thin water (10 A 244) and at shoreline faces, and from a bed step of half the depth on less, from the full
+    // depth on nothing: there the levels of the cells follow the bed
+    jump = 0.0;
+
+    if(adiss<=0.0 || h<=p->A244)
     return 0.0;
 
     const double u = fabs(q)/h;
     const double c = sqrt(g*h);
+    const int i2 = dir==1 ? ii+1 : ii, j2 = dir==2 ? jj+1 : jj;
     const double fr = u/c;
-    const double phi = MAX(MIN((fr-0.5)/0.5,1.0),0.0);
 
-    return p->A231*0.5*(u + c)*dxp*phi;
+    if(fr<=0.5)
+    return 0.0;
+
+
+    auto ok = [&](int a, int e) { return src_ok(a,e) && WL0(a,e)>10.0*p->A244; };
+
+    if(!ok(ii,jj) || !ok(i2,j2))
+    return 0.0;
+
+    const double sd = fabs(b->depth(ii,jj) - b->depth(i2,j2))/MIN(WL0(ii,jj),WL0(i2,j2));
+    const double wd = MAX(MIN(2.0 - 2.0*sd,1.0),0.0);
+
+    if(wd<=0.0)
+    return 0.0;
+
+    // half a cell times the limited slope of a cell (generalised minmod, theta 1.3; curvilinear: per index); at the edge
+    // of the grid the slope to the inner cell, a smooth surface has no jump behind an inflow either
+    const bool cv = (p->geo_curv==1);
+
+    auto half = [&](int a, int e)
+    {
+        const int am = dir==1 ? a-1 : a, ap = dir==1 ? a+1 : a, em = dir==2 ? e-1 : e, ep = dir==2 ? e+1 : e;
+
+        const bool bm = bcA(am,em)<-0.5, bp = bcA(ap,ep)<-0.5;
+
+        if((!bm && !ok(am,em)) || (!bp && !ok(ap,ep)) || (bm && bp))
+        return 0.0;
+
+        const double dm = cv ? 1.0 : (dir==1 ? p->DXP[am+marge] : p->DYP[em+marge]);
+        const double dp = cv ? 1.0 : (dir==1 ? p->DXP[a+marge] : p->DYP[e+marge]);
+        const double ds = cv ? 1.0 : (dir==1 ? p->DXN[a+marge] : p->DYN[e+marge]);
+
+        if(bm || bp)
+        return 0.5*ds*(bm ? (eta0(ap,ep) - eta0(a,e))/dp : (eta0(a,e) - eta0(am,em))/dm);
+
+        const double sl = (eta0(a,e) - eta0(am,em))/dm, sr = (eta0(ap,ep) - eta0(a,e))/dp, sc = (eta0(ap,ep) - eta0(am,em))/(dm + dp);
+
+        if(sl*sr<=0.0)
+        return 0.0;
+
+        const double m = MIN(MIN(1.3*fabs(sl),1.3*fabs(sr)),fabs(sc));
+        return (sl>0.0 ? 0.5 : -0.5)*m*ds;
+    };
+
+    jump = half(ii,jj) + half(i2,j2);
+
+    return adiss*0.5*(u + c)*dxp*MIN((fr-0.5)/0.5,1.0)*wd;
 }
 
 void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const double dt = p->dt;
-    double K;
+    double K,ej;
 
     // face predictor (momentum interpolation: the mean of the cell predictors, which carry
     // no gravity term of this step), explicit part of the face discharge, eta-system
@@ -2198,6 +2851,18 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     // rheology core (W 120): the basal friction of the layer on alpha_f, alpha_c
     rheo_friction(p,b,pgc);
 
+    // the cells the slopes of the dissipation may use (A 231)
+    if(adiss>0.0)
+    src_setup(p,pgc,b->struc);
+
+    // subgrid bathymetry (A 237 1): the velocities of the faces after the advection
+    if(b->sg!=nullptr)
+    {
+    exchange4(p,pgc,FSx);
+    exchange4(p,pgc,FSy);
+    sub_velocity(p,b,pgc);
+    }
+
     SLICELOOP1
     {
         if(Hx(i,j)>0.0 && cv)
@@ -2215,8 +2880,9 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j))*nx + 0.5*(VHp(i,j) + VHp(i+1,j))*ny - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
 
-        K = dissipation(p,qxn(i,j),Hx(i,j),dn);
+        K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),dn,ej);
         kx(i,j) = K;
+        qxE(i,j) += K/dn*ej;
 
         ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/dn;
         }
@@ -2224,11 +2890,16 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         if(Hx(i,j)>0.0)
         {
-        gx0(i,j) = (b->eta(i+1,j) - b->eta(i,j))/p->DXP[IP];
+        gx0(i,j) = (b->eta(i+1,j) - b->eta(i,j) + (hull ? he0(i+1,j) - he0(i,j) : 0.0))/p->DXP[IP];
 
         // fourth order (sflow_momentum_SI_ho.cpp): the gradient of eta^n and the explicit part of that of eta^{n+1}
         ho_gradient(p,b,1,gx0(i,j),cx0(i,j));
 
+        // subgrid bathymetry (A 237 1): the velocity of the face after the advection on its area, the sources of the cells
+        if(b->sg!=nullptr)
+        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*(FSx(i,j) + FSx(i+1,j)) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+
+        else
         if(hbed)
         {
         face_weights(p,b,1,i,j,wl,wr);
@@ -2242,8 +2913,9 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j)) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
 
-        K = dissipation(p,qxn(i,j),Hx(i,j),p->DXP[IP]);
+        K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),p->DXP[IP],ej);
         kx(i,j) = K;
+        qxE(i,j) += K/p->DXP[IP]*ej;
 
         ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/p->DXP[IP];
         }
@@ -2275,8 +2947,9 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         qyE(i,j) = aly(i,j)*(0.5*(UHp(i,j) + UHp(i,j+1))*nx + 0.5*(VHp(i,j) + VHp(i,j+1))*ny - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
 
-        K = dissipation(p,qyn(i,j),Hy(i,j),dn);
+        K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),dn,ej);
         ky(i,j) = K;
+        qyE(i,j) += K/dn*ej;
 
         ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/dn;
         }
@@ -2284,10 +2957,14 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         if(Hy(i,j)>0.0)
         {
-        gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j))/p->DYP[JP];
+        gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j) + (hull ? he0(i,j+1) - he0(i,j) : 0.0))/p->DYP[JP];
 
         ho_gradient(p,b,2,gy0(i,j),cy0(i,j));
 
+        if(b->sg!=nullptr)
+        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*(FSy(i,j) + FSy(i,j+1)) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+
+        else
         if(hbed)
         {
         face_weights(p,b,2,i,j,wl,wr);
@@ -2301,8 +2978,9 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         else
         qyE(i,j) = aly(i,j)*(0.5*(VHp(i,j) + VHp(i,j+1)) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
 
-        K = dissipation(p,qyn(i,j),Hy(i,j),p->DYP[JP]);
+        K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),p->DYP[JP],ej);
         ky(i,j) = K;
+        qyE(i,j) += K/p->DYP[JP]*ej;
 
         ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/p->DYP[JP];
         }
@@ -2317,7 +2995,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     }
 
     // X 10 3: the ship pressure as the surface level it holds, -p/(rho g), its compact face gradient with the gravity
-    // term (the mean of the pressure of the start and of the end of the step)
+    // term (the pressure of the time n+theta)
     if(ship)
     {
         SLICELOOP1
@@ -2361,7 +3039,8 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(f.type==bc_level && Hf(f.fi,f.fj)>0.0)
         {
-        const double up = p->geo_curv==1 ? UHp(i,j)*f.nx + VHp(i,j)*f.ny : Up(i,j);
+        const double up = p->geo_curv==1 ? UHp(i,j)*f.nx + VHp(i,j)*f.ny
+                        : (b->sg!=nullptr ? Hf(f.fi,f.fj)*sub_edge(p,f) : Up(i,j));
         qEf(f.fi,f.fj) = alf(f.fi,f.fj)*(up - dt*g*Hf(f.fi,f.fj)*(1.0-theta)*gf(f.fi,f.fj));
         af(f.fi,f.fj) = theta*dt*g*theta*dt*alf(f.fi,f.fj)*Hf(f.fi,f.fj)/f.dxp;
         }
@@ -2376,6 +3055,11 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         bdiag(i,j) += theta*dt*f.B/f.dxn;
         }
     }
+
+    // X 402 2/3: the storage of the rigid hull (ship_level)
+    if(hull)
+    SLICELOOP4
+    bdiag(i,j) -= hkr(i,j)/(1.0 + hkr(i,j));
 
     // a face closed in this step (dry, H_f = 0) carries no old discharge either: the explicit
     // part (1-theta) q^n would drain a cell without coupling in the eta system below zero
@@ -2445,6 +3129,14 @@ void sflow_momentum_SI::si_rhs(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->A233==1)
     eta_guess(p);
+
+    // X 402 2/3: the right-hand side and the start value of phi (ship_level)
+    if(hull)
+    SLICELOOP4
+    {
+    rhsW(i,j) += hkr(i,j)/(1.0 + hkr(i,j))*hzd(i,j);
+    etaI(i,j) += hkr(i,j)*(etaI(i,j) + hzd(i,j));
+    }
 }
 
 // A 233 1: the eta solve starts from the level extrapolated from the last two steps, eta^n + (dt/dt_old)(eta^n - eta^{n-1}),
@@ -2535,6 +3227,11 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     starttime=pgc->timer();
 
+    // hydraulic structures (A 238 1): their faces are closed in face_update; the discharges as sources of the cells here,
+    // on the faces after the step (below) for the advection of the next one
+    if(b->struc!=nullptr)
+    b->struc->sources(p);
+
     // WL from the divergence of the face discharges: the volume is conserved exactly,
     // independent of the tolerance of the eta solve; with the wetting and drying iteration
     // WL >= 0 up to round-off
@@ -2548,13 +3245,29 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
     if(b->hydro!=nullptr)
     w += p->dt*hsrc(i,j);
 
+    // hydraulic structures (A 238 1): the discharges of the solve
+    if(b->struc!=nullptr)
+    w += p->dt*b->struc->source(i,j);
+
+    // subgrid bathymetry (A 237 1): what a drained cell owes within the tolerance of the iteration goes into its next step
+    if(b->sg!=nullptr)
+    owe(i,j) = MIN(w, 0.0);
+
     b->WL(i,j) = MAX(w, 0.0);
-    b->eta(i,j) = b->WL(i,j) - b->depth(i,j);
+    b->eta(i,j) = b->sg!=nullptr ? b->sg->level(i,j,b->WL(i,j)) : b->WL(i,j) - b->depth(i,j);
     }
     
+    if(b->struc!=nullptr)
+    {
+    b->struc->faces(p,qx,qy);
+    exchange1(p,pgc,qx);
+    exchange2(p,pgc,qy);
+    b->struc->log(p,pgc,b->eta,qx,qy,p->simtime+p->dt);
+    }
+
     // depth-averaged suspended load (S 120 > 0): the face discharges of this continuity step,
     // theta q + (1-theta) q^n, the mass flux of the suspended load (as FEacc of the explicit scheme)
-    if(b->FEacc_x!=nullptr && p->geo_curv==0)
+    if(b->FEacc_x!=nullptr && (p->geo_curv==0 || b->trans!=nullptr))
     {
         for(i=-1; i<p->knox; ++i)
         for(j=0; j<p->knoy; ++j)
@@ -2566,6 +3279,11 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
         
     b->FEacc_step = p->count;
     }
+
+    // the discharge gauges (P 167): theta q + (1-theta) q^n
+    if(p->P167>0 && !patch)
+    SLICELOOP1
+    b->FEx(i,j) = theta*qx(i,j) + (1.0-theta)*qxn(i,j);
 
     // discharge over the open boundaries (theta weighted, inward positive)
     Qin = Qout = 0.0;
@@ -2638,6 +3356,13 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
     const double dt = p->dt;
     double we,ww,gn,gn1,wsum;
 
+    // subgrid bathymetry (A 237 1): from the faces
+    if(b->sg!=nullptr)
+    {
+    cell_update_sub(p,b,pgc);
+    return;
+    }
+
     auto wn = [&](int a, int c) { return etaI(a,c) + b->depth(a,c) > p->A244; };
 
     wall_sides(p);
@@ -2671,7 +3396,8 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // a face between two wet deep cells (mfx, mlflux_faces) with its own depth H_f, the mean of the two cells: the
         // mean of g H_f d_x eta of the faces conserves the momentum across a bore (a difference of g h^2/2)
-        const double hw = mfx(i-1,j)>0.5 ? Hx(i-1,j)/Hg(i,j) : 1.0, he = mfx(i,j)>0.5 ? Hx(i,j)/Hg(i,j) : 1.0;
+        // (REEF3D::HYDRO: water that falls over a bed step into the cell, fall)
+        const double hw = mfx(i-1,j)>0.5 ? Hx(i-1,j)/Hg(i,j) : fall(p,i,j,i-1,j,i+1,j), he = mfx(i,j)>0.5 ? Hx(i,j)/Hg(i,j) : fall(p,i,j,i+1,j,i-1,j);
 
         gn  = (ww*hw*gx0(i-1,j) + we*he*gx0(i,j))/wsum;
         gn1 = (ww*hw*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + cx0(i-1,j)) + we*he*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + cx0(i,j)))/wsum;
@@ -2705,7 +3431,7 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
             fw = wy*FSy(i,j);
             }
 
-            const double hs = mfy(i,j-1)>0.5 ? Hy(i,j-1)/Hg(i,j) : 1.0, hn = mfy(i,j)>0.5 ? Hy(i,j)/Hg(i,j) : 1.0;
+            const double hs = mfy(i,j-1)>0.5 ? Hy(i,j-1)/Hg(i,j) : fall(p,i,j,i,j-1,i,j+1), hn = mfy(i,j)>0.5 ? Hy(i,j)/Hg(i,j) : fall(p,i,j,i,j+1,i,j-1);
 
             gn  = (ww*hs*gy0(i,j-1) + we*hn*gy0(i,j))/wsum;
             gn1 = (ww*hs*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + cy0(i,j-1)) + we*hn*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + cy0(i,j)))/wsum;
@@ -2750,7 +3476,7 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
                 const bool wo = wf && (dir==1 ? o1 : o2) && Hg(i,j)>0.0;
                 // a face between two wet deep cells with its own depth (mlflux_faces), as the Cartesian grid
                 const double mf = dir==1 ? mfx(fi,fj) : mfy(fi,fj);
-                const double hr = (!wf && mf>0.5) ? H/Hg(i,j) : 1.0;
+                const double hr = wf ? 1.0 : (mf>0.5 ? H/Hg(i,j) : fall(p,i,j,oi,oj,2*i-oi,2*j-oj));
                 const double G = wf ? (wo ? (FSx(i,j)*nx + FSy(i,j)*ny)/(g*Hg(i,j)) : 0.0) : hr*(theta*G1 + (1.0-theta)*G0);
 
                 if(dir==1)
@@ -2864,6 +3590,10 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
         }
     }
 
+    // X 402 3 (mesh refinement: after the step of all grids, sflow_amr::ship_cross_SI)
+    if(hull && !patch && prun==nullptr)
+    hull_cross(p,b,pgc);
+
     // velocities of the interior (Froude limiter A 531)
     velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,0);
 
@@ -2891,6 +3621,184 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
     b->WL(i,j) = rhs(i,j);
     }
 
+    face_velocities(p,b,pgc,b->WL);
+}
+
+void sflow_momentum_SI::sub_velocity(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // subgrid bathymetry (A 237 1): the velocities of the faces after the advection (and the eddy viscosity), fxV, fyV,
+    // from those of the step before, fxU, fyU (q/H, cell_update_sub). Momentum balance of the water between the two
+    // cell centres of a face without its volume balance (Stelling and Duinmeijer 2003):
+    //     u* - u = dt sum_in Q_in/(area V_f) (u_in - u*),
+    // Q_in the discharges into the control volume, the mean of the face discharges of t^n, u_in the velocity of the next
+    // face upwind, V_f the mean volume of the two cells. u* implicit in the balance of the face: a mean of the velocities
+    // around it, bounded for any time step and any volume (a cell the channel only clips has large faces and little water).
+    // Through a contraction (a gap in a dike) the momentum balance with the volume of the wide cells gives velocities above
+    // the head of the flow: there the energy balance, d(u^2/2)/dx = -g d eta/dx, where the flow slows down momentum
+    const double dt = p->dt;
+
+    auto id = [&](int a, int c) {return (a-p->imin)*p->jmax + c-p->jmin;};
+    auto nu = [&](int a, int c) {return p->flagslice4[id(a,c)]>0 ? b->eddyv(a,c) : 0.0;};
+
+    SLICELOOP1
+    {
+    fxV(i,j) = 0.0;
+
+        if(Hx(i,j)>0.0)
+        {
+        const double u = fxU(i,j), v = 1.0/MAX(0.5*(WL0(i,j) + WL0(i+1,j)),1.0e-6);
+        const double rx = dt/p->DXP[IP]*v, ry = dt/p->DYN[JP]*v;
+        const double e = p->W2 + 0.5*(nu(i,j) + nu(i+1,j));
+        const double ex = dt*e/(p->DXP[IP]*p->DXP[IP]), ey = dt*e/(p->DYN[JP]*p->DYN[JP]);
+        double a = u, d = 1.0;
+
+        auto in = [&](double q, double un, bool open, double c, double en)
+        {
+            if(!open)
+            return;
+
+        // en > 0: along the flow. Where it speeds up at least the rate of the energy head, (u_in + u)/2 dt/dx
+        const double w = (q>0.0 && un*u>=0.0 && fabs(u)>fabs(un) ? MAX(q,0.5*fabs(u+un)*en) : MAX(q,0.0)) + c;
+        a += w*un;
+        d += w;
+        };
+
+        in( rx*0.5*(qxn(i-1,j) + qxn(i,j)),fxU(i-1,j),fabs(qxn(i-1,j))>0.0,ex,dt/p->DXP[IP]);
+        in(-rx*0.5*(qxn(i,j) + qxn(i+1,j)),fxU(i+1,j),fabs(qxn(i+1,j))>0.0,ex,dt/p->DXP[IP]);
+        in( ry*0.5*(qyn(i,j-1) + qyn(i+1,j-1)),fxU(i,j-1),Hx(i,j-1)>0.0 && p->flagslice4[id(i,j-1)]>0,ey,0.0);
+        in(-ry*0.5*(qyn(i,j) + qyn(i+1,j)),fxU(i,j+1),Hx(i,j+1)>0.0 && p->flagslice4[id(i,j+1)]>0,ey,0.0);
+
+        fxV(i,j) = a/d;
+        }
+    }
+
+    SLICELOOP2
+    {
+    fyV(i,j) = 0.0;
+
+        if(Hy(i,j)>0.0)
+        {
+        const double u = fyU(i,j), v = 1.0/MAX(0.5*(WL0(i,j) + WL0(i,j+1)),1.0e-6);
+        const double ry = dt/p->DYP[JP]*v, rx = dt/p->DXN[IP]*v;
+        const double e = p->W2 + 0.5*(nu(i,j) + nu(i,j+1));
+        const double ey = dt*e/(p->DYP[JP]*p->DYP[JP]), ex = dt*e/(p->DXN[IP]*p->DXN[IP]);
+        double a = u, d = 1.0;
+
+        auto in = [&](double q, double un, bool open, double c, double en)
+        {
+            if(!open)
+            return;
+
+        // en > 0: along the flow. Where it speeds up at least the rate of the energy head, (u_in + u)/2 dt/dx
+        const double w = (q>0.0 && un*u>=0.0 && fabs(u)>fabs(un) ? MAX(q,0.5*fabs(u+un)*en) : MAX(q,0.0)) + c;
+        a += w*un;
+        d += w;
+        };
+
+        in( ry*0.5*(qyn(i,j-1) + qyn(i,j)),fyU(i,j-1),fabs(qyn(i,j-1))>0.0,ey,dt/p->DYP[JP]);
+        in(-ry*0.5*(qyn(i,j) + qyn(i,j+1)),fyU(i,j+1),fabs(qyn(i,j+1))>0.0,ey,dt/p->DYP[JP]);
+        in( rx*0.5*(qxn(i-1,j) + qxn(i-1,j+1)),fyU(i-1,j),Hy(i-1,j)>0.0 && p->flagslice4[id(i-1,j)]>0,ex,0.0);
+        in(-rx*0.5*(qxn(i,j) + qxn(i,j+1)),fyU(i+1,j),Hy(i+1,j)>0.0 && p->flagslice4[id(i+1,j)]>0,ex,0.0);
+
+        fyV(i,j) = a/d;
+        }
+    }
+
+    exchange1(p,pgc,fxV);
+    exchange2(p,pgc,fyV);
+}
+
+double sflow_momentum_SI::sub_edge(lexer *p, const bc_face &f)
+{
+    // the velocity of an open boundary face after the advection from the next face inside (sub_velocity), half a cell
+    const bool xf = (f.cs==1 || f.cs==4);
+    const int fi = f.fi + (f.cs==1 ? 1 : (f.cs==4 ? -1 : 0)), fj = f.fj + (f.cs==3 ? 1 : (f.cs==2 ? -1 : 0));
+    const double u = xf ? fxU(f.fi,f.fj) : fyU(f.fi,f.fj), ui = xf ? fxU(fi,fj) : fyU(fi,fj);
+    const double q = 0.5*(xf ? qxn(f.fi,f.fj) + qxn(fi,fj) : qyn(f.fi,f.fj) + qyn(fi,fj));
+    const double w = MAX(-f.s*q,0.0)*p->dt/(0.5*f.dxn*MAX(WL0(f.i,f.j),1.0e-6));
+
+    return (u + w*ui)/(1.0 + w);
+}
+
+void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the velocities of the faces of the end of the step: the discharge over the area it was computed with; open boundary
+    // faces; over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+    SLICELOOP1
+    fxU(i,j) = Hx(i,j)>0.0 ? qx(i,j)/Hx(i,j) : 0.0;
+
+    SLICELOOP2
+    fyU(i,j) = Hy(i,j)>0.0 ? qy(i,j)/Hy(i,j) : 0.0;
+
+    for(const bc_face &f : bcf)
+    {
+        const bool xf = (f.cs==1 || f.cs==4);
+        const double q = xf ? qx(f.fi,f.fj) : qy(f.fi,f.fj);
+        const double A = b->sg->area(xf ? 1 : 2,f.fi,f.fj,b->eta(f.i,f.j));
+        (xf ? fxU(f.fi,f.fj) : fyU(f.fi,f.fj)) = A>p->A244 ? q/A : 0.0;
+    }
+
+    if(b->struc!=nullptr)
+    {
+        SLICELOOP1
+        if(b->struc->side(i,j,2))
+        fxU(i,j) = qx(i,j)>=0.0 ? b->U(i,j) : b->U(i+1,j);
+
+        SLICELOOP2
+        if(b->struc->side(i,j,4))
+        fyU(i,j) = qy(i,j)>=0.0 ? b->V(i,j) : b->V(i,j+1);
+    }
+
+    exchange1(p,pgc,fxU);
+    exchange2(p,pgc,fyU);
+}
+
+void sflow_momentum_SI::cell_update_sub(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // subgrid bathymetry (A 237 1): the discharge of a cell is the mean of its faces, its velocity that discharge over the
+    // mean of their areas
+    sub_faces(p,b,pgc);
+
+    auto mean = [](double q1, double A1, double q2, double A2, double &q, double &u)
+    {
+        q = 0.5*(q1+q2);
+        u = A1+A2>0.0 ? (q1+q2)/(A1+A2) : 0.0;
+    };
+
+    auto Ax = [&](int a, int c) {return fabs(fxU(a,c))>1.0e-12 ? qx(a,c)/fxU(a,c) : Hx(a,c);};
+    auto Ay = [&](int a, int c) {return fabs(fyU(a,c))>1.0e-12 ? qy(a,c)/fyU(a,c) : Hy(a,c);};
+
+    SLICELOOP4
+    {
+        if(p->wet[IJ]==1)
+        {
+        mean(qx(i-1,j),Ax(i-1,j),qx(i,j),Ax(i,j),b->UH(i,j),tU(i,j));
+        mean(qy(i,j-1),Ay(i,j-1),qy(i,j),Ay(i,j),b->VH(i,j),tV(i,j));
+        }
+
+        else
+        b->UH(i,j) = b->VH(i,j) = tU(i,j) = tV(i,j) = 0.0;
+
+    b->WH(i,j) = 0.0;
+    tUH(i,j) = b->UH(i,j);
+    tVH(i,j) = b->VH(i,j);
+    rhs(i,j) = b->WL(i,j);
+    }
+
+    // ghost cells and face diagnostics; the interior is kept
+    velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
+
+    SLICELOOP4
+    {
+    b->U(i,j) = tU(i,j);
+    b->V(i,j) = tV(i,j);
+    b->UH(i,j) = tUH(i,j);
+    b->VH(i,j) = tVH(i,j);
+    b->WL(i,j) = rhs(i,j);
+    }
+
+    exchange4(p,pgc,b->U);
+    exchange4(p,pgc,b->V);
     face_velocities(p,b,pgc,b->WL);
 }
 
@@ -2935,7 +3843,15 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
     SLICELOOP4
     vrelax += (b->WL(i,j) - rhs(i,j))*carea(p,i,j);
 
-    // the face discharges follow the change of the cell discharges
+    cell_faces(p,b,pgc);
+
+    if(!patch)
+    vrelax = pgc->globalsum(vrelax);
+}
+
+void sflow_momentum_SI::cell_faces(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // the face discharges follow the change of the cell discharges since tUH, tVH
     SLICELOOP4
     {
     dUH(i,j) = b->UH(i,j) - tUH(i,j);
@@ -2978,9 +3894,33 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 
     exchange1(p,pgc,qx);
     exchange2(p,pgc,qy);
+}
 
-    if(!patch)
-    vrelax = pgc->globalsum(vrelax);
+void sflow_momentum_SI::hull_cross(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // X 402 3: the cross flow below the hull on the discharge of the end of the step (sixdof_sflow::cross_stage), the cells
+    // and, for the explicit part of the next step, the faces
+    SLICELOOP4
+    {
+    tUH(i,j) = b->UH(i,j);
+    tVH(i,j) = b->VH(i,j);
+    }
+
+    if(p6dof->sflow_hull_cross_SI(p,b,pgc,hdr,b->WL,b->UH,b->VH))
+    cell_faces(p,b,pgc);
+}
+
+void sflow_momentum_SI::hull_cross_grid(lexer *p, fdm2D *b, ghostcell *pgc, sixdof_sflow *ship6)
+{
+    // one grid of the mesh refinement (sflow_amr::ship_cross_SI)
+    SLICELOOP4
+    {
+    tUH(i,j) = b->UH(i,j);
+    tVH(i,j) = b->VH(i,j);
+    }
+
+    ship6->cross_apply(p,b,hdr,b->WL,b->UH,b->VH,true);
+    cell_faces(p,b,pgc);
 }
 
 void sflow_momentum_SI::log(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -3086,16 +4026,47 @@ void sflow_momentum_SI::fnorm(lexer *p, int dir, int ii, int jj, double &nx, dou
     ny = dir==1 ? 0.0 : 1.0;
 }
 
+void sflow_momentum_SI::hull_level(lexer *p, fdm2D *b)
+{
+    hull = p->X10==3 && p6dof->sflow_hull_SI(p,b,hkr,hzd,hdr,he0);
+}
+
+// eta^{n+1} of the solution phi below a rigid hull
+slice& sflow_momentum_SI::hull_eta(lexer *p)
+{
+    SLICELOOP4
+    tU(i,j) = (etaI(i,j) - hkr(i,j)*hzd(i,j))/(1.0 + hkr(i,j));
+
+    return tU;
+}
+
 void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, the mean of its start and end) as the
+    // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, of the time n+theta) as the
     // surface level it holds, -p/(rho g); the stored pressure is minus the pressure on the water
     ship = p6dof->sflow_press_step(p,sps);
+
+    // X 402 2/3: the rigid hull presses back with e = k (eta + zd), theta e^{n+1} + (1-theta) e^n as the water level
+    // (6DOF_sflow_rigid.cpp). The eta system takes phi = eta^{n+1} + e^{n+1} in place of eta^{n+1}: only its storage changes,
+    // eta = (phi - k zd)/(1 + k) (si_assemble, si_rhs); the gradients of the faces and cells are those of phi, and those of
+    // t^n (gx0, gy0) of eta^n + e^n
+    hull_level(p,b);
 
     if(ship)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     sps(ii,jj) = -sps(ii,jj)/(p->W1*g);
+
+    // ice floes (A 380): the floes to the end of the step, the level of their pressure p/(rho g)
+    if(b->ice!=nullptr)
+    {
+    if(!ship)
+    for(int n=0; n<p->imax*p->jmax; ++n)
+    sps.V[n] = 0.0;
+
+    b->ice->step_SI(p,b,pgc,sps);
+    ship = true;
+    }
 
     exchange4(p,pgc,sps);
 }

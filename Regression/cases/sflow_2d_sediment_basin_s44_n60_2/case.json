@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_sediment_basin_s44",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_sediment_basin_s44",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_sediment_basin_s44 with SFLOW on the reference device in single precision (N 60 2), the bed update on the host at its interval; within 0.001 of the CPU run (needs the patch Metal GPU/SFLOW/0082).",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60) with sediment transport (S 10): sflow_f::device_sediment, sflow_device::bed_set"
+ ],
+ "architect": "Hans Bihs"
+}

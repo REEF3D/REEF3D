@@ -58,6 +58,44 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         k=0;
         tau_eff = 0.0;   // unsupported S 16 options: no shear instead of an uninitialised value
 
+        // S 28 1: roughness of the moving bed. At high Shields numbers the sand moves as a sheet, and the flow feels the
+        // thickness of the sheet, not the grains at rest: ks = 5 theta d50 (Wilson 1989), at least S 21 d50. theta is the one
+        // of the log law with this ks (fixed point), so that ks = 5 tau/((rho_s - rho) g). Swash, dune foot, breaches:
+        // theta of 4 to 15, ks of 5 to 20 mm. Below theta = S 21/5 the bed keeps the grain roughness. The flow (d->ks) and
+        // the sediment take the same ks. Not more than a tenth of the water depth
+        double ksi = s->ks(i,j);
+
+        if(p->S28==1)
+        {
+        const double h = d->WL(i,j);
+        const double u2 = d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK];
+        const double cs = 5.0*density/((p->S22-density)*fabs(p->W22));
+        const double ksg = s->ks(i,j);
+        const double ksx = MAX(0.1*h, ksg);
+        double ksm = ksg;
+
+            for(int qn=0; qn<8; ++qn)
+            {
+            const double up = uplus(0.5*p->DZN[KP]*h, ksm);
+            ksm = MIN(MAX(cs*u2/(up*up), ksg), ksx);
+            }
+
+        ksi = ksm;
+        s->ks_eff(i,j) = MAX(s->ks_eff(i,j),ksm);
+        d->ks(i,j) = ksm;
+        }
+
+        // S 28 2 with a flow rougher than the grains (bedforms): the velocity profile belongs to the roughness of the
+        // flow, the log laws give the total bed shear stress with it (as the bed friction A 519 1) and the sediment
+        // takes the skin friction share of it. The log law of the grain roughness through the same velocity gave a
+        // part of the skin friction that depended on the height of the first cell centre
+        const bool part = (p->S28==2 && d->ks(i,j)>s->ks(i,j));
+        const double ksb = part ? d->ks(i,j) : s->ks_eff(i,j);
+        const double mus = part ? skin_share(d->WL(i,j),d->ks(i,j),s->ks(i,j)) : 1.0;
+
+        s->ks_bed(i,j) = ksb;
+        s->skin(i,j) = mus;
+
         // direction of the signed output tau_x, tau_y (output only): the horizontal velocity the S 16 option uses,
         // the first-cell velocity unless an option below sets another one
         double dir_x = d->U[IJK];
@@ -179,9 +217,9 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         uabs = speed(U,V,W);
         
-        u_plus = uplus(dist,s->ks_eff(i,j));
+        u_plus = uplus(dist,ksb);
 
-        tau_eff = density*(uabs*uabs)/(u_plus*u_plus);
+        tau_eff = mus*density*(uabs*uabs)/(u_plus*u_plus);
         
         // tau_wave updates the running mean: called once (MAX is a macro)
         if(p->S16==9 && p->S59<1)
@@ -218,9 +256,9 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         uabs = speed(U,V,W);
         
-        u_plus = uplus(dist,s->ks_eff(i,j));
+        u_plus = uplus(dist,ksb);
 
-        tau_eff = MAX(density*(uabs*uabs)/(u_plus*u_plus), density*(d->KIN!=nullptr ? d->KIN[IJK] : 0.0)*0.3);
+        tau_eff = mus*MAX(density*(uabs*uabs)/(u_plus*u_plus), density*(d->KIN!=nullptr ? d->KIN[IJK] : 0.0)*0.3);
         }
         
         // S 16 10: the bed shear stress of the CFD S 16 10 and the CPM bedload layer (bedshear::column_tau):
@@ -230,9 +268,9 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         {
         double tx=0.0, ty=0.0;
         
-        bedshear::column_tau(p,d,i,j,s->ks_eff(i,j),p->S63,p->S16==11?2:1,density,tx,ty);
+        bedshear::column_tau(p,d,i,j,ksb,p->S63,p->S16==11?2:1,density,tx,ty);
         
-        tau_eff = sqrt(tx*tx + ty*ty);
+        tau_eff = mus*sqrt(tx*tx + ty*ty);
         dir_x = tx;
         dir_y = ty;
         }
@@ -297,15 +335,15 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         
         uabs = speed(U,V,W);
         
-        u_plus = uplus(dist,s->ks(i,j));
+        u_plus = uplus(dist,part ? ksb : ksi);
 
-        tau_i = density*(uabs*uabs)/(u_plus*u_plus);
+        tau_i = mus*density*(uabs*uabs)/(u_plus*u_plus);
         
         // A 543 with S 16 2/10/11: the turbulence that breaking puts into k stirs the bed, the pick-up (van Rijn, from
         // tau_i) takes 0.3 rho k of the bed cell as tau_eff does; without A 543 tau_i stays the skin friction of the
         // log law
         if(p->A543>0.0 && (p->S16==2 || p->S16==10 || p->S16==11) && d->KIN!=nullptr)
-        tau_i = MAX(tau_i, density*0.3*d->KIN[IJK]);
+        tau_i = MAX(tau_i, mus*density*0.3*d->KIN[IJK]);
         
         
         // blend with shallow water
@@ -446,6 +484,9 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
     s->shearvel_eff(i,j) = sqrt(tau_eff/density);
     s->shields_eff(i,j) = tau_eff/((p->S22-density)*fabs(p->W22)*p->S20);
     }
+
+    if(p->S28==1)
+    pgc->gcsl_start4(p,d->ks,50);
 }
 
 void bedshear::taucritbed(lexer *p, fdm_nhf* d, ghostcell *pgc, sediment_fdm *s)

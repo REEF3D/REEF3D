@@ -1,0 +1,14 @@
+# REEF3D::CORAL model of the FNPF box (fnpf_2d_6dof_box) with two sails: a wing trimmed to 8 deg of the apparent wind
+# and a rotor sail at spin ratio 2, wind 5 m/s from abeam and behind; planar joint (x-z plane).
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.53
+joint plane planar ground box point 6.0 0.025 0.53 axis 0 1 0
+fluid_body box
+wind steady U 5 z_ref 1 direction 60
+lift_section wing polar wing.txt
+lift_section flettner rotor rotor.txt whole
+lift_plane air wall 0.5
+sail main body box section wing root 6.02 0.025 0.62 tip 6.02 0.025 1.02 chord 0.10 0.06 elements 10 incidence 8 rate 20
+sail rotor body box section flettner root 5.9 0.025 0.62 tip 5.9 0.025 0.90 chord 0.04 elements 6 spin 2

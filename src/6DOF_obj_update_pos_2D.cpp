@@ -62,6 +62,19 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     rbb = false;
     if(wwin && p->geo_curv!=1 && geom.deform==nullptr)
     {
+    // a ship that lies still (moored, X 11 0): its triangles, level set and draft are those of the step before (from the
+    // second step on, reini_2D)
+    if(still && !wfirst && p->wd==wds && R_==Rs && c_==cs)
+    {
+    rbb = true;
+    return;
+    }
+
+    still = p->count>0;
+    Rs = R_;
+    cs = c_;
+    wds = p->wd;
+
     const double psi = 1.0e-8*p->DXM;
     geom.transform_window(R_,c_,p->wd-psi,p->wd+psi,ship_threads(),rbx0,rbx1,rby0,rby1,rlw,rlz);
     rbb = true;
@@ -159,6 +172,23 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     if(tricount==0 || wi1<=wi0 || wj1<=wj0)
     wi0 = wi1 = wj0 = wj1 = 0;
+
+    // window_hull: the outline (X 41 cells) and a few more
+    const int mh = 6 + int(ceil(p->X41));
+    const bool any = wi1>wi0;
+    const int hn[4] = {any ? MAX(p->posc_i(xs) - mh,0) : 0, any ? MIN(p->posc_i(xe) + mh + 1,p->knox) : 0,
+                       any ? MAX(p->posc_j(ys) - mh,0) : 0, any ? MIN(p->posc_j(ye) + mh + 1,p->knoy) : 0};
+
+    for(int q=0; q<4; ++q)
+    {
+    wh[4+q] = wh[1]>wh[0] ? wh[q] : hn[q];
+    wh[q] = hn[q];
+    }
+
+    // (a hull that has left the grid)
+    if(!any)
+    for(int q=0; q<4; ++q)
+    wh[q] = wh[4+q];
 
     // wgcsl: the cells of the old and the new window and 5 more (the boundary values reach 3 cells in)
     const int g = 5;

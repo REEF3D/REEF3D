@@ -3,6 +3,9 @@
  "ctrl_add": [
   "A 796 2"
  ],
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "same_as": "seastate_2d_phase38_so_cpu",
  "same_as_rtol": 0.0001,
  "description": "seastate_2d_phase36_sweep (all source terms and the sweeps on the reference device, N 60 2, N 62 0) with the second-order geographic fluxes (A 796 2) in the sweeps of the device: the face values from the two upwind cells (nb[4 nslot + 8 s ..]), the solution clipped at zero; within 1e-4 of the CPU run (regression.py ranks)",

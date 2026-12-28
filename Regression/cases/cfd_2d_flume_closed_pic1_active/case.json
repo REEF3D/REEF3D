@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_flume_closed_pic1",
+ "np": 1,
+ "steps": 300,
+ "control_set": {
+  "C 11": "6"
+ },
+ "ctrl_set": {
+  "B 98": "4"
+ },
+ "description": "cfd_2d_flume_closed_pic1 with the waves generated at the boundary, B 98 4: the active absorption, its level is shifted (PICFSF validation 25).",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "beach",
+  "pic"
+ ],
+ "covers": [
+  "iowave::water_balance and balance_transport with B 98 4"
+ ],
+ "architect": "Hans Bihs"
+}

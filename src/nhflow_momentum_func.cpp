@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_func.h"
+#include"nhflow_bodyflux.h"
 #include"6DOF.h"
 #include"nhflow_forcing.h"
 #include"lexer.h"
@@ -40,6 +41,7 @@ Author: Hans Bihs
 #include"vrans.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_fsf_hull.h"
+#include"nhflow_lock.h"
 
 // the velocity of a column at the dry level A 544 is 0 (UH/1e20). The bound is A 544 + 1e-6, the bound of
 // nhflow_fsf_f::wetdry (eps): a dry column that wets again keeps WL = A 544 up to round-off, and with the bound A 544
@@ -79,6 +81,10 @@ void nhflow_momentum_func::reconstruct(lexer *p, fdm_nhf *d, ghostcell *pgc, nhf
     
     // reconstruct eta (X 13 2: the level of the hydrostatic terms, d->zeta)
     slice4 &E = d->zeta!=nullptr ? *d->zeta : d->eta;
+    
+    // X 15 11: the level is part of the pressure in the Rhie-Chow velocities (nhflow_bodyflux::rc_gravity)
+    if(p->X15==11 && p->X10>0)
+    nhflow_bodyflux::rc_level(p,d,E);
     
     precon->reconstruct_2D_x(p, pgc, d, E, d->ETAs, d->ETAn);
     precon->reconstruct_2D_y(p, pgc, d, E, d->ETAe, d->ETAw);
@@ -123,6 +129,10 @@ void nhflow_momentum_func::reconstruct(lexer *p, fdm_nhf *d, ghostcell *pgc, nhf
     
     // wetdry
     pfsf->wetdry_fluxes(p,d,pgc,WL,U,V,W,UH,VH,WH);
+    
+    // ship lock (lock.txt): the edges of the gates under water
+    if(d->lock!=nullptr)
+    d->lock->faces(p,d,pgc,E,U,V,W);
     
     // curvilinear grid: Us/Un, Ve/Vw become the face-normal velocities
     if(p->geo_curv==1)
@@ -262,7 +272,7 @@ void nhflow_momentum_func::phase_P(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     phase_P1(p,d,pgc,S,s);
     
     // strongly coupled flexible membranes: the projection is repeated until membrane and fluid agree
-    if(p->X330>0 && pmfrc!=nullptr && pm6dof!=nullptr && pm6dof->membrane_iterated())
+    if(pmfrc!=nullptr && (d->wall!=nullptr || (p->X330>0 && pm6dof!=nullptr && pm6dof->membrane_iterated())))
     pmfrc->projection(p,d,pgc,pm6dof,S.ppress,S.ppoissonsolv,S.pflow,this,s,stage_alpha(s),
                       stage_UH(d,s,0),stage_UH(d,s,1),stage_UH(d,s,2),stage_WL(d,s));
     

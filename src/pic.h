@@ -27,6 +27,7 @@ class lexer;
 class fdm;
 class ghostcell;
 class field;
+class cfd_amr;
 
 // Particle-in-cell free surface flow for CFD (F 81; PICIN: Kelly et al. 2015, Chen et al. 2018)
 // F 81 1: single-phase (water particles, p = 0 at the free surface)
@@ -55,6 +56,11 @@ class pic
 public:
     virtual ~pic() = default;
 
+    // F 81 1, 2 with N 40 5: the time over which the last step moved the positions and the velocities
+    // (momentum_rk::step_ssp)
+    static inline double dtposition = 0.0;
+    static inline double dtvelocity = 0.0;
+
     virtual void ini(lexer*, fdm*, ghostcell*)=0;
     virtual void start(lexer*, fdm*, ghostcell*)=0;
 
@@ -66,10 +72,24 @@ public:
     virtual bool flip() const { return false; }
     virtual void mask_convection(lexer*, fdm*, int, const double*, field&) {}
 
+    // F 81 1, 2: the convection in the stages of the SSP step. u(n) comes from the particles with the convection of the
+    // whole step in it, u(n) = u0 + dt C. In the stages u(s+1) = as u(n) + bs (u(s) + dt F) each then had
+    // another part of dt C to project, 1, 3/4 and 1/3 of it over dt, dt/4 and 2/3 dt with SSP-RK3: the dynamic
+    // pressure of the stages was 1, 3 and 1/2 times the true one, and the pressure of the step, that of
+    // the last stage, had half of it. With (bs - as) dt C added in stage s the stages are
+    // as u0 + bs (u(s) + dt F + dt C): the convection as a source of every stage, the same velocity at the end
+    virtual void stage_convection(lexer*, int, double, field&) {}
+
     // F 81 1 (single phase, PICIN): no air in the momentum; after each projection the faces in the
     // air take the velocity of the water extended into them (momentum_rk::amr_project_after)
     virtual bool singlephase() const { return false; }
     virtual void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&) {}
+
+    // the mesh refinement (G 1), after its patches are made: the particles onto them (pic_f_amr.h)
+    virtual void refinement(lexer*, fdm*, ghostcell*, cfd_amr*) {}
+
+    // F 81 1 with F 41 2: the pressures of the closed air pockets, before step_begin (pic_f_pocket.cpp)
+    virtual void pockets(lexer*, fdm*, ghostcell*) {}
 
     // F 81 1, 2 with F 76 1: the particles and their free surface move with the stages of the
     // SSP-RK3 step (momentum_rk::step_ssp): before stages 1 and 2 (s = 1, 2) with the input

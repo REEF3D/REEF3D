@@ -26,13 +26,20 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<algorithm>
 
-int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim)
+bool sixdof_obj_fnpf::freeboard(lexer *p, double x, double y, double z) const
+{
+    return c0z + R_.col(2).dot(Eigen::Vector3d(x,y,z) - c_) > p->wd;
+}
+
+int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim, bool ghosts)
 {
     // Vertical ray per sigma column: the z-crossings with the trimesh give an exact
     // inside/outside test (parity) for every sigma node of the column.
-    // Marks FBF = n6DOF+1 inside the body and foot = n6DOF+1 where the top node
+    // Marks FBF = n6DOF+1 inside the body (then face_cuts_fnpf: the parts of the cell faces that the hull
+    // closes, -(n6DOF+1) at the nodes next to it) and foot = n6DOF+1 where the top node
     // (the free-surface node k=knoz) lies inside, i.e. the body footprint
-    // (with X 27 n also columns with a body node within n layers below the top node).
+    // (with X 27 n also columns with a body node within n layers below the top node and the
+    // columns over a flooded deck with freeboard).
     // The caller zeroes FBF/foot beforehand and exchanges them afterwards.
     
     const double id = double(n6DOF+1);
@@ -45,6 +52,7 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
     
     const signed char *bm = (lim>=0) ? c->colmask : nullptr;
     int outside = 0;
+    vector<int> forced;     // the nodes of X 27
     
     ILOOP
     JLOOP
@@ -97,9 +105,37 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
                 {
                     for(k=p->knoz-n+1; k<=p->knoz; ++k)
                     if(p->flag7[FIJK]>0)
+                    {
                     FBF[FIJK] = id;
+                    forced.push_back(FIJK);
+                    }
                     
                     break;
+                }
+            }
+        }
+        
+        // X 27: a crest over a deck with freeboard (the forecastle of a ship that dives into a wave).
+        // Opened, the column would hold a thin sheet of water that starts from the continuation of
+        // the free surface and runs over the deck edge: a jet the potential flow on one column of
+        // water cannot follow, the run ends in velocities of 100 m/s. The column stays a body
+        // column, as if the sides of the hull went on upwards: no green water.
+        if(p->X27>0)
+        {
+            k = p->knoz;
+            
+            if(fabs(FBF[FIJK]-id)>0.5)
+            {
+                double ztop = h[0];
+                for(size_t m=1; m<h.size(); ++m)
+                ztop = MAX(ztop,h[m]);
+                
+                if(p->ZSN[FIJK]>=ztop && freeboard(p,p->XP[IP],p->YP[JP],ztop))
+                FKLOOP
+                if(p->flag7[FIJK]>0 && p->ZSN[FIJK]>=ztop)
+                {
+                FBF[FIJK] = id;
+                forced.push_back(FIJK);
                 }
             }
         }
@@ -117,14 +153,15 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
         }
     }
     
+    face_cuts_fnpf(p,c,FBF,forced,ghosts);
+    
     return outside;
 }
 
 void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int mode, double *FBF, double *U, double *V, double *W, int lim)
 {
-    // Neumann data of the staircase body faces, stored at the body nodes:
-    // the Laplace assembly imposes d(f)/dx_face = (U,V,W).e_face on every
-    // fluid/body face.
+    // Neumann data of the hull, stored at the body nodes and the nodes next to it: the Laplace
+    // assembly imposes d(f)/dx_face = (U,V,W).e_face on the closed part of every face (fnpf_body_bc).
     //  mode -1: rigid-body velocity           u_c + w x r     (Laplace for phi)
     //  mode -2: psi_0, the velocity-dependent part of the time derivative of phi:
     //           chi_on (one body): psi_0 = chi = phi_t + V.grad(phi), V = u_c + w x r, the time
@@ -133,6 +170,8 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
     //           grad(V.grad(phi)) = (V.grad)grad(phi) - w x grad(phi) for a rigid V): no second
     //           derivatives of phi, no m-terms to neglect
     //           otherwise psi_0 = phi_t with  w x (w x r)  (m-terms neglected)
+    //           both with the acceleration of the prescribed DOFs (X 11 2), a + alpha x r: known, so it
+    //           needs no unit mode; that of the free DOFs comes with the added mass
     //  mode 0-2: unit translation             e_j             (added-mass modes)
     //  mode 3-5: unit rotation                e_j x r
     
@@ -146,7 +185,7 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
     JLOOP
     if(bm==nullptr || bm[IJ]<=lim)
     FKLOOP
-    if(fabs(FBF[FIJK]-id)<0.5)
+    if(fabs(fabs(FBF[FIJK])-id)<0.5)
     {
         const Eigen::Vector3d r(p->XP[IP]-c_(0), p->YP[JP]-c_(1), p->ZSN[FIJK]-c_(2));
         Eigen::Vector3d v;
@@ -156,7 +195,7 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
         
         else if(mode==-2)
         {
-        v = w.cross(w.cross(r));
+        v = apre_.head<3>() + Eigen::Vector3d(apre_.tail<3>()).cross(r) + w.cross(w.cross(r));
         
         if(chi_on)
         v += (uc + w.cross(r)).cross(w);
@@ -350,23 +389,34 @@ void sixdof_obj_fnpf::forces_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     // Pressure from Bernoulli with psi = phi_t split as psi = psi_0 + sum_j a_j psi_j:
     //   p = -rho*(psi_0 + 0.5|grad phi|^2) + rho*g*(wd - z)  - rho*sum_j a_j psi_j
     // (chi_on: psi_0 - V.grad(phi) instead of psi_0, see face_data_fnpf mode -2)
-    // F_0 = -int p_0 N dS goes to Xe..Ne, the last term is -A a with
+    // F_0 = -int p_0 N dS goes to Xe..Ne (with the acceleration of the prescribed DOFs, which psi_0 has; a_j: the
+    // free DOFs only), the last term is -A a with
     //   A_ij = -rho int psi_j N_i dS,   N = (n, r x n),  n pointing into the fluid.
     // Integration over the trimesh clipped at the local free surface (as NHFLOW),
-    // fluid quantities sampled half a mean cell off the hull.
+    // fluid quantities at the hull, from the water on its side (hull_point_set).
     
     fnpf_force_sum S;
     forces_fnpf_zero(p,S);
     
     // distributed loads (fluid_member): the hull forces binned along the member, this rank's part
-    external_strips_zero();
-    strip_collect_ = true;
+    strips_collect_fnpf(true,computeA);
     
-    forces_fnpf_sum(p,c,psi0,psi,computeA,0.5*DSM,nullptr,S);
+    forces_fnpf_sum(p,c,psi0,psi,computeA,nullptr,S);
     
-    strip_collect_ = false;
+    strips_collect_fnpf(false,false);
     
     forces_fnpf_set(p,pgc,S,computeA);
+}
+
+void sixdof_obj_fnpf::strips_collect_fnpf(bool on, bool computeA)
+{
+    strip_collect_ = on;
+    
+    if(on)
+    external_strips_zero();
+    
+    if(on && computeA)
+    std::fill(strip_A_.begin(),strip_A_.end(),0.0);
 }
 
 void sixdof_obj_fnpf::forces_fnpf_zero(lexer *p, fnpf_force_sum &S)
@@ -380,9 +430,10 @@ void sixdof_obj_fnpf::forces_fnpf_zero(lexer *p, fnpf_force_sum &S)
     S.Am[m]=0.0;
     
     S.Atot=0.0;
+    S.own=true;
 }
 
-void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, double **psi, bool computeA, double del,
+void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, double **psi, bool computeA,
                                  const std::function<bool(double,double)> *own, fnpf_force_sum &S)
 {
     const double rho = p->W1;
@@ -395,6 +446,8 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
     
     double vx[3],vy[3],vz[3];
     double px[4],py[4],pz[4];
+    hull_point H;
+    const Eigen::Vector3d ub(u_fb(0),u_fb(1),u_fb(2)), wb(u_fb(3),u_fb(4),u_fb(5)), none = Eigen::Vector3d::Zero();
     
     for(n=0; n<tricount; ++n)
     {     
@@ -442,6 +495,40 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             continue;
             
             ny = 0.0;
+        }
+        
+        // A deck in the footprint (X 27): the free-surface node of its column lies above the deck, less
+        // than X 27 layers or, for a deck with freeboard, at any height, and the column is a body
+        // column up to the top: no water is solved there. eta is only the continuation of the free
+        // surface around the body, e.g. of a crest higher than the deck, and Bernoulli with the filled
+        // values gives a suction that lifts the body. Such a deck carries no load. Not concerned: a
+        // deck under water in an open column, a face with fluid nodes or more of the body above it,
+        // the sides of the hull (nz).
+        if(p->X27>0 && nz>0.7)
+        {
+            const double zc = (vz[0] + vz[1] + vz[2])/3.0;
+            bool deck = false;
+            const int mmax = freeboard(p,xc,yc,zc) ? p->knoz : MIN(p->X27,p->knoz);
+            
+            i = p->posc_i(xc);
+            j = p->j_dir==1 ? p->posc_j(yc) : 0;
+            
+            for(int m=0; m<=mmax; ++m)
+            {
+                k = p->knoz-m;
+                
+                if(p->ZSN[FIJK]<=zc)
+                {
+                deck = (m>0);
+                break;
+                }
+                
+                if(c->FBF[FIJK]<0.5)
+                break;
+            }
+            
+            if(deck)
+            continue;
         }
         
         const double fsf_z = p->wd + p->ccslipol4(c->eta,xc,yc);
@@ -493,27 +580,43 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             const double my[3] = {0.5*(ay + by), 0.5*(by + cy), 0.5*(cy + ay)};
             const double mz[3] = {0.5*(az + bz), 0.5*(bz + cz), 0.5*(cz + az)};
             double pq[3];
+            double pqm[6][3];   // strips: the pressure of the unit accelerations
             
             for(int q=0; q<3; ++q)
             {
-                const double xp = mx[q] + del*nx;
-                const double yp = my[q] + del*ny;
-                const double zp = mz[q] + del*nz;
-                
-                const double uval = p->ccipol7V(c->U, c->WL, c->bed, xp, yp, zp);
-                const double vval = p->ccipol7V(c->V, c->WL, c->bed, xp, yp, zp);
-                const double wval = p->ccipol7V(c->W, c->WL, c->bed, xp, yp, zp);
-                const double ps0  = p->ccipol7V(psi0,  c->WL, c->bed, xp, yp, zp);
-                
-                // chi_on: phi_t = chi - V.grad(phi) with V the rigid-body velocity at the sample point
-                double vgp = 0.0;
+                const Eigen::Vector3d xh(mx[q],my[q],mz[q]), rh = xh - c_, nh(nx,ny,nz);
+                const Eigen::Vector3d Vh = ub + wb.cross(rh);       // the hull
+                Eigen::Vector3d dV = apre_.head<3>() + Eigen::Vector3d(apre_.tail<3>()).cross(rh) + wb.cross(wb.cross(rh));
                 
                 if(chi_on)
+                dV += Vh.cross(wb);
+                
+                if(p->geo_curv==0)
+                hull_point_set(p,c,xh,nh,H);
+                
+                // f at the hull, G: the gradient that the hull prescribes (face_data_fnpf)
+                auto at = [&](double *f, const Eigen::Vector3d &G) -> double
                 {
-                    const Eigen::Vector3d Vs = Eigen::Vector3d(u_fb(0),u_fb(1),u_fb(2))
-                                             + Eigen::Vector3d(u_fb(3),u_fb(4),u_fb(5)).cross(Eigen::Vector3d(xp-c_(0),yp-c_(1),zp-c_(2)));
-                    vgp = Vs(0)*uval + Vs(1)*vval + Vs(2)*wval;
+                    return p->geo_curv==0 ? H.value(f,G) : p->ccipol7V(f, c->WL, c->bed, mx[q], my[q], mz[q]);
+                };
+                
+                // the velocity, with the normal component of the hull
+                double uval = at(c->U,none);
+                double vval = at(c->V,none);
+                double wval = at(c->W,none);
+                
+                if(p->geo_curv==0 && H.n>0)
+                {
+                const double dn = Vh.dot(nh) - (uval*nx + vval*ny + wval*nz);
+                uval += dn*nx;
+                vval += dn*ny;
+                wval += dn*nz;
                 }
+                
+                const double ps0  = at(psi0,dV);
+                
+                // chi_on: phi_t = chi - V.grad(phi) with V the rigid-body velocity at the hull
+                const double vgp = chi_on ? Vh(0)*uval + Vh(1)*vval + Vh(2)*wval : 0.0;
                 
                 const double pres = -rho*(ps0 - vgp + 0.5*(uval*uval + vval*vval + wval*wval)) 
                                   + rho*grav*(p->wd - mz[q]);
@@ -544,7 +647,10 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                     for(int jj=0; jj<6; ++jj)
                     if(psi[jj]!=nullptr)
                     {
-                        const double pj = p->ccipol7V(psi[jj], c->WL, c->bed, xp, yp, zp);
+                        Eigen::Vector3d e = Eigen::Vector3d::Zero();
+                        e(jj%3) = 1.0;
+                        const double pj = at(psi[jj],!S.own ? none : (jj<3 ? e : Eigen::Vector3d(e.cross(rh))));
+                        pqm[jj][q] = -rho*pj;
                         
                         for(int ii=0; ii<6; ++ii)
                         Am[ii*6+jj] += -rho*pj*N[ii]*wgt;
@@ -556,6 +662,11 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             {
                 const double ta[3] = {ax,ay,az}, tb[3] = {bx,by,bz}, tc[3] = {cx,cy,cz};
                 external_strips_tri(ta,tb,tc,pq,nx,ny,nz);
+                
+                if(computeA && strip_n_>0)
+                for(int jj=0; jj<6; ++jj)
+                if(psi[jj]!=nullptr)
+                external_strips_tri(ta,tb,tc,pqm[jj],nx,ny,nz,strip_A_.data()+jj*3*strip_n_);
             }
             
             Atot += A_sub;
@@ -599,10 +710,16 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
         
         for(int ii=0; ii<6; ++ii)
         for(int jj=0; jj<6; ++jj)
+        {
         Aadd_(ii,jj) = 0.5*(Am[ii*6+jj] + Am[jj*6+ii]);
+        Araw_(ii,jj) = (p->j_dir==0 && (ii==1 || ii==3 || ii==5)) ? 0.0 : Am[ii*6+jj];
+        }
         
         am_on_ = true;
     }
+    
+    for(int ii=0; ii<6; ++ii)
+    amfree_[ii] = !p_fixed_dof(p,ii);
     
     (void)Atot;
 }
@@ -616,7 +733,9 @@ void sixdof_obj_fnpf::added_mass_block_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pg
     fnpf_force_sum S;
     forces_fnpf_zero(p,S);
 
-    forces_fnpf_sum(p,c,zero,psi,true,0.5*DSM,nullptr,S);
+    S.own = false;
+    
+    forces_fnpf_sum(p,c,zero,psi,true,nullptr,S);
 
     added_mass_from_sum(pgc,S,A);
 }

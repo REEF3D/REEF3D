@@ -1,0 +1,17 @@
+{
+ "base": "seastate_sflow_surfbeat_dune",
+ "np": 2,
+ "description": "seastate_sflow_surfbeat_dune on 2 ranks.",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "seastate",
+  "sediment",
+  "waves",
+  "suspended"
+ ],
+ "covers": [
+  "two ranks: wave cells that flood, sand slide"
+ ]
+}

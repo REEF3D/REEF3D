@@ -43,6 +43,12 @@ Architect: Hans Bihs
 // (patch 0005) and only stretching the columns where it is higher drained the zone of the wave
 // generation once the waves reflected from the beach of the spilling breaker came back into it.
 // interior: the particles in the water (F 86).
+// Only in the relaxation zones: elsewhere the density of the particles is kept at 1 by moving them
+// (pic_f::volume_correct), and a cell without particles inside the water is a gap between them;
+// new ones there would be more water (2D dam break: 15 % in 1.5 s). In a closed tank the number of
+// particles, and with it the water, does not change.
+// The reservoir of the wave generation (pic_f::reservoir): in the 3 cells next to the boundary of its
+// zone the particles are kept at the number of the seeding below the surface of the waves.
 
 // in a relaxation zone: the cell column of the position (in the subdomain)
 bool pic_f::inzone(lexer *p, double x, double y)
@@ -65,6 +71,43 @@ bool pic_f::inzone(lexer *p, double x, double y)
     return zcol[size_t(ci)*p->knoy + cj]!=0;
 }
 
+// B 98 2: per cell of the zone of the wave generation within 3 cells of its boundary the number of
+// seeding positions in the water, -1 in the others. The water moves to and fro there, and beyond
+// the boundary there is none to follow: the first column lost half of its particles in the first wave,
+// pic_f::zone_stretch pulled the rest up to the surface of the waves again and again, and they
+// went up to the lid and fell back at 3 m/s (linear waves of 5 cm height)
+void pic_f::reservoir(lexer *p, fdm *a, std::vector<int> &want)
+{
+    want.assign(size_t(p->knox)*p->knoy*p->knoz,-1);
+
+    if(!relaxzones || p->B98!=2)
+    return;
+
+    const int ny = p->j_dir==1 ? npd : 1;
+
+    for(int ci=0; ci<p->knox && ci+p->origin_i<3; ++ci)
+    for(int cj=0; cj<p->knoy; ++cj)
+    if(inzone(p,p->XP[ci+marge],p->YP[cj+marge]))
+    for(int ck=0; ck<p->knoz; ++ck)
+    {
+        int num=0;
+
+        for(int qi=0; qi<npd; ++qi)
+        for(int qj=0; qj<ny; ++qj)
+        for(int qk=0; qk<npd; ++qk)
+        {
+            const double x = p->XN[ci+marge] + (double(qi)+0.5)/double(npd)*p->DXN[ci+marge];
+            const double y = p->j_dir==1 ? p->YN[cj+marge] + (double(qj)+0.5)/double(npd)*p->DYN[cj+marge] : p->YP[cj+marge];
+            const double z = p->ZN[ck+marge] + (double(qk)+0.5)/double(npd)*p->DZN[ck+marge];
+
+            if(ipol(p,a->phi,4,x,y,z)>0.0 && !blocked(p,a,x,y,z))
+            ++num;
+        }
+
+        want[lid(p,ci,cj,ck)] = num;
+    }
+}
+
 void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 {
     const int n = p->knox*p->knoy*p->knoz;
@@ -77,6 +120,9 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 
     auto deep = [&](int ci, int cj, int ck)
     {
+        if(!inzone(p,p->XP[ci+marge],p->YP[cj+marge]))
+        return false;
+
         if(p->flag4[(ci-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]<0)
         return false;
 
@@ -111,6 +157,12 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         used[slot[l]][(std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0)] = 1;
     }
 
+    std::vector<int> want;
+    reservoir(p,a,want);
+
+    // more particles than allowed: twice those of the seeding, in the reservoir half more than wanted
+    auto crowded = [&](int l) { return want[l]>=0 ? 2*count[l]>3*want[l]+1 : count[l]>2*npc; };
+
     // crowded cells in the water: the particles with the largest ids go
     std::vector<char> drop(P.size(),0);
     long long mine_removed = 0;
@@ -120,27 +172,29 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         std::vector<std::vector<size_t> > members(n);
 
         for(size_t q=0; q<P.size(); ++q)
-        if(where[q]>=0 && count[where[q]]>2*npc)
+        if(where[q]>=0 && crowded(where[q]))
         members[where[q]].push_back(q);
 
         for(int ci=0; ci<p->knox; ++ci)
         for(int cj=0; cj<p->knoy; ++cj)
         for(int ck=0; ck<p->knoz; ++ck)
         {
-            auto &m = members[lid(p,ci,cj,ck)];
+            const int l = lid(p,ci,cj,ck);
+            auto &m = members[l];
+            const size_t keep = want[l]>=0 ? want[l] : 2*npc;
 
-            if(m.empty() || !deep(ci,cj,ck))
+            if(m.empty() || (want[l]<0 && !deep(ci,cj,ck)))
             continue;
 
             // not twice
             m.erase(std::remove_if(m.begin(),m.end(),[&](size_t s){ return drop[s]!=0; }),m.end());
 
-            if(m.size()<=size_t(2*npc))
+            if(m.size()<=keep)
             continue;
 
             std::sort(m.begin(), m.end(), [&](size_t s, size_t t){ return P[s].id > P[t].id; });
 
-            for(size_t r=0; r<m.size()-size_t(2*npc); ++r)
+            for(size_t r=0; r<m.size()-keep; ++r)
             {
             drop[m[r]] = 1;
             ++mine_removed;
@@ -158,16 +212,19 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
     for(int ck=0; ck<p->knoz; ++ck)
     {
         const int l = lid(p,ci,cj,ck);
-        if(!interior || 4*count[l]>=npc || !deep(ci,cj,ck))
+        const bool res = interior && want[l]>=0;
+        const int full = res ? want[l] : npc;
+
+        if(res ? 4*count[l]>=3*full : (!interior || 4*count[l]>=npc || !deep(ci,cj,ck)))
         continue;
 
         const long long gcell = ((long long)(ck+p->origin_k)*(long long)p->gknoy + (long long)(cj+p->origin_j))*(long long)p->gknox
                               + (long long)(ci+p->origin_i);
         int have = count[l];
 
-        for(int qi=0; qi<npd && have<npc; ++qi)
-        for(int qj=0; qj<ny && have<npc; ++qj)
-        for(int qk=0; qk<npd && have<npc; ++qk)
+        for(int qi=0; qi<npd && have<full; ++qi)
+        for(int qj=0; qj<ny && have<full; ++qj)
+        for(int qk=0; qk<npd && have<full; ++qk)
         {
             const int s = (qi*ny + qj)*npd + qk;
 
@@ -175,6 +232,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
             continue;
 
             pic_data q;
+            q.vol = cellvolume(p,ci,cj,ck)/double(npc);
             q.id = idbase + (double(p->count)*gcells + double(gcell))*double(npc) + double(s);
 
             q.x = p->XN[ci+marge] + (double(qi)+0.5)/double(npd)*p->DXN[ci+marge];
@@ -182,6 +240,9 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
             q.z = p->ZN[ck+marge] + (double(qk)+0.5)/double(npd)*p->DZN[ck+marge];
 
             if(blocked(p,a,q.x,q.y,q.z))
+            continue;
+
+            if(res && ipol(p,a->phi,4,q.x,q.y,q.z)<=0.0)
             continue;
 
             velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);

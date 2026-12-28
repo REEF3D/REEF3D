@@ -1,0 +1,22 @@
+{
+ "description": "NHFLOW semi-implicit A 510 11 with k-omega (A 560 2), hydrostatic, 5 layers: a flood runs down a rough dry slope around two houses (solids A 581), some water stands on the slope at the start. Columns fall dry and get wet again next to the houses. The eddy viscosity of dry columns was up to 1e18 m2/s and stopped the run with a NaN when such a column got wet.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 160,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "turbulence",
+  "wetdry",
+  "forcing"
+ ],
+ "covers": [
+  "nhflow_komega_func::eddyvisc (no eddy viscosity in dry columns)",
+  "nhflow_momentum_SI with wetting columns next to a solid"
+ ],
+ "architect": "Hans Bihs"
+}

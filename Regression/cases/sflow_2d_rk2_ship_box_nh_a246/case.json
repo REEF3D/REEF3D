@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_rk2_ship_box_nh",
+ "ctrl_set": {
+  "A 246": "1"
+ },
+ "description": "sflow_2d_rk2_ship_box_nh with A 246 1: the cells under the hull (its level set below X 41 dx) and those next to them are hydrostatic (sflow_eta::breaking).",
+ "tags": [
+  "2d",
+  "sflow",
+  "ship",
+  "nonhydrostatic",
+  "breaking"
+ ],
+ "covers": [
+  "sflow_eta::breaking: the cells under a ship"
+ ],
+ "architect": "Hans Bihs"
+}

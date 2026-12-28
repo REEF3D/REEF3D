@@ -48,6 +48,7 @@ public:
 	void rkinflow(lexer*,fdm*,ghostcell*,field&,field&,field&) override final;
 	void inflow_plain(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void inflow_log(lexer*,fdm*,ghostcell*,field&,field&,field&);
+    double bed_distance(lexer*,fdm*,double,int,int,int);
     void outflow_log(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void outflow_water(lexer*,fdm*,ghostcell*,field&,field&,field&);
     void outflow_corresponding(lexer*,fdm*,ghostcell*,field&,field&,field&);
@@ -149,8 +150,6 @@ private:
     double area,Ai,Ao,Hi,Ho,Ui,fac;
     double Ki,Uk;     // SFLOW inflow by conveyance (B 62 1): sum of L h^(5/3) of the wet inflow cells, Q/Ki
     double zval;
-    double *walldin, *walldout;
-	int walldin_size, walldout_size;
     double hval;
     int hcount;
 	

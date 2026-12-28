@@ -36,12 +36,19 @@ Author: Hans Bihs
 #include"matrix2D.h"
 #include"looping.h"
 #include<iostream>
+#include<memory>
+#include<vector>
 
 class lexer;
 class seastate_sflow;
 class met_forcing;
 class hydro_sflow;
 class slide2D;
+class sflow_ice;
+class sflow_subgrid;
+class sflow_structures;
+class sflow_vegetation;
+class sflow_transport;
 
 using namespace std;
 
@@ -112,7 +119,9 @@ public:
 	slice2 hy;
 	slice4 hp;
     slice4 test;
-    slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0)
+    slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0), of the ice floes (A 380)
+    std::unique_ptr<slice4> lid;    // X 402 2: the stiffness of the hull on the water, a depth [m] (sixdof_sflow::sflow_hull_rigid); empty: none
+    int pbhon = 0;  // 1: pbh in the hydrostatic flux (X 10 3 with X 402 1, A 380)
     slice4 Hs,fs;
     slice1 fx;
     slice2 fy;
@@ -125,6 +134,7 @@ public:
     sliceint4 breaking; 
     slice4 breaking_print;
     slice4 vb;          // breaking eddy viscosity (A 246 4, sflow_breaking_kb), m2/s
+    slice4 cl;          // linear drag of internal waves at a sill (HYDRO R 50 2/3, drag.asc), m/s
     
     sliceint1 wet1,deep1;
     sliceint2 wet2,deep2;
@@ -151,6 +161,21 @@ public:
 
     // two-layer landslide (W 150): the slide layer under the water, nullptr otherwise
     slide2D *slide = nullptr;
+
+    // ice floes (A 380, sflow_ice.h), nullptr otherwise
+    sflow_ice *ice = nullptr;
+
+    // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
+    sflow_subgrid *sg = nullptr;
+    sflow_structures *struc = nullptr;
+
+    // vegetation (A 239 1, sflow_vegetation.h) and the transport of substances (A 245 1, sflow_transport.h), nullptr otherwise
+    sflow_vegetation *veg = nullptr;
+    sflow_transport *trans = nullptr;
+
+    // cells along the open edges whose water level at the edge is above their bed: the water that wets them comes from outside
+    // the grid (sflow_eta::wetdry)
+    std::vector<int> edgewet;
 
 	matrix2D M;
 

@@ -1,0 +1,20 @@
+{
+ "description": "Closed basin of 24 x 12.5 x 4 m, a hump of the water level across the middle, cells of 0.54 and 1.27 m (B 102 10) symmetric about the middle of the basin: the weights of the horizontal reconstruction (A 514 4) on a stretched grid. Level and velocities stay symmetric to rounding; with the weights of the staggered velocities (before) the level differed by 1 - 6 % of its height.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "3d",
+  "nhflow",
+  "weno"
+ ],
+ "covers": [
+  "nhflow_reconstruct_weno::reconstruct_2D_y",
+  "nhflow_reconstruct_weno::reconstruct_3D_y",
+  "weno_nug_func"
+ ],
+ "files": [
+  "y-spacing.dat"
+ ],
+ "architect": "Hans Bihs"
+}

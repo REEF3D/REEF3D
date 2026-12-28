@@ -1,0 +1,21 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "vegetation.dat"
+ ],
+ "description": "NHFLOW semi-implicit, a channel 200 m with a patch of emergent plants and one of submerged ones (A 239 1, vegetation.dat), 10 sigma layers, k-epsilon. NetCDF output (P 17).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "turbulence",
+  "vegetation"
+ ],
+ "covers": [
+  "vrans_nhflow::vegetation_ini, the drag of the layers inside the plants",
+  "netcdf_output of NHFLOW"
+ ],
+ "architect": "Hans Bihs"
+}

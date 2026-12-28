@@ -36,7 +36,7 @@ Author: Hans Bihs
 #include"sediment_inflow.h"
 #include<math.h>
 
-sediment_exner::sediment_exner(lexer* p, ghostcell* pgc) : q0(p),xvec(p),rhsvec(p),M(p),qbx(p),qby(p),qbn(p),cxn(p),cyn(p),bK(p),btd(p),bu(p),bv(p),bz(p),bg(p),lagfix(p),lagval(p),Ie(p),Isp(p),qse(p),qsn(p),qbb(p),lss(p),lsa(p)
+sediment_exner::sediment_exner(lexer* p, ghostcell* pgc) : q0(p),xvec(p),rhsvec(p),M(p),qbx(p),qby(p),qbn(p),cxn(p),cyn(p),bK(p),btd(p),bu(p),bv(p),bz(p),bg(p),fr1(p),fr2(p),lagfix(p),lagval(p),Ie(p),Isp(p),qse(p),qsn(p),qbb(p),lss(p),lsa(p)
 {
     p_S95 = p->S95;
     noneq_ini=0;
@@ -138,7 +138,7 @@ void sediment_exner::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     topovel3(p,pgc,s);
     
     if(p->S100>0)
-	filter(p,pgc,s->vz,p->S100,p->S101);
+	filter(p,pgc,s,s->vz,p->S100,p->S101);
 
 	
     // Bedch
@@ -195,7 +195,7 @@ void sediment_exner::start_RK(lexer* p, ghostcell* pgc, sediment_fdm *s)
     topovel3(p,pgc,s);
     
     if(p->S100>0)
-	filter(p,pgc,s->vz,p->S100,p->S101);
+	filter(p,pgc,s,s->vz,p->S100,p->S101);
 
 	
     // Bedch
@@ -225,6 +225,9 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
     
     m->exner_begin(p,pgc,s);
     
+    // the bed diffusion of the slope terms (time step): the sum over the fractions, bend_prep sets that of one fraction
+    double rate_sum=0.0;
+
     for(int q=0;q<m->nf;++q)
     {
         // qbe, shields parameters and grain size of fraction q
@@ -284,16 +287,19 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
         topovel3(p,pgc,s);
         
         if(p->S100>0)
-        filter(p,pgc,s->vz,p->S100,p->S101);
+        filter(p,pgc,s,s->vz,p->S100,p->S101);
         
         SLICELOOP4
         {
         (*m->vz_k[q])(i,j) = s->vz(i,j);
         (*m->qb_k[q])(i,j) = s->qb(i,j);
         }
+
+        rate_sum += bend_rate;
     }
     
     frac_k = -1;
+    bend_rate = rate_sum;
     
     m->exner_end(p,pgc,s);
     
@@ -337,7 +343,7 @@ void sediment_exner::start_mixture(lexer* p, ghostcell* pgc, sediment_fdm *s)
     if(p->A10==5 && p->S12>0)
     SEDSLICELOOP
     for(int q=0;q<m->nf;++q)
-    (*m->dh_k[q])(i,j) += (*m->F[q])(i,j)*s->dryd(i,j)/(1.0-p->S24);
+    (*m->dh_k[q])(i,j) += (*m->F[q])(i,j)*morfac*s->dryd(i,j)/(1.0-p->S24);
     
     dry_deposit(p,s);
     
@@ -459,12 +465,15 @@ void sediment_exner::dry_deposit(lexer *p, sediment_fdm *s)
     // (nhflow_suspended_IM1::drysave) is deposited as bed change dh. Columns without an
     // erodible bed (DFBED<0, solids) never exchange with the bed, their dryd is discarded
     // instead of growing without limit.
+    // The deposit takes the morphological factor of this bed update (S 35, S 17, S 105; timestep()), as the pick-up
+    // and the settling of the wet columns do: without it the bed lost the share 1 - 1/factor of the sediment of
+    // every column that fell dry (swash zone).
     if(p->A10!=5 || p->S12==0)
     return;
     
     SEDSLICELOOP
     {
-    s->dh(i,j) += s->dryd(i,j)/(1.0-p->S24);
+    s->dh(i,j) += morfac*s->dryd(i,j)/(1.0-p->S24);
     s->dryd(i,j) = 0.0;
     }
     

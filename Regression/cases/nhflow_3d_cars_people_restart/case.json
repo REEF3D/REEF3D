@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_cars_people_ckpt",
+ "np": 2,
+ "steps": 900,
+ "same_as": "nhflow_3d_cars_people_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_cars_people_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Human"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "300"
+ },
+ "description": "the restart of nhflow_3d_cars_people_ckpt from its checkpoint at step 300 (I 45 300), with its logs copied in: people on the seat, at the door and on the way out, open doors and windows, the weight on the seats; regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "human",
+  "cars",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "human_exit, human_brain, car_body: pack, unpack"
+ ]
+}

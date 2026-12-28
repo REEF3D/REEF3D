@@ -124,16 +124,6 @@ void sediment_waves::derived(lexer *p, ghostcell *pgc, sediment_fdm *s)
         Dbr(i,j) = 0.25*g/Tp(i,j)*exp(-(Hb/Hrms)*(Hb/Hrms))*(Hb*Hb + Hrms*Hrms);
         }
     
-        // stirring by breaking (S 118 1): turbulence at the bed
-        if(p->S118==1 && Hrms>0.0 && Dbr(i,j)>0.0)
-        {
-        const double x = MIN(h/Hrms,50.0);
-        kb(i,j) = pow(Dbr(i,j),2.0/3.0)/MAX(exp(x) - 1.0,1.0e-10);
-        }
-    
-    Ure(i,j) = sqrt(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j));
-    Uw(i,j)  = sqrt(2.0)*Ure(i,j);
-    
         // skewness and asymmetry (Ruessink et al. 2012)
         if(p->S116==1)
         {
@@ -151,7 +141,31 @@ void sediment_waves::derived(lexer *p, ghostcell *pgc, sediment_fdm *s)
             }
         }
     
-    ua(i,j) = p->S117*(Sk(i,j) - As(i,j))*Ure(i,j);
+        // stirring by breaking (S 118 1): turbulence at the bed
+        if(p->S118==1 && Hrms>0.0 && Dbr(i,j)>0.0)
+        {
+        // mixing length: the thickness of the roller, the root of its area A = 2 R T/c with the dissipation 2 g beta R/c
+        // of the roller energy R (Van Thiel de Vries 2009); without a roller the wave height
+        double L = Hrms;
+
+            if(Dr(i,j)>=0.0 && p->A749>0.0)
+            L = sqrt(Dbr(i,j)*((Tm10(i,j)>0.0) ? Tm10(i,j) : Tp(i,j))/(g*p->A749));
+
+        const double x = MIN(h/MAX(MIN(L,h),1.0e-6),50.0);
+        kb(i,j) = pow(Dbr(i,j),2.0/3.0)/(exp(x) - 1.0);
+        }
+
+    // the formulas over the wave cycle and the bed shear stress take the turbulence as its mean over the wave;
+    // the stirring of Soulsby-van Rijn (S 11 6) the turbulence under the front of the bore, where it reaches the
+    // bed: k_b T/T_bore, T_bore the time in which the front passes (Roelvink et al. 2009, Van Thiel de Vries 2009)
+    Uw(i,j)  = sqrt(2.0*(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j)));
+
+        if(kb(i,j)>0.0)
+        kb(i,j) /= bore_duration(sqrt(Sk(i,j)*Sk(i,j) + As(i,j)*As(i,j)));
+
+    Ure(i,j) = sqrt(Urms(i,j)*Urms(i,j) + 1.45*kb(i,j));
+
+    ua(i,j) = p->S117*(Sk(i,j) - As(i,j))*Urms(i,j);
     }
     
     // 1D (one cell in y): the component of the wave direction along x
@@ -174,6 +188,19 @@ void sediment_waves::ruessink(double Ur, double &B, double &psi)
     
     B   = 0.857/(1.0 + exp((-0.471 - log10(Ur))/0.297));
     psi = (-90.0 + 90.0*tanh(0.815/pow(Ur,0.672)))*pi/180.0;
+}
+
+// Duration of the bore front as a share of the wave period: height of the wave over its steepest rise,
+// T_bore/T = (u_max - u_min)/(T max(du/dt)), for the wave shape of Abreu et al. (2010) with the nonlinearity r of
+// Ruessink et al. (2012): 1/pi for a sine, down to 0.14 in the inner surf zone. Not longer than a quarter of the period
+double sediment_waves::bore_duration(double B)
+{
+    const double pi = 3.14159265358979323846;
+    const double b = sqrt(2.0)*B/sqrt(9.0 + 2.0*B*B);
+    const double r = 2.0*b/(1.0 + b*b);
+
+    // u = f sin(wt)/(1 - r cos(wt)) for the sawtooth: range 2, steepest rise f/(1 - r) at wt = 0
+    return MIN(sqrt((1.0 - r)/(1.0 + r))/pi,0.25);
 }
 
 void sediment_waves::abreu(double B, double psi, int nph, double *u)
@@ -211,7 +238,7 @@ void sediment_waves::abreu(double B, double psi, int nph, double *u)
 void sediment_waves::cycle(lexer *p, int ii, int jj, int nph, double *uw)
 {
     const double pi = 3.14159265358979323846;
-    const double U = Ure(ii,jj);
+    const double U = Uw(ii,jj)/sqrt(2.0);
     const double B = sqrt(Sk(ii,jj)*Sk(ii,jj) + As(ii,jj)*As(ii,jj));
     
     if(p->S116==1 && B>1.0e-6)
@@ -261,7 +288,7 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
         taumax(i,j) = sqrt(pow(taum(i,j) + tauw(i,j)*fabs(cphi),2.0) + pow(tauw(i,j)*sphi,2.0));
         }
     
-    const double tau = (p->S115==2 || p->S11>=6) ? taumax(i,j) : taum(i,j);
+    const double tau = bedstress(p,i,j);
     
     s->tau_eff(i,j) = tau;
     s->tau_i(i,j) = tau;
@@ -272,21 +299,64 @@ void sediment_waves::bedshear(lexer *p, ghostcell *pgc, sediment_fdm *s)
     pgc->gcsl_start4(p,s->tau_eff,1);
 }
 
+double sediment_waves::bedstress(lexer *p, int ii, int jj)
+{
+    return (p->S115==2 || p->S11>=6) ? taumax(ii,jj) : taum(ii,jj);
+}
+
+double sediment_waves::stirring(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    const double tau = bedstress(p,ii,jj);
+    const double f = tau>1.0e-12 ? s->tau_i(ii,jj)/tau : 1.0;
+
+    // bedforms (S 28 2): the efficient wave stress as in Delft3D (van Rijn 1993; Lesser et al. 2004),
+    //     mu_w tau_w,  tau_w = 1/4 rho fw Uw^2,  mu_w = max(0.063, (1.5 - Hs/h)^2/8),
+    // fw with the total roughness ks_bed. Over ripples it is close to the maximum skin friction tau_max (22 flume tests of
+    // van Rijn et al. 1993), in the surf zone a fraction of it: tau_max put several times the sand into the water
+    if(s->skin(ii,jj)<1.0 && Uw(ii,jj)>0.0 && Tw(ii,jj)>0.0)
+    {
+    const double h  = MAX(s->waterlevel(ii,jj),1.0e-6);
+    const double A  = Uw(ii,jj)*Tw(ii,jj)/(2.0*3.14159265358979323846);
+    const double z0 = MAX(s->ks_bed(ii,jj),1.0e-6)/30.0;
+    const double fb = MIN(1.39*pow(MAX(A/z0,1.0e-6),-0.52),0.3);
+    const double hr = MAX(1.5 - Hs(ii,jj)/h,0.0);
+    const double mu = MAX(0.125*hr*hr,0.063);
+
+    return f*(taum(ii,jj) + 0.25*p->W1*mu*fb*Uw(ii,jj)*Uw(ii,jj));
+    }
+
+    return f*taumax(ii,jj);
+}
+
 void sediment_waves::eulerian(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
 {
     if(p->S110!=1 || p->A751!=1 || p->S119!=0 || b->wave==nullptr)
     return;
     
     const double r = b->wave->stokes_ramp(p);
+
+    // The return flow carries the Stokes transport of the waves back: transport/depth. In the last centimetres of water
+    // at the shoreline, where the waves are higher than the water is deep, this velocity had no bound and stirred up
+    // more sand the finer the grid was (dune erosion Delta Flume T01: 7.3, 9.6, 10.5 m3/m with 1, 0.5, 0.25 m cells).
+    // The waves and the return flow take at least the wave height H_rms as depth, hm: the transport goes with 1/c, c the
+    // wave speed sqrt(g h), so it is less by sqrt(h/hm), and it spreads over hm (XBeach: a fixed 0.2 m in both)
+    seastate(p,b->wave);
+    pgc->gcsl_start4(p,Hs,1);
+
+    auto depth = [](double h, double H1, double H2)
+    {
+    const double hm = MAX(h,MAX(H1,H2)/sqrt(2.0));
+    return hm*sqrt(hm/h);
+    };
     
     SLICELOOP1
     if(b->wave->wave_active(i,j)==1 && b->wave->wave_active(i+1,j)==1 && b->hx(i,j)>=p->S128)
-    s->P(i,j) -= r*0.5*(b->wave->stokes_x()(i,j) + b->wave->stokes_x()(i+1,j))/b->hx(i,j);
+    s->P(i,j) -= r*0.5*(b->wave->stokes_x()(i,j) + b->wave->stokes_x()(i+1,j))/depth(b->hx(i,j),Hs(i,j),Hs(i+1,j));
     
     if(p->j_dir==1)
     SLICELOOP2
     if(b->wave->wave_active(i,j)==1 && b->wave->wave_active(i,j+1)==1 && b->hy(i,j)>=p->S128)
-    s->Q(i,j) -= r*0.5*(b->wave->stokes_y()(i,j) + b->wave->stokes_y()(i,j+1))/b->hy(i,j);
+    s->Q(i,j) -= r*0.5*(b->wave->stokes_y()(i,j) + b->wave->stokes_y()(i,j+1))/depth(b->hy(i,j),Hs(i,j),Hs(i,j+1));
     
     pgc->gcsl_start1(p,s->P,10);
 	pgc->gcsl_start2(p,s->Q,11);
@@ -338,8 +408,9 @@ void sediment_waves::eulerian_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
         const double uE = uL - r*w->stokes_x()(i,j)/h;
         const double vE = vL - r*w->stokes_y()(i,j)/h*p->y_dir;
         const double zb = 0.5*p->DZN[KP]*h;
-        const double ks = MAX(s->ks_eff(i,j),1.0e-6);
-        const double cf = pow(kappa/MAX(log(30.0*zb/ks),1.0),2.0);
+        // (S 28 2: the total roughness and the skin friction share, as tau_eff)
+        const double ks = MAX(s->skin(i,j)<1.0 ? s->ks_bed(i,j) : s->ks_eff(i,j),1.0e-6);
+        const double cf = s->skin(i,j)*pow(kappa/MAX(log(30.0*zb/ks),1.0),2.0);
         
         dtc(i,j) = p->W1*cf*((uE*uE + vE*vE) - (uL*uL + vL*vL));
         }
@@ -348,7 +419,13 @@ void sediment_waves::eulerian_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
 
 void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
-    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b
+    // u(z) = u*/kappa ln(z/z0): mean over z0..h divided by the value at z_b. The profile of the flow has the total
+    // roughness of the bed: ks_bed with the skin friction partition (S 28 2), else ks_eff. With the grain roughness
+    // of S 28 2 the current was too small (flume of van Rijn et al. 1993: 0.28 instead of 0.45 m/s)
+    pgc->gcsl_start4(p,s->ks_bed,1);
+    pgc->gcsl_start4(p,s->skin,1);
+
+    auto kst = [&](int a, int b) { return s->skin(a,b)<1.0 ? s->ks_bed(a,b) : s->ks_eff(a,b); };
     int i,j,k=0;
     
     auto fac = [&](double h, double ks)
@@ -365,7 +442,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hx = 0.5*(s->waterlevel(i,j) + s->waterlevel(i+1,j));
     
     if(hx>=p->S128)
-    s->P(i,j) *= fac(hx,0.5*(s->ks_eff(i,j) + s->ks_eff(i+1,j)));
+    s->P(i,j) *= fac(hx,0.5*(kst(i,j) + kst(i+1,j)));
     }
     
     SLICELOOP2
@@ -373,7 +450,7 @@ void sediment_waves::depth_mean_nhflow(lexer *p, ghostcell *pgc, sediment_fdm *s
     const double hy = 0.5*(s->waterlevel(i,j) + s->waterlevel(i,j+1));
     
     if(hy>=p->S128)
-    s->Q(i,j) *= fac(hy,0.5*(s->ks_eff(i,j) + s->ks_eff(i,j+1)));
+    s->Q(i,j) *= fac(hy,0.5*(kst(i,j) + kst(i,j+1)));
     }
     
     pgc->gcsl_start1(p,s->P,10);

@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_add": [
+  "A 358 1"
+ ],
+ "description": "fnpf_3d_runup_dyn_break with the coastline viscosity A 358 1: A 346 within A 332 cells of the moving wet-dry front (A 343 2). The CPU run of its device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "coast",
+  "wetdry",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF coastline viscosity A 358 1 with A 350 1: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,59 @@
+# the substances of sflow_2d_si_transport
+diffusion 0.1 0.2
+water_temperature 12
+salinity 5
+substance dye
+  initial 1 in 0 60 -10 50
+  inflow 2 in -10 10 0 20
+  load 250 20 5
+end
+substance one
+  initial 1
+  inflow 1
+end
+substance BOD
+  initial 10
+  inflow 20
+  settling 0.5
+end
+temperature
+  initial 12
+  inflow 18
+  excess 5000 10
+end
+substance NH4
+  unit gN/m3
+  inflow 2
+  product NO3 1
+end
+substance NO3
+  unit gN/m3
+end
+oxygen
+  initial 9
+  inflow 6
+  oxidation BOD 30
+  oxidation NH4 10 4.57
+  saturation_half 0.5
+  sediment 200
+  reaeration covar
+end
+bacteria coli
+  initial 0
+  inflow 1e6
+end
+mud silt
+  inflow 0.1
+  settling 2e-4
+end
+mud clay
+  inflow 0.3
+  floc 1e-3 1.2
+  turbulence 0.3 0.09
+end
+bed
+  waves 0.1 2
+  area 0 180 -10 50
+  layer 0.05 0.3 1e-4 200 10
+  layer 20 1.0 5e-5 500
+end

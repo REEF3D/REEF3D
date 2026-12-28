@@ -36,11 +36,14 @@ Author: Hans Bihs
 
 class lexer;
 class nhflow_thinbody;
+class nhflow_moving_wall;
 class nhflow_fsf_hull;
+class nhflow_ice;
 class nhflow_hullbody;
 class seastate_nhflow;
 class met_forcing;
 class slide2D;
+class nhflow_lock;
 
 using namespace std;
 
@@ -94,6 +97,9 @@ public:
     double *MCHI = nullptr;     // fraction of the prescribed static pressure below membrane floors (X 330)
     double *MRCX = nullptr;     // membrane (X 330): face correction velocities of the last projection,
     double *MRCY = nullptr;     //                   Rhie-Chow continuity flux next to the membrane
+    double *ETAH = nullptr;     // 6DOF X 15 11 (nhflow_bodyflux.h): water level of the hydrostatic terms of the stage,
+    double *MRGX = nullptr;     //   its part of the face correction velocities (MRCX, MRCY hold that of d->P)
+    double *MRGY = nullptr;
     int MPROJ = 1;              // membrane (X 330): projections per stage (membrane.dat: projections)
     double *MBX = nullptr;      // membrane (X 330), 'mobility link': mobility of the link cell (i,j,k) -> (i+1,j,k),
     double *MBY = nullptr;      //   (i,j,k) -> (i,j+1,k) and of the vertical link node k -> k+1 through cell k;
@@ -102,11 +108,13 @@ public:
     double *FBUY = nullptr;     //   velocity of the body at the x and y faces (i+1/2,j,k), (i,j+1/2,k),
     double *FBWZ = nullptr;     //   its vertical velocity at the cell centres,
     int *FBNEAR = nullptr;      //   columns near the body; else unallocated
+    nhflow_moving_wall *wall = nullptr;    // thin walls coupled with the projection (cages and skirts of coral.txt)
     nhflow_thinbody *thinbody = nullptr;   // sharp thin bodies (membrane.dat 'mobility sharp'): wall fluxes, projection
                                            // right-hand side and hydrostatic head below closed floors, nhflow_thinbody.h
     slice4 *zeta = nullptr;     // X 13 2: level of the hydrostatic pressure terms (the piezometric head under a floating
-                                //         body, nhflow_fsf_hull), eta where nullptr
+                                //         body, nhflow_fsf_hull; ice floes A 380, nhflow_ice), eta where nullptr
     nhflow_fsf_hull *hull = nullptr;   // X 13 2: the hull as the top of the water columns (nhflow_fsf_hull.h)
+    nhflow_ice *ice = nullptr;          // ice floes (A 380, nhflow_ice.h)
     nhflow_hullbody *hullbody = nullptr;   // X 15 8: the hull as a sharp thin body (nhflow_hullbody.h)
     int solid_flux = 0;         // 1: no continuity flux through the faces of cells with p->DF < 0 (FEM structures, Z 30); 2: only p->DF == -1 (direct forcing solids, A 521 0)
     // the fields with nullptr below are allocated only for the options that read them (nhflow_memory.h)
@@ -157,6 +165,7 @@ public:
     // REEF3D atmospheric forcing (W 200) of this grid, owned by the momentum class (output)
     met_forcing *met = nullptr;
     slide2D *slide = nullptr;   // two-layer landslide: the slide layer under the water (W 150)
+    nhflow_lock *lock = nullptr;    // ship lock: filling system and gates (lock.txt, nhflow_lock.h)
 };
 
 #endif

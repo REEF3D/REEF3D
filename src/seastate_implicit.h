@@ -80,6 +80,34 @@ class seastate_grid;
 class seastate_obstacle;
 
 /*--------------------------------------------------------------------
+The cells of a refined grid as one list (0127, seastate_amr_device.cpp):
+the solver then works on a grid of its own, whose cell s at (s/W, s%W)
+is leaf cell s of the hierarchy, and takes from here what the place of a
+cell in its grid says on a uniform grid. Device sweeps only (N 60).
+  nb    12 per cell (faces W, E, S, N): 0..3 the cell the inflow comes
+        from: >= 0 a cell, -1 none, <= -10 entry -10-code of side (the
+        edge of the domain); 4..7 the second cell of the face (>= 0: the
+        mean of both, -2: half of the first, -1: the first alone); 8..11
+        the row of c_g, U, V of the neighbour (>= n: xcg, xuv), -1 none
+  side  (side of the domain, cell along it)
+  xcg, xuv  c_g (nsig) and U, V of the rows n, n+1, ...
+  diag, start  per quadrant the cells in the order of the sweep and the
+        starts of its steps: a cell comes after the cells its inflow
+        comes from, the cells of a step do not depend on each other
+  adj   (from adj0[s] to adj0[s+1]) the cells next to a cell (A 782)
+--------------------------------------------------------------------*/
+struct seastate_topology
+{
+    int n = 0, nx = 0;                  // cells, rows after them
+    std::vector<int> nb;
+    std::vector<std::pair<int,int>> side;
+    std::vector<float> xcg, xuv;
+    std::vector<float> rdx, rdy;        // 1/dx, 1/dy of a cell
+    std::vector<int> diag[4], start[4];
+    std::vector<int> adj0, adj;
+};
+
+/*--------------------------------------------------------------------
 REEF3D::SEASTATE - implicit transport of the wave action density
 
   (N - N0)/dt + d(cx N)/dx + d(cy N)/dy + d(c_sig N)/dsig + d(c_theta N)/dtheta = 0
@@ -282,6 +310,15 @@ public:
 
     // surfbeat: spectra of the x- boundary per row j (local, 0..knoy-1), nbin each, at the new
     // and the previous time level; nullptr: Nb
+    // 0127: the cells of a refined grid (see seastate_topology); the boundary spectra and the wind of another solver.
+    // topology_ready: at the start of a time step: the device takes the sweeps (else why)
+    void topology(const seastate_topology *t) {top = t;}
+    bool topology_ready(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4], bool fshift,
+                        std::string &why);
+    void boundary_from(const seastate_implicit &o) {for(int k=0; k<4; ++k) {Nbs[k] = o.Nbs[k]; Nbs0[k] = o.Nbs0[k];}}
+    slice *wind_speed() const {return wU;}
+    slice *wind_direction() const {return wD;}
+
     void boundary_rows(const vector<float> *rows, const vector<float> *rows_old) {Nbs[0] = rows; Nbs0[0] = rows_old;}
 
     // boundary spectra per side and boundary cell (A 711 3): x-, x+ per local row j, y-, y+ per
@@ -293,6 +330,9 @@ public:
 
     // vegetation field (A 756 1): stems per m^2 per cell for the source terms
     void vegetation_field(slice *nv) {vN = nv;}
+
+    // ice floes (A 380): concentration, thickness and floe diameter of the ice of every cell
+    void ice_field(slice *c, slice *h, slice *D) {icC = c; icH = h; icD = D;}
 
     // surfbeat (A 775 2): Crank-Nicolson, second-order geographic fluxes (cell_surfbeat);
     // needs N0 (2 iterations) and 2 halo layers
@@ -314,6 +354,9 @@ public:
     void ring_width(int w) {rwid = std::max(w,1);}
     void skip(sliceint *s) {skp = s;}
     void faces(const seastate_faces *f) {fcs = f;}
+    // Phase 48: cells with hold(i,j) == 1 are not solved and keep their spectrum; for their neighbours they are cells as
+    // the others (no covered cells of a finer grid, as skip)
+    void hold(sliceint *s) {hld = s;}
 
     // Phase 7: spectral sparsity (A 795, threshold relative to the energy of the cell, 0 off; stationary)
     // and second-order geographic fluxes (A 796 2)
@@ -346,7 +389,6 @@ public:
     // scales (A 737 1) is solved by the CPU in its place in the sweep. The time of the sweeps on the device [s], their number, why the CPU sweeps (empty: it
     // does not, or it was not asked)
     void device_sweep_from(int n) {dsw.from = n;}
-    void device_sweep_qc(bool on) {dsw.qc = on;}
     double device_sweep_seconds() const {return dsw.wall;}
     long device_sweeps() const {return dsw.sweeps;}
     long device_sweeps_cpu() const {return dsw.cpu;}
@@ -387,6 +429,9 @@ public:
     // Phase 12: the settings of another solver of the same grid (a copy that works a thread: everything the cell
     // kernel reads besides its own work arrays)
     void copy_config(const seastate_implicit &o);
+    // Phase 48: the settings of the solver o for a second solution on the same grid with its own source terms s: its own
+    // state of the settled cells, the ranges of the sparsity, the kept source terms and the wind input; no device
+    void second_config(const seastate_implicit &o, seastate_source *s);
     int thread_minimum() const {return thread_min;}
 
     // Phase 12: f(t), t = 0 .. nt-1, t = 0 on the calling thread, the others on the persistent worker threads of the
@@ -529,16 +574,20 @@ private:
     void cell_surfbeat(lexer*, fdm_seastate*, int q, const seastate_store *N0, double rdt,
                        const vector<float> &Nb, const int side[4], bool refraction);
 
+    const seastate_topology *top = nullptr;     // 0127
+    bool source_kept() const;                   // the source terms of the sweeps once per iteration (A 767 1)
     int nsig, ndir;
     seastate_source *src;
     const vector<float> *Nbs[4], *Nbs0[4];
     slice *wU, *wD;
     slice *vN = nullptr;
+    slice *icC = nullptr, *icH = nullptr, *icD = nullptr;
     bool second;
     bool ranged = false;
     int ri0 = 0, ri1 = -1, rj0 = 0, rj1 = -1;
     int rwid = 1;
     sliceint *skp = nullptr;
+    sliceint *hld = nullptr;
     const seastate_faces *fcs = nullptr;
     vector<double> P, D;                // source terms of the cell (src != nullptr)
     vector<double> Ar;                  // sig/sinh(2kd) of the cell per frequency
@@ -641,7 +690,7 @@ private:
     double wall = 0.0;
     long sweeps = 0, cpu = 0;
     bool cap = false;                           // A 737 1: the cells to scale are found before every sweep
-    bool qc = false;                            // N 69 1: all quadrants at the same time
+    bool qc = true;                             // all quadrants at the same time (device_sweep_prepare)
     bool rest = false;                          // the CPU sweeps the rest of this iteration (too many cells for it)
     long cpucells = 0;                          // the cells the CPU solved within the sweeps on the device
     long breaks = 0;                            // ... the waits of the device for them (the diagonals or steps with them)
@@ -652,7 +701,7 @@ private:
     std::vector<int> kq;                        // the cells the CPU solves in this sweep
     std::vector<int> dpos[4];                   // per quadrant and slot: its diagonal
     int ndiag[4] = {0,0,0,0};
-    long qgen = -1;                             // N 69 1: the iteration whose quadrants are all swept
+    long qgen = -1;                             // the iteration whose quadrants are all swept
     std::vector<int> aidx;                      // per slot: its cell in the settled-cell arrays (A 782)
     std::vector<std::pair<int,int>> bsrc;       // the boundary spectra: (side or -1 for the single spectrum, row)
     std::vector<int> qm, qw;                    // 0093: per direction its offset and the directions of its block in the
@@ -662,6 +711,7 @@ private:
     std::vector<int> syn;                       // ... the slots to bring into the pool for the cells of the CPU
     std::vector<int> fidx;                      // 0094: per slot its cell of the fill of the iteration (-1: none)
     long gcells = 0;                            // ... the cells the maximum energy scaled on the device in the sweeps
+    bool jit = false;                           // 0107: no kept terms, the sweeps of the device evaluate P and D
     bool keep = false;                          // 0096: the quadrant blocks kept from iteration to iteration (the fill
                                                 // reads them, the pool only at the end of the iterations of a step)
     long loads = 0, stores = 0;                 // ... the copies into the quadrant blocks and back into the pool
@@ -676,7 +726,7 @@ private:
                       const int side[4], bool refraction, bool fshift);
     bool device_sweep_step(lexer*, fdm_seastate*, const seastate_store *N0, const vector<float> &Nb, const int side[4],
                            bool fshift, std::string &why);
-    // the cells the CPU solves within a sweep of the device at one diagonal (or step, N 69 1): (quadrant, slot), the
+    // the cells the CPU solves within a sweep of the device at one diagonal (or step, the quadrants at the same time): (quadrant, slot), the
     // cells of a quadrant by threads (independent: no cell is a neighbour of another on its diagonal)
     void device_sweep_cpu(lexer*, fdm_seastate*, const std::vector<std::pair<int,int>> &L, const seastate_store *N0,
                           double rdt, const vector<float> &Nb, const int side[4], bool refraction, bool fshift);
@@ -700,6 +750,23 @@ private:
     int ni = 0, nj = 0, imin = 0, jmin = 0;
     };
     std::shared_ptr<shared_lag> slag = std::make_shared<shared_lag>();
+    // 0109: ST4 (A 732 3, 4), per cell tau_w and its direction of the last evaluation of the cell in the time step key:
+    // the start of the fixed point of the next one in the same step (seastate_st4::warm, q[3], q[4] of the device). Not
+    // carried over a time step, so that a run from a checkpoint is the run without it
+    struct shared_warm
+    {
+    vector<float> tw, twd;
+    vector<double> key;
+    int ni = 0, nj = 0, imin = 0, jmin = 0;
+    };
+    std::shared_ptr<shared_warm> swarm = std::make_shared<shared_warm>();
+    long warm_cell(int ci, int cj) const
+    {
+    const shared_warm &W = *swarm;
+    if(W.tw.empty() || ci<W.imin || ci>=W.imin+W.ni || cj<W.jmin || cj>=W.jmin+W.nj)
+    return -1;
+    return long(ci-W.imin)*W.nj + (cj-W.jmin);
+    }
     bool lagon = false;
     long lag_cell(lexer*, int ci, int cj);      // the index of the cell in slag, -1: outside; the step turned over
     void lag_start(lexer*, int ci, int cj);     // before a compute() of the source terms of the cell

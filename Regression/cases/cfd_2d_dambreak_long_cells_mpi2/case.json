@@ -1,0 +1,16 @@
+{
+ "base": "cfd_2d_dambreak_long_cells",
+ "np": 2,
+ "steps": 1500,
+ "description": "cfd_2d_dambreak_long_cells on two ranks (the front crosses their boundary).",
+ "tags": [
+  "2d",
+  "levelset",
+  "dambreak",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "reini_RK3::front_mask across ranks"
+ ]
+}

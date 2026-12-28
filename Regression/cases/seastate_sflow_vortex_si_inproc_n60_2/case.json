@@ -1,0 +1,23 @@
+{
+ "base": "seastate_sflow_vortex_si_inproc",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "seastate_sflow_vortex_si_inproc",
+ "same_as_rtol": 0.001,
+ "np": 1,
+ "description": "seastate_sflow_vortex_si_inproc with SFLOW on the reference device in single precision (N 60 2): SEASTATE in the same process (A 750 1) on its own device; within 0.001 of the CPU run (needs the patch Metal GPU/SFLOW/0079).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "met",
+  "vortex",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): REEF3D::SEASTATE (A 750), SEASTATE in the same process (A 750 1) on its own device"
+ ],
+ "architect": "Hans Bihs"
+}

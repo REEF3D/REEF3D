@@ -1,0 +1,19 @@
+{
+ "description": "A channel of 200 m filled 10 m deep drains over the free outfall, explicit step, no HYDRO keys: 28.3 m2/s in the first 20 s against 29.3 m2/s of the dam break at the brink (12.8 m2/s before 0030). 800 steps (about 300 s).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 800,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "boundary"
+ ],
+ "covers": [
+  "sflow_HLL::boundary brink_flux, subcritical branch from rest"
+ ],
+ "architect": "Hans Bihs"
+}

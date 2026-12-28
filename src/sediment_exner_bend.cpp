@@ -47,24 +47,38 @@ Author: Hans Bihs
 // the two grids of a face compute the same flux
 void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
+    // the cells whose bed is held and the Froude number of the flow (fast_flux)
+    if(p->S86>0 || p->S32==1)
+    {
+        SLICEBASELOOP
+        bg(i,j) = fr1(i,j) = fr2(i,j) = 0.0;
+
+        SLICELOOP4
+        {
+        bg(i,j) = (s->guard(i,j)>0.0) ? 1.0 : 0.0;
+        fr1(i,j) = s->frx(i,j);
+        fr2(i,j) = s->fry(i,j);
+        }
+
+        pgc->gcsl_start4(p,bg,1);
+        pgc->gcsl_start4(p,fr1,1);
+        pgc->gcsl_start4(p,fr2,1);
+    }
+
     if(p->S86>0)
     {
         // the bed of the slope flux and the cells whose bed is held (the inflow guard S 78): the cells around
         // a grid of the mesh refinement take them from their source (their flow bed can lag behind after a
         // regrid, their own guard does not apply)
         SLICEBASELOOP
-        bK(i,j) = bz(i,j) = bg(i,j) = 0.0;
+        bK(i,j) = bz(i,j) = 0.0;
 
         SLICELOOP4
-        {
         bz(i,j) = s->bedzh(i,j);
-        bg(i,j) = (s->guard(i,j)>0.0) ? 1.0 : 0.0;
-        }
 
         bend_K(p,pgc,s);
 
         pgc->gcsl_start4(p,bz,1);
-        pgc->gcsl_start4(p,bg,1);
     }
 
     if(p->S95>0)
@@ -169,41 +183,78 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
         pgc->gcsl_start4(p,btd,1);
 
     }
+
+    slope_rate(p,s);
 }
 
-// S 86: qb/f(theta) of the slope flux and the largest rate of its explicit diffusion (the time step); again after
-// the lags of the suspended load moved qb (lag_refresh)
+// S 86: qb/f(theta) of the slope flux; again after the lags of the suspended load moved qb (lag_refresh)
 void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
     const double d = (s->pmix!=nullptr) ? s->dk : p->S20;
 
     SEDSLICELOOP
     {
-        const double theta = MAX(s->shields_eff(i,j),1.0e-6);
+        // theta of the total bed shear stress (Talmon et al.; S 28 2 NHFLOW: shields_eff is its skin friction share)
+        const double theta = MAX(s->shields_eff(i,j)/s->skin(i,j),1.0e-6);
         const double h = MAX(s->waterlevel(i,j),1.0e-4);
         const double f = p->S87*pow(theta,p->S88)*pow(d/h,p->S89);
         bK(i,j) = (f>1.0e-10) ? s->qb(i,j)/f : 0.0;
     }
 
-    bend_rate = 0.0;
-    SEDSLICELOOP
-    {
-        double w1, w2;
-        if(p->geo_curv==1)
-        {
-        w1 = sediment_curv::width(p,1,i,j);
-        w2 = sediment_curv::width(p,2,i,j);
-        }
-        else
-        {
-        w1 = p->DXN[IP];
-        w2 = p->DYN[JP];
-        }
-        const double r = 1.0/(w1*w1) + ((p->j_dir==1 && p->gknoy>1) ? 1.0/(w2*w2) : 0.0);
-        bend_rate = MAX(bend_rate, bK(i,j)*r);
-    }
-
     pgc->gcsl_start4(p,bK,1);
+}
+
+// the largest rate of the explicit bed diffusion of the slope terms, sum of K/dx^2 (times S35/(1-n) in timestep()):
+// S 86 with K = qb/f(theta), and the slope factor of the bed load S 85 1, qb (1 - 1.3 dz/ds) (bedload_direction_f), with
+// K = 1.3 qb along the flow. Explicit diffusion is stable for dtsed S35/(1-n) K/dx^2 < 0.5 only, less with the upwind
+// bed load on top of it; the default time step (S 15 0, S 13 10 s) is beyond that on grids of centimetres (flume, 1 m/s,
+// 0.3 mm sand, qb 4e-5 m^2/s, cells of 2.5 cm: 1.3) and the bed turned into waves of two to three cells. timestep()
+// takes 0.4 for S 86 and 0.25 for S 85 1 (hence the factor 1.6 = 0.4/0.25 below); the flume case is smooth at 0.27 and
+// has waves again at 0.4.
+void sediment_exner::slope_rate(lexer *p, sediment_fdm *s)
+{
+    bend_rate = 0.0;
+
+    if(p->S86==0 && p->S85!=1)
+    return;
+
+    SEDSLICELOOP
+    if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72 && s->guard(i,j)>0.0)
+    {
+        const bool ydir = (p->j_dir==1 && p->gknoy>1);
+        const double w1 = (p->geo_curv==1) ? sediment_curv::width(p,1,i,j) : p->DXN[IP];
+        const double w2 = (p->geo_curv==1) ? sediment_curv::width(p,2,i,j) : p->DYN[JP];
+        double r = 0.0;
+
+        if(p->S86>0)
+        r += bK(i,j)*(1.0/(w1*w1) + (ydir ? 1.0/(w2*w2) : 0.0));
+
+        if(p->S85==1)
+        {
+            double u,v;
+            if(p->geo_curv==1)
+            {
+            // the direction in the frame of the i-faces
+            double nx,ny,len;
+            sediment_curv::cellvel(p,s,i,j,u,v);
+            sediment_curv::normal(p,1,i,j,nx,ny,len);
+            const double un = u*nx + v*ny;
+            v = v*nx - u*ny;
+            u = un;
+            }
+            else
+            {
+            u = 0.5*(s->P(i,j)+s->P(i-1,j));
+            v = 0.5*(s->Q(i,j)+s->Q(i,j-1));
+            }
+            const double uu = u*u + v*v;
+
+            if(uu>1.0e-20)
+            r += 1.6*1.3*fabs(s->qb(i,j))*(u*u/(w1*w1) + (ydir ? v*v/(w2*w2) : 0.0))/uu;
+        }
+
+        bend_rate = MAX(bend_rate,r);
+    }
 }
 
 // the transport direction un/|u| of a face turned to the left by delta (tan(delta) = td), ut the component
@@ -283,14 +334,61 @@ double sediment_exner::bend_flux(lexer *p, sediment_fdm *s, int dir, int ii, int
     return -0.5*(bK(ii,jj) + bK(ia,ja))*(bz(ia,ja) - bz(ii,jj))/dn;
 }
 
-// the divergence of the slope fluxes of cell (ii,jj)
-double sediment_exner::bend_div(lexer *p, sediment_fdm *s, int ii, int jj)
+// Supercritical flow and the upwind fluxes (S 32 1). A bed wave runs with c = S35/(1-n) dqb/dz: over a hump
+// subcritical flow accelerates and the bed runs downstream, supercritical flow decelerates and the bed runs
+// upstream (antidunes). S 32 1 takes the bed load of a face from the cell the flow comes from, which is the
+// downwind side of the bed where the flow is supercritical: the scheme amplifies there, a hump of 4 mm on a bed
+// slope of 3 % (Froude number 1.5, S 85 0) became waves of +-40 mm with the length of a few cells. Where the
+// Froude number of the flow normal to the face is above 1 in both cells, the face takes the bed load of the
+// downstream cell:
+//     F = F_upwind + w (|q_R| - |q_L|),  q the bed load of a cell normal to the face, w = 0 at Fr <= 1, 1 at 1.1
+// The flux of a face is one value for its two cells: conservative. Not where one of the cells has no bed load (dry,
+// at rest, on the rigid bed: a cell gives only what its own bed load carries), not at a held bed (S 78) and not at
+// the edges of the domain. The central and WENO fluxes (S 32 2, 4) need no change.
+double sediment_exner::fast_flux(lexer *p, sediment_fdm *s, int dir, int ii, int jj)
 {
-    if(p->S86==0)
+    if(p->S32!=1)
     return 0.0;
 
-    const double fx2 = bend_flux(p,s,1,ii,jj), fx1 = bend_flux(p,s,1,ii-1,jj);
-    const double fy2 = bend_flux(p,s,2,ii,jj), fy1 = bend_flux(p,s,2,ii,jj-1);
+    const int ia = ii + (dir==1?1:0);
+    const int ja = jj + (dir==2?1:0);
+
+    if(dir==2 && !(p->j_dir==1 && p->gknoy>1))
+    return 0.0;
+
+    const double qL = s->qb(ii,jj), qR = s->qb(ia,ja);
+
+    if(qL<=0.0 || qR<=0.0)
+    return 0.0;
+
+    double nx = (dir==1) ? 1.0 : 0.0, ny = (dir==2) ? 1.0 : 0.0, len;
+
+    if(p->geo_curv==1)
+    sediment_curv::normal(p,dir,ii,jj,nx,ny,len);
+
+    const double fL = fr1(ii,jj)*nx + fr2(ii,jj)*ny;
+    const double fR = fr1(ia,ja)*nx + fr2(ia,ja)*ny;
+
+    if(fL*fR<=0.0 || MIN(fabs(fL),fabs(fR))<=1.0)
+    return 0.0;
+
+    if(!bend_open(p,ii,jj) || !bend_open(p,ia,ja) || bg(ii,jj)<0.5 || bg(ia,ja)<0.5)
+    return 0.0;
+
+    const double w = MIN(10.0*(MIN(fabs(fL),fabs(fR))-1.0),1.0);
+
+    return w*(qR*fabs(fR)/sqrt(fr1(ia,ja)*fr1(ia,ja) + fr2(ia,ja)*fr2(ia,ja))
+            - qL*fabs(fL)/sqrt(fr1(ii,jj)*fr1(ii,jj) + fr2(ii,jj)*fr2(ii,jj)));
+}
+
+// the divergence of the slope fluxes and the fluxes of supercritical flow of cell (ii,jj)
+double sediment_exner::bend_div(lexer *p, sediment_fdm *s, int ii, int jj)
+{
+    if(p->S86==0 && p->S32!=1)
+    return 0.0;
+
+    const double fx2 = bend_flux(p,s,1,ii,jj) + fast_flux(p,s,1,ii,jj), fx1 = bend_flux(p,s,1,ii-1,jj) + fast_flux(p,s,1,ii-1,jj);
+    const double fy2 = bend_flux(p,s,2,ii,jj) + fast_flux(p,s,2,ii,jj), fy1 = bend_flux(p,s,2,ii,jj-1) + fast_flux(p,s,2,ii,jj-1);
 
     if(p->geo_curv==1)
     {

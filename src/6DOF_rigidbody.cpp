@@ -23,6 +23,7 @@ Authors: Hans Bihs, Tobias Martin
 #include"6DOF_rigidbody.h"
 #include"definitions.h"
 #include<cmath>
+#include<algorithm>
 
 sixdof_rigidbody::sixdof_rigidbody() : twoD(false), mass(1.0), phi(0.0), theta(0.0), psi(0.0),
                                        dtn1(0.0), dtn2(0.0), dtn3(0.0)
@@ -392,7 +393,36 @@ void sixdof_rigidbody::stage_rkls3(int iter, double gamma, double zeta, double d
     dek = de;
 }
 
-void sixdof_rigidbody::step_symplectic(double dt)
+void sixdof_rigidbody::friction_impulse(const Eigen::Vector3d &pb, double dtau, double limit)
+{
+    // Coulomb friction on the horizontal translation over the step dtau that starts with the momentum pb:
+    // implicit, the momentum the loads would give, pb + dtau dp, is brought to zero (stick) or reduced by
+    // limit dtau against its direction (slide).  The friction is in dp and in F afterwards.
+    if(!(limit>0.0) || !(dtau>0.0))
+    return;
+    
+    double pt[2] = {0.0,0.0};
+    
+    for(int n=0; n<2; ++n)
+    if(dof[n]==1 && !(twoD && n==1))
+    pt[n] = pb(n) + dtau*dp(n);
+    
+    const double mag = sqrt(pt[0]*pt[0] + pt[1]*pt[1]);
+    
+    if(mag<=0.0)
+    return;
+    
+    const double fac = std::min(1.0,limit*dtau/mag);
+    
+    for(int n=0; n<2; ++n)
+    if(dof[n]==1 && !(twoD && n==1))
+    {
+    dp(n) -= fac*pt[n]/dtau;
+    F(n) = dp(n);
+    }
+}
+
+void sixdof_rigidbody::step_symplectic(double dt, double dtpose)
 {
     // semi-implicit (symplectic) Euler step, the body with the one-step scheme (CFD N 40 5): the
     // momenta with the loads of time n, then the position and the quaternion with the new momenta.
@@ -417,8 +447,8 @@ void sixdof_rigidbody::step_symplectic(double dt)
         de = 0.5*G.transpose()*I.inverse()*h;
     }
 
-    c = c + dt*dc;
-    e = e + dt*de;
+    c = c + dtpose*dc;
+    e = e + dtpose*de;
     e.normalize();
 }
 

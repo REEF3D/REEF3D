@@ -1,0 +1,9 @@
+# REEF3D::CORAL model for sflow_2d_ships_moored_coral: the second ship (n 1) on its moorings, the first one passes
+# Architect: Hans Bihs
+time dt 0.01 end 1000
+output dt 0.05 file ship.dat
+body ship mass 497.888 inertia 10 700 700 cog 10 3.3 0.4
+joint plane planar ground ship point 10 3.3 0.4 axis 0 0 1
+linear6 moor body ship point 10 3.3 0.4 k 2000 2000 0 0 0 3000 c 100 100 0 0 0 300
+fluid_body ship n 1
+fluid_coupling order 1 no_predictor

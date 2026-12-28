@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_basin_slope_theta_robin",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_basin_slope_theta_robin",
+ "same_as_rtol": 0.001,
+ "description": "fnpf_3d_basin_slope_theta_robin on the reference device in single precision (N 60 2), the arithmetic of the Metal GPU: the theta-Robin step with the free surface on the device and the Robin problem of every pass solved by the REEFMG device (the Robin top row in the planes 16 to 19 of the column data, fnk_rob; the V-cycles in single precision, the outer BiCGStab in double-float to A 307 of the start residual). same_as the CPU run within 1e-3: with the inexact solves of the passes (A 307 1e-2 of the start residual) the two runs stop each solve elsewhere; with exact solves see fnpf_3d_basin_slope_theta_robin_a307_n60_2.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60 2) with A 310 5: the Robin rows in the REEFMG device"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -95,7 +95,7 @@ void iowave::wavegen_precalc_dirichlet(lexer *p, ghostcell *pgc)
         
         // U
         if(zloc4<=fsfloc+epsi)
-        uval[count] = wave_u(p,pgc,x1,y,z);
+        uval[count] = wave_u(p,pgc,x1,y,z) + bal_cur;
             
         if(zloc4>fsfloc+epsi)
         uval[count] = 0.0;

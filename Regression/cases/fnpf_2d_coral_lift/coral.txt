@@ -1,0 +1,20 @@
+# CORAL model of fnpf_2d_coral_lift: a floating box in waves with a crane: a suction anchor (chamber with a vent) and a perforated box hang
+# from it and go through the surface; heave compensation with ramp, delay, stroke and centring, wires with their own mass
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file lift.dat
+fluid_kinematics
+body ship mass 4.0 cog 6.0 0.025 0.5
+joint ps planar ground ship point 6.0 0.025 0.5 axis 0 1 0
+fluid_body ship n 0
+spring moor_w a ground 3.0 0.025 0.8 b ship 5.6 0.025 0.6 k 20 T0 1.0 tension_only
+spring moor_l a ground 9.0 0.025 0.8 b ship 6.4 0.025 0.6 k 20 T0 1.0 tension_only
+body anchor mass 0.03 inertia 2e-5 2e-5 1e-5 cog 6.8 0.025 0.56
+joint pa planar ground anchor point 6.8 0.025 0.56 axis 0 1 0
+winch wa a ship 6.8 0.025 1.1 b anchor 6.8 0.025 0.6 EA 200 T0 0.2943 c 0.2 hoist -0.12 from 0.1 until 1.6 ramp 0.1 \
+  compensate 0.8 from 0 until 1.9 ramp 0.2 delay 0.02 stroke 0.04 centre 5 wire_mass 0.002
+lifted la body anchor at 6.8 0.025 0.52 cylinder 0.06 height 0.08 volume 4e-6 chamber open vent 8e-5 cushion 0.05
+body load mass 0.06 inertia 1e-4 1e-4 1e-4 cog 7.2 0.025 0.545
+joint pl planar ground load point 7.2 0.025 0.545 axis 0 1 0
+winch wl a ship 7.2 0.025 1.1 b load 7.2 0.025 0.57 EA 200 T0 0.5886 c 0.2 hoist -0.12 from 0.1 until 1.6 ramp 0.1
+lifted ll body load at 7.2 0.025 0.52 box 0.1 0.05 0.05 volume 1e-5 perforation 0.2 columns 4 1

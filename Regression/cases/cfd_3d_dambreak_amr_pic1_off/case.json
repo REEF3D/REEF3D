@@ -1,0 +1,26 @@
+{
+ "base": "cfd_3d_dambreak_amr",
+ "np": 2,
+ "steps": 20,
+ "ctrl_set": {
+  "T 10": "33",
+  "W 2": "1.0e-6",
+  "F 81": "1",
+  "N 40": "5",
+  "T 21": "1"
+ },
+ "description": "G 1 with a set-up the refinement refuses (T 21 1) and F 81 1: the run goes on without refinement and the particles on level 0. Stopped with a segmentation fault at the start, the particles waiting for a refinement that was not there.",
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "driver::logic_cfd: pic_f_amr only with cfd_amr::scope"
+ ],
+ "architect": "Hans Bihs"
+}

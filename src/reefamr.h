@@ -112,6 +112,19 @@ struct reefamr_gpatch
     int lev, I0, I1, J0, J1, rank, lid;
 };
 
+// placement on several ranks (level_shares): a rectangle of tiles (t: first and last tile along x, along y), whole: not to be
+// cut (at a body), and a cut of the tree: a line before tile pos along ax (0 x, 1 y), s1 of the ranks before it (ax -1: none)
+struct reefamr_trect
+{
+    std::array<int,4> t;
+    bool whole;
+    bool operator==(const reefamr_trect &o) const { return t==o.t && whole==o.whole; }
+};
+struct reefamr_cut
+{
+    int ax, pos, s1;
+};
+
 // base of the module patches
 struct reefamr_patch
 {
@@ -271,6 +284,9 @@ protected:
     virtual double serve_aux(int, int, int) {return 0.0;}
     // moving bodies of the refinement zone
     virtual void zone_bodies(vector<sixdof_obj*>&) {}
+    // the water level up to which a body counts as wetted for its refinement zone, for the body in the plan box
+    // x0..x1, y0..y1 (the same on all ranks): the still water level, a module with waves takes the crest there
+    virtual double zone_level(double x0, double x1, double y0, double y1);
     // level-0 cell (ii,jj) of this rank that no patch may cover at this regrid (par.dryband > 0)
     virtual bool cell_unfit(int, int) {return false;}
     // multi-block: as cell_unfit for a cell of a level-0 block (its patch, lexer index)
@@ -305,6 +321,9 @@ protected:
     // of the step when the outputs read them (the module fills them then)
     virtual bool fills_current() const {return false;}
     int flag0(int, int);                    // level-0 flagslice4 of the global cell (I,J), from the rank box + halo
+    // flagslice4 of cell (I,J) of level l: that of its level-0 cell; a module may take it from a finer geometry
+    // (sflow_amr, G 60 2: the solids that reach the top of the domain at the cell centre of the level)
+    virtual int flagl(int, int, int);
     void goff(int, int&, int&);             // grid id: local index = global index - offset
     lexer* glex(int);                       // grid id: lexer
     void tag_cell(int, int, int, int, vector<unsigned char>&);   // level lf, coarse cell I,J of level lf-1, buffer
@@ -627,6 +646,85 @@ protected:
     // rank and number of ranks (lexer is incomplete in this header: the templates use these)
     int my_rank() const;
     int n_ranks() const;
+
+    // nv values of the level-0 cells of the rank box and of w cells around it, corners included, as the ranks that
+    // hold the cells have them (the slices of level 0 get one corner cell only: gcslparacox): H[((ii+w)*(NY0+2w)+jj+w)*nv],
+    // pack(int ii, int jj, double*) gives the values of a cell of this rank.  The cells outside the domain are those of
+    // the rank whose box they adjoin, so that the refinement flags do not depend on the ranks.  w: at most the ghost
+    // cells of level 0
+    template<class PK>
+    void corner_halo0(int w, int nv, int tag, vector<double> &H, PK &&pack)
+    {
+        const int me = my_rank();
+        const int np = n_ranks();
+        const int ny = NY0+2*w;
+        H.resize((size_t)(NX0+2*w)*ny*nv);
+        for(int ii=-w; ii<NX0+w; ++ii)
+        for(int jj=-w; jj<NY0+w; ++jj)
+        pack(ii,jj,&H[((size_t)(ii+w)*ny+jj+w)*nv]);
+        if(np<2)
+        return;
+
+        // the box of rank r with the cells outside the domain next to it (ext) or with the w cells around it
+        auto box = [&](int r, bool ext, int *b)
+        {
+            b[0] = (!ext || rbx0[r]==0) ? rbx0[r]-w : rbx0[r];
+            b[1] = (!ext || rbx1[r]==GNX-1) ? rbx1[r]+w : rbx1[r];
+            b[2] = (!ext || rby0[r]==0) ? rby0[r]-w : rby0[r];
+            b[3] = (!ext || rby1[r]==GNY-1) ? rby1[r]+w : rby1[r];
+        };
+        auto cut = [&](const int *a, const int *b, int *c)
+        {
+            c[0] = std::max(a[0],b[0]); c[1] = std::min(a[1],b[1]);
+            c[2] = std::max(a[2],b[2]); c[3] = std::min(a[3],b[3]);
+            return c[0]<=c[1] && c[2]<=c[3];
+        };
+
+        reefamr_xplan X;
+        vector<std::array<int,4>> rb;
+        int mg[4], mx[4], b[4], c[4];
+        box(me,false,mg);
+        box(me,true,mx);
+        for(int r=0; r<np; ++r)
+        if(r!=me)
+        {
+            box(r,false,b);
+            if(cut(mx,b,c))
+            {
+                vector<double> sb;
+                sb.reserve((size_t)(c[1]-c[0]+1)*(c[3]-c[2]+1)*nv);
+                for(int I=c[0]; I<=c[1]; ++I)
+                for(int J=c[2]; J<=c[3]; ++J)
+                {
+                    const double *h = &H[((size_t)(I-O0i+w)*ny+J-O0j+w)*nv];
+                    sb.insert(sb.end(),h,h+nv);
+                }
+                X.speer.push_back(r);
+                X.sitem.push_back(vector<int>());
+                X.sbuf.push_back(sb);
+            }
+            box(r,true,b);
+            if(cut(mg,b,c))
+            {
+                X.rpeer.push_back(r);
+                X.rcount.push_back((c[1]-c[0]+1)*(c[3]-c[2]+1));
+                rb.push_back({c[0],c[1],c[2],c[3]});
+            }
+        }
+
+        xrun(X,nv,tag);
+
+        for(size_t k=0; k<X.rpeer.size(); ++k)
+        {
+            const double *v = X.rbuf[k].data();
+            for(int I=rb[k][0]; I<=rb[k][1]; ++I)
+            for(int J=rb[k][2]; J<=rb[k][3]; ++J)
+            {
+                std::copy(v,v+nv,&H[((size_t)(I-O0i+w)*ny+J-O0j+w)*nv]);
+                v += nv;
+            }
+        }
+    }
 
     // the cells of the fresh level-l patches that an old patch of the same level held (regrid_state,
     // old patches still alive): pack(reefamr_patch *old, int io, int jo, double*) gives nv values of
@@ -1095,6 +1193,12 @@ private:
     double lw_t0 = 0.0, lw_m0 = 0.0, lw_r0 = 0.0, lw_rm0 = 0.0;
     int lw_c0 = 0;
     vector<double> lbase;                   // x1 of all ranks
+    // G 40 1, 2 with the fixed model, one block: per level the cuts of the shares, the rank of every share and the
+    // rectangles they were made for (level_shares, place_patches; the cuts and ranks are in the checkpoint)
+    vector<vector<reefamr_cut>> ptree;
+    vector<vector<int>> pshare;
+    vector<vector<reefamr_trect>> prect;
+    void level_shares(int, const vector<reefamr_trect>&, int, vector<reefamr_trect>&, vector<int>&);
     // restart (I 45): the tile maps of the checkpoint for the next regrid, the ranks of its patches kept
     vector<vector<unsigned char>> layoutM;
     bool keep_ranks = false;

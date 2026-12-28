@@ -1,0 +1,38 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 11": "2 0 2 0 2 0",
+  "X 110": "5.6 6.4 0.0 0.05 0.40 0.60",
+  "B 90": "0",
+  "B 92": null,
+  "B 93": null
+ },
+ "ctrl_add": [
+  "X 240 1",
+  "Z 40 1",
+  "G 1 1",
+  "G 12 0.5",
+  "G 4 4"
+ ],
+ "files": [
+  "6DOF_motion.dat",
+  "coral.txt"
+ ],
+ "np": 1,
+ "steps": 200,
+ "description": "REEF3D::CORAL one-way body loads (Z 40 1) of a moving box on a refined grid (G 1): the box of fnpf_2d_6dof_box in still water with surge, heave and pitch from a motion file, its loads on a rigid CORAL body and in 8 strips along a clamped beam (fluid_member). The strips add up to the load on the body and to the force log plus the weight, all with the load from the acceleration of the box (before patch FNPF 6DOF/0014 it was missing, and the strips were 0 with G 1).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "amr",
+  "6dof",
+  "coral",
+  "motionfile"
+ ],
+ "covers": [
+  "fnpf_6DOF_external one-way with a prescribed motion",
+  "6DOF strips on the patches (forces_amr, strips_collect_fnpf)",
+  "coral_reef3d fluid_member, fluid_body one_way"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -21,7 +21,9 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: linear solver of the Newton systems (time integration, statics): the matrix comes as
 // triplets; up to dense_max unknowns it is factorized dense (partial pivoting LU), above that sparse
-// (SuperLU-type supernodal LU with COLAMD ordering), so frames of thousands of nodes stay cheap.
+// (SuperLU-type supernodal LU with COLAMD ordering), so frames of thousands of nodes stay cheap. Nets and ropes (blocks):
+// first with the block elimination of coral_block_lu.h, five to ten times faster, and with the pivoting one when the
+// residual of its solution is not small.
 
 #ifndef CORAL_LINSOLVE_H_
 #define CORAL_LINSOLVE_H_
@@ -48,12 +50,14 @@ namespace coral
         bool sparse() const {return sparse_;}
 
         int dense_max = 400;
+        bool blocks = false;           // unknowns in threes with mass or stiffness on the diagonal, no multipliers
 
     private:
+        bool factorize(int N, const std::vector<Eigen::Triplet<double>> &T) const;
         struct impl;
         std::unique_ptr<impl> p_;
         bool sparse_ = false;
-        bool ok_ = false;
+        mutable bool ok_ = false;
     };
 }
 

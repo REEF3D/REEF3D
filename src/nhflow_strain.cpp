@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"seastate_nhflow.h"
 
 nhflow_strain::nhflow_strain(lexer *p, fdm_nhf *d)	: nhflow_gradient(p),epsi(p->F45*p->DXM)
 {
@@ -130,6 +131,15 @@ void nhflow_strain::Pk_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             PK[IJK]  += pb;
             PK0[IJK] += pb;
             }
+        }
+
+        // phase-averaged waves (SEASTATE, A 750 1): the energy of the breaking waves near the surface
+        if(d->wave!=nullptr)
+        {
+        const double pb = d->wave->production(p,d,i,j,k);
+
+        PK[IJK]  += pb;
+        PK0[IJK] += pb;
         }
     }
 }

@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"komega_func.h"
 #include"ghostcell.h"
 #include"lexer.h"
@@ -82,6 +83,7 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
         
         if(p->T34==0)
 		LOOP
+		if(!AIRSKIP)
 		{
 		eddyv0(i,j,k) = MAX(MAX(kin(i,j,k)
 						  /((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0),
@@ -91,6 +93,7 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
         
         if(p->T34==1)
 		LOOP
+		if(!AIRSKIP)
 		{
 
 			
@@ -103,6 +106,7 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
     // URANS
 	if(p->T10==22)
 	LOOP
+    if(!AIRSKIP)
     {
     if(p->j_dir==0)
     dxm = pow(p->DXN[IP]*p->DZN[KP], (1.0/2.0));
@@ -129,6 +133,7 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
     
     if(p->T41==1)
     LOOP
+    if(!AIRSKIP)
     {
     double Sij2_val = Sij2(p,a); 
     
@@ -205,7 +210,7 @@ void komega_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
 
     LOOP
     {
-        if(wallf(i,j,k)==0)
+        if(!AIRSKIP && wallf(i,j,k)==0)
         {
         a->M.p[count] += p->cmu * MAX(eps(i,j,k),0.0);
         a->rhsvec.V[count]  += pk(p,a,a->eddyv);
@@ -242,6 +247,12 @@ void komega_func::epssource(lexer *p, fdm* a, vrans* pvrans, field &kin)
 
         LOOP
         {
+        if(AIRSKIP)
+        {
+        ++count;
+        continue;
+        }
+
 		a->M.p[count] += kw_beta * MAX(eps(i,j,k),0.0);
 
         // production of omega alpha S^2, S^2 = 2 Sij Sij: the form with the unlimited nu_t = k/omega

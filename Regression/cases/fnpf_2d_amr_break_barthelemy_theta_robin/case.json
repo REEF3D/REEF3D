@@ -5,7 +5,8 @@
   "A 310": "5",
   "B 98": "2",
   "B 99": "0",
-  "B 96": "4.0 0.0"
+  "B 96": "4.0 0.0",
+  "N 55": "1.5"
  },
  "description": "fnpf_2d_amr_break_barthelemy with theta-Robin and N 48 1 (generation by a 4 m relaxation zone as fnpf_2d_theta_robin_coast): A 350 4 on the patch through theta_damping and theta_breaking.",
  "tags": [

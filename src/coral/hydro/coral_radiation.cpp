@@ -73,6 +73,12 @@ void retardation::compute(const hydro_db &db, double tmax, double dt)
     }
 }
 
+void retardation::taper()
+{
+    for(size_t s=0; s<K_.size(); ++s)
+        K_[s] *= std::max(1.0 - s*dt_/tmax_, 0.0);
+}
+
 MatX retardation::at(double t) const
 {
     if(K_.empty() || t < 0.0 || t > tmax_)

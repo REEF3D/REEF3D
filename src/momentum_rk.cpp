@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"vrans_f.h"
 #include<cstdlib>
 #include"momentum_rk.h"
+#include<cstring>
 #include"lexer.h"
 #include"ckpt_registry.h"
 #include"fdm.h"
@@ -33,6 +34,9 @@ Author: Hans Bihs
 #include"convection.h"
 #include"godunov.h"
 #include"cfd_singlephase.h"
+#include"pic_gfm.h"
+#include"air_skip.h"
+#include"cfd_ice.h"
 #include"diffusion.h"
 #include"pressure.h"
 #include"6DOF.h"
@@ -56,6 +60,11 @@ Author: Hans Bihs
 #include"fluid_update_rheology.h"
 #include"fluid_update_void.h"
 #include"interface_width.h"
+#include"cfd_rowloop.h"
+#include"cfd_ghost_device.h"
+#include"kepsilon_void.h"
+#include"iowave.h"
+#include"ioflow_f.h"
 #include"heaviside.h"
 #include"cell_index.h"
 #include"pic.h"
@@ -70,6 +79,9 @@ Author: Hans Bihs
 #include"density_vof.h"
 #include"density_rheo.h"
 #include"rheology_cfd_wall.h"
+
+// F 41: the momentum is made in the water and this many cells into the air around it (component_ssp)
+static const int AIR_CELLS = 2;
 
 // loop over the cells of velocity component c (0 u, 1 v, 2 w); cpor is the porosity factor CPOR1/2/3
 #define MOMRK_LOOP(c, ...) \
@@ -181,6 +193,14 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     ls_gamma[0]=8.0/15.0;   ls_gamma[1]=5.0/12.0;    ls_gamma[2]=3.0/4.0;
     ls_zeta[0] =0.0;        ls_zeta[1] =-17.0/60.0;  ls_zeta[2] =-5.0/12.0;
 
+    // PIC with the mesh refinement (pic_f_amr): phi comes from the particles in the stages, the level set
+    // of the stages the refinement asks for (amr_phi_in, amr_phi_out) is a->phi
+    if(!levelset && p->F81==1 && p->G1>0)
+    {
+    ls = frk1 = frk2 = &a->phi;
+    phiown = false;
+    }
+
     // level set inside the stages
     if(levelset)
     {
@@ -250,6 +270,12 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     keepold = (phiold || pgold);
     phiold_valid = 0.0;
     ckid_phiold = keepold ? ckpt_registry::add_raw(p,&phiold_valid,1) : 0;
+    if(p->F69>0 && p->X10>0 && p->G1==0)
+    {
+    lvc_b0 = new field4(p);
+    lvc_b1 = new field4(p);
+    }
+    ckid_lvc = lvc_own(p) ? ckpt_registry::add_raw(p,&lvc_rest,1) : 0;
 
     if(imex)
     {
@@ -310,9 +336,16 @@ momentum_rk::~momentum_rk()
     ckpt_registry::remove(ckid_imex);
     if(keepold)
     ckpt_registry::remove(ckid_phiold);
+    if(ckid_lvc!=0)
+    ckpt_registry::remove(ckid_lvc);
+    if(phiown)
+    {
     delete ls;
     delete frk1;
     delete frk2;
+    delete lvc_b0;
+    delete lvc_b1;
+    }
     delete lsrk;
     delete ur;
     delete vr;
@@ -355,6 +388,20 @@ void momentum_rk::start(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 // SSP Runge-Kutta
 // ---------------------------------------------------------------------------------------------
 
+// N 40 5 with PIC: the time over which the velocities go in this step (step_ssp), the particles go over dtpos
+double momentum_rk::pic_dt_velocity(lexer *p, double dtpos)
+{
+    // the first step from a start: the velocities half a step (they are at the time of the positions)
+    if(dtlast<0.0)
+    dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
+
+    const double dtv = 0.5*(dtlast + dtpos);
+    dtlast = dtpos;
+    pic::dtposition = dtpos;
+
+    return dtv;
+}
+
 void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
 {
     amr_step_begin(p,a,pgc);
@@ -368,11 +415,29 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
     {
         cfd_step_clock::lap(cfd_step_clock::BEGIN);
 
+        // ice floes (A 380): their loads on the surface of the step
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,0,1,0.0,1.0,a->u,a->v,a->w);
+
+        // PIC (F 81 1, 2): the velocities lie in the middle of the steps of the positions. With a time step that
+        // changes they go from the middle of the last step to that of this one, over (dt(n-1) + dt(n))/2, the
+        // particles then over dt(n). Both over dt(n), the sloshing tank lost energy with the time step that follows
+        // its velocities (0.7 % per period at 1 cell of amplitude, 2.3 % at 5 cells; 0.0 and 0.2 % so)
+        const double dtpos = p->dt;
+
+        if(ppic!=nullptr && ppic->flip())
+        {
+        p->dt = pic_dt_velocity(p,dtpos);
+        }
+
         amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
         cfd_step_clock::lap(cfd_step_clock::MOMENTUM);
 
         projection(p,a,pgc,a->u,a->v,a->w,1.0);
         cfd_step_clock::lap(cfd_step_clock::PROJECTION);
+
+        pic::dtvelocity = p->dt;
+        p->dt = dtpos;
 
         amr_ls_transport(p,a,pgc,0);
         cfd_step_clock::lap(cfd_step_clock::LSTRANSPORT);
@@ -397,6 +462,10 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
         // PIC (F 81 1, 2, F 76 1): the particles and their surface to the time of the stage
         if(ppic!=nullptr && stages==3 && s>0)
         ppic->stage(p,a,pgc,s,vel(a,0,s-1),vel(a,1,s-1),vel(a,2,s-1));
+
+        // ice floes (A 380): the floes of the stage and their loads on the new surface
+        if(a->ice!=nullptr)
+        a->ice->stage(p,a,pgc,s,stages,ssp_a[s],ssp_b[s],vel(a,0,s),vel(a,1,s),vel(a,2,s));
 
         amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
 
@@ -545,6 +614,7 @@ void momentum_rk::amr_twoproj_mid(lexer *p, fdm *a, ghostcell *pgc)
 // one component of a step of the one-step schemes with the weight w of dt:
 // out = uin + w dt [C(uin; U, V, W) + S + forces] + w dt D(out)                      (cn false)
 // out = uin + w dt [C + S + forces] + w dt/2 [D(uin) + D(out)], D(uin) in DC(c)       (cn true)
+// uin is a component of u(n) in urk1, vrk1, wrk1
 void momentum_rk::component_onestep(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &uin,
                                     field &U, field &V, field &W, field &out, double w, bool cn)
 {
@@ -552,7 +622,7 @@ void momentum_rk::component_onestep(lexer *p, fdm *a, ghostcell *pgc, vrans *pvr
 
     field &F = FGH(a,c);
 
-	sources(p,a,pgc,pvrans,c,uin);
+	sources(p,a,pgc,pvrans,c,uin,urk1,vrk1,wrk1);
 	rhs(p,a,c);
     convection_start(p,a,c,uin,U,V,W);
 
@@ -679,11 +749,47 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    // N 60, one step on one rank with the projection on the device and nothing that forces: the
+    // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
+    // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
+    // routines of the forcing and of the projection read. Not with a turbulence model or a porous
+    // medium, whose sources read the new velocities (REEF3D_CFD_DEVICE_HOLD=0: off)
+    static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
+    idiff2_FS_device *hd = nullptr;
+
+    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && p->T10==0 && p->B240==0
+       && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
+    hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+
+    if(hd!=nullptr)
+    {
+        // solids and a bed that do not move force the velocities where they are (idiff2_FS_device::force;
+        // REEF3D_CFD_DEVICE_FORCING=0: on the host, and nothing is held)
+        static const bool fon = [](){const char *e=getenv("REEF3D_CFD_DEVICE_FORCING"); return !(e!=nullptr && e[0]=='0');}();
+
+        quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
+
+        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
+        hd = nullptr;
+    }
+
+    if(hd!=nullptr)
+    hd->hold(true);
+
     // the velocities of the stage and the level sets are the same for the three components
     pconvec->hold(true);
     for(int c=0; c<3; ++c)
     component_ssp(p,a,pgc,pvrans,c,s);
     pconvec->hold(false);
+
+    // not all three are held (a system the solver of the host took): to the host
+    if(hd!=nullptr)
+    {
+        hd->hold(false);
+
+        if(!hd->held(velout(a,0,s).V,velout(a,1,s).V,velout(a,2,s).V))
+        hd->flush();
+    }
 
     if(pgod!=nullptr)
     pgod->consistent_set(nullptr,0.0);
@@ -757,8 +863,7 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
     {
         field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
-        LOOP
-        a->phi(i,j,k) = fout(i,j,k);
+        cfd_rows(p,3).copy(a->phi.V,fout.V);
         lap(0);
 
         pgc->start4(p,a->phi,gcval_phi);
@@ -840,11 +945,9 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     phiold_valid = 1.0;
     }
 
-    LOOP
-    {
-    (*ls)(i,j,k) = a->phi(i,j,k);
-    (*lsrk)(i,j,k) = a->phi(i,j,k);
-    }
+    const cfd_rows R(p,3);
+    R.copy(ls->V,a->phi.V);
+    R.copy(lsrk->V,a->phi.V);
 }
 
 // F 48: the mask of the narrow band for the transport that follows, from its input f
@@ -914,30 +1017,56 @@ void momentum_rk::ls_rk_all(lexer *p, fdm *a, ghostcell *pgc, field &U, field &V
     }
 }
 
+// F 69 of this grid by itself (levelset_finish): a uniform grid, level 0 with subcycling (G 7 1; its patches:
+// cfd_amr::lvc_level). With one time step for all levels (G 7 0): cfd_amr::lvc_correct
+bool momentum_rk::lvc_own(lexer *p) const
+{
+    return p->F69>0 && p->amr_patch==0 && (p->G1==0 || p->G7==1);
+}
+
+// F 69: H(phi) of the start of the step, one cell around the grid included (the outermost cells have no neighbour)
+void momentum_rk::lvc_start(lexer *p, fdm *a)
+{
+    const bool y = p->j_dir==1;
+    lvc_h.assign(p->imax*p->jmax*p->kmax,0.0);
+    for(int i=-1; i<p->knox+1; ++i)
+    for(int j=(y ? -1 : 0); j<(y ? p->knoy+1 : 1); ++j)
+    for(int k=-1; k<p->knoz+1; ++k)
+    lvc_h[cell_index(p,i,j,k)] = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+
+    // floating bodies: the hull of the last correction (the first step: that of the start)
+    if(lvc_b0!=nullptr && !lvc_b_set)
+    {
+        if(p->I45==0 || p->count_statestart==0)
+        lvc_body(p,a,*lvc_b0);
+        lvc_b_set = true;
+    }
+}
+
+// F 69: the share of the cells outside of the hull of the floating bodies
+void momentum_rk::lvc_body(lexer *p, fdm *a, field4 &b)
+{
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    b(i,j,k) = 1.0 - MAX(MIN(a->fbh4(i,j,k),1.0),0.0);
+}
+
 void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
     // F 69: H(phi) at the start of the step, for the conservative transport of the local volume
     // correction (levelset_volume_local)
-    if(p->F69>0 && p->G1==0 && s==0)
-    {
-        const int n = p->imax*p->jmax*p->kmax;
-        lvc_h.assign(n,0.0);
-        for(int i=-p->margin; i<p->knox+p->margin; ++i)
-        for(int j=(p->j_dir==1 ? -p->margin : 0); j<(p->j_dir==1 ? p->knoy+p->margin : 1); ++j)
-        for(int k=-p->margin; k<p->knoz+p->margin; ++k)
-        lvc_h[cell_index(p,i,j,k)] = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
-    }
+    if(lvc_own(p) && s==0)
+    lvc_start(p,a);
 
     const bool final = (s==stages-1);
     field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
 
     if(s==0)
     {
-        LOOP
-        {
-        a->L(i,j,k)=0.0;
-        (*ls)(i,j,k)=a->phi(i,j,k);
-        }
+        const cfd_rows R(p,3);
+        R.set(a->L.V,0.0);
+        R.copy(ls->V,a->phi.V);
 
         // (the one-step scheme N 40 5: a->u is the projected u(n+1) here; N 40 6: phi(n+1) = phi(n)
         // + dt L(phi(n); u(n+1/2)) with the projected half-step velocity in urk2); N 63 2, 3: the
@@ -994,19 +1123,27 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     // (with the mesh refinement on every grid, for cfd_amr::lvc_correct; a patch takes it before its
     // relaxation, lvc_pre_relax)
     if(final && p->F69>0 && !lvc_r0_set)
-    levelset_h(p,fout,lvc_r0);
+    lvc_before(p,fout);
     lvc_r0_set = false;
 
     pflow->phi_relax(p,pgc,fout);
 
     pgc->start4(p,fout,gcval_phi);
-
+    pflow->fsfoutflow(p,fout);      // B 77 2: the ghost cells at the outflow at the level there
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);
 
     if(final && p->F69>0)
-    levelset_h(p,fout,lvc_r1);
+    {
+        levelset_h(p,fout,lvc_r1);
+        // only where the level set itself was changed: on cells longer than high H depends on its slope as
+        // well (interface_width), and next to a wall that changed with the ghost cells. Those cells and
+        // 4 around them were left out, up to 70 % of the surface of a closed tank
+        for(size_t q=0; q<lvc_r1.size(); ++q)
+        if(fout.V[q]==lvc_p0[q])
+        lvc_r1[q] = lvc_r0[q];
+    }
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
     p->reini_iter = final ? p->F44 : MAX(p->F44-1,1);
@@ -1017,8 +1154,9 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     cfd_step_clock::lap(cfd_step_clock::REINI);
     
     // F 69: the local volume correction, after the reinitialisation of the step
-    if(final && p->F69>0 && p->G1==0 && !lvc_h.empty())
+    if(final && lvc_own(p) && !lvc_h.empty())
     levelset_volume_local(p,a,pgc,fout);
+
 
     // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
     if(final && picard)
@@ -1038,8 +1176,15 @@ void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
 // F 69 with the mesh refinement: H(phi) of the stage output before the relaxation of the patch
 void momentum_rk::lvc_pre_relax(lexer *p, field &f)
 {
-    levelset_h(p,f,lvc_r0);
+    lvc_before(p,f);
     lvc_r0_set = true;
+}
+
+// F 69: the level set and H(phi) before the relaxation zones, the boundary values and the solids
+void momentum_rk::lvc_before(lexer *p, field &f)
+{
+    levelset_h(p,f,lvc_r0);
+    lvc_p0.assign(f.V,f.V+lvc_r0.size());
 }
 
 // F 69: the water volume of a level set (as fluid_update_fsf: the fluid cells, not those of the solids of the direct forcing)
@@ -1065,6 +1210,112 @@ double momentum_rk::levelset_volume(lexer *p, ghostcell *pgc, field &f)
 // (w = 0) is not moved. lambda by three Newton steps on the volume; with |lambda| > 0.5 the step is not corrected
 void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field &f)
 {
+    std::vector<lvc_grid> G(1,lvc_grid{this,p,a,&f});
+
+    if(lvc_b1!=nullptr)
+    lvc_body(p,a,*lvc_b1);
+
+    if(lvc_grids(G,[pgc](double v) { return pgc->globalsum(v); },lvc_rest))
+    {
+        pgc->start4(p,f,gcval_phi);
+
+        // on cells longer than high the width of the interface moves with the level set: what is missing now
+        // goes into the next step
+        double V = 0.0, dV = 0.0;
+        lvc_volume(p,f,0.0,V,dV);
+        lvc_rest -= pgc->globalsum(V);
+    }
+
+    if(lvc_b1!=nullptr)
+    std::copy(lvc_b1->V,lvc_b1->V+size_t(p->imax)*p->jmax*p->kmax,lvc_b0->V);
+}
+
+// F 69 over the grids G (the grid of this rank, or the patches of a level of the mesh refinement with G 7 1,
+// cfd_amr::lvc_level), sum: the sum over the ranks. rest: the water the last correction left, taken into the
+// target; out: the target, 0 without a correction. true: the level set was changed
+bool momentum_rk::lvc_grids(std::vector<lvc_grid> &G, const std::function<double(double)> &sum, double &rest)
+{
+    double Vt = 0.0, Vn = 0.0, Vr = 0.0, V0 = 0.0, dV = 0.0;
+    for(lvc_grid &g : G)
+    g.m->lvc_loss(g.p,g.a,*g.f,Vt,Vn,Vr);
+
+    // no tip, no loss there: a calm surface, waves
+    double tips = 0.0;
+    for(lvc_grid &g : G)
+    tips += g.m->lvc_tips ? 1.0 : 0.0;
+    if(!(sum(tips)>0.0))
+    {
+        rest = 0.0;
+        return false;
+    }
+
+    // the volume the step lost (over the cells away from the open boundaries), the change of the
+    // relaxation, the boundary values and the solids not counted
+    const double dVr = sum(Vr);
+    const double dVl = sum(Vt) - sum(Vn) + dVr;
+
+    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss, and what
+    // the last correction left (rest)
+    for(lvc_grid &g : G)
+    g.m->lvc_volume(g.p,*g.f,0.0,V0,dV);
+    const double Vnow = sum(V0);
+    const double Vt0 = Vnow + dVl + rest;
+    rest = 0.0;
+
+    // floating bodies: a step without a correction keeps what is missing for the next one. The volume of the hull on the
+    // grid changes by a little in both directions as it moves; with the larger of these steps dropped one side was left.
+    // Only where no cell is left out (a closed tank): the balance is exact there
+    double nex = 0.0;
+    bool body = false;
+    for(lvc_grid &g : G)
+    {
+        body = body || g.m->lvc_b1!=nullptr;
+        for(char c : g.m->lvc_ex)
+        nex += c;
+    }
+    const bool keep = body && sum(nex)<0.5;
+
+    double lam = 0.0;
+    for(int it=0; it<3; ++it)
+    {
+        double Vl = 0.0;
+        dV = 0.0;
+        for(lvc_grid &g : G)
+        g.m->lvc_volume(g.p,*g.f,lam,Vl,dV);
+        Vl = sum(Vl);
+        dV = sum(dV);
+        if(dV<=1.0e-30)
+        {
+        rest = keep ? Vt0-Vnow : 0.0;
+        return false;
+        }
+        lam += (Vt0-Vl)/dV;
+    }
+
+    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved (a flat surface, waves:
+    // the defect is that of the upwind transport against the level set at the edge of the cells left out,
+    // not a loss at a tip); no correction in this step
+    if(!(fabs(lam)<=0.5))
+    {
+    rest = keep ? Vt0-Vnow : 0.0;
+    return false;
+    }
+
+    for(lvc_grid &g : G)
+    for(int i=0; i<g.p->knox; ++i)
+    for(int j=0; j<g.p->knoy; ++j)
+    for(int k=0; k<g.p->knoz; ++k)
+    (*g.f)(i,j,k) += lam*g.m->lvc_w[cell_index(g.p,i,j,k)];
+
+    rest = Vt0;
+    return true;
+}
+
+// F 69: the volume of the conservative transport of H(phi) of the start of the step (Vt), that of the level set now
+// (Vn), its change by the relaxation zones and the boundary values (Vr) over the cells of this grid that are not
+// left out, added to the arguments; the weights lvc_w
+void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, double &Vr)
+{
     const int m = p->margin;
     const bool y = p->j_dir==1;
     field &U = ls_vel(a,0), &V = ls_vel(a,1), &W = ls_vel(a,2);
@@ -1074,26 +1325,31 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
     auto Hn = [&](int i, int j, int k) { return lvc_h[cell_index(p,i,j,k)]; };
 
     // the cells next to an open boundary (a face to a cell outside the domain with a velocity: in- and
-    // outflow) and those the relaxation zones, the boundary values or the solids changed, and 4 cells
+    // outflow) and those the relaxation zones or the boundary values changed, and 4 cells
     // around them, are left out of the defect and of the correction: the level set there follows the
     // boundary values of the ghost cells (an outflow level drawn down, an inflow level) or the zones,
     // which a conservative transport does not see
     const int n = p->imax*p->jmax*p->kmax;
-    std::vector<char> ex(n,0);
+    std::vector<char> &ex = lvc_ex;
+    ex.assign(n,0);
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
-        auto out = [&](int ii, int jj, int kk) { return p->flag4[cell_index(p,ii,jj,kk)]<0; };
+        // (across a periodic side: the cells of the other side)
+        auto out = [&](int ii, int jj, int kk) { return p->flag4[cell_index(p,ii,jj,kk)]<0 && !pic_gfm_fluid(p,ii,jj,kk); };
         if((out(i-1,j,k) && fabs(U(i-1,j,k))>0.0) || (out(i+1,j,k) && fabs(U(i,j,k))>0.0)
         || (out(i,j,k-1) && fabs(W(i,j,k-1))>0.0) || (out(i,j,k+1) && fabs(W(i,j,k))>0.0)
         || (y && ((out(i,j-1,k) && fabs(V(i,j-1,k))>0.0) || (out(i,j+1,k) && fabs(V(i,j,k))>0.0))))
         ex[cell_index(p,i,j,k)] = 1;
 
-        // the cells whose level set the relaxation zones, the boundary values or the solids changed in
-        // this step: the zones generate and absorb the waves there
+        // the cells of the fluid whose level set the relaxation zones or the boundary values changed in this
+        // step: the zones generate and absorb the waves there. Not those in the solids of the direct forcing,
+        // whose level set is extended from the fluid in every step: the faces to them are closed below, and
+        // with 4 cells around a wall left out its water was not kept (a box in a tank: -4 %)
         const int q = cell_index(p,i,j,k);
-        if(!lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12)
+        // nor those in or at the hull of a floating body: the balance counts the water outside of it
+        if(fluid(i,j,k) && !lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12 && lvc_open(lvc_b1,q)>=1.0)
         ex[q] = 1;
     }
     for(int it=0; it<4; ++it)
@@ -1118,12 +1374,11 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
 
     // the target: the conservative transport of H(phi(n)), and the volume of the level set now, over the
     // fluid cells away from the open boundaries
-    double Vt = 0.0, Vn = 0.0, Vr = 0.0;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
-        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)])
+        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)] || lvc_covered(cell_index(p,i,j,k)))
         continue;
         // (a face to a cell of a solid of the direct forcing closed; to a cell outside the domain, the in-
         // and outflow, with its ghost value)
@@ -1138,24 +1393,23 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
                    + (up(W(i,j,k),Hn(i,j,k),Hn(i,j,k+1),op(i,j,k+1)) - up(W(i,j,k-1),Hn(i,j,k-1),Hn(i,j,k),op(i,j,k-1)))/p->DZN[k+m];
         if(y)
         div += (up(V(i,j,k),Hn(i,j,k),Hn(i,j+1,k),op(i,j+1,k)) - up(V(i,j-1,k),Hn(i,j-1,k),Hn(i,j,k),op(i,j-1,k)))/p->DYN[j+m];
-        Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k) - p->dt*div);
-        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+        const int q = cell_index(p,i,j,k);
+        Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k)*lvc_open(lvc_b0,q) - p->dt*div);
+        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k))*lvc_open(lvc_b1,q);
         // the change by the relaxation zones, the boundary values and the solids
-        if(!lvc_r0.empty() && !lvc_r1.empty())
+        if(!lvc_r0.empty() && !lvc_r1.empty() && lvc_open(lvc_b1,q)>=1.0)
         Vr += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(lvc_r1[cell_index(p,i,j,k)] - lvc_r0[cell_index(p,i,j,k)]);
     }
-    // the volume the step lost (over the cells away from the open boundaries), the change of the
-    // relaxation, the boundary values and the solids not counted
-    const double dVr = pgc->globalsum(Vr);
-    const double dVl = pgc->globalsum(Vt) - pgc->globalsum(Vn) + dVr;
 
     // the weights: |kappa| h in the interface band
-    std::vector<double> wh(n,0.0);
+    std::vector<double> &wh = lvc_w;
+    wh.assign(n,0.0);
+    lvc_tips = false;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
-        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)])
+        if(!fluid(i,j,k) || ex[cell_index(p,i,j,k)] || lvc_covered(cell_index(p,i,j,k)) || lvc_open(lvc_b1,cell_index(p,i,j,k))<1.0)
         continue;
         const double eps = interface_width(p,f,i,j,k);
         if(fabs(f(i,j,k))>=eps)
@@ -1180,47 +1434,29 @@ void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field 
         const double h = y ? cbrt(dx*dy*dz) : sqrt(dx*dz);
         const double kap = fabs(num)/pow(g2,1.5);
         wh[cell_index(p,i,j,k)] = MIN(kap*h,1.0)*h;
+        lvc_tips = lvc_tips || lvc_tip(kap*h);
     }
+}
 
-    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss
-    const double Vt0 = levelset_volume(p,pgc,f) + dVl;
-    double lam = 0.0;
-    for(int it=0; it<3; ++it)
-    {
-        double Vl = 0.0, dV = 0.0;
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
-        {
-            if(!fluid(i,j,k))
-            continue;
-            const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m];
-            const double w = wh[cell_index(p,i,j,k)];
-            const double eps = interface_width(p,f,i,j,k);
-            const double ph = f(i,j,k) + lam*w;
-            Vl += vol*heaviside(ph,eps);
-            if(w>0.0)
-            dV += vol*w*heaviside_delta(ph,eps);
-        }
-        Vl = pgc->globalsum(Vl);
-        dV = pgc->globalsum(dV);
-        if(dV<=1.0e-30)
-        return;
-        lam += (Vt0-Vl)/dV;
-    }
-
-    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved (a flat surface, waves:
-    // the defect is that of the upwind transport against the level set at the edge of the cells left out,
-    // not a loss at a tip); no correction in this step
-    if(fabs(lam)>0.5)
-    return;
-
+// F 69: the water volume of phi + lam lvc_w (all fluid cells of this grid) and its derivative, added to Vl, dV
+void momentum_rk::lvc_volume(lexer *p, field &f, double lam, double &Vl, double &dV)
+{
+    const int m = p->margin;
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
-    f(i,j,k) += lam*wh[cell_index(p,i,j,k)];
-
-    pgc->start4(p,f,gcval_phi);
+    {
+        const int q = cell_index(p,i,j,k);
+        if(p->flag4[q]<=0 || p->flagsf4[q]<=0 || lvc_covered(q))
+        continue;
+        const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*lvc_open(lvc_b1,q);
+        const double w = lvc_w[q];
+        const double eps = interface_width(p,f,i,j,k);
+        const double ph = f(i,j,k) + lam*w;
+        Vl += vol*heaviside(ph,eps);
+        if(w>0.0)
+        dV += vol*w*heaviside_delta(ph,eps);
+    }
 }
 
 // REEF3D_CFD_DEVICE_TIME=1: where the time of the momentum of a step goes (rank 0, at the steps of P 12)
@@ -1259,6 +1495,10 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     const double as=ssp_a[s];
     const double bs=ssp_b[s];
 
+    // F 41: the air further than AIR_CELLS from the water is left out, its faces keep u(s) (air_skip.h)
+    const unsigned char *const air = (psingle!=nullptr && !conservative && p->N60==0) ? psingle->air_faces(p,a,c,AIR_CELLS) : nullptr;
+    const air_skip_scope as_(air);
+
     // N 60: the convection stays on the device and the predictor is made there, into the first
     // iterate of the diffusion (idiff2_FS_device::predict); the host does nothing of it
     godunov_device *gd = (!conservative && devpred_ok(p,pvrans,s)) ? dynamic_cast<godunov_device*>(pconvec) : nullptr;
@@ -1294,10 +1534,32 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     }
 
     const bool pgdevice = pgskip;
+    const bool dkept = (dd!=nullptr && dd->explicit_held(c));
+    mom_lap(MT_PGRAD);
 
-	sources(p,a,pgc,pvrans,c,uin);
+    // velocities held on the device, and nothing but the wall law among the sources: the kernel of the predictor
+    // has it from a list of the faces, F and rhsvec of the host stay empty
+    const bool fdev = pgdevice && sources_device(p,a,c,dd);
+
+    if(!fdev)
+	sources(p,a,pgc,pvrans,c,uin,U,V,W);
     pgskip = false;
+    mom_lap(MT_SRC);
+
+    // gravity and W 29 in the predictor kernel too, where rhs() finds no other source: no loop over
+    // the cells for them (REEF3D_CFD_DEVICE_GRAVITY=0: the loop)
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+    gdev = (gd!=nullptr && gker);
+    gleft = false;
+    fempty = fdev;
 	rhs(p,a,c);
+    fempty = false;
+    gdev = false;
+    const bool gkernel = gleft;
+    const double gconst = (c==0) ? a->gi + p->W29_x : ((c==1) ? a->gj + p->W29_y : a->gk + p->W29_z);
+
+    if(gkernel)
+    dd->gravity(c,gconst);
     mom_lap(MT_RHS);
 
 	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
@@ -1314,7 +1576,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         // convection kept on the device adds nothing to F, and sending waits for the queue
         if(gd!=nullptr)
         {
-        dd->predict_send(p,a,pgc,c,F,(imex && imex_use[s]) ? &DC(c) : nullptr);
+        dd->predict_send(p,a,pgc,c,fdev ? nullptr : &F,(imex && imex_use[s]) ? &DC(c) : nullptr,out);
         gd->keep_result(true);
         }
 
@@ -1327,11 +1589,18 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
         if(gd!=nullptr)
         {
-            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt);
+            devpred = dd->predict(p,a,pgc,c,gd,F,(imex && imex_use[s]) ? &DC(c) : nullptr,p->dt,fdev);
 
             if(!devpred)
             {
-                // the predictor of the host: with the gradient the device was to make
+                // the predictor of the host: with the wall law and the gradient the device was to make
+                if(fdev)
+                {
+                pgskip = true;
+                sources(p,a,pgc,pvrans,c,uin,U,V,W);
+                pgskip = false;
+                }
+
                 if(pgdevice)
                 {
                     const bool pold = (pgold && phiold_valid>0.5);
@@ -1341,6 +1610,12 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
                     if(c==1) ppress->vpgrad(p,a,a->eta,a->eta_n);
                     if(c==2) ppress->wpgrad(p,a,a->eta,a->eta_n);
                     if(pold) std::swap(a->phi.V,frk1->V);
+                }
+
+                // and with gravity and W 29, which the kernel was to add
+                if(gkernel)
+                {
+                MOMRK_LOOP(c, F(i,j,k) += gconst; )
                 }
 
                 gd->fetch(p,a,c+1);
@@ -1356,6 +1631,10 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         {
         MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
         }
+
+        // PIC (F 81 1, 2): u(n) has the convection of the whole step already, from the particles (pic.h)
+        if(s>0 && ppic!=nullptr && ppic->flip())
+        ppic->stage_convection(p,c,bs-as,out);
     }
 
     // conservative form: the convection is already in the reconstructed velocity ur
@@ -1381,31 +1660,41 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     if(pwall!=nullptr)
     pwall->implicit(p,a,c,bs,out,U,V,W);
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    if(!fdev || !devpred)
+    cfd_rows(p,c).set(F.V,0.0);
     mom_lap(MT_DRAG);
 
     // with the predictor of the device, D is in it: cleared only
-    if(devpred && imex && imex_use[s])
+    // (held on the device since the end of the step before: it is 0 on the host already)
+    if(devpred && imex && imex_use[s] && !dkept)
     {
-    field &D = DC(c);
+    double *D = DC(c).V;
+    const cfd_rows R(p,3);
 
-    ILOOP
-    JLOOP
-    KLOOP
-    D(i,j,k) = 0.0;
+    R.columns([&](int, int, long q){std::fill(D+q,D+q+R.nk,0.0);});
     }
 
     if(!devpred)
     imex_pre(p,a,c,s,out);
+
+    if(air!=nullptr)
+    {
+    MOMRK_LOOP(c, if(air[IJK]) out(i,j,k) = uin(i,j,k); )
+    }
+
     diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
 
-	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    if(s==0)
+	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes: nothing to add to a solution
+    // the diffusion holds on the device, whose field on the host is not current either
+    idiff2_FS_device *hd = dynamic_cast<idiff2_FS_device*>(pdiff);
+    const bool onhold = (hd!=nullptr && hd->holds(c,out.V));
+
+    if(s==0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += p->dt*cpor*F(i,j,k); )
     }
 
-    if(s>0)
+    if(s>0 && !onhold)
     {
     MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
     }
@@ -1675,7 +1964,7 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
     const double gs = ls_gamma[s];
     const double zs = ls_zeta[s];
 
-    sources(p,a,pgc,pvrans,c,un);
+    sources(p,a,pgc,pvrans,c,un,a->u,a->v,a->w);
     rhs(p,a,c);
 
     // combine the explicit terms first (sources, pressure, convection), then solve the implicit diffusion
@@ -1715,8 +2004,8 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
 // common parts of a stage
 // ---------------------------------------------------------------------------------------------
 
-// ust: the velocity component c of the stage, used by the explicit wall shear
-void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &ust)
+// ust: the velocity component c of the stage, U, V, W: the three of them, used by the explicit wall shear
+void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &ust, field &U, field &V, field &W)
 {
     // N 67 1 (N 40 5): the pressure gradient of p(n) over the face density of the level set before its
     // last transport (frk1), the one the projection of p(n) divided by. With the current level set the
@@ -1724,6 +2013,9 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     // fluid, over their new density: (1/rho_new - 1/rho_old) grad p(n) is not a gradient, the projection
     // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
     // it (the first step, a new patch of the mesh refinement) the current level set.
+    if(a->ice!=nullptr)
+    a->ice->source(p,a,c);
+
     const bool pold = (pgold && phiold_valid>0.5);
     auto pswap = [&](){ if(pold) std::swap(a->phi.V,frk1->V); };
 
@@ -1731,7 +2023,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->isource(p,a);
 	pflow->isource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_u);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_u);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{
@@ -1746,7 +2038,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->jsource(p,a);
 	pflow->jsource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_v);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_v);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{
@@ -1761,7 +2053,7 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     {
 	pturb->ksource(p,a);
 	pflow->ksource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_w);
+	bcmom_start(a,p,pgc,pturb,ust,U,V,W,gcval_w);
 	mom_lap(MT_SRC);
 	if(!pgskip)
 	{
@@ -1773,6 +2065,66 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
     }
 }
 
+// every entry is 0 (either sign)
+static bool momrk_all_zero(const double *v, long nv)
+{
+    unsigned long long acc = 0;
+
+    for(long q=0; q<nv; ++q)
+    {
+    unsigned long long b;
+    memcpy(&b,v+q,sizeof(b));
+    acc |= b;
+    }
+
+    return (acc<<1)==0;
+}
+
+// N 60, velocities held on the device (idiff2_FS_device::hold): component c has no source but the wall law, and the
+// device has the list of its faces. The list is made again when the loops or the faces change.
+// REEF3D_CFD_DEVICE_WALL=0: the sources of the host
+bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_WALL"); return !(e!=nullptr && e[0]=='0');}();
+    static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
+
+    // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
+    // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
+    if(!on || !gker || dd==nullptr || !dd->holding_on() || dynamic_cast<kepsilon_void*>(pturb)==nullptr
+       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
+    return false;
+
+    // ice floes (A 380): the source of the lid pressure is made on the host (sources)
+    if(a->ice!=nullptr)
+    return false;
+
+    // external forces of the host (Fext): rhs() adds them to F
+    const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+
+    if(!momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax))
+    return false;
+
+    const long key = dd->walls_key(p,c);
+
+    if(!dd->walls_known(c,key))
+    {
+        cfd_wall_list L;
+        bool ok = wall_list(p,a,c,L);
+
+        if(ok)
+        ok = dd->walls_set(c,key,L);
+        else
+        dd->walls_none(c,key);
+
+        static bool said = false;
+        if(p->mpirank==0 && !said)
+        cout<<"N 60 "<<p->N60<<": the wall law of the momentum "<<(ok ? "in the predictor of the device" : "on the host")<<endl;
+        said = true;
+    }
+
+    return dd->walls_ok(c);
+}
+
 // gravity, external forces and the source terms collected in rhsvec, added to F, G, H
 // the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
 // gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
@@ -1781,6 +2133,27 @@ void momentum_rk::rhs(lexer *p, fdm *a, int c)
 {
 	n=0;
     const bool nog = (p->N54>0.0);
+
+    // N 60, the predictor on the device (gdev): with no source in rhsvec and no external force, what is
+    // added to F is gravity and W 29, the same in every cell. The kernel adds it (gleft), and the loop
+    // below, which would add it, take the largest acceleration and write the zeros again, is left out
+    if(gdev)
+    {
+        const double *E = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+        const double g = (c==0) ? a->gi : ((c==1) ? a->gj : a->gk);
+        const double w29 = (c==0) ? p->W29_x : ((c==1) ? p->W29_y : p->W29_z);
+        double &mx = (c==0) ? a->maxF : ((c==1) ? a->maxG : a->maxH);
+
+        // the entries of rhsvec the sources set to 0 before they wrote (NLOOP4), which hold those of the loop
+        const long nr = MIN(long(a->rhsvec.V.size()),long(p->sizeM4[1]));
+
+        if(fempty || (p->sizeM4[0]==0 && momrk_all_zero(a->rhsvec.V.data(),nr) && momrk_all_zero(E,long(p->imax)*p->jmax*p->kmax)))
+        {
+            mx = MAX(nog ? fabs(0.0 + w29) : fabs(0.0 + g + w29),mx);
+            gleft = true;
+            return;
+        }
+    }
 
     if(c==0)
 	ULOOP
@@ -1882,14 +2255,65 @@ void momentum_rk::amr_projection(lexer *p, fdm *a, ghostcell *pgc, int s)
 // after the pressure correction: relaxation zones and the ghost cells of the velocities
 void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w)
 {
+    // REEF3D_CFD_DEVICE_TIME=1: line 'N 60 time after the projection'
+    const bool tm = cfd_device_clock::on();
+    double tl = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); apt[q]+=t-tl; tl=t;}};
+
+    // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
+    // zones on the device too where the flow has them as a kernel, then to the host
+    bool relaxed = false, ghosts = false;
+
+    if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
+    {
+    relaxed = pflow->vel_relax_device(p,a,pgc,hd);
+    lap(0);
+    ghosts = hd->flush() && relaxed;
+    lap(1);
+    }
+
+    else
+    idiff2_FS_device::flush_held();
+
+    if(!relaxed)
+    {
 	pflow->u_relax(p,a,pgc,u);
 	pflow->v_relax(p,a,pgc,v);
 	pflow->w_relax(p,a,pgc,w);
-	pflow->p_relax(p,a,pgc,a->press);
+    }
+    lap(2);
 
+	pflow->p_relax(p,a,pgc,a->press);
+    lap(3);
+
+    // the kernel has set them (flush)
+    if(!ghosts)
+    {
 	pgc->start1(p,u,gcval_u);
 	pgc->start2(p,v,gcval_v);
 	pgc->start3(p,w,gcval_w);
+    }
+    lap(4);
+
+    if(tm)
+    {
+        ++apn;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double s = double(apn);
+            cout<<"N 60 time after the projection: per step relaxation on the device "<<apt[0]/s<<" + read of the velocities "<<apt[1]/s
+                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s<<" s"<<endl;
+
+            for(int q=0; q<5; ++q)
+            apt[q] = 0.0;
+            apn = 0;
+        }
+    }
+
+    // the velocities of the device are no longer those of the host
+    if(psingle!=nullptr || ppic!=nullptr)
+    idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water
     if(ppic!=nullptr && ppic->singlephase())
@@ -1984,6 +2408,8 @@ void momentum_rk::imex_pre(lexer *p, fdm *a, int c, int s, field &f)
     if(!imex || !imex_use[s])
     return;
 
+    idiff2_FS_device::explicit_flush();
+
     field &D = DC(c);
 
     MOMRK_LOOP(c, f(i,j,k) += p->dt*D(i,j,k); )
@@ -2008,6 +2434,15 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
         if(c==1 && p->j_dir==0)
         continue;
 
+        // N 60, one step: left on the device for the predictor of the next step
+        if(stages==1 && !twoproj)
+        if(idiff2_FS_device *dd = dynamic_cast<idiff2_FS_device*>(pdiff))
+        if(dd->apply_hold(p,a,pgc,c,DC(c),ws,U,V,W))
+        continue;
+
+        // F 41: no diffusion in the air that the next predictor leaves out
+        const air_skip_scope as_((psingle!=nullptr && !conservative && p->N60==0) ? psingle->air_faces(p,a,c,AIR_CELLS) : nullptr);
+
         if(c==0)
         pdiff->apply_u(p,a,pgc,*Dtmp,U,V,W);
 
@@ -2020,7 +2455,7 @@ void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field
     field &D = DC(c);
     field &T = *Dtmp;
 
-    MOMRK_LOOP(c, D(i,j,k) += ws*T(i,j,k); )
+    cfd_rows(p,c).add(D.V,ws,T.V);
     }
 }
 

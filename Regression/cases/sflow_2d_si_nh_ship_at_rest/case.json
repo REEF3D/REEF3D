@@ -1,0 +1,20 @@
+{
+ "description": "The pressure box of sflow_2d_amr_ship at rest (X 10 3, X 210 0) with the semi-implicit step and the improved-dispersion non-hydrostatic pressure (A 210 12, A 220 3): the h^3 lap term takes the level with the ship pressure, eta + p/(rho g), so the hollow under the hull stays (sinkage below 1e-5 mm, the tolerance of the solver; 1.5 mm at a draft of 30 mm with eta alone).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "ship",
+  "6dof",
+  "well_balanced"
+ ],
+ "covers": [
+  "sflow_momentum_SI::nh_predictor with sps"
+ ],
+ "check_atol": 1e-06,
+ "architect": "Hans Bihs"
+}

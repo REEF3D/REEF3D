@@ -110,13 +110,33 @@ void dem_core::detect(double margin)
             break;
         }
 
-        for(size_t k=0; k<np; ++k)
+        // in pieces, whose contacts are put together in the order of the pairs
+        const int piece = parfor ? 64 : std::max(int(np),1), npc = (int(np)+piece-1)/piece;
+        if(npc<=1)
         {
-            int a = pairs[k].first, b = pairs[k].second;
-            double pm = pair_margin(a,b);
-            if(sg[k] < pm)
-            narrow(a,b,pm);
+            for(size_t k=0; k<np; ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                double pm = pair_margin(a,b);
+                if(sg[k] < pm)
+                narrow(a,b,pm,contacts,nwork);
+            }
+            return;
         }
+        vector<vector<dem_contact>> found(npc);
+        each(npc,[&](int q)
+        {
+            narrow_work w;
+            for(size_t k=size_t(q)*piece; k<std::min(np,size_t(q+1)*piece); ++k)
+            {
+                int a = pairs[k].first, b = pairs[k].second;
+                double pm = pair_margin(a,b);
+                if(sg[k] < pm)
+                narrow(a,b,pm,found[q],w);
+            }
+        });
+        for(auto &f : found)
+        contacts.insert(contacts.end(),f.begin(),f.end());
         return;
     }
 
@@ -135,6 +155,13 @@ void dem_core::detect(double margin)
         return;
         if(A.fixed && Bb.fixed)
         return;
+        // a floating body (6DOF): not with another one, and with a fixed particle only if it can move
+        if(A.structure || Bb.structure)
+        {
+            const dem_body &S = A.structure ? A : Bb, &O = A.structure ? Bb : A;
+            if(O.structure || (O.fixed && S.mov.isZero() && S.mow.isZero()))
+            return;
+        }
         if(!mine(a,b))
         return;
         double rs = shapes[A.shape].rbound + shapes[Bb.shape].rbound + margin;
@@ -143,7 +170,7 @@ void dem_core::detect(double margin)
             if(pairlist)
             pairs.push_back({a,b});
             else
-            narrow(a,b,margin);
+            narrow(a,b,margin,contacts,nwork);
         }
     };
 
@@ -304,8 +331,20 @@ void dem_core::detect(double margin)
     }
 }
 
-void dem_core::narrow(int a, int b, double margin)
+void dem_core::each(int n, const std::function<void(int)> &f) const
 {
+    if(parfor && n>1)
+    parfor(n,f);
+    else
+    for(int i=0; i<n; ++i)
+    f(i);
+}
+
+void dem_core::narrow(int a, int b, double margin, vector<dem_contact> &contacts, narrow_work &w)
+{
+    vector<double> &edgephi = w.edgephi, &nodephi = w.nodephi;
+    vector<dem_vec> &nodey = w.nodey;
+    vector<char> &nodeyset = w.nodeyset;
     const dem_body &A = bodies[a], &B = bodies[b];
     const dem_shape &SA = shapes[A.shape], &SB = shapes[B.shape];
 
@@ -362,12 +401,57 @@ void dem_core::narrow(int a, int b, double margin)
         if(y.norm() > Sg.rbound + r + margin)
         return;
 
+        if(Sg.hull() && Sg.box_distance(y) > r + margin)
+        return;
+
         double gap = Sg.sdf(y) - r;
+
+        // a hull: every face and edge that the sphere touches (in the corner between a deck and a wall
+        // there are two). With the centre inside the hull the shortest way out, as for the other shapes
+        if(Sg.hull() && gap<margin && gap>-r)
+        {
+            Sg.hull_touch(y,r+margin,w.touch);
+            for(const dem_shape::hull_point &H : w.touch)
+            {
+                dem_vec n = Bg.R*H.n;
+                add(s,g,H.feature,Bs.x - n*(r+0.5*(H.d-r)),n,H.d-r);
+            }
+            if(!w.touch.empty())
+            return;
+        }
+
         if(gap<margin)
         {
+            // hollow STL shape: in an inner corner the sphere touches several faces
+            dem_vec nf[3];
+            double gf[3];
+            int nc = Sg.hollow_faces(y,r,margin,nf,gf);
+            for(int q=0; q<nc; ++q)
+            {
+                dem_vec n = Bg.R*nf[q];
+                // feature: the direction of the face in the body frame, which stays with the face
+                int k = 0;
+                for(int d=1; d<3; ++d)
+                if(fabs(nf[q](d))>fabs(nf[q](k)))
+                k = d;
+                add(s,g,1 + 6*q + 2*k + (nf[q](k)>0.0 ? 0 : 1),Bs.x - n*(r+0.5*gf[q]),n,gf[q]);
+            }
+            if(nc!=0)
+            return;
+
             dem_vec n = Bg.R*Sg.sdf_grad(y);
             add(s,g,0,Bs.x - n*(r+0.5*gap),n,gap);
         }
+        return;
+    }
+
+    // a hull: most particles within its bounding sphere are far from its surface
+    if(SA.hull() || SB.hull())
+    {
+        const dem_body &H = SA.hull() ? A : B, &O = SA.hull() ? B : A;
+        const dem_shape &SH = SA.hull() ? SA : SB, &SO = SA.hull() ? SB : SA;
+        dem_vec y = H.R.transpose()*(O.x - H.x);
+        if(SH.box_distance(y) > SO.rbound + margin || SH.sdf(y) > SO.rbound + margin)
         return;
     }
 
@@ -599,10 +683,15 @@ void dem_core::narrow(int a, int b, double margin)
         // STL node body: only its corners (dem_shape::corners). The sharp edges are searched below, and
         // the nodes inside its flat faces make no contacts with another body
         bool cornersonly = Sn.type==DEM_MESH && Sn.nodeside.size()==Sn.nodes.size();
-        size_t nq = cornersonly ? Sn.corners.size() : Sn.nodes.size();
+        // of a hull the corners and edges near the other body
+        const bool hulln = Sn.hull();
+        if(hulln)
+        Sn.hull_near(Rrel.transpose()*(-trel),rlim,w.cor,w.edg);
+        const vector<int> &cor = hulln ? w.cor : Sn.corners;
+        size_t nq = cornersonly ? cor.size() : Sn.nodes.size();
         for(size_t iq=0; iq<nq; ++iq)
         {
-            size_t q = cornersonly ? size_t(Sn.corners[iq]) : iq;
+            size_t q = cornersonly ? size_t(cor[iq]) : iq;
 
             dem_vec y = trel + Rrel*Sn.nodes[q];
             if(y.squaredNorm() > rlim*rlim)
@@ -651,8 +740,9 @@ void dem_core::narrow(int a, int b, double margin)
         // between two samples, so a sample within the margin plus one interval is searched.
         // The nodes on the edges as contacts gave 19 contacts per stone, and missed such crossings.
         if(Sn.type==DEM_MESH)
-        for(size_t ed=0; ed<Sn.edgens.size(); ++ed)
+        for(size_t ie=0; ie<(hulln ? w.edg.size() : Sn.edgens.size()); ++ie)
         {
+            const size_t ed = hulln ? size_t(w.edg[ie]) : ie;
             const dem_vec &ea = Sn.edgeend[2*ed], &eb = Sn.edgeend[2*ed+1];
             int ns = Sn.edgens[ed];
 
@@ -701,12 +791,29 @@ void dem_core::narrow(int a, int b, double margin)
             // within the margin and half an interval. The corners have their level set from the nodes above
             int sm = ns/2;
             double farm = margin + 0.5*h + double(std::max(sm-1,ns-1-sm))*h;
-            p[sm] = Sl.sdf_cut(ya + (double(sm)/double(ns))*(yb-ya),farm);
-            if(p[sm] >= farm)
-            continue;
+            // the edge of a hull can be long against the other body: only the part that passes it is sampled
+            int s0 = 0, s1 = ns;
+            if(hulln)
+            {
+                std::fill(p.begin(),p.end(),1.0e30);
+                double tm = -ya.dot(yb-ya)/(len*len);
+                double d2 = (ya + tm*(yb-ya)).squaredNorm(), rr = rlim + 2.0*h;
+                if(d2>=rr*rr)
+                continue;
+                double dt = sqrt(rr*rr-d2)/len;
+                s0 = int(std::max(0.0,floor((tm-dt)*double(ns))));
+                s1 = int(std::min(double(ns),ceil((tm+dt)*double(ns))));
+                sm = -1;
+            }
+            else
+            {
+                p[sm] = Sl.sdf_cut(ya + (double(sm)/double(ns))*(yb-ya),farm);
+                if(p[sm] >= farm)
+                continue;
+            }
 
             bool close = false;
-            for(int si=0; si<=ns; ++si)
+            for(int si=s0; si<=s1; ++si)
             {
                 if(si==0 || si==ns)
                 {
@@ -726,7 +833,7 @@ void dem_core::narrow(int a, int b, double margin)
             continue;
 
             int found = 0;
-            for(int si=1; si<ns; ++si)
+            for(int si=std::max(1,s0); si<std::min(ns,s1+1); ++si)
             {
                 if(p[si]>=margin+0.5*h || p[si]>p[si-1] || p[si]>=p[si+1])
                 continue;
@@ -853,7 +960,8 @@ void dem_core::narrow(int a, int b, double margin)
         dem_vec ys[2];
         int fs[2];
         // (not for an STL polyhedron: its deepest point is a corner or lies on an edge, see above)
-        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound) && !(Sn.type==DEM_MESH && Sn.polyhedron))
+        // (nor for a hull, all its edges are searched)
+        if(trel.squaredNorm() <= (rlim+Sn.rbound)*(rlim+Sn.rbound) && !(Sn.type==DEM_MESH && (Sn.polyhedron || hulln)))
         {
             // a line of support (cylinder on its side): on a curved body the deepest point lies between
             // its ends (crossed cylinders); the level set is convex along the line for a convex body
@@ -1011,7 +1119,7 @@ void dem_core::planes_contacts(double marginall)
         for(size_t nb=0; nb<bodies.size(); ++nb)
         {
             const dem_body &B = bodies[nb];
-            if(!B.active || B.fixed || B.ghost)
+            if(!B.active || B.fixed || B.ghost || B.structure)
             continue;
             if(B.tier==1 && myrank!=0)
             continue;
@@ -1085,6 +1193,7 @@ void dem_core::reduce()
     // Per body pair (or body-wall), contacts are clustered by normal and each cluster is reduced to
     // the deepest point plus farthest-point samples. This keeps the patch extent (and so the
     // moment arm) but removes most of the static indeterminacy that slows projected Gauss-Seidel.
+    dropped.clear();
     if(manifold<=0 || contacts.size()<2)
     return;
 
@@ -1104,11 +1213,44 @@ void dem_core::reduce()
     vector<dem_contact> out;
     out.reserve(contacts.size());
 
-    size_t s=0;
-    while(s<contacts.size())
+    // in pieces of whole pairs, put together in their order
+    const size_t nc = contacts.size();
+    const size_t piece = parfor ? 512 : nc;
+    vector<size_t> start(1,0);
+    while(start.back()<nc)
+    {
+        size_t e = std::min(nc,start.back()+piece);
+        while(e<nc && lo(contacts[e])==lo(contacts[e-1]) && hi(contacts[e])==hi(contacts[e-1]))
+        ++e;
+        start.push_back(e);
+    }
+    if(start.size()<=2)
+    reduce_pairs(0,nc,out,dropped);
+    else
+    {
+        vector<vector<dem_contact>> part(start.size()-1), left(start.size()-1);
+        each(int(part.size()),[&](int q) {reduce_pairs(start[q],start[q+1],part[q],left[q]);});
+        for(size_t q=0; q<part.size(); ++q)
+        {
+            out.insert(out.end(),part[q].begin(),part[q].end());
+            dropped.insert(dropped.end(),left[q].begin(),left[q].end());
+        }
+    }
+
+    contacts.swap(out);
+}
+
+// the contacts s to send of whole body pairs, reduced, appended to out, the ones left out to left
+void dem_core::reduce_pairs(size_t s, size_t send, vector<dem_contact> &out, vector<dem_contact> &left)
+{
+    auto lo = [](const dem_contact &c) {return c.b>=0 ? std::min(c.a,c.b) : c.a;};
+    auto hi = [](const dem_contact &c) {return c.b>=0 ? std::max(c.a,c.b) : c.b;};
+    auto pn = [](const dem_contact &c) {return (c.b>=0 && c.a>c.b) ? dem_vec(-c.n) : c.n;};
+
+    while(s<send)
     {
         size_t e=s;
-        while(e<contacts.size() && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
+        while(e<send && lo(contacts[e])==lo(contacts[s]) && hi(contacts[e])==hi(contacts[s]))
         ++e;
 
         // the same contact point twice: from both sides of a pair (two curved bodies touch in one point,
@@ -1366,9 +1508,12 @@ void dem_core::reduce()
 
             for(size_t c : sel)
             out.push_back(contacts[c]);
+
+            std::sort(sel.begin(),sel.end());
+            for(size_t c : mem)
+            if(!std::binary_search(sel.begin(),sel.end(),c))
+            left.push_back(contacts[c]);
         }
         s=e;
     }
-
-    contacts.swap(out);
 }

@@ -1,0 +1,19 @@
+{
+ "base": "hydro_catchment_hbv",
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "hydro_forcing.dat"
+ ],
+ "description": "hydro_catchment_hbv for 100 h with 38 stations (a gridded analysis): every cell takes the 8 nearest stations (hydro_core::read_forcing, more than 32 stations) with inverse distance weights.",
+ "tags": [
+  "quick",
+  "hydro",
+  "catchment",
+  "snow"
+ ],
+ "covers": [
+  "forcing from the nearest stations of a gridded analysis"
+ ],
+ "architect": "Hans Bihs"
+}

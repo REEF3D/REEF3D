@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 150,
+ "description": "cfd_2d_still_amr_top_step_band with three levels (G 1 2): level 1 over x 0.08-1.52 m up to z = 0.60 m (G 16), the two boxes with their tops at 0.40 and 0.48 m on level 2 (dx 10 mm), the free surface (0.38 m) one cell of level 1 under the lower top, inside the interface band of level 1 (0.042 m). The coarser grid of the columns is a patch. 9e-6 m/s after 150 steps (0.74 m/s with the columns tied across the plane on top of each patch).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr_column.h: cfd_amr_column_shift, the weight between the fine cell under the plane on top of a patch and the coarse cell above it on both grids, from one height with the same fluid",
+  "cfd_amr::pr_hydro: the anchor of the columns of a patch from that weight (anchf), also under another patch of the level",
+  "cfd_amr::restrict_press_hydro: the same anchor",
+  "the coarser grid of the columns a patch (three levels)"
+ ]
+}

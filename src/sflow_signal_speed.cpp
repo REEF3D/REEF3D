@@ -41,6 +41,8 @@ void sflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm2D *b,
     const double g = fabs(p->W22);
     const int nj = p->jmax;
     const int *const wet = p->wet;
+    // X 402 2: long waves under a rigid hull are faster
+    const double *const lid = b->lid!=nullptr ? b->lid->V : nullptr;
     
     // signal speed x-dir; the two wave speeds of a face are taken once (the same values as before)
     {
@@ -57,7 +59,8 @@ void sflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm2D *b,
         if(flag[q]>0)
         {
         const double uL = us[q], uR = un[q];
-        const double cL = sqrt(g*ds[q]), cR = sqrt(g*dn[q]);
+        const double lf = lid!=nullptr ? 0.5*(lid[q] + lid[q+nj]) : 0.0;
+        const double cL = sqrt(g*(ds[q]+lf)), cR = sqrt(g*(dn[q]+lf));
         const int wL = wet[q], wR = wet[q+nj];
         
         if(wL==1 && wR==1)
@@ -109,7 +112,8 @@ void sflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm2D *b,
         if(flag[q]>0)
         {
         const double uL = ve[q], uR = vw[q];
-        const double cL = sqrt(g*de[q]), cR = sqrt(g*dw[q]);
+        const double lf = lid!=nullptr ? 0.5*(lid[q] + lid[q+1]) : 0.0;
+        const double cL = sqrt(g*(de[q]+lf)), cR = sqrt(g*(dw[q]+lf));
         const int wL = wet[q], wR = wet[q+1];
         
         if(wL==1 && wR==1)

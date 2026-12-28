@@ -1,0 +1,19 @@
+{
+ "description": "Wave-driven longshore current without periodic sides: oblique regular waves (Stokes 2nd order, H 0.08 m, T 1.2 s, B 105 20 deg) on a plane 1:10 beach, 9.6 m along the shore, with relaxation zones of 2 m along y- and y+ (B 520 method 1) and outflow sides behind them (C 12 2, C 13 2): the open sides of a coast (iowave_nhflow_lateral.cpp), the waves carried from the offshore depth to the breaker zone, from there those of the domain next to the zone, the mean flow free. RK2, non-hydrostatic, bed friction, wetting and drying; 600 steps (about 20 wave periods).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "zones",
+  "wetdry"
+ ],
+ "covers": [
+  "iowave_nhflow_lateral",
+  "iowave::nhflow_open_edges: bc_method::lateral"
+ ],
+ "architect": "Hans Bihs"
+}

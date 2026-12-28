@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_3d_dem_6dof_stones",
+ "np": 2,
+ "steps": 100,
+ "same_as": "nhflow_3d_dem_6dof_stones",
+ "chain": [
+  {
+   "case": "nhflow_3d_dem_6dof_stones",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_DEM",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "the restart of nhflow_3d_dem_6dof_stones from its checkpoint at step 50 (I 45 50): velocities and contact load of the floating body in the checkpoint of the DEM; regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "6dof",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::ckpt_state (floating bodies)"
+ ]
+}

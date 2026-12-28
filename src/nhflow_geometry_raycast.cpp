@@ -87,6 +87,8 @@ void nhflow_geometry::ray_cast(lexer *p, fdm_nhf *d, ghostcell *pgc, double *LS)
             
             if(rayiter==1)
             {
+            // once: the band leaves the flags as they are (with 377 boxes A 581 it took a quarter of the run time)
+            if(qn==0)
             pgc->startintV(p,IO,1);
             
             // VRANS: distance to the exposed surface only (layer_faces), all faces otherwise

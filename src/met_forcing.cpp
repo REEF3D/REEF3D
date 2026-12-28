@@ -226,7 +226,7 @@ void met_forcing::source_sflow(lexer *p, ghostcell *pgc, slice &F, int dir, slic
     if(wind)
     SLICELOOP4
     WETDRY
-    F(i,j) += T(i,j);
+    F(i,j) += ice!=nullptr ? (1.0-(*ice)(i,j))*T(i,j) : T(i,j);
 
     if(pressure)
     SLICELOOP4
@@ -264,7 +264,7 @@ void met_forcing::source_nhflow(lexer *p, ghostcell *pgc, double *F, int dir, sl
 
         SLICELOOP4
         WETDRY
-        F[IJK] += T(i,j)/p->DZN[KP];
+        F[IJK] += (ice!=nullptr ? (1.0-(*ice)(i,j))*T(i,j) : T(i,j))/p->DZN[KP];
     }
 
     // air pressure gradient and Coriolis force in every layer

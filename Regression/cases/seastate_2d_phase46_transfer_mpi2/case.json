@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_phase46_transfer",
+ "np": 2,
+ "description": "seastate_2d_phase46_transfer on 2 ranks: the mapping of the transfer function on the cells of a rank and its halo, the reference points on one or both ranks; the parameters, the spectra of the handover (A 760) and of the nesting output (A 785) as on one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_f_transfer across the ranks"
+ ],
+ "same_as": "seastate_2d_phase46_transfer"
+}

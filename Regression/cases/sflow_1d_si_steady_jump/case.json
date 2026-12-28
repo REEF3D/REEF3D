@@ -1,0 +1,21 @@
+{
+ "description": "SFLOW semi-implicit (A 210 11): steady hydraulic jump at Froude number 4 behind a crest, frictionless; exact position x = 9.00 m, the start-up from the exact profile; until the jump stands: sflow_1d_si_steady_jump_100s (validation SFLOW SI Fast Flow/01_steady_jump). Defaults of A 231 (dissipation on) and A 232 (0.005 m).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 1500,
+ "files": [
+  "geo.dat",
+  "sflow-level.dat"
+ ],
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "mass flux dissipation on reconstructed levels (A 231 -1)",
+  "edge of the grid behind a fast inflow"
+ ],
+ "architect": "Hans Bihs"
+}

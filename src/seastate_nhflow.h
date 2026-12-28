@@ -42,8 +42,19 @@ depth-averaged quantities:
                averaged velocity Ub = sum U DZN, environment (eta, WL,
                Ub, Vb), wave step when due, wave force
   u_source     wave force [m^2/s^2] in the momentum right-hand side of
-  v_source     every layer (uniform over the depth: sum F DZN = F_w),
-               every RK stage
+  v_source     every layer (sum F DZN = F_w), every RK stage: the
+               momentum of the breaking waves (the roller) acts near
+               the surface (surface_share), the rest is uniform over
+               the depth. The set-up balances the mean of the force;
+               its excess at the surface drives the undertow
+               (Walstra et al. 2000; Uchiyama et al. 2010). Uniform,
+               the mean current was a plug
+  production   the energy of the breaking waves becomes turbulence
+               near the surface, in the k and the epsilon (omega)
+               equation (nhflow_strain::Pk_update; Walstra et al.
+               2000, Lesser et al. 2004)
+               (A 750 1; the remote waves A 750 2 send the total force
+               only: uniform, no production)
   mass_source  -div(M) in the continuity of every RK stage (vortex
                force, A 751 2)
   ghostcells   surfbeat (A 770 1): long-wave ghost cells at the x- side,
@@ -86,12 +97,19 @@ public:
     void v_source(lexer*, fdm_nhf*);
     void mass_source(lexer*, fdm_nhf*, slice&);
 
+    // turbulence production of the breaking waves [m^2/s^3] in the cell (ii,jj,kk)
+    double production(lexer*, fdm_nhf*, int ii, int jj, int kk);
+
     // long-wave boundary (surfbeat): ghost cells of the x- side
     void ghostcells(lexer*, fdm_nhf*, double *UH, double *VH, double *WH);
     void wl_ghostcells(lexer*, fdm_nhf*, slice &WL);
 
 private:
     void average(lexer*, fdm_nhf*);
+
+    // depth profile of what breaking hands over: 4/Hrms (1 - 2 z'/Hrms) for z' < Hrms/2 below the surface, mean over
+    // the layer kk times the water depth (sum share DZN = 1)
+    double surface_share(lexer*, fdm_nhf*, int ii, int jj, int kk);
 
     // the grids of a curvilinear or multi-block host on this rank (level 0 first), their depth-averaged velocities
     void host_grids(lexer*, fdm_nhf*, std::vector<seastate_host_grid>&);

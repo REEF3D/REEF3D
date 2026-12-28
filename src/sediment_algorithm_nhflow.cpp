@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sediment_f.h"
 #include"sediment_fdm.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"ioflow.h"
@@ -96,6 +97,10 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     porepressure_nhflow(p,d,pgc);
     
     pbedshear->taucritbed(p,d,pgc,s);
+
+    // the critical Shields number from the seepage at the bed (soil stress model, S 218)
+    if(p->S218>0 && soil_stress::instance!=nullptr)
+    soil_stress::instance->critical_shields(p,s);
     
     // wave formulas (S 11 6-9): the depth-averaged current of the log profile through the bottom layer
     if(pbedw!=nullptr)
@@ -140,9 +145,14 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     transport_direction(p,pgc,0);
     
     // sandslide ********
+    drained_slope_nhflow(p,d,pgc);
+
     if(p->sediter%p->S94==0)
     pslide->start(p,pgc,s);
     
+    // S 134 1: no sediment out of the solids
+    rigid_bed(p,pgc,d->bed);
+
     // relax *******
 	prelax->start(p,pgc,s);
     

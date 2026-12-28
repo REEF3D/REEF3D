@@ -16,6 +16,7 @@ x updated the breaking models: crest tracking and deep-water breakers (FNPF, NHF
 x updated the breaking viscosity controls (NHFLOW)
 x updated wetting and drying (FNPF)
 x added the HLLC Riemann solver (SFLOW)
+x fixed breaking persistence, the breaking region follows the front of the bore (SFLOW)
 x added WENO-Z and TENO5 weights
 x added one-step Godunov time schemes (CFD)
 x added a single-phase level set with the ghost fluid method (CFD)

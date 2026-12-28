@@ -1,0 +1,23 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1) and REEF3D::HYDRO rain (R 10 1, 50 mm/h) on dry hills in a closed basin: thin water in the lowest part of every cell, runoff into ponds; the volume is that of the rain.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "geo.dat",
+  "subgrid-topo.asc"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying",
+  "hydro"
+ ],
+ "covers": [
+  "sflow_subgrid with hydro_sflow::mass_source"
+ ],
+ "architect": "Hans Bihs"
+}

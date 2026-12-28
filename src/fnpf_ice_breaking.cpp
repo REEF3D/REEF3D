@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"ice_contact.h"
+#include"seastate_ice.h"
 #include<iomanip>
 #include<algorithm>
 #include<random>
@@ -245,7 +246,7 @@ void fnpf_ice::breaking_moments(lexer *p)
     const size_t nf = floe.size();
     Mcut.assign(nq*nf + 2*ndir*nf,0.0);
     
-    if(!(breakflag&1))
+    if(!(breakflag&1) || planar==1)
     return;
     
     // bin origin and width per floe and direction, from the planform extent (identical on all ranks)
@@ -433,8 +434,9 @@ void fnpf_ice::breaking_decide(lexer *p)
         return sp;
     };
 
-    // flexural: beam on elastic foundation (or rigid statics) along each direction
-    if(breakflag&1)
+    // flexural: beam on elastic foundation (or rigid statics) along each direction (planar floes: no lid loads, only
+    // the spectra of SEASTATE, wave_breaking)
+    if((breakflag&1) && planar==0)
     {
     const int nbin = noff;
     const int nq = ndir*nbin;
@@ -445,7 +447,7 @@ void fnpf_ice::breaking_decide(lexer *p)
     for(size_t f=0; f<nf; ++f)
     {
         fnpf_ice_floe &fl = floe[f];
-        if(fl.type!=0 || fl.Awet<=0.0)
+        if(fl.type!=0 || fl.frozen || fl.Awet<=0.0)
         continue;
         
         // planform at the centre of mass level, relative to it
@@ -580,7 +582,7 @@ void fnpf_ice::breaking_decide(lexer *p)
         
         const size_t f = it->second;
         fnpf_ice_floe &fl = floe[f];
-        if(fl.type!=0)
+        if(fl.type!=0 || fl.frozen)
         continue;
         
         const cavg &ca = kv.second;
@@ -639,7 +641,7 @@ void fnpf_ice::breaking_decide(lexer *p)
             const size_t f = size_t(cmap[side==0 ? rc.a : rc.b]);
             const size_t o = size_t(cmap[side==0 ? rc.b : rc.a]);
             fnpf_ice_floe &fl = floe[f];
-            if(fl.type!=0 || ratio[f]>=1.0)
+            if(fl.type!=0 || fl.frozen || ratio[f]>=1.0)
             continue;
             
             const double L = (Lspall>0.0) ? Lspall : fl.h;
@@ -683,6 +685,76 @@ void fnpf_ice::breaking_decide(lexer *p)
     for(size_t f=0; f<nf; ++f)
     for(const auto &c : cuts[f])
     splits.push_back(c);
+}
+
+void fnpf_ice::wave_breaking(lexer *p)
+{
+    // Flexural failure of the floes by the waves of the spectra (ice_waves::strain): the rank with the centre of a floe
+    // has its spectrum, rank 0 the cuts. One crack across the mean wave direction through the centre of a floe longer
+    // than half a wave length; the pieces are looked at with the next wave step.
+    if(pwaves->steps==wavestep)
+    return;
+
+    wavestep = pwaves->steps;
+
+    const int nv = 4;
+    vector<double> buf(nv*floe.size(),0.0);
+
+    for(size_t f=0; f<floe.size(); ++f)
+    {
+        const fnpf_ice_floe &fl = floe[f];
+        double eps,half,nx,ny;
+
+        if(fl.type==0 && pwaves->strain(p,fl.x[0],fl.x[1],fl.h,fl.rho,Emod,nu,eps,half,nx,ny))
+        {
+        buf[nv*f]   = Emod*eps;
+        buf[nv*f+1] = half;
+        buf[nv*f+2] = nx;
+        buf[nv*f+3] = is2D ? 0.0 : ny;
+        }
+    }
+
+    if(p->mpi_size>1 && !buf.empty())
+    MPI_Allreduce(MPI_IN_PLACE, buf.data(), int(buf.size()), MPI_DOUBLE, MPI_SUM, comm);
+
+    for(size_t f=0; f<floe.size(); ++f)
+    {
+        fnpf_ice_floe &fl = floe[f];
+        const double *b = &buf[nv*f];
+
+        if(fl.type!=0)
+        continue;
+
+        fl.sigmax = b[0];
+
+        if(p->mpirank>0 || b[0]<fl.sigf || b[1]<=0.0)
+        continue;
+
+        const double n = sqrt(b[2]*b[2] + b[3]*b[3]);
+        if(n<=0.0)
+        continue;
+        const double nx = b[2]/n, ny = b[3]/n;
+
+        vector<double> px,py;
+        world_polygon(fl,px,py);
+        double smin=1.0e20, smax=-1.0e20;
+        for(size_t q=0; q<px.size(); ++q)
+        {
+        smin = MIN(smin, nx*px[q] + ny*py[q]);
+        smax = MAX(smax, nx*px[q] + ny*py[q]);
+        }
+
+        if(smax-smin <= b[1])
+        continue;
+
+        split sp;
+        sp.f=int(f); sp.mech=1; sp.nx=nx; sp.ny=ny; sp.s=nx*fl.x[0] + ny*fl.x[1]; sp.val=b[0]; sp.lim=fl.sigf;
+
+        double nbx,nby,sb;
+        int rb;
+        if(cut_valid(fl,sp,nbx,nby,sb,rb))
+        splits.push_back(sp);
+    }
 }
 
 void fnpf_ice::breaking_apply(lexer *p, ghostcell *pgc)
@@ -778,7 +850,7 @@ void fnpf_ice::breaking_apply(lexer *p, ghostcell *pgc)
 
     if(ns>0 && p->mpirank==0 && ncut+nspall>0)
     {
-    cout<<"FNPF ice: ";
+    cout<<mdl<<" ice: ";
     if(ncut>0)
     cout<<ncut<<" crack(s) ";
     if(nspall>0)

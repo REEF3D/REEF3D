@@ -30,10 +30,13 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"solver.h"
 #include"sediment_fdm.h"
+#include"sediment_waves.h"
+#include"seastate_nhflow.h"
 #include"ckpt_registry.h"
 #include"nhflow_breaking_profile.h"
+#include<utility>
 
-nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p)
+nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),DIVMS(p)
 {
 	gcval_susp=60;
 
@@ -48,6 +51,7 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p)
     SLICEBASELOOP
     WEM(i,j)=WEV(i,j)=WUM(i,j)=WUV(i,j)=WVM(i,j)=WVV(i,j)=EWB(i,j)=EWX(i,j)=EWD(i,j)=0.0;
     wm_ini=0;
+    wmf=p->S147;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -65,10 +69,26 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     pconvec->wet_mask(WETS);
     drysave(p,d,s);
     clearrhs(p,d);
-    wavemix(p,d,pgc);
+    wavemix(p,d,pgc,s);
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
+
+    // phase-averaged waves (S 110): the fluxes of the sediment differ from those of the water
+    const bool wf = wave_flux(p,d,s);
+
+    if(wf)
+    {
+    std::swap(d->FEx,FXS);
+    std::swap(d->FEy,FYS);
+    }
+
     pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
+
+    if(wf)
+    {
+    std::swap(d->FEx,FXS);
+    std::swap(d->FEy,FYS);
+    }
     
     // diffusion: conservative for D*C (diffusion()); curvilinear grid (G 50): the chain-rule form of nhflow_idiff
     if(p->geo_curv==1)
@@ -468,6 +488,25 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         return eps*(x*(1.0+e)/(1.0-e) - 1.0 - x);
     };
     
+    // bedforms (S 28 2) with the reference level z = a above the bottom cell: the water below a carries c_a (van Rijn; in
+    // Delft3D the layers under the reference layer), the settling-diffusion balance acts from a to the centre above
+    // only. Without it the profile started in the bottom cell, and thin layers lost suspended load: flume of van Rijn,
+    // a = 0.025 m, 20 layers of 0.02 m: 20 % less. The exchange between the layers below a is limited to 50 ws (the
+    // concentration changes by 2 % per layer): it does not make the implicit solve stiff
+    auto dist = [&](double eps, double zdn, double zup, double aref, double dzp, double wl)
+    {
+        const double dmin = MIN(dzp, 0.02*eps/MAX(s->ws*wl,1.0e-20));
+
+        return MAX(zup - MAX(zdn,aref), dmin);
+    };
+
+    auto below = [&](double eps, double w, double zdn, double zup, double aref, double dzp, double wl)
+    {
+        const double dzn = dist(eps,zdn,zup,aref,dzp,wl);
+
+        return (eps + fit(eps, w*dzn*wl))/dzn - eps/dzp;
+    };
+
     double eps,c;
     
     // S 135: the share of the breaking viscosity on the sigma faces (as diffusion())
@@ -493,6 +532,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
         const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
         const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
+        // the reference level z = a above the bottom cell (bedconc_VR: rbz = a, else at most the top of the bottom cell),
+        // sigma units; 0: a in the bottom cell
+        const double aref = (bedcell && s->rbz(i,j)>1.0000001*p->DZN[marge]*d->WL(i,j)) ? s->rbz(i,j)/MAX(d->WL(i,j),1.0e-20) : 0.0;
         
             // the face between the bottom cell and the cell above, seen from either cell
             if(bedcell && (k==0 || k==1) && p->DF[k==0 ? IJKp1 : IJKm1]>0)
@@ -509,10 +551,11 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             k=kb;
             
             // sigma distance from the node of the bottom cell to the centre above
-            const double dzn = MAX(dzs - MAX(s->rbz(i,j)-zc,0.0)/MAX(d->WL(i,j),1.0e-20), 0.25*dzs);
             const double phi = s->rbf(i,j);
             
             const double epv = eps + vbv2(0,1);
+            const double dzn = aref>0.0 ? dist(epv, p->ZP[marge], p->ZP[marge+1], aref, dzs, d->WL(i,j))
+                                        : MAX(dzs - MAX(s->rbz(i,j)-zc,0.0)/MAX(d->WL(i,j),1.0e-20), 0.25*dzs);
             const double a_old = (eps*(sface2 - sz2) + epv*sz2)/(dzs*p->DZN[KP]);
             const double a_new = (eps*(sface2 - sz2) + epv*sz2 + fit(epv, wface*dzn*d->WL(i,j))*sz2)/(dzn*p->DZN[KP]);
             
@@ -535,6 +578,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             eps = 0.5*(epsP + esed(p,d,i,j,k+1,d->VISC[IJKp1] + d->EV0[IJKp1])) + vbv2(k,k+1);
             c = fit(eps, fabs(WVEL[FIJKp1])*p->DZP[KP]*d->WL(i,j))*sz2/(p->DZP[KP]*p->DZN[KP]);
             
+            if(aref>p->ZP[KP])
+            c = below(eps, fabs(WVEL[FIJKp1]), p->ZP[KP], p->ZP[KP1], aref, p->DZP[KP], d->WL(i,j))*sz2/p->DZN[KP];
+
             d->M.t[n] -= c;
             d->M.p[n] += c;
             }
@@ -545,6 +591,9 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             eps = 0.5*(epsP + esed(p,d,i,j,k-1,d->VISC[IJKm1] + d->EV0[IJKm1])) + vbv2(k,k-1);
             c = fit(eps, fabs(WVEL[FIJK])*p->DZP[KM1]*d->WL(i,j))*sz2/(p->DZP[KM1]*p->DZN[KP]);
             
+            if(aref>p->ZP[KM1])
+            c = below(eps, fabs(WVEL[FIJK]), p->ZP[KM1], p->ZP[KP], aref, p->DZP[KM1], d->WL(i,j))*sz2/p->DZN[KP];
+
             d->M.b[n] -= c;
             d->M.p[n] += c;
             }
@@ -553,8 +602,15 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
     }
 }
 
-void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
 {
+    // phase-averaged waves (S 110): the flow does not contain them, their mixing comes from the wave parameters
+    if(s->pwave!=nullptr)
+    {
+    wavemix_mean(p,d,pgc,s);
+    return;
+    }
+
     // S 147: wave-related mixing of the suspended load after van Rijn (2007, J. Hydraul. Eng. 133(6), 668-689):
     // below delta_s the near-bed value, above 0.5 h the upper value, linear in between,
     //     eps_bed = 0.018 gamma_br delta_s U_d,   eps_max = 0.035 gamma_br h H/T,
@@ -641,10 +697,52 @@ void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->gcsl_start4(p,EWD,1);
 }
 
+/*--------------------------------------------------------------------
+Phase-averaged waves (S 110 1 SEASTATE, S 110 2 prescribed): the wave-related mixing of van Rijn (2007), the formulas of
+wavemix() with H = H_s and T = T_p of the cell and U_d = 2 U_rms, the peak orbital velocity of H_s. k_s is the roughness
+of the bedforms (S 28 2: ks_bed), else the bed roughness. Without it the sand lifted by the waves is mixed by the current
+only: flume tests of van Rijn et al. (1993), currents of 0.1 to 0.45 m/s with waves.
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::wavemix_mean(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
+{
+    sediment_waves *w = s->pwave;
+    const double hmin = MAX(p->A544, 1.0e-3);
+
+    wmf = p->S147>0.0 ? p->S147 : 1.0;
+
+    SLICELOOP4
+    {
+        const double h = d->WL(i,j);
+        const double H = w->Hs(i,j);
+        const double T = w->Tp(i,j)>0.0 ? w->Tp(i,j) : w->Tw(i,j);
+
+        EWB(i,j) = EWX(i,j) = EWD(i,j) = 0.0;
+
+        if(p->wet[IJ]!=1 || h<=hmin || !(H>0.0) || !(T>0.0))
+        continue;
+
+        const double Ud = 2.0*w->Ure(i,j);
+        const double ks = MAX(s->skin(i,j)<1.0 ? s->ks_bed(i,j) : s->ks_eff(i,j), 1.0e-6);
+        const double gbr = H/h>0.4 ? 1.0 + sqrt(MIN(H/h,1.0) - 0.4) : 1.0;
+        const double Ad = Ud*T/(2.0*PI);
+        const double dw = Ad>1.0e-6 ? 0.36*Ad*pow(Ad/ks,-0.25) : 0.0;
+        const double dls = MIN(MIN(MAX(2.0*gbr*dw, 0.05), 0.2), 0.5*h);
+
+        EWB(i,j) = 0.018*gbr*dls*Ud;
+        EWX(i,j) = 0.035*gbr*h*H/T;
+        EWD(i,j) = dls;
+    }
+
+    pgc->gcsl_start4(p,EWB,1);
+    pgc->gcsl_start4(p,EWX,1);
+    pgc->gcsl_start4(p,EWD,1);
+}
+
 double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
 {
     // the sediment diffusivity of a cell with the wave-related mixing of S 147: sqrt(e0^2 + (S 147 eps_w)^2)
-    if(p->S147<=0.0)
+    // (phase-averaged waves, S 110: factor 1)
+    if(wmf<=0.0)
     return e0;
     
     const double eb = EWB(a,b);
@@ -670,7 +768,7 @@ double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, dou
     else
     ew = eb + (ex - eb)*(z - ds)/(zh - ds);
     
-    ew *= p->S147;
+    ew *= wmf;
     
     return sqrt(e0*e0 + ew*ew);
 }
@@ -1007,4 +1105,138 @@ void nhflow_suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
     
     acc[0] = acc[1] = 0.0;
     s->edrate = nullptr;
+}
+
+/*--------------------------------------------------------------------
+Phase-averaged waves (S 110): the horizontal fluxes of the suspended load, as in SFLOW (sediment_susp2D)
+
+current   the suspended load moves with the Eulerian current (S 119 0). With the radiation stress (A 751 1) the fluxes of
+          NHFLOW are Lagrangian, their depth sum in a closed flume zero: the Stokes transport M of the faces is taken out
+          of every layer, and the return flow (undertow) carries the sand seawards. Before, it carried almost nothing.
+          With the vortex force (A 751 2) the fluxes are Eulerian; S 119 1 takes the Lagrangian current.
+          The Stokes transport leaves through the surface: the vertical fluxes get sigma div(M), no sand crosses the surface
+waves     the asymmetry transport velocity ua of S 117 in the direction of the waves, in every layer
+--------------------------------------------------------------------*/
+bool nhflow_suspended_IM1::wave_flux(lexer *p, fdm_nhf *d, sediment_fdm *s)
+{
+    if(s->pwave==nullptr || p->geo_curv==1)
+    return false;
+
+    const int n = p->imax*p->jmax*(p->kmax+2);
+
+    if(FXS==nullptr)
+    {
+    p->Darray(FXS,n);
+    p->Darray(FYS,n);
+    }
+
+    sediment_waves *w = s->pwave;
+    seastate_coupling *st = d->wave;
+
+    double sgn = 0.0;
+
+    if(st!=nullptr)
+    sgn = p->A751==2 ? (p->S119==1 ? 1.0 : 0.0) : (p->S119==1 ? 0.0 : -1.0);
+
+    const double r = st!=nullptr ? sgn*st->stokes_ramp(p) : 0.0;
+
+    // flux through the face between (a,b) and (a+ia,b+ja) that the sediment has in addition, per layer: ms the Stokes
+    // transport, the return value with the asymmetry velocity
+    auto face = [&](int a, int b, int ia, int ja, double &ms)
+    {
+        const int q = (a-p->imin)*p->jmax + (b-p->jmin);
+        const int qp = (a+ia-p->imin)*p->jmax + (b+ja-p->jmin);
+        const bool e1 = ia==1 ? a+p->origin_i==-1 : b+p->origin_j==-1;
+        const bool e2 = ia==1 ? a+p->origin_i==p->gknox-1 : b+p->origin_j==p->gknoy-1;
+
+        ms = 0.0;
+
+        // walls and solids are closed, the domain edges as in the flow
+        if((!e1 && (p->flagslice4[q]<0 || p->wet[q]==0)) || (!e2 && (p->flagslice4[qp]<0 || p->wet[qp]==0)))
+        return 0.0;
+
+        double f = 0.0;
+
+        if(r!=0.0 && st->wave_active(a,b)==1 && st->wave_active(a+ia,b+ja)==1)
+        {
+        slice4 &M = ia==1 ? st->stokes_x() : st->stokes_y();
+        ms = r*0.5*(M(a,b) + M(a+ia,b+ja));
+        }
+
+        if(!e1 && !e2)
+        {
+        slice4 &ed = ia==1 ? w->ex : w->ey;
+        f = 0.5*(w->ua(a,b)*ed(a,b)*d->WL(a,b) + w->ua(a+ia,b+ja)*ed(a+ia,b+ja)*d->WL(a+ia,b+ja));
+        }
+
+        return f + ms;
+    };
+
+    auto closed = [&](double *F)
+    {
+        KLOOP
+        if(fabs(F[IJK])>1.0e-14)
+        return false;
+
+        return true;
+    };
+
+    for(int q=0; q<n; ++q)
+    {
+    FXS[q] = d->FEx[q];
+    FYS[q] = d->FEy[q];
+    }
+
+    slice4 &dm = DIVMS;
+
+    SLICELOOP4
+    dm(i,j) = 0.0;
+
+    double ms;
+
+    for(i=-1; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    {
+        const double f = face(i,j,1,0,ms);
+        const bool edge = i+p->origin_i==-1 || i+p->origin_i==p->gknox-1;
+
+        if((f==0.0 && ms==0.0) || (edge && closed(d->FEx)))
+        continue;
+
+        KLOOP
+        FXS[IJK] += f;
+
+        if(i>=0)
+        dm(i,j) += ms/p->DXN[IP];
+
+        if(i+1<p->knox)
+        dm(i+1,j) -= ms/p->DXN[IP1];
+    }
+
+    if(p->j_dir==1)
+    for(i=0; i<p->knox; ++i)
+    for(j=-1; j<p->knoy; ++j)
+    {
+        const double f = face(i,j,0,1,ms);
+        const bool edge = j+p->origin_j==-1 || j+p->origin_j==p->gknoy-1;
+
+        if((f==0.0 && ms==0.0) || (edge && closed(d->FEy)))
+        continue;
+
+        KLOOP
+        FYS[IJK] += f;
+
+        if(j>=0)
+        dm(i,j) += ms/p->DYN[JP];
+
+        if(j+1<p->knoy)
+        dm(i,j+1) -= ms/p->DYN[JP1];
+    }
+
+    // continuity of the layers with the fluxes changed: the water between the bed and sigma leaves through the sigma face
+    FLOOP
+    if(k>0 && k<p->knoz && p->DF[IJK]>0 && WETS[IJ]==1)
+    WVEL[FIJK] -= p->ZN[KP]*dm(i,j);
+
+    return true;
 }

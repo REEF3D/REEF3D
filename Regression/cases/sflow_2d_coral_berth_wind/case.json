@@ -1,0 +1,9 @@
+{
+ "base": "sflow_2d_coral_berth",
+ "np": 1,
+ "description": "sflow_2d_coral_berth with a squall on the moored ship: hull_wind (Blendermann's coefficients of a gas tanker) from a uniform wind file that rises and turns from ahead to off the quay, on the hawsers.",
+ "tags": ["quick", "2d", "sflow", "ship", "coral", "wind"],
+ "covers": ["coral::hull_wind", "wind file in a REEF3D run"],
+ "files": ["coral.txt", "gust.wnd"],
+ "architect": "Hans Bihs"
+}

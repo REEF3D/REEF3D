@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_sediment_basin",
+ "np": 1,
+ "description": "sflow_2d_sediment_basin with a bed update every 5 steps (S 44 5); the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "quick",
+  "closed"
+ ],
+ "covers": [
+  "sediment transport with SFLOW, the CPU run of the device cases"
+ ],
+ "ctrl_set": {
+  "S 44": "5"
+ },
+ "architect": "Hans Bihs"
+}

@@ -219,12 +219,14 @@ void decomp::knoxcalc(lexer* p, dive*a)
 
 void decomp::mem_alloc(lexer *p, dive *a)
 {
-    int xsurf,ysurf,zsurf,maxsurf;
+    // 64 bit: 3*knox*knoy is beyond INT_MAX from about 7.2e8 columns (it wrapped negative and
+    // the allocation below failed with bad_alloc)
+    long long xsurf,ysurf,zsurf,maxsurf;
     int xco,yco,zco;
 
-    xsurf = 3*p->knoy*p->knoz*(a->mx);
-    ysurf = 3*p->knox*p->knoz*(a->my);
-    zsurf = 3*p->knox*p->knoy*(a->mz);
+    xsurf = 3LL*p->knoy*p->knoz*(a->mx);
+    ysurf = 3LL*p->knox*p->knoz*(a->my);
+    zsurf = 3LL*p->knox*p->knoy*(a->mz);
 
     maxsurf=0;
     maxsurf=MAX(xsurf,ysurf);

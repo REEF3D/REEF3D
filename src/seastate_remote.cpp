@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"reef3d_mpmd.h"
 #include"seastate_f.h"
 #include"seastate_vtp.h"
+#include"lagoon_output.h"
 #include"fdm_seastate.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -233,7 +234,7 @@ void seastate_remote_wave::run(lexer *p, ghostcell *pgc)
         wetd(i,j) = e->wet(i,j);
 
         // send the wave fields of this wave time, receive the host fields of the host's exchange time (or the stop)
-        gather(p,pgc,{&Fw,&Gw,&divM,&Hsw,&Tpw,&wetd},sbuf,1.0);
+        gather(p,pgc,{&Fw,&Gw,&divM,&Hsw,&Tpw,&Urw,&Mx,&My,&Vbr,&wetd},sbuf,1.0);
         exchange(p,pgc,sbuf,rbuf,4962,4961);
 
         if(rbuf[0]<0.5)
@@ -254,9 +255,12 @@ void seastate_remote_wave::run(lexer *p, ghostcell *pgc)
         wave_step(p,pgc,p->simtime - tlast);
         forces(p,pgc,UW,VW);
         print(p,pgc);
+        lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)
 
         t_step += pgc->timer() - ts;
     }
+
+    lagoon_output::finish_all(p,pgc);  // the last outputs of the LAGOON store (P 18)
 
     if(p->mpirank==0)
     {

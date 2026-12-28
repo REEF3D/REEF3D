@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_break_rk3_front",
+ "np": 2,
+ "same_as": "sflow_2d_break_rk3_front",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_break_rk3_front on 2 ranks: the breaking cells next to a rank boundary, within 1e-06 of one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_eta::breaking: persistence (A 248 1) across rank boundaries"
+ ],
+ "architect": "Hans Bihs"
+}

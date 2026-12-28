@@ -637,6 +637,141 @@ double interpolation::ipol3_print(field& b)
     return value;
 }
 
+// as ccipol1/2/3, for the printers: at a place, from the faces that count alone (the weights of the others left out).
+// ccipol1/2/3 take a face beyond a wall or in a solid as 0: half the velocity on a wall.
+namespace
+{
+struct weighted_mean
+{
+    double sum=0.0;
+    double weight=0.0;
+
+    void add(bool counts, double w, double value)
+    {
+        if(counts)
+        {
+            sum+=w*value;
+            weight+=w;
+        }
+    }
+
+    double mean() const
+    {
+        return weight>1.0e-6 ? sum/weight : 0.0;
+    }
+};
+}
+
+double interpolation::ccipol1_print(field& f, double xp, double yp, double zp)
+{
+    ii=i;
+    jj=j;
+    kk=k;
+
+    i = p->posc_i(xp)-1;
+    j = p->posf_j(yp);
+    k = p->posf_k(zp);
+
+    wa = (p->XN[IP2]-xp)/p->DXN[IP2];
+    wb = p->j_dir==1 ? (p->YP[JP1]-yp)/p->DYP[JP] : 1.0;
+    wc = (p->ZP[KP1]-zp)/p->DZP[KP];
+
+    if(p->j_dir==0)
+    j = 0;
+
+    weighted_mean m;
+    m.add(F1OPEN(IJK),wa*wb*wc,f(i,j,k));
+    m.add(F1OPEN(Ip1JK),(1.0-wa)*wb*wc,f(i+1,j,k));
+    m.add(F1OPEN(IJKp1),wa*wb*(1.0-wc),f(i,j,k+1));
+    m.add(F1OPEN(Ip1JKp1),(1.0-wa)*wb*(1.0-wc),f(i+1,j,k+1));
+
+    if(p->j_dir==1)
+    {
+        m.add(F1OPEN(IJp1K),wa*(1.0-wb)*wc,f(i,j+1,k));
+        m.add(F1OPEN(Ip1Jp1K),(1.0-wa)*(1.0-wb)*wc,f(i+1,j+1,k));
+        m.add(F1OPEN(IJp1Kp1),wa*(1.0-wb)*(1.0-wc),f(i,j+1,k+1));
+        m.add(F1OPEN(Ip1Jp1Kp1),(1.0-wa)*(1.0-wb)*(1.0-wc),f(i+1,j+1,k+1));
+    }
+
+    i=ii;
+    j=jj;
+    k=kk;
+
+    return m.mean();
+}
+
+double interpolation::ccipol2_print(field& f, double xp, double yp, double zp)
+{
+    if(p->j_dir==0)
+    return 0.0;
+
+    ii=i;
+    jj=j;
+    kk=k;
+
+    i = p->posf_i(xp);
+    j = p->posc_j(yp)-1;
+    k = p->posf_k(zp);
+
+    wa = (p->XP[IP1]-xp)/p->DXP[IP];
+    wb = (p->YN[JP2]-yp)/p->DYN[JP2];
+    wc = (p->ZP[KP1]-zp)/p->DZP[KP];
+
+    weighted_mean m;
+    m.add(F2OPEN(IJK),wa*wb*wc,f(i,j,k));
+    m.add(F2OPEN(Ip1JK),(1.0-wa)*wb*wc,f(i+1,j,k));
+    m.add(F2OPEN(IJKp1),wa*wb*(1.0-wc),f(i,j,k+1));
+    m.add(F2OPEN(Ip1JKp1),(1.0-wa)*wb*(1.0-wc),f(i+1,j,k+1));
+    m.add(F2OPEN(IJp1K),wa*(1.0-wb)*wc,f(i,j+1,k));
+    m.add(F2OPEN(Ip1Jp1K),(1.0-wa)*(1.0-wb)*wc,f(i+1,j+1,k));
+    m.add(F2OPEN(IJp1Kp1),wa*(1.0-wb)*(1.0-wc),f(i,j+1,k+1));
+    m.add(F2OPEN(Ip1Jp1Kp1),(1.0-wa)*(1.0-wb)*(1.0-wc),f(i+1,j+1,k+1));
+
+    i=ii;
+    j=jj;
+    k=kk;
+
+    return m.mean();
+}
+
+double interpolation::ccipol3_print(field& f, double xp, double yp, double zp)
+{
+    ii=i;
+    jj=j;
+    kk=k;
+
+    i = p->posf_i(xp);
+    j = p->posf_j(yp);
+    k = p->posc_k(zp)-1;
+
+    wa = (p->XP[IP1]-xp)/p->DXP[IP];
+    wb = p->j_dir==1 ? (p->YP[JP1]-yp)/p->DYP[JP] : 1.0;
+    wc = (p->ZN[KP2]-zp)/p->DZN[KP2];
+
+    if(p->j_dir==0)
+    j = 0;
+
+    weighted_mean m;
+    m.add(F3OPEN(IJK),wa*wb*wc,f(i,j,k));
+    m.add(F3OPEN(Ip1JK),(1.0-wa)*wb*wc,f(i+1,j,k));
+    m.add(F3OPEN(IJKp1),wa*wb*(1.0-wc),f(i,j,k+1));
+    m.add(F3OPEN(Ip1JKp1),(1.0-wa)*wb*(1.0-wc),f(i+1,j,k+1));
+
+    if(p->j_dir==1)
+    {
+        m.add(F3OPEN(IJp1K),wa*(1.0-wb)*wc,f(i,j+1,k));
+        m.add(F3OPEN(Ip1Jp1K),(1.0-wa)*(1.0-wb)*wc,f(i+1,j+1,k));
+        m.add(F3OPEN(IJp1Kp1),wa*(1.0-wb)*(1.0-wc),f(i,j+1,k+1));
+        m.add(F3OPEN(Ip1Jp1Kp1),(1.0-wa)*(1.0-wb)*(1.0-wc),f(i+1,j+1,k+1));
+    }
+
+    i=ii;
+    j=jj;
+    k=kk;
+
+    return m.mean();
+}
+
 #undef F1OPEN
 #undef F2OPEN
 #undef F3OPEN

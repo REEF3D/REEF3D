@@ -24,8 +24,10 @@ Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_rotation.h"
 #include"coral/hydro/coral_sampled_kinematics.h"
+#include<algorithm>
 #include<cmath>
 #include<complex>
+#include<iostream>
 #include<stdexcept>
 
 namespace coral
@@ -58,15 +60,20 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
         if(db_->body[i].volume >= 0.0 && db_->body[i].has_cob)
             buoy_m_[i] = (db_->body[i].cob - p0_[i]).cross(Vec3(0.0, 0.0, buoy_[i]));
     }
+    if(set_.ship_axes && (N != 1 || db_->nmode() > 0 || db_->has_speed() || set_.drift >= 3 || set_.drift_damping || set_.sum_frequency
+                          || set_.displaced_excitation))
+        throw std::runtime_error("coral::hydro_load: ship_axes for one rigid body without forward speed, drift mean or newman, no "
+                                 "drift_damping (or current), sum_frequency and displaced_excitation");
     // radiation
     if(set_.radiation)
     {
         K_.compute(*db_, set_.t_memory, set_.dt_memory);
+        if(set_.taper_memory) K_.taper();
         // forward speed: A_inf fitted to the database (Ogilvie, with the C_speed/w^2 part) rather than the exact limit: K from
         // B on the finite range of frequencies then gives the database's A(w) where the waves are (heave and pitch of a
         // Wigley hull at Fn 0.3 within 5 - 6 % of the frequency domain at the encounter frequencies of the waves, the exact
         // limit 8 - 22 %)
-        Ainf_ = db_->has_ainf && !db_->has_speed() ? db_->Ainf : ogilvie_ainf(*db_, K_);
+        Ainf_ = db_->has_ainf && !db_->has_speed() && !set_.taper_memory ? db_->Ainf : ogilvie_ainf(*db_, K_);
         if(db_->has_speed())
         {
             Cspeed_ = db_->Cspeed;
@@ -80,6 +87,9 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     }
     else
         Ainf_ = MatX::Zero(db_->ndof(), db_->ndof());
+    // the slow motion carries the added mass of the lowest frequency
+    if(set_.ship_axes)
+        Alow_ = set_.radiation && !db_->A.empty() ? db_->A.front() : Ainf_;
     // the frequency of each wave component at the bodies: with a current U the components (intrinsic frequency w, wave
     // number k) arrive Doppler-shifted, w_e = w + k . U
     if(waves_)
@@ -89,6 +99,7 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
             // forward speed of the database: the bodies advance at U along +x (the frame moves with them), as a current -U
             const double ux = set_.current(0) - db_->speed;
             we_.push_back(c.w + k*(std::cos(c.beta)*ux + std::sin(c.beta)*set_.current(1)));
+            kc_.push_back(k);
         }
     // excitation per wave component (at the encounter frequency)
     if(set_.excitation && waves_)
@@ -210,6 +221,47 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
     }
 }
 
+double hydro_load::heading(const model &m) const
+{
+    const Mat3 Q = m.body(map_[0]).R*R0_[0].transpose();
+    return std::atan2(Q(1,0), Q(0,0));
+}
+
+VecX hydro_load::turn(const VecX &x, double psi, int sgn)
+{
+    const double c = std::cos(psi), s = sgn*std::sin(psi);
+    VecX y = x;
+    for(int i=0; i<6; i+=3) {y(i) = c*x(i) - s*x(i+1); y(i+1) = s*x(i) + c*x(i+1);}
+    return y;
+}
+
+static const double dpsi = 2.5*M_PI/180.0;      // ship_axes: X and D at multiples of it, linear in between
+
+const hydro_load::wave_loads &hydro_load::loads_at(int k) const
+{
+    const auto q = wl_.find(k);
+    if(q != wl_.end())
+        return q->second;
+    wave_loads &l = wl_[k];
+    for(const auto &c : waves_->components())
+    {
+        const double b = c.beta - k*dpsi, kn = c.k > 0.0 ? c.k : wave_field::wavenumber(c.w, waves_->depth(), waves_->g());
+        // without the phase at the reference point, which place() sets
+        const std::complex<double> ph(0.0, kn*(p0_[0].x()*std::cos(b) + p0_[0].y()*std::sin(b)));
+        l.X.push_back(set_.excitation ? VecXc(c.a*std::exp(ph)*db_->excitation(c.w, b)) : VecXc(VecXc::Zero(6)));
+        l.D.push_back(set_.drift ? db_->drift(c.w, b) : VecX(VecX::Zero(6)));
+    }
+    return l;
+}
+
+std::complex<double> hydro_load::place(size_t i, double t) const
+{
+    const auto &c = waves_->components()[i];
+    const double k = c.k > 0.0 ? c.k : wave_field::wavenumber(c.w, waves_->depth(), waves_->g());
+    const Vec3 p = p0_[0] + dx_;
+    return std::exp(std::complex<double>(0.0, c.w*t + c.phase - k*(p.x()*std::cos(c.beta) + p.y()*std::sin(c.beta))));
+}
+
 VecX hydro_load::drift_damping_force(const model &m, double t) const
 {
     if(!set_.drift_damping || !waves_)
@@ -282,14 +334,47 @@ VecX hydro_load::hydrostatic_force(const model &m) const
 {
     const int N = db_->nbody();
     VecX F = VecX::Zero(db_->ndof());
+    if(set_.ship_axes)
+    {
+        const rigid_body &b = m.body(map_[0]);
+        const double psi = heading(m);
+        const Mat3 Rz = exp_so3(Vec3(0.0, 0.0, psi));
+        VecX xi = VecX::Zero(6);
+        xi(2) = b.point(s_[0]).z() - p0_[0].z();
+        xi.segment<3>(3) = log_so3(Rz.transpose()*b.R*R0_[0].transpose());
+        xi(5) = 0.0;
+        if(set_.hydrostatics) {F -= db_->C*xi; F(5) -= db_->C(5,5)*psi;}
+        if(set_.buoyancy) {F(2) += buoy_[0]; F.segment<3>(3) += buoy_m_[0];}
+        return turn(F, psi, 1);
+    }
+    // heave, heel and trim in the axes that turn with the body's heading (psi, R = Rz(psi) Q'): the restoring of a tilted
+    // body acts in the plane of its tilt, wherever it heads. (The components of log(R) in the fixed axes hold half of the
+    // product yaw x trim only; the rest is a moment across the tilt, large against the stiffness of a spar, which is the
+    // small difference of the buoyancy's and the weight's.) Surge, sway and yaw from the start in the fixed axes
+    VecX xh = displacement(m), xg = VecX::Zero(db_->ndof());
+    std::vector<double> psi(N);
+    for(int i=0; i<N; ++i)
+    {
+        const Mat3 Q = m.body(map_[i]).R*R0_[i].transpose();
+        psi[i] = std::atan2(Q(1,0), Q(0,0));
+        xh.segment<3>(6*i+3) = log_so3(exp_so3(Vec3(0.0, 0.0, -psi[i]))*Q);
+        xg.segment<2>(6*i) = xh.segment<2>(6*i);
+        xg(6*i+5) = psi[i];
+        xh.segment<2>(6*i).setZero();
+        xh(6*i+5) = 0.0;
+    }
     if(set_.hydrostatics)
-        F -= db_->C*displacement(m);
+        F -= db_->C*xh;
     if(set_.buoyancy)
         for(int i=0; i<N; ++i)
         {
             F(6*i+2) += buoy_[i];
             F.segment<3>(6*i+3) += buoy_m_[i];
         }
+    for(int i=0; i<N; ++i)
+        F.segment<6>(6*i) = turn(F.segment<6>(6*i), psi[i], 1);
+    if(set_.hydrostatics)
+        F -= db_->C*xg;
     return F;
 }
 
@@ -301,6 +386,16 @@ VecX hydro_load::excitation_force(double t) const
     VecX F = VecX::Zero(nd);
     if(set_.excitation && fe_)
         F = fe_->force(*kin_, this, t);
+    else if(set_.excitation && waves_ && set_.ship_axes)
+    {
+        const int k = (int)std::floor(psi_/dpsi);
+        const double f = psi_/dpsi - k;
+        loads_at(k); loads_at(k + 1);
+        const wave_loads &a = wl_[k], &b = wl_[k + 1];
+        for(size_t c=0; c<a.X.size(); ++c)
+            F += (((1.0 - f)*a.X[c] + f*b.X[c])*place(c, t)).real();
+        F = waves_->ramp(t)*turn(F, psi_, 1);
+    }
     else if(set_.excitation && waves_)
     {
         const auto &comp = waves_->components();
@@ -314,6 +409,29 @@ VecX hydro_load::excitation_force(double t) const
     exc_t_ = t;
     exc_f_ = F;
     return F;
+}
+
+VecX hydro_load::excitation_force(const model &m, double t) const
+{
+    if(!set_.displaced_excitation || !set_.excitation || fe_ || !waves_)
+        return excitation_force(t);
+    // the phase of each component at each body's horizontal displacement (HydroDyn's ExctnDisp 1)
+    const int N = db_->nbody();
+    const VecX xi = displacement(m);
+    VecX F = VecX::Zero(db_->ndof());
+    const auto &comp = waves_->components();
+    for(size_t c=0; c<comp.size(); ++c)
+    {
+        const double cb = std::cos(comp[c].beta), sb = std::sin(comp[c].beta);
+        for(int i=0; i<N; ++i)
+        {
+            const double ph = we_[c]*t - kc_[c]*(cb*xi(6*i) + sb*xi(6*i+1));
+            F.segment<6>(6*i) += (Xc_[c].segment<6>(6*i)*std::exp(std::complex<double>(0.0, ph))).real();
+        }
+        if(F.size() > 6*N)          // generalized modes: at rest
+            F.tail(F.size() - 6*N) += (Xc_[c].tail(F.size() - 6*N)*std::exp(std::complex<double>(0.0, we_[c]*t))).real();
+    }
+    return F*waves_->ramp(t);
 }
 
 VecX hydro_load::drift_force(double t) const
@@ -336,7 +454,26 @@ VecX hydro_load::drift_force(double t) const
     if(t == drift_t_)
         return drift_f_;
     const auto &comp = waves_->components();
-    if(set_.drift >= 3)
+    if(set_.ship_axes)
+    {
+        const int k = (int)std::floor(psi_/dpsi);
+        const double f = psi_/dpsi - k;
+        loads_at(k); loads_at(k + 1);
+        const wave_loads &a = wl_[k], &b = wl_[k + 1];
+        VecX Sp = VecX::Zero(nd), Sm = VecX::Zero(nd);
+        for(size_t c=0; c<comp.size(); ++c)
+        {
+            const VecX D = (1.0 - f)*a.D[c] + f*b.D[c];
+            if(set_.drift == 1) {F += comp[c].a*comp[c].a*D; continue;}
+            const double cs = comp[c].a*place(c, t).real();
+            for(int i=0; i<nd; ++i)
+                if(D(i) > 0.0) Sp(i) += cs*std::sqrt(D(i));
+                else Sm(i) += cs*std::sqrt(-D(i));
+        }
+        if(set_.drift == 2) F = 2.0*(Sp.cwiseProduct(Sp) - Sm.cwiseProduct(Sm));
+        F = turn(F, psi_, 1);
+    }
+    else if(set_.drift >= 3)
     {
         const int nc = (int)comp.size();
         Eigen::VectorXcd u(nc);
@@ -426,6 +563,22 @@ VecX hydro_load::radiation_force(const model &m, double t) const
     const int nd = db_->ndof();
     if(!set_.radiation)
         return VecX::Zero(nd);
+    if(set_.ship_axes)
+    {
+        const double psi = heading(m);
+        const VecX v = turn(velocity(m), psi, -1);
+        const Vec3 r(0.0, 0.0, v(5)), vl = v.head<3>(), va = v.tail<3>();
+        VecX a = turn(acceleration(m), psi, -1);
+        a.head<3>() -= r.cross(vl);
+        a.tail<3>() -= r.cross(va);
+        const VecX P = Alow_*v;
+        const Vec3 Pl = P.head<3>(), Pa = P.tail<3>();
+        VecX F = -Ainf_*a - memory_force(v, t);
+        F.head<3>() -= r.cross(Pl);
+        F.tail<3>() -= r.cross(Pa);
+        F(5) -= v(0)*Pl(1) - v(1)*Pl(0);
+        return turn(F, psi, 1);
+    }
     VecX F = -Ainf_*acceleration(m) - memory_force(velocity(m), t);
     if(db_->has_speed()) F -= db_->Binf*velocity(m) + Cspeed_*displacement(m);
     return F;
@@ -437,18 +590,20 @@ VecX hydro_load::drag_force(const model &m) const
     VecX F = VecX::Zero(nd);
     if(set_.linear_damping.size() || set_.quadratic_drag.size())
     {
-        const VecX v = velocity(m);
+        const double psi = set_.ship_axes ? heading(m) : 0.0;
+        const VecX v = set_.ship_axes ? turn(velocity(m), psi, -1) : velocity(m);
         if(set_.linear_damping.size())
             F -= set_.linear_damping*v;
         if(set_.quadratic_drag.size())
             F -= set_.quadratic_drag*(v.cwiseAbs().cwiseProduct(v));
+        if(set_.ship_axes) return turn(F, psi, 1);
     }
     return F;
 }
 
 void hydro_load::eval(const model &m, double t, VecX &f) const
 {
-    VecX F = hydrostatic_force(m) + excitation_force(t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
+    VecX F = hydrostatic_force(m) + excitation_force(m, t) + drift_force(t) + radiation_force(m, t) + drag_force(m);
     if(set_.drift_damping) F += drift_damping_force(m, t);
     for(int i=0; i<db_->nbody(); ++i)
     {
@@ -464,7 +619,8 @@ void hydro_load::initialize(const model &m, double t0)
 {
     th_.clear();
     vh_.clear();
-    const VecX v = velocity(m);
+    if(set_.ship_axes) {psi_ = heading(m); dx_ = m.body(map_[0]).point(s_[0]) - p0_[0];}
+    const VecX v = set_.ship_axes ? turn(velocity(m), psi_, -1) : velocity(m);
     if(!set_.state_space)
     {
         th_.push_back(t0);
@@ -485,6 +641,8 @@ void hydro_load::initialize(const model &m, double t0)
 void hydro_load::use_fluid_excitation(std::shared_ptr<const wave_kinematics> kin, const fluid_excitation_settings &s)
 {
     fluid_excitation_settings fs = s;
+    if(set_.ship_axes)
+        throw std::runtime_error("coral::hydro_load: excitation fluid not with ship_axes yet");
     if(db_->has_speed())
     {
         // the ship advances at U along +x through the fluid: the waves sampled at its reference point moving with it arrive
@@ -536,7 +694,16 @@ void hydro_load::kinematics_points(const model&, const void *source, std::vector
 void hydro_load::commit(const model &m, double t, double)
 {
     if(fe_) fe_->commit(t);
-    const VecX v = velocity(m);
+    if(set_.ship_axes) {psi_ = heading(m); dx_ = m.body(map_[0]).point(s_[0]) - p0_[0]; exc_t_ = drift_t_ = -1.0e300;}
+    else if(map_.size() == 1 && !db_->has_speed())
+    {
+        const double p = std::fabs(heading(m)), lim = 10.0*M_PI/180.0;
+        if(p > lim && psi_max_ <= lim)
+            std::cout<<"CORAL: hydro "<<name_<<": the body has turned by 10 deg at t = "<<t<<" s; the database keeps its first axes, "
+                       "'ship_axes' turns it with the body"<<std::endl;
+        psi_max_ = std::max(psi_max_, p);
+    }
+    const VecX v = set_.ship_axes ? turn(velocity(m), psi_, -1) : velocity(m);
     if(set_.state_space)
     {
         const double h = t - t_last_;
@@ -583,7 +750,7 @@ void hydro_load::channel_names(std::vector<std::string> &c) const
 
 void hydro_load::channel_values(const model &m, double t, std::vector<double> &v) const
 {
-    const VecX fe = excitation_force(t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
+    const VecX fe = excitation_force(m, t), fr = radiation_force(m, t), fh = hydrostatic_force(m);
     const bool dr = set_.drift || set_.drift_damping || set_.sum_frequency;
     const VecX fd = dr ? VecX(drift_force(t) + drift_damping_force(m, t)) : VecX();
     for(int i=0; i<db_->nbody(); ++i)
@@ -613,6 +780,7 @@ void hydro_load::save_state(std::vector<double> &v) const
     o.m(v_last_);
     o.d(t_last_);
     o.b(started_);
+    if(set_.ship_axes) {o.d(psi_); for(int i=0; i<3; ++i) o.d(dx_(i));}
     if(fe_) fe_->save_state(v);
 }
 
@@ -625,6 +793,7 @@ bool hydro_load::load_state(const std::vector<double> &v, size_t &k)
     in.m(v_last_);
     in.d(t_last_);
     in.b(started_);
+    if(set_.ship_axes) {in.d(psi_); for(int i=0; i<3; ++i) in.d(dx_(i));}
     cache_t_ = -1.0e300;
     drift_t_ = -1.0e300;
     exc_t_ = -1.0e300;

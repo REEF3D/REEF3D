@@ -1,0 +1,8 @@
+{
+ "description": "CPM gravel bed (d 1.5 mm) under a fast flow (2.5 m/s, morphological factor Q 65 500) in a 1 m flume with an outflow, on 4 subdomains in x: many hops of the bedload layer end beyond a side of a subdomain. The neighbour places them on its own bed level in a cell with room; the largest occupancy stays at the capacity (before patch 0087 the cells along the sides filled up to 1.6)",
+ "covers": ["CPM bedload_beyond, bedload_arrivals: hops and slides beyond a side of the subdomain",
+            "CPM grid-limited step counts the grains placed by the layer (limiter, state 4)",
+            "CPM outflow with the bedload layer on several ranks"],
+ "np": 4, "steps": 100,
+ "tags": ["quick", "2d", "cpm", "mpi"]
+}

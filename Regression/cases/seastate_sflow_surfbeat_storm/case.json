@@ -1,0 +1,21 @@
+{
+ "description": "Storm with REEF3D::SEASTATE surfbeat and SFLOW on a plane beach: the sea state of the x- side changes in time (A 711 3, seastate-boundary.spc with four spectra, Hm0 1 - 3 - 3 - 1.5 m in 300 s), wave groups and bound long waves of successive spectra blended; the water level of the x- side (tide, surge) from a B 510 time series, assigned with B 520, B 521, B 523, in the absorbing long-wave boundary.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 3000,
+ "time": 300.0,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_f::surfbeat_records, surfbeat_at",
+  "seastate_coupling::edge_level, longwave_bc"
+ ],
+ "files": [
+  "seastate-boundary.spc",
+  "background-1.dat"
+ ]
+}

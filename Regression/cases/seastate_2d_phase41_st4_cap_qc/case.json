@@ -1,9 +1,9 @@
 {
   "base": "seastate_2d_phase41_st4_cap",
-  "ctrl_set": {
-    "N 69": "1"
+  "env": {
+    "REEF3D_SEASTATE_QUADRANTS": "1"
   },
-  "description": "seastate_2d_phase41_st4_cap with N 69 1: with the tail of ST4 the quadrants are swept one after the other (k_sweepf), bitwise as seastate_2d_phase41_st4_cap.",
+  "description": "seastate_2d_phase41_st4_cap with all quadrants at the same time: with the tail of ST4 the quadrants are swept one after the other (k_sweepf), bitwise as seastate_2d_phase41_st4_cap.",
   "same_as": "seastate_2d_phase41_st4_cap",
   "same_as_rtol": 0.0,
   "tags": [
@@ -12,6 +12,6 @@
     "seastate"
   ],
   "covers": [
-    "0101: N 69 1 falls back to the quadrants in order with the tail of ST4"
+    "0101: the quadrants at the same time falls back to the quadrants in order with the tail of ST4"
   ]
 }

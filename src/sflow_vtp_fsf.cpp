@@ -25,10 +25,13 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"met_forcing.h"
 #include"hydro_sflow.h"
+#include"sflow_transport.h"
+#include"netcdf_output.h"
 #include"slide2D.h"
 #include"ghostcell.h"
 #include"sediment.h"
 #include"sflow_print_wsf.h"
+#include"gage_discharge_section.h"
 #include"sflow_print_wsf_theory.h"
 #include"sflow_print_wsfline.h"
 #include"sflow_print_wsfline_y.h"
@@ -65,6 +68,13 @@ sflow_vtp_fsf::sflow_vtp_fsf(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pwsf = new sflow_print_wsf(p,b);
 
+    if(p->P167>0 && gage_discharge_section::available(p))
+    pdischarge = new gage_discharge_section(p,pgc,"SFLOW");
+
+    else
+    if(p->P167>0 && p->mpirank==0)
+    cout<<"!!! P 167: the discharge gauges are for a Cartesian grid of one block without mesh refinement; no gauges !!!"<<endl;
+
     pwsf_theory = new sflow_print_wsf_theory(p,b,pgc);
 
     pwsfline = new sflow_print_wsfline(p,b,pgc);
@@ -85,6 +95,10 @@ sflow_vtp_fsf::sflow_vtp_fsf(lexer *p, fdm2D *b, ghostcell *pgc)
     // maxima of the run (P 112, P 115)
     if(sflow_print_max::active(p))
         pmax = new sflow_print_max(p,b,pgc);
+
+    // NetCDF (P 17)
+    if(netcdf_output::on(p))
+        pnc = new netcdf_output(p,pgc,"SFLOW");
 }
 
 void sflow_vtp_fsf::start(lexer *p, fdm2D* b, ghostcell* pgc, ioflow *pflow, sflow_turbulence *pturb, sediment *psed)
@@ -107,9 +121,17 @@ void sflow_vtp_fsf::start(lexer *p, fdm2D* b, ghostcell* pgc, ioflow *pflow, sfl
         p->printtime+=p->P182;
     }
 
+    // NetCDF (P 17)
+    if(pnc!=nullptr)
+        pnc->start(p,b,pgc);
+
     // WSF Gages
     if(p->P51>0)
         pwsf->height_gauge(p,b,pgc,b->eta);
+
+    // discharge gauges: the face discharges of the continuity equation (the semi-implicit step fills FEx for them)
+    if(pdischarge!=nullptr)
+        pdischarge->start(p,pgc,[b](int ii, int jj){ return b->FEx(ii,jj); });
 
     if(p->P50>0)
         pwsf_theory->height_gauge(p,b,pgc,pflow);
@@ -362,6 +384,10 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
     if(b->slide!=nullptr)
         b->slide->offset_vtp(p,offset,n);
 
+    // substances (A 245)
+    if(b->trans!=nullptr)
+        b->trans->offset_vtp(p,offset,n);
+
     // Cells
     offset[n]=offset[n-1] + sizeof(int)*p->polygon_sum*3+sizeof(int);
     ++n;
@@ -420,6 +446,8 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         b->hydro->name_vtp(result,offset,n);
     if(b->slide!=nullptr)
         b->slide->name_vtp(result,offset,n);
+    if(b->trans!=nullptr)
+        b->trans->name_vtp(result,offset,n);
     result<<"</PointData>\n";
 
     vtp3D::polys(result,offset,n);
@@ -538,6 +566,8 @@ void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence
         {std::ostringstream part(std::ios::out | std::ios::binary); b->hydro->print_vtp(p,part); bin.s += part.str();}
     if(b->slide!=nullptr)
         {std::ostringstream part(std::ios::out | std::ios::binary); b->slide->print_vtp(p,part); bin.s += part.str();}
+    if(b->trans!=nullptr)
+        {std::ostringstream part(std::ios::out | std::ios::binary); b->trans->print_vtp(p,part); bin.s += part.str();}
 
     //  Connectivity and its offsets: the same for every output of a fixed grid, built once (they were 8 values per
     //  cell written one by one). Not kept with mesh refinement and multi-block grids, whose pieces change
@@ -637,6 +667,8 @@ void sflow_vtp_fsf::amr_columns(const amr_column_lookup *amr)
 void sflow_vtp_fsf::flush_outputs()
 {
     pwsf->flush_files();
+    if(pdischarge!=nullptr)
+    pdischarge->flush_files();
 }
 
 void sflow_vtp_fsf::finish(lexer *p, fdm2D *b, ghostcell *pgc)

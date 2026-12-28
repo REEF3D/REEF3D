@@ -1,0 +1,19 @@
+{
+ "base": "sflow_1d_outflow_level_below_zero",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "F 64": "100"
+ },
+ "description": "sflow_1d_outflow_level_below_zero with the level at the outflow from F 60 (-0.5 m) to F 62 (-1.531 m) in the first 100 s (F 64, a time since patch CFD AMR speed/0211, before a number of iterations): the same on every grid and with every time step.",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "river"
+ ],
+ "covers": [
+  "outflow_level.h: F 64 in ioflow_f::waterlevel2D and sflow_eta::depth_update"
+ ]
+}

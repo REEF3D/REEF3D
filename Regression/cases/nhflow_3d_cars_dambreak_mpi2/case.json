@@ -1,0 +1,25 @@
+{
+ "description": "Cars in the flood (Z 50 1, human.dat): a dam break of 1.4 m runs into a street with two parked cars, a van across it and one that drives, and two persons: the water that streams into the place of a car takes its velocity, the momentum that it loses pushes the car; the level on a ring around the car, buoyancy, the water that leaks in; cars that slide, hit each other and a wall; the driver who sees the water; cars as walls for the persons; 2 ranks.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "human",
+  "cars",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "car_body: wheels, buoyancy, leak, contacts of the hull, of cars and corners of walls",
+  "car_driver: way, wheel, pedals",
+  "human_coupling: cars_advance, cars_forcing, cars_contact",
+  "human_brain: the way round cars, out of their way"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

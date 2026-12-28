@@ -29,10 +29,12 @@ Author: Hans Bihs
 #include"nhflow_membrane_beta.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_lock.h"
 #include"ghostcell.h"
 #include"nhflow_poisson.h"
 #include"nhflow_pjm_ho.h"
 #include"nhflow_drywall.h"
+#include"nhflow_pjm_cons.h"
 #include"solver.h"
 #include"ioflow.h"
 #include"density_f.h"
@@ -174,6 +176,7 @@ void nhflow_pjm::amr_finish(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, dou
 void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -196,13 +199,15 @@ void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, d
                 (ho && nhflow_pjm_ho::x(p,d,i,j,k)) ? nhflow_pjm_ho::gradx(p,d->P,i,j,k) :     // fourth order (nhflow_pjm_ho.h)
                 ((p->A541>0.0 ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]))))
                 
-                + MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
+    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -223,7 +228,8 @@ void nhflow_pjm::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *P, d
                 (ho && nhflow_pjm_ho::y(p,d,i,j,k)) ? nhflow_pjm_ho::grady(p,d->P,i,j,k) :
                 ((p->A541>0.0 ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]))))
                 
-                + MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP]));
+                + MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
+                + (cons ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
@@ -231,7 +237,7 @@ void nhflow_pjm::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double *P, d
 {
     LOOP
     WETDRYDEEP
-	WH[IJK] -= MBETAVAL*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr ? d->thinbody->ik(IJK) : 1.0)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+	WH[IJK] -= nhflow_bodyflux::mobility_w(p,d,MBETAVAL)*alpha*p->dt*CPORNH*(1.0/p->W1)*(d->thinbody!=nullptr ? d->thinbody->ik(IJK) : 1.0)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 
 void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V, double *W, double alpha)
@@ -247,6 +253,9 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     ++n;
     }
 
+    const bool bf = nhflow_bodyflux::active(p,d);
+    const bool ho = nhflow_pjm_ho::active(p,d);
+    
     // EXPERIMENT NHF_SRC_VMATCH=3 (nhflow_srchull.h): the divergence of u - chi V, V the field inside the hull
     static std::vector<double> usv,vsv,wsv;
     const bool srcdiff = !nhflow_srchull::cv1.empty();
@@ -265,8 +274,6 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
         
         U = usv.data(); V = vsv.data(); W = wsv.data();
     }
-    
-    const bool ho = nhflow_pjm_ho::active(p,d);
 
     // NHF_SRC_PHELD (nhflow_srchull.h)
     const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
@@ -313,9 +320,15 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
                                 + dWdz)/(alpha*p->dt);
         else
         {
+        // beside a body (X 15 11) the difference of the two face velocities (means of two cells) over the width of the
+        // cell, the divergence of the continuity flux there. The central difference is the same on cells of one size
+        // only: in the columns of a hull next to narrower cells (the slits of a lock) the two differed, and the level of
+        // the hull columns, set to that of the water around them, made or lost the difference
+        const bool fv = bf && nhflow_bodyflux::near(p,d,i,j);
+        
         // fourth-order horizontal divergence (nhflow_pjm_ho.h)
-        double dUdx = (U2-U1)/(p->DXP[IP] + p->DXP[IM1]);
-        double dVdy = (V2-V1)/(p->DYP[JP] + p->DYP[JM1]);
+        double dUdx = (U2-U1)/(fv ? 2.0*p->DXN[IP] : p->DXP[IP] + p->DXP[IM1]);
+        double dVdy = (V2-V1)/(fv ? 2.0*p->DYN[JP] : p->DYP[JP] + p->DYP[JM1]);
         
         if(ho)
         {
@@ -374,10 +387,21 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     // direct forcing with the body in the projection (X 15 11): the flux of the body through the closed part of its faces
     // source hull with the wall in the projection (NHF_SRC_WALL=5): the same terms with open fractions 0 or 1
     if(nhflow_bodyflux::proj(p,d))
+    {
+    // the predictor took no pressure (A 520 1): no face corrections of the last one (nhflow_pjm_corr::rhs)
+    if(nhflow_bodyflux::active(p,d))
+    for(int q=0; q<p->imax*p->jmax*(p->kmax+2); ++q)
+    d->MRCX[q] = d->MRCY[q] = 0.0;
+    
     nhflow_bodyflux::rhs(p,d,U,V,W,nhflow_bodyflux::pux(d),nhflow_bodyflux::puy(d),d->FBWZ,alpha*p->dt,nhflow_bodyflux::rcon(p,d));
+    }
 
     // NHF_SRC_WALLM: the slip velocity of the held wall cells in the mass balance (nhflow_bodyflux.h)
     nhflow_bodyflux::wallmass_rhs(p,d,alpha*p->dt);
+    
+    // ship lock (lock.txt): the discharge of the ports
+    if(d->lock!=nullptr)
+    d->lock->projection(p,d,alpha*p->dt);
 }
 
 void nhflow_pjm::upgrad(lexer*p, fdm_nhf *d, slice &WL)

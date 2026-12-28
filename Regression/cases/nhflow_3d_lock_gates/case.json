@@ -1,0 +1,18 @@
+{
+ "description": "ship lock (lock.txt): gates as columns with a moving bed (A 541): the lower gate closes in still water, the chamber is filled from the upper reach through a culvert, the upper gate opens against the rest of the head. The volume on the grid stays.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "3d",
+  "nhflow",
+  "lock",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_lock::gates"
+ ],
+ "files": [
+  "lock.txt"
+ ]
+}

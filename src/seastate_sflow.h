@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"seastate_coupling.h"
 
 class fdm2D;
+class sflow_amr;
 
 using namespace std;
 
@@ -46,6 +47,13 @@ The SFLOW host of seastate_coupling (formulations there):
                ghost cells follow)
   flux_bc      surfbeat: fluxes through the x- faces from the ghost
                state (called at the end of sflow_HLL::flux_bc)
+Curvilinear and multi-block grids (G 50): the remote waves only (A 750 2,
+SEASTATE on its own grid). The host maps between its grids and the wave
+grid at the physical cell centres (seastate_coupling_grids.cpp); on a
+multi-block grid every block has a seastate_sflow of its own that holds
+its wave fields (Fw, Gw, divM, Hs, Tp; no wave model), so the momentum and
+the eta system of the block apply them as level 0 does. The set-up
+exchange waits for the blocks (attach, after sflow_amr::ini).
 --------------------------------------------------------------------*/
 
 class seastate_sflow : public seastate_coupling
@@ -56,6 +64,10 @@ public:
 
     void ini(lexer*, fdm2D*, ghostcell*);
 
+    // multi-block grid (G 50 1): the blocks of sflow_amr (after its ini) get their seastate_sflow, then the set-up
+    // exchange with the remote waves
+    void attach(lexer*, fdm2D*, ghostcell*, sflow_amr*);
+
     // every SFLOW step, before the momentum step: wave step when due
     void start(lexer*, fdm2D*, ghostcell*);
 
@@ -64,11 +76,28 @@ public:
     void v_source(lexer*, fdm2D*);
     void mass_source(lexer*, fdm2D*, slice&);
 
+    // vortex force (A 751 2): J - u div(M) of cell (ii,jj) with the current of the stage [m^2/s^2],
+    //   J = chi (M_y, -M_x),  chi = dV/dx - dU/dy
+    // the gradients from the face means of the wet cells (the own value next to a wall or a dry cell)
+    void vortex(lexer*, fdm2D*, int ii, int jj, double &fx, double &fy);
+
+    // lateral mixing by the breaking waves: div(h nu grad u) of cell (ii,jj) with the current of the stage [m^2/s^2],
+    // nu = h Vbr. Flux form, h nu of a face the mean of the two cells times the smaller depth; none through a wall or to
+    // a dry cell. h nu of a face stays below the limit of the explicit step
+    void mixing(lexer*, fdm2D*, int ii, int jj, double &fx, double &fy);
+
     // long-wave boundary (surfbeat): ghost cells of the x- side, and the x- face fluxes
     // (physical flux of the ghost state, as at SFLOW inflow boundaries; SFLOW takes the
     // other boundary faces as walls)
     void ghostcells(lexer*, fdm2D*);
     void flux_bc(lexer*, fdm2D*, int ipol, slice &Fx);
+
+private:
+    // the grids of a curvilinear or multi-block host on this rank (level 0 first)
+    void host_grids(lexer*, fdm2D*, std::vector<seastate_host_grid>&);
+
+    sflow_amr *pamr = nullptr;      // multi-block grid: the blocks
+    bool pending = false;           // the set-up exchange waits for the blocks (attach)
 };
 
 #endif

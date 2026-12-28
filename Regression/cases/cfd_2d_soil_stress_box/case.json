@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_soil_stress_s217",
+ "ctrl_add": [
+  "S 219 0.7 2.1 -1.0 1.0 -0.4 1.0"
+ ],
+ "np": 1,
+ "steps": 60,
+ "description": "cfd_2d_soil_stress_s217 with the soil region limited to the box x 0.7 - 2.1 m, z > -0.4 m (S 219): the bed cells outside it are rollers beside it and rigid below it (needs Soil Stress patch 0004)",
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic"
+ ],
+ "covers": [
+  "soil_stress::inbox",
+  "soil_stress::classify S 219"
+ ],
+ "architect": "Hans Bihs"
+}

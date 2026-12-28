@@ -35,6 +35,7 @@ Author: Hans Bihs
 #include"sflow_f.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_ice.h"
 #include"ghostcell.h"
 #include"reefckpt.h"
 #include"reefrun_ckpt.h"
@@ -52,9 +53,14 @@ Author: Hans Bihs
 #include"cfd_ckpt.h"
 #include"sediment.h"
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
+#include"sflow_subgrid.h"
+#include"sflow_structures.h"
+#include"sflow_transport.h"
 #include"slide2D.h"
 #include"sflow_device.h"
 #include"hydro_couple.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 using namespace std;
 
@@ -96,6 +102,12 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
         // the slide layer (W 150)
         if(b->slide!=nullptr)
         b->slide->ckpt_fields(fd,fi);
+        // subgrid bathymetry (A 237 1): the largest level of the run
+        if(b->sg!=nullptr)
+        fd("subgrid_emax",'S',b->sg->emax.V);
+        // transport of substances (A 245 1)
+        if(b->trans!=nullptr)
+        b->trans->ckpt_fields(fd);
     };
 
     h.write = [this,p,b,pgc,fields](reefckpt &ck)
@@ -128,6 +140,15 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             ck.put_S("sixdof_slice",p6dof->ckpt_slice());
         }
 
+        // REEF3D::CORAL (Z 40): the state of the model, the same on all ranks
+        if(pcoral!=nullptr)
+        {
+            vector<double> cs;
+            pcoral->ckpt_state(cs);
+            ck.blob("coral",cs);
+            pcoral->flush();
+        }
+
         // sediment (S 10): the registry of the grid (the slices of the sediment objects), the scalars, those
         // of the rank, the sediment cell flags
         if(p->S10>0)
@@ -148,6 +169,14 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             vector<double> hv;
             b->hydro->ckpt_state(hv);
             ck.blob("hydro",hv);
+
+            // ... the sewer network (R 120 1)
+            if(b->hydro->sewer!=nullptr)
+            {
+                vector<double> sv;
+                b->hydro->sewer->ckpt_state(pgc,sv);
+                ck.blob("hydro_sewer",sv);
+            }
         }
 
         // REEF3D::HYDRO coupled (R 100 2): the catchment model and the coupling (gathered on rank 0)
@@ -156,6 +185,30 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             vector<double> cv;
             pcpl->ckpt_state(p,pgc,cv);
             ck.blob("hydro_couple",cv);
+        }
+
+        // ice floes (A 380): global, rank 0's state
+        if(b->ice!=nullptr)
+        {
+            vector<double> is;
+            b->ice->ckpt_state(is);
+            ck.blob("ice",is);
+        }
+
+        // hydraulic structures (A 238 1): the same on all ranks
+        if(b->struc!=nullptr)
+        {
+            vector<double> ss;
+            b->struc->ckpt_state(ss);
+            ck.blob("structures",ss);
+        }
+
+        // transport of substances (A 245 1): the balance, the same on all ranks
+        if(b->trans!=nullptr)
+        {
+            vector<double> ts;
+            b->trans->ckpt_state(ts);
+            ck.blob("transport",ts);
         }
 
         // the state of the boundary conditions (local to the rank)
@@ -203,7 +256,7 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             ok = ck.get_S("sixdof_slice",p6dof->ckpt_slice()) && ok;
             
             // X 402 1: the pressure head of the restored hull pressure (sixdof_sflow::pressure_head)
-            if(p->X10==3 && p->X402==1 && p6dof->ckpt_slice()!=nullptr)
+            if(p->X10==3 && p->X402>=1 && p6dof->ckpt_slice()!=nullptr)
             {
             const double rg = p->W1*fabs(p->W22);
             const double *pr = p6dof->ckpt_slice();
@@ -211,6 +264,17 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             for(int n=0; n<p->imax*p->jmax; ++n)
             b->pbh.V[n] = pr[n]/rg;
             }
+        }
+
+        // REEF3D::CORAL: its state for coral_ini (the model is set up after the fluid)
+        if(p->Z40>0)
+        {
+            if(!ck.has("coral"))
+            {
+                msg = "the checkpoint has no CORAL state (Z 40)";
+                return false;
+            }
+            coral_ckpt = ck.get_blob("coral");
         }
 
         // sediment (S 10)
@@ -236,6 +300,12 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
                 msg = "the checkpoint has no HYDRO budget that fits this run (R 10 - R 50)";
                 return false;
             }
+
+            if(b->hydro->sewer!=nullptr && (!ck.has("hydro_sewer") || !b->hydro->sewer->ckpt_restore(ck.get_blob("hydro_sewer"))))
+            {
+                msg = "the checkpoint has no sewer network that fits this run (R 120, hydro_sewer.inp, hydro_sewer_inlets.dat)";
+                return false;
+            }
         }
 
         // REEF3D::HYDRO coupled (R 100 2)
@@ -246,6 +316,30 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
                 msg = "the checkpoint has no catchment model (R 100 2) that fits this run";
                 return false;
             }
+        }
+
+        // ice floes (A 380)
+        if(b->ice!=nullptr)
+        if(!ck.has("ice") || !b->ice->ckpt_restore(p,ck.get_blob("ice")))
+        {
+            msg = "the checkpoint has no ice floe state that fits this run (A 380)";
+            return false;
+        }
+
+        // hydraulic structures (A 238 1)
+        if(b->struc!=nullptr)
+        if(!ck.has("structures") || !b->struc->ckpt_restore(ck.get_blob("structures")))
+        {
+            msg = "the checkpoint has no structures that fit this run (A 238, structures.dat)";
+            return false;
+        }
+
+        // transport of substances (A 245 1)
+        if(b->trans!=nullptr)
+        if(!ck.has("transport") || !b->trans->ckpt_restore(ck.get_blob("transport")))
+        {
+            msg = "the checkpoint has no substances that fit this run (A 245, transport.dat)";
+            return false;
         }
 
         // the state of the boundary conditions: on the same decomposition (else they start again)
@@ -270,13 +364,21 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
     h.printer_state = [this](vector<double> &v){ pprintbed->ckpt_state(v); };
     h.printer_restore = [this](const vector<double> &v){ size_t k=0; pprintbed->ckpt_restore(v,k); };
 
-    h.flush = [this]()
+    h.flush = [this,b]()
     {
         pprint->flush_outputs();
+        if(b->ice!=nullptr)
+        b->ice->flush_outputs();
+        if(b->struc!=nullptr)
+        b->struc->flush();
+        if(b->trans!=nullptr)
+        b->trans->flush();
         if(pamr!=nullptr)
         pamr->flush_outputs();
         if(pcpl!=nullptr)
         pcpl->flush();
+        if(pcoral!=nullptr)
+        pcoral->flush();
         mainlogout.flush();
     };
 

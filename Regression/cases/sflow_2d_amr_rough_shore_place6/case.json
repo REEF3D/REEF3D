@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_amr_rough_shore",
+ "np": 6,
+ "same_as": "sflow_2d_amr_rough_shore",
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_amr_rough_shore on 6 ranks with the patches placed for the load (G 40 1): one share per rank and level from a tree of cuts, kept from regrid to regrid; the gauges bitwise those of one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "reefamr::level_shares",
+  "reefamr::place_patches: ranks of the shares"
+ ],
+ "architect": "Hans Bihs"
+}

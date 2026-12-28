@@ -1,0 +1,18 @@
+{
+ "description": "NHFLOW semi-implicit non-hydrostatic, swash of irregular waves on a stepped beach (1:40, dt 0.04 s, A 510 12, A 520 2, A 537 1): at t = 50 s (step 1250) three dry columns are open only to each other. Their mass rows were a pure Neumann block, the coupled eta-phi system was singular and the run stopped; nh_islands makes them regular. With the breaking term on h u (hdiffusion_brk, patch 0017) the wet pattern of the run is another one: it does not stop without nh_islands any more, the case covers the code path only.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 1280,
+ "tags": [
+  "1d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry",
+  "waves"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::nh_islands (groups of dry columns without an exit)",
+  "nhflow_momentum_SI::nh_solve (wet pattern iteration, A 537 1)"
+ ]
+}

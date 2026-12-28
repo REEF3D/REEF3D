@@ -44,6 +44,7 @@ Author: Tobias Martin
 #include"6DOF_geometry.h"
 #include"6DOF_load.h"
 #include"6DOF_deform.h"
+#include"6DOF.h"
 #include<fstream>
 #include<iostream>
 #include<vector>
@@ -56,8 +57,9 @@ class fdm_nhf;
 class fdm_fnpf;
 class ghostcell;
 class reinidisc;
-class mooring;
+class coral_sixdof_mooring;
 class net_interface;
+class coral_membranes;
 class sixdof_motionext;
 class sixdof_deform;
 class sixdof_brain;
@@ -138,6 +140,10 @@ public:
     // solver, the fluid loads and the added mass to it (6DOF_obj_external.cpp)
     void external_set_state(const Eigen::Vector3d&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const Eigen::Vector3d&);
     void external_fluid_load(lexer*, Eigen::Matrix<double,6,1>&) const;
+
+    // contacts with the particles of REEF3D::DEM (6DOF_obj_forces.cpp, see sixdof::contact_body)
+    bool contact_body(sixdof::contact_hull&) const;
+    void contact_load(const double*, const double*);
     void external_properties(double&, Eigen::Vector3d&, Eigen::Matrix3d&, Eigen::Matrix3d&) const;
     const Eigen::Matrix<double,6,6> &external_added_mass() const {return Aadd_;}
     bool external_added_mass_on() const {return am_on_;}
@@ -163,8 +169,11 @@ public:
     // the pressure force -p n of the flat triangle a b c, p linear through the values pm at the edge
     // midpoints (ab, bc, ca; the 3-point rule of the load integration), split exactly at the strip
     // boundaries: the strip loads do not depend on the size of the STL triangles
+    // (F: the strips the force goes to, strip_F_ if not given)
     void external_strips_tri(const double a[3], const double b[3], const double c[3], const double pm[3],
-                             double nx, double ny, double nz);
+                             double nx, double ny, double nz, double *F=nullptr);
+    // FNPF: the strips without the acceleration of the body + the acceleration times the strips of its unit modes
+    void external_strips_acceleration();
     const std::vector<double> &external_strips() const {return strip_F_;}
 
     // prescribed deformation (X 195, undulatory swimming, 6DOF_obj_deform.cpp): the time of the
@@ -182,6 +191,12 @@ public:
     double amr_c(int n) const {return c_(n);}
     double amr_ramp_draft(lexer *p) {return ramp_draft(p);}
 
+    // ship waves with the STL hull (X 411 2, 6DOF_obj_ray2D.cpp): the draft as the volume of the hull on the cells, on
+    // the grid of the lexer (level 0 and the patches of sflow_amr)
+    static bool volume_draft(lexer*);
+    void hull_volume(lexer*, double wl, int a0, int a1, int b0, int b1, int num, const int *list, slice &d);
+    double volume_sign = 0.0;
+
     // the hull triangles (X 185) are sized for the horizontal spacing times amr_hfac: the finest
     // level of a refinement zone around the body (set before the initialisation)
     double &amr_hfac;   // = geom.amr_hfac
@@ -194,6 +209,7 @@ protected:
     void ini_fbvel(lexer*, ghostcell*);
     void maxvel(lexer*, ghostcell*);
     
+    void ini_mooring(lexer*, ghostcell*);
     void mooringForces(lexer*,  ghostcell*, double);
     void update_forces(lexer*);
     
@@ -225,6 +241,7 @@ protected:
     
     void rk2(lexer*, ghostcell*,int);
     void rk3(lexer*, ghostcell*,int);
+    void bed_friction(lexer*, const Eigen::Vector3d&, double);     // X 51
     void rkls3(lexer*, ghostcell*,int);
     void rkmid(lexer*, ghostcell*,int);
     
@@ -247,6 +264,7 @@ protected:
     const double epsi; 
     
     net_interface *pnetinter;
+    coral_membranes *pmembranes = nullptr;   // impermeable membranes (X 330)
     
     int reiniter;
     
@@ -297,6 +315,7 @@ protected:
     double strip_L_ = 1.0;
     int strip_n_ = 0;
     std::vector<double> strip_F_;
+    std::vector<double> strip_A_;   // FNPF: the strips of the unit accelerations (6 blocks of strip_F_)
     bool strip_collect_ = false;
     
     int &tricount, &entity_count;   // = geom
@@ -350,6 +369,7 @@ protected:
     
     // Forces
     double Xext, Yext, Zext, Kext, Mext, Next;
+    double Fcon[6] = {0.0,0.0,0.0,0.0,0.0,0.0};     // contacts with the particles of REEF3D::DEM
     Eigen::Vector3d &Ffb_, &Mfb_;   // = rb.F, rb.M
     double Xe, Ye, Ze, Ke, Me, Ne;
     
@@ -360,7 +380,7 @@ protected:
 
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
-	vector<mooring*> pmooring;
+	vector<coral_sixdof_mooring*> pmooring;
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
     
     // Net Forces
@@ -401,12 +421,15 @@ protected:
     void finish_added_mass(const Eigen::Matrix<double,6,1>&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const bool*);
     bool p_fixed_dof(lexer*, int);
     Eigen::Matrix<double, 6, 6> Aadd_;
+    // the acceleration of the last solve with added mass (free DOFs; translation and rotation, inertial frame)
+    Eigen::Matrix<double,6,1> acc_ = Eigen::Matrix<double,6,1>::Zero();
     bool am_on_ = false;
 
     // CFD: the explicit coupling of a light body stabilised with an artificial added mass A
     // (am_cfd_ times the displaced fluid, cfd_added_mass): (M + A) a = F + A a_prev, a_prev the
     // acceleration of the last stage; 0 off (set by cfd_amr)
     double am_cfd_ = 0.0;
+    double bed_normal_ = 0.0, bed_share_ = 1.0;     // X 51: force on the foundation, share of the friction in the momentum
     Eigen::Matrix<double,6,1> am_prev_ = Eigen::Matrix<double,6,1>::Zero();
     // the time of the loads am_prev_ was solved with, the time of the loads and the number of the
     // current stage, and for every stage of the step its accelerations of the last two time steps and
@@ -539,6 +562,8 @@ protected:
                       const std::vector<double>* =nullptr);
     sixdof_brain_link *brain_link_ = nullptr;        // external brain (X 191), rank 0
     bool brain_due(lexer*) const;
+    int ear_n_ = -1;                                 // its ear in the underwater sound (W 60)
+    void ear_place();
     ofstream printbrain;
 };
 

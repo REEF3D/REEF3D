@@ -31,10 +31,8 @@ Author: Hans Bihs
 #include<cctype>
 #include<vector>
 
-namespace
-{
 // the LAGOON body writer of this run (P 18), rank 0: one for all bodies
-lagoon_bodies *lagoon_body_writer(lexer *p)
+lagoon_bodies *sixdof_lagoon_bodies(lexer *p)
 {
     static lagoon_bodies *writer = nullptr;
     if(writer==nullptr)
@@ -50,7 +48,6 @@ lagoon_bodies *lagoon_body_writer(lexer *p)
                                    "REEF3D_" + solver + "_6DOF_VTP", run);
     }
     return writer;
-}
 }
 
 void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
@@ -172,12 +169,12 @@ void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
             }
             const double R[9] = {R_(0,0), R_(0,1), R_(0,2), R_(1,0), R_(1,1), R_(1,2), R_(2,0), R_(2,1), R_(2,2)};
             const double c[3] = {c_(0), c_(1), c_(2)};
-            stored = lagoon_body_writer(p)->output(n6DOF, 3*tricount, x0.data(), x.data(), R, c, p->simtime, num);
+            stored = sixdof_lagoon_bodies(p)->output(n6DOF, 3*tricount, x0.data(), x.data(), R, c, p->simtime, num);
 
             // the objects of the external dynamics (REEF3D::CORAL: the mooring lines) with the outputs of the
             // first body, at its time and output number
-            if(n6DOF==0 && sixdof_external::instance()!=nullptr)
-            sixdof_external::instance()->store_output(p,p->simtime,num);
+            if(n6DOF==0 && sixdof_external::store()!=nullptr)
+            sixdof_external::store()->store_output(p,p->simtime,num);
         }
         if(stored && p->P18==1)
         {

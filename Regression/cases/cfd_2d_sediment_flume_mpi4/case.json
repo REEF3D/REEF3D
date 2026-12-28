@@ -1,0 +1,13 @@
+{
+ "base": "cfd_2d_sediment_flume",
+ "np": 4,
+ "description": "`cfd_2d_sediment_flume` on 4 ranks: the bed changes on some ranks only, and the kept Heaviside fields of the direct forcing (ghostcell::solid_forcing) must exchange their ghost cells on all ranks or on none; the run stopped for ever after 2 steps before patch 0042 of `Metal GPU/CFD`",
+ "tags": [
+  "sediment",
+  "mpi",
+  "quick"
+ ],
+ "covers": [
+  "ghostcell::solid_forcing: the kept fields with a bed that moves on some ranks"
+ ]
+}

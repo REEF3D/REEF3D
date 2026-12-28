@@ -236,7 +236,7 @@ bool seastate_f::colloc_sample(lexer *p, int k, double *v)
         wet = false;
         continue;
         }
-    sp.compute(g,e->N->spec(ii,jj));
+    sp.compute(g,spectrum(p,ii,jj));
     hs += w*sp.Hs;
     tm += w*sp.Tm01;
     tp += w*sp.Tp;

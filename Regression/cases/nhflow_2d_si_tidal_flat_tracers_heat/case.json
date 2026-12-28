@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_2d_si_tidal_flat_tracers",
+ "files": [
+  "weather.dat"
+ ],
+ "ctrl_set": {
+  "A 615": "0.8"
+ },
+ "description": "nhflow_2d_si_tidal_flat_tracers with the heat flux at the surface (A 615, weather.dat): the light goes through the layers with 0.8 1/m.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "wetdry",
+  "turbulence",
+  "tide",
+  "tracer"
+ ],
+ "covers": [
+  "nhflow_tracer_SI::heat, water_quality_laws.h: heat_step, weather_series.h"
+ ],
+ "architect": "Hans Bihs"
+}

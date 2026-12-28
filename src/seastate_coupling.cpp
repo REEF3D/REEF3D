@@ -34,14 +34,20 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"met_forcing.h"
+#include"seastate_ice.h"
+#include"background_state.h"
 #include<algorithm>
+#include<chrono>
 #include<iomanip>
 #include<mpi.h>
 #include<cmath>
 #include<vector>
+#include<string>
+#include<thread>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
-                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),
+                Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Vbr(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
+                Rxx(p),Rxy(p),Ryy(p),
                 tlast(0.0), tnext(0.0), tprint(0.0), nstep(0), remote(false), host_wind(false), t_wait(0.0)
 {
 }
@@ -54,11 +60,16 @@ bool seastate_coupling::surfbeat() const
 seastate_coupling::~seastate_coupling()
 {
     delete pnet;
+    delete psurf;
+    delete psrol;
+    delete pbrk;
     delete pwave;
 }
 
 void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
 {
+    vstage = std::string(host)=="SFLOW";
+
     if(p->mpirank==0)
     {
     cout<<endl<<"REEF3D::SEASTATE coupled with "<<host<<(remote ? " (A 750 2, its own grid): " : " (A 750 1): ");
@@ -88,10 +99,10 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     // NHFLOW wind A 570): the momentum the wind gives to the waves is then taken off the mean flow (the
     // wave-supported stress) and comes back through the dissipation, else a growing wind sea counts it twice;
     // without a wind stress on the host it stays out (the waves hand over only what they lose)
-    if(p->A751==2 && pwave->source()!=nullptr)
+    if((p->A751==2 || pwave->transferred()) && pwave->source()!=nullptr)
     {
     seastate_source_param prm = pwave->source()->param();
-    prm.wind = prm.wind && (remote ? host_wind : (p->W200>0 || p->A570>0));
+    prm.wind = prm.wind && (p->A751==1 || (remote ? host_wind : (p->W200>0 || p->A570>0)));
     // the net source: the DIA into S as usual (A 769 2 integrates it in the solver)
     prm.dia_mp = false;
 
@@ -100,6 +111,37 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
 
     if(prm.any())
     pnet = new seastate_source(*pwave->e->grid,prm);
+    }
+
+    // the roller of the random waves: what breaking takes from the waves reaches the current further inshore
+    if(p->A770!=1 && p->A748==1 && pwave->source()!=nullptr
+       && pwave->source()->param().breaking && pwave->source()->param().breaking_model==1)
+    {
+    seastate_source_param prm = pwave->source()->param();
+    prm.wind = prm.dia = prm.dia_mp = prm.friction = prm.triads = prm.ice = false;
+    prm.komen = prm.westh = prm.st4 = false;
+    prm.vegetation = 0;
+    pbrk = new seastate_source(*pwave->e->grid,prm);
+    psrol = new seastate_roller(p,pwave->e,p->A749);
+
+    pwave->printer()->add_field("roller",&psrol->R);
+
+        if(p->mpirank==0)
+        cout<<"SEASTATE roller of the breaking waves (A 748 1): slope of the front beta (A 749) "<<p->A749<<endl;
+    }
+
+    // layered host: the dissipation at the surface alone
+    if(layers && pwave->source()!=nullptr)
+    {
+    seastate_source_param prm = pwave->source()->param();
+    prm.wind = prm.dia = prm.dia_mp = prm.friction = prm.triads = prm.ice = false;
+    prm.vegetation = 0;
+
+    if(pwave->roller()!=nullptr || psrol!=nullptr)
+    prm.breaking = false;
+
+    if(prm.any())
+    psurf = new seastate_source(*pwave->e->grid,prm);
     }
 
     tlast = p->simtime;
@@ -121,6 +163,12 @@ bool seastate_coupling::due(lexer *p, double &dt) const
     return dt>0.0;
 
     return !(p->simtime < tnext - 1.0e-9*p->A706);
+}
+
+// (the conditions of due, remote_step and remote_step_grids)
+bool seastate_coupling::step_due(lexer *p) const
+{
+    return surfbeat() || !(p->simtime < tnext - 1.0e-9*p->A706);
 }
 
 void seastate_coupling::wave_step(lexer *p, ghostcell *pgc, double dt)
@@ -241,6 +289,74 @@ double seastate_coupling::ddy(lexer *p, slice &f, int ii, int jj)
     return 0.0;
 }
 
+// The dissipation in the box of a transfer function (A 718 3): the corrected spectrum N follows from K and the losses of the
+// solution of the run N0, not from an energy balance of its own. Its waves lose what those of the run lose, per frequency
+// the net rate of N0, unless its own terms take more (the waves in the shadow of N0, a focus that breaks). S = P - D N
+void seastate_coupling::transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D)
+{
+    const seastate_grid &g = *pwave->e->grid;
+    P0.resize(g.nbin);
+    D0.resize(g.nbin);
+    pnet->compute(N0,d,kc,cc,P0.data(),D0.data());
+
+    std::vector<double> &s0 = Sl, &e0 = El;
+    s0.assign(g.nsig,0.0);
+    e0.assign(g.nsig,0.0);
+    double s=0.0, en=0.0, st=0.0, et=0.0;
+
+        for(int l=0; l<g.nsig; ++l)
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const int b = g.bin(l,m);
+        const double w = g.sig[l]*g.dsig[l]*g.wth[m];
+        s     += (P[b]-D[b]*double(N[b]))*w;
+        en    += double(N[b])*w;
+        s0[l] += (P0[b]-D0[b]*double(N0[b]))*w;
+        e0[l] += double(N0[b])*w;
+        }
+
+        for(int l=0; l<g.nsig; ++l)
+        {
+        st += s0[l];
+        et += e0[l];
+        }
+
+    if(!(en>0.0) || !(et>0.0) || s/en<=st/et)
+    return;
+
+        for(int l=0; l<g.nsig; ++l)
+        {
+        const double r = e0[l]>1.0e-3*et ? s0[l]/e0[l] : st/et;
+            for(int m=0; m<g.ndir; ++m)
+            {
+            P[g.bin(l,m)] = r*double(N[g.bin(l,m)]);
+            D[g.bin(l,m)] = 0.0;
+            }
+        }
+}
+
+// The roller of the random waves (seastate_roller::balance) from the spectra the forces take. With a transfer function the
+// waves break at the larger of the rates of the run and of the corrected spectrum (transfer_net)
+void seastate_coupling::roller_balance(lexer *p, ghostcell *pgc)
+{
+    fdm_seastate *e = pwave->e;
+    std::vector<double> P(e->grid->nbin), D(e->grid->nbin);
+
+    auto rate = [&](const float *N, int ii, int jj)
+    {
+        pbrk->compute(N,e->depth(ii,jj),e->kw->spec(ii,jj),e->cg->spec(ii,jj),P.data(),D.data());
+        return pbrk->Etot>0.0 ? pbrk->brk_rate : 0.0;
+    };
+
+    psrol->balance(p,pgc,e,
+                   [&](int ii, int jj) {return pwave->spectrum(p,ii,jj);},
+                   [&](int ii, int jj)
+                   {
+                   const double r = rate(pwave->spectrum(p,ii,jj),ii,jj);
+                   return pwave->transferred(p,ii,jj) ? std::max(r,rate(e->N->spec(ii,jj),ii,jj)) : r;
+                   });
+}
+
 void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
 {
     fdm_seastate *e = pwave->e;
@@ -248,30 +364,46 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     const seastate_roller *proll = pwave->roller();
     const double grav = seastate_gravity;
     const bool vf = (p->A751==2);
+    // Phase 51: with a transfer function (A 718 3) the force of A 751 1 in the wave pressure form (seastate_coupling.h)
+    const bool ks = !vf && pwave->transferred();
+    const bool terms = vf || ks;
 
     std::vector<double> P(g.nbin), D(g.nbin);
+
+    if(psrol!=nullptr)
+    roller_balance(p,pgc);
 
     // spectral integrals per wave-active cell (incl. the ghost cells: the spectra are exchanged)
     IMALOOP
     JMALOOP
     {
     Sxx(i,j)=Sxy(i,j)=Syy(i,j)=Mx(i,j)=My(i,j)=Fdx(i,j)=Fdy(i,j)=Q(i,j)=B(i,j)=0.0;
+    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=Urw(i,j)=0.0;
+    Rxx(i,j)=Rxy(i,j)=Ryy(i,j)=Vbr(i,j)=0.0;
 
         if(e->wet(i,j)==0 || e->N->spec(i,j)==nullptr)
         continue;
 
-    const float *N  = e->N->spec(i,j);
+    const float *N  = pwave->spectrum(p,i,j);
     const float *kc = e->kw->spec(i,j);
     const float *cc = e->cg->spec(i,j);
     const double d  = e->depth(i,j);
 
-        if(vf && pnet!=nullptr)
+        // the breaking on an opposing current, as in the solver
+        for(seastate_source *q : {pnet,psurf})
+        if(q!=nullptr)
+        q->set_current(e->dUdx(i,j),e->dUdy(i,j),e->dVdx(i,j),e->dVdy(i,j),e->dddt(i,j) + e->U(i,j)*e->ddx(i,j) + e->V(i,j)*e->ddy(i,j));
+
+        if(terms && pnet!=nullptr)
         {
             // the wind of the cell (met forcing)
             if(pnet->param().wind && pwave->wind_speed()!=nullptr)
             pnet->set_wind((*pwave->wind_speed())(i,j),(*pwave->wind_direction())(i,j));
 
         pnet->compute(N,d,kc,cc,P.data(),D.data());
+
+            if(pwave->transferred(p,i,j))
+            transfer_net(N,e->N->spec(i,j),d,kc,cc,P,D);
         }
 
         for(int l=0; l<g.nsig; ++l)
@@ -285,12 +417,16 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         const double n = double(cc[l])*k/sig;
         const double A = seastate_refraction(sig,k,d);          // sig/sinh(2kd)
         const double w = g.dsig[l]*g.dtheta;
+        const double sh = k*d<25.0 ? std::sinh(k*d) : 0.0;
+        const double to = sh>0.0 ? sig*sig/(sh*sh) : 0.0;       // orbital velocity at the bed squared, per E
 
             for(int m=0; m<g.ndir; ++m)
             {
             const int bb = g.bin(l,m);
             const double cs = g.costh[m], sn = g.sinth[m];
             const double E = sig*double(N[bb])*w*g.wth[m];      // [m^2]
+
+            Urw(i,j) += to*E;
 
             Mx(i,j) += grav*E*k/sig*cs;
             My(i,j) += grav*E*k/sig*sn;
@@ -301,7 +437,8 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
                 Sxy(i,j) += grav*E*n*cs*sn;
                 Syy(i,j) += grav*E*(n*(sn*sn+1.0)-0.5);
                 }
-                else
+
+                if(terms)
                 {
                 Q(i,j) += grav*E*(n-0.5);
                 B(i,j) += grav*E/sig*k*A;
@@ -313,6 +450,57 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
                     Fdy(i,j) -= grav*S*k*sn;
                     }
                 }
+            }
+        }
+
+        Urw(i,j) = std::sqrt(MAX(Urw(i,j),0.0));
+
+        // layered host: breaking and whitecapping at the surface, force -g sum S k and energy -g sum S sig
+        if(psurf!=nullptr)
+        {
+        psurf->compute(N,d,kc,cc,P.data(),D.data());
+
+            for(int l=0; l<g.nsig; ++l)
+            for(int m=0; m<g.ndir; ++m)
+            {
+            const int bb = g.bin(l,m);
+            const double S = (P[bb] - D[bb]*double(N[bb]))*g.dsig[l]*g.dtheta*g.wth[m];
+            Tsx(i,j) -= grav*S*double(kc[l])*g.costh[m];
+            Tsy(i,j) -= grav*S*double(kc[l])*g.sinth[m];
+            Dsf(i,j) -= grav*S*g.sig[l];
+            }
+        }
+
+        // the turbulence of the breaking waves
+        if(psrol!=nullptr)
+        Vbr(i,j) = std::cbrt(grav*MAX(psrol->Dr(i,j),0.0));
+
+        // roller of the random waves: stress g sum R k_i k_j/k^2, mass flux 2 g R/c
+        if(psrol!=nullptr && psrol->spec(i,j)!=nullptr && psrol->c(i,j)>0.0)
+        {
+        const float *r = psrol->spec(i,j);
+        const double c = psrol->c(i,j);
+
+            for(int m=0; m<g.ndir; ++m)
+            {
+            const double cs = g.costh[m], sn = g.sinth[m];
+            const double Rm = double(r[m])*g.dtheta;             // [m^2]
+
+            Mx(i,j) += 2.0*grav*Rm/c*cs;
+            My(i,j) += 2.0*grav*Rm/c*sn;
+
+                // layered host: the roller gives its momentum and its energy to the water at the surface
+                if(layers)
+                {
+                const double Dr = 2.0*grav*psrol->beta/c*Rm;      // roller dissipation [m^2/s]
+                Tsx(i,j) += grav*Dr/c*cs;
+                Tsy(i,j) += grav*Dr/c*sn;
+                Dsf(i,j) += grav*Dr;
+                }
+
+            Rxx(i,j) += grav*Rm*cs*cs;
+            Rxy(i,j) += grav*Rm*cs*sn;
+            Ryy(i,j) += grav*Rm*sn*sn;
             }
         }
 
@@ -333,6 +521,14 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
             Mx(i,j) += 2.0*grav*Rm/c*cs;
             My(i,j) += 2.0*grav*Rm/c*sn;
 
+                if(layers)
+                {
+                const double Dr = 2.0*grav*proll->beta/c*Rm;      // roller dissipation [m^2/s]
+                Tsx(i,j) += grav*Dr/c*cs;
+                Tsy(i,j) += grav*Dr/c*sn;
+                Dsf(i,j) += grav*Dr;
+                }
+
                 if(!vf)
                 {
                 Sxx(i,j) += grav*Rm*cs*cs;
@@ -349,6 +545,10 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         }
     }
 
+    SLICELOOP4
+    if(Dsf(i,j)<=0.0 || e->wet(i,j)==0)
+    Tsx(i,j)=Tsy(i,j)=Dsf(i,j)=0.0;
+
     // forces in the host cells
     SLICELOOP4
     {
@@ -357,10 +557,28 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         if(e->wet(i,j)==0)
         continue;
 
-        if(!vf)
+        if(ks)
+        {
+        const int ic=i, jc=j;
+        const double dQx = ddx(p,Q,ic,jc), dQy = ddy(p,Q,ic,jc);
+        i = ic;
+        j = jc;
+
+        Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx;
+        Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy;
+        }
+        else if(!vf)
         {
         Fw(i,j) = -(ddx(p,Sxx,i,j) + ddy(p,Sxy,i,j));
         Gw(i,j) = -(ddx(p,Sxy,i,j) + ddy(p,Syy,i,j));
+
+            // ice floes (A 380): the momentum the waves lose to the ice goes to the floes, not to the water
+            // (vortex force: the ice is not in the source terms of pnet)
+            if(pwave->ice()!=nullptr)
+            {
+            Fw(i,j) -= pwave->ice()->c(i,j)*pwave->ice()->tx(i,j)/p->W1;
+            Gw(i,j) -= pwave->ice()->c(i,j)*pwave->ice()->ty(i,j)/p->W1;
+            }
         }
         else
         {
@@ -380,9 +598,33 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         j = jc;
 
         divM(i,j) = dM;
-        Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx + chi*My(i,j) - U(i,j)*dM;
-        Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy - chi*Mx(i,j) - V(i,j)*dM;
+
+            // SFLOW adds the part with the current itself, with that of every stage
+            if(vstage)
+            {
+            Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx;
+            Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy;
+            }
+            else
+            {
+            Fw(i,j) = Fdx(i,j) + B(i,j)*e->ddx(i,j) - dQx + chi*My(i,j) - U(i,j)*dM;
+            Gw(i,j) = Fdy(i,j) + B(i,j)*e->ddy(i,j) - dQy - chi*Mx(i,j) - V(i,j)*dM;
+            }
         }
+    }
+
+    // the stress of the roller of the random waves, with every form of the wave force
+    if(psrol!=nullptr)
+    SLICELOOP4
+    if(e->wet(i,j)==1)
+    {
+    const int ic=i, jc=j;
+    const double fx = ddx(p,Rxx,ic,jc) + ddy(p,Rxy,ic,jc), fy = ddx(p,Rxy,ic,jc) + ddy(p,Ryy,ic,jc);
+    i = ic;
+    j = jc;
+
+    Fw(i,j) -= fx;
+    Gw(i,j) -= fy;
     }
 
     // sea state on the host grid (the same grid in-process)
@@ -399,6 +641,38 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
     pmetw->waves_update(p);
 }
 
+double seastate_coupling::edge_level(lexer *p, double t)
+{
+    static background_state bg;
+    static int id = -2;
+
+    if(id==-2)
+    {
+    id = -1;
+
+        for(int q=0; q<p->B521; ++q)
+        if(p->B521_edge[q]==1)
+        for(int n=0; n<p->B520; ++n)
+        if(p->B520_id[n]==p->B521_id[q] && p->B520_method[n]>=3 && p->B520_method[n]<=5)
+        for(int m=0; m<p->B523; ++m)
+        if(p->B523_id[m]==p->B520_id[n])
+        id = p->B523_bg[m];
+
+        if(id>0)
+        {
+        bg.read(p);
+        id = bg.index(id);
+        }
+    }
+
+    if(id<0)
+    return 0.0;
+
+    bg.update(p,t);
+
+    return bg.eta(id,p->global_xmin,p->global_ymin);
+}
+
 bool seastate_coupling::longwave_bc(lexer *p, int jj, double h, double eta1, double v1, double &etag, double &ug, double &vg)
 {
     if(pwave==nullptr || !pwave->surfbeat() || p->origin_i!=0 || !(h>p->A705))
@@ -406,6 +680,9 @@ bool seastate_coupling::longwave_bc(lexer *p, int jj, double h, double eta1, dou
 
     double z=0.0, qx=0.0, qy=0.0;
     pwave->longwave(p,jj,p->simtime,z,qx,qy);
+
+    // tide and surge outside: a level that the long waves ride on
+    z += edge_level(p,p->simtime);
 
     etag = eta1;
     ug = qx/h - std::sqrt(std::fabs(p->W22)/h)*(eta1 - z);
@@ -451,20 +728,45 @@ void seastate_coupling::gather(lexer *p, ghostcell *pgc, const std::vector<slice
     out[1] = p->simtime;
 }
 
+namespace
+{
+    // MPI_Wait that sleeps: while one model waits for the other its ranks leave the cores (and on a Mac the power and
+    // the memory the GPU shares with them) to the model that computes; the first 0.2 ms without a sleep
+    void quiet_wait(MPI_Request *rq)
+    {
+        int done = 0;
+        const double t0 = MPI_Wtime();
+
+        for(;;)
+        {
+        MPI_Test(rq,&done,MPI_STATUS_IGNORE);
+
+            if(done!=0)
+            return;
+
+            if(MPI_Wtime()-t0 > 2.0e-4)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+}
+
 void seastate_coupling::exchange(lexer *p, ghostcell *pgc, std::vector<double> &out, std::vector<double> &in, int tag_out, int tag_in)
 {
     // root to root over the intercommunicator (send and receive at once: no order between the apps), then to all ranks
     if(p->mpirank==0)
     {
     const double t0 = MPI_Wtime();
-    MPI_Request rq;
+    MPI_Request rq, rr;
     MPI_Isend(out.data(),int(out.size()),MPI_DOUBLE,0,tag_out,seastate_remote::ic,&rq);
-    MPI_Recv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,MPI_STATUS_IGNORE);
-    MPI_Wait(&rq,MPI_STATUS_IGNORE);
+    MPI_Irecv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,&rr);
+    quiet_wait(&rr);
+    quiet_wait(&rq);
     t_wait += MPI_Wtime() - t0;
     }
 
-    MPI_Bcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm);
+    MPI_Request rb;
+    MPI_Ibcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm,&rb);
+    quiet_wait(&rb);
 }
 
 void seastate_coupling::bilinear(const std::vector<double> &xs, const std::vector<double> &ys, double x, double y,
@@ -598,7 +900,7 @@ void seastate_coupling::remote_setup(lexer *p, ghostcell *pgc)
 
     // buffers: host fields eta, WL, U, V out; wave force, div(M), Hs, Tp, wet in
     const size_t Nw = rx.size()*ry.size();
-    rbuf.assign(2+6*Nw,0.0);
+    rbuf.assign(2+(nwf+1)*Nw,0.0);
 
     tlast = p->simtime;
     tnext = p->simtime;
@@ -640,15 +942,17 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
     // the receive buffer of this object (rbuf: the wave fields and the wet cells of the wave grid), the fields of w
     const int nxw = int(rx.size()), nyw = int(ry.size());
     const size_t Nw = size_t(nxw)*size_t(nyw);
-    const double *F[5] = {&rbuf[2], &rbuf[2+Nw], &rbuf[2+2*Nw], &rbuf[2+3*Nw], &rbuf[2+4*Nw]};
-    const double *W = &rbuf[2+5*Nw];
-    slice4 *T[5] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw};
+    const double *F[nwf];
+    for(int n=0; n<nwf; ++n)
+    F[n] = &rbuf[2+n*Nw];
+    const double *W = &rbuf[2+nwf*Nw];
+    slice4 *T[nwf] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw, &w->Mx, &w->My, &w->Vbr};
 
     IMALOOP
     JMALOOP
     {
     int a, b;
-    double wx, wy, v[5] = {0,0,0,0,0}, ws = 0.0;
+    double wx, wy, v[nwf] = {0.0}, ws = 0.0;
     double xc, yc;
 
         if(phys && p->geo_curv==1)
@@ -665,7 +969,7 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
         // host cells outside the wave grid: no waves
         if(!covers(rx,ry,xc,yc))
         {
-            for(int n=0; n<5; ++n)
+            for(int n=0; n<nwf; ++n)
             (*T[n])(i,j) = 0.0;
         continue;
         }
@@ -682,13 +986,13 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
             if(ww<=0.0 || W[q]<0.5)
             continue;
 
-            for(int n=0; n<5; ++n)
+            for(int n=0; n<nwf; ++n)
             v[n] += ww*F[n][q];
 
         ws += ww;
         }
 
-        for(int n=0; n<5; ++n)
+        for(int n=0; n<nwf; ++n)
         (*T[n])(i,j) = ws>0.0 ? v[n]/ws : 0.0;
     }
 }

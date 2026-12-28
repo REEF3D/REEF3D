@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_phase48_transfer_wake",
+ "np": 2,
+ "description": "seastate_2d_phase48_transfer_wake on 2 ranks: the held cells and the waves around the box across the ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_f_transfer across the ranks"
+ ],
+ "same_as": "seastate_2d_phase48_transfer_wake"
+}

@@ -114,7 +114,7 @@ public:
 
 	int pointnum,cellnum,tpcellnum;
 	int cellnum1,cellnum2,cellnum3;
-    int pointnumtot,cellnumtot;
+    long long pointnumtot,cellnumtot;   // global sums: beyond INT_MAX on large grids (8.6e9 cells)
     int N4,N4_row,N4_col;
     int N7,N7_row,N7_col;
 	int surf_tot;
@@ -126,7 +126,7 @@ public:
     double *geobed;                 // geodat bed level of the grid file (G 10)
     geo_mesh *gridgeo;              // solids and topography of the grid file (geometry core)
     double *data;
-	double *topobed,*solidbed,*bed,*depth,*WL;
+	double *topobed,*solidbed=nullptr,*bed,*depth,*WL;   // solidbed: none on the 2D patches of the mesh refinement
     int *wet,*wet_n;
     int *deep;
     int *wetfix = nullptr;          // mesh refinement (NHFLOW G 30): flag a cell keeps through wetdry, -1 none
@@ -216,7 +216,8 @@ public:
 
     int slicenum,vec2Dlength;
 
-    int pointnum2D,cellnum2D,cellnumtot2D,polygon_sum;
+    int pointnum2D,cellnum2D,polygon_sum;
+    long long cellnumtot2D;             // global sum: beyond INT_MAX on large grids
 
     // SLICE ghostcell
     int gcbsl1_count,gcbsl2_count,gcbsl3_count,gcbsl4_count,gcbsl4a_count;

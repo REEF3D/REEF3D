@@ -46,6 +46,7 @@ Architect: Hans Bihs
 #include"coral/io/coral_output.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/core/coral_track.h"
+#include"coral/core/coral_interface_qn.h"
 #include<fstream>
 #include<functional>
 #include<memory>
@@ -97,6 +98,28 @@ namespace coral
         void kinematics(double t, const std::vector<Vec3> &u, const std::vector<double> &eta, const std::vector<int> &in,
                         const std::vector<double> &bed={}, const std::vector<double> &phi={});
 
+        // shells on the water (fluid_sheet, hydro/coral_sheet_fluid.h): one CORAL step per step of the fluid, repeated with
+        // it. sheet_start once after ini (the pressures of the start), sheet_level with the heights of the fluid at the
+        // start (their difference to the shells is kept: a facet over parts of cells sees also the water beside it). Then per
+        // step from t0 to t1: sheet_begin gives the pressures P1 of the facets for the first pass of the fluid (its pressure
+        // over the step: sheet()->profile); sheet_pass takes them and the heights eta of the fluid (CORAL's frame) under the
+        // facets at t1 and returns true when the shells are at the same height, else P1 is changed to the pressures of the
+        // next pass; sheet_accept after the last pass (also when the passes are used up)
+        sheet_fluid *sheet() const {return c_.sheet;}
+        void sheet_start();
+        void sheet_level(const VecX &eta);
+        VecX sheet_begin(double t0, double t1);
+        bool sheet_pass(VecX &P1, const VecX &eta);
+        void sheet_accept();
+        double sheet_distance() const {return sh_dist_;}     // the largest distance after the last pass [m]
+        int sheet_passes() const {return sh_pass_;}
+
+        // fabric as a wall of the water (coral_case::walls): the CORAL step of a fluid step repeated with other loads. wall_solve
+        // puts the model at t1 from the last accepted time, without outputs; the next one starts from there again;
+        // wall_accept keeps the last one (its outputs, time()). The stages of the fluid may ask for different t1
+        void wall_solve(double t1);
+        void wall_accept();
+
         double time() const {return t_;}
         long steps() const {return nstep_;}
         bool started() const {return fluid_started_;}
@@ -119,6 +142,7 @@ namespace coral
 
     private:
         void advance_to(double t1);
+        void finish_step(double t, double h);        // the outputs of the step that reached t
         // a failed step from t (h, k of n): what Newton saw, the state, the loads and the fluid samples
         void diagnose(double t, double h, int k, int n, double t1, const std::string &why_h, const std::string &why_sub);
         // a fluid sample: non-finite, a jump of more than 100 times the scale, or a mass matrix with the added
@@ -134,6 +158,7 @@ namespace coral
         std::unique_ptr<timeint> ti_;
         std::unique_ptr<time_series> out_;
         std::unique_ptr<channel_statistics> stats_;
+        std::unique_ptr<cable_fatigue> fat_;
         double out_t0_ = -1.0e300;      // the start of the output (in the time of the fluid)
         body_track track_;
         double t_ = 0.0, next_out_ = 0.0;
@@ -147,6 +172,13 @@ namespace coral
         std::vector<VecX> F_ref_;
         std::ofstream jout_;
         bool restart_ = false;
+        interface_qn sh_qn_;
+        double sh_t1_ = 0.0, sh_dist_ = 0.0, sh_z0_ = 0.0;
+        int sh_pass_ = 0;
+        bool w_open_ = false;           // wall_solve: the model is ahead of time()
+        double w_t1_ = 0.0;
+        std::vector<double> w_s0_;      // the state at time() when the solve took sub-steps
+        VecX sh_off_;                   // shells minus fluid at the start (sheet_level)
         VecX f_checked_;                // the last committed fluid sample (check_sample)
         int sample_warnings_ = 0;
     };

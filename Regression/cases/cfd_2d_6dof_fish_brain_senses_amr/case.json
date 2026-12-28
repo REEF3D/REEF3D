@@ -1,0 +1,29 @@
+{
+ "base": "cfd_2d_6dof_fish_brain_senses",
+ "np": 2,
+ "steps": 170,
+ "ctrl_add": [
+  "C 15 4",
+  "G 1 1",
+  "G 7 1",
+  "G 12 0.1",
+  "G 2 2"
+ ],
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "deform",
+  "singlephase",
+  "mpi",
+  "concentration",
+  "sound",
+  "amr"
+ ],
+ "description": "cfd_2d_6dof_fish_brain_senses with the mesh refinement around the fish (one level, subcycling): the scent and its sources on all grids (the nose reads level 0), the sound beside them; 170 steps, the first decision of the fish (casting) with its nostrils and its ear.",
+ "covers": [
+  "cfd_amr::sc_source with hold and points",
+  "sound_cfd with CFD mesh refinement",
+  "the nose and the ear of a refined fish"
+ ]
+}

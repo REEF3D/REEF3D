@@ -55,6 +55,7 @@ private:
 	void iniphi(lexer*,fdm*,ghostcell*);
 	void iniphi_box(lexer*,fdm*,ghostcell*);	
     void iniphi_wedge(lexer*,fdm*,ghostcell*);	
+    double heaviside_ini(lexer*,fdm*);
 	void inivof(fdm*, lexer*,ghostcell*);
 	void inivof_box(lexer*,fdm*,ghostcell*);
 	void inivofPLIC(fdm*, lexer*,ghostcell*);

@@ -1,0 +1,8 @@
+{
+ "description": "NHFLOW 3D on two ranks, a towed box (X 15 11) of 59 x 10 columns with one column of its bow beyond the boundary between the ranks: the water level in the footprint (red-black SOR, nhflow_fsf_body::solve) must converge there as on one rank. With the sweep in the order of the list it diverged within five steps.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 40,
+ "tags": ["3d", "nhflow", "6dof", "mpi"],
+ "covers": ["nhflow_fsf_body::solve", "forcing_kernel_fraction"]
+}

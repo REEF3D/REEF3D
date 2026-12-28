@@ -1,0 +1,32 @@
+{
+ "base": "sflow_2d_si_subgrid_river_ckpt",
+ "np": 1,
+ "steps": 50,
+ "same_as": "sflow_2d_si_subgrid_river_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_subgrid_river_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "25"
+ },
+ "description": "the restart of sflow_2d_si_subgrid_river_ckpt at step 25 (I 45 25); regression.py ranks: bitwise.",
+ "tags": [
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "subgrid",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_f_ckpt: subgrid"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -211,9 +211,10 @@ bem_result bem_solve(const bem_element &e, double Vx, double Vy, double rho, con
             bem_residual(e, Vx, Vy, phi, o, &res.a, &res.ap);
         res.F = prandtl(e, phi, o);
     }
-    if(skew != 0.0 && res.region >= 1 && res.region <= 3)
+    // (region 4 with it, except at the tip and the hub: the load stays continuous where a -> 1)
+    if(skew != 0.0 && res.region >= 1 && !(res.region == 4 && res.F == 0.0))
     {
-        res.a *= 1.0 + skew;
+        res.a *= 1.0 + (o.skew_loss ? res.F : 1.0)*skew;
         phi = std::atan2(Vx*(1.0 - res.a), Vy*(1.0 + res.ap));
     }
     // the inductions fade out towards Vx = 0 and Vy = 0, where the element switches to no induction

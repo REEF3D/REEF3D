@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sediment_f.h"
 #include"sediment_fdm.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"ioflow.h"
@@ -62,6 +63,10 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
 	pbedshear->taubed(p,a,pgc,s);
     pbedshear->taucritbed(p,a,pgc,s);
 
+    // the critical Shields number from the seepage at the bed (soil stress model, S 218)
+    if(p->S218>0 && soil_stress::instance!=nullptr)
+    soil_stress::instance->critical_shields(p,s);
+
     // bedload *******
     if(s->pmix==nullptr)
     pbed->start(p,pgc,s);
@@ -78,6 +83,9 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     // relax  *******
 	prelax->start(p,pgc,s);
     
+    // suspended load: the mean exchange rate since the last bed update (S 62 1)
+    psusp->bed_rate(p,pgc,s);
+
     for(int qqn=0;qqn<p->S27;++qqn)
     {
     // Exner *******
@@ -91,6 +99,11 @@ void sediment_f::sediment_algorithm_cfd(lexer *p, fdm *a, ghostcell *pgc, ioflow
     p->sedtime+=p->dtsed;
     }
     
+    psusp->bed_done(p,s);
+
+    // no sediment from below the grid
+    rigid_bed(p,pgc,a->bed);
+
     // relax  *******
 	prelax->start(p,pgc,s);
     

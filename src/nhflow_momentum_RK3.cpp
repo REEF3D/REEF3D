@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"seastate_nhflow.h"
 #include"ghostcell.h"
 #include"nhflow_bcmom.h"
+#include"nhflow_bodyflux.h"
 #include"nhflow_reconstruct.h"
 #include"nhflow_convection.h"
 #include"nhflow_signal_speed.h"
@@ -41,10 +42,12 @@ Author: Hans Bihs
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_fsf_hull.h"
+#include"nhflow_lock.h"
 #include"wind_f.h"
 #include"wind_v.h"
 #include"met_forcing.h"
 #include"nhflow_thinbody.h"
+#include"nhflow_ice.h"
 
 #define WLVL (fabs(WL(i,j))>(1.0*p->A544)?WL(i,j):1.0e20)
 
@@ -140,6 +143,15 @@ void nhflow_momentum_RK3::start(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pf
     sigma_update(p,d,pgc,d->WL);
 }
 
+slice& nhflow_momentum_RK3::stage_WLi(fdm_nhf *d, int s)
+{
+    if(s==0)
+    return d->WL;
+    if(s==1)
+    return WLRK1;
+    return WLRK2;
+}
+
 slice& nhflow_momentum_RK3::stage_WL(fdm_nhf *d, int s)
 {
     if(s==0)
@@ -185,6 +197,10 @@ void nhflow_momentum_RK3::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime + (s==1 ? 0.5 : 1.0)*p->dt);
     
+    // ice floes (A 380): their loads and the level of the hydrostatic terms at the stage input
+    if(d->ice!=nullptr)
+    d->ice->stage(p,d,pgc,s==0 ? d->UH : stage_UH(d,s-1,0),s==0 ? d->VH : stage_UH(d,s-1,1));
+
     if(s==0)
     {
     sigma_update(p,d,pgc,d->WL);
@@ -273,6 +289,7 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     double *VHo = stage_UH(d,s,1);
     double *WHo = stage_UH(d,s,2);
     slice &WL = stage_WL(d,s);
+    slice &WLi = stage_WLi(d,s);
     const double alpha = s==0?1.0:(s==1?0.25:2.0/3.0);
     
 	// U
@@ -282,16 +299,20 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
 	pflow->isource_nhflow(p,d,pgc,pvrans,WL); 
 	ppress->upgrad(p,d,WL);
     phull->upgrad(p,d,WL);
+    if(d->ice!=nullptr)
+    d->ice->source(p,d,0,d->F);
     p6dof->isource(p,d,pgc,WL);
     pwind->wind_forcing_nhf_x(p,d,pgc,d->U,d->V, d->F, WL, d->eta);
     if(pmet!=nullptr)
     pmet->source_nhflow(p,pgc,d->F,0,WL,UHi,VHi);
     if(d->wave!=nullptr)
     d->wave->u_source(p,d);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,0,d->F);
     roughness_u(p,d,d->U,d->F,WL);
     irhs(p,d,pgc);
     pconvec->start(p,d,1,WL,UHo);
-    pnhfdiff->diff_u(p,d,pgc,pflow,psolv,UHDIFF,UHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_u(p,d,pgc,pflow,psolv,UHDIFF,UHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
 
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -329,16 +350,20 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
 	pnhfturb->jsource(p,d);
 	pflow->jsource_nhflow(p,d,pgc,pvrans,WL); 
     ppress->vpgrad(p,d,WL);
+    if(d->ice!=nullptr)
+    d->ice->source(p,d,1,d->G);
     p6dof->jsource(p,d,pgc,WL);
     pwind->wind_forcing_nhf_y(p,d,pgc,d->U,d->V, d->G, WL, d->eta);
     if(pmet!=nullptr)
     pmet->source_nhflow(p,pgc,d->G,1,WL,UHi,VHi);
     if(d->wave!=nullptr)
     d->wave->v_source(p,d);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,1,d->G);
     roughness_v(p,d,d->V,d->G,WL);
     jrhs(p,d,pgc);
     pconvec->start(p,d,2,WL,VHo);
-    pnhfdiff->diff_v(p,d,pgc,pflow,psolv,VHDIFF,VHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_v(p,d,pgc,pflow,psolv,VHDIFF,VHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
 
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -377,10 +402,12 @@ void nhflow_momentum_RK3::phase_M(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     pflow->ksource_nhflow(p,d,pgc,pvrans,WL); 
     ppress->wpgrad(p,d,WL);
     p6dof->ksource(p,d,pgc,WL);
+    if(d->lock!=nullptr)
+    d->lock->momentum(p,d,2,d->H);
     roughness_w(p,d,d->W,d->H,WL);   // side-wall friction on w (A519 2)
     krhs(p,d,pgc);
     pconvec->start(p,d,3,WL,WHo);
-    pnhfdiff->diff_w(p,d,pgc,pflow,psolv,WHDIFF,WHi,UHi,VHi,WHi,WL,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
+    pnhfdiff->diff_w(p,d,pgc,pflow,psolv,WHDIFF,WHi,UHi,VHi,WHi,WLi,1.0);   // implicit step UHDIFF = UHi + dt D(UHDIFF); the stage weight is applied below (alpha here gave alpha^2)
 
     // X 15 10: the momentum of a cut cell is that of its water
     if(d->thinbody!=nullptr && d->thinbody->cutmode)
@@ -417,13 +444,14 @@ void nhflow_momentum_RK3::phase_D(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     double *VHi = s==0?d->VH:(s==1?VHRK1:VHRK2);
     double *WHi = s==0?d->WH:(s==1?WHRK1:WHRK2);
     slice &WL = stage_WL(d,s);
+    slice &WLi = stage_WLi(d,s);
 
     if(m==0)
-    S.pdiff->diff_u(p,d,pgc,S.pflow,S.psolv,UHDIFF,UHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_u(p,d,pgc,S.pflow,S.psolv,UHDIFF,UHi,UHi,VHi,WHi,WLi,1.0);
     if(m==1)
-    S.pdiff->diff_v(p,d,pgc,S.pflow,S.psolv,VHDIFF,VHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_v(p,d,pgc,S.pflow,S.psolv,VHDIFF,VHi,UHi,VHi,WHi,WLi,1.0);
     if(m==2)
-    S.pdiff->diff_w(p,d,pgc,S.pflow,S.psolv,WHDIFF,WHi,UHi,VHi,WHi,WL,1.0);
+    S.pdiff->diff_w(p,d,pgc,S.pflow,S.psolv,WHDIFF,WHi,UHi,VHi,WHi,WLi,1.0);
 }
 
 // stage s: velocities, forcing (before the pressure projection)
@@ -457,6 +485,9 @@ void nhflow_momentum_RK3::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     sigma_update(p,d,pgc,WL);
     
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
+    
+    if(p->X15==11 && p->X10>0)
+    nhflow_bodyflux::rc_gravity(p,d,pgc,alpha*p->dt);
 }
 
 // stage s: velocities, reforcing (after the pressure projection)

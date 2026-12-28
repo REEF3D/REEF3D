@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<mpi.h>
 #include<iostream>
+#include<cmath>
 
 // Every fluid cell (flag4 > 0) is split into F 83 sub-cells per direction (x, z; and y in 3D).
 // A particle is put at the centre of every sub-cell that lies in the water (phi > 0, the level
@@ -67,6 +68,7 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
             q.y = p->j_dir==1 ? p->YN[JP] + (double(qj)+0.5+oy)/double(npd)*p->DYN[JP] : p->YP[JP];
             q.z = p->ZN[KP] + (double(qk)+0.5+oz)/double(npd)*p->DZN[KP];
             q.u = q.v = q.w = 0.0;
+            q.vol = cellvolume(p,i,j,k)/double(npc);
             q.id = double(id);
 
             if(ipol(p,a->phi,4,q.x,q.y,q.z)<=0.0)
@@ -74,6 +76,17 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
 
             if(blocked(p,a,q.x,q.y,q.z))
             continue;
+
+            // still water of F 60: the level is not at the top of a sub-cell in general, and whole particles
+            // only rounded it by up to a quarter of a cell (F 83 2). The upper particle of the column has
+            // the water up to the level
+            const double top = p->phimean-q.z, dzs = p->DZN[KP]/double(npd);
+
+            if(surface && p->F60>-1.0e20 && top<dzs && std::fabs(ipol(p,a->phi,4,q.x,q.y,q.z)-top)<1.0e-9
+               && std::fabs(0.5+top/dzs-1.0)>1.0e-6)
+            q.vol *= 0.5+top/dzs;
+
+            q.vol *= pore(p,a,q.x,q.y,q.z);
 
             P.push_back(q);
         }
@@ -91,6 +104,12 @@ void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
     if(maxid>2147483647.0)
     cout<<"PIC: the particle ids exceed 2^31, the id in the output (int32) is not unique"<<endl;
     }
+}
+
+// the volume of a cell (2D: its area)
+double pic_f::cellvolume(lexer *p, int ci, int cj, int ck) const
+{
+    return p->DXN[ci+marge]*p->DZN[ck+marge]*(p->j_dir==1 ? p->DYN[cj+marge] : 1.0);
 }
 
 double pic_f::hash_uniform(uint64_t id, uint64_t c)

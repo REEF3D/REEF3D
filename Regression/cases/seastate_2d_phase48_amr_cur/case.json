@@ -1,0 +1,32 @@
+{
+ "base": "seastate_2d_amr_static",
+ "ctrl_set": {
+  "A 797": "1",
+  "A 730": "1",
+  "A 731": "0.001 0.0",
+  "A 732": "1",
+  "A 733": "0",
+  "A 735": "0.0",
+  "A 740": "0",
+  "A 744": "0",
+  "A 709": "100.0",
+  "A 707": "200",
+  "A 708": "1.0e-7",
+  "B 93": "0.01 10.0",
+  "A 720": "1",
+  "A 721": "0.0 -0.5 0.0 6000.0",
+  "N 60": "2",
+  "N 62": "1"
+ },
+ "same_as": "seastate_2d_phase48_amr_cur_cpu",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase48_amr_cur_cpu on the reference device (0127): the currents on the faces of a refinement boundary, the refraction by them and the frequency shift. Converged, as the device takes the frequencies l-1, l+1 before the solve of a cell (0099)",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127 with currents and the frequency shift"
+ ]
+}

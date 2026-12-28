@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_basin_slope",
+ "ctrl_add": [
+  "N 48 2",
+  "N 47 0.7"
+ ],
+ "description": "fnpf_3d_basin_slope with the stability step of the cut-off mode of the grid (N 48 2) over a varying depth. The CPU partner of fnpf_3d_basin_slope_n48_2_n60_2.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "FNPF RK3 with N 48 2 in 3D over a bed (cut-off mode in the local depth)"
+ ],
+ "architect": "Hans Bihs"
+}

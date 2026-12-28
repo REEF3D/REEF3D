@@ -9,9 +9,12 @@
   "N 63 3",
   "N 54 1",
   "F 41 1",
-  "F 66 0.05"
+  "F 66 0.05",
+  "F 67 0",
+  "G 18 0",
+  "G 19 0"
  ],
- "description": "cfd_2d_dambreak_amr_adapt_singlephase with F 66 0.05: the faces of the patch edges with the same level (pr_weights, pr_predict) and the extension on the patches (validation CFD AMR speed/24).",
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase with F 66 0.05: the faces of the patch edges with the same level (pr_weights, pr_predict) and the extension on the patches (validation CFD AMR speed/24). (F 41 1 switches F 66, F 67, G 18 and G 19 on by itself: here F 67, G 18 and G 19 off, to test the rest alone.)",
  "tags": [
   "quick",
   "2d",

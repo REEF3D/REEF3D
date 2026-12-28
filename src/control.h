@@ -61,6 +61,10 @@ public:
     int A226,A229;          // SFLOW semi-implicit free surface (A226: from A 210 12 / 13, A229: from A 243; not read from ctrl.txt)
     double A227,A228,A231,A232,A235;
     int A236;               // SFLOW semi-implicit, RK predictors: stage state of fast flow (ini.cpp)
+    int A237;               // SFLOW semi-implicit: subgrid bathymetry (sflow_subgrid.h)
+    int A238;               // SFLOW semi-implicit: hydraulic structures (sflow_structures.h)
+    int A239;               // SFLOW, NHFLOW: vegetation (vegetation_map.h)
+    int A245;               // SFLOW: transport of substances, water quality, mud (sflow_transport.h)
 
     // FNPF
     int A302,A306,A309,A310,A311,A312,A313,A314,A316,A318,A320,A324,A328,A329,A330,A332,A334,A336,A337,A338,A339,A343,A347,A348,A358;
@@ -103,6 +107,7 @@ public:
     int A600,A602,A603,A609,A610;    // NHFLOW semi-implicit: tracers (salinity, temperature), A 600 - 610
     int A549,A611,A612,A613,A614,A620,A622,A623,A630;
     double A614_a,A614_l,A614_x0;
+    double A615;                        // NHFLOW tracers: surface heat flux, extinction of the light [1/m]
     double A624,A625_am,A625_pm,A625_ah,A625_ph,A626_kmin,A626_clim,A627_c,A627_h,A549_c;         // NHFLOW semi-implicit: vertical initial profiles, density and its pressure gradient
     double *A611_z,*A611_c,*A612_z,*A612_c;
     double *A630_x1,*A630_x2,*A630_y1,*A630_y2,*A630_l;   // A 630: the regions of the non-hydrostatic pressure
@@ -365,7 +370,8 @@ public:
     double F59_xm, F59_ym, F59_zs, F59_ze, F59_r;
     int F60_flag;
     double F60,F61,F62,F63;
-    int F64,F65;
+    double F64;
+    int F65;
     int F68;
     double F68_x,F68_y,F68_z;
     int F70;
@@ -480,7 +486,7 @@ public:
     double N56;
 
     // Numerical Options
-    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N62,N63,N69,N64,N65,N67;
+    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N62,N63,N64,N65,N67;
     int N20,N21,N22,N23,N25,N26,N27,N28;
     double N41,N43,N44,N47,N49,N50,N52,N53,N54,N55,N57,N58,N61,N66;
 
@@ -489,8 +495,9 @@ public:
 
     // Print options
     int P10,P12,P15,P16,P18,P19,P20,P21,P23,P24,P25,P26,P27,P28,P29,P35,P37,P38,P40,P41,P43,P44,P45,P50,P51,P52,P53,P54,P56,P57,P58,P59;
-    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P93,P101,P121,P122,P123,P124,P125,P126;
+    int P61,P62,P63,P64,P65,P66,P67,P68,P69,P71,P72,P73,P74,P75,P76,P77,P78,P79,P80,P81,P82,P85,P88,P92,P101,P121,P122,P123,P124,P125,P126;
     int P144,P145,P146,P147,P148,P140,P150,P151,P152,P166,P167,P168,P180,P181,P184,P185,P186,P190,P191,P194,P195;
+    double P17;                         // interval of the NetCDF output [s] (netcdf_output.h)
     double P22,P30,P34,P42;
     double *P35_ts,*P35_te,*P35_dt;
     double P43_xs,P43_xe,P43_ys,P43_ye;
@@ -585,6 +592,7 @@ public:
     int R33,R35;            // HYDRO: infiltration and sealed fraction from rasters
     double R34;             // HYDRO: sealed fraction
     int R100,R106,R107,R108,R110;    // HYDRO catchment model
+    int R120;                        // HYDRO sewer network
     double R101,R102,R103,R104,R105,R109;
     int *R40_ID,*R41_ID;
     double *R40_x,*R40_y,*R40_Q;
@@ -616,6 +624,7 @@ public:
     double Q88;
     double Q89;
     int Q90;
+    int Q93;
     double Q91;
     double Q92;
     double Q85_xs,Q85_xe,Q85_ys,Q85_ye,Q85_zs,Q85_ze;
@@ -662,6 +671,15 @@ public:
     double S201,S202_hh,S202_vh,S203_O,S203_L,S204_x,S204_y,S204_z,S205,S206,S207,S208,S209,S210,S213,S214_tol;
     double S217_p0,S217_L,S217_T;
     double *S216_x,*S216_y,*S216_z;
+    int S218;                                               // soil: critical Shields number of the bed from the seepage
+    int S219;                                               // soil: box of the soil region
+    double S219_xs,S219_xe,S219_ys,S219_ye,S219_zs,S219_ze;
+    int S220;                                               // soil: preconditioner on several ranks
+    int S221;                                               // soil: residual pore pressure (cyclic loading)
+    double S221_T,S221_Dr;
+    int S225;                                               // soil: NHFLOW soil layer below the bed
+    double S225_H;
+    double S226;                                            // soil: time constant of the bed pressure filter
 
     // Turbulence
     int T10,T12,T21,T33,T34,T36,T39,T41,T45;
@@ -671,6 +689,7 @@ public:
     double W1,W2,W3,W4,W5,W6,W7,W10,W_fb;
     int W11,W12,W13,W14,W15,W16;
     double W11_u,W11_v,W11_w,W12_u,W12_v,W12_w,W13_u,W13_v,W13_w,W14_u,W14_v,W14_w,W15_u,W15_v,W15_w,W16_u,W16_v,W16_w;
+    int W60;
     double W20,W21,W22,W31,W33,W34,W35,W36,W29_x,W29_y,W29_z;
     int W30,W32;
     int W41;
@@ -759,7 +778,7 @@ public:
     double X29_d,X29_a;
     double X30;
     int X35,X36,X37;
-    double X41,X42,X43,X44;
+    double X41,X42,X43,X44,X51;
     double X100_x,X100_y,X100_z;
     double X101_phi, X101_theta, X101_psi;
     double *X102_u, *X102_v, *X102_w;
@@ -816,6 +835,10 @@ public:
     double *X208_k;
     int X209,*X209_id;
     double *X209_c;
+    int X212,*X212_id;
+    double *X212_c;
+    int X213,*X213_id;
+    double *X213_l;
     int X194;
     int *X194_id,*X194_n;
     double *X194_d;
@@ -867,10 +890,11 @@ public:
     double X510_B,X510_Fc,X510_veps;
 
     // FSI
-    int Z10,Z11,Z20,Z30,Z40;
+    int Z10,Z11,Z20,Z30,Z40,Z50;
     double Z21,Z31;
     double *Z11_x,*Z11_y,*Z11_z,*Z11_l,*Z11_w,*Z11_t,*Z11_rho,*Z11_e,*Z11_ix,*Z11_iy,*Z11_iz,*Z11_nu,*Z11_n;
     double Z12_ckx,Z12_cky,Z12_ckz,Z12_cdx,Z12_cdy,Z12_cdz;
+    int Z60;
 
     // Grid
     int Y40,Y60,Y71,Y72,Y73,Y74;
@@ -880,7 +904,7 @@ public:
 
     int* ictrl;
     double* dctrl;
-    const int ctrlsize = 22500;
+    int ctrlsize = 22500;   // numbers in ictrl and dctrl: the single keys, plus the values in ctrl.txt (lexer_read)
 protected:
     int dd_send,dd_recv;
     int ii_send,ii_recv;

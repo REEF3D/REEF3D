@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase17_composite_ns",
+ "ctrl_set": {
+  "A 707": "20",
+  "A 782": "0.0",
+  "A 732": "4"
+ },
+ "description": "the refined island case with wind from rest (seastate_2d_phase17_composite_ns, 6 steps; ST4 as in ecWAM, A 732 4) with 20 iterations per step on the CPU: the partner of seastate_2d_phase48_amr_ns_st4",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "composite sweep with source terms"
+ ]
+}

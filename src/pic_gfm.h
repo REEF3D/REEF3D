@@ -48,6 +48,14 @@ const double PIC_GFM_WET = 0.01;
 
 bool pic_gfm_water(lexer*, fdm*, int, int, int);
 
+// a cell of the fluid, around the grid as well: across a periodic side (C 21, C 22, C 23) the ghost cells are
+// the cells of the other side, though their flag is that of a boundary
+bool pic_gfm_fluid(lexer*, int, int, int);
+class ghostcell;
+// the values f of the cells (4) or faces (1, 2, 3) around the grid from the neighbouring ranks and across the
+// periodic sides, without the boundary values
+void pic_gfm_exchange(lexer*, ghostcell*, field&, int);
+
 // the level set from which a cell counts as water in the ghost fluid method of grid p: F 81 1
 // PIC_GFM_WET h, F 41 1 F 66 h (h the mean spacing of the grid; 0 by default)
 double pic_gfm_wet_level(lexer*);
@@ -70,6 +78,8 @@ void pic_gfm_matrix(lexer*, fdm*);
 // theta of the ghost fluid method: the distance from the cell centre in the water (level set fin)
 // to the surface, in the spacing to the centre in the air (fout), at least PIC_GFM_THETA
 double pic_gfm_theta(double fin, double fout);
+// the same with the limit of the single phase of the run (F 81 1: 1e-3, pic_gfm_water)
+double pic_gfm_theta(lexer*, double fin, double fout);
 
 // the composite projection of the mesh refinement (cfd_amr, F 41 1): the faces at the patch edges
 // are assembled by the composite operator, with the ghost fluid method across them there.
@@ -88,5 +98,11 @@ double pic_gfm_air(lexer*, int, int, int);
 // For the pressure (a->press) the surface has the pressure of the air pocket (F 41 2, pic_gfm_air);
 // for the correction (pcorr) 0: the projection keeps it
 double pic_gfm_grad(lexer*, fdm*, field&, int, int, int, int, int, int, double);
+
+// the density of the fluid at a point, for the pressure gradient at the hull of a floating body (6DOF_obj_forces_stl,
+// 6DOF_obj_cfd_addedmass). Two phases: a->ro. Single phase (F 81 1): the air has the density of the water
+// there (W 3 = W 1) but no pressure, so a->ro gave the dry part of a hull the load of the water of the layer
+// between the hull and the probe point; here 0 in the air, over one cell across the surface
+double pic_gfm_density(lexer*, fdm*, double, double, double);
 
 #endif

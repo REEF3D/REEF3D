@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "files": [
+  "vegetation.dat"
+ ],
+ "ctrl_set": {
+  "A 239": "1"
+ },
+ "description": "sflow_2d_si_subgrid_river with plants everywhere (A 239 1): their resistance in the conveyance of the raster.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "vegetation"
+ ],
+ "covers": [
+  "sflow_momentum_SI::friction_sub with plants"
+ ],
+ "architect": "Hans Bihs"
+}

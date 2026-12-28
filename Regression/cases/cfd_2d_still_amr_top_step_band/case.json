@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 150,
+ "description": "Still water (0.36 m) in a closed tank 1.6 x 0.72 m (dx 40 mm) under two refined boxes side by side with their tops at different heights (G 15: x 0.16-0.64 m up to z = 0.40 m, x 0.64-1.44 m up to 0.48 m: one patch up to 0.40 m and a patch stacked on its right part, as around a rising body): the free surface one coarse cell under the lower top, the coarse cell above that top inside the interface band of level 0 (0.084 m). N 40 5, N 59 2, each level its own interface width. The hydrostatic columns of the two grids hang on one height at which both have the same fluid (cfd_amr_column.h); with the columns tied across the plane on top of each patch by the weight of its face, the two patches did not share one pressure: 1.1 m/s in the air (0.1 to 2.1 m/s for the surface at 0.30 to 0.54 m). Still water stays still: 5e-6 m/s after 150 steps (validation CFD AMR speed/34).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr_column.h: cfd_amr_column_shift, the weight between the fine cell under the plane on top of a patch and the coarse cell above it on both grids, from one height with the same fluid",
+  "cfd_amr::pr_hydro: the anchor of the columns of a patch from that weight (anchf), also under another patch of the level",
+  "cfd_amr::restrict_press_hydro: the same anchor",
+  "two patches of a level with their tops at different heights, the lower top inside the interface band of the coarser grid"
+ ]
+}

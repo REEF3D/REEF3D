@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_idiff_2D.h"
+#include"nhflow_idiff_cons.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"nhflow_breaking_profile.h"
@@ -63,6 +64,10 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
     pgc->start4V(p,UHdiff,gcval_uh);
     
     pflow->rkinflow_nhflow(p,d,pgc,UHdiff,UHin);
+    
+    // the mixed terms of diff_u, diff_v and diff_w read the diagonal neighbours
+    pgc->start4V_edges(p,UH);
+    pgc->start4V_edges(p,WH);
 
     n=0;
     LOOP
@@ -146,8 +151,18 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
             }
             
             
-            d->M.p[n]  =   2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP])
-                        + 2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP])
+            // stresses in terms of the velocities, the same flux for both cells of a face (nhflow_idiff_cons.h),
+            // the breaking viscosity (vbn .. on the faces) on the momentum
+            const double vbn = nhflow_idiff_cons::vbf(p,d,i,j,k,i+1,j);
+            const double vbs = nhflow_idiff_cons::vbf(p,d,i,j,k,i-1,j);
+            const double vm = nhflow_vbsig(p) ? 1.0 : 0.0;     // A 556 < 1: no breaking viscosity in the mixed terms
+            const double cn = 2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP]);
+            const double cs = 2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP]);
+            const double rp = nhflow_idiff_cons::r(p,WL,i,j,i+1,j);
+            const double rm = nhflow_idiff_cons::r(p,WL,i,j,i-1,j);
+
+            d->M.p[n]  =  cn*nhflow_idiff_cons::wb(p,WL,i,j,k,i+1,j,i,j,vbn,visc_IP1)
+                        + cs*nhflow_idiff_cons::wb(p,WL,i,j,k,i-1,j,i,j,vbs,visc_IM1)
                         
                         + cvt/(p->DZP[KP]*p->DZN[KP])
                         + cvb/(p->DZP[KM1]*p->DZN[KP])
@@ -155,23 +170,19 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
                         + CPORNH/(alpha*p->dt);
             
 
-            d->M.n[n] = -2.0*visc_IP1/(p->DXP[IP]*p->DXN[IP]);
-            d->M.s[n] = -2.0*visc_IM1/(p->DXP[IM1]*p->DXN[IP]);
+            d->M.n[n] = -cn*nhflow_idiff_cons::wb(p,WL,i,j,k,i+1,j,i+1,j,vbn,visc_IP1);
+            d->M.s[n] = -cs*nhflow_idiff_cons::wb(p,WL,i,j,k,i-1,j,i-1,j,vbs,visc_IM1);
 
-            d->M.t[n] = -cvt/(p->DZP[KP]*p->DZN[KP])
-                        - visc_KP1h*p->sigxx[FIJK]/((p->DZP[KP]+p->DZP[KM1]));
+            d->M.t[n] = -cvt/(p->DZP[KP]*p->DZN[KP]);
                         
-            d->M.b[n] = -cvb/(p->DZP[KM1]*p->DZN[KP])
-                        + visc_KM1h*p->sigxx[FIJK]/((p->DZP[KP]+p->DZP[KM1]));
+            d->M.b[n] = -cvb/(p->DZP[KM1]*p->DZN[KP]);
             
             
-            d->rhsvec.V[n] = visc_IP*((WH[Ip1JKp1]-WH[Im1JKp1]) - (WH[Ip1JKm1]-WH[Im1JKm1]))/((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]))*p->sigz[IJ]
+            d->rhsvec.V[n] = visc_IP*((WH[Ip1JKp1]*rp-WH[Im1JKp1]*rm) - (WH[Ip1JKm1]*rp-WH[Im1JKm1]*rm))/((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]))*p->sigz[IJ]
 
 						 + (CPORNH*UHin[IJK])/(alpha*p->dt)
                             
-                            
-                            + visc_IPh*2.0*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*(UH[Ip1JKp1] - UH[Im1JKp1] - UH[Ip1JKm1] + UH[Im1JKm1])
-                            /((p->DXP[IP]+p->DXP[IM1])*(p->DZP[KP]+p->DZP[KM1]));
+                            + nhflow_idiff_cons::mixed(p,WL,UH,p->sigx,i,j,k,1,0,p->DXP[IP],p->DXP[IM1],p->DXN[IP],visc_IM1-vm*vbs,visc_IP1-vm*vbn,visc_KM1h,visc_KP1h);
         }
         
         if(p->wet[IJ]==0 || p->flag4[IJK]<0 || p->DF[IJK]<0)
@@ -185,6 +196,13 @@ void nhflow_idiff_2D::diff_u(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow
         d->M.b[n] = 0.0;
         
         d->rhsvec.V[n] =  0.0;
+
+        // X 15 11: a cell with its centre in the hull is water by up to one half and the forcing hardly sets its
+        // velocity (6DOF_obj_forcing_nhflow.cpp): it keeps its momentum. With zero here the change by the explicit
+        // fluxes of the stage came on top of the loss of the whole momentum, and the velocity towards the hull grew
+        // from step to step from about N 47 0.65
+        if(p->X15==11 && p->X10>0 && p->wet[IJ]==1 && p->flag4[IJK]>0 && p->DF[IJK]==-2)
+        d->rhsvec.V[n] = UHin[IJK];
         }
         
 	++n;

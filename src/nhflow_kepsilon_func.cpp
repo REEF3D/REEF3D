@@ -169,8 +169,10 @@ void nhflow_kepsilon_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_
     // VRANS: eddy viscosity treatment inside porous structures (B 295 2)
     pvrans->eddyv_func(p,d);
 
+    // no eddy viscosity in a solid and in a dry column: there k and omega (epsilon) are what the solver leaves of zero
+    // (1e-20), their quotient was up to 1e18 m2/s, and the momentum took it in the step in which the column got wet
     LOOP
-    if(p->DF[IJK]<0)
+    if(p->DF[IJK]<0 || p->wet[IJ]==0)
     {
     d->EV[IJK] = 0.0;
     d->EV0[IJK] = 0.0;
@@ -240,7 +242,10 @@ void nhflow_kepsilon_func::epssource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
     
         LOOP
         {
-		d->M.p[count] += ke_c_2e * MAX(EPS[IJK],0.0)/(KIN[IJK]>(1.0e-10)?(fabs(KIN[IJK])):(1.0e20));
+        // destruction c2 eps/k eps with the same lower bound of k as the k equation. It was zero for k <= 1e-10: where k was
+        // clipped to zero in one step (large implicit time steps), eps kept its value and took all k that came in by
+        // diffusion or production, the column stayed without turbulence for good
+        d->M.p[count] += ke_c_2e * MAX(EPS[IJK],0.0)/(KIN[IJK]>1.0e-10?KIN[IJK]:1.0e-10);
 
         // c1 eps/k P(nu_t0) = c1 cmu k S^2 for nu_t0 = cmu k^2/eps; bounded by that value where the
         // 1e-4 nu floor makes nu_t0 > cmu k^2/eps, otherwise eps/k * nu_floor blows up for k -> 0

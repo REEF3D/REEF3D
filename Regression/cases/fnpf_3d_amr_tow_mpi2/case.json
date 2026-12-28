@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_amr_tow",
+ "description": "fnpf_3d_amr_tow on 2 ranks without G 40: the patch of the zone around the body is kept whole on one rank by itself (as G 40 1), and only that rank's patches change at a regrid.",
+ "np": 2,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "6dof",
+  "mpi"
+ ],
+ "covers": [
+  "fnpf_amr placement of the body zone with G 40 0",
+  "fnpf_amr layout_id on all ranks",
+  "fnpf_6DOF::amr_grids"
+ ],
+ "ctrl_set": {
+  "X 182": "-2.05 0.0 0.0"
+ }
+}

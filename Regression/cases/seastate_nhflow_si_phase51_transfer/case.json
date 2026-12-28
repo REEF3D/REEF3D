@@ -1,0 +1,20 @@
+{
+ "description": "the breakwater and the tide of seastate_sflow_phase51_transfer_tide with the hydrostatic semi-implicit NHFLOW (A 510 11, 4 layers) as host: the wave force of the corrected spectra (A 718 3) in its layers. Validation in Dropbox SEASTATE/validation/94_fnpf_transfer_coupled.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_nhflow with a transfer function"
+ ],
+ "files": [
+  "seastate-transfer-2.r3k",
+  "seastate-transfer.r3k"
+ ]
+}

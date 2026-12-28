@@ -1,0 +1,19 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "vegetation.dat"
+ ],
+ "description": "NHFLOW RK3, waves over submerged plants (A 239 1); the full set-up damps as Mendez and Losada (2004) within 2 %.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "vegetation"
+ ],
+ "covers": [
+  "vegetation drag in the explicit scheme"
+ ],
+ "architect": "Hans Bihs"
+}

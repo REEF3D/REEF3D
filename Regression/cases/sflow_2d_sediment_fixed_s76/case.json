@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_sediment_basin",
+ "description": "SFLOW closed basin with a fixed-bed zone (S 76, x 8-12 m) and the sand slide (S 90 1): the bed of the zone stays bitwise as it was. Before, the bed filter moved it.",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "S 76 8.0 12.0 0.0 10.0",
+  "S 91 5",
+  "P 18 1"
+ ],
+ "ctrl_set": {
+  "S 90": "1"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "closed"
+ ],
+ "covers": [
+  "sediment_xfilter::free_bed: guard",
+  "sandslide_fixed"
+ ]
+}

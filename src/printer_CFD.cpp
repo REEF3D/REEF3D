@@ -280,7 +280,7 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
     if(((p->count%p->P181==0 && p->P182<0.0 && p->P180==1 )|| (p->count==0 &&  p->P182<0.0 && p->P180==1)) && p->P181>0)
     print_fsf(p,a,pgc);
 
-    if((p->simtime>p->fsfprinttime && p->P182>0.0 && p->P180==1) || (p->count==0 &&  p->P182>0.0))
+    if(p->P180==1 && p->P182>0.0 && (p->simtime>p->fsfprinttime || p->count==0))
     {
         print_fsf(p,a,pgc);
         p->fsfprinttime+=p->P182;
@@ -942,8 +942,8 @@ void printer_CFD::print3D(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, h
 }
 
 // CFD mesh refinement: the point probes (P 61), pressure probes (P 64) and wave gauges (P 51) read
-// the finest grid at their position, the forces on the solids (P 81) integrate every piece of the
-// surface on the finest grid at its centre
+// the finest grid at their position, the forces on the solids (P 81) integrate the pieces of
+// the surface in the leaf cells of every grid
 void printer_CFD::amr_probes(const amr_grid_lookup *amr)
 {
     pprobe->amr = amr;
@@ -952,6 +952,11 @@ void printer_CFD::amr_probes(const amr_grid_lookup *amr)
     
     for(int n=0;n<nforce;++n)
     pforce[n]->amr_level0(amr);
+
+    // the pieces of the surface again: the first output (driver_ini_cfd) comes before the solids of level 0
+    // take the exact distance (cfd_amr::level0_geometry), and the force kept the surface from before
+    // (1.2 mm under the top of a block on 10 mm cells)
+    force_ini_pending = true;
 }
 
 // checkpoints (P 48, I 45): the times of the next outputs of the windows P 35 and P 185 and the counters of the

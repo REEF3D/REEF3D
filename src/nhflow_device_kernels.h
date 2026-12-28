@@ -337,7 +337,7 @@ NHF_INL sfr nhf_slope_wd(const nhf_par P, const device nhf_u8 *wet, int q, sfr f
 //  eta at the faces of a column (2D): one work item per (i,j), i 0..knox-1, j 0..knoy-1
 //  a: eta, depth, ETAs, ETAn, ETAe, ETAw, Ds, Dn, De, Dw, CX, CY, DXP, DYP; b: wet, flagslice1, flagslice2; a[17] WL,
 //  [18] the still water depth of the x-faces, [19] the depth of the x-faces of the step (out: the depth of the wet side
-//  at a dry column, nhflow_fsf_f::wetdry_fluxes), [20], [21] of the y-faces
+//  at a dry column, nhflow_fsf_f::wetdry_fluxes), [20], [21] of the y-faces, [22] DXN, [23] DYN
 NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -348,6 +348,8 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
     const device sfr *dep = F + P.a[1];
     const device sfr *dxp = F + P.a[12];
     const device sfr *dyp = F + P.a[13];
+    const device sfr *dxn = F + P.a[22];
+    const device sfr *dyn = F + P.a[23];
     const device nhf_u8 *wet = B + P.a[14];
     const int sx = P.jmax;
 
@@ -360,10 +362,10 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         const int ip = i + P.mg;
 
         if(nhf_wetrun(wet,q,sx,-2,2)==0)
-        fs = eta[q] + 0.5f*dxp[ip-1]*nhf_slope_wd(P,wet,q,eta[q-sx],eta[q],eta[q+sx],dxp[ip-1],dxp[ip]);
+        fs = eta[q] + 0.5f*dxn[ip]*nhf_slope_wd(P,wet,q,eta[q-sx],eta[q],eta[q+sx],dxp[ip-1],dxp[ip]);
 
         if(nhf_wetrun(wet,q,sx,-1,3)==0)
-        fn = eta[q+sx] - 0.5f*dxp[ip]*nhf_slope_wd(P,wet,q+sx,eta[q],eta[q+sx],eta[q+2*sx],dxp[ip],dxp[ip+1]);
+        fn = eta[q+sx] - 0.5f*dxn[ip+1]*nhf_slope_wd(P,wet,q+sx,eta[q],eta[q+sx],eta[q+2*sx],dxp[ip],dxp[ip+1]);
 
         sfr Ds = nhf_max(fs + 0.5f*(dep[q+sx]+dep[q]), P.a544);
         sfr Dn = nhf_max(fn + 0.5f*(dep[q+sx]+dep[q]), P.a544);
@@ -412,10 +414,10 @@ NHF_INL void nhk_etaface(const nhf_par P, int g, device sfr *F, device nhf_u8 *B
         const int jp = j + P.mg;
 
         if(nhf_wetrun(wet,q,1,-2,2)==0)
-        fe = eta[q] + 0.5f*dyp[jp-1]*nhf_slope_wd(P,wet,q,eta[q-1],eta[q],eta[q+1],dyp[jp-1],dyp[jp]);
+        fe = eta[q] + 0.5f*dyn[jp]*nhf_slope_wd(P,wet,q,eta[q-1],eta[q],eta[q+1],dyp[jp-1],dyp[jp]);
 
         if(nhf_wetrun(wet,q,1,-1,3)==0)
-        fw = eta[q+1] - 0.5f*dyp[jp]*nhf_slope_wd(P,wet,q+1,eta[q],eta[q+1],eta[q+2],dyp[jp],dyp[jp+1]);
+        fw = eta[q+1] - 0.5f*dyn[jp+1]*nhf_slope_wd(P,wet,q+1,eta[q],eta[q+1],eta[q+2],dyp[jp],dyp[jp+1]);
 
         sfr De = nhf_max(fe + 0.5f*(dep[q+1]+dep[q]), P.a544);
         sfr Dw = nhf_max(fw + 0.5f*(dep[q+1]+dep[q]), P.a544);
@@ -1499,6 +1501,15 @@ NHF_INL sfr nhf_pgrad(const nhf_par P, const device sfr *pr, int f, int s, int q
     return (mp - mm)/den;
 }
 
+//  the conservative form of the horizontal pressure force (nhflow_pjm_cons::x, y): p (dh/dx + d(h sigx)/dsig)/h, to be added
+//  to dp/dx + sigx dp/dsig; pr the pressure, sg sigx or sigy, wl the level of the stage output, sq the step of a column to its
+//  neighbour, dx2 the distance of the two neighbours
+NHF_INL sfr nhf_pcons(const nhf_par P, const device sfr *pr, const device sfr *sg, const device sfr *wl, int f, int q, int sq,
+                      sfr dx2, sfr dzn)
+{
+    return 0.5f*(pr[f] + pr[f+1])*((wl[q+sq] - wl[q-sq])/(dx2*nhf_max(wl[q],P.a544)) + (sg[f+1] - sg[f])/dzn);
+}
+
 //  the corrections of the momenta (nhflow_pjm_corr::ucorr, vcorr, wcorr): a: PCORR, sigx, sigy, DXP, DYP, DZN, WL (of
 //  the stage output), UH, VH, WH; b: flag4, wet, deep, flagslice4 > 0 (dry walls of A 541: dp/dn = 0, nhflow_drywall::gradx)
 NHF_INL void nhk_pvel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -1527,12 +1538,18 @@ NHF_INL void nhk_pvel(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const device nhf_u8 *wt = B + P.a[11];
     const sfr dpdx = nhf_pgrad(P,pc,f,P.sjf,q,P.jmax,F[P.a[3]+i+P.mg] + F[P.a[3]+i-1+P.mg],fs4,wt);
 
-    F[P.a[7]+n] -= c*(dpdx + 0.5f*(F[P.a[1]+f] + F[P.a[1]+f+1])*dpz);
+    const bool cons = P.cv<0;
+    const sfr dx2 = F[P.a[3]+i+P.mg] + F[P.a[3]+i-1+P.mg];
+    const sfr cx = cons ? nhf_pcons(P,pc,F+P.a[1],F+P.a[6],f,q,P.jmax,dx2,dzn) : 0.0f;
+
+    F[P.a[7]+n] -= c*(dpdx + 0.5f*(F[P.a[1]+f] + F[P.a[1]+f+1])*dpz + cx);
 
     if(P.jdir==1)
     {
     const sfr dpdy = nhf_pgrad(P,pc,f,P.kmaxF,q,1,F[P.a[4]+j+P.mg] + F[P.a[4]+j-1+P.mg],fs4,wt);
-    F[P.a[8]+n] -= c*(dpdy + 0.5f*(F[P.a[2]+f] + F[P.a[2]+f+1])*dpz);
+    const sfr dy2 = F[P.a[4]+j+P.mg] + F[P.a[4]+j-1+P.mg];
+    const sfr cy = cons ? nhf_pcons(P,pc,F+P.a[2],F+P.a[6],f,q,1,dy2,dzn) : 0.0f;
+    F[P.a[8]+n] -= c*(dpdy + 0.5f*(F[P.a[2]+f] + F[P.a[2]+f+1])*dpz + cy);
     }
 
     F[P.a[9]+n] -= P.alf*P.dt*P.rw1*dpz;
@@ -2034,12 +2051,16 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     const device nhf_u8 *wt = B + P.a[25];
     const sfr dpdx = nhf_pgrad(P,pr,f,P.sjf,q,P.jmax,F[P.a[31]+i+P.mg] + F[P.a[31]+i-1+P.mg],fs4,wt);
 
-    fu -= P.rw1*wl*(dpdx + 0.5f*(sx[f] + sx[f+1])*dpz);
+    const bool cons = P.cv<0;
+    const sfr cx = cons ? nhf_pcons(P,pr,sx,F+P.a[29],f,q,P.jmax,F[P.a[31]+i+P.mg] + F[P.a[31]+i-1+P.mg],dzn) : 0.0f;
+
+    fu -= P.rw1*wl*(dpdx + 0.5f*(sx[f] + sx[f+1])*dpz + cx);
 
     if(P.jdir==1)
     {
     const sfr dpdy = nhf_pgrad(P,pr,f,P.kmaxF,q,1,F[P.a[32]+j+P.mg] + F[P.a[32]+j-1+P.mg],fs4,wt);
-    fv -= P.rw1*wl*(dpdy + 0.5f*(sy[f] + sy[f+1])*dpz);
+    const sfr cy = cons ? nhf_pcons(P,pr,sy,F+P.a[29],f,q,1,F[P.a[32]+j+P.mg] + F[P.a[32]+j-1+P.mg],dzn) : 0.0f;
+    fv -= P.rw1*wl*(dpdy + 0.5f*(sy[f] + sy[f+1])*dpz + cy);
     }
 
     fw -= P.rw1*dpz;
@@ -2141,8 +2162,8 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
 
 //  the implicit momentum diffusion (A 512 2, nhflow_idiff::diff_u, diff_v, diff_w; A 513 1, 2; the bed of A 518 and
 //  the bed friction of A 519 in the system, the free surface zero gradient): the row of a cell, k = 0 .. knoz-1
-//  a: VISC, EV, UH, VH, WH (the stage input), F of the component, sigx, sigy (F), sigz (slice), sigxx (F), DXP, DXN,
-//  DYP, DYN, DZP, DZN, WL (of the stage output), U, V (the stage input), ks; b: flag4, DF (1 DF 1, 2 DF < 0), wet;
+//  a: VISC, EV, UH, VH, WH (the stage input), F of the component, sigx, sigy (F), sigz (slice), sigxx (F, not used), DXP,
+//  DXN, DYP, DYN, DZP, DZN, WL (of the stage input), U, V (the stage input), ks; b: flag4, DF (1 DF 1, 2 DF < 0), wet;
 //  [23] the component 0 u, 1 v, 2 w; out: [24] >= 0 the byte offset of level 0 of the REEFMG hierarchy, [25] RMG_P,
 //  [26] the floats from one coefficient array to the next, [27] RMG_F, [28] RMG_ACT (byte), [29] sk, [30] si, [31] hh:
 //  the row and the right-hand side minus the row times the stage input (the solve gives the increment); [24] < 0:
@@ -2150,6 +2171,74 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
 NHF_INL sfr nhf_dvisc(const device sfr *vi, const device sfr *ev, sfr c, int m)
 {
     return 0.5f*(c + vi[m] + ev[m]);
+}
+
+//  the horizontal stresses in terms of the velocities (nhflow_idiff_cons.h): the depth of a face over the depth of the column
+//  m of a momentum there, ha of the row, hb of the neighbour; st 0 the neighbour is dry, 1 in a solid, 2 water
+NHF_INL int nhf_dside(const device nhf_u8 *df, const device nhf_u8 *wt, int n, int q)
+{
+    return wt[q]==0 ? 0 : (df[n]==2 ? 1 : 2);
+}
+
+NHF_INL sfr nhf_dw(int st, sfr ha, sfr hb, sfr hm, sfr a544)
+{
+    return st==2 ? 0.5f*(ha + hb)/nhf_max(hm,a544) : (st==1 ? 1.0f : 0.0f);
+}
+
+//  ... the momentum of a neighbour as its velocity times the depth of the row
+NHF_INL sfr nhf_dr(sfr ha, sfr hb, sfr a544)
+{
+    return hb>0.5f*a544 ? ha/nhf_max(hb,a544) : 1.0f;
+}
+
+//  ... the mixed terms of one horizontal direction (nhflow_idiff_cons::mixed): X the momentum, sg sigx or sigy, s and sf the
+//  steps to the neighbour in a cell and in a node array, h the depths of the row and of the columns at +1 and -1, op and om
+//  water there, nm, np the viscosities of the faces, nb, nt of the layer faces
+NHF_INL sfr nhf_dmix(const device sfr *X, const device sfr *sg, int c, int f, int s, int sf, int k, int knoz,
+                     sfr h0, sfr hp, sfr hm, bool op, bool om, sfr dp, sfr dm, sfr dn, sfr dzpp, sfr dzpm, sfr dzn,
+                     sfr nm, sfr np, sfr nb, sfr nt)
+{
+    const int kb = k==0 ? 0 : 1;
+    const int kt = k==knoz-1 ? 0 : 1;
+    const sfr dz = sfr(kb)*dzpm + sfr(kt)*dzpp;
+    sfr val = 0.0f;
+
+    if(kb+kt>0)
+    {
+    const sfr e0 = (X[c+kt]-X[c-kb])/(h0*dz);
+
+    if(op)
+    val += np*0.5f*(h0+hp)*0.25f*(sg[f]+sg[f+1]+sg[f+sf]+sg[f+sf+1])*0.5f*(e0 + (X[c+s+kt]-X[c+s-kb])/(hp*dz))/dn;
+
+    if(om)
+    val -= nm*0.5f*(h0+hm)*0.25f*(sg[f]+sg[f+1]+sg[f-sf]+sg[f-sf+1])*0.5f*(e0 + (X[c-s+kt]-X[c-s-kb])/(hm*dz))/dn;
+    }
+
+    for(int m=0; m<2; ++m)
+    {
+        if((m==0 && k==0) || (m==1 && k==knoz-1))
+        continue;
+
+        sfr g = 0.0f;
+
+        for(int b=0; b<2; ++b)
+        {
+            const int l = c + (m==0 ? -b : b);
+
+            if(op && om)
+            g += 0.5f*(X[l+s]/hp - X[l-s]/hm)/(dp+dm);
+
+            if(op && !om)
+            g += 0.5f*(X[l+s]/hp - X[l]/h0)/(2.0f*dp);
+
+            if(om && !op)
+            g += 0.5f*(X[l]/h0 - X[l-s]/hm)/(2.0f*dm);
+        }
+
+        val += (m==0 ? -nb*sg[f] : nt*sg[f+1])*h0*g/dzn;
+    }
+
+    return val;
 }
 
 NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -2187,7 +2276,6 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr sxb = F[P.a[6]+f], sxt = F[P.a[6]+f+1];
     const sfr syb = F[P.a[7]+f], syt = F[P.a[7]+f+1];
     const sfr sz = F[P.a[8]+q];
-    const sfr sxx = F[P.a[9]+f];
     const sfr y = P.ydir;
     const sfr rdt = 1.0f/(1.0f*P.dt);
 
@@ -2230,23 +2318,39 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr fx = c==0 ? 2.0f : 1.0f;
     const sfr fy = c==1 ? 2.0f : 1.0f;
 
-    mv =  fx*vIP1/(dxpp*dxn)
-        + fx*vIM1/(dxpm*dxn)
-        + fy*vJP1/(dypp*dyn)*y
-        + fy*vJM1/(dypm*dyn)*y
+    // the stresses in terms of the velocities, the same flux for both cells of a face
+    const device sfr *wl = F + P.a[16];
+    const device nhf_u8 *wt = B + P.a[22];
+    const int qx = P.jmax;
+    const sfr h0 = nhf_max(wl[q],P.a544);
+    const sfr hn = nhf_max(wl[q+qx],P.a544), hs = nhf_max(wl[q-qx],P.a544);
+    const sfr hw = nhf_max(wl[q+1],P.a544), he = nhf_max(wl[q-1],P.a544);
+    const int on = nhf_dside(df,wt,n+sx,q+qx), os = nhf_dside(df,wt,n-sx,q-qx);
+    const int ow = nhf_dside(df,wt,n+sy,q+1), oe = nhf_dside(df,wt,n-sy,q-1);
+
+    mv =  fx*vIP1/(dxpp*dxn)*nhf_dw(on,wl[q],wl[q+qx],h0,P.a544)
+        + fx*vIM1/(dxpm*dxn)*nhf_dw(os,wl[q],wl[q-qx],h0,P.a544)
+        + fy*vJP1/(dypp*dyn)*y*nhf_dw(ow,wl[q],wl[q+1],h0,P.a544)
+        + fy*vJM1/(dypm*dyn)*y*nhf_dw(oe,wl[q],wl[q-1],h0,P.a544)
         + cvt/(dzpp*dzn)
         + cvb/(dzpm*dzn);
     mp = mv + 1.0f*rdt;
 
-    mn = -fx*vIP1/(dxpp*dxn);
-    ms = -fx*vIM1/(dxpm*dxn);
-    mw = -fy*vJP1/(dypp*dyn)*y;
-    me = -fy*vJM1/(dypm*dyn)*y;
+    mn = -fx*vIP1/(dxpp*dxn)*nhf_dw(on,wl[q],wl[q+qx],hn,P.a544);
+    ms = -fx*vIM1/(dxpm*dxn)*nhf_dw(os,wl[q],wl[q-qx],hs,P.a544);
+    mw = -fy*vJP1/(dypp*dyn)*y*nhf_dw(ow,wl[q],wl[q+1],hw,P.a544);
+    me = -fy*vJM1/(dypm*dyn)*y*nhf_dw(oe,wl[q],wl[q-1],he,P.a544);
 
     const sfr vt = c==2 ? vKP1 : vKP1h;
     const sfr vb = c==2 ? vKM1 : vKM1h;
-    mt = -cvt/(dzpp*dzn) - vt*sxx/((dzpp+dzpm));
-    mb = -cvb/(dzpm*dzn) + vb*sxx/((dzpp+dzpm));
+    mt = -cvt/(dzpp*dzn);
+    mb = -cvb/(dzpm*dzn);
+
+    // the momenta of the neighbours as velocities times the depth of the row
+    const sfr rn = nhf_dr(wl[q],wl[q+qx],P.a544), rs = nhf_dr(wl[q],wl[q-qx],P.a544);
+    const sfr rw = nhf_dr(wl[q],wl[q+1],P.a544), re = nhf_dr(wl[q],wl[q-1],P.a544);
+    const sfr rnw = nhf_dr(wl[q],wl[q+qx+1],P.a544), rne = nhf_dr(wl[q],wl[q+qx-1],P.a544);
+    const sfr rsw = nhf_dr(wl[q],wl[q-qx+1],P.a544), rse = nhf_dr(wl[q],wl[q-qx-1],P.a544);
 
     const sfr dx2 = dxpp + dxpm, dy2 = dypp + dypm, dz2 = dzpp + dzpm;
 
@@ -2255,26 +2359,23 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     if(c==0)
     {
-    t1 = vIPh*((VH[n+sx+sy]-VH[n-sx+sy]) - (VH[n+sx-sy]-VH[n-sx-sy]))/(dx2*dy2)*y;
-    t2 = vIP*((WH[n+sx+1]-WH[n-sx+1]) - (WH[n+sx-1]-WH[n-sx-1]))/(dx2*dz2)*sz;
-    t3 = vIPh*2.0f*0.5f*(sxb + sxt)*(UH[n+sx+1] - UH[n-sx+1] - UH[n+sx-1] + UH[n-sx-1])/(dx2*dz2);
-    t4 = vIPh*2.0f*0.5f*(syb + syt)*(UH[n+sy+1] - UH[n-sy+1] - UH[n+sy-1] + UH[n-sy-1])/(dy2*dz2)*y;
+    t1 = vIPh*((VH[n+sx+sy]*rnw-VH[n-sx+sy]*rsw) - (VH[n+sx-sy]*rne-VH[n-sx-sy]*rse))/(dx2*dy2)*y;
+    t2 = vIP*((WH[n+sx+1]*rn-WH[n-sx+1]*rs) - (WH[n+sx-1]*rn-WH[n-sx-1]*rs))/(dx2*dz2)*sz;
     }
     else
     if(c==1)
     {
-    t1 = vIPh*((UH[n+sx+sy]-UH[n+sx-sy]) - (UH[n-sx+sy]-UH[n-sx-sy]))/(dy2*dx2);
-    t2 = vIP*((WH[n+sy+1]-WH[n-sy+1]) - (WH[n+sy-1]-WH[n-sy-1]))/(dy2*dz2)*sz;
-    t3 = vIPh*2.0f*0.5f*(sxb + sxt)*(VH[n+sx+1] - VH[n-sx+1] - VH[n+sx-1] + VH[n-sx-1])/(dx2*dz2);
-    t4 = vIPh*2.0f*0.5f*(syb + syt)*(VH[n+sy+1] - VH[n-sy+1] - VH[n+sy-1] + VH[n-sy-1])/(dy2*dz2)*y;
+    t1 = vIPh*((UH[n+sx+sy]*rnw-UH[n+sx-sy]*rne) - (UH[n-sx+sy]*rsw-UH[n-sx-sy]*rse))/(dy2*dx2);
+    t2 = vIP*((WH[n+sy+1]*rw-WH[n-sy+1]*re) - (WH[n+sy-1]*rw-WH[n-sy-1]*re))/(dy2*dz2)*sz;
     }
     else
     {
-    t1 = vIP*((UH[n+sx+1]-UH[n+sx-1]) - (UH[n-sx+1]-UH[n-sx-1]))/(dz2*dx2)*sz;
-    t2 = vIP*((VH[n+sy+1]-VH[n+sy-1]) - (VH[n-sy+1]-VH[n-sy-1]))/(dy2*dz2)*sz;
-    t3 = vIP*2.0f*0.5f*(sxb + sxt)*(WH[n+sx+1] - WH[n-sx+1] - WH[n+sx-1] + WH[n-sx-1])/(dx2*dz2);
-    t4 = vIP*2.0f*0.5f*(syb + syt)*(WH[n+sy+1] - WH[n-sy+1] - WH[n+sy-1] + WH[n-sy-1])/(dy2*dz2)*y;
+    t1 = vIP*((UH[n+sx+1]*rn-UH[n+sx-1]*rn) - (UH[n-sx+1]*rs-UH[n-sx-1]*rs))/(dz2*dx2)*sz;
+    t2 = vIP*((VH[n+sy+1]*rw-VH[n+sy-1]*rw) - (VH[n-sy+1]*re-VH[n-sy-1]*re))/(dy2*dz2)*sz;
     }
+
+    t3 = nhf_dmix(X,F+P.a[6],n,f,sx,P.sjf,k,P.knoz,h0,hn,hs,on==2,os==2,dxpp,dxpm,dxn,dzpp,dzpm,dzn,vIM1,vIP1,vb,vt);
+    t4 = P.jdir==1 ? nhf_dmix(X,F+P.a[7],n,f,sy,P.kmaxF,k,P.knoz,h0,hw,he,ow==2,oe==2,dypp,dypm,dyn,dzpp,dzpm,dzn,vJM1,vJP1,vb,vt)*y : 0.0f;
 
     r = t1 + t2 + (1.0f*X[n])/(1.0f*P.dt) + t3 + t4;
     rx = t1 + t2 + t3 + t4;

@@ -1,0 +1,20 @@
+{
+ "description": "REEF3D::SEASTATE diffraction from an FNPF transfer function (A 718 3) with mesh refinement (G 1 1, box G 10 around the tip of the breakwater): the transfer function at the resolution of the patches, the companion solution and the waves around the box on all grids (seastate_f_transfer_amr.cpp). Validation in Dropbox SEASTATE/validation/93_fnpf_transfer_hardening.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat",
+  "seastate-spcout.dat",
+  "seastate-transfer.r3k"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "seastate_f_transfer_amr (maps, second solutions, loss, parameters and handover on the patches)"
+ ]
+}

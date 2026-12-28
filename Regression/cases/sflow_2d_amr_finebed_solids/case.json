@@ -1,0 +1,17 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "description": "SFLOW explicit dam break (0.15 m behind x = 0.4 m, 0.02 m downstream) into two 0.3 m blocks turned by 22.5 degrees (S 84, through the top of the domain) with a 0.10 m street between them, 2 x 1 m, 0.05 m level-0 cells and a static patch of two levels (0.0125 m) around the blocks, fine bed and solids from the geometry (G 60 2). The refined levels take their solid flags from the geometry (sflow_amr::fsolid_build: the cells whose layer centres all lie in a block), not the 0.05 m staircase of their level-0 cells: the street is open on the finest level as on a uniform 0.0125 m grid (with the staircase it was two cells narrower and partly closed).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr"
+ ],
+ "covers": [
+  "sflow_amr::fsolid_build, sflow_amr::flagl (reefamr::flagl in the patch flags and the restriction targets)",
+  "restriction of a block at the edge of a solid (the mean of its fluid cells), block_solid, ini_block"
+ ],
+ "architect": "Hans Bihs"
+}

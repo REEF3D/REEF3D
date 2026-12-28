@@ -103,6 +103,7 @@ public:
     virtual void phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) = 0;
     // stage values of stage s: water level and UH, VH, WH (s = stages()-1: d->WL, d->UH, ...)
     virtual slice& stage_WL(fdm_nhf*,int) = 0;
+    virtual slice& stage_WLi(fdm_nhf*,int) = 0;     // the level of the stage input, of the momenta UHi, VHi, WHi
     virtual double* stage_UH(fdm_nhf*,int,int) = 0;
     virtual double stage_alpha(int) const = 0;
     

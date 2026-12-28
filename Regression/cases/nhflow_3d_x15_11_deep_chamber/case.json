@@ -1,0 +1,9 @@
+{
+ "description": "a barge held in a chamber of 60 x 12.5 m with 42 m of water, slits of 0.5 m beside it, a push of 2 s through the floor (lock.txt): the hydrostatic part of the pressure in the Rhie-Chow velocities beside a hull (X 15 11, nhflow_bodyflux::rc_gravity). With the non-hydrostatic pressure alone the waves of the grid scale in the slits grew, the longitudinal force to 38 kN within 12 s and on; now it stays below 5 kN and decays.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 600,
+ "tags": ["3d", "nhflow", "6dof", "lock"],
+ "covers": ["nhflow_bodyflux::rc_gravity"],
+ "files": ["lock.txt", "y-spacing.dat", "z-spacing.dat", "floating.stl"]
+}

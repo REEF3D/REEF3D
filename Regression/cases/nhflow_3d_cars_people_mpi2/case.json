@@ -1,0 +1,24 @@
+{
+ "description": "People in the cars (Z 50 1, human.dat: person <name> in <car>): a dam break of 1.7 m runs into a street with three standing cars and five people in them: the warning, the reaction time, the door against the difference of the levels, the other door beside a wall, the window of a car that floats, the water that comes in through open doors, out beside the car and on through the water by themselves; 2 ranks.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 900,
+ "tags": [
+  "3d",
+  "nhflow",
+  "human",
+  "cars",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "human_exit: step, pose, pick, force",
+  "human_coupling: cars_people, cars_release",
+  "car_body: seats, open doors and windows, level in the cabin",
+  "human_motor: swimming off from shallow water"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "human.dat"
+ ]
+}

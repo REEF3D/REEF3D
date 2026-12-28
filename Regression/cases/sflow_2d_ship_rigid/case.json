@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ship_squat",
+ "ctrl_add": [
+  "X 402 2"
+ ],
+ "description": "sflow_2d_ship_squat with the hull rigid on the water (X 402 2): the hull presses back where the water stands above the position it floats at; loads and squat.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat"
+ ],
+ "covers": [
+  "sixdof_sflow::sflow_hull_rigid, rigid_plane, rigid_head",
+  "sflow_HLL: lid_jump"
+ ],
+ "architect": "Hans Bihs"
+}

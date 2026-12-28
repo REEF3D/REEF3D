@@ -1,0 +1,5 @@
+# leaves washed to a gully: the street is swept, a tree at the upper end
+grate 5.0 0.7
+inlet 19.75 1.0 M1 4.0 1.0
+leaves 0.01
+tree 6.0 1.0 3.0 0.5

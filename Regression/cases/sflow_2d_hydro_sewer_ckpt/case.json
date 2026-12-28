@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_hydro_sewer_si",
+ "np": 1,
+ "steps": 240,
+ "ctrl_set": {
+  "P 48": "120",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_hydro_sewer_si with a checkpoint at step 120 (P 48 120): the uninterrupted run of sflow_2d_hydro_sewer_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_sewer::ckpt_state (the heads, velocities, covers and budget of the network)"
+ ]
+}

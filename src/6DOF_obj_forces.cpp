@@ -25,7 +25,6 @@ Author: Tobias Martin
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
-#include"mooring.h"
 #include"6DOF_prof.h"
 
 void sixdof_obj_cfd::hydrodynamic_forces_cfd(lexer* p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, int iter, bool finalize)
@@ -48,6 +47,10 @@ void sixdof_obj::update_forces(lexer *p)
     // Forces in inertial system: external loads, linear damping, DOF modes
     double Fext[6] = {Xext + Xe, Yext + Ye, Zext + Ze, Kext + Ke, Mext + Me, Next + Ne};
     
+    // contacts with the particles of REEF3D::DEM, constant over the time step
+    for(int qn=0; qn<6; ++qn)
+    Fext[qn] += Fcon[qn];
+
     // load models (ship module): evaluated with the state of the stage
     bool am_load = false;
     Eigen::Matrix<double,6,6> A_load;
@@ -91,6 +94,10 @@ void sixdof_obj::update_forces(lexer *p)
     }
     
     rb.assemble_loads(Fext);
+    
+    // X 51: the force on the foundation
+    bed_normal_ = MAX(0.0,-Fext[2]);
+    bed_share_ = 1.0;
     
     if(Ffb_(0)!=Ffb_(0))
     cout<<"Ffb_(0)....###"<<endl;
@@ -228,6 +235,14 @@ void sixdof_obj::cfd_added_mass(lexer *p)
 
     const Eigen::Matrix<double,6,1> acc = L.partialPivLu().solve(r);
     am_prev_ = acc;
+    
+    if(p->X51>0.0)
+    {
+        const int nh = fixed[0] ? 1 : 0;
+        const Eigen::Matrix<double,6,1> e1 = Eigen::Matrix<double,6,1>::Unit(nh);
+        const Eigen::Matrix<double,6,1> s1 = L.partialPivLu().solve(e1);
+        bed_share_ = Mass_fb*s1(nh);
+    }
     am_h_.t = am_tnow_;
     ++am_h_.n;
     if(am_h_.ns[ks]==0)
@@ -277,6 +292,14 @@ void sixdof_obj::lagged_added_mass(lexer *p, const Eigen::Matrix<double,6,6> &A)
 
     const Eigen::Matrix<double,6,1> acc = L.partialPivLu().solve(r);
     am_prev_ = acc;
+    
+    if(p->X51>0.0)
+    {
+        const int nh = fixed[0] ? 1 : 0;
+        const Eigen::Matrix<double,6,1> e1 = Eigen::Matrix<double,6,1>::Unit(nh);
+        const Eigen::Matrix<double,6,1> s1 = L.partialPivLu().solve(e1);
+        bed_share_ = Mass_fb*s1(nh);
+    }
     finish_added_mass(acc,II,gyro,fixed);
 }
 
@@ -461,6 +484,8 @@ void sixdof_obj::apply_added_mass(lexer *p, const Eigen::Matrix<double,6,6> *A_e
 void sixdof_obj::finish_added_mass(const Eigen::Matrix<double,6,1> &acc, const Eigen::Matrix3d &II,
                                    const Eigen::Vector3d &gyro, const bool *fixed)
 {
+    acc_ = acc;
+    
     Ffb_ = Mass_fb*acc.head<3>();
     Mfb_ = II*acc.tail<3>() + gyro;
     
@@ -482,3 +507,56 @@ bool sixdof_obj::p_fixed_dof(lexer *p, int n)
     return rb.fixed(n);
 }
 
+// ---------------------------------------------------------------------------------------------
+// contacts with the particles of REEF3D::DEM (E 10 1)
+// ---------------------------------------------------------------------------------------------
+
+bool sixdof_obj::contact_body(sixdof::contact_hull &H) const
+{
+    H.mass = rb.mass;
+    H.twoD = rb.twoD;
+    H.tricount = geom.tricount;
+    H.entities = geom.entity_count;
+    H.x = geom.tri_x0;
+    H.y = geom.tri_y0;
+    H.z = geom.tri_z0;
+    H.tstart = geom.tstart;
+    H.tend = geom.tend;
+
+    for(int qn=0; qn<9; ++qn)
+    H.I[qn] = rb.I(qn/3,qn%3);
+
+    for(int qn=0; qn<6; ++qn)
+    H.dof[qn] = rb.dof[qn];
+
+    // (a swimming fish changes its shape)
+    return geom.deform==nullptr;
+}
+
+void sixdof_obj::contact_load(const double *F, const double *shift)
+{
+    for(int qn=0; qn<6; ++qn)
+    Fcon[qn] = F[qn];
+
+    bool move = false;
+
+    for(int qn=0; qn<6; ++qn)
+    move = move || (shift!=nullptr && shift[qn]!=0.0);
+
+    if(!move)
+    return;
+
+    // free directions only (the shift of the others is zero)
+    rb.c += Eigen::Vector3d(shift[0],shift[1],shift[2]);
+
+    const Eigen::Vector3d r(shift[3],shift[4],shift[5]);
+    const double an = r.norm();
+
+    if(an>1.0e-14)
+    {
+        const Eigen::Quaterniond q = Eigen::Quaterniond(Eigen::AngleAxisd(an,r/an))*Eigen::Quaterniond(rb.e(0),rb.e(1),rb.e(2),rb.e(3));
+        rb.e << q.w(), q.x(), q.y(), q.z();
+        rb.e.normalize();
+        rb.quat_matrices();
+    }
+}

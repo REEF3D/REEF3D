@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"si_eta2D.h"
 #include"bc_zone.h"
 #include"geo_mesh.h"
+#include"momentum_sink.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
@@ -60,6 +61,7 @@ Architect: Hans Bihs
 #include"nhflow_tracer_SI.h"
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
+#include"nhflow_ice.h"
 #include<cstring>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -674,7 +676,7 @@ void nhflow_momentum_SI::check(lexer *p)
     if(p->X13>2)
     msg("X 13 other than 0 or 1 is");
 
-    // nets (X 320): the forces of the net elements on the fluid (net_interface::dlm_nhflow, Fext) once per step at its
+    // nets (X 320): the forces of the net elements on the fluid (momentum_sink::nhflow, Fext) once per step at its
     // start with the velocities of t^n, in every predictor stage and pass (net_step); on a floating body with its
     // loads (X 10 1), fixed nets without a body (X 10 0)
 
@@ -773,6 +775,11 @@ void nhflow_momentum_SI::phase_D(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,in
 void nhflow_momentum_SI::phase_P1(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
 void nhflow_momentum_SI::phase_P2(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
 void nhflow_momentum_SI::phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
+slice& nhflow_momentum_SI::stage_WLi(fdm_nhf *d, int s)
+{
+    return stage_WL(d,s);   // the horizontal diffusion of this scheme has its own form (hdiffusion)
+}
+
 slice& nhflow_momentum_SI::stage_WL(fdm_nhf *d, int) { return d->WL; }
 double* nhflow_momentum_SI::stage_UH(fdm_nhf *d, int, int m) { return m==0?d->UH:(m==1?d->VH:d->WH); }
 
@@ -811,15 +818,25 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     if(shipon)
     ship_step(p,d,pgc);
 
+    // ice floes (A 380): the floes to t^{n+1}, the level of their pressure
+    if(d->ice!=nullptr)
+    ice_step(p,d,pgc);
+
     // nets (X 320): the forces of the net elements with the velocities of t^n (on a floating body from fb_step), kept
     // for every predictor stage and pass
     if(netson)
     {
     if(!fbon && !shipon)
     net_step(p,d,pgc);
-
-    net_save(p,d);
     }
+
+    // the nets of CORAL (Z 40) and the fish: the mean forces of the last step on the water, once per step as well
+    sinkon = momentum_sink::any() && d->Fext!=nullptr;
+    if(sinkon)
+    sink_step(p,d,pgc);
+
+    if(netson || sinkon)
+    net_save(p,d);
 
     si_begin(p,d,pgc,S);
 
@@ -1053,6 +1070,9 @@ void nhflow_momentum_SI::tracer_step(lexer *p, fdm_nhf *d, ghostcell *pgc, int p
 
         ptrc->substep(p,d,s,ns);
     }
+
+    if(phase==0 && p->A615>0.0)
+    ptrc->heat(p,d);
 
     for(int n=0; n<nt; ++n)
     {
@@ -1391,6 +1411,23 @@ void nhflow_momentum_SI::si_end_cells(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     }
 }
 
+double nhflow_momentum_SI::step_depth(lexer *p, fdm_nhf *d, int dir, int a, int b)
+{
+    // the largest depth of the face a+1/2 (dir 1), b+1/2 (dir 2) over a steep bed step, a quay wall or an embankment
+    // steeper than 1:2: 1.5 times the water that stands over the higher bed (it meets the mean of the two cells where
+    // the water over the step is as deep as the step is high). The mean alone gave the face between 2 cm of water on a
+    // quay and a river 9.6 m deep a depth of 4.7 m: its discharge emptied the thin cell more than three times per
+    // step, the explicit advection there ran away and the step failed. Flatter beds (beaches, tidal flats, river
+    // banks): no limit
+    const int a2 = dir==1 ? a+1 : a, b2 = dir==1 ? b : b+1;
+    const double dz = fabs(d->depth(a,b) - d->depth(a2,b2));
+
+    if(dz<=0.5*fdn(p,dir,a,b))
+    return 1.0e20;
+
+    return 1.5*MAX(MAX(d->eta(a,b),d->eta(a2,b2)) + MIN(d->depth(a,b),d->depth(a2,b2)), 0.0);
+}
+
 void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // total water depth of the face: still water depth of the face plus eta upwind of the column
@@ -1428,7 +1465,7 @@ void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
         else
         eu = MAX(d->eta(i,j),d->eta(i+1,j));
 
-        h = eu + df;
+        h = MIN(eu + df, step_depth(p,d,1,i,j));
         }
 
         else
@@ -1465,7 +1502,7 @@ void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
         else
         eu = MAX(d->eta(i,j),d->eta(i,j+1));
 
-        h = eu + df;
+        h = MIN(eu + df, step_depth(p,d,2,i,j));
         }
 
         else
@@ -2385,7 +2422,7 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     const double alpha = 1.0-a;
 
     // nets (X 320): the forces of the step in every stage and pass (irhs, jrhs, krhs take them out of Fext, Gext, Hext)
-    if(netson)
+    if(netson || sinkon)
     net_restore(p,d);
 
     // sources (as the explicit stage, without the pressure terms and the bed friction)
@@ -2396,6 +2433,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->F,0,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->u_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,0,d->F);
     irhs(p,d,pgc);
 
     if(FSx!=nullptr)
@@ -2409,6 +2448,8 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     pmet->source_nhflow(p,pgc,d->G,1,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
     if(d->wave!=nullptr)
     d->wave->v_source(p,d);
+    if(d->ice!=nullptr)
+    d->ice->drag(p,d,1,d->G);
     jrhs(p,d,pgc);
 
     if(FSy!=nullptr)
@@ -2907,10 +2948,32 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hdV.assign(d->V,d->V+N);
     hdW.assign(d->W,d->W+N);
 
+    // The normal stress: 2 nu du/dx at an x-face for U, 2 nu dv/dy at a y-face for V, nu for the other components, as the
+    // explicit step (nhflow_idiff_u, _v) and as the dissipation 2 vb (du/dx^2 + dv/dy^2) that goes into k with A 543
+    // (nhflow_strain). With nu alone the breaking viscosity took half as much energy out of a breaker as in the explicit
+    // step while k got the full share: Baldock M_E (T40), waves 10-15 % too high and k 50 % too large in the surf zone.
+    // Curvilinear grid: nu (the faces are not normal to the components)
+    const double nst = p->geo_curv==1 ? 1.0 : 2.0;
+
     // face coefficients per cell: east, west, north, south (0 where closed or dry)
     // (the coefficients of the wet cells only are read: set in the loop, no zero fill of the whole array)
     hdN.resize((size_t)4*N);
+
+    // the breaking viscosity acts on the momentum h u (Kennedy et al. 2000: d/dx ( vb d(h u)/dx ), as the explicit step,
+    // nhflow_idiff_u for UH): vb h du/dx (in hdN) and vb u dh/dx (hdE), with u of the deeper cell and the depth
+    // difference of at most the smaller depth (swash). Without the second part the waves of Baldock M_E stayed 5 % too
+    // high in the surf zone and carried 20 % too much suspended sand
+    hdE.resize((size_t)4*N);
     double smax = 0.0;
+
+    // the larger diffusion number of U and V
+    auto difn = [&](const double *c)
+    {
+        const double *e = &hdE[4*(size_t)(IJK)];
+        const double x = c[0] + c[1] + fabs(e[0]) + fabs(e[1]);
+        const double y = c[2] + c[3] + fabs(e[2]) + fabs(e[3]);
+        return MAX(nst*x + y, p->j_dir==1 ? x + nst*y : 0.0);
+    };
 
     auto nub = [&](int a, int b, int q) { return d->VISC[q] + EVh[q] + vb_layer(p,d,a,b,k); };
 
@@ -2931,7 +2994,9 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
 
     double *c = &hdN[4*(size_t)(IJK)];
+    double *e = &hdE[4*(size_t)(IJK)];
     c[0] = c[1] = c[2] = c[3] = 0.0;
+    e[0] = e[1] = e[2] = e[3] = 0.0;
 
     // the stress h nu du/dx at a face with the smaller depth of the two cells (flux form: the faces cancel in the
     // sum over the cells, so the diffusion has no net force; h_P du/dt = sum_f h_f nu_f du/dx_f, h_f/h_P <= 1, so
@@ -2940,22 +3005,42 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double hP = MAX(WL0(i,j),p->A544);
     auto hr = [&](int a, int b) { return MIN(1.0, MIN(WL0(i,j),WL0(a,b))/hP); };
 
+    // vb dh/dx: positive with the velocity of the neighbour (deeper), negative with that of the cell
+    auto he = [&](int a, int b, double ce)
+    {
+        const double dh = WL0(a,b) - WL0(i,j);
+        const double hs = MIN(WL0(i,j),WL0(a,b));
+        return 0.5*(vb_layer(p,d,i,j,k) + vb_layer(p,d,a,b,k))*ce*MAX(-hs,MIN(hs,dh))/hP;
+    };
+
         if(p->flagslice4[Ip1J]>0 && p->wet[Ip1J]==1)
+        {
         c[0] = 0.5*(nub(i,j,IJK) + nub(i+1,j,Ip1JK))*cE*hr(i+1,j);
+        e[0] = he(i+1,j,cE);
+        }
 
         if(p->flagslice4[Im1J]>0 && p->wet[Im1J]==1)
+        {
         c[1] = 0.5*(nub(i,j,IJK) + nub(i-1,j,Im1JK))*cW*hr(i-1,j);
+        e[1] = he(i-1,j,cW);
+        }
 
         if(p->j_dir==1)
         {
             if(p->flagslice4[IJp1]>0 && p->wet[IJp1]==1)
+            {
             c[2] = 0.5*(nub(i,j,IJK) + nub(i,j+1,IJp1K))*cN*hr(i,j+1);
+            e[2] = he(i,j+1,cN);
+            }
 
             if(p->flagslice4[IJm1]>0 && p->wet[IJm1]==1)
+            {
             c[3] = 0.5*(nub(i,j,IJK) + nub(i,j-1,IJm1K))*cS*hr(i,j-1);
+            e[3] = he(i,j-1,cS);
+            }
         }
 
-    smax = MAX(smax, p->dt*(c[0] + c[1] + c[2] + c[3]));
+    smax = MAX(smax, p->dt*difn(c));
     }
 
     smax = pgc->globalmax(smax);
@@ -2965,15 +3050,22 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hdu_.resize(N); hdv_.resize(N); hdw_.resize(N);
     double *nu_ = hdu_.data(), *nv_ = hdv_.data(), *nw_ = hdw_.data();
 
-    // L u of the cell: sum_f c_f (u_nb - u_P)
-    auto lap = [&](const std::vector<double> &x) -> double
+    auto fdif = [&](const double *x, int m, int nb) -> double
+    {
+        const double c = hdN[4*(size_t)(IJK)+m];
+        const double e = hdE[4*(size_t)(IJK)+m];
+        return c*(x[nb] - x[IJK]) + e*(e>0.0 ? x[nb] : x[IJK]);
+    };
+
+    // L u of the cell: sum_f c_f (u_nb - u_P), fx, fy: the factors of the x- and y-faces (normal stress)
+    auto lap = [&](const std::vector<double> &x, double fx, double fy) -> double
     {
         const double *c = &hdN[4*(size_t)(IJK)];
         double f = 0.0;
-        if(c[0]>0.0) f += c[0]*(x[Ip1JK] - x[IJK]);
-        if(c[1]>0.0) f += c[1]*(x[Im1JK] - x[IJK]);
-        if(c[2]>0.0) f += c[2]*(x[IJp1K] - x[IJK]);
-        if(c[3]>0.0) f += c[3]*(x[IJm1K] - x[IJK]);
+        if(c[0]>0.0) f += fx*fdif(x.data(),0,Ip1JK);
+        if(c[1]>0.0) f += fx*fdif(x.data(),1,Im1JK);
+        if(c[2]>0.0) f += fy*fdif(x.data(),2,IJp1K);
+        if(c[3]>0.0) f += fy*fdif(x.data(),3,IJm1K);
         return f;
     };
 
@@ -3004,9 +3096,9 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
             LOOP
             WETDRY
             {
-            nu_[IJK] = hdU[IJK] + ds*lap(hdU);
-            nv_[IJK] = hdV[IJK] + ds*lap(hdV);
-            nw_[IJK] = hdW[IJK] + ds*lap(hdW);
+            nu_[IJK] = hdU[IJK] + ds*lap(hdU,nst,1.0);
+            nv_[IJK] = hdV[IJK] + ds*lap(hdV,1.0,nst);
+            nw_[IJK] = hdW[IJK] + ds*lap(hdW,1.0,1.0);
             }
 
             LOOP
@@ -3043,7 +3135,7 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     WETDRY
     {
     const double *c = &hdN[4*(size_t)(IJK)];
-    if(p->dt*(c[0] + c[1] + c[2] + c[3])>0.45)
+    if(p->dt*difn(c)>0.45)
     wa(i,j) = 1.0;
     }
 
@@ -3076,26 +3168,26 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     // L x of a cell of the window: faces to the columns outside with u^n (x0) on both sides
-    auto lapw = [&](const std::vector<double> &x, const double *x0) -> double
+    auto lapw = [&](const std::vector<double> &x, const double *x0, double fx, double fy) -> double
     {
         const double *c = &hdN[4*(size_t)(IJK)];
         double f = 0.0;
-        if(c[0]>0.0) f += inw(i+1,j) ? c[0]*(x[Ip1JK] - x[IJK]) : c[0]*(x0[Ip1JK] - x0[IJK]);
-        if(c[1]>0.0) f += inw(i-1,j) ? c[1]*(x[Im1JK] - x[IJK]) : c[1]*(x0[Im1JK] - x0[IJK]);
-        if(c[2]>0.0) f += inw(i,j+1) ? c[2]*(x[IJp1K] - x[IJK]) : c[2]*(x0[IJp1K] - x0[IJK]);
-        if(c[3]>0.0) f += inw(i,j-1) ? c[3]*(x[IJm1K] - x[IJK]) : c[3]*(x0[IJm1K] - x0[IJK]);
+        if(c[0]>0.0) f += inw(i+1,j) ? fx*fdif(x.data(),0,Ip1JK) : fx*fdif(x0,0,Ip1JK);
+        if(c[1]>0.0) f += inw(i-1,j) ? fx*fdif(x.data(),1,Im1JK) : fx*fdif(x0,1,Im1JK);
+        if(c[2]>0.0) f += inw(i,j+1) ? fy*fdif(x.data(),2,IJp1K) : fy*fdif(x0,2,IJp1K);
+        if(c[3]>0.0) f += inw(i,j-1) ? fy*fdif(x.data(),3,IJm1K) : fy*fdif(x0,3,IJm1K);
         return f;
     };
 
     // L x0 of a cell outside
-    auto lap0 = [&](const double *x0) -> double
+    auto lap0 = [&](const double *x0, double fx, double fy) -> double
     {
         const double *c = &hdN[4*(size_t)(IJK)];
         double f = 0.0;
-        if(c[0]>0.0) f += c[0]*(x0[Ip1JK] - x0[IJK]);
-        if(c[1]>0.0) f += c[1]*(x0[Im1JK] - x0[IJK]);
-        if(c[2]>0.0) f += c[2]*(x0[IJp1K] - x0[IJK]);
-        if(c[3]>0.0) f += c[3]*(x0[IJm1K] - x0[IJK]);
+        if(c[0]>0.0) f += fx*fdif(x0,0,Ip1JK);
+        if(c[1]>0.0) f += fx*fdif(x0,1,Im1JK);
+        if(c[2]>0.0) f += fy*fdif(x0,2,IJp1K);
+        if(c[3]>0.0) f += fy*fdif(x0,3,IJm1K);
         return f;
     };
 
@@ -3128,9 +3220,9 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
             boxloop([&]()
             {
-            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lapw(hdU,d->U);
-            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lapw(hdV,d->V);
-            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lapw(hdW,d->W);
+            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lapw(hdU,d->U,nst,1.0);
+            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lapw(hdV,d->V,1.0,nst);
+            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lapw(hdW,d->W,1.0,1.0);
             });
 
             boxloop([&]()
@@ -3149,9 +3241,9 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     WETDRY
     if(!inw(i,j))
     {
-    hdU[IJK] = d->U[IJK] + p->dt*lap0(d->U);
-    hdV[IJK] = d->V[IJK] + p->dt*lap0(d->V);
-    hdW[IJK] = d->W[IJK] + p->dt*lap0(d->W);
+    hdU[IJK] = d->U[IJK] + p->dt*lap0(d->U,nst,1.0);
+    hdV[IJK] = d->V[IJK] + p->dt*lap0(d->V,1.0,nst);
+    hdW[IJK] = d->W[IJK] + p->dt*lap0(d->W,1.0,1.0);
     }
     }
 
@@ -3259,6 +3351,7 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     //    A 545 A 544). Then g H_f (eta_R - eta_L) is a difference of g h^2/2 over a flat bed and the momentum is
     //    conserved across a bore; with the upwind face depth the bore of the Stoker dam break ran ahead and the plateau
     //    behind it sank, the more the smaller dt. Shoreline faces keep the depth of face_depth (wetting and drying)
+    //  - both over a steep bed step: at most step_depth
     const double hd = p->A545*p->A544;
 
     // a fluid cell of the grid or of a neighbouring rank (not the ghost cell of an open or closed boundary: the faces
@@ -3274,7 +3367,14 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hMx[IJ] = -1.0;
 
         if(Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j))
-        Hx(i,j) = 0.5*(d->WL(i,j) + d->WL(i+1,j));
+        {
+        const double hm = 0.5*(d->WL(i,j) + d->WL(i+1,j)), hs = step_depth(p,d,1,i,j);
+        Hx(i,j) = MIN(hm,hs);
+
+            // the predictor carries no more than this depth over a steep bed step
+            if(hs<hm)
+            hMx[IJ] = hs;
+        }
     }
 
     if(p->j_dir==1)
@@ -3283,7 +3383,13 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     hMy[IJ] = -1.0;
 
         if(Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1))
-        Hy(i,j) = 0.5*(d->WL(i,j) + d->WL(i,j+1));
+        {
+        const double hm = 0.5*(d->WL(i,j) + d->WL(i,j+1)), hs = step_depth(p,d,2,i,j);
+        Hy(i,j) = MIN(hm,hs);
+
+            if(hs<hm)
+            hMy[IJ] = hs;
+        }
     }
 
     exchange1(p,pgc,Hx);
@@ -3423,7 +3529,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         alx(i,j) += p->DZN[KP]*Rx[PIJK];
         }
 
-        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
         K = dissipation(p,qxn(i,j),Hx(i,j),dn);
 
@@ -3545,7 +3651,7 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
         aly(i,j) += p->DZN[KP]*Ry[PIJK];
         }
 
-        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
         K = dissipation(p,qyn(i,j),Hy(i,j),dn);
 
@@ -3773,7 +3879,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hx(i,j)>0.0)
         {
         G1 = (etaI(i+1,j) - etaI(i,j))/fdn(p,1,i,j) + cx0(i,j);
-        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (shipon ? shx(i,j) : 0.0));
+        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j) + (surfp ? shx(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -3804,7 +3910,7 @@ void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(Hy(i,j)>0.0)
         {
         G1 = (etaI(i,j+1) - etaI(i,j))/fdn(p,2,i,j) + cy0(i,j);
-        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (shipon ? shy(i,j) : 0.0));
+        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j) + (surfp ? shy(i,j) : 0.0));
 
             for(k=0;k<p->knoz;++k)
             {
@@ -4156,9 +4262,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
         wsum = MAX(we + ww + wx1,1.0);
 
         gu = (dt*g*(ww*Hx(i-1,j)*(theta*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (hoX ? cx0(i-1,j) : 0.0)) + (1.0-theta)*gx0(i-1,j)
-                            + (shipon ? shx(i-1,j) : 0.0))
+                            + (surfp ? shx(i-1,j) : 0.0))
                   + we*Hx(i,j)*(theta*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (hoX ? cx0(i,j) : 0.0)) + (1.0-theta)*gx0(i,j)
-                                + (shipon ? shx(i,j) : 0.0)))
+                                + (surfp ? shx(i,j) : 0.0)))
               + (wx1>0.0 ? wx1*wfor(FSx,Bx) : 0.0))/wsum;
         gv = 0.0;
 
@@ -4170,9 +4276,9 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
             wsum = MAX(we + ww + wy1,1.0);
 
             gv = (dt*g*(ww*Hy(i,j-1)*(theta*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (hoX ? cy0(i,j-1) : 0.0)) + (1.0-theta)*gy0(i,j-1)
-                                + (shipon ? shy(i,j-1) : 0.0))
+                                + (surfp ? shy(i,j-1) : 0.0))
                       + we*Hy(i,j)*(theta*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (hoX ? cy0(i,j) : 0.0)) + (1.0-theta)*gy0(i,j)
-                                    + (shipon ? shy(i,j) : 0.0)))
+                                    + (surfp ? shy(i,j) : 0.0)))
                   + (wy1>0.0 ? wy1*wfor(FSy,By) : 0.0))/wsum;
             }
 

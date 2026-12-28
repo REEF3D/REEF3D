@@ -1,0 +1,8 @@
+{
+ "description": "FNPF 2D floating box of fnpf_2d_6dof_box (surge, heave, pitch) driven by REEF3D::CORAL (Z 40 1, fluid_body) with a wing sail and a rotor sail in the wind (lifting line, sail / lift_section): the sails push the box with the wind and damp its pitch. REEF3D_FNPF_6DOF and REEF3D_CORAL compared.",
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt", "wing.txt", "rotor.txt"],
+ "tags": ["2d", "fnpf", "6dof", "floating", "coral"],
+ "covers": ["coral lifting_system (sails) on a fluid_body", "lift_section polar and rotor", "sail controls incidence and spin"]
+}

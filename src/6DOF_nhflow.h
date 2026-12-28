@@ -43,6 +43,8 @@ public:
     // runtime coupling (reefcouple, I 243): state of the bodies
     int body_count() const override {return int(fb_obj.size());}
     void body_state(int, double*) const override;
+    bool contact_body(int, contact_hull&) const override;
+    void contact_load(int, const double*, const double*) override;
     
 	
     sixdof_nhflow(lexer*, ghostcell*);
@@ -144,6 +146,7 @@ private:
     void ext_loads(lexer*, double, bool);
     double ext_node(lexer*, int) const;
     bool ext_drives(int) const;
+    bool ext_implicit(lexer*) const;
     class sixdof_external *pext = nullptr;
     bool ext_checked = false;
     bool ext_twoway = false;

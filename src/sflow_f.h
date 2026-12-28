@@ -58,6 +58,7 @@ class sflow_amr;
 class reefrun_ckpt;
 class sflow_device;
 class regression_dump;
+class coral_reef3d;
 
 using namespace std;
 
@@ -101,7 +102,27 @@ private:
     void device_pull(lexer*, fdm2D*, ghostcell*);
     void device_gauges(lexer*, fdm2D*, ghostcell*);     // the cells around the wave gauges (P 51) in a step without device_pull
     void device_edges(lexer*, fdm2D*, ghostcell*);
+    void device_fields(lexer*, fdm2D*, ghostcell*, bool stag);   // ... the ghost cells and diagnostics of pulled fields
+    void device_walls(lexer*, fdm2D*, ghostcell*);
+    // sediment transport (S 10, sflow_f_device_sed.cpp): the bed update of the step on the host
+    void device_sediment(lexer*, fdm2D*, ghostcell*);
+    void device_sediment_set(lexer*, fdm2D*, ghostcell*);        // ... its place in the step, if one is due
+    void device_mb_sed_pull(lexer*, fdm2D*, ghostcell*);         // ... the blocks of a multi-block grid
+    void device_mb_sed_set(ghostcell*);
+    void device_mb_walls(lexer*, fdm2D*, ghostcell*, class sflow_device*);
+    int device_sed_n = 0;
+    double device_sed_t = 0.0;
     void device_ship(lexer*, fdm2D*, ghostcell*);       // X 10 3: the body to the end of the step, its pressure to the device
+    void device_press(lexer*, fdm2D*);
+    void device_windows(lexer*, fdm2D*);                // ... the water in the windows around the hulls to the host
+    void device_loads(lexer*, fdm2D*, ghostcell*);      // ... the loads at the end of the step
+    // ... X 402 2/3: the rigid hull and the cross flow below it (sflow_device_hull.cpp)
+    struct device_hull;
+    device_hull *pdhull = nullptr;
+    void device_hull_ini(lexer*, fdm2D*, ghostcell*);
+    void device_hull_head(lexer*, fdm2D*, ghostcell*);
+    void device_hull_stage(lexer*, fdm2D*, ghostcell*, int, int, double, bool);
+    void device_hull_level(lexer*, fdm2D*, bool);
     bool device_probes_local(lexer*);                   // the depth-averaged probes (P 63) away from the edges of the grid
     void device_max(lexer*, fdm2D*, bool);              // the maxima of the run (P 112, P 115) on the device
     int dmax = -1;                                      // device_max: -1 not decided, 0 on the host, 1 on the device
@@ -121,9 +142,14 @@ private:
     void device_mb_si_step(lexer*, ghostcell*);
     void device_mb_si_solve();
     void device_mb_si_solve_gpu();
+    bool device_mb_si_guess(const std::vector<class sflow_device*>&);
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
+    void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
+    int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)
+    void device_mb_waves_set(lexer*, ghostcell*);       // ... to the devices of the blocks, their force of the step
+    void device_mb_waves_step(lexer*, double ramp);
     void device_mb_met(lexer*, ghostcell*);             // W 200 on the devices of the blocks
     void device_mb_max_step(lexer*, bool);
     void device_mb_max_pull();
@@ -131,6 +157,8 @@ private:
     bool device_mb_gauges_full() const;
     sflow_device *pdev = nullptr;
     int device_pulled = -1;     // the step the fields of fdm2D are from
+    double device_step_t = 0.0; // the time at the start of that step (F 64: the level at the outflow in it)
+    void device_waterlevel(lexer*, fdm2D*, ghostcell*);
     std::vector<double> device_ckpt;   // the state of the device from the checkpoint of a restart (I 45), for device_ini
 
     void log_ini(lexer*);
@@ -159,6 +187,10 @@ private:
     sixdof *p6dof;
     sflow_amr *pamr = nullptr;
     sflow_release *prelease = nullptr;     // F 74: staged release of the material of F 73
+    coral_reef3d *pcoral = nullptr;    // REEF3D::CORAL (Z 40 1), sflow_f_coral.cpp
+    std::vector<double> coral_ckpt;    // its state from the checkpoint of a restart (I 45)
+    void coral_ini(lexer*, fdm2D*, ghostcell*);
+    void device_points(lexer*, fdm2D*, ghostcell*, const std::vector<double>&);   // the cells around CORAL's points
     hydro_couple *pcpl = nullptr;      // REEF3D::HYDRO catchment model coupled (R 100 2)
 	
 	double starttime, endtime;

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"seastate_amr.h"
+#include"lagoon_output.h"
 #include"reef3d_mpmd.h"
 #include"seastate_grid.h"
 #include"seastate_store.h"
@@ -71,6 +72,7 @@ seastate_amr::seastate_amr(lexer *p, ghostcell *pgc) : reefamr(p,pgc), p0(p), nb
 
 seastate_amr::~seastate_amr()
 {
+    device_free();
     free_patches();
     delete cov0;
     delete fasT;
@@ -182,6 +184,11 @@ void seastate_amr::ini(lexer *p, ghostcell *pgc, const level0 &l0)
     // water width (A 762): the shortest wet run through each level-0 cell along x, y and the two diagonals
     if(p->A762>0)
     water_width(wet0,p->DXM,p->DXM);
+
+    // the coast test of level 0 (A 792) reaches up to 3 cells into the halo; beyond the first layer the halo of a
+    // rank boundary is not marked wet (flagslice4), so it takes the flags of the whole domain
+    if(p->A792>1)
+    wet0g = wet0;
     }
 
     cov0 = new sliceint4(p);
@@ -462,7 +469,8 @@ void seastate_amr::tag(int l, vector<unsigned char> &M)
             const int I = a+gi0, J = b+gj0;
             if(I<0 || I>=gnx || J<0 || J>=gny)
             continue;
-            if(e->wet(a,b)!=1)
+            // level 0: the global flags (the halo of the rank boundaries is wet only in its first layer)
+            if(l==0 && !wet0g.empty() ? wet0g[size_t(I)*GNY+J]!=1 : e->wet(a,b)!=1)
             return true;
             }
         }
@@ -566,7 +574,7 @@ void seastate_amr::regrid_static(ghostcell*)
         }
 
         // Phase 6b: diffraction (A 718)
-        if(p0->A718>=1)
+        if(p0->A718==1 || p0->A718==2)
         {
         c->dca  = new seastate_store(pp->imin,pp->jmin,pp->imax,pp->jmax,nsig,ptile);
         c->dcax = new seastate_store(pp->imin,pp->jmin,pp->imax,pp->jmax,nsig,ptile);
@@ -1384,6 +1392,23 @@ void seastate_amr::kba_unpack(int q, int s, int idx, int tb, const float *buf)
 }
 
 // --------------------------------------------------------------------- composite solve
+// f(0 .. n-1) shared out to the threads of the level-0 solver (A 798); f(k) writes nothing that another k reads or writes
+void seastate_amr::share(int n, const std::function<void(int)> &f)
+{
+    const int nt = std::max(1,std::min(L0.solv!=nullptr ? L0.solv->thread_count() : 1,n/2));
+    std::atomic<int> next(0);
+    seastate_implicit::run_threads(nt,[&](int)
+    {
+        for(;;)
+        {
+        const int k = next.fetch_add(1,std::memory_order_relaxed);
+        if(k>=n)
+        break;
+        f(k);
+        }
+    });
+}
+
 // the cells next to the interior of one patch from sources on this rank: copy (same level) or constant
 // prolongation (coarser level), float to float
 void seastate_amr::fill_local(seastate_amr_patch *c, int id)
@@ -1417,8 +1442,7 @@ void seastate_amr::fill_local(seastate_amr_patch *c, int id)
 
 void seastate_amr::fill_level(int l)
 {
-    for(int id : lev[l])
-    fill_local(SP(id),id);
+    share(int(lev[l].size()),[&](int kk) {fill_local(SP(lev[l][size_t(kk)]),lev[l][size_t(kk)]);});
 
     // Phase 16: the faces of covered source cells on other ranks
     ring_faces_remote(l);
@@ -1496,8 +1520,10 @@ void seastate_amr::restrict_level(int l)
             });
     }
     else
-    for(int id : lev[l])
+    // 0127: by threads (every covered cell belongs to one patch)
+    share(int(lev[l].size()),[&](int kk)
     {
+    const int id = lev[l][size_t(kk)];
     seastate_amr_patch *c = SP(id);
     const int nby = c->ny/2;
 
@@ -1535,18 +1561,19 @@ void seastate_amr::restrict_level(int l)
             s[b] = 0.25f*v;
             }
         }
-    }
+    });
 
-    for(const seastate_amr_flink &L : flinks[l])
+    share(int(flinks[l].size()),[&](int kk)
     {
+    const seastate_amr_flink &L = flinks[l][size_t(kk)];
     seastate_amr_patch *c = SP(L.id);
-    float *F = gfaces(L.g)->F[L.key].data();
+    float *F = gfaces(L.g)->F.at(L.key).data();
     const float *a = (c->e->wet(L.i0,L.j0)==1) ? c->e->N->spec(L.i0,L.j0) : nullptr;
     const float *b = (c->e->wet(L.i1,L.j1)==1) ? c->e->N->spec(L.i1,L.j1) : nullptr;
 
         for(int n=0; n<nbin; ++n)
         F[n] = 0.5f*((a!=nullptr ? a[n] : 0.0f) + (b!=nullptr ? b[n] : 0.0f));
-    }
+    });
 }
 
 // --------------------------------------------------------------------- composite sweep (A 797 1)
@@ -1768,6 +1795,11 @@ void seastate_amr::active_counts(double &solved, double &cells)
 {
     solved = L0.solv->active_solved();
     cells = L0.solv->active_cells();
+    if(device_solver()!=nullptr)
+    {
+    solved += device_solver()->active_solved();
+    cells += device_solver()->active_cells();
+    }
     for(int id=0; id<(int)P.size(); ++id)
     {
     solved += SP(id)->solv->active_solved();
@@ -2066,6 +2098,10 @@ void seastate_amr::sweep_level(int l, int q, double rdt, bool refraction, bool f
 void seastate_amr::iterate(lexer *p, ghostcell *pgc, const seastate_store *N0, double rdt, const vector<float> &Nb,
                            const int side[4], bool refraction, bool fshift)
 {
+    // 0127: the cells of all levels on the device
+    if(device_iterate(pgc,N0==nullptr,rdt,Nb,side,refraction,fshift))
+    return;
+
     // Phase 30 (A 782): the changes of this iteration
     if(act)
     active_begin();
@@ -2420,12 +2456,17 @@ void seastate_amr::fas(lexer *p, ghostcell *pgc, const seastate_store *N0, doubl
 // --------------------------------------------------------------------- parameters, wind, output
 void seastate_amr::parameters(vector<double> *hs, double &hmax, double &vmin, vector<double> *w)
 {
-    seastate_param sp;
     const seastate_grid &g = *L0.e->grid;
 
-    for(auto q : P)
+    // 0127: the patches by threads, their cells for the convergence test in the order of the patches after it
+    struct part {vector<double> hs, w; double hmax = 0.0, vmin = 0.0;};
+    vector<part> R(P.size());
+
+    share(int(P.size()),[&](int kk)
     {
-    seastate_amr_patch *c = SP(q);
+    seastate_param sp;
+    part &r = R[size_t(kk)];
+    seastate_amr_patch *c = SP(kk);
     fdm_seastate *e = c->e;
     lexer *pp = c->pp;
 
@@ -2451,14 +2492,24 @@ void seastate_amr::parameters(vector<double> *hs, double &hmax, double &vmin, ve
             if(ii>=EXT && ii<EXT+c->nx && jj>=EXT && jj<EXT+c->ny && (*c->cov)(ii,jj)==0)
             {
             if(hs!=nullptr)
-            hs->push_back(sp.Hs);
+            r.hs.push_back(sp.Hs);
             if(w!=nullptr)
-            w->push_back(1.0/double(1<<(2*c->lev)));
-            hmax = std::max(hmax,sp.Hs);
+            r.w.push_back(1.0/double(1<<(2*c->lev)));
+            r.hmax = std::max(r.hmax,sp.Hs);
             for(int b=0; b<nbin; ++b)
-            vmin = std::min(vmin,double(s[b]));
+            r.vmin = std::min(r.vmin,double(s[b]));
             }
         }
+    });
+
+    for(const part &r : R)
+    {
+    if(hs!=nullptr)
+    hs->insert(hs->end(),r.hs.begin(),r.hs.end());
+    if(w!=nullptr)
+    w->insert(w->end(),r.w.begin(),r.w.end());
+    hmax = std::max(hmax,r.hmax);
+    vmin = std::min(vmin,r.vmin);
     }
 }
 
@@ -2871,9 +2922,63 @@ void seastate_amr::work_columns(lexer *p, vector<double> &col, bool reset)
     }
 }
 
+// P 18: the patches of this rank as their .vtr files have them, gathered into the LAGOON store (the AMR set
+// seastate_amr of ./REEF3D_SEASTATE.lagoon); true when the output is there
+bool seastate_amr::print_lagoon(lexer *p, ghostcell *pgc)
+{
+    static lagoon_amr_output *writer = nullptr;
+    if(writer==nullptr)
+    writer = new lagoon_amr_output("SEASTATE",{{"Hs",false},{"Tm01",false},{"Tp",false},{"dir",false},{"spread",false},{"depth",false},
+                                               {"wet",true},{"covered",true}});
+
+    const int m = marge;
+    vector<lagoon_amr::grid> grids;
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+    seastate_amr_patch *c = SP(id);
+    lexer *pp = c->pp;
+    fdm_seastate *e = c->e;
+
+    lagoon_amr::grid g;
+    g.level = c->lev;
+    g.nx = c->nx;
+    g.ny = c->ny;
+    for(int ii=EXT; ii<=EXT+c->nx; ++ii)
+    g.x.push_back(pp->XN[ii+m]);
+    for(int jj=EXT; jj<=EXT+c->ny; ++jj)
+    g.y.push_back(pp->YN[jj+m]);
+
+    auto field = [&](auto value)
+    {
+        for(int jj=EXT; jj<EXT+c->ny; ++jj)
+        for(int ii=EXT; ii<EXT+c->nx; ++ii)
+        g.values.push_back(double(value(ii,jj)));
+    };
+    slice *f[6] = {&e->Hs,&e->Tm01,&e->Tp,&e->dir,&e->spread,&e->depth};
+    for(int k=0; k<6; ++k)
+    field([&](int ii, int jj) { return (*f[k])(ii,jj); });
+    field([&](int ii, int jj) { return e->wet(ii,jj); });
+    field([&](int ii, int jj) { return (*c->cov)(ii,jj); });
+    grids.push_back(std::move(g));
+    }
+
+    return writer->write(p,pgc,grids,printcount_amr);
+}
+
 // ASCII VTR per patch (interior cells, cell data), a .vtm per print with all patches of all ranks
 void seastate_amr::print(lexer *p, ghostcell *pgc)
 {
+    // P 18: the patches in the LAGOON store; P 18 1: instead of the .vtr and .vtm files
+    bool stored = false;
+    if(p->P18>0)
+    stored = print_lagoon(p,pgc);
+
+    if(!lagoon_amr_output::files_needed(p,stored))
+    {
+    ++printcount_amr;
+    return;
+    }
+
     const int num = printcount_amr;
     const int m = marge;
 

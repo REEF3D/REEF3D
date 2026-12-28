@@ -32,6 +32,7 @@ class fdm_nhf;
 class ioflow;
 class sediment;
 class nhflow_print_wsf;
+class gage_discharge_section;
 class nhflow_print_wsf_theory;
 class nhflow_print_wsfline;
 class nhflow_print_wsfline_y;
@@ -44,6 +45,7 @@ class nhflow_profile_u;
 class nhflow_depavg_vel_lineprobe;
 class nhflow_depandtime_avg_vel_lineprobe;
 class nhflow_vtp_fsf;
+class netcdf_output;
 class nhflow_vtp_bed;
 class nhflow_scour;
 class nhflow_state;
@@ -103,6 +105,7 @@ private:
     int nP35 = 0, nP185 = 0;        // sizes of printtime_wT, printfsftime_wT
 
     nhflow_print_wsf *pwsf = nullptr;
+    gage_discharge_section *pdischarge = nullptr;    // P 167
     nhflow_print_wsf_theory *pwsf_theory;
     nhflow_print_wsfline *pwsfline;
     nhflow_print_wsfline_y *pwsfline_y;
@@ -115,6 +118,7 @@ private:
     nhflow_depavg_vel_lineprobe *pdepavgline;
     nhflow_depandtime_avg_vel_lineprobe *pdepandtimeavgline;
     nhflow_vtp_fsf *pfsf = nullptr;
+    netcdf_output *pnc = nullptr;       // P 17
     nhflow_vtp_bed *pbed = nullptr;
     nhflow_scour *pscourbed = nullptr;  // P 187: scour parameters in the bed output, P 198: scour gauges
     nhflow_state *pstate;

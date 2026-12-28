@@ -1,0 +1,44 @@
+{
+ "base": "seastate_nhflow_surfbeat",
+ "ctrl_add": [
+  "A 560 1",
+  "B 50 0.005",
+  "S 10 1",
+  "S 11 6",
+  "S 12 1",
+  "S 16 1",
+  "S 20 0.00015",
+  "S 21 3.0",
+  "S 28 2",
+  "S 15 3",
+  "S 17 1.0",
+  "S 35 10.0",
+  "S 41 2",
+  "S 45 10.0",
+  "S 44 1",
+  "S 110 1",
+  "P 76 1"
+ ],
+ "np": 1,
+ "steps": 2000,
+ "description": "seastate_nhflow_surfbeat (GLOBEX, surfbeat with roller, radiation stress) with 6 layers, the k-epsilon model and an erodible slope (T 61 instead of S 61): the force and the energy of the roller near the surface (undertow, turbulence), suspended load S 12 1 with the Eulerian current and the asymmetry velocity, pick-up with the efficient wave stress over bedforms (S 28 2), Soulsby-van Rijn bed load S 11 6, morphological factor 10 from t = 10 s.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "seastate",
+  "sediment",
+  "waves",
+  "suspended"
+ ],
+ "covers": [
+  "seastate_nhflow::surface_share, production",
+  "nhflow_suspended_IM1::wave_flux",
+  "sediment_waves::stirring with bedforms"
+ ],
+ "control_set": {
+  "B 2": "450 1 6",
+  "S 61": null,
+  "T 61": "16.57 96.57 -1.0 1.0 0.0 1.0"
+ }
+}

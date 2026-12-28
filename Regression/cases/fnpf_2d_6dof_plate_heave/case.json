@@ -1,0 +1,38 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 11": "0 0 2 0 0 0",
+  "X 110": null,
+  "X 21": null,
+  "B 90": "0",
+  "B 92": null,
+  "B 93": null
+ },
+ "ctrl_add": [
+  "X 22 6.2832",
+  "X 23 6.0 0.025 0.25",
+  "X 24 1.0 0.39 1.0",
+  "X 180 1",
+  "X 182 6.0 0.025 0.25",
+  "X 185 0",
+  "X 240 1"
+ ],
+ "files": [
+  "floating.stl",
+  "6DOF_motion.dat"
+ ],
+ "np": 1,
+ "steps": 200,
+ "description": "A flat plate 0.8 m wide and one cell (0.05 m) thick, 0.25 m under still water, in forced heave from a motion file (X 240 1, 4 mm, T 1 s): the pressure difference over a part of the hull with no or one body node across, from the water on each side only.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "motionfile"
+ ],
+ "covers": [
+  "sixdof_obj_fnpf::hull_point_set",
+  "fnpf_6DOF::hull_velocities"
+ ],
+ "architect": "Hans Bihs"
+}

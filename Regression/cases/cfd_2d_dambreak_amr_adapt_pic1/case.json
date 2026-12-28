@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_dambreak_amr_adapt",
+ "np": 1,
+ "steps": 120,
+ "ctrl_set": {
+  "F 81": "1"
+ },
+ "description": "cfd_2d_dambreak_amr_adapt with the single phase of the PIC particles (F 81 1): the patches follow the surface of the particles, a regrid every 2 steps; the particles of the patches that go are placed anew, those that enter a finer patch split into 4.",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "amr",
+  "adaptive",
+  "singlephase"
+ ],
+ "covers": [
+  "pic_f_amr: phi, the extension of the velocity and the volume of the water level by level",
+  "pic_f_amr_particles: ghosts, split, rehome after a regrid (drop, sync_grids, tables)",
+  "cfd_amr::pr_project with a right-hand side of its own"
+ ],
+ "architect": "Hans Bihs"
+}

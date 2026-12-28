@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_cable",
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "3",
+  "B 101": "1 1.0"
+ },
+ "description": "fnpf_2d_coral_cable with a checkpoint every 50 steps (P 48 50): the uninterrupted run of the restart case. The ramp of the waves is given (B 101 1): without it FNPF ramps a run from rest, but not a restart.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring",
+  "coral",
+  "checkpoint"
+ ],
+ "covers": [
+  "the state of a cable in the checkpoints: vibration phases, cycles of cable_fatigue"
+ ]
+}

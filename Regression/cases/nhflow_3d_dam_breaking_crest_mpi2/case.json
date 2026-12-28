@@ -1,0 +1,20 @@
+{
+ "solver": "nhflow",
+ "np": 2,
+ "same_as": "nhflow_3d_dam_breaking_crest",
+ "same_as_rtol": 1e-06,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "quick",
+  "mpi"
+ ],
+ "description": "nhflow_3d_dam_breaking_crest on 2 ranks, the same water levels as on one rank (same_as, 1e-6): the crests next to the partition boundary.",
+ "covers": [
+  "breaking_crest3d::detect: ghost cells of eta_n",
+  "ghostcell::start4V_edges"
+ ],
+ "architect": "Hans Bihs"
+}

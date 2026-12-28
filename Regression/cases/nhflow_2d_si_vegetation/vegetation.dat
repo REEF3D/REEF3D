@@ -1,0 +1,13 @@
+patch reed
+  box 50 90 -10 10
+  height 2
+  diameter 0.01
+  density 40
+end
+patch grass
+  box 110 160 -10 10
+  height 0.35
+  diameter 0.005
+  density 200
+  cd 1.2
+end

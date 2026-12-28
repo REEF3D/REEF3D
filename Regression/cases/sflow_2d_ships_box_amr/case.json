@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_amr_ship",
+ "ctrl_add": [
+  "X 20 2",
+  "X 110 5.0 6.5 0.6 1.1 0.3 0.5"
+ ],
+ "description": "sflow_2d_amr_ship with a second pressure patch (X 400 2, X 20 2, one box X 110 each).",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "ships",
+  "amr"
+ ],
+ "covers": [
+  "sflow_amr::ship_fields, one box per ship"
+ ],
+ "architect": "Hans Bihs"
+}

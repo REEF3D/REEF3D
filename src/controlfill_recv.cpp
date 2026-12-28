@@ -99,6 +99,14 @@ void control::ctrlrecv()
     dd++;
     A236 = ictrl[ii];
     ii++;
+    A237 = ictrl[ii];
+    ii++;
+    A238 = ictrl[ii];
+    ii++;
+    A239 = ictrl[ii];
+    ii++;
+    A245 = ictrl[ii];
+    ii++;
     A251 = ictrl[ii];
     ii++;
     A251_val = dctrl[dd];
@@ -653,6 +661,8 @@ void control::ctrlrecv()
     A614_l = dctrl[dd];
     dd++;
     A614_x0 = dctrl[dd];
+    dd++;
+    A615 = dctrl[dd];
     dd++;
     A601_s = dctrl[dd];
     dd++;
@@ -1778,8 +1788,8 @@ void control::ctrlrecv()
     dd++;
     F63 = dctrl[dd];
     dd++;
-    F64 = ictrl[ii];
-    ii++;
+    F64 = dctrl[dd];
+    dd++;
     F65 = ictrl[ii];
     ii++;
     F68 = ictrl[ii];
@@ -2183,8 +2193,6 @@ void control::ctrlrecv()
     ii++;
     N62 = ictrl[ii];
     ii++;
-    N69 = ictrl[ii];
-    ii++;
     N56 = dctrl[dd];
     dd++;
     N52 = dctrl[dd];
@@ -2234,6 +2242,8 @@ void control::ctrlrecv()
     ii++;
     P29 = ictrl[ii];
     ii++;
+    P17 = dctrl[dd];
+    dd++;
     P30 = dctrl[dd];
     dd++;
     P34 = dctrl[dd];
@@ -2375,8 +2385,6 @@ void control::ctrlrecv()
     P91 = dctrl[dd];
     dd++;
     P92 = ictrl[ii];
-    ii++;
-    P93 = ictrl[ii];
     ii++;
     P101 = ictrl[ii];
     ii++;
@@ -2715,6 +2723,8 @@ void control::ctrlrecv()
     Q89 = dctrl[dd];
     dd++;
     Q90 = ictrl[ii];
+    ii++;
+    Q93 = ictrl[ii];
     ii++;
     Q91 = dctrl[dd];
     dd++;
@@ -3079,6 +3089,36 @@ void control::ctrlrecv()
     dd++;
     S217_T = dctrl[dd];
     dd++;
+    S218 = ictrl[ii];
+    ii++;
+    S219 = ictrl[ii];
+    ii++;
+    S219_xs = dctrl[dd];
+    dd++;
+    S219_xe = dctrl[dd];
+    dd++;
+    S219_ys = dctrl[dd];
+    dd++;
+    S219_ye = dctrl[dd];
+    dd++;
+    S219_zs = dctrl[dd];
+    dd++;
+    S219_ze = dctrl[dd];
+    dd++;
+    S220 = ictrl[ii];
+    ii++;
+    S221 = ictrl[ii];
+    ii++;
+    S221_T = dctrl[dd];
+    dd++;
+    S221_Dr = dctrl[dd];
+    dd++;
+    S225 = ictrl[ii];
+    ii++;
+    S225_H = dctrl[dd];
+    dd++;
+    S226 = dctrl[dd];
+    dd++;
     S51 = ictrl[ii];
     ii++;
     S52 = dctrl[dd];
@@ -3221,6 +3261,8 @@ void control::ctrlrecv()
     dd++;
     W36 = dctrl[dd];
     dd++;
+    W60 = ictrl[ii];
+    ii++;
     W41 = ictrl[ii];
     ii++;
     W50 = dctrl[dd];
@@ -3606,6 +3648,8 @@ void control::ctrlrecv()
     dd++;
     X44 = dctrl[dd];
     dd++;
+    X51 = dctrl[dd];
+    dd++;
     X45 = ictrl[ii];
     ii++;
     X46 = ictrl[ii];
@@ -3832,6 +3876,10 @@ void control::ctrlrecv()
     ii++;
     X209 = ictrl[ii];
     ii++;
+    X212 = ictrl[ii];
+    ii++;
+    X213 = ictrl[ii];
+    ii++;
     X194 = ictrl[ii];
     ii++;
     X199 = ictrl[ii];
@@ -4056,9 +4104,13 @@ void control::ctrlrecv()
     dd++;
     Z30 = ictrl[ii];
     ii++;
+    Z60 = ictrl[ii];
+    ii++;
     Z31 = dctrl[dd];
     dd++;
     Z40 = ictrl[ii];
+    ii++;
+    Z50 = ictrl[ii];
     ii++;
 
     // --------------------------
@@ -5426,6 +5478,16 @@ void control::ctrlrecv()
     {
         Iarray(X209_id,X209);
         Darray(X209_c,X209);
+    }
+    if(X212>0)
+    {
+        Iarray(X212_id,X212);
+        Darray(X212_c,X212);
+    }
+    if(X213>0)
+    {
+        Iarray(X213_id,X213);
+        Darray(X213_l,X213);
     }
     
     if(X194>0)
@@ -7631,6 +7693,20 @@ void control::ctrlrecv()
         X209_c[n] = dctrl[dd];
         dd++;
     }
+    for(n=0;n<X212;++n)
+    {
+        X212_id[n] = ictrl[ii];
+        ii++;
+        X212_c[n] = dctrl[dd];
+        dd++;
+    }
+    for(n=0;n<X213;++n)
+    {
+        X213_id[n] = ictrl[ii];
+        ii++;
+        X213_l[n] = dctrl[dd];
+        dd++;
+    }
     
     for(n=0;n<X194;++n)
     {
@@ -8080,6 +8156,8 @@ void control::ctrlrecv()
     R109 = dctrl[dd];
     dd++;
     R110 = ictrl[ii];
+    ii++;
+    R120 = ictrl[ii];
     ii++;
 
     ii_recv=ii;

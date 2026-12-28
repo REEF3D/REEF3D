@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"nhflow_geometry.h"
 #include"6DOF.h"
+#include"nhflow_moving_wall.h"
 #include"vrans.h"
 #include"dem.h"
 
@@ -36,6 +37,10 @@ void nhflow_forcing::reforcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6d
     // impermeable membranes (X 330): loads from the projected velocity
     if(p->X330>0)
     p6dof->membrane_reaction_nhflow(p,d,pgc,alpha,WL,finalize);
+    
+    // closed cages and skirts of coral.txt
+    if(d->wall!=nullptr)
+    d->wall->reaction(p,d,pgc,alpha,WL,finalize);
     
     // DEM: re-impose the resolved particle velocity after the projection
     if(pdem!=nullptr)

@@ -78,6 +78,12 @@ public:
     // ASCII or binary STL. pad: distance from the surface up to which the level-set grid reaches (the
     // radius of the largest sphere that can lie on the shape, whose centre is tested); at least 3 cells
     bool build_mesh(const string &file, double scale, int res, double pad=0.0);
+    // the hull of a floating body (6DOF): triangles (nine numbers each) in the frame of the body, which is
+    // kept (origin at its centre of gravity), group: the closed part of the hull they belong to. A hull is
+    // large against the particles that lie on it, so its distance comes from the triangles themselves (a
+    // tree of boxes, exact up to the edges) and not from a grid over the hull. spacing: size of the
+    // intervals in which its edges are searched, following the particles. false: message in err
+    bool build_hull(const vector<double> &xyz, const vector<int> &group, double spacing, string &err);
 
     void make_nodes(double spacing);
     void make_quadrature(int n);
@@ -94,6 +100,9 @@ public:
     double sdf_cut(const dem_vec &y, double cut) const;
     double box_distance(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
+    // hollow STL shape, sphere of the radius r with its centre at y: the faces (up to three, normals n and gaps)
+    // it touches within the margin in an inner corner. 0: not between faces, one contact from sdf and sdf_grad; -1: no contact
+    int hollow_faces(const dem_vec &y, double r, double margin, dem_vec n[3], double gap[3]) const;
 
     // support points of curved and meshed shapes: the points of the surface farthest along the direction
     // d (body frame), i.e. the deepest points against a plane with the inward normal -d. Returns their
@@ -155,13 +164,33 @@ public:
     vector<dem_vec> vert;
     vector<int> tri;
 
+    // hull: the places where a sphere touches it (centre y, body frame, outside): one per flat face, edge or
+    // corner within the distance reach, none that is only a slope towards a closer one
+    struct hull_point {dem_vec x, n; double d; int feature;};
+    void hull_touch(const dem_vec &y, double reach, vector<hull_point> &out) const;
+    // hull: the corners and the edges of the triangles that come closer to y than r
+    void hull_near(const dem_vec &y, double r, vector<int> &cor, vector<int> &edg) const;
+    bool hull() const {return !tree.empty();}
+
 private:
+    // hull: tree of boxes over the triangles, one root per closed part
+    struct hull_node {dem_vec lo, hi; int first, count, right;};     // count 0: children this+1 and right
+    vector<hull_node> tree;
+    vector<int> order, root;
+    vector<char> hole;                  // the part is the wall of a cavity (its normals point into it)
+    vector<int> tricor, triedge;        // per triangle: its corners and sharp edges (three each, -1 none)
+    vector<int> face, triedgeid;        // per triangle: its flat face, its edges (three)
+    vector<dem_vec> fnormal, enormal, vnormal;  // of the triangles, their edges (three each), the vertices
+    int build_tree(int first, int count, const vector<dem_vec> &mid);
+    double hull_distance(const dem_vec &y, dem_vec *grad) const;
+    void hull_triangles(const dem_vec &y, double r, vector<int> &out) const;
+
     void mesh_mass_properties(dem_vec &com, dem_mat &J, double &vol);
     void build_sdf_grid(int res, double pad=0.0);
     void finish_mesh_shape(bool rotate=true);
     double sdf_grid(const dem_vec &y) const;
     double ellipsoid_closest(const dem_vec &y, dem_vec &x) const;
-    dem_vec sdf_grid_grad(const dem_vec &y) const;
+    dem_vec sdf_grid_grad(const dem_vec &y, double *length=nullptr) const;
     double mesh_distance(const dem_vec &y, double &winding) const;
     void icosphere(int levels);
 
@@ -170,6 +199,13 @@ private:
     double gdx = 1.0;
     int gn[3] = {0,0,0};
     vector<float> sdfval;
+
+    // STL: the largest distance of the winding number from a whole number at the grid points, and where
+    // (body frame); values other than 0 and 1; centroid in the file
+    bool hollow = false;                // not convex
+    double winderr = 0.0;
+    bool windover = false;
+    dem_vec windpos = dem_vec::Zero(), com_file = dem_vec::Zero();
 };
 
 // per-particle data of the flow coupling (owned by the adapter, travels with the particle)
@@ -188,6 +224,8 @@ struct dem_cpl
 
     dem_vec Ifl = dem_vec::Zero(), Lfl = dem_vec::Zero(), Ifl_old = dem_vec::Zero(), Lfl_old = dem_vec::Zero();
     bool Ifl_valid = false;
+    dem_vec Gold = dem_vec::Zero(), GTold = dem_vec::Zero();     // the load of the fluid on a resolved particle in the last step
+    int Gsteps = 0;
 
     dem_vec vprev = dem_vec::Zero(), wprev = dem_vec::Zero();
     dem_vec Ffp = dem_vec::Zero(), Fhyd = dem_vec::Zero();
@@ -225,6 +263,7 @@ struct dem_body
     dem_vec vs = dem_vec::Zero(), ws = dem_vec::Zero();    // velocities at the last solver synchronisation
     dem_vec vps = dem_vec::Zero(), wps = dem_vec::Zero();
     double split = 1.0;         // number of ranks that solve contacts of the particle
+    bool loaded = false;        // a contact of the last DEM step carried an impulse (on any rank; set by the adapter)
 
     dem_cpl cpl;
 
@@ -250,6 +289,23 @@ struct dem_body
     double madd = 0.0;
     dem_vec uf = dem_vec::Zero();
     dem_vec af = dem_vec::Zero();
+
+    // of a structure outside the fluid (CORAL's lines): force, torque, and the inertia and rotational damping that keep a
+    // light particle under a stiff contact from being shaken; no part of the hydrodynamic force and its reaction
+    dem_vec Fe = dem_vec::Zero();
+    dem_vec Te = dem_vec::Zero();
+    double me = 0.0;
+    double Kre = 0.0;
+
+    // a floating body (6DOF) that the particles touch: its motion belongs to the 6DOF module. It takes part in
+    // the contacts of a step only, with its own acceleration there (acc, alp: fluid, weight, moorings) and the
+    // directions in which a contact can move it (mov, 0 for a fixed or prescribed one); no contacts with
+    // walls and with other bodies
+    bool structure = false;
+    dem_vec acc = dem_vec::Zero(), alp = dem_vec::Zero();
+    dem_vec mov = dem_vec::Ones(), mow = dem_vec::Ones();
+    dem_mat Is = dem_mat::Identity();   // inertia (body frame)
+    dem_vec shift = dem_vec::Zero(), turn = dem_vec::Zero();    // displacement and rotation by the split impulses
 
     // work
     dem_vec invm = dem_vec::Zero();  // diagonal inverse mass in world frame (2D masks)
@@ -355,7 +411,7 @@ public:
     double tol = 1.0e-4;
     double theta = 0.5;         // Moreau-Jean midpoint for contact activation
     double beta = 0.2;          // penetration stabilisation
-    double slop = 1.0e-5;       // allowed penetration [m]
+    double slop = 1.0e-5;       // allowed penetration [m], at most 1 % of the smallest bounding radius (initialize)
     double vstab_max = 0.5;     // max stabilisation velocity [m/s]
     double vrest = 1.0e-3;      // restitution threshold velocity
     double warmstart = 1.0;
@@ -367,6 +423,13 @@ public:
     int idleskip = 8;           // contacts without impulse are visited in every n-th sweep only (0: in all)
     int polishstart = 20;       // resting contacts: sweeps before the first exact solve of the sticking contacts (polish)
     int polishevery = 40;       // sweeps to the next attempt, doubled after each (0: no polish)
+
+    // the work of a step on several threads: parfor(n,f) calls f(0) .. f(n-1), in any order and at the same time, and returns when all
+    // are done (empty: one after the other, as in REEF3D, where every rank has its own core). The results do not depend on it.
+    // coloured: the sweeps go over groups of body pairs without a common movable body, so that the pairs of a group can be
+    // solved at the same time; another order of the contacts than without it, the same for any number of threads
+    std::function<void(int,const std::function<void(int)>&)> parfor;
+    bool coloured = false;
 
     // statistics of the last step
     // restitution in water (E 35): e = e_dry exp(-35/St), St = m* u_n/(6 pi mu r*^2) with the reduced
@@ -384,9 +447,7 @@ public:
     double maxpen = 0.0;
 
     vector<dem_contact> contacts;
-    vector<double> edgephi,nodephi;     // work: level set along an edge and at the nodes (narrow phase)
-    vector<dem_vec> nodey;              // work: nodes in the frame of the other body
-    vector<char> nodeyset;
+    vector<dem_contact> dropped;        // points left out by the manifold reduction (reduce, complete)
 
     // helpers for wall/other contact generators
     dem_vec node_world(const dem_body &B, const dem_vec &y) const {return B.x + B.R*y;}
@@ -394,11 +455,29 @@ public:
 private:
     void update_mass(double dt);
     void detect(double margin);
-    void narrow(int a, int b, double margin);
+    struct narrow_work
+    {
+        vector<double> edgephi,nodephi;     // level set along an edge and at the nodes
+        vector<dem_vec> nodey;              // nodes in the frame of the other body
+        vector<char> nodeyset;
+        vector<int> cor,edg;                // of a hull: corners and edges near the other body
+        vector<dem_shape::hull_point> touch;
+    };
+    narrow_work nwork;
+    void narrow(int a, int b, double margin, vector<dem_contact> &contacts, narrow_work &w);
+    void each(int n, const std::function<void(int)> &f) const;
     void planes_contacts(double margin);
     void reduce();
+    void reduce_pairs(size_t s, size_t send, vector<dem_contact> &out, vector<dem_contact> &left);
+    void colour();
+    vector<vector<vector<int>>> colours;        // per colour the contacts in pieces of some body pairs
     void prepare(double dt);
+    void prepare_contact(int c, double dt, bool warm);
+    bool complete(double dt);
     void solve(double dt);
+    void solve_checked(double dt);
+    vector<dem_vec> vfree, wfree;               // velocities before the contacts (solve_checked)
+    vector<double> work, vimp;
     void integrate(double dt);
     dem_vec gyro_free(const dem_body &B, double dt) const;
 
@@ -407,24 +486,32 @@ private:
     {
         dem_contact &C = contacts[c];
         dem_body &A = bodies[C.a];
-        A.v += A.invm.cwiseProduct(Pw);
-        A.w += A.invI*(C.ra.cross(Pw));
+        if(!A.fixed)
+        {
+            A.v += A.invm.cwiseProduct(Pw);
+            A.w += A.invI*(C.ra.cross(Pw));
+        }
 
         if(C.b>=0)
         {
             dem_body &B = bodies[C.b];
-            B.v -= B.invm.cwiseProduct(Pw);
-            B.w -= B.invI*(C.rb.cross(Pw));
+            if(!B.fixed)
+            {
+                B.v -= B.invm.cwiseProduct(Pw);
+                B.w -= B.invI*(C.rb.cross(Pw));
+            }
         }
     }
     // angular impulse Mw on a, -Mw on b (rolling and twisting friction)
     inline void apply_moment(const dem_contact &C, const dem_vec &Mw)
     {
         dem_body &A = bodies[C.a];
+        if(!A.fixed)
         A.w += A.invI*Mw;
         if(C.b>=0)
         {
             dem_body &B = bodies[C.b];
+            if(!B.fixed)
             B.w -= B.invI*Mw;
         }
     }
@@ -432,6 +519,7 @@ private:
     void apply_pseudo(int c, double Pn);
     double sweep(const vector<int> &idx, bool reverse, bool full=true);
     double sweep_pseudo(const vector<int> &idx, bool reverse);
+    double sweep_all(const vector<int> &idx, bool reverse, bool full, bool pseudo);
     bool polish(const vector<int> &idx, double vtol);
     double margin_of(double vb) const;
     double pair_margin(int a, int b) const;

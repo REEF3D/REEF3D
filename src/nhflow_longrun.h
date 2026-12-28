@@ -38,7 +38,8 @@ using namespace std;
 // ---------------------------------------------------------------------------
 // NHFLOW long-run statistics (P 160 t0 dt_out): from t0 on, every time step adds the state of every
 // column to running sums, and every dt_out (and at the end of the run) the maps of the record
-// [t0, t] are written to REEF3D_NHFLOW_Tidal (.vts per grid and rank, one .vtm):
+// [t0, t] are written to REEF3D_NHFLOW_Tidal (.vts per grid and rank, one .vtm) and with P 18 to the
+// LAGOON store (the set nhflow_tidal; P 18 1: instead of the .vts and .vtm files, the .txt stays):
 //
 //  - harmonic analysis on the fly: least squares fit x(t) = Z0 + sum_k a_k cos(w_k t) + b_k sin(w_k t)
 //    of the water level eta and the depth-averaged velocity (u, v) of every column. The normal
@@ -77,6 +78,9 @@ public:
     // a grid: its cells [i0,i1) x [j0,j1) are written
     void add_grid(lexer*, fdm_nhf*, int i0, int i1, int j0, int j1);
 
+    // a multi-block grid: the cells of the native grid in the ring of block 0 (by slice index, 1)
+    const char *hide = nullptr;
+
     static const int NC = 13;
 
     // checkpoints (P 48, I 45): the record and the sums of every grid; read after the patches of nhflow_amr
@@ -98,6 +102,7 @@ private:
 
     void accumulate(grid&, const double *phi, double w);
     void write(lexer*, ghostcell*);
+    bool store(lexer*, ghostcell*, const vector<vector<string>>&, const vector<vector<vector<double>>>&);    // P 18
     int select(double T, vector<int> &sel) const;
     void pack_all(bool copy);
     void unpack_all();

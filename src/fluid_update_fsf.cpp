@@ -21,12 +21,15 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"interface_width.h"
+#include"cfd_rowloop.h"
 #include"fluid_update_fsf.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heaviside.h"
 #include"cfd_device.h"
+#include<cmath>
+#include<vector>
 
 fluid_update_fsf::fluid_update_fsf(lexer *p, fdm* a, ghostcell* pgc) : visc_air(p->W4),visc_water(p->W2),
                                                                       ro_air(p->W3),ro_water(p->W1)
@@ -41,7 +44,6 @@ fluid_update_fsf::~fluid_update_fsf()
 
 void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
-	double H=0.0;
 	p->volume1=0.0;
 	p->volume2=0.0;
     
@@ -52,20 +54,81 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     const bool tm = cfd_device_clock::on();
     const double t0 = tm ? cfd_device_clock::now() : 0.0;
 
-	BASELOOP
-	{    
-		H = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+    // the cells of BASELOOP, by columns; the width of the interface only in the cells near it
+    const cfd_rows R(p,3);
+    double vol1=0.0, vol2=0.0;
+    std::vector<double> step(size_t(R.nk)), band(size_t(R.nk));
+    std::vector<int> nearby(size_t(R.nk));
 
+    R.columns([&](int ic, int jc, long q)
+    {
+        const int *fl = p->flag4 + q;
+        const int *sf = p->flagsf4 + q;
+        const double *por = a->porosity.V + q;
+        const double *dzn = p->DZN + marge;
+        const double dxn = p->DXN[ic+marge], dyn = p->DYN[jc+marge];
+        double *ro = a->ro.V + q;
+        double *visc = a->visc.V + q;
+        const double *phi = a->phi.V + q;
+        double *h = step.data(), *b = band.data();
+        int *nb = nearby.data();
+        const int nk = R.nk;
+        int any = 0;
 
-        a->ro(i,j,k)   = ro_water*H +   ro_air*(1.0-H);
-        a->visc(i,j,k) = visc_water*H + visc_air*(1.0-H);
-            
-            if(p->flagsf4[IJK]>0)
-            {
-            p->volume1 += p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*H*PORVAL4;
-            p->volume2 += p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*(1.0-H)*PORVAL4;
-            }
-	}
+        // heaviside_cell for the whole column: 0 or 1 where the level set is beyond the widest band a cell can
+        // have, the width only in the cells within it
+        const double hmin = (p->j_dir==1) ? std::max(dxn,dyn) : dxn;
+        const bool one = (p->psi_rho>0.0);
+        const double hrho = one ? p->psi_rho/p->F45 : 0.0;
+        const double f45 = p->F45;
+
+        for(int kc=0; kc<nk; ++kc)
+        {
+        const double hc = one ? hrho : (hmin>dzn[kc] ? hmin : dzn[kc]);
+        b[kc] = f45*hc*(1.0+1.0e-9);
+        }
+
+        for(int kc=0; kc<nk; ++kc)
+        {
+        h[kc] = phi[kc]>0.0 ? 1.0 : 0.0;
+        nb[kc] = !(std::fabs(phi[kc])>b[kc]);
+        any |= nb[kc];
+        }
+
+        for(int kc=0; kc<nk; ++kc)
+        {
+        const double r = h[kc]>0.0 ? ro_water : ro_air;
+        const double v = h[kc]>0.0 ? visc_water : visc_air;
+        ro[kc]   = fl[kc]>OBJ_FLAG ? r : ro[kc];
+        visc[kc] = fl[kc]>OBJ_FLAG ? v : visc[kc];
+        }
+
+        if(any)
+        for(int kc=0; kc<nk; ++kc)
+        if(nb[kc] && fl[kc]>OBJ_FLAG)
+        {
+        const double H = heaviside(phi[kc],interface_width(p,a->phi,ic,jc,kc));
+
+        ro[kc]   = ro_water*H +   ro_air*(1.0-H);
+        visc[kc] = visc_water*H + visc_air*(1.0-H);
+        h[kc] = H;
+        }
+
+        for(int kc=0; kc<nk; ++kc)
+        if(fl[kc]>OBJ_FLAG && sf[kc]>0)
+        {
+        const double H = h[kc];
+
+        // a part that is 0 adds nothing
+        if(H>0.0)
+        vol1 += dxn*dyn*dzn[kc]*H*por[kc];
+        if(H<1.0)
+        vol2 += dxn*dyn*dzn[kc]*(1.0-H)*por[kc];
+        }
+    });
+
+    p->volume1 = vol1;
+    p->volume2 = vol2;
     
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;

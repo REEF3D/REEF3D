@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "np": 1,
+ "steps": 50,
+ "ctrl_set": {
+  "P 48": "25",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si_subgrid_river with a checkpoint at step 25: the uninterrupted run of sflow_2d_si_subgrid_river_restart.",
+ "tags": [
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "subgrid",
+  "checkpoint"
+ ],
+ "covers": [
+  "sflow_momentum_SI::ckpt_fields: the velocities of the faces"
+ ],
+ "architect": "Hans Bihs"
+}

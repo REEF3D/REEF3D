@@ -59,7 +59,9 @@ Author: Hans Bihs
 #include"vrans_definitions.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_srchull.h"
+#include"nhflow_drywall.h"
 #include"slice.h"
+#include"nhflow_bodyflux.h"
 
 // mobility of the vertical velocity correction in cell (i,j,k): compact difference of the nodes k, k+1,
 // exactly the vertical face of the Poisson matrix
@@ -107,14 +109,30 @@ inline bool nhflow_membrane_active(lexer *p, fdm_nhf *d, int i, int j, int k)
 
 // horizontal pressure gradient of the velocity correction with face mobilities (without the sigma term);
 // P at the nodes, averaged to the cell level of layer k as in nhflow_pjm::ucorr
+// a dry column next to deep water (A 541 f, nhflow_drywall.h) is a wall, dp/dn = 0: the pressure of the cell itself, as in the
+// Poisson equation and in nhflow_drywall::gradx. The dry column keeps the pressure it had when it fell dry: taken as a
+// neighbour it pushed the water away from a wall beside a floating body for ever (jets of 9 m/s at a lock gate).
+inline double nhflow_membrane_pcol(lexer *p, const nhflow_thinbody *tb, const double *P, double Pc, int i, int j, int k)
+{
+    const int marge = increment::marge;
+    
+    if(tb!=nullptr)
+    return tb->pcell(p,P,i,j,k);
+    
+    if(nhflow_drywall::wall(p,IJ))
+    return Pc;
+    
+    return 0.5*(P[FIJK]+P[FIJKp1]);
+}
+
 inline double nhflow_membrane_gradx(lexer *p, fdm_nhf *d, const double *P, int i, int j, int k)
 {
     const int marge = increment::marge;
     
     const nhflow_thinbody *tb = d->thinbody;
     const double Pc = tb!=nullptr ? tb->pcell(p,P,i,j,k)   : 0.5*(P[FIJK]+P[FIJKp1]);
-    const double Pn = tb!=nullptr ? tb->pcell(p,P,i+1,j,k) : 0.5*(P[FIp1JK]+P[FIp1JKp1]);
-    const double Ps = tb!=nullptr ? tb->pcell(p,P,i-1,j,k) : 0.5*(P[FIm1JK]+P[FIm1JKp1]);
+    const double Pn = nhflow_membrane_pcol(p,tb,P,Pc,i+1,j,k);
+    const double Ps = nhflow_membrane_pcol(p,tb,P,Pc,i-1,j,k);
     
     const double dxp = p->DXP[IP], dxm = p->DXP[IM1];
     
@@ -132,8 +150,8 @@ inline double nhflow_membrane_grady(lexer *p, fdm_nhf *d, const double *P, int i
     
     const nhflow_thinbody *tb = d->thinbody;
     const double Pc = tb!=nullptr ? tb->pcell(p,P,i,j,k)   : 0.5*(P[FIJK]+P[FIJKp1]);
-    const double Pw = tb!=nullptr ? tb->pcell(p,P,i,j+1,k) : 0.5*(P[FIJp1K]+P[FIJp1Kp1]);
-    const double Pe = tb!=nullptr ? tb->pcell(p,P,i,j-1,k) : 0.5*(P[FIJm1K]+P[FIJm1Kp1]);
+    const double Pw = nhflow_membrane_pcol(p,tb,P,Pc,i,j+1,k);
+    const double Pe = nhflow_membrane_pcol(p,tb,P,Pc,i,j-1,k);
     
     const double dyp = p->DYP[JP], dym = p->DYP[JM1];
     
@@ -383,7 +401,7 @@ inline void nhflow_membrane_rc_store(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     {
         const nhflow_thinbody *tb = d->thinbody;
         const double Pc = tb!=nullptr ? tb->pcell(p,P,i,j,k)   : 0.5*(P[FIJK]+P[FIJKp1]);
-        const double Pn = tb!=nullptr ? tb->pcell(p,P,i+1,j,k) : 0.5*(P[FIp1JK]+P[FIp1JKp1]);
+        const double Pn = nhflow_membrane_pcol(p,tb,P,Pc,i+1,j,k);
         
         const double cx = 0.5*(CPORNHval(d->POR[IJK]) + CPORNHval(d->POR[Ip1JK]));
         
@@ -391,7 +409,7 @@ inline void nhflow_membrane_rc_store(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         
         if(p->j_dir==1)
         {
-        const double Pw = tb!=nullptr ? tb->pcell(p,P,i,j+1,k) : 0.5*(P[FIJp1K]+P[FIJp1Kp1]);
+        const double Pw = nhflow_membrane_pcol(p,tb,P,Pc,i,j+1,k);
         const double cy = 0.5*(CPORNHval(d->POR[IJK]) + CPORNHval(d->POR[IJp1K]));
         
         d->MRCY[IJK] = -a*cy/p->W1*nhflow_mby(d,IJK,IJp1K)*(Pw-Pc)/p->DYP[JP];
@@ -399,9 +417,13 @@ inline void nhflow_membrane_rc_store(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     }
     
     pgc->start4V(p,d->MRCX,1);
+    nhflow_facecorr_wall(p,d->MRCX,1);
     
     if(p->j_dir==1)
+    {
     pgc->start4V(p,d->MRCY,1);
+    nhflow_facecorr_wall(p,d->MRCY,2);
+    }
 }
 
 // U = UH/WL after a correction, for a further projection pass within the stage

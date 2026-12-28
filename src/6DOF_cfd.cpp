@@ -181,14 +181,6 @@ void sixdof_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *psolv)
     fb_obj[0]->added_mass_cfd(p,a,pgc,psolv);
 }
 
-// CFD mesh refinement (cfd_amr): the forces of the nets (X 320) of all bodies, as of their last
-// stage on level 0, onto the grid of a patch
-void sixdof_cfd::amr_net_forces(lexer *p, fdm *a, int fmax, const std::function<void(const double*,int*)> &width)
-{
-    for (int nb=0; nb<number6DOF;++nb)
-    fb_obj[nb]->amr_net_forces(p,a,fmax,width);
-}
-
 void sixdof_cfd::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice &Q, slice &w, slice &fx, slice &fy, slice &fz, bool finalize)
 {
     
@@ -324,3 +316,13 @@ void sixdof_cfd::refit_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &uv
     wvel(i,j,k) += alpha*p->dt*CPOR3*fz(i,j,k);
 }
 
+bool sixdof_cfd::contact_body(int n, contact_hull &H) const
+{
+    return fb_obj[n]->contact_body(H);
+}
+
+void sixdof_cfd::contact_load(int n, const double *F, const double *shift)
+{
+    // (a body of an external solver takes the load, its place belongs to that solver)
+    fb_obj[n]->contact_load(F,ext_drives(n) ? nullptr : shift);
+}

@@ -1,0 +1,21 @@
+{
+ "description": "SFLOW planar sloshing in the Thacker bowl of sflow_2d_amr_bowl_shore with random bumps of 3 cm on the bed (0.25 m wide): many small wet, dry and film-covered patches of ground along the shoreline. One level of small patches (tiles of 4 cells, no buffer) on the moving shoreline (G 22 1), regrid every step. The reference of the runs on several ranks.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 280,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "amr",
+  "adaptive",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::tag: the shoreline flag (G 22)",
+  "sflow_reconstruct_weno::prepare: dry cells in the stencils"
+ ],
+ "architect": "Hans Bihs"
+}

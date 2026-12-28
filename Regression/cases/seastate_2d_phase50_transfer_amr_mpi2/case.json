@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase50_transfer_amr",
+ "np": 2,
+ "description": "seastate_2d_phase50_transfer_amr on 2 ranks: patches on both ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi",
+  "amr"
+ ],
+ "covers": [
+  "seastate_f_transfer across the ranks"
+ ],
+ "same_as": "seastate_2d_phase50_transfer_amr",
+ "same_as_rtol": 0.001
+}

@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_channel_komega_mpi2",
+ "np": 2,
+ "steps": 200,
+ "ctrl_add": [
+  "F 41 1",
+  "F 66 0.05",
+  "F 67 2"
+ ],
+ "description": "cfd_2d_channel_komega_mpi2 with the single phase (F 41 1): the turbulence of the water extended into the air on 2 ranks (validation CFD AMR speed/35).",
+ "tags": [
+  "quick",
+  "2d",
+  "singlephase",
+  "turbulence",
+  "inflow",
+  "mpi"
+ ],
+ "covers": [
+  "turb_single_rows, turb_single_extend with k-omega, the marks and values across ranks"
+ ],
+ "architect": "Hans Bihs"
+}

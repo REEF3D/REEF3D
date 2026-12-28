@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ships_meeting_amr",
+ "ctrl_add": [
+  "X 402 2"
+ ],
+ "description": "sflow_2d_ships_meeting_amr with rigid hulls (X 402 2): the position from draft and water level of the finest cells, the pressure on the patches.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "amr",
+  "squat"
+ ],
+ "covers": [
+  "sflow_amr::ship_rigid_press, sflow_amr_ship::sflow_hull_rigid"
+ ],
+ "architect": "Hans Bihs"
+}

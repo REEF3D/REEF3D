@@ -1,0 +1,18 @@
+{
+ "base": "cfd_3d_soil_stress_s217",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "S 219 0.7 2.1 0.0 0.1 -0.4 1.0"
+ ],
+ "tags": [
+  "3d",
+  "cfd",
+  "soil"
+ ],
+ "architect": "Hans Bihs",
+ "description": "cfd_3d_soil_stress_s217 with the soil box x 0.7 - 2.1 m, y 0 - 0.1 m, z > -0.4 m (S 219): rollers beside the box in x and y, rigid below it (needs Soil Stress patch 0005)",
+ "covers": [
+  "soil_stress::classify S 219 in 3D"
+ ]
+}

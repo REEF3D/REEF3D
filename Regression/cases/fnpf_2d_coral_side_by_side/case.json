@@ -1,0 +1,9 @@
+{
+ "description": "REEF3D::CORAL operations side by side in FNPF 2D (X 20 2, STL): two floating boxes 0.3 m apart in beam waves (surge, heave, pitch on planar joints; the FNPF loads and the added mass with the cross terms go to CORAL), between them a fender (contact with a table, friction with stick and slip) and a hawser (spring with EA_curve), a mooring rope, a constant-tension winch, a winch that hoists the second box and ballast from the sea into it (transfer); REEF3D_FNPF_6DOF and REEF3D_CORAL compared.",
+ "np": 1,
+ "steps": 200,
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt", "floating.stl", "floating-1.stl", "fender.dat", "hawser.dat"],
+ "tags": ["2d", "fnpf", "6dof", "floating", "coral"],
+ "covers": ["coral_contact, coral_winch, coral_mass_transfer, spring EA_curve between fluid bodies", "fnpf_6DOF_external with two bodies in surge, heave and pitch"]
+}

@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"field3.h"
 #include"field4.h"
 #include<vector>
+#include<functional>
 #include<cmath>
 
 class convection;
@@ -141,9 +142,12 @@ class pic;
 class cfd_singlephase;
 class rheology_cfd_wall;
 
+class idiff2_FS_device;
+
 class momentum_rk final : public momentum, public momentum_forcing, public bcmom
 {
 public:
+    double pic_dt_velocity(lexer*, double);
 	momentum_rk(lexer*, fdm*, ghostcell*, convection*, convection*, diffusion*, pressure*, poisson*,
                 turbulence*, solver*, solver*, ioflow*, heat*&, concentration*&, reini*, fsi*);
 	virtual ~momentum_rk();
@@ -208,6 +212,27 @@ public:
     // relaxation of a patch (cfd_amr::patch_relax_phi, before amr_ls_finish), and whether the relaxation
     // zones, the boundary values or the solids changed H(phi) of cell q of this grid in the last step
     void lvc_pre_relax(lexer*, field&);
+    // F 69 with subcycling (cfd_amr::lvc_level): H(phi) at the start of a step of the patch, the correction over
+    // the patches of a level
+    struct lvc_grid
+    {
+        momentum_rk *m;
+        lexer *p;
+        fdm *a;
+        field *f;
+    };
+    void lvc_start(lexer*, fdm*);
+    static bool lvc_grids(std::vector<lvc_grid>&, const std::function<double(double)> &sum, double &rest);
+    void lvc_volume(lexer*, field&, double lam, double &Vl, double &dV);
+    // F 69: |kappa| h of a cell at a tip. Without one on the grids of the balance no correction: a calm surface and waves
+    // lose nothing there, but the small kinks at patch edges in the band of the surface were pushed around: a sloshing
+    // tank with subcycling 1.8 instead of 0.4 m/s
+    static bool lvc_tip(double x) { return x>=0.2; }
+    double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
+    bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
+    void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
+    std::vector<char> lvc_cov;      // the cells covered by a finer level, not in the balance of this grid (empty: none)
+    bool lvc_covered(int q) const { return !lvc_cov.empty() && lvc_cov[q]!=0; }
     bool lvc_changed(int q) const { return q<(int)lvc_r0.size() && q<(int)lvc_r1.size() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12; }
     double lvc_dr(int q) const { return (q<(int)lvc_r0.size() && q<(int)lvc_r1.size()) ? lvc_r1[q]-lvc_r0[q] : 0.0; }
 
@@ -226,6 +251,20 @@ private:
     void levelset_volume_local(lexer*, fdm*, ghostcell*, field&);   // F 69: the local volume correction
     std::vector<double> lvc_h;   // F 69: H(phi) at the start of the step (all cells, with the margin)
     std::vector<double> lvc_r0, lvc_r1;   // F 69: H(phi) before and after the relaxation, the boundary values and the solids
+    std::vector<double> lvc_p0;  // F 69: the level set at lvc_r0
+    double lvc_rest = 0.0;       // F 69: the water the last correction left
+    void lvc_before(lexer*, field&);
+    bool lvc_own(lexer*) const;
+    void lvc_loss(lexer*, fdm*, field&, double &Vt, double &Vn, double &Vr);
+    std::vector<char> lvc_ex;    // F 69: the cells left out of the balance
+    std::vector<double> lvc_w;   // F 69: the weights of the correction, |kappa| h in the interface band
+    bool lvc_tips = false;       // F 69: a tip among them (lvc_tip)
+    // F 69 with floating bodies (X 10): the share of the cell outside of the hull, 1 - fbh4, at the last correction and
+    // now. The balance counts the water outside of the hull: H(phi) times this share
+    field4 *lvc_b0 = nullptr, *lvc_b1 = nullptr;
+    bool lvc_b_set = false;      // lvc_b0 filled (false after a restart: the values of the checkpoint)
+    void lvc_body(lexer*, fdm*, field4&);
+    double lvc_open(const field4 *b, int q) const { return b==nullptr ? 1.0 : b->V[q]; }
     bool lvc_r0_set = false;     // F 69: lvc_r0 taken before the relaxation of the patch (lvc_pre_relax)
     void levelset_h(lexer*, field&, std::vector<double>&);
     double levelset_volume(lexer*, ghostcell*, field&);
@@ -235,7 +274,8 @@ private:
     void convection_conservative(lexer*, fdm*, ghostcell*, int);
     void component_lowstorage(lexer*, fdm*, ghostcell*, vrans*, int, int);
 
-    void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&);
+    void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&, field&, field&, field&);
+    bool sources_device(lexer*, fdm*, int, idiff2_FS_device*);
     void rhs(lexer*, fdm*, int);
     void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);
     void diffusion_start(lexer*, fdm*, ghostcell*, int, field&, field&, field&, field&, double);
@@ -248,6 +288,11 @@ private:
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
     bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
+    double apt[5] = {};     // REEF3D_CFD_DEVICE_TIME=1: the parts of amr_project_after
+    long apn = 0;
+    bool gdev = false;      // N 60: rhs() may leave gravity and W 29 to the predictor kernel (no sources in rhsvec, Fext)
+    bool fempty = false;    // N 60: the sources are in the predictor kernel, rhsvec and Fext are 0 (sources_device)
+    bool gleft = false;     // rhs() left them out of F of this component
 
     // stage fields
     field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s
@@ -268,6 +313,7 @@ private:
     int stages;
     bool twoproj;       // N 40 6: one step with two projections (step_twoproj)
     bool levelset;
+    bool phiown = true;         // ls, frk1, frk2 are fields of this object; false: a->phi (PIC with the mesh refinement)
     bool conservative;
     std::vector<double> csave;   // the right-hand side before the convection (PIC, F 81 2)
 
@@ -305,8 +351,10 @@ private:
     bool phiold;
     bool pgold;         // N 67 1 (N 40 5): the pressure gradient of the momentum step with the face density of frk1
     bool keepold;       // phiold or pgold: frk1 kept
+    double dtlast = -1.0;   // N 40 5 with PIC: the time step before (step_ssp)
     double phiold_valid;
     unsigned long long ckid_phiold;
+    unsigned long long ckid_lvc = 0;      // F 69: lvc_rest
 
     // second-order implicit diffusion: implicit weight, accumulation weight of the solved D and
     // whether the accumulated correction is added, per stage

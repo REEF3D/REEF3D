@@ -1,0 +1,9 @@
+# a dam break in a street with parked cars, one that drives and two persons
+parking p 2 9.0 1.4 14.5 1.4
+car crossed 11.0 6.0 60 van leak 0.02
+car goes 24.0 5.5 180 small drive 14.0 8.0 speed 6
+person one 13.2 4.2 180 height 1.75 mass 72 react 0.2
+person two 17.0 2.5 180 height 1.64 mass 58 female react 0.5
+refuge 26.5 8.0 1.0
+print 0
+log 0.02

@@ -41,8 +41,10 @@ Architect: Hans Bihs
 #include"6DOF_void.h"
 #include"6DOF_nhflow.h"
 #include"dem_header.h"
+#include"human_coupling.h"
 #include"nhflow_amr.h"
 #include"nhflow_longrun.h"
+#include"coral/reef3d/coral_reef3d.h"
 #include<fstream>
 #include<sstream>
 #include<string>
@@ -146,6 +148,13 @@ void driver::logic_nhflow()
     }
 
     // displaced initial profiles (A 614): need A 611 or A 612
+    if(p->A615>0.0 && (p->A600!=2 || p->G1>0 || p->geo_mb>0 || p->N60>0))
+    {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW tracers: the heat exchange with the atmosphere (A 615) needs the temperature (A 600 2); not with mesh refinement, multi-block grids and on the device (N 60) !!!"<<endl;
+        pgc->final(true);
+    }
+
     if(p->A614!=0 && (p->A614<0 || p->A614>2 || p->A614_l<=0.0 || (p->A611==0 && p->A612==0)))
     {
         if(p->mpirank==0)
@@ -259,6 +268,15 @@ void driver::logic_nhflow()
     {
         if(p->mpirank==0)
         cout<<"X 330: moving membrane, pressure scheme A 520 2 -> A 520 1 (full projection)"<<endl;
+
+        p->A520=1;
+    }
+    
+    // closed cages and skirts of coral.txt as walls: the same
+    if(p->Z40>0 && p->A520==2 && coral_reef3d::text_has_walls(pgc->mpi_comm))
+    {
+        if(p->mpirank==0)
+        cout<<"CORAL: bags or skirts as walls of the water, pressure scheme A 520 2 -> A 520 1 (full projection)"<<endl;
 
         p->A520=1;
     }
@@ -526,6 +544,13 @@ void driver::logic_nhflow()
     pdem = new dem_void();
 
     pnhfdf->pdem = pdem;
+    pdem->structures(p6dof);
+
+// people in the flood
+    if(p->Z50>0)
+    phuman = new human_coupling(p,pgc);
+
+    pnhfdf->phuman = phuman;
     
 // Sediment
     // S 10 for NHFLOW: 1 the sediment step every S 44 flow steps (every momentum solver), 12 the bed advanced in both

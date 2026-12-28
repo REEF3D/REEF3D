@@ -150,7 +150,19 @@ rotor_aero::hub_state rotor_aero::hub(const model &m, double t) const
     h.cross = Vec3::Zero();
     if(set_.skew)
     {
-        const Vec3 Vh = wind_->velocity(h.H, t) - hb.point_velocity(sH_);
+        // the relative inflow averaged over the stations, as AeroDyn's disk average over the blade nodes (the
+        // rotation's velocities cancel over the blades): in turbulence the wind at the hub alone skews the wake with
+        // every gust across it
+        Vec3 Vh = Vec3::Zero();
+        for(const aero_station &s : st_)
+        {
+            const rigid_body &b = m.body(s.body);
+            Vh += wind_->velocity(b.point(s.s), t) - b.point_velocity(s.s);
+        }
+        if(!st_.empty())
+            Vh /= double(st_.size());
+        else
+            Vh = wind_->velocity(h.H, t) - hb.point_velocity(sH_);
         const double vn = Vh.dot(h.e);
         const Vec3 c = Vh - vn*h.e;
         if(c.norm() > 1.0e-9*std::max(Vh.norm(), 1.0e-12))
@@ -185,7 +197,7 @@ void rotor_aero::station(const model &m, const rigid_body &b, const aero_station
         el.r = edge_[ie]==1 ? set_.R_tip : set_.R_hub;
     el.af = (s.airfoil >= 0 && s.airfoil < (int)af_.size()) ? &af_[s.airfoil] : nullptr;
     o.bem = bem_solve(el, Vx, Vy, set_.rho, set_.bem);
-    if(h.gam > 0.0 && o.bem.region >= 1 && o.bem.region <= 3 && el.r > 0.0)
+    if(h.gam > 0.0 && o.bem.region >= 1 && !(o.bem.region == 4 && o.bem.F == 0.0) && el.r > 0.0)
     {
         const double chi = (0.6*o.bem.a + 1.0)*h.gam;
         const double cpsi = dr.dot(h.cross)/el.r;
@@ -353,6 +365,8 @@ void rotor_aero::station_loads(const model &m, double t, std::vector<station_loa
 
 void rotor_aero::eval(const model &m, double t, VecX &f) const
 {
+    if(static_ && !static_loads)
+        return;
     std::vector<station_load> L;
     station_loads(m, t, L);
     for(size_t i=0; i<st_.size(); ++i)
@@ -364,7 +378,7 @@ void rotor_aero::eval(const model &m, double t, VecX &f) const
 
 void rotor_aero::tangent(const model &m, double t, double cK, double cC, double, std::vector<triplet> &T) const
 {
-    if(cC==0.0 && cK==0.0)
+    if((cC==0.0 && cK==0.0) || (static_ && !static_loads))
         return;
     const hub_state h = hub(m, t);
     // the generalized force of one station on its body: [F (global); M about the CoG (body frame)]

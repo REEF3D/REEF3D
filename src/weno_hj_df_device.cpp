@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"idiff2_FS_device.h"
+#include"cfd_ghost_device.h"
 #include"weno_hj_df_device.h"
 #include"weno_hj_df_nug.h"
 #include"cfd_device.h"
@@ -31,6 +33,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<cstdlib>
 #include<climits>
+#include<cstring>
 #include<iostream>
 
 weno_hj_df_device::weno_hj_df_device(lexer *p) : weno_nug_func(p)
@@ -102,9 +105,19 @@ void weno_hj_df_device::build(lexer *p)
     oI[d] = o;  o += 18*lent[d];
     }
 
+    // the ghost cells of the level set by a kernel, on one rank
+    long nb = 2*ncell;
+    capg = (p->mpi_size==1) ? p->gcb4_count+64 : 0;
+
+    if(capg>0)
+    {
+    bG = nb; nb += 6*capg;
+    oG = o;  o += long(cfd_ghost_map::TYPE)*cfd_ghost_map::TMAX;
+    }
+
     std::string err;
 
-    if(o>=long(INT_MAX) || 2*ncell>=long(INT_MAX))
+    if(o>=long(INT_MAX) || nb>=long(INT_MAX))
     err = "the grid of the rank is too large for the offsets of the kernels";
     else
     dev = cfd_device::shared(p->N60,err);
@@ -117,7 +130,7 @@ void weno_hj_df_device::build(lexer *p)
         return;
     }
 
-    dev->build(o,2*ncell);
+    dev->build(o,nb);
 
     double *DP[3] = {p->DXP, p->DYP, p->DZP};
     double ****QF[3] = {qfx, qfy, qfz};
@@ -354,13 +367,15 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
     auto lap = [&](double &acc){if(tm){const double t=cfd_device_clock::now(); acc+=t-t0; t0=t;}};
 
     // the flags of the loop, the mask of F 48; the lists of the shells follow the flags
+    // (with the flags of the last call: they are there already)
+    if(long(kflag.size())!=ncell || memcmp(kflag.data(),p->flag4,size_t(ncell)*sizeof(int))!=0)
+    {
+    kflag.assign(p->flag4,p->flag4+ncell);
+    ++kgen;
+
     unsigned char *fb = dev->bytes();
     for(long n=0; n<ncell; ++n)
     fb[n] = p->flag4[n]>0 ? 1 : 0;
-
-    if(m!=nullptr)
-    for(long n=0; n<ncell; ++n)
-    fb[ncell+n] = m[n];
 
     cur.assign(size_t(ncell),0);
     LOOP
@@ -368,24 +383,71 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
 
     if(cur!=shellflag)
     shells(p);
+    }
+
+    if(m!=nullptr)
+    {
+    unsigned char *fb = dev->bytes();
+    for(long n=0; n<ncell; ++n)
+    fb[ncell+n] = m[n];
+    }
 
     dev->put(oF,ls.V,ncell);
+
+    // the velocities: where the diffusion still has them on the device of the rank, else from the host
+    long at[3] = {0,0,0};
+    const bool there = dev->root()!=dev && idiff2_FS_device::mirror(p,U.V,V.V,W.V,dev->root(),at)
+                       && dev->view_base()+oG+long(cfd_ghost_map::TYPE)*cfd_ghost_map::TMAX<long(INT_MAX)
+                       && dev->view_bytes()+bG+6*capg<long(INT_MAX);
+
+    if(!there)
+    {
     dev->put(oU,U.V,ncell);
     if(ydir)
     dev->put(oV,V.V,ncell);
     dev->put(oW,W.V,ncell);
+    }
+
+    const bool devgc = ghosts(p,pgc,gcv);
 
     cfd_host_par H;
     par(p,H,m!=nullptr);
     H.aRK=int(oRK);
     H.dtu=p->dt;
 
+    cfd_device *ldev = dev;
+
+    if(there)
+    {
+    const int b = int(dev->view_base()), bb = int(dev->view_bytes());
+
+    for(int *e : {&H.aF, &H.aOUT, &H.aRK, &H.aXP, &H.aYP, &H.aZP, &H.aQX, &H.aQY, &H.aQZ, &H.aCX, &H.aCY, &H.aCZ, &H.aIX, &H.aIY, &H.aIZ})
+    *e += b;
+
+    H.aU=int(at[0]); H.aV=int(at[1]); H.aW=int(at[2]);
+    H.bFLAG += bb;
+    H.bBAND += bb;
+    ldev = dev->root();
+    }
+
     std::string err;
     bool ok = true;
 
     for(int st=0; st<nstage && ok; ++st)
     {
-        if(st>0)
+        // the ghost cells by the kernel: the stages in one queue
+        if(st>0 && devgc)
+        {
+            cfd_host_par Q;
+            par(p,Q,false);
+            Q.ni=int(ng);
+            Q.aU=int(oF);
+            Q.aX0=int(oG);
+            Q.bM=int(bG);
+            dev->launch(CFK_gface,Q);
+        }
+
+        else if(st>0)
         {
             ok = dev->sync(err);
             lap(trun);
@@ -406,8 +468,8 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
         H.ak = (nstage==3) ? a3[st] : a2[st];
         H.bk = (nstage==3) ? b3[st] : b2[st];
 
-        dev->launch(CFK_lshj,H);
-        dev->launch(CFK_lscomb,H);
+        ldev->launch(CFK_lshj,H);
+        ldev->launch(CFK_lscomb,H);
     }
 
     if(ok)
@@ -429,11 +491,7 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
     }
 
     // the level set of the last stage in the cells of the loop; the ghost cells are those of the host
-    buf.resize(size_t(ncell));
-    dev->get(oF,buf.data(),ncell);
-
-    LOOP
-    ls(i,j,k) = buf[IJK];
+    dev->get_where(oF,cur.data(),ncell,ls.V);
 
     if(tm)
     {
@@ -443,6 +501,62 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
     clock.get += cfd_device_clock::now()-t0;
     clock.step(p,"level set stages",dev);
     }
+
+    return true;
+}
+
+// the map of the ghost cells of the level set for the loops as they are now; false: the ghost cells of the host.
+// The edges between two sides (Y 40) are not read by the scheme, which goes along the lines of the grid
+bool weno_hj_df_device::ghosts(lexer *p, ghostcell *pgc, int gcv)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GHOST"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || capg<=0)
+    return false;
+
+    if(ggen==kgen && ggcv==gcv && gcount==p->gcb4_count)
+    return gok;
+
+    ggen = kgen;
+    ggcv = gcv;
+    gcount = p->gcb4_count;
+    gok = false;
+
+    cfd_ghost_map M;
+
+    if(!M.build(p,pgc,3,gcv) || M.n>capg)
+    return false;
+
+    // every cell the host sends between two stages is one of the map or none the scheme reads: those next to a
+    // cell of the loop along a line of the grid
+    std::vector<unsigned char> has(size_t(ncell),0);
+    for(int q : M.set)
+    has[size_t(q)] = 1;
+
+    const long st[3] = {long(p->jmax)*p->kmax, long(p->kmax), 1};
+
+    for(long n=0; n<ncell; ++n)
+    if(cur[size_t(n)])
+    for(int d=0; d<3; ++d)
+    if(d!=1 || p->j_dir==1)
+    for(int s=-3; s<=3; ++s)
+    if(n+s*st[d]<0 || n+s*st[d]>=ncell || (!cur[size_t(n+s*st[d])] && !has[size_t(n+s*st[d])]))
+    return false;
+
+    ng = M.n;
+
+    if(ng>0)
+    {
+    memcpy(dev->bytes()+bG,M.item.data(),M.item.size());
+    dev->put(oG,M.table.data(),long(M.table.size()));
+    }
+
+    gok = true;
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the ghost cells of the level set on the device between its stages"<<endl;
+    said = true;
 
     return true;
 }

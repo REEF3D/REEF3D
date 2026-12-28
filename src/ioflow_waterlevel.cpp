@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"ioflow_f.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -105,42 +106,39 @@ void ioflow_f::fsfinflow(lexer *p, fdm *a, ghostcell *pgc)
     p->phiout=pgc->globalmax(p->phiout);
     }
     
-    // set outflow fsf: F 62, ramped from F 60 over F 64 iterations
-    double wsfout=p->phimean;
-    double f;
+    fsfoutflow(p,a->phi);
     
-    if(p->F62>-1.0e20)
-    {
-        wsfout=p->F62;
-        
-        if(p->F64>0 && p->F60>-1.0e20)
-        {
-        f = 1.0;
-        
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-        
-        wsfout = f*p->F62 + (1.0-f)*p->F60;
-        }
-        
-    // the level the outflow pressure (B 77 1, 2, outflow_pressure) and the RK stages of the
-    // level set (fsfrkout) use
-    p->fsfout=wsfout;
-    }
-    
-    if(p->F62>-1.0e20 && p->B77==2)
-    for(n=0;n<p->gcout_count;++n)
+    pBC->patchBC_waterlevel(p,a,pgc,a->phi);
+}
+
+// the water level at the outflow: F 62, from F 60 to it over the first F 64 seconds (outflow_level.h). p->fsfout is the level
+// the outflow pressure (B 77 1 to 4, outflow_pressure.h) and the reinitialisation (fsfrkout) use; B 77 2: the ghost cells
+// of the level set f at that level. Once per step (driver::loop_cfd) and for every stage of the level set
+// (momentum_rk::levelset_finish), for all flows. With waves (B 90) only the ramp: a beach at the outflow (B 99) sets its
+// own level
+void ioflow::fsfoutflow(lexer *p, field &f)
+{
+    if(p->F62<=-1.0e19 || (p->B90>0 && (p->F64<=0.0 || p->B99>0)))
+    return;
+
+    p->fsfout = outflow_level(p,p->F62);
+
+    if(p->B77!=2)
+    return;
+
+    int &i = increment::i, &j = increment::j, &k = increment::k;    // (p->pos_z)
+
+    for(int n=0;n<p->gcout_count;++n)
     {
         i=p->gcout[n][0];
         j=p->gcout[n][1];
         k=p->gcout[n][2];
 
-        a->phi(i+1,j,k)=wsfout-p->pos_z();
-        a->phi(i+2,j,k)=wsfout-p->pos_z();
-        a->phi(i+3,j,k)=wsfout-p->pos_z();
+        const double phi = p->fsfout-p->pos_z();
+        f(i+1,j,k)=phi;
+        f(i+2,j,k)=phi;
+        f(i+3,j,k)=phi;
     }
-    
-    pBC->patchBC_waterlevel(p,a,pgc,a->phi);
 }
 
 void ioflow_f::fsfrkout(lexer *p, fdm *a, ghostcell *pgc, field& f)

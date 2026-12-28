@@ -56,6 +56,8 @@ namespace coral
         double size = 0.0;     // largest distance from the centroid to a vertex
         int body = 0;
         bool lid = false;      // a lid panel inside the waterline (against irregular frequencies), not body surface
+        double gap = -1.0;     // >= 0: a panel of a damping lid on the free surface outside of the hulls (add_gap_lid), its
+                               // damping epsilon; lid is then true too (not body surface)
     };
 
     struct panel_hydrostatics
@@ -84,6 +86,9 @@ namespace coral
         static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
         // the part below z = 0 of triangles (cut at the still water level; triangles in the waterplane dropped)
         static panel_mesh below_water(const std::vector<std::array<Vec3,3>> &tri);
+        // a hull (all of its triangles, afloat upright at z = 0) heeled by roll [rad] about the x axis through cog and moved
+        // up or down by rise [m] so that it displaces the same volume
+        static std::vector<std::array<Vec3,3>> heeled(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &cog, double roll, double &rise);
         // shapes: n around, m along (meridian, height), panels sized evenly
         static panel_mesh sphere(double R, double zc, int n, int m);           // the part below z = 0
         static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);
@@ -108,6 +113,12 @@ namespace coral
         // edge), cells with their centre inside, corners pulled inside; at z (>= 0: 0.1 h below the still water level);
         // returns the number of lid panels
         int add_lid(double z=1.0, double h=-1.0);
+        // a damping lid on the free surface z = 0 between the hulls (the gap of side-by-side ships, a moonpool): nx x ny cells
+        // of the rectangle x0 .. x1, y0 .. y1, those with their centre outside of all waterlines, corners inside of a waterline
+        // pulled out; eps: its damping (panel_solver); nx, ny <= 0: 4 cells across the shorter side, up to 3 times as long
+        // along the other; rows and columns even about the planes x = 0, y = 0. Returns the number of panels
+        int add_gap_lid(double x0, double x1, double y0, double y1, double eps, int nx=0, int ny=0);
+        bool has_gap_lid() const;
         // ASCII VTK polydata of the panels (body index as cell data)
         void write_vtk(const std::string &file) const;
 

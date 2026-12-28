@@ -28,12 +28,24 @@ Architect: Hans Bihs
 // centre of buoyancy about it where the database knows that centre (panel solver, CORAL format): a body with its
 // centre of gravity above the centre of buoyancy floats level whatever its reference point; gravity is a separate
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
+// The hydrostatics (C and the buoyancy's moment) turn with the heading psi of each body, R = Rz(psi) Q': heave and the tilt
+// log(Q') in the turned axes, their forces turned back (as HydroDyn's); surge, sway and yaw in the fixed axes.
 // Radiation memory by convolution with the committed velocity history or by state-space.
 // Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
 // (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
 // earlier.
 // Generalized modes of the database (flexible modes, hydro_db::nmode): xi continues with the model's generalized
 // coordinates from coord0, their forces go to these coordinates (A_inf, the memory and C couple them with the bodies).
+//
+// ship_axes: the database turns and moves with the body (a moored ship that swings round, a drifting one). The linear theory above
+// holds for small motions about the first position and heading; a ship that has yawed keeps the added mass and damping of her
+// first axes and her roll can grow by itself. With ship_axes, psi the heading since the start, R = Rz(psi):
+//   v' = R^T v,   heel and trim from R^T Q (Q the rotation since the start), no restoring by surge, sway (and yaw but C66 psi)
+//   F  = R F',    F' = -C xi' - A_inf dv'/dt - int K(t - tau) v'(tau) dtau - r k x P - (0; v' x P)_yaw,   P = A(w_1) v'
+// dv'/dt = R^T a - r k x v', r the yaw rate: the inertia of the water carried with the ship (Kirchhoff), with the low-frequency
+// added mass, for the slow motion; the yaw moment -(A22 - A11) u v is Munk's (leave hull_calm's munk out).
+// Waves: X and D of the direction relative to the ship, every component with its phase at the ship's present place (hence also
+// its Doppler shift), both from the last step. One body, no forward speed; the drift: mean or Newman.
 
 #ifndef CORAL_HYDRO_LOAD_H_
 #define CORAL_HYDRO_LOAD_H_
@@ -44,6 +56,8 @@ Architect: Hans Bihs
 #include"coral/hydro/coral_hydro_db.h"
 #include"coral/hydro/coral_radiation.h"
 #include"coral/hydro/coral_waves.h"
+#include<complex>
+#include<map>
 #include<memory>
 #include<string>
 #include<vector>
@@ -59,6 +73,7 @@ namespace coral
         bool state_space = false;     // radiation memory as states (default: convolution)
         double t_memory = 20.0;       // length of the radiation memory [s]
         double dt_memory = 0.01;      // sampling of K(t) [s]
+        bool taper_memory = false;    // K(t) tapered linearly to zero at t_memory, A_inf fitted to the database's A with it
         double fit_restoring = 0.5;   // forward speed: C_speed fitted with A_inf to the database over tau > this (0: the database's C_speed)
         bool fit_restoring_required = false;   // set by the input: fail (rather than keep the database's C_speed) with fewer than three frequencies above it
         double ss_tol = 1.0e-4;       // state-space: discarded Hankel singular values
@@ -72,7 +87,11 @@ namespace coral
         Vec3 current = Vec3::Zero();  // uniform current [m/s] (horizontal): the wave components (intrinsic frequencies)
                                       // arrive at w + k . U (excitation at that frequency, the drift's time series),
                                       // the drift by Aranha: D(w) - B (v - U)
+        bool displaced_excitation = false;    // the linear excitation at each body's displaced reference point: the phase of
+                                      // each component at its horizontal displacement, exp(-i k (cos beta dx + sin beta dy)),
+                                      // as HydroDyn's ExctnDisp 1 (a large mean offset, a drifting barge)
         bool sum_frequency = false;   // the sum-frequency force of the database's QTF
+        bool ship_axes = false;       // the database turns and moves with the body (one body; see above)
     };
 
     class hydro_load : public load
@@ -116,6 +135,8 @@ namespace coral
         // force parts (6N) for the current state at time t
         VecX hydrostatic_force(const model&) const;
         VecX excitation_force(double t) const;
+        // with displaced_excitation at the bodies' present positions, else excitation_force(t)
+        VecX excitation_force(const model&, double t) const;
         // second order: the mean drift of all components, sum a^2 D(w, beta), or Newman's approximation
         // 2 (S+^2 - S-^2), S+- = sum over the components with D > 0 (< 0) of a |D|^(1/2) cos(w t + phase), or the full
         // QTF: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t), A_k = a_k exp(i phase_k); qtf_mean: T shifted by
@@ -134,6 +155,8 @@ namespace coral
         VecX drag_force(const model&) const;
 
         const MatX &ainf() const {return Ainf_;}
+        // the largest heading since the start [rad]: beyond some 10 deg the linear theory without ship_axes is off
+        double largest_heading() const {return psi_max_;}
         const hydro_db &database() const {return *db_;}
         const hydro_settings &settings() const {return set_;}
         const retardation &memory() const {return K_;}
@@ -141,6 +164,13 @@ namespace coral
 
     private:
         VecX memory_force(const VecX &v1, double t) const;
+        // ship_axes: the heading since the start, 6-vectors into the ship's axes (sgn -1) and back (+1), the waves' loads for
+        // the headings k dpsi, the excitation or Newman's sums at the committed place
+        double heading(const model&) const;
+        static VecX turn(const VecX &x, double psi, int sgn);
+        struct wave_loads {std::vector<VecXc> X; std::vector<VecX> D;};
+        const wave_loads &loads_at(int k) const;
+        std::complex<double> place(size_t c, double t) const;
 
         std::string name_;
         std::shared_ptr<const hydro_db> db_;
@@ -158,6 +188,7 @@ namespace coral
         radiation_ss ss_;
         std::vector<VecXc> Xc_;           // excitation of the wave components, a X exp(i phase)
         std::vector<double> we_;          // their frequency at the bodies (Doppler-shifted by the current)
+        std::vector<double> kc_;          // their wave number
         std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
         std::vector<int> qdof_;           // QTF: the DOFs with a QTF, and per DOF the matrix T(w_k, w_l) of the components
         std::vector<Eigen::MatrixXcd> Qm_;
@@ -174,6 +205,11 @@ namespace coral
         VecX v_last_;
         double t_last_ = 0.0;
         bool started_ = false;
+        double psi_ = 0.0;                // ship_axes: heading and place at the last commit, the largest heading seen
+        Vec3 dx_ = Vec3::Zero();
+        double psi_max_ = 0.0;
+        MatX Alow_;
+        mutable std::map<int, wave_loads> wl_;
 
         // caches for the Newton iterations at one time
         mutable double cache_t_ = -1.0e300;

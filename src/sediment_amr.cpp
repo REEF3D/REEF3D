@@ -61,6 +61,9 @@ void sediment_f::amr_physics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pbeddir->start(p,pgc,s);
     pcbed->start(p,pgc,s);
 
+    // thin water (S 131, S 132), as sediment_algorithm_nhflow (it was left out on refined and multi-block grids)
+    thin_water(p,pgc,1);
+
 	prelax->start(p,pgc,s);
 
     exner()->amr_qb(p,pgc,s);

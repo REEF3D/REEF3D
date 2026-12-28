@@ -23,6 +23,8 @@ Author: Hans Bihs
 #include"sflow_rough_manning.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_vegetation.h"
+#include"seastate_sflow.h"
 
 #define WLIJ (WL(i,j)>p->A244?WL(i,j):1.0e20)
 
@@ -42,8 +44,16 @@ sflow_rough_manning::~sflow_rough_manning()
 // of the deep cells, e.g. 2 cm of sheet flow on a floodplain with 20 m cells (dt gamma 2.8: velocities of +-2 m/s
 // instead of 0.05 m/s) and the film of a wetting front. The steady state is unchanged (L = gamma UH).
 
+// REEF3D::SEASTATE (A 750): |u| with the orbital motion of the waves at the bed, sqrt(|u|^2 + (1.16 u_rms)^2)
+// (seastate_coupling::friction_speed2)
+//
+// b->cl [m/s]: the linear drag of internal waves (HYDRO R 50 2/3), gamma = (c_f |u| + cl)/h; zero without
+
 void sflow_rough_manning::factor(lexer *p, fdm2D *b, slice &fr, slice &U, slice &V, slice &WL)
 {
+    seastate_sflow *w = b->wave;
+    const double r = w!=nullptr ? w->stokes_ramp(p) : 0.0;
+
     SLICELOOP4
     {
     fr(i,j) = 1.0;
@@ -53,7 +63,11 @@ void sflow_rough_manning::factor(lexer *p, fdm2D *b, slice &fr, slice &U, slice 
         manning = pow(b->ks(i,j),1.0/6.0)/20.0;
         cf = pow(manning,2.0)*fabs(p->W22)/pow(WLIJ,1.0/3.0);
 
-        fr(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(U(i,j)*U(i,j) + V(i,j)*V(i,j))/WLIJ);
+        // vegetation (A 239 1): bed and plants as one resistance
+        if(b->veg!=nullptr)
+        cf = b->veg->cell(i,j,cf,WLIJ);
+
+        fr(i,j) = 1.0/(1.0 + p->dt*cf*sqrt(U(i,j)*U(i,j) + V(i,j)*V(i,j) + (w!=nullptr ? w->friction_speed2(i,j,r) : 0.0))/WLIJ + p->dt*b->cl(i,j)/WLIJ);
         }
     }
 }

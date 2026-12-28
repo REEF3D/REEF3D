@@ -113,6 +113,8 @@ void fnpf_6DOF::amr_sub_finest(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int
         fb_obj[nb]->print_fnpf(p,pgc,iter);
     }
     
+    print_forces(p);
+    
     p->dt = dts;
     p->simtime = ts;
 }
@@ -152,6 +154,10 @@ void fnpf_6DOF::amr_post_solve_level(lexer *p, ghostcell *pgc, int l)
 void fnpf_6DOF::forces_level(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int iter)
 {
     const double t0 = MPI_Wtime();
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->prescribed_acceleration_fnpf(p);
+    
     const int slot = psi_slot(-1,iter,true);
     const double ts = psi_time(p,slot);
 
@@ -246,6 +252,7 @@ void fnpf_6DOF::forces_level(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int i
     {
         sixdof_obj_fnpf::fnpf_force_sum S;
         fb_obj[nb]->forces_fnpf_zero(p,S);
+        fb_obj[nb]->strips_collect_fnpf(true,false);
         
         for(auto &G : gp)
         if(amr->patch_level(G.id)==l)
@@ -255,9 +262,10 @@ void fnpf_6DOF::forces_level(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int i
             {
                 return amr->owns_point(x,y,id);
             };
-            fb_obj[nb]->forces_fnpf_sum(G.p,G.c,G.psi0,G.psi,false,G.del,&own,S);
+            fb_obj[nb]->forces_fnpf_sum(G.p,G.c,G.psi0,G.psi,false,&own,S);
         }
         
+        fb_obj[nb]->strips_collect_fnpf(false,false);
         fb_obj[nb]->forces_fnpf_set(p,pgc,S,false);
     }
 

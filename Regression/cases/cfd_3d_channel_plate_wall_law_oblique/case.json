@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "A plate in a channel periodic in x and y, k-omega with the wall law (B 10 1), driven at 20 degrees to the grid: the wall law takes the speed along the wall, |U| u and |U| v (wall_speed.h). The flow and the friction (P 81) stay at 20 degrees; with |u| u and |v| v the flow turned to 26 degrees, and at 45 degrees it was 12 % faster than along the grid.",
+ "tags": [
+  "quick",
+  "3d",
+  "solid",
+  "turbulence",
+  "force"
+ ],
+ "covers": [
+  "bcmom::wall_vel",
+  "force::wall_law_sum",
+  "wall_speed.h"
+ ]
+}

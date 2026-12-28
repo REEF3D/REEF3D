@@ -674,7 +674,7 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
         WH[IJK]   += a*SZ[IJK]*WL(i,j);
     }
 
-    // resolved: direct forcing
+    // resolved: direct forcing, here the interior of the particle
     int i0,i1,j0,j1,k0,k1;
     double eps = hs_factor*dxs;
     int st = std::min(std::max(iter,0),2);
@@ -700,15 +700,16 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
             if(r.squaredNorm()>rlim*rlim)
             continue;
 
-            double H = heaviside(S.sdf(B.R.transpose()*r),eps);
+            double H = heaviside(bodydist(B,r),eps);
             if(H<=0.0)
             continue;
 
             dem_vec ub = B.v + B.w.cross(r);
+            const double Hf = forced(B,r);
             dem_vec f;
-            f(0) = H*(ub(0) - d->U[IJK])/(alpha*p->dt);
-            f(1) = p->j_dir==1 ? H*(ub(1) - d->V[IJK])/(alpha*p->dt) : 0.0;
-            f(2) = H*(ub(2) - d->W[IJK])/(alpha*p->dt);
+            f(0) = Hf*(ub(0) - d->U[IJK])/(alpha*p->dt);
+            f(1) = p->j_dir==1 ? Hf*(ub(1) - d->V[IJK])/(alpha*p->dt) : 0.0;
+            f(2) = Hf*(ub(2) - d->W[IJK])/(alpha*p->dt);
 
             d->U[IJK] += alpha*p->dt*f(0);
             d->V[IJK] += alpha*p->dt*f(1);
@@ -733,6 +734,10 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
         }
     }
 
+    // the surface of the particles (halo exchange: on all ranks)
+    if(coupling==2 || coupling==3)
+    markers_nhflow(p,d,pgc,alpha*p->dt,st,UH,VH,WH,WL);
+
     // global condition: combine_stages communicates
     if(finalize && reforce && (coupling==2 || coupling==3))
     combine_stages(p,pgc,iter,alpha);
@@ -751,8 +756,39 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
 // contacts with the NHFLOW bed and solid level set
 // ---------------------------------------------------------------------------------------------
 
-double dem_f::wallphi_nhflow(lexer *p, fdm_nhf *d, double x, double y, double z)
+// lowest point of the bed (it may move, sediment transport), or of a wall plane of dem.txt under the
+// domain that lies lower and carries particles: far below it a particle is lost (outside)
+void dem_f::floor_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
+    double z = 1.0e30;
+    SLICELOOP4
+    z = std::min(z,double(d->bed(i,j)));
+    z = pgc->globalmin(z);
+
+    for(const auto &P : core.planes)
+    if(P.n(2)>0.1)
+    for(int c=0; c<4; ++c)
+    {
+        double x = c%2==0 ? p->global_xmin : p->global_xmax;
+        double y = c/2==0 ? p->global_ymin : p->global_ymax;
+        z = std::min(z,(P.d - P.n(0)*x - P.n(1)*y)/P.n(2));
+    }
+    zfloor = z;
+}
+
+// SOLID is a level set only with the NHFLOW solid forcing (A 581-590); DIVEMesh solids
+// (solidread) are part of the bed in NHFLOW and SOLID is not set
+bool dem_f::solid_nhflow(lexer *p) const
+{
+    return (p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0
+         || p->A588>0 || p->A589>0 || p->A590>0) && p->A599!=1;
+}
+
+double dem_f::wallphi_nhflow(lexer *p, fdm_nhf *d, double x, double y, double z, int surf)
+{
+    if(surf==2)
+    return p->ccipol4V(d->SOLID,d->WL,d->bed,x,y,z);
+
     // bed as a level set: vertical distance scaled by the slope
     double h = 0.5*dxs;
     double bed = p->ccslipol4(d->bed,x,y);
@@ -760,11 +796,7 @@ double dem_f::wallphi_nhflow(lexer *p, fdm_nhf *d, double x, double y, double z)
     double by = p->j_dir==1 ? (p->ccslipol4(d->bed,x,y+h) - p->ccslipol4(d->bed,x,y-h))/(2.0*h) : 0.0;
     double phi = (z-bed)/sqrt(1.0 + bx*bx + by*by);
 
-    // SOLID is a level set only with the NHFLOW solid forcing (A 581-590); DIVEMesh solids
-    // (solidread) are part of the bed in NHFLOW and SOLID is not set
-    bool solidls = (p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0
-                 || p->A588>0 || p->A589>0 || p->A590>0) && p->A599!=1;
-    if(solidls)
+    if(surf==0 && solid_nhflow(p))
     phi = std::min(phi,p->ccipol4V(d->SOLID,d->WL,d->bed,x,y,z));
 
     return phi;
@@ -772,104 +804,8 @@ double dem_f::wallphi_nhflow(lexer *p, fdm_nhf *d, double x, double y, double z)
 
 void dem_f::walls_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double margin, vector<dem_contact> &cts)
 {
-    vector<double> phic(nb,1.0e20);
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        if(B.active && !B.fixed && owns(p,B.x(0),B.x(1),B.x(2)))
-        phic[n] = wallphi_nhflow(p,d,B.x(0),B.x(1),B.x(2));
-    }
-    reduce_owner(pgc,phic,1,true,true);
-
-    double h = 0.5*dxs;
-    vector<double> loc;
-
-    auto normal = [&](const dem_vec &x)
-    {
-        dem_vec g;
-        g(0) = wallphi_nhflow(p,d,x(0)+h,x(1),x(2)) - wallphi_nhflow(p,d,x(0)-h,x(1),x(2));
-        g(1) = p->j_dir==1 ? wallphi_nhflow(p,d,x(0),x(1)+h,x(2)) - wallphi_nhflow(p,d,x(0),x(1)-h,x(2)) : 0.0;
-        g(2) = wallphi_nhflow(p,d,x(0),x(1),x(2)+h) - wallphi_nhflow(p,d,x(0),x(1),x(2)-h);
-        double nn = g.norm();
-        return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
-    };
-
-    auto push = [&](int n, int feature, const dem_vec &x, const dem_vec &nrm, double gap)
-    {
-        loc.insert(loc.end(),{double(n),double(feature),x(0),x(1),x(2),nrm(0),nrm(1),nrm(2),gap});
-    };
-
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        const dem_shape &S = core.shapes[B.shape];
-
-        if(!B.active || B.fixed || phic[n]>1.0e19 || phic[n]-S.rbound>margin)
-        continue;
-
-        if(S.type==DEM_SPHERE)
-        {
-            if(owns(p,B.x(0),B.x(1),B.x(2)))
-            {
-                double gap = phic[n] - S.dim(0);
-                if(gap<margin)
-                {
-                    dem_vec nrm = normal(B.x);
-                    push(n,0,B.x - nrm*(S.dim(0)+0.5*gap),nrm,gap);
-                }
-            }
-            continue;
-        }
-
-        for(size_t q=0; q<S.nodes.size(); ++q)
-        {
-            dem_vec xw = B.x + B.R*S.nodes[q];
-            if(!owns(p,xw(0),xw(1),xw(2)))
-            continue;
-
-            double phi = wallphi_nhflow(p,d,xw(0),xw(1),xw(2));
-            if(phi<margin)
-            {
-                dem_vec nrm = normal(xw);
-                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
-                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
-                continue;
-                push(n,q,xw - 0.5*phi*nrm,nrm,phi);
-            }
-        }
-
-        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
-        // wall planes: found with the wall normal at the centroid, once more with the normal at the
-        // point found, on the rank that owns the centroid
-        if(owns(p,B.x(0),B.x(1),B.x(2)))
-        {
-            dem_vec ys[2];
-            int fs[2];
-            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
-            if(ns>0)
-            {
-                dem_vec xm = dem_vec::Zero();
-                for(int q=0; q<ns; ++q)
-                xm += (B.x + B.R*ys[q])/double(ns);
-                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
-            }
-            for(int q=0; q<ns; ++q)
-            {
-                dem_vec xw = B.x + B.R*ys[q];
-                if(!owns(p,xw(0),xw(1),xw(2)))
-                continue;
-
-                double phi = wallphi_nhflow(p,d,xw(0),xw(1),xw(2));
-                if(phi<margin)
-                {
-                    dem_vec nrm = normal(xw);
-                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
-                }
-            }
-        }
-    }
-
-    route_walls(p,pgc,loc,cts);
+    const bool has[3] = {false,true,solid_nhflow(p)};
+    walls_grid(p,pgc,margin,cts,has,[&](double x, double y, double z, int surf) {return wallphi_nhflow(p,d,x,y,z,surf);});
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -906,7 +842,7 @@ void dem_f::internal_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(r.squaredNorm()>rlim*rlim)
             continue;
 
-            double H = heaviside(S.sdf(B.R.transpose()*r),eps);
+            double H = heaviside(bodydist(B,r),eps);
             if(H<=0.0)
             continue;
 

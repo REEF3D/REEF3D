@@ -62,6 +62,30 @@ static double diff(const std::vector<smp> &T, const std::function<double(double)
     return std::sqrt(a/b);
 }
 
+// a sphere of the radius R at (x, 0, 0), triangles turned outwards
+static sound_field::body sphere(double R, double x)
+{
+    sound_field::body b;
+    const int n = 24;
+    auto P = [&](int i, int j)
+    {
+        const double t = pi*i/n, p = pi*j/n;
+        return std::array<double,3>{x + R*std::sin(t)*std::cos(p), R*std::sin(t)*std::sin(p), R*std::cos(t)};
+    };
+    auto add = [&](std::array<double,3> u, std::array<double,3> v, std::array<double,3> w)
+    {
+        for(const auto &q : {u,v,w}) b.tri.insert(b.tri.end(), q.begin(), q.end());
+    };
+    for(int i=0; i<n; ++i)
+    for(int j=0; j<2*n; ++j)
+    {
+        if(i>0) add(P(i,j),P(i+1,j),P(i,j+1));
+        if(i<n-1) add(P(i+1,j),P(i+1,j+1),P(i,j+1));
+    }
+    b.c[0] = x;
+    return b;
+}
+
 int main(int argc, char **argv)
 {
     MPI_Init(&argc,&argv);
@@ -273,6 +297,168 @@ int main(int argc, char **argv)
         while(t<0.49) {const int n = A.advance(t, t + 0.01); if(t>0.3) nq += n; t += 0.01;}
         while(t<0.54) {n2 += A.advance(t, t + 0.01); t += 0.01;}
         check(nq==0 && n2>0, "between two blows the water is quiet and costs nothing ("+S(nq,0)+" steps), the second one sounds ("+S(n2,0)+" steps)");
+    }
+
+    // 10. a floating body, a sphere of 1 m: a tone behind it, beside it and close to its lee (the exact solution: the series
+    // of spherical waves), rigid and soft
+    {
+        for(int kind : {1, 2})
+        {
+            const double f = 240.0, ex[2][3] = {{20.74, 14.46, 18.30}, {17.00, 6.72, 3.45}};
+            sound_field F(W, box(-5,5,-5,5,-5,5,0.25), {tone(-4,0,0,f,100.0,1.0e9)});
+            int id[3] = {F.add_probe(0,3,0), F.add_probe(3.0*std::sqrt(0.5),3.0*std::sqrt(0.5),0), F.add_probe(1.5,0,0)};
+            double cs[3] = {}, sn[3] = {}, m = 0.0, e = 0.0;
+            int nb = 0;
+            const int n = 20;
+            for(int q=0; q<10*n; ++q)
+            {
+                F.set_bodies({sphere(1.0,0.0)},kind);
+                F.advance(q/(n*f), (q + 1)/(n*f));
+                if(q>=7*n)
+                for(int b=0; b<3; ++b)
+                for(const smp &u : F.trace(id[b]))
+                {
+                    cs[b] += u.p*std::cos(2.0*pi*f*u.t);
+                    sn[b] += u.p*std::sin(2.0*pi*f*u.t);
+                    nb += (b==0);
+                }
+            }
+            std::string w;
+            for(int b=0; b<3; ++b)
+            {
+                const double p = 2.0*std::hypot(cs[b],sn[b])/nb;
+                m = std::max(m, std::fabs(p - ex[kind-1][b]));
+                e = std::max(e, ex[kind-1][b]);
+                w += " " + S(p,1) + " (" + S(ex[kind-1][b],1) + ")";
+            }
+            check(m<0.05*e, std::string(kind==1 ? "a rigid" : "a soft")+" floating sphere in a 240 Hz tone, 8 cells across:"+w+" Pa");
+        }
+    }
+
+    // 11. a sphere that moves to and fro: the dipole p = rho a R^3/(2 r^2) cos(theta) close to it, and its particle velocity
+    {
+        const double f = 20.0, w = 2.0*pi*f, A = 1.0e-3;
+        sound_field F(W, box(-4,4,-4,4,-4,4,0.25), {});
+        int a = F.add_probe(3.0,0,0), b = F.add_probe(0,3.0,0);
+        double pm = 0.0, vm = 0.0, pb = 0.0;
+        const int n = 100;
+        for(int q=0; q<2*n; ++q)
+        {
+            const double t = q/(n*f), g = std::min(1.0,t*f), r = g*g*(3.0 - 2.0*g);
+            sound_field::body B = sphere(1.0,A*std::sin(w*t));
+            B.v[0] = r*A*w*std::cos(w*t);
+            F.set_bodies({B},3);
+            F.advance(t, t + 1.0/(n*f));
+            if(q>=n)
+            {
+                for(const smp &u : F.trace(a)) {pm = std::max(pm,std::fabs(u.p)); vm = std::max(vm,std::fabs(u.v[0]));}
+                pb = std::max(pb, peak(F.trace(b)));
+            }
+        }
+        const double pe = 1000.0*A*w*w/(2.0*9.0), ve = A*w/27.0, V = F.body_volume()/(4.0/3.0*pi);
+        check(std::fabs(V - 1.0)<0.02, "the sphere on the grid: "+S(V)+" of its volume");
+        check(std::fabs(pm/pe - 1.0)<0.06 && std::fabs(vm/ve - 1.0)<0.06 && pb<0.02*pm,
+              "a sphere that moves to and fro at 20 Hz, 1 mm: "+S(pm,1)+" Pa at 3 radii ("+S(pe,1)+"), "+S(1000.0*vm,2)+" mm/s ("+S(1000.0*ve,2)+"), "+S(pb,1)+" Pa beside it");
+    }
+
+    // 12. a sphere that passes through the grid at 1 m/s: the water at 3 m from it moves as in potential flow, no clicks; a
+    // restart on the way is the same
+    {
+        sound_field A(W, box(-4,4,-4,4,-4,4,0.25), {}), B(W, box(-4,4,-4,4,-4,4,0.25), {});
+        int a = A.add_probe(3.0,0,0), b = B.add_probe(3.0,0,0);
+        double e = 0.0, d = 0.0;
+        for(int q=0; q<60; ++q)
+        {
+            const double t = 0.005*q, X = -0.5 + t;
+            sound_field::body S1 = sphere(1.0,X);
+            S1.v[0] = 1.0;
+            A.set_bodies({S1},3);
+            if(q>=30) B.set_bodies({S1},3);
+            A.advance(t, t + 0.005);
+            if(q>=30) B.advance(t, t + 0.005);
+            if(q==29)
+            {
+                std::vector<double> v;
+                A.state(v);
+                B.restore(v);
+            }
+            if(q>=30)
+            for(size_t m=0; m<A.trace(a).size(); ++m)
+            {
+                e = std::max(e, std::fabs(A.trace(a)[m].v[0] - 1.0/std::pow(3.0 - X,3)));
+                d = std::max(d, std::fabs(A.trace(a)[m].p - B.trace(b)[m].p));
+            }
+        }
+        check(e<0.08/27.0 && d==0.0, "a sphere that moves through the cells at 1 m/s: the water 3 m ahead within "+S(1000.0*e,2)+" mm/s of the potential flow (24-34 mm/s); a restart: largest difference "+S(d,1)+" Pa");
+    }
+
+    // 13. other shapes: a pipe (2D) in a tone, rigid and soft (the exact series of cylindrical waves), and a barge of 8 x 3 m
+    // with a draught of 1.5 m in the free surface, rigid, a tone behind it (a boundary element solution, Fish Swimming
+    // validation 60)
+    {
+        auto tri = [](sound_field::body &B, std::array<double,3> u, std::array<double,3> v, std::array<double,3> w)
+        {
+            for(const auto &q : {u,v,w}) B.tri.insert(B.tri.end(), q.begin(), q.end());
+        };
+        sound_field::body pipe, barge;
+        const int n = 96;
+        for(int i=0; i<n; ++i)
+        {
+            const double a = 2.0*pi*i/n, b = 2.0*pi*(i + 1)/n, R = 0.5;
+            const std::array<double,3> A{R*std::cos(a),-1,R*std::sin(a)}, B{R*std::cos(b),-1,R*std::sin(b)}, C{B[0],1,B[2]}, D{A[0],1,A[2]};
+            tri(pipe,A,C,B); tri(pipe,A,D,C);
+            tri(pipe,{0,-1,0},A,B); tri(pipe,{0,1,0},C,D);
+        }
+        auto quad = [&](std::array<double,3> o, std::array<double,3> a, std::array<double,3> b)
+        {
+            auto P = [&](double u, double v) {return std::array<double,3>{o[0]+u*a[0]+v*b[0],o[1]+u*a[1]+v*b[1],o[2]+u*a[2]+v*b[2]};};
+            tri(barge,P(0,0),P(1,0),P(1,1)); tri(barge,P(0,0),P(1,1),P(0,1));
+        };
+        quad({-4,-1.5,-1.5},{0,3,0},{8,0,0}); quad({-4,-1.5,0.5},{8,0,0},{0,3,0});
+        quad({-4,-1.5,-1.5},{8,0,0},{0,0,2}); quad({-4,1.5,-1.5},{0,0,2},{8,0,0});
+        quad({-4,-1.5,-1.5},{0,0,2},{0,3,0}); quad({4,-1.5,-1.5},{0,3,0},{0,0,2});
+
+        const std::vector<std::vector<std::array<double,3> > > at = {{{1.5,0,0}, {0,0,2}, {1.5,0,1.5}, {-1.5,0,1.5}, {3,0,-1}}, {{6,0,-1}, {6,0,-3}, {0,0,-2.5}, {0,3.5,-1.5}, {7,3,-2}}};
+        const std::vector<double> ex[3] = {{41.33, 63.44, 34.18, 73.92, 33.32}, {9.50, 68.78, 23.46, 55.45, 12.32}, {3.73, 9.01, 17.41, 7.72, 5.08}};
+        const char *what[3] = {"a rigid pipe (2D) in a 600 Hz tone, 20 cells across", "a soft pipe (2D) in a 600 Hz tone", "a barge afloat in a 200 Hz tone, 6 cells of draught"};
+        for(int c=0; c<3; ++c)
+        {
+            sound_field::setup G = (c<2) ? box(-5,5,-0.5,0.5,-4,4,0.05) : box(-11,10,-6,6,-8,0,0.25);
+            G.twoD = (c<2);
+            G.surf = (c==2);
+            G.zs = 0.0;
+            const double f = (c<2) ? 600.0 : 200.0;
+            sound_field F(W, G, {c<2 ? tone(-3,0,0,f,100.0,1.0e9) : tone(-9,0,-3,f,100.0,1.0e9)});
+            const auto &X = at[c<2 ? 0 : 1];
+            std::vector<int> id;
+            for(const auto &x : X) id.push_back(F.add_probe(x[0],x[1],x[2]));
+            std::vector<double> cs(X.size()), sn(X.size());
+            int nb = 0;
+            const int m = 20, n0 = (c<2) ? 14 : 8, n1 = (c<2) ? 18 : 11;
+            for(int q=0; q<n1*m; ++q)
+            {
+                F.set_bodies({c<2 ? pipe : barge}, c==1 ? 2 : 1);
+                F.advance(q/(m*f), (q + 1)/(m*f));
+                if(q>=n0*m)
+                for(size_t b=0; b<X.size(); ++b)
+                for(const smp &u : F.trace(id[b]))
+                {
+                    cs[b] += u.p*std::cos(2.0*pi*f*u.t);
+                    sn[b] += u.p*std::sin(2.0*pi*f*u.t);
+                    nb += (b==0);
+                }
+            }
+            double e = 0.0, big = 0.0;
+            std::string w;
+            for(size_t b=0; b<X.size(); ++b)
+            {
+                const double p = 2.0*std::hypot(cs[b],sn[b])/nb;
+                e = std::max(e, std::fabs(p - ex[c][b]));
+                big = std::max(big, ex[c][b]);
+                w += " " + S(p,1) + " (" + S(ex[c][b],1) + ")";
+            }
+            check(e<0.03*big, std::string(what[c]) + ":" + w + " Pa");
+        }
     }
 
     if(rk==0) std::cout<<npass<<" passed, "<<nfail<<" failed"<<std::endl;

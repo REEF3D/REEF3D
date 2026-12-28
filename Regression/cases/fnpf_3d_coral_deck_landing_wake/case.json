@@ -1,0 +1,28 @@
+{
+ "description": "As fnpf_3d_coral_deck_landing, in the air wake of the ship (air_wake: a small made-up file, slower and sinking air with eddies behind the hangar, carried by the ship; the rotor takes its mean over the disc and tilts with its differences) and with linear and quadratic roll damping about the ship's own axis (roll_damping axis). Coarse grid (6 m), 1 rank.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 25,
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt",
+  "floating.stl",
+  "deck.wake"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "coral",
+  "heli",
+  "wind"
+ ],
+ "covers": [
+  "coral/wind/coral_air_wake with coral/heli/coral_heli_rotor",
+  "coral/hydro/coral_roll_damping axis"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,14 @@
+# lower reach, chamber, upper reach: the chamber is filled from the upper reach while the lower gate is closed, the upper gate goes down
+# Architect: Hans Bihs
+junction a
+junction b
+valve V schedule 0 0 1 0 3 1
+culvert c from a to b area 1.5 length 5 loss 0.5 valve V
+ports IN at a opening 48 54 0.5 3.5 0.5 2.0 area 2.0 zeta 1.5 length 2
+ports OUT at b nozzles 24 2 7 1 2 2 diameter 0.4 zeta 1.6 length 1
+gate lower 17 20 -1 5 crest 0 0 1 0 5 7
+gate upper 39 42 -1 5 crest 0 7 14 7 18 0
+gauge 10 2
+gauge 30 2
+gauge 50 2
+output 0.2

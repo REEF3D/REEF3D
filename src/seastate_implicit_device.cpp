@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #include<atomic>
 #include<chrono>
 #include<cmath>
+#include<cstdlib>
 #include<map>
 #include<array>
 #include<thread>
@@ -131,6 +132,11 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         return false;
         }
     }
+    if(top!=nullptr && (order2 || ns!=top->n))
+    {
+    why = order2 ? "second-order fluxes (A 796 2) with mesh refinement" : "cells of the refined grid without kept source terms";
+    return false;
+    }
     if(c.width<=0 || ns==0)
     {
     why = "no kept source terms";
@@ -163,7 +169,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     // once: the tables, the FLMAX bound, the cells of every quadrant in the order of its diagonals
     if(!dv.has_sweep())
     {
-    std::vector<float> tab(size_t(10)*nd + 3*size_t(nsg));
+    std::vector<float> tab(size_t(11)*nd + 3*size_t(nsg));
         for(int m=0; m<nd; ++m)
         {
         tab[m] = float(g.costh[m]);
@@ -199,7 +205,13 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         {
         tab[8*nd+3*nsg+m] = float(dsw.qm[m]);
         tab[9*nd+3*nsg+m] = float(dsw.qw[m]);
+        tab[10*nd+3*nsg+m] = -1.0f;
         }
+        // 0106: the quadrant of every direction (the sums of the rows per quadrant, sdw_rsum)
+        for(int q=0; q<4; ++q)
+        if(m0[q]<=m1[q])
+        for(int m=m0[q]; m<=m1[q]; ++m)
+        tab[10*nd+3*nsg+m] = float(q);
 
     std::vector<float> nup;
     const double *up = src->upper();
@@ -211,6 +223,13 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     const int ib = p->knox-1, jb = p->knoy-1;
         for(int q=0; q<4; ++q)
         {
+            // 0127: the cells of a refined grid
+            if(top!=nullptr)
+            {
+            diag[q] = top->diag[q];
+            start[q] = top->start[q];
+            continue;
+            }
         const bool idown = (q==1 || q==2), jdown = (q==2 || q==3);
         std::vector<std::vector<int>> d(size_t(ib+jb+1));
             for(int s=0; s<ns; ++s)
@@ -240,6 +259,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     for(int l=0; l<nsg; ++l)
     dsw.we[l] = g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0));
 
+    dv.sweep_rows(top!=nullptr ? top->nx : 0);
     if(!dv.sweep_init(ns,c.width,tab,nup,diag,start,err))
     {
     why = "the device: "+err;
@@ -326,6 +346,26 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     if(e->wet(ci,cj)!=1)
     continue;
 
+        // 0127: the cells of a refined grid
+        if(top!=nullptr)
+        {
+        const int *tn = top->nb.data() + 12*size_t(s);
+            for(int f=0; f<4; ++f)
+            {
+            int cd = tn[f];
+                if(cd<=-10)
+                {
+                const std::pair<int,int> &x = top->side[size_t(-10-cd)];
+                cd = side[x.first]==2 ? -2 : (side[x.first]!=1 ? -1 : (Nbs[x.first]!=nullptr ? bcode(x.first,x.second)
+                                                                                          : (!Nb.empty() ? bcode(-1,0) : -1)));
+                }
+            nb[4*s+f] = cd;
+            }
+        for(int f=0; f<8; ++f)
+        nb[4*size_t(ns) + 8*size_t(s) + f] = tn[4+f];
+        continue;
+        }
+
     nb[4*s] = code(ci-1,cj);
     nb[4*s+1] = code(ci+1,cj);
     nb[4*s+2] = code(ci,cj-1);
@@ -382,8 +422,8 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     int i = ci, j = cj;
     dd[4*s] = float(e->ddx(ci,cj));
     dd[4*s+1] = float(e->ddy(ci,cj));
-    dd[4*s+2] = float(1.0/p->DXN[IP]);
-    dd[4*s+3] = float(1.0/p->DYN[JP]);
+    dd[4*s+2] = top!=nullptr ? top->rdx[size_t(s)] : float(1.0/p->DXN[IP]);
+    dd[4*s+3] = top!=nullptr ? top->rdy[size_t(s)] : float(1.0/p->DYN[JP]);
 
     // 0099: as seastate_implicit::cell
     const double U = e->U(ci,cj), V = e->V(ci,cj);
@@ -401,6 +441,19 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     }
     }
     });
+
+    // 0127: the rows of c_g and the currents of the neighbours across a refinement boundary
+    if(top!=nullptr)
+    {
+    std::copy(top->xcg.begin(),top->xcg.end(),cg + size_t(ns)*nsg);
+        for(int k=0; k<top->nx; ++k)
+        {
+        cu[8*size_t(ns+k)] = top->xuv[2*size_t(k)];
+        cu[8*size_t(ns+k)+1] = top->xuv[2*size_t(k)+1];
+        if(cu[8*size_t(ns+k)]!=0.0f || cu[8*size_t(ns+k)+1]!=0.0f)
+        ncur.fetch_add(1,std::memory_order_relaxed);
+        }
+    }
 
     dsw.cur = ncur.load()>0;
     dsw.fs = nfs.load()>0;
@@ -470,24 +523,78 @@ void seastate_implicit::device_sweep_prepare(lexer *p, fdm_seastate *e, const se
     const bool was = dsw.on;
     dsw.on = device_sweep_step(p,e,N0,Nb,side,fshift,why);
     // 0096: the quadrant blocks kept from iteration to iteration where the fill can read them (all source terms on the
-    // device, no DIA, not A 769 2)
+    // device)
     {
     const seastate_source_param &sk = src->param();
-    dsw.keep = dsw.on && device_terms() && !sk.dia && !sk.dia_mp;
+    // 0104, 0126: with the DIA where the device evaluates it per cell (k_mpcell, k_dcell)
+    dsw.keep = dsw.on && device_terms() && (!sk.dia || dv.mp_cells());
+    dv.sweep_sums(dsw.keep);        // 0106: the sums of the rows with the blocks, where they are kept
+    // 0107: no kept terms where the terms are local (no DIA, no triads, no ST4): the sweeps of the device evaluate P
+    // and D of their rows. Every cell is then solved by the device: with the maximum energy (A 737 1) not with the
+    // limiter of Hersbach and Janssen (its scaled cells are solved by the CPU) nor with the quadrants at the same time
+    const bool lim2 = sk.komen && sk.limiter>0.0 && sk.limiter_type==1;
+    // (REEF3D_SEASTATE_KEPT in the environment: the kept terms as before, for a comparison)
+    static const bool keptenv = (std::getenv("REEF3D_SEASTATE_KEPT")!=nullptr);
+
+    // All quadrants of an iteration at the same time: more cells per step of the device (a key until 0139, N 69). One after
+    // the other: with cells to scale (A 737 1), where the terms are local (without kept terms it is faster) or the CPU solves
+    // those cells; with the frequency shift (0099) and the tail of ST4 (0101), which take the values of the sweep before.
+    // (REEF3D_SEASTATE_QUADRANTS in the environment: 0 one after the other, 1 at the same time, for a comparison)
+    {
+    static const char *qenv = std::getenv("REEF3D_SEASTATE_QUADRANTS");
+    dsw.qc = qenv!=nullptr ? std::atoi(qenv)!=0 : !(dsw.cap && (lim2 || dv.terms_local()));
+    if(dsw.fs || (sk.st4 && sk.st4p.tail && sk.wind))
+    dsw.qc = false;
+    }
+    dsw.jit = !keptenv && dsw.on && device_terms() && dv.terms_local() && (!dsw.cap || (!lim2 && !dsw.qc));
+    dv.sweep_jit(dsw.jit);
+    dsw.jit = dv.sweep_jit();
     }
     dsw.key = key;
     dsw.n0load = true;
     dsw.gen = -1;
-        if(p->mpirank==0 && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
+        if(p->mpirank==0 && (top==nullptr || dsw.on) && (!dsw.init || was!=dsw.on || (!dsw.on && why!=dsw.why)))
         {
         if(dsw.on)
-        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<" (cell diagonals, first order)"<<endl;
+        cout<<"SEASTATE solver (N 60): the sweeps on the "<<dv.name()<<(top!=nullptr ? " (the cells of the refined grid as one list" : " (cell diagonals")<<(dsw.qc ? ", all quadrants at the same time" : ", one quadrant after the other")<<(dsw.jit ? ", no kept source terms" : "")<<")"<<endl;
         else
         cout<<"SEASTATE solver (N 60): the sweeps on the CPU: "<<why<<endl;
         }
     dsw.why = dsw.on ? std::string() : why;
     dsw.init = true;
     }
+}
+
+// 0127: at the start of a time step: whether the device takes all sweeps of the refined grid
+bool seastate_implicit::topology_ready(lexer *p, fdm_seastate *e, const seastate_store *N0, const vector<float> &Nb,
+                                       const int side[4], bool fshift, std::string &why)
+{
+    suse = source_kept();
+    if(!suse)
+    {
+    why = "no wind input or DIA with the source terms once per iteration (A 767 1)";
+    return false;
+    }
+    scache_alloc(p,e);
+    if(!device_on() || !scache->all)
+    {
+    why = "the device does not cover the source terms";
+    return false;
+    }
+    const seastate_source_param &sp = src->param();
+    if(sp.emax && sp.breaking && sp.breaking_model==1 && sp.komen && sp.limiter>0.0 && sp.limiter_type==1)
+    {
+    why = "the limiter of A 769 1 together with the maximum energy (A 737 1)";
+    return false;
+    }
+    device_sweep_prepare(p,e,N0,Nb,side,fshift);
+        if(dsw.on && sp.dia && !sdev->mp_cells())
+        {
+        why = "the DIA of a cell does not fit into the threadgroup memory";
+        return false;
+        }
+    why = dsw.why;
+    return dsw.on;
 }
 
 // the sweep of quadrant q on the device; false: the CPU sweeps (the case or this iteration is not covered)
@@ -518,6 +625,8 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     int *need = dv.sw_need();
     float *hj = dv.sw_hj();
     const shared_active *A = sact->on ? sact.get() : nullptr;
+    int *jx = dv.sw_jx();
+    float *jsc = dv.sw_sc();
     dsw.cpuc.assign(ns,0);
     // 0096: by threads (the slots are independent)
     auto slots = [&](int s0, int s1)
@@ -534,6 +643,13 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         hj[s] = c.hj[s];
         if(dsw.cap)
         dsw.et[s] = c.etot[s];
+            // 0107: no cell of the fill yet, not scaled in this iteration
+            if(jx!=nullptr)
+            {
+            jx[5*size_t(s)] = -1;
+            jx[5*size_t(s)+1] = 0; jx[5*size_t(s)+2] = 0; jx[5*size_t(s)+3] = 0; jx[5*size_t(s)+4] = 0;
+            jsc[s] = 1.0f;
+            }
         }
     };
     const int nts = std::max(1,std::min(nthreads,ns/4096));
@@ -561,7 +677,15 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.fidx.assign(ns,-1);
     {
     const int na = int(c.act.size());
-    auto fx = [&](int n0, int n1) {for(int n=n0; n<n1; ++n) dsw.fidx[size_t(c.act[size_t(n)])] = n;};
+    auto fx = [&](int n0, int n1)
+    {
+        for(int n=n0; n<n1; ++n)
+        {
+        dsw.fidx[size_t(c.act[size_t(n)])] = n;
+        if(jx!=nullptr)
+        jx[5*size_t(c.act[size_t(n)])] = n;
+        }
+    };
     const int ntf = std::max(1,std::min(nthreads,na/4096));
     if(ntf<=1)
     fx(0,na);
@@ -619,18 +743,27 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     R.limdt = float(sp.limiter_dt);
     R.so = order2 ? 1 : 0;
     R.cur = dsw.cur ? 1 : 0;
+    R.comp = top!=nullptr ? 1 : 0;
     R.fs = dsw.fs ? 1 : 0;
     R.tail = (sp.st4 && sp.st4p.tail && sp.wind) ? 1 : 0;      // 0101: the diagnostic tail of ST4 (sdw_tail)
     return R;
     };
     const seastate_sweep_par P = makeP(q);
 
-    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, no DIA, not
-    // the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
-    bool gcap = dsw.cap && device_terms() && !sp.dia && !sp.dia_mp && P.lim!=2;
+    // 0094: the cells the maximum energy scales on the device, in the sweep (all source terms on the device, the
+    // DIA per cell (0104, 0126), not the limiter of Hersbach and Janssen); else on the CPU within it, or the CPU sweeps the rest of the iteration
+    bool gcap = dsw.cap && device_terms() && (!sp.dia || dv.mp_cells()) && P.lim!=2;
     for(int s : dsw.kq)
     if(dsw.fidx[size_t(s)]<0)
     gcap = false;
+
+    // 0107: without kept terms the CPU cannot solve a cell of the sweep (its solve takes and keeps them); 0127: nor a cell
+    // of a refined grid
+    if((dsw.jit || top!=nullptr) && !gcap && !dsw.kq.empty())
+    {
+    cout<<endl<<"SEASTATE device (N 60): "<<dsw.kq.size()<<" cells to solve without source terms of the fill of this iteration"<<endl<<endl;
+    MPI_Abort(reef3d_comm(),1);
+    }
 
     if(!gcap && 2*dsw.kq.size()>size_t(nneed))
     {
@@ -642,44 +775,33 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     return false;
     }
 
-    // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot
-    auto actsum = [&](int qq, const float *act)
+    // A 782: the change of every solved cell added up, its energy in the quadrant; A 737 1: its E_tot. 0106: summed
+    // over the frequencies by the device after the last diagonal (sw_asum: 3 floats per slot)
+    auto actsum = [&](int qq, const float *as)
     {
     shared_active &A = *sact;
     const bool am = sact->on;
     const int *needc = dv.sw_need();
-    const int nsg = nsig;
-    const int nt = std::max(1,std::min(nthreads,ns/2048));
-    std::atomic<int> next(0);
-        run_threads(nt,[&](int)
+    const int nt = std::max(1,std::min(nthreads,ns/16384));
+    auto part = [&](int s0, int s1)
+    {
+        for(int s=s0; s<s1; ++s)
+        if(needc[s]!=0)
         {
-            for(;;)
+            if(am)
             {
-            const int a = next.fetch_add(256,std::memory_order_relaxed);
-            if(a>=ns)
-            break;
-                for(int s=a; s<std::min(a+256,ns); ++s)
-                if(needc[s]!=0)
-                {
-                double dsum = 0.0, esum = 0.0, de = 0.0;
-                const float *x = act + size_t(s)*nsg*3;
-                    for(int l=0; l<nsg; ++l)
-                    {
-                    dsum += double(x[3*l]);
-                    esum += double(x[3*l+1]);
-                    de += double(x[3*l+2]);
-                    }
-                    if(am)
-                    {
-                    const size_t cc = size_t(dsw.aidx[s]);
-                    A.dE[cc] += float(dsum);
-                    A.Ea[cc*4+qq] = float(esum);
-                    }
-                if(dsw.cap)
-                dsw.et[s] += de;
-                }
+            const size_t cc = size_t(dsw.aidx[s]);
+            A.dE[cc] += as[3*size_t(s)];
+            A.Ea[cc*4+qq] = as[3*size_t(s)+1];
             }
-        });
+        if(dsw.cap)
+        dsw.et[s] += double(as[3*size_t(s)+2]);
+        }
+    };
+    if(nt<=1)
+    part(0,ns);
+    else
+    run_threads(nt,[&](int t) {part(int(long(ns)*t/nt),int(long(ns)*(t+1)/nt));});
     };
 
     // 0094: E_tot of a slot from the quadrant blocks (as from the pool for the cells of the CPU)
@@ -706,6 +828,19 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         for(size_t i=0; i<cv.size(); ++i)
         {
         const seastate_cap &x = cv[i];
+            // 0109: ST4, the root of the evaluation of a scaled cell (as lag_end)
+            if(sp.st4 && (x.mode==3 || cs[i]!=0))
+            {
+            const long wc = warm_cell(c.ci[size_t(x.slot)],c.cj[size_t(x.slot)]);
+            const float *q4 = dv.st4() + 16*size_t(x.cell);
+                if(wc>=0)
+                {
+                const bool w = q4[0]>0.0f && q4[6]<0.5f;
+                swarm->tw[wc] = w ? q4[10] : 0.0f;
+                swarm->twd[wc] = w ? q4[11] : 0.0f;
+                swarm->key[wc] = lag_key;
+                }
+            }
             if(x.mode==3 || (x.mode==2 && cs[i]!=0))
             {
             const int n = x.cell;
@@ -722,11 +857,10 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.gcells += long(cv.size());
     };
 
-    // N 69 1: all quadrants of the iteration at the same time, in the call of its first quadrant (the later calls find it
+    // All quadrants of the iteration at the same time (dsw.qc), in the call of its first quadrant (the later calls find it
     // done). The cells for the CPU (dsw.kq) are solved by cellw in their place in every quadrant: the device solves
-    // the steps up to theirs without them. 0099: not with the frequency shift (the quadrants one after the other); 0101:
-    // nor with the tail of ST4
-    if(dsw.qc && !dsw.fs && !(sp.st4 && sp.st4p.tail && sp.wind))
+    // the steps up to theirs without them
+    if(dsw.qc)
     {
         if(dsw.qgen==sgen)
         {
@@ -766,7 +900,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
             }
             if(P.act!=0)
             for(int qq : qs)
-            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+            actsum(qq,dv.sw_asum()+size_t(qq)*3*ns);
         capdone(cv);
         dsw.qgen = sgen;
         device_sweep_end();
@@ -805,7 +939,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
 
             if(P.act!=0)
             for(int qq : qs)
-            actsum(qq,dv.sw_act()+size_t(qq)*3*ns*nsig);
+            actsum(qq,dv.sw_asum()+size_t(qq)*3*ns);
 
         const seastate_grid &g2 = *e->grid;
             for(int s : dsw.kq)
@@ -863,7 +997,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
         }
     gpu(0,-1);
     if(P.act!=0)
-    actsum(q,dv.sw_act());
+    actsum(q,dv.sw_asum());
     capdone(cv);
 
     int qlast = -1;
@@ -898,7 +1032,7 @@ bool seastate_implicit::device_sweep(lexer *p, fdm_seastate *e, int q, const sea
     dsw.cpucells += long(dsw.kq.size());
 
     if(P.act!=0)
-    actsum(q,dv.sw_act());
+    actsum(q,dv.sw_asum());
 
     // the cells the CPU solved: back into the set, their E_tot as the CPU left it
     const seastate_grid &gg = *e->grid;
@@ -1039,6 +1173,7 @@ void seastate_implicit::device_sweep_sync(fdm_seastate *e, const std::vector<int
     seastate_device &dv = *sdev;
     float *pool = e->N->pool_data();
     float *Q = dv.sw_q();
+    float *rs = dv.sw_rs();
     const int *off = dv.sw_off();
     const int nd = ndir, nbin = nsig*ndir;
     const int *qm = dsw.qm.data(), *qw = dsw.qw.data();
@@ -1055,6 +1190,20 @@ void seastate_implicit::device_sweep_sync(fdm_seastate *e, const std::vector<int
         a = b;
         else
         b = a;
+        }
+        // 0106: the sums of the rows of a slot the host wrote into the blocks (as sdw_rsum)
+        if(!to && rs!=nullptr)
+        for(int l=0; l<nsig; ++l)
+        {
+        float *r = rs + (size_t(s)*nsig + l)*4;
+            for(int q=0; q<4; ++q)
+            {
+            float a = 0.0f;
+            if(m0[q]<=m1[q])
+            for(int m=m0[q]; m<=m1[q]; ++m)
+            a += Nq[qm[m] + l*qw[m]];
+            r[q] = a;
+            }
         }
     };
     const int n = int(slots.size());

@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include"vrans_nhflow.h"
 #include"nhflow_geometry.h"
+#include<vector>
 
 using namespace std;
 
@@ -81,6 +82,12 @@ private:
     
     double H;
     
+    // vegetation (A 239 1, vegetation_map.h): K = 1/2 C_D m D [1/m] and height of the plants per column; vegval: K times
+    // the part of the layer they fill (porous_coeff)
+    void vegetation_ini(lexer*, fdm_nhf*, ghostcell*);
+    std::vector<double> vegK, vegh;
+    double vegval = 0.0;
+
     double Aporval,Bporval,porval,partval,alphaval,betaval,viscval;
 	double val;
 	double porousterm;

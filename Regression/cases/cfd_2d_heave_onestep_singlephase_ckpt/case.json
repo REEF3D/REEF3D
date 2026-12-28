@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_heave_onestep_singlephase",
+ "ctrl_set": {
+  "P 48": "20",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_heave_onestep_singlephase with a checkpoint every 20 steps: the uninterrupted run of cfd_2d_heave_onestep_singlephase_restart.",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "checkpoint"
+ ],
+ "covers": [
+  "momentum_rk: lvc_b0 (F 69 with a body) in the checkpoints"
+ ]
+}

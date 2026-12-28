@@ -1,0 +1,23 @@
+{
+ "description": "sflow_2d_coral_berth with 'quay 0' in hull_flow: the water of the passing barge is at rest at the quay, so the loads of the moored ship follow from weights along her hull (coral_panel_hull_quay) in place of the added mass of a ship swaying beside the quay; her sections as a mesh of boxes.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "ship",
+  "coral"
+ ],
+ "covers": [
+  "coral::hull_beside_quay",
+  "coral::hull_flow::set_quay"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "coral.txt",
+  "berth_ship.stl",
+  "floating.stl"
+ ]
+}

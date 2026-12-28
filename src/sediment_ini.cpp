@@ -109,6 +109,7 @@ void sediment_f::ini_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->gcsl_start4(p,s->bedzh0,1);
     pgc->gcsl_start4(p,s->ro,1);
     
+    rigid_ini(p,pgc);
     active_ini_nhflow(p,d,pgc);
     
     if(s->pmix!=nullptr)
@@ -129,6 +130,11 @@ void sediment_f::ini_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
     s->ks(i,j) = p->S21*p->S20;
     s->ks_eff(i,j) = p->S21*p->S20;
     
+    // where the solids are higher than the topography there is no sediment: the bed is the solid surface. With the
+    // topography below it the bed load was deposited out of sight inside the solid until it reached its surface, and the bed
+    // slopes and the sand slide next to the solid saw the hidden bed
+    b->topobed(i,j) = MAX(b->topobed(i,j),b->solidbed(i,j));
+
     s->bedzh(i,j)=b->topobed(i,j);
     s->bedzh0(i,j)=b->topobed(i,j);
     
@@ -142,6 +148,7 @@ void sediment_f::ini_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,s->bedzh0,1);
     pgc->gcsl_start4(p,s->ro,1);
     
+    rigid_ini(p,pgc);
     active_ini_sflow(p,b,pgc);
     
     // depth-averaged suspended load (S 120)

@@ -1,0 +1,33 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 85,
+ "ctrl_set": {
+  "A 210": "12",
+  "N 47": "0.25"
+ },
+ "ctrl_add": [
+  "X 402 3",
+  "G 1 1",
+  "G 2 4",
+  "G 3 2",
+  "G 4 8",
+  "G 12 0.5"
+ ],
+ "np": 4,
+ "description": "sflow_2d_ships_cross_si_amr on four ranks: the level of the hulls in the cells around the patches at the rank boundaries (from the water of the step before the run broke down at step 46).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::si_step, hull_level after the fill"
+ ],
+ "architect": "Hans Bihs"
+}

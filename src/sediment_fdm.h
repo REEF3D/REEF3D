@@ -44,6 +44,13 @@ public:
     
     // the sediment transport has started (S 41: S 43 flow steps, S 45 seconds or S 47 wave periods): the bed takes
     // the exchange with the suspended load from here on (sediment_exner::susp_ED, nhflow_suspended_IM1::exchange_sum)
+    // the bed is at the rigid surface (solids, S 134) when it is less than this above it [m] (round-off)
+    static constexpr double rigid_tol = 1.0e-9;
+
+    // the rigid surface below the sediment of the column: the solids of the grid (SFLOW, NHFLOW with S 134 1), the bottom
+    // of the grid (CFD); -1.0e10: none
+    static double rigid_level(lexer*, int, int);
+
     static bool started(lexer*);
     
     slice1 P;
@@ -52,6 +59,7 @@ public:
     slice4 bedzh,bedzh0,bedch,bedsole;
     slice4 vz,dh,reduce;
     slice4 ks,ks_eff;
+    slice4 ks_bed,skin;     // NHFLOW: total roughness of the bed and skin friction share of the bed shear stress (S 28 2; else ks_eff, 1)
     slice4 ro;
     
     slice4 tau_eff,tau_crit;
@@ -77,6 +85,7 @@ public:
     slice4 dryd;    // NHFLOW: suspended sediment volume per area of columns that fell dry, deposited at the next bed update
     
     slice4 waterlevel;
+    slice4 frx,fry;     // Froude number of the depth-averaged flow, vector (U,V)/sqrt(g h) (SFLOW, NHFLOW; CFD 0)
     slice4 guard;
     slice4 MOB,tau_i;
     slice4 tau_x,tau_y;   // signed components of tau_eff (output only, NHFLOW)

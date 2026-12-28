@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
+#include"hydro_sflow_leaves.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -53,6 +55,11 @@ hydro_sflow::hydro_sflow(lexer *p, fdm2D *b, ghostcell *pgc, const hydro_sflow *
     Bq(i,j) = 0.0;
     Fp(i,j) = 0.0;
     }
+}
+
+hydro_sflow::~hydro_sflow()
+{
+    delete sewer;
 }
 
 void hydro_sflow::stop(lexer *p, ghostcell *pgc, const string &msg) const
@@ -123,6 +130,38 @@ double hydro_sflow::ipol(const vector<double> &t, const vector<double> &v, doubl
 
     const double w = (tt-t[n])/(t[n+1]-t[n]);
     return (1.0-w)*v[n] + w*v[n+1];
+}
+
+// the mean of a series over a..b: the volume of a step is that of the series, however long the step is
+double hydro_sflow::mean(const vector<double> &t, const vector<double> &v, double a, double b, int mode)
+{
+    if(!(b>a))
+    return ipol(t,v,a,mode);
+
+    // no point of the series inside: the value, the middle of a straight line
+    const size_t k = size_t(upper_bound(t.begin(),t.end(),a) - t.begin());
+
+    if(k==t.size() || t[k]>=b)
+    return mode==0 ? ipol(t,v,a,0) : 0.5*(ipol(t,v,a,1) + ipol(t,v,b,1));
+
+    double s = 0.0, x = a;
+
+    while(x<b)
+    {
+        // to the next point of the series
+        const size_t n = size_t(upper_bound(t.begin(),t.end(),x) - t.begin());
+        const double y = n<t.size() ? MIN(t[n],b) : b;
+
+        if(mode==0)
+        s += (y-x)*ipol(t,v,x,0);
+
+        else
+        s += (y-x)*0.5*(ipol(t,v,x,1) + ipol(t,v,y,1));
+
+        x = y;
+    }
+
+    return s/(b-a);
 }
 
 // the rain rate [m/s] of a raster [mm/h] at a point, 0 outside and at NODATA
@@ -309,8 +348,14 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         return true;
     };
 
-    if(p->R50==1)
-    hman = raster("manning.asc",rman,true,"R 50 1");
+    if(p->R50<0 || p->R50>3)
+    stop(p,pgc,"R 50 must be 0, 1 (manning.asc), 2 (drag.asc) or 3 (both)");
+
+    if(p->R50==1 || p->R50==3)
+    hman = raster("manning.asc",rman,true,"R 50");
+
+    if(p->R50==2 || p->R50==3)
+    hdrg = raster("drag.asc",rdrg,true,"R 50");
 
     if(p->R33==1 && p->R30==1)
     hinf = raster("inf_rate.asc",rinf,true,"R 33 1 with R 30 1");
@@ -349,6 +394,9 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
             <<" (a block of a multi-block grid may hold it)"<<endl;
     }
 
+    if(hdrg)
+    pgc->gcsl_start4(p,b->cl,50);
+
     if(hman)
     {
         pgc->gcsl_start4(p,b->ks,50);
@@ -371,6 +419,19 @@ void hydro_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
         bout<<"# REEF3D::HYDRO volume budget, cumulative volumes [m3] since the start; residual = dS - (rain + sources - abstraction - evaporation - infiltration); error = residual - (inflow - outflow)"<<endl;
         bout<<"# time [s] \t rain \t sources \t abstraction \t evaporation \t infiltration \t storage \t dS \t residual \t inflow \t outflow \t error \t rain_rate [m3/s] \t wet_cells"<<endl;
         }
+    }
+}
+
+// the pipe network (R 120) on the cells of the grids of this rank (the blocks of a multi-block grid, the native one first)
+void hydro_sflow::sewer_ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pair<lexer*,fdm2D*>> &grids)
+{
+    if(p->R120<0 || p->R120>1)
+    stop(p,pgc,"R 120 must be 0 or 1");
+
+    if(p->R120==1)
+    {
+    sewer = new hydro_sflow_sewer;
+    sewer->ini(p,b,pgc,grids);
     }
 }
 
@@ -401,7 +462,7 @@ bool hydro_sflow::locate(lexer *p, double x, double y, int &ci, int &cj)
         return false;
     }
 
-    return p->flagslice4[(ci-p->imin)*p->jmax + (cj-p->jmin)]>0;
+    return p->flagslice4[(ci-p->imin)*p->jmax + (cj-p->jmin)]>0 && own(p,ci,cj);
 }
 
 void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
@@ -416,7 +477,7 @@ void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
     sc(i,j) = p->R34;
     }
 
-    if(I.hman || I.hinf || I.hks || I.hpsi || I.hdth || I.hseal)
+    if(I.hman || I.hdrg || I.hinf || I.hks || I.hpsi || I.hdth || I.hseal)
     SLICELOOP4
     {
         const double xw = p->Xout(xc(p,i,j),yc(p,i,j)), yw = p->Yout(xc(p,i,j),yc(p,i,j));
@@ -425,6 +486,10 @@ void hydro_sflow::grid_ini(lexer *p, fdm2D *b)
         // Manning n: ks = (20 n)^6
         if(I.hman && I.rman.at(xw,yw,v) && v>0.0)
         b->ks(i,j) = pow(20.0*v,6.0);
+
+        // linear drag of internal waves at a sill [m/s]
+        if(I.hdrg && I.rdrg.at(xw,yw,v) && v>0.0)
+        b->cl(i,j) = v;
 
         if(I.hinf && I.rinf.at(xw,yw,v) && v>=0.0)
         fc(i,j) = v/3.6e6;
@@ -480,7 +545,7 @@ void hydro_sflow::inputs_step(lexer *p, ghostcell *pgc)
     rw = MAX(p->R11,0.0)/3.6e6;
 
     if(p->R10==2)
-    rw = MAX(ipol(rt,rv,t,p->R12==1 ? 1 : 0),0.0)/3.6e6;
+    rw = MAX(mean(rt,rv,t,t+p->dt,p->R12==1 ? 1 : 0),0.0)/3.6e6;
 
     if(p->R10==3)
     {
@@ -523,11 +588,49 @@ void hydro_sflow::inputs_step(lexer *p, ghostcell *pgc)
 
     for(source &s : src)
     {
-        s.q = s.ht.empty() ? s.Q : ipol(s.ht,s.hq,t,1);
+        s.q = s.ht.empty() ? s.Q : mean(s.ht,s.hq,t,t+p->dt,1);
 
         if(s.q>0.0)
         qsrc += s.q;
     }
+}
+
+// explicit scheme: the step in which a source fills its cell. The time step comes from the water that is there: a source on
+// dry land would pour in for the long step of a film (a flood wave of 30 s in one step)
+void hydro_sflow::timestep(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(p->A226==1 || p->N48==0 || in->src.empty())
+    return;
+
+    double dt = p->dt;
+    const double g = fabs(p->W22);
+
+    for(const cell &c : cells)
+    {
+        const source &s = in->src[c.n];
+        double q = s.Q;
+
+        // the largest discharge until the end of the step
+        if(!s.ht.empty())
+        {
+            q = MAX(ipol(s.ht,s.hq,p->simtime,1),ipol(s.ht,s.hq,p->simtime+p->dt,1));
+
+            for(size_t n=0; n<s.ht.size(); ++n)
+            if(s.ht[n]>p->simtime && s.ht[n]<p->simtime+p->dt)
+            q = MAX(q,s.hq[n]);
+        }
+
+        if(q<=0.0)
+        continue;
+
+        const double rl = sqrt(c.area), h = MAX(b->WL(c.ci,c.cj),p->A244);
+
+        // only where the source at least doubles the depth: a source in deep water is part of the flow
+        while(q/c.area*dt > h && dt*sqrt(g*(h + q/c.area*dt))*(1.0 + p->y_dir)/rl > 2.0*p->N47 && dt>1.0e-9*p->dt)
+        dt *= 0.9;
+    }
+
+    p->dt = pgc->globalmin(dt);
 }
 
 void hydro_sflow::grid_prepare(lexer *p)
@@ -646,8 +749,12 @@ double hydro_sflow::grid_storage(lexer *p, fdm2D *b, const function<bool(int,int
 {
     double v = 0.0;
 
+    // without the treatment of sheet flow the film of the dry cells is none of the water: SFLOW puts it there before a
+    // step and takes it back after it (sflow_momentum_SI::si_restore)
+    const double film = wetting(p) ? -1.0 : p->A244*(1.0+1.0e-9);
+
     SLICELOOP4
-    if(leaf(i,j))
+    if(leaf(i,j) && b->WL(i,j)>film)
     v += b->WL(i,j)*p->cellarea(i,j);
 
     return v;
@@ -687,13 +794,24 @@ void hydro_sflow::sinks(lexer *p, fdm2D *b, ghostcell *pgc)
     auto all = [](int,int){return true;};
     double v[3] = {0.0,0.0,0.0};
 
+    double up = 0.0, down = 0.0;
+
     grid_sinks(p,b,p->dt,all,v);
+
+    if(sewer!=nullptr)
+    sewer->step(p,b,pgc,up,down);
+
+    Vsrc += up;
+    Vabs += down;
     step_volumes(p,pgc,v[0],v[1],v[2],grid_storage(p,b,all));
 }
 
 void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const bool due = (p->R90<=0.0 || p->simtime>=tnext-1.0e-9*MAX(1.0,fabs(tnext)));
+
+    if(sewer!=nullptr)
+    sewer->output(p,due);
 
     if(!due && !(p->count%p->P12==0))
     return;
@@ -726,7 +844,7 @@ void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void hydro_sflow::offset_vtp(lexer *p, int *offset, int &n)
 {
-    for(int q=0; q<3; ++q)
+    for(int q=0; q<(sewer!=nullptr && sewer->leaves!=nullptr ? 4 : 3); ++q)
     {
     offset[n]=offset[n-1]+sizeof(float)*(p->pointnum2D)+sizeof(int);
     ++n;
@@ -741,13 +859,22 @@ void hydro_sflow::name_vtp(std::ostream &result, int *offset, int &n)
     ++n;
     result<<"<DataArray type=\"Float32\" Name=\"infiltration\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
     ++n;
+
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"leaves\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
+    ++n;
+    }
 }
 
-void hydro_sflow::name_pvtp(std::ostream &result)
+void hydro_sflow::name_pvtp(std::ostream &result) const
 {
     result<<"<PDataArray type=\"Float32\" Name=\"rain\"/>\n";
     result<<"<PDataArray type=\"Float32\" Name=\"rain_depth\"/>\n";
     result<<"<PDataArray type=\"Float32\" Name=\"infiltration\"/>\n";
+
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    result<<"<PDataArray type=\"Float32\" Name=\"leaves\"/>\n";
 }
 
 void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
@@ -769,12 +896,31 @@ void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
         result.write((char*)&ffn, sizeof(float));
         }
     }
+
+    // leaves on the ground and in motion
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+        iin=sizeof(float)*p->pointnum2D;
+        result.write((char*)&iin, sizeof(int));
+        TPSLICELOOP
+        {
+        ffn=float(p->sl_ipol4(sewer->leaves->G) + p->sl_ipol4(sewer->leaves->M));
+        result.write((char*)&ffn, sizeof(float));
+        }
+    }
 }
 
 void hydro_sflow::ckpt_fields(const function<void(const char*, char, double*)> &fd, const function<void(const char*, char, int*)> &fi)
 {
     fd("hydro_F",'S',F.V);
     fd("hydro_Rc",'S',Rc.V);
+
+    // leaves on the streets (R 120 1)
+    if(sewer!=nullptr && sewer->leaves!=nullptr)
+    {
+    fd("hydro_leaves_G",'S',sewer->leaves->G.V);
+    fd("hydro_leaves_M",'S',sewer->leaves->M.V);
+    }
 
     // coupled with the catchment model (R 100 2)
     if(cpl)

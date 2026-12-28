@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"slice1.h"
 #include"slice2.h"
 #include"slice4.h"
+#include"weather_series.h"
 #include<vector>
 #include<fstream>
 #include<functional>
@@ -102,6 +103,11 @@ public:
     void flushed(lexer*, fdm_nhf*, int s, int nsub);   // pass 1 of a substep: the outflow value of flushed cells (Cx)
     void substep(lexer*, fdm_nhf*, int s, int nsub);   // pass 2: the fluxes and the column (the caller fills Cx between)
     static int substeps(lexer*, double rmax);
+
+    // after the substeps of phase 0: the heat exchange with the atmosphere (A 615, weather.dat): long waves, evaporation,
+    // conduction and 45 % of the sun in the top layer, implicit; the rest of the sun over the depth with exp(-k_e z), what
+    // reaches the bed into the bottom layer. The heat counts as inflow of the temperature in the log. One Cartesian or curvilinear grid
+    void heat(lexer*, fdm_nhf*);
 
     // the values of the solid and outside cells next to fluid cells, and of the layers below the bed and
     // above the surface: the nearest fluid value (output at the nodes); after the step
@@ -201,6 +207,7 @@ private:
     vector<double> clipc[2], binc[2], violc;     // per column: clipped mass, boundary inflow, bound violations (own cells summed)
 
     ofstream tlog;
+    weather_series met;                         // A 615
 };
 
 #endif

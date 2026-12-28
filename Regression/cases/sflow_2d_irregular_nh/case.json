@@ -1,0 +1,17 @@
+{
+ "description": "Short-crested irregular waves (B 92 31, B 130 2: 64 components in 8 directions, Hs 0.06 m, Tp 2 s, fixed seeds B 138) from the relaxation zone (B 98 2) over 0.5 m of water onto a shelf, explicit step A 210 3 with A 220 2, 80 x 30 cells, 200 steps. The CPU run of the device cases.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "iowave::wavegen_2D_precalc with short-crested first-order irregular waves"
+ ],
+ "architect": "Hans Bihs"
+}

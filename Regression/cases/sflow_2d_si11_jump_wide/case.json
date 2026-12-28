@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_si13_jump_wide",
+ "ctrl_set": {
+  "A 210": "11",
+  "N 47": "0.5"
+ },
+ "description": "sflow_2d_si13_jump_wide with the one-step predictor (A 210 11).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "momentum exchange along a hydraulic jump, one step"
+ ],
+ "architect": "Hans Bihs"
+}

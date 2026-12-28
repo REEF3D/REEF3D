@@ -31,7 +31,7 @@ void fsf_vtp::reconstruct(lexer *p,fdm* a, field& b)
     for(n=0;n<numtri; ++n)
     confac[n]=-1;
     facount=ccptcount=0;
-
+    factet.clear();
 
     for(n=0;n<numtri; ++n)
     {
@@ -77,6 +77,7 @@ void fsf_vtp::addpoint(lexer *p, fdm *a, int q1, int q2)
     {
         confac[n]=facount;
         nn=facount;
+        factet.push_back(n);
         ++facount;
     }
 

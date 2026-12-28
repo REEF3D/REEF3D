@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_sediment_basin_si_n60_3",
+ "ctrl_add": [
+  "P 48 75",
+  "P 49 0"
+ ],
+ "description": "sflow_2d_sediment_basin_si_n60_3 with a checkpoint at step 75: the uninterrupted run of its _restart (needs the patch Metal GPU/SFLOW/0082).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "sediment",
+  "semi_implicit",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): checkpoints with sediment"
+ ],
+ "architect": "Hans Bihs"
+}

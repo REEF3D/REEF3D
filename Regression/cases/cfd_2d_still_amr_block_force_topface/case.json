@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "Still water (1.0 m) with a submerged block 0.2 x 0.2 m and one refined level (G 15) that ends at z = 0.40 m, in the plane of the top of the block. A face of a solid in the plane of a patch edge: its pieces belong to the cells on the side of the solid, on every grid. Fz 7.80 N for the exact 7.83 N; with the pieces given to the grid at their centre the rounding decided and most of the face was on no grid (17.4 N, with CFD AMR Structure/0212 10.4 N).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "force::node_ls (a node on the surface is exactly 0)",
+  "force::amr_own by the cell of a piece"
+ ]
+}

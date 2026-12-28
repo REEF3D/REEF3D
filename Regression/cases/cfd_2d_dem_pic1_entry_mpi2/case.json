@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_dem_pic1_entry",
+ "np": 2,
+ "steps": 90,
+ "description": "cfd_2d_dem_pic1_entry on 2 ranks: the cylinder on the edge between them.",
+ "tags": [
+  "2d",
+  "cfd",
+  "dem",
+  "pic",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::bodies_cfd, dem_f::internal_cfd (single phase) on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

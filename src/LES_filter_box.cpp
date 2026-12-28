@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"strain.h"
+#include<algorithm>
 
 LES_filter_box::LES_filter_box(lexer* p, fdm* a) : strain(p)
 {
@@ -35,6 +36,15 @@ LES_filter_box::~LES_filter_box()
 {
 }
 
+// a patch of the mesh refinement (cfd_amr): the cells around it, which the refinement has filled in f
+void LES_filter_box::around(lexer *p, field &f, field &fprime)
+{
+    if(p->amr_patch==0)
+    return;
+
+    std::copy(f.V,f.V+p->imax*p->jmax*p->kmax,fprime.V);
+}
+
 void LES_filter_box::start(lexer *p, fdm *a, ghostcell *pgc, field &uprime, field &vprime, field &wprime, int gcval)
 {
 	if(gcval==10)
@@ -43,6 +53,7 @@ void LES_filter_box::start(lexer *p, fdm *a, ghostcell *pgc, field &uprime, fiel
         ULOOP
         uprime(i,j,k) = a->u(i,j,k);
         
+        around(p,a->u,uprime);
         pgc->start1(p,uprime,gcval);
 
         
@@ -54,6 +65,7 @@ void LES_filter_box::start(lexer *p, fdm *a, ghostcell *pgc, field &uprime, fiel
         VLOOP
         vprime(i,j,k) = a->v(i,j,k);
         
+        around(p,a->v,vprime);
         pgc->start2(p,vprime,gcval);
 
         
@@ -65,6 +77,7 @@ void LES_filter_box::start(lexer *p, fdm *a, ghostcell *pgc, field &uprime, fiel
         WLOOP
         wprime(i,j,k) = a->w(i,j,k);
         
+        around(p,a->w,wprime);
         pgc->start3(p,wprime,gcval);
 
 

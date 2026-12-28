@@ -2,12 +2,15 @@
 // upflow, ramp and the hub position; uniform wind in time and InflowWind's uniform wind file; IEC 61400-1 classes,
 // turbulence models and the deterministic events EOG, EDC, ECD, EWS; IEC Kaimal turbulence by Veers' method
 // (standard deviations, spectra, coherence of u, no coherence of v and w by default, seeds, scaling at the hub);
-// TurbSim .bts written and read back, frozen turbulence, tower points; the keywords and the wind probe.
+// TurbSim .bts written and read back, frozen turbulence, tower points; the keywords and the wind probe; the wind's drag on
+// a tower (wind_drag: constant and tabulated D and Cd, shear, the part in the water, inclined members, the member's own
+// velocity).
 // Architect: Hans Bihs
 #include"coral/wind/coral_wind.h"
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/io/coral_input.h"
+#include"coral/aero/coral_wind_drag.h"
 #include<cmath>
 #include<limits>
 #include<complex>
@@ -372,6 +375,58 @@ static void test_input()
     check(err("wind turbsim nofile.bts\n").find("cannot open") != std::string::npos, "missing TurbSim file: error");
 }
 
+// the wind's drag on a tower: a column D 6 m from z = -5 to 20 m, 1 m elements
+static void test_wind_drag()
+{
+    std::cout<<"the wind's drag on a tower (wind_drag)"<<std::endl;
+    const double rho = 1.225, U = 10.0, q = 0.5*rho*U*U;
+    auto make = [](coral_case &c, const std::string &wind, const std::string &geo, const std::string &opt)
+    {
+        c.read_string("gravity 0 0 -9.81\nrho_air 1.225\n" + wind +
+                      "section twr tube D 6 t 0.03 E 2.1e11 G 8.08e10 rho 7850\n" + geo + "\nwind_drag td member tw " + opt + "\n", ".");
+    };
+    auto drag = [](const coral_case &c, double t=0.0)
+    {
+        for(const auto &l : c.m.load_list)
+            if(auto *p = dynamic_cast<const member_wind_drag*>(l.get())) return p->total(c.m, t);
+        return Vec3(Vec3::Constant(std::nan("")));
+    };
+    const std::string col = "member tw p1 0 0 -5 p2 0 0 20 n 25 orient 1 0 0 end1 ground section twr";
+    coral_case c1, c2, c3, c4, c5, c6;
+    make(c1, "wind steady U 10 z_ref 20\n", col, "Cd 1.2");
+    const Vec3 F1 = drag(c1);
+    const double e1 = std::fabs(F1(0)/(q*1.2*6.0*20.0) - 1.0);
+    check(e1 < 1e-12 && std::fabs(F1(1)) + std::fabs(F1(2)) < 1e-9, fmt("uniform wind: Fx = q Cd D H over the 20 m above the water (%.1e)", e1));
+    make(c2, "wind steady U 10 z_ref 20\n", col, "table 2 0 6 1 20 4 1");
+    const double e2 = std::fabs(drag(c2)(0)/(q*5.0*20.0) - 1.0);
+    check(e2 < 1e-12, fmt("D from a table in z, 6 to 4 m: q times the area 100 m^2 (%.1e)", e2));
+    make(c3, "wind steady U 10 z_ref 20 shear 0.2\n", col, "n 8");
+    const double e3 = std::fabs(drag(c3)(0)/(q*6.0*20.0/1.4) - 1.0);
+    check(e3 < 2e-3, fmt("power-law shear 0.2: q D z_ref/1.4 (%.1e)", e3));
+    make(c4, "wind steady U 10 z_ref 20\n", "member tw p1 0 0 10 p2 20 0 10 n 20 orient 0 0 1 end1 ground section twr", "");
+    check(drag(c4).norm() < 1e-9, "a member along the wind: no drag");
+    make(c5, "wind steady U 10 z_ref 20\n", "member tw p1 0 0 10 p2 10 10 10 n 20 orient 0 0 1 end1 ground section twr", "");
+    const Vec3 F5 = drag(c5), ax = Vec3(1, 1, 0).normalized();
+    const double e5 = std::fabs(F5.norm()/(0.5*rho*6.0*std::sqrt(200.0)*0.5*U*U) - 1.0);
+    check(e5 < 1e-12 && std::fabs(F5.dot(ax)) < 1e-9*F5.norm(), fmt("45 deg to the wind: the normal component, across the axis (%.1e)", e5));
+    make(c6, "wind steady U 10 z_ref 20\n", col, "");
+    for(auto &b : c6.m.bodies) b.v = Vec3(3.0, 0.0, 0.0);
+    const double e6 = std::fabs(drag(c6)(0)/(0.5*rho*49.0*6.0*20.0) - 1.0);
+    check(e6 < 1e-12, fmt("the member moving at 3 m/s with the wind: (U - v)^2 (%.1e)", e6));
+    std::vector<std::string> n;
+    for(const auto &l : c1.m.load_list) if(l->name()=="td") l->channel_names(n);
+    check(n.size()==3 && n[0]=="td_Fx" && n[2]=="td_Fz", "channels td_Fx .. td_Fz");
+    auto err = [](const std::string &s)
+    {
+        try {coral_case k; k.read_string(s, ".");} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    check(err("section s EA 1 EIy 1 EIz 1 GJ 1 m 1\nmember a p1 0 0 0 p2 0 0 1 n 1 section s\nwind steady U 10 z_ref 90\nwind_drag d member a\n").find("diameter D is required") != std::string::npos,
+          "no diameter: error");
+    check(err("section s tube D 1 t 0.01 E 1e11 G 1e10 rho 1\nmember a p1 0 0 0 p2 0 0 1 n 1 section s\nwind_drag d member a\n").find("needs a wind inflow") != std::string::npos,
+          "no wind: error");
+}
+
 int main()
 {
     test_steady();
@@ -380,6 +435,7 @@ int main()
     test_kaimal();
     test_bts();
     test_input();
+    test_wind_drag();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

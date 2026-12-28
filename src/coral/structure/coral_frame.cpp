@@ -67,14 +67,12 @@ std::vector<int> frame_builder::add_member(const member_spec &s)
         a.body = st[e]; a.p = pa;
         b.body = st[e+1]; b.p = pb;
         auto el = std::make_unique<beam_element>(m_, a, b, sec, s.orient, s.beta, s.name + ".e" + std::to_string(e));
+        if(s.viscous.any())
+            el->set_damping(s.viscous);
         const double L = el->length0();
-        // lumped mass: half element per end, rotary inertia of the section and of the half element
-        // (a rod of length L/2 about its end: m L^2/24 about the transverse axes)
-        const double mh = 0.5*sec.m*L;
-        Mat3 Jl = Mat3::Zero();
-        Jl(0,0) = 0.5*sec.rIx*L;
-        Jl(1,1) = 0.5*sec.rIy*L + mh*L*L/24.0;
-        Jl(2,2) = 0.5*sec.rIz*L + mh*L*L/24.0;
+        double mh;
+        Mat3 Jl;
+        sec.lumped(L, mh, Jl);
         // element axes in the global frame (the node bodies start with R = I)
         Vec3 ey = s.orient - s.orient.dot(dir)*dir;
         if(ey.norm() < 1.0e-6)

@@ -381,6 +381,29 @@ static void test_drag()
     double rc = 0.0;
     for(double f : pc->shield_factors()) rc += f != 1.0;
     check(rc >= 0.45*pc->panels().size(), fmt("%.0f of %.0f panels in a wake", rc, (double)pc->panels().size()));
+
+    // two sheets of 1.2 m across the current, one 3 m behind the other: the wake fades over 4 widths, or over the length given
+    for(double L : {0.0, 2.0})
+    {
+        model d;
+        auto w = std::make_shared<net_shield>(L);
+        net_system *two[2];
+        for(int j=0; j<2; ++j)
+        {
+            auto b = std::make_unique<net_system>(nullptr, 1000.0, 9.81, j ? "b" : "a");
+            b->set_shield(w);
+            b->set_current(Vec3(0.5,0,0));
+            const net_mesh h = net_mesh::sheet(Vec3(3.0*j,0,-1), Vec3(0,1.2,0), Vec3(0,0,-1), 6, 5);
+            b->add_net(h, q, "n", &n0);
+            for(int i=0; i<(int)h.x.size(); ++i) b->fix_node(d, n0 + i, -1);
+            b->finish(d);
+            two[j] = b.get();
+            d.add_load(std::move(b));
+        }
+        d.initialize(0.0);
+        const double f = 1.0 - (1.0 - wake_factor(two[0]->panel_cd(7)))*std::exp(-3.0/(L > 0.0 ? L : 4.8));
+        check(near(two[1]->shield_factors()[7], f, 1e-3) && near(two[0]->shield_factors()[7], 1.0, 1e-12), fmt("3 m behind a sheet of 1.2 m: factor %.4f, by hand %.4f", two[1]->shield_factors()[7], f));
+    }
 }
 
 static void test_cloth()

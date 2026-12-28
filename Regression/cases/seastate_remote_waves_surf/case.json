@@ -1,0 +1,12 @@
+{
+ "part_of": "seastate_sflow_surf_remote",
+ "solver": "seastate",
+ "np": 1,
+ "description": "the wave model of the cases seastate_sflow_surf_remote*: SEASTATE (A 10 7, A 750 2), stationary, an oblique sea (Hs 1.5 m, 8 s, 20 deg) on the plane beach of 10 m cells.",
+ "tags": [
+  "2d",
+  "seastate",
+  "mpmd"
+ ],
+ "architect": "Hans Bihs"
+}

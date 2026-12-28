@@ -27,6 +27,7 @@ Author: Hans Bihs
 //  rank) are restored on the same decomposition only; the scalars of the objects (raw arrays, the same
 //  on all ranks) on any.
 
+#include"idiff2_FS_device.h"
 #include"cfd_ckpt.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -56,6 +57,9 @@ double code(const ckpt_registry::entry &e)
 
 void cfd_ckpt_write(lexer *p, reefckpt &ck, const string &tag)
 {
+    // N 60: the explicit part of the diffusion that is on the device
+    idiff2_FS_device::explicit_flush();
+
     const vector<ckpt_registry::entry> e = grid_arrays(p);
 
     vector<double> kinds;

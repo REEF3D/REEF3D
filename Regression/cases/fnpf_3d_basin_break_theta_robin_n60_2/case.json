@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_basin_break_theta_robin",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_basin_break_theta_robin",
+ "same_as_rtol": 0.001,
+ "description": "fnpf_3d_basin_break_theta_robin on the reference device in single precision (N 60 2): the theta-Robin step with breaking A 350 1 (eta > gamma h), the Robin problem of every pass and the consistency solve after the filter of the breaking on the REEFMG device. same_as the CPU run within 1e-3.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60 2) with A 310 5 and breaking A 350 1"
+ ],
+ "architect": "Hans Bihs"
+}

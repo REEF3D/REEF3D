@@ -37,7 +37,8 @@ using namespace std;
 
 /*--------------------------------------------------------------------
 REEF3D::SEASTATE - VTP output of the integrated wave parameters on the
-2D grid, folder REEF3D_SEASTATE_VTP
+2D grid, folder REEF3D_SEASTATE_VTP; P 18: the output seastate of the
+LAGOON store REEF3D_SEASTATE.lagoon
 
   print interval: P 181 (iterations) or P 182 (seconds), as SFLOW
   point data: Hs, Tm01, Tm-10, Tp, dir, spread, depth, wet, and the
@@ -62,7 +63,7 @@ public:
 private:
     void pvtp(lexer*,int);
     float node_wet(lexer*,fdm_seastate*,slice&);
-    void write_scalar(lexer*,fdm_seastate*,slice&,std::vector<char>&);
+    void write_scalar(lexer*,fdm_seastate*,slice&,std::string&);
 
     char name[200];
 

@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"nhflow_lock.h"
 
 #define WLVL (fabs(d->WL(i,j))>0.00005?d->WL(i,j):1.0e20)
 #define HX (fabs(d->hx(i,j))>1.0e-20?d->hx(i,j):1.0e20)
@@ -58,6 +59,10 @@ void nhflow_sigma::omega_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
                         // EXPERIMENT NHF_SRC: the source of the layer (nhflow_srchull.h)
                         + ((nhflow_srchull::opt()&2)==0 ? p->DZN[KP]*(nhflow_srchull::at(IJK)*WL(i,j) + nhflow_srchull::back(IJK)) : 0.0);
     }
+    
+    // ship lock (lock.txt): the water of the ports leaves its layer through the faces above
+    if(d->lock!=nullptr)
+    d->lock->omega(p,d);
     
     // VRANS (B 200 1, B 221 1): the sigma faces move with the free surface (z_t = sigma D_t) through the
     // porous structure, which is fixed in space. The water volume a moving face sweeps is n_f sigma D_t,

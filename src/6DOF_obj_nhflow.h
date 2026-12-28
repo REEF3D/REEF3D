@@ -83,11 +83,19 @@ public:
     double cell_depth_nhflow(lexer*, fdm_nhf*, slice&, double, double, double, double, double, double, double);
     Eigen::Matrix<double,6,6> Gdf_ = Eigen::Matrix<double,6,6>::Zero();
     bool layer_load_ = false;            // NHF_LOAD_D: loads of the source hull from outside its band, layer in Gdf_
+    double dtri_[3] = {-1.0,0.0,0.0};    // 1/cell size, the lengths of the triangles in the load integration (force_calc_stl)
     double *load_P = nullptr;
     // X 15 11, coupling: the added mass of the hull on the grid from unit accelerations of the free degrees of
     // freedom (6DOF_obj_nhflow_addedmass.cpp), (M + A) a = F + A a_prev
     void added_mass_nhflow(lexer*, fdm_nhf*, ghostcell*, solver*, slice&);
     void fraction_stabilisation(lexer*);
+    // the body follows an external solver (REEF3D::CORAL, 6DOF_nhflow_external.cpp): the acceleration of the body in the
+    // projection of an RK stage from the velocities of its stages (stage -1: the start of the step); the load of the
+    // last projection without the reaction to it, F + A a, and the added mass A
+    void external_stage_velocity(lexer*, int, const Eigen::Vector3d&, const Eigen::Vector3d&);
+    void external_load_implicit(Eigen::Matrix<double,6,1>&, Eigen::Matrix<double,6,6>&) const;
+    bool external_implicit() const {return adf_on_;}
+    Eigen::Matrix<double,6,1> ext_us_[3];
     Eigen::Matrix<double,6,6> Adf_ = Eigen::Matrix<double,6,6>::Zero();
     bool adf_on_ = false;
     double *UA=nullptr,*VA=nullptr,*WA=nullptr,*PA=nullptr,*UBA=nullptr,*VBA=nullptr,*WBA=nullptr;
@@ -166,6 +174,8 @@ private:
     void print_force(lexer*,fdm_nhf*,ghostcell*);
     void forces_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void force_calc_stl(lexer*, fdm_nhf*, ghostcell*, slice&,bool);
+    void loads_halo(lexer*, fdm_nhf*, ghostcell*, slice&);
+    int loads_halo_ = -1;   // halo of loads_halo: -1 not tested, 0 off, 1 on
     void hydrodynamic_viscous_forces_nhflow(lexer*, fdm_nhf*, ghostcell*,slice&, double&,double&,double&,double,double,double,double,double,double,double);
     void force_calc_lsm(lexer*, fdm_nhf*, ghostcell*,slice&);
     void triangulation(lexer*, fdm_nhf*, ghostcell*);

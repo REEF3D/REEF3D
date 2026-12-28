@@ -75,15 +75,19 @@ public:
     // false: not available
     virtual bool keel_nhflow(lexer*,fdm_nhf*,ghostcell*,int,slice&,slice&,slice&,slice&,slice&,slice&) {return false;};
     
-    // CFD mesh refinement (cfd_amr): the forces of the nets (X 320) as of their last stage onto the
-    // grid of a patch (its lexer and fdm), added to Fext, Gext, Hext
-    virtual void amr_net_forces(lexer*,fdm*,int,const std::function<void(const double*,int*)>&) {}
     
     virtual void ini(lexer*,ghostcell*)=0;
     // runtime coupling (reefcouple, I 243): number of bodies and the state of body n: CoG (3), velocity
     // (3), angular velocity (3, inertial frame), rotation body -> inertial (9, row-major)
     virtual int body_count() const {return 0;}
     virtual void body_state(int, double*) const {}
+
+    // contacts with the particles of REEF3D::DEM (E 10 1): mass, inertia (body frame), DOF modes and hull of body
+    // n (false: a hull that changes its shape). contact_load: force and moment about the CoG (inertial frame) over
+    // the next time step, and the shift (3 displacements, 3 rotations) that takes out the penetration of the step
+    struct contact_hull {double mass, I[9]; int dof[6], tricount, entities; bool twoD; double **x,**y,**z; const int *tstart,*tend;};
+    virtual bool contact_body(int, contact_hull&) const {return false;}
+    virtual void contact_load(int, const double*, const double*) {}
 
     // checkpoints (P 48, I 45): the state of the bodies (the same on all ranks); restore false: the
     // checkpoint does not fit the bodies of this run
@@ -113,12 +117,36 @@ public:
     // the pressure of the step (the stored sign: minus the pressure on the water) into ps, all cells of the array;
     // false: none
     virtual bool sflow_press_step(lexer*, slice&) { return false; }
-    // SFLOW on a device (N 60) with the ship pressure (X 10 3): the body computes its level set, draft and pressure
-    // only in a window of cells around the hull (false: not available, e.g. more than one body)
+    // SFLOW on a device (N 60) with the ship pressure (X 10 3): the bodies compute their level set, draft and pressure
+    // only in windows of cells around the hulls (false: not available); the number of windows (ships), 0: the whole grid
     virtual bool sflow_window(lexer*, bool) { return false; }
-    // ... the pressure of the step (as sflow_press_step) of the cells i0 <= i < i1, j0 <= j < j1 into v, row by row: the
-    // window and the one of the step before; false: none
-    virtual bool sflow_press_window(lexer*, int&, int&, int&, int&, std::vector<double>&) { return false; }
+    virtual int sflow_windows() const { return 0; }
+    // ... the pressure of the step (as sflow_press_step) around ship nb, the cells i0 <= i < i1, j0 <= j < j1 into v, row by
+    // row: the window and the one of the step before; false: none
+    virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&) { return false; }
+    // ... the cells the pressure of ship nb can reach
+    virtual void sflow_window_cells(int, int&, int&, int&, int&) const {}
+    // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step
+    virtual void sflow_step_end(lexer*, fdm2D*, ghostcell*) {}
+    // ... with friction (A 218 1): the shear stress of the hull on the water below it into b->F (comp 0), b->G (1)
+    // ... X 402 2: the hull rigid on the water, before the fluxes of a stage
+    virtual bool sflow_hull_on() const {return false;}
+    virtual void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) {}
+    // ... X 402 3: the cross flow below the hull, after the update of the discharge of a stage (its water depth and discharge,
+    // the weight of the start of the step, the stage, the last one)
+    virtual void sflow_hull_cross(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, int, bool) {}
+    // ... both with the semi-implicit step: the position of the hull before the ship moves, that from the
+    // new water level; the stiffness of the hull, the draft
+    // less its position the draft at the end of the step and the pressure head e at its start (false: X 402 1); the cross flow after the step (draft, water depth, discharge; false: none)
+    virtual void sflow_hull_plane(lexer*, fdm2D*, ghostcell*) {}
+    virtual void sflow_hull_plane_new(lexer*, fdm2D*, ghostcell*, slice&) {}
+    virtual bool sflow_hull_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&) {return false;}
+    virtual bool sflow_hull_cross_SI(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&) {return false;}
+    // ... the largest time step of a ship on external dynamics, semi-implicit step
+    virtual double sflow_dt_cap() const {return 1.0e20;}
+    virtual void sflow_hull_friction(lexer*, fdm2D*, int) {}
+    // ... SFLOW on a device: the stress over the density in the windows around the hulls
+    virtual void sflow_hull_shear(lexer*, fdm2D*, slice&, slice&) {}
     // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
     // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none
     virtual bool nhflow_press(lexer*, slice&) { return false; }

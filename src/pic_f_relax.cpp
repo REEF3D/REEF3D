@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"ioflow.h"
 #include<algorithm>
 #include<cmath>
 #include<mpi.h>
@@ -39,6 +40,7 @@ Architect: Hans Bihs
 // the particles in a column changes a little; pic_f::reseed keeps the water filled): adding them
 // in the gaps of the zones and removing the surplus (the first two versions) pumped water into the
 // tank at the edge of the zone of the wave generation, where the flow leaves it every half period.
+// Only the 3 cells at the boundary of the wave generation are filled and emptied (pic_f::reservoir).
 // The surface of a column is its lowest zero from the water to the air, and the stretch moves it by
 // at most half a cell per step. The columns and their bottoms are those of the whole domain (one value
 // per column, reduced over the ranks), so a split in z gives the same.
@@ -127,6 +129,10 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
         if(ep>1.0e29 || etar[g]>1.0e29 || zb>1.0e29 || ep-zb<=0.0 || etar[g]-zb<=0.0)
         continue;
 
+        // a drop above the surface is not part of the column
+        if(q.z>ep+p->DXM)
+        continue;
+
         // at most half a cell per step
         const double er = std::max(ep-0.5*p->DXM, std::min(ep+0.5*p->DXM, etar[g]));
 
@@ -135,4 +141,40 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
         if(!blocked(p,a,q.x,q.y,zn) && zn<zglo_e)
         q.z = zn;
     }
+}
+
+// The water of a flume that is closed at the other end does not change; the wave generation keeps it
+// (iowave_balance.cpp). The water is that below the surface, which the flow keeps. The volume of the
+// particles is not as good a measure: their density drifts by 10 to 20 % in the zone, where nothing holds
+// it, and by up to 1 % outside (irregular waves, 60 s: 2 mm of 0.2 m).
+// The first call: the water of the start.
+void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc)
+{
+    double v[2] = {0.0,0.0};
+
+    LOOP
+    if((!intopo || a->topo(i,j,k)>=0.0) && (!insolid || a->solid(i,j,k)>=0.0))
+    v[0] += std::min(std::max(0.5+a->phi(i,j,k)/p->DZN[KP],0.0),1.0)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
+
+    // the area of the surface at the start: the columns with water
+    if(water_start<0.0)
+    for(int ci=0; ci<p->knox; ++ci)
+    for(int cj=0; cj<p->knoy; ++cj)
+    for(int ck=0; ck<p->knoz; ++ck)
+    if(a->phi(ci,cj,ck)>=0.0 && a->phi(ci,cj,ck+1)<0.0 && (!intopo || a->topo(ci,cj,ck)>=0.0) && (!insolid || a->solid(ci,cj,ck)>=0.0))
+    {
+    v[1] += p->DXN[ci+marge]*p->DYN[cj+marge];
+    break;
+    }
+
+    double w[2];
+    MPI_Allreduce(v,w,2,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+    if(water_start<0.0)
+    {
+    water_start = w[0];
+    area_start = w[1];
+    }
+
+    pflow->water_balance(p,pgc,w[0]-water_start,area_start);
 }

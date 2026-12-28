@@ -104,7 +104,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     for(int k=klo; k<khi; ++k)
     {
         const int q = cell_index(p,i,j,k);
-        if(p->flag4[q]>0)
+        if(pic_gfm_fluid(p,i,j,k))
         lay[q] = a->phi(i,j,k)>=wl ? 0 : nl+1;
     }
 
@@ -289,7 +289,7 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             }
 
             if(!patch)
-            pgc->gcparax(p,bq,4);
+            pic_gfm_exchange(p,pgc,bq,4);
         }
 
         if(!patch)
@@ -384,78 +384,74 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
 
         // next to a cell of the water (a fluid cell: the level set inside a solid is extended from the
         // water and says nothing about the face; F 66: the cells of the ghost fluid method, pic_gfm_water)
-        if((f0>=wl && p->flag4[cell_index(p,i,j,k)]>0) || (f1>=wl && p->flag4[cell_index(p,i+di,j+dj,k+dk)]>0))
+        if((f0>=wl && pic_gfm_fluid(p,i,j,k)) || (f1>=wl && pic_gfm_fluid(p,i+di,j+dj,k+dk)))
         known[cell_index(p,i,j,k)] = 1;
     }
 
-    field &km = c==0 ? static_cast<field&>(km1) : (c==1 ? static_cast<field&>(km2) : static_cast<field&>(km3));
+    field &km = marks(c);
+    for(int n=0; n<size; ++n)
+    km.V[n] = known[n] ? 1.0 : 0.0;
+
+    // the faces of the grid still unknown, in the order of the loops
+    const long sj = p->kmax, si = (long)p->jmax*p->kmax;
+    std::vector<int> air;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const int q0 = cell_index(p,i,j,0);
+        for(int q=q0; q<q0+p->knoz; ++q)
+        if(!known[q])
+        air.push_back(q);
+    }
+
+    const long nb[6] = {-si,si,-1,1,-sj,sj};
+    const int nn = p->j_dir==1 ? 6 : 4;
+    std::vector<int> set,rest;
 
     for(int L=0; L<layers; ++L)
     {
-        std::vector<char> next = known;
+        set.clear();
+        rest.clear();
 
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
+        for(int q : air)
         {
-            const int f = cell_index(p,i,j,k);
-
-            if(known[f])
-            continue;
-
             double sum=0.0;
             int cnt=0;
-
-            auto add = [&](int si, int sj, int sk)
+            for(int n=0; n<nn; ++n)
+            if(known[q+nb[n]])
             {
-                const int g1 = cell_index(p,i+si,j+sj,k+sk);
-
-                if(!known[g1])
-                return;
-
-                sum += dst.V[g1];
+                sum += dst.V[q+nb[n]];
                 ++cnt;
-            };
-
-            add(-1,0,0); add(1,0,0);
-            add(0,0,-1); add(0,0,1);
-
-            if(p->j_dir==1)
-            {
-            add(0,-1,0); add(0,1,0);
             }
 
             if(cnt>0)
             {
-            dst.V[f] = sum/double(cnt);
-            next[f] = 1;
+            dst.V[q] = sum/double(cnt);
+            set.push_back(q);
             }
+            else
+            rest.push_back(q);
         }
 
-        known.swap(next);
+        for(int q : set)
+        {
+            known[q] = 1;
+            km.V[q] = 1.0;
+        }
+        air.swap(rest);
 
-        for(int n=0; n<size; ++n)
-        km.V[n] = known[n] ? 1.0 : 0.0;
-
-        pgc->gcparax(p,km,c+1);
+        // the values and the marks around the grid, from the neighbouring ranks and across periodic sides
+        // (the boundary values, start1 .. 3, once at the end: no face at a boundary is known)
+        pic_gfm_exchange(p,pgc,km,c+1);
+        pic_gfm_exchange(p,pgc,dst,c+1);
 
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
-
-        if(c==0)
-        pgc->start1(p,dst,10);
-        if(c==1)
-        pgc->start2(p,dst,11);
-        if(c==2)
-        pgc->start3(p,dst,12);
     }
 
     // the air beyond the layers at rest
-    for(int i=0; i<p->knox; ++i)
-    for(int j=0; j<p->knoy; ++j)
-    for(int k=0; k<p->knoz; ++k)
-    if(!known[cell_index(p,i,j,k)])
-    dst.V[cell_index(p,i,j,k)] = 0.0;
+    for(int q : air)
+    dst.V[q] = 0.0;
 
     if(c==0)
     pgc->start1(p,dst,10);
@@ -586,4 +582,63 @@ void cfd_singlephase::ext_end(lexer *p, field &dst, int c)
     dst(i,j,k) = 0.0;
     else if(km(i,j,k)<=0.5)
     dst(i,j,k) = 0.0;
+}
+
+// air_skip.h: the faces of component c between two cells in the air with no water within n cells (in a box of
+// cells) of either. With the velocity of the start of the stage (the extension) they enter the diffusion of
+// the faces nearer to the water, and the next extension writes them anew. around the grid: left out (no loop
+// goes there). n is at most 2: the level set is known in 3 cells around the grid. c = 0 first, then the others
+// with the same level set
+const unsigned char* cfd_singlephase::air_faces(lexer *p, fdm *a, int c, int n)
+{
+    const double wl = pic_gfm_wet41_level(p);
+    const long sJ = p->kmax, sI = (long)p->jmax*p->kmax, size = sI*p->imax;
+
+    // near: water within n cells, made for the first component and taken by the others (in 2D: the plane)
+    if(c==0)
+    {
+        const int j0 = p->j_dir==1 ? 0 : -p->jmin, j1 = p->j_dir==1 ? p->jmax : j0+1;
+        near.assign(size,0);
+        work.resize(size);
+
+        for(int i=0; i<p->imax; ++i)
+        for(int j=j0; j<j1; ++j)
+        {
+            const double *const f = a->phi.V + i*sI + j*sJ;
+            unsigned char *const m = near.data() + i*sI + j*sJ;
+            for(int k=0; k<p->kmax; ++k)
+            m[k] = f[k]>=wl ? 1 : 0;
+        }
+
+        const long st[3] = {1,sI,sJ};
+        for(int d=0; d<(p->j_dir==1 ? 3 : 2); ++d)
+        for(int it=0; it<n; ++it)
+        {
+            const long s = st[d];
+            const int i0 = d==1 ? 1 : 0, k0 = d==0 ? 1 : 0;
+            const int ja = d==2 ? 1 : j0, jb = d==2 ? p->jmax-1 : j1;
+            near.swap(work);
+            near = work;
+            for(int i=i0; i<p->imax-i0; ++i)
+            for(int j=ja; j<jb; ++j)
+            {
+                const unsigned char *const w = work.data() + i*sI + j*sJ;
+                unsigned char *const m = near.data() + i*sI + j*sJ;
+                for(int k=k0; k<p->kmax-k0; ++k)
+                m[k] = w[k] | w[k-s] | w[k+s];
+            }
+        }
+    }
+
+    const long s = c==0 ? sI : (c==1 ? sJ : 1);
+    skip.assign(size,1);
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const long q0 = cell_index(p,i,j,0);
+        for(long q=q0; q<q0+p->knoz; ++q)
+        skip[q] = (near[q] | near[q+s]) ? 0 : 1;
+    }
+
+    return skip.data();
 }

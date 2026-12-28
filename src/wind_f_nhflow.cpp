@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"slice.h"
 #include"slice4.h"
+#include"nhflow_ice.h"
 
 
 void wind_f::wind_forcing_nhf_x(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V, double *F, slice &WL, slice &eta)
@@ -62,6 +63,10 @@ void wind_f::wind_forcing_nhf_dir(lexer *p, fdm_nhf *d, ghostcell *pgc, double *
     psi = psi*psi;
     }
     
+    // ice floes (A 380): the stress on the open water only, the floes take their own wind drag (A 413)
+    if(d->ice!=nullptr)
+    psi *= 1.0 - d->ice->coverage()(i,j);
+
     F[IJK] += psi*(p->W3/p->W1)*Cd*p->A571_u*p->A571_u*comp/p->DZN[KP];
     }
     }
@@ -71,6 +76,10 @@ void wind_f::wind_forcing_nhf_dir(lexer *p, fdm_nhf *d, ghostcell *pgc, double *
     {
     wind_pressure(p,pgc,eta,p->A573,p->A571_u,p->A575,p->A576_s,p->A576_sc,p->A576_c,p->A578,p->A574,p->A572);
     
+    if(d->ice!=nullptr)
+    SLICELOOP4
+    (*Pa)(i,j) *= 1.0 - d->ice->coverage()(i,j);
+
     pgc->gcsl_start4(p,*Pa,1);
     
     LOOP

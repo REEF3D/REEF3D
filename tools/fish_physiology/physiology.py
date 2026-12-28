@@ -30,6 +30,18 @@
 # "gamma" > 0: the demand as SMR plus a power of the speed, m = r_s + (1 - r_s) (U/U_a)^gamma, instead of the
 # exponential (fitted: gamma 2.7, a poorer fit).
 #
+# The level, MMR(W, T) (mmr(), "mmr_model"): the fatigue and the hypoxia are in units of MMR and do not depend on it;
+# the oxygen the fish take, MO2, does. The default MMR 520 is that of post-smolts of 0.3 kg at 13 C (511 in the swim
+# test, Hvas & Oppedal 2019, J. Fish Biol. 95, 893-902). mmr(W, T):
+#  * "size" (the default of fish_agents3d.py with W and T): the measurements of one laboratory on one strain (Matre),
+#    log-linear in the mass between post-smolts (0.3 kg: 511 at 13 C, Q10 1.57; Hvas et al. 2025, Fig. 7) and big salmon
+#    (4 kg: 404 at 9 C, 397 at 19 C, Q10 about 1, the peak after confinement stress; factorial aerobic scope 4.36 at
+#    9 C, so r_s 0.23; Hvas et al. 2025, J. Thermal Biol. 132, 104231), held beyond them: 2.5 kg at 12 C 416.
+#  * "gs": SMR of Groettum & Sigholt (1998, Aquac. Eng. 17, 241-251) at rest, 61.6 W^-0.33 1.03^T (W [kg]), over r_s:
+#    the oxygen model of the CFD studies of oxygen in sea cages (Alver et al. 2022-2024, Wen et al. 2025-2026; fitted to
+#    fish of 1.1-2 kg): 2.5 kg at 12 C 260; post-smolts 539 (511 measured), big salmon at 9 C 204 (404 measured).
+#  * "fixed": 520 at all sizes and temperatures (before Fish Swimming patch 0057).
+#
 # Hypoxia (step(U, dt, O2), O2 the oxygen at the fish over its saturation): the uptake the fish can reach falls
 # linearly from MMR at o2_lim (0.75) to SMR at o2_crit (0.35), and to 0 below it; a demand above it builds the debt.
 # o2_lim and o2_crit are of the order of the limiting oxygen saturation and the critical saturation measured for
@@ -58,6 +70,30 @@ def ucrit_cm(W, T):
 def ucrit(W, T):
     """the same in m/s"""
     return ucrit_cm(W, T) / 100.0
+
+
+# the anchors of mmr(): (mass [kg], MMR at T0, T0 [C], Q10)
+MMR_SMALL = (0.3, 511.0, 13.0, 1.57)       # post-smolts in the swim test (Hvas & Oppedal 2019; Q10 Hvas et al. 2025)
+MMR_BIG = (4.0, 404.0, 9.0, 0.98)          # big salmon (Hvas et al. 2025: 404 at 9 C, 397 at 19 C)
+
+
+def mmr(W, T, model="size", r_s=None):
+    """the maximum metabolic rate [mg O2/kg/h] of an Atlantic salmon of W grams at T C (see the header): "size",
+    "gs" (Groettum & Sigholt 1998, SMR at rest over r_s) or "fixed" (520)"""
+    W = np.asarray(W, float) / 1000.0
+    T = np.asarray(T, float)
+    if model == "fixed":
+        return np.full(np.broadcast(W, T).shape, DEFAULT["MMR"])[()]
+    if model == "gs":
+        rs = DEFAULT["r_s"] if r_s is None else r_s
+        return (61.6 * W ** -0.33 * 1.03 ** T / rs)[()]
+    if model != "size":
+        raise ValueError("mmr_model %s: size, gs or fixed" % model)
+    (w0, m0, t0, q0), (w1, m1, t1, q1) = MMR_SMALL, MMR_BIG
+    a = m0 * q0 ** ((T - t0) / 10.0)
+    b = m1 * q1 ** ((T - t1) / 10.0)
+    x = np.clip(np.log(W / w0) / math.log(w1 / w0), 0.0, 1.0)
+    return (a * (b / a) ** x)[()]
 
 
 class Physiology:

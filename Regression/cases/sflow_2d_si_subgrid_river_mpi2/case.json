@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "np": 2,
+ "steps": 50,
+ "description": "sflow_2d_si_subgrid_river on 2 ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "river",
+  "semi_implicit",
+  "subgrid",
+  "mpi"
+ ],
+ "covers": [
+  "the tables of the cells of the neighbouring rank"
+ ],
+ "architect": "Hans Bihs"
+}

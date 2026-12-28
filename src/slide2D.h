@@ -70,6 +70,14 @@ class solver2D;
 //   initial rear end x_i (W 171), the C3 profile of Tinti, Bortolucci & Chiavettieri (2001, Pure appl. geophys. 158,
 //   App. B), moved in x by X(t) from slide-motion.dat (two columns t [s], X [m], linear in t, constant beyond the
 //   table); h_s(x,t) = profile(x - X(t)), q_x = h_s dX/dt; no friction, no drag (W 155 0), the bed of the water as above
+// - W 170 2: prescribed thickness of the slide along a straight track from slide-profile.dat, e.g. the measured motion of a
+//   laboratory block or the result of another slide model: h_s(s,t) at nt times and ns distances s along the track, linear
+//   in between, over the width B with one cell of transition at the sides:
+//     x0 y0 dir B            the origin of s, the direction of the track [deg from the x axis], the width [m]
+//     nt ns
+//     s_1 ... s_ns           [m], increasing
+//     t h_1 ... h_ns         nt lines, t [s] increasing, h [m]; before and after the table the first and last line
+//   (q_x,q_y) = h_s V, V the velocity of the centre of mass along the track (used by the drag W 155 only)
 //
 // Numerics: finite volumes on the SFLOW slice, MUSCL (minmod) with the hydrostatic reconstruction of Audusse et
 // al. (2004), HLL fluxes, SSP-RK2 sub-steps with their own CFL (W 157) inside the water step; friction and
@@ -200,6 +208,13 @@ private:
     double presc_V(double) const;
     double presc_profile(double) const;
     void presc_set(lexer*, ghostcell*, double);
+    // W 170 2: the table h_s(s,t)
+    int pmode=0;
+    double ptx=0.0, pty=0.0, pdir=0.0, pB=0.0;
+    std::vector<double> psg, phg, pcm;
+    void presc_read_profile(lexer*, ghostcell*);
+    double presc_h(lexer*, double) const;
+    double presc_Vcm(double) const;
 };
 
 #endif

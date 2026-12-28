@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"solver.h"
 #include"nhflow_diffusion.h"
 #include"nhflow_breaking.h"
+#include"nhflow_idiff_cons.h"
 #include"reefamr_krylov.h"
 #include<cmath>
 #include<mpi.h>
@@ -255,6 +256,9 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
             nhflow_stage_obj S = c->S;
             S.psolv = dcap;
             dcur = n;
+            dg[n+1].wl = (c->pp->geo_curv==1) ? nullptr : &c->pmom->stage_WLi(c->d,s);
+            dg[n+1].fd = c->d;
+            dg[n+1].comp = m;
             c->pmom->phase_D(c->pp,c->d,pgc,S,s,m);
         }
         }
@@ -262,10 +266,19 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
         nhflow_stage_obj S = *S0p;
         S.psolv = dcap;
         dcur = -1;
+        dg[0].wl = (p->geo_curv==1) ? nullptr : &mom0->stage_WLi(d0,s);
+        dg[0].fd = d0;
+        dg[0].comp = m;
         mom0->phase_D(p,d0,pgc,S,s,m);
         }
 
         df_core(p);
+
+        for(dgrid &D : dg)
+        {
+        D.wl = nullptr;
+        D.fd = nullptr;
+        }
 
         // the increment with the covered cells and the cells around the patches onto the arrays
         // of the grids, then their ghost cells
@@ -1095,10 +1108,38 @@ double nhflow_amr::df_fine(int id, int side, int r, int K, int k, int kx)
             else if(side==1) { a_f = -M.n[rw]; qo = qq+sI; }
             else if(side==2) { a_f = -M.e[rw]; qo = qq-sJ; }
             else             { a_f = -M.w[rw]; qo = qq+sJ; }
-            sum += area*pp->DZN[kf+marge]*a_f*(x[qo]-x[qq]);
+            const int io = ii + (side==0 ? -1 : (side==1 ? 1 : 0)), jo = jj + (side==2 ? -1 : (side==3 ? 1 : 0));
+            sum += area*pp->DZN[kf+marge]*a_f*(x[qo]-df_ratio(pp,D,a_f,qq,qo,ii,jj,kf,io,jo)*x[qq]);
         }
     }
     return sum;
+}
+
+double nhflow_amr::df_ratio(lexer *pp, const dgrid &D, double cf, int q, int o, int i, int j, int k, int io, int jo)
+{
+    if(D.wl==nullptr || pp->DF[q]<0 || pp->DF[o]<0)
+    return 1.0;
+
+    slice &WL = *D.wl;
+    const double r = MAX(WL(io,jo),pp->A544)/MAX(WL(i,j),pp->A544);
+
+    // the share of the breaking viscosity in the coefficient has the momentum on both sides
+    if(D.fd!=nullptr && pp->A550>0 && cf>0.0)
+    {
+    const double vb = nhflow_idiff_cons::vbf(pp,D.fd,i,j,k,io,jo);
+
+        if(vb>0.0)
+        {
+        const bool xf = io!=i;
+        const double dp = xf ? pp->DXP[MIN(i,io)+marge] : pp->DYP[MIN(j,jo)+marge];
+        const double dn = xf ? pp->DXN[i+marge] : pp->DYN[j+marge];
+        const double fac = (xf && D.comp==0) || (!xf && D.comp==1) ? 2.0 : 1.0;
+
+        return r + (1.0 - r)*MIN(fac*vb/(dp*dn*cf),1.0);
+        }
+    }
+
+    return r;
 }
 
 // y += sg * (T_c + sum V_f T_f / V_c) for every coarse face next to a finer patch (x of vector kx with its cells
@@ -1166,7 +1207,8 @@ void nhflow_amr::df_fix(int kx, int ky, double sg)
                 else if(m.side==1) { a_c = -M.s[rw]; qn = qq-sI; }
                 else if(m.side==2) { a_c = -M.w[rw]; qn = qq+sJ; }
                 else               { a_c = -M.e[rw]; qn = qq-sJ; }
-                const double Tc = a_c*(x[qn]-x[qq]);
+                const int in = ii + (m.side==0 ? 1 : (m.side==1 ? -1 : 0)), jn = jj + (m.side==2 ? 1 : (m.side==3 ? -1 : 0));
+                const double Tc = a_c*(x[qn]-df_ratio(q,D,a_c,qq,qn,ii,jj,k,in,jn)*x[qq]);
                 const double Vc = area*q->DZN[k+marge];
                 y[qq] += sg*(Tc + fine(k)/Vc);
             }

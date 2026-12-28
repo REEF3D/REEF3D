@@ -31,8 +31,9 @@ Architect: Hans Bihs
 //   elastic torsion); the hub as a drum of the hub diameter (2 R_hub) along the shaft; the nacelle as a cylinder of
 //   0.9 of that diameter behind the hub along the shaft, as far behind the tower axis as the hub is before it, and
 //   a post of the tower top diameter from the tower top up to the shaft;
+// * sails, keels and rudders (lifting_system) as their planform in the same way, rotor sails as tubes;
 // * mooring lines are not in it (they are written as lines of their own).
-// Every triangle has its part (1: hull and Morison members, 2: beam elements, 3: blades, 4: hub and nacelle), every
+// Every triangle has its part (1: hull and Morison members, 2: beam elements, 3: blades, sails and foils, 4: hub and nacelle), every
 // point the body it moves with (-1: the ground, or none).
 // body_motion_output: the bodies with a surface of their own (shape <body> stl ...) as rigid bodies, their mesh once and
 // the rigid motion per output (the LAGOON store's bodies, written by coral_reef3d). In the time of the fluid (the

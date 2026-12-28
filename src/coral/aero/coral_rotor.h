@@ -48,6 +48,7 @@ Architect: Hans Bihs
 #define CORAL_ROTOR_H_
 
 #include"coral/aero/coral_rotor_aero.h"
+#include"coral/structure/coral_beam_modes.h"
 #include"coral/structure/coral_blade_table.h"
 #include"coral/structure/coral_drivetrain.h"
 #include"coral/structure/coral_pitch_actuator.h"
@@ -84,6 +85,7 @@ namespace coral
         double pitch_ki = 0.2;      // integral action of the pitch actuator, ki = pitch_ki omega k (0: none)
         int blade_elements = 0;                        // > 0: flexible blades of this many beam elements
         double blade_beta = 0.0022;                    // stiffness-proportional damping of the blades [s]
+        std::vector<double> blade_zeta;                // damping ratios of a blade's first modes instead (coral_beam_modes.h)
         double ea_per_mass = 2.0e7, gj_factor = 0.3;
         rotor_aero_settings aero;                      // B, R_hub, R_tip set by the builder; bem, skew, tower, rho
     };
@@ -98,6 +100,7 @@ namespace coral
         std::vector<int> pitch_bodies;
         std::vector<joint*> pitch_joints;
         std::vector<std::vector<int>> blade_nodes;     // flexible blades: the node bodies from the root to the tip
+        std::vector<beam_modal_damping*> blade_damping;    // with blade_zeta: one per blade
         double R_tip = 0.0;                            // in the rotor plane
         double mass = 0.0, J = 0.0;                    // rotor mass (hub + blades) and inertia about the shaft (without the generator)
     };

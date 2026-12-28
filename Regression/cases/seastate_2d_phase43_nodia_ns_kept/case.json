@@ -1,7 +1,8 @@
 {
  "base": "seastate_2d_phase43_nodia_ns",
  "env": {
-  "REEF3D_SEASTATE_KEPT": "1"
+  "REEF3D_SEASTATE_KEPT": "1",
+  "REEF3D_SEASTATE_QUADRANTS": "0"
  },
  "same_as": "seastate_2d_phase43_nodia_ns",
  "same_as_rtol": 0.0,

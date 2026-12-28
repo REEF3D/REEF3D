@@ -1,0 +1,17 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "quick"
+ ],
+ "description": "Breaking with crest tracking (A 550 4), hydrostatic (A 520 0): a block of water of 1.2 x 1.1 m, 0.4 m high, falls into a basin with 0.1 m of water; bores in x and y.",
+ "covers": [
+  "nhflow_breaking::breaking_barthelemy",
+  "breaking_crest3d: detect, rays in 3D"
+ ],
+ "architect": "Hans Bihs"
+}

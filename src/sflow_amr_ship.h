@@ -30,6 +30,7 @@ Author: Hans Bihs
 class lexer;
 class fdm2D;
 class ghostcell;
+class sixdof_sflow;
 
 using namespace std;
 
@@ -64,9 +65,15 @@ public:
 
     void isource2D(lexer*,fdm2D*,ghostcell*) override final;
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
+    // friction between hull and water (A 218 1), as sixdof_sflow::sflow_hull_friction
+    void sflow_hull_friction(lexer*, fdm2D*, int) override final;
+    // the rigid hull (X 402 2) with the position of level 0, as sixdof_sflow::sflow_hull_rigid
+    void sflow_hull_rigid(lexer*, fdm2D*, ghostcell*) override final;
+    bool sflow_hull_SI(lexer*, fdm2D*, slice&, slice&, slice&, slice&) override final;
+    sixdof_sflow *ship6 = nullptr;
 
-    // the semi-implicit step (A 210 12/13): the pressure of the step, the mean of its start (press_n, sflow_amr::si_step)
-    // and its end, as sixdof_sflow::sflow_press_step
+    // the semi-implicit step (A 210 12/13): the pressure of the step, from its start (press_n, sflow_amr::si_step)
+    // and its end at the time n+theta, as sixdof_sflow::sflow_press_step
     void sflow_midpoint(bool on) override final {mid = on;}
     bool sflow_press_step(lexer*, slice&) override final;
 
@@ -74,6 +81,9 @@ public:
     static double cellwidth(lexer*, int, int);
 
     slice4 press, draft, press_n;
+    bool now = false;   // the body fields are those of the end of the last step (ship_loads), of the patch at nowi, nowj
+    int nowi = 0, nowj = 0;
+    slice4 press_r;     // the pressure with the mean of the finer patches (sflow_amr::ship_loads)
     bool mid = false;
 
     // body kinematics of level 0: u_fb(0..5), centre of gravity

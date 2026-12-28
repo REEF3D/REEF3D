@@ -169,6 +169,7 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
 
 fnpf_theta::~fnpf_theta()
 {
+    device_free();
 }
 
 // A 406 n (default 3, 0 off): a step whose Laplace solves fail (diverged, NaN, the iteration limit N 46), whose
@@ -178,6 +179,10 @@ fnpf_theta::~fnpf_theta()
 // eta, Fifsf, Fi and the viscosity); the crest tracking of A 350 4 is not repeated (once per time step).
 void fnpf_theta::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, convection *pconvec, ioflow *pflow, reini *preini)
 {
+    // N 60: the step with the free surface on a device (fnpf_theta_device.cpp); false: this step on the CPU
+    if(p->N60>0 && !dev_off && device_step(p,c,pgc,psolv,pflow))
+    return;
+
     const bool can_retry = p->A406>0 && pamr==nullptr && p->X10==0 && p->A343==0;
     
     // after a rejected step: grow by at most 2 per step (Adams-Bashforth 2 with variable steps)
@@ -1278,10 +1283,10 @@ void fnpf_theta::relax_affine(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pfl
 // it does not weaken with the step. a <= -1 with period (the zones, A 303 default -200): the RK3 run has -a steps per
 // period of the wave input, s = dt (-a)/T, independent of the grid (the period: fnpf_wave_period.h; without a
 // wave period N 47 0.1).
-void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period)
+double fnpf_theta::relax_fac(lexer *p, double a, bool period, int &rk3eq)
 {
     double fac = 1.0;
-    int rk3eq = 0;
+    rk3eq = 0;
     if(a>0.0)
     fac = p->dt/a;
     
@@ -1319,7 +1324,15 @@ void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period
     }
     if(period && p->count>=2) said=true;
     }
-    
+
+    return fac;
+}
+
+void fnpf_theta::relax_scale(lexer *p, double a, slice &R, slice &T, bool period)
+{
+    int rk3eq = 0;
+    const double fac = relax_fac(p,a,period,rk3eq);
+
     SLICELOOP4
     {
     double r = R(i,j) - T(i,j);

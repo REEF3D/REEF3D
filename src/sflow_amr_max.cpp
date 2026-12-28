@@ -73,6 +73,7 @@ void sflow_amr::max_attach(lexer *p, sflow_print_max *pm)
 
     pm->hide = nring.empty() ? nullptr : nring.data();
     pm->also_write = [this](lexer *q, ghostcell *pgc, bool w, bool pa) { max_write(q,pgc,w,pa); };
+    pm->also_store = [this](lexer *q, vector<lagoon_amr::grid> &g, bool w, bool pa) { max_store(q,g,w,pa); };
     pm->also_point = [this,p](double x, double y, double *v) { return max_point(p,x,y,v); };
     pm->also_emax = [this,p](double &e, double &x, double &y, double &t) { max_emax(p,e,x,y,t); };
 }
@@ -338,6 +339,48 @@ void sflow_amr::max_write(lexer *p, ghostcell *pgc, bool hw, bool hpa)
         }
         out<<"</Block>\n</vtkMultiBlockDataSet>\n</VTKFile>\n";
         out.close();
+    }
+}
+
+// P 18: the maxima of the blocks of this rank as grids of the LAGOON store (sflow_print_max::store has the native grid)
+void sflow_amr::max_store(lexer *p, vector<lagoon_amr::grid> &grids, bool hw, bool hpa)
+{
+    if(!max_on(p) || p->P112<=0)
+    return;
+
+    for(int id : lev[0])
+    {
+        sflow_amr_patch *c = SP(id);
+        if(c->mx[0].empty())
+        continue;
+        lexer *pp = c->pp;
+
+        // (blocks are there on a curvilinear grid only: G 50 1)
+        lagoon_amr::grid g;
+        g.nx = c->nx;
+        g.ny = c->ny;
+        g.curvilinear = true;
+        for(int jj=EY; jj<=EY+c->ny; ++jj)
+        for(int ii=EXT; ii<=EXT+c->nx; ++ii)
+        {
+            g.x.push_back(pp->XN2D[pp->nij(ii,jj)]);
+            g.y.push_back(pp->YN2D[pp->nij(ii,jj)]);
+        }
+
+        const long nc = long(g.nx)*g.ny;
+        g.values.assign(size_t(sflow_print_max::store_count(hw,hpa,true))*nc,0.0);     // (covered: 0)
+        double mv[NF], ov[NF];
+        long n = 0;
+        for(int jj=EY; jj<EY+c->ny; ++jj)
+        for(int ii=EXT; ii<EXT+c->nx; ++ii)
+        {
+            const int q = mlij(pp,ii,jj);
+            for(int f=0; f<NF; ++f)
+            mv[f] = c->mx[f][q];
+            sflow_print_max::outvalues(mv, c->mxst && pp->flagslice4[q]>0, ov);
+            sflow_print_max::store_cell(g,n++,ov,c->b->bed(ii,jj),p->wd,hw,hpa);
+        }
+        grids.push_back(std::move(g));
     }
 }
 

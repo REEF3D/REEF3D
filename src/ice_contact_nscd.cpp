@@ -37,6 +37,9 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 {
     const int nb = int(b.size());
 
+    // body that carries the motion of a polygon: itself, or the body it is a part of
+    auto dyn = [&](int n) {return b[n].ma>=0 ? b[n].ma : n;};
+
     for(auto &bd : b)
     {
     bd.fx=bd.fy=0.0;
@@ -63,7 +66,7 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 
     if(wallflag==1)
     for(int n=0; n<nb; ++n)
-    if(b[n].im>0.0)
+    if(b[n].im>0.0 && !b[n].px.empty())
     walls(b,n,dt);
 
     const int nc = int(con.size());
@@ -104,7 +107,7 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 
     for(auto &c : con)
     {
-        ice_body2D &A = b[c.a];
+        ice_body2D &A = b[dyn(c.a)];
         const int wall = (c.b<0);
 
         double imb=0.0, iIb=0.0, vbx=0.0, vby=0.0, wb=0.0;
@@ -115,7 +118,7 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 
         if(!wall)
         {
-        ice_body2D &B = b[c.b];
+        ice_body2D &B = b[dyn(c.b)];
         c.rbx = c.px - B.x;
         c.rby = c.py - B.y;
         imb = B.im; iIb = B.iI;
@@ -181,7 +184,7 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 
         if(!wall)
         {
-        ice_body2D &B = b[c.b];
+        ice_body2D &B = b[dyn(c.b)];
         B.vx += B.im*Px;
         B.vy += B.im*Py;
         B.w  += B.iI*(c.rbx*Py - c.rby*Px);
@@ -193,9 +196,9 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
     for(int it=0; it<iter; ++it)
     for(auto &c : con)
     {
-        ice_body2D &A = b[c.a];
+        ice_body2D &A = b[dyn(c.a)];
         const int wall = (c.b<0);
-        ice_body2D *B = wall ? nullptr : &b[c.b];
+        ice_body2D *B = wall ? nullptr : &b[dyn(c.b)];
 
         const double tx = -c.ny, ty = c.nx;
 
@@ -255,15 +258,15 @@ void ice_contact_nscd::solve(vector<ice_body2D> &b, double dt, int is2D)
 
         if(c.Pn>0.0)
         {
-        b[c.a].fx -= Px/dt;
-        b[c.a].fy -= Py/dt;
-        ++b[c.a].ncontact;
+        b[dyn(c.a)].fx -= Px/dt;
+        b[dyn(c.a)].fy -= Py/dt;
+        ++b[dyn(c.a)].ncontact;
 
         if(c.b>=0)
         {
-        b[c.b].fx += Px/dt;
-        b[c.b].fy += Py/dt;
-        ++b[c.b].ncontact;
+        b[dyn(c.b)].fx += Px/dt;
+        b[dyn(c.b)].fy += Py/dt;
+        ++b[dyn(c.b)].ncontact;
         }
         }
 
@@ -336,6 +339,8 @@ void ice_contact_nscd::broadphase(vector<ice_body2D> &b, double dt)
     {
         const int ia = order[n];
         const ice_body2D &A = b[ia];
+        if(A.px.empty())
+        continue;
         const double xa_max = A.x + A.rb + 2.0*vmax*dt + slop;
 
         for(int m=n+1; m<nb; ++m)
@@ -346,7 +351,7 @@ void ice_contact_nscd::broadphase(vector<ice_body2D> &b, double dt)
             if(B.x - B.rb > xa_max)
             break;
 
-            if(A.im==0.0 && B.im==0.0)
+            if((A.im==0.0 && B.im==0.0) || B.px.empty() || (A.ma>=0 && A.ma==B.ma))
             continue;
 
             // speculative margin from the closing speed bound

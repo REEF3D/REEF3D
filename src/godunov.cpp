@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"godunov.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -188,10 +189,22 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     for(std::vector<double> *v : {&sf,&sx,&sy,&sz,&uc,&vc,&wc,&tx,&ty,&tz})
     v->assign(n,0.0);
 
+    // the faces in the air of the single phase that are left out (air_skip.h), and the control volumes that
+    // no other one reads: those whose neighbours are left out as well
+    const unsigned char *const skip = (ipol<=3 && p->N59==0) ? air_skip : nullptr;
+    const long aI = (long)p->jmax*p->kmax, aJ = p->kmax;
+    auto unread = [&](long c) -> bool
+    {
+        return skip[c] && skip[c-1] && skip[c+1] && skip[c-aI] && skip[c+aI] && (!ydir || (skip[c-aJ] && skip[c+aJ]));
+    };
+
     for(int ii=i0; ii<i0+ni; ++ii)
     for(int jj=j0; jj<j0+nj; ++jj)
     for(int kk=k0; kk<k0+nk; ++kk)
     {
+        if(skip!=nullptr && unread((ii-p->imin)*aI + (jj-p->jmin)*aJ + kk-p->kmin))
+        continue;
+
         const int q = id(ii,jj,kk);
         const double fc = f(ii,jj,kk);
         double v1, v2;
@@ -634,14 +647,17 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
 
     if(ipol==1)
     ULOOP
+    if(skip==nullptr || !skip[IJK])
     a->F(i,j,k) += (sl && air(i,j,k)) ? sl_term(i,j,k) : term(i,j,k);
 
     if(ipol==2)
     VLOOP
+    if(skip==nullptr || !skip[IJK])
     a->G(i,j,k) += (sl && air(i,j,k)) ? sl_term(i,j,k) : term(i,j,k);
 
     if(ipol==3)
     WLOOP
+    if(skip==nullptr || !skip[IJK])
     a->H(i,j,k) += (sl && air(i,j,k)) ? sl_term(i,j,k) : term(i,j,k);
 
     if(ipol==4)

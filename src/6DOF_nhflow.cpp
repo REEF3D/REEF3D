@@ -334,8 +334,8 @@ void sixdof_nhflow::added_mass_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, solv
     
     starttime = pgc->timer();
     
+    // (also of the bodies an external solver moves: it gets the added mass with the loads, ext_loads)
     for (int nb=0; nb<number6DOF;++nb)
-    if(!ext_drives(nb))
     fb_obj[nb]->added_mass_nhflow(p,d,pgc,psolv,WL);
     
     p->fbtime+=pgc->timer()-starttime;
@@ -545,4 +545,15 @@ void sixdof_nhflow::body_state(int n, double *s) const
     for(int r=0; r<3; ++r)
     for(int q=0; q<3; ++q)
     s[9+3*r+q] = b.R(r,q);
+}
+
+bool sixdof_nhflow::contact_body(int n, contact_hull &H) const
+{
+    return fb_obj[n]->contact_body(H);
+}
+
+void sixdof_nhflow::contact_load(int n, const double *F, const double *shift)
+{
+    // (a body of an external solver takes the load, its place belongs to that solver)
+    fb_obj[n]->contact_load(F,ext_drives(n) ? nullptr : shift);
 }

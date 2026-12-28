@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <functional>
 
 namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail; struct rmg_dfp; struct rmg_tile;}
 
@@ -78,7 +79,7 @@ enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_T
 //  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
 //  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
 //  reefmg_device_kernels.h
-const int RMG_MCN=16;
+const int RMG_MCN=20;   // 16 .. 19: the Robin top row of FNPF A 310 5 (rmg_mf_row), 0 without
 
 //  N 27 on level 0 (rmg_level_desc::mf): 1 the regular columns are smoothed from their column data
 //  (rmg_smooth_mf) and not factored, their rows are still uploaded and read by the restriction, the
@@ -232,9 +233,30 @@ public:
     //  N 44 of the host's solves).  0: tol alone (the default)
     void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
     //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
-    //  the start is (0: off); start_residual: that of the start of the last krylov_gpu (after its wait)
+    //  the start is (0: off); krylov_start: that of the start of the last krylov_gpu (after its wait)
     void set_target(float target){ktarget=target;}
-    double start_residual();
+    double krylov_start();
+    //  the scalars "done" and |r| of krylov_gpu in the memory of level 0: a kernel of the caller queued behind the
+    //  solve reads there whether it has stopped (done not 0) and with a finite residual
+    const float* krylov_done();
+    const float* krylov_norm();
+    //  krylov_gpu calls f with its iterations on their way, before it waits for the stop: launches of the caller that
+    //  follow the solve, gated by krylov_done (it is called again if more iterations follow). Only with one queue and
+    //  one buffer for both (use_buffer). An empty f: none
+    void set_after(const std::function<void()> &f){kafter=f;}
+
+    //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
+    //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
+    //  of its own around the same memory (build without this) the launches of the caller and of the solve are not
+    //  ordered, whatever the order of their commits (validation 52 of NHFLOW, 18_wave_passes of FNPF)
+    void use_buffer(void *b,long off){extbuf=b; extoff=off;}
+    //  build() has bound the buffer of use_buffer (the reference device: the memory itself, always)
+    virtual bool one_buffer() const {return true;}
+
+    //  what is queued so far starts (flush); mark: its number, wait_mark: the device has done everything up to it (true
+    //  at once where nothing is left to wait for)
+    virtual long mark(){flush(); return 0;}
+    virtual void wait_mark(long){}
 
     //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
     //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
@@ -258,7 +280,7 @@ public:
     //  the last outer_df / outer_df_gpu solve: |r0| / |b| of its start value, and the applications of the
     //  preconditioner it needed (two per iteration, one in an iteration that stopped at s; without the gated ones
     //  that vcycles() counts with the scalars on the device)
-    double start_residual() const {return r0rel;}
+    double outer_start_residual() const {return r0rel;}
     int applications() const {return lastapp;}
     //  outer_df's iterations since the last reset_vcycles()
     long outer_iterations() const {return nouter;}
@@ -468,8 +490,14 @@ protected:
     long nkq=0;                 // see krylov_queued()
     int kbatch=2;               // krylov_gpu: the iterations queued at first (the last solve's)
     int vflush=1;               // see flush()
+    //  krylov_gpu: the next iteration queued while the last one runs, if the residual of the one before and its mean
+    //  reduction say that the last one does not reach the stop (REEFMG_DEVICE_KAHEAD=0: a wait first)
+    int kahead=1;
+    std::function<void()> kafter;   // see set_after
+    void *extbuf=nullptr;       // see use_buffer
+    long extoff=0;
     int dfbatch=2;              // outer_df_gpu: the same
-    double r0rel=0.0;           // see start_residual()
+    double r0rel=0.0;           // see outer_start_residual()
     int lastapp=0;              // see applications()
     int dfg=RMG_DOTG;           // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };

@@ -134,7 +134,8 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     const double *const __restrict sigy  = p->sigy;
     const double *const __restrict sigxx = p->sigxx;
     const double *const __restrict Uin   = c->Uin;
-    const fnpf_body_bc body(p->X10>0 && c->FBF!=nullptr, c->FBF, c->FBu, c->FBv, c->FBw, flag7);
+    const fnpf_body_bc body(p->X10>0 && c->FBF!=nullptr, c->FBF, c->FBu, c->FBv, c->FBw,
+                            c->FBx, c->FBy, c->FBz, flag7);
     
     double *const __restrict Mp = c->M.p.data();
     double *const __restrict Mn = c->M.n.data();
@@ -496,7 +497,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
                 mb = 0.0;
             }
             
-            body.faces(q,sI,sJ, p->DXP[IM1],p->DXP[IP],p->DYP[JM1],p->DYP[JP],p->DZN[KP],p->DZN[KM1],sz,
+            body.faces(q,sI,sJ, f,fm,sbm_row, p->DXP[IM1],p->DXP[IP],p->DYP[JM1],p->DYP[JP],p->DZN[KP],p->DZN[KM1],sz,
                        mp,ms,mn,me,mw,mt,mb,rv);
             
             // south
@@ -603,7 +604,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             if(flag7[q+2]<0 && flag7[q+1]>0)
             {
             rv -= mt*f[q+2];
-            sbm_row = mt*fm;
+            sbm_row += mt*fm;
             if(mtsurf!=nullptr)
             mtsurf[n] = mt;
             mt = 0.0;

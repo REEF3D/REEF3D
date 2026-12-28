@@ -24,8 +24,10 @@ Author: Hans Bihs
 #include"nhflow_fsf_f.h"
 #include"lexer.h"
 #include"nhflow_curv.h"
+#include"nhflow_bodyflux.h"
 #include"fdm_nhf.h"
 #include"seastate_nhflow.h"
+#include"nhflow_lock.h"
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"patchBC_interface.h"
@@ -80,12 +82,18 @@ void nhflow_fsf_f::rk2_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     K(i,j) += -p->DZN[KP]*((d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
     }
     
+    // ship lock (lock.txt): the discharge of the ports, before the rate of the level: under a hull that covers the column in
+    // part it raises the water over the open part only
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     // VRANS: d/dt int_{-h}^{eta} n dz = n(eta) deta/dt -> divide the column divergence by the
     // porosity at the free surface, not layer by layer (mass error for vertically varying n)
     SLICELOOP4
     {
     k = p->knoz-1;
     K(i,j) /= PORSURFNH;
+    K(i,j) = nhflow_bodyflux::level_rate(p,d,IJK,K(i,j));    // X 15 11: over the open part of the column
     }
     
     // EXPERIMENT NHF_SRC: the sources of the column (nhflow_srchull.h)
@@ -97,6 +105,10 @@ void nhflow_fsf_f::rk2_step1(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
+    
+    // ship lock (lock.txt): the correction of the volume of a closed chamber
+    if(d->lock!=nullptr)
+    d->lock->mass_correction(p,K);
     
     
     SLICELOOP4
@@ -147,12 +159,18 @@ void nhflow_fsf_f::rk2_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     K(i,j) += -p->DZN[KP]*((d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
     }
     
+    // ship lock (lock.txt): the discharge of the ports, before the rate of the level: under a hull that covers the column in
+    // part it raises the water over the open part only
+    if(d->lock!=nullptr)
+    d->lock->mass_source(p,K);
+    
     // VRANS: d/dt int_{-h}^{eta} n dz = n(eta) deta/dt -> divide the column divergence by the
     // porosity at the free surface, not layer by layer (mass error for vertically varying n)
     SLICELOOP4
     {
     k = p->knoz-1;
     K(i,j) /= PORSURFNH;
+    K(i,j) = nhflow_bodyflux::level_rate(p,d,IJK,K(i,j));    // X 15 11: over the open part of the column
     }
     
     // EXPERIMENT NHF_SRC: the sources of the column (nhflow_srchull.h)
@@ -164,6 +182,10 @@ void nhflow_fsf_f::rk2_step2(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow* pflow
     // REEF3D::SEASTATE: Stokes transport in the continuity (A 751 2)
     if(d->wave!=nullptr)
     d->wave->mass_source(p,d,K);
+    
+    // ship lock (lock.txt): the correction of the volume of a closed chamber
+    if(d->lock!=nullptr)
+    d->lock->mass_correction(p,K);
     
     SLICELOOP4
     d->WL(i,j) = 0.5*d->WL(i,j) + 0.5*WLRK1(i,j) + 0.5*p->dt*K(i,j);

@@ -1,0 +1,39 @@
+{
+ "base": "cfd_2d_dambreak",
+ "np": 2,
+ "steps": 60,
+ "ctrl_set": {
+  "M 10": "2",
+  "P 18": "2",
+  "P 20": "20"
+ },
+ "keep_keys": [
+  "P 20"
+ ],
+ "ctrl_add": [
+  "B 180 1",
+  "B 181 0.01 1.0 30.0",
+  "B 183 0.005 2.0 45.0",
+  "B 192 5.0 1.5 0.4 0.0"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "levelset",
+  "sloshing",
+  "lagoon"
+ ],
+ "description": "cfd_2d_dambreak in a tank that is shaken in x and z (B 181, B 183) and turned about an axis along y (B 192), its volume as VTU files, whose points move with the tank, and in the LAGOON store (P 18 2), which keeps the grid at rest and a translation and a rotation per output (SPEC 2.4); before patch LAGOON/0039 the store refused B 180, B 191 and B 192. The phases of B 181 and B 183 are in degrees, in the points of the output as in the body force since patch LAGOON/0045 (before: in radians).",
+ "covers": [
+  "lagoon_output: grid_moves, grid_motion (CFD)",
+  "lagoon_store::write_motion",
+  "vtu3D::structureWrite with B 181 - B 183, B 192"
+ ],
+ "files_present": [
+  "REEF3D_CFD_VTU/*.pvtu",
+  "REEF3D_CFD.lagoon/volume/translation/c/0/0",
+  "REEF3D_CFD.lagoon/volume/rotation/c/0/0"
+ ],
+ "architect": "Hans Bihs"
+}

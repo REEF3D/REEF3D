@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef SFLOW_DEVICE_H_
 #define SFLOW_DEVICE_H_
 
+#include"sflow_device_waves.h"
 #include <string>
 #include <functional>
 #include <vector>
@@ -69,7 +70,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_UH0, SFA_UH1, SFA_UH2, SFA_VH0, SFA_VH1, SFA_VH2,
                 SFA_U, SFA_V,
                 SFA_DEP,                            // still water depth
-                SFA_KS2,                            // g n^2 (Manning)
+                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed
+                                                    //     (A 750): 2 per cell
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
                 SFA_FC,                             // Coriolis parameter (W 211), wind stress Tx, Ty and air pressure
@@ -90,8 +92,9 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
 //  cells, ETA2 for the depth of the gravity term, EL2 for the last increment of the level.  After SIA_N: six arrays
 //  per coarse level of the eta solve (couplings, reaction, diagonal, solution, right-hand side)
 enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
-                   SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth
-                   SIA_KS,                          // roughness height (friction of the faces)
+                   SIA_HXO, SIA_HYO, SIA_QXO, SIA_QYO, SIA_WLO,     // time levels: depth and discharge of the faces, depth,
+                   SIA_QXD, SIA_QYD,                // ... rate of change of the discharge of the faces (sis_face_a)
+                   SIA_KS,                          // roughness height (friction of the faces), the waves as SFA_KS2: 2 per cell
                    SIA_HX, SIA_HY, SIA_ALX, SIA_ALY, SIA_MFX, SIA_MFY, SIA_QXA, SIA_QYA, SIA_QXN, SIA_QYN,
                    SIA_CX0, SIA_CY0, SIA_QXE, SIA_QYE, SIA_AX, SIA_AY,
                    SIA_AXS, SIA_AYS, SIA_RR, SIA_DG, SIA_Z, SIA_R,  // eta solve, level 0
@@ -130,6 +133,15 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_OLV,                         // ... their level before it, two numbers each
                    SIA_NB,                          // weight of the numerical beach (B 99 1/2) of the cells, 1 outside
                    SIA_GEN,                         // the relaxation wave generation (B 98 2): 6 numbers per cell of its zone
+                   SIA_WVF, SIA_WVS, SIA_Z0C,       // REEF3D::SEASTATE (A 750, sflow_device_seastate.cpp): 7 numbers per cell (wave
+                                                    //     force x, y, div(M), roughness of the sea state, Stokes transport x, y,
+                                                    //     velocity of the breaker turbulence), the mass source of the semi-implicit step, W 207 7: the table of the
+                                                    //     Charnock roughness
+                   SIA_WVJ,                         // ... the part of the vortex force (A 751 2) with the current of the stage and
+                                                    //     the mixing by the breaking waves, as in SFA_FC, 2 numbers per cell
+                   SIA_GWP, SIA_GWK, SIA_GWT,       // ... a first-order irregular wave (sis_gwave): cos, sin of the phases of
+                                                    //     the cells per component, 7 numbers per component, cos, sin of
+                                                    //     -w t - e of the step
                    SIA_SPS,                         // X 10 3: the level of the ship pressure of the step, -p/(rho g)
                    SIA_DCE, SIA_DCW, SIA_DCN, SIA_DCS, // A 212 2: the coefficients of the implicit diffusion of a component
                    SIA_DDG, SIA_DRH,                // ... its diagonal and right-hand side
@@ -137,6 +149,8 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_UHD, SIA_VHD,                // ... the stage momenta after the diffusion (sflow_idiff: UHDIFF, VHDIFF)
                    SIA_CG,                          // curvilinear grid: per cell the normal distances of its i- and j-face
                                                     // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
+                   SIA_LID,                         // X 402 2/3 (sflow_device_hull.cpp): the draft of the rigid hulls (explicit step)
+                   SIA_HK, SIA_HS,                  // ... their storage in the eta system (sis_hull)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -161,6 +175,10 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  ... the state at the start of a step without waits, to run it again (ex_save): eta, el, UH, VH, U, V,
                    //  WH, W, P; the two wet flags
                    XNA_S0, XNA_S1, XNA_S2, XNA_S3, XNA_S4, XNA_S5, XNA_S6, XNA_S7, XNA_S8, XNA_SW0, XNA_SW1,
+                   //  wave breaking (A 246 1/2, sflow_device_brk.cpp): the flags of the step, those of the output, the cells of
+                   //  a ship (X 10 3), the flags at the start of the step (ex_save); A 248 1: the level at the end of the last
+                   //  two explicit steps before the sweep (eta_n of the CPU), in turns
+                   XNA_BRK, XNA_BPR, XNA_BSH, XNA_SBK, XNA_BE0, XNA_BE1, XNA_BL0, XNA_BL1,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -172,14 +190,21 @@ struct sfl_host_par
     double th=0.0, r=1.0, a232=0.0, stc=0.0, fts=0.0, ff=1.0, ffm=1.0;
     int fast=0, nh=0, hq=0, lap=0, dw=0, ngl=0, ship=0, dc=0, ncc=0, ndg=0, xbeach=0, xps=0, xfd=0, nhm=0;
     double cwn=0.0, adisp=1.0, bdisp=0.0, c=0.0, kw=0.0, nu=0.0, lvo=0.0, lvl=0.0, ctol=0.0;
-    int ngen=0, gsw=0;
+    int ngen=0, gsw=0, gwm=0, gwl=0;
+    double gwd=0.0;
     double gr=0.0;
-    int io=0;
+    int io=0, fall=0;
     int curv=0;
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
     int mw=0;
     int mev=0, mlaw=0, mnw=0, mcurv=0;
     double mtw=0.0, mra=0.0, mrp=0.0, mcap=0.0, mflo=0.0;
+    int wvf=0, mzf=0;
+    double wvr=0.0, mzc=0.0;
+    int a246=0, a248=0, bn=0, brl=1;   // bn: the slot of the level of the last step (XNA_BE0, XNA_BE1; the host only)
+    double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
+    int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
+    double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -199,13 +224,19 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.stc=REAL(H.stc); Q.fts=REAL(H.fts); Q.ff=REAL(H.ff); Q.ffm=REAL(H.ffm);
     Q.fast=H.fast; Q.nh=H.nh; Q.hq=H.hq; Q.lap=H.lap; Q.dw=H.dw; Q.ngl=H.ngl; Q.ship=H.ship; Q.dc=H.dc; Q.ncc=H.ncc; Q.ndg=H.ndg; Q.xbeach=H.xbeach; Q.xps=H.xps; Q.xfd=H.xfd; Q.nhm=H.nhm;
     Q.cwn=REAL(H.cwn); Q.adisp=REAL(H.adisp); Q.bdisp=REAL(H.bdisp); Q.c=REAL(H.c); Q.kw=REAL(H.kw); Q.nu=REAL(H.nu); Q.lvo=REAL(H.lvo); Q.lvl=REAL(H.lvl); Q.ctol=REAL(H.ctol); Q.cpad=REAL(0.0);
+    Q.gwm=H.gwm; Q.gwl=H.gwl; Q.gwd=REAL(H.gwd); Q.gwpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
-    Q.io=H.io; Q.iopad=0;
+    Q.io=H.io; Q.fall=H.fall;
     Q.curv=H.curv; Q.cvpad=0;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
     Q.mw=H.mw; Q.mwpad=0;
     Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
     Q.mtw=REAL(H.mtw); Q.mra=REAL(H.mra); Q.mrp=REAL(H.mrp); Q.mcap=REAL(H.mcap); Q.mflo=REAL(H.mflo); Q.mfpad=REAL(0.0);
+    Q.wvf=H.wvf; Q.mzf=H.mzf; Q.wvr=REAL(H.wvr); Q.mzc=REAL(H.mzc);
+    Q.a246=H.a246; Q.a248=H.a248; Q.a247=REAL(H.a247); Q.a249=REAL(H.a249); Q.a355=REAL(H.a355); Q.dxm=REAL(H.dxm);
+    Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
+    Q.rig=H.rig; Q.brl=H.brl;
+    Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -263,7 +294,8 @@ public:
     //  tlo, thi: cells of the lexer's grid left out at its -i and +i ends (a block of a multi-block grid with an open
     //  face, B 522: its open face is the edge of the device's grid, the extra cells beyond it the ghost cells of the
     //  edge); the device's cell i is the lexer's cell i + tlo
-    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0);
+    sflow_device(lexer*,fdm2D*,std::string &err,int ngen=0,int tlo=0,int thi=0,
+                 const sflow_device_waves *gw=nullptr);
     ~sflow_device();
 
     bool ok() const {return be!=nullptr;}
@@ -289,6 +321,7 @@ public:
     void step_begin(lexer*);
     void step_stage(int s);
     void step_finish();
+    void step_sweep();
     int rk_stages() const {return rk;}
     //  waits for the device (false: it failed)
     bool wait();
@@ -363,6 +396,7 @@ public:
     void si_begin(lexer*);
     void si_stage_a(int s);
     void si_stage_b(int s);
+    void jump_exchange();
     void si_stage_g(int s);                 // ... SSP-RK: si_stage_b is si_stage_g (ghost cells), si_stage_f (fluxes)
     void si_stage_f(int s);
     void si_assemble();
@@ -415,10 +449,27 @@ public:
 
     //  W 200: the wind stress and the air pressure gradient of the step from met_forcing (after met_forcing::update at
     //  the start of the step, on the host)
-    bool met_forcing_on() const {return P.mw!=0;}
+    bool met_forcing_on() const {return (P.mw&3)!=0;}
     void met_set(lexer*,fdm2D*);
     //  ... evaluated on the device from the file of W 200 2 (mev: sis_mcell, sis_mgrad); met_step instead of met_set
-    bool met_on_device() const {return P.mw!=0 && mev;}
+    bool met_on_device() const {return (P.mw&3)!=0 && mev;}
+
+    //  REEF3D::SEASTATE (A 750 1/2; sflow_device_seastate.cpp): the wave fields of the grid from the host after a wave step
+    //  or an exchange (the device idle), and every step, after the met forcing, the force with its ramp
+    //  Sediment transport (S 10, sflow_f_device_sed.cpp): the bed update is host work at the end of a step, after the last
+    //  stage and before the wetting and drying sweep, as in the CPU step.  bed_step: set for the steps with a bed update,
+    //  the device is at that point when it is called; bed_pull: the fields there; bed_set: the still water depth of
+    //  b to the device, the water column of the cells is kept
+    std::function<void()> bed_step;
+    void bed_pull(lexer*,fdm2D*);
+    void bed_set(fdm2D*);
+    void bed_here();
+    //  ... a block of a multi-block grid, its step and sweep done: the sweep again with the new bed
+    void bed_sweep();
+    bool waves_on() const {return P.wvf!=0;}
+    void waves_set(lexer*,fdm2D*);
+    void waves_step(double ramp);
+    void waves_vortex(int E,int L,int W);
     void met_ini(lexer*);
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
@@ -431,6 +482,11 @@ public:
     void mb_wd_end();
     long mb_changed(const std::vector<long> &rows) const;   // rows whose pattern changed in the last pass
     double si_tol() const {return stol;}
+    //  A 233 1: the eta solve of this step starts from the extrapolated level (si_begin); si_guess_off: from zero after
+    //  all (multi-block: every grid starts the same way); the residual of the zero start (sc 19) after si_rows_guess
+    bool si_guess() const {return sguse;}
+    void si_guess_off();
+    double si_rr_zero(double rr) const {const double z=get(SIA_SC,19); return (sguse && z>0.0) ? z : rr;}
     int si_wdmax() const {return wdmax;}
     void mb_set_counts(int it,int wd) {siter=it; swd=wd;}   // the iterations and passes of the solve over all blocks
     //  the cells dq take the arrays a (numbers) and ab (bytes) of the cells sq of src
@@ -497,6 +553,9 @@ private:
     long bytes=0;
     bool si=false;           // the semi-implicit step
     bool sfirst=true;        // its first step
+    bool sguess=false;       // A 233 1: the eta solve (hydrostatic) starts from the level extrapolated from the last two steps
+    bool sguse=false;        // ... in this step (not the first step, the time step within 0.2 to 5 times the last one)
+    void si_rows_guess(bool mask);   // ... the rows of the first solve: r.r of the zero start into sc 19, then r = r1 - A d
     int le=0;                // the arrays of the level of the current state (the semi-implicit step: 0 and 1 in turn)
     std::vector<int> slx, sly;   // cells of the levels of the eta solve
     int snb=0;               // partial sums per row
@@ -540,6 +599,7 @@ private:
     void counted_launch(const sfl_launch&);
     bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
+    double drho=0.0;              // ... the largest eigenvalue of their iteration (the Chebyshev weights with A 246 2)
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
     int nhm=20;              // FGMRES(m)
     int scgcur=2, scgit=0;   // the state of a solve of si_cg queued with mode 1
@@ -591,12 +651,20 @@ private:
     //  momenta of the stage output (sfl_gen_mom); the semi-implicit step once per step (sis_gen_eta, sis_gen_mom)
     bool gen=false;
     int ngen=0;
+    int gwn=0;                    // ... the components of an irregular wave, 0: the targets come from the host
+    double gwts=0.0, gwte=1.0e20; // ... its time window
+    std::vector<double> gwe;      // ... w, e of the components
   public:
     void set_beach(lexer*,const std::vector<double>&);
     //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
-    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int);
+    void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int,
+                 const sflow_device_waves *gw=nullptr);
     //  ... the targets of the step (4 numbers per cell) and the ramp; between steps (the device is idle)
     void gen_targets(const std::vector<double>&,double);
+    //  ... or a first-order irregular wave the device evaluates itself (sflow_device_waves.h; given to the constructor):
+    //  the time and the ramp of the step
+    bool gen_waves_on() const {return P.gwm>0;}
+    void gen_waves(double t,double ramp);
     bool generation() const {return gen;}
     //  the still water depth of the faces as the CPU holds it at walls (the edges of the grid, solids inside it): dfx of
     //  face i|i+1 of cell q, dfy of face j|j+1, with the ghost faces filled by gcsl_start1/2 (sflow_reconstruct::
@@ -608,6 +676,8 @@ private:
     //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
     //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
     void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
+    //  ... after the windows of all ships: the ghost cells
+    void set_ship_end();
   private:
     int nhc0=0, nhv0=0;      // the first array of its coarse levels, of the Krylov vectors
     int nhp0=0;              // ... of the matrices of the smoother by colour
@@ -629,6 +699,7 @@ private:
     std::function<void()> xmid;
     bool xredo=false;        // the step runs again with waits (a solve of it ended above the tolerance)
     int xwc=0;               // the wet flag array of the start of the step
+    int xbn=0;               // ... the slot of the level of the step before (A 248 1)
     long xredos=0;           // steps run again
     bool xsaved=false;       // the state of the start of the step is saved (the solves of the step may go without waits)
     bool ex_cg();
@@ -645,7 +716,22 @@ private:
     void ex_post(int in,int out);
     void ex_end();
     double ex_dtd();
+    //  wave breaking (A 246 1/2, A 248; sflow_device_brk.cpp)
+    int brk=0;               // A 246 1 or 2, 0: off
+    std::vector<int> bsb;    // the boxes of the cells marked under the ships, four numbers each
+    void brk_ini(lexer*,fdm2D*);
+    void brk_push(lexer*,fdm2D*);
+    void brk_flag(int E,int L,int Eo,int Lo);   // the flags of the cells: the level E, L, the one the rise is from
+    void brk_end(int E,int L,int Eo,int Lo);    // the end of the step: the flags of the output, A 248
+    void brk_step_end();                        // ... of the explicit step
+    void si_brk();                              // the flags of the semi-implicit step
+    void gs_ini(lexer*);
   public:
+    bool breaking_on() const {return brk>0;}
+    long breaking_cells() const;                // the count of the screen (sflow_f::breaking_count)
+    void breaking_pull(fdm2D*) const;
+    void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hulls, from their level set
+    void breaking_ships_off();                          // ... first without the ones of the position before
     bool explicit_nh() const {return xnh;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}
@@ -653,6 +739,48 @@ private:
     double ex_maxrel() const {return xmaxrel;}
     //  the explicit step with the ship pressure of X 402 1: its level sps (= -pbh); otherwise an array the kernels do not read
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
+    //  ... of X 402 2/3: the draft of the rigid hulls
+    int shl() const {return P.rig!=0 ? SIA_LID : SFA_DEP;}
+
+    //  X 402 2/3 (sflow_device_hull.cpp): the hull rigid on the water and the cross flow below it.  The position of a hull
+    //  and the impulses of its stations come from the CPU code (6DOF_sflow_rigid.cpp, 6DOF_sflow_cross.cpp) in the
+    //  windows around the hulls: the memory of the device is the one of the host, which waits for the stage
+    //    explicit step: hull_stage is called after the momentum of each stage (stage, its output level, a, the last one)
+    //    semi-implicit step: hull_solve after the first solve of the eta system (true: solve again), hull_end after the
+    //    momentum of the step
+    struct win {int i0, i1, j0, j1;};        // i0 <= i < i1, j0 <= j < j1
+    std::function<void(int,int,double,bool)> hull_stage;
+    std::function<bool()> hull_solve;
+    std::function<void()> hull_end;
+    //  friction between hull and water (A 218 1): before the sources of stage s, the velocities of its state in the windows of
+    //  the host (hull_vel), the stress over the density from there (tx, ty; hull_friction: into SFA_FC beside the wind)
+    std::function<void(int)> hull_fric;
+    void hull_vel(lexer*,fdm2D*,const win&) const;
+    void si_hull_fric(int s);
+    void hull_friction(const std::vector<win>&,int s,const double *tx,const double *ty);
+    //  the stage output lv: level and wet flags to b, depth and discharge
+    void hull_get(lexer*,fdm2D*,const win&,int lv,double *WL,double *UH,double *VH) const;
+    //  ... the discharge UH, VH back, the velocities with it
+    void hull_put(const win&,int lv,const double *WL,double *UH,double *VH);
+    //  the pressure head pbh and the draft lid of the next stage; hull_head_end: their ghost cells
+    void hull_head(const win&,const double *pbh,const double *lid);
+    void hull_head_end();
+    //  semi-implicit step: the level of the ship pressure with e, k and s of sis_hull
+    void hull_store(const win&,const double *e,const double *k,const double *s);
+    void hull_storage(bool on) {hstore=on;}
+    //  ... the solution of the first solve (the increment of phi); ds added to s
+    void hull_phi(fdm2D*,const win&,double *d) const;
+    void hull_shift(const win&,double *ds);
+    //  ... the water at the end of the step, before the sweep; the change of the discharge to the cells and the faces
+    void hull_get_si(lexer*,fdm2D*,const win&) const;
+    void hull_put_si(const win&,const double *WL,double *UH,double *VH);
+  private:
+    int hull=0;              // X 402 2/3
+    bool hstore=false;
+    std::vector<double> hfc; // the stress of the wind in the cells of the hulls
+    int hpred=0;             // the predicted iterations of the second solve
+    int hstg=0;              // the stage of the explicit step
+  public:
   private:
 };
 

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_ship_friction",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_ship_friction",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_ship_friction on the reference device in double precision (N 60 3): the shear stress between hull and water in the stages and in the loads, within 1e-06 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "friction"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sixdof_sflow::sflow_hull_shear (A 218 1)"
+ ],
+ "architect": "Hans Bihs"
+}

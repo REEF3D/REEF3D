@@ -1,0 +1,7 @@
+{
+ "description": "CPM sand bed in still water (top at -0.02 m) with its end column at an outflow (C 14 2) standing 0.02 m higher, open bed at the outflow (Q 93 1): the end column is not held, its grains slide back into the flume (the end of the domain is a wall for the slide Q 75, nothing leaves); without Q 93 the end column is held at its level",
+ "covers": ["CPM open bed at an outflow (Q 93 1): wallbc holds no grain of the end column",
+            "CPM sand slide with the open bed: the end of the domain is a wall, no brink (bedload_slide)"],
+ "np": 1, "steps": 200,
+ "tags": ["quick", "2d", "cpm"]
+}

@@ -1,0 +1,16 @@
+{
+ "description": "NHFLOW: third-order solitary wave (B 92 10, H 0.15 m on 0.5 m) along a level flume: the velocities of Grimshaw's third order.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "iowave",
+  "nhflow"
+ ],
+ "covers": [
+  "wave_lib_solitary_3rd::wave_horzvel, wave_w"
+ ]
+}

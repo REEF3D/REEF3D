@@ -217,7 +217,7 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double a = u>=0.0 ? 1.0 : -1.0;
         const int iu = u>=0.0 ? i : i+1;
         const double g = glim(d->WL(iu,j) - d->WL(iu-1,j),d->WL(iu+1,j) - d->WL(iu,j));
-        hMx[IJ] = MAX(d->WL(iu,j) + a*(1.0 - a*c)*0.5*g, p->A544);
+        hMx[IJ] = MIN(MAX(d->WL(iu,j) + a*(1.0 - a*c)*0.5*g, p->A544), step_depth(p,d,1,i,j));
         }
 
         if(p->j_dir==1)
@@ -230,7 +230,7 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double a = u>=0.0 ? 1.0 : -1.0;
         const int ju = u>=0.0 ? j : j+1;
         const double g = glim(d->WL(i,ju) - d->WL(i,ju-1),d->WL(i,ju+1) - d->WL(i,ju));
-        hMy[IJ] = MAX(d->WL(i,ju) + a*(1.0 - a*c)*0.5*g, p->A544);
+        hMy[IJ] = MIN(MAX(d->WL(i,ju) + a*(1.0 - a*c)*0.5*g, p->A544), step_depth(p,d,2,i,j));
         }
     }
 
@@ -1072,6 +1072,86 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
     }
 }
 
+// A dry column has no wet area in its mass row (nPw 0, A 537 1), the row holds only its open faces. A group of dry columns
+// whose open faces lead only to each other is then a pure Neumann block (any constant level solves it): the coupled
+// system is singular, the band LU found no pivot and the run stopped (swash of irregular waves, Roelvink & Stive 1989 with
+// B 92 32, dt 0.04 s; the pattern came from si_eta2D::solve_wetdry, which leaves an empty group dry). The rows of such a
+// group get the wet area 1e-6 of si_eta2D::solve_wetdry (pdry): the block is regular, an empty group keeps its level at
+// the bed (eta + d -> 0), one that holds water comes out wet and the next pass finds its level. All other rows, and with
+// that every step without such a group, are as before. The search is local to the rank, a face towards a cell outside
+// counts as an exit (as si_eta2D::wd_islands). Returns the number of groups
+int nhflow_momentum_SI::nh_islands(lexer *p)
+{
+    const int nx = p->knox, ny = p->knoy;
+    auto id = [&](int a, int b) { return (size_t)(a-p->imin)*p->jmax + (size_t)(b-p->jmin); };
+
+    int ndry=0;
+    SLICELOOP4
+    {
+        // a group of the pass before
+        if(nPw[IJ]<0.5)
+        {
+        nPw[IJ] = 0.0;
+        ++ndry;
+        }
+    }
+
+    if(ndry==0)
+    return 0;
+
+    std::vector<char> mark((size_t)nx*ny,0);
+    std::vector<int> comp;
+    int nisl=0;
+
+    SLICELOOP4
+    {
+        if(nPw[IJ]>0.5 || mark[(size_t)i*ny+j]!=0)
+        continue;
+
+        comp.clear();
+        comp.push_back(i*ny+j);
+        mark[(size_t)i*ny+j] = 1;
+        bool out = false;
+
+        for(size_t q=0; q<comp.size(); ++q)
+        {
+            const int a = comp[q]/ny, b = comp[q]%ny;
+            const bool open[4] = {Hx(a,b)>0.0, Hx(a-1,b)>0.0, p->j_dir==1 && Hy(a,b)>0.0, p->j_dir==1 && Hy(a,b-1)>0.0};
+            const int na[4] = {a+1,a-1,a,a}, nb[4] = {b,b,b+1,b-1};
+
+            for(int f=0; f<4; ++f)
+            {
+                if(!open[f])
+                continue;
+
+                if(na[f]<0 || nb[f]<0 || na[f]>=nx || nb[f]>=ny || p->flagslice4[id(na[f],nb[f])]<0 || nPw[id(na[f],nb[f])]>0.5)
+                {
+                out = true;
+                continue;
+                }
+
+                const size_t m = (size_t)na[f]*ny + nb[f];
+
+                if(mark[m]==0)
+                {
+                mark[m] = 1;
+                comp.push_back((int)m);
+                }
+            }
+        }
+
+        if(!out)
+        {
+        for(int q : comp)
+        nPw[id(q/ny,q%ny)] = 1.0e-6;
+
+        ++nisl;
+        }
+    }
+
+    return nisl;
+}
+
 void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const double starttime_nh = pgc->timer();
@@ -1125,11 +1205,23 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nh_wdpass = false;
     nh_warm = false;
     bool restarted = !est;
+    bool dryreg = false;
     int wdit = 0;
 
     for(int itw=0; itw<itwd; ++itw)
     {
     ++wdit;
+
+    // groups of dry columns without an exit; dryreg: all dry columns after a singular solve (below)
+    if(itwd>1 && !dryreg)
+    nh_islands(p);
+
+    if(dryreg)
+    SLICELOOP4
+    if(nPw[IJ]<0.5)
+    nPw[IJ] = 1.0e-6;
+
+    bool ok = true;
 
     // F(0): the affine part; b = -F(0)
     std::fill(x.begin(),x.end(),0.0);
@@ -1140,6 +1232,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->j_dir==1 || p->mpi_size>1)
     {
     nh_solve_mg(p,d,pgc,F0,x);
+
+    for(int q=0; q<n2; ++q)
+    if(!std::isfinite(x[q]))
+    ok = false;
     }
 
     else
@@ -1247,18 +1343,34 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         cout<<"NHCHECK band LU: max |probe - direct| "<<dm<<" of max |entry| "<<mx<<endl;
     }
 
-    if(!S.factor())
-    {
-    if(p->mpirank==0)
-    cout<<"!!! NHFLOW A 510 11/12/13 with A 520 "<<p->A520<<": the coupled eta-phi system is singular !!!"<<endl;
-    exit(1);
+    ok = S.factor();
+
+        if(ok)
+        {
+        for(int q=0; q<n2; ++q)
+        x[q] = -F0[q];
+
+        S.solve(x);
+        nh_iter = 1;
+        }
     }
 
-    for(int q=0; q<n2; ++q)
-    x[q] = -F0[q];
+    // singular all the same (a group of dry columns over several ranks): once more with the wet area in all dry rows
+    if(pgc->globalimin(ok ? 1 : 0)==0)
+    {
+        if(itwd==1 || dryreg)
+        {
+        if(p->mpirank==0)
+        cout<<"!!! NHFLOW A 510 11/12/13 with A 520 "<<p->A520<<": the coupled eta-phi system is singular !!!"<<endl;
+        exit(1);
+        }
 
-    S.solve(x);
-    nh_iter = 1;
+    // the same pass again
+    dryreg = true;
+    nh_wdpass = true;
+    nh_warm = false;
+    --itw;
+    continue;
     }
 
         if(itwd==1)
@@ -1273,7 +1385,7 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const bool coupled = Hx(i,j)>0.0 || Hx(i-1,j)>0.0 || (p->j_dir==1 && (Hy(i,j)>0.0 || Hy(i,j-1)>0.0));
     const double pn = (x[(size_t)B*n] + d->depth(i,j)>0.0 || !coupled) ? 1.0 : 0.0;
 
-        if(pn!=nPw[IJ])
+        if((pn>0.5)!=(nPw[IJ]>0.5))
         {
         nPw[IJ] = pn;
         ++change;
@@ -1842,7 +1954,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     // inverts that row 1e5 times too large or too small (harbour 10 m, 7 columns re-wetted under a preconditioner two
     // steps old: 300 iterations instead of 4)
     const size_t ncol = (size_t)p->imax*p->jmax;
-    auto colpat = [&](int q) { return (char)((nPw[q]>0.5 ? 1 : 0) + (nAct[q] ? 2 : 0)); };
+    auto colpat = [&](int q) { return (char)((nPw[q]>0.5 ? 1 : (nPw[q]>0.0 ? 4 : 0)) + (nAct[q] ? 2 : 0)); };
     int pchg = nh_lagpat.size()!=ncol ? 1 : 0;
 
     if(pchg==0)

@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "Still water (0.30 m) in a closed tank 0.6 x 0.3 x 0.6 m (dx 20 mm) with a block on the bed (S 10, 0.194 x 0.094 m, up to z 0.153 m), direct forcing, D 32 2, one grid, the force on the block (P 81). The pieces of the surface at the edges and corners of the block lie under its surface, with no cell in the fluid around their sample point: the pressure from further out along the normal (force::force_sum), and the normal of a piece oriented as a whole. Fx -0.001, Fy 0.007, Fz -25.5 N; before Fx -0.95, Fy 0.85, Fz -23.2 N (0 Pa from the closed cells).",
+ "tags": [
+  "quick",
+  "3d",
+  "levelset",
+  "solid",
+  "closed"
+ ],
+ "covers": [
+  "force::force_sum, the sample point moved out along the normal",
+  "force::press_fluid without a fluid cell in the stencil"
+ ]
+}

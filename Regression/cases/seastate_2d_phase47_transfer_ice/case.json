@@ -1,0 +1,21 @@
+{
+  "description": "REEF3D::SEASTATE Phase 47: the diffraction from an FNPF transfer function (A 718 3) under an ice sheet (A 380): the waves lose the same share in the shadow of the breakwater as in the lit water at a like distance (0118)",
+  "solver": "seastate",
+  "np": 1,
+  "steps": 1,
+  "files": [
+    "seastate-bathy.dat",
+    "seastate-transfer.r3k",
+    "seastate-spcout.dat",
+    "ice_floes.dat"
+  ],
+  "tags": [
+    "quick",
+    "2d",
+    "seastate"
+  ],
+  "covers": [
+    "seastate_transfer (file, bilinear mapping, incident spectrum, merge)",
+    "seastate_f_transfer (parameters, spectra of handover and nesting output)"
+  ]
+}

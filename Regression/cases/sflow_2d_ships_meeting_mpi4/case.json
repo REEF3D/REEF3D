@@ -1,0 +1,15 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "np": 4,
+ "description": "sflow_2d_ships_meeting on four ranks.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "mpi"
+ ],
+ "architect": "Hans Bihs"
+}

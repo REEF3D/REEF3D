@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "files": [
+  "transport.dat"
+ ],
+ "ctrl_set": {
+  "A 245": "1"
+ },
+ "description": "sflow_2d_si_subgrid_river with the transport of substances (A 245 1): a uniform one that stays 1, one that comes in with the river, mud with erosion on the wet part of the cells.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "transport"
+ ],
+ "covers": [
+  "sflow_transport on the subgrid (A 237)"
+ ],
+ "architect": "Hans Bihs"
+}

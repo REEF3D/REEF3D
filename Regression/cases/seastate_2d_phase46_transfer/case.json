@@ -1,0 +1,20 @@
+{
+ "description": "REEF3D::SEASTATE diffraction from an FNPF transfer function (A 718 3): the narrow swell past a semi-infinite breakwater of seastate_2d_phase6_diffraction with |K|^2 of the exact linear solution (Sommerfeld) in seastate-transfer.r3k (20 x 21 points of 60 m, 5 bands, 7 directions, transition of 120 m at the edges of the box), limit by breaking (A 740 1), the corrected spectra in the handover (A 760) and the nesting output (A 785). Validation in Dropbox SEASTATE/validation/89_fnpf_transfer.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat",
+  "seastate-transfer.r3k",
+  "seastate-spcout.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_transfer (file, bilinear mapping, incident spectrum, merge)",
+  "seastate_f_transfer (parameters, spectra of handover and nesting output)"
+ ]
+}

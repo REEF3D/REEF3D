@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"field4a.h"
+#include"levelset_solid_extend.h"
 #include<mpi.h>
 
 // ---------------------------------------------------------------------------------------------
@@ -35,12 +36,107 @@ Author: Hans Bihs
 // buoyancy from the volume quadrature (unresolved particles)
 // ---------------------------------------------------------------------------------------------
 
+// The density of the fluid for the loads. Single phase (F 81 1, F 41 1, 2): the air has the density of the water
+// there (driver_logic_cfd.cpp), and a particle in the air took the inertia of the water: it hung in it (an aluminium
+// cylinder fell with 0.04 m/s). So the density of the water times the part of the cell below the free surface,
+// 0 without water. Two phases: a->ro
+field& dem_f::density_cfd(lexer *p, fdm *a)
+{
+    if(p->F30==0 || (p->F81!=1 && p->F41==0))
+    return a->ro;
+
+    if(ROW==nullptr)
+    ROW = new field4a(p);
+
+    for(i=p->imin; i<p->imin+p->imax; ++i)
+    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    for(k=p->kmin; k<p->kmin+p->kmax; ++k)
+    (*ROW)(i,j,k) = a->ro(i,j,k)*std::max(0.0,std::min(1.0,0.5 + a->phi(i,j,k)/dxs));
+
+    return *ROW;
+}
+
+// The distance to the surface of a resolved particle, < 0 inside, r from its centre. In 2D (one cell across) without the
+// end faces of a box or a cylinder that lies across: a particle as long as the cell is wide is nowhere deeper than half
+// a cell, inside the band of the indicator (E 18), and the forcing then left 3 % of the velocity in the middle of the
+// particle. Where the water surface goes on into a particle (PIC) the projection made more of it from stage to stage,
+// up to 500 m/s (dam break with 10 layers of cylinders)
+double dem_f::bodydist(const dem_body &B, const dem_vec &r) const
+{
+    const dem_shape &S = core.shapes[B.shape];
+    const dem_vec y = B.R.transpose()*r;
+
+    if(core.plane2D && S.type==DEM_CYLINDER && std::fabs(B.R(1,2))>0.999999)
+    return std::sqrt(y(0)*y(0)+y(1)*y(1)) - S.dim(0);
+
+    if(core.plane2D && S.type==DEM_BOX)
+    for(int q=0; q<3; ++q)
+    if(std::fabs(B.R(1,q))>0.999999)
+    {
+        const int q1 = (q+1)%3, q2 = (q+2)%3;
+        const double d1 = std::fabs(y(q1)) - S.dim(q1), d2 = std::fabs(y(q2)) - S.dim(q2);
+        return std::hypot(std::max(d1,0.0),std::max(d2,0.0)) + std::min(std::max(d1,d2),0.0);
+    }
+
+    return S.sdf(y);
+}
+
+// PIC (F 81 1, 2): the level set a->fb of the resolved particles (E 11 2, 3), < 0 inside. The particles of the water
+// stay out of them, and the level set of the water continues into them (pic_dem_bodies, levelset_solid_extend.cpp)
+void dem_f::bodies_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(!pic_dem_bodies(p))
+    return;
+
+    const double far = 10.0*dxs;
+
+    for(int q=0; q<p->imax*p->jmax*p->kmax; ++q)
+    a->fb.V[q] = far;
+
+    int i0,i1,j0,j1,k0,k1;
+
+    for(int n=0; n<nb; ++n)
+    {
+        const dem_body &B = core.bodies[n];
+        if(!B.active || B.mode!=1)
+        continue;
+
+        const dem_shape &S = core.shapes[B.shape];
+        cellrange(p,n,S.rbound+4.0*dxs,i0,i1,j0,j1,k0,k1);
+
+        for(i=i0; i<=i1; ++i)
+        for(j=j0; j<=j1; ++j)
+        for(k=k0; k<=k1; ++k)
+        a->fb(i,j,k) = std::min(a->fb(i,j,k),bodydist(B,relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x)));
+    }
+
+    pgc->start4a(p,a->fb,50);
+}
+
+void dem_f::ini_bodies_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(!pic_dem_bodies(p))
+    return;
+
+    if(!initialized)
+    {
+        solver = 6;
+        ini(p,pgc);
+        ini_cfd(p,pgc);
+        initialized = true;
+        started = false;
+    }
+
+    bodies_cfd(p,a,pgc);
+}
+
 void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
 {
     const int nv = 14 + nlift + nacc;      // 14-22: lift samples (E 32, E 33); 23-25 (u - v).grad u (E 22)
     vector<double> buf(nb*nv,0.0);
     dem_vec g(p->W20,p->W21,p->W22);
     bool dolift = liftmodel>0 || magnus>0;
+    field &rho = density_cfd(p,a);
 
     // fluid velocity for the lift samples: zero inside the bed and solids, and within half a cell of
     // them linear to zero at the wall (the interpolation across the wall would take the velocities of
@@ -89,7 +185,7 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
             b[0] = p->ccipol1(a->u,B.x(0),B.x(1),B.x(2));
             b[1] = p->j_dir==1 ? p->ccipol2(a->v,B.x(0),B.x(1),B.x(2)) : 0.0;
             b[2] = p->ccipol3(a->w,B.x(0),B.x(1),B.x(2));
-            b[3] = p->ccipol4a(a->ro,B.x(0),B.x(1),B.x(2));
+            b[3] = p->ccipol4a(rho,B.x(0),B.x(1),B.x(2));
             b[4] = p->ccipol4a(a->visc,B.x(0),B.x(1),B.x(2));
             b[5] = 1.0 - std::max(0.0,p->ccipol4a(*ALPHA,B.x(0),B.x(1),B.x(2)) - core.bodies[n].cpl.aself);
             b[6] = 1.0;
@@ -111,7 +207,7 @@ void dem_f::fluid_cfd(lexer *p, fdm *a, ghostcell *pgc)
                 if(!owns(p,xq(0),xq(1),xq(2)))
                 continue;
 
-                double ro = p->ccipol4a(a->ro,xq(0),xq(1),xq(2));
+                double ro = p->ccipol4a(rho,xq(0),xq(1),xq(2));
                 dem_vec F = -S.qw[q]*ro*g;
                 dem_vec T = r.cross(F);
                 b[7]+=F(0); b[8]+=F(1); b[9]+=F(2);
@@ -299,6 +395,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
     return;
 
     double starttime = pgc->timer();
+    field &rho = density_cfd(p,a);
 
     // unresolved: momentum source
     if(coupling==1 || coupling==3)
@@ -314,7 +411,18 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
         w(i,j,k) += alpha*p->dt*(*Sz)(i,j,k);
     }
 
-    // resolved: direct forcing of the rigid body velocity inside the particle
+    // single phase: the velocity at the start of the step, for internal_cfd
+    if(iter==0 && coupling>=2 && &rho!=&a->ro)
+    {
+        const int size = p->imax*p->jmax*p->kmax;
+        un[0].assign(a->u.V,a->u.V+size);
+        un[1].assign(a->v.V,a->v.V+size);
+        un[2].assign(a->w.V,a->w.V+size);
+    }
+
+    // resolved: direct forcing of the rigid body velocity, here the interior of the particle; single phase: the band of the
+    // indicator with the interior (dem_f_markers.cpp)
+    const bool band = &rho!=&a->ro;
     int i0,i1,j0,j1,k0,k1;
     double eps = hs_factor*dxs;
     int st = std::min(std::max(iter,0),2);
@@ -336,7 +444,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
             Hval = 0.0;
             if(r.squaredNorm()>rlim*rlim)
             return;
-            Hval = heaviside(S.sdf(B.R.transpose()*r),eps);
+            Hval = band ? heaviside(bodydist(B,r),eps) : forced(B,r);
             if(Hval<=0.0)
             return;
             dem_vec ub = B.v + B.w.cross(r);
@@ -356,7 +464,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
                 if(H>0.0)
                 {
                     u(i,j,k) += alpha*p->dt*f;
-                    double dF = -0.5*(a->ro(i,j,k)+a->ro(i+1,j,k))*f*p->DXP[IP]*p->DYN[JP]*p->DZN[KP];
+                    double dF = -0.5*(rho(i,j,k)+rho(i+1,j,k))*f*p->DXP[IP]*p->DYN[JP]*p->DZN[KP];
                     core.bodies[n].cpl.Fs[st](0) += dF;
                     core.bodies[n].cpl.Ts[st] += relpos(p,xf,yf,zf,B.x).cross(dem_vec(dF,0.0,0.0));
                 }
@@ -369,7 +477,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
                 if(H>0.0)
                 {
                     v(i,j,k) += alpha*p->dt*f;
-                    double dF = -0.5*(a->ro(i,j,k)+a->ro(i,j+1,k))*f*p->DXN[IP]*p->DYP[JP]*p->DZN[KP];
+                    double dF = -0.5*(rho(i,j,k)+rho(i,j+1,k))*f*p->DXN[IP]*p->DYP[JP]*p->DZN[KP];
                     core.bodies[n].cpl.Fs[st](1) += dF;
                     core.bodies[n].cpl.Ts[st] += relpos(p,xf,yf,zf,B.x).cross(dem_vec(0.0,dF,0.0));
                 }
@@ -382,7 +490,7 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
                 if(H>0.0)
                 {
                     w(i,j,k) += alpha*p->dt*f;
-                    double dF = -0.5*(a->ro(i,j,k)+a->ro(i,j,k+1))*f*p->DXN[IP]*p->DYN[JP]*p->DZP[KP];
+                    double dF = -0.5*(rho(i,j,k)+rho(i,j,k+1))*f*p->DXN[IP]*p->DYN[JP]*p->DZP[KP];
                     core.bodies[n].cpl.Fs[st](2) += dF;
                     core.bodies[n].cpl.Ts[st] += relpos(p,xf,yf,zf,B.x).cross(dem_vec(0.0,0.0,dF));
                 }
@@ -393,13 +501,17 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
                 dem_vec r = relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x);
                 if(r.squaredNorm()<=rlim*rlim)
                 {
-                    double Hc = heaviside(S.sdf(B.R.transpose()*r),eps);
-                    core.bodies[n].cpl.mfl += a->ro(i,j,k)*Hc*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
+                    double Hc = heaviside(bodydist(B,r),eps);
+                    core.bodies[n].cpl.mfl += rho(i,j,k)*Hc*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
                     core.bodies[n].cpl.hvol += Hc*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
                 }
             }
         }
     }
+
+    // the surface of the particles (halo exchange: on all ranks)
+    if((coupling==2 || coupling==3) && !band)
+    markers_cfd(p,a,pgc,alpha*p->dt,st,rho,u,v,w);
 
     // global condition: combine_stages communicates
     if(finalize && (coupling==2 || coupling==3))
@@ -416,14 +528,14 @@ void dem_f::forcing_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, double alpha
 // contacts with the REEF3D topo and solid level sets
 // ---------------------------------------------------------------------------------------------
 
-double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z)
+double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z, int surf)
 {
     double phi = 1.0e20;
 
-    if(p->toporead>0 || p->S10>0)
+    if((p->toporead>0 || p->S10>0) && surf!=2)
     phi = std::min(phi,p->ccipol4a(a->topo,x,y,z));
 
-    if(p->solidread==1)
+    if(p->solidread==1 && surf!=1)
     phi = std::min(phi,p->ccipol4a(a->solid,x,y,z));
 
     return phi;
@@ -431,105 +543,8 @@ double dem_f::wallphi_cfd(lexer *p, fdm *a, double x, double y, double z)
 
 void dem_f::walls_cfd(lexer *p, fdm *a, ghostcell *pgc, double margin, vector<dem_contact> &cts)
 {
-    // wall distance at the particle centres for a quick rejection
-    vector<double> phic(nb,1.0e20);
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        if(B.active && !B.fixed && owns(p,B.x(0),B.x(1),B.x(2)))
-        phic[n] = wallphi_cfd(p,a,B.x(0),B.x(1),B.x(2));
-    }
-    reduce_owner(pgc,phic,1,true,true);
-
-    double h = 0.5*dxs;
-    vector<double> loc;
-
-    auto normal = [&](const dem_vec &x)
-    {
-        dem_vec g;
-        g(0) = wallphi_cfd(p,a,x(0)+h,x(1),x(2)) - wallphi_cfd(p,a,x(0)-h,x(1),x(2));
-        g(1) = p->j_dir==1 ? wallphi_cfd(p,a,x(0),x(1)+h,x(2)) - wallphi_cfd(p,a,x(0),x(1)-h,x(2)) : 0.0;
-        g(2) = wallphi_cfd(p,a,x(0),x(1),x(2)+h) - wallphi_cfd(p,a,x(0),x(1),x(2)-h);
-        double nn = g.norm();
-        return nn>1.0e-14 ? dem_vec(g/nn) : dem_vec(dem_vec::UnitZ());
-    };
-
-    auto push = [&](int n, int feature, const dem_vec &x, const dem_vec &nrm, double gap)
-    {
-        loc.insert(loc.end(),{double(n),double(feature),x(0),x(1),x(2),nrm(0),nrm(1),nrm(2),gap});
-    };
-
-    for(int n=0; n<nb; ++n)
-    {
-        const dem_body &B = core.bodies[n];
-        const dem_shape &S = core.shapes[B.shape];
-
-        if(!B.active || B.fixed || phic[n]>1.0e19 || phic[n]-S.rbound>margin)
-        continue;
-
-        if(S.type==DEM_SPHERE)
-        {
-            if(owns(p,B.x(0),B.x(1),B.x(2)))
-            {
-                double gap = phic[n] - S.dim(0);
-                if(gap<margin)
-                {
-                    dem_vec nrm = normal(B.x);
-                    push(n,0,B.x - nrm*(S.dim(0)+0.5*gap),nrm,gap);
-                }
-            }
-            continue;
-        }
-
-        for(size_t q=0; q<S.nodes.size(); ++q)
-        {
-            dem_vec xw = B.x + B.R*S.nodes[q];
-            if(!owns(p,xw(0),xw(1),xw(2)))
-            continue;
-
-            double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
-            if(phi<margin)
-            {
-                dem_vec nrm = normal(xw);
-                // (all nodes of an STL shape stay: a grid wall can have a ridge under a flat face)
-                if(S.type!=DEM_MESH && !S.node_contact(q,B.R.transpose()*nrm))
-                continue;
-                push(n,q,xw - 0.5*phi*nrm,nrm,phi);
-            }
-        }
-
-        // deepest point of a curved or meshed shape against the wall (dem_shape::support), as for the
-        // wall planes: found with the wall normal at the centroid, once more with the normal at the
-        // point found, on the rank that owns the centroid
-        if(owns(p,B.x(0),B.x(1),B.x(2)))
-        {
-            dem_vec ys[2];
-            int fs[2];
-            int ns = S.support(-(B.R.transpose()*normal(B.x)),ys,fs);
-            if(ns>0)
-            {
-                dem_vec xm = dem_vec::Zero();
-                for(int q=0; q<ns; ++q)
-                xm += (B.x + B.R*ys[q])/double(ns);
-                ns = owns(p,xm(0),xm(1),xm(2)) ? S.support(-(B.R.transpose()*normal(xm)),ys,fs) : 0;
-            }
-            for(int q=0; q<ns; ++q)
-            {
-                dem_vec xw = B.x + B.R*ys[q];
-                if(!owns(p,xw(0),xw(1),xw(2)))
-                continue;
-
-                double phi = wallphi_cfd(p,a,xw(0),xw(1),xw(2));
-                if(phi<margin)
-                {
-                    dem_vec nrm = normal(xw);
-                    push(n,fs[q],xw - 0.5*phi*nrm,nrm,phi);
-                }
-            }
-        }
-    }
-
-    route_walls(p,pgc,loc,cts);
+    const bool has[3] = {false,p->toporead>0 || p->S10>0,p->solidread==1};
+    walls_grid(p,pgc,margin,cts,has,[&](double x, double y, double z, int surf) {return wallphi_cfd(p,a,x,y,z,surf);});
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -544,6 +559,66 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
     int i0,i1,j0,j1,k0,k1;
     double eps = hs_factor*dxs;
     vector<double> buf(6*nb,0.0);
+    field &rho = density_cfd(p,a);
+
+    // Single phase (density_cfd): the change of the velocity over the step on the faces of the forcing, with the
+    // particle and the water where they were in it. The difference of the momenta before and after has the water
+    // as well that the level set puts into the particle or takes from it between two steps (v dm/dt)
+    if(&rho!=&a->ro)
+    {
+        for(int n=0; n<nb && un[0].size()>0; ++n)
+        {
+            const dem_body &B = core.bodies[n];
+            if(!B.active || B.mode!=1)
+            continue;
+
+            const dem_shape &S = core.shapes[B.shape];
+            double rlim = S.rbound + eps;
+            cellrange(p,n,rlim+dxs,i0,i1,j0,j1,k0,k1);
+
+            auto face = [&](int c, double xf, double yf, double zf, double dv, double ro, double du)
+            {
+                dem_vec r = relpos(p,xf,yf,zf,B.x);
+                if(r.squaredNorm()>rlim*rlim)
+                return;
+                dem_vec dI = dem_vec::Zero();
+                dI(c) = heaviside(bodydist(B,r),eps)*ro*dv*du;
+                dem_vec dL = r.cross(dI);
+                for(int q=0; q<3; ++q)
+                {
+                    buf[6*n+q] += dI(q);
+                    buf[6*n+3+q] += dL(q);
+                }
+            };
+
+            for(i=i0; i<=i1; ++i)
+            for(j=j0; j<=j1; ++j)
+            for(k=k0; k<=k1; ++k)
+            {
+                if(p->flag1[IJK]>0)
+                face(0,p->pos1_x(),p->pos1_y(),p->pos1_z(),p->DXP[IP]*p->DYN[JP]*p->DZN[KP],0.5*(rho(i,j,k)+rho(i+1,j,k)),a->u(i,j,k)-un[0][IJK]);
+                if(p->flag2[IJK]>0 && p->j_dir==1)
+                face(1,p->pos2_x(),p->pos2_y(),p->pos2_z(),p->DXN[IP]*p->DYP[JP]*p->DZN[KP],0.5*(rho(i,j,k)+rho(i,j+1,k)),a->v(i,j,k)-un[1][IJK]);
+                if(p->flag3[IJK]>0)
+                face(2,p->pos3_x(),p->pos3_y(),p->pos3_z(),p->DXN[IP]*p->DYN[JP]*p->DZP[KP],0.5*(rho(i,j,k)+rho(i,j,k+1)),a->w(i,j,k)-un[2][IJK]);
+            }
+        }
+
+        reduce_owner(pgc,buf,6,false,false);
+
+        for(int n=0; n<nb; ++n)
+        {
+            dem_cpl &c = core.bodies[n].cpl;
+            if(core.bodies[n].ghost || !core.bodies[n].active || core.bodies[n].mode!=1)
+            continue;
+            c.Ifl_old = dem_vec::Zero();
+            c.Lfl_old = dem_vec::Zero();
+            c.Ifl = dem_vec(buf[6*n],buf[6*n+1],buf[6*n+2]);
+            c.Lfl = dem_vec(buf[6*n+3],buf[6*n+4],buf[6*n+5]);
+            c.Ifl_valid = un[0].size()>0;
+        }
+        return;
+    }
 
     for(int n=0; n<nb; ++n)
     {
@@ -566,7 +641,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
             if(r.squaredNorm()>rlim*rlim)
             continue;
 
-            double H = heaviside(S.sdf(B.R.transpose()*r),eps);
+            double H = heaviside(bodydist(B,r),eps);
             if(H<=0.0)
             continue;
 
@@ -574,7 +649,7 @@ void dem_f::internal_cfd(lexer *p, fdm *a, ghostcell *pgc)
             if(p->j_dir==0)
             uc(1) = 0.0;
 
-            dem_vec mom = a->ro(i,j,k)*H*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*uc;
+            dem_vec mom = rho(i,j,k)*H*p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*uc;
             dem_vec ang = r.cross(mom);
             for(int q=0; q<3; ++q)
             {

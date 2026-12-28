@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_2d_soil_layer_ckpt",
+ "np": 2,
+ "steps": 200,
+ "same_as": "nhflow_2d_soil_layer_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_soil_layer_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Soil"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "tags": [
+  "2d",
+  "nhflow",
+  "soil",
+  "mpi",
+  "checkpoint"
+ ],
+ "architect": "Hans Bihs",
+ "description": "the restart of nhflow_2d_soil_layer_ckpt at step 100 (I 45 100): the soil layer from the NHFLOW checkpoint; regression.py ranks: state and soil probes bitwise the uninterrupted run (the NHFLOW wave gauge file is not compared: NHFLOW writes it again from the restart time) (needs Soil Stress patch 0005)",
+ "same_as_skip": [
+  "REEF3D_NHFLOW_WSF/*"
+ ],
+ "covers": [
+  "soil_stress::ckpt_read NHFLOW"
+ ]
+}

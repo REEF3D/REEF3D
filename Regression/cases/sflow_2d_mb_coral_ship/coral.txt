@@ -1,0 +1,9 @@
+# REEF3D::CORAL model for sflow_2d_mb_coral_ship: the hull free in the horizontal plane, a tow force to the next block
+# Architect: Hans Bihs
+time dt 0.01 end 1000
+output dt 0.05 file ship.dat
+body ship mass 3400 inertia 1000 11000 11000 cog 25 17.1 1.0
+joint plane planar ground ship point 25 17.1 1.0 axis 0 0 1
+force tow body ship point 25 17.1 1.0 F -6000 1500 0
+fluid_body ship
+fluid_coupling order 1 no_predictor

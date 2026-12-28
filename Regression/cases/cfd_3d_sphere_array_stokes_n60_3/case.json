@@ -1,0 +1,19 @@
+{
+ "base": "cfd_3d_sphere_array_stokes",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_3d_sphere_array_stokes",
+ "same_as_rtol": 0.0001,
+ "description": "`cfd_3d_sphere_array_stokes` with N 60 3: no-slip walls (D 22 2) in the diffusion kernel of the device, the solids with the 0 at their surface (cfk_dwall), the walls of the domain through their ghost cells; `same_as` the CPU run within 1e-4 (the velocities to round-off)",
+ "tags": [
+  "quick",
+  "3d",
+  "solid",
+  "diffusion",
+  "device"
+ ],
+ "covers": [
+  "cfk_djac with D 22 2 (idiff2_FS_device)"
+ ]
+}

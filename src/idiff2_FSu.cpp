@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"air_skip.h"
 #include"idiff2_FS.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -28,12 +29,14 @@ Author: Hans Bihs
 #include"diff_wallghost.h"
 #include"diff_walllaw.h"
 #include"diff_dynamic.h"
+#include"diff_forced.h"
 
 idiff2_FS::idiff2_FS(lexer* p)
 {
     pwall = new diff_wallghost(p);
     pwl = new diff_walllaw;
     pdyn = new diff_dynamic(p);
+    pforced = new diff_forced;
 
 	gcval_u=10;
 	gcval_v=11;
@@ -45,6 +48,7 @@ idiff2_FS::~idiff2_FS()
     delete pwall;
     delete pwl;
     delete pdyn;
+    delete pforced;
 }
 
 void idiff2_FS::diff_u(lexer* p, fdm* a, ghostcell *pgc, solver *psolv, field &diff, field &u_in, field &u, field &v, field &w, double alpha)
@@ -58,7 +62,10 @@ void idiff2_FS::diff_u(lexer* p, fdm* a, ghostcell *pgc, solver *psolv, field &d
 
     assemble_u(p,a,pgc,u_in,u,v,w,alpha);
 
+    {
+    const diff_tolerance tol(p);
 	psolv->start(p,a,pgc,diff,a->rhsvec,1);
+    }
     
 	
     pgc->start1(p,diff,gcval_u);
@@ -86,6 +93,14 @@ void idiff2_FS::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, field 
 
     ULOOP // 
 	{
+    // the air of the single phase: the face keeps the velocity it has (air_skip.h)
+    if(AIRSKIP)
+    {
+    air_skip_row(a->M,&a->rhsvec.V[0],n,u_in(i,j,k));
+    ++n;
+    continue;
+    }
+
 	ev_ijk=ed(i,j,k);
 	ev_ip_j_k=ed(i+1,j,k);
 	ev_i_jm_k=ed(i,j-1,k);
@@ -304,6 +319,9 @@ void idiff2_FS::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, field 
 	++n;
 	}
     }
+
+    // the solids and the bed of the direct forcing (diff_forced.h)
+    pforced->rows(p,a,a->M,0);
 }
 
 // explicit evaluation of the same operator at the velocities u, v, w: residual of the

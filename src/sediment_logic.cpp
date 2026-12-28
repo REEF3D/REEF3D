@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"suspended.h"
 #include"bedload_VR.h"
 #include"bedload_einstein.h"
+#include"bedload_stochastic.h"
 #include"bedload_MPM.h"
 #include"bedload_EF.h"
 #include"bedload_EH.h"
@@ -152,6 +153,10 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     if(p->S11==5)
     pbed = new bedload_einstein(p);
     
+    // S 16 10, 11: probabilistic bed load, the mean of the formula over a normal distribution of tau
+    if((p->S16==10 || p->S16==11) && p->S11>=1 && p->S11<=5)
+    pbed = new bedload_stochastic(p,pbed);
+    
     // SFLOW wave formulas (bedload_waves.h)
     if(p->S11>=6 && p->S11<=9)
     {
@@ -243,6 +248,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
         if(p->S62==2 && p->A10==5 && p->S12>0)
         cout<<"NOTE S 62 2: the bed sees div(qbs) while the suspended solver still exchanges E - D with the water column, suspended sediment is counted twice; S 62 1 is the conservative coupling"<<endl;
         
+        if(p->S134==1 && p->A10==5 && ((p->G1>0 && (p->G10>0 || p->G20>0.0 || p->G22>0 || p->G12>0)) || p->geo_mb>0))
+        cout<<"NOTE S 134 1: the solids of the native grid are not erodible; the patches of the mesh refinement and the blocks have no solid surface, keep them away from rigid aprons and sills"<<endl;
+
         if(p->S80>0 && p->S85==1)
         cout<<"NOTE S 80 "<<p->S80<<" with S 85 1: the bed slope reduces the critical shear stress and scales the bedload (1-1.3 dz/ds), slope effect counted twice; S 85 0 uses the critical shear stress reduction only"<<endl;
     }
@@ -373,9 +381,9 @@ void sediment_f::sediment_logic(lexer *p, ghostcell *pgc, turbulence *pturb)
     if(p->S120>0)
     psusp2D = new sediment_susp2D(p);
     
-    // suspended load (SFLOW S 120, NHFLOW S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
+    // suspended load (SFLOW S 120, NHFLOW and CFD S 12): the bed takes S 35 dtsed/T of the exchange of the flow time T since the
     // last bed update
-    if((p->S120>0 || (p->A10==5 && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
+    if((p->S120>0 || ((p->A10==5 || p->A10==6) && p->S12>0 && p->S62==1)) && p->mpirank==0 && amrgrid==0 && !(p->S15==4 || (p->S15==3 && p->S42==1 && p->S44==1)))
     cout<<"NOTE suspended load: the bed takes S 35 dtsed/T of the suspended exchange of the flow time T since the last bed update; "
         <<"bed and suspended load conserve the sediment with S 15 4 or S 15 3, S 42 1, S 44 1 (and S 17 1, S 35 1)"<<endl;
 }
@@ -400,7 +408,8 @@ void sediment_f::check_sflow_waves(lexer *p)
     
     // NHFLOW: the formulas and wave parameters are averaged over the wave cycle, for NHFLOW as the current model of
     // phase-averaged waves (SEASTATE or prescribed); waves resolved by NHFLOW are already in its velocity
-    if(p->A10==5 && (p->S110>0 || (p->S11>=6 && p->S11<=9)) && (p->B90>0 || p->B98>=2))
+    // (B 90 1 with B 92 0 is a tide or a current at the open edges, B 510 to B 525, without waves: allowed)
+    if(p->A10==5 && (p->S110>0 || (p->S11>=6 && p->S11<=9)) && ((p->B90>0 && p->B92>0) || p->B98>=2))
     {
     if(p->mpirank==0)
     cout<<"!!! S 11 6-9 and S 110 with NHFLOW: for phase-averaged waves (A 750 1 or S 110 2), not with the waves "

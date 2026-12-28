@@ -85,6 +85,7 @@ namespace coral
 
         // analytic tangents of the loads that have one: cK dF/dq + cC dF/dnu + cM dF/dnu'
         bool has_tangents() const;
+        bool changing_stiffness() const;     // of any load (load::changing_stiffness)
         void tangents(double t, double cK, double cC, double cM, std::vector<triplet> &T) const;
 
         // distance-2 colouring of the coupling graph (loads and constraints) of the nodes: bodies

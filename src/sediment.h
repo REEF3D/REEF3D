@@ -80,6 +80,8 @@ public:
     
     virtual void start_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, slice&, slice&)=0;
     virtual void ini_sflow(lexer*, fdm2D*, ghostcell*)=0;
+    // start_sflow does something at the end of this step (SFLOW on a device, N 60: the host then takes the fields)
+    virtual bool due_sflow(lexer*) {return false;}
     virtual void update_sflow(lexer*,fdm2D*,ghostcell*,ioflow*)=0;
     
     

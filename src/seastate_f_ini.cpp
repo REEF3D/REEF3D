@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"seastate_amr.h"
 #include"seastate_fas2.h"
 #include"seastate_bathy.h"
+#include"seastate_ice.h"
 #include"seastate_obstacle.h"
 #include"slice4.h"
 #include"lexer.h"
@@ -119,7 +120,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     SLICELOOP4
     ++p->cellnum2D;
 
-    p->cellnumtot2D=pgc->globalisum(p->cellnum2D);
+    p->cellnumtot2D=pgc->globallsum(p->cellnum2D);
     }
     else
     {
@@ -138,7 +139,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     kinematics(p,pgc,0.0);
     initial(p,pgc);
 
-    if(p->A711==3 || p->A730==2)
+    if((p->A711==3 && p->A770!=1) || p->A730==2)
     forcing_ini(p,pgc);
 
     boundary(p,pgc);
@@ -213,11 +214,10 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
         if(pdev!=nullptr)
         {
+        // 0127: with mesh refinement (G 1) the device goes to the solver of the cells of all levels (seastate_amr::device)
+        if(g1==0)
         psolv->device(pdev);
         psolv->device_sweep_from(p->N62);
-        psolv->device_sweep_qc(p->N69==1);
-        if(p->N69==1 && p->mpirank==0)
-        cout<<"SEASTATE solver (N 69 1): the sweeps on the device with all quadrants of an iteration at the same time"<<endl;
 
         // the device covers the other terms too (seastate_device::terms_supported; the source object comes later; 0101:
         // ST4, A 732 3, 4, as well)
@@ -237,7 +237,7 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     // seastate_amr::active_set). Off by itself in stationary runs (with the pseudo time step of the wind sea a cell
     // changes little per iteration long before it has converged, and no new step solves it again), with the surfbeat
     // model, the spectral sparsity and the FAS correction (their sweeps do not keep the marks)
-    active = (p->A782>0.0 && p->A700==1 && p->A770!=1 && !(p->A795>0.0) && p->A758_n<=0);
+    active = (p->A782>0.0 && p->A700==1 && p->A770!=1 && !(p->A795>0.0) && p->A758_n<=0 && p->A380==0);
     psolv->active_set(active ? p->A782 : 0.0,p);
     psolv->lagging(seastate_implicit::lag_wanted(p->A700,p->A730,p->A732,p->A768,p->A770),p);
 
@@ -267,19 +267,19 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     if(p->A700==1 && iter_max>1)
     {
     N0 = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    N0->build(e->wet.V);
+    N0->build(e->wet0.V);
     }
 
     // Phase 6: diffraction (A 718): Ca and its gradient per cell and frequency
-    if(p->A718>=1)
+    if(p->A718==1 || p->A718==2)
     {
     const int ns = e->grid->nsig;
     dca  = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
     dcax = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
     dcay = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,ns,p->A704);
-    dca->build(e->wet.V);
-    dcax->build(e->wet.V);
-    dcay->build(e->wet.V);
+    dca->build(e->wet0.V);
+    dcax->build(e->wet0.V);
+    dcay->build(e->wet0.V);
     dfS = new slice4(p);
     dfT = new slice4(p);
     dfK = new slice4(p);
@@ -323,7 +323,13 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
 
     // Phase 14: the sweeps pipelined across the ranks (A 781 1) on a grid without refinement: the result of one rank,
     // so nonstationary one iteration per step as on one rank (unless A 707, FAS or surfbeat)
-    if(p->A781==1 && p->M10>1 && g1<1 && !second)
+    // a periodic side between ranks (DIVEMesh C 21, C 22): every rank would wait for its upwind neighbour, all around; the
+    // sweeps from the halo of the last exchange (A 781 0) carry the spectra across it
+    const bool ring = p->periodic1>1 || p->periodic2>1;
+    if(ring && p->A781==1 && p->mpirank==0 && !second)
+    cout<<"SEASTATE: periodic sides, the sweeps of the ranks from the halo of the last exchange (A 781 0)"<<endl;
+
+    if(p->A781==1 && !ring && p->M10>1 && g1<1 && !second)
     {
     kba = psolv->pipeline(p,pgc);
     if(kba && p->A700==1 && p->A707<=0 && p->A779<=0.0 && p->A758_n<=0 && p->A770!=1)
@@ -368,13 +374,26 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
         if(wk0!=nullptr)
         pamr->work_fields();
 
+        // 0127: the refined grid on the device (N 60)
+        if(pdev!=nullptr)
+        {
+        std::string why;
+            if(!pamr->device(pdev,p->N62,why))
+            {
+            if(p->mpirank==0)
+            cout<<"SEASTATE on a device (N 60 "<<p->N60<<"): "<<why<<"; the CPU"<<endl;
+            delete pdev;
+            pdev = nullptr;
+            }
+        }
+
         if(wmet!=nullptr)
         pamr->wind(tref+p->simtime);
 
         // Phase 17: the composite sweep (A 797 1) pipelined across the ranks (A 781 1): the level-0 tiles of all ranks
         // form one dependency graph, and the boundary tiles also carry the faces of the covered cells and the ring cells
         // of the patches downstream, so that the sweep sees what it sees on one rank
-        if(p->A781==1 && p->M10>1 && p->A797==1 && !second && pamr->active())
+        if(p->A781==1 && !ring && p->M10>1 && p->A797==1 && !second && pamr->active())
         {
         kba = psolv->pipeline(p,pgc);
         if(kba)
@@ -391,14 +410,31 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
             <<" sweeps from the halo of the last exchange. The composite sweep (A 797 1) is pipelined and gives the result of one rank"<<endl;
     }
 
+    // diffraction from an FNPF transfer function (A 718 3)
+    if(p->A718==3)
+    transfer_ini(p,pgc);
+
     parameters(p,pgc);
 
     pprint = new seastate_vtp(p,e,pgc,coupled);
+
+    if(ptrans!=nullptr)
+    pprint->add_field("Hs_SEASTATE",HsN);
 
     if(wmet!=nullptr)
     {
     pprint->add_field("U10x",wUx);
     pprint->add_field("U10y",wUy);
+    }
+
+    // ice floes (A 380) of a stand-alone run
+    if(p->A380>0 && !coupled)
+    {
+    pfloes = new seastate_ice(p,pgc,this);
+    ice_attach(pfloes->waves());
+    pfloes->ini(p,pgc);
+    pprint->add_field("ice_cover",&pfloes->coverage());
+    pprint->add_field("ice_thickness",&pfloes->thickness);
     }
 
     if(proll!=nullptr)
@@ -507,7 +543,7 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 732 3, 4: the saturation of the Ardhuin whitecapping needs uniform directions (no A 715, A 716)";
     else if(p->A758_n<0 || p->A758_m<0)
     msg = "A 758: the FAS period and the coarse iterations must not be negative";
-    else if(p->A758_n>0 && g1<1 && (p->A718>=1 || p->A754>0))
+    else if(p->A758_n>0 && g1<1 && (p->A718==1 || p->A718==2 || p->A754>0))
     msg = "A 758: the FAS coarse grid of a uniform grid (no G 1) is not available with diffraction (A 718) or vegetation (A 754)";
     else if(p->A758_n>0 && g1<1 && coupled)
     msg = "A 758: the FAS coarse grid of a uniform grid (no G 1) is not available in a coupled run";
@@ -604,8 +640,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "G 4: the tile size must be even and at least 4";
     else if(p->A791<0.0 || p->A792<0 || p->A792>3 || p->A793<0.0 || p->A794<0 || p->A762<0)
     msg = "A 791-794, A 762: the refinement criteria must not be negative (A 792 at most 3)";
-    else if(p->A770==1 && p->A711!=1 && p->A711!=2)
-    msg = "A 770 1: the surfbeat model needs a boundary spectrum (A 711 1 parametric or 2 SWAN file)";
+    else if(p->A770==1 && p->A711<1)
+    msg = "A 770 1: the surfbeat model needs a boundary spectrum (A 711 1 parametric, 2 SWAN file or 3 time series)";
+    else if(p->A770==1 && p->A711==3 && (p->A712_xp==1 || p->A712_ym==1 || p->A712_yp==1))
+    msg = "A 770 1 with A 711 3: the time series of spectra acts on the x- side only (A 712 1 with 0 or 2 on the other sides)";
     else if(p->A770==1 && p->A712_xm!=1)
     msg = "A 770 1: the wave groups enter through the x- side (A 712 1 ...)";
     else if(p->A770==1 && !(p->A772>0.0))
@@ -614,9 +652,9 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 771: the representative period must not be negative";
     else if(p->A770==1 && (p->A774<0 || p->A774>1))
     msg = "A 774: the long waves must be 0 (absorbing only) or 1 (bound long wave)";
-    else if(p->A770==1 && (p->A748<0 || p->A748>1))
+    else if((p->A770==1 || coupled) && (p->A748<0 || p->A748>1))
     msg = "A 748: the roller must be 0 (off) or 1 (on)";
-    else if(p->A770==1 && !(p->A749>0.0))
+    else if((p->A770==1 || coupled) && !(p->A749>0.0))
     msg = "A 749: the roller slope must be positive";
     else if(p->A770==1 && !(p->A746>0.0))
     msg = "A 746: the Roelvink exponent must be positive";
@@ -664,8 +702,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 768: u* of A 732 3 and 4 must be 0 (the fixed point in every evaluation) or 1 (from the wave stress of the last time step, ecWAM)";
     else if(p->A799!=0 && p->A799!=1)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
-    else if(p->A718<0 || p->A718>2)
-    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy) or 2 (per frequency)";
+    else if(p->A718<0 || p->A718>3)
+    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency) or 3 (from an FNPF transfer function, seastate-transfer.r3k)";
+    else if(p->A718==3 && g1>0 && p->A795>0.0)
+    msg = "A 718 3 with mesh refinement (G 1): not with the spectral sparsity (A 795)";
     else if(p->A718>=1 && p->A770==1)
     msg = "A 718: diffraction is not available with the surfbeat model (A 770 1)";
 
@@ -683,6 +723,10 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 755: vegetation needs a positive height, stem diameter and number of stems per m^2, and a drag coefficient >= 0";
     else if(p->A754>0 && p->A770==1)
     msg = "A 754: vegetation is not available with the surfbeat model (A 770 1)";
+    else if(p->A380>0 && remote)
+    msg = "A 380: ice floes with the remote waves (A 750 2) are not available: run the waves in-process (A 750 1)";
+    else if(p->A380>0 && (g1>0 || p->A758_n>0 || p->A770==1))
+    msg = "A 380: ice floes are not available with mesh refinement (G 1), the FAS correction (A 758) and the surfbeat model (A 770 1)";
     else if(p->A756!=0 && p->A756!=1)
     msg = "A 756: the vegetation field must be 0 (A 755) or 1 (seastate-vegetation.dat)";
 
@@ -725,10 +769,18 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
 
         if(!dia && !others)
         dev_why = "the device needs the DIA quadruplets (A 732 >= 1 with A 733 1), or wind input (A 730) with source terms it covers (not A 754)";
+        else if(p->A380>0)
+        dev_why = "the device does not cover ice floes (A 380)";
         else if(p->A767!=1)
         dev_why = "the device needs the source terms once per iteration (A 767 1, the default with N 60; here A 767 0 is set)";
-        else if(p->mpi_size>1 || g1>0 || coupled)
-        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798) without mesh refinement (G 1)";
+        else if(p->mpi_size>1 || coupled)
+        dev_why = "the device is for stand-alone runs on one rank (M 10 1, threads with A 798)";
+        else if(g1>0 && !others)
+        dev_why = "with mesh refinement (G 1) the device needs wind input (A 730) and no vegetation (A 754)";
+        else if(g1>0 && (p->G45>0 || p->G46>0.0))
+        dev_why = "with mesh refinement (G 1) the device does not measure the work of the cells (G 45, G 46)";
+        else if((p->A720>0 || (p->A750==2 && p->A753==2)) && (p->A732>=1 || p->A740==1))
+        dev_why = "the device does not cover the breaking of the waves on an opposing current (A 720, A 753 2)";
         else if(p->A770==1 || p->A795>0.0 || p->A758_n>0 || (p->A700==2 && p->A738>1))
         dev_why = "the device is not available with the surfbeat model (A 770 1), the spectral sparsity (A 795), the FAS correction (A 758) or source iterations (A 738)";
     }
@@ -794,7 +846,15 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
 
     e->depth(i,j)=(inside && p->flagslice4[IJ]>0) ? std::max(p->wd - e->bed(i,j),0.0) : 0.0;
     e->wet(i,j)=(inside && p->flagslice4[IJ]>0 && e->depth(i,j)>=p->A705) ? 1 : 0;
-    e->wet0(i,j)=e->wet(i,j);
+
+    // the cells with spectral storage: the wet ones. Surfbeat in a host (A 750 1): all cells of the grid without
+    // solids. The run-up of the long waves, the set-up and an eroding dune wet cells that are dry at the start, and
+    // the waves follow the water there (one frequency: 0.1 kB per cell)
+    // Full spectra in a host with a changing water level (A 753): the ground up to 10 m above the still water level, more
+    // than any tide, storm surge and set-up. Without it a rising tide had no waves above the first water line. Higher
+    // ground gets no storage (some kB per cell)
+    const bool flood = coupled && !remote && p->G1==0 && (p->A770==1 || (p->A753>=1 && e->bed(i,j)<=p->wd+10.0));
+    e->wet0(i,j) = (flood && inside && p->flagslice4[IJ]>0) ? 1 : e->wet(i,j);
     }
 
     // Phase 14: the second halo layer at the rank boundaries for the second-order fluxes (A 796 2, surfbeat A 775 2):
@@ -892,13 +952,13 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
 
     // block-sparse storage over the rank's index range including the ghost cells
     e->N = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    e->N->build(e->wet.V);
+    e->N->build(e->wet0.V);
 
     // wave number and group velocity per frequency, same tiles
     e->kw = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nsig,p->A704);
-    e->kw->build(e->wet.V);
+    e->kw->build(e->wet0.V);
     e->cg = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nsig,p->A704);
-    e->cg->build(e->wet.V);
+    e->cg->build(e->wet0.V);
 
     // memory report
     int active=0;
@@ -971,7 +1031,7 @@ void seastate_f::storage(lexer *p, ghostcell *pgc)
     if(p->A797==1 && g1>0) cout<<", not in the composite sweep (A 797 1)";
     cout<<endl;
     }
-    if(p->A718>=1)
+    if(p->A718==1 || p->A718==2)
     {
     cout<<"SEASTATE solver (Phase 6):";
     cout<<" diffraction"<<(p->A718==1 ? " (total energy, as SWAN)" : " (per frequency)")<<", smoothing "<<(p->A719>0 ? std::to_string(p->A719)+" steps" : std::string("from the wavelength"))<<" (A 718, A 719)";
@@ -1101,6 +1161,8 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     sp.vn  = p->A755_n;
     sp.vcd = p->A755_cd;
 
+    sp.ice = (p->A380>0);
+
     if(!sp.any())
     return;
 
@@ -1142,6 +1204,8 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     cout<<" maximum energy (gamma d)^2/4,";
     if(sp.triads)
     cout<<" triads (LTA, alpha "<<sp.alphaEB<<", cutfr "<<sp.cutfr<<", urcrit "<<sp.urcrit<<", urslim "<<sp.urslim<<"),";
+    if(sp.ice)
+    cout<<" sea ice (floes A 380: k_i = 0.1274/h (sig sqrt(h/g))^4.5, wind input and whitecapping on the open water),";
     if(sp.vegetation>0)
     cout<<" vegetation ("<<(sp.vegetation==1 ? "Dalrymple, Suzuki et al. 2011" : "per frequency, Jacobsen et al. 2019")<<", height "<<sp.vh<<" m, diameter "<<sp.vd
         <<" m, "<<(p->A756==1 ? std::string("stems from seastate-vegetation.dat") : fmt(sp.vn)+" stems/m^2")<<", Cd "<<sp.vcd<<"),";

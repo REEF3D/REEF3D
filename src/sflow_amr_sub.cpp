@@ -128,15 +128,20 @@ void sflow_amr::sub_dfx()
         const int il = EXT-1, ih = EXT+c.nx-1;
         const int jl = EY-1, jh = EY+c.ny-1;
 
+        // from the depth: the dfx of a patch that the last regrid made is there only after its first stage
+        // (reconstruct_WL), the first step of level 0 after a regrid took the face depth 0 next to a new patch
+        auto dx = [&](int ii, int jj) { return 0.5*(b->depth(ii+1,jj)+b->depth(ii,jj)); };
+        auto dy = [&](int ii, int jj) { return 0.5*(b->depth(ii,jj+1)+b->depth(ii,jj)); };
+
         for(int r=0; r<c.ny; ++r)
         {
-            c.rec[0][0][r] = b->dfx(il,EY+r);
-            c.rec[0][1][r] = b->dfx(ih,EY+r);
+            c.rec[0][0][r] = dx(il,EY+r);
+            c.rec[0][1][r] = dx(ih,EY+r);
         }
         for(int r=0; r<c.nx; ++r)
         {
-            c.rec[0][2][r] = b->dfy(EXT+r,jl);
-            c.rec[0][3][r] = b->dfy(EXT+r,jh);
+            c.rec[0][2][r] = dy(EXT+r,jl);
+            c.rec[0][3][r] = dy(EXT+r,jh);
         }
     }
 
@@ -163,7 +168,10 @@ void sflow_amr::sub_begin(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // moving body: the level-0 body at the start of the step (sflow_amr_ship.cpp)
     if(shipmode>0)
+    {
     ship_save(sh_old);
+    sh_count = p->count;
+    }
     ++sub_steps[0];
 
     tm[2] += MPI_Wtime()-t0;
@@ -419,6 +427,9 @@ void sflow_amr::sub_reflux(int l)
             const double wl = pb->WL(ii,jj);
             const int w = wl>wd+eps ? 1 : 0;
             q->wet[lij(q,ii,jj)] = w;
+            // a dry cell has no momentum (the restriction would take it into the mean of its parent)
+            if(w==0)
+            pb->UH(ii,jj) = pb->VH(ii,jj) = pb->WH(ii,jj) = 0.0;
             const double wlvl = fabs(wl)>wd ? wl : 1.0e20;
             pb->eta(ii,jj) = wl - pb->depth(ii,jj);
             pb->U(ii,jj) = w==1 ? pb->UH(ii,jj)/wlvl : 0.0;
@@ -427,22 +438,42 @@ void sflow_amr::sub_reflux(int l)
             pb->hp(ii,jj) = wl;
         };
 
-        double d[5];
+        // a cell in a corner of the refined region has two such faces: always corrected in the order of the sides, not
+        // the own patches first and then those of other ranks (round-off, enough to turn a cell at the film A 244)
+        struct corr { int ii,jj; const reefamr_match *m; double d[5]; };
+        vector<corr> C;
+        C.reserve(match[t].size()+rmatch[t].size());
+        auto put = [&](const reefamr_match &m)
+        {
+            C.push_back({m.fi + (m.side==1 ? 1 : 0),m.fj + (m.side==3 ? 1 : 0),&m,{0.0,0.0,0.0,0.0,0.0}});
+            return C.back().d;
+        };
+
         for(size_t k=0; k<match[t].size(); ++k)
         {
             const reefamr_match &m = match[t][k];
             sflow_amr_patch &c = *SP(m.child);
+            double *d = put(m);
             for(int ip=0; ip<5; ++ip)
             d[ip] = 0.5*(c.freg[ip][m.side][m.r]+c.freg[ip][m.side][m.r+fr1(m.side)]) - cregL[t][5*k+ip];
-            fix(m,d);
         }
 
         for(size_t k=0; k<rmatch[t].size(); ++k)
         {
             const reefamr_match &m = rmatch[t][k];
+            double *d = put(m);
             for(int ip=0; ip<5; ++ip)
             d[ip] = rflux[t][5*k+ip] - cregR[t][5*k+ip];
-            fix(m,d);
         }
+
+        std::sort(C.begin(),C.end(),[](const corr &a, const corr &b)
+        {
+            if(a.ii!=b.ii) return a.ii<b.ii;
+            if(a.jj!=b.jj) return a.jj<b.jj;
+            return a.m->side<b.m->side;
+        });
+
+        for(const corr &e : C)
+        fix(*e.m,e.d);
     }
 }

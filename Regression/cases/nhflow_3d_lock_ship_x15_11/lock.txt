@@ -1,0 +1,11 @@
+# a barge in a lock chamber with slits of 0.4 and 0.8 m, cells of 2.5 x 0.4 m beside it
+# Architect: Hans Bihs
+reservoir basin level 8.0 area 500
+manifold cul 5 55 pieces 10 area 3
+valve V schedule 0 0 1 0 5 1
+culvert C from basin to cul@15 area 2.0 length 20 loss 1.4 valve V
+ports N at cul nozzles 8 4 12 3 2 3 diameter 0.25 zeta 1.8 length 1
+gauge 2 5
+gauge 58 5
+closed 10
+output 0.2

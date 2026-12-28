@@ -634,6 +634,36 @@ static void test_source()
         check(src.Qb==0.0 && D[0]==0.0,"breaking: no dissipation for Hrms/Hm <= 0.2");
     }
 
+    // breaking on an opposing current (van der Westhuysen 2012): D = 0.8 max(c_sigma/sigma,0) (B/B_r)^(p/2), p without wind
+    // 3 + tanh(-2.576), B = c_g k^3 E(sigma); zero in a current that grows along the waves and without a gradient
+    {
+        seastate_source_param sp; sp.breaking=true;
+        seastate_source src(sg,sp);
+        const double d=20.0, ux=-0.01;
+        cell_kin ck(sg,d);
+        std::vector<float> N=make_spectrum(sg,1.0,8.0,3.3,0.0,10.0);
+        src.set_current(ux,0.0,0.0,0.0,0.0);
+        src.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data());
+        double err=0.0, back=0.0;
+        for(int l=0;l<sg.nsig;++l)
+        {
+            double r=0.0;
+            for(int m=0;m<sg.ndir;++m) r+=double(N[sg.bin(l,m)])*sg.wth[m];
+            const double k=ck.k[l], cg=ck.cg[l], B=cg*k*k*k*r*sg.sig[l]*sg.dtheta;
+            const double ex=0.8*std::pow(B/1.75e-3,0.5*(3.0+std::tanh(-2.576)))*(-cg*k*ux)/sg.sig[l];
+            err=std::max(err,std::fabs(D[sg.bin(l,0)]-ex)/(ex+1e-12));
+            back=std::max(back,std::fabs(D[sg.bin(l,0)]*sg.costh[3]*sg.costh[3]-D[sg.bin(l,3)])/(ex+1e-12));
+        }
+        check(src.Qb==0.0 && err<1e-6,"opposing current: D = 0.8 c_sigma/sigma (B/B_r)^(p/2)");
+        check(back<1e-6,"opposing current: the shear along the waves, cos^2 of the direction");
+        src.set_current(-ux,0.0,0.0,0.0,0.0);
+        src.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data());
+        check(*std::max_element(D.begin(),D.end())==0.0,"opposing current: none in a current that grows along the waves");
+        src.set_current(0.0,0.0,0.0,0.0,0.0);
+        src.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data());
+        check(*std::max_element(D.begin(),D.end())==0.0,"opposing current: none without a current");
+    }
+
     // integral parameters with the sig^-4 tail: Pierson-Moskowitz, Tm01 = 0.772 Tp
     {
         seastate_source_param sp; sp.friction=true;

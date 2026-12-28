@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include"sflow_vegetation.h"
 
 #define HP (fabs(b->hp(i,j))>1.0e-20?b->hp(i,j):1.0e20)
 
@@ -76,6 +77,10 @@ void bedshear::taubed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
     {
     tau=p->W1*b->kin(i,j)*0.3;
     }
+
+    // vegetation (A 239 1): the slower flow between the plants on the bed
+    if(b->veg!=nullptr && HP<1.0e19)
+    tau *= b->veg->bed_share(i,j,fabs(p->W22)*pow(b->ks(i,j),1.0/3.0)/400.0/pow(HP,1.0/3.0),HP);
 
     s->tau_eff(i,j) = tau;
     s->tau_i(i,j) = tau;     // depth-averaged: no separate grain shear stress

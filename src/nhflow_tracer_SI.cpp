@@ -1036,6 +1036,61 @@ void nhflow_tracer_SI::substep(lexer *p, fdm_nhf *d, int s, int nsub)
 }
 
 // ---- ghost values for the output
+void nhflow_tracer_SI::heat(lexer *p, fdm_nhf *d)
+{
+    if(nt<2)
+    return;
+
+    if(met.empty() && !met.read("weather.dat"))
+    {
+        if(p->mpirank==0)
+        cout<<endl<<"!!! NHFLOW tracers (A 615): no weather.dat with lines 't air humidity cloud wind sun' !!!"<<endl<<endl;
+
+        MPI_Abort(MPI_COMM_WORLD,1);
+    }
+
+    const int mg = increment::marge;
+    const double rc = p->W1*4184.0;
+    const water_quality::weather w = met.at(p->simtime+p->dt);
+    double *T = field(d,1);
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        const int c2 = sidx(p,ii,jj);
+
+        if(!fluid(p,ii,jj) || p->wet[c2]==0 || d->WL(ii,jj)<=p->A544)
+        continue;
+
+        const double h = d->WL(ii,jj);
+        double top = 0.94*w.sun*0.45, in = 0.94*w.sun*0.55, sum = 0.0;
+
+        // from the top: the light a layer takes
+        for(int kk=K-1; kk>=0; --kk)
+        {
+            const double dz = p->DZN[kk+mg]*h;
+            const double out = kk>0 ? in*exp(-p->A615*dz) : 0.0;
+            double &q = T[cidx(p,ii,jj,kk)];
+            const double q0 = q;
+
+            if(kk==K-1)
+            {
+            water_quality::weather s = w;
+            s.sun = (top + in - out)/0.94;
+            q = water_quality::heat_step(q,dz,p->dt,s,rc);
+            }
+
+            else
+            q += p->dt*(in-out)/(rc*dz);
+
+            sum += dz*(q-q0);
+            in = out;
+        }
+
+        binc[1][c2] += sum*ar(ii,jj);
+    }
+}
+
 void nhflow_tracer_SI::ghosts(lexer *p, fdm_nhf *d)
 {
     const int off[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};

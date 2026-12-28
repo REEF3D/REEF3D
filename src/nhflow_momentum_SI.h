@@ -257,6 +257,7 @@ public:
     void phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) override final;
     double stage_alpha(int) const override final { return 1.0; }
     slice& stage_WL(fdm_nhf*,int) override final;
+    slice& stage_WLi(fdm_nhf*,int) override final;
 
     // checkpoints (P 48, I 45): the face discharges and the state of the step
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override
@@ -321,6 +322,7 @@ private:
         vector<double> ug,vg,wg;    // velocities of the ghost cell per layer (advection of the inflow)
     };
 
+    __attribute__((noinline)) double step_depth(lexer*,fdm_nhf*,int,int,int);     // largest depth of a face over a steep bed step
     void face_depth(lexer*, fdm_nhf*, ghostcell*);
     void mlflux_faces(lexer*, fdm_nhf*, ghostcell*);
     void friction(lexer*, fdm_nhf*);
@@ -361,6 +363,7 @@ private:
     double hd_time = 0.0;
     std::vector<double> hdU, hdV, hdW, hdN;
     std::vector<double> hdu_, hdv_, hdw_, hdpu_, hdpv_, hdpw_;     // hdiffusion_brk: the stages, Y_{j-2} of RKL
+    std::vector<double> hdE;     // hdiffusion_brk: the part vb u dh/dx of the breaking term, per face
     std::vector<double> hdF, hdG, hdH;      // hdiffusion_brk: the forcing of the first pass (tl2, A 510 11)
     int hd_count = -1;                      // p->count of the step that hdF, hdG, hdH belong to
     void face_update(lexer*, fdm_nhf*, ghostcell*);
@@ -525,6 +528,7 @@ private:
     void nh_mb_guess(lexer*, std::vector<double> &xb, const std::vector<char> &own);
     void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);
+    int nh_islands(lexer*);     // groups of dry columns without an exit: a small wet area in their mass rows
     void nh_solve_mg(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
     void nh_cell(lexer*, fdm_nhf*, ghostcell*);
     void nh_cell_faces(lexer*, fdm_nhf*, double*, double*);
@@ -637,13 +641,20 @@ private:
     slice1 shx;
     slice2 shy;
     void ship_step(lexer*, fdm_nhf*, ghostcell*);
+    void ship_faces(lexer*, ghostcell*);
 
-    // nets (X 320, net_interface::dlm_nhflow; nhflow_momentum_SI_6dof.cpp): the forces of the net elements on the fluid
+    // ice floes (A 380, nhflow_ice): their lid pressure, added to the level shL
+    void ice_step(lexer*, fdm_nhf*, ghostcell*);
+    bool surfp = false;     // a pressure on the surface (ship or ice): shx, shy set
+
+    // nets (X 320, momentum_sink::nhflow; nhflow_momentum_SI_6dof.cpp): the forces of the net elements on the fluid
     // (Fext, Gext, Hext) once per step at its start (fixed nets: net_step; on a floating body: fb_step), kept for every
     // predictor stage and pass (irhs, jrhs, krhs consume them)
     bool netson = false;
+    bool sinkon = false;        // forces of CORAL's nets and of fish (momentum_sink)
     std::vector<double> netF, netG, netH;
     void net_step(lexer*, fdm_nhf*, ghostcell*);
+    void sink_step(lexer*, fdm_nhf*, ghostcell*);
     void net_save(lexer*, fdm_nhf*);
     void net_restore(lexer*, fdm_nhf*);
 

@@ -279,15 +279,16 @@ void slide2D::ini_common(lexer *p, ghostcell *pgc)
 
         // W 170: the rigid body at X(0)
         if(presc)
-        hs = presc_profile(x - presc_X(0.0));
+        hs = pmode==2 ? presc_h(p,0.0) : presc_profile(x - presc_X(0.0));
 
         h(i,j) = MAX(hs,0.0);
 
         // W 160: the initial velocity of the slide
         if(presc)
         {
-        qx(i,j) = h(i,j)*presc_V(0.0);
-        qy(i,j) = 0.0;
+        const double V = pmode==2 ? presc_Vcm(0.0) : presc_V(0.0);
+        qx(i,j) = h(i,j)*V*(pmode==2 ? cos(pdir) : 1.0);
+        qy(i,j) = pmode==2 ? h(i,j)*V*sin(pdir)*p->y_dir : 0.0;
         }
 
         else
@@ -1249,6 +1250,14 @@ void slide2D::ckpt_fields(const std::function<void(const char*, char, double*)> 
 
 void slide2D::presc_read(lexer *p, ghostcell *pgc)
 {
+    pmode = p->W170;
+
+    if(pmode==2)
+    {
+    presc_read_profile(p,pgc);
+    return;
+    }
+
     pA = p->W171_A;
     pL = p->W171_L;
     pxi = p->W171_xi;
@@ -1344,8 +1353,143 @@ double slide2D::presc_profile(double s) const
     return MAX(c*v,0.0);
 }
 
+// W 170 2: the thickness of the slide over the track and the time from slide-profile.dat
+void slide2D::presc_read_profile(lexer *p, ghostcell *pgc)
+{
+    std::ifstream in("slide-profile.dat");
+    std::stringstream all;
+    std::string line;
+
+    while(std::getline(in,line))
+    if(!line.empty() && line[0]!='#')
+    all<<line<<"\n";
+
+    int nt=0, ns=0;
+    bool ok = bool(all>>ptx>>pty>>pdir>>pB>>nt>>ns) && nt>=2 && ns>=2 && pB>0.0;
+
+    if(ok)
+    {
+        psg.resize(ns);
+        pt.resize(nt);
+        phg.resize(size_t(nt)*size_t(ns));
+
+        for(int m=0; m<ns; ++m)
+        ok = ok && bool(all>>psg[m]) && (m==0 || psg[m]>psg[m-1]);
+
+        for(int n=0; n<nt && ok; ++n)
+        {
+        ok = bool(all>>pt[n]) && (n==0 || pt[n]>pt[n-1]);
+
+            for(int m=0; m<ns; ++m)
+            ok = ok && bool(all>>phg[size_t(n)*ns+m]);
+        }
+    }
+
+    if(!ok)
+    {
+        if(p->mpirank==0)
+        cout<<"!!! slide layer W 170 2: slide-profile.dat needs x0 y0 dir B, nt ns (at least 2 each), the ns distances and nt lines t h_1 ... h_ns, with increasing s and t !!!"<<endl;
+        pgc->final(true);
+    }
+
+    pdir *= 3.14159265358979323846/180.0;
+
+    // the centre of mass along the track, the largest velocity (the water step: one cell)
+    pcm.assign(nt,0.0);
+    double vmin=1.0e20, vmax=0.0;
+
+    for(int n=0; n<nt; ++n)
+    {
+        double A=0.0, M=0.0;
+
+        for(int m=0; m<ns-1; ++m)
+        {
+        const double w = 0.5*(phg[size_t(n)*ns+m] + phg[size_t(n)*ns+m+1])*(psg[m+1]-psg[m]);
+        A += w;
+        M += w*0.5*(psg[m] + psg[m+1]);
+        }
+
+    pcm[n] = A>0.0 ? M/A : 1.0e30;
+    vmin = MIN(vmin,A*pB);
+    vmax = MAX(vmax,A*pB);
+    }
+
+    // lines without a slide: the centre of mass of the next (at the end: the last) line with one
+    for(int n=nt-2; n>=0; --n)
+    if(pcm[n]>1.0e29)
+    pcm[n] = pcm[n+1];
+
+    for(int n=0; n<nt; ++n)
+    if(pcm[n]>1.0e29)
+    pcm[n] = n>0 ? pcm[n-1] : 0.0;
+
+    pvmax = 0.0;
+
+    for(int n=1; n<nt; ++n)
+    pvmax = MAX(pvmax, fabs(pcm[n]-pcm[n-1])/(pt[n]-pt[n-1]));
+
+    if(p->mpirank==0)
+    cout<<"slide layer W 170 2: prescribed slide, B "<<pB<<" m, "<<nt<<" times "<<pt.front()<<" - "<<pt.back()<<" s, "<<ns<<" points "<<psg.front()<<" - "<<psg.back()
+        <<" m, volume "<<vmin<<" - "<<vmax<<" m^3, |V|_max "<<pvmax<<" m/s"<<endl;
+}
+
+// the thickness at the cell (i,j)
+double slide2D::presc_h(lexer *p, double t) const
+{
+    const double dx = p->XP[IP] - ptx;
+    const double dy = p->j_dir==1 ? p->YP[JP] - pty : 0.0;
+    const double s = dx*cos(pdir) + dy*sin(pdir);
+    const double c = -dx*sin(pdir) + dy*cos(pdir);
+    const int ns = int(psg.size());
+
+    const double wb = p->j_dir==1 ? MIN(MAX((0.5*pB - fabs(c))/p->DXN[IP] + 0.5,0.0),1.0) : 1.0;
+
+    if(wb<=0.0 || s<=psg.front() || s>=psg.back())
+    return 0.0;
+
+    const int m = int(std::upper_bound(psg.begin(),psg.end(),s) - psg.begin());
+    const double ws = (s - psg[m-1])/(psg[m] - psg[m-1]);
+    auto line = [&](size_t n) {return (1.0-ws)*phg[n*ns+m-1] + ws*phg[n*ns+m];};
+
+    if(t<=pt.front())
+    return wb*MAX(line(0),0.0);
+
+    if(t>=pt.back())
+    return wb*MAX(line(pt.size()-1),0.0);
+
+    const size_t n = std::upper_bound(pt.begin(),pt.end(),t) - pt.begin();
+    const double wt = (t - pt[n-1])/(pt[n] - pt[n-1]);
+
+    return wb*MAX((1.0-wt)*line(n-1) + wt*line(n),0.0);
+}
+
+double slide2D::presc_Vcm(double t) const
+{
+    if(t<pt.front() || t>=pt.back())
+    return 0.0;
+
+    const size_t n = std::upper_bound(pt.begin(),pt.end(),t) - pt.begin();
+
+    return (pcm[n] - pcm[n-1])/(pt[n] - pt[n-1]);
+}
+
 void slide2D::presc_set(lexer *p, ghostcell *pgc, double t)
 {
+    if(pmode==2)
+    {
+        const double V = presc_Vcm(t);
+
+        SLICELOOP4
+        {
+        h(i,j) = presc_h(p,t);
+        qx(i,j) = h(i,j)*V*cos(pdir);
+        qy(i,j) = h(i,j)*V*sin(pdir)*p->y_dir;
+        }
+
+        ghosts(p,pgc,h,qx,qy);
+        return;
+    }
+
     const double X = presc_X(t);
     const double V = presc_V(t);
 

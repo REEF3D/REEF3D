@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"driver.h"
 #include"dem.h"
+#include"human_coupling.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -38,8 +39,10 @@ Author: Hans Bihs
 #include"6DOF_header.h"
 #include"nhflow_header.h"
 #include"lexer.h"
+#include"soil_stress.h"
 #include"fdm_nhf.h"
 #include"slide2D.h"
+#include"nhflow_lock.h"
 #include"seastate_nhflow.h"
 #include"nhflow_amr.h"
 #include"nhflow_longrun.h"
@@ -49,9 +52,11 @@ Author: Hans Bihs
 #include"lagoon_output.h"
 #include"reefrun_ckpt.h"
 #include"reefcouple.h"
+#include"surfer_coupling.h"
 #include"wave_lib_fnpf_couple.h"
 #include"nhflow_rankprof.h"
 #include"6DOF_prof.h"
+#include"nhflow_ice.h"
 
 void nhflow_shipbl_sample(lexer*, fdm_nhf*, ghostcell*);
 void nhflow_cvbox_sample(lexer*, fdm_nhf*, ghostcell*);
@@ -112,12 +117,24 @@ void driver::loop_nhflow()
         
         pnhfsf->depth_update(p,d,pgc,pflow);
         
+        // ship lock (lock.txt): valves, network of the filling system, gates
+        if(d->lock!=nullptr)
+        d->lock->step(p,d,pgc);
+        
         // Lagrangian particles: release, velocity at t^n
         pnhfpart->step_begin(p,d,pgc);
 
         // DEM
         pdem->start_nhflow(p,d,pgc);
+
+        // people in the flood (Z 50)
+        if(phuman!=nullptr)
+        phuman->start_nhflow(p,d,pgc);
         
+        // ice floes (A 380): their state and footprints at t^n
+        if(d->ice!=nullptr)
+        d->ice->prestep(p,d,pgc);
+
         // FEM strong coupling (Z 30): the momentum step is repeated until the motion of the
         // rigid bodies converges (no repetition without it)
         pnhfdf->fem_step_begin(p,d,pgc);
@@ -128,6 +145,10 @@ void driver::loop_nhflow()
         }
         while(pnhfdf->fem_step_redo(p,d,pgc));
 
+        // ice floes: contact, breaking, output
+        if(d->ice!=nullptr)
+        d->ice->poststep(p,d,pgc);
+
         //save previous timestep
         pnhfturb->ktimesave(p,d,pgc);
         pnhfturb->etimesave(p,d,pgc);
@@ -136,8 +157,19 @@ void driver::loop_nhflow()
         if(pcoral!=nullptr)
         pcoral->step(p,pgc);
 
+        // surfers (Z 60): on the waves of this step
+        if(psurf!=nullptr)
+        psurf->start_nhflow(p,d,pgc);
+
         //timestep control
         p->simtime+=p->dt;
+
+        if(d->lock!=nullptr)
+        d->lock->print(p,d,pgc,false);
+
+        // soil stress model (S 200), at the new time level
+        if(psoil!=nullptr)
+        psoil->step(p,d,pgc);
 
         // ship boundary layer from the mean flow of the run (NHF_BL=2, 3; nhflow_shipbl_apply.cpp)
         nhflow_shipbl_sample(p,d,pgc);
@@ -154,6 +186,9 @@ void driver::loop_nhflow()
         
         pnhfstep->start(p,d,pgc);
         
+        if(d->ice!=nullptr)
+        d->ice->timestep(p,d,pgc);
+
         // printer
         pprint->start(p,d,pgc,pflow,pnhfturb,psed);
         lagoon_output::poll_all(p,pgc);  // outputs of the LAGOON store written by now (P 18)

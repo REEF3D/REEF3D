@@ -27,7 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"amr_grid_lookup.h"
-#include"rodtree_coupling.h"
+#include"coral/reef3d/coral_rodtree_link.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -47,7 +47,7 @@ force::force(lexer* p, fdm *a, ghostcell *pgc, int qn, bool out):vertice(p),node
     tri = facet = nullptr;
     pt = ccpt = nullptr;
     ls = nullptr;
-    confac = numfac = numpt = nullptr;
+    confac = numfac = numpt = factri = nullptr;
     numtri_mem = numvert_mem = 0;
     
     
@@ -99,6 +99,7 @@ void force::free_arrays()
     delete [] confac; confac = nullptr;
     delete [] numfac; numfac = nullptr;
     delete [] numpt;  numpt = nullptr;
+    delete [] factri; factri = nullptr;
 }
 
 // CFD mesh refinement: level 0
@@ -117,13 +118,7 @@ void force::amr_patch(const amr_grid_lookup *pamr, int lev, const double *box)
     amr_box[q] = box[q];
 }
 
-// P 93 1: the reference pressure needs gravity along z and a still water level
-bool force::hyd_on(lexer *p) const
-{
-    return p->P93==1 && fabs(p->W22)>0.0 && fabs(p->W20)==0.0 && fabs(p->W21)==0.0 && p->phimean>-1.0e19;
-}
-
-// the piece of the surface with its centre at (x,y,z) belongs to this grid: the finest grid there
+// the cell with the point (x,y,z) inside it is a leaf cell of this grid: its pieces of the surface count here
 bool force::amr_own(double x, double y, double z) const
 {
     const int L = amr->leaf_level(x,y,z);
@@ -137,7 +132,6 @@ bool force::amr_own(double x, double y, double z) const
 // a patch: its pieces, added to F (Fx, Fy, Fz, area, Ax, Ay, Px), rank-local
 void force::patch_sum(lexer *p, fdm *a, double *F)
 {
-    hyd = hyd_on(p) ? 1 : 0;
     force_sum(p,a,F);
 }
 
@@ -165,7 +159,7 @@ void force::rod_force(lexer *p)
     Fxr=Fyr=Fzr=0.0;
     nroot=0;
     
-    const rodtree_coupling *rc = rodtree_coupling::active();
+    const coral_rodtree_link *rc = coral_rodtree_link::active();
     
     if(p->Z20==0 || rc==nullptr)
     return;
@@ -199,7 +193,5 @@ void force::start(lexer *p, fdm *a, ghostcell *pgc)
         
         print_force(p,a,pgc);
         }
-    
-    pgc->start4(p,a->press,gcval_press);
 } 
 

@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_dambreak_long_cells",
+ "np": 1,
+ "steps": 1500,
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_dambreak_long_cells",
+ "same_as_rtol": 0.01,
+ "description": "cfd_2d_dambreak_long_cells with the reinitialisation on the reference device in single precision (F 49 2): the mask of the cells ahead of the front passed to the device; `same_as` the CPU run within 1e-2.",
+ "tags": [
+  "2d",
+  "levelset",
+  "dambreak",
+  "singlephase",
+  "device"
+ ],
+ "covers": [
+  "reini_RK3::front_mask with F 49"
+ ]
+}

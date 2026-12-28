@@ -42,6 +42,8 @@ struct ice_body2D
     int ncontact = 0;                   // out
     int id = 0;                         // persistent id, keys the warm start
     double h = 0.0;                     // ice thickness (0 for fixed obstacles), for the crushing cap
+    int ma = -1;                        // >= 0: this polygon is a rigid part of the body ma, which has the centre of
+                                        // mass, the velocity, the inertia and gets the force (it has no polygon itself)
 };
 
 // Active contact after a solve, per body pair (b = -1-wall for walls): contact point, normal from a to b,

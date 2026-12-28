@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 40,
+ "description": "Still water (0.30 m) in a closed tank 0.6 x 0.6 m (dx 10 mm) with a block on the bed (S 10, up to z 0.153 m), direct forcing with the faces in the solid closed (D 32 2), one refined level in the right half of the tank (G 15): the vertical patch edge meets the top of the block. The coarse cell above the block under the patch has one of its two fine rows in the solid: its pressure from the fine cells in the fluid only (cfd_amr::restrict_press_hydro). With the mean of all of them (-720 Pa) a steady force was left at the edge, 2.9e-4 m/s on level 0 after 40 steps and growing; now 1.6e-6 m/s.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::restrict_press_hydro, a coarse cell cut by a solid",
+  "solid_closed.h D 32 2 at a patch edge"
+ ]
+}

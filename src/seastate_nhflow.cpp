@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"nhflow_ice.h"
+#include"seastate_ice.h"
 #include"seastate_nhflow.h"
 #include"seastate_remote.h"
 #include"seastate_f.h"
@@ -35,6 +37,7 @@ Architect: Hans Bihs
 
 seastate_nhflow::seastate_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc) : seastate_coupling(p), Ub(p), Vb(p)
 {
+    layers = true;
 }
 
 void seastate_nhflow::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -97,6 +100,15 @@ void seastate_nhflow::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     ini_wave(p,pgc,"NHFLOW");
+
+    // ice floes (A 380): their ice in the spectra, the momentum of the waves on them
+    if(d->ice!=nullptr && p->A770!=1)
+    {
+    d->ice->attach_waves(p,pwave);
+    pwave->ice_attach(d->ice->waves());
+    d->ice->wave_fields(p);
+    d->ice->waves()->update(p);
+    }
 
     // surfbeat: the x- edge is open, its ghost cells are set here
     if(surfbeat())
@@ -220,6 +232,9 @@ void seastate_nhflow::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     environment(p,d->eta,d->WL,Ub,Vb);
 
+    if(d->ice!=nullptr)
+    d->ice->wave_fields(p);
+
     wave_step(p,pgc,dt);
 
     forces(p,pgc,Ub,Vb);
@@ -233,7 +248,7 @@ void seastate_nhflow::u_source(lexer *p, fdm_nhf *d)
 
     LOOP
     WETDRY
-    d->F[IJK] += r*Fw(i,j);
+    d->F[IJK] += r*(Fw(i,j) + Tsx(i,j)*(surface_share(p,d,i,j,k) - 1.0));
 }
 
 void seastate_nhflow::v_source(lexer *p, fdm_nhf *d)
@@ -245,7 +260,33 @@ void seastate_nhflow::v_source(lexer *p, fdm_nhf *d)
 
     LOOP
     WETDRY
-    d->G[IJK] += r*Gw(i,j);
+    d->G[IJK] += r*(Gw(i,j) + Tsy(i,j)*(surface_share(p,d,i,j,k) - 1.0));
+}
+
+double seastate_nhflow::surface_share(lexer *p, fdm_nhf *d, int ii, int jj, int kk)
+{
+    const double h = d->WL(ii,jj);
+    const double H = Hsw(ii,jj)/sqrt(2.0);
+
+    if(!(H>1.0e-6) || !(h>0.0))
+    return 1.0;
+
+    const double L = MIN(0.5*H,h);
+    const double zu = MIN((1.0 - p->ZN[kk+1+marge])*h/L,1.0);        // below the surface, in L: the faces of the layer
+    const double zl = MIN((1.0 - p->ZN[kk+marge])*h/L,1.0);
+
+    // integral of 2/L (1 - z'/L) dz' = 2x - x^2
+    return (zl*(2.0-zl) - zu*(2.0-zu))/p->DZN[kk+marge];
+}
+
+double seastate_nhflow::production(lexer *p, fdm_nhf *d, int ii, int jj, int kk)
+{
+    const double h = d->WL(ii,jj);
+
+    if(!(Dsf(ii,jj)>0.0) || !(h>0.0))
+    return 0.0;
+
+    return ramp(p)*Dsf(ii,jj)*surface_share(p,d,ii,jj,kk)/h;
 }
 
 void seastate_nhflow::mass_source(lexer *p, fdm_nhf *d, slice &K)

@@ -1,0 +1,26 @@
+{
+ "base": "cfd_2d_soil_stress_s217",
+ "ctrl_set": {
+  "S 217": "2000.0 2.8 1.5"
+ },
+ "ctrl_add": [
+  "S 221 1.5 0.3"
+ ],
+ "np": 1,
+ "steps": 300,
+ "description": "cfd_2d_soil_stress_s217 with a bed pressure of 2000 Pa and the residual pore pressure of the cyclic loading (S 221 1.5 0.3: period 1.5 s, relative density 0.3): the amplitude of the vertical shear stress over each period, the source sigma'_0/(N_l T) from the second period on, the implicit consolidation of p_r (CG), the probes with p_r (needs Soil Stress patch 0004)",
+ "tags": [
+  "quick",
+  "2d",
+  "cfd",
+  "sediment",
+  "soil",
+  "periodic"
+ ],
+ "covers": [
+  "soil_stress::residual_step",
+  "soil_stress::shear_vertical",
+  "soil_stress::columns"
+ ],
+ "architect": "Hans Bihs"
+}

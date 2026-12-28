@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"ioflow_f.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -107,24 +108,11 @@ void ioflow_f::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
     // -------------------------------------
     // set fsf  outflow
     double wsfout=p->phimean;
-    double f=1.0;
     
     // F 62 given (any level, also zero or below the datum; not given: -1.0e20)
     if(p->F62>-1.0e19)
     {
-        if(p->F64==0)
-        wsfout=p->F62;
-        
-        if(p->F64>0)
-        {
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-        
-        if(p->count>=p->F64)
-        f = 1.0;
-        
-        wsfout = f*p->F62 + (1.0-f)*p->F60;
-        }
+        wsfout=outflow_level(p,p->F62);
     }
     
     for(n=0;n<p->gcslout_count;n++)

@@ -56,6 +56,7 @@ public:
 	void upgrad(lexer*,fdm*,slice&,slice&) override final;
     bool pgrad_arrays(lexer*,fdm*,const double*&,const double*&,const double*&) override final;
     bool pgrad_level_set(lexer*) override final;
+    bool device_projection(lexer*) override final;
 	void vpgrad(lexer*,fdm*,slice&,slice&) override final;
     void wpgrad(lexer*,fdm*,slice&,slice&) override final;
 

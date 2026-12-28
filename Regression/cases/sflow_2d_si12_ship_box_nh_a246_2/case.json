@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_si12_ship_box_nh",
+ "ctrl_set": {
+  "A 246": "2",
+  "A 212": "2"
+ },
+ "ctrl_add": [
+  "A 250 0.05",
+  "N 44 1e-14"
+ ],
+ "description": "sflow_2d_si12_ship_box_nh with A 246 2 and the implicit diffusion A 212 2: the viscosity A 250 in the cells under the hull and next to them, at its position at the end of the step.",
+ "tags": [
+  "2d",
+  "sflow",
+  "ship",
+  "nonhydrostatic",
+  "breaking",
+  "semi_implicit"
+ ],
+ "covers": [
+  "sflow_eta::breaking: the cells under a ship, semi-implicit step"
+ ],
+ "architect": "Hans Bihs"
+}

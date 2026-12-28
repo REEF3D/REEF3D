@@ -1,0 +1,6 @@
+patch all
+  box -1e6 1e6 -1e6 1e6
+  height 0.05
+  diameter 0.005
+  density 100
+end

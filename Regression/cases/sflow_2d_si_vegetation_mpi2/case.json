@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_si_vegetation",
+ "np": 2,
+ "description": "sflow_2d_si_vegetation on 2 ranks.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "vegetation",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_vegetation on several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

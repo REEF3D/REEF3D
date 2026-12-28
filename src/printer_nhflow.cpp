@@ -29,7 +29,9 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"sediment.h"
 #include"nhflow_print_wsf.h"
+#include"gage_discharge_section.h"
 #include"nhflow_vtp_fsf.h"
+#include"netcdf_output.h"
 #include"nhflow_vtp_bed.h"
 #include"nhflow_scour.h"
 #include"nhflow_state.h"
@@ -109,6 +111,13 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
 
     pwsf = new nhflow_print_wsf(p,d);
 
+    if(p->P167>0 && gage_discharge_section::available(p))
+    pdischarge = new gage_discharge_section(p,pgc,"NHFLOW");
+
+    else
+    if(p->P167>0 && p->mpirank==0)
+    cout<<"!!! P 167: the discharge gauges are for a Cartesian grid of one block without mesh refinement; no gauges !!!"<<endl;
+
     pwsf_theory = new nhflow_print_wsf_theory(p,d,pgc);
 
     pwsfline = new nhflow_print_wsfline(p,d,pgc);
@@ -177,6 +186,10 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
     if(p->P180==1 || p->P186>0)
     pfsf = new nhflow_vtp_fsf(p,d,pgc);
 
+    // NetCDF (P 17)
+    if(netcdf_output::on(p))
+    pnc = new netcdf_output(p,pgc,"NHFLOW");
+
     pbed = new nhflow_vtp_bed(p);
 
     // P 187: scour parameters in the bed output, written with the free surface, P 198: scour gauges
@@ -204,9 +217,25 @@ void printer_nhflow::start(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pflow, 
     pscourbed->gauges(p,pgc);
     }
 
+    // NetCDF (P 17)
+    if(pnc!=nullptr)
+    pnc->start(p,d,pgc);
+
     // Gages
     if(p->P51>0)
     pwsf->height_gauge(p,d,pgc,d->eta);
+
+    // discharge gauges: the layer transports of the continuity equation
+    if(pdischarge!=nullptr)
+    pdischarge->start(p,pgc,[this,p,d](int ii, int jj)
+    {
+        double q=0.0;
+        i=ii;
+        j=jj;
+        for(k=0;k<p->knoz;++k)
+        q += p->DZN[KP]*d->FEx[IJK];
+        return q;
+    });
 
     if(p->P50>0)
     pwsf_theory->height_gauge(p,d,pgc,pflow);
@@ -1075,4 +1104,7 @@ void printer_nhflow::flush_outputs()
 {
     if(pwsf!=nullptr)
     pwsf->flush_files();
+
+    if(pdischarge!=nullptr)
+    pdischarge->flush_files();
 }

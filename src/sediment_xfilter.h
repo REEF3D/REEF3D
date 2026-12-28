@@ -28,6 +28,7 @@ Author: Hans Bihs
 
 class lexer;
 class ghostcell;
+class sediment_fdm;
 
 // The bed filter (S 100, S 101) of sediment_exner::filter in steps, for grids that exchange their ghost cells
 // with other grids between the steps (mesh refinement and multi-block grids, nhflow_amr / sflow_amr), and for
@@ -37,7 +38,7 @@ class ghostcell;
 // conservative (each pass is), and independent of which index family of a curvilinear grid is i (a block
 // turned by 90 deg gives the same result). On a uniform grid without masks Sy Sx = Sx Sy (filter()).
 //
-//   mask(p, amr):     own (the cells filtered here: sediment cells in the S 77 window, amr > 0.5) and m = own;
+//   mask(p, s, amr):  own (the cells filtered here: sediment cells in the S 77 window with a free bed, amr > 0.5) and m = own;
 //                     m is then exchanged: the ghost cells say whether the neighbour takes part
 //   weights(p):       the face weights of the own cells
 //   copy(p, f, 0/1):  h = f (0), dh = h - f (1); then h or dh is exchanged
@@ -49,14 +50,17 @@ class sediment_xfilter : public increment
 public:
     sediment_xfilter(lexer*);
 
-    void mask(lexer*, slice*);
+    // the Exner step may change the bed of the cell (filter() and mask())
+    static bool free_bed(lexer*, sediment_fdm*, int, int);
+
+    void mask(lexer*, sediment_fdm*, slice*);
     void weights(lexer*);
     void copy(lexer*, slice&, int);
     void sweep1(lexer*, int);
     void sweep2(lexer*, slice&, int);
 
     // the whole filter on one grid with the ghost cells of pgc (gcsl_start4)
-    void run(lexer*, ghostcell*, slice&, int, int);
+    void run(lexer*, ghostcell*, sediment_fdm*, slice&, int, int);
 
     slice4 own, m, h, dh, a, b;
 

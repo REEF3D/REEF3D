@@ -3,11 +3,14 @@
 // uniform axial wind = the steady blade element momentum (rotor_steady) at any azimuth; cone (Vx and Vy of the coned
 // element); spin-up of the free rotor against J domega/dt = Q(omega) of the steady rotor; the k omega^2 generator
 // settles where Q(omega) = K omega^2; constant torque and the slip generator; torsion of the flexible drivetrain at
-// its natural frequency; yawed inflow with the skewed wake (yaw angle, larger induction downwind); tower potential
+// its natural frequency; yawed inflow with the skewed wake (yaw angle, larger induction downwind; the skew from the
+// inflow averaged over the stations, a cross flow only off the hub); tower potential
 // flow; mass and inertia of hub and blades (flexible: the table's integral, also with stations inside the
-// elements); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
+// elements); a damping ratio per blade mode (blade_zeta); ElastoDyn's blade file (with and without PitchAxis); the keyword with its
 // channels; the gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs (analytic frequencies,
-// no energy drift); the idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
+// no energy drift; with a generator behind a gearbox, rigid or on its own body: the angular momentum J_gen N Omega);
+// the gearbox's reaction of the generator's inertia on the nacelle (roll and torsion modes, the angular momentum); the
+// idling rotor at rest, feathered (starts, the element load continuous through Vy = 0); the pitch
 // actuator under a steady moment about the pitch axis (with its integral action the blade holds the command, without
 // it sits off by M/k; the static equilibrium starts the run on the command).
 // Architect: Hans Bihs
@@ -462,6 +465,29 @@ static void test_flexible()
           fmt("non-rotating: 3 flap modes at %.4f Hz (%.2f %%), the edge modes at %.4f Hz (%.2f %%; the collective one with the hub)",
               ff, ef*100, fe, ee*100));
 
+    // blade_zeta: the ratios of the first flap, first edge and second flap mode of each blade
+    {
+        rotor_spec z = u;
+        z.blade_zeta = {0.01, 0.02, 0.03};
+        model mz;
+        mz.gravity = Vec3::Zero();
+        const rotor_handles hz = build_rotor(mz, w, z);
+        const auto &dz = hz.blade_damping;
+        const mode_result mq = modes(mz, 0.0, 24, true);
+        const double f2 = ff*22.034/3.516;
+        int n1 = 0, n2 = 0, n3 = 0;
+        double e1 = 0.0, e2 = 0.0, e3 = 0.0;
+        for(int i=0; i<mq.frequency.size(); ++i)
+        {
+            const double f = mq.frequency(i), d = mq.damping(i);
+            if(std::fabs(f/ff - 1.0) < 0.02) {++n1; e1 = std::max(e1, std::fabs(d - 0.01));}
+            if(std::fabs(f/fe - 1.0) < 0.02) {++n2; e2 = std::max(e2, std::fabs(d - 0.02));}
+            if(std::fabs(f/f2 - 1.0) < 0.02) {++n3; e3 = std::max(e3, std::fabs(d - 0.03));}
+        }
+        check(mq.ok && dz.size()==3 && n1==3 && n2 >= 2 && n3==3 && e1 < 1e-6 && e2 < 1e-5 && e3 < 1e-5,
+              fmt("blade_zeta 1, 2, 3 %%: the damping of the first flap, first edge and second flap modes off by %.1e, %.1e, %.1e", e1, e2, e3));
+    }
+
     // spinning at 4 rad/s: the flap frequency in the rotating frame rises to sqrt(w0^2 + 1.193 Omega^2) (Southwell)
     rotor_spec r = u;
     r.omega0 = 4.0;
@@ -575,6 +601,93 @@ static void test_input()
 }
 
 
+// the generator behind a gearbox about the shaft: 1/2 J_gen (N w_g - (N - 1) w_n)^2. A nacelle that rolls about the shaft
+// on a spring, the hub on the flexible (or rigid) shaft, the generator: the natural frequencies of the 3 x 3 (2 x 2)
+// system; without the spring a torque step of the generator leaves the total angular momentum as it is
+static void test_gearbox_reaction()
+{
+    std::cout<<"gearbox: the generator's inertia about the shaft on the nacelle"<<std::endl;
+    const double In = 3.0e6, Jr = 4.0e7, Jg = 534.116, N = 97.0, ks = 8.67637e8, kn = 4.0e8;
+    const Vec3 e = Vec3(std::cos(0.1), 0.0, -std::sin(0.1));
+    auto build = [&](model &m, bool flexible, bool spring, generator_law law, int &n, int &h, int &g, drivetrain *&dt)
+    {
+        m.gravity = Vec3::Zero();
+        rigid_body b;
+        b.name = "nacelle"; b.mass = 1.0e5; b.inertia = In*Mat3::Identity();
+        n = m.add_body(b);
+        m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, -1, n, Vec3::Zero(), e, "roll"));
+        if(spring)
+        {
+            Mat6 K = Mat6::Zero();
+            K.block<3,3>(3,3) = kn*Mat3::Identity();
+            m.add_load(std::make_unique<linear6>(m, n, Vec3::Zero(), K, Mat6::Zero()));
+        }
+        b.name = "hub"; b.mass = 1.0e5; b.inertia = Jr*Mat3::Identity();
+        if(!flexible) b.inertia += N*N*Jg*e*e.transpose();
+        h = m.add_body(b);
+        joint &shaft = static_cast<joint&>(m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, n, h, Vec3::Zero(), e, "shaft")));
+        joint *gj = nullptr;
+        g = h;
+        if(flexible)
+        {
+            b.name = "gen"; b.mass = 1.0; b.inertia = N*N*Jg*Mat3::Identity();
+            g = m.add_body(b);
+            gj = &static_cast<joint&>(m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, n, g, Vec3::Zero(), e, "gen")));
+        }
+        drivetrain_settings s;
+        s.N = N; s.k = flexible ? ks : 0.0; s.J_gen = Jg; s.law = law; s.T = 4.0e4;
+        dt = &static_cast<drivetrain&>(m.add_load(std::make_unique<drivetrain>(shaft, gj, s)));
+    };
+    for(bool flexible : {true, false})
+    {
+        model m;
+        int n, h, g;
+        drivetrain *dt;
+        build(m, flexible, true, generator_law::none, n, h, g, dt);
+        const mode_result r = modes(m, 0.0, flexible ? 3 : 2);
+        const int q = flexible ? 3 : 2;
+        MatX M = MatX::Zero(q, q), K = MatX::Zero(q, q);       // nacelle, (hub,) generator
+        const int c = q - 1;
+        M(0,0) = In + (N - 1)*(N - 1)*Jg; M(0,c) = M(c,0) = -N*(N - 1)*Jg; M(c,c) = N*N*Jg;
+        K(0,0) = kn;
+        if(flexible) {M(1,1) = Jr; K(1,1) = K(2,2) = ks; K(1,2) = K(2,1) = -ks;}
+        else M(1,1) += Jr;
+        Eigen::GeneralizedSelfAdjointEigenSolver<MatX> es(K, M);
+        double err = 0.0;
+        for(int i=1; i<q; ++i)
+            err = std::max(err, std::fabs(r.frequency(i)/(std::sqrt(es.eigenvalues()(i))/(2*M_PI)) - 1.0));
+        check(r.ok && err < 1e-5, fmt(flexible ? "flexible drivetrain: roll and torsion modes at %.4f, %.4f Hz (analytic to %.1e)"
+                                               : "rigid drivetrain: roll mode at %.4f Hz (%.4f with the inertias added to the hub; analytic to %.1e)",
+                                      r.frequency(1), flexible ? r.frequency(2) : std::sqrt(kn/In)/(2*M_PI), err));
+    }
+    for(bool flexible : {true, false})
+    {
+        model m;
+        int n, h, g;
+        drivetrain *dt;
+        build(m, flexible, false, generator_law::constant, n, h, g, dt);
+        m.bodies[h].w = m.bodies[g].w = 1.2*e;
+        auto L = [&]()
+        {
+            const double wn = m.body(n).omega_global().dot(e), wh = m.body(h).omega_global().dot(e), wg = m.body(g).omega_global().dot(e);
+            return In*wn + Jr*wh + Jg*(N*wg - (N - 1.0)*wn);
+        };
+        const double L0 = L();
+        timeint ti;
+        ti.initialize(m, 0.0);
+        double d = 0.0;
+        for(int i=0; i<400; ++i)
+        {
+            ti.step(m, 0.005*i, 0.005);
+            d = std::max(d, std::fabs(L()/L0 - 1.0));
+        }
+        const double wn = m.body(n).omega_global().dot(e);
+        check(d < 1e-8 && ti.stats.failures==0 && std::fabs(wn) > 0.05,
+              fmt(flexible ? "flexible: the generator's torque leaves the angular momentum of nacelle, rotor and generator (%.1e; the nacelle at %.2f rad/s)"
+                           : "rigid: the generator's torque leaves the angular momentum of nacelle, rotor and generator (%.1e; the nacelle at %.2f rad/s)", d, wn));
+    }
+}
+
 // gyroscopics of the spinning rotor: the rotor (hub and the blades' masses, no air) turns at Omega on a nacelle held by
 // rotational springs k about its pitch and yaw axes; a moment pulse starts the tilt and yaw whirl. With the polar
 // inertia J and the nacelle's total transverse inertia I about the spring point (the rotor's transverse inertia and its
@@ -583,8 +696,12 @@ static void test_input()
 static void test_gyroscopic()
 {
     std::cout<<"gyroscopic whirl of the spinning rotor on a nacelle with tilt and yaw springs"<<std::endl;
-    for(double Om : {0.0, OM})
+    // gen: a generator behind a gearbox N = 97 whose inertia N^2 J_gen on the low-speed side is half the rotor's (0:
+    // none, 1: rigid drivetrain, 2: on a body of its own): its angular momentum is J_gen N Omega, not N^2 J_gen Omega
+    struct cfg {double Om; int gen;};
+    for(const cfg cf : {cfg{0.0, 0}, cfg{OM, 0}, cfg{OM, 1}, cfg{OM, 2}})
     {
+        const double Om = cf.Om, Ng = 97.0;
         model m;
         m.gravity = Vec3::Zero();
         const Vec3 P(0, 0, 90.0);
@@ -603,10 +720,22 @@ static void test_gyroscopic()
         sp.nacelle = nb;
         sp.omega0 = Om;
         sp.aero.rho = 1.0e-12;
+        double Jg = 0.0;
+        if(cf.gen > 0)
+        {
+            rotor_spec s0 = sp;
+            s0.nacelle = -1;
+            model m0;
+            Jg = 0.5*build_rotor(m0, std::make_shared<wind_field>(U0, 90.0), s0).J/(Ng*Ng);
+            sp.dt.N = Ng;
+            sp.J_gen = Jg;
+            if(cf.gen == 2) {sp.dt.k = 1.0e10; sp.dt.c = 1.0e7;}
+        }
         auto w = std::make_shared<wind_field>(U0, 90.0);
         rotor_handles h = build_rotor(m, w, sp);
-        // the rotor's polar and transverse inertia (planar blades: half the polar) and its mass at the hub offset
-        const double J = h.J, I = 1.0e5 + 0.5*h.J + h.mass*25.0, a = J*Om/(2.0*I);
+        // the rotor's polar and transverse inertia (planar blades: half the polar) and its mass at the hub offset;
+        // the angular momentum of the rotor and the generator
+        const double J = h.J, I = 1.0e5 + 0.5*h.J + h.mass*25.0, a = (J + Jg*Ng)*Om/(2.0*I);
         const double wb = std::sqrt(k/I + a*a) - a, wf = std::sqrt(k/I + a*a) + a;
         timeint ti;
         ti.initialize(m, 0.0);
@@ -641,7 +770,8 @@ static void test_gyroscopic()
         const double gf = Om > 0.0 ? peakf(0.9*ff, 1.1*ff) : gb;
         const double a0 = amp(1.0, 11.0), a1 = amp(49.0, 59.0);
         check(std::fabs(gb/fb - 1.0) < 3e-3 && std::fabs(gf/ff - 1.0) < 3e-3 && std::fabs(a1/a0 - 1.0) < 2e-3,
-              Om > 0.0 ? fmt("Omega %.2f rad/s: whirl %.4f / %.4f Hz", Om, gb, gf) + fmt(" (analytic %.4f / %.4f), amplitude after 50 s x %.4f", fb, ff, a1/a0)
+              Om > 0.0 ? std::string(cf.gen == 0 ? "" : cf.gen == 1 ? "with the generator (rigid drivetrain), " : "with the generator (on its own body), ")
+                         + fmt("Omega %.2f rad/s: whirl %.4f / %.4f Hz", Om, gb, gf) + fmt(" (analytic %.4f / %.4f), amplitude after 50 s x %.4f", fb, ff, a1/a0)
                        : fmt("at rest: tilt %.4f Hz (analytic %.4f), amplitude after 50 s x %.4f", gb, fb, a1/a0));
     }
 }
@@ -684,6 +814,131 @@ static void test_idle()
     check(r1.a == r0.a && r1.ap == r0.ap && r1.a > 0.05, fmt("operating element (Vy/Vx = 1): the inductions unchanged (a %.4f)", r1.a));
 }
 
+// static equilibrium of a turning rotor (static, static thrust): the drivetrain holds the rotor, its speed is kept; without
+// its aerodynamic loads the tower stays straight, with them it leans by the thrust's deflection; a parked rotor as before
+static void test_static_turning()
+{
+    std::cout<<"static equilibrium with a turning rotor"<<std::endl;
+    {
+        std::ofstream f("rotor_st_af.dat");
+        f<<"! plain polar\n";
+        const airfoil af = thin();
+        for(size_t i=0; i<af.tables[0].alpha.size(); ++i)
+            f<<af.tables[0].alpha[i]/deg<<" "<<af.tables[0].cl[i]<<" "<<af.tables[0].cd[i]<<" "<<af.tables[0].cm[i]<<"\n";
+        std::ofstream b("rotor_st_blade.dat");
+        const rotor_spec sp = design(10);
+        b<<"------- AERODYN v15.00.* BLADE DEFINITION INPUT FILE ----\ntest\n====== Blade Properties ====\n"
+         <<sp.stations.size()<<"   NumBlNds\nBlSpn BlCrvAC BlSwpAC BlCrvAng BlTwist BlChord BlAFID\n(m) (m) (m) (deg) (deg) (m) (-)\n";
+        for(const blade_station &s : sp.stations)
+            b<<s.r - 2.0<<" 0 0 0 "<<s.twist/deg<<" "<<s.chord<<" 1\n";
+    }
+    const double EI = 5.0e11, L = 88.0, zh = 90.0;
+    auto make = [&](coral_case &c, double rpm, const std::string &st)
+    {
+        char rp[32];
+        std::snprintf(rp, sizeof(rp), "%.6f", rpm);
+        c.read_string("time dt 0.05 end 1\n"
+                      "gravity 0 0 -9.81\n"
+                      "wind steady U 10 z_ref 90\n"
+                      "section s EA 1e12 EIy 5e11 EIz 5e11 GJ 4e11 m 1\n"
+                      "member t p1 0 0 0 p2 0 0 88 n 8 section s orient 1 0 0 end1 ground\n"
+                      "body nacelle mass 1000 cog 0 0 90\n"
+                      "joint top fixed t:8 nacelle point 0 0 88\n"
+                      "rotor rotor hub 0 0 90 axis 1 0 0 R_hub 2 blade rotor_st_blade.dat airfoils 1 rotor_st_af.dat \\\n"
+                      "   hub_mass 50000 hub_inertia 1e5 nacelle nacelle rpm " + std::string(rp) + " gearbox 50 gen_inertia 20 \\\n"
+                      "   shaft 1e9 1e6 generator k_omega2 0.1\n" + st + "\n", ".");
+    };
+    auto run = [&](coral_case &c, std::vector<std::string> &held)
+    {
+        const static_settings ss = c.static_settings_for(&held);
+        return static_solve(c.m, 0.0, ss);
+    };
+    const double om = OM*30.0/M_PI;
+    // static: no aerodynamic loads, the rotor held and still turning afterwards
+    coral_case a;
+    make(a, om, "static");
+    const int hub = a.m.find_body("rotor_hub"), top = a.m.find_body("t:8");
+    const Vec3 w0 = a.m.body(hub).w;
+    std::vector<std::string> held;
+    const static_result ra = run(a, held);
+    check(ra.converged && held.size()==1 && (a.m.body(hub).w - w0).norm() < 1e-12*w0.norm()
+          && std::fabs(a.m.body(top).x(0)) < 1e-6,
+          fmt("static: converged (%.0f iterations), the rotor held and turning at %.3f rpm after it, the tower straight (top %.1e m)",
+              ra.iterations, a.m.body(hub).w.norm()*30.0/M_PI, a.m.body(top).x(0)));
+    // static thrust: the thrust at the initial speed leans the tower
+    coral_case b;
+    make(b, om, "static thrust");
+    held.clear();
+    const double wb = b.m.body(hub).w.norm();
+    const static_result rb = run(b, held);
+    const rotor_spec sp = design(10);
+    const rotor_result rs = rotor_steady(steady_def(sp), U0, OM, 0.0, 1.225);
+    const double e = zh - L, u = rs.T*(L*L*L/3.0 + e*L*L/2.0)/EI;
+    const double x = b.m.body(top).x(0);
+    check(rb.converged && std::fabs(x/u - 1.0) < 0.03 && std::fabs(b.m.body(hub).w.norm() - wb) < 1e-12*wb,
+          fmt("static thrust: tower top %.4f m against T (L^3/3 + e L^2/2)/EI = %.4f m (thrust %.0f kN), still %.3f rpm",
+              x, u, rs.T/1e3, b.m.body(hub).w.norm()*30.0/M_PI));
+    // a parked rotor: not held, the loads at rest as before
+    coral_case p;
+    make(p, 0.0, "static");
+    held.clear();
+    p.static_settings_for(&held);
+    check(held.empty(), "a parked rotor is not held (static as before)");
+    // the input
+    auto err = [&](const std::string &st)
+    {
+        try {coral_case k; make(k, om, st);} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    check(err("static warm").find("static takes nothing, thrust or rig") != std::string::npos, "static warm: error");
+    std::remove("rotor_st_af.dat"); std::remove("rotor_st_blade.dat");
+}
+
+// a cross flow that grows with the square of the height above the hub: none at the hub, its mean over the rotor not
+class cross_curve : public wind_inflow
+{
+public:
+    double c = 2.0/(R*R);
+    Vec3 velocity(const Vec3 &p, double) const override {const double dz = p(2) - 90.0; return Vec3(U0, c*dz*dz, 0.0);}
+    double hub_speed(double) const override {return U0;}
+};
+
+static void test_skew_average()
+{
+    std::cout<<"the skewed wake from the inflow averaged over the stations (AeroDyn's disk average)"<<std::endl;
+    rotor_spec sp = design();
+    auto w = std::make_shared<cross_curve>();
+    model m;
+    const rotor_handles h = build_rotor(m, w, sp);
+    // blade 1 along +y, across the cross flow
+    m.bodies[h.hub].R = Eigen::AngleAxisd(-90.0*deg, Vec3::UnitX()).toRotationMatrix();
+    std::vector<station_load> L;
+    h.aero->station_loads(m, 0.0, L);
+    const auto &st = h.aero->stations();
+    Vec3 Va = Vec3::Zero();
+    for(const aero_station &s : st)
+        Va += w->velocity(m.body(s.body).point(s.s), 0.0) - m.body(s.body).point_velocity(s.s);
+    Va /= double(st.size());
+    const Vec3 e = sp.axis.normalized(), cr = (Va - Va.dot(e)*e).normalized();
+    const double gam = std::atan2((Va - Va.dot(e)*e).norm(), Va.dot(e));
+    const Vec3 Vh = w->velocity(sp.hub, 0.0) - m.body(h.hub).point_velocity(m.body(h.hub).to_body(sp.hub));
+    check(gam > 1.0*deg && (Vh - Vh.dot(e)*e).norm() < 1e-12,
+          fmt("no cross flow at the hub, its mean over the stations %.3f m/s: skew %.2f deg", (Va - Va.dot(e)*e).norm(), gam/deg));
+    const aero_station &s = st[20];
+    const Vec3 P = m.body(s.body).point(s.s), n = L[20].n, t = L[20].t;
+    const Vec3 V = w->velocity(P, 0.0) - m.body(s.body).point_velocity(s.s);
+    const Vec3 d = P - sp.hub, dr = d - d.dot(e)*e;
+    bem_element el;
+    el.r = dr.norm(); el.chord = s.chord; el.theta = L[20].theta; el.R = 40.0; el.R_hub = 2.0; el.B = 3;
+    el.af = &sp.airfoils[0];
+    const bem_result b0 = bem_solve(el, V.dot(n), -V.dot(t), 1.225, bem_options());
+    const double chi = (0.6*b0.a + 1)*gam;
+    const double K = 15*M_PI/32*(el.r/el.R)*std::tan(0.5*chi)*dr.dot(cr)/el.r;
+    const bem_result b = bem_solve(el, V.dot(n), -V.dot(t), 1.225, bem_options(), K);
+    check(std::fabs(dr.dot(cr)/el.r - 1.0) < 1e-9 && std::fabs(L[20].bem.a - b.a) < 1e-12 && std::fabs(b.a - b0.a) > 1e-3*b0.a,
+          fmt("blade 1 downwind of the mean cross flow: a %.5f with the averaged skew (%.5f without, as from the hub point)", b.a, b0.a));
+}
+
 int main()
 {
     test_steady();
@@ -691,11 +946,14 @@ int main()
     test_spinup();
     test_torsion();
     test_yaw_tower();
+    test_skew_average();
     test_pitch();
     test_flexible();
     test_gyroscopic();
+    test_gearbox_reaction();
     test_idle();
     test_input();
+    test_static_turning();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

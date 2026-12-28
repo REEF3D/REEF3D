@@ -32,38 +32,20 @@ Architect: Hans Bihs
 using namespace std;
 
 // cell values of the soil: displacement (3), seepage velocity (3, Darcy), excess pore pressure,
-// effective stresses sxx syy szz txy tyz txz, liquefaction potential
+// effective stresses sxx syy szz txy tyz txz, liquefaction potential; with S 221 the residual pore
+// pressure and the amplitude of the vertical shear stress
 // LP = (p - p_b) / ((1+2 K0)/3 gamma' d), d the depth below the bed, p_b the pore pressure at the bed
-// of the column (Jeng 1997, Zen and Yamazaki 1990): LP >= 1 momentarily liquefied
-void soil_stress::postprocess(lexer *p)
+// of the column (Jeng 1997, Zen and Yamazaki 1990), p the excess and residual pore pressure: LP >= 1
+// liquefied
+void soil_stress::postprocess(lexer *p, ghostcell *pgc)
 {
     const vget g{X.data(),-1,0};
     std::fill(post.begin(),post.end(),0.0);
 
     // bed of the columns: the highest face soil-fluid, its pore pressure (over the ranks of the column)
-    const int ncol = knox*knoy;
-    std::vector<double> zbed(ncol,-1.0e30), pbed(ncol,0.0);
-
-    for(int i=0;i<knox;++i)
-    for(int j=0;j<knoy;++j)
-    for(int k=0;k<knoz;++k)
-    if(type(i,j,k)==SOIL && type(i,j,k+1)==FREE)
-    {
-        zbed[i*knoy+j] = p->ZN[k+1+p->marge];
-        pbed[i*knoy+j] = pb[id(i,j,k+1)];
-    }
-
-    {
-        std::vector<double> zmax(ncol);
-        MPI_Allreduce(zbed.data(),zmax.data(),ncol,MPI_DOUBLE,MPI_MAX,colcomm);
-        for(int n=0;n<ncol;++n)
-        if(zbed[n]!=zmax[n])
-        pbed[n] = 0.0;
-        std::vector<double> psum(ncol);
-        MPI_Allreduce(pbed.data(),psum.data(),ncol,MPI_DOUBLE,MPI_SUM,colcomm);
-        zbed = zmax;
-        pbed = psum;
-    }
+    columns(p,pgc);
+    const std::vector<double> &zbed = ctop;
+    const std::vector<double> &pbed = cpb;
 
     auto flux = [&](int i, int j, int k, int dir) -> double
     {
@@ -99,8 +81,8 @@ void soil_stress::postprocess(lexer *p)
         out(4,dim3 ? 0.5*(flux(i,j,k,3) - flux(i,j,k,2)) : 0.0);
         out(5,0.5*(flux(i,j,k,5) - flux(i,j,k,4)));
 
-        const double pc = X[3*N+q];
-        out(6,pc);
+        const double pc = X[3*N+q] + (residual ? pr[q] : 0.0);
+        out(6,X[3*N+q]);
 
         double sxx,syy,szz,d1,d2;
         normal_stress(i,j,k,g,sxx,syy,szz);
@@ -115,17 +97,25 @@ void soil_stress::postprocess(lexer *p)
         }
         out(12,0.25*(edge_xz(i-1,j,k-1,g,d1,d2)+edge_xz(i,j,k-1,g,d1,d2)+edge_xz(i-1,j,k,g,d1,d2)+edge_xz(i,j,k,g,d1,d2)));
 
-        const int n = i*knoy+j;
-        const double depth = zbed[n] - p->ZP[k+p->marge];
+        const int n = col(i,j);
+        const double depth = zbed[n] - ZP(i,j,k);
         if(zbed[n]>-1.0e29 && depth>0.0 && lpfac>0.0)
         out(13,(pc - pbed[n])/(lpfac*depth));
+
+        if(residual)
+        {
+        out(14,pr[q]);
+        out(15,tauamp[q]);
+        }
+        out(16,bedfac[n]);
     }
 }
 
 void soil_stress::print_probes(lexer *p, ghostcell *pgc)
 {
     const int np = p->S216;
-    std::vector<double> val(size_t(5)*np,0.0), cnt(np,0.0);
+    const int nv = residual ? 6 : 5;
+    std::vector<double> val(size_t(nv)*np,0.0), cnt(np,0.0), ins(np,0.0);
 
     for(int n=0;n<np;++n)
     {
@@ -140,34 +130,55 @@ void soil_stress::print_probes(lexer *p, ghostcell *pgc)
         if(p->S216_y[n]>=p->YN[j+p->marge] && p->S216_y[n]<p->YN[j+1+p->marge])
         cj = j;
         }
+        // (NHFLOW: the soil of the ranks at the bottom of the grid)
+        if(ci<0 || cj<0 || (layer && p->nb5!=-2))
+        continue;
+
         for(int k=0;k<knoz;++k)
-        if(p->S216_z[n]>=p->ZN[k+p->marge] && p->S216_z[n]<p->ZN[k+1+p->marge])
+        if(p->S216_z[n]>=ZN(ci,cj,k) && p->S216_z[n]<ZN(ci,cj,k+1))
         ck = k;
 
-        if(ci<0 || cj<0 || ck<0)
+        if(ck<0)
         continue;
 
         const int q = id(ci,cj,ck);
         cnt[n] = 1.0;
         if(type(ci,cj,ck)!=SOIL)
         continue;
-        val[5*n+0] = post[size_t(6)*N+q];
-        val[5*n+1] = post[size_t(0)*N+q];
-        val[5*n+2] = post[size_t(1)*N+q];
-        val[5*n+3] = post[size_t(2)*N+q];
-        val[5*n+4] = post[size_t(13)*N+q];
+        ins[n] = 1.0;
+        val[nv*n+0] = post[size_t(6)*N+q];
+        val[nv*n+1] = post[size_t(0)*N+q];
+        val[nv*n+2] = post[size_t(1)*N+q];
+        val[nv*n+3] = post[size_t(2)*N+q];
+        val[nv*n+4] = post[size_t(13)*N+q];
+        if(residual)
+        val[nv*n+5] = post[size_t(14)*N+q];
     }
 
     std::vector<double> vsum(val.size()), csum(np);
     MPI_Allreduce(val.data(),vsum.data(),int(val.size()),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
     MPI_Allreduce(cnt.data(),csum.data(),np,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 
+    // once, at the first output: the probes that are not in a soil cell (outside the domain, above the bed,
+    // outside the box) write zeros
+    if(!probes_checked)
+    {
+        probes_checked = true;
+        std::vector<double> isum(np);
+        MPI_Allreduce(ins.data(),isum.data(),np,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+        if(p->mpirank==0)
+        for(int n=0;n<np;++n)
+        if(isum[n]<0.5)
+        cout<<"soil: warning: probe "<<n+1<<" ("<<p->S216_x[n]<<", "<<p->S216_y[n]<<", "<<p->S216_z[n]
+            <<") is "<<(csum[n]>0.0 ? "not in a soil cell" : "outside the domain")<<" at the start: it writes zeros while it is not in the soil"<<endl;
+    }
+
     if(p->mpirank==0 && probefile.is_open())
     {
         probefile<<setprecision(9)<<p->simtime;
         for(int n=0;n<np;++n)
-        for(int m=0;m<5;++m)
-        probefile<<"\t"<<setprecision(9)<<(csum[n]>0.0 ? vsum[5*n+m]/csum[n] : 0.0);
+        for(int m=0;m<nv;++m)
+        probefile<<"\t"<<setprecision(9)<<(csum[n]>0.0 ? vsum[nv*n+m]/csum[n] : 0.0);
         probefile<<endl;
     }
 }
@@ -186,13 +197,33 @@ void soil_stress::print_vtu(lexer *p)
     const int npts = 8*nc;
 
     static const char *names[] = {"displacement","seepage_velocity","pore_pressure","sigma_xx","sigma_yy","sigma_zz",
-                                  "tau_xy","tau_yz","tau_xz","liquefaction_potential"};
-    static const int ncomp[] = {3,3,1,1,1,1,1,1,1,1};
-    static const int first[] = {0,3,6,7,8,9,10,11,12,13};
-    const int narr = 10;
+                                  "tau_xy","tau_yz","tau_xz","liquefaction_potential","residual_pore_pressure","shear_amplitude",
+                                  "shields_factor"};
+    static const int ncomp_all[] = {3,3,1,1,1,1,1,1,1,1,1,1,1};
+    static const int first_all[] = {0,3,6,7,8,9,10,11,12,13,14,15,16};
+    // the arrays of the run: residual pore pressure with S 221, the critical Shields factor of the column with S 218
+    std::vector<int> sel;
+    for(int m=0;m<10;++m)
+    sel.push_back(m);
+    if(residual)
+    {
+    sel.push_back(10);
+    sel.push_back(11);
+    }
+    if(p->S218>0)
+    sel.push_back(12);
+    const int narr = int(sel.size());
+    std::vector<const char*> namev(narr);
+    std::vector<int> ncomp(narr), first(narr);
+    for(int m=0;m<narr;++m)
+    {
+        namev[m] = names[sel[m]];
+        ncomp[m] = ncomp_all[sel[m]];
+        first[m] = first_all[sel[m]];
+    }
 
     char name[300];
-    snprintf(name,sizeof(name),"./REEF3D_CFD_Soil/REEF3D-CFD-Soil-%08i-%06i.vtu",printcount,p->mpirank+1);
+    snprintf(name,sizeof(name),"%s/%s-%08i-%06i.vtu",outdir.c_str(),outname.c_str(),printcount,p->mpirank+1);
     ofstream result(name,ios::binary);
 
     // offsets of the appended data: points, connectivity, offsets, types, cell arrays
@@ -219,7 +250,7 @@ void soil_stress::print_vtu(lexer *p)
     result<<"</Cells>"<<endl;
     result<<"<CellData>"<<endl;
     for(int m=0;m<narr;++m)
-    result<<"<DataArray type=\"Float32\" Name=\""<<names[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\" format=\"appended\" offset=\""<<off[4+m]<<"\"/>"<<endl;
+    result<<"<DataArray type=\"Float32\" Name=\""<<namev[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\" format=\"appended\" offset=\""<<off[4+m]<<"\"/>"<<endl;
     result<<"</CellData>"<<endl;
     result<<"</Piece>"<<endl<<"</UnstructuredGrid>"<<endl;
     result<<"<AppendedData encoding=\"raw\">"<<endl<<"_";
@@ -236,7 +267,7 @@ void soil_stress::print_vtu(lexer *p)
         const int k = q%NZ - 1;
         const double xs[2] = {p->XN[i+p->marge],p->XN[i+1+p->marge]};
         const double ys[2] = {p->YN[j+p->marge],p->YN[j+1+p->marge]};
-        const double zs[2] = {p->ZN[k+p->marge],p->ZN[k+1+p->marge]};
+        const double zs[2] = {ZN(i,j,k),ZN(i,j,k+1)};
         static const int cx[8] = {0,1,1,0,0,1,1,0};
         static const int cy[8] = {0,0,1,1,0,0,1,1};
         static const int cz[8] = {0,0,0,0,1,1,1,1};
@@ -285,7 +316,7 @@ void soil_stress::print_vtu(lexer *p)
     // the parallel file
     if(p->mpirank==0)
     {
-        snprintf(name,sizeof(name),"./REEF3D_CFD_Soil/REEF3D-CFD-Soil-%08i.pvtu",printcount);
+        snprintf(name,sizeof(name),"%s/%s-%08i.pvtu",outdir.c_str(),outname.c_str(),printcount);
         ofstream pv(name);
         pv<<"<?xml version=\"1.0\"?>"<<endl;
         pv<<"<VTKFile type=\"PUnstructuredGrid\" version=\"1.0\" byte_order=\"LittleEndian\" header_type=\"UInt32\">"<<endl;
@@ -293,11 +324,11 @@ void soil_stress::print_vtu(lexer *p)
         pv<<"<PPoints>"<<endl<<"<PDataArray type=\"Float32\" NumberOfComponents=\"3\"/>"<<endl<<"</PPoints>"<<endl;
         pv<<"<PCellData>"<<endl;
         for(int m=0;m<narr;++m)
-        pv<<"<PDataArray type=\"Float32\" Name=\""<<names[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\"/>"<<endl;
+        pv<<"<PDataArray type=\"Float32\" Name=\""<<namev[m]<<"\" NumberOfComponents=\""<<ncomp[m]<<"\"/>"<<endl;
         pv<<"</PCellData>"<<endl;
         for(int r=0;r<p->mpi_size;++r)
         {
-            snprintf(name,sizeof(name),"REEF3D-CFD-Soil-%08i-%06i.vtu",printcount,r+1);
+            snprintf(name,sizeof(name),"%s-%08i-%06i.vtu",outname.c_str(),printcount,r+1);
             pv<<"<Piece Source=\""<<name<<"\"/>"<<endl;
         }
         pv<<"</PUnstructuredGrid>"<<endl<<"</VTKFile>"<<endl;

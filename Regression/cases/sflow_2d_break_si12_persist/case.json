@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "ctrl_set": {
+  "A 210": "12",
+  "N 47": "0.6"
+ },
+ "ctrl_add": [
+  "A 248 1",
+  "A 249 0.1"
+ ],
+ "steps": 300,
+ "description": "sflow_2d_break_rk3_nh with the semi-implicit step (A 210 12), A 246 1 and A 248 1: the pressure stays on in the breaking cells, the flags are of the output and the screen only.",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "semi_implicit"
+ ],
+ "covers": [
+  "sflow_momentum_SI::nh_levels: the breaking flags"
+ ],
+ "architect": "Hans Bihs"
+}

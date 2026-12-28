@@ -23,6 +23,8 @@ Author: Hans Bihs
 #include"ietimestep.h"
 #include"cfd_gravitywave_dt.h"
 #include"cfd_airband_dt.h"
+#include"cfd_rowloop.h"
+#include"kepsilon_void.h"
 #include<iomanip>
 #include"lexer.h"
 #include"fdm.h"
@@ -70,28 +72,30 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
 	sqd=1.0/(p->DXM*p->DXM);
 	
 // maximum values: local first, then one reduction over all ranks
-	ULOOP
-	p->umax=MAX(p->umax,fabs(a->u(i,j,k)));
-
-	VLOOP
-	p->vmax=MAX(p->vmax,fabs(a->v(i,j,k)));
-
-	WLOOP
-	p->wmax=MAX(p->wmax,fabs(a->w(i,j,k)));
-
-	LOOP
-	p->viscmax=MAX(p->viscmax, a->visc(i,j,k)+a->eddyv(i,j,k));
-
+// by columns (cfd_rowloop.h)
+    const cfd_rows R4(p,3);
+    
+    {
+    const double *u=a->u.V, *v=a->v.V, *w=a->w.V, *vi=a->visc.V, *ev=a->eddyv.V, *pr=a->press.V;
+    
+    p->umax = cfd_rows(p,0).largest(p->umax,[&](long q, int kk){return fabs(u[q+kk]);});
+    p->vmax = cfd_rows(p,1).largest(p->vmax,[&](long q, int kk){return fabs(v[q+kk]);});
+    p->wmax = cfd_rows(p,2).largest(p->wmax,[&](long q, int kk){return fabs(w[q+kk]);});
+    
+    p->viscmax = R4.largest(p->viscmax,[&](long q, int kk){return vi[q+kk]+ev[q+kk];});
+    
+    p->pressmax = R4.largest(p->pressmax,[&](long q, int kk){return pr[q+kk];});
+    p->pressmin = -R4.largest(-p->pressmin,[&](long q, int kk){return -pr[q+kk];});
+    }
+    
+    // no turbulence model: its values are 0 in every cell
+    if(dynamic_cast<kepsilon_void*>(pturb)==nullptr)
+    {
 	LOOP
 	p->kinmax=MAX(p->kinmax,pturb->kinval(i,j,k));
 
     LOOP
 	p->epsmax=MAX(p->epsmax,pturb->epsval(i,j,k));
-
-    LOOP
-    {
-	p->pressmax=MAX(p->pressmax,a->press(i,j,k));
-	p->pressmin=MIN(p->pressmin,a->press(i,j,k));
     }
 
     {
@@ -171,41 +175,74 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     cw=1.0e10;
     cb=1.0e10;
     
-    if(p->N50==1)
-    LOOP
-    {
-    dx = MIN3(p->DXN[IP],p->DYN[JP],p->DZN[KP]);
-
-	cu = MIN(cu, 2.0/((sqrt(p->umax*p->umax + p->vmax*p->vmax + p->wmax*p->wmax))/dx
+    // the limits below grow with the size of the cell: the smallest of all cells is that of the smallest size
+    // among the cells of the grid (1e30: the rank has none)
+    double dxs=1.0e30, dys=1.0e30, dzs=1.0e30, dms=1.0e30;
     
-            + sqrt((4.0*fabs(MAX3(a->maxF,a->maxG,a->maxH)))/dx)));
-    }
+    R4.columns([&](int ic, int jc, long q)
+    {
+        const int *fl = R4.flag + q;
+        const double *dzn = p->DZN + marge;
+        double r[8];
+        
+        for(int l=0; l<8; ++l)
+        r[l] = 1.0e30;
+        
+        int kc = 0;
+        
+        for(; kc+8<=R4.nk; kc+=8)
+        for(int l=0; l<8; ++l)
+        {
+        const double x = fl[kc+l]>0 ? dzn[kc+l] : 1.0e30;
+        r[l] = r[l]<x ? r[l] : x;
+        }
+        
+        for(; kc<R4.nk; ++kc)
+        if(fl[kc]>0)
+        r[0] = MIN(r[0],dzn[kc]);
+        
+        double dzc = r[0];
+        
+        for(int l=1; l<8; ++l)
+        dzc = MIN(dzc,r[l]);
+        
+        if(dzc<1.0e30)
+        {
+        dxs = MIN(dxs,p->DXN[ic+marge]);
+        dys = MIN(dys,p->DYN[jc+marge]);
+        dzs = MIN(dzs,dzc);
+        }
+    });
+    
+    dms = MIN3(dxs,dys,dzs);
+    
+    if(dms<1.0e30)
+    {
+    if(p->N50==1)
+	cu = MIN(cu, 2.0/((sqrt(p->umax*p->umax + p->vmax*p->vmax + p->wmax*p->wmax))/dms
+    
+            + sqrt((4.0*fabs(MAX3(a->maxF,a->maxG,a->maxH)))/dms)));
     
     if(p->N50==2)
-    LOOP
     {
-	cu = MIN(cu, 2.0/((sqrt(p->umax*p->umax))/p->DXN[IP]
+	cu = MIN(cu, 2.0/((sqrt(p->umax*p->umax))/dxs
     
-            + sqrt((4.0*fabs(a->maxF))/p->DXN[IP])));
+            + sqrt((4.0*fabs(a->maxF))/dxs)));
             
-    cv = MIN(cv, 2.0/((sqrt(p->vmax*p->vmax))/p->DYN[JP]
+    cv = MIN(cv, 2.0/((sqrt(p->vmax*p->vmax))/dys
     
-            + sqrt((4.0*fabs(a->maxG))/p->DYN[JP])));
+            + sqrt((4.0*fabs(a->maxG))/dys)));
             
-    cw = MIN(cw, 2.0/((sqrt(p->wmax*p->wmax))/p->DZN[KP]
+    cw = MIN(cw, 2.0/((sqrt(p->wmax*p->wmax))/dzs
     
-            + sqrt((4.0*fabs(a->maxH))/p->DZN[KP])));
+            + sqrt((4.0*fabs(a->maxH))/dzs)));
+    }
+    
+    // fbdt
+	cb = MIN(cb, 2.0/sqrt((4.0*fabs(p->fbmax))/dms));
     }
     
     cu = MIN3(cu,cv,cw);
-    
-    // fbdt
-    LOOP
-    {
-    dx = MIN3(p->DXN[IP],p->DYN[JP],p->DZN[KP]);
-
-	cb = MIN(cb, 2.0/sqrt((4.0*fabs(p->fbmax))/dx));
-    }
     
     // minimum over all ranks
     {
@@ -221,9 +258,7 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     // N 54: the gravity-wave limit (the acceleration term is without gravity then)
     if(p->N54>0.0)
     {
-    double dxg = 1.0e10;
-    LOOP
-    dxg = MIN(dxg, (p->j_dir==1) ? MIN3(p->DXN[IP],p->DYN[JP],p->DZN[KP]) : MIN(p->DXN[IP],p->DZN[KP]));
+    double dxg = MIN(1.0e10, (p->j_dir==1) ? dms : MIN(dxs,dzs));
     dxg = pgc->globalmin(dxg);
     p->dt = MIN(p->dt, cfd_gravitywave_dt(p->N54,p->W20,p->W21,p->W22,dxg));
     }

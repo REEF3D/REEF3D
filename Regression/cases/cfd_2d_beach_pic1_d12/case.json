@@ -1,0 +1,18 @@
+{
+ "description": "still water on a beach of 1:15, F 81 1 with the cut cells of the solids (D 1 2): the particles slide along the bed, the velocity in the solid along the wall, the thin film at the water line (PICFSF patches 0020, 0021)",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "beach",
+  "pic",
+  "solid"
+ ],
+ "covers": [
+  "pic_f_move: slide along the normal",
+  "pic_f_extend: the faces in the solids, wall_velocity",
+  "pic_f_flip: the film at a wall"
+ ],
+ "architect": "Hans Bihs"
+}

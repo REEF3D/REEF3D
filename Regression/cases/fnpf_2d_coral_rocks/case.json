@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_2d_coral_mooring",
+ "files": [
+  "coral.txt",
+  "dem.txt"
+ ],
+ "description": "REEF3D::CORAL cable on movable rocks inside an FNPF run (Z 40 1, fluid_body, fluid_kinematics): the moored box of fnpf_2d_coral_mooring with a cable whose lower end lies on stones and light grains (discrete elements of REEF3D::DEM, keyword rocks), stones dropped on it; the water at every rock sampled from FNPF. REEF3D_FNPF_6DOF and REEF3D_CORAL (line forces, positions, sliding, the channels of the rocks) compared.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring",
+  "coral"
+ ],
+ "covers": [
+  "CORAL rocks: samples of the resolved fluid, release, contact with a dynamic line in a coupled run"
+ ]
+}

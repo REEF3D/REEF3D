@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef IOWAVE_RELAX_H_
 #define IOWAVE_RELAX_H_
 
+#include<deque>
 #include"ioflow.h"
 #include"wave_interface.h"
 #include"bc_zone.h"
@@ -89,6 +90,8 @@ public:
     void v_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void w_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void p_relax(lexer*,fdm*,ghostcell*,field&) override final;
+    bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) override final;   // iowave_relax_device.cpp
+    bool vel_relax_start_device(lexer*,fdm*,ghostcell*) override final;   // iowave_relax_device.cpp
 	void phi_relax(lexer*,ghostcell*,field&) override final;
     void vof_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void turb_relax(lexer*,fdm*,ghostcell*,field&) override final;
@@ -98,6 +101,7 @@ public:
     void P_relax(lexer*,ghostcell*,double*) override final;
     void WL_relax(lexer*,ghostcell*,slice&,slice&) override final;
     bool relax_zone(double x, double y) override final {return zones.relax_dist(x,y)<1.0e19 || zones.beach_dist(x,y)<1.0e19;}
+    void water_balance(lexer*,ghostcell*,double,double) override final;
     void fivec_relax(lexer*, ghostcell*, double*);
     void fifsf_relax(lexer*, ghostcell*, slice&) override final;
     void eta_relax(lexer*,ghostcell*,slice&) override final;
@@ -176,6 +180,7 @@ public:
     // FNPF
     void wavegen_precalc_fnpf(lexer*,fdm_fnpf*,ghostcell*) override final;
     void inflow_fnpf(lexer*,fdm_fnpf*,ghostcell*,double*,double*,slice&,slice&) override final;
+    bool fnpf_edge_gauges() const override final {return sirw_in.on || sirw_out.on;}
     void fnpf_precalc_relax(lexer*,ghostcell*);
     void fnpf_precalc_relax_ini(lexer*,ghostcell*);
     void fnpf_precalc_dirichlet(lexer*,ghostcell*);
@@ -283,6 +288,47 @@ private:
     void nhflow_gen_edge(lexer*, ghostcell*);
     bool nhf_gen_edge = false;      // NHFLOW B 98 6: Riemann edge with the waves at x-
     sliceint4 wgflag;
+
+    // open sides of a coast (NHFLOW): relaxation zones at y- / y+ over a bed that rises to the shore, with the
+    // waves carried over the depth profile and a free mean flow (iowave_nhflow_lateral.cpp)
+    struct lateral_side
+    {
+        int zone = 0, edge = 0;
+        bool on = false;
+        double d = 0.0, xz = 0.0, ta = 0.0;             // width, end of the zone along x-, travel time of the waves
+        int mn = 0;                                     // number of averages of the strip
+
+        // per grid column in x (psi, a, k, kx: per component and column)
+        std::vector<double> xx, hs, D, eb, H, fade, wn, wx;     // x, still water depth, depth, set-up, H, weights
+        std::vector<double> r2, b2, ky, psi;            // second harmonic, k_y, phase
+        std::vector<float> a, k, kx;                    // amplitude, wave number
+        std::vector<double> ac, as;                     // the waves at the columns of this rank
+        std::vector<float> tv;                          //   and their velocities
+        std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
+        std::vector<double> mw, mm, lv;                 // mean flow of the strip: sums, mean, level
+        std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
+    };
+    std::vector<lateral_side> lat;
+    std::vector<double> lat_w;      // frequency of the components
+    std::vector<int> lat_col;       // side of the column, -1: none
+    int lat_harm = 1, lat_sc = -1;
+    double lat_T = 0.0, lat_t0 = -1.0, lat_ts = 0.0, lat_dl = 0.0;
+    struct lateral_hist {double t; std::vector<double> f;};
+    std::deque<lateral_hist> lat_hist[5];       // the last states of the edge cells, per side, and their mean
+    std::vector<double> lat_mean[5];
+    std::vector<double> lat_ck;
+    void nhflow_lateral_restore();
+    double lat_cy = 0.0;                        // speed of the crests along the coast
+    void nhflow_lateral_edge(lexer*, fdm_nhf*, int, int, int, double*, double*, double*, double*, double*, double*, slice&);
+    void nhflow_lateral_print(lexer*, const lateral_side&);
+    void nhflow_lateral_tables(lexer*, lateral_side&, bool);
+    void nhflow_lateral_strip(lexer*, fdm_nhf*, ghostcell*);
+    bool lat_on = false, lat_built = false;
+    lowpass lat_wl, lat_u, lat_uh, lat_v, lat_vh, lat_wv, lat_wh;
+    void nhflow_lateral_ini(lexer*);
+    void nhflow_lateral_build(lexer*, fdm_nhf*, ghostcell*);
+    void nhflow_lateral_targets(lexer*, fdm_nhf*, ghostcell*);
+    double nhflow_lateral_relax(lexer*, lowpass&, int, int, double, double, int, double);
 	
     
     double rb1_ext(lexer*,int);
@@ -359,6 +405,11 @@ private:
     double pc2D_time=0.0;
     const lexer *pc2D_p=nullptr;
     std::vector<double> pc2D_bed;
+    // SFLOW: per generation-zone column the first column with the same wave (a plane wave: the same xgen) and bed, whose
+    // values it takes (gen_rep_build); empty: every column for itself
+    std::vector<int> gen_rep;
+    std::vector<double> gen_rep_u, gen_rep_v, gen_rep_w;
+    void gen_rep_build(lexer*,fdm2D*);
     
     // tidal / current background (B 510-514, B 523; NHFLOW): background index of the
     // generation and beach zone of each column (IJ), -1: none; still water depth per column
@@ -448,6 +499,24 @@ private:
     // generation or beach zone, in ILOOP / JLOOP order, so the count sequence is unchanged
     std::vector<int> zc_i, zc_j;
     bool zc_built=false;
+    struct iowave_relax_dev *rdv=nullptr;   // the relaxation of held velocities on the device (iowave_relax_device.cpp)
+    bool velpre_valid=true;                 // uval, vval, wval hold the wave theory of this step (false: the device has it)
+    void wavegen_precalc_relax_vel(lexer*,ghostcell*);
+    bool relax_dev_open(lexer*);
+    bool relax_dev_wave(lexer*,ghostcell*);
+
+    // B 98 2, 3, 4 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the waves
+    bool balance_applies(lexer*) const;
+    double balance_transport(lexer*,ghostcell*);
+    double bal_width = 0.0;     // B 98 3, 4: width of the boundary [m]
+    double bal_mean = 0.0;      // B 98 3: water over that of the start, mean over the last periods [m3]
+    int bal = -1;               // -1 not asked yet, 0 off, 1 on
+    double bal_cur = 0.0;       // return current [m/s]
+    double bal_lev = 0.0;       // shift of the level [m]
+    double bal_q = 0.0;         // mass transport of the wave theory, mean over the time so far [m2/s]
+    double bal_t = 0.0;         // the time it goes over
+    double bal_sum[2] = {0.0,0.0};  // this rank, this step: transport times area, area
+    void relax_dev_launch(lexer*,int,long,long);
     void zonecol_build(lexer*);
     void cfd_genzone_build(lexer*,ghostcell*);
     
@@ -461,6 +530,8 @@ public:
     bool device_beach(lexer*) override final;
     bool device_gen(lexer*,std::vector<int>&,std::vector<int>&,std::vector<double>&,int&) override final;
     double device_gen_targets(lexer*,std::vector<double>&) override final;
+    bool device_gen_waves(lexer*,sflow_device_waves&) override final;
+    double device_gen_ramp(lexer*) override final;
     void device_background(lexer*) override final;
     bool device_edge_level(lexer*,int,int,int,double&) override final;
 private:

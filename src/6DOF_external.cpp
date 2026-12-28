@@ -33,3 +33,15 @@ void sixdof_external::attach(sixdof_external *e)
 {
     sixdof_external_ptr = e;
 }
+
+static sixdof_external *sixdof_external_store_ptr = nullptr;
+
+sixdof_external* sixdof_external::store()
+{
+    return sixdof_external_ptr!=nullptr ? sixdof_external_ptr : sixdof_external_store_ptr;
+}
+
+void sixdof_external::attach_store(sixdof_external *e)
+{
+    sixdof_external_store_ptr = e;
+}

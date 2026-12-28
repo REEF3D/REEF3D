@@ -209,6 +209,19 @@ void iowave::nhflow_open_edges(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, 
         edge_geometry(side,sc,di,dj,nx,ny);
         const bool xedge = side<=2;
         
+        // open side of a coast (iowave_nhflow_lateral.cpp)
+        if(z->method==bc_method::lateral)
+        {
+            if(!lat_built)
+            {
+                if(!gen_built)
+                genzone4_build(p,pgc);
+                nhflow_lateral_build(p,d,pgc);
+            }
+            nhflow_lateral_edge(p,d,side,sc,dj,U,V,W,UH,VH,WH,WL);
+            continue;
+        }
+
         const int b = z->bg>0 ? bgs.index(z->bg) : -1;
         
         // clamped discharge edge with B 525: normal velocity Q / (sum of h ds along the edge), ramped
@@ -607,7 +620,7 @@ void iowave::nhflow_open_edges_wl(lexer *p, fdm_nhf *d, slice &WL)
         continue;
         
             // Riemann, clamped level: h_g of this step; Flather, clamped discharge: zero gradient
-            const bool own_h = z->method==bc_method::riemann || z->method==bc_method::clamp_level;
+            const bool own_h = z->method==bc_method::riemann || z->method==bc_method::clamp_level || z->method==bc_method::lateral;
             const size_t e = size_t(side-1)*size_t(p->imax*p->jmax) + IJ;
             const double hg = (own_h && e<edge_h.size() && edge_h[e]>0.0) ? edge_h[e] : WL(i,j);
             

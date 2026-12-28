@@ -164,6 +164,8 @@ void sflow_pjm_quad::quad_calc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH, sl
     if(p->j_dir==1)
     Vest(i,j) = (VH(i,j) - alpha*p->dt*(1.0/p->W1)*((hqy(p,b,WL,1) - hqy(p,b,WL,-1))/dy
                                                - cb*b->press(i,j)*(nby(p,b->depth,1) - nby(p,b->depth,-1))/dy))/HP;
+    
+    quad_limit(p,WL);
     }
     
     // ghost cells: boundary velocities
@@ -242,6 +244,17 @@ void sflow_pjm_quad::quad_calc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH, sl
             }
         }
     }
+}
+
+void sflow_pjm_quad::quad_limit(lexer *p, slice &WL)
+{
+    // The velocities themselves are limited (A 531, sflow_momentum_func::velcalc); the estimate takes the same limit. In a film
+    // of millimetres next to deep water at a steep shore the pressure of the neighbours over the depth of the film gave
+    // an estimate of 100 m/s, its bed acceleration a larger pressure in the next stage, and the run broke down within ten stages
+    const double lim = p->A531*sqrt(fabs(p->W22)*MAX(WL(i,j),0.0));
+    
+    Uest(i,j) = MAX(-lim,MIN(lim,Uest(i,j)));
+    Vest(i,j) = MAX(-lim,MIN(lim,Vest(i,j)));
 }
 
 void sflow_pjm_quad::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alpha)
@@ -397,7 +410,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
     
         // X 402 1: the long-wave acceleration -g grad(zeta) includes the hull pressure head
         // (Ld holds zeta here, it is overwritten below)
-        const double psw = (p->X10==3 && p->X402==1)?1.0:0.0;
+        const double psw = (b->pbhon==1)?1.0:0.0;
         
         for(i=p->imin; i<p->imin+p->imax; ++i)
         for(j=p->jmin; j<p->jmin+p->jmax; ++j)
@@ -463,7 +476,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
         SLICELOOP4
         {
         // X 402 1: the long-wave acceleration -g grad(zeta) includes the hull pressure head
-        const double ps = (p->X10==3 && p->X402==1)?1.0:0.0;
+        const double ps = (b->pbhon==1)?1.0:0.0;
         // a dry cell holds its bed level as eta: the level of the cell itself in its place (no slope towards the land;
         // with the bed level of dry land 2 m above the water in front of 10 m deep water the term raised the water
         // at rest by 0.7 m at the land)
@@ -548,6 +561,8 @@ void sflow_pjm_quad::quad_calc_curv(lexer *p, fdm2D *b, ghostcell *pgc, slice &U
     
     Uest(i,j) = (UH(i,j) - alpha*p->dt*(1.0/p->W1)*(gx - cb*b->press(i,j)*dddx))/HP;
     Vest(i,j) = (VH(i,j) - alpha*p->dt*(1.0/p->W1)*(gy - cb*b->press(i,j)*dddy))/HP;
+    
+    quad_limit(p,WL);
     }
     
     // ghost cells: boundary velocities

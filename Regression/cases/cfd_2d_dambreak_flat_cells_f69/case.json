@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 600,
+ "description": "The dam break in a closed tank on cells of 20 mm x 5 mm, single phase, N 40 5, with the local volume correction F 69 1: the water is kept. Before, up to 70 % of the surface cells of a closed tank were left out as changed by the boundaries (H depends on the slope of the level set on such cells, and next to a wall on the ghost cells), and the loss was not seen: -31 % in 4 s (validation CFD AMR speed/40).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "F 69 on cells longer than high",
+  "momentum_rk: lvc_p0, lvc_rest"
+ ]
+}

@@ -36,6 +36,12 @@ Architect: Hans Bihs
 // database's diffraction force remains, and the hydrostatics there are switched off (no_hydrostatics; the buoyancy and
 // the restoring are in the integral here). Gravity is a separate load.
 //
+// `vertical`: the difference nonlinear - linear only in heave, roll and pitch. Its horizontal force and yaw moment have a mean that is
+// one part only of the second-order wave drift, the part of the surface that is wet now and then: the diffraction and radiation
+// force that turns with the pitching hull and the velocity squared are of the same size, and the database's loads do not have
+// them. On a 21 m yacht in waves of 76 m x 2 m it gave 2.2 kN of drag. The mean drag then comes from a load that has all of
+// it: hull_strips, or the drift of the database.
+//
 // Flexible hull (set_modes): generalized modes u_j (panel/coral_panel_modes.h) with the amplitudes of the model's generalized
 // coordinates (a modal structure). The surface is the deformed one, x + R (r + sum_j q_j u_j(r)), and the pressure's
 // generalized force on mode j is Q_j = -int p (u_j . n) dS over its wet part, u_j linear over each triangle: the
@@ -67,6 +73,9 @@ namespace coral
         bool hydrostatic = true;      // the hydrostatic pressure -rho g z
         bool dynamic = true;          // the waves' dynamic pressure
         bool linear_fk = false;       // subtract the linear Froude-Krylov force on the mean wetted surface
+        bool displaced = false;       // that force where the body is now (its horizontal displacement), as hydro ... displaced_excitation:
+                                      // for a boat that sails; without it a body that stays about its place
+        bool vertical = false;        // with linear_fk: the nonlinear part only in heave, roll and pitch (see above)
     };
 
     class fk_load : public load
@@ -95,8 +104,13 @@ namespace coral
         // force and moment about the body's centre of gravity (global): the integral over the wetted surface at the
         // body's position; wet (if given): the wetted area
         Vec6 force(const model&, double t, double *wet=nullptr) const;
-        // the linear Froude-Krylov force on the mean wetted surface, moment about the initial centre of gravity
+        // another mean wetted surface for linear_fk (global, the centre of gravity at x0): that of the database when it is of the
+        // heeled hull (a sailing boat)
+        void set_mean(const std::vector<std::array<Vec3,3>> &tri, const Vec3 &x0) {mean_ = tri; xm_ = x0;}
+        // the linear Froude-Krylov force on the mean wetted surface, moment about the centre of gravity there
         Vec6 linear_fk(double t) const;
+        // the same, with 'displaced' at the body's present horizontal position (the moment about its centre of gravity)
+        Vec6 linear_fk(const model&, double t) const;
         // the load of eval: force - linear_fk (if set)
         Vec6 total(const model&, double t) const;
 
@@ -107,7 +121,8 @@ namespace coral
         // -int p n dS and its moment about x0 over the triangles cut at f = z - eta = 0 (eta: the waves, or 0 with linear)
         // (then the modes' generalized forces; q: the modes' amplitudes, the surface deformed, or null)
         VecX integrate(const std::vector<std::array<Vec3,3>> &tri, const Mat3 *R, const Vec3 &x, const Vec3 &x0, double t,
-                       bool linear, double *wet, const VecX *q=nullptr) const;
+                       bool linear, double *wet, const VecX *q=nullptr, const Vec3 &shift=Vec3::Zero()) const;
+        Vec3 shift(const model&) const;
         // force and moment, then the modes' generalized forces, of eval
         VecX all(const model&, double t, double *wet=nullptr) const;
 
@@ -115,7 +130,7 @@ namespace coral
         int b_;
         std::vector<std::array<Vec3,3>> tri_;      // body frame
         std::vector<std::array<Vec3,3>> mean_;     // global, initial position
-        Vec3 x0_;
+        Vec3 x0_, xm_;                             // the initial centre of gravity, that of mean_
         Mat3 R0_ = Mat3::Identity();
         int nm_ = 0, c0_ = -1;
         std::vector<std::array<Eigen::Matrix<double,3,Eigen::Dynamic>,3>> mu_;    // per triangle and vertex: u_j, body axes

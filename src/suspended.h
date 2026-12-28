@@ -42,6 +42,11 @@ public:
 	virtual void start(fdm*, lexer*, convection*, diffusion*, solver*, ghostcell*, ioflow*, sediment_fdm*)=0;
 	virtual void ctimesave(lexer*, fdm*)=0;
 
+    // the exchange with the bed since the last bed update: bed_rate gives its mean rate to the Exner equation
+    // (s->edrate), bed_done starts the next interval after the bed update
+    virtual void bed_rate(lexer*, ghostcell*, sediment_fdm*) {}
+    virtual void bed_done(lexer*, sediment_fdm*) {}
+
 };
 
 #endif

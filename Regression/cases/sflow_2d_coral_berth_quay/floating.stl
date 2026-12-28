@@ -1,0 +1,142 @@
+solid ship
+ facet normal -0.00000 1.00000 0.00000
+  outer loop
+   vertex 4.000000 1.800000 0.500000
+   vertex 4.750000 1.800000 0.500000
+   vertex 4.750000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 1.00000 0.00000
+  outer loop
+   vertex 4.000000 1.800000 0.500000
+   vertex 4.750000 1.800000 0.300000
+   vertex 4.000000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 -1.00000 0.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.750000 1.300000 0.300000
+   vertex 4.750000 1.300000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 -1.00000 0.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.750000 1.300000 0.500000
+   vertex 4.000000 1.300000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 -1.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.000000 1.800000 0.300000
+   vertex 4.750000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 -1.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.750000 1.800000 0.300000
+   vertex 4.750000 1.300000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 1.00000
+  outer loop
+   vertex 4.000000 1.300000 0.500000
+   vertex 4.750000 1.300000 0.500000
+   vertex 4.750000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 1.00000
+  outer loop
+   vertex 4.000000 1.300000 0.500000
+   vertex 4.750000 1.800000 0.500000
+   vertex 4.000000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal -0.00000 1.00000 0.00000
+  outer loop
+   vertex 4.750000 1.800000 0.500000
+   vertex 5.500000 1.800000 0.500000
+   vertex 5.500000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 1.00000 0.00000
+  outer loop
+   vertex 4.750000 1.800000 0.500000
+   vertex 5.500000 1.800000 0.300000
+   vertex 4.750000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 -1.00000 0.00000
+  outer loop
+   vertex 4.750000 1.300000 0.300000
+   vertex 5.500000 1.300000 0.300000
+   vertex 5.500000 1.300000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 -1.00000 0.00000
+  outer loop
+   vertex 4.750000 1.300000 0.300000
+   vertex 5.500000 1.300000 0.500000
+   vertex 4.750000 1.300000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 -1.00000
+  outer loop
+   vertex 4.750000 1.300000 0.300000
+   vertex 4.750000 1.800000 0.300000
+   vertex 5.500000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 -1.00000
+  outer loop
+   vertex 4.750000 1.300000 0.300000
+   vertex 5.500000 1.800000 0.300000
+   vertex 5.500000 1.300000 0.300000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 1.00000
+  outer loop
+   vertex 4.750000 1.300000 0.500000
+   vertex 5.500000 1.300000 0.500000
+   vertex 5.500000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal 0.00000 0.00000 1.00000
+  outer loop
+   vertex 4.750000 1.300000 0.500000
+   vertex 5.500000 1.800000 0.500000
+   vertex 4.750000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal -1.00000 0.00000 0.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.000000 1.300000 0.500000
+   vertex 4.000000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal -1.00000 0.00000 0.00000
+  outer loop
+   vertex 4.000000 1.300000 0.300000
+   vertex 4.000000 1.800000 0.500000
+   vertex 4.000000 1.800000 0.300000
+  endloop
+ endfacet
+ facet normal 1.00000 0.00000 0.00000
+  outer loop
+   vertex 5.500000 1.300000 0.300000
+   vertex 5.500000 1.800000 0.300000
+   vertex 5.500000 1.800000 0.500000
+  endloop
+ endfacet
+ facet normal 1.00000 0.00000 0.00000
+  outer loop
+   vertex 5.500000 1.300000 0.300000
+   vertex 5.500000 1.800000 0.500000
+   vertex 5.500000 1.300000 0.500000
+  endloop
+ endfacet
+endsolid ship

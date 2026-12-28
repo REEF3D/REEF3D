@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_dambreak_pic1",
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "pic",
+  "onestep"
+ ],
+ "description": "cfd_2d_dambreak_pic1 with the one-step scheme N 40 5: the particles move once per step with the projected velocity (PICFSF patch 0027)",
+ "covers": [
+  "pic_f::start, move with N 40 5"
+ ],
+ "architect": "Hans Bihs"
+}

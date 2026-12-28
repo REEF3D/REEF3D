@@ -1,0 +1,4 @@
+{"solver": "nhflow", "np": 1, "steps": 500,
+ "description": "2D box B 27 m, draught 6.5 m, held fixed in waves of 7 s, H 0.3 m, on 60 m of water, X 15 11, dx 3 m with the sides of the box in the middle of a cell: the water of the cut columns (their level over the open part, W with the whole pressure gradient), A 520 2. The reflection of the same box in a long tank: 0.47 before CORAL patch 0299, now 0.88 (exact 0.98; dx 1.5 m, 28 m wide, 0.96).",
+ "tags": ["2d", "nhflow", "6dof", "waves"],
+ "covers": ["nhflow_bodyflux::level_rate", "nhflow_bodyflux::mobility_w", "nhflow_fsf_body::level with X 15 11"]}

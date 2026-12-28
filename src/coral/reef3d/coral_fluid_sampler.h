@@ -25,16 +25,20 @@ Architect: Hans Bihs
 // ranks. Per point (REEF3D frame): u, v, w, z of the free surface, 1 if the point was sampled (0
 // elsewhere), z of the bed, 1 if the fluid flags breaking in the point's column (FNPF's breaking model, A 350;
 // 0 elsewhere), the velocity potential and 1 if the fluid has one (FNPF: Fi, for the dynamic pressure in CORAL; 0 for
-// NHFLOW). Above the free surface the velocity and the potential of the surface are taken, below the bed zero.
+// NHFLOW and SFLOW). Above the free surface the velocity and the potential of the surface are taken, below the bed zero.
 
 #ifndef CORAL_FLUID_SAMPLER_H_
 #define CORAL_FLUID_SAMPLER_H_
 
+#include<functional>
 #include<vector>
+#include<Eigen/Dense>
 
 class lexer;
+class fdm2D;
 class fdm_fnpf;
 class fdm_nhf;
+class fdm;
 class ghostcell;
 
 class coral_fluid_sampler
@@ -47,6 +51,17 @@ public:
     virtual void sample(const std::vector<double> &xyz, std::vector<double> &out) = 0;
     virtual const char* name() const = 0;
 };
+
+// the samples of all ranks at the points: velocity, surface height, inside (0 no, 1 yes, 2 breaking there), bed height
+// (NaN outside of the fluid), velocity potential (empty: the fluid has none); the same on all ranks. Returns how many
+// points lie in the fluid domain
+struct coral_fluid_sample
+{
+    std::vector<Eigen::Vector3d> u;
+    std::vector<double> eta, bed, phi;
+    std::vector<int> in;
+};
+int coral_sample_fluid(coral_fluid_sampler&, ghostcell*, const std::vector<Eigen::Vector3d> &points, coral_fluid_sample&);
 
 // FNPF: velocities of the sigma grid (U, V, W of the last velcalc), free surface WL + bed, breaking flag, potential Fi
 // (sample() is collective: it first exchanges the heights of the sigma nodes ZSN, which fnpf_sigma_update sets in the
@@ -82,6 +97,40 @@ public:
 private:
     lexer *p_;
     fdm_nhf *d_;
+};
+
+// CFD: velocities of the staggered grid of level 0 (under a patch of the mesh refinement the restricted ones). The free
+// surface over a point: the highest zero of the level set in its column, on all ranks of the column (collective); a
+// column of water only: the top of the domain, of air only: the bed. Without a free surface (F 30 0): the top of the domain.
+class coral_sampler_cfd : public coral_fluid_sampler
+{
+public:
+    coral_sampler_cfd(lexer *p, fdm *a, ghostcell *pgc) : p_(p), a_(a), pgc_(pgc) {}
+    void sample(const std::vector<double>&, std::vector<double>&) override;
+    const char* name() const override {return "CFD";}
+private:
+    lexer *p_;
+    fdm *a_;
+    ghostcell *pgc_;
+};
+
+// SFLOW: the depth-averaged velocities of the cells (U, V, the same at every height, W = 0), free surface WL + bed. With
+// mesh refinement or a multi-block grid (amr: the sflow_amr of the run) a point reads the finest grid that holds it, on a
+// curvilinear grid the quadrilateral of cell centres around it. fill: SFLOW on a device (N 60) brings the cells around the
+// points to the host first
+class coral_sampler_sflow : public coral_fluid_sampler
+{
+public:
+    using filler = std::function<void(const std::vector<double> &xyz)>;
+    coral_sampler_sflow(lexer *p, fdm2D *b, const amr_column_lookup *amr = nullptr, filler fill = nullptr)
+        : p_(p), b_(b), amr_(amr), fill_(std::move(fill)) {}
+    void sample(const std::vector<double>&, std::vector<double>&) override;
+    const char* name() const override {return "SFLOW";}
+private:
+    lexer *p_;
+    fdm2D *b_;
+    const amr_column_lookup *amr_;
+    filler fill_;
 };
 
 #endif

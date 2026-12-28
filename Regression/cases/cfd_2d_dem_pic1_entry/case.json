@@ -1,0 +1,20 @@
+{
+ "np": 1,
+ "steps": 90,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Resolved aluminium cylinder (E 11 2, d 20 mm, dx 4 mm) falling from the air into the water of the PIC single phase (F 81 1). In the air it falls freely (until patch 0030 the air had the density of the water for the coupling and the cylinder hung there, 0.04 m/s), in the water it displaces the particles and sinks as with the level set.",
+ "tags": [
+  "2d",
+  "cfd",
+  "dem",
+  "pic"
+ ],
+ "covers": [
+  "dem_f::density_cfd, dem_f::bodies_cfd, dem_f::ini_bodies_cfd",
+  "dem_f::internal_cfd: the change of the velocity over the step (single phase)",
+  "pic_dem_bodies: particles out of the resolved DEM bodies, the level set continued into them"
+ ],
+ "architect": "Hans Bihs"
+}

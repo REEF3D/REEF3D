@@ -49,7 +49,7 @@ void sflow_flux_build_f::start_U(lexer* p, fdm2D *b, ghostcell *pgc)
     // X 402 1: pre-balanced form with the pressure-head surface zeta = eta - ps and the
     // depth below it d + ps (ps = 0 without a pressure patch: the original form)
     const double g = fabs(p->W22);
-    const int wb = (p->X10==3 && p->X402==1)?1:0;
+    const int wb = (b->pbhon==1)?1:0;
     double ps,zs,zn;
     
     SLICELOOP1
@@ -98,7 +98,7 @@ void sflow_flux_build_f::start_V(lexer* p, fdm2D *b, ghostcell *pgc)
     
     // flux y-dir
     const double g = fabs(p->W22);
-    const int wb = (p->X10==3 && p->X402==1)?1:0;
+    const int wb = (b->pbhon==1)?1:0;
     double ps,ze,zw;
     
     SLICELOOP2

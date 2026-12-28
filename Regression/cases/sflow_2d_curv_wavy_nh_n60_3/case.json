@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_curv_wavy_nh",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_curv_wavy_nh",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_curv_wavy_nh on the reference device in double (N 60 3): a curvilinear grid, A 246 1 (default), within 1e-06 of the CPU run (needs the patches Metal GPU/SFLOW/0073 and 0074).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "nonhydrostatic",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): wave breaking (A 246) with the non-hydrostatic pressure, a curvilinear grid, A 246 1 (default)"
+ ],
+ "architect": "Hans Bihs"
+}

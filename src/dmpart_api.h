@@ -31,6 +31,7 @@ Author: Hans Bihs
 
 #include<vector>
 #include<string>
+#include<functional>
 
 namespace dmpart
 {
@@ -42,6 +43,11 @@ bool build(const char *fname, int nranks, std::vector<std::vector<char>> &rankbu
 // wcell: the weights of the cells, (i ny + j) nz + k: the weighted partition (M 20 5) with them
 bool build_mem(std::vector<char> &&glob, int nranks, std::vector<std::vector<char>> &rankbuf, std::string &msg,
                const std::vector<double> *wcell=nullptr);
+
+// the grid file of rank r handed to out(r, file) as soon as it is built, ranks in ascending order (rank 0 first), so
+// that only one is held at a time (large grids); ready() is called once the decomposition is done, before the first
+using sink = std::function<void(int,std::vector<char>&&)>;
+bool build_stream(const char *fname, int nranks, const sink &out, const std::function<void()> &ready, std::string &msg, int weighted=0);
 }
 
 #endif

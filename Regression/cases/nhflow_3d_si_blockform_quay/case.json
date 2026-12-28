@@ -1,0 +1,23 @@
+{
+ "description": "Dam break along and over the quay of nhflow_3d_si_quay_overtopped in a closed basin, the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1, A 510 12): the largest face depth over a steep bed step; the CPU run of nhflow_3d_si_blockform_quay_n60_3.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "geo.dat"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "hydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::step_depth"
+ ],
+ "architect": "Hans Bihs"
+}

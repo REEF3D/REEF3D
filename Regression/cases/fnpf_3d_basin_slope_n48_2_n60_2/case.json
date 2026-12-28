@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_basin_slope_n48_2",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_3d_basin_slope_n48_2",
+ "same_as_rtol": 0.0001,
+ "description": "fnpf_3d_basin_slope_n48_2 on the reference device in single precision (N 60 2): the device finds the cell of every row that decides on the time step (fnk_rate), the host evaluates the formula of the time step there (fnpf_timestep::cutoff_step). same_as the CPU run within 1e-4.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "FNPF device path (N 60 2): the time step of N 48 2 from the device (step_cells)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -133,9 +133,27 @@ void cfd_amr::save_old(int l)
     }
 }
 
-// the values of the grids of level l at the time th of their step (0 start, 1 end)
-void cfd_amr::interp(int l, double th)
+// the values of the grids of level l at the time th of their step (0 start, 1 end); only: one field.
+// A field that is at that time already is left (th_in: advance clears it when level l has made its step;
+// until the finer level has made its two steps and is restricted, nothing changes the fields of level l)
+void cfd_amr::interp(int l, double th, int only)
 {
+    if((int)th_in.size()<=l)
+    th_in.resize(l+1);
+    vector<double> &ti = th_in[l];
+    if(ti.empty())
+    ti.assign(gts(-1)->n,-1.0);
+
+    vector<int> fl;
+    for(int m=0; m<(int)ti.size(); ++m)
+    if((only<0 || m==only) && ti[m]!=th)
+    {
+        fl.push_back(m);
+        ti[m] = th;
+    }
+    if(fl.empty())
+    return;
+
     vector<int> gs;
     if(l==0)
     gs.push_back(-1);
@@ -146,11 +164,19 @@ void cfd_amr::interp(int l, double th)
     {
         if(gts(g)==nullptr)
         continue;
-        const size_t n = asize(glex(g));
-        for(int m=0; m<gts(g)->n; ++m)
+        const lexer *q0 = glex(g);
+        // 2D: the one plane of cells (no fill reads those beside it), column by column
+        const bool plane = q0->j_dir==0;
+        const int nb = plane ? q0->imax : 1;
+        const size_t st = plane ? (size_t)q0->jmax*q0->kmax : 0;
+        const size_t q1 = plane ? (size_t)(0-q0->jmin)*q0->kmax : 0;
+        const size_t n = plane ? q0->kmax : asize(q0);
+        for(int m : fl)
+        for(int b=0; b<nb; ++b)
         {
-            const double *o = gts(g)->o[m]->V, *c = stf(g,m).V;
-            double *t = gts(g)->t[m]->V;
+            const size_t a = q1 + b*st;
+            const double *o = gts(g)->o[m]->V+a, *c = stf(g,m).V+a;
+            double *t = gts(g)->t[m]->V+a;
             // the pressure of a step belongs to its middle: linear between the middles of the
             // steps (the start value at -1/2, the end value at 1/2), beyond the middle extrapolated;
             // in the first step the end value (the initial pressure is not that of a step).  The
@@ -164,7 +190,7 @@ void cfd_amr::interp(int l, double th)
             const double w = (m!=tl_press) ? th : (press_step ? th+0.5 : 1.0);
             if(m==tl_press && l>=1 && w>1.0)
             {
-                const double *ph = stf(g,tl_phi).V;
+                const double *ph = stf(g,tl_phi).V+a;
                 const double band = 3.0*interface_band(glex(g));
                 for(size_t q=0; q<n; ++q)
                 t[q] = o[q] + ((ph[q]<band) ? 1.0 : w)*(c[q]-o[q]);
@@ -257,8 +283,10 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
         pp->amr_follow(*p0);
     }
 
+    lvc_level_begin(l);
+
     // the turbulence model (the cells around the patches filled at the start of the step)
-    if(turb)
+    if(turb || les)
     turb_step(l);
 
     // heat, concentration (the cells around the patches linear in time on the coarser level)
@@ -372,6 +400,8 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
                 cfd_amr_scope ps(pgc,CP(id)->a,a0);
                 if(it==0)
                 {
+                if(p0->F69>0 && s==stages-1)
+                CP(id)->pmom->lvc_pre_relax(CP(id)->pp,CP(id)->pmom->amr_phi_out(s));
                 patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
                 CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
                 }
@@ -379,6 +409,9 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
                 CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
             }
         }
+
+        if(s==stages-1)
+        lvc_level(l,s);
 
         // momentum: the Dirichlet values of the implicit diffusion around the patch
         {
@@ -576,7 +609,7 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
                     cfd_amr_scope ps(pgc,CP(id)->a,a0);
                     CP(id)->pmom->ls_rk_ghost(CP(id)->pp,pgc);
                 }
-                interp(l-1,th0 + 0.5*((nk==3) ? tin3[k] : tin2[k]));
+                interp(l-1,th0 + 0.5*((nk==3) ? tin3[k] : tin2[k]),tl_phi);
                 vector<fspec> fk;
                 fk.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_in(0) : tsf(g,tp); }});
                 fill(l,fk);
@@ -593,7 +626,7 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
         }
 
         // the coarser level at the end of the step again (the level set of the output)
-        interp(l-1,tho);
+        interp(l-1,tho,tl_phi);
     }
     else
     {
@@ -621,6 +654,8 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
             cfd_amr_scope ps(pgc,CP(id)->a,a0);
             if(it==0)
             {
+            if(p0->F69>0)
+            CP(id)->pmom->lvc_pre_relax(CP(id)->pp,CP(id)->pmom->amr_phi_out(s));
             patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
             CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
             }
@@ -628,6 +663,8 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
             CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
         }
     }
+
+    lvc_level(l,s);
 
     {
     cfd_amr_wclock wc(wtp);
@@ -647,15 +684,23 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
 // steps of the finer levels; then level l restricted onto level l-1
 void cfd_amr::advance(int l, double dtc, double tc)
 {
+    // level l-1 has made its step
+    if((int)th_in.size()>=l)
+    th_in[l-1].clear();
+
     for(int m=0; m<2; ++m)
     {
         const double th0 = 0.5*m;
 
+        // (the second step: filled at that time after the first)
+        if(m==0)
         fill_level(l,th0);
         if(l<maxlev)
         save_old(l);
 
         patch_step(l,0.5*dtc,th0,tc+th0*dtc);
+        lvc_flux(l,0.5*dtc,true);
+        lvc_flux(l,0.5*dtc,false);
 
         th_end[l] = th0+0.5;
         fill_level(l,th_end[l]);
@@ -665,6 +710,7 @@ void cfd_amr::advance(int l, double dtc, double tc)
     }
 
     restrict_sub(l);
+    lvc_edge(l);
 }
 
 void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
@@ -723,6 +769,9 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         b6->object(nb)->amr_cover = cover0.data();
     }
 
+    if(p->F69>0)
+    lvc_cover(0);
+
     mom0->amr_step_begin(p,a,pgc);
     // the one-step scheme (N 40 5): the momentum and the projection first, then the level set with
     // the projected u(n+1) (momentum_rk::step_ssp)
@@ -745,6 +794,7 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     }
 
     vr_record(0,p->dt);
+    lvc_flux(0,p->dt,false);
 
     const double t1 = MPI_Wtime();
     tm[4] += t1-t0;

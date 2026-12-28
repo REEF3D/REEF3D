@@ -1,0 +1,12 @@
+# REEF3D::CORAL model for fnpf_3d_coral_line: a bridge pontoon 53 m long (its hydrodynamic database), held at x = 120 m, y = 40 m,
+# turned by 30 degrees, waves of 5.5 s (47 m): the excitation and the slow drift from the waves at 7 points along it (line)
+# Architect: Hans Bihs
+gravity 0 0 0
+rho 1025
+fluid_kinematics order 2
+fluid_coupling origin 0 0 20
+time dt 0.1 end 200
+output dt 0.2 file pontoon.dat only h_*
+body p mass 4e6 inertia 1e9 1e8 1e9 cog 120 40 0
+joint f fixed ground p point 120 40 0
+hydro h file pontoon.db at 120 40 0 rotz 30 bodies p no_radiation excitation fluid line 48 7 90 kernel_dt 0.1 slow_drift newman drift_tau 10

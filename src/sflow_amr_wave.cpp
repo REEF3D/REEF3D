@@ -31,7 +31,7 @@ Architect: Hans Bihs
 //
 // The wave model is coupled with level 0: it takes the environment from the level-0 fields (the covered cells hold
 // the restricted state of the patches) and gives the wave force (Fw, Gw), div(M) of the Stokes transport (A 751 2)
-// and Hs, Tp (wave-dependent drag W 207 7) on the level-0 cells.  Every patch has a seastate_sflow of its own grid
+// Hs, Tp (wave-dependent drag W 207 7) and the orbital velocity at the bed (bed friction) on the level-0 cells.  Every patch has a seastate_sflow of its own grid
 // that holds these fields only (no wave model, no long-wave boundary: the patches stay off the domain edges), so the
 // kernels of the patch apply them as on level 0 (u_source, v_source in the stages, mass_source in the continuity,
 // the ramp A 752 at the time of the patch).
@@ -49,7 +49,7 @@ namespace
 {
 typedef reefamr_comms_off comms_off;
 
-const int NWF = 5;      // Fw, Gw, divM, Hsw, Tpw
+const int NWF = 9;      // Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr
 
 slice4* wfield(seastate_sflow *w, int n)
 {
@@ -57,13 +57,26 @@ slice4* wfield(seastate_sflow *w, int n)
     if(n==1) return &w->force_y();
     if(n==2) return &w->div_m();
     if(n==3) return &w->Hsw;
-    return &w->Tpw;
+    if(n==4) return &w->Tpw;
+    if(n==5) return &w->orbital();
+    if(n==6) return &w->stokes_x();
+    if(n==7) return &w->stokes_y();
+    return &w->breaker_speed();
 }
 }
 
 seastate_sflow* sflow_amr::wv(int g)
 {
     return (g<0) ? b0->wave : SP(g)->b->wave;
+}
+
+void sflow_amr::wave_grids(std::vector<std::pair<lexer*,fdm2D*>> &g)
+{
+    g.clear();
+
+    for(auto q : P)
+    if(q->lev==0 && q->blk>0)
+    g.push_back({q->pp,SP(q)->b});
 }
 
 void sflow_amr::wave_sync(ghostcell *pgc)

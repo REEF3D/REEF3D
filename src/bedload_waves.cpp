@@ -168,7 +168,7 @@ void bedload_waves::vanrijn2007(lexer *p, sediment_fdm *s, double &qx, double &q
     
         if(T>0.0 && us>0.0)
         {
-        const double q = fac*us*pow(T,1.5);
+        const double q = fac*us*T;
         qx += q*usx/us;
         qy += q*usy/us;
         }

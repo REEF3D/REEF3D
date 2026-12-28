@@ -1,0 +1,29 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "steps": 40,
+ "ctrl_set": {
+  "A 210": "12"
+ },
+ "ctrl_add": [
+  "X 402 3",
+  "A 238 1"
+ ],
+ "description": "sflow_2d_ships_cross_si with a gate across the channel (A 238 1): the second solve for the position of the hulls with the iteration of the structures.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "structures"
+ ],
+ "covers": [
+  "sflow_momentum_SI::step_single, eta_iterate with a rigid hull"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "structures.dat"
+ ]
+}

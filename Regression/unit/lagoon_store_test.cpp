@@ -232,6 +232,30 @@ int main()
         check(slurp(path+"/volume/zarr.json").find("\"grid\": \"cartesian\"")!=std::string::npos, "grid: cartesian");
     }
 
+    std::cout<<"a moving grid (B 181 - B 183, B 192)"<<std::endl;
+    {
+        const std::string path="lagoon_store_test_moving.lagoon";
+        if(std::system(("rm -rf "+path).c_str())!=0) std::cout<<"  (could not clear "<<path<<")"<<std::endl;
+        std::vector<double> x={0,1,2,3}, y={0,1,2}, z={0.0,0.5};
+        std::vector<lagoon_store::variable> vars={{"phi",1,""}};
+        lagoon_store store(path,16,1);
+        store.create_root("CFD","");
+        store.create_output("volume","cartesian",x,y,z,vars,1,"test",nullptr,nullptr,true);
+        store.create_output("bed","surface",x,y,std::vector<double>(),vars,1,"test");
+        check(slurp(path+"/volume/zarr.json").find("\"motion\": \"rigid\"")!=std::string::npos, "attribute motion: rigid");
+        check(slurp(path+"/bed/zarr.json").find("motion")==std::string::npos, "none for a grid at rest");
+        check(slurp(path+"/volume/translation/zarr.json").find("\"shape\": [0, 3]")!=std::string::npos, "translation: no output yet");
+        for(int t=0;t<3;++t)
+        {
+            const double c[3]={0.1*t,0.0,0.2}, q[4]={1.0,0.0,0.0,0.0};
+            store.write_motion("volume",t,c,q);
+            store.commit("volume",t,0.5*t,t);
+        }
+        check(slurp(path+"/volume/translation/zarr.json").find("\"shape\": [3, 3]")!=std::string::npos
+              && slurp(path+"/volume/rotation/zarr.json").find("\"shape\": [3, 4]")!=std::string::npos, "a translation and a rotation per output");
+        check(!slurp(path+"/volume/translation/c/0/0").empty() && !slurp(path+"/volume/rotation/c/0/0").empty(), "their chunks");
+    }
+
     std::cout<<"noisy values, compressed by several threads"<<std::endl;
     {
         // 40 x 30 points, 4 levels: inner chunks of 2 levels (2400 values), 2 per output.
@@ -287,7 +311,7 @@ int main()
         const std::string root=slurp(path+"/zarr.json");
         check(root.find("\"georef\": {   \"version\": 1,   \"crs\": \"EPSG:25833\",   \"origin\": [270000.0, 7040000.0],   \"rotation_deg\": 30.0 }}}")!=std::string::npos,
               "georef: the block, on one line, at the end of the root's attributes");
-        check(root.find("\"version\": \"0.5\"")!=std::string::npos, "format version 0.5");
+        check(root.find("\"version\": \"0.6\"")!=std::string::npos, "format version 0.6");
         {
             std::ofstream out("georef.json");
             out<<"[1, 2]\n";

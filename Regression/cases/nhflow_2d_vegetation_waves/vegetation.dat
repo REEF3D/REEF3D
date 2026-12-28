@@ -1,0 +1,6 @@
+patch kelp
+  box 3 9 -10 10
+  height 0.4
+  diameter 0.01
+  density 600
+end

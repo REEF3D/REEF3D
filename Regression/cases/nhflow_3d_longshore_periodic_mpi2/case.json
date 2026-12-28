@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_longshore_periodic",
+ "np": 2,
+ "same_as": "nhflow_3d_longshore_periodic",
+ "same_as_rtol": 1e-06,
+ "description": "nhflow_3d_longshore_periodic on 2 ranks, cut in x: every rank its own neighbour in y; the water levels of one rank (same_as, 1e-6).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "read_grid: periodic_self",
+  "ghostcell exchange across a periodic side"
+ ],
+ "architect": "Hans Bihs"
+}

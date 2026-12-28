@@ -1,0 +1,20 @@
+{
+ "base": "seastate_2d_phase17_composite_ns",
+ "ctrl_set": {
+  "A 707": "20",
+  "A 782": "0.0",
+  "N 60": "2",
+  "N 62": "1"
+ },
+ "same_as": "seastate_2d_phase48_amr_ns_dia_cpu",
+ "same_as_rtol": 0.002,
+ "description": "seastate_2d_phase48_amr_ns_dia with all quadrants of an iteration at the same time",
+ "tags": [
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0127 with the quadrants at the same time"
+ ]
+}

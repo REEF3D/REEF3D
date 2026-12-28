@@ -31,6 +31,9 @@ void nhflow_idiff::diff_scalar(lexer *p, fdm_nhf *d, ghostcell *pgc, solver *pso
 {
     double visc_IP,visc_IM1,visc_IP1,visc_JM1,visc_JP1,visc_KM1,visc_KP1;
     
+    // the sigma cross terms read the diagonal neighbours
+    pgc->start4V_edges(p,F);
+    
 	n=0;
 	LOOP
 	{

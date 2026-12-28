@@ -1,0 +1,26 @@
+{
+ "base": "fnpf_3d_coast_static",
+ "ctrl_add": [
+  "N 44 1e-14",
+  "A 350 1",
+  "A 351 3",
+  "A 352 5",
+  "A 354 0.02",
+  "A 355 0.03",
+  "A 358 1"
+ ],
+ "description": "fnpf_3d_coast_static with wave breaking A 350 1 and the coastline viscosity A 358 1 (A 346 1.86, ramped over the band A 342 25). The CPU run of its device cases.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "coast",
+  "wetdry",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF coastline viscosity A 358 1 with A 350 1: the CPU run of the device twins"
+ ],
+ "architect": "Hans Bihs"
+}

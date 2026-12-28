@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"regression_dump.h"
+#include"netcdf_output.h"
 #include"nhflow_momentum_SI.h"
 #include<iostream>
 #include<iomanip>
@@ -350,6 +351,10 @@ bool nhflow_device_runner::fields_due(lexer *p) const
     if(p->count>=p->N45 || p->simtime>=p->N41)
     return true;
 
+    // NetCDF output (P 17)
+    if(netcdf_output::pending(p))
+    return true;
+
     if(p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)
     return true;
 
@@ -502,6 +507,10 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     cu = MIN(cu,cw);
 
    	p->dt=p->N47*cu;
+
+    // both horizontal directions together, as nhflow_timestep::start
+    p->dt=MIN(p->dt,nhflow_timestep::limit_xy(p,p->umax + sqrt(9.81*depthmax),p->vmax + sqrt(9.81*depthmax),
+                                              pgc->globalmin(dev->dxmin_x()),pgc->globalmin(dev->dxmin_y())));
 	p->dt=pgc->timesync(p->dt);
 
     if(p->N48==0)

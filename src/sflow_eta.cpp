@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"sflow_eta.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -29,8 +30,9 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"patchBC_interface.h"
 #include"sflow_breaking_kb.h"
+#include"sflow_subgrid.h"
 
-sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p)
+sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p), brkn(p)
 {   
     pBC = ppBC;
     
@@ -115,7 +117,7 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     
     // depth-averaged suspended load (S 120 > 0): the mass flux of the step, weighted as the stages, so that
     // WL^n+1 = WL^n - dt div(FEacc) (stage output a WL0 + (1-a)(WLs + dt K): FEacc = (1-a)(FEacc + FE))
-    if(b->FEacc_x!=nullptr && p->geo_curv==0)
+    if(b->FEacc_x!=nullptr && (p->geo_curv==0 || b->trans!=nullptr))
     {
     const double w = 1.0-a;
     
@@ -265,13 +267,18 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     double *const FEx = b->FEx.V, *const FEy = b->FEy.V;
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
+    // the first face of a rank is the last one of its neighbour: both take the factor (it was left out, the two
+    // ranks then moved different discharges through it)
+    const int is = p->origin_i>0 ? -1 : 0;
+    const int js = p->origin_j>0 ? -1 : 0;
+    const int *const flag = p->flagslice4;
     
-    for(int ii=0; ii<ie; ++ii)
+    for(int ii=is; ii<ie; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
         for(int q=q0; q<q0+p->knoy; ++q)
-        if(flag1[q]>0)
+        if(ii<0 ? (flag[q]>0 && flag[q+nj]>0) : flag1[q]>0)
         FEx[q] *= FEx[q]>0.0 ? Kv[q] : Kv[q+nj];
     }
     
@@ -280,8 +287,8 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
-        for(int q=q0; q<q0+je; ++q)
-        if(flag2[q]>0)
+        for(int q=q0+js; q<q0+je; ++q)
+        if(q<q0 ? (flag[q]>0 && flag[q+1]>0) : flag2[q]>0)
         FEy[q] *= FEy[q]>0.0 ? Kv[q] : Kv[q+1];
     }
     }
@@ -295,30 +302,28 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     
     pgc->gcsl_start4(p,b->depth,50);
     
+    // subgrid bathymetry (A 237 1): the level of the water in the cell; the outflow level acts at the face (sflow_momentum_SI)
+    if(b->sg!=nullptr)
+    {
+    b->sg->from_WL(p,b,WL,b->eta);
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,WL,gcval_eta);
+    wetdry(p,b,pgc,WL);
+    b->sg->maximum(p,b);
+    return;
+    }
+    
     // the water column is kept: eta follows the bed
     SLICELOOP4
     b->eta(i,j) = WL(i,j) - b->depth(i,j);
     
     // set fsf outflow
     double wsfout=p->phimean;
-    double f=1.0;
     
     // F 62 given (unset -1.0e20): also a level at or below the datum z = 0
     if(p->F62>-1.0e20)
     {
-        if(p->F64==0)
-        wsfout=p->F62;
-        
-        if(p->F64>0)
-        {
-        if(p->count<p->F64)
-        f = 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5;
-        
-        if(p->count>=p->F64)
-        f = 1.0;
-        
-        wsfout = f*p->F62 + (1.0-f)*p->F60;
-        }
+        wsfout=outflow_level(p,p->F62);
     }
     
     if(p->F50==2 || p->F50==3)
@@ -332,7 +337,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
     continue;
     
-    if(p->wet[IJ]==1)
+    // a free outfall (the level at or below the bed of the boundary cell): the cell keeps its water (waterlevel2D; the
+    // explicit step on a curvilinear grid not yet)
+    if(p->wet[IJ]==1 && (wsfout - b->bed(i,j) > p->A244 || (p->A226!=1 && p->geo_curv==1)))
     b->eta(i,j) = wsfout-p->wd;
     }
     

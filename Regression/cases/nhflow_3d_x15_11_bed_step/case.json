@@ -1,0 +1,20 @@
+{
+ "description": "a barge of 20 x 7.2 m (X 15 11), free in heave and pitch, is moved at 1.5 m/s along a closed tank and over a step of the bed of 2 m: the volume of the water (REEF3D_6DOF_pierced.dat, V_water) stays, 2738 m3 within 2 m3, before nhflow_fsf_body gave back the water of the closed columns 34 m3 were lost.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 354,
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof"
+ ],
+ "covers": [
+  "nhflow_fsf_body::cut_water",
+  "nhflow_fsf_body::level"
+ ],
+ "files": [
+  "geo.dat",
+  "6DOF_motion.dat"
+ ],
+ "architect": "Hans Bihs"
+}

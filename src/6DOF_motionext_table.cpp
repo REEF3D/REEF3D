@@ -114,6 +114,128 @@ static void euler_to_quat(const double *ang, Eigen::Vector4d &e)
     e(3) = cf*ct*sp - sf*st*cp;
 }
 
+// the acceleration of column col at the time t: at a sample the central difference of the velocities of table_vel
+// at the samples before and after it, linear in time between the samples
+double sixdof_motionext::table_acc(int col, double t)
+{
+    const int n = int(data.size());
+
+    if(n<3 || col<0 || t<ts || t>te)
+    return 0.0;
+
+    table_vel(col,t);    // the interval ktab
+
+    auto vnode = [&](int k)
+    {
+        const int a = MAX(k-1,0), b = MIN(k+1,n-1);
+        return (data[b][col]-data[a][col])/(data[b][0]-data[a][0]);
+    };
+    auto node = [&](int k)
+    {
+        const int a = MAX(k-1,0), b = MIN(k+1,n-1);
+        return (vnode(b)-vnode(a))/(data[b][0]-data[a][0]);
+    };
+
+    const double t0 = data[ktab][0], t1 = data[ktab+1][0];
+    const double w = (t1>t0) ? MAX(0.0,MIN(1.0,(t-t0)/(t1-t0))) : 0.0;
+
+    return (1.0-w)*node(ktab) + w*node(ktab+1);
+}
+
+double sixdof_motionext::ramp_rate(lexer *p, double &f)
+{
+    f = 1.0;
+
+    if(p->X206!=1)
+    return 0.0;
+
+    if(p->simtime<p->X206_ts)
+    {
+    f = 0.0;
+    return 0.0;
+    }
+
+    if(p->simtime>=p->X206_te)
+    return 0.0;
+
+    const double T = p->X206_te-p->X206_ts, s = (p->simtime-p->X206_ts)/T;
+
+    if(p->X205==1)
+    {
+    f = s;
+    return 1.0/T;
+    }
+
+    if(p->X205==2)
+    {
+    f = s - (1.0/PI)*sin(PI*s);
+    return (1.0-cos(PI*s))/T;
+    }
+
+    return 0.0;
+}
+
+void sixdof_motionext::acceleration(lexer *p, const Eigen::Vector4d &e, bool twoD, Eigen::Vector3d &a, Eigen::Vector3d &alpha)
+{
+    a.setZero();
+    alpha.setZero();
+
+    if(int(data.size())<3)
+    return;
+
+    const double t = (tstage>-1.0e19) ? tstage : p->simtime;
+    double f;
+    const double df = ramp_rate(p,f);
+
+    for(int q=0; q<3; ++q)
+    if(dof[q]==2 && tcol[q]>=0 && !(twoD && q==1))
+    a(q) = f*table_acc(tcol[q],t) + df*table_vel(tcol[q],t);
+
+    // the rates of the Euler angles that follow the table
+    double r[3]={0.0,0.0,0.0}, rr[3]={0.0,0.0,0.0};
+    bool any=false, nofree=true;
+
+    for(int q=0; q<3; ++q)
+    {
+        if(twoD && q!=1)
+        continue;
+
+        if(dof[3+q]==1)
+        nofree = false;
+
+        if(dof[3+q]==2 && rcol[q]>=0)
+        {
+            r[q] = table_vel(rcol[q],t);
+            rr[q] = table_acc(rcol[q],t);
+            any = true;
+        }
+    }
+
+    if(!any)
+    return;
+
+    // a free rotation beside the prescribed one, or a ramp: the rate of the angle is the component of the
+    // angular velocity (motionext_rot)
+    if(!nofree || p->X206==1)
+    {
+        for(int q=0; q<3; ++q)
+        alpha(q) = f*rr[q] + df*r[q];
+
+        return;
+    }
+
+    // the time derivative of table_omega
+    double ang[3];
+    quat_to_euler(e,ang);
+
+    const double sf = sin(ang[0]), cf = cos(ang[0]);
+    const double st = sin(ang[1]), ct = cos(ang[1]);
+
+    alpha(0) = rr[0] - rr[2]*st - r[2]*ct*r[1];
+    alpha(1) = rr[1]*cf - r[1]*sf*r[0] + rr[2]*sf*ct + r[2]*(cf*ct*r[0] - sf*st*r[1]);
+    alpha(2) = -rr[1]*sf - r[1]*cf*r[0] + rr[2]*cf*ct - r[2]*(sf*ct*r[0] + cf*st*r[1]);
+}
+
 void sixdof_motionext::stage_begin(lexer *p, double t, const Eigen::Vector3d &c, const Eigen::Vector4d &e, bool twoD)
 {
     tstage = t;

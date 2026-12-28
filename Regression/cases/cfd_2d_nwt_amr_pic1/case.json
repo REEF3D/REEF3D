@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_nwt_amr",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "F 81": "1"
+ },
+ "description": "cfd_2d_nwt_amr with the single phase of the PIC particles (F 81 1): waves over a refined band between the relaxation zones, which stay on level 0.",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "pic",
+  "amr",
+  "singlephase"
+ ],
+ "covers": [
+  "pic_f_amr with the relaxation zones (zone_stretch, reseed on level 0)"
+ ],
+ "architect": "Hans Bihs"
+}

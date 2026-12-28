@@ -3,14 +3,16 @@
  "steps": 100,
  "ctrl_set": {
   "A 210": "13",
-  "I 11": null
+  "I 11": null,
+  "A 231": "0",
+  "A 232": "0.05"
  },
  "ctrl_add": [
   "A 220 0",
   "N 44 1.0e-14",
   "N 46 5000"
  ],
- "description": "sflow_2d_bank_idiff with SSP-RK3 (A 210 13, hydrostatic): the bank cells of the outflow side lie at the outflow level (bed 1.5 m, F 62 1.5), the outflow side flows back at the start. The eta solve to N 44 1e-14 for the device cases sflow_2d_bank_level_si13_n60_*. Without the potential flow initialisation of the base case (I 11 1 needs hypre: without it the solve is skipped and the case starts at rest on one machine and with the potential flow on another).",
+ "description": "sflow_2d_bank_idiff with SSP-RK3 (A 210 13, hydrostatic): the bank cells of the outflow side lie at the outflow level (bed 1.5 m, F 62 1.5), the outflow side flows back at the start. The eta solve to N 44 1e-14 for the device cases sflow_2d_bank_level_si13_n60_*. Without the potential flow initialisation of the base case (I 11 1 needs hypre: without it the solve is skipped and the case starts at rest on one machine and with the potential flow on another). A 231 and A 232 as before 27 Dec 2026: with the new defaults the start-up amplifies round-off, and the device twins drift from the CPU run.",
  "tags": [
   "quick",
   "2d",

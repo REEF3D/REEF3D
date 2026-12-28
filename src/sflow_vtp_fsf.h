@@ -35,6 +35,7 @@ class ghostcell;
 class ioflow;
 class sediment;
 class sflow_print_wsf;
+class gage_discharge_section;
 class sflow_print_wsf_theory;
 class sflow_print_wsfline;
 class sflow_print_wsfline_y;
@@ -43,6 +44,7 @@ class sflow_turbulence;
 class sflow_state;
 class fnpf_print_Hs;
 class sflow_print_max;
+class netcdf_output;
 
 using namespace std;
 
@@ -77,6 +79,7 @@ private:
     long conn_key[6] = {0,0,0,0,0,0};
 
     sflow_print_wsf *pwsf;
+    gage_discharge_section *pdischarge = nullptr;    // P 167
     sflow_print_wsf_theory *pwsf_theory;
     sflow_print_wsfline *pwsfline;
     sflow_print_wsfline_y *pwsfline_y;
@@ -84,6 +87,7 @@ private:
     sflow_state *pstate;
     fnpf_print_Hs *phs;
     sflow_print_max *pmax = nullptr;
+    netcdf_output *pnc = nullptr;       // P 17
 };
 
 #endif

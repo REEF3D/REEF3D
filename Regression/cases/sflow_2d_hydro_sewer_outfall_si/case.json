@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_hydro_sewer_si",
+ "np": 1,
+ "steps": 240,
+ "description": "sflow_2d_hydro_sewer_si with the outfall inside the grid (O1 at (92, 12)): the pipe discharges into its cell and takes its water level.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit"
+ ],
+ "covers": [
+  "outfall coupled with a cell (hydro_sewer: a pipe that ends at a SURFACE node)"
+ ],
+ "files": [
+  "hydro_sewer.inp"
+ ]
+}

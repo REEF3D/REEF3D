@@ -28,27 +28,19 @@ Author: Hans Bihs
 
 void ghostcell::neumann(field& f, int gcv, int bc, int cs)
 {
-	if(cs==1)
-	for(q=0;q<margin;++q)
-	f(i-q-1,j,k)=f(i,j,k);
-
-	if(cs==2 && p->j_dir==1)
-	for(q=0;q<margin;++q)
-	f(i,j+q+1,k)=f(i,j,k);
-
-	if(cs==3 && p->j_dir==1)
-	for(q=0;q<margin;++q)
-	f(i,j-q-1,k)=f(i,j,k);
-
-	if(cs==4)
-	for(q=0;q<margin;++q)
-	f(i+q+1,j,k)=f(i,j,k);
-
-	if(cs==5)
-	for(q=0;q<margin;++q)
-	f(i,j,k-q-1)=f(i,j,k);
-
-	if(cs==6)
-	for(q=0;q<margin;++q)
-	f(i,j,k+q+1)=f(i,j,k);
+    // the cells beyond the face lie one stride apart
+    if((cs==2 || cs==3) && p->j_dir!=1)
+    return;
+    
+    if(cs<1 || cs>6)
+    return;
+    
+    // the stride of the field itself: a grid of the mesh refinement has other sizes than p
+    double *x0 = &f(i,j,k);
+    double *x1 = &f(i + (cs==4) - (cs==1), j + (cs==2) - (cs==3), k + (cs==6) - (cs==5));
+    const long s = x1-x0;
+    const double val = *x0;
+    
+    for(int m0=1; m0<=margin; ++m0)
+    x0[m0*s] = val;
 }

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_ships_meeting",
+ "same_as_rtol": 0.002,
+ "description": "sflow_2d_ships_meeting on the reference device in single precision (N 60 2): the pressure of two hulls, their loads and squat, within 0.002 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device",
+  "ships"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): several ships, sflow_step_end in the windows of the hulls"
+ ],
+ "architect": "Hans Bihs"
+}

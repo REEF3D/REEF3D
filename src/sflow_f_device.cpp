@@ -20,8 +20,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"outflow_level.h"
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
@@ -37,15 +39,39 @@ Architect: Hans Bihs
 #include"met_provider.h"
 #include"lagoon_output.h"
 #include"regression_dump.h"
+#include"netcdf_output.h"
 #include<iostream>
 #include<iomanip>
 #include"reefrun_ckpt.h"
+#include"coral/reef3d/coral_reef3d.h"
 
 namespace
 {
 // time of the main thread for the output of a run on the device
 struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 }
+
+// X 402 2/3 on a device: the fields of the hulls in the layout of the host, filled in their windows
+struct sflow_f::device_hull
+{
+    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p) {}
+    slice4 WL, UH, VH;          // explicit step: the output of a stage
+    slice4 k, zd, dr, e, s;     // semi-implicit step: sflow_momentum_SI::hull_level; s: sis_hull
+    slice4 sps;                 // ... the level of the ship pressure of the step
+    bool rigid = false;         // X 402 2/3, else the friction A 218 1 only
+    std::vector<sflow_device::win> w;
+    void windows(sixdof *p6dof)
+    {
+        w.clear();
+        for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+        {
+        sflow_device::win v;
+        p6dof->sflow_window_cells(nb,v.i0,v.i1,v.j0,v.j1);
+            if(v.i1>v.i0 && v.j1>v.j0)
+            w.push_back(v);
+        }
+    }
+};
 
 // SFLOW on a device (N 60, sflow_device.h). The device holds the state and runs the steps; the fields of fdm2D are
 // the state of the last output. The CPU path is not touched: sflow_f::start branches here per step.
@@ -72,7 +98,12 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     b->met->provider()->update(p,pgc,p->simtime);
 
     string err;
-    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0);
+    // ... a first-order irregular wave: the device evaluates the targets itself
+    sflow_device_waves gwaves;
+    // (REEF3D_SFLOW_DEVICE_WAVES=0: on the host, for the comparison)
+    const char *gwenv = getenv("REEF3D_SFLOW_DEVICE_WAVES");
+    const bool gwon = gen && !(gwenv!=nullptr && atoi(gwenv)==0) && pflow->device_gen_waves(p,gwaves);
+    pdev = new sflow_device(p,b,err,gen ? (int)gi.size() : 0,0,0,gwon ? &gwaves : nullptr);
 
     if(!pdev->ok())
     {
@@ -81,18 +112,20 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pgc->final(true);
     }
 
-    // the ship pressure (X 10 3): the body computes its level set, draft and pressure in a window around the hull
+    // the ship pressure (X 10 3): the bodies compute their level set, draft and pressure in windows around the hulls
     if(p->X10==3 && !p6dof->sflow_window(p,true))
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with one body !!!"<<endl;
+        cout<<"!!! SFLOW on a device (N 60 "<<p->N60<<"): the ship pressure (X 10 3) only with a box (X 400 2) or an STL hull (X 400 10) !!!"<<endl;
         pgc->final(true);
     }
+
+    device_hull_ini(p,b,pgc);
 
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)
-    pdev->set_gen(p,gi,gj,gw,gsw);
+    pdev->set_gen(p,gi,gj,gw,gsw,gwon ? &gwaves : nullptr);
 
     // the numerical beach (B 99 1/2, the zones of B 107): the weights of the cells, from the relaxation of a unit velocity (iowave::um_relax:
     // U = w U towards still water); 1 outside the zones
@@ -122,28 +155,11 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         pdev->set_beach(p,w);
     }
 
-    // the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
-    // the two cells, the ghost faces from gcsl_start1/2)
-    {
-        slice1 fx(p);
-        slice2 fy(p);
-        SLICELOOP1
-        fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
-        SLICELOOP2
-        fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
-        pgc->gcsl_start1(p,fx,1);
-        pgc->gcsl_start2(p,fy,1);
-        std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
-        for(long q=0;q<long(p->imax*p->jmax);++q)
-        {
-        dx[q] = fx.V[q];
-        dy[q] = fy.V[q];
-        }
-        pdev->set_walls(p,dx,dy);
-    }
+    device_walls(p,b,pgc);
 
     pdev->push(p,b);
     device_pulled = p->count;
+    device_step_t = p->simtime;
 
     // a multi-block grid (G 50 1): the blocks 1.. on devices of their own (sflow_f_device_mb.cpp)
     if(p->geo_mb>0)
@@ -201,6 +217,10 @@ bool sflow_f::device_fields_due(lexer *p, regression_dump &rdump)
     if(p->simtime>p->printtime && p->P182>0.0 && p->P10>0)
     return true;
 
+    // NetCDF output (P 17)
+    if(netcdf_output::pending(p))
+    return true;
+
     if((p->P52>0 || p->P56>0) && ((p->count%p->P54==0 && p->P55<0.0) || (p->simtime>p->probeprinttime && p->P55>0.0)))
     return true;
 
@@ -249,7 +269,7 @@ void sflow_f::device_gauges(lexer *p, fdm2D *b, ghostcell *pgc)
     const int gcval_eta = 50 + p->F50;
 
     pgc->gcsl_start4Vint(p,p->wet,50);
-    pflow->waterlevel2D(p,b,pgc,b->eta);
+    device_waterlevel(p,b,pgc);
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     }
 }
@@ -359,6 +379,76 @@ void sflow_f::device_max(lexer *p, fdm2D *b, bool pull)
     }
 }
 
+// the ghost cells of the fields from the device, the wet faces; stag: the staggered diagnostics of the end of the step
+void sflow_f::device_fields(lexer *p, fdm2D *b, ghostcell *pgc, bool stag)
+{
+    const int gcval_eta = 50 + p->F50;
+
+    pgc->gcsl_start4Vint(p,p->wet,50);
+
+    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
+    // after the step as the device left them, sflow_eta::depth_update below)
+    {
+    std::vector<double> ek(size_t(p->gcslout_count)), hk(size_t(p->gcslout_count));
+
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
+        hk[n] = b->hp(p->gcslout[n][0],p->gcslout[n][1]);
+        }
+
+    device_waterlevel(p,b,pgc);
+
+        // (the depth hp as well: the bed shear stress of the sediment takes it)
+        for(int n=0; n<p->gcslout_count; ++n)
+        {
+        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
+        b->hp(p->gcslout[n][0],p->gcslout[n][1]) = hk[n];
+        }
+    }
+    pgc->gcsl_start4(p,b->eta,gcval_eta);
+    pgc->gcsl_start4(p,b->WL,gcval_eta);
+    pgc->gcsl_start4(p,b->hp,gcval_eta);
+
+    SLICELOOP1
+    b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
+
+    SLICELOOP2
+    b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
+
+    pgc->gcsl_start1int(p,b->wet1,50);
+    pgc->gcsl_start2int(p,b->wet2,50);
+
+    SLICELOOP4
+    b->eta_n(i,j) = b->eta(i,j);
+
+    pgc->gcsl_start4(p,b->eta_n,gcval_eta);
+
+    if(stag)
+    pmom->device_fields(p,b,pgc);
+}
+
+// the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
+// the two cells, the ghost faces from gcsl_start1/2)
+void sflow_f::device_walls(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    slice1 fx(p);
+    slice2 fy(p);
+    SLICELOOP1
+    fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
+    SLICELOOP2
+    fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
+    pgc->gcsl_start1(p,fx,1);
+    pgc->gcsl_start2(p,fy,1);
+    std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
+    for(long q=0;q<long(p->imax*p->jmax);++q)
+    {
+    dx[q] = fx.V[q];
+    dy[q] = fy.V[q];
+    }
+    pdev->set_walls(p,dx,dy);
+}
+
 void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     if(device_pulled==p->count)
@@ -381,43 +471,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         wout[n] = p->wet[IJ];
         }
 
-    const int gcval_eta = 50 + p->F50;
-
-    pgc->gcsl_start4Vint(p,p->wet,50);
-
-    // the level of the ghost cells of open edges (waterlevel2D sets the wet cells of the outflow sides as well: those
-    // after the step as the device left them, sflow_eta::depth_update below)
-    {
-    std::vector<double> ek(size_t(p->gcslout_count));
-
-        for(int n=0; n<p->gcslout_count; ++n)
-        ek[n] = b->eta(p->gcslout[n][0],p->gcslout[n][1]);
-
-    pflow->waterlevel2D(p,b,pgc,b->eta);
-
-        for(int n=0; n<p->gcslout_count; ++n)
-        b->eta(p->gcslout[n][0],p->gcslout[n][1]) = ek[n];
-    }
-    pgc->gcsl_start4(p,b->eta,gcval_eta);
-    pgc->gcsl_start4(p,b->WL,gcval_eta);
-    pgc->gcsl_start4(p,b->hp,gcval_eta);
-
-    SLICELOOP1
-    b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
-
-    SLICELOOP2
-    b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
-
-    pgc->gcsl_start1int(p,b->wet1,50);
-    pgc->gcsl_start2int(p,b->wet2,50);
-
-    SLICELOOP4
-    b->eta_n(i,j) = b->eta(i,j);
-
-    pgc->gcsl_start4(p,b->eta_n,gcval_eta);
-
-        if(pass==0 || !pdev->semi_implicit())
-        pmom->device_fields(p,b,pgc);
+    device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
@@ -429,16 +483,7 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,device_step_t);
 
         for(int n=0; n<p->gcslout_count; ++n)
         {
@@ -447,6 +492,11 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
         const int cs = p->gcslout[n][3];
 
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
+            continue;
+
+            // a free outfall of the semi-implicit step (the level at or below the bed of the cell): the cell keeps its
+            // water (sflow_eta::depth_update)
+            if(pdev->semi_implicit() && wsfout - b->bed(i,j) <= p->A244)
             continue;
 
             if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
@@ -467,12 +517,65 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->WL,50 + p->F50);
     }
 
+    // the pressure of the ghost cells, for the nodes of the output at the walls
+    if(p->A220==2 || p->A220==3)
+    pgc->gcsl_start4(p,b->press,40);
+
+    // wave breaking (A 246): the flags of the output (sflow_f::breaking_count)
+    if(pdev->breaking_on())
+    {
+    pdev->breaking_pull(b);
+    pgc->gcsl_start4(p,b->breaking_print,1);
+    }
+
     device_pulled = p->count;
+}
+
+// REEF3D::SEASTATE at the start of a step (seastate_sflow::start of the CPU step): when a wave step (A 750 1) or an exchange
+// with the wave model (A 750 2) is due, the fields of the end of the last step come from the devices; the wave fields go to
+// them when they changed (the first time those of the set-up)
+void sflow_f::device_waves(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(b->wave->step_due(p))
+    {
+        // the count of the state on the device (device_pull)
+        --p->count;
+        device_pull(p,b,pgc);
+
+        if(pdmb!=nullptr)
+        device_mb_pull(p,b,pgc);
+        ++p->count;
+
+        b->wave->start(p,b,pgc);
+    }
+
+    if(b->wave->updates()==device_waves_n)
+    return;
+
+    device_waves_n = b->wave->updates();
+    pdev->waves_set(p,b);
+
+    if(pdmb!=nullptr)
+    device_mb_waves_set(p,pgc);
+}
+
+// the level of the ghost cells of the open edges in the fields after a step: with F 64 that of the step, as the CPU has it
+// (the simulation time is already at the end of the step)
+void sflow_f::device_waterlevel(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const double t = p->simtime;
+
+    if(p->F64>0.0)
+    p->simtime = device_step_t;
+
+    pflow->waterlevel2D(p,b,pgc,b->eta);
+    p->simtime = t;
 }
 
 void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &rdump)
 {
     ++p->count;
+    device_step_t = p->simtime;
     starttime=pgc->timer();
 
     screen_step(p);
@@ -483,6 +586,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     // the relaxation wave generation (B 98 2): the targets of the wave theory at the start of the step (as the CPU:
     // wavegen_2D_precalc before the step), to the device while it is idle
+    if(pdev->generation() && pdev->gen_waves_on())
+    pdev->gen_waves(p->simtime,pflow->device_gen_ramp(p));
+
+    else
     if(pdev->generation())
     {
         pflow->wavegen_2D_precalc(p,b,pgc);
@@ -490,6 +597,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         const double r = pflow->device_gen_targets(p,t);
         pdev->gen_targets(t,r);
     }
+
+    // REEF3D::SEASTATE (A 750): the wave step or the exchange when due, the wave fields to the devices
+    if(b->wave!=nullptr)
+    device_waves(p,b,pgc);
 
     // W 200: the wind stress and the air pressure gradient at the start of the step (met_forcing::update on the host, as
     // the CPU step: met_forcing::source_sflow), to the devices
@@ -515,6 +626,19 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         dev_out.met+=pgc->timer()-mt0;
     }
 
+    // the wave force on top of it, with the ramp of the step
+    if(b->wave!=nullptr)
+    {
+        const double r = b->wave->stokes_ramp(p);
+        pdev->waves_step(r);
+
+        if(pdmb!=nullptr)
+        device_mb_waves_step(p,r);
+    }
+
+    // sediment transport (S 10): a step with a bed update
+    device_sediment_set(p,b,pgc);
+
     if(pdev->semi_implicit())
     {
     // the open boundaries of the step from the cells along the edges, the step, the time step of the next one
@@ -526,21 +650,12 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,p->simtime);
 
         pdev->set_outlevel(wsfout - p->wd);
     }
 
-    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step
+    // the ship pressure (X 10 3): on the host while the device runs the first stage of the step (A 246 2: before the step)
     if(p->X10==3)
     pdev->si_step(p,[&](){device_ship(p,b,pgc);});
 
@@ -578,16 +693,7 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
         double wsfout = p->phimean;
 
         if(p->F62>-1.0e20)
-        {
-            if(p->F64==0)
-            wsfout = p->F62;
-
-            if(p->F64>0)
-            {
-            const double f = p->count<p->F64 ? 0.5*cos(PI + PI*double(p->count)/double(p->F64)) + 0.5 : 1.0;
-            wsfout = f*p->F62 + (1.0-f)*p->F60;
-            }
-        }
+        wsfout = outflow_level(p,p->F62,p->simtime);
 
         pdev->set_outlevel(wsfout - p->wd);
     }
@@ -595,15 +701,13 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the ship pressure (X 10 3): the body moves at the end of the step, its pressure acts in the next one
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
-    int si0=0,si1=0,sj0=0,sj1=0;
-    std::vector<double> sv;
-    bool ship=false;
+    if(pdhull!=nullptr && pdhull->rigid)
+    device_hull_head(p,b,pgc);
 
     if(p->X10==3)
     pdev->step(p,[&]()
     {
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
-    ship = p6dof->sflow_press_window(p,si0,si1,sj0,sj1,sv);
     });
 
     else
@@ -620,9 +724,14 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(pdmb!=nullptr)
     good = device_mb_timestep(p,pgc) && good;
 
-    if(ship)
-    pdev->set_ship(p,si0,si1,sj0,sj1,sv);
+    if(p->X10==3)
+    device_press(p,b);
     }
+
+    // the loads on the hulls and their squat, REEF3D::CORAL for the ships it moves (sflow_f::start: sflow_step_end)
+    if(p->X10==3)
+    device_loads(p,b,pgc);
+
     double mtime=pgc->timer()-temptime;
 
     if(p->mpirank==0 && (p->count%p->P12==0))
@@ -646,6 +755,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the explicit step with the non-hydrostatic pressure: the iterations of its last solve
     if(pdev->explicit_nh())
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
+
+    // breaking cells of the step (breaking_count)
+    if(pdev->breaking_on())
+    cout<<"breaking: "<<pdev->breaking_cells()<<endl;
     }
 
     // the maxima of the run on the device: the step just made
@@ -692,6 +805,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     device_mb_outputs(p,b,pgc);
     }
 
+    // REEF3D::CORAL (Z 40): structural model to the end of the step (simtime), the water at its points from the device
+    if(pcoral!=nullptr)
+    pcoral->step_to(p,p->simtime);
+
     // printer
     double printstart=pgc->timer();
 
@@ -719,17 +836,233 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 }
 
 // X 10 3: the body moves to the end of the step and its pressure of the start is kept (sixdof_sflow::start_shipwave,
-// as sflow_momentum_SI::ship_begin); the pressure of the step, the mean of the two, of the cells of the window around the
+// as sflow_momentum_SI::ship_begin); the pressure of the step (n+theta), of the cells of the window around the
 // hull to the device (sflow_momentum_SI::ship_level)
 void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // X 402 2/3: the position of the hulls from the water at the start of the step (sflow_momentum_SI::ship_begin)
+    if(pdhull!=nullptr && pdhull->rigid)
+    p6dof->sflow_hull_plane(p,b,pgc);
+
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
 
+    device_press(p,b);
+
+    if(pdhull!=nullptr && pdhull->rigid)
+    device_hull_level(p,b,true);
+}
+
+// ... the pressure of the hulls to the device, each in its window
+void sflow_f::device_press(lexer *p, fdm2D *b)
+{
     int i0,i1,j0,j1;
     std::vector<double> v;
 
-    if(p6dof->sflow_press_window(p,i0,i1,j0,j1,v))
+    pdev->breaking_ships_off();
+
+    for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v))
+    {
     pdev->set_ship(p,i0,i1,j0,j1,v);
+    pdev->breaking_ship(p,b,i0,i1,j0,j1);
+
+        if(pdhull!=nullptr)
+        {
+        const double rg = p->W1*fabs(p->W22);
+        size_t k = 0;
+
+        for(int ii=i0; ii<i1; ++ii)
+        for(int jj=j0; jj<j1; ++jj)
+        pdhull->sps(ii,jj) = -v[k++]/rg;
+        }
+    }
+
+    pdev->set_ship_end();
+}
+
+// X 402 2/3: the parts of the step on the host (sflow_device_hull.cpp)
+void sflow_f::device_hull_ini(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    const bool rigid = p6dof->sflow_hull_on(), fric = p->X10==3 && p->A218==1;
+
+    if(!rigid && !fric)
+    return;
+
+    pdhull = new device_hull(p);
+    pdhull->rigid = rigid;
+
+    // friction between hull and water: before the sources of a stage (sixdof_sflow::sflow_hull_friction)
+    if(fric)
+    pdev->hull_fric = [=,this](int s)
+    {
+        device_hull &h = *pdhull;
+
+        if(s==0)
+        h.windows(p6dof);
+
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_vel(p,b,w);
+
+        p6dof->sflow_hull_shear(p,b,h.UH,h.VH);
+        pdev->hull_friction(h.w,s,h.UH.V,h.VH.V);
+    };
+
+    if(!pdev->semi_implicit())
+    {
+    pdev->hull_stage = [=,this](int s, int lv, double a, bool last) {device_hull_stage(p,b,pgc,s,lv,a,last);};
+    return;
+    }
+
+    if(!rigid)
+    return;
+
+    pdev->hull_storage(true);
+
+    // the position of the hulls on the level of the first solve (sflow_momentum_SI::step_single)
+    pdev->hull_solve = [=,this]()
+    {
+        device_hull &h = *pdhull;
+
+        for(const sflow_device::win &w : h.w)
+        {
+        pdev->hull_phi(b,w,h.s.V);
+
+            // eta = (phi - k zd)/(1 + k), phi = eta^n + e^n + d; the level of the ship pressure is not part of it
+            for(int ii=w.i0; ii<w.i1; ++ii)
+            for(int jj=w.j0; jj<w.j1; ++jj)
+            h.WL(ii,jj) = (b->eta(ii,jj) + h.e(ii,jj) + h.s(ii,jj) - h.k(ii,jj)*h.zd(ii,jj))/(1.0 + h.k(ii,jj));
+        }
+
+        p6dof->sflow_hull_plane_new(p,b,pgc,h.WL);
+        device_hull_level(p,b,false);
+
+        return true;
+    };
+
+    // the cross flow below the hulls at the end of the step (sflow_momentum_SI::hull_cross)
+    pdev->hull_end = [=,this]()
+    {
+        device_hull &h = *pdhull;
+
+        if(p->X402!=3)
+        return;
+
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_get_si(p,b,w);
+
+        if(p6dof->sflow_hull_cross_SI(p,b,pgc,h.dr,b->WL,b->UH,b->VH))
+        for(const sflow_device::win &w : h.w)
+        pdev->hull_put_si(w,b->WL.V,b->UH.V,b->VH.V);
+    };
+}
+
+// semi-implicit step: the pressure head e at the start, the storage of the hulls in the eta system; first: before the
+// solve, else the change by the new position of the hulls after it
+void sflow_f::device_hull_level(lexer *p, fdm2D *b, bool first)
+{
+    device_hull &h = *pdhull;
+
+    if(first)
+    h.windows(p6dof);
+
+    else
+    for(const sflow_device::win &w : h.w)
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    h.s(ii,jj) = h.k(ii,jj)*h.zd(ii,jj)/(1.0 + h.k(ii,jj));
+
+    p6dof->sflow_hull_SI(p,b,h.k,h.zd,h.dr,h.e);
+
+    // eta^{n+1} - eta^n = d/(1 + k) + s (sis_hull)
+    for(const sflow_device::win &w : h.w)
+    {
+        if(first)
+        {
+        for(int ii=w.i0; ii<w.i1; ++ii)
+        for(int jj=w.j0; jj<w.j1; ++jj)
+        {
+        h.s(ii,jj) = (h.e(ii,jj) - h.k(ii,jj)*(b->eta(ii,jj) + h.zd(ii,jj)))/(1.0 + h.k(ii,jj));
+        h.WL(ii,jj) = h.sps(ii,jj) + h.e(ii,jj);
+        }
+
+        pdev->hull_store(w,h.WL.V,h.k.V,h.s.V);
+        }
+    }
+
+    if(first)
+    return;
+
+    // (windows that overlap: the difference of all of them first, hull_shift takes a cell once)
+    for(const sflow_device::win &w : h.w)
+    for(int ii=w.i0; ii<w.i1; ++ii)
+    for(int jj=w.j0; jj<w.j1; ++jj)
+    h.WL(ii,jj) = h.s(ii,jj) - h.k(ii,jj)*h.zd(ii,jj)/(1.0 + h.k(ii,jj));
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_shift(w,h.WL.V);
+}
+
+// explicit step: the pressure head and the draft of the hulls on the water of b->eta (sflow_momentum_func::stage)
+void sflow_f::device_hull_head(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    device_hull &h = *pdhull;
+
+    p6dof->sflow_hull_rigid(p,b,pgc);
+
+    h.windows(p6dof);
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_head(w,b->pbh.V,b->lid->V);
+
+    pdev->hull_head_end();
+}
+
+// ... after the momentum of stage s, its output in the arrays lv: the cross flow, then the hulls for the next stage
+void sflow_f::device_hull_stage(lexer *p, fdm2D *b, ghostcell *pgc, int s, int lv, double a, bool last)
+{
+    device_hull &h = *pdhull;
+
+    if(!h.rigid)
+    return;
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_get(p,b,w,lv,h.WL.V,h.UH.V,h.VH.V);
+
+    if(p->X402==3)
+    {
+    p6dof->sflow_hull_cross(p,b,pgc,h.WL,h.UH,h.VH,a,s,last);
+
+    for(const sflow_device::win &w : h.w)
+    pdev->hull_put(w,lv,h.WL.V,h.UH.V,h.VH.V);
+    }
+
+    if(!last)
+    device_hull_head(p,b,pgc);
+}
+
+// X 10 3: the water in the windows around the hulls at the end of the step from the device, which shares its memory with
+// the host (the time step has waited for it)
+void sflow_f::device_windows(lexer *p, fdm2D *b)
+{
+    int i0,i1,j0,j1;
+
+    for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
+    {
+    p6dof->sflow_window_cells(nb,i0,i1,j0,j1);
+
+        if(i1>i0 && j1>j0)
+        pdev->pull_box(p,b,i0-1,i1,j0-1,j1);
+    }
+}
+
+void sflow_f::device_loads(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    device_windows(p,b);
+
+    p6dof->sflow_step_end(p,b,pgc);
+
+    // a ship on external dynamics in the semi-implicit step (sixdof_sflow::ext_dt)
+    p->dt = MIN(p->dt, p6dof->sflow_dt_cap());
 }
 
 void sflow_f::device_end(lexer *p)
@@ -750,6 +1083,9 @@ void sflow_f::device_end(lexer *p)
 
     if(pdev->met_forcing_on())
     cout<<"; wind and air pressure (W 200: met_forcing on the host, to the devices) "<<dev_out.met<<" s";
+
+    if(device_sed_n>0)
+    cout<<"; sediment (S 10: "<<device_sed_n<<" bed updates on the host) "<<device_sed_t<<" s";
 
     cout<<endl;
 

@@ -10,9 +10,11 @@
   "N 54 1",
   "F 41 1",
   "F 66 0.05",
-  "F 67 2"
+  "F 67 2",
+  "G 18 0",
+  "G 19 0"
  ],
- "description": "cfd_2d_dambreak_amr_adapt_singlephase_f66 with F 67 2: the divergence-free band on the patches (the ring of margin cells as water or Dirichlet air, the fills after single_extend) and on level 0 (validation CFD AMR speed/25).",
+ "description": "cfd_2d_dambreak_amr_adapt_singlephase_f66 with F 67 2: the divergence-free band on the patches (the ring of margin cells as water or Dirichlet air, the fills after single_extend) and on level 0 (validation CFD AMR speed/25). (F 41 1 switches F 66, F 67, G 18 and G 19 on by itself: here G 18 and G 19 off, to test the rest alone.)",
  "tags": [
   "quick",
   "2d",

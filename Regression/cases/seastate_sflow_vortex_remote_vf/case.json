@@ -1,0 +1,29 @@
+{
+ "base": "seastate_sflow_vortex_mpi2",
+ "np": 1,
+ "ctrl_set": {
+  "A 750": "2",
+  "A 751": "2"
+ },
+ "ctrl_add": [
+  "A 220 0"
+ ],
+ "steps": 120,
+ "remote": {
+  "case": "seastate_remote_waves_vortex_vf",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_vortex_mpi2 (explicit SFLOW) on one rank with remote waves (A 750 2) and the vortex force (A 751 2): the Stokes mass source in sflow_eta::update; the CPU run of _n60_3.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "met",
+  "vortex"
+ ],
+ "covers": [
+  "seastate_sflow::mass_source in the explicit step with remote waves"
+ ],
+ "architect": "Hans Bihs"
+}

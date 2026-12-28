@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_rk2_ship_box_nh_a246",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_rk2_ship_box_nh_a246",
+ "same_as_rtol": 1e-05,
+ "description": "sflow_2d_rk2_ship_box_nh_a246 on the reference device in double (N 60 3): the cells under a ship, explicit step, within 1e-05 of the CPU run (needs the patches Metal GPU/SFLOW/0073 and 0074).",
+ "tags": [
+  "2d",
+  "sflow",
+  "ship",
+  "nonhydrostatic",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): wave breaking (A 246) with the non-hydrostatic pressure, the cells under a ship, explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

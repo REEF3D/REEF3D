@@ -51,6 +51,17 @@ Architect: Hans Bihs
 // too, with dphi/dn = 0 taken below the lid (the extended boundary condition; the interior problem then has no
 // eigenvalues). Lid panels have no generalised normal and enter no force integral.
 //
+// Damping lid on the free surface between hulls (panel::gap, panel_mesh::add_gap_lid; Chen 2004, Newman 2004): there
+//   dphi/dz = K (1 + i eps) phi       (phi the total potential, time factor exp(-i w t); eps > 0 takes energy out)
+// instead of K phi: the losses of the narrow gap between side-by-side hulls or of a moonpool (separation at the bilges, friction)
+// that potential flow leaves out and that limit the resonance of the water in it. The lid at z = 0 carries sources too. As
+// the Green function has dG/dz = K G on z = 0, the jump of a source panel there is all that is left, and the condition becomes
+//   sigma + i eps K phi_d = -i eps K phi_I,     phi_d = S sigma the disturbance (radiation: the right-hand side is zero).
+// A and B stay symmetric; the energy balance of the far field has the lid's power 1/2 rho w K eps int |phi|^2 dS besides; for
+// w -> infinity phi = 0 at z = 0 and the lid drops out. The logarithmic singularity of the wave part at R = 0 on z = 0: its mean over
+// the panel (an equivalent distance). eps = 0: no sources, the elevation in the gap only. The lid's coefficient comes from
+// measurements or CFD. Not with solver 1, interaction or qtf_potential.
+//
 // Mean drift (Maruo 1960, Newman 1967; Pinkster 1980), per unit wave amplitude squared:
 //   far field: the far-field elevation of the disturbance, eta_s ~ A(theta) exp(i k R)/R^(1/2),
 //     A(theta) = w C0f/(2g) (2/(pi k))^(1/2) exp(-i pi/4) sum_j sigma_j A_j f(zeta_j) exp(-i k (xi_j cos theta + eta_j sin theta))
@@ -72,10 +83,13 @@ Architect: Hans Bihs
 //     (coral_panel_second.cpp).
 //   control surface (Ferreira & Lee 1994): the momentum balance of the fluid inside a fixed vertical cylinder about each
 //     body (radius drift_control times the body's largest horizontal radius, closed by a disk below the body or by
-//     the sea bed): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
-//     and the yaw moment with r x n, r x grad phi; per body (bodies outside each other's cylinder). The field there is
+//     the sea bed; where it would reach another body a surface fitted to the body that passes half way between the two,
+//     coral_panel_control.h): F = int [1/4 rho |grad phi|^2 n - 1/2 rho Re(grad phi conj(dphi/dn))] dS - 1/4 rho g oint |zeta|^2 n dl,
+//     and the yaw moment with r x n, r x grad phi; per body. The field there is
 //     smooth, so the integrals (Gauss-Legendre in z and r, trapezoidal in theta) converge fast; for one body it equals
-//     the far field to the accuracy of the quadrature.
+//     the far field to the accuracy of the quadrature, for several the sum over the bodies does. A damping lid in the gap
+//     adds its force on the water, int <p grad eta> dS with p = rho w eps phi (to the first order in eps), which the far field
+//     needs too to give the bodies' force.
 //
 // Symmetry: when the mesh is symmetric about y = 0 (every panel has its mirror image, e.g. a .gdf with ISY or the
 // shapes), only the half with y > 0 is solved, for the symmetric and the antisymmetric parts of every right-hand side
@@ -234,6 +248,13 @@ namespace coral
         Eigen::MatrixXcd rao;
         std::vector<double> energy_balance;
 
+        // the elevation on the damping lid (gap panels), per frequency (sorted) and heading, unit wave amplitude: the mean over
+        // the lid of |eta|, its largest value and that at the middle of the lid (the mean of eta over the panels nearest to its
+        // centroid), [0] the hulls held, [1] with drift = 2 the hulls in their motions
+        struct gap_elevation {double w = 0.0, beta = 0.0, mean[2] = {0.0, 0.0}, max[2] = {0.0, 0.0}, mid[2] = {0.0, 0.0};};
+        std::vector<gap_elevation> gap_eta;
+        void write_gap(const std::string &file) const;
+
     private:
         const panel_mesh &m;
         panel_options o;
@@ -244,6 +265,10 @@ namespace coral
         std::vector<int> rows;             // the panels of the rows (y > 0 with symmetry, else all)
         std::vector<int> mir;              // mirror image of each panel about y = 0
         std::vector<int> mirx;             // and about x = 0
+        std::vector<int> gap;              // the panels of the damping lid
+        std::vector<int> gap_mid;          // those nearest to its centroid
+        std::vector<double> gap_R;         // and the distance of the wave part's own influence (the mean of ln R over the panel)
+        bool absorbs = false;              // a lid with eps > 0
         Eigen::MatrixXd Sr, Si, Dr, Di;    // Rankine 1/r and 1/r1 parts: int G dS and n_i . grad int G dS
         Eigen::MatrixXd Sb, Db;            // finite depth: 1/r2 (image about the sea bed)
         Eigen::MatrixXd nj;                // N x (6 nbody + M) generalised normals (M generalized modes: u_j . n)

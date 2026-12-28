@@ -66,8 +66,16 @@ void part::xchange_count(lexer *p, ghostcell *pgc, int mode)
         }
         else
         {
+            // mostly still the cell of the last call (the only interval of the grid lines that holds the coordinate)
+            i=xki[n]; j=xkj[n]; k=xkk[n];
+            
+            if(!(i>=0 && i<p->knox && xs>=p->XN[i+marge] && xs<p->XN[i+1+marge]))
             i=p->posc_i(xs);
+            
+            if(!(j>=0 && j<p->knoy && ys>=p->YN[j+marge] && ys<p->YN[j+1+marge]))
             j=p->posc_j(ys);
+            
+            if(!(k>=0 && k<p->knoz && zs>=p->ZN[k+marge] && zs<p->ZN[k+1+marge]))
             k=p->posc_k(zs);
             
             xkx[n]=xs; xky[n]=ys; xkz[n]=zs;

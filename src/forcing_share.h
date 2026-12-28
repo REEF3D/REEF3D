@@ -78,7 +78,7 @@ inline double forcing_weight_smooth(double H, double absn, double phi, double ps
 }
 
 // |n_d| of the level set ls: central differences at cell (i0,j0,k0), or (face) the mean of the two
-// cells of the face d (X 14 2, sixdof_obj_cfd::face_normal)
+// cells of the face d (X 14 2, sixdof_obj_cfd::face_normal; the solids and the bed, ghostcell::solid_forcing)
 inline double forcing_absn(lexer *p, field &ls, int i0, int j0, int k0, int d, bool face)
 {
     const int m = increment::marge;
@@ -141,10 +141,10 @@ inline double forcing_share_face(lexer *p, fdm *a, int i0, int j0, int k0, int d
             field &ls = topo_normal ? (field&)a->topo : (field&)a->solid;
 
             if(p->X46==2)
-            Hs = forcing_weight_smooth(Hs,forcing_absn(p,ls,i0,j0,k0,d,false),ph,psi);
+            Hs = forcing_weight_smooth(Hs,forcing_absn(p,ls,i0,j0,k0,d,true),ph,psi);
 
             else if(ph>=0.0)
-            Hs *= forcing_absn(p,ls,i0,j0,k0,d,false);
+            Hs *= forcing_absn(p,ls,i0,j0,k0,d,true);
         }
 
         w += Hs;

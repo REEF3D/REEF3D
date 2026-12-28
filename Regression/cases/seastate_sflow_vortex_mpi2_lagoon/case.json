@@ -1,0 +1,27 @@
+{
+ "base": "seastate_sflow_vortex_mpi2",
+ "ctrl_set": {
+  "P 10": "1",
+  "P 18": "2",
+  "P 182": "600.0"
+ },
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "met",
+  "vortex",
+  "mpi",
+  "lagoon"
+ ],
+ "description": "seastate_sflow_vortex_mpi2 (SEASTATE coupled in the process of SFLOW) with the outputs of both every 600 s as files and in two LAGOON stores (P 18 2): ./REEF3D_SFLOW.lagoon and ./REEF3D_SEASTATE.lagoon with Fx, Fy, MStx, MSty (needs patch LAGOON/0042).",
+ "covers": [
+  "seastate_vtp::print2D into lagoon_surface in a coupled run (two stores of a process)"
+ ],
+ "files_present": [
+  "REEF3D_SEASTATE_VTP/*.pvtp",
+  "REEF3D_SEASTATE.lagoon/seastate/time/c/0",
+  "REEF3D_SFLOW.lagoon/free_surface/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

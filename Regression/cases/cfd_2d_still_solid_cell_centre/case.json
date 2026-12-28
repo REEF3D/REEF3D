@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 30,
+ "description": "Still water (0.1 m) in front of a solid block (S 10) whose wall lies exactly on cell centres (x 0.505 m, dx 10 mm), PIC single phase: the force on the wall (P 81) is the hydrostatic one, 0.49 N. Before, the wall was taken for a face inside the solid by round-off: no distance to it, no surface in the force (0 N) (PICFSF validation 23).",
+ "tags": [
+  "2d",
+  "cfd",
+  "solid",
+  "pic"
+ ],
+ "covers": [
+  "geo_raycast::cart_dist: a crossing on the cell centre"
+ ],
+ "architect": "Hans Bihs"
+}

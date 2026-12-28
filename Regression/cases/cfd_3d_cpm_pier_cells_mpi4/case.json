@@ -1,0 +1,8 @@
+{
+ "base": "cfd_3d_cpm_pier_cells",
+ "control_add": ["M 20 3", "M 30 2 2 1"],
+ "np": 4,
+ "tags": ["3d", "cpm", "mpi"],
+ "description": "the pier of cfd_3d_cpm_pier_cells on 2 x 2 subdomains in x and y: the sides between the subdomains meet in the pier, the hops of the bedload layer cross them next to its wall",
+ "covers": ["CPM bedload_beyond, bedload_arrivals in x and y next to a solid body"]
+}

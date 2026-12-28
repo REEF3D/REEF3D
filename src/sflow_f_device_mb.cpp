@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_f.h"
 #include"sflow_device.h"
+#include"seastate_sflow.h"
 #include"sflow_amr.h"
 #include"slice1.h"
 #include"slice2.h"
@@ -114,6 +115,51 @@ bool mb_wait(const std::vector<sflow_device*> &D, bool serial)
 }
 }
 
+// the still water depth of the wall faces of a block (as device_walls)
+void sflow_f::device_mb_walls(lexer *pp, fdm2D *pb, ghostcell *pgc, sflow_device *d)
+{
+    slice1 fx(pp);
+    slice2 fy(pp);
+    for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
+    for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+    fx(ii,jj) = 0.5*(pb->depth(ii+1,jj)+pb->depth(ii,jj));
+    for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+    for(int jj=pp->jmin; jj<pp->jmin+pp->jmax-1; ++jj)
+    fy(ii,jj) = 0.5*(pb->depth(ii,jj+1)+pb->depth(ii,jj));
+    pgc->gcsl_start1(pp,fx,1);
+    pgc->gcsl_start2(pp,fy,1);
+    std::vector<double> dx(size_t(pp->imax*pp->jmax),0.0), dy(size_t(pp->imax*pp->jmax),0.0);
+    for(long q=0; q<long(pp->imax*pp->jmax); ++q)
+    {
+    dx[q] = fx.V[q];
+    dy[q] = fy.V[q];
+    }
+    d->set_walls(pp,dx,dy);
+}
+
+// sediment transport (S 10, sflow_f_device_sed.cpp): the fields of the blocks to the host at the bed update ...
+void sflow_f::device_mb_sed_pull(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(pdmb->kept)
+    pdev->mb_cells_kept(pdmb->rq,pdmb->ru,pdmb->rv,pdmb->rw);
+
+    device_mb_pull(p,b,pgc);
+}
+
+// ... their new beds to the devices, the wetting and drying of the blocks with them
+void sflow_f::device_mb_sed_set(ghostcell *pgc)
+{
+    reefamr_comms_off guard(pgc);
+
+    for(size_t k=0; k<pdmb->dev.size(); ++k)
+    {
+        sflow_device *d = pdmb->dev[k];
+        d->bed_set(pdmb->blk[k].b);
+        device_mb_walls(pdmb->blk[k].pp,pdmb->blk[k].b,pgc,d);
+        d->bed_sweep();
+    }
+}
+
 void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     std::string why;
@@ -176,27 +222,7 @@ void sflow_f::device_mb_ini(lexer *p, fdm2D *b, ghostcell *pgc)
                 pgc->final(true);
             }
 
-            // the still water depth of the wall faces (as device_ini)
-            {
-                slice1 fx(pp);
-                slice2 fy(pp);
-                for(int ii=pp->imin; ii<pp->imin+pp->imax-1; ++ii)
-                for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
-                fx(ii,jj) = 0.5*(pb->depth(ii+1,jj)+pb->depth(ii,jj));
-                for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
-                for(int jj=pp->jmin; jj<pp->jmin+pp->jmax-1; ++jj)
-                fy(ii,jj) = 0.5*(pb->depth(ii,jj+1)+pb->depth(ii,jj));
-                pgc->gcsl_start1(pp,fx,1);
-                pgc->gcsl_start2(pp,fy,1);
-                std::vector<double> dx(size_t(pp->imax*pp->jmax),0.0), dy(size_t(pp->imax*pp->jmax),0.0);
-                for(long q=0; q<long(pp->imax*pp->jmax); ++q)
-                {
-                dx[q] = fx.V[q];
-                dy[q] = fy.V[q];
-                }
-                d->set_walls(pp,dx,dy);
-            }
-
+            device_mb_walls(pp,pb,pgc,d);
             d->push(pp,pb);
             M.dev.push_back(d);
             M.cells += long(d->grid_nx())*pp->knoy;
@@ -638,6 +664,21 @@ bool sflow_f::device_mb_gauges_full() const
 
 // W 200: the wind stress and the air pressure gradient of the blocks at the start of the step (their met_forcing, at the
 // time of their lexer, which follows the native one: device_follow)
+// REEF3D::SEASTATE (A 750 2): the wave fields of the blocks (seastate_sflow::attach) to their devices
+void sflow_f::device_mb_waves_set(lexer *p, ghostcell *pgc)
+{
+    device_mb &M = *pdmb;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    M.dev[k]->waves_set(M.blk[k].pp,M.blk[k].b);
+}
+
+void sflow_f::device_mb_waves_step(lexer *p, double r)
+{
+    device_mb &M = *pdmb;
+    for(size_t k=0; k<M.dev.size(); ++k)
+    M.dev[k]->waves_step(r);
+}
+
 void sflow_f::device_mb_met(lexer *p, ghostcell *pgc)
 {
     device_mb &M = *pdmb;
@@ -884,10 +925,30 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
 
     device_mb_fill_arrays(st,wb);
 
+    pdev->bed_here();
     pdev->si_sweep();
 
     // the host time of the step without the fills, the open faces and the solve: the launches
     M.tlaunch += (mb_now()-ts0) - (M.tfill-tf0) - (M.tsolve-tv0) - (M.tedge-te0);
+}
+
+// A 233 1: the eta solve over all grids from the level extrapolated from the last two steps, when every grid has its
+// start value (si_begin); the cells around the grids and the ring from the cells they stand for. Otherwise all from zero
+bool sflow_f::device_mb_si_guess(const std::vector<sflow_device*> &D)
+{
+    bool guess = true;
+    for(auto d : D)
+    guess = guess && d->si_guess();
+
+    if(!guess)
+    {
+        for(auto d : D)
+        d->si_guess_off();
+        return false;
+    }
+
+    device_mb_fill_arrays({SIA_D},{});
+    return true;
 }
 
 // one eta system over all grids (reefamr::rsi_solve): CG on the increment of the level of the rows of all grids, the
@@ -927,6 +988,8 @@ void sflow_f::device_mb_si_solve()
     M.iter = 0;
     M.passes = 0;
 
+    const bool guess = device_mb_si_guess(D);
+
     for(int pass=0; pass<wdmax; ++pass)
     {
         int cur = 2;
@@ -940,8 +1003,9 @@ void sflow_f::device_mb_si_solve()
         wait_all();
         double rz = sum(cur), rr = sum(1);
 
+        // A 233 1: the tolerance relative to the residual of the zero start (sc 19 of the grids)
         if(r00<0.0)
-        r00 = rr;
+        r00 = (guess && sum(19)>0.0) ? sum(19) : rr;
 
         set(cur,rz);
 
@@ -1050,6 +1114,8 @@ void sflow_f::device_mb_si_solve_gpu()
     M.iter = 0;
     M.passes = 0;
 
+    const bool guess = device_mb_si_guess(D);
+
     for(int pass=0; pass<wdmax; ++pass)
     {
         int cur = 2;
@@ -1061,6 +1127,9 @@ void sflow_f::device_mb_si_solve_gpu()
         }
 
         sflow_device::mb_xsum(D,cur,1);
+        // A 233 1: the residual of the zero start over all grids (sc 19, for mb_cgini)
+        if(pass==0 && guess)
+        sflow_device::mb_xsum(D,19,-1);
 
         for(auto d : D)
         d->mb_cgini(r00);

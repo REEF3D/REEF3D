@@ -35,11 +35,13 @@ void sixdof_obj::ini_fbvel(lexer *p, ghostcell *pgc)
     // Rigid body motion ini: state, derivatives, history, angles and loads
     rb.reset();
     
+    // X 102: the velocity; geometry_parameters, called next, multiplies it with the mass. (Not here: for
+    // hulls from an STL file, X 180 1, the mass is known already and would enter twice.)
     for(int qn=0;qn<p->X102;++qn)
     {
-            p_(0) += p->X102_u[qn]*Mass_fb;
-            p_(1) += p->X102_v[qn]*Mass_fb;
-            p_(2) += p->X102_w[qn]*Mass_fb;
+            p_(0) += p->X102_u[qn];
+            p_(1) += p->X102_v[qn];
+            p_(2) += p->X102_w[qn];
     }
     
     // initial angular velocity (X 103): set in iniPosition_RBM, once the inertia tensor is known

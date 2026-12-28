@@ -34,6 +34,8 @@ Author: Hans Bihs
 
 class si_eta2D;
 class sflow_amr;
+class sflow_structures;
+class sixdof_sflow;
 struct sflow_si_nh_lu;
 
 using namespace std;
@@ -66,8 +68,8 @@ using namespace std;
 //     drift apart and oscillates in steady river flow for theta < 0.6)
 //  5. q^E = alpha_f ( q^ - dt g H_f (1-theta) grad_f eta^n )
 //  6. r(WL(eta^{n+1})) - div( a_f grad_f eta^{n+1} ) = WL^n - dt div( theta q^E + (1-theta) q^n )
-//     a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp_f,  K_f: optional mass flux
-//     dissipation (A 231) at faces with Froude number > 0.5
+//     a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp_f,  K_f: mass flux dissipation (A 231) of the
+//     hydrostatic step at faces with Froude number > 0.5, on the jump of the reconstructed levels (dissipation)
 //     wetting and drying (A 243 > 0): WL(eta) = max(eta + d, 0), Newton iteration on the
 //     wet/dry pattern (Casulli 2009): non-negative water depth, exact volume
 //  7. q^{n+1} = q^E - (alpha_f dt g H_f theta + K_f) grad_f eta^{n+1}
@@ -136,10 +138,12 @@ public:
         // system (A 220 2/3), so that a restart continues the run
         fd("momentum_SI_qxN",'S',qxN.V); fd("momentum_SI_qyN",'S',qyN.V); fd("momentum_SI_Hxo",'S',Hxo.V);
         fd("momentum_SI_Hyo",'S',Hyo.V); fd("momentum_SI_qxo",'S',qxo.V); fd("momentum_SI_qyo",'S',qyo.V);
+        fd("momentum_SI_qxd",'S',qxd.V); fd("momentum_SI_qyd",'S',qyd.V);
         fd("momentum_SI_WLo",'S',WLo.V); fd("momentum_SI_Unm1",'S',Unm1.V); fd("momentum_SI_Vnm1",'S',Vnm1.V);
         fd("momentum_SI_AWo",'S',AWo.V); fd("momentum_SI_nEb",'S',nEb.V); fd("momentum_SI_nEo",'S',nEo.V);
         fd("momentum_SI_nPo",'S',nPo.V); fd("momentum_SI_dNx",'S',dNx.V); fd("momentum_SI_dNy",'S',dNy.V);
         fd("momentum_SI_acU",'S',acU.V); fd("momentum_SI_acV",'S',acV.V); fd("momentum_SI_hoEo",'S',hoEo.V);
+        fd("momentum_SI_hoDo",'S',hoDo.V);
     }
 	sflow_momentum_SI(lexer*, fdm2D*, ghostcell*, sflow_HLL*, sflow_signal_speed*, sflow_reconstruct*, sflow_diffusion*, sflow_pressure*,
                         solver2D*, solver2D*, ioflow*, sflow_fsf*, sflow_forcing*, sixdof*, bool block=false);
@@ -192,6 +196,7 @@ private:
         int i,j;        // interior cell
         int cs;         // side: 1 x-, 2 y+, 3 y-, 4 x+
         int type;       // bc_type
+        bool section;   // inflow of a river section (ioflow, B 60)
         int fi,fj;      // face index (x-face for cs 1/4, y-face for cs 2/3)
         int gi,gj;      // first ghost cell
         double s;       // inward normal in the face direction (+1 / -1)
@@ -204,6 +209,17 @@ private:
     };
 
     void face_depth(lexer*, fdm2D*, ghostcell*);
+    // subgrid bathymetry (A 237 1, sflow_subgrid.h), hydraulic structures (A 238 1, sflow_structures.h)
+    void face_depth_sub(lexer*, fdm2D*, ghostcell*);
+    void friction_sub(lexer*, fdm2D*);
+    double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl, double cv=0.0);
+    void sub_velocity(lexer*, fdm2D*, ghostcell*);
+    double sub_edge(lexer*, const bc_face&);
+    void sub_inflow(lexer*, fdm2D*, ghostcell*);
+    void sub_faces(lexer*, fdm2D*, ghostcell*);
+    void cell_update_sub(lexer*, fdm2D*, ghostcell*);
+    void eta_iterate(lexer*, fdm2D*, ghostcell*);
+    sflow_structures *pstruc = nullptr;   // of src_setup
     bool dry_source(lexer*, fdm2D*, int, int);
     void face_weights(lexer*, fdm2D*, int, int, int, double&, double&);    // REEF3D::HYDRO: the cell weights of the face predictor
     void friction(lexer*, fdm2D*);
@@ -225,7 +241,25 @@ private:
     void exchange2(lexer*, ghostcell*, slice&);
     void exchange4(lexer*, ghostcell*, slice&);
     double div(lexer*, slice&, slice&);
-    double dissipation(lexer*, double, double, double);
+    double dissipation(lexer*, fdm2D*, int, int, int, double, double, double, double&);
+    double adiss;
+
+    // momentum exchange along a hydraulic jump (with A 231, all predictors of the hydrostatic step). A row of cells
+    // takes the momentum of the face discharge, upwind: along a jump, where no water crosses from row to row, nothing
+    // couples the rows, and small differences of the place of the jump grew into a cross flow (0.3 m/s in a wide
+    // frictionless channel at Froude number 4.4 with A 210 12/13, with A 210 11 at larger steps; the carbuncle of shock
+    // capturing schemes). The faces across a jump get the dissipation of the Rusanov flux for U and V, there alone:
+    //   F_n -= w K (u_R - u_L),   K = H 0.5 (|u| + c), at most 0.2 dn/dt times the smaller depth of the two cells (a
+    //   film next to a deep cell cannot take more)
+    // w from the larger one of the two cells (shx: a jump along x, for the j-faces; shy along y, for the i-faces):
+    // Froude number above 1 in the cell or its neighbour, the flow slows down from the one to the other, and level and
+    // depth both rise by the share r of the smaller depth, 0 at r 0.2, 1 at 0.5 (a slope of the bed or a bed step
+    // changes only one of the two)
+    void jump_cells(lexer*, fdm2D*, ghostcell*);
+    double jump_cell(lexer*, fdm2D*, int dir, int, int);
+    void jump_exchange(lexer*, fdm2D*);
+    bool jmp = false;
+    slice4 shx, shy;
 
     si_eta2D *psi;
 
@@ -253,6 +287,7 @@ private:
     slice4 tU, tV, tUH, tVH;
     // A 233 1: eta^n of the step before and its time, for the start value of the eta solve (eta_guess)
     slice4 etaP;
+    slice4 owe;     // A 237 1: the negative rest of the volume of drained cells (eta_update)
     double etaP_time, etaP_dt;
     bool etaP_ok;
     void eta_guess(lexer*);
@@ -312,12 +347,17 @@ private:
     // the source term of the BCG face values (A 210 11) and of the stage acceleration (A 210 12/13) at t^n:
     // src_setup (the cells the slopes may use, bcA; the open sides, wall_sides; eta^n and the non-hydrostatic increment
     // of the neighbouring ranks), then src_cell
-    void src_setup(lexer*, ghostcell*);
+    void src_setup(lexer*, ghostcell*, sflow_structures*);
     bool src_ok(int, int);
+    bool src_ok(int, int, int side);
     double src_lev(int, int);
     double src_nh(lexer*, int, int, int);
     double src_nlev(lexer*, int, int, int);
+    // REEF3D::HYDRO: the share of the level difference across the face to (an,cn) that acts on cell (a,c), (ao,co) opposite
+    double fall(lexer*,int,int,int,int,int,int);
+    double fall_lev(lexer*,int,int,int,int,int,int);
     double src_cell(lexer*, int, int, int);
+    bool fallb = false;     // REEF3D::HYDRO rain and point sources: the falls over bed steps (fall)
     bool tl12 = false;      // A 210 12/13 with the second-order time levels (not with REEF3D::HYDRO)
 
     // fast flow with the SSP-RK predictors (A 210 12/13, hydrostatic; A 236 1). The stages advect UH, VH with the
@@ -355,6 +395,7 @@ private:
     void fast_discharge(lexer*, fdm2D*, ghostcell*, slice&, slice&);
 
 public:
+    static double dissipation_on(lexer*);   // the coefficient of the mass flux dissipation (A 231)
     static double fast_weight(lexer*, double fr, double cg);
     static bool fast_on(lexer*);
 
@@ -362,9 +403,9 @@ private:
 
     // fourth-order horizontal operators on one uniform Cartesian grid (sflow_momentum_SI_ho.cpp, as NHFLOW v15 / 0004):
     // hoC the wet deep fluid cells of the stencils (with those of the neighbouring ranks), hoEx eta^{n+1} extrapolated
-    // from t^n and t^{n-1} (hoEo) for the explicit part of its gradient, cx0, cy0 that explicit part of the faces
+    // from t^n and t^{n-1} (hoEo; hoDo the still water depth of t^{n-1}) for the explicit part of its gradient, cx0, cy0 that explicit part of the faces
     bool ho = false, ho_ux = false, ho_uy = false, ho_grid = false, ho_eo = false;
-    slice4 hoC, hoEx, hoEo;
+    slice4 hoC, hoEx, hoEo, hoDo;
     slice1 cx0;
     slice2 cy0;
     void ho_begin(lexer*, fdm2D*, ghostcell*);
@@ -393,8 +434,8 @@ private:
     // a step of the bed steeper than this per cell (|d_R - d_L| > nh_steep dx) is a wall for the non-hydrostatic pressure
     // terms of the face and for the bed slope of the constraint (sflow_momentum_SI_nh.cpp, nh_assemble)
     static constexpr double nh_steep = 2.0;
-    slice1 qxN, Hxo, qxo, qxa, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
-    slice2 qyN, Hyo, qyo, qya, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
+    slice1 qxN, Hxo, qxo, qxa, qxd, nxR, nxL, nxB, nx0, kxEL, kxER, kxPL, kxPR, kx1, kx2;
+    slice2 qyN, Hyo, qyo, qya, qyd, nyR, nyL, nyB, ny0, kyEL, kyER, kyPL, kyPR, ky1, ky2;
     slice4 phiN, WHp, Lc0, Unm1, Vnm1, WLh, WLo, AWo, WLq;
     slice4 nPW, nEb, nEo, nPo, nU, nV, nUs, nVs, nA, nsx, nsy, nE, nP, nL, nZ, nAE, nAP, nBE, nBP;   // scratch of the solve
     slice4 nGx, nGy;    // curvilinear grid: the depth gradient of the cells (bed acceleration phi)
@@ -417,6 +458,14 @@ private:
     // ship waves (X 10 3): the pressure of the moving body as the surface level it holds, in the face predictor and
     // the cell momentum with the gravity term
     bool ship = false;
+    // X 402 2/3: the stiffness of the rigid hull, its draft less its position, its draft, its pressure head at t^n (ship_level)
+    bool hull = false;
+    slice4 hkr,hzd,hdr,he0;
+    void hull_level(lexer*, fdm2D*);
+    slice& hull_eta(lexer*);
+    void hull_cross(lexer*, fdm2D*, ghostcell*);
+    void hull_cross_grid(lexer*, fdm2D*, ghostcell*, sixdof_sflow*);
+    void cell_faces(lexer*, fdm2D*, ghostcell*);
     slice4 sps;
     void ship_level(lexer*, fdm2D*, ghostcell*);
 

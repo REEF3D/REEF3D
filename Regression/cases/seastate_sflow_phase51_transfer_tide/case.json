@@ -1,0 +1,20 @@
+{
+ "description": "REEF3D::SEASTATE coupled with SFLOW (A 750 1), diffraction from FNPF transfer functions of two water levels (A 718 3, 6 and 10 m) behind a breakwater while a tide of 1.5 m comes in: the transfer function follows the level of the host in every wave step, the vortex force (A 751 2) and the Stokes transport from the corrected spectra. Validation in Dropbox SEASTATE/validation/94_fnpf_transfer_coupled.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_f::transfer_level in coupled runs",
+  "seastate_coupling::forces, transfer_net"
+ ],
+ "files": [
+  "seastate-transfer-2.r3k",
+  "seastate-transfer.r3k"
+ ]
+}

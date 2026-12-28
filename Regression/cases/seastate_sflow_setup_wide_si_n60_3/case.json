@@ -1,0 +1,22 @@
+{
+ "base": "seastate_sflow_setup_wide_si",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "seastate_sflow_setup_wide_si",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-06,
+ "description": "seastate_sflow_setup_wide_si with SFLOW on the reference device in double (N 60 3): set-down and set-up on a beach with wetting and drying, SEASTATE in the same process; within 1e-05 of the CPU run (needs the patch Metal GPU/SFLOW/0079).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "seastate",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): REEF3D::SEASTATE (A 750), set-down and set-up on a beach with wetting and drying, SEASTATE in the same process"
+ ],
+ "architect": "Hans Bihs"
+}

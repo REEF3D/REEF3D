@@ -57,6 +57,7 @@ public:
 protected:
     // kinematic FSBC -> ek, dynamic FSBC with eta -> fk; then the patches' tendencies and the body stage s
     void stage_tendency(lexer*, fdm_fnpf*, ghostcell*, solver*, slice &eta, slice &ek, slice &fk, int s);
+    void lid_short(lexer*, fdm_fnpf*, ghostcell*, slice&, slice&);
 
     // the stage values e, f: damping with weight alpha, relaxation zones (targets at time t, weight w) and coastline,
     // breaking (weight balpha; zones: once per step, in the first stage), fsfdisc, sigma grid, boundary conditions

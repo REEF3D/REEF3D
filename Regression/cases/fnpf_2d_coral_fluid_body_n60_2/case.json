@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_fluid_body",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "fnpf_2d_coral_fluid_body",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "fnpf_2d_coral_fluid_body on the reference device in single precision with the state in double-float (N 60 2): a 2D flume (one cell in y), a CORAL body coupled to the fluid; the Laplace equation on the REEFMG device with every coarsening in x only (patch FNPF_device/0040); same_as the CPU run within 0.0001.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "device",
+  "coral",
+  "6dof"
+ ],
+ "covers": [
+  "FNPF device (N 60 2), 2D grid: a CORAL body coupled to the fluid"
+ ],
+ "architect": "Hans Bihs"
+}

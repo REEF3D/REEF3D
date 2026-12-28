@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "The dam break of cfd_2d_dambreak over a block (solid, direct forcing), single phase, N 40 5, with the local volume correction F 69 1: the water next to the solid is kept too. Before, the cells of the solid, whose level set is extended in every step, left out 4 cells of fluid around it (a box in a 3D tank: -4 %; validation CFD AMR speed/40).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase",
+  "solid"
+ ],
+ "covers": [
+  "F 69 next to the solids of the direct forcing"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "description": "1D dam break (1.6 m on 0.8 m) over a sill of 0.3 m in a closed channel of 100 m x 6 m; discharge gauges (P 167) in front of and on the sill: NHFLOW explicit (A 510 3), the layer fluxes of the last stage summed over the depth.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "closed"
+ ],
+ "covers": [
+  "gage_discharge_section (P 167)"
+ ],
+ "architect": "Hans Bihs"
+}

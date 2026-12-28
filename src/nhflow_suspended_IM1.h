@@ -59,6 +59,11 @@ private:
     void settling_fit(lexer*,fdm_nhf*,sediment_fdm*); 
     void diffusion(lexer*,fdm_nhf*);
     double *WVEL;
+
+    // phase-averaged waves (S 110): the fluxes of the suspended load, Eulerian current and asymmetry velocity
+    bool wave_flux(lexer*, fdm_nhf*, sediment_fdm*);
+    double *FXS=nullptr,*FYS=nullptr;
+    slice4 DIVMS;
     double *WLN;    // water depth belonging to the stored concentration (end of the last solve)
     int *WETS;      // columns of the solve: wet and deeper than the film (wet_columns)
     void wet_columns(lexer*, fdm_nhf*);
@@ -74,7 +79,10 @@ private:
     // S 147: wave-related mixing of the suspended load (van Rijn 2007), from running statistics of each column:
     // mean and variance of eta and of the near-bed velocity (exponential average over S 148 wave periods);
     // EWB the mixing near the bed (z < delta_s), EWX in the upper half of the column, EWD delta_s
-    void wavemix(lexer*, fdm_nhf*, ghostcell*);
+    // phase-averaged waves (S 110): from the wave parameters of the cells, without S 147
+    void wavemix(lexer*, fdm_nhf*, ghostcell*, sediment_fdm*);
+    void wavemix_mean(lexer*, fdm_nhf*, ghostcell*, sediment_fdm*);
+    double wmf;     // factor of eps_w: S 147, 1 with S 110
     double esed(lexer*, fdm_nhf*, int, int, int, double);
     slice4 WEM,WEV,WUM,WUV,WVM,WVV,EWB,EWX,EWD;
     int wm_ini;

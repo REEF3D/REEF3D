@@ -1,0 +1,12 @@
+{
+ "description": "nhflow_3d_dam_blend hydrostatic (A 520 0): the limits for bores (slope 0.2 to 0.3, step 15 to 30 % of the depth).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "quick"
+ ],
+ "base": "nhflow_3d_dam_blend",
+ "ctrl_set": {
+  "A 520": "0"
+ }
+}

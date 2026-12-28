@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_si11_jump_wide",
+ "ctrl_add": [
+  "A 235 0.8"
+ ],
+ "description": "sflow_2d_si11_jump_wide with A 235 0.8: in front of the jump the flow Courant number is at most 0.5. At 0.8 the water there overshot (2.1 to 3 m/s) and the jump moved 0.6 m upstream.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "sflow_timestep_SI::fast_limit (A 210 11: 0.5)"
+ ],
+ "architect": "Hans Bihs"
+}

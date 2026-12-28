@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"amr_grid_lookup.h"
+#include"pic_gfm.h"
 #include<vector>
 #include <math.h>
 
@@ -199,7 +200,7 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
             if(x34>0 && x42>0.0)
             {
                 const double ddx = x42*nx*q->DXP[IP], ddy = x42*ny*q->DYP[JP], ddz = x42*nz*q->DZP[KP];
-                const double rho_m = q->ccipol4a(fa->ro,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
+                const double rho_m = pic_gfm_density(q,fa,xc+0.5*ddx,yc+0.5*ddy,zc+0.5*ddz);
                 double ax = a->gi, ay = a->gj, az = a->gk;
 
                 if(x34>=2)

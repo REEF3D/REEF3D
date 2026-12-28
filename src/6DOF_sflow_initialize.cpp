@@ -36,7 +36,7 @@ void sixdof_sflow::initialize(lexer *p, fdm2D *b, ghostcell *pgc)
     fb_obj[nb]->initialize_shipwave(p, pgc,b->eta,b->WL);
     
     // X 402 1: the pressure of the initial position is active from the first step
-    if(p->X10==3 && p->X402==1)
+    if(p->X10==3 && p->X402>=1)
     {
     update_press(p,pgc,b->eta);
     pressure_head(p,b,pgc);

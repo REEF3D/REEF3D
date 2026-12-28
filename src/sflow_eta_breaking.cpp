@@ -34,10 +34,28 @@ void sflow_eta::breaking(lexer* p, fdm2D* b, ghostcell* pgc, slice &eta, slice &
     if(pkb!=nullptr)
     pkb->start(p,b,pgc,eta,eta_n,alpha);
     
+    // A 248 1: persistence that moves with the front (Smit et al. 2013). A cell next to a breaking cell breaks already at
+    // the lower rise A 249 sqrt(g h); with the flag kept in its own cell only, the front ran out of it into cells which
+    // had to exceed A 247 again, and the dissipation of the bore stopped
+    const bool persist = (p->A248==1 && p->A246>=1 && p->A246!=4);
+    
+    if(persist)
+    {
+    pgc->gcsl_start4int(p,b->breaking,1);
+    
+    for(int q=0; q<p->imax*p->jmax; ++q)
+    brkn.V[q] = b->breaking.V[q];
+    }
+    
     if(p->A246>=1 && p->A246!=4)
     SLICELOOP4
     {
             if( (eta(i,j)-eta_n(i,j))/(alpha*p->dt) > p->A247*sqrt(9.81*b->hp(i,j)))
+            b->breaking(i,j)=1;
+            
+            if(persist && b->breaking(i,j)==0)
+            if(brkn(i-1,j)>0 || brkn(i+1,j)>0 || (p->j_dir==1 && (brkn(i,j-1)>0 || brkn(i,j+1)>0)))
+            if( (eta(i,j)-eta_n(i,j))/(alpha*p->dt) > p->A249*sqrt(9.81*b->hp(i,j)))
             b->breaking(i,j)=1;
             
             if(p->A246==2)

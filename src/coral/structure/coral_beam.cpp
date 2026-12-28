@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/structure/coral_beam.h"
+#include"coral/structure/coral_beam_modes.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_rotation.h"
 #include<cmath>
@@ -54,6 +55,17 @@ beam_section beam_section::blend(const beam_section &a, const beam_section &b, d
     r.GAy = mix(a.GAy, b.GAy); r.GAz = mix(a.GAz, b.GAz); r.m = mix(a.m, b.m);
     r.rIx = mix(a.rIx, b.rIx); r.rIy = mix(a.rIy, b.rIy); r.rIz = mix(a.rIz, b.rIz); r.D = mix(a.D, b.D);
     return r;
+}
+
+// lumped mass: half element per end, rotary inertia of the section and of the half element
+// (a rod of length L/2 about its end: m L^2/24 about the transverse axes)
+void beam_section::lumped(double L, double &mh, Mat3 &J) const
+{
+    mh = 0.5*m*L;
+    J.setZero();
+    J(0,0) = 0.5*rIx*L;
+    J(1,1) = 0.5*rIy*L + mh*L*L/24.0;
+    J(2,2) = 0.5*rIz*L + mh*L*L/24.0;
 }
 
 beam_element::beam_element(const model &m, const beam_end &a, const beam_end &b, const beam_section &s,
@@ -234,6 +246,30 @@ Eigen::Matrix<double,7,7> beam_element::local_stiffness() const
     return K;
 }
 
+// The strains of the element that belong to its stiffness: the elongation, the twist, and per bending plane the constant
+// curvature (tb - ta)/L, the linear one with +-3 (ta + tb)/(L (1 + P)) at the ends and the shear strain
+// P (ta + tb)/(2 (1 + P)). Their rates times the damping of the section, integrated over the length.
+void beam_element::set_damping(const beam_damping &c)
+{
+    viscous_ = c.any();
+    const double L = L0_;
+    Dl_.setZero();
+    Dl_(0,0) = c.axial/L;
+    Dl_(1,1) = Dl_(4,4) = c.torsion/L;
+    Dl_(1,4) = Dl_(4,1) = -c.torsion/L;
+    auto plane = [&](int a, double EI, double GA, double bend, double shear)
+    {
+        const double P = GA > 0.0 ? 12.0*EI/(GA*L*L) : 0.0;
+        const double k1 = 3.0/(L*(1.0 + P)), g = 0.5*P/(1.0 + P);
+        const double even = bend/L, odd = L*(bend*k1*k1/3.0 + shear*g*g);
+        const int b = a + 3;
+        Dl_(a,a) = Dl_(b,b) = odd + even;
+        Dl_(a,b) = Dl_(b,a) = odd - even;
+    };
+    plane(2, s_.EIy, s_.GAz, c.bend_y, c.shear_z);
+    plane(3, s_.EIz, s_.GAy, c.bend_z, c.shear_y);
+}
+
 beam_element::Vec12 beam_element::element_force(const Vec3 &xa, const Mat3 &Ra, const Vec3 &xb, const Mat3 &Rb, const Vec12 &qd) const
 {
     Vec7 d;
@@ -242,6 +278,8 @@ beam_element::Vec12 beam_element::element_force(const Vec3 &xa, const Mat3 &Ra, 
     Vec7 fl = local_forces(d);
     if(beta_ > 0.0)
         fl += beta_*local_forces(B*qd);
+    if(viscous_)
+        fl += Dl_*(B*qd);
     return -B.transpose()*fl;
 }
 
@@ -265,7 +303,9 @@ Eigen::Matrix<double,7,12> beam_element::strain_matrix(const model &m) const
 void beam_element::end_loads(const model &m, Vec3 &Fa, Vec3 &Ma, Vec3 &Fb, Vec3 &Mb) const
 {
     const rigid_body &A = m.body(ba_), &B = m.body(bb_);
-    const Vec12 g = element_force(A.x, A.R, B.x, B.R, rates(m));
+    Vec12 g = element_force(A.x, A.R, B.x, B.R, rates(m));
+    if(modal_)
+        g -= strain_matrix(m).transpose()*modal_->element_forces(m, modal_e_);
     // the generalized moments are about the body's reference point, in the body frame
     Fa = g.segment<3>(0);
     Fb = g.segment<3>(6);
@@ -348,12 +388,15 @@ void beam_element::tangent(const model &m, double, double cK, double cC, double,
             K.col(k) = cK*(gp - gm)/(2.0*(c < 3 ? ex : er));
         }
     }
-    if(cC != 0.0 && beta_ > 0.0)
+    if(cC != 0.0 && (beta_ > 0.0 || viscous_))
     {
         Vec7 d;
         Mat7x12 B;
         kinematics(A.x, A.R, Bd.x, Bd.R, d, B);
-        K -= cC*beta_*B.transpose()*local_stiffness()*B;
+        if(beta_ > 0.0)
+            K -= cC*beta_*B.transpose()*local_stiffness()*B;
+        if(viscous_)
+            K -= cC*B.transpose()*Dl_*B;
     }
     auto dof = [&](int k) {return k < 6 ? (ba_ >= 0 ? 6*ba_ + k : -1) : (bb_ >= 0 ? 6*bb_ + k - 6 : -1);};
     for(int j=0; j<12; ++j)

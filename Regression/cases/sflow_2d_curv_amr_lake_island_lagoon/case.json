@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_curv_amr_lake_island",
+ "ctrl_set": {
+  "P 10": "1",
+  "P 18": "1",
+  "P 181": "20"
+ },
+ "same_as": "sflow_2d_curv_amr_lake_island",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "amr",
+  "wetdry",
+  "lagoon"
+ ],
+ "description": "sflow_2d_curv_amr_lake_island (one curvilinear grid, a static patch) with P 18 1: its grids in the LAGOON store instead of the .vts and .vtm files, the run bitwise that of the case without the store (needs patch LAGOON/0038).",
+ "covers": [
+  "sflow_amr::print_lagoon on a curvilinear grid without blocks"
+ ],
+ "folders_absent": [
+  "REEF3D_SFLOW_VTP_FSF",
+  "REEF3D_SFLOW_VTP_BED"
+ ],
+ "files_present": [
+  "REEF3D_SFLOW.lagoon/amr/sflow_amr/time/c/0"
+ ],
+ "architect": "Hans Bihs"
+}

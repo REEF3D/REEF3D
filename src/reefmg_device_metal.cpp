@@ -769,6 +769,15 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
 
             obj b=nullptr;
             const long len=lay[0].bytes;
+            onebuf=false;
+            if(ext0 && extbuf && msg<obj>((obj)extbuf,RMG_SEL("device"))==ctx.device)
+            {
+                //  the caller's buffer itself (use_buffer): one buffer for its launches and the solve
+                b=retain((obj)extbuf);
+                lbase[0]=extoff;
+                onebuf=true;
+            }
+            else
             if(ext0)
             {
                 const long page=sysconf(_SC_PAGESIZE)>0? sysconf(_SC_PAGESIZE) : 16384;
@@ -825,6 +834,27 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         }
 
         long memory_bytes() const override {return bytes;}
+
+        bool one_buffer() const override {return onebuf;}
+
+        //  the number of the command buffers on their way (done keeps them until the next sync)
+        long mark() override
+        {
+            flush();
+            return (long)done.size();
+        }
+
+        void wait_mark(long m) override
+        {
+            if(m<1 || m>(long)done.size()) return;
+            const auto t0=std::chrono::steady_clock::now();
+            while(msg<long>(done[m-1],RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+            if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+            {
+                msg<void>(done[m-1],RMG_SEL("waitUntilCompleted"));
+                break;
+            }
+        }
 
         double gpu_time() const override {return gpu;}
         void reset_gpu_time() override {gpu=0.0;}
@@ -1434,6 +1464,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         obj enc=nullptr;
         std::vector<obj> done;     // committed command buffers not waited for yet (flush)
         long bytes=0;
+        bool onebuf=false;         // level 0 in the buffer of the caller (use_buffer)
         bool failed=false;
         std::string fail;
         double gpu=0.0;

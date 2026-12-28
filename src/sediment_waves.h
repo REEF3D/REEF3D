@@ -53,8 +53,11 @@ Derived
            Baldock et al. (1998) with Hb = 0.73 h:
              Dbr = 1/4 g/Tp exp(-(Hb/Hrms)^2) (Hb^2 + Hrms^2)
   S 118 1  stirring by breaking (XBeach, Roelvink et al. 2009):
-             kb = (Dbr)^(2/3)/(exp(h/Hrms) - 1),
+             kb = (Dbr)^(2/3)/(exp(h/L) - 1), L <= h the thickness of
+             the roller sqrt(Dbr T/(g A 749)), without a roller Hrms
              Urms_eff^2 = Urms^2 + 1.45 kb
+           Soulsby-van Rijn (S 11 6): kb T/T_bore instead of kb, the
+           turbulence under the bore front (bore_duration)
   Uw = sqrt(2) Urms_eff   amplitude of the equivalent monochromatic wave
   Skewness Sk and asymmetry As of the near-bed orbital velocity after
   Ruessink, Ramaekers and van Rijn (2012) from the Ursell number
@@ -63,7 +66,7 @@ Derived
              psi = -90 deg + 90 deg tanh(0.815/Ur^0.672)
              Sk = B cos(psi), As = B sin(psi)
   asymmetry transport velocity (XBeach, van Thiel de Vries 2009)
-             ua = S 117 (Sk - As) Urms_eff, in the direction of the waves
+             ua = S 117 (Sk - As) Urms, in the direction of the waves
 Wave cycle (orbital): the near-bed orbital velocity u_w(t) along (ex,ey),
   zero mean and rms Urms_eff, S 116 0 sinusoidal, S 116 1 Abreu et al.
   (2010) with r and phi from B and psi (Ruessink et al. 2012):
@@ -81,11 +84,22 @@ current bed shear stress tau_c of S 16 (bedshear::taubed):
   with the vortex force (A 751 2) the host velocity;
   the bed load formulas S 11 1-5 see tau_m (S 115 1) or tau_max (S 115 2),
   the wave formulas S 11 6-9 (bedload_waves) use the wave fields directly.
+  The reference concentration of the suspended load of NHFLOW (S 12 1,
+  bedconc_VR) takes the stress of current and waves with every S 115: the
+  waves lift the sand, the current carries it (stirring). Without bedforms
+  tau_max; with bedforms (S 28 2) tau_m + mu_w tau_w as in Delft3D
+  (van Rijn 1993; Lesser et al. 2004), tau_w = 1/4 rho fw Uw^2 with fw of
+  ks_bed, mu_w = max(0.063, (1.5 - Hs/h)^2/8).
+  The suspended load of NHFLOW moves with the Eulerian current (S 119 0) and
+  the asymmetry velocity ua (S 117), as in SFLOW
+  (nhflow_suspended_IM1::wave_flux).
+  The suspended load of NHFLOW is mixed by the waves after van Rijn (2007),
+  eps_w of Hs, Tp and the orbital velocity of the cells
+  (nhflow_suspended_IM1::wavemix): the flow does not contain these waves.
 NHFLOW (A 10 5) as the current model of phase-averaged waves (SEASTATE
 A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   the current is the velocity of the bottom sigma layer (s->P, s->Q);
-  with the radiation stress (A 751 1) the SEASTATE force is uniform over
-  the layers and the NHFLOW velocity Lagrangian, the Eulerian current is
+  with the radiation stress (A 751 1) the NHFLOW velocity is Lagrangian, the Eulerian current is
   the bottom velocity minus M/h (S 119 0), and tau_c of S 16 (from the
   NHFLOW velocity) is corrected with the rough log law of the bottom
   layer, tau_c + rho (kappa/ln(30 z_b/ks_eff))^2 (|u_E|^2 - |u_L|^2) >= 0
@@ -94,7 +108,7 @@ A 750 1 or prescribed S 110 2; no wave generation in NHFLOW, B 90 0, B 98 < 2):
   profile through the bottom velocity (depth_mean_nhflow, as Delft3D for
   the depth-averaged formulas in 3D):
     U = u_b (ln(h/z0) - 1)/ln(z_b/z0),  z_b = half the bottom layer,
-    z0 = ks_eff/30
+    z0 = ks_eff/30, with the skin friction partition (S 28 2) ks_bed/30
 v1: Cartesian grid, one grid (no mesh refinement, curvilinear grid or
 blocks).
 --------------------------------------------------------------------*/
@@ -122,10 +136,15 @@ public:
     // wave and current bed shear stress, after bedshear::taubed (tau_c in s->tau_eff)
     void bedshear(lexer*, ghostcell*, sediment_fdm*);
     
+    // tau_max of the last bedshear() for the reference concentration of the suspended load (bedconc_VR), with the
+    // factors that seepage and pore pressure (S 150, S 156) have put on tau_i since then
+    double stirring(lexer*, sediment_fdm*, int ii, int jj);
+
     // near-bed orbital velocity of the wave cycle of cell (ii,jj) at nph phases, along (ex,ey); zero mean, rms Urms_eff
     void cycle(lexer*, int ii, int jj, int nph, double *uw);
     
     // unit-rms shape of the Abreu et al. (2010) velocity for B, psi (radians) at nph phases
+    static double bore_duration(double);
     static void abreu(double B, double psi, int nph, double *u);
     
     // Ruessink et al. (2012): B and psi (radians) of the Ursell number
@@ -147,6 +166,7 @@ private:
     void seastate(lexer*, seastate_coupling*);
     void prescribed(lexer*, sediment_fdm*);
     void derived(lexer*, ghostcell*, sediment_fdm*);
+    double bedstress(lexer*, int ii, int jj);   // tau_m or tau_max (S 115) of the bed load
     
     int stamp;
 };

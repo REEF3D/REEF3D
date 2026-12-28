@@ -1,0 +1,13 @@
+# REEF3D::CORAL model for fnpf_2d_coral_sheet_edge: a thin plate of 1 m (9.05 kg/m2, D 158.7 N m: 10 mm polypropylene) floating
+# freely in steep waves (ka 0.23), the free surface has a kink at its edges.
+# Architect: Hans Bihs
+rho 1000
+time dt 0.05 end 100000
+static
+output dt 0.05 file plate.dat only sea bow_ stern_ mat:*_z
+shell mat plate 4.066666666666666 0 0 size 1.0 0.03333333333333333 cells 14 1 E 2.3805e+08 nu 0 t 0.02 rho 452.5 support y * * * * * * \
+  node bow 4.066666666666666 0 0 node bow2 4.066666666666666 0.03333333333333333 0 node stern 5.066666666666666 0 0 node stern2 5.066666666666666 0.03333333333333333 0
+spring moor_bow a bow 4.066666666666666 0 0 b ground -995.9333333333333 0 0 k 1.0 c 0.0
+spring moor_bow2 a bow2 4.066666666666666 0.03333333333333333 0 b ground -995.9333333333333 0.03333333333333333 0 k 1.0 c 0.0
+fluid_sheet sea shell mat offset 0 tol 1e-05
+fluid_coupling origin 0 0 0.9

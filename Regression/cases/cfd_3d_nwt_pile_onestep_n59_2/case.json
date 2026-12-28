@@ -1,0 +1,26 @@
+{
+ "base": "cfd_3d_nwt_narrow_onestep_n59_2",
+ "np": 1,
+ "steps": 30,
+ "control_set": {
+  "B 10": "0.0 20.0 0.0 0.8 0.0 1.0"
+ },
+ "control_add": [
+  "S 33 8.0 0.4 0.2"
+ ],
+ "ctrl_add": [
+  "P 81 7.6 8.4 0.0 0.8 0.0 1.0"
+ ],
+ "description": "3D wave flume 400 x 16 x 20 with a vertical cylinder (0.4 m diameter, direct forcing) through the free surface, relaxation generation and beach, N 40 5, N 59 2 and N 63 3 on one rank, the forces on the cylinder (P 81); the level set inside the cylinder from the columns near it (levelset_solid_extend); the base of `cfd_3d_nwt_pile_onestep_n59_2_proj_n60_2`",
+ "tags": [
+  "3d",
+  "waves",
+  "solid",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "levelset_solid_extend in the columns near a solid",
+  "N 40 5 with a fixed cylinder in waves"
+ ]
+}

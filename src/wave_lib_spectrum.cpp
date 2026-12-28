@@ -699,6 +699,45 @@ void wave_lib_spectrum::amplitudes_focused(lexer *p)
 
 }
 
+// Periodic sides in y (DIVEMesh C 22): only waves with a whole number of alongshore wave lengths in the width W of the
+// domain fit, k sin(theta) = 2 pi m / W. The direction of every component is turned to the nearest one that does;
+// its frequency, wave number and amplitude stay. The directions beta are relative to B 105.
+static void periodic_directions(lexer *p, double *ki, double *beta, double *cosbeta, double *sinbeta)
+{
+    const double W = p->global_ymax-p->global_ymin;
+
+    if(p->periodic2<1 || p->j_dir!=1 || W<1.0e-10)
+    return;
+
+    const double gam = p->B105_1*(PI/180.0);
+    double turn=0.0;
+
+    for(int n=0;n<p->wN;++n)
+    {
+        if(ki[n]<1.0e-10)
+        continue;
+
+        const double th = gam + atan2(sinbeta[n],cosbeta[n]);
+        const double mmax = floor(ki[n]*W/(2.0*PI)*(1.0-1.0e-10));
+        const double m  = MAX(-mmax,MIN(mmax,round(ki[n]*sin(th)*W/(2.0*PI))));
+        double tn = asin(2.0*PI*m/(ki[n]*W));
+
+        if(cos(th)<0.0)
+        tn = PI - tn;
+
+        double dt = tn-th;
+        dt -= 2.0*PI*round(dt/(2.0*PI));
+        turn = MAX(turn,fabs(dt));
+
+        beta[n] += dt;
+        sinbeta[n] = sin(beta[n]);
+        cosbeta[n] = cos(beta[n]);
+    }
+
+    if(p->mpirank==0)
+    cout<<"Wave_Lib: periodic sides in y, the wave directions fit the width of "<<W<<" m, turned by at most "<<turn*(180.0/PI)<<" deg"<<endl;
+}
+
 void wave_lib_spectrum::phases_irregular(lexer *p)
 {
     // the random phases from std::mt19937, whose sequence the C++ standard fixes: the same phases on every platform
@@ -709,6 +748,8 @@ void wave_lib_spectrum::phases_irregular(lexer *p)
     if(p->mpirank==0)
 	for(int n=0;n<p->wN;++n)
 	ei[n]  = double(gen() % 628)/100.0;
+
+    periodic_directions(p,ki,beta,cosbeta,sinbeta);
 }
 
 void wave_lib_spectrum::phases_focused(lexer *p)

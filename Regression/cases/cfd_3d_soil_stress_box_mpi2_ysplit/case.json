@@ -1,0 +1,27 @@
+{
+ "base": "cfd_3d_soil_stress_box",
+ "np": 2,
+ "steps": 60,
+ "same_as": "cfd_3d_soil_stress_box",
+ "ctrl_set": {
+  "M 10": "2",
+  "N 10": "3"
+ },
+ "control_set": {
+  "M 10": "2",
+  "M 20": "4",
+  "M 30": "1 2 1",
+  "M 32": "2"
+ },
+ "tags": [
+  "3d",
+  "cfd",
+  "soil",
+  "mpi"
+ ],
+ "architect": "Hans Bihs",
+ "description": "cfd_3d_soil_stress_box on 2 ranks split in y through the box (M 20 4, M 30 1 2 1, M 32 2; BiCGStab N 10 3): the y halo, the box edge on a rank boundary, the whole-soil preconditioner in 3D; regression.py ranks: the soil probes bitwise one rank (needs Soil Stress patch 0005)",
+ "covers": [
+  "soil_stress halo in y, S 220 2 in 3D"
+ ]
+}

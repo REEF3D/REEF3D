@@ -1,0 +1,28 @@
+{
+ "base": "nhflow_2d_si_6dof_piston",
+ "steps": 120,
+ "ctrl_set": {
+  "P 18": "2",
+  "P 20": "30"
+ },
+ "keep_keys": [
+  "P 20"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "6dof",
+  "wavemaker",
+  "lagoon"
+ ],
+ "description": "nhflow_2d_si_6dof_piston for 120 steps with the paddle as VTP files and in the LAGOON store (P 18 2, P 20 30): its vertices move without a motion of the body (X 170), so it is stored as a body that is not rigid, its vertices per output; before patch LAGOON/0040 the store gave the bodies up here.",
+ "covers": [
+  "lagoon_bodies::output, loosen, write_vertices"
+ ],
+ "files_present": [
+  "REEF3D_NHFLOW_6DOF_VTP/*.vtp",
+  "REEF3D_NHFLOW.lagoon/bodies/nhflow_body/body_0/vertices/c/1/0/0"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,8 @@
+{
+ "base": "fnpf_3d_coast_features_mpi2",
+ "np": 4,
+ "steps": 60,
+ "description": "fnpf_3d_coast_features_mpi2 on 4 ranks, 60 steps: the reference of fnpf_3d_coast_features_mpi4_m40 (the grid files of DIVEMesh)",
+ "tags": ["3d", "fnpf", "mpi", "geodat", "coastline"],
+ "covers": ["read_grid: grid files of the ranks"]
+}

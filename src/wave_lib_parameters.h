@@ -38,6 +38,7 @@ public:
 	virtual ~wave_lib_parameters();
     
     double sinhfunc(double);
+    void cnoidal_check(lexer*, double, bool);
     
     
     double teta;

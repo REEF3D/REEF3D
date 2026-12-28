@@ -3,10 +3,12 @@
  "ctrl_set": {
   "A 210": "12",
   "A 246": "0",
-  "A 248": "0"
+  "A 248": "0",
+  "A 231": "0",
+  "A 232": "0.05"
  },
  "steps": 60,
- "description": "sflow_2d_si_wetdry_island with the SSP-RK2 predictor (A 210 12) and without breaking (A 246 0, A 248 0), 60 steps: the non-hydrostatic pressure A 220 3 with wetting and drying around the island, the shallow cells next to dry ones hydrostatic. The CPU run of the device cases sflow_2d_si12_wetdry_island_nh_n60_*.",
+ "description": "sflow_2d_si_wetdry_island with the SSP-RK2 predictor (A 210 12) and without breaking (A 246 0, A 248 0), 60 steps: the non-hydrostatic pressure A 220 3 with wetting and drying around the island, the shallow cells next to dry ones hydrostatic. The CPU run of the device cases sflow_2d_si12_wetdry_island_nh_n60_*. A 231 and A 232 as before 27 Dec 2026: with the new defaults the start-up amplifies round-off, and the device twins drift from the CPU run.",
  "tags": [
   "quick",
   "2d",

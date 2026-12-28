@@ -117,6 +117,8 @@ void sediment_f::fill_PQ_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     s->waterlevel(i,j) = d->WL(i,j);
     
+    froude(p,d,nullptr);
+
     pgc->gcsl_start4(p,s->waterlevel,1);
     return;
     }
@@ -130,6 +132,8 @@ void sediment_f::fill_PQ_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     s->waterlevel(i,j) = d->WL(i,j);
     
+    froude(p,d,nullptr);
+
     pgc->gcsl_start1(p,s->P,10);
 	pgc->gcsl_start2(p,s->Q,11);  
     pgc->gcsl_start4(p,s->waterlevel,1);
@@ -190,6 +194,8 @@ void sediment_f::fill_PQ_sflow(lexer *p, fdm2D *b,ghostcell *pgc,slice &P, slice
     SLICELOOP4
     s->waterlevel(i,j) = b->hp(i,j);
     
+    froude(p,nullptr,b);
+
     pgc->gcsl_start4(p,s->waterlevel,1);
     return;
     }
@@ -226,6 +232,54 @@ void sediment_f::fill_PQ_sflow(lexer *p, fdm2D *b,ghostcell *pgc,slice &P, slice
     if(p->j_dir==1 && p->origin_j+p->knoy==p->gknoy)
     for(i=0; i<p->knox; ++i)
     s->Q(i,p->knoy-1) = Q(i,p->knoy-1);
+
+    froude(p,nullptr,b);
+}
+
+// the Froude number of the depth-averaged flow as a vector, (U,V)/sqrt(g h), after s->P, s->Q and s->waterlevel: the
+// upwind side of the bed in supercritical flow (sediment_exner::fast_flux). Not with the transport formulas of the
+// waves (S 11 6-9: their transport has its own direction). CFD keeps 0.
+void sediment_f::froude(lexer *p, fdm_nhf *d, fdm2D *b)
+{
+    if(p->S11>=6 && p->S11<=9)
+    return;
+
+    const double g = fabs(p->W22);
+    const int k0 = k;
+
+    SLICELOOP4
+    {
+    s->frx(i,j) = s->fry(i,j) = 0.0;
+
+    if(p->wet[IJ]==0 || s->waterlevel(i,j)<=1.0e-6)
+    continue;
+
+    double u=0.0, v=0.0;
+
+        if(d!=nullptr)
+        KLOOP
+        {
+        u += d->U[IJK]*p->DZN[KP];
+        v += d->V[IJK]*p->DZN[KP];
+        }
+
+        else
+        if(p->geo_curv==1)
+        sediment_curv::cellvel(p,s,i,j,u,v);
+
+        else
+        {
+        u = 0.5*(s->P(i,j) + s->P(i-1,j));
+        v = 0.5*(s->Q(i,j) + s->Q(i,j-1));
+        }
+
+    const double c = 1.0/sqrt(g*s->waterlevel(i,j));
+
+    s->frx(i,j) = u*c;
+    s->fry(i,j) = v*c;
+    }
+
+    k = k0;
 }
 
 void sediment_f::inflow_PQ(lexer *p)

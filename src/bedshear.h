@@ -61,12 +61,13 @@ public:
     // bed shear stress of the bed column (i,j) from the flow above the bed level set, shared by the Eulerian
     // bed shear stress (S 16 10) and the CPM bedload layer (Q 58): log law at the first cell centre at least
     // half a cell above the bed, or href cells above the bed (href > 0); kmode 0: log law, 1: max(log law, 0.3 rho k),
-    // 2: two velocity scales sqrt(log law * 0.3 rho k) (rough-wall Launder-Spalding wall function), with k of the
-    // first fluid cell; returns false if the column has no fluid cell above the bed.
+    // 2: two velocity scales sqrt(log law * 0.3 rho k) (rough-wall Launder-Spalding wall function), with k at
+    // 3.5 d50 above the wall of the fluid at the bed (at least one cell above it); returns
+    // false if the column has no fluid cell above the bed.
     // wall 1: the distance of the log law is measured from the face under the first fluid cell (topo >= 0 at its
     // centre), the wall of the k-omega wall law of the fluid at the direct-forcing bed; wall 0: from the bed level set
-    // kref 1: k of the k term at the reference height href (linear as the velocity), else of the first fluid cell (the
-    // CPM grid of the mesh refinement where its fluid is interpolated from a coarser grid: the first cell of that grid)
+    // kref 1: k of the k term at the reference height href, linear as the velocity (the CPM grid of the mesh
+    // refinement where its fluid is interpolated from a coarser grid: the first cell of that grid), else at 3.5 d50
     static bool column_tau(lexer*, fdm*, turbulence*, int i, int j, double zbed, double ks, double href, int kmode,
                            double rho, double &tx, double &ty, double &hcell, bool &rest, int wall=0, int kref=0);
 
@@ -88,6 +89,22 @@ public:
     return (1.0/kappa)*log(r>2.718281828459045?r:2.718281828459045);
     }
     
+    // S 28 2 (NHFLOW): the flow has the total roughness ks_f of the bed (B 50, B 58: grains and bedforms), the sediment
+    // the grain roughness ks_g (S 21 d50). The grains feel the share mu = (C/C')^2 of the total bed shear stress, with
+    // C = 18 log10(12 h/ks_f) and C' = 18 log10(12 h/ks_g) of the local depth (van Rijn 1984, 1993); 1 where the flow
+    // is not rougher than the grains
+    static double skin_share(double h, double ksf, double ksg)
+    {
+    if(!(ksf>ksg) || !(ksg>0.0))
+    return 1.0;
+
+    // log >= 1 in thin water, as uplus
+    const double cf = log(MAX(12.0*h/ksf,2.718281828459045));
+    const double cg = log(MAX(12.0*h/ksg,2.718281828459045));
+
+    return MIN((cf*cf)/(cg*cg),1.0);
+    }
+
     // S 16 9: wave friction bed shear stress 0.5 rho fw |u|^2 of the near-bed velocity sample (u,v)
     double tau_wave(lexer*, double, double, double, double);
     void tau_wave_step(lexer*);

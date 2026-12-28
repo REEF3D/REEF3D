@@ -1,0 +1,6 @@
+substance one
+  initial 1
+end
+substance step
+  initial 1 in 0 100 0 60
+end

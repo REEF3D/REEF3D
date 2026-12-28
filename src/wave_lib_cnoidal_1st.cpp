@@ -177,6 +177,8 @@ void wave_lib_cnoidal_1st::parameters(lexer *p, ghostcell *pgc)
 	cout<<"WAVE TROUGH: "<<eta2+wdt<<endl;
 	cout<<"wC: "<<wC<<" wC_old: "<<(wL/wT)<<endl;
 	}
+
+    cnoidal_check(p,modulus,fabs(diff)<=1.0e-12);
     
 }
 

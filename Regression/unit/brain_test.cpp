@@ -16,7 +16,8 @@
 // wall it sees); a body still
 // accelerating when the brain starts sees no headwind; a body that keeps its speed when its gait slows
 // (X 201) sees no tailwind; a restart from the checkpoint of the brain continues it exactly (in a current and
-// while gliding).
+// while gliding); up a scent through a gap of 0.4 L in a wall across the current, and out of the corner between a skewed
+// wall and the bank, round its end (patch 0064).
 // Architect: Hans Bihs
 #include"../../src/6DOF_brain.cpp"
 #include"../../src/6DOF_brain_net.cpp"
@@ -53,6 +54,9 @@ struct swimmer
     // a straight wall through (wx, wz) with the normal (wnx, wnz) pointing away from the fish (wnx = wnz = 0: none),
     // seen by the vision of the brain (rays from the head, 0.5 L ahead of the CoG)
     double wx = 0.0, wz = 0.0, wnx = 0.0, wnz = 0.0, wmin = 1.0e9;
+    // walls: segments (x1, z1, x2, z2), seen by the vision and felt by the body (three points on its axis, 0.05 L thick,
+    // are pushed off them; the push takes the speed)
+    std::vector<std::array<double,4> > seg;
     bool second = false;
     sixdof_brain::decision pend;
     std::vector<sixdof_brain::decision> log;
@@ -102,13 +106,28 @@ struct swimmer
             if(g[1]<0.5)
             Ug -= dt*C_brake*std::min(1.0, std::fabs(g[2])/2.5)*s_true*Ug*std::fabs(Ug);
             const double Uw = s_true*Ug*(nb_true>0.0 ? 1.0 : std::min(1.0, t/(1.0/fs)));
-            h += dt*k_true*g[2]*Uw/Ls;
+            // (between walls it also turns on the spot, by its tail beat)
+            h += dt*k_true*g[2]*(seg.empty() ? Uw : std::max(Uw, 0.4*s_true*g[0]*g[1]*Ls))/Ls;
             const Eigen::Vector3d ex(std::cos(h), 0.0, std::sin(h)), el(-std::sin(h), 0.0, std::cos(h));
             // (rest_tc > 0: the body at rest over the ground at t = 0 in the current, as REEF3D starts it: the water
             // passing it, -c along the axis, decays with rest_tc)
             const double Er = (rest_tc>0.0) ? std::exp(-t/rest_tc) : 0.0, ce = cx*ex(0) + cz*ex(2);
             x += dt*(Uw*ex(0) + cx - Er*ce*ex(0) + slip_true*Uw*el(0));
             z += dt*(Uw*ex(2) + cz - Er*ce*ex(2) + slip_true*Uw*el(2));
+            for(int it=0; it<3; ++it)
+            for(const auto &w : seg)
+            for(double e : {0.5*Ls, 0.0, -0.5*Ls})
+            {
+                const double px = x + e*ex(0), pz = z + e*ex(2), dx = w[2] - w[0], dz = w[3] - w[1];
+                const double q = std::max(0.0, std::min(1.0, ((px - w[0])*dx + (pz - w[1])*dz)/(dx*dx + dz*dz)));
+                const double rx = px - w[0] - q*dx, rz = pz - w[1] - q*dz, r = std::hypot(rx, rz);
+                if(r<0.05*Ls && r>0.0)
+                {
+                    x += (0.05*Ls - r)*rx/r;
+                    z += (0.05*Ls - r)*rz/r;
+                    Ug = std::max(0.0, Ug + std::min(0.0, (0.05*Ls - r)*(rx*ex(0) + rz*ex(2))/r/dt/s_true));
+                }
+            }
             t += dt;
             track.push_back({t, x, z, h});
 
@@ -143,6 +162,24 @@ struct swimmer
                     const double en = e(0)*wnx + e(2)*wnz, dn = (wx - (x + 0.5*Ls*ex(0)))*wnx + (wz - (z + 0.5*Ls*ex(2)))*wnz;
                     vis.push_back((en>1.0e-12 && dn>=0.0) ? std::min(D, dn/en) : D);
                 }
+            }
+
+            if(!seg.empty())
+            for(double a : sixdof_brain::rays())
+            {
+                const Eigen::Vector3d e = std::cos(a)*ex + std::sin(a)*el;
+                const double hx = x + 0.5*Ls*ex(0), hz = z + 0.5*Ls*ex(2);
+                double dm = B.vision_range();
+                for(const auto &w : seg)
+                {
+                    const double dx = w[2] - w[0], dz = w[3] - w[1], de = e(0)*dz - e(2)*dx;
+                    if(std::fabs(de)<1.0e-12)
+                    continue;
+                    const double r = ((w[0] - hx)*dz - (w[1] - hz)*dx)/de, q = ((w[0] - hx)*e(2) - (w[1] - hz)*e(0))/de;
+                    if(r>=0.0 && q>=0.0 && q<=1.0)
+                    dm = std::min(dm, r);
+                }
+                vis.push_back(dm);
             }
 
             // the escape: a reflex every step (patch 0036); else a decision when due
@@ -831,6 +868,84 @@ int main(int argc, char **argv)
         check(rd && S.x==S2.x && S.z==S2.z, "smell: a restart while it casts continues bitwise");
     }
 
+    // 5c2. walls (patch 0064): scent everywhere in a current of 0.2 m/s along x, so that the fish swims upstream, vision 0.8 L.
+    // A wall across the channel with a gap of 0.4 L: the fish swims through it. A wall from the bank, skewed against the current (74 deg),
+    // its end 3.5 L away: the fish leaves the corner and swims round the end. A restart while it searches
+    // A pocket 1 L deep and 3 L wide at the bank (patch 0065): most fish get out, though they circle in it
+    for(int c=0; c<3; ++c)
+    {
+        const std::vector<std::array<double,4> > W = (c==2)
+            ? std::vector<std::array<double,4> >{{-20.0, 0.0, 30.0, 0.0}, {-20.0, 6.0, 30.0, 6.0}, {5.0, 0.0, 5.0, 3.0}, {5.0, 3.0, 6.0, 3.0}} : (c==0)
+            ? std::vector<std::array<double,4> >{{-20.0, 0.0, 30.0, 0.0}, {-20.0, 6.0, 30.0, 6.0}, {5.0, 0.0, 5.0, 2.8}, {5.0, 3.2, 5.0, 6.0}}
+            : std::vector<std::array<double,4> >{{-20.0, 0.0, 30.0, 0.0}, {-20.0, 6.0, 30.0, 6.0}, {5.0, 0.0, 6.0, 3.5}};
+        auto smells = [](sixdof_brain &b, const swimmer &, double) {b.smell(0.1, 0.1, 0.1);};
+        int through = 0;
+        double tm = 0.0, stay = 0.0;
+        bool same = true, searched = false;
+        for(int k=0; k<8; ++k)
+        {
+            swimmer S; S.cx = 0.2; S.x = 8.0; S.z = (c==0) ? 2.65 + 0.1*k : 0.6 + 0.1*k; S.h = pi_ + 0.1*(k - 4); S.probes = true;
+            S.seg = W;
+            S.cue = smells;
+            sixdof_brain B(0.5, 1.0, 0.8, 0.0, 1.0, 1.0, 1000.0, 2.0, 2, {});
+            B.set_nose(0.02);
+            double t = 0.0, tf = -1.0;
+            while(t<120.0 && tf<0.0)
+            {
+                S.run(B, t, t + 0.05);
+                if(S.x<4.0)
+                tf = t;
+                // the restart, in the first search
+                if(!searched && B.last().mode==11)
+                {
+                    searched = true;
+                    std::vector<double> v;
+                    B.ckpt_state(v);
+                    swimmer S2 = S, S3 = S;
+                    sixdof_brain B2(0.5, 1.0, 0.8, 0.0, 1.0, 1.0, 1000.0, 2.0, 2, {}), B3 = B;
+                    B2.set_nose(0.02);
+                    same = B2.ckpt_restore(v);
+                    double t2 = t, t3 = t;
+                    S2.run(B2, t2, t + 20.0); S3.run(B3, t3, t + 20.0);
+                    same = same && S2.x==S3.x && S2.z==S3.z;
+                }
+            }
+            if(tf>0.0) {++through; tm += tf;}
+            // the longest time within 0.5 L of a place, at a wall
+            for(size_t i=0; i<S.track.size(); i+=20)
+            {
+                size_t j = i;
+                while(j<S.track.size() && std::hypot(S.track[j][1] - S.track[i][1], S.track[j][2] - S.track[i][2])<0.5)
+                ++j;
+                stay = std::max(stay, 0.01*(j - i));
+            }
+        }
+        const std::string n = std::to_string(through)+" of 8 fish in "+std::to_string(through>0 ? tm/through : 0.0)+" s on average, at one place at most "+std::to_string(stay)+" s";
+        if(c==0) check(through==8 && stay<15.0, "a gap of 0.4 L in a wall across the current: through it "+n);
+        else if(c==2) check(through>=5 && stay<15.0 && searched && same, "a pocket 1 L deep and 3 L wide: out of it and round the end "+n+", the restart while it searches bitwise");
+        else
+        {
+            check(through==8 && stay<15.0, "the corner between a skewed wall and the bank: out of it and round the end "+n);
+            check(searched && same, "a restart while it searches along the wall continues bitwise");
+        }
+    }
+
+    // 5c3. a flight beside a wall (patch 0064): a sound from ahead 2 s after the start, a wall through (4.4, 3) at 150 deg to the path,
+    // vision 1.5 L: turning round the fish still swerves from the wall (with the rule for gaps also here it swam through it)
+    {
+        swimmer S; S.probes = true;
+        S.wx = 4.4; S.wz = 3.0; S.wnx = std::sin(150.0*pi_/180.0); S.wnz = -std::cos(150.0*pi_/180.0);
+        sixdof_brain B(0.5, 1.0, 1.5, 0.0, 1.0, 1.0, 1000.0, 2.0, 2, {});
+        B.set_ear(0.01, 0.0);
+        S.cue = [](sixdof_brain &b, const swimmer &, double t) {b.hear(t>2.0 ? 0.03 : 0.0, 0.0, Eigen::Vector3d(-1.0, 0.0, 0.0));};
+        double t = 0.0;
+        S.run(B, t, 12.0);
+        int nfl = 0;
+        for(const auto &r : S.rec)
+        nfl += (r.mode==7);
+        check(nfl>5 && S.wmin>0.03, "a flight that starts beside a wall: the body stays "+std::to_string(S.wmin)+" m clear of it ("+std::to_string(nfl)+" decisions in flight)");
+    }
+
     // 5d. a learnt goal (X 213): the network with weights set by hand to swim against the current that the brain reads
     // (the turn in proportion to the angle upstream), its file, a restart while it learns, the learning itself
     {
@@ -910,8 +1025,8 @@ int main(int argc, char **argv)
         // a checkpoint of version 6 (patches 0031-0035) is still read: version 8 ends with the slip (wset, beta, 7
         // covariances) and the probe flows (their number, the values), version 7 before it with the window of the escape
         // (its number, the entries); after them the 4 values of version 9 (the flight from a sound) 15 of version
-        // 10 (the smell) and 7 of version 11 (the learnt goal, none)
-        v.resize(v.size() - 26);
+        // 10 (the smell), 7 of version 11 (the learnt goal, none) 20 of version 12 (stuck at a wall) and 46 of version 13 (its memory of places)
+        v.resize(v.size() - 92);
         auto tail = [](const std::vector<double> &w) -> size_t
         {
             for(size_t m=w.size(); m-->56; )
@@ -932,7 +1047,7 @@ int main(int argc, char **argv)
             }
         }
         sixdof_brain B3 = brain(0.5, 1.5, {{0.0, 3.5, 0.0, 3.0}});
-        check(v.front()==11.0 && !v6.empty() && B3.ckpt_restore(v6), "restart: a checkpoint of version 6 is still read (version 11 now)");
+        check(v.front()==13.0 && !v6.empty() && B3.ckpt_restore(v6), "restart: a checkpoint of version 6 is still read (version 13 now)");
     }
 
     // 6c. restart in the start with X 202 (the water that passed the body at the start still felt)

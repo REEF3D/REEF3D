@@ -111,7 +111,7 @@ void sflow_curv::flux(lexer *p, fdm2D *b, int ipol)
     
     // X 402 1: pre-balanced form with the pressure-head surface zeta = eta - ps and the depth below it
     // d + ps (ps: face mean of the hull pressure head b->pbh), as sflow_flux_build_f
-    const double wb = (p->X10==3 && p->X402==1)?1.0:0.0;
+    const double wb = (b->pbhon==1)?1.0:0.0;
     double ps,zs,zn;
 
     // i-faces (normal velocity in Us/Un)
@@ -193,7 +193,7 @@ void sflow_curv::flux_bc(lexer *p, fdm2D *b, int ipol, slice &Fx, slice &Fy, int
     double wc,sw,un,nx,ny,len,P,Fnrm;
     
     // X 402 1: wall flux with the pressure-head surface (sflow_HLL::flux_bc)
-    const double wb = (p->X10==3 && p->X402==1)?1.0:0.0;
+    const double wb = (b->pbhon==1)?1.0:0.0;
 
     // normal-momentum flux of a wall face, as Cartesian components (mass, WH: none)
     //   side -1: the wall is on the -n side of the cell (interior right state), +1: on the +n side
@@ -349,7 +349,7 @@ void sflow_curv::pgrad(lexer *p, fdm2D *b, slice &eta, slice &f, int comp)
     const double *S2 = (comp==1) ? p->SX2 : p->SY2;
 
     // X 402 1: g zeta grad(d + ps) with zeta = eta - pbh and the face pressure head ps (as the flux)
-    if(p->X10==3 && p->X402==1)
+    if(b->pbhon==1)
     {
     double pe,pw,pn,pso;
     
