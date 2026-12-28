@@ -842,7 +842,7 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
     const double w = (xe>xs) ? std::min(std::max((p->XP[IP]-xs)/(xe-xs),0.0),1.0) : (p->XP[IP]>=xs ? 1.0 : 0.0);
     e->U(i,j) = (1.0-w)*p->A721_us + w*p->A721_ue;
     }
-    const bool inside = i+p->origin_i>=0 && i+p->origin_i<p->gknox && j+p->origin_j>=0 && j+p->origin_j<p->gknoy;
+    const bool inside = seastate_exchange::inside(p,i,j);
 
     e->depth(i,j)=(inside && p->flagslice4[IJ]>0) ? std::max(p->wd - e->bed(i,j),0.0) : 0.0;
     e->wet(i,j)=(inside && p->flagslice4[IJ]>0 && e->depth(i,j)>=p->A705) ? 1 : 0;

@@ -204,6 +204,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
 {
     if(p->mpi_size>1)
     return "more than one rank (M 10): the device holds the whole grid, run it on one rank";
+    if(p->periodic1>0 || p->periodic2>0)
+    return "periodic sides (DIVEMesh C 21, C 22)";
     if(p->A380>0)
     return "ice floes (A 380)";
     if(p->P167>0)

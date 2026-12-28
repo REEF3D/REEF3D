@@ -25,7 +25,7 @@ Authors: Hans Bihs, Alexander Hanke
 
 void ghostcell::gcx_cart_topology(lexer* p)
 {
-    // one rank that is its own periodic neighbour in y (NHFLOW, read_grid): the exchanges are on
+    // one rank that is its own periodic neighbour in y (NHFLOW, SFLOW, read_grid): the exchanges are on
     if(p->mpi_size==1 && p->periodic2==2)
     do_comms = true;
 

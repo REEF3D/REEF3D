@@ -72,6 +72,15 @@ static void halo(int s, int i, int j, int n, int &ii, int &jj)
     if(s==3) jj=j+n+1;
 }
 
+bool seastate_exchange::inside(lexer *p, int i, int j)
+{
+    const int gi = i + p->origin_i, gj = j + p->origin_j;
+    const bool px = p->periodic1>0 && p->G1==0, py = p->periodic2>0 && p->G1==0;
+
+    return (gi>=0 || (px && p->nb1>=0)) && (gi<p->gknox || (px && p->nb4>=0))
+        && (gj>=0 || (py && p->nb3>=0)) && (gj<p->gknoy || (py && p->nb2>=0));
+}
+
 seastate_exchange::seastate_exchange(lexer *p, int nbin_, int layers_) : nbin(nbin_), layers(std::min(std::max(layers_,1),p->margin)), sent(0)
 {
     for(int s=0; s<4; ++s)

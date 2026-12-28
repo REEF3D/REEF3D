@@ -32,6 +32,7 @@ Architect: Hans Bihs
 #include"seastate_vtp.h"
 #include"fdm_seastate.h"
 #include"lexer.h"
+#include"seastate_exchange.h"
 #include"ghostcell.h"
 #include"met_forcing.h"
 #include"seastate_ice.h"
@@ -215,7 +216,7 @@ void seastate_coupling::environment(lexer *p, slice &eta, slice &WL, slice &U, s
     IMALOOP
     JMALOOP
     {
-    const bool inside = i+p->origin_i>=0 && i+p->origin_i<p->gknox && j+p->origin_j>=0 && j+p->origin_j<p->gknoy;
+    const bool inside = seastate_exchange::inside(p,i,j);
 
         if(!inside || e->wet0(i,j)==0)
         continue;

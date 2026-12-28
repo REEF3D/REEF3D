@@ -4229,7 +4229,7 @@ void sflow_momentum_SI::exchange1(lexer *p, ghostcell *pgc, slice &f)
 {
     // MPI only: the first face of a partition belongs to the neighbour, physical
     // boundary faces are set by bc_setup
-    if(p->mpi_size>1)
+    if(p->mpi_size>1 || p->periodic2==2)
     {
     pgc->gcslparax(p,f,1);
     pgc->gcslparacox(p,f,14);
@@ -4238,7 +4238,7 @@ void sflow_momentum_SI::exchange1(lexer *p, ghostcell *pgc, slice &f)
 
 void sflow_momentum_SI::exchange2(lexer *p, ghostcell *pgc, slice &f)
 {
-    if(p->mpi_size>1 && p->j_dir==1)
+    if((p->mpi_size>1 || p->periodic2==2) && p->j_dir==1)
     {
     pgc->gcslparax(p,f,2);
     pgc->gcslparacox(p,f,14);
@@ -4247,7 +4247,7 @@ void sflow_momentum_SI::exchange2(lexer *p, ghostcell *pgc, slice &f)
 
 void sflow_momentum_SI::exchange4(lexer *p, ghostcell *pgc, slice &f)
 {
-    if(p->mpi_size>1)
+    if(p->mpi_size>1 || p->periodic2==2)
     {
     pgc->gcslparax(p,f,4);
     pgc->gcslparacox(p,f,14);

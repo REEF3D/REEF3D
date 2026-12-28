@@ -285,7 +285,7 @@ int sflow_subgrid::solve(lexer *p, ghostcell *pgc, si_eta2D *psi, solver2D *psol
         psi->solve(p,pgc,psolv,ax,ay,r,eta,react);
         ++it;
 
-        if(p->mpi_size>1)
+        if(p->mpi_size>1 || p->periodic2==2)
         {
         pgc->gcslparax(p,eta,4);
         pgc->gcslparacox(p,eta,14);

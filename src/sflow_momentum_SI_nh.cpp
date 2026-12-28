@@ -1003,7 +1003,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
 
     nh_iter = 0;
 
-    if(!yd && p->mpi_size==1 && !nh_krylov)
+    if(!yd && p->mpi_size==1 && p->periodic2!=2 && !nh_krylov)
     {
         // ---- band LU, the operator probed with five colours (couplings reach two cells)
         if(S.n!=2*N)
