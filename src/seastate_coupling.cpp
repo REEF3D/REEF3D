@@ -37,11 +37,13 @@ Architect: Hans Bihs
 #include"seastate_ice.h"
 #include"background_state.h"
 #include<algorithm>
+#include<chrono>
 #include<iomanip>
 #include<mpi.h>
 #include<cmath>
 #include<vector>
 #include<string>
+#include<thread>
 
 seastate_coupling::seastate_coupling(lexer *p) : pwave(nullptr), pnet(nullptr),
                 Hsw(p),Tpw(p),Fw(p),Gw(p),divM(p),Vbr(p),Urw(p),Sxx(p),Sxy(p),Syy(p),Mx(p),My(p),Fdx(p),Fdy(p),Q(p),B(p),Tsx(p),Tsy(p),Dsf(p),
@@ -711,20 +713,45 @@ void seastate_coupling::gather(lexer *p, ghostcell *pgc, const std::vector<slice
     out[1] = p->simtime;
 }
 
+namespace
+{
+    // MPI_Wait that sleeps: while one model waits for the other its ranks leave the cores (and on a Mac the power and
+    // the memory the GPU shares with them) to the model that computes; the first 0.2 ms without a sleep
+    void quiet_wait(MPI_Request *rq)
+    {
+        int done = 0;
+        const double t0 = MPI_Wtime();
+
+        for(;;)
+        {
+        MPI_Test(rq,&done,MPI_STATUS_IGNORE);
+
+            if(done!=0)
+            return;
+
+            if(MPI_Wtime()-t0 > 2.0e-4)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+}
+
 void seastate_coupling::exchange(lexer *p, ghostcell *pgc, std::vector<double> &out, std::vector<double> &in, int tag_out, int tag_in)
 {
     // root to root over the intercommunicator (send and receive at once: no order between the apps), then to all ranks
     if(p->mpirank==0)
     {
     const double t0 = MPI_Wtime();
-    MPI_Request rq;
+    MPI_Request rq, rr;
     MPI_Isend(out.data(),int(out.size()),MPI_DOUBLE,0,tag_out,seastate_remote::ic,&rq);
-    MPI_Recv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,MPI_STATUS_IGNORE);
-    MPI_Wait(&rq,MPI_STATUS_IGNORE);
+    MPI_Irecv(in.data(),int(in.size()),MPI_DOUBLE,0,tag_in,seastate_remote::ic,&rr);
+    quiet_wait(&rr);
+    quiet_wait(&rq);
     t_wait += MPI_Wtime() - t0;
     }
 
-    MPI_Bcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm);
+    MPI_Request rb;
+    MPI_Ibcast(in.data(),int(in.size()),MPI_DOUBLE,0,pgc->mpi_comm,&rb);
+    quiet_wait(&rb);
 }
 
 void seastate_coupling::bilinear(const std::vector<double> &xs, const std::vector<double> &ys, double x, double y,
