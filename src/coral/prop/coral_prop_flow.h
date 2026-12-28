@@ -93,6 +93,10 @@ namespace coral
     // u: velocity of the water, on permeable surfaces (coral_prop_permeable.h) and on blades in time, with what comes out of a cavity
     struct prop_surface {Vec3 y, v, n; double dS, p; Vec3 u = Vec3::Zero();};
 
+    // a strip of a blade at a time, for its broadband sound: middle of its leading edge; at a quarter of the chord its velocity, the water over it
+    // (relative to it, without what the propeller itself induces) and the unit vectors along the chord to the trailing edge and along the radius
+    struct prop_strip {Vec3 y, v, W, e, s; double chord, span, thickness, r;};
+
     class propeller
     {
     public:
@@ -136,6 +140,7 @@ namespace coral
         bool cavitates() const {return sheet_ || set_.vapour;}
         Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*set_.ns, set_.ns).rowwise().sum().head(3)) : Vec3::Zero();}
         const prop_sheet *cavity() const {return sheet_ ? &*sheet_ : nullptr;}
+        std::vector<prop_strip> strips() const;                 // from the hub to the tip, each on all blades; axes that do not turn
         // perturbation potential and velocity at a point that does not turn
         double potential(const Vec3 &X) const;
         Vec3 velocity(const Vec3 &X) const;

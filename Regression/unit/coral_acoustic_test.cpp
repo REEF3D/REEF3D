@@ -5,8 +5,11 @@
 // rest, in motion, inside the surface; impermeable surface (thickness and loading) at ka 0.1 to 3; the free surface as a
 // mirror; the frame of a flow solver (medium velocity); random time steps; ranks, threads; small volumes in motion against
 // their exact field and against the thickness noise of small spheres, transpiration as a part of a permeable surface; the tones of four rotating
-// blade forces. The spectra: tones, power density, third octaves, levels, files. Errors of the input.
+// blade forces. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
+// where its two forms meet, sections against measured spectra (Paterson and Amiet 1976), a random force that turns against the FW-H kernel,
+// also below a free surface, with a moving observer and close by; strips, cells, threads. Errors of the input.
 // Author: Ahmet Soydan
+#include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_parallel.h"
@@ -1096,6 +1099,309 @@ static void test_spectrum()
     check(throws([&] {write_sound_tones("no/such/folder/x", t);}), "a file that cannot be written is an error");
 }
 
+// a force of constant density in every direction
+struct white : section_noise
+{
+    std::string name() const override {return "white";}
+    std::complex<double> force(const sound_strip&, double, double, double, const sound_medium&) const override {return 1.0;}
+};
+
+// a strip that turns about the x axis, its normal inclined to the axis; no flow over it
+static sound_strip turning(double R, double om, double t, double pitch)
+{
+    const double c = std::cos(om*t), s = std::sin(om*t);
+    const Vec3 er(0.0, c, s), et(0.0, -s, c);
+    sound_strip q;
+    q.y = R*er;
+    q.v = R*om*et;
+    q.s = er;
+    q.e = std::cos(pitch)*et + std::sin(pitch)*Vec3::UnitX();
+    q.span = 1e-6;
+    return q;
+}
+
+static void test_broadband()
+{
+    std::cout<<"broadband sound"<<std::endl;
+    using cplx = std::complex<double>;
+    // Fresnel's integral against a sum over many points, where the two forms meet, and far out
+    double e = 0.0;
+    for(double x : {1e-6, 0.01, 0.7, 3.0, 11.0, 29.0, 35.9999, 36.0, 40.0})
+    {
+        cplx s = 0.0;
+        const int n = 200000;
+        const double h = std::sqrt(x)/n;
+        for(int k = 0; k < n; ++k) {const double u = (k + 0.5)*h; s += h*std::exp(cplx(0.0, -u*u));}
+        e = std::max(e, std::abs(2.0/std::sqrt(2.0*M_PI)*s - sound_fresnel(x)));
+    }
+    check(e < 2e-9 && std::abs(sound_fresnel(1e12) - cplx(0.5, -0.5)) < 1e-6 && sound_fresnel(0.0) == 0.0, fmt("Fresnel's integral: %.1e", e));
+
+    // the two forms of the lift where they meet; phase about the leading edge
+    double dl = 0.0, dph = 0.0;
+    for(double M : {0.01, 0.02, 0.1, 0.35, 0.5})
+        for(double X : {-0.9, -0.5, 0.0, 0.5, 0.9})
+        {
+            const double K = 0.4*(1.0 - M*M)/M;
+            const cplx a = turbulence_noise::lift(K, M, X, turbulence_noise::compact), b = turbulence_noise::lift(K, M, X, turbulence_noise::long_plate);
+            const cplx a0 = turbulence_noise::lift(K, M, 0.0, turbulence_noise::compact), b0 = turbulence_noise::lift(K, M, 0.0, turbulence_noise::long_plate);
+            dl = std::max(dl, std::fabs(20.0*std::log10(std::abs(a/b))));
+            dph = std::max(dph, std::fabs(std::arg(a/a0*b0/b)));
+        }
+    check(dl < 1.5 && dph < 0.15, fmt("lift of the short and the long plate at mu 0.4: %.2f dB apart, change of the phase with the direction %.3f rad", dl, dph));
+    const cplx in = turbulence_noise::lift(5.0, 0.3, 0.9989), at = turbulence_noise::lift(5.0, 0.3, 1.2);
+    check(std::abs(in/at - 1.0) < 2e-3 && std::isfinite(std::abs(turbulence_noise::lift(5.0, 0.3, -1.0))), "along the plate: finite");
+
+    // the spectrum in the force: that of isotropic turbulence, integrated over the wave numbers across the blade; the limits of the bands
+    {
+        const double u = 0.4, len = 0.3, ke = std::sqrt(M_PI)*std::tgamma(5.0/6.0)/std::tgamma(1.0/3.0)/len;
+        const double A = 55.0/(9.0*std::sqrt(M_PI))*std::tgamma(5.0/6.0)/std::tgamma(1.0/3.0)*u*u/ke;
+        sound_strip q;
+        q.W = Vec3(30.0, 0.0, 0.0);
+        q.chord = 0.2;
+        q.span = 0.1;
+        sound_medium m;
+        m.c0 = 60.0;                                            // Mach 0.5: a wave number along the span that matters
+        double worst = 0.0;
+        for(double f : {2.0, 20.0, 200.0}) for(double Y : {0.0, 0.6, -1.5})
+        {
+            const double w = 2.0*M_PI*f, k2 = std::pow(w/30.0, 2) + std::pow(w*Y/m.c0, 2), a = std::sqrt(k2 + ke*ke);
+            double Phi = 0.0;
+            const int n = 4000;
+            for(int i = 0; i < n; ++i)                          // kz = a tan(x)
+            {
+                const double x = ((i + 0.5)/n - 0.5)*M_PI, kz = a*std::tan(x), K = k2 + kz*kz, E = A*std::pow(K/(ke*ke), 2)/std::pow(1.0 + K/(ke*ke), 17.0/6.0);
+                Phi += E/(4.0*M_PI*K)*(1.0 - kz*kz/K)*a/std::pow(std::cos(x), 2)*M_PI/n;
+            }
+            const double S = 32.0*std::pow(M_PI, 4)*m.rho*m.rho*0.01*30.0*0.1*std::norm(turbulence_noise::lift(w*0.1/30.0, 0.5, 0.2))*Phi;
+            worst = std::max(worst, std::fabs(std::norm(turbulence_noise(u, len).force(q, f, 0.2, Y, m))/S - 1.0));
+        }
+        bool bands = true;
+        for(double from : {45.0, 48.0, 53.0, 56.0, 63.0}) for(double to : {900.0, 1100.0, 1150.0})
+        {
+            const std::vector<sound_band> b = sound_third_octaves(from, to);
+            bands = bands && b[0].f0 <= from && from < b[0].f1 && b.back().f0 <= to && to < b.back().f1;
+            for(size_t i = 1; i < b.size(); ++i) bands = bands && std::fabs(b[i].f0/b[i - 1].f1 - 1.0) < 1e-12;
+        }
+        check(worst < 2e-4 && bands, fmt("the spectrum of the gusts against the integral of the spectrum tensor after von Karman: %.1e; third octaves between two frequencies", worst));
+    }
+
+    // NACA 0012, chord 0.23 m, span 0.53 m, behind a grid, 2.25 m above it (NASA CR-2733, figure 13, digitised within 0.2 dB): U, turbulence [%],
+    // angle and level correction of the shear layer, first frequency, then dB re 20 uPa every 100 Hz; without the points that the report corrects
+    // by more than 2 dB for background noise
+    struct run_data {double U, w, th, a, f0; std::vector<double> L;};
+    const std::vector<run_data> data = {
+        {165, 4.14, 69, 1.4, 300, {78.3, 80.0, 80.5, 80.2, 80.5, 80.1, 79.0, 79.9, 77.7, 76.7, 74.7, 75.3, 72.4, 72.2, 71.2, 71.2, 71.0, 71.5, 72.2, 71.7, 71.2,
+                                   70.4, 69.5, 69.6, 68.5, 67.7, 67.4, 66.1, 66.5, 65.3, 65.9, 64.7, 64.4, 63.9, 62.2, 63.5, 62.2, 63.3, 63.1, 61.7, 62.5}},
+        {120, 4.14, 75, 0.8, 300, {74.6, 75.9, 76.1, 74.5, 74.3, 74.2, 71.9, 71.6, 68.9, 67.8, 64.6, 64.2, 63.9, 63.3, 62.3, 62.2, 62.3, 61.8, 62.0, 61.4, 60.9, 59.9, 59.1}},
+        {90, 4.82, 79, 0.5, 300, {69.1, 70.8, 70.0, 69.5, 67.9, 66.8, 64.1, 63.9, 60.7, 59.7, 56.9, 55.1, 54.0, 54.5, 53.1}},
+        {60, 3.92, 83, 0.3, 200, {60.0, 61.7, 62.9, 61.9, 59.8, 57.4, 55.9, 52.4, 52.2, 48.3}},
+        {40, 4.53, 86, 0.2, 200, {52.4, 51.9, 51.3, 49.3, 46.3, 44.0, 41.3, 37.7, 36.5, 33.1, 31.2, 28.7}}};
+    sound_medium air;
+    air.c0 = 340.0;
+    air.rho = 1.2;
+    double sum = 0.0, thin = 0.0, mean = 0.0;
+    int n = 0, nthin = 0;
+    for(const run_data &d : data)
+    {
+        turbulence_noise g(0.01*d.w*d.U, 0.030);
+        g.span_scale = 0.75;                                    // measured, figure 5 of the report
+        sound_strip q;
+        q.W = air.U = Vec3(d.U, 0.0, 0.0);
+        q.chord = 0.23;
+        q.span = 0.53;
+        const double th = d.th*M_PI/180.0;
+        for(size_t i = 0; i < d.L.size(); ++i)
+        {
+            const double f = d.f0 + 100.0*i;
+            const std::vector<double> S = strip_sound(g, air, {{0.0, {q}}}, Vec3(2.25*std::cos(th), 0.0, 2.25*std::sin(th)), Vec3::Zero(), -1.0, 1.0, {f - 0.5, f + 0.5});
+            const double r = sound_level(S[0], 20e-6) - d.a - d.L[i];
+            sum += r*r; mean += r; ++n;
+            if(f*0.12*0.23/d.U < 0.5) {thin += r*r; ++nthin;}
+        }
+    }
+    check(n == 101 && std::sqrt(sum/n) < 2.5 && std::sqrt(thin/nthin) < 2.0, fmt("section in turbulence, 40 to 165 m/s, against measured spectra: mean %+.1f, rms %.2f dB (%.0f points); f thickness/U < 0.5: %.2f dB (%.0f)",
+          mean/n, std::sqrt(sum/n), n, std::sqrt(thin/nthin), nthin));
+
+    // a force of random history and constant density turns: the kernel in time against the formula, in third octaves above twice the shaft
+    // rate (below, the force does not go straight on while the sound forms: +1.7 and +4.2 dB at 1.75 times the shaft rate at Mach 0.3)
+    struct turn_case {const char *what; double c, om, U, weight; Vec3 x, v; bool moving_water;};
+    const double R = 1.0, pitch = 0.6;
+    const std::vector<turn_case> cases = {
+        {"Mach 0.02", 1500.0, 30.0, 0.0, 0.0, Vec3(20.0, 0.0, 30.0), Vec3::Zero(), false},
+        {"Mach 0.3, water moving", 1500.0, 450.0, 150.0, 0.0, Vec3(-20.0, 5.0, 30.0), Vec3::Zero(), true},
+        {"Mach 0.3, in the plane, observer coming at Mach 0.1", 1500.0, 450.0, 0.0, 0.0, Vec3(0.0, 0.0, 2500.0), Vec3(0.0, 0.0, -150.0), false},
+        {"close: 1 m from the circle", 1500.0, 30.0, 0.0, 0.0, Vec3(1.0, 0.0, 1.0), Vec3::Zero(), false},
+        {"below a free surface", 1500.0, 30.0, 0.0, -1.0, Vec3(25.0, 0.0, 1.0), Vec3::Zero(), false}};
+    const double fs = 24000.0, T = 4.0, fa = 60.0, fb = 1500.0;
+    std::mt19937 gen(7);
+    std::normal_distribution<double> gauss;
+    // white noise between fa and fb, 1 N^2/Hz: tones at all multiples of 1/T with random amplitudes
+    const int n0 = (int)(fa*T), n1 = (int)(fb*T), N = (int)(fs*T);
+    std::vector<double> F(N, 0.0);
+    {
+        std::vector<cplx> z(n1 - n0), w(n1 - n0);
+        for(int k = 0; k < n1 - n0; ++k) {z[k] = std::sqrt(0.5/T)*cplx(gauss(gen), gauss(gen))*std::sqrt(2.0); w[k] = std::exp(cplx(0.0, 2.0*M_PI*(n0 + k)/T/fs));}
+        for(int i = 0; i < N; ++i) for(int k = 0; k < n1 - n0; ++k) {F[i] += z[k].real(); z[k] *= w[k];}
+    }
+    const double Sf = [&] {const sound_density d = sound_power_density(F, 1.0/fs, 4800); double s = 0.0; int m = 0; for(int k = 20; k*d.df < 1300.0; ++k) {s += d.S[k]; ++m;} return s/m;}();
+    for(const turn_case &c : cases)
+    {
+        const double depth = c.weight != 0.0 ? 3.0 : 0.0;       // of the centre below the surface
+        fwh_kernel k(c.c, RHO, 1.0/fs);
+        k.add_surface(fwh_surface::volume, 1);
+        const int o = k.add_observer(c.x, c.v);
+        if(depth > 0.0) k.add_mirror(o, depth, c.weight);
+        sound_medium m;
+        m.c0 = c.c;
+        m.rho = RHO;
+        m.mirror = depth;
+        m.weight = c.weight;
+        if(c.moving_water) m.U = Vec3(c.U, 0.0, 0.0);
+        k.set_medium_velocity(m.U);
+        std::vector<fwh_panel> p(1);
+        std::vector<sound_strips> all;
+        for(int i = 0; i < N; ++i)
+        {
+            const double t = i/fs;
+            const sound_strip q = turning(R, c.om, t, pitch);
+            p[0].y = q.y;
+            p[0].v = q.v;
+            p[0].n = q.e.cross(q.s);
+            p[0].dS = 1.0;
+            p[0].p = F[i];
+            k.step(t, p);
+            if(i%80 == 0) all.push_back({t, {q}});
+        }
+        double t0;
+        const std::vector<double> y = k.complete_signal(o, t0);
+        const auto a = sound_third_octaves(sound_power_density(y, 1.0/fs, 4800), 900.0);
+        double worst = 0.0, off = 0.0, r2 = 0.0;
+        int nb = 0;
+        for(const sound_band &b : a) if(b.f0 > 100.0 && b.fc > c.om/M_PI)
+        {
+            const std::vector<double> S = strip_sound(white(), m, all, c.x, c.v, t0, t0 + (y.size() - 1.0)/fs, {b.f0, std::sqrt(b.f0*b.f1), b.f1});
+            const double d = 10.0*std::log10(Sf*(S[0]*(std::sqrt(b.f0*b.f1) - b.f0) + S[1]*(b.f1 - std::sqrt(b.f0*b.f1)))/b.mean_square);
+            if(std::fabs(d) > std::fabs(worst)) worst = d;
+            off += d; r2 += d*d; ++nb;
+        }
+        check(nb >= 8 && std::fabs(off/nb) < 0.2 && std::sqrt(r2/nb) < 0.5, std::string("random force that turns, ") + c.what + fmt(": against the kernel mean %+.2f, rms %.2f, largest %+.2f dB (%.0f bands)", off/nb, std::sqrt(r2/nb), worst, nb));
+    }
+
+    // a blade below a free surface: the same with one strip as with 30, with 3 cells as with 300; no sound on the surface; far below it and
+    // at high frequency the two paths add their powers
+    sound_medium w;
+    w.mirror = 0.0;
+    w.weight = -1.0;
+    const turbulence_noise g(0.3, 0.5);
+    auto blade = [](int n, double depth)
+    {
+        std::vector<sound_strip> s(n);
+        for(int i = 0; i < n; ++i)
+        {
+            sound_strip &q = s[i];
+            q.s = Vec3(0.0, 0.6, 0.8);
+            q.e = Vec3(0.6, 0.64, -0.48);
+            q.y = Vec3(0.0, 0.0, -depth) + ((i + 0.5)/n - 0.5)*2.0*q.s;
+            q.v = -20.0*q.e;
+            q.W = 20.0*q.e;
+            q.chord = 1.0;
+            q.span = 2.0/n;
+        }
+        return std::vector<sound_strips>{{0.0, s}};
+    };
+    auto cells = [](double a, double b, int n) {std::vector<double> e; for(int i = 0; i <= n; ++i) e.push_back(a*std::pow(b/a, (double)i/n)); return e;};
+    auto total = [&](const std::vector<double> &S, const std::vector<double> &e) {double s = 0.0; for(size_t i = 0; i < S.size(); ++i) s += S[i]*(e[i + 1] - e[i]); return s;};
+    auto sound = [&](const sound_medium &m, int n, double depth, const Vec3 &x, const std::vector<double> &c) {return total(strip_sound(g, m, blade(n, depth), x, Vec3::Zero(), -1.0, 9.0, c), c);};
+    const Vec3 far(60.0, 30.0, -15.0);
+    double es = 0.0, ec = 0.0;
+    for(double f : {20.0, 80.0, 300.0, 1000.0, 5000.0})
+    {
+        const double a = sound(w, 30, 6.0, far, cells(f, 1.26*f, 300));
+        es = std::max(es, std::fabs(sound(w, 1, 6.0, far, cells(f, 1.26*f, 300))/a - 1.0));
+        ec = std::max(ec, std::fabs(sound(w, 30, 6.0, far, cells(f, 1.26*f, 3))/a - 1.0));
+    }
+    check(es < 0.02 && ec < 0.02, fmt("below a free surface: 1 strip against 30 %.1e, 3 cells per third octave against 300 %.1e", es, ec));
+    sound_medium open = w;
+    open.weight = 0.0;
+    const std::vector<double> low = cells(5.0, 6.0, 4), high = cells(8000.0, 16000.0, 40);
+    const double on = sound(w, 10, 6.0, Vec3(60.0, 30.0, 0.0), high)/sound(open, 10, 6.0, Vec3(60.0, 30.0, 0.0), high);
+    const double both = 10.0*std::log10(sound(w, 10, 60.0, Vec3(60.0, 30.0, -55.0), high)/sound(open, 10, 60.0, Vec3(60.0, 30.0, -55.0), high));
+    const double image = sound(open, 10, 60.0, Vec3(60.0, 30.0, 55.0), high)/sound(open, 10, 60.0, Vec3(60.0, 30.0, -55.0), high);
+    check(on < 1e-14 && std::fabs(both - 10.0*std::log10(1.0 + image)) < 0.02, fmt("on the surface %.0e of the sound without it; high frequency: %+.2f dB, the sum of the powers of both paths %+.2f dB", on, both, 10.0*std::log10(1.0 + image)));
+    // low frequency against the two forces with their signs, by hand
+    {
+        const std::vector<sound_strips> b = blade(1, 6.0);
+        const sound_strip &q = b[0].s[0];
+        const double f = std::sqrt(low[0]*low[1]);
+        cplx p = 0.0;
+        for(double z : {1.0, -1.0})
+        {
+            const Vec3 d = Vec3(far(0), far(1), z*far(2)) - q.y;
+            const double r = d.norm(), k = 2.0*M_PI*f/w.c0, nr = q.e.cross(q.s).dot(d)/r;
+            p += z*nr*(cplx(0.0, k)/r + 1.0/(r*r))/(4.0*M_PI)*std::exp(cplx(0.0, -k*r));
+        }
+        const double S = std::norm(p*g.force(q, f, 0.0, 0.0, open)), a = strip_sound(g, w, b, far, Vec3::Zero(), -1.0, 9.0, {low[0], low[1]})[0];
+        const double c = strip_sound(g, open, b, far, Vec3::Zero(), -1.0, 9.0, {low[0], low[1]})[0];
+        check(std::fabs(10.0*std::log10(a/S)) < 0.35, fmt("low frequency, force and image with their phases: %.2f dB apart (Mach 0.013 left out by hand); the surface makes %+.1f dB", 10.0*std::log10(a/S), 10.0*std::log10(a/c)));
+    }
+
+    // white force at rest close to the surface, where the near field turns the phase of the two paths by different angles: the exact field
+    {
+        sound_strip q;
+        q.y = Vec3(0.2, 0.0, -1.0);
+        q.e = Vec3(0.6, 0.0, 0.8);
+        q.span = 1e-6;
+        double worst = 0.0;
+        for(double f : {40.0, 150.0, 400.0, 900.0}) for(const Vec3 &x : {Vec3(1.0, 0.7, -0.6), Vec3(-0.5, 0.2, -2.5)})
+        {
+            cplx p = 0.0;
+            for(double z : {1.0, -1.0})
+            {
+                const Vec3 d = Vec3(x(0), x(1), z*x(2)) - q.y;
+                p += z*q.e.cross(q.s).dot(d)/d.norm()*(cplx(0.0, 2.0*M_PI*f/w.c0)/d.norm() + 1.0/d.squaredNorm())/(4.0*M_PI)*std::exp(cplx(0.0, -2.0*M_PI*f/w.c0*d.norm()));
+            }
+            worst = std::max(worst, std::fabs(strip_sound(white(), w, {{0.0, {q}}}, x, Vec3::Zero(), -1.0, 9.0, {f*0.9999, f*1.0001})[0]/std::norm(p) - 1.0));
+        }
+        // an observer that rises: the sound of the image is that of blades mirrored in the surface
+        std::vector<sound_strips> b = blade(10, 60.0), c = b;
+        for(sound_strip &s : c[0].s) for(Vec3 *v : {&s.y, &s.v, &s.W, &s.e, &s.s}) (*v)(2) *= -1.0;
+        const Vec3 x(60.0, 30.0, -25.0), v(100.0, 0.0, 400.0);
+        const double sum = total(strip_sound(g, open, b, x, v, -1.0, 9.0, high), high) + total(strip_sound(g, open, c, x, v, -1.0, 9.0, high), high);
+        const double d = 10.0*std::log10(total(strip_sound(g, w, b, x, v, -1.0, 9.0, high), high)/sum);
+        // on the surface nothing is left, also not a density below 0
+        double least = 1.0;
+        for(int i = 0; i < 20; ++i) for(double s : strip_sound(g, w, blade(10, 6.0), Vec3(3.0*i, 7.0, 0.0), Vec3::Zero(), -1.0, 9.0, high)) least = std::min(least, s);
+        check(worst < 1e-5 && std::fabs(d) < 0.02 && least >= 0.0, fmt("force and image at rest, close: %.1e from the exact field; observer rising at Mach 0.27: %.3f dB from the powers of blades and mirrored blades", worst, d));
+    }
+
+    // threads, times, input
+    std::vector<sound_strips> all;
+    for(int i = 0; i < 40; ++i) {all.push_back(blade(5, 6.0)[0]); all.back().t = 0.1*i; for(sound_strip &q : all.back().s) q.y(0) -= 0.5*i;}
+    const std::vector<double> e3 = cells(10.0, 10000.0, 30), s1 = strip_sound(g, w, all, far, Vec3::Zero(), 1.0, 3.0, e3);
+    set_threads(4);
+    const bool same = strip_sound(g, w, all, far, Vec3::Zero(), 1.0, 3.0, e3) == s1;
+    set_threads(1);
+    const double r = far.norm()/w.c0;
+    const std::vector<sound_strips> part(all.begin() + 10, all.begin() + 30);       // sent from 1.0 to 2.9 s, there 0.05 s later
+    check(same && s1.size() == 30 && strip_sound(g, w, part, far, Vec3::Zero(), -9.0, 99.0, e3) == s1 && strip_sound(g, w, all, far, Vec3::Zero(), 4.0 + r, 9.0, e3).empty(),
+          "4 threads: bitwise; only what arrives in the time that is asked for");
+    {std::ofstream o("coral_acoustic_test.tmp"); o << "# r/R w L\n0.4 0.1 0.2   # inner\n\n0.8 0.3 0.4\n";}
+    turbulence_noise t;
+    std::string msg;
+    const bool ok = t.read("coral_acoustic_test.tmp", msg);
+    check(ok && std::fabs(t.velocity(0.5) - 0.15) < 1e-15 && std::fabs(t.length(0.5) - 0.25) < 1e-15 && t.velocity(0.1) == 0.1 && t.length(1.0) == 0.4, "turbulence over the radius from a file");
+    int bad = 0;
+    for(const char *l : {"0.4 0.1\n", "0.4 0.1 0.2 3\n", "0.4 0.1 0\n", "0.4 -1 0.2\n", "0.4 0.1 0.2\n0.3 0.1 0.2\n", "x 0.1 0.2\n", "# nothing\n"})
+    {
+        {std::ofstream o("coral_acoustic_test.tmp"); o << l;}
+        msg.clear();
+        bad += !t.read("coral_acoustic_test.tmp", msg) && !msg.empty();
+    }
+    std::remove("coral_acoustic_test.tmp");
+    check(bad == 7 && !t.read("no_such_file", msg) && throws([&] {strip_sound(g, w, all, far, Vec3::Zero(), 0.0, 1.0, {10.0, 5.0});}) && throws([&] {strip_sound(g, w, all, far, Vec3(1600.0, 0.0, 0.0), 0.0, 1.0, e3);}),
+          "errors of the file, of the frequencies, an observer faster than the sound");
+}
+
 static void test_errors()
 {
     std::cout<<"errors"<<std::endl;
@@ -1133,6 +1439,7 @@ int main()
     test_quadrupole();
     test_tones();
     test_spectrum();
+    test_broadband();
     test_errors();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;

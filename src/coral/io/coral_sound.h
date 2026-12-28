@@ -40,6 +40,11 @@ Author: Ahmet Soydan
 //                          The difference of the two and its share: the quadrupoles inside the surface, but also the force on the sheets of the
 //                          wake, which stay where they are put, and in a wake field the force that Bernoulli's pressure leaves out there. In
 //                          uniform inflow it is of the order of the quadrupoles, in a wake field most of it is the model (coral/prop/README.md)
+//   sound_broadband.dat    of propellers with a line acoustic_broadband (coral/acoustic/coral_acoustic_broadband.h), per observer and third octave from
+//                          the blade rate on: mean square [Pa^2] and level of every mechanism, of the resolved tones in the band, and of all together:
+//                          mean squares are added, for the broadband sound has no phase to the tones. More than one propeller: also their
+//                          sum, as 'all'. sound_broadband_density.dat: the same mechanisms as densities [Pa^2/Hz], 4 values per third octave.
+//                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -47,6 +52,7 @@ Author: Ahmet Soydan
 #ifndef CORAL_SOUND_H_
 #define CORAL_SOUND_H_
 
+#include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_types.h"
@@ -55,6 +61,7 @@ Author: Ahmet Soydan
 #include<memory>
 #include<ostream>
 #include<string>
+#include<utility>
 #include<vector>
 
 namespace coral
@@ -76,6 +83,8 @@ namespace coral
         void add_propeller(prop_load&);
         // before the start of the propeller
         void add_permeable(const std::string &name, prop_load&, const prop_permeable_settings&);
+        // a broadband mechanism on the blades, before add_propeller; files up to the frequency to [Hz]
+        void add_broadband(const prop_load&, std::shared_ptr<const section_noise>, double to);
         int permeables() const {return (int)per_.size();}
         int observers() const {return (int)obs_.size();}
         int propellers() const {return (int)src_.size();}
@@ -86,6 +95,9 @@ namespace coral
         // of permeable surface i, and that of the blades of its propeller at the same times; false also for an observer inside
         bool permeable_signal(int o, int i, double &t0, std::vector<double> &p, std::vector<double> &blades) const;
         double dt() const {return dt_;}
+        // density [Pa^2/Hz] of mechanism k of a propeller at observer o, mean over the cells between the edges and the time t0 < t <= t1
+        std::vector<double> broadband(int o, int propeller, int k, double t0, double t1, const std::vector<double> &edges) const;
+        const std::vector<sound_strips> &strips(int propeller) const {return src_[propeller]->strips;}  // that are kept for it
 
         void restarted(double t);                               // before the first step
         bool due(double t) const {return s_.every > 0.0 && t >= next_;}
@@ -105,15 +117,25 @@ namespace coral
             double from = 0.0, last = -std::numeric_limits<double>::infinity();
             Vec3 U = Vec3::Zero();
             std::unique_ptr<fwh_kernel> k;
+            // broadband: the mechanisms, and the strips at every keep-th step from the first one that is kept
+            std::vector<std::shared_ptr<const section_noise>> model;
+            std::vector<sound_strips> strips;
+            long steps = 0, keep = 1, first = -1;
+            int again = 1;                                      // of the strips kept: the blades stand as before after this many
         };
+        struct tone_sum {int o, i; double t0, t1; std::vector<sound_tone> c;};         // of propeller i (or all) at o, in that time
         void step(source&, double t, const std::vector<prop_surface>&);
+        void keep_strips(source&, double t);
+        sound_medium medium(const source&) const;
         bool one_rate() const;
         bool cavity() const;                                    // of any propeller
         static bool range(const std::vector<const source*>&, int o, double dt, long &k0, long &k1);
         static void add(const source&, int o, int part, long k0, std::vector<double> &p);
-        // of whole revolutions at the end of a signal from the time from on; empty: less than one
+        // whole revolutions at the end of a signal of n values from the time from on: the number of values, 0: less than one
+        long whole(long n, double t0, double from, const source&) const;
         std::vector<sound_tone> tones(const std::vector<double> &p, double t0, double from, const source&, int nh) const;
         void write_permeable(const std::string &dir, std::ostream *msg);
+        void write_broadband(const std::string &dir, const std::vector<tone_sum>&, std::ostream *msg);
 
         sound_settings s_;
         double dt_ = 0.0, next_ = 0.0;
@@ -121,6 +143,8 @@ namespace coral
         std::vector<observer> obs_;
         std::vector<std::unique_ptr<source>> src_, per_;
         std::vector<fwh_panel> buf_;
+        std::vector<std::pair<const prop_load*, std::shared_ptr<const section_noise>>> broad_;
+        double to_ = 0.0;                                       // [Hz], of the broadband sound
     };
 }
 

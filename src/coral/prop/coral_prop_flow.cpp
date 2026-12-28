@@ -382,6 +382,40 @@ std::vector<int> propeller::cavity_panels(bool with_hub) const
     return a;
 }
 
+std::vector<prop_strip> propeller::strips() const
+{
+    std::vector<prop_strip> a;
+    for(int j = 0; j < set_.ns; ++j)
+    {
+        // the edges of the strips follow the hub: the mean of leading and trailing edge
+        auto radius = [&](int m) {const Vec3 &l = blade_.at(set_.nc, m), &t = blade_.at(0, m); return 0.5*(std::hypot(l(1), l(2)) + std::hypot(t(1), t(2)));};
+        const double r0 = radius(j), r1 = radius(j + 1), r = 0.5*(r0 + r1);
+        const prop_section g = geo_.section(r);
+        const double ph = std::atan(g.pitch/(2.0*M_PI*r));
+        // on the nose-tail line, u from the reference line (coral_prop_geometry.h)
+        auto point = [&](double u) {const double th = -u*std::cos(ph)/r; return Vec3(g.rake + u*std::sin(ph), r*std::sin(th), r*std::cos(th));};
+        const Vec3 le = point(-g.lead), q = point(-g.lead + 0.25*g.chord);
+        prop_strip s;
+        s.r = r;
+        s.span = r1 - r0;
+        s.chord = g.chord;
+        s.thickness = geo_.thickness(r);
+        // the axes where the lift is, at a quarter of the chord: the blade is curved
+        const Vec3 e = std::sin(ph)*Vec3::UnitX() - std::cos(ph)*tangent(q), er(0.0, q(1)/r, q(2)/r);
+        for(int k = 0; k < geo_.blades; ++k)
+        {
+            const Mat3 R = turn(angle(k));
+            s.y = R*le;
+            s.e = R*e;
+            s.s = R*er;
+            s.v = omega_*r*tangent(R*q);
+            s.W = water(R*q) - s.v;
+            a.push_back(s);
+        }
+    }
+    return a;
+}
+
 std::vector<prop_volume> propeller::cavities() const
 {
     std::vector<prop_volume> a;

@@ -91,6 +91,7 @@ namespace coral
         Vec3 water() const {return s_.speed*down_;}                     // global velocity of the water far away
         // the cavities as volumes, per blade and strip, global at its last step
         std::vector<prop_volume> cavities() const;
+        std::vector<prop_strip> strips() const;                         // of the blades, likewise
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
         // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number

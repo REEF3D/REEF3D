@@ -32,6 +32,7 @@ The permeable surface and the given cavity are checks of the method against itse
     acoustic_observer H1 0 0 -100
     acoustic_observer H2 0 50 -20 moving ship
     acoustic_permeable S propeller P                                         # optional: radius 1.4, x/R -2.3 to 1, 4 caps
+    acoustic_broadband P turbulence 0.45 0.79                                # optional: rms velocity m/s, length m of the turbulence: yours
 
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
@@ -407,6 +408,25 @@ steps) and in 4 runs of 20 revolutions. 4 to 5 iterations per step in uniform in
 with 80 panels, but with 28, 40, 56 and 120.
 
 Without a computed cavity all results are those from before, to the last digit. Programs and all numbers: case 8 of the plan of the sound solver (`checks/08_*`, not in this repository).
+
+### Broadband sound
+
+`acoustic_broadband` gives the strips of the blades (`propeller::strips`: chord, axes and the water over them with the wake field, at 24 or more angles of
+the revolutions of the tones) to the model of `acoustic/`, whose accuracy is in the README there. Strips against the geometry: area 0.6582, expanded blade area 0.6576;
+the same sound on a ship and in a tunnel to 1e-8 dB, left-handed 1e-15 dB, 24 angles against 240 less than 0.001 dB; broadband + tones = total to 4e-6.
+
+An example, E779A at full scale (7.9 m, 1.6 1/s, J 0.71, wake field of the unit test, hub 6 m below the surface, turbulence 5 % and 0.1 D), whole range, dB re 1 uPa:
+
+| observer | tones (3 harmonics of 6.4 Hz) | broadband | together |
+|---|---|---|---|
+| 94 m below | 122.2 | 123.0 | 125.7 |
+| 300 m beside, 20 m deep | 90.1 | 100.0 | 100.4 |
+| on the hull, 6 m away | 165.6 | 157.5 | 166.2 |
+
+It takes 0.1 s of 5.6 s. The tones are the same to the last digit. 14 deliberate errors in this part were each found by the test.
+
+* **The speed over the blades is without what the propeller itself induces:** by the actuator disc 2.5 % more at 0.7 R at J 0.71, 1.7 % at J 0.88, up to 0.5 dB.
+* The files `sound_broadband.dat` and `sound_broadband_density.dat`: `io/coral_sound.h`.
 
 ## Cost
 

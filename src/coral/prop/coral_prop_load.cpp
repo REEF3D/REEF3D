@@ -123,6 +123,22 @@ std::vector<prop_volume> prop_load::cavities() const
     return s;
 }
 
+std::vector<prop_strip> prop_load::strips() const
+{
+    std::vector<prop_strip> s = p_->strips();
+    const Mat3 A = A_*S_;
+    for(prop_strip &q : s)
+    {
+        const Vec3 y = sh_ + A*q.y;
+        q.v = now_.v + now_.R*(now_.w.cross(y) + A*q.v);
+        q.W = now_.R*(A*q.W);
+        q.e = now_.R*(A*q.e);
+        q.s = now_.R*(A*q.s);
+        q.y = now_.x + now_.R*y;
+    }
+    return s;
+}
+
 void prop_load::commit(const model &m, double t, double dt)
 {
     const pose end = of(m.body(s_.body));

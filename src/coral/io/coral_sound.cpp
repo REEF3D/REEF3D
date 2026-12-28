@@ -59,10 +59,25 @@ void sound_output::add_propeller(prop_load &p)
     q->nh = std::max(1, p.settings().flow.steps/(10*p.flow().geometry().blades));
     q->nh = std::max(1, std::min(q->nh, (int)std::floor(angles_per_period(p)/8.0 + 1e-9)));
     q->U = p.water();
+    for(const auto &b : broad_) if(b.first == &p) q->model.push_back(b.second);
+    {
+        // at least 24 angles of a blade in a revolution
+        const int Z = p.flow().geometry().blades, steps = p.settings().flow.steps, a = std::max(1, steps/(Z*((23 + Z)/Z))), m = std::max(1, steps/a);
+        q->keep = a;
+        q->again = m%Z == 0 ? m/Z : m;
+    }
     source *s = q.get();
     p.listener = [this, s](double t, const std::vector<prop_surface> &x) {step(*s, t, x);};
     dt_ = src_.empty() ? p.dt() : std::min(dt_, p.dt());
     src_.push_back(std::move(q));
+}
+
+void sound_output::add_broadband(const prop_load &p, std::shared_ptr<const section_noise> x, double to)
+{
+    for(const auto &b : broad_) if(b.first == &p && b.second->name() == x->name()) throw std::runtime_error(x->name() + " of the propeller '" + p.name() + "' is there already");
+    if(!(to > p.blade_rate())) throw std::runtime_error("the frequency must be above the blade rate");
+    broad_.emplace_back(&p, std::move(x));
+    to_ = std::max(to_, to);
 }
 
 void sound_output::add_permeable(const std::string &name, prop_load &p, const prop_permeable_settings &x)
@@ -118,6 +133,7 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
     // a coupled run may repeat a step: the kernel keeps what it had first
     if(!(t > s.last + 1e-6*dt_)) return;
     s.last = t;
+    if(!s.model.empty()) keep_strips(s, t);
     buf_.resize(x.size());
     for(size_t i = 0; i < x.size(); ++i)
     {
@@ -144,6 +160,34 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
         }
     }
     s.k->step(t, buf_);
+}
+
+void sound_output::keep_strips(source &s, double t)
+{
+    const long i = s.steps++;
+    if((i - std::max(0L, s.first))%s.keep) return;
+    sound_strips a;
+    a.t = t;
+    for(const prop_strip &q : s.p->strips())
+    {
+        sound_strip b;
+        b.y = q.y; b.v = q.v; b.W = q.W; b.e = q.e; b.s = q.s;
+        b.chord = q.chord; b.span = q.span; b.thickness = q.thickness;
+        b.place = q.r/s.p->flow().geometry().tip_radius();
+        a.s.push_back(b);
+    }
+    // what everybody hears before the time of the tones is not needed
+    bool late = obs_.empty();
+    for(const observer &o : obs_) late = late || t + 1.2*(o.x + o.v*t - a.s[0].y).norm()/s_.c0 >= s.from;
+    if(!late) return;
+    if(s.first < 0) s.first = i;
+    s.strips.push_back(std::move(a));
+    // a long run: fewer of them, at other revolutions but at all angles as before
+    if((int)s.strips.size() <= 48*(s.again + 1)) return;
+    size_t n = 0;
+    for(size_t k = 0; k < s.strips.size(); k += s.again + 1) {if(k != n) s.strips[n] = std::move(s.strips[k]); ++n;}
+    s.strips.resize(n);
+    s.keep *= s.again + 1;
 }
 
 // the elements m with begin < m dt <= end for all of them
@@ -206,14 +250,19 @@ bool sound_output::permeable_signal(int o, int i, double &t0, std::vector<double
     return true;
 }
 
+long sound_output::whole(long n, double t0, double from, const source &s) const
+{
+    const double T = s.p->flow().geometry().blades/s.f;
+    const long k = std::max(0L, (long)std::ceil((from - t0)/dt_)), m = (long)std::floor((double)(n - k)*dt_/T + 1e-6);
+    if((double)(n - k)*dt_ < (1.0 + 1e-6)*T) return 0;
+    return std::min(n - k, std::lround(m*T/dt_));
+}
+
 std::vector<sound_tone> sound_output::tones(const std::vector<double> &c, double t0, double from, const source &s, int nh) const
 {
     // whole revolutions, by the shaft rate: every Z-th tone
-    const int Z = s.p->flow().geometry().blades;
-    const double T = Z/s.f;
-    const long n = (long)c.size(), k = std::max(0L, (long)std::ceil((from - t0)/dt_)), m = (long)std::floor((double)(n - k)*dt_/T + 1e-6);
-    if((double)(n - k)*dt_ < (1.0 + 1e-6)*T) return {};
-    const long len = std::min(n - k, std::lround(m*T/dt_));
+    const long n = (long)c.size(), len = whole(n, t0, from, s);
+    if(!len) return {};
     return sound_tones(std::vector<double>(c.end() - len, c.end()), t0 + (double)(n - len)*dt_, dt_, s.f, nh);
 }
 
@@ -255,6 +304,7 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
                  cav ? ", and 8 angles of the file of a given cavity\n# sum: thickness, loading and cavity (as sources on the blades); beside it, not in the sum, the same cavity as volumes" : "",
                  cav ? " cavity[Pa] phase[deg] cavity_as_volumes[Pa] phase[deg]" : "");
     const double deg = 180.0/M_PI;
+    std::vector<tone_sum> sums;
     static const char *const part_name[4] = {"_thickness", "_loading", "_cavity", "_cavity_as_volumes(not_in_sum)"};
     for(int o = 0; o < observers(); ++o)
     {
@@ -301,12 +351,14 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
                 if(msg) *msg << "sound: " << obs_[o].name << ": less than a revolution of " << name << " after t = " << from << " s, no tones" << std::endl;
                 continue;
             }
+            sums.push_back({o, i, t0 + (double)((long)n - 1 - whole((long)n, t0, from, s))*dt_, t0 + (double)((long)n - 1)*dt_, {}});
             double ms = 0.0, mv = 0.0;
             for(int h = 1; h <= nh; ++h)
             {
                 sound_tone c = a[0][h];
                 for(int q = 1; q < std::min(np, 3); ++q) {c.a += a[q][h].a; c.b += a[q][h].b;}
                 ms += c.mean_square();
+                sums.back().c.push_back(c);
                 std::fprintf(f, "%s %s %d %.6g %.6e %.2f %.6e %.2f %.6e %.2f %.3f", obs_[o].name.c_str(), name.c_str(), h, c.f, a[0][h].amplitude(), deg*a[0][h].phase(),
                              a[1][h].amplitude(), deg*a[1][h].phase(), c.amplitude(), deg*c.phase(), sound_level(c.mean_square(), s_.pref));
                 if(cav)
@@ -331,6 +383,136 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     std::fclose(f);
     if(msg) *msg << "sound: " << file << ", sound_<observer>" << label_ << ".dat" << std::endl;
     if(!per_.empty()) write_permeable(dir, msg);
+    if(!broad_.empty()) write_broadband(dir, sums, msg);
+}
+
+sound_medium sound_output::medium(const source &s) const
+{
+    sound_medium m;
+    m.c0 = s_.c0;
+    m.rho = s_.rho;
+    m.U = s.U;
+    m.weight = s_.surface ? -1.0 : 0.0;
+    return m;
+}
+
+std::vector<double> sound_output::broadband(int o, int i, int k, double t0, double t1, const std::vector<double> &edges) const
+{
+    const source &s = *src_[i];
+    return strip_sound(*s.model[k], medium(s), s.strips, obs_[o].x, obs_[o].v, t0, t1, edges);
+}
+
+void sound_output::write_broadband(const std::string &dir, const std::vector<tone_sum> &sums, std::ostream *msg)
+{
+    const int cells = 4;                                        // per third octave
+    double low = 1e300;
+    std::vector<std::string> kinds;                             // the mechanisms of all propellers
+    for(const auto &s : src_)
+    {
+        low = std::min(low, s->f);
+        for(const auto &q : s->model) if(std::find(kinds.begin(), kinds.end(), q->name()) == kinds.end()) kinds.push_back(q->name());
+    }
+    const std::vector<sound_band> bands = sound_third_octaves(low, to_);
+    std::vector<double> edges;
+    for(const sound_band &b : bands) for(int c = 0; c < cells; ++c) edges.push_back(b.f0*std::pow(b.f1/b.f0, (double)c/cells));
+    edges.push_back(bands.back().f1);
+
+    const std::string file = dir + "/sound_broadband" + label_ + ".dat", file2 = dir + "/sound_broadband_density" + label_ + ".dat";
+    FILE *f = std::fopen(file.c_str(), "w"), *g = std::fopen(file2.c_str(), "w");
+    if(!f || !g)
+    {
+        if(f) std::fclose(f);
+        if(g) std::fclose(g);
+        throw std::runtime_error("cannot write " + (f ? file2 : file));
+    }
+    for(FILE *q : {f, g})
+    {
+        std::fprintf(q, "# REEF3D::CORAL broadband sound of propellers from models: c0 %g m/s, rho %g kg/m^3, level re %g Pa%s\n", s_.c0, s_.rho, s_.pref, s_.surface ? ", free surface at z = 0" : "");
+        for(const auto &s : src_)
+        {
+            const double R = s->p->flow().geometry().tip_radius();
+            if(s->strips.empty()) continue;
+            const sound_strip *at = &s->strips.back().s[0];
+            for(const sound_strip &a : s->strips.back().s) if(std::fabs(a.place - 0.7) < std::fabs(at->place - 0.7)) at = &a;
+            for(const auto &k : s->model) std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(*at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R).c_str());
+            std::fprintf(q, "# %s: resolved tones up to %.4g Hz (harmonic %d of the blade rate): there are more above, they are not in it\n", s->name.c_str(), s->nh*s->f, s->nh);
+        }
+    }
+    std::fprintf(f, "# third octaves; mean squares are added, never levels; -inf: none in the band. tones: resolved, sound_tones%s.dat\n# observer propeller fc[Hz] from to", label_.c_str());
+    std::fprintf(g, "# mean over %d cells per third octave\n# observer propeller f[Hz]", cells);
+    for(const std::string &k : kinds) {std::fprintf(f, " %s[Pa^2] level[dB]", k.c_str()); std::fprintf(g, " %s[Pa^2/Hz] level[dB]", k.c_str());}
+    std::fprintf(f, " tones[Pa^2] level[dB] total[Pa^2] level[dB]\n");
+    std::fprintf(g, "\n");
+
+    const size_t nb = bands.size(), nk = kinds.size();
+    using table = std::vector<std::vector<double>>;             // mechanism x cell
+    for(int o = 0; o < observers(); ++o)
+    {
+        table all(nk, std::vector<double>(edges.size() - 1, 0.0));
+        std::vector<sound_tone> tones, common;
+        int found = 0, with = 0;
+        auto print = [&](const std::string &name, const table &S, const std::vector<sound_tone> &c)
+        {
+            double sb = 0.0, st = 0.0;
+            for(size_t b = 0; b < nb; ++b)
+            {
+                std::fprintf(f, "%s %s %.6g %.6g %.6g", obs_[o].name.c_str(), name.c_str(), bands[b].fc, bands[b].f0, bands[b].f1);
+                double sum = 0.0, t = 0.0;
+                for(const auto &k : S)
+                {
+                    double q = 0.0;
+                    for(size_t i = b*cells; i < (b + 1)*cells; ++i) q += k[i]*(edges[i + 1] - edges[i]);
+                    sum += q;
+                    std::fprintf(f, " %.6e %.3f", q, sound_level(q, s_.pref));
+                }
+                for(const sound_tone &a : c) if(a.f >= bands[b].f0 && a.f < bands[b].f1) t += a.mean_square();
+                std::fprintf(f, " %.6e %.3f %.6e %.3f\n", t, sound_level(t, s_.pref), sum + t, sound_level(sum + t, s_.pref));
+                sb += sum;
+                st += t;
+            }
+            for(size_t i = 0; i + 1 < edges.size(); ++i)
+            {
+                std::fprintf(g, "%s %s %.6g", obs_[o].name.c_str(), name.c_str(), std::sqrt(edges[i]*edges[i + 1]));
+                for(const auto &k : S) std::fprintf(g, " %.6e %.3f", k[i], sound_level(k[i], s_.pref));
+                std::fprintf(g, "\n");
+            }
+            if(!msg) return;
+            char l[240];
+            std::snprintf(l, sizeof(l), "sound: %s: broadband %.1f dB re %g Pa from %s (modelled, %.4g to %.4g Hz), tones %.1f dB, together %.1f dB", obs_[o].name.c_str(), sound_level(sb, s_.pref),
+                          s_.pref, name.c_str(), edges.front(), edges.back(), sound_level(st, s_.pref), sound_level(sb + st, s_.pref));
+            *msg << l << std::endl;
+        };
+        for(const tone_sum &q : sums) if(q.o == o)
+        {
+            if(q.i == propellers()) {common = q.c; continue;}
+            const source &s = *src_[q.i];
+            ++found;
+            tones.insert(tones.end(), q.c.begin(), q.c.end());
+            if(s.model.empty()) continue;
+            table S(nk, std::vector<double>(edges.size() - 1, 0.0));
+            bool heard = true;
+            for(size_t k = 0; k < s.model.size(); ++k)
+            {
+                const size_t c = (size_t)(std::find(kinds.begin(), kinds.end(), s.model[k]->name()) - kinds.begin());
+                const std::vector<double> d = broadband(o, q.i, (int)k, q.t0, q.t1, edges);
+                if(d.empty()) {heard = false; break;}
+                S[c] = d;
+                for(size_t i = 0; i < d.size(); ++i) all[c][i] += d[i];
+            }
+            if(!heard)
+            {
+                if(msg) *msg << "sound: " << obs_[o].name << ": no broadband sound of " << s.name << " in the time of the tones" << std::endl;
+                continue;
+            }
+            ++with;
+            print(s.name, S, q.c);
+        }
+        // tones of the same blade rate are added with their phases, others as mean squares
+        if(propellers() > 1 && found == propellers() && with) print("all", all, common.empty() ? tones : common);
+    }
+    std::fclose(f);
+    std::fclose(g);
+    if(msg) *msg << "sound: " << file << ", sound_broadband_density" << label_ << ".dat" << std::endl;
 }
 
 void sound_output::write_permeable(const std::string &dir, std::ostream *msg)

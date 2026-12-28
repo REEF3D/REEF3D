@@ -5,7 +5,8 @@ domain, and its levels and spectra. Nothing here knows where the pressures come 
 every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
-`io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`).
+`io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
+models beside them (`acoustic_broadband`); of these there is one, the leading edges in turbulence.
 
 ## Content
 
@@ -17,6 +18,9 @@ every time step.
   (`set_medium_velocity`); any step sizes; threads over the observers; ranks by summing. The equations are in the header.
 * `coral_acoustic_spectrum.h/.cpp`: mean square and level (dB re 1 uPa), tones by least squares, power density (Welch), third
   octaves (base ten), and their files. The definitions are in the header.
+* `coral_acoustic_broadband.h/.cpp`: broadband sound of blades from models of a section, as densities, no signals. `section_noise`: what a mechanism has to
+  give, the force of a strip; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `strip_sound`: from the strips of turning blades
+  to an observer, the same for every mechanism. The equations are in the header.
 
 ## Use
 
@@ -29,6 +33,11 @@ every time step.
     const std::vector<double> p = k.complete_signal(o, t0);      // only times at which the sound of all panels has arrived
     const auto tones = sound_tones(p, t0, k.dt(), blade_frequency, 10);
 
+    const turbulence_noise g(0.45, 0.79);                        // rms velocity of a component [m/s], integral length [m]
+    const std::vector<double> S = strip_sound(g, medium, strips, x, v, t0, t1, edges);     // Pa^2/Hz in every cell between the edges
+
+* **Broadband sound is added as mean squares** per band to the tones and to other mechanisms, never as levels, never into a signal in time.
+* **The turbulence is the user's.** Nothing in CORAL computes it: the panel method has none. The power goes with w^2: twice the intensity is 6 dB.
 * **Steps:** 10 source steps per period of the highest tone of interest (table below); 120 per revolution for the third blade
   frequency of a four-bladed propeller.
 * **p' is without the hydrostatic pressure**, and from the full Bernoulli equation.
@@ -92,18 +101,59 @@ Tones of four rotating blade forces at full scale (D 7.9 m, 1.6 rev/s, observer 
 
 The step size, not the kernel, limits the frequency range: 10 steps per period of a tone give 0.06 dB, 6 give 0.45 dB.
 
+### Broadband sound: a leading edge in turbulence
+
+Against measurements, all with turbulence that was measured too; nothing is fitted here:
+
+| measurement | mean | rms |
+|---|---|---|
+| section NACA 0012 in air, 40 to 165 m/s, 101 levels (Paterson and Amiet, NASA CR-2733, 1976), in the unit test | +1.7 dB | 2.3 dB |
+| of these where f thickness/U < 0.5, 75 levels | | 1.7 dB |
+| propeller in air, 2 blades, 0.30 m, 6000 1/min, behind a grid (Go et al., J. Sound Vib. 571, 118044, 2024), harmonics 3 to 20, 3 directions | -1.9 dB | 2.9 dB |
+| the same, the authors' own theory (with the stretching of the eddies and the correlation of the blades) | -1.3 dB | 2.1 dB |
+| **fluctuating thrust** (no sound) of a propeller in water, 10 blades, 0.20 m, two grids (Sevik, NASA SP-304, 1974), between the humps | -3.4, -1.5 dB | 6.3, 5.1 dB |
+| the same, the author's own theory | -2.0, -0.9 dB | 4.8, 4.4 dB |
+
+* **The propeller in air:** its chord is not published. It was scaled from a photograph, +-20 %: +-1 dB. Harmonics 3 to 10: -0.3 dB, 11 to 20: -3.1 dB.
+* **The propeller in water is a weak check:** the length of the eddies is not in the paper (taken from the usual formula for grids), and its axis says dB re 1 lb where the
+  author's own formula gives his curve only in N. The numbers above take N; with lb they are 13 dB lower.
+* **Humps:** where an eddy is cut by more than one blade (blades x n x length/axial speed > 1) the sound has humps at the harmonics of the blade rate. The model has their
+  mean only: at the first hump of the thrust above (1.6 and 2.1 blades) it is 14 to 17 dB too low, a part of which is a resonance of the blades there.
+* **There is no measurement of the sound in water behind it.**
+
+Against exact fields and other ways to the same number:
+
+| case | error |
+|---|---|
+| spectrum in the force against the integral of von Karman's spectrum tensor | 1.8e-4 |
+| Fresnel's integral | 7e-10 |
+| the two forms of the lift where they meet (mu 0.4) | 1.5 dB apart |
+| a force of random history that turns, the FW-H kernel in time against the formula: Mach 0.02; 0.3, water moving; 0.3, observer coming at Mach 0.1; 1 m from the circle; below a free surface | mean 0.0 to -0.2 dB, rms 0.2 to 0.4, largest 0.4 to 0.8 dB in a third octave |
+| force and image at rest, close | 1.4e-7 |
+| observer rising at Mach 0.27 below a free surface | 0.004 dB |
+| 1 strip against 30; 3 cells per third octave against 300 | 1.7e-3; 9e-4 |
+
+* **From twice the shaft rate on.** Below, a blade does not go straight on while the sound forms: at 1.75 times the shaft rate and Mach 0.3 the error is +2 to +5 dB. The
+  output starts at the blade rate.
+* **Thick sections** are up to 6 dB quieter than the model where f thickness/U > 0.5. The files say from which frequency on; in the measurements above it ends at 0.9.
+
+26 deliberate errors in the model were each found by the test.
+
 ## Cost
 
 12 ns per panel, observer point (mirrors count) and step on one thread of an Apple M4 Pro; 4.0 ns with 4 threads, 2.7 ns with
 10. 4800 panels, 20 observers with mirrors, 5 revolutions of 120 steps: 1.4 s on one thread. Memory: 96 bytes per panel and
 observer point (18 MB there) and the signals.
 
+Broadband: 0.3 us per strip, time and frequency on one thread, with a free surface: 0.24 s for 56 strips, 96 times and 148 frequencies per observer.
+
 ## Not covered
 
 * Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
-* Broadband sound: a spectrum of numerical noise is not one.
+* Broadband sound of cavities (by far the loudest where there are any), of trailing edges and of the tip vortex. A spectrum of numerical noise is not
+  broadband sound. In the turbulence noise: humps, eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
 
 ## May include from
 

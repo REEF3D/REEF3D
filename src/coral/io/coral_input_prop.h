@@ -51,6 +51,13 @@ Author: Ahmet Soydan
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
 //        radius of the propeller, from and to along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers
 //        must be outside. It is in no sum; files: coral_sound.h. About 1 GB of memory)
+//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> [to <20000>]
+//        (after the lines acoustics and propeller: a model of the sound that the solver does not resolve, as mean squares per third octave beside and with
+//        the resolved tones, no signal in time. turbulence: the leading edges in the turbulence of the inflow, Amiet's theory; w: rms velocity of
+//        one component [m/s], length: integral length along the flow [m], both at the propeller, the user's: no part of CORAL computes them. Only
+//        the random part of the inflow: its mean over the circumference and around it is the wake_field, whose sound is in the tones; file: lines
+//        r/R w length; to: highest frequency [Hz]. The power goes with w^2, so its error is that of w first of all. Accuracy and limits:
+//        coral/acoustic/README.md; files: coral_sound.h)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)
 

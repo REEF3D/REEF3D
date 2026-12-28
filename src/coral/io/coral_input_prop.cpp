@@ -35,7 +35,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_permeable"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_permeable", "acoustic_broadband"};
     return k;
 }
 
@@ -49,6 +49,14 @@ namespace
         const int b = m.find_body(name);
         if(b < 0) it.fail("unknown body '" + name + "'");
         return b;
+    }
+
+    // of a line before this one
+    prop_load &propeller_named(const model &m, const input_item &it, const std::string &name)
+    {
+        for(const auto &l : m.load_list)
+            if(auto *q = dynamic_cast<prop_load*>(l.get()); q && q->name() == name) return *q;
+        it.fail("no propeller '" + name + "' before this line");
     }
 
     prop_geometry geometry(const input_item &it, const std::string &dir)
@@ -170,9 +178,6 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
         {
             if(!sound) it.fail("a line 'acoustics' is needed before it");
             const std::string of = it.word("propeller");
-            prop_load *p = nullptr;
-            for(const auto &l : m.load_list)
-                if(auto *q = dynamic_cast<prop_load*>(l.get()); q && q->name() == of) p = q;
             prop_permeable_settings s;
             s.radius = it.get("radius", s.radius);
             s.from = it.get("from", s.from);
@@ -183,8 +188,30 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             s.points = (int)it.get("points", s.points);
             it.finish();
             if(check_only) return;                      // no propellers then
-            if(!p) it.fail("no propeller '" + of + "' before this line");
-            sound->add_permeable(it.word(1), *p, s);
+            sound->add_permeable(it.word(1), propeller_named(m, it, of), s);
+        }
+        else if(k=="acoustic_broadband")
+        {
+            if(!sound) it.fail("a line 'acoustics' is needed before it");
+            const std::string of = it.word(1);
+            const int i = it.find("turbulence");
+            if(i < 0) it.fail("'turbulence <w> <length>' or 'turbulence file <name>' is required");
+            auto x = std::make_shared<turbulence_noise>();
+            if(it.has("file"))
+            {
+                std::string msg;
+                if(!x->read(in_folder(it.word("file"), dir), msg)) it.fail(msg);
+            }
+            else
+            {
+                const double w = it.num(i + 1), length = it.num(i + 2);
+                if(!(w >= 0.0) || !(length > 0.0)) it.fail("turbulence: velocity >= 0, length > 0");
+                *x = turbulence_noise(w, length);
+            }
+            const double to = it.get("to", 20000.0);
+            it.finish();
+            if(check_only) return;                      // no propellers then
+            sound->add_broadband(propeller_named(m, it, of), x, to);
         }
         else
         {

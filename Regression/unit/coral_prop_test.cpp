@@ -8,8 +8,10 @@
 // and its errors, the files of the sound, threads. A given cavity: its volume and sources, its sound against Bernoulli's pressure, as
 // volumes and on a permeable surface, the forces against a thicker blade, as a load, its file and errors. A computed cavity: a section
 // against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
-// Bernoulli's pressure; as a load: gravity, left-handed, restart, errors.
+// Bernoulli's pressure; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
+// ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input.
 // Author: Ahmet Soydan
+#include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_model.h"
@@ -26,14 +28,17 @@
 #include"coral/prop/coral_prop_permeable.h"
 #include"coral/prop/coral_prop_vapour.h"
 #include<algorithm>
+#include<array>
 #include<cmath>
 #include<complex>
 #include<cstdio>
 #include<fstream>
 #include<functional>
 #include<iostream>
+#include<map>
 #include<math.h>
 #include<memory>
+#include<set>
 #include<sstream>
 #include<stdexcept>
 #include<string>
@@ -1109,6 +1114,252 @@ static void test_coupled()
     for(const char *q : {"sound_tones.dat", "sound_H.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", "coral_results.dat"}) std::remove(q);
 }
 
+// ---- broadband sound of the blades, through the input
+
+static void test_broadband()
+{
+    std::cout<<"broadband sound"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    std::string msg;
+    prop_geometry g;
+    g.read("coral_prop_e779a.txt", msg);
+    prop_settings s;
+    s.nc = 10; s.ns = 12; s.nh = 5; s.align = 0; s.revs = 1.0; s.far = 1.0;
+    propeller p(g, s);
+    const double n = 25.0, V0 = 4.0;
+    p.steady(V0, n);
+    const std::vector<prop_strip> a = p.strips();
+    double area = 0.0, e = 0.0, ahead = 1.0, edge = 0.0;
+    for(size_t i = 0; i < a.size(); ++i)
+    {
+        const prop_strip &q = a[i];
+        area += q.chord*q.span;
+        const double w = 2.0*M_PI*n*q.r, ph = std::atan(g.section(q.r).pitch/(2.0*M_PI*q.r));
+        // right-handed: the blade goes towards +th, the water over it comes from there
+        e = std::max({e, std::fabs(q.e.dot(q.s)), std::fabs(q.e.norm() - 1.0), std::fabs(q.s.norm() - 1.0), std::fabs(q.s(0)), std::fabs(q.v.norm()/w - 1.0), std::fabs(q.v(0))/w,
+                      std::fabs(Vec3(1.0, 0.0, 0.0).cross(q.v).dot(q.s)/w - 1.0), (q.W + q.v - Vec3(V0, 0.0, 0.0)).norm()/w, std::fabs(q.e(0) - std::sin(ph)), std::fabs(q.r - std::hypot(q.y(1), q.y(2)))/q.r});
+        ahead = std::min(ahead, q.W.normalized().dot(q.e));
+        // the leading edge is the front of the surface, but for the thickness there and the round tip
+        double d = 1e9, front = 1e9;
+        for(const prop_surface &x : p.surface(false))
+        {
+            d = std::min(d, (x.y - q.y).norm());
+            if((x.y - q.y).norm() < 0.3*q.chord && std::fabs(std::hypot(x.y(1), x.y(2)) - q.r) < 0.5*q.span) front = std::min(front, (x.y - q.y).dot(q.e));
+        }
+        if(q.r < 0.95*g.tip_radius()) edge = std::max({edge, d/q.chord, std::fabs(front)/q.chord});
+    }
+    area /= M_PI/4.0*g.D*g.D;
+    check(a.size() == 48 && std::fabs(area/g.area_ratio() - 1.0) < 0.01, fmt("strips of the blades: area over the disc %.4f, expanded blade area %.4f", area, g.area_ratio()));
+    check(e < 1e-12 && ahead > 0.9 && edge < 0.06, fmt("their axes and velocities: %.1e; water along the chord within %.1f deg; leading edge %.3f chords from the nearest panel", e, std::acos(ahead)*180.0/M_PI, edge));
+
+    // a run: the propeller P as in the cases above, 24 and all 60 angles, in a tunnel, on a ship, left-handed
+    struct sound_run {std::vector<double> S; std::string log; double t0, t1;};
+    std::vector<double> edges;
+    for(int i = 0; i <= 20; ++i) edges.push_back(47.0*std::pow(200.0, i/20.0));
+    auto text = [&](const std::string &body, const std::string &line, const std::string &geo="coral_prop_e779a.txt", double y=-1.0, double end=1.0, int steps=60)
+    {
+        std::ostringstream o;
+        o.precision(15);
+        o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*20) << " end " << end << "\n";
+        const bool ship = body != "ground";
+        if(ship) o << "body ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\n";
+        o << "propeller P body " << body << " file " << geo << " hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps " << steps << " panels 5 6 4 wake_length 1 1 wake_field coral_prop_test_wake.txt";
+        if(!ship) o << " speed " << Va;
+        o << "\nacoustics c0 1500 from 0.09\n" << line << "\nacoustic_observer H 1 " << y << " -3" << (ship ? " moving ship" : "") << "\n";
+        return o.str();
+    };
+    auto advance = [](coral_case &c, const std::string &t, int steps, std::ostringstream &out)
+    {
+        c.msg_out = &out;
+        c.m.msg = &out;
+        c.read_string(t, ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        for(int i = 0; i < steps; ++i) if(!ti.advance(c.m, i*c.run.dt, c.run.dt)) throw std::runtime_error("step failed");
+    };
+    const std::string line = "acoustic_broadband P turbulence 0.1 0.02";
+    auto density = [&](const std::string &t, bool every)
+    {
+        std::ostringstream out;
+        coral_case c;
+        advance(c, t, 60, out);
+        double t0;
+        std::vector<double> x;
+        c.sound->signal(0, -1, -1, t0, x);
+        const double t1 = t0 + (x.size() - 1.0)*c.sound->dt();
+        if(!every) return c.sound->broadband(0, 0, 0, t1 - 1.0/rps, t1, edges);
+        // all angles, from the flow itself
+        std::vector<sound_strips> all;
+        const prop_load *l = nullptr;
+        for(const auto &q : c.m.load_list) if(auto *w = dynamic_cast<const prop_load*>(q.get())) l = w;
+        for(int k = 0; k < 60; ++k)
+        {
+            sound_strips a;
+            for(const prop_strip &q : l->strips())
+            {
+                sound_strip b;
+                const double th = 2.0*M_PI*k/60;
+                Mat3 R;
+                R << 1.0, 0.0, 0.0, 0.0, std::cos(th), std::sin(th), 0.0, -std::sin(th), std::cos(th);
+                b.y = R*q.y; b.v = R*q.v; b.W = R*q.W; b.e = R*q.e; b.s = R*q.s;
+                b.chord = q.chord; b.span = q.span; b.thickness = q.thickness; b.place = q.r/g.tip_radius();
+                a.s.push_back(b);
+            }
+            all.push_back(a);
+        }
+        sound_medium m;
+        m.rho = 1000.0;
+        m.U = l->water();
+        return strip_sound(turbulence_noise(0.1, 0.02), m, all, Vec3(1.0, -1.0, -3.0), Vec3::Zero(), -1.0, 9.0, edges);
+    };
+    auto apart = [](const std::vector<double> &x, const std::vector<double> &y)
+    {
+        double d = x.empty() || x.size() != y.size() ? 1e9 : 0.0;
+        for(size_t i = 0; i < x.size() && i < y.size(); ++i) d = std::max(d, std::fabs(10.0*std::log10(x[i]/y[i])));
+        return d;
+    };
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+        write_wake("coral_prop_test_wake2.txt", true);
+    }
+    const std::vector<double> S = density(text("ground", line), false), ship = density(text("ship", line), false);
+    std::string lt = text("ground", line, "coral_prop_test_left.txt", 1.0);
+    lt.replace(lt.find("test_wake.txt"), 13, "test_wake2.txt");
+    const std::vector<double> left = density(lt, false);
+    check(S.size() == 20 && apart(S, ship) < 1e-6 && apart(S, left) < 1e-9, fmt("on a ship as in a tunnel: %.1e dB; left-handed, the mirror image: %.1e dB", apart(S, ship), apart(S, left)));
+    std::string open = text("ground", line);
+    open.erase(open.find(" wake_field coral_prop_test_wake.txt"), 36);
+    check(apart(density(open, false), density(open, true)) < 0.02, fmt("the angles that are kept against 240 of a blade: %.3f dB", apart(density(open, false), density(open, true))));
+
+    // on a ship that turns, 10 m behind its centre: the mean velocity of the blades is that of the shaft. Below a free surface: as by hand; the
+    // place of a strip is its radius
+    {
+        std::string t = text("ship", line);
+        t.replace(t.find("\npropeller"), 1, " omega 0 0 0.5\n");
+        t.replace(t.find("hub 0 0 0"), 9, "hub -10 0 0");
+        std::ostringstream out;
+        coral_case c, d;
+        advance(c, t, 60, out);
+        const sound_strips &k = c.sound->strips(0).back();
+        Vec3 v = Vec3::Zero(), y = Vec3::Zero();
+        for(const sound_strip &q : k.s) {v += q.v/k.s.size(); y += q.y/k.s.size();}
+        const Vec3 of = Vec3(Va, 0.0, 0.0) + Vec3(0.0, 0.0, 0.5).cross(y - Vec3(Va*k.t, 0.0, 0.0));
+        const double turns = (v - of).norm()/5.0;
+
+        std::string u = text("ground", line);
+        u.replace(u.find("hub 0 0 0"), 9, "hub 0 0 -1");
+        u.replace(u.find("c0 1500"), 7, "c0 1500 surface");
+        advance(d, u, 60, out);
+        double place = 0.0;
+        for(const sound_strips &a : d.sound->strips(0)) for(const sound_strip &q : a.s) place = std::max(place, std::fabs(q.place - std::hypot(q.y(1), q.y(2) + 1.0)/g.tip_radius()));
+        sound_medium m;
+        m.c0 = 1500.0;
+        m.rho = 1000.0;
+        m.U = Vec3(-Va, 0.0, 0.0);
+        const double t1 = 60.0/(20.0*rps);
+        const std::vector<double> without = strip_sound(turbulence_noise(0.1, 0.02), m, d.sound->strips(0), Vec3(1.0, -1.0, -3.0), Vec3::Zero(), t1 - 1.0/rps, t1, edges);
+        m.weight = -1.0;
+        const std::vector<double> with = strip_sound(turbulence_noise(0.1, 0.02), m, d.sound->strips(0), Vec3(1.0, -1.0, -3.0), Vec3::Zero(), t1 - 1.0/rps, t1, edges);
+        const double same = apart(d.sound->broadband(0, 0, 0, t1 - 1.0/rps, t1, edges), with), other = apart(without, with);
+        check(turns < 0.01 && same < 1e-9 && other > 0.5 && place < 1e-12, fmt("on a ship that turns: the shaft's velocity to %.1e; below a free surface as by hand: %.1e dB (without it up to %.1f dB apart); places %.0e", turns, same, other, place));
+    }
+
+    // a long run keeps fewer of them, at the same angles
+    {
+        std::ostringstream out;
+        coral_case c;
+        advance(c, text("ground", line, "coral_prop_e779a.txt", -1.0, 9.0, 24), 20*17, out);
+        const std::vector<sound_strips> &k = c.sound->strips(0);
+        const double T = 1.0/rps;
+        bool even = k.size() > 40 && k.size() < 200;
+        for(size_t i = 2; i < k.size(); ++i) even = even && std::fabs(k[i].t - k[i - 1].t - (k[1].t - k[0].t)) < 1e-9;
+        std::set<int> angles;
+        for(const sound_strips &a : k) angles.insert((int)std::lround(std::fmod(a.t/T*4.0, 1.0)*6.0)%6);
+        double t0;
+        std::vector<double> x;
+        c.sound->signal(0, -1, -1, t0, x);
+        const double t1 = t0 + (x.size() - 1.0)*c.sound->dt();
+        const double d = apart(c.sound->broadband(0, 0, 0, t1 - 14.0*T, t1, edges), S);
+        check(even && angles.size() == 6 && d < 0.1, fmt("17 revolutions: %.0f times are kept, every %.0f th step, at %.0f angles between two blades; %.3f dB from a short run", k.size(), (k[1].t - k[0].t)/T*24.0, angles.size(), d));
+    }
+
+    // the files: twin screws, one with broadband sound; the sums
+    {
+        std::string t = text("ship", line);
+        const size_t i = t.find("propeller P"), j = t.find('\n', i);
+        std::string second = t.substr(i, j - i);
+        second.replace(second.find("propeller P"), 11, "propeller Q");
+        second.replace(second.find("hub 0 0 0"), 9, "hub 0 1 0");
+        t.insert(j + 1, second + "\n");
+        std::ofstream("coral_prop_test_turbulence.txt") << "0.2 0.1 0.02\n1.0 0.1 0.02\n";
+        t += "acoustic_broadband Q turbulence file coral_prop_test_turbulence.txt to 5000\nacoustic_observer K 0 0 -900\n";
+        t.replace(t.find("0.1 0.02"), 8, "0.1 0.02 to 9000");
+        std::ostringstream out;
+        coral_case c;
+        advance(c, t, 60, out);
+        c.sound->write(".", 60.0/(20*rps), &out);
+        double worst = 0.0, sums = 0.0, tones = 0.0, both = 0.0;
+        std::map<std::string, std::vector<std::array<double, 4>>> rows;             // broadband, tones, total, centre
+        std::ifstream f("sound_broadband.dat");
+        std::string l;
+        bool head = false;
+        while(std::getline(f, l))
+        {
+            if(l[0] == '#') {head = head || (l.find("P, turbulence: modelled") != std::string::npos && l.find("thickness/U") != std::string::npos); continue;}
+            std::istringstream q(l);
+            std::string o, name, l1, l2, l3;
+            double fc, f0, f1, b, to, all;
+            q >> o >> name >> fc >> f0 >> f1 >> b >> l1 >> to >> l2 >> all >> l3;
+            worst = std::max(worst, std::fabs(b + to - all)/all);
+            if(to > 0.0) worst = std::max(worst, std::fabs(std::stod(l2) - 10.0*std::log10(to/1e-12))/100.0);
+            else if(l2 != "-inf") worst = 1.0;
+            rows[o + name].push_back({b, to, all, fc});
+        }
+        const auto &P = rows["HP"], &Q = rows["HQ"], &A = rows["Hall"];
+        for(size_t k = 0; k < A.size() && P.size() == A.size() && Q.size() == A.size(); ++k) {sums = std::max(sums, std::fabs((P[k][0] + Q[k][0])/A[k][0] - 1.0)); tones += A[k][1]; both += P[k][1];}
+        const double all1 = tone_of("sound_tones.dat", "H", "all"), p1 = tone_of("sound_tones.dat", "H", "P");
+        check(head && A.size() == 24 && P.size() == 24 && std::fabs(P[0][3] - 50.1187) < 1e-3 && worst < 2e-5 && sums < 2e-6 && std::fabs(tones/(0.5*all1*all1) - 1.0) < 1e-5 && std::fabs(both/(0.5*p1*p1) - 1.0) < 1e-5,
+              fmt("sound_broadband.dat, %.0f third octaves: broadband + tones = total to %.1e, two propellers %.1e; the tones of sound_tones.dat, of both with their phases, %.1e", A.size(), worst, sums, std::fabs(tones/(0.5*all1*all1) - 1.0)));
+        std::ifstream f2("sound_broadband_density.dat");
+        double ms = 0.0;
+        int rowsd = 0;
+        while(std::getline(f2, l)) if(l.rfind("H P ", 0) == 0) {std::istringstream q(l); std::string o, name; double fr, d; q >> o >> name >> fr >> d; ms += d*fr*(std::pow(10.0, 0.0125) - std::pow(10.0, -0.0125)); ++rowsd;}
+        double m1 = 0.0;
+        for(const auto &k : P) m1 += k[0];
+        check(rowsd == 96 && std::fabs(ms/m1 - 1.0) < 1e-4 && rows["KP"].size() == 24 && std::fabs(rows["KP"][9][0]/rows["KQ"][9][0] - 1.0) < 0.01 && out.str().find("H: broadband") != std::string::npos,
+              fmt("sound_broadband_density.dat: its integral %.1e apart; 900 m away both propellers the same", std::fabs(ms/m1 - 1.0)));
+        for(const char *q : {"sound_tones.dat", "sound_H.dat", "sound_K.dat", "sound_broadband.dat", "sound_broadband_density.dat", "coral_prop_test_turbulence.txt"}) std::remove(q);
+        // without the keyword no such files
+        std::ostringstream out2;
+        coral_case d;
+        advance(d, text("ground", ""), 60, out2);
+        d.sound->write(".", 60.0/(20*rps), &out2);
+        check(!std::ifstream("sound_broadband.dat") && std::ifstream("sound_tones.dat"), "without the keyword the files are as before");
+        for(const char *q : {"sound_tones.dat", "sound_H.dat"}) std::remove(q);
+    }
+
+    // input
+    std::ostringstream out;
+    auto read = [&](const std::string &l, const std::string &word)
+    {
+        coral_case c;
+        c.msg_out = &out;
+        c.m.msg = &out;
+        try {c.read_string(text("ground", l), ".");}
+        catch(const std::exception &x) {return std::string(x.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    check(read("acoustic_broadband X turbulence 0.1 0.02", "'X'") && read("acoustic_broadband P", "turbulence") && read("acoustic_broadband P turbulence 0.1", "missing") && read("acoustic_broadband P turbulence 0.1 0", "length")
+          && read("acoustic_broadband P turbulence file no_such", "no_such") && read(line + " too 3", "too") && read(line + " to 20", "blade rate") && read(line + "\n" + line, "there already"),
+          "errors of the input name what is wrong");
+    for(const char *q : {"coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt"}) std::remove(q);
+}
+
 // ---- a given cavity
 
 static const char *const cavity_file = "coral_prop_test_cavity.txt";
@@ -1926,6 +2177,7 @@ int main()
     test_load();
     test_input();
     test_coupled();
+    test_broadband();
     test_cavity();
     test_cavity_load();
     test_vapour();

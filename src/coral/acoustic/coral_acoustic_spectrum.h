@@ -66,6 +66,7 @@ namespace coral
 
     struct sound_band {double fc = 0.0, f0 = 0.0, f1 = 0.0, mean_square = 0.0;};
     std::vector<sound_band> sound_third_octaves(const sound_density&, double fmax);
+    std::vector<sound_band> sound_third_octaves(double from, double to);        // empty ones, from the one with 'from' in it to that of 'to'
 
     // text files with the units in the header; lines of numbers, throw if they cannot be written
     void write_sound_signals(const std::string &file, double t0, double dt, const std::vector<std::string> &names,

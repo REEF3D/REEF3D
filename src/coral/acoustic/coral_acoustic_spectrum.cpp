@@ -125,18 +125,35 @@ sound_density sound_power_density(const std::vector<double> &p, double dt, int n
     return r;
 }
 
+namespace
+{
+    sound_band third_octave(int k)
+    {
+        const double half = std::pow(10.0, 0.05);
+        sound_band b;
+        b.fc = 1000.0*std::pow(10.0, 0.1*k);
+        b.f0 = b.fc/half;
+        b.f1 = b.fc*half;
+        return b;
+    }
+}
+
+std::vector<sound_band> sound_third_octaves(double from, double to)
+{
+    if(!(from > 0.0) || !(to > from)) throw std::runtime_error("third octaves: 0 < from < to");
+    std::vector<sound_band> r;
+    for(int k = (int)std::lround(10.0*std::log10(from/1000.0)); k <= (int)std::lround(10.0*std::log10(to/1000.0)); ++k) r.push_back(third_octave(k));
+    return r;
+}
+
 std::vector<sound_band> sound_third_octaves(const sound_density &d, double fmax)
 {
     std::vector<sound_band> r;
     if(d.S.size() < 2) return r;
     const double top = std::min(fmax, ((double)d.S.size() - 0.5)*d.df);
-    const double half = std::pow(10.0, 0.05);
     for(int k = -40; k <= 40; ++k)
     {
-        sound_band b;
-        b.fc = 1000.0*std::pow(10.0, 0.1*k);
-        b.f0 = b.fc/half;
-        b.f1 = b.fc*half;
+        sound_band b = third_octave(k);
         if(b.f1 - b.f0 < 2.0*d.df || b.f1 > top) continue;
         for(int m = std::max(0, (int)std::floor(b.f0/d.df - 0.5)); m < (int)d.S.size() && (m - 0.5)*d.df < b.f1; ++m)
             b.mean_square += d.S[m]*std::max(0.0, std::min(b.f1, (m + 0.5)*d.df) - std::max(b.f0, (m - 0.5)*d.df));
