@@ -89,6 +89,9 @@ keeps; with losses A 244 acts as a depression storage):
             that of its soil (F: the cumulative infiltration of the soil)
   Shares: when the water is short, evaporation, infiltration and
   abstraction are reduced in proportion.
+  Subgrid bathymetry (A 237 1): evaporation and infiltration act on the
+  share of the cell under water; the dry share takes the rain that falls
+  on it, up to its infiltration. A 244 is the film on the wet share.
 
 Wetting (R 10 or R 40): a dry cell gets wet by its own depth (above
 A 244 + 1e-6 m) as well, not only from a higher wet neighbour (A 243 2),

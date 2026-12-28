@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"sflow_subgrid.h"
 #include"reefckpt.h"
 #include<algorithm>
 #include<cmath>
@@ -704,7 +705,9 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
 
     SLICELOOP4
     {
-        const double avail = MAX(b->WL(i,j) - wd, 0.0);
+        // subgrid bathymetry (A 237 1): WL is the volume per cell area, only the share pw of the cell is under water
+        const double pw = b->sg!=nullptr ? b->sg->share(i,j,b->sg->level(i,j,b->WL(i,j))) : 1.0;
+        const double avail = MAX(b->WL(i,j) - wd*pw, 0.0);
 
         if(avail<=0.0)
         continue;
@@ -712,9 +715,10 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
         const double A = p->cellarea(i,j);
 
         // the infiltration of the soil (the pervious part of the cell, F its cumulative infiltration) and of the cell
-        double e = pe;
+        double e = pe*pw;
         const double fs = p->R30==1 ? fc(i,j)*dt : (p->R30==2 ? ga_step(F(i,j),Pc(i,j),fc(i,j)*dt) : 0.0);
-        const double f = (1.0 - sc(i,j))*fs;
+        // the dry part of a subgrid cell takes the rain that falls on it, up to the same infiltration
+        const double f = (1.0 - sc(i,j))*(pw*fs + (1.0 - pw)*MIN(fs,R(i,j)*dt));
         double a = 0.0;
 
         if(abstraction)
@@ -731,10 +735,11 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
         const double s = take/tot;
 
         b->WL(i,j) -= take;
-        b->eta(i,j) = b->WL(i,j) - b->depth(i,j);
+        b->eta(i,j) = b->sg!=nullptr ? b->sg->level(i,j,b->WL(i,j)) : b->WL(i,j) - b->depth(i,j);
         L(i,j) = take;
 
-        F(i,j) += fs*s;
+        // the mean over the soil of the cell (subgrid: under water and dry)
+        F(i,j) += b->sg!=nullptr ? (pw*fs + (1.0 - pw)*MIN(fs,R(i,j)*dt))*s : fs*s;
 
         if(leaf(i,j))
         {

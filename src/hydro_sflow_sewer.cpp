@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"sflow_subgrid.h"
 #include"slice.h"
 #include"reefckpt.h"
 #include<algorithm>
@@ -515,6 +516,7 @@ void hydro_sflow_sewer::ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pai
     dV.assign(3*ns+3,0.0);
     drawn.assign(ns,0);
     avail.assign(cells.size(),0.0);
+    area.assign(cells.size(),0.0);
     net.t = p->simtime;
 
     // the rims against the levels of the network file
@@ -622,9 +624,21 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, double &up, dou
     {
         const cell &c = cells[q];
         fdm2D *bg = gr[c.g].second;
-        avail[q] = MAX(bg->WL(c.i,c.j)-wd,0.0)*c.A;
-        buf[c.s] += c.A;
-        buf[ns+c.s] += (wd+bg->bed(c.i,c.j))*c.A;
+
+        // subgrid bathymetry (A 237 1): the area under water, and the bed that gives the level of the cell with it
+        double A = c.A, z = bg->bed(c.i,c.j);
+
+        if(bg->sg!=nullptr)
+        {
+        const double e = bg->sg->level(c.i,c.j,bg->WL(c.i,c.j));
+        A *= bg->sg->share(c.i,c.j,e);
+        z = e + p->wd - bg->WL(c.i,c.j)*c.A/A;
+        }
+
+        area[q] = A;
+        avail[q] = bg->sg!=nullptr ? MAX(bg->WL(c.i,c.j)*c.A - wd*A,0.0) : MAX(bg->WL(c.i,c.j)-wd,0.0)*c.A;
+        buf[c.s] += A;
+        buf[ns+c.s] += (wd+z)*A;
         buf[2*ns+c.s] += avail[q];
 
         if(leaves!=nullptr)
@@ -686,8 +700,11 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, double &up, dou
     if(leaves!=nullptr)
     {
         // taken from the leaves in motion of the cells, given back over them
-        for(const cell &c : cells)
-        leaves->M(c.i,c.j) = leaves->M(c.i,c.j)*(1.0-dV[ns+3+c.s]) + dV[2*ns+3+c.s]/buf[c.s];
+        for(size_t q=0;q<cells.size();++q)
+        {
+        const cell &c = cells[q];
+        leaves->M(c.i,c.j) = leaves->M(c.i,c.j)*(1.0-dV[ns+3+c.s]) + dV[2*ns+3+c.s]/buf[c.s]*(area[q]/c.A);
+        }
 
         for(int s=0;s<ns;++s)
         drawn[s] = dV[ns+3+s]>0.0 ? 1 : 0;
@@ -709,10 +726,10 @@ void hydro_sflow_sewer::step(lexer *p, fdm2D *b, ghostcell *pgc, double &up, dou
         continue;
 
         // taken in proportion to the water of the cells, given as an even depth
-        const double dh = v<0.0 ? MAX(v/buf[2*ns+c.s],-1.0)*avail[q]/c.A : v/buf[c.s];
+        const double dh = v<0.0 ? MAX(v/buf[2*ns+c.s],-1.0)*avail[q]/c.A : v/buf[c.s]*(area[q]/c.A);
 
         bg->WL(c.i,c.j) = WL0 + dh;
-        bg->eta(c.i,c.j) = bg->WL(c.i,c.j) - bg->depth(c.i,c.j);
+        bg->eta(c.i,c.j) = bg->sg!=nullptr ? bg->sg->level(c.i,c.j,bg->WL(c.i,c.j)) : bg->WL(c.i,c.j) - bg->depth(c.i,c.j);
         L(c.i,c.j) -= dh;
 
         if(dh<0.0)
