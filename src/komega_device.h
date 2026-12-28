@@ -45,9 +45,13 @@ using namespace std;
 // time step, the output and the diffusion of the momentum.
 //
 // What depends on the boundary conditions is taken from the host once and again when the flags change: the ghost
-// cells (cfd_ghost_map of start4 with gcv 20, 30 and 24; the inflow as rans_io::inflow_turb), the values inside solids (solid_forcing_lsm on the
+// cells (cfd_ghost_map of start4 with gcv 20, 30 and 24), the values inside solids (solid_forcing_lsm on the
 // numbers of the cells), the zone factor of the wave generation (turb_relax on a field of ones), the wall
 // laws (compared with komega_bc on random numbers). What is not such a map stays on the host.
+//
+// The inflow: no gradient in the ghost cells, or with a discharge inflow (B 60) the profiles of
+// rans_io::inflow_turb, made on the host and sent in every step, as fixed values beyond the face; with them the
+// eddy viscosity of the first four cells, which ioflow_f::inflow limits in the air.
 class komega_device : public weno_nug_func
 {
 public:
@@ -96,6 +100,7 @@ private:
 
     // the pairs of sweeps of the last step (k, omega); from the start again with each checkpoint, as in a restart
     int plan[2] = {2,2};
+    std::vector<int> inq, inc;              // the ghost cells at the inflow, the first four cells behind it
 
     komega_IM1 *mod = nullptr;              // the model of the host
     static komega_device *holder;

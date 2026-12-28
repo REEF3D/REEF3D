@@ -89,10 +89,6 @@ bool komega_device::use(lexer *p)
     why = "a diffusion other than D 20 2 is";
     else if(p->F41>0 || p->F81>0 || p->F80>0)
     why = "the single phase (F 41), the particles (F 81) and the volume of fluid (F 80) are";
-    else if(p->B60>0)
-    why = "the discharge inflow (B 60) is";
-    else if(p->B98==3 || p->B98==4 || p->B99==3 || p->B99==4 || p->B99==5)
-    why = "the wave generation and absorption at the boundary (B 98 3, 4, B 99 3, 4, 5) are";
     else if(p->periodic1==1 || p->periodic2==1 || p->periodic3==1)
     why = "periodic boundaries are";
     else if(p->S10>0 || p->B200>0 || p->toporead>0)
@@ -400,6 +396,10 @@ bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         if(p->flag4[q+st[d]]<0 || (p->flagsf4[q]>0 && p->flagsf4[q+st[d]]<0))
         c += 1<<d;
 
+        // a discharge inflow: k and omega beyond the face as given (komega_bc::bc_matrix)
+        if(c%2==1 && p->IO[Im1JK]==1 && p->B60>=1)
+        b[ncell+q] |= 4;
+
         b[q] = (unsigned char)(c);
         b[2*ncell+q] = (unsigned char)(side(p->flag1,q,si,sj) + 4*side(p->flag2,q,sj,si) + 16*side(p->flag1,q,si,1) + 64*side(p->flag3,q,1,si));
         b[3*ncell+q] = (unsigned char)(side(p->flag2,q,sj,1) + 4*side(p->flag3,q,1,sj));
@@ -439,6 +439,8 @@ bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         dev->put(oG[3],t.data(),long(t.size()));
 
         nG[3] = p->gcin_count;
+        inq.clear();
+        inc.clear();
 
         for(int n=0; n<p->gcin_count; ++n)
         {
@@ -454,7 +456,13 @@ bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
             b[bG[3]+6*n+4] = b[bG[3]+6*n+5] = 0;
 
             for(long g=1; g<=3; ++g)
+            {
             take[0][size_t(q-g*si)] = take[1][size_t(q-g*si)] = 1;
+            inq.push_back(int(q-g*si));
+            }
+
+            for(long g=0; g<=3 && i+g<p->knox; ++g)
+            inc.push_back(int(q+g*si));
         }
     }
 
@@ -697,9 +705,25 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         dev->put(oDP,h.data(),long(h.size()));
     }
 
-    // the ghost cells at the inflow
+    // the ghost cells at the inflow: the profile of the discharge inflow from the host (B 60), or no gradient
+    if(p->B60>0)
+    {
+        m->inflow_turb(p,a,pgc);
+
+        if(inq.size()>0)
+        {
+        dev->put_list(oA[0],inq.data(),long(inq.size()),m->kin.V);
+        dev->put_list(oA[1],inq.data(),long(inq.size()),m->eps.V);
+
+        // ioflow_f::inflow has limited the eddy viscosity in the air of the first four columns
+        dev->put_list(oE,inc.data(),long(inc.size()),a->eddyv.V);
+        }
+    }
+    else
+    {
     ghosts(p,3,oA[0]);
     ghosts(p,3,oA[1]);
+    }
 
     lap(clock.put);
 

@@ -139,7 +139,8 @@ Architect: Hans Bihs
 //
 //  The k-omega model of the one-step scheme (komega_IM1 with T 12 5: komega_device.h). bM: four bytes per cell in
 //  blocks of the size of a field (bit 0-5 of the first: the face x-, x+, y-, y+, z-, z+ without a gradient, bit 6 a
-//  solid of the direct forcing, bit 7 a cell of LOOP; the second: bit 0 a cell with a wall law, bit 1 flagsf4 > 0;
+//  solid of the direct forcing, bit 7 a cell of LOOP; the second: bit 0 a cell with a wall law, bit 1 flagsf4 > 0,
+//  bit 2 the value beyond the face x- given (discharge inflow);
 //  the third and fourth: the cross derivatives next to walls (gradient_momscalar_generic), two bits each)
 //    cfk_krow     one cell: the row of the equation of k (first 0) or omega (first 1) into eight fields from aRF (the
 //                 diagonal, the six neighbours x-, x+, y-, y+, z-, z+, the right-hand side): the convection of
@@ -1712,6 +1713,12 @@ CFK_INL void cfk_krow(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     s = s*F[P.aPG + q];
 
     r = r + s;
+    }
+
+    if((A[0]/4)%2==1)
+    {
+    r = r - c[0]*f[-P.si];
+    c[0] = 0;
     }
 
     for(int n=0; n<6; ++n)
