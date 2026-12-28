@@ -202,8 +202,6 @@ void coral_sixdof_net::begin(lexer *p, ghostcell *pgc, coral_fluid_sampler &w, c
         // where the supports sit on the body
         if(s_.empty())
             for(const Vec3 &x : x0_) s_.push_back(R.transpose()*(x - c));
-        if(p->I45 != 1)
-            print(p);
         first_ = false;
     }
     sample(p, pgc, w, p->simtime + p->dt);
@@ -221,7 +219,6 @@ void coral_sixdof_net::finish(lexer *p)
     h_->accept();
     react();
     log(p);
-    print(p);
 }
 
 void coral_sixdof_net::take_forces(const Vec3 &c)
@@ -294,12 +291,10 @@ void coral_sixdof_net::log(lexer *p)
     }
 }
 
-void coral_sixdof_net::print(lexer *p)
+void coral_sixdof_net::output(lexer *p, int num, double t)
 {
-    if(p->mpirank != 0 || !((p->count%p->P20 == 0 && p->P30 < 0.0) || (p->simtime > printtime_ && p->P30 > 0.0) || p->count == 0))
+    if(p->mpirank != 0)
         return;
-    printtime_ += p->P30;
-    const int num = std::max(0, p->P15 == 2 ? p->count : p->printcount_sixdof);
     const coral::net_system &s = h_->net();
     const auto &x = s.converged();
     const auto &b = s.bars();
@@ -327,14 +322,14 @@ void coral_sixdof_net::print(lexer *p)
         k.tension.push_back(float(T[i]));
     }
     for(const auto &q : b) k.bars.insert(k.bars.end(), {q.a, q.b});
-    if(lagoon_nets::output(p, n_, num, std::move(k)) && p->P18 == 1)
+    if(lagoon_nets::output(p, n_, num, t, std::move(k)) && p->P18 == 1)
         return;
 
     char name[200];
     snprintf(name, sizeof(name), p->A10 == 5 ? "./REEF3D_NHFLOW_6DOF_Net/REEF3D-Net-%08i-%06i.vtk" : "./REEF3D_CFD_6DOF_Net/REEF3D-Net-%08i-%06i.vtk", n_, num);
     output_folder_of(name);
     std::ofstream r(name, std::ios::binary);
-    r<<"# vtk DataFile Version 2.0\nNet "<<n_<<"\nASCII \nDATASET UNSTRUCTURED_GRID\nFIELD FieldData 1\nTIME 1 1 double\n"<<p->simtime<<"\n";
+    r<<"# vtk DataFile Version 2.0\nNet "<<n_<<"\nASCII \nDATASET UNSTRUCTURED_GRID\nFIELD FieldData 1\nTIME 1 1 double\n"<<t<<"\n";
     r<<"POINTS "<<nn<<" float\n";
     for(const Vec3 &q : x) r<<q(0) + o_(0)<<" "<<q(1) + o_(1)<<" "<<q(2) + o_(2)<<"\n";
     r<<"\nCELLS "<<nb<<" "<<3*nb<<"\n";
@@ -348,7 +343,7 @@ void coral_sixdof_net::print(lexer *p)
 void coral_sixdof_net::ckpt_state(std::vector<double> &v) const
 {
     v.insert(v.end(), F_.data(), F_.data() + 6);
-    v.insert(v.end(), {T_, printtime_, (double)xs_.size(), (double)s_.size()});
+    v.insert(v.end(), {T_, 0.0, (double)xs_.size(), (double)s_.size()});      // 0.0: was the print time
     v.insert(v.end(), xs_.begin(), xs_.end());
     v.insert(v.end(), fs_.begin(), fs_.end());
     for(const Vec3 &x : s_) v.insert(v.end(), x.data(), x.data() + 3);
@@ -361,7 +356,7 @@ bool coral_sixdof_net::ckpt_restore(const std::vector<double> &v, size_t &k)
         return false;
     for(int i=0; i<6; ++i) F_(i) = v[k++];
     T_ = v[k++];
-    printtime_ = v[k++];
+    ++k;
     const size_t n = (size_t)v[k++], m = (size_t)v[k++];
     if(k + 2*n + 3*m > v.size() || (m != 0 && m != x0_.size()))
         return false;

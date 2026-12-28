@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"net_interface.h"
@@ -120,6 +120,13 @@ void net_interface::joint_finish(lexer *p, vector<double> &Xne, vector<double> &
     n->finish(p);
     
     loads(Xne,Yne,Zne,Kne,Mne,Nne);
+}
+
+// output num of the nets, at time t (rank 0 writes)
+void net_interface::output(lexer *p, int num, double t)
+{
+    for(auto &n : pnet)
+    n->output(p,num,t);
 }
 
 void net_interface::ckpt_state(std::vector<double> &v) const

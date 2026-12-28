@@ -106,16 +106,6 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if((p->X15==8 || p->X15==10) && d->hullbody==nullptr)
     d->hullbody = new nhflow_hullbody(p,d,pgc,this);
 
-    // Print initial body (not on a restart from a checkpoint, I 45 1: printed already)
-    if(p->I45!=1)
-    {
-    if(p->X50==1)
-    print_vtp(p,pgc);
-    
-    if(p->X50==2)
-    print_stl(p,pgc);
-    }
-
 	// Mooring
     ini_mooring(p,pgc);	
 
@@ -138,6 +128,16 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     Kne.resize(p->net_count);
     Mne.resize(p->net_count);
     Nne.resize(p->net_count);
+    }
+
+    // Print initial body with its lines and nets (not on a restart from a checkpoint, I 45 1: printed already)
+    if(p->I45!=1)
+    {
+    if(p->X50==1)
+    print_vtp(p,pgc);
+    
+    if(p->X50==2)
+    print_stl(p,pgc);
     }
     
     // Initial hydrodynamic + gravity load. Xe..Ne are otherwise first set in reforcing(), i.e. after

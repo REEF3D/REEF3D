@@ -23,6 +23,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"6DOF_output.h"
 #include"net_interface.h"
 #include"coral/reef3d/coral_membranes.h"
 #include"coral/reef3d/coral_sixdof_mooring.h"
@@ -38,6 +39,8 @@ sixdof_void::sixdof_void(lexer *p, ghostcell *pgc)
     pfish = (p->X340>0) ? new fish_forcing(p,pgc) : nullptr;
     
     printtime = 0.0;
+    printtime_wT.assign(p->P35_ts,p->P35_ts+p->P35);
+    printtime_wF.assign(p->P185_ts,p->P185_ts+p->P185);
     
     alpha[0] = 8.0/15.0;
     alpha[1] = 2.0/15.0;
@@ -129,6 +132,8 @@ void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &u
     pmooring[i]->start(p, pgc);
     
     // Net
+    print_nets(p,true);
+
     if(p->X320>0)
     pnetinter->netForces_cfd(p,a,pgc,1.0,quatRotMat,Xne,Yne,Zne,Kne,Mne,Nne,finalize);
     
@@ -136,13 +141,8 @@ void sixdof_void::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &u
     if(pfish!=nullptr)
     pfish->update(p);
 
-    // print counter
-    if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)
-    {
-    printtime += p->P30;
-    
-    ++p->printcount_sixdof;
-    }
+    if(finalize==true)
+    print_nets(p,false);
 }
 
 
@@ -155,6 +155,8 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
     pmooring[i]->start(p, pgc);
     
     // Net (fixed nets, no floating body)
+    print_nets(p,true);
+
     if(p->X320>0)
     pnetinter->netForces_nhflow(p,d,pgc,1.0,quatRotMat,Xne,Yne,Zne,Kne,Mne,Nne,finalize);
     
@@ -162,13 +164,8 @@ void sixdof_void::start_nhflow(lexer* p, fdm_nhf* d, ghostcell* pgc, int iter,
     if(pfish!=nullptr)
     pfish->update(p);
     
-    // print counter
-    if((((p->count%p->P20==0) && p->P30<0.0)  || (p->simtime>printtime && p->P30>0.0)   || p->count==0) && finalize==true)
-    {
-    printtime += p->P30;
-    
-    ++p->printcount_sixdof;
-    }
+    if(finalize==true)
+    print_nets(p,false);
 }
 
 void sixdof_void::membrane_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, 
@@ -234,12 +231,43 @@ bool sixdof_void::membrane_couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, i
     return pmembranes->couple(p,d,pgc,iter,alpha,WL,it);
 }
 
+// the nets with the outputs of the water, and at the start of the run (not on a restart, I 45: printed already): NHFLOW
+// with the surface (P 181, P 182, P 185) if only that is printed
+void sixdof_void::print_nets(lexer *p, bool start)
+{
+    if(p->X320==0 || (start && print_started))
+    return;
+
+    if(start)
+    {
+        print_started = true;
+
+        if(p->I45==1)
+        return;
+    }
+
+    const bool surface = p->A10==5 && p->P180==1 && p->P20<=0 && p->P30<0.0 && p->P35==0;
+    const double t = start ? p->simtime : p->simtime + p->dt;
+    const int due = sixdof_outputs_due(p,surface,start,t,printtime,printtime_wT.data(),printtime_wF.data());
+
+    for(int m=0; m<due; ++m)
+    {
+        pnetinter->output(p,p->P15==2 ? (start ? 0 : p->count) : p->printcount_sixdof,t);
+        ++p->printcount_sixdof;
+    }
+}
+
 // checkpoints (P 48, I 45): without a floating body (X 10 0) the fixed nets (X 320) and mooring lines
 // (X 310) of sixdof_void; their state is the same on all ranks
 void sixdof_void::ckpt_state(lexer *p, std::vector<double> &v)
 {
-    v.push_back(1.0);   // version
+    v.push_back(2.0);   // version
     v.push_back(printtime);
+    for(const vector<double> *w : {&printtime_wT,&printtime_wF})
+    {
+    v.push_back(double(w->size()));
+    v.insert(v.end(),w->begin(),w->end());
+    }
     auto part = [&](const std::vector<double> &s)
     {
         v.push_back(double(s.size()));
@@ -271,7 +299,19 @@ bool sixdof_void::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doubl
         return true;
     };
     double version=0.0, nm=0.0;
-    if(!get(version) || int(version)!=1 || !get(printtime) || !get(nm) || size_t(nm)!=pmooring.size())
+    if(!get(version) || int(version)<1 || int(version)>2 || !get(printtime))
+    return false;
+    if(int(version)==2)
+    for(vector<double> *w : {&printtime_wT,&printtime_wF})
+    {
+        // windows changed for the restart: from their start
+        std::vector<double> s;
+        if(!part(s))
+        return false;
+        if(s.size()==w->size())
+        *w = s;
+    }
+    if(!get(nm) || size_t(nm)!=pmooring.size())
     return false;
     for(coral_sixdof_mooring *m : pmooring)
     {

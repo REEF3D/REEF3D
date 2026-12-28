@@ -125,8 +125,12 @@ public:
     void print_parameter(lexer*,ghostcell*,double);   // with the time of the printed state
     void print_ini_vtp(lexer*,ghostcell*);
 	void print_vtp(lexer*,ghostcell*);
+    void write_vtp(lexer*,double);
+    int outputs_due(lexer*,double&);
+    void print_lines(lexer*,int,double);
     void print_ini_stl(lexer*,ghostcell*);
 	void print_stl(lexer*,ghostcell*);
+    void write_stl(lexer*,double);
 	void update_fbvel(lexer*,ghostcell*);
     
     

@@ -70,6 +70,9 @@ public:
     // force on the body and moment about its centre of gravity
     const Eigen::Matrix<double,6,1> &load() const {return F_;}
 
+    // output num with the net at time t
+    void output(lexer*, int num, double t);
+
     void ckpt_state(std::vector<double>&) const;
     bool ckpt_restore(const std::vector<double>&, size_t&);
 
@@ -81,7 +84,6 @@ private:
     void react();
     void open_logs(lexer*);
     void log(lexer*);
-    void print(lexer*);
 
     const int n_;
     Eigen::Vector3d o_;                         // the still water level: the zero of the net's frame
@@ -94,7 +96,7 @@ private:
     std::vector<std::ofstream> out_;            // forces, probes (rank 0)
     Eigen::Matrix<double,6,1> F_;
     Eigen::Vector3d W_ = Eigen::Vector3d::Zero();   // the force of the water on the net (the force file; load() also holds weight and inertia)
-    double T_ = 0.0, printtime_ = 0.0;
+    double T_ = 0.0;
     bool first_ = true;
 };
 

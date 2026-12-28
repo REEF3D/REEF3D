@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef SIXDOF_CFD_H_
@@ -59,6 +59,8 @@ public:
     void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*);
     
     typedef vector<Eigen::Vector3d> EigenMat;
+
+    void output(lexer*, int num, double t);   // the .vtk files, the LAGOON store
 
     // checkpoints (P 48, I 45): the nets (X 320), each with its length; false: the nets do not fit
     void ckpt_state(std::vector<double>&) const;
