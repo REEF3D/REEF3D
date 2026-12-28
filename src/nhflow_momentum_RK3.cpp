@@ -236,7 +236,8 @@ void nhflow_momentum_RK3::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     starttime=pgc->timer();
     
     pconvec->start(p,d,4,WLRK1,UHRK2);
-    pfsf->rk3_step2(p, d, pgc, pflow, d->UH, d->VH, d->WH, WLRK1, WLRK2, 0.25);
+    // (wetting and drying takes the momenta of the stage input, as RK2)
+    pfsf->rk3_step2(p, d, pgc, pflow, UHRK1, VHRK1, WHRK1, WLRK1, WLRK2, 0.25);
     pfsfbody->level(p,d,pgc,p6dof,pflow,s,WLRK2,0.25);
     phull->level(p,d,pgc,p6dof,pflow,s,WLRK2,0.25);
     omega_update(p,d,pgc,WLRK2,d->U,d->V,d->W);
@@ -259,7 +260,8 @@ void nhflow_momentum_RK3::phase_F(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     starttime=pgc->timer();
     
     pconvec->start(p,d,4,WLRK2,d->UH);
-    pfsf->rk3_step3(p, d, pgc, pflow, d->UH, d->VH, d->WH, WLRK1, WLRK2, 2.0/3.0);
+    // (wetting and drying takes the momenta of the stage input, as RK2)
+    pfsf->rk3_step3(p, d, pgc, pflow, UHRK2, VHRK2, WHRK2, WLRK1, WLRK2, 2.0/3.0);
     pfsfbody->level(p,d,pgc,p6dof,pflow,s,d->WL,2.0/3.0);
     phull->level(p,d,pgc,p6dof,pflow,s,d->WL,2.0/3.0);
     omega_update(p,d,pgc,d->WL,d->U,d->V,d->W);
