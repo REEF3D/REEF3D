@@ -218,7 +218,8 @@ namespace coral
         int radiation = 0;                 // 0 auto (upwind for tau > damping_tau, else damping zones), 1 upwind, 2 damping zones
         double damping_tau = 0.25;         // auto: damping zones up to this tau (>= 1/4; the upwind A and B jump near tau = 1/4 and
                                            // settle from about 0.6, panel/README.md)
-        double beach_width = 1.0;          // damping zones: width in the longest wave lengths (added around the grid)
+        double beach_width = 1.0;          // damping zones: width in the longest wave lengths (added around the grid); a warning
+                                           // where a side wave comes back with more than 0.1 of its amplitude (damping_zone_return)
         double beach_strength = 1.0;       // their damping at the outer edge in w_e (nu = strength w_e r^2)
         double beach_kd = 4.0;             // with the damping zones, waves with k draft > beach_kd not resolved
         bool near_field = true;            // the near-field added resistance (raw_near)
@@ -310,7 +311,8 @@ namespace coral
         double control = 0.0;
         double control_depth = 7.0;
         double gmres_tol = 1.0e-8;         // relative residual
-        int gmres_restart = 100;
+        int gmres_restart = 300;           // the Krylov space per cycle, 16 N bytes per step taken and right-hand side. 100 until
+                                           // coral 239: DTC in shallow water on wide grids 1386 steps against 210, or none in 3000
         int gmres_maxit = 3000;
         // solver iterative: the near-field preconditioner's LU on blocks of at most precond_block unknowns (the free
         // surface in slabs along x, each widened by precond_overlap grid steps on both sides, the hull with the slabs it
@@ -333,6 +335,13 @@ namespace coral
     // or outside the grid); otherwise kept, as at the grid's upstream end. Returns the number of points kept, without that end
     typedef std::vector<std::pair<int, double>> fs_weights;
     int fs_stream_weights(const std::vector<Vec3> &c, int nx, const std::vector<Vec3> &W, int points, std::vector<fs_weights> &w);
+
+    // The share of its amplitude with which a wave that leaves the ship sideways (no change along x, frequency we) comes back from a
+    // damping zone b wide, nu = strength we (y/b)^2: (we + i nu)^2 = g k tanh(k h) gives the wave number k(y), phi'' + k^2 phi = 0 is
+    // solved over it. The zone's own slope returns a part (most of it in deep water), the grid's end the rest, what the damping
+    // exp(-2 strength we b/(3 c_g)) leaves; the two with any phase: the root mean square of a wall and of phi = 0 at the end.
+    // depth <= 0: deep water
+    double damping_zone_return(double we, double depth, double g, double b, double strength = 1.0);
 
     class rankine_seakeeping
     {

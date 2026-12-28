@@ -860,7 +860,7 @@ free-surface sources and solves it by LU (N^3 work, 16 N^2 bytes); `iterative` k
 (S, grad S at the hull and at the free-surface points, frequency-independent kernels) as hierarchical matrices
 (coral_panel_hmatrix, ACA to `aca_eps` 1e-6, `aca_eta` 3, `aca_leaf` 64), applies the frequency-dependent parts (the
 free-surface operator (D + nu)^2 + g d/dz with the difference weights along the grid lines) as sparse and diagonal factors,
-and solves by GMRES (`gmres_tol` 1e-8, restart 100) with all right-hand sides together, preconditioned by the sparse LU
+and solves by GMRES (`gmres_tol` 1e-8, `gmres_restart` 300, below) with all right-hand sides together, preconditioned by the sparse LU
 of the near field (the dense blocks with the same operator). Unit test: Wigley III (head waves, 150 degrees with five modes,
 damping zones) A, B, X, xi and both added resistances within 1e-6 of the dense LU. KCS 100 x 16 at Fn 0.26 (1884 + 5874
 half panels, N = 7758, one thread): the H-matrices 17 % of the dense storage (largest rank 32), built in 1.0 s, the
@@ -890,6 +890,20 @@ The preconditioner is applied to the right-hand sides in parallel (Eigen's spars
 the orthogonalisation: KCS lambda/L 1.5, one block, GMRES 79 -> 26 s on 8 threads, the motions the same to 7 digits.
 Verbose: the residual every 50 iterations.
 
+`gmres_restart` is 300 since coral 240 (100 before): the steps after which GMRES starts again and loses what it has built. A run of at most 100
+steps is the same bit for bit, in time and memory too (the space is used as the steps come). DTC, 0.872 m/s, h/T 1.2, 5 threads, before / now
+(validation/38_finite_depth/dtc):
+
+| | steps | GMRES | whole run | peak memory | results |
+|---|---|---|---|---|---|
+| upwind, 25 211 unknowns | 81 / 81 | 13 / 15 s | 68 / 69 s | 6.2 / 6.3 GB | the same file |
+| zones 0.5 wide, 38 834 unknowns | 376 / 166 | 114 / 61 s | 238 / 186 s | 10.4 / 10.5 GB | the same file |
+| grid 1.4 L wide (100 / 300 given) | 1386 / 210 | 265 / 57 s | | | the same to the digits printed |
+| grid 1.8 L wide (100 / 300 given) | none in 3000 / 219 | - / 59 s | - / 165 s | - / 11 GB | |
+| ten headings, 13 right-hand sides per parity | 387, 142 / 167, 107 | 595 / 385 s | | 12.1 / 12.4 GB | within 1.4e-6 |
+
+The space costs 16 N bytes per step and right-hand side: with 39 000 unknowns 0.06 GB per 100 steps and column.
+
 Maruo's far-field integral evaluates the exponential
 integral of each panel and its mirror image once per m and sign of n for both passes (held fixed, free) and every parity
 together (before: once per combination, pass and sign, 8 times as often): KCS 100 x 16, two frequencies, 59.8 s in all
@@ -912,6 +926,34 @@ motions within 1 %, A33 59 vs 72), so `damping_tau 0.6`. Near tau 1/4 the longes
 (36 m, 12 L at tau 0.265) and the zones one wave wide do not fit in memory (57 000 grid panels, a 54 GB dense
 matrix): `beach_width 0.25` (a quarter wave) agrees with 0.5 within 10 % in A and B and 1 % in X and the motions at tau
 0.33 - 0.40; at tau 0.265 the A and B of the two differ by 30 - 75 % (the singular neighbourhood), the motions by 2 - 7 %.
+
+**How much a damping zone returns** (`damping_zone_return`; coral 240). A wave that leaves the ship sideways meets the wave number k(y) of (w_e + i nu)^2 = g k tanh(k h);
+phi'' + k^2 phi = 0 over the zone gives the part that comes back: from the zone's own slope, and from the grid's end what the damping leaves. (exp(-2 w_e b/(3 c_g)), the damping
+alone, is far too low in deep water: 0.015 for half a wave at zero speed instead of 0.20.) Return in % for zones of b longest waves, deep water:
+
+| tau | b 0.25 | 0.35 | 0.5 | 0.75 | 1 |
+|---|---|---|---|---|---|
+| 0 | 49 | 35 | 20 | 7 | 2 |
+| 0.1 | 42 | 28 | 14 | 4 | 1 |
+| 0.2 | 36 | 22 | 10 | 2 | 0.4 |
+| 0.3 | 31 | 18 | 7 | 1 | 0.5 |
+| 0.6 | 20 | 9 | 2 | 0.5 | 0.3 |
+
+In shallow water a little less (k h 0.5, tau 0: 48, 32, 16, 4, 1). What it does, Wigley hull (L 3 m, draught 0.1875 m), the largest change against zones of 1.5 on grids 0.8, 1.0, 1.2 L wide [%]:
+
+| U, depth, lambda/L (tau) | b | return | B33 | B55 | heave, pitch | near field |
+|---|---|---|---|---|---|---|
+| 0, 0.25 m, 1 (0) | 0.25 / 0.5 / 0.75 / 1 | 48 / 16 / 4 / 1 | 7 / 9 / 4 / 0.4 | 13 / 7 / 2 / 0.2 | 1 / 0.3 / 0.2 / 0.1 | 3 / 2 / 1 / 0.1 |
+| 0, deep, 1 (0) | 0.25 / 0.5 / 0.75 / 1 | 49 / 20 / 7 / 2 | 20 / 10 / 5 / 2 | 20 / 12 / 2 / 1 | 3 / 1 / 1 / 0.2 | 15 / 13 / 2 / 1 |
+| 0.6 m/s, 0.25 m, 1 (0.27) | 0.25 / 0.35 / 0.5 / 0.75 | 30 / 15 / 5 / 1 | 3 / 4 / 1 / 0.3 | 13 / 9 / 3 / 1 | 3 / 3 / 1 / 0.3 | 22 / 11 / 3 / 1 |
+| 0.6 m/s, deep, 1.5 (0.28) | 0.25 / 0.35 / 0.5 / 0.75 | 32 / 18 / 7 / 1 | 5 / 3 / 2 / 0.3 | 13 / 17 / 7 / 1 | 2 / 1 / 1 / 0.2 | 21 / 19 / 8 / 1 |
+
+KCS (L 7.28 m, 60 x 12) at Fn 0.142 in deep water, lambda/L 0.8, 1.2, 1.6 (tau 0.56 - 0.36), against zones of 1: b 0.25 (return 21 - 28 %) at most 2 % on the motions, 6 % on A33, B33, B55, 3 % on the near
+field; b 0.35 (up to 15 %) 0.5, 1.3 and 4 %; 0.5 and 0.75 0.2, 0.6 and 5 % (the near field on this coarse hull is no steadier). At zero speed and lambda/L 2 up to 28 % on B55 with b 0.25.
+
+So the motions hardly mind, A, B and the added resistance do, in deep water as in shallow. CORAL warns (verbose) above a return of 10 % and names the width that returns 5 %: about
+0.85 at zero speed, 0.65 at tau 0.2, 0.45 at 0.5. Not with `tank` (no zones at the walls) and not where the condition is upwind. `beach_strength` 0.7 would return a quarter to two thirds
+less from half a wave, 1.4 half as much again and more (computed, not tried in the solver). validation/38_finite_depth/damping_zones.
 
 Time domain (`database <file>`): `database()` writes a hydro_db at the encounter frequencies with the speed: A, B, X,
 the added resistance as the mean drift (-Raw in surge), and the limit of large frequency from `infinite_frequency()`
@@ -1482,8 +1524,7 @@ damping zones, below (the table has `beach_width 0.25`). The tables above are on
 0.6 L before: zf 0.345 in the third row of "Finite depth", 5 % low now; the mean of the near field 1.10). Deep water: 0.6 -> 1.0 L changes the near field by up to 7 % (lambda/L 1.2),
 heave and pitch by up to 3 % and 5 %.
 
-**The damping zones with `depth`: `beach_width 0.5` or more** (0.25 is for deep water). A side wave of group velocity c_g comes back from a zone of width b with exp(-2 w_e b/(3 c_g)) of its
-amplitude: from a quarter wave 1 - 3 % in deep water, 6 - 17 % for the DTC at h/T 2.0 and 1.2 (tau < 0.6), where these waves are faster; from half a wave 3 % or less. h/T 1.2, lambda/L 0.55:
+**The damping zones with `depth`: `beach_width 0.5` or more** (see "How much a damping zone returns"; the text of coral 239 blamed the depth alone). h/T 1.2, lambda/L 0.55:
 
 | condition | grid before the zones | za | zf | near field | far field |
 |---|---|---|---|---|---|
@@ -1494,7 +1535,7 @@ amplitude: from a quarter wave 1 - 3 % in deep water, 6 - 17 % for the DTC at h/
 
 lambda/L 0.65 changes by about as much (zf -8 % at h/T 1.2, -7 % at 2.0; near field -12, -11 %), 0.75 - 1.5 by 5 % or less, deep water by 3 % or less. The far field at lambda/L 0.55 is not converged with zones
 (2.3 - 3.0 with refinement, upwind 1.7 - 1.8): take the near field. A free-surface panel at 0.4 of the hull's waterline panel spoils the near field with zones (2.55; 2.15 on a finer hull): the warning counts.
-Wide grids: `gmres_restart 300`. With 100 (the default) GMRES loses its progress: 1.4 L 1386 steps against 210, 1.8 L no result in 3000 against 219. validation/38_finite_depth/dtc.
+validation/38_finite_depth/dtc.
 
 **Far field below near field** (validation/39_far_near_dtc): on the DTC the difference does not come from the meshes. Held, lambda/L 0.75, far / near 1.07 - 1.18 / 1.66 - 1.70 on
 hulls of 60 - 160 stations and 8 - 15 panels per wave; at zero speed 0.87 / 0.87. It is the fade at the bow: free far / near 3.66 / 5.07 with both fades, 4.22 / 5.33 with the

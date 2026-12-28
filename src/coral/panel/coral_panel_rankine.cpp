@@ -43,6 +43,43 @@ Architect: Hans Bihs
 
 namespace coral
 {
+double damping_zone_return(double we, double depth, double g, double b, double strength)
+{
+    typedef std::complex<double> cplx;
+    const int n = 400;
+    const double k0 = wave_field::wavenumber(we, depth, g), d = b/n;
+    std::vector<cplx> k(n);
+    cplx q = k0;
+    for(int j = 0; j < n; ++j)
+    {
+        const double r = (j + 0.5)/n;
+        const cplx w = we*cplx(1.0, strength*r*r);
+        if(depth > 0.0 && k0*depth < 5.0)           // (deeper: as deep water; near the imaginary axis tanh has its poles)
+            for(int i = 0; i < 60; ++i)             // Newton from the layer before
+            {
+                const cplx t = std::tanh(q*depth), dq = (g*q*t - w*w)/(g*t + g*q*depth*(1.0 - t*t));
+                q -= dq;
+                if(std::abs(dq) < 1e-13*std::abs(q)) break;
+            }
+        else q = w*w/g;
+        k[j] = q;
+    }
+    double s = 0.0;
+    for(int end = 0; end < 2; ++end)
+    {
+        cplx p = end == 0 ? 1.0 : 0.0, v = end == 0 ? 0.0 : 1.0;     // phi and phi' at the grid's end, carried inwards
+        for(int j = n - 1; j >= 0; --j)
+        {
+            const cplx c = std::cos(k[j]*d), e = std::sin(k[j]*d), p1 = c*p - e/k[j]*v, v1 = k[j]*e*p + c*v;
+            const double m = std::abs(p1) + std::abs(v1/k[j]);
+            p = p1/m; v = v1/m;
+        }
+        const cplx u = cplx(0.0, k0)*p;             // phi = exp(i k0 y) + R exp(-i k0 y) before the zone
+        s += 0.5*std::norm((u - v)/(u + v));
+    }
+    return std::sqrt(s);
+}
+
 namespace
 {
     using cplx = std::complex<double>;
@@ -1139,6 +1176,19 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         stretch = std::min(stretch, 8.0);
     }
     const double bw = beach ? stretch*o.beach_width*2.0*M_PI/kmin : 0.0;   // width of the damping zones
+    if(beach && o.verbose && o.tank <= 0.0)
+    {
+        // zones too narrow. Wigley hull at 0 and 0.6 m/s in 0.25 m and in deep water, zones of 0.25 - 1.0 against 1.5 (README.md):
+        // at a return of 0.15 and more A, B and the added resistance are off by up to 20 %, below 0.08 mostly by less than 5 %
+        const double rz = damping_zone_return(we1, hd, g, bw, o.beach_strength);
+        if(rz > 0.1)
+        {
+            double b = o.beach_width;
+            while(b < 3.0 && damping_zone_return(we1, hd, g, b*2.0*M_PI/kmin, o.beach_strength) > 0.05) b = 0.05*std::floor(b/0.05 + 1.5);
+            std::printf("seakeeping (Rankine): warning: damping zones %.3g m wide (beach_width %.3g) return about %.0f %% of a side wave: "
+                        "A, B and the added resistance may be off (panel/README.md); beach_width %.2f returns 5 %%\n", bw, o.beach_width, 100.0*rz, b);
+        }
+    }
 
     // --- the free-surface grid (Dawson's): k = j nx + i, i = 0 upstream; normals -e_z
     // grid nodes at the stem and the stern (the hull's length a whole number of cells): otherwise the panel across the

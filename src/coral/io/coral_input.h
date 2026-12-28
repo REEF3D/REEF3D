@@ -207,7 +207,8 @@ Architect: Hans Bihs
 //        the steady flow on the hull (one ship, the double body without fades; panel/README.md).
 //        frequency_threads <n>: so many frequencies solved at once (default 1), the memory of n frequencies together.
 //        radiation: upwind (tau = U w_e/g > 1/4),
-//        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too),
+//        damping (zones b longest waves wide about the grid, nu = s w_e r^2, a central difference; any tau, U = 0 too; default
+//        b 1, a warning where they return more than 10 % of a side wave),
 //        mode (rankine; may repeat): a generalized mode after the six rigid ones, the mode q of a linear analysis' file or
 //        the bending mode n of a uniform free-free beam (coral_panel_modes.h), symmetric or antisymmetric about y = 0;
 //        free 7 ..: these modes; their modal mass, stiffness and damping from 'modal <name>' (defined before), else the

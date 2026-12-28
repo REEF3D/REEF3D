@@ -49,6 +49,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<string>
 #include<vector>
+#include<unistd.h>
 
 using namespace coral;
 
@@ -1631,6 +1632,19 @@ static void test_rankine_iterative()
                                   [&](const Eigen::VectorXcd &v, Eigen::VectorXcd &w) {w = v.cwiseQuotient(dg);}, b, xs, 1e-10, 15, 500);
     const double eg = (A*xs - b).norm()/b.norm();
     check(gr.converged && eg < 1e-9, fmt("gmres: restarted (15), converged in %.0f iterations, residual %.1e", gr.iterations, eg));
+    // transport along a line, x_i - 0.95 x_(i - 1) = b_i: a short restart loses what crossed the line (the free surface of the Rankine
+    // solver on wide grids; rankine_options::gmres_restart)
+    int its[2];
+    double ex = 0.0;
+    for(int c = 0; c < 2; ++c)
+    {
+        Eigen::VectorXcd bt = Eigen::VectorXcd::Zero(m), xt;
+        bt(0) = 1.0;
+        const gmres_result gt = gmres([&](const Eigen::VectorXcd &v, Eigen::VectorXcd &q) {q = v; q.tail(m - 1) -= 0.95*v.head(m - 1);}, {}, bt, xt, 1e-10, c ? 300 : 20, 3000);
+        its[c] = gt.iterations;
+        for(int i = 0; i < m; ++i) ex = std::max(ex, std::abs(xt(i) - std::pow(0.95, i)));
+    }
+    check(its[1] <= m && its[0] > 2*its[1] && ex < 1e-7, fmt("gmres: transport over 120 points, %.0f steps restarted after 20, %.0f after 300, both within %.0e", its[0], its[1], ex));
 
     // Rankine: Wigley III at Fn 0.3, dense LU and iterative
     const double L = 3.0, g = 9.81, rho = 999.1;
@@ -3057,6 +3071,94 @@ static void test_rankine_depth_zero_speed()
     double ei = 0.0;
     for(int q : {0, 2, 4}) ei = std::max(ei, std::fabs(rel(inf.A(q, q), d.Ainf(q, q))));
     check(ei < 2e-3, fmt("  the limit of large frequency: surge, heave and pitch within %.1e", ei));
+}
+
+// what a damping zone returns of a side wave (damping_zone_return): against the Riccati equation of the reflection coefficient; the
+// narrow zones' error in the damping of heave and pitch at U = 0, and the warning
+static void test_rankine_damping_zones()
+{
+    const double g = 9.81;
+    typedef std::complex<double> cplx;
+    // (R at the point y: phi' = i k (1 - R)/(1 + R) phi, k the local wave number; dR/dy = -2 i k R + k'/(2 k) (1 - R^2), from the end inwards)
+    double e = 0.0, r[3][2];
+    const double w = 3.0;
+    for(int c = 0; c < 6; ++c)
+    {
+        const double h = c%2 ? 0.05 : -1.0, s = 1.0, b = (c < 2 ? 0.25 : c < 4 ? 0.5 : 1.0)*2.0*M_PI/wave_field::wavenumber(w, h, g);
+        auto kn = [&](double y)
+        {
+            const cplx ws = w*cplx(1.0, s*y*y/(b*b));
+            cplx k = h > 0.0 ? ws/std::sqrt(g*h) : ws*ws/g;
+            if(h > 0.0) for(int i = 0; i < 50; ++i) {const cplx t = std::tanh(k*h); k -= (g*k*t - ws*ws)/(g*t + g*k*h*(1.0 - t*t));}
+            return k;
+        };
+        double sq = 0.0;
+        for(double end : {1.0, -1.0})
+        {
+            cplx R = end;
+            const int n = 4000;
+            const double dy = b/n;
+            auto f = [&](double y, cplx q)
+            {
+                const cplx k = kn(y), dk = (kn(y + 1e-5*b) - kn(y - 1e-5*b))/(2e-5*b);
+                return -2.0*cplx(0.0, 1.0)*k*q + dk/(2.0*k)*(1.0 - q*q);
+            };
+            for(int i = 0; i < n; ++i)
+            {
+                const double y = b - i*dy;
+                const cplx a1 = f(y, R), a2 = f(y - 0.5*dy, R - 0.5*dy*a1), a3 = f(y - 0.5*dy, R - 0.5*dy*a2), a4 = f(y - dy, R - dy*a3);
+                R -= dy/6.0*(a1 + 2.0*a2 + 2.0*a3 + a4);
+            }
+            sq += 0.5*std::norm(R);
+        }
+        r[c/2][c%2] = damping_zone_return(w, h, g, b, s);
+        e = std::max(e, std::fabs(r[c/2][c%2] - std::sqrt(sq)));
+    }
+    char t[400];
+    std::snprintf(t, sizeof(t), "a side wave back from a damping zone of 0.25, 0.5, 1 wave length: deep water %.3f, %.3f, %.3f, shallow %.3f, %.3f, %.3f; within %.0e of the Riccati equation",
+                  r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1], e);
+    check(e < 2e-4, t);
+    check(std::fabs(damping_zone_return(w, -1.0, g, 2.0, 0.0) - 1.0) < 1e-12 && std::fabs(damping_zone_return(5.0, 0.0, g, 2.0*M_PI*g/25.0) - r[2][0]) < 1e-12
+          && std::fabs(damping_zone_return(w, 50.0, g, 2.0*M_PI*g/9.0) - r[2][0]) < 1e-10, "  no damping: all of it; deep water: by the width in wave lengths alone");
+
+    // Wigley hull, U = 0, lambda/L 1 in 0.25 m depth
+    const double L = 3.0, h = 0.25;
+    panel_mesh m;
+    m.append(panel_mesh::wigley(L, 0.3, 0.1875, 20, 4, 0.2), 0, 1.0, 0.0, Vec3::Zero());
+    const double k = 2.0*M_PI/L;
+    seakeeping_options so;
+    so.cog = Vec3(0.0, 0.0, -0.04);
+    so.inertia = 1000.0*m.hydrostatics(0).volume*Vec3(0.01, 0.5625, 0.5625).asDiagonal().toDenseMatrix();
+    so.free = {2, 4};
+    so.w0 = {std::sqrt(g*k*std::tanh(k*h))};
+    double B[4][2];
+    bool said[4];
+    const double bs[4] = {0.25, 0.5, 1.0, 1.5};
+    for(int i = 0; i < 4; ++i)
+    {
+        rankine_options ro;
+        ro.g = g; ro.depth = h; ro.beach_width = bs[i]; ro.fs_growth = 1.08; ro.fs_per_wave = 8; ro.near_field = false; ro.verbose = true;
+        // what it prints, in a file
+        std::cout<<std::flush;
+        std::fflush(stdout);
+        std::FILE *q = std::tmpfile();
+        const int keep = dup(1);
+        dup2(fileno(q), 1);
+        const seakeeping_result res = rankine_seakeeping(m, ro).solve(so)[0];
+        std::fflush(stdout);
+        dup2(keep, 1); close(keep);
+        std::rewind(q);
+        std::string text;
+        char buf[512];
+        while(std::fgets(buf, sizeof(buf), q)) text += buf;
+        std::fclose(q);
+        said[i] = text.find("warning: damping zones") != std::string::npos;
+        B[i][0] = res.B(2,2); B[i][1] = res.B(4,4);
+    }
+    auto off = [&](int i, int c) {return std::fabs(B[i][c]/B[3][c] - 1.0);};
+    std::snprintf(t, sizeof(t), "  Wigley hull, U 0, 0.25 m depth, zones 0.25, 0.5, 1 against 1.5 longest waves: B33 off by %.3f, %.3f, %.3f, B55 by %.3f, %.3f, %.3f; warned: %s, %s, %s",
+                  off(0, 0), off(1, 0), off(2, 0), off(0, 1), off(1, 1), off(2, 1), said[0] ? "yes" : "no", said[1] ? "yes" : "no", said[2] ? "yes" : "no");
+    check(said[0] && said[1] && !said[2] && !said[3] && std::max(off(0, 0), off(0, 1)) > 0.05 && std::max(off(2, 0), off(2, 1)) < 0.01, t);
 }
 
 static void test_rankine_depth_speed()
@@ -4668,6 +4770,7 @@ int main()
     test_rankine_near_body();
     test_rankine_depth_waves();
     test_rankine_depth_zero_speed();
+    test_rankine_damping_zones();
     test_rankine_depth_speed();
     test_rankine_depth_forms();
     test_panel_images();
