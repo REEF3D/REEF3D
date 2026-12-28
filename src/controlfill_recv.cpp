@@ -8159,6 +8159,8 @@ void control::ctrlrecv()
     ii++;
     R120 = ictrl[ii];
     ii++;
+    R130 = ictrl[ii];
+    ii++;
 
     ii_recv=ii;
     dd_recv=dd;

@@ -36,6 +36,7 @@ class fdm2D;
 class ghostcell;
 class slice;
 class hydro_sflow_sewer;
+class hydro_sflow_ground;
 
 /*--------------------------------------------------------------------
 REEF3D::HYDRO, milestone M1: rain-on-grid, point sources, open-water
@@ -131,8 +132,14 @@ exchange water with a pipe network after the losses of the step. What goes
 down counts as abstraction, what comes up as sources; the change of the
 cells is part of L (negative: water added). Level 0 only.
 
+Groundwater (R 130 1, hydro_sflow_ground.h): the infiltration goes to a
+water table, which gives water back where it reaches the ground. Without
+R 30 the ground takes water at its conductivity. In the budget what goes
+down is infiltration, what comes up a source.
+
 Output (with any HYDRO key): REEF3D_SFLOW_VTP_FSF rain [mm/h], rain_depth
-[mm] (cumulative), infiltration [mm] (cumulative), with leaves (R 120) their cover [m2/m2].
+[mm] (cumulative), infiltration [mm] (cumulative), with leaves (R 120) their cover [m2/m2],
+with R 130 water_table [m, datum of the bed].
 
 Checkpoints (P 48, I 45): the cumulative rain and infiltration and the
 budget.
@@ -145,16 +152,17 @@ public:
     hydro_sflow(lexer*, fdm2D*, ghostcell*, const hydro_sflow *lv0=nullptr);
     virtual ~hydro_sflow();
 
-    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2 || p->R120>0);}
+    static bool active(lexer *p) {return p->A10==2 && (p->R10>0 || p->R20>0.0 || p->R30>0 || p->R40>0 || p->R50>0 || p->R100==2 || p->R120>0 || p->R130>0);}
     // the treatment of thin sheet flow (wetting of a dry cell by its own depth, the faces with the depth above the higher
     // bed, their predictors weighted by the water above it). Switched off by hydro_couple::ini where no water falls on the
     // cells of the grid (no rain, no runoff, no gullies: rivers and outfalls into a sea or a lake): over the bed steps of
     // a deep fjord the higher bed throttles the faces along the shore and sets off currents of several m/s there
     static inline bool sheet = true;
-    static bool wetting(lexer *p) {return sheet && p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0);}
+    static bool wetting(lexer *p) {return sheet && p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0 || p->R130>0);}
 
     // level 0: the inputs (collective), its grid, the storage at the start, the budget file
     void ini(lexer*, fdm2D*, ghostcell*);
+    void ground_ini(lexer*, fdm2D*, ghostcell*);
     void sewer_ini(lexer*, fdm2D*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&);
 
     // every grid: the rasters at its cells (roughness, soil) and the cells of the point sources (no communication)
@@ -206,6 +214,7 @@ public:
     slice4 Fp;      // R 100 2: (1 - sealed) F at the last exchange [m]
     bool cpl = false;
     hydro_sflow_sewer *sewer = nullptr;     // R 120 1, level 0
+    hydro_sflow_ground *ground = nullptr;   // R 130 1, one Cartesian grid
     double qcpl = 0.0, Vcpl = 0.0;  // R 100 2: its global rate [m3/s] (part of the sources) and cumulative volume [m3]
 
     // budget, cumulative volumes [m3] since the start (the same on all ranks)
@@ -246,11 +255,11 @@ public:
     vector<char> owns;
     bool own(lexer *p, int ii, int jj) const {return owns.empty() || owns[(ii-p->imin)*p->jmax + (jj-p->jmin)]!=0;}
 
+    static bool read_series(const std::string &file, std::vector<double> &t, std::vector<double> &v);
+    static double ipol(const std::vector<double> &t, const std::vector<double> &v, double tt, int mode);
     bool locate(lexer*, double x, double y, int &ci, int &cj);      // a point (model coordinates) in a fluid cell of this grid
 private:
     static double ga_step(double F0, double P, double Ksdt);
-    static bool read_series(const std::string &file, std::vector<double> &t, std::vector<double> &v);
-    static double ipol(const std::vector<double> &t, const std::vector<double> &v, double tt, int mode);
     static double mean(const std::vector<double> &t, const std::vector<double> &v, double a, double b, int mode);
     static double rate(const hydro_raster &r, double x, double y);
 

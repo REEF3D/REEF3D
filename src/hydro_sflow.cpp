@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"hydro_sflow.h"
 #include"hydro_sflow_sewer.h"
 #include"hydro_sflow_leaves.h"
+#include"hydro_sflow_ground.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -61,6 +62,7 @@ hydro_sflow::hydro_sflow(lexer *p, fdm2D *b, ghostcell *pgc, const hydro_sflow *
 hydro_sflow::~hydro_sflow()
 {
     delete sewer;
+    delete ground;
 }
 
 void hydro_sflow::stop(lexer *p, ghostcell *pgc, const string &msg) const
@@ -436,6 +438,16 @@ void hydro_sflow::sewer_ini(lexer *p, fdm2D *b, ghostcell *pgc, const vector<pai
     }
 }
 
+// groundwater (R 130)
+void hydro_sflow::ground_ini(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    if(p->R130<0 || p->R130>1)
+    stop(p,pgc,"R 130 must be 0 or 1");
+
+    if(p->R130==1)
+    ground = new hydro_sflow_ground(p,b,pgc);
+}
+
 // a point in a cell of this grid (Cartesian: the nodes; curvilinear: lexer::geo_cell)
 bool hydro_sflow::locate(lexer *p, double x, double y, int &ci, int &cj)
 {
@@ -700,7 +712,7 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
     if(I.src[c.n].q<0.0)
     abstraction = true;
 
-    if(!(pe>0.0 || p->R30>0 || abstraction))
+    if(!(pe>0.0 || p->R30>0 || abstraction || ground!=nullptr))
     return;
 
     SLICELOOP4
@@ -718,8 +730,12 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
         double e = pe*pw;
         const double fs = p->R30==1 ? fc(i,j)*dt : (p->R30==2 ? ga_step(F(i,j),Pc(i,j),fc(i,j)*dt) : 0.0);
         // the dry part of a subgrid cell takes the rain that falls on it, up to the same infiltration
-        const double f = (1.0 - sc(i,j))*(pw*fs + (1.0 - pw)*MIN(fs,R(i,j)*dt));
+        double f = (1.0 - sc(i,j))*(pw*fs + (1.0 - pw)*MIN(fs,R(i,j)*dt));
         double a = 0.0;
+
+        // groundwater (R 130 1): no more than the ground can hold, without R 30 at its conductivity
+        if(ground!=nullptr)
+        f = (1.0 - sc(i,j))*ground->capacity(b,i,j,pw,p->R30>0 ? fs : -1.0,R(i,j)*dt,dt);
 
         if(abstraction)
         for(const cell &c : cells)
@@ -739,6 +755,13 @@ void hydro_sflow::grid_sinks(lexer *p, fdm2D *b, double dt, const function<bool(
         L(i,j) = take;
 
         // the mean over the soil of the cell (subgrid: under water and dry)
+        if(ground!=nullptr)
+        {
+        F(i,j) += f*s/MAX(1.0-sc(i,j),1.0e-3);
+        ground->take(i,j,f*s);
+        }
+
+        else
         F(i,j) += b->sg!=nullptr ? (pw*fs + (1.0 - pw)*MIN(fs,R(i,j)*dt))*s : fs*s;
 
         if(leaf(i,j))
@@ -808,6 +831,14 @@ void hydro_sflow::sinks(lexer *p, fdm2D *b, ghostcell *pgc)
 
     Vsrc += up;
     Vabs += down;
+
+    if(ground!=nullptr)
+    {
+    ground->step(p,b,pgc,up,down);
+    Vsrc += up;
+    Vinf += down;
+    }
+
     step_volumes(p,pgc,v[0],v[1],v[2],grid_storage(p,b,all));
 }
 
@@ -817,6 +848,9 @@ void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(sewer!=nullptr)
     sewer->output(p,due);
+
+    if(ground!=nullptr)
+    ground->output(p,due);
 
     if(!due && !(p->count%p->P12==0))
     return;
@@ -849,7 +883,7 @@ void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
 
 void hydro_sflow::offset_vtp(lexer *p, int *offset, int &n)
 {
-    for(int q=0; q<(sewer!=nullptr && sewer->leaves!=nullptr ? 4 : 3); ++q)
+    for(int q=0; q<3 + (sewer!=nullptr && sewer->leaves!=nullptr ? 1 : 0) + (ground!=nullptr ? 1 : 0); ++q)
     {
     offset[n]=offset[n-1]+sizeof(float)*(p->pointnum2D)+sizeof(int);
     ++n;
@@ -870,6 +904,12 @@ void hydro_sflow::name_vtp(std::ostream &result, int *offset, int &n)
     result<<"<DataArray type=\"Float32\" Name=\"leaves\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
     ++n;
     }
+
+    if(ground!=nullptr)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"water_table\" format=\"appended\" offset=\""<<offset[n]<<"\"/>\n";
+    ++n;
+    }
 }
 
 void hydro_sflow::name_pvtp(std::ostream &result) const
@@ -880,6 +920,9 @@ void hydro_sflow::name_pvtp(std::ostream &result) const
 
     if(sewer!=nullptr && sewer->leaves!=nullptr)
     result<<"<PDataArray type=\"Float32\" Name=\"leaves\"/>\n";
+
+    if(ground!=nullptr)
+    result<<"<PDataArray type=\"Float32\" Name=\"water_table\"/>\n";
 }
 
 void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
@@ -913,6 +956,18 @@ void hydro_sflow::print_vtp(lexer *p, std::ostream &result)
         result.write((char*)&ffn, sizeof(float));
         }
     }
+
+    // water table [m, datum of the bed]
+    if(ground!=nullptr)
+    {
+        iin=sizeof(float)*p->pointnum2D;
+        result.write((char*)&iin, sizeof(int));
+        TPSLICELOOP
+        {
+        ffn=float(p->sl_ipol4(ground->H) + p->wd);
+        result.write((char*)&ffn, sizeof(float));
+        }
+    }
 }
 
 void hydro_sflow::ckpt_fields(const function<void(const char*, char, double*)> &fd, const function<void(const char*, char, int*)> &fi)
@@ -925,6 +980,14 @@ void hydro_sflow::ckpt_fields(const function<void(const char*, char, double*)> &
     {
     fd("hydro_leaves_G",'S',sewer->leaves->G.V);
     fd("hydro_leaves_M",'S',sewer->leaves->M.V);
+    }
+
+    // groundwater (R 130 1)
+    if(ground!=nullptr)
+    {
+    fd("hydro_ground_H",'S',ground->H.V);
+    fd("hydro_ground_W",'S',ground->W.V);
+    fd("hydro_ground_B",'S',ground->B.V);
     }
 
     // coupled with the catchment model (R 100 2)

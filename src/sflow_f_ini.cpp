@@ -287,6 +287,13 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // REEF3D::HYDRO (R 10 - R 50): the level-0 object with the inputs of all grids (the patches and blocks: sflow_amr_hydro.cpp)
     if(hydro_sflow::active(p))
     {
+        if(p->R130>0 && pamr!=nullptr)
+        {
+            if(p->mpirank==0)
+            cout<<"!!! HYDRO: groundwater (R 130 1) with mesh refinement and multi-block grids is not available yet !!!"<<endl;
+            pgc->final(true);
+        }
+
         if((p->R120>0 || p->R100==2) && pamr!=nullptr && (p->G1>0 || p->geo_mb==0))
         {
             if(p->mpirank==0)
@@ -299,6 +306,8 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
 
         if(pamr==nullptr)
         b->hydro->sewer_ini(p,b,pgc,{{p,b}});
+
+    b->hydro->ground_ini(p,b,pgc);
     }
 
     // REEF3D::HYDRO catchment model coupled with SFLOW (R 100 2): before a restart reads its state

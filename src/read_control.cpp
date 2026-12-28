@@ -3883,6 +3883,9 @@ void control::read_control(lexer* p)
                 case 120: control>>R120;
                          clear(c,numint);
                          break;
+                case 130: control>>R130;
+                         clear(c,numint);
+                         break;
                 }
                 break;
 

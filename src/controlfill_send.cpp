@@ -6598,6 +6598,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = R120;
     ii++;
+    ictrl[ii] = R130;
+    ii++;
 
     ii_send=ii;
     dd_send=dd;
