@@ -289,8 +289,8 @@ void control::ini_default()
     A609=2;      // int NHFLOW tracers: horizontal advection, 1 first-order upwind, 2 TVD van Leer, 3 TVD monotonised central
     A611=0;      // int NHFLOW tracers: number of A 611 z S points, the initial salinity a function of z (linear between the points sorted by z, constant beyond; over A 601/602)
     A612=0;      // int NHFLOW tracers: number of A 612 z T points, the initial temperature a function of z
-    A623=0;      // int NHFLOW density: mixing damped by the stratification (needs A 620), 0 off, 1 on: A 547 with the stability functions of A 625, k-epsilon with the buoyancy term
-    A624=0.0;    // double NHFLOW density, k-epsilon with A 623: c3e of the buoyancy term in the epsilon equation for stable stratification (G_b < 0); unstable: 1
+    A623=0;      // int NHFLOW density: mixing damped by the stratification (needs A 620), 0 off, 1 on: A 547 with the stability functions of A 625, k-epsilon and k-omega with the buoyancy term
+    A624=0.0;    // double NHFLOW density, k-epsilon with A 623: c3e of the buoyancy term in the epsilon equation for stable stratification (G_b < 0); unstable: 1; k-omega: the c3w of the same steady-state flux Richardson number
     A625_am=10.0;  // double NHFLOW density, A 547 with A 623: A 625 a_m p_m a_h p_h, nu = nu_n (1 + a_m Ri)^p_m (Munk and Anderson 1948)
     A625_pm=-0.5;  // double
     A625_ah=3.33;  // double K = nu_n/sigma_t (1 + a_h Ri)^p_h

@@ -162,7 +162,7 @@ void driver::logic_nhflow()
         exit(1);
     }
 
-    // mixing damped by the stratification (A 623): needs the density; A 547 or k-epsilon
+    // mixing damped by the stratification (A 623): needs the density; A 547, k-epsilon or k-omega
     if(p->A623>0 && p->A620==0)
     {
         if(p->mpirank==0)
@@ -170,10 +170,10 @@ void driver::logic_nhflow()
         exit(1);
     }
 
-    if(p->A623>0 && p->A560!=0 && p->A560!=1 && p->A560!=21)
+    if(p->A623>0 && p->A560!=0 && p->A560!=1 && p->A560!=21 && p->A560!=2 && p->A560!=22)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW stratified mixing (A 623): with the algebraic eddy viscosity (A 547) or k-epsilon (A 560 1, 21) only !!!"<<endl;
+        cout<<"!!! NHFLOW stratified mixing (A 623): with the algebraic eddy viscosity (A 547), k-epsilon (A 560 1, 21) or k-omega (A 560 2, 22) only !!!"<<endl;
         exit(1);
     }
 
