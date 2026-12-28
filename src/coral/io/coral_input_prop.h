@@ -48,9 +48,9 @@ Author: Ahmet Soydan
 //        files also during the run; files: coral_sound.h. The hull does not scatter the sound)
 //   acoustic_permeable <name> propeller <P> [radius <1.4>] [from <x>] [to <1>] [caps <4>] [spacing <0.1>] [core <0.1>] [points <n>]
 //        (after the lines acoustics and propeller: a closed cylinder around the propeller, for a check of the sound of the blades and for what
-//        that leaves out, the quadrupoles of the wake: coral/prop/coral_prop_permeable.h. Lengths over the radius of the propeller, from and to
-//        along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers must be outside. It is in no sum; files:
-//        coral_sound.h. About 1 GB of memory)
+//        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
+//        radius of the propeller, from and to along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers
+//        must be outside. It is in no sum; files: coral_sound.h. About 1 GB of memory)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)
 

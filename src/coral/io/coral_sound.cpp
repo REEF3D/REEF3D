@@ -340,7 +340,8 @@ void sound_output::write_permeable(const std::string &dir, std::ostream *msg)
     if(!f) throw std::runtime_error("cannot write " + file);
     std::fprintf(f, "# REEF3D::CORAL sound of the permeable surfaces, each a total of its own (the blades are inside: do not add them), and of the blades alone\n"
                     "# p = amplitude cos(2 pi f t + phase), level re %g Pa; harmonics with at least 7 evaluations of the surface per period\n"
-                    "# observer surface propeller harmonic f[Hz] permeable[Pa] phase[deg] level[dB] blades[Pa] phase[deg] level[dB]\n", s_.pref);
+                    "# difference: permeable - blades, share: its amplitude over that of the blades. The quadrupoles inside the surface and what the model does wrong there\n"
+                    "# observer surface propeller harmonic f[Hz] permeable[Pa] phase[deg] level[dB] blades[Pa] phase[deg] level[dB] difference[Pa] phase[deg] share[%%]\n", s_.pref);
     const double deg = 180.0/M_PI;
     for(int o = 0; o < observers(); ++o)
     {
@@ -357,8 +358,14 @@ void sound_output::write_permeable(const std::string &dir, std::ostream *msg)
             write_sound_signals(dir + "/sound_" + obs_[o].name + "_" + s.name + label_ + ".dat", t0, dt_, {s.name, s.p->name() + "_blades"}, {p, b});
             const auto a = tones(p, t0, s.from, s, s.nh), c = tones(b, t0, s.from, s, s.nh);
             for(int h = 1; h < (int)a.size(); ++h)
-                std::fprintf(f, "%s %s %s %d %.6g %.6e %.2f %.3f %.6e %.2f %.3f\n", obs_[o].name.c_str(), s.name.c_str(), s.p->name().c_str(), h, a[h].f, a[h].amplitude(),
-                             deg*a[h].phase(), sound_level(a[h].mean_square(), s_.pref), c[h].amplitude(), deg*c[h].phase(), sound_level(c[h].mean_square(), s_.pref));
+            {
+                sound_tone d = a[h];
+                d.a -= c[h].a;
+                d.b -= c[h].b;
+                std::fprintf(f, "%s %s %s %d %.6g %.6e %.2f %.3f %.6e %.2f %.3f %.6e %.2f %.2f\n", obs_[o].name.c_str(), s.name.c_str(), s.p->name().c_str(), h, a[h].f, a[h].amplitude(),
+                             deg*a[h].phase(), sound_level(a[h].mean_square(), s_.pref), c[h].amplitude(), deg*c[h].phase(), sound_level(c[h].mean_square(), s_.pref), d.amplitude(),
+                             deg*d.phase(), c[h].amplitude() > 0.0 ? 100.0*d.amplitude()/c[h].amplitude() : 0.0);
+            }
         }
     }
     std::fclose(f);

@@ -36,7 +36,10 @@ Author: Ahmet Soydan
 //                          the angles of its file per period: what is between them is not in the data (4.5: errors of 16 to 33 %)
 //   sound_permeable.dat, sound_<observer>_<surface>.dat    of the permeable surfaces, if there are any (coral/prop/coral_prop_permeable.h),
 //                          beside the sound of the blades of the same propeller in the same time. Each is a total of its own: the sound
-//                          of a permeable surface has the blades inside it, it is in no sum. Observers inside a surface are left out
+//                          of a permeable surface has the blades inside it, it is in no sum. Observers inside a surface are left out.
+//                          The difference of the two and its share: the quadrupoles inside the surface, but also the force on the sheets of the
+//                          wake, which stay where they are put, and in a wake field the force that Bernoulli's pressure leaves out there. In
+//                          uniform inflow it is of the order of the quadrupoles, in a wake field most of it is the model (coral/prop/README.md)
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.

@@ -149,8 +149,8 @@ pitch of the inflow, not aligned: -4 %, at J 0.4 -21 %.**
 | 1 thread against 4; restart | the same to the last digit |
 
 The test (`Regression/unit/coral_prop_test.cpp`, 40 s) found each of 15 deliberate errors in the code (a sign, a term left out, the mirror, the
-reaction on the ship, ...), of 22 in the permeable surface and the inflow and of 24 in the given cavity, and 33 of 34 in the computed one. The one it does not find,
-in the iteration for the ends, shows only in a measured wake (case 8, see below). It runs clean under the address and undefined-behaviour sanitizers.
+reaction on the ship, ...), of 22 in the permeable surface and the inflow and of 24 in the given cavity, of 3 in the difference in `sound_permeable.dat` and 33 of 34 in the
+computed cavity. The one it does not find, in the iteration for the ends, shows only in a measured wake (case 8, see below). It runs clean under the address and undefined-behaviour sanitizers.
 
 ### Sound: Bernoulli's pressure in the field against FW-H from the blades
 
@@ -162,8 +162,8 @@ Both from the same flow (uniform inflow, sound speed 1e5 m/s, first harmonic of 
 | J 0.88 | -0.38 dB | -0.13 | -0.06 | -0.02 | -0.01 | +0.12 |
 | J 1.14 | -0.15 dB | -0.16 | -0.16 | -0.16 | -0.15 | 0.00 |
 
-The second harmonic: up to 0.9 dB at J 0.60, 0.4 at 0.88, 0.3 at 1.14. **The difference grows with the load and towards the blades**, as the
-quadrupoles and the wake that FW-H on the blades leaves out would do; more panels do not change it (36 x 20: 0.04 dB). **Beside the
+The second harmonic: up to 0.9 dB at J 0.60, 0.4 at 0.88, 0.3 at 1.14. **The difference grows with the load and towards the blades**; more panels do not
+change it (36 x 20: 0.04 dB). It is that of the quadrupoles and of the force on the wake's sheets (section Quadrupoles). **Beside the
 slipstream (x/R 2, r/R 1.5) it is +2.4 to +2.8 dB**: there the pressure of the wake's vortices counts. Use observers outside of it.
 
 E779A in a wake field (made up: 35 % less speed at the top), J 0.84, level of the blade rate in dB re 1 uPa:
@@ -194,8 +194,8 @@ level falls by 6.03 and 6.02 dB. From the fourth harmonic on the numbers are a f
 | core 0.02 / 0.2 | +0.06 / +0.01 | +0.08 / +0.01 | +0.18 / 0.00 | +0.29 / +0.01 | +0.01 / -0.01 | +0.01 / -0.01 | **+1.59** / +0.03 |
 
 **In and ahead of the plane of the propeller it is within 0.05 dB (0.1 to 1 % in the complex amplitude) wherever the surface is, with a core as
-large as the spacing; the blades alone are up to 0.3 dB (4 to 5 %) off.** So what FW-H on the blades leaves out in uniform inflow is the
-quadrupoles close to them. At J 0.88: -0.01 dB, blades up to -0.07. The second harmonic: -0.11 dB in the plane with 60 points per ring, -0.56
+large as the spacing; the blades alone are up to 0.3 dB (4 to 5 %) off.** So what FW-H on the blades leaves out in uniform inflow is
+close to them. At J 0.88: -0.01 dB, blades up to -0.07. The second harmonic: -0.11 dB in the plane with 60 points per ring, -0.56
 with 40, 0.00 with 120 (blades -0.3 to -0.4).
 
 * Keep the `core` at least as large as the `spacing`: a core of 0.02 with a spacing of 0.1 is the largest error of the table.
@@ -218,14 +218,58 @@ surface against the blades, first harmonic:
   each run). It changes the sound of the blades too, by +0.9 to +1.2 dB. In uniform inflow the ends make no difference (0.05 dB); in a wake field the
   surface must be closed.
 * **The permeable surface is not better than the blades here.** It differs by about 1 dB, 15 to 24 % in the complex amplitude (33 % beside the
-  propeller with 40 x 20 panels), and that does not go away with the steps, the panels or the distance. The sheets of the wake stay where they
-  are put instead of moving with the flow, so they carry a force that no blade has. In an unsteady inflow without vorticity (a source ahead of
-  the propeller) the difference is -1.5 to +2.6 dB, 22 to 41 % of the sound of the blades, and with the force on the sheets added to the blades 8
-  to 18 %. In the wake field with vorticity that does not explain it (11 to 23 % left), and Bernoulli's pressure is not exact there. **Take the
-  difference as the uncertainty of the model, and the sound of the blades as the result.**
+  propeller with 40 x 20 panels), and that does not go away with the steps, the panels or the distance. Most of it is not sound that the blades miss
+  but the model: the next section takes it apart. **Take the sound of the blades as the result.**
 * Harmonics below 1e-3 of the first are not reliable: in a run of 1 m distance the third is 24 dB from the blades and 39 dB from a surface
   of 120 points.
 * A tunnel, the left-handed mirror image and a ship in water at rest give the same sound from it, 1e-10 and 4e-5.
+
+### Quadrupoles
+
+What the sound of the blades (thickness and loading) leaves out is the stress rho u_i u_j of the water around them. `sound_permeable.dat` has the
+difference permeable - blades and its share, but the panel method adds two forces of its own to it: its wake sheets stay where they are put, so they carry
+a force, and in a wake field with vorticity w Bernoulli's pressure leaves out -rho grad phi x w. All three were summed over cells of the water around the
+blades (23 000 per blade, 1.4 radii) and over the sheets. First harmonic of the blade rate, amplitudes in % of the sound, which add with their phases;
+left: what remains of the difference.
+
+**Uniform inflow**, difference: Bernoulli's pressure - blades. The first of two numbers with 28 x 14 panels, the second with 40 x 20.
+
+| x/R, r/R | J | difference | stress of the water | sheets | left | level of the blades, with stress and sheets |
+|---|---|---|---|---|---|---|
+| 0, 1.8 | 0.40 | 7.8 / 8.8 | 5.9 / 5.8 | 1.1 / 0.4 | 3.0 / 3.4 | -0.45 / -0.57 dB, -0.21 / -0.27 |
+| 0, 1.8 | 0.60 | 4.6 / 5.4 | **3.1 / 2.9** | 1.0 / 0.5 | 2.8 / 3.0 | -0.30 / -0.39 dB, -0.11 / -0.19 |
+| 0, 5 | 0.60 | 4.9 / 5.1 | 2.8 / 3.0 | 1.0 / 0.5 | 3.1 / 2.7 | -0.14 / -0.24 dB, -0.07 / -0.14 |
+| -3, 1.5 | 0.60 | 4.5 / 3.3 | 5.7 / 5.6 | 4.1 / 3.9 | 0.5 / 1.0 | +0.29 / +0.18 dB, -0.01 / -0.09 |
+| 0, 1.8 | 0.88 | 0.9 / 1.3 | **2.3 / 2.4** | 0.7 / 0.5 | 1.3 / 1.0 | -0.08 / -0.11 dB, +0.03 / +0.01 |
+| 0, 5 | 0.88 | 0.9 / 0.7 | 1.2 / 1.3 | 0.2 / 0.0 | 1.9 / 1.6 | -0.01 / -0.04 dB, +0.04 / +0.03 |
+| 0, 1.8 | 1.14 | 1.9 / 2.2 | 3.7 / 3.3 | 0.6 / 0.7 | 1.8 / 1.0 | -0.17 / -0.18 dB, +0.11 / +0.07 |
+
+**In a wake field** (the one above, J 0.88), difference: permeable surface - blades. Two numbers as above.
+
+| point / R | difference | stress of the water | sheets | vorticity of the inflow | left |
+|---|---|---|---|---|---|
+| 5 ahead | 14 / 14 | 3.0 / 3.1 | 8 / 8 | 19 / 19 | 4 / 5 |
+| 10 ahead | 16 / 15 | 1.3 / 1.3 | 9 / 9 | 18 / 18 | 4 / 4 |
+| 1.8 above | 12 / 15 | **9 / 10** | 16 / 17 | 10 / 10 | 5 / 9 |
+| 5 above | 23 / 30 | **3.4 / 3.5** | 15 / 19 | 17 / 17 | 10 / 2 |
+| 10 above | 23 / 30 | 1.7 / 1.7 | 14 / 18 | 18 / 17 | 14 / 4 |
+| 5 beside | 17 / 19 | 1.8 / 1.9 | 2 / 6 | 21 / 20 | 11 / 5 |
+
+* **The quadrupoles of the wetted propeller are 0.5 to 7 % of the first harmonic in uniform inflow** (10 % ahead of it at J 0.40), and the blades alone are at
+  most 0.6 dB off, with the stress and the sheets 0.3 dB. In the wake field they are 1 to 4 % from 5 radii on and 10 % close to the blades.
+* **Most of the 12 to 30 % between the permeable surface and the blades in a wake field is the model**, not sound: two forces that no real wake
+  has. In an inflow without vorticity (a source ahead of the propeller) the one of the vorticity is gone (below 1 %).
+* **How sure:** up to 5 radii the stress changes by up to 1 % of the sound with 40 x 20 and 56 x 28 panels, smaller cells and cores (0.005, 0.02 R), at 10 radii by 2 to 3 %;
+  in the wake field by 0.3 % with panels and steps (60, 120), by 1.6 % at 1.8 radii. The force on the sheets is the weak part: it depends on the first
+  row behind the trailing edge, where the velocity of the panels is not usable (the Kutta condition is used instead). What is left in uniform inflow, 0.3 to 3.6 %
+  (once 5 %), is as large as the stress at J 0.88 and above. **Above and beside the propeller in the wake field the sum is not closed:** 2 to 14 % are left, with 120 steps up
+  to 22 %; in the inflow without vorticity 2 to 12 %, 20 % at 10 radii above.
+* **The second harmonic does not close:** in uniform inflow 6 to 16 % are left up to J 0.60, 1 to 6 % above. No share is given; in the wake field it was not measured.
+* The kernel's quadrupoles (`acoustic/`) with the same cells, turning with the blades at 1500 m/s, give the stress to 1 to 2 %.
+* Bernoulli's pressure 10 radii away needs `wake_length` 6: with 3 the blades seem to be 0.19 dB above it, with 6 they are 0.13 dB below.
+* A flow solver with a turbulent wake has more of them: these are only those of a potential flow with thin, frozen sheets.
+
+Programs and all numbers: case 7 of the plan of the sound solver (`checks/07_*`, not in this repository).
 
 ### Given cavity
 

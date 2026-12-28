@@ -40,9 +40,16 @@ Author: Ahmet Soydan
 //                4 pi p' = rho0 d^2/dt^2 [ V / (r (1-Mr)) ]_ret   (part 0)   - d/dx_i [ F_i / (r (1-Mr)) ]_ret   (part 1)
 //                from y, V, dV/dt and F alone, so V is not differentiated twice. Part 0 is what thickness noise is for a small body; the
 //                compact formula rho0 V''/r is for a volume at rest
+//   quadrupole   cells of the water outside of the surfaces, volume V at y, with Lighthill's stress T_ij = rho u_i u_j + (p' - c0^2 rho') d_ij
+//                (minus the viscous one) at the time; u relative to the water at rest, Q = T V, index r: twice along r, ii: the trace:
+//                4 pi p' = d^2/dx_i dx_j [ Q_ij / (r (1-Mr)) ]_ret
+//                        = 1/c0^2 d^2/dt^2 [ Qrr / (r (1-Mr)) ]_ret   (part 0, all that is left far away)
+//                        + 1/c0 d/dt [ (3 Qrr - Qii) / (r^2 (1-Mr)) ]_ret + [ (3 Qrr - Qii) / (r^3 (1-Mr)) ]_ret   (part 1)
+//                The cells may move and change their size in any way as long as they fill the same water without gaps
 //
 // n points into the fluid, towards the observers. p' is the pressure without the ambient (hydrostatic) one. Viscous stresses
-// on the surface and the quadrupoles outside of it are neglected.
+// on the surface are neglected, and the quadrupoles outside of it if no cells are given. Quadrupoles inside of a permeable surface are in its sound:
+// never add cells there to it.
 //
 // Time (advanced time, Casalino 2003): the integrand of a panel is evaluated at the source times and arrives at t = tau + r/c0.
 // The derivatives are those of the polynomial through five source times (4th order, any step sizes), the signal between the
@@ -76,9 +83,10 @@ namespace coral
         double p = 0.0;                 // p' [Pa]
         Vec3 u = Vec3::Zero();          // fluid velocity (permeable surfaces and transpiration only)
         double V = 0.0, Vt = 0.0;       // a volume [m^3] and its rate; of the others only y and p, n, dS for the force
+        double T[6] = {};               // stress xx, yy, zz, yz, zx, xy [Pa] in a cell of the volume V (quadrupoles; of the others only y)
     };
 
-    enum class fwh_surface {impermeable, permeable, transpiration, volume};
+    enum class fwh_surface {impermeable, permeable, transpiration, volume, quadrupole};
 
     class fwh_kernel
     {
@@ -114,7 +122,8 @@ namespace coral
         std::vector<double> complete_signal(int observer, double &t0) const;
 
     private:
-        static constexpr int nlev = 5, nval = 10, nsmp = 4;     // source times kept; y, v, rho0 Un dS, L dS (volume: y, F, rho0 dV/dt, rho0 V); arrivals kept
+        static constexpr int nlev = 5, nval = 10, nsmp = 4;     // source times kept; y, v, rho0 Un dS, L dS (volume: y, F, rho0 dV/dt, rho0 V;
+                                                                // quadrupole: y, Q, 0); arrivals kept
 
         struct point                    // an observer or an image of it
         {
@@ -128,6 +137,7 @@ namespace coral
         void arrive(point&, const std::vector<double> &dot) const;
         // 4 pi p' of volume i at the middle source time, at the place X and the distance r; dot: of F and rho0 dV/dt
         void volume(int i, const double *X, double r, const double *dot, double *part) const;
+        void quadrupole(int i, const double *X, double r, double *part) const;
         void spread(point&) const;
 
         const double c0_, rho0_, dto_;

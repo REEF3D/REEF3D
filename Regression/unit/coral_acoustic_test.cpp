@@ -774,6 +774,208 @@ static void test_volume()
     check(x.size() == y.size() && x.size() > 20 && d < 1e-11*pk, fmt("a permeable surface is an impermeable one and transpiration: %.1e", d/pk));
 }
 
+// quadrupoles: a point of them in motion (longitudinal, lateral, any tensor that turns), and the stress around a sphere
+static void test_quadrupole()
+{
+    std::cout<<"quadrupoles"<<std::endl;
+    const double c = 1500.0, R = 0.5, zs = 2.0;
+    typedef std::function<Mat3(double)> tensor;
+    // d^2/dx_i dx_j [Q_ij/(4 pi S)] from the exact field of forces, -d/dx_i [F_i/(4 pi S)]: minus its derivatives
+    auto exact = [&](const motion &m, const tensor &Q, const tensor &Qd, const Vec3 &x, double t)
+    {
+        const double h = 0.02, w[3] = {45.0/60.0, -9.0/60.0, 1.0/60.0};
+        double p = 0.0;
+        for(int j = 0; j < 3; ++j)
+        {
+            source s;
+            s.m = m;
+            s.F = [&Q, j](double tau) {return Vec3(Q(tau).col(j));};
+            s.Fd = [&Qd, j](double tau) {return Vec3(Qd(tau).col(j));};
+            for(int k = 0; k < 3; ++k)
+                for(int g = -1; g < 2; g += 2)
+                {
+                    double f;
+                    field({s}, c, x + g*(k + 1)*h*Vec3::Unit(j), t, f);
+                    p -= g*w[k]*f/h;
+                }
+        }
+        return p;
+    };
+    double e[2] = {0.0, 0.0}, far = 0.0;
+    std::string o;
+    for(int n = 0; n < 2; ++n)          // 40 and 20 steps per period
+        for(int kind = 0; kind < 3; ++kind)
+            for(double M : {0.0, 0.02, 0.3})
+            {
+                // longitudinal at rest or straight, lateral in a circle, any tensor straight and in a circle
+                const bool turn = M > 0.0 && (kind == 1 || (kind == 2 && M < 0.1));
+                const double om = M*c/R, w = turn ? 2.3*om : 2.0*M_PI*400.0, dt = 2.0*M_PI/(2.2*w*(n ? 20.0 : 40.0));
+                const motion m = M == 0.0 ? rest(Vec3(0.1, 0.0, 0.0)) : turn ? circle(R, om) : straight(Vec3(-0.015*M*c, 0.05, 0.0), Vec3(M*c, 0.0, 0.0));
+                Mat3 A = Mat3::Zero(), B = Mat3::Zero();
+                if(kind == 0) A(0, 0) = 1.0;
+                if(kind == 1) A(0, 1) = A(1, 0) = 1.0;
+                if(kind == 2) {A<<1.0, 0.3, -0.4, 0.3, -0.7, 0.8, -0.4, 0.8, 0.5; B<<0.2, -0.5, 0.1, -0.5, 0.9, 0.3, 0.1, 0.3, -0.6;}
+                const tensor Q = [=](double t) {return Mat3(std::sin(w*t)*A + (0.3 + std::cos(2.2*w*t + 0.7))*B);};
+                const tensor Qd = [=](double t) {return Mat3(w*std::cos(w*t)*A - 2.2*w*std::sin(2.2*w*t + 0.7)*B);};
+                const Vec3 U(-0.1*c, 30.0, 0.0);                        // of the water in the frame of the input
+                fwh_kernel K(c, RHO, dt);
+                K.add_surface(fwh_surface::impermeable, 0);
+                K.add_surface(fwh_surface::quadrupole, 1);
+                const std::vector<watcher> ob = {{Vec3(3.0, 1.0, 0.5)}, {Vec3(-20.0, 30.0, 10.0)}, {Vec3(4.0, -3.0, 1.0), Vec3(0.1*c, 0.0, -0.05*c)}, {Vec3(0.4, 2.0, 1.2)}};
+                for(const watcher &x : ob) K.add_observer(x.x, x.v + U);
+                K.add_mirror(3, zs, -1.0);
+                K.set_medium_velocity(U);
+                std::vector<fwh_panel> P(1);
+                const int steps = 20 + (int)std::ceil((0.04 + 3.0*2.0*M_PI/w)/dt);
+                for(int i = 0; i < steps; ++i)
+                {
+                    Vec3 v, a;
+                    const double t = i*dt, V = 2.0 + std::sin(0.7*w*t);          // stress and size of the cell apart: only their product counts
+                    m.at(t, P[0].y, v, a);
+                    P[0].y += U*t;
+                    const Mat3 q = Q(t)/V;
+                    const double T[6] = {q(0, 0), q(1, 1), q(2, 2), q(1, 2), q(2, 0), q(0, 1)};
+                    std::copy(T, T + 6, P[0].T);
+                    P[0].V = V;
+                    K.step(t, P);
+                }
+                // the mirror image: the place and the tensor
+                motion image = m;
+                image.at = [m, zs](double t, Vec3 &x, Vec3 &v, Vec3 &a) {m.at(t, x, v, a); x(2) = 2.0*zs - x(2); v(2) *= -1.0; a(2) *= -1.0;};
+                const Mat3 Z = Vec3(1.0, 1.0, -1.0).asDiagonal();
+                const tensor Qi = [=](double t) {return Mat3(Z*Q(t)*Z);}, Qdi = [=](double t) {return Mat3(Z*Qd(t)*Z);};
+                double worst = 0.0;
+                for(size_t i = 0; i < ob.size(); ++i)
+                {
+                    double t0, d = 0.0, pk = 0.0;
+                    const std::vector<double> g = K.complete_signal((int)i, t0);
+                    for(size_t j = 0; j < g.size(); j += 5)
+                    {
+                        const double t = t0 + (double)j*dt;
+                        const Vec3 x = ob[i].x + ob[i].v*t;
+                        double pe = exact(m, Q, Qd, x, t);
+                        if(i == 3) pe -= exact(image, Qi, Qdi, x, t);
+                        d = std::max(d, std::fabs(g[j] - pe));
+                        pk = std::max(pk, std::fabs(pe));
+                    }
+                    worst = std::max(worst, g.size() > 60 ? d/pk : 1e30);
+                }
+                e[n] = std::max(e[n], worst);
+                if(n == 0) o += fmt(kind == 0 ? ", longitudinal Mach %.2f: %.1e" : kind == 1 ? ", lateral %.2f: %.1e" : ", any %.2f: %.1e", M, worst);
+                // far away only part 0 is left, with the second derivative
+                if(n == 0 && kind == 2 && M == 0.0)
+                {
+                    const double r = 2000.0, x = (r - 0.1)/r;
+                    fwh_kernel F(c, RHO, dt);
+                    F.add_surface(fwh_surface::quadrupole, 1);
+                    F.add_observer(Vec3(r, 0.0, 0.0));
+                    for(int i = 0; i < 200; ++i)
+                    {
+                        const Mat3 q = Q(i*dt);
+                        const double T[6] = {q(0, 0), q(1, 1), q(2, 2), q(1, 2), q(2, 0), q(0, 1)};
+                        std::copy(T, T + 6, P[0].T);
+                        P[0].y = Vec3(0.1, 0.0, 0.0);
+                        P[0].V = 1.0;
+                        F.step(i*dt, P);
+                    }
+                    const std::vector<double> p0 = F.signal(0, 0, 0), p1 = F.signal(0, 0, 1);
+                    double b, f, pk = 0.0, d = 0.0;
+                    F.complete_range(0, b, f);
+                    for(long k = (long)std::floor(b/dt) + 1; k <= (long)std::floor(f/dt); ++k)
+                    {
+                        const double t = k*dt - x*r/c, pe = (-w*w*std::sin(w*t)*A(0, 0) - 4.84*w*w*std::cos(2.2*w*t + 0.7)*B(0, 0))/(4.0*M_PI*c*c*x*r);
+                        const size_t a = (size_t)(k - F.first_index());
+                        d = std::max({d, std::fabs(p0[a] - pe), std::fabs(p1[a])});
+                        pk = std::max(pk, std::fabs(pe));
+                    }
+                    far = d/pk;
+                }
+            }
+    check(e[0] < 2e-4, "a point against the exact field:" + o.substr(1) + " < 2e-4");
+    check(std::log2(e[1]/e[0]) > 2.8, fmt("half as many steps: %.1e, order %.1f", e[1], std::log2(e[1]/e[0])));
+    check(far < 1e-3, fmt("2000 m away: the second derivative of Q along r, the rest is gone: %.1e", far));
+
+    // a sphere that surges as far as its radius, potential flow: the sound of its surface and of the stress between it and a surface at rest is
+    // that of this surface. The cells reach from the one to the other: they move and change their size
+    const double a = 0.5, b = 1.3, w = 2.0*M_PI, U0 = 0.6*w*a, cs = 1.0e7;
+    auto X = [=](double t) {return Vec3(U0/w*std::sin(w*t), 0.0, 0.0);};
+    auto flow = [=](const Vec3 &x, double t, double &p, Vec3 &u)
+    {
+        const Vec3 d = x - X(t);
+        const double r = d.norm(), U = U0*std::cos(w*t), Ud = -U0*w*std::sin(w*t), k = -0.5*a*a*a;
+        u = k*U*(Vec3::UnitX()/std::pow(r, 3) - 3.0*d(0)*d/std::pow(r, 5));
+        p = -RHO*(k*Ud*d(0)/std::pow(r, 3) - U*u(0) + 0.5*u.squaredNorm());
+    };
+    const std::vector<node> S = sphere(1.0, 22);
+    const int nr = 14, N = (int)S.size();
+    std::vector<double> gx, gw;
+    for(const node &q : sphere(1.0, nr)) if(q.n(2) > 0.0 && std::fabs(std::atan2(q.n(2), q.n(1)) - 0.5*M_PI/nr) < 1e-9) {gx.push_back(0.5*(1.0 + q.n(0))); gw.push_back(q.dS*nr/(2.0*M_PI));}
+    const int steps = 200;
+    const double dt = 1.0/steps;
+    fwh_kernel K(cs, RHO, dt);
+    K.add_surface(fwh_surface::impermeable, N);
+    K.add_surface(fwh_surface::permeable, N);
+    K.add_surface(fwh_surface::quadrupole, N*(int)gx.size());
+    const std::vector<Vec3> ob = {Vec3(2.0, 0.5, 0.0), Vec3(0.0, 3.0, 0.0), Vec3(20.0, 10.0, 5.0)};
+    for(const Vec3 &x : ob) K.add_observer(x);
+    std::vector<fwh_panel> P;
+    for(int i = 0; i <= steps + 10; ++i)
+    {
+        const double t = i*dt;
+        P.clear();
+        for(int k = 0; k < 2; ++k)
+            for(const node &q : S)
+            {
+                fwh_panel f;
+                f.n = q.n;
+                f.y = k ? Vec3(b*q.n) : Vec3(X(t) + a*q.n);
+                f.dS = q.dS*(k ? b*b : a*a);
+                if(!k) f.v = Vec3(U0*std::cos(w*t), 0.0, 0.0);
+                flow(f.y, t, f.p, f.u);
+                P.push_back(f);
+            }
+        for(size_t j = 0; j < gx.size(); ++j)
+            for(const node &q : S)
+            {
+                const double z = gx[j], r = (1.0 - z)*a + z*b;
+                fwh_panel f;
+                f.y = (1.0 - z)*X(t) + r*q.n;
+                f.V = r*r*q.dS*(b - a - X(t).dot(q.n))*gw[j];
+                double p;
+                Vec3 u;
+                flow(f.y, t, p, u);
+                const double T[6] = {u(0)*u(0), u(1)*u(1), u(2)*u(2), u(1)*u(2), u(2)*u(0), u(0)*u(1)};
+                for(int l = 0; l < 6; ++l) f.T[l] = RHO*T[l];
+                P.push_back(f);
+            }
+        K.step(t, P);
+    }
+    std::string so;
+    double id = 0.0;
+    for(int i = 0; i < (int)ob.size(); ++i)
+    {
+        double x, y, d = 0.0, pk = 0.0, qk = 0.0, ek = 0.0;
+        K.complete_range(i, x, y);
+        std::vector<double> s[3];
+        for(int k = 0; k < 3; ++k) {s[k] = K.signal(i, k, 0); const std::vector<double> z = K.signal(i, k, 1); for(size_t j = 0; j < z.size(); ++j) s[k][j] += z[j];}
+        for(long k = (long)std::floor(x/dt) + 1; k <= (long)std::floor(y/dt); ++k)
+        {
+            const size_t j = (size_t)(k - K.first_index());
+            double p;
+            Vec3 u;
+            flow(ob[i], k*dt, p, u);
+            d = std::max(d, std::fabs(s[0][j] + s[2][j] - s[1][j]));
+            ek = std::max(ek, std::fabs(s[1][j] - p));
+            qk = std::max(qk, std::fabs(s[2][j]));
+            pk = std::max(pk, std::fabs(s[1][j]));
+        }
+        id = std::max(id, d/pk);
+        so += fmt(i ? ", %.2f %%" : " %.2f %%", 100.0*qk/pk);
+        if(i == 0) check(ek/pk < 0.05, fmt("sphere: the surface at rest against the pressure of the flow: %.1e of it (what is outside is left out)", ek/pk));
+    }
+    check(id < 1e-6, fmt("sphere + stress up to a surface around it - this surface: %.1e of the sound < 1e-6; share of the stress", id) + so);
+}
+
 static void test_tones()
 {
     std::cout<<"tones of rotating blade forces"<<std::endl;
@@ -928,6 +1130,7 @@ int main()
     test_frame();
     test_split();
     test_volume();
+    test_quadrupole();
     test_tones();
     test_spectrum();
     test_errors();

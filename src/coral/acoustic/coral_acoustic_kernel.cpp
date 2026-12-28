@@ -124,6 +124,13 @@ void fwh_kernel::step(double tau, const std::vector<fwh_panel> &panels)
                 a[7] = rho0_*q.V;
                 continue;
             }
+            if(kind_[s] == fwh_surface::quadrupole)
+            {
+                for(int c = 0; c < 3; ++c) a[c] = y(c);
+                for(int c = 0; c < 6; ++c) a[3 + c] = q.T[c]*q.V;
+                a[9] = 0.0;
+                continue;
+            }
             const double vn = v.dot(q.n);
             const bool body = kind_[s] != fwh_surface::transpiration;
             double Un = body ? vn : 0.0;
@@ -220,11 +227,12 @@ void fwh_kernel::arrive(point &q, const std::vector<double> &dot) const
         const double T = v2 > 0.0 ? (Rv + std::sqrt(Rv*Rv + (c0_*c0_ - v2)*R2))*den : std::sqrt(R2)*ic;
         for(int c = 0; c < 3; ++c) R[c] += q.v(c)*T;
         const double r = c0_*T, ir = 1.0/r;
-        if(kind_[f] == fwh_surface::volume)
+        if(kind_[f] == fwh_surface::volume || kind_[f] == fwh_surface::quadrupole)
         {
             const double Y[3] = {a[0] + R[0], a[1] + R[1], a[2] + R[2]};
             s[0] = tau + T;
-            volume(i, Y, r, b, s + 1);
+            if(kind_[f] == fwh_surface::volume) volume(i, Y, r, b, s + 1);
+            else quadrupole(i, Y, r, s + 1);
             ok = ok && std::isfinite(s[1]);
             s[1] *= fac;
             s[2] *= fac;
@@ -270,6 +278,31 @@ void fwh_kernel::volume(int i, const double *X, double r, const double *dot, dou
     for(int c = 0; c < 3; ++c) {const double e = (X[c] - a[c])/r; Fr += a[3 + c]*e; Ft += dot[c]*e; Fv += a[3 + c]*v[c];}
     Ft -= (Fv + Fr*q[1])/r;
     part[1] = (Ft*f + Fr*f1)*ic/D + Fr*f/r;
+}
+
+// 1/c0^2 d^2/dt^2 [A/(r D)], and 1/c0 d/dt [B/(r^2 D)] + B/(r^3 D), at X as above; A = Qrr, B = 3 Qrr - Qii
+void fwh_kernel::quadrupole(int i, const double *X, double r, double *part) const
+{
+    // r, A, B at the middle time and their derivatives over tau
+    double q[4] = {r, 0.0, 0.0, 0.0}, A[3] = {}, B[2] = {};
+    for(int l = 0; l < nlev; ++l)
+    {
+        const int j = (l + nlev/2)%nlev;                        // the middle first: the others as differences from it
+        const double *a = &lev_[j][(size_t)nval*i], x0 = X[0] - a[0], x1 = X[1] - a[1], x2 = X[2] - a[2], R2 = x0*x0 + x1*x1 + x2*x2;
+        const double Qr = (a[3]*x0*x0 + a[4]*x1*x1 + a[5]*x2*x2 + 2.0*(a[6]*x1*x2 + a[7]*x2*x0 + a[8]*x0*x1))/R2, Qb = 3.0*Qr - (a[3] + a[4] + a[5]);
+        if(l == 0) {A[0] = Qr; B[0] = Qb; continue;}
+        const double e = std::sqrt(R2) - r;
+        for(int k = 1; k < 4; ++k) q[k] += d_[k][j]*e;
+        for(int k = 1; k < 3; ++k) A[k] += d_[k][j]*(Qr - A[0]);
+        B[1] += d_[1][j]*(Qb - B[0]);
+    }
+    const double ic = 1.0/c0_, D = 1.0 + q[1]*ic, D1 = q[2]*ic, D2 = q[3]*ic;
+    if(!(D > 0.0)) {part[0] = part[1] = std::numeric_limits<double>::quiet_NaN(); return;}
+    // f = 1/(r D), h = f/r
+    const double n1 = q[1]*D + r*D1, n2 = q[2]*D + 2.0*q[1]*D1 + r*D2, f = 1.0/(r*D), f1 = -n1*f*f, f2 = (2.0*n1*n1*f - n2)*f*f;
+    const double g1 = A[1]*f + A[0]*f1, g2 = A[2]*f + 2.0*A[1]*f1 + A[0]*f2, h = f/r, h1 = (f1 - h*q[1])/r;
+    part[0] = (g2 - g1*D1/D)/(D*D)*ic*ic;
+    part[1] = (B[1]*h + B[0]*h1)*ic/D + B[0]*h/r;
 }
 
 // the signal between the second and the third of the last four arrivals of every panel

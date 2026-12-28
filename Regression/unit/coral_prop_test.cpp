@@ -995,7 +995,7 @@ static void test_input()
     s2.close();
     // the file of the permeable surface: the blades beside it as in sound_tones.dat; the observer inside is left out
     std::ifstream s3("sound_permeable.dat");
-    double p4 = 0.0, b4 = 0.0, l4 = 0.0;
+    double p4 = 0.0, b4 = 0.0, l4 = 0.0, d4 = 0.0, share = 0.0, ph4 = 0.0, pb4 = 0.0, pd4 = 0.0;
     bool in = false;
     while(std::getline(s3, l))
     {
@@ -1003,14 +1003,17 @@ static void test_input()
         std::string o, name, prop;
         int h;
         double fr, ph, lp, amp, ph1, lb;
-        if(l[0] == '#' || !(q >> o >> name >> prop >> h >> fr >> amp >> ph >> lp >> tq >> ph1 >> lb)) continue;
+        double ad, pd, sh;
+        if(l[0] == '#' || !(q >> o >> name >> prop >> h >> fr >> amp >> ph >> lp >> tq >> ph1 >> lb >> ad >> pd >> sh)) continue;
         in = in || o == "In";
-        if(o == "H2" && h == 1 && name == "S" && prop == "P") {p4 = amp; b4 = tq; l4 = lp;}
+        if(o == "H2" && h == 1 && name == "S" && prop == "P") {p4 = amp; b4 = tq; l4 = lp; d4 = ad; share = sh; ph4 = ph; pb4 = ph1; pd4 = pd;}
     }
     s3.close();
     std::ifstream s4("sound_H2_S.dat"), s5("sound_In_S.dat");
     check(!in && !s5.is_open() && s4.is_open() && msg.str().find("In is inside the surface S") != std::string::npos && std::fabs(b4/a2 - 1.0) < 0.02 && std::fabs(p4/b4 - 1.0) < 0.5
           && std::fabs(l4 - 20.0*std::log10(p4/std::sqrt(2.0)/1e-6)) < 0.01, fmt("sound_permeable.dat: %.3e Pa, blades %.3e Pa; an observer inside is left out", p4, b4));
+    check(d4 > 0.0 && std::abs(std::polar(p4, ph4*deg) - std::polar(b4, pb4*deg) - std::polar(d4, pd4*deg)) < 1e-3*b4 && std::fabs(share - 100.0*d4/b4) < 0.01,
+          fmt("the difference of the two as pressures, %.1f %% of the blades", share));
     s4.close();
     for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_In.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat"}) std::remove(q);
     {

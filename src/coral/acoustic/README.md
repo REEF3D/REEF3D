@@ -11,7 +11,8 @@ every time step.
 
 * `coral_acoustic_kernel.h/.cpp`, `fwh_kernel`: Farassat's formulation 1A for impermeable surfaces (thickness and loading) and
   permeable ones (di Francescantonio), with all terms of the motion; transpiration (what comes out of an impermeable surface: a cavity on a
-  blade) and small volumes with a force on the water (a cavity as a point). Several surfaces, each with signals of its own; moving
+  blade) and small volumes with a force on the water (a cavity as a point); quadrupoles, the stress of the water in cells (Lighthill's
+  tensor, `fwh_surface::quadrupole`). Several surfaces, each with signals of its own; moving
   observers; images for the free surface (weight -1) and a rigid bed (+1); the frame of a flow solver in which the water moves
   (`set_medium_velocity`); any step sizes; threads over the observers; ranks by summing. The equations are in the header.
 * `coral_acoustic_spectrum.h/.cpp`: mean square and level (dB re 1 uPa), tones by least squares, power density (Welch), third
@@ -33,6 +34,9 @@ every time step.
 * **p' is without the hydrostatic pressure**, and from the full Bernoulli equation.
 * **Do not add** the sound of a permeable surface to that of what is inside it, nor of nested surfaces, nor a cavity as transpiration to the
   same cavity as volumes.
+* **Quadrupoles** are for what is outside of the surfaces: never add cells inside a permeable surface to its sound. T_ij = rho u_i u_j +
+  (p' - c0^2 rho') d_ij with u relative to the water at rest; the cells may move and change their size as long as they fill the same water without
+  gaps. No part of a CORAL run makes such cells: a flow solver or a check program does (`prop/README.md`, Quadrupoles).
 * **A volume needs V and dV/dt**, and is differentiated once: twice makes noise of 1e-3 in V an error of 35 to 550 % (`prop/README.md`).
 * **A closed permeable surface hears every net source inside.** An inflow that is not free of divergence makes a false monopole that is louder far
   away than the rest (up to 26 dB, `prop/README.md`).
@@ -63,10 +67,15 @@ in motion, 40 steps per period of the highest frequency unless stated.
 | a force that turns, at a moving point: straight at Mach 0.3; in a circle, Mach 0.02 and 0.3 | 1.1e-5; 3.1e-6, 2.6e-5 |
 | thickness noise of a pulsating sphere in a circle of 0.5 m against its volume, radius 0.04 m / 0.02 m | 2.5e-4 / 6.1e-5 |
 | permeable surface against impermeable + transpiration | 2.5e-16 |
+| point quadrupole, along the path / across it, Mach 0; 0.02 and 0.3 straight | 1.1e-6 / 9.8e-7; 1.3e-6 / 2.0e-6; 3.2e-6 / 4.7e-5 |
+| any tensor, Mach 0, 0.02, 0.3; with 20 steps per period, order | 2.1e-5, 4.9e-5, 2.4e-5; 4.3e-4, 3.1 |
+| the same 2000 m away against d2Q/dt2 along r alone | 3.7e-4 |
+| sphere in surge: its surface + the stress up to a permeable surface around it, against that surface | 3.4e-7 (stress: 0.06 to 3 % of the sound) |
 
 **The compact formula rho V''/(4 pi r) is for a volume at rest:** 3 m from a volume in a circle of 0.5 m at Mach 0.02 it is 6 % wrong.
 
-18 deliberate errors in the kernel (a term left out, a wrong sign, the wrong boundary condition) were each found by the test.
+18 deliberate errors in the kernel (a term left out, a wrong sign, the wrong boundary condition) were each found by the test, and 18 more in the
+quadrupoles.
 
 The unit test of the CFD kernel (`fwh_permeable` on the branch ahmet_dev, surface at rest) passes with this kernel behind the
 same class, except the check that its order in time is between 1.8 and 2.3: it is 4.2 here. Error with 10, 20, 40 steps per
@@ -91,7 +100,7 @@ observer point (18 MB there) and the signals.
 
 ## Not covered
 
-* Quadrupoles outside the surface, viscous stress on it.
+* Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
 * Broadband sound: a spectrum of numerical noise is not one.
