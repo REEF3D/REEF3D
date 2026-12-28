@@ -37,6 +37,7 @@ Architect: Hans Bihs
 #include"pjm_corr.h"
 #include"pic_gfm.h"
 #include"pic_f_amr.h"
+#include"ckpt_registry.h"
 #include"cfd_singlephase.h"
 #include<set>
 #include<array>
@@ -636,7 +637,10 @@ void cfd_amr::pr_setup()
     for(int id=0; id<npat; ++id)
     if(CP(id)->kc7.empty())
     for(int m=0; m<7; ++m)
-    CP(id)->kc7.push_back(new field4(CP(id)->pp));
+    {
+        CP(id)->kc7.push_back(new field4(CP(id)->pp));
+        ckpt_registry::set_local(CP(id)->kc7.back()->V);
+    }
 
     l0a.clear();
     l0f.clear();

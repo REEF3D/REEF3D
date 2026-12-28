@@ -52,6 +52,8 @@ public:
     static unsigned long long add(const void *owner, char kind, bool isint, void *V, bool local=false);
     static unsigned long long add_raw(const void *owner, double *V, long long n, bool local=true);
     static void remove(unsigned long long id);
+    // a field that depends on the decomposition (the patches next to one of another rank have it): the entry of V local
+    static void set_local(const void *V);
 
     // the entries of one owner in the order of construction
     static void visit(const void *owner, const std::function<void(const entry&)>&);

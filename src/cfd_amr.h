@@ -648,6 +648,8 @@ private:
     int sub = 0;                        // G 7 1
     turbulence *pturb0 = nullptr;
     int turb = 0;                       // RANS on the patches (T 10 1, 2)
+    void load_cuts(lexer*, double);     // the cuts of the ranks that share level 0 and the patches evenly
+    bool cuts_done = false;
     int les = 0;                        // LES on the patches (T 10 31, 33): the eddy viscosity of every grid from its own velocities
     int solids = 0;                     // solids or topography (direct forcing) on the patches
     // the solids and the topography of the grid file cast on the patches at their resolution
