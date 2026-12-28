@@ -26,9 +26,10 @@ and --dmin, --taper, --dx and --refstep of analyse in the size of the basin.
 
 Cells: at vertical walls (breakwater, quay) the run can be coarse. For the laboratory breakwater of Briggs et al. (1995) 3 cells
 per shortest wave length, 2 layers and directions every 15 deg give the measured heights as well as 8 cells, 8 layers and 7.5 deg,
-in 23 s instead of 93 min. A sloping shore needs more: around a conical island (slope 1:6) 6.5 cells per shortest wave length
-(depth of the generation zone) were better than no K, 4.3 cells worse than no K, whatever the layers, the time step and the
-coast band (A 342). analyse warns.
+in 23 s instead of 93 min. A sloping shore needs more: 6 cells per shortest wave length (depth of the generation zone).
+The shore of a linear run absorbs the waves over at least four cells (A 342 or more), on plane slopes it sends back about
+15 % of their height on any grid. Around a conical island (slope 1:6) K of a run with 4 to 5 cells was no better than no K just
+behind the island, with 6.5 cells it was better around the island as a whole. analyse warns.
 
 Water levels (tide, surge): one FNPF run per level (F 60), analysed with the same --box and --dx. The files as
 seastate-transfer.r3k, seastate-transfer-2.r3k, -3 ... in the case folder of SEASTATE, which interpolates between them.
@@ -322,8 +323,8 @@ def cmd_analyse(a):
         near[:, 1:] |= dry[:, :-1]
         near[:, :-1] |= dry[:, 1:]
         if (shallow & near).sum() > 2:
-            print("!!! a sloping shore in the box and only %.1f cells per shortest wave length: the coarse run reflects too much there, K can" % (lam/dx))
-            print("!!! be worse than none; at least %.0f cells (not needed at vertical walls)" % SHORE)
+            print("!!! a sloping shore in the box and only %.1f cells per shortest wave length: too coarse for the waves close to the shore and" % (lam/dx))
+            print("!!! behind an island; at least %.0f cells (not needed at vertical walls)" % SHORE)
 
 
 def cmd_info(a):
