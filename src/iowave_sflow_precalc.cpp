@@ -79,7 +79,7 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
                 if(uvw)
                 {
                 const double dz = (eta(i,j) + p->wd - b->bed(i,j))/(double(p->B160));
-                double zq = -p->wd;
+                double zq = b->bed(i,j) - p->wd;
                 for(int qn=0;qn<=p->B160;++qn)
                 {
                 double uw, vw, wq;
@@ -211,7 +211,8 @@ void iowave::wavegen_2D_precalc(lexer *p, fdm2D *b, ghostcell *pgc)
         u_val=0.0;
         v_val=0.0;
         w_val=0.0;
-        z=-p->wd;
+        // the levels of the depth average start at the bed (at -p->wd only for a bed at z = 0)
+        z = b->bed(i,j) - p->wd;
         
         for(int qn=0;qn<=p->B160;++qn)
         {
@@ -431,7 +432,7 @@ void iowave::sflow_precalc_relax_dist(lexer *p, fdm2D *b, ghostcell *pgc, bool n
         double u_val=0.0;
         double v_val=0.0;
         double w_val=0.0;
-        double zq=-p->wd;
+        double zq = bed - p->wd;
 
         for(int qn=0;qn<=p->B160;++qn)
         {

@@ -193,7 +193,7 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
                 const double dz = (eb + ew + p->wd - b->bed(i,j))/double(p->B160);
 
                 double su=0.0, sv=0.0, sw=0.0;
-                double zl = -p->wd;
+                double zl = b->bed(i,j) - p->wd;
                 for(int qn=0; qn<=p->B160; ++qn)
                 {
                 su += wave_u(p,pgc,xg,yg,zl);
