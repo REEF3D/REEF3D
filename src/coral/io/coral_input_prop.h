@@ -23,12 +23,14 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: keywords of propellers (coral/prop/) and of their sound (coral/acoustic/, coral_sound.h)
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
-//        [wake_continuity <2>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [wake_length <revs> <far revs>]
-//        (a propeller at constant revolutions by an unsteady panel method, potential flow without cavitation; geometry: file format in
+//        [wake_continuity <2>] [cavity <file>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [wake_length <revs> <far revs>]
+//        (a propeller at constant revolutions by an unsteady panel method, potential flow; cavitation only as given by a file; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
 //        wake_field: the flow behind the hull in the propeller plane as factors of that speed, coral/prop/coral_prop_inflow.h; ahead and
 //        behind of the plane it changes as continuity asks for, over wake_continuity radii (0: it does not change);
+//        cavity: a sheet cavity on the back of the blades, its length and thickness (or volume) over the angle of the blade, in this inflow, format in
+//        coral/prop/coral_prop_cavity.h: it changes the flow, the forces and the sound; two more channels <name>_cavity [m^3] on all blades, _cavity_rate;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
 //        with 24 rows; density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
@@ -37,7 +39,7 @@ Author: Ahmet Soydan
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
 //   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>]
-//        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness and loading noise in unbounded water;
+//        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the
 //        files also during the run; files: coral_sound.h. The hull does not scatter the sound)
 //   acoustic_permeable <name> propeller <P> [radius <1.4>] [from <x>] [to <1>] [caps <4>] [spacing <0.1>] [core <0.1>] [points <n>]

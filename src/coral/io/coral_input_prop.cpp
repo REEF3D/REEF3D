@@ -23,6 +23,7 @@ Author: Ahmet Soydan
 
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
+#include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_load.h"
@@ -90,6 +91,13 @@ namespace
             if(L < 0.0) it.fail("wake_continuity: a length over the radius, or 0");
             w->free_of_divergence(L > 0.0, L > 0.0 ? L : 1.0);
             s.wake = w;
+        }
+        if(it.has("cavity"))
+        {
+            auto c = std::make_shared<prop_cavity>();
+            std::string msg;
+            if(!c->read(in_folder(it.word("cavity"), dir), msg)) it.fail(msg);
+            s.flow.cavity = c;
         }
         const prop_geometry g = geometry(it, dir);
         it.finish();

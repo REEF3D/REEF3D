@@ -34,10 +34,15 @@ Author: Ahmet Soydan
 //   impermeable  Un = v.n,                             L = p' n                   part 0 thickness, part 1 loading
 //   permeable    Un = v.n + rho/rho0 (u.n - v.n),      L = p' n + rho u (u.n - v.n),     rho = rho0 + p'/c0^2
 //                (parts 0 and 1 have no meaning of their own then, only their sum)
+//   transpiration  what a permeable surface has more than an impermeable one, for a cavity on a blade that stays the surface:
+//                Un = rho/rho0 (u.n - v.n),   L = rho u (u.n - v.n),   u.n - v.n the source strength of the cavity
+//   volume       small volumes V(t) at y(t) in the water (a cavity as a point) and a force F = p' n dS on the water there:
+//                4 pi p' = rho0 d^2/dt^2 [ V / (r (1-Mr)) ]_ret   (part 0)   - d/dx_i [ F_i / (r (1-Mr)) ]_ret   (part 1)
+//                from y, V, dV/dt and F alone, so V is not differentiated twice. Part 0 is what thickness noise is for a small body; the
+//                compact formula rho0 V''/r is for a volume at rest
 //
 // n points into the fluid, towards the observers. p' is the pressure without the ambient (hydrostatic) one. Viscous stresses
-// on the surface and the quadrupoles outside of it are neglected. A blade with a cavity as transpiration is a permeable one
-// (u.n - v.n: the source strength of the cavity).
+// on the surface and the quadrupoles outside of it are neglected.
 //
 // Time (advanced time, Casalino 2003): the integrand of a panel is evaluated at the source times and arrives at t = tau + r/c0.
 // The derivatives are those of the polynomial through five source times (4th order, any step sizes), the signal between the
@@ -69,10 +74,11 @@ namespace coral
         Vec3 n = Vec3::UnitX();         // unit normal into the fluid
         double dS = 0.0;                // area
         double p = 0.0;                 // p' [Pa]
-        Vec3 u = Vec3::Zero();          // fluid velocity (permeable surfaces only)
+        Vec3 u = Vec3::Zero();          // fluid velocity (permeable surfaces and transpiration only)
+        double V = 0.0, Vt = 0.0;       // a volume [m^3] and its rate; of the others only y and p, n, dS for the force
     };
 
-    enum class fwh_surface {impermeable, permeable};
+    enum class fwh_surface {impermeable, permeable, transpiration, volume};
 
     class fwh_kernel
     {
@@ -108,7 +114,7 @@ namespace coral
         std::vector<double> complete_signal(int observer, double &t0) const;
 
     private:
-        static constexpr int nlev = 5, nval = 10, nsmp = 4;     // source times kept; y, v, rho0 Un dS, L dS; arrivals kept
+        static constexpr int nlev = 5, nval = 10, nsmp = 4;     // source times kept; y, v, rho0 Un dS, L dS (volume: y, F, rho0 dV/dt, rho0 V); arrivals kept
 
         struct point                    // an observer or an image of it
         {
@@ -120,6 +126,8 @@ namespace coral
         };
 
         void arrive(point&, const std::vector<double> &dot) const;
+        // 4 pi p' of volume i at the middle source time, at the place X and the distance r; dot: of F and rho0 dV/dt
+        void volume(int i, const double *X, double r, const double *dot, double *part) const;
         void spread(point&) const;
 
         const double c0_, rho0_, dto_;
@@ -131,6 +139,7 @@ namespace coral
         std::vector<std::vector<int>> obs_;             // points per observer
         std::vector<double> lev_[nlev];                 // [0] oldest
         double tau_[nlev] = {}, tref_ = 0.0;
+        double d_[4][nlev] = {};                        // weights of the derivatives at the middle source time, [1] the first
         long nstep_ = 0, k0_ = 0;
     };
 }

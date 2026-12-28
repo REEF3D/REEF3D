@@ -10,7 +10,8 @@ every time step.
 ## Content
 
 * `coral_acoustic_kernel.h/.cpp`, `fwh_kernel`: Farassat's formulation 1A for impermeable surfaces (thickness and loading) and
-  permeable ones (di Francescantonio), with all terms of the motion. Several surfaces, each with signals of its own; moving
+  permeable ones (di Francescantonio), with all terms of the motion; transpiration (what comes out of an impermeable surface: a cavity on a
+  blade) and small volumes with a force on the water (a cavity as a point). Several surfaces, each with signals of its own; moving
   observers; images for the free surface (weight -1) and a rigid bed (+1); the frame of a flow solver in which the water moves
   (`set_medium_velocity`); any step sizes; threads over the observers; ranks by summing. The equations are in the header.
 * `coral_acoustic_spectrum.h/.cpp`: mean square and level (dB re 1 uPa), tones by least squares, power density (Welch), third
@@ -30,7 +31,9 @@ every time step.
 * **Steps:** 10 source steps per period of the highest tone of interest (table below); 120 per revolution for the third blade
   frequency of a four-bladed propeller.
 * **p' is without the hydrostatic pressure**, and from the full Bernoulli equation.
-* **Do not add** the sound of a permeable surface to that of what is inside it, nor of nested surfaces.
+* **Do not add** the sound of a permeable surface to that of what is inside it, nor of nested surfaces, nor a cavity as transpiration to the
+  same cavity as volumes.
+* **A volume needs V and dV/dt**, and is differentiated once: twice makes noise of 1e-3 in V an error of 35 to 550 % (`prop/README.md`).
 * **A closed permeable surface hears every net source inside.** An inflow that is not free of divergence makes a false monopole that is louder far
   away than the rest (up to 26 dB, `prop/README.md`).
 * **Observers** need a distance of a few panel sizes: a panel is a point source at its centre.
@@ -55,8 +58,15 @@ in motion, 40 steps per period of the highest frequency unless stated.
 | water moving at Mach 0.3 against water at rest | the same to 3e-11 |
 | random time steps, +-40 % | 5e-5 |
 | 4 ranks, one without panels; 4 threads | 2e-15; bitwise |
+| small volume at rest; moving straight, Mach 0.02 and 0.3; in a circle, Mach 0.02 and 0.3 | 2.5e-5; 2.5e-5, 2.6e-5; 4.3e-5, 5.9e-5 |
+| the same with 20 steps per period, order | 5.2e-4, 3.1 |
+| a force that turns, at a moving point: straight at Mach 0.3; in a circle, Mach 0.02 and 0.3 | 1.1e-5; 3.1e-6, 2.6e-5 |
+| thickness noise of a pulsating sphere in a circle of 0.5 m against its volume, radius 0.04 m / 0.02 m | 2.5e-4 / 6.1e-5 |
+| permeable surface against impermeable + transpiration | 2.5e-16 |
 
-15 deliberate errors in the kernel (a term left out, a wrong sign, the wrong boundary condition) were each found by the test.
+**The compact formula rho V''/(4 pi r) is for a volume at rest:** 3 m from a volume in a circle of 0.5 m at Mach 0.02 it is 6 % wrong.
+
+18 deliberate errors in the kernel (a term left out, a wrong sign, the wrong boundary condition) were each found by the test.
 
 The unit test of the CFD kernel (`fwh_permeable` on the branch ahmet_dev, surface at rest) passes with this kernel behind the
 same class, except the check that its order in time is between 1.8 and 2.3: it is 4.2 here. Error with 10, 20, 40 steps per

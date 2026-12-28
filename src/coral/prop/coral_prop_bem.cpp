@@ -398,6 +398,7 @@ void prop_bem::surface(const std::vector<std::vector<Vec3>> &Vin, double cdt, co
             const Vec3 &V = Vin[s][i], &n = pan_[i].n;
             Vec3 g = V - n*n.dot(V);
             for(int m = 0; m < 6; ++m) g += t.w[m]*phi_(t.k[m], s);
+            if(q_.size()) g += q_(i, s)*n;
             v_[(size_t)k*N + i] = g;
             p_(i, k) = 0.5*(V.squaredNorm() - g.squaredNorm()) - (cdt > 0.0 ? cdt*phi_(i, s) - old(i, s) : 0.0);
         }
@@ -459,6 +460,7 @@ double prop_bem::kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &ba
                     const Vec3 &V = Vin[k][i], &nn = pan_[i].n;
                     Vec3 g = V - nn*nn.dot(V);
                     for(int m = 0; m < 6; ++m) g += t.w[m]*phi_(t.k[m], k);
+                    if(q_.size()) g += q_(i, k)*nn;
                     pr[side] = 0.5*(V.squaredNorm() - g.squaredNorm()) - (cdt > 0.0 ? cdt*phi_(i, k) - old(i, k) : 0.0);
                     ref = std::max(ref, 0.5*V.squaredNorm());
                     for(int m = 0; m < nsec; ++m)
@@ -489,6 +491,7 @@ double prop_bem::steady(const std::vector<Vec3> &Vin, bool pressure, const MatX 
     const int N = panels();
     if((int)Vin.size() != N) throw std::runtime_error("prop_bem: one inflow velocity per panel");
     if(Gs_.empty()) throw std::runtime_error("prop_bem: no wake");
+    q_.resize(0, 0);
     sig_.resize(N, Z_);
     for(int i = 0; i < N; ++i) sig_.row(i).setConstant(-(flux.size() ? flux(i, 0)/pan_[i].S : Vin[i].dot(pan_[i].n)));
     const MatX base = lur_[0].solve(-S0_*sig_.col(0));
@@ -531,7 +534,7 @@ void prop_bem::wake_strength(MatX &mu) const
     mu.bottomRows(ns_) = m;
 }
 
-double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux)
+double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, const source_function &sources)
 {
     if(!time_) throw std::runtime_error("prop_bem: step without start");
     const int N = panels();
@@ -556,12 +559,64 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
             for(int k = 0; k < Z_; ++k)
                 b(i, k) += W_[d].row(i).dot(mp[d].col(k)) + Wf_[d].row(i).dot(fp[d].col(k)) - S_[d].row(i).dot(sp[d].col(k));
     });
-    const MatX base = solve(b);
+    const MatX base0 = solve(b);
     // dphi/dt: three levels, two in the first step
     const double cdt = (nstep_ ? 1.5 : 1.0)/dt_;
     const MatX old = nstep_ ? MatX((2.0*phi1_ - 0.5*phi2_)/dt_) : MatX(phi1_/dt_);
-    const double res = kutta(Vin, base, Gu_, true, cdt, old, Z_);
-    surface(Vin, cdt, old, Z_);
+    double res = 0.0;
+    repeat_ = 0;
+    if(!sources)
+    {
+        q_.resize(0, 0);
+        res = kutta(Vin, base0, Gu_, true, cdt, old, Z_);
+        surface(Vin, cdt, old, Z_);
+    }
+    else
+    {
+        const MatX sig0 = sig_;
+        double ref = 0.0;
+        for(const std::vector<Vec3> &x : Vin) for(const Vec3 &u : x) ref = std::max(ref, u.norm());
+        // V0 from the potential without that of the sources; at first with the circulation of the last step
+        std::vector<Vec3> V0((size_t)N*Z_);
+        auto along = [&](const MatX &phi)
+        {
+            for(int k = 0; k < Z_; ++k)
+                for(int i = 0; i < N; ++i)
+                {
+                    const Vec3 &V = Vin[k][i], &n = pan_[i].n;
+                    Vec3 g = V - n*n.dot(V);
+                    for(int m = 0; m < 6; ++m) g += grad_[i].w[m]*phi(grad_[i].k[m], k);
+                    V0[(size_t)k*N + i] = g;
+                }
+        };
+        MatX phi = base0, q(N, Z_);
+        for(int k = 0; k < Z_; ++k) for(int m = 0; m < Z_; ++m) phi.col(k).noalias() += Gu_[(k - m + Z_)%Z_]*jump_.col(m);
+        for(;; ++repeat_)
+        {
+            along(phi);
+            q.setZero();
+            sources(V0, q);
+            if(repeat_ && (q - q_).cwiseAbs().maxCoeff() < 1e-10*ref) break;
+            if(repeat_ == 30 || !q.allFinite()) throw std::runtime_error("prop_bem: no solution for the sources on the body");
+            q_ = q;
+            sig_ = sig0 + q_;
+            int i0 = N, i1 = 0;                         // the panels with sources
+            for(int i = 0; i < N; ++i) if(q_.row(i).cwiseAbs().maxCoeff() > 0.0) {i0 = std::min(i0, i); i1 = i + 1;}
+            MatX c = MatX::Zero(N, Z_);
+            if(i1 > i0)
+            {
+                by_rows(N, [&](int i)
+                {
+                    for(int d = 0; d < Z_; ++d)
+                        for(int k = 0; k < Z_; ++k) c(i, k) -= S_[d].row(i).segment(i0, i1 - i0).dot(q_.col((k + d)%Z_).segment(i0, i1 - i0));
+                });
+                c = solve(c);
+            }
+            res = kutta(Vin, base0 + c, Gu_, true, cdt, old, Z_);
+            phi = phi_ - c;
+        }
+        surface(Vin, cdt, old, Z_);
+    }
     for(int r = nr_; r > 0; --r) hist_[r].swap(hist_[r - 1]);
     hist_[0] = jump_;
     mu1_ = jump_;
@@ -613,19 +668,20 @@ void prop_bem::influence(const Vec3 &P, double core, std::vector<double> &phi, s
 double prop_bem::flux() const
 {
     double f = 0.0;
-    for(int k = 0; k < Z_; ++k) for(int j = 0; j < panels(); ++j) f += sig_(j, k)*pan_[j].S;
+    for(int k = 0; k < Z_; ++k) for(int j = 0; j < panels(); ++j) f += (sig_(j, k) - source(j, k))*pan_[j].S;
     return f;
 }
 
-void prop_bem::save(state_out &o) const
+void prop_bem::save(state_out &o, bool sources) const
 {
     o.d(dt_); o.i(period_); o.i(nstep_);
     for(const MatX *q : {&phi_, &sig_, &jump_, &p_, &phi1_, &phi2_, &mu_, &mu1_}) o.m(*q);
     for(const MatX &q : hist_) o.m(q);
     for(const Vec3 &q : v_) for(int i = 0; i < 3; ++i) o.d(q(i));
+    if(sources) o.m(q_);
 }
 
-void prop_bem::load(state_in &o)
+void prop_bem::load(state_in &o, bool sources)
 {
     o.d(dt_); o.i(period_); o.i(nstep_);
     for(MatX *q : {&phi_, &sig_, &jump_, &p_, &phi1_, &phi2_, &mu_, &mu1_}) o.m(*q);
@@ -633,6 +689,8 @@ void prop_bem::load(state_in &o)
     for(MatX &q : hist_) o.m(q);
     v_.resize((size_t)panels()*Z_);
     for(Vec3 &q : v_) for(int i = 0; i < 3; ++i) o.d(q(i));
+    q_.resize(0, 0);
+    if(sources) {o.m(q_); if(q_.size() && (q_.rows() != panels() || q_.cols() != Z_)) o.ok = false;}
     if(phi_.rows() != panels() || phi_.cols() != Z_ || hist_.back().rows() != ns_) o.ok = false;
     time_ = true;
 }

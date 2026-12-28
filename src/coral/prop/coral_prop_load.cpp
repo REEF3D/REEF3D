@@ -115,6 +115,13 @@ std::vector<prop_surface> prop_load::global(const std::vector<prop_surface> &x) 
     return s;
 }
 
+std::vector<prop_volume> prop_load::cavities() const
+{
+    std::vector<prop_volume> s = p_->cavities();
+    for(prop_volume &q : s) {q.y = now_.x + now_.R*(sh_ + A_*(S_*q.y)); q.F = now_.R*(A_*(S_*q.F));}
+    return s;
+}
+
 void prop_load::commit(const model &m, double t, double dt)
 {
     const pose end = of(m.body(s_.body));
@@ -153,6 +160,7 @@ void prop_load::eval(const model &m, double, VecX &f) const
 void prop_load::channel_names(std::vector<std::string> &n) const
 {
     for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1", "_flux"}) n.push_back(name_ + q);
+    if(s_.flow.cavity) for(const char *q : {"_cavity", "_cavity_rate"}) n.push_back(name_ + q);
 }
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
@@ -168,6 +176,11 @@ void prop_load::channel_values(const model&, double, std::vector<double> &v) con
     v.push_back(F(2));
     v.push_back(blade_);
     v.push_back(p_->flow().flux());
+    if(!s_.flow.cavity) return;
+    double V = 0.0, Vt = 0.0;
+    for(int k = 0; k < p_->geometry().blades; ++k) {V += p_->cavity_volume(k); Vt += p_->cavity_rate(k);}
+    v.push_back(V);
+    v.push_back(Vt);
 }
 
 void prop_load::save_state(std::vector<double> &v) const

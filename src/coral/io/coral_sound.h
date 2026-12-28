@@ -30,6 +30,10 @@ Author: Ahmet Soydan
 //                          thickness, loading and both, level of both [dB re pref]. Only harmonics with at least 10 steps of the
 //                          propeller per period: above, the pressures are not resolved, and what is there is numerical noise, no sound.
 //                          Propellers with the same blade rate: also their sum, as 'all'
+//                          With a given cavity (coral/prop/coral_prop_cavity.h) its sound is a part too, and in the sum: that of its sources on the
+//                          blades. Beside it, in no sum, that of the same cavities as points with their volumes and forces, 'as volumes',
+//                          as a check: the two differ by what the size of a cavity does close to it. Only harmonics with at least 8 of
+//                          the angles of its file per period: what is between them is not in the data (4.5: errors of 16 to 33 %)
 //   sound_permeable.dat, sound_<observer>_<surface>.dat    of the permeable surfaces, if there are any (coral/prop/coral_prop_permeable.h),
 //                          beside the sound of the blades of the same propeller in the same time. Each is a total of its own: the sound
 //                          of a permeable surface has the blades inside it, it is in no sum. Observers inside a surface are left out
@@ -74,7 +78,7 @@ namespace coral
         int propellers() const {return (int)src_.size();}
 
         // the common range of the signals of all propellers at observer o; false: nothing has arrived yet
-        // part 0 thickness, 1 loading, -1 both; propeller -1: all
+        // part 0 thickness, 1 loading, 2 cavity, -1 their sum, 3 the cavity as volumes (in no sum); propeller -1: all
         bool signal(int o, int propeller, int part, double &t0, std::vector<double> &p) const;
         // of permeable surface i, and that of the blades of its propeller at the same times; false also for an observer inside
         bool permeable_signal(int o, int i, double &t0, std::vector<double> &p, std::vector<double> &blades) const;
@@ -92,6 +96,7 @@ namespace coral
             const prop_load *p = nullptr;
             int number = -1;                                    // of a permeable surface of p, -1: the blades
             std::vector<bool> inside;                           // per observer, of that surface at its start: no sound there
+            std::vector<int> cavity;                            // panels of the blades with sources, surface 1 of the kernel; 2: the volumes
             double f = 0.0;                                     // blade rate
             int nh = 1;                                         // harmonics resolved
             double from = 0.0, last = -std::numeric_limits<double>::infinity();
@@ -100,6 +105,7 @@ namespace coral
         };
         void step(source&, double t, const std::vector<prop_surface>&);
         bool one_rate() const;
+        bool cavity() const;                                    // of any propeller
         static bool range(const std::vector<const source*>&, int o, double dt, long &k0, long &k1);
         static void add(const source&, int o, int part, long k0, std::vector<double> &p);
         // of whole revolutions at the end of a signal from the time from on; empty: less than one

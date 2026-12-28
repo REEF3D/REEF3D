@@ -26,6 +26,10 @@ Author: Ahmet Soydan
 // In the frame of the body, n into the fluid, Vin the inflow relative to the body (without the body):
 //   2 pi phi(P) = int_B [ phi d/dn 1/r - 1/r dphi/dn ] dS + int_W mu d/dn 1/r dS,      dphi/dn = -Vin.n
 //   p/rho = 1/2 |Vin|^2 - 1/2 |Vin + grad phi|^2 - dphi/dt         (dphi/dt in the frame of the body; no hydrostatic pressure)
+// In time with sources q on the body (a cavity, coral_prop_cavity.h): dphi/dn = -Vin.n + q. They may depend on V0, the velocity along the
+// surface without the part that they induce on the body themselves: their effect on V0 through the circulation is repeated until it stays.
+// (With their own part a layer of the thickness h would answer to a wave number k by h k, without end; in truth its velocity falls across
+// the layer and the answer is 1 - exp(-h k). Without it the error is of second order in h.)
 // phi and dphi/dn are constant per panel. A panel is four triangles around a point on the curved surface, where the equation holds: the
 // dipole integral is their solid angle, exact, so a closed body stays closed; the source integral that of the flat panel.
 // Exact at any distance: the equations of the two sides of a thin blade differ little, and what a formula for distant panels leaves out
@@ -102,13 +106,17 @@ namespace coral
 
         // in time: from the last steady solution (its dphi in the whole wake), or from rest (no wake). period: rows of a revolution
         void start(double dt, int period, bool from_rest=false);
-        double step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux=MatX());        // per sector
+        // per sector. sources: q (panels x sectors, 0 before the call) [m/s] for V0, sector by sector
+        typedef std::function<void(const std::vector<Vec3> &V0, MatX &q)> source_function;
+        double step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux=MatX(), const source_function &sources=nullptr);
 
         // the solution, per sector (after steady() all are the same) and panel
         const MatX &phi() const {return phi_;}
         const MatX &jump() const {return jump_;}                // strips x sectors
         double pressure(int panel, int sector) const {return p_(panel, sector);}                // p/rho
-        const Vec3 &velocity(int panel, int sector) const {return v_[(size_t)sector*pan_.size() + panel];}     // Vin + grad phi
+        const Vec3 &velocity(int panel, int sector) const {return v_[(size_t)sector*pan_.size() + panel];}     // Vin + grad phi, with q n
+        double source(int panel, int sector) const {return q_.size() ? q_(panel, sector) : 0.0;}              // q
+        int repeats() const {return repeat_;}                   // of the last step, for the sources
         // perturbation potential and velocity at a point in the fluid, from all sectors and wakes; in the axes of sector 0
         double potential(const Vec3 &P) const;
         Vec3 gradient(const Vec3 &P, double core=0.0) const;
@@ -118,14 +126,14 @@ namespace coral
         int strengths() const {return 2*panels() + (nr_ + 2)*ns_;}
         void strengths(MatX&) const;                            // strengths() x sectors
         void influence(const Vec3 &P, double core, std::vector<double> &phi, std::vector<Vec3> &grad) const;
-        // net volume flux out of the body [m^3/s]: 0, or the inflow is not free of divergence
+        // net volume flux out of the body without the sources q [m^3/s]: 0, or the inflow is not free of divergence
         double flux() const;
         // the last strips (at the tip) that keep Morino's condition
         void set_tip(int strips) {tip_ = strips;}
 
         // the history of a run in time; load: after set_body and set_wake with the same grids
-        void save(state_out&) const;
-        void load(state_in&);
+        void save(state_out&, bool sources=false) const;        // sources: the run has some
+        void load(state_in&, bool sources=false);
 
     private:
         struct stencil {int k[6]; Vec3 w[6];};
@@ -152,6 +160,8 @@ namespace coral
         std::vector<Eigen::PartialPivLU<Eigen::MatrixXcd>> luc_;
         std::vector<MatX> Gs_, Gu_;                             // potential of a unit jump: steady wake; first row, per sector
         MatX phi_, sig_, jump_, p_;                             // sig_: dphi/dn
+        MatX q_;                                                // its part from sources on the body, or empty
+        int repeat_ = 0;
         std::vector<Vec3> v_;
         std::vector<MatX> hist_;                                // jumps, [0] the last step
         MatX phi1_, phi2_;

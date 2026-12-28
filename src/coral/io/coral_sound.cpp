@@ -39,6 +39,16 @@ void sound_output::add_observer(const std::string &name, const Vec3 &x, const Ve
     obs_.push_back({name, x, v});
 }
 
+namespace
+{
+    // angles in the file of a cavity per period of the blade rate
+    double angles_per_period(const prop_load &p)
+    {
+        const double s = p.flow().cavity()->data().largest_step();
+        return s > 0.0 ? 2.0*M_PI/(s*p.flow().geometry().blades) : 1e9;
+    }
+}
+
 void sound_output::add_propeller(prop_load &p)
 {
     auto q = std::make_unique<source>();
@@ -46,6 +56,7 @@ void sound_output::add_propeller(prop_load &p)
     q->p = &p;
     q->f = p.blade_rate();
     q->nh = std::max(1, p.settings().flow.steps/(10*p.flow().geometry().blades));
+    if(p.flow().cavity()) q->nh = std::max(1, std::min(q->nh, (int)std::floor(angles_per_period(p)/8.0 + 1e-9)));
     q->U = p.water();
     source *s = q.get();
     p.listener = [this, s](double t, const std::vector<prop_surface> &x) {step(*s, t, x);};
@@ -75,6 +86,12 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
     {
         s.k = std::make_unique<fwh_kernel>(s_.c0, s_.rho, dt_);
         s.k->add_surface(s.number < 0 ? fwh_surface::impermeable : fwh_surface::permeable, (int)x.size());
+        if(s.number < 0 && s.p->flow().cavity())
+        {
+            s.cavity = s.p->flow().cavity_panels();
+            s.k->add_surface(fwh_surface::transpiration, (int)s.cavity.size());
+            s.k->add_surface(fwh_surface::volume, (int)s.p->cavities().size());
+        }
         if(s.number >= 0)
         {
             const int Z = s.p->flow().geometry().blades, steps = s.p->settings().flow.steps;
@@ -110,6 +127,21 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
         buf_[i].p = x[i].p;
         buf_[i].u = x[i].u;
     }
+    if(!s.cavity.empty())
+    {
+        for(int i : s.cavity) buf_.push_back(buf_[(size_t)i]);
+        for(const prop_volume &v : s.p->cavities())
+        {
+            fwh_panel q;
+            q.y = v.y;
+            q.V = v.V;
+            q.Vt = v.Vt;
+            q.p = v.F.norm();
+            if(q.p > 0.0) q.n = v.F/q.p;
+            q.dS = 1.0;
+            buf_.push_back(q);
+        }
+    }
     s.k->step(t, buf_);
 }
 
@@ -132,7 +164,10 @@ bool sound_output::range(const std::vector<const source*> &q, int o, double dt, 
 
 void sound_output::add(const source &s, int o, int part, long k0, std::vector<double> &p)
 {
-    const std::vector<double> x = s.k->signal(o, 0, part);
+    // of the cavity both parts of its surface
+    if(part > 1 && s.cavity.empty()) return;
+    std::vector<double> x = s.k->signal(o, part > 1 ? part - 1 : 0, part > 1 ? 0 : part);
+    if(part > 1) {const std::vector<double> y = s.k->signal(o, part - 1, 1); for(size_t i = 0; i < x.size(); ++i) x[i] += y[i];}
     const long f = s.k->first_index();
     for(long k = 0; k < (long)p.size(); ++k)
         if(k + k0 - f >= 0 && k + k0 - f < (long)x.size()) p[(size_t)k] += x[(size_t)(k + k0 - f)];
@@ -147,8 +182,8 @@ bool sound_output::signal(int o, int prop, int part, double &t0, std::vector<dou
     t0 = k0*dt_;
     p.assign((size_t)(k1 - k0 + 1), 0.0);
     for(int i = 0; i < propellers(); ++i)
-        for(int a = 0; a < 2; ++a)
-            if((prop < 0 || prop == i) && (part < 0 || part == a)) add(*q[i], o, a, k0, p);
+        for(int a = 0; a < 4; ++a)
+            if((prop < 0 || prop == i) && (part < 0 ? a < 3 : part == a)) add(*q[i], o, a, k0, p);
     return true;
 }
 
@@ -162,7 +197,7 @@ bool sound_output::permeable_signal(int o, int i, double &t0, std::vector<double
     t0 = k0*dt_;
     p.assign((size_t)(k1 - k0 + 1), 0.0);
     blades = p;
-    for(int a = 0; a < 2; ++a)
+    for(int a = 0; a < 3; ++a)
     {
         add(*q[0], o, a, k0, p);
         for(size_t m = 1; m < q.size(); ++m) add(*q[m], o, a, k0, blades);
@@ -194,6 +229,12 @@ bool sound_output::one_rate() const
     return src_.size() > 1;
 }
 
+bool sound_output::cavity() const
+{
+    for(const auto &s : src_) if(s->p->flow().cavity()) return true;
+    return false;
+}
+
 void sound_output::write(const std::string &dir, double t, std::ostream *msg)
 {
     while(s_.every > 0.0 && next_ <= t) next_ += s_.every;
@@ -201,31 +242,40 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     const std::string file = dir + "/sound_tones" + label_ + ".dat";
     FILE *f = std::fopen(file.c_str(), "w");
     if(!f) throw std::runtime_error("cannot write " + file);
+    const bool cav = cavity();
+    for(const auto &s : src_)
+        if(double a; msg && s->p->flow().cavity() && (a = angles_per_period(*s->p)) < 8.0 - 1e-9)
+            *msg << "sound: WARNING " << s->name << ": the file of the cavity has " << a << " angles per period of the blade rate, 8 are needed for 5 %" << std::endl;
+    const int np = cav ? 4 : 2;                                 // parts of a propeller; the fourth is in no sum
     std::fprintf(f, "# REEF3D::CORAL sound of propellers: c0 %g m/s, rho %g kg/m^3, level re %g Pa%s\n"
-                    "# p = amplitude cos(2 pi f t + phase); harmonics with at least 10 steps of the propeller per period\n"
-                    "# observer propeller harmonic f[Hz] thickness[Pa] phase[deg] loading[Pa] phase[deg] sum[Pa] phase[deg] level[dB]\n",
-                 s_.c0, s_.rho, s_.pref, s_.surface ? ", free surface at z = 0" : "");
+                    "# p = amplitude cos(2 pi f t + phase); harmonics with at least 10 steps of the propeller per period%s\n"
+                    "# observer propeller harmonic f[Hz] thickness[Pa] phase[deg] loading[Pa] phase[deg] sum[Pa] phase[deg] level[dB]%s\n",
+                 s_.c0, s_.rho, s_.pref, s_.surface ? ", free surface at z = 0" : "",
+                 cav ? ", and 8 angles of the file of the cavity\n# sum: thickness, loading and cavity (as sources on the blades); beside it, not in the sum, the same cavity as volumes" : "",
+                 cav ? " cavity[Pa] phase[deg] cavity_as_volumes[Pa] phase[deg]" : "");
     const double deg = 180.0/M_PI;
+    static const char *const part_name[4] = {"_thickness", "_loading", "_cavity", "_cavity_as_volumes(not_in_sum)"};
     for(int o = 0; o < observers(); ++o)
     {
         std::vector<std::string> names;
         std::vector<std::vector<double>> col;
         double t0 = 0.0;
         for(int i = 0; i < propellers(); ++i)
-            for(int q = 0; q < 2; ++q)
+            for(int q = 0; q < np; ++q)
             {
                 std::vector<double> p;
                 if(!signal(o, i, q, t0, p)) break;
-                names.push_back(src_[i]->name + (q ? "_loading" : "_thickness"));
+                names.push_back(src_[i]->name + part_name[q]);
                 col.push_back(std::move(p));
             }
-        if((int)col.size() < 2*propellers())
+        if((int)col.size() < np*propellers())
         {
             if(msg) *msg << "sound: " << obs_[o].name << ": the sound has not arrived yet" << std::endl;
             continue;
         }
-        std::vector<double> sum(col[0].size(), 0.0);
-        for(const auto &c : col) for(size_t k = 0; k < sum.size(); ++k) sum[k] += c[k];
+        const size_t n = col[0].size();
+        std::vector<double> sum(n, 0.0);
+        for(size_t c = 0; c < col.size(); ++c) if((int)c%np < 3) for(size_t k = 0; k < n; ++k) sum[k] += col[c][k];
         names.push_back("sum");
         col.push_back(sum);
         write_sound_signals(dir + "/sound_" + obs_[o].name + label_ + ".dat", t0, dt_, names, col);
@@ -238,31 +288,41 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
             double from = s.from;
             int nh = s.nh;
             if(all) for(const auto &q : src_) {from = std::max(from, q->from); nh = std::min(nh, q->nh);}
-            const size_t n = col[0].size();
-            std::vector<double> th(n, 0.0), lo(n, 0.0);
-            for(int q = 0; q < propellers(); ++q)
-                if(all || q == i) for(size_t j = 0; j < n; ++j) {th[j] += col[2*q][j]; lo[j] += col[2*q + 1][j];}
-            const auto a = tones(th, t0, from, s, nh), b = tones(lo, t0, from, s, nh);
-            if(a.empty())
+            std::vector<std::vector<sound_tone>> a;
+            for(int c = 0; c < np; ++c)
+            {
+                std::vector<double> x(n, 0.0);
+                for(int q = 0; q < propellers(); ++q) if(all || q == i) for(size_t j = 0; j < n; ++j) x[j] += col[np*q + c][j];
+                a.push_back(tones(x, t0, from, s, nh));
+            }
+            if(a[0].empty())
             {
                 if(msg) *msg << "sound: " << obs_[o].name << ": less than a revolution of " << name << " after t = " << from << " s, no tones" << std::endl;
                 continue;
             }
-            double ms = 0.0;
+            double ms = 0.0, mv = 0.0;
             for(int h = 1; h <= nh; ++h)
             {
-                sound_tone c = a[h];
-                c.a += b[h].a;
-                c.b += b[h].b;
+                sound_tone c = a[0][h];
+                for(int q = 1; q < std::min(np, 3); ++q) {c.a += a[q][h].a; c.b += a[q][h].b;}
                 ms += c.mean_square();
-                std::fprintf(f, "%s %s %d %.6g %.6e %.2f %.6e %.2f %.6e %.2f %.3f\n", obs_[o].name.c_str(), name.c_str(), h, c.f, a[h].amplitude(), deg*a[h].phase(),
-                             b[h].amplitude(), deg*b[h].phase(), c.amplitude(), deg*c.phase(), sound_level(c.mean_square(), s_.pref));
+                std::fprintf(f, "%s %s %d %.6g %.6e %.2f %.6e %.2f %.6e %.2f %.3f", obs_[o].name.c_str(), name.c_str(), h, c.f, a[0][h].amplitude(), deg*a[0][h].phase(),
+                             a[1][h].amplitude(), deg*a[1][h].phase(), c.amplitude(), deg*c.phase(), sound_level(c.mean_square(), s_.pref));
+                if(cav)
+                {
+                    std::fprintf(f, " %.6e %.2f %.6e %.2f", a[2][h].amplitude(), deg*a[2][h].phase(), a[3][h].amplitude(), deg*a[3][h].phase());
+                    c.a += a[3][h].a - a[2][h].a;
+                    c.b += a[3][h].b - a[2][h].b;
+                    mv += c.mean_square();
+                }
+                std::fprintf(f, "\n");
             }
             if(msg)
             {
-                char l[200];
-                std::snprintf(l, sizeof(l), "sound: %s: %.1f dB re %g Pa from %s, blade rate %.4g Hz, %d harmonic%s", obs_[o].name.c_str(), sound_level(ms, s_.pref), s_.pref,
-                              name.c_str(), s.f, nh, nh > 1 ? "s" : "");
+                char l[200], v[80] = "";
+                if(cav) std::snprintf(v, sizeof(v), " (with the cavity as volumes %.1f dB)", sound_level(mv, s_.pref));
+                std::snprintf(l, sizeof(l), "sound: %s: %.1f dB re %g Pa from %s%s, blade rate %.4g Hz, %d harmonic%s", obs_[o].name.c_str(), sound_level(ms, s_.pref), s_.pref,
+                              name.c_str(), v, s.f, nh, nh > 1 ? "s" : "");
                 *msg << l << std::endl;
             }
         }

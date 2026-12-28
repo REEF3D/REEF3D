@@ -71,6 +71,11 @@ propeller::propeller(const prop_geometry &g, const prop_settings &s, bool unstea
     ux_.setZero((int)age_.size(), s.ns + 1);
     wt_ = ux_;
     va_strip_.assign(s.ns + 1, 0.0);
+    if(s.cavity)
+    {
+        if(!unsteady) throw std::runtime_error("propeller: a cavity needs a run in time");
+        sheet_.emplace(*s.cavity, geo_, blade_, bem_.panel(), geo_.blades);
+    }
 }
 
 // the wake with rows of 2 pi/steps
@@ -233,6 +238,7 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     n_ = n;
     omega_ = 2.0*M_PI*n;
     t_ = 0.0;
+    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) q->setZero(6, sheet_ ? geo_.blades*set_.ns : 0);
     const int N = bem_.panels(), m = set_.steps;
     // means over the circumference
     std::vector<Vec3> V(N, Vec3::Zero());
@@ -272,6 +278,7 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     bem_.set_wake(wake(set_.steps), true);
     bem_.steady(V, true, Q);
     bem_.start(dt(), set_.steps);
+    if(sheet_) set_cavity();
 }
 
 void propeller::step()
@@ -279,7 +286,69 @@ void propeller::step()
     if(!inflow_) throw std::runtime_error("propeller: step without start");
     t_ += dt();
     relative(inflow_);
-    bem_.step(vin_, flux_);
+    if(!sheet_) {bem_.step(vin_, flux_); return;}
+    set_cavity();
+    bem_.step(vin_, flux_, [&](const std::vector<Vec3> &V0, MatX &q)
+    {
+        const int f = sheet_->first();
+        for(int k = 0; k < geo_.blades; ++k) sheet_->sources(k, &V0[(size_t)k*bem_.panels() + f], &q(f, k));
+    });
+    cavity_forces();
+}
+
+void propeller::cavity_forces()
+{
+    const int ns = set_.ns;
+    mom_[2].swap(mom_[1]);
+    mom_[1].swap(mom_[0]);
+    mom_[0].setZero(6, geo_.blades*ns);
+    MatX out = MatX::Zero(6, geo_.blades*ns);
+    for(int k = 0; k < geo_.blades; ++k)
+    {
+        const Mat3 R = turn(angle(k));
+        for(int p = 0; p < sheet_->panels(); ++p)
+        {
+            const int i = sheet_->first() + p;
+            const Vec3 y = R*bem_.panel()[i].c, u = omega_*std::hypot(y(1), y(2))*tangent(y) + R*bem_.velocity(i, k);
+            VecX m(6);
+            m<<u, y.cross(u);
+            mom_[0].col(k*ns + p%ns) += set_.rho*sheet_->volume(k, p)*m;
+            out.col(k*ns + p%ns) += set_.rho*bem_.source(i, k)*bem_.panel()[i].S*m;
+        }
+    }
+    cf6_ = out - (1.5*mom_[0] - 2.0*mom_[1] + 0.5*mom_[2])/dt();
+}
+
+void propeller::set_cavity()
+{
+    // over the first revolution from 0 to 1, with two derivatives that are 0 at both ends
+    const double T = 1.0/n_, x = std::min(1.0, t_/T);
+    const double g = x*x*x*(10.0 + x*(6.0*x - 15.0)), gt = 30.0*x*x*(1.0 - x)*(1.0 - x)/T;
+    for(int k = 0; k < geo_.blades; ++k) sheet_->set(k, angle(k), omega_, g, gt);
+}
+
+std::vector<int> propeller::cavity_panels(bool with_hub) const
+{
+    std::vector<int> a;
+    const int n = with_hub ? bem_.panels() : blade_.panels();
+    if(sheet_)
+        for(int k = 0; k < geo_.blades; ++k)
+            for(int i = 0; i < sheet_->panels(); ++i) a.push_back(k*n + sheet_->first() + i);
+    return a;
+}
+
+std::vector<prop_volume> propeller::cavities() const
+{
+    std::vector<prop_volume> a;
+    if(sheet_)
+        for(int k = 0; k < geo_.blades; ++k)
+            for(int j = 0; j < sheet_->strips(); ++j)
+            {
+                a.push_back(sheet_->lump(k, j));
+                a.back().y = turn(angle(k))*a.back().y;
+                a.back().F = cf6_.col(k*set_.ns + j).head(3);
+            }
+    return a;
 }
 
 void propeller::save(state_out &o) const
@@ -287,7 +356,8 @@ void propeller::save(state_out &o) const
     o.d(va_); o.d(n_); o.d(t_);
     o.vd(cf_); o.vd(va_strip_);
     o.m(ux_); o.m(wt_);
-    bem_.save(o);
+    bem_.save(o, sheet_.has_value());
+    if(sheet_) for(const MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) o.m(*q);
 }
 
 bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow)
@@ -302,7 +372,10 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
     inflow_ = inflow;
     vin_.assign(geo_.blades, std::vector<Vec3>(bem_.panels(), Vec3::Zero()));
     bem_.set_wake(wake(set_.steps), true);
-    bem_.load(o);
+    bem_.load(o, sheet_.has_value());
+    if(!sheet_) return o.ok;
+    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) {o.m(*q); if(q->rows() != 6 || q->cols() != geo_.blades*set_.ns) o.ok = false;}
+    if(o.ok) set_cavity();
     return o.ok;
 }
 
@@ -328,7 +401,12 @@ prop_load_sum propeller::load(int first, int last, int k) const
     return s;
 }
 
-prop_load_sum propeller::blade(int k) const {return load(0, blade_.panels(), k);}
+prop_load_sum propeller::blade(int k) const
+{
+    prop_load_sum s = load(0, blade_.panels(), k);
+    if(sheet_) for(int j = 0; j < set_.ns; ++j) {s.F -= cf6_.col(k*set_.ns + j).head(3); s.M -= cf6_.col(k*set_.ns + j).tail(3);}
+    return s;
+}
 
 prop_load_sum propeller::blades() const
 {
@@ -369,6 +447,7 @@ std::vector<prop_surface> propeller::surface(bool with_hub) const
             p.n = R*q.n;
             p.dS = q.S;
             p.p = set_.rho*bem_.pressure(i, k);
+            if(unsteady_) p.u = p.v + R*bem_.velocity(i, k);
             s.push_back(p);
         }
     }

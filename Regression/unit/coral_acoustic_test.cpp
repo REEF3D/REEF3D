@@ -3,7 +3,8 @@
 // oscillates in compressible water: monopole and dipole pair in a box at rest, order in panel size (2) and time step (4);
 // sources that move straight or in a circle at Mach 0.02 to 0.6 in a surface that moves with them or stays; observers at
 // rest, in motion, inside the surface; impermeable surface (thickness and loading) at ka 0.1 to 3; the free surface as a
-// mirror; the frame of a flow solver (medium velocity); random time steps; ranks, threads; the tones of four rotating
+// mirror; the frame of a flow solver (medium velocity); random time steps; ranks, threads; small volumes in motion against
+// their exact field and against the thickness noise of small spheres, transpiration as a part of a permeable surface; the tones of four rotating
 // blade forces. The spectra: tones, power density, third octaves, levels, files. Errors of the input.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -563,6 +564,216 @@ static void test_split()
 // four blade forces (thrust only) at 0.7 R in a circle, full scale: D 7.9 m, 1.6 rev/s, observer at 790 m, 30 deg from the
 // shaft (the thrust is not heard in the plane of the disk); uniform inflow and a wake that raises the load by 40 %
 // (Gaussian, 20 deg)
+// 4 pi p' = rho d^2/dt^2 [V/(r (1 - Mr))]_ret at a point that does not move, by differences of the retarded solution
+struct pulse
+{
+    double w, V0;
+    double V(double t) const {return V0*(1.0 + 0.6*std::sin(w*t) + 0.3*std::sin(2.2*w*t + 0.7));}
+    double Vt(double t) const {return V0*w*(0.6*std::cos(w*t) + 0.66*std::cos(2.2*w*t + 0.7));}
+    double p(const motion &m, double c, const Vec3 &x, double t) const
+    {
+        auto G = [&](double te)
+        {
+            Vec3 y, v, a;
+            double tau = te;
+            for(int k = 0; k < 100; ++k)
+            {
+                m.at(tau, y, v, a);
+                const double q = (te - tau - (x - y).norm()/c)/(1.0 - (x - y).dot(v)/((x - y).norm()*c));
+                tau += q;
+                if(std::fabs(q) < 1e-17) break;
+            }
+            m.at(tau, y, v, a);
+            return V(tau)/((x - y).norm() - (x - y).dot(v)/c);
+        };
+        const double h = 0.02/w, g = G(t);
+        return RHO/(4.0*M_PI)*(-(G(t + 2*h) - g) - (G(t - 2*h) - g) + 16.0*(G(t + h) - g) + 16.0*(G(t - h) - g))/(12.0*h*h);
+    }
+};
+
+static void test_volume()
+{
+    std::cout<<"small volumes, transpiration"<<std::endl;
+    const double c = 1500.0, R = 0.5, zs = 2.0;
+    double e[2] = {0.0, 0.0}, rough = 0.0;
+    std::string o;
+    for(int n = 0; n < 2; ++n)          // 40 and 20 steps per period
+        for(double M : {0.0, 0.02, 0.3})
+            for(int k = 0; k < (M > 0.0 ? 2 : 1); ++k)
+            {
+                const double om = M*c/R;
+                const pulse q{k ? 2.3*om : 2.0*M_PI*400.0, 1e-4};
+                const motion m = M == 0.0 ? rest(Vec3(0.1, 0.0, 0.0)) : k ? circle(R, om) : straight(Vec3(-0.015*M*c, 0.05, 0.0), Vec3(M*c, 0.0, 0.0));
+                const Vec3 U(-0.1*c, 30.0, 0.0);                        // of the water in the frame of the input
+                const double dt = 2.0*M_PI/(2.2*q.w*(n ? 20.0 : 40.0));
+                fwh_kernel K(c, RHO, dt);
+                K.add_surface(fwh_surface::impermeable, 0);
+                K.add_surface(fwh_surface::volume, 1);
+                const std::vector<watcher> ob = {{Vec3(3.0, 1.0, 0.5)}, {Vec3(-20.0, 30.0, 10.0)}, {Vec3(4.0, -3.0, 1.0), Vec3(0.1*c, 0.0, -0.05*c)}, {Vec3(0.0, 2.0, 1.2)}};
+                for(const watcher &x : ob) K.add_observer(x.x, x.v + U);
+                K.add_mirror(3, zs, -1.0);
+                K.set_medium_velocity(U);
+                std::vector<fwh_panel> P(1);
+                const int steps = 20 + (int)std::ceil((0.04 + 3.0*2.0*M_PI/q.w)/dt);
+                for(int i = 0; i < steps; ++i)
+                {
+                    Vec3 v, a;
+                    const double t = i*dt;
+                    m.at(t, P[0].y, v, a);
+                    P[0].y += U*t;
+                    P[0].V = q.V(t);
+                    P[0].Vt = q.Vt(t);
+                    K.step(t, P);
+                }
+                motion image = m;
+                image.at = [m, zs](double t, Vec3 &x, Vec3 &v, Vec3 &a) {m.at(t, x, v, a); x(2) = 2.0*zs - x(2); v(2) *= -1.0; a(2) *= -1.0;};
+                double worst = 0.0;
+                for(size_t i = 0; i < ob.size(); ++i)
+                {
+                    double t0, d = 0.0, pk = 0.0, co = 0.0;
+                    const std::vector<double> g = K.complete_signal((int)i, t0);
+                    for(size_t j = 0; j < g.size(); j += 3)
+                    {
+                        const double t = t0 + (double)j*dt;
+                        const Vec3 x = ob[i].x + ob[i].v*t;
+                        double pe = q.p(m, c, x, t);
+                        if(i == 3) pe -= q.p(image, c, x, t);
+                        d = std::max(d, std::fabs(g[j] - pe));
+                        pk = std::max(pk, std::fabs(pe));
+                        // the formula for a volume at rest at the centre of the circle
+                        co = std::max(co, std::fabs(q.p(rest(Vec3::Zero()), c, x, t) - pe));
+                    }
+                    worst = std::max(worst, g.size() > 60 ? d/pk : 1e30);
+                    if(n == 0 && k == 1 && M == 0.02 && i == 0) rough = co/pk;
+                }
+                e[n] = std::max(e[n], worst);
+                if(n == 0) o += fmt(k ? ", circle %.2f: %.1e" : M == 0.0 ? " at rest %1.0f: %.1e" : ", straight, Mach %.2f: %.1e", M, worst);
+            }
+    check(e[0] < 1e-4, "against the exact field:" + o + " < 1e-4");
+    check(std::log2(e[1]/e[0]) > 3.0, fmt("half as many steps: %.1e, order %.1f", e[1], std::log2(e[1]/e[0])));
+    check(rough > 0.05, fmt("the compact formula for a volume at rest misses %.0f %% at 3 m from a circle of 0.5 m, Mach 0.02", 100.0*rough));
+
+    // a force on the water that turns and changes, at a moving point: p' = - div [F/(4 pi r (1 - Mr))]
+    std::string of;
+    double ef = 0.0;
+    for(int k = 0; k < 3; ++k)
+    {
+        const double M = k == 1 ? 0.02 : 0.3, om = M*c/R, w = k ? 2.3*om : 2.0*M_PI*400.0, dt = 2.0*M_PI/(2.2*w*40.0);
+        const motion m = k ? circle(R, om) : straight(Vec3(-0.015*M*c, 0.05, 0.0), Vec3(M*c, 0.0, 0.0));
+        auto F = [w](double t) {return Vec3(1.0 + 0.5*std::sin(w*t), std::cos(2.2*w*t), 0.4*std::sin(1.3*w*t + 0.5));};
+        auto G = [&](const Vec3 &x, double te)
+        {
+            Vec3 y, v, a;
+            double tau = te;
+            for(int j = 0; j < 100; ++j)
+            {
+                m.at(tau, y, v, a);
+                const double q = (te - tau - (x - y).norm()/c)/(1.0 - (x - y).dot(v)/((x - y).norm()*c));
+                tau += q;
+                if(std::fabs(q) < 1e-17) break;
+            }
+            m.at(tau, y, v, a);
+            return Vec3(F(tau)/((x - y).norm() - (x - y).dot(v)/c));
+        };
+        fwh_kernel K(c, RHO, dt);
+        K.add_surface(fwh_surface::volume, 1);
+        const watcher ob = {Vec3(3.0, 1.0, 0.5), Vec3(0.1*c, 0.0, -0.05*c)};
+        K.add_observer(ob.x, ob.v);
+        std::vector<fwh_panel> P(1);
+        for(int i = 0; i < 300; ++i)
+        {
+            Vec3 v, a;
+            m.at(i*dt, P[0].y, v, a);
+            const Vec3 f = F(i*dt);
+            P[0].p = -f.norm();
+            P[0].n = -f/f.norm();
+            P[0].dS = 1.0;
+            K.step(i*dt, P);
+        }
+        double t0, d = 0.0, pk = 0.0;
+        const std::vector<double> g = K.complete_signal(0, t0);
+        for(size_t j = 0; j < g.size(); j += 3)
+        {
+            const double t = t0 + (double)j*dt, h = 2e-3;
+            const Vec3 x = ob.x + ob.v*t;
+            double pe = 0.0;
+            for(int i = 0; i < 3; ++i)
+            {
+                const Vec3 b = h*Vec3::Unit(i);
+                pe -= (G(x - 2.0*b, t)(i) - 8.0*G(x - b, t)(i) + 8.0*G(x + b, t)(i) - G(x + 2.0*b, t)(i))/(12.0*h)/(4.0*M_PI);
+            }
+            d = std::max(d, std::fabs(g[j] - pe));
+            pk = std::max(pk, std::fabs(pe));
+        }
+        const double e1 = g.size() > 60 ? d/pk : 1e30;
+        ef = std::max(ef, e1);
+        of += fmt(k ? ", circle %.2f: %.1e" : " straight, Mach %.2f: %.1e", M, e1);
+    }
+    check(ef < 1e-4, "a force there against the exact field:" + of + " < 1e-4");
+
+    // the thickness noise of a small sphere that pulsates and moves is that of its volume
+    const double om = 0.1*c/R, w = 2.3*om, dt = 2.0*M_PI/(2.2*w*40.0);
+    const motion m = circle(R, om);
+    double er[2];
+    for(int k = 0; k < 2; ++k)
+    {
+        const double a0 = k ? 0.02 : 0.04;
+        const std::vector<node> s = sphere(1.0, 12);
+        fwh_kernel K(c, RHO, dt);
+        K.add_surface(fwh_surface::impermeable, (int)s.size());
+        K.add_surface(fwh_surface::volume, 1);
+        K.add_observer(Vec3(1.0, 0.4, 0.3));
+        std::vector<fwh_panel> P(s.size() + 1);
+        for(int i = 0; i < 300; ++i)
+        {
+            const double t = i*dt, a = a0*(1.0 + 0.2*std::sin(w*t)), at = a0*0.2*w*std::cos(w*t);
+            Vec3 y, v, b;
+            m.at(t, y, v, b);
+            for(size_t j = 0; j < s.size(); ++j) {P[j].y = y + a*s[j].n; P[j].v = v + at*s[j].n; P[j].n = s[j].n; P[j].dS = a*a*s[j].dS;}
+            P.back().y = y;
+            P.back().V = 4.0/3.0*M_PI*a*a*a;
+            P.back().Vt = 4.0*M_PI*a*a*at;
+            K.step(t, P);
+        }
+        const std::vector<double> x = K.signal(0, 0, 0), y = K.signal(0, 1, 0);
+        double b, f, d = 0.0, pk = 0.0;
+        K.complete_range(0, b, f);
+        for(long i = (long)std::floor(b/dt) + 1; i <= (long)std::floor(f/dt); ++i)
+        {
+            const size_t j = (size_t)(i - K.first_index());
+            d = std::max(d, std::fabs(x[j] - y[j]));
+            pk = std::max(pk, std::fabs(y[j]));
+        }
+        er[k] = d/pk;
+    }
+    check(er[1] < 1e-3 && er[0]/er[1] > 3.5, fmt("thickness noise of a sphere of 0.02 m in a circle, its volume: %.1e; of 0.04 m %.1e", er[1], er[0]));
+
+    // permeable = impermeable + transpiration
+    std::mt19937 gen(7);
+    auto rnd = [&]() {return 2.0*(double)gen()/(double)gen.max() - 1.0;};
+    fwh_kernel A(c, RHO, 1e-4), B(c, RHO, 1e-4);
+    A.add_surface(fwh_surface::permeable, 5);
+    B.add_surface(fwh_surface::impermeable, 5);
+    B.add_surface(fwh_surface::transpiration, 5);
+    for(fwh_kernel *k : {&A, &B}) {k->add_observer(Vec3(3.0, 1.0, 0.5)); k->set_medium_velocity(Vec3(5.0, -3.0, 0.0));}
+    for(int i = 0; i < 80; ++i)
+    {
+        std::vector<fwh_panel> P(5);
+        for(fwh_panel &q : P)
+        {
+            q.y = Vec3(rnd(), rnd(), rnd()); q.v = 20.0*Vec3(rnd(), rnd(), rnd()); q.n = Vec3(rnd(), rnd(), rnd()).normalized();
+            q.dS = 0.1 + 0.05*rnd(); q.p = 1e5*rnd(); q.u = 20.0*Vec3(rnd(), rnd(), rnd());
+        }
+        A.step(i*1e-4, P);
+        P.insert(P.end(), P.begin(), P.begin() + 5);
+        B.step(i*1e-4, P);
+    }
+    double t0, d = 0.0, pk = 0.0;
+    const std::vector<double> x = A.complete_signal(0, t0), y = B.complete_signal(0, t0);
+    for(size_t i = 0; i < x.size(); ++i) {d = std::max(d, std::fabs(x[i] - y[i])); pk = std::max(pk, std::fabs(x[i]));}
+    check(x.size() == y.size() && x.size() > 20 && d < 1e-11*pk, fmt("a permeable surface is an impermeable one and transpiration: %.1e", d/pk));
+}
+
 static void test_tones()
 {
     std::cout<<"tones of rotating blade forces"<<std::endl;
@@ -716,6 +927,7 @@ int main()
     test_mirror();
     test_frame();
     test_split();
+    test_volume();
     test_tones();
     test_spectrum();
     test_errors();

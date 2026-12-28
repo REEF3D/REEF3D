@@ -29,8 +29,10 @@ Author: Ahmet Soydan
 // Time: steps of a fixed angle, 2 pi/steps, as many as fit into a step of the model; the body's motion in between by cubics through
 // its positions and velocities (kinks would sound). The body gets the mean force of these steps in the next step of the model.
 //
+// With a cavity (coral_prop_cavity.h): channels _cavity [m^3] and _cavity_rate [m^3/s], the volume on all blades and its rate.
+//
 // Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
-// free surface; cavitation; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
+// free surface; cavitation that is computed; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
 // speed through the disc over n D).
 // The forces of the hub's surface are not passed on: it goes on into the ship.
 
@@ -83,6 +85,8 @@ namespace coral
         double blade_rate() const {return s_.n*p_->geometry().blades;}  // [Hz]
         double time() const {return t0_ + (double)k_*dt();}             // of its last step
         Vec3 water() const {return s_.speed*down_;}                     // global velocity of the water far away
+        // the cavities as volumes, per blade and strip, global at its last step
+        std::vector<prop_volume> cavities() const;
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
         // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number

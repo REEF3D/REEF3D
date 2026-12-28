@@ -26,6 +26,7 @@ Author: Ahmet Soydan
 #include<algorithm>
 #include<atomic>
 #include<cmath>
+#include<limits>
 #include<stdexcept>
 #include<utility>
 
@@ -115,10 +116,19 @@ void fwh_kernel::step(double tau, const std::vector<fwh_panel> &panels)
         {
             const fwh_panel &q = panels[i];
             const Vec3 y = q.y - U_*(tau - tref_), v = q.v - U_;
+            double *a = &L[(size_t)nval*i];
+            if(kind_[s] == fwh_surface::volume)
+            {
+                for(int c = 0; c < 3; ++c) {a[c] = y(c); a[3 + c] = q.p*q.dS*q.n(c); a[7 + c] = 0.0;}
+                a[6] = rho0_*q.Vt;
+                a[7] = rho0_*q.V;
+                continue;
+            }
             const double vn = v.dot(q.n);
-            double Un = vn;
-            Vec3 F = q.p*q.n;
-            if(kind_[s] == fwh_surface::permeable)
+            const bool body = kind_[s] != fwh_surface::transpiration;
+            double Un = body ? vn : 0.0;
+            Vec3 F = body ? Vec3(q.p*q.n) : Vec3::Zero();
+            if(kind_[s] != fwh_surface::impermeable)
             {
                 const double rho = rho0_ + q.p/(c0_*c0_);
                 const Vec3 u = q.u - U_;
@@ -126,7 +136,6 @@ void fwh_kernel::step(double tau, const std::vector<fwh_panel> &panels)
                 Un += rho/rho0_*w;
                 F += rho*w*u;
             }
-            double *a = &L[(size_t)nval*i];
             for(int c = 0; c < 3; ++c) {a[c] = y(c); a[3 + c] = v(c); a[7 + c] = F(c)*q.dS;}
             a[6] = rho0_*Un*q.dS;
         }
@@ -151,6 +160,23 @@ void fwh_kernel::step(double tau, const std::vector<fwh_panel> &panels)
         for(int k = 0; k < nlev; ++k)
             if(k != j && k != m) w *= (tau_[m] - tau_[k])/(tau_[j] - tau_[k]);
         d[j] = w;
+    }
+    // of the second and third, for the volumes: from the coefficients of the polynomials that are 1 at one of the times
+    for(int j = 0; j < nlev; ++j)
+    {
+        double c[nlev] = {1.0};
+        int n = 0;
+        for(int k = 0; k < nlev; ++k)
+        {
+            if(k == j) continue;
+            const double x = tau_[k] - tau_[m], f = 1.0/(tau_[j] - tau_[k]);
+            ++n;
+            for(int i = n; i > 0; --i) c[i] = f*(c[i - 1] - (i < n ? x*c[i] : 0.0));
+            c[0] *= -f*x;
+        }
+        d_[1][j] = d[j];
+        d_[2][j] = 2.0*c[2];
+        d_[3][j] = 6.0*c[3];
     }
     std::vector<double> dot((size_t)7*np_);
     for(int i = 0; i < np_; ++i)
@@ -184,14 +210,26 @@ void fwh_kernel::arrive(point &q, const std::vector<double> &dot) const
     const double *a = lev_[nlev/2].data(), *b = dot.data();
     double *s = q.smp.data() + 3*slot;
     bool ok = true;
+    size_t f = 0;
     for(int i = 0; i < np_; ++i, a += nval, b += 7, s += 3*nsmp)
     {
+        while(f + 1 < kind_.size() && i >= first_[f + 1]) ++f;
         double R[3] = {X[0] - a[0], X[1] - a[1], X[2] - a[2]};
         // |R + v T| = c0 T: where the sound meets the moving observer
         const double Rv = R[0]*q.v(0) + R[1]*q.v(1) + R[2]*q.v(2), R2 = R[0]*R[0] + R[1]*R[1] + R[2]*R[2];
         const double T = v2 > 0.0 ? (Rv + std::sqrt(Rv*Rv + (c0_*c0_ - v2)*R2))*den : std::sqrt(R2)*ic;
         for(int c = 0; c < 3; ++c) R[c] += q.v(c)*T;
         const double r = c0_*T, ir = 1.0/r;
+        if(kind_[f] == fwh_surface::volume)
+        {
+            const double Y[3] = {a[0] + R[0], a[1] + R[1], a[2] + R[2]};
+            s[0] = tau + T;
+            volume(i, Y, r, b, s + 1);
+            ok = ok && std::isfinite(s[1]);
+            s[1] *= fac;
+            s[2] *= fac;
+            continue;
+        }
         for(int c = 0; c < 3; ++c) R[c] *= ir;
 
         const double Mr = (a[3]*R[0] + a[4]*R[1] + a[5]*R[2])*ic, M2 = (a[3]*a[3] + a[4]*a[4] + a[5]*a[5])*ic*ic;
@@ -205,6 +243,33 @@ void fwh_kernel::arrive(point &q, const std::vector<double> &dot) const
         s[2] = fD*(Lrd*ic + (Lr - LM)*ir + Lr*K*ic);
     }
     if(!ok) q.end = -1.0e300;
+}
+
+// d^2/dt^2 [rho0 V/(r D)] and d/dt [Fr/(c0 r D)] + Fr/(r^2 D), D = dt/dtau = 1 + r'/c0 = 1 - Mr, at a place X that does not move, where the
+// sound of the middle source time is
+void fwh_kernel::volume(int i, const double *X, double r, const double *dot, double *part) const
+{
+    double q[4] = {r, 0.0, 0.0, 0.0}, v[3] = {};        // r and its derivatives over tau; velocity
+    for(int j = 0; j < nlev; ++j)
+    {
+        if(j == nlev/2) continue;
+        const double *y = &lev_[j][(size_t)nval*i], x0 = X[0] - y[0], x1 = X[1] - y[1], x2 = X[2] - y[2];
+        const double e = std::sqrt(x0*x0 + x1*x1 + x2*x2) - r;
+        for(int k = 1; k < 4; ++k) q[k] += d_[k][j]*e;
+        for(int c = 0; c < 3; ++c) v[c] += d_[1][j]*(y[c] - lev_[nlev/2][(size_t)nval*i + c]);
+    }
+    const double *a = &lev_[nlev/2][(size_t)nval*i], ic = 1.0/c0_, Vt = a[6], V = a[7];
+    const double D = 1.0 + q[1]*ic, D1 = q[2]*ic, D2 = q[3]*ic;
+    if(!(D > 0.0)) {part[0] = part[1] = std::numeric_limits<double>::quiet_NaN(); return;}
+    // f = 1/(r D) and its derivatives, those of V f
+    const double n1 = q[1]*D + r*D1, n2 = q[2]*D + 2.0*q[1]*D1 + r*D2, f = 1.0/(r*D), f1 = -n1*f*f, f2 = (2.0*n1*n1*f - n2)*f*f;
+    const double g1 = Vt*f + V*f1, g2 = dot[3]*f + 2.0*Vt*f1 + V*f2;
+    part[0] = (g2 - g1*D1/D)/(D*D);
+    // the force along r, which turns as the source moves
+    double Fr = 0.0, Ft = 0.0, Fv = 0.0;
+    for(int c = 0; c < 3; ++c) {const double e = (X[c] - a[c])/r; Fr += a[3 + c]*e; Ft += dot[c]*e; Fv += a[3 + c]*v[c];}
+    Ft -= (Fv + Fr*q[1])/r;
+    part[1] = (Ft*f + Fr*f1)*ic/D + Fr*f/r;
 }
 
 // the signal between the second and the third of the last four arrivals of every panel

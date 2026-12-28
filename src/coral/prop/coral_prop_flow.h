@@ -28,6 +28,12 @@ Author: Ahmet Soydan
 // is repeated until it does not change (align, 0: they are 0). 'revs' revolutions with a row per time step, 'far' more with 24 rows each.
 // It is that of the mean inflow, also in time.
 //
+// A cavity (coral_prop_cavity.h), in time only: sources on the backs of the blades, for the angle of each blade. It grows over the first
+// revolution after the start, so that it does not begin with a blow. The pressures are those on the blade below it. The pressures on the
+// cavity itself, which are the force, follow from the momentum of the water that takes its place (u in axes that do not turn):
+//   force on the propeller = - int (p n + rho u q) dS + d/dt int rho h u dS
+// (compared with a blade that is thicker by the same shape: README.md. The pressures alone make a false thrust)
+//
 // Friction, for the forces only: 1/2 rho Cf |V| V on every panel, Cf = (1 + 2 t/c) (0.044 Re^(-1/6) - 5 Re^(-2/3)), half the drag
 // coefficient of a section at model scale in the ITTC 1978 method; Re with the chord and the inflow of the section. nu = 0: none.
 //
@@ -38,9 +44,12 @@ Author: Ahmet Soydan
 
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_geometry.h"
 #include<cmath>
 #include<functional>
+#include<memory>
+#include<optional>
 #include<vector>
 
 namespace coral
@@ -56,6 +65,7 @@ namespace coral
         double tip = 0.95;                      // strips beyond this part of the tip radius keep Morino's condition: the flow around the
                                                 // side edge leaves no solution with equal pressures there on fine grids
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
+        std::shared_ptr<const prop_cavity> cavity;      // in time
     };
 
     struct prop_load_sum
@@ -65,7 +75,7 @@ namespace coral
     };
 
     // a panel of the surface at a time, for the sound: position, velocity, normal into the water, area, pressure without the hydrostatic one
-    // u: velocity of the water, on permeable surfaces (coral_prop_permeable.h)
+    // u: velocity of the water, on permeable surfaces (coral_prop_permeable.h) and on blades in time, with what comes out of a cavity
     struct prop_surface {Vec3 y, v, n; double dS, p; Vec3 u = Vec3::Zero();};
 
     class propeller
@@ -100,6 +110,13 @@ namespace coral
         int alignments() const {return nalign_;}
 
         std::vector<prop_surface> surface(bool with_hub=true) const;
+        // the cavities: the panels of surface() with their sources, and as a volume and the force of the last two terms per strip (blade by
+        // blade); empty without
+        std::vector<int> cavity_panels(bool with_hub=true) const;
+        std::vector<prop_volume> cavities() const;
+        double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : 0.0;}
+        double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : 0.0;}
+        const prop_sheet *cavity() const {return sheet_ ? &*sheet_ : nullptr;}
         // perturbation potential and velocity at a point that does not turn
         double potential(const Vec3 &X) const;
         Vec3 velocity(const Vec3 &X) const;
@@ -116,6 +133,8 @@ namespace coral
         prop_wake wake(int steps) const;
         void align();
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
+        void set_cavity();                                      // at the present angle
+        void cavity_forces();                                   // after the step
         // through panel i of the inflow relative to the blades that are turned by R
         double flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const;
         void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
@@ -138,6 +157,9 @@ namespace coral
         MatX flux_;                                             // panels x sectors
         struct gauss {Vec3 x, a;};                              // 2 x 2 points and their area vectors per panel, on the bilinear surface
         std::vector<gauss> gp_;                                 // through its corners: neighbours have the same edges, so the body is closed
+        std::optional<prop_sheet> sheet_;
+        MatX mom_[3], cf6_;                                     // 6 x blades*strips: momentum in the cavities and its moment, [0] the last step;
+                                                                // force on the water and its moment; axes that do not turn
     };
 }
 
