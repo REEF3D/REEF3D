@@ -679,6 +679,9 @@ void fnpf_amr::patch_delete(reefamr_patch *q)
         pp->del_Darray(cc->FBu,n7);
         pp->del_Darray(cc->FBv,n7);
         pp->del_Darray(cc->FBw,n7);
+        pp->del_Darray(cc->FBx,n7);
+        pp->del_Darray(cc->FBy,n7);
+        pp->del_Darray(cc->FBz,n7);
         }
     }
     delete c->c;

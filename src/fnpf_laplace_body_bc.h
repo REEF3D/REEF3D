@@ -24,36 +24,61 @@ Author: Hans Bihs
 #define FNPF_LAPLACE_BODY_BC_H_
 
 // Resolved bodies (fnpf_6DOF) in the FNPF Laplace assembly.
-// Body nodes (FBF > 0) are decoupled identity rows. On fluid/body faces the staircase
-// Neumann condition d(f)/dx_face = (FBu,FBv,FBw).e_face is imposed by eliminating the
-// ghost value, as for the A329 inflow; vertical faces use d(f)/dz = sigz*d(f)/dsig.
+// Body nodes (FBF > 0) are decoupled identity rows. The hull closes a part a of a face of the other
+// nodes (FBx, FBy, FBz, sixdof_obj_fnpf::face_cuts_fnpf; 1 next to a body node); that part carries the normal
+// velocity of the hull and the open part the gradient between the nodes,
+//     d(f)/dx_face = (1 - a) (f_r - f_q)/dx + a (FBu,FBv,FBw).e_face,
+// vertical faces with d(f)/dz = sigz*d(f)/dsig.
+// The free-surface node of a footprint column is a body node. Where the hull leaves a part of the cell below it
+// open (the waterline runs through the column) the free surface there has the value of the columns next to it.
 // Called after the KBEDBC block, which would otherwise re-couple the bed-slope terms.
 
 struct fnpf_body_bc
 {
+    // a node whose faces are open to less than this is a body node
+    static constexpr double open_min = 0.25;
+    
     const bool on;
     const double *const FBF;
     const double *const FBu;
     const double *const FBv;
     const double *const FBw;
+    const double *const FBx;
+    const double *const FBy;
+    const double *const FBz;
     const int *const flag7;
     
-    fnpf_body_bc(bool on_, const double *F, const double *U, const double *V, const double *W, const int *fl)
-        : on(on_), FBF(F), FBu(U), FBv(V), FBw(W), flag7(fl) {}
+    fnpf_body_bc(bool on_, const double *F, const double *U, const double *V, const double *W,
+                 const double *X, const double *Y, const double *Z, const int *fl)
+        : on(on_), FBF(F), FBu(U), FBv(V), FBw(W), FBx(X), FBy(Y), FBz(Z), flag7(fl) {}
     
     inline bool body(int q) const
     {
         return on && FBF[q]>0.5;
     }
     
-    inline bool face(int r) const
+    // the closed part of the face between the row's node q and its neighbour r, A: that of the grid
+    inline double closed(int r, double A) const
     {
-        return FBF[r]>0.5 && flag7[r]>0;
+        return flag7[r]>0 ? (FBF[r]>0.5 ? 1.0 : A) : 0.0;
+    }
+    
+    // the velocity of the hull at the face: the mean of the two nodes, or that of the one with data
+    inline double vel(int q, int r, const double *V) const
+    {
+        if(FBF[r]==0.0)
+        return V[q];
+        
+        if(FBF[q]==0.0 || (FBF[r]>0.5 && FBF[r]!=-FBF[q]))
+        return V[r];
+        
+        return 0.5*(V[q] + V[r]);
     }
     
     // dxs/dxn/dye/dyw: node distances to the i-1/i+1/j-1/j+1 neighbours,
     // dzt/dzb: sigma distances to k+1/k-1, sz: sigz of the column
-    inline void faces(int q, int sI, int sJ,
+    // f: the solution (free-surface nodes), fm, sbm_row: the part of rv that a constant fm in f takes away (A 430)
+    inline void faces(int q, int sI, int sJ, const double *f, double fm, double &sbm_row,
                       double dxs, double dxn, double dye, double dyw, double dzt, double dzb, double sz,
                       double &mp, double &ms, double &mn, double &me, double &mw, double &mt, double &mb,
                       double &rv) const
@@ -61,46 +86,74 @@ struct fnpf_body_bc
         if(!on)
         return;
         
-        if(face(q-sI))
+        double a;
+        
+        if((a = closed(q-sI,FBx[q-sI]))>0.0)
         {
-        rv += ms*FBu[q-sI]*dxs;
-        mp += ms;
-        ms = 0.0;
+        rv += a*ms*vel(q,q-sI,FBu)*dxs;
+        mp += a*ms;
+        ms *= 1.0-a;
         }
         
-        if(face(q+sI))
+        if((a = closed(q+sI,FBx[q]))>0.0)
         {
-        rv -= mn*FBu[q+sI]*dxn;
-        mp += mn;
-        mn = 0.0;
+        rv -= a*mn*vel(q,q+sI,FBu)*dxn;
+        mp += a*mn;
+        mn *= 1.0-a;
         }
         
-        if(face(q-sJ))
+        if((a = closed(q-sJ,FBy[q-sJ]))>0.0)
         {
-        rv += me*FBv[q-sJ]*dye;
-        mp += me;
-        me = 0.0;
+        rv += a*me*vel(q,q-sJ,FBv)*dye;
+        mp += a*me;
+        me *= 1.0-a;
         }
         
-        if(face(q+sJ))
+        if((a = closed(q+sJ,FBy[q]))>0.0)
         {
-        rv -= mw*FBv[q+sJ]*dyw;
-        mp += mw;
-        mw = 0.0;
+        rv -= a*mw*vel(q,q+sJ,FBv)*dyw;
+        mp += a*mw;
+        mw *= 1.0-a;
         }
         
-        if(face(q+1))
+        // a footprint column: the open part of the top face
+        if(FBF[q+1]>0.5 && flag7[q+1]>0 && flag7[q+2]<0 && FBF[q]<0.0 && FBz[q]<1.0)
         {
-        rv -= mt*FBw[q+1]*dzt/sz;
-        mp += mt;
-        mt = 0.0;
+            const int r[4] = {q+1-sI, q+1+sI, q+1-sJ, q+1+sJ};
+            double fs=0.0;
+            int nf=0;
+            
+            for(int m=0; m<4; ++m)
+            if(flag7[r[m]]>0 && FBF[r[m]]<0.5)
+            {
+            fs += f[r[m]];
+            ++nf;
+            }
+            
+            if(nf>0)
+            {
+            a = FBz[q];
+            rv -= a*mt*vel(q,q+1,FBw)*dzt/sz;
+            mp += a*mt;
+            mt *= 1.0-a;
+            rv -= mt*fs/double(nf);
+            sbm_row += mt*fm;
+            mt = 0.0;
+            }
         }
         
-        if(face(q-1))
+        if((a = closed(q+1,FBz[q]))>0.0)
         {
-        rv += mb*FBw[q-1]*dzb/sz;
-        mp += mb;
-        mb = 0.0;
+        rv -= a*mt*vel(q,q+1,FBw)*dzt/sz;
+        mp += a*mt;
+        mt *= 1.0-a;
+        }
+        
+        if((a = closed(q-1,FBz[q-1]))>0.0)
+        {
+        rv += a*mb*vel(q,q-1,FBw)*dzb/sz;
+        mp += a*mb;
+        mb *= 1.0-a;
         }
     }
 };

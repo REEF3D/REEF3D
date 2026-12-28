@@ -50,7 +50,8 @@ public:
 	virtual ~sixdof_obj_fnpf();
     
     void initialize_fnpf(lexer*, fdm_fnpf*, ghostcell*);
-    struct fnpf_force_sum { double F[3], Mo[3], Am[36], Atot; };
+    // own: the unit modes are those of the body itself (its hull prescribes their normal gradient, that of others not)
+    struct fnpf_force_sum { double F[3], Mo[3], Am[36], Atot; bool own = true; };
     void solve_eqmotion_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, bool);
     // several bodies (X 20 > 1): the stage in two parts around the coupled added-mass solve
     // of fnpf_6DOF::motion: loads and the body's block, then the accelerations and the RK stage
@@ -69,7 +70,9 @@ public:
     void print_fnpf(lexer*, ghostcell*, int);
     // lim >= 0 (FNPF on a device, fnpf_6DOF::band): ray_cast_fnpf returns the number of columns with a body node whose
     // column mask (fdm_fnpf::colmask) is larger than lim; face_data_fnpf visits only the columns with a mask up to lim
-    int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1);
+    int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1, bool ghosts=true);
+    // the part of the cell faces that the hull closes (6DOF_obj_fnpf_faces.cpp)
+    void face_cuts_fnpf(lexer*, fdm_fnpf*, double*, const std::vector<int>&, bool);
     void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1);
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
@@ -84,12 +87,28 @@ public:
     void chi_mean_patch(lexer*, ghostcell*, slice&, slice&, int);
     static bool chi_on;   // psi_0 is chi (one body), otherwise phi_t with the m-terms neglected
     // forces_fnpf in two parts for several grids (FNPF mesh refinement): the hull triangles
-    // whose centroid own(x,y) accepts are integrated on grid (p,c) with the sampling distance
-    // del, then the sums are reduced and stored
+    // whose centroid own(x,y) accepts are integrated on grid (p,c), then the
+    // sums are reduced and stored
+    // the nodes and weights for a value at a point of the hull, from the water on the side its normal n points to
+    // (6DOF_obj_fnpf_faces.cpp): sum w f[q] + c V[axis], V the gradient of f that the hull prescribes
+    struct hull_point
+    {
+        int q[8];
+        double w[8], c = 0.0;
+        int n = 0, axis = 0;
+        
+        double value(const double *f, const Eigen::Vector3d &V) const
+        {
+            double v = c*V(axis);
+            for(int m=0; m<n; ++m)
+            v += w[m]*f[q[m]];
+            return v;
+        }
+    };
+    void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
     void forces_fnpf_zero(lexer*, fnpf_force_sum&);
-    void forces_fnpf_sum(lexer*, fdm_fnpf*, double*, double**, bool, double, const std::function<bool(double,double)>*, fnpf_force_sum&);
+    void forces_fnpf_sum(lexer*, fdm_fnpf*, double*, double**, bool, const std::function<bool(double,double)>*, fnpf_force_sum&);
     void forces_fnpf_set(lexer*, ghostcell*, fnpf_force_sum&, bool);
-    double fnpf_dsm() const {return DSM;}
     // X 28 > 1 (added mass every X 28 steps): the pose the added mass was computed at (X 29), and the
     // added mass of a checkpoint
     Eigen::Vector3d fnpf_cog() const {return c_;}
@@ -162,6 +181,13 @@ private:
         int nx=0, ny=0;
         double x0=0.0, y0=0.0, h=1.0, t=-1.0e20;
     };
+    // face_cuts_fnpf: the corners of the cell faces under the body: height, inside or outside, the crossings of the
+    // edges with the hull, those of the vertical rays
+    std::vector<double> cut_z;
+    std::vector<char> cut_in;
+    std::vector<float> cut_t[3];
+    std::vector<std::vector<double>> cut_hits;
+    
     std::vector<chim_level> chim_lev_;   // X 18 on the patches, by refinement level
 };
 
