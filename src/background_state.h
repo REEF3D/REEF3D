@@ -39,7 +39,9 @@ background_state: tidal / current background of the boundary zones
   B 514 id eta0 U V            constant level offset [m] and current [m/s]
   B 513 id profile par         vertical profile of the current (default uniform): 1 log-law
                                ln(1 + z/z0) with z0 = par [m], 2 power law (z/h)^(1/n) with
-                               n = par (7 if <= 0); scaled to the depth average per column
+                               n = par (7 if <= 0), 3 linear with par = velocity at the bed /
+                               velocity at the surface (> -1); scaled to the depth average
+                               per column
   B 515 id x0 y0 h_ref         progressive background: the tide travels in direction dir
                                as a long wave on the depth h_ref (<= 0: still water level
                                F 60) from (x0,y0); without B 515 the background is
@@ -51,7 +53,8 @@ background_state: tidal / current background of the boundary zones
                                a position is projected onto the nearest segment of the
                                polyline: linear between its two points (held beyond the
                                ends), linear in time (held beyond the ends)
-  B 530 mode N                 waves on the background (iowave, linear and irregular waves): every N steps
+  B 530 mode N                 waves on the background (iowave; linear, 5th-order Stokes and irregular, focused and
+                               reconstructed waves, B 92 2, 5, 31-33, 41-43, 51-53): every N steps
                                k of each source from the background of its zones,
                                mode 1: on h_eff = h + eta_b, 2: h_eff and Doppler
                                omega = sigma + k U_n (iowave_nhflow_tide.cpp); 0: off.
@@ -97,8 +100,8 @@ private:
         std::vector<double> ft, feta, fu, fv;   // time series (mode 2; mode 4: row n, point q at n*np + q)
         std::vector<double> px, py;              // mode 4: the points of the polyline
         double r=1.0;                            // at the time of the last update
-        int prof=0;                              // B 513: 0 uniform, 1 log-law, 2 power law
-        double ppar=0.0;                         // z0 [m] (log-law) or n (power law 1/n)
+        int prof=0;                              // B 513: 0 uniform, 1 log-law, 2 power law, 3 linear
+        double ppar=0.0;                         // z0 [m] (log-law), n (power law 1/n) or bed / surface velocity (linear)
     };
     std::vector<item> bg;
     double g=9.81, time=0.0;

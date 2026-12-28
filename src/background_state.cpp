@@ -94,10 +94,12 @@ void background_state::read(lexer *p)
         int b = index(p->B513_id[n]);
         if(b<0)
         fail("B 513 refers to background "+std::to_string(p->B513_id[n])+", which has no B 510");
-        if(p->B513_profile[n]<0 || p->B513_profile[n]>2)
-        fail("B 513 profile is 0 (uniform), 1 (log-law) or 2 (power law)");
+        if(p->B513_profile[n]<0 || p->B513_profile[n]>3)
+        fail("B 513 profile is 0 (uniform), 1 (log-law), 2 (power law) or 3 (linear)");
         if(p->B513_profile[n]==1 && p->B513_par[n]<=0.0)
         fail("B 513: the log-law needs a roughness length z0 > 0");
+        if(p->B513_profile[n]==3 && p->B513_par[n]<=-1.0)
+        fail("B 513: the linear profile needs a ratio of the velocity at the bed to that at the surface > -1");
         
         bg[b].prof = p->B513_profile[n];
         bg[b].ppar = p->B513_profile[n]==2 && p->B513_par[n]<=0.0 ? 7.0 : p->B513_par[n];
@@ -493,6 +495,10 @@ double background_state::shape(int k, double zeta, double h) const
         const double n = b.ppar;
         return (n+1.0)/n*pow(zeta,1.0/n);
     }
+    
+    // linear from r at the bed to 1 at the surface, r = par
+    if(b.prof==3)
+    return 2.0*(b.ppar + (1.0-b.ppar)*zeta)/(1.0+b.ppar);
     
     return 1.0;
 }

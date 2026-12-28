@@ -140,6 +140,7 @@ private:
     int bg_n=0;
     double bg_h=0.0;
     std::vector<double> bg_Ai0, bg_si, bg_af;
+    std::vector<double> foc_x, foc_e;   // focused waves (B 92 41): ei = k foc_x + foc_e, foc_x the focus point along the component
     
     int Nw=0, B130v=0;   // p->wN, p->B130 at construction
 };

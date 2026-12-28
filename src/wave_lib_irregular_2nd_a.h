@@ -64,8 +64,17 @@ public:
     void wave_uvw_c(lexer*, int, double, double&, double&, double&) override final;
     void wave_eta_series(lexer*, double, double, const std::vector<double>&, std::vector<double>&) override final;
     
+    // waves on a background (iowave B 530, see wave_lib.h): the second-order terms from sigma and k on the depth h_eff
+    int wave_ncomp() const override final {return bg_ok ? Nw : 0;}
+    void wave_comp(int, double&, double&, double&, double&, double&) const override final;
+    double wave_depth0() const override final {return wdt;}
+    double wave_depth() const override final {return bg_h;}
+    void wave_comp_set(int, double, double, double) override final;
+    void wave_depth_set(double) override final;
+    void wave_comp_update() override final;
+    
 private:
-    void terms(lexer*);
+    void terms();
     void direct(lexer*, double, double);
     void rotate(lexer*, double&, double&);
     
@@ -77,7 +86,13 @@ private:
     bool sdm=false;                       // B 537 1: return current (urx, ury) of zero mean mass flux in u, v and the potential
     double urx=0.0, ury=0.0;
     
+    // B 530 state: k in ki, sigma, amplitude factor (Ai = Ai0 af), depth h_eff; focused waves: ei = k foc_x + foc_e
+    bool bg_ok=false, bg_dirty=false;
+    double bg_h=0.0;
+    std::vector<double> bg_Ai0, bg_si, bg_af, foc_x, foc_e;
+    
     int Nw=0, B130v=0;   // p->wN, p->B130 at construction
+    int B537v=0;         // p->B537 at construction
 };
 
 #endif
