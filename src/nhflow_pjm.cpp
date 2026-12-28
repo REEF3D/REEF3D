@@ -276,7 +276,7 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
     }
 
     // NHF_SRC_PHELD (nhflow_srchull.h)
-    const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
+    const bool pheld = nhflow_srchull::pheldm()==1 && !nhflow_srchull::held.empty();
 
     n=0;
     LOOP

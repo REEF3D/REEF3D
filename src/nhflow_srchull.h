@@ -115,6 +115,14 @@ Author: Ahmet Soydan
 //                              With the right-hand side 0 the pressure of these nodes is the continuation of the pressure
 //                              around them, and the divergence of the targets no longer leaks to the water as a source.
 //                              (nhflow_pjm_corr::rhs, nhflow_pjm::rhs; flags nhflow_srchull::held)
+//                              2 (28 Dec 2026): the right-hand side of these nodes stays, their pressure is not added up. Why:
+//                              the slip part E = (1 - chi) (u_p - u_b)_t of the wall cells is not free of divergence. With 1
+//                              the projection leaves it out and the water level counts it: along a curved bow the skipped
+//                              part does not sum to 0 (2D hull across a shallow stream, h/T 1.3: 7 % of the stream leaves
+//                              the water at the bow and comes back at the stern, below 1 % with 0). With 2 the correction of the stage is
+//                              that of 0; the pressure of the nodes themselves, which no water cell uses, is not
+//                              increased by it but follows the pressure around them (three sweeps of the Laplace equation
+//                              per stage), so nothing piles up. A 520 2 only; with A 520 1 the pressure is new at every stage: as 0
 //      NHF_SRC_WALLM = bits    (24 Dec 2026, default 0) with NHF_SRC_WALL=4 and NHF_SRC_PHELD=1: the slip velocity of the held
 //                              wall cells in the mass balance. The target of a wall cell is F - (1 - chi) S, whose divergence
 //                              is the source q, plus the slip part E = (1 - chi) (u_p - u_b)_t of the flow outside. E is not
@@ -248,7 +256,8 @@ namespace nhflow_srchull
     // complete target), 0 elsewhere; index IJK, with ghost cells; empty: not used (sixdof_obj_nhflow::forcing_kernel_nhflow).
     // A pressure node with held cells only around it gets no right-hand side in the projection (nhflow_pjm_corr::rhs, nhflow_pjm::rhs)
     extern std::vector<double> held;
-    bool pheld();                       // NHF_SRC_PHELD=1
+    bool pheld();                       // NHF_SRC_PHELD>0
+    int pheldm();                       // NHF_SRC_PHELD: 1 no right-hand side between held cells, 2 no sum of the pressure there
 
     // NHF_SRC_WALLM: the horizontal slip part of the held wall cells (index IJK, with ghost cells; empty: not used).
     // sw: the slip part E in the velocity of the cell, sm: what it counts at a pressure node of the mass balance,

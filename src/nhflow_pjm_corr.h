@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef NHFLOW_PJM_CORR_H_
 #define NHFLOW_PJM_CORR_H_
 
+#include<vector>
 #include"nhflow_pressure.h"
 #include"increment.h"
 
@@ -52,6 +53,7 @@ public:
     void wpgrad(lexer*,fdm_nhf*,slice&) override final;
     
     void presscorr(lexer*p,fdm_nhf*,ghostcell*,slice&,double*,double*,double);
+    void held_pressure(lexer*,fdm_nhf*,ghostcell*,slice&,double*,double*);     // NHF_SRC_PHELD=2
     
     void rhs(lexer*,fdm_nhf*,ghostcell*,double*,double*,double*,double);
 
@@ -61,6 +63,9 @@ private:
 	double starttime,endtime;
     int check;
 	int count, gcval_press;
+    bool heldsum=false;                 // NHF_SRC_PHELD=2, set in rhs
+    std::vector<int> hnode;             // 1: node between held cells only
+    std::vector<double> hpress;
 	int gcval_u, gcval_v, gcval_w;
     double val, denom;
     double gamma;

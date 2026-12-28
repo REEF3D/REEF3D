@@ -94,6 +94,12 @@ namespace nhflow_srchull
         return h;
     }
 
+    int pheldm()
+    {
+        static const int m = pheld() ? atoi(getenv("NHF_SRC_PHELD")) : 0;
+        return m;
+    }
+
     int wallm()
     {
         static const int m = (pheld() && getenv("NHF_SRC_WALL")!=nullptr && atoi(getenv("NHF_SRC_WALL"))==4

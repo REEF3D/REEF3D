@@ -200,6 +200,49 @@ void nhflow_pjm_corr::presscorr(lexer* p, fdm_nhf *d, ghostcell *pgc, slice &WL,
 	FLOOP
     WETDRYDEEP
     P[FIJK] += PCORR[FIJK];
+
+    if(heldsum)
+    held_pressure(p,d,pgc,WL,P,PCORR);
+}
+
+// NHF_SRC_PHELD=2 (nhflow_srchull.h): the nodes between held cells do not add up the correction, their pressure follows the
+// pressure around them: Jacobi sweeps of the Laplace equation (independent of the decomposition), from the last pressure
+void nhflow_pjm_corr::held_pressure(lexer* p, fdm_nhf *d, ghostcell *pgc, slice &WL, double *P, double *PCORR)
+{
+    LOOP
+    if(hnode[FIJK]==1)
+    P[FIJK] -= PCORR[FIJK];
+
+    hpress.resize(hnode.size());
+
+    for(int qs=0; qs<3; ++qs)
+    {
+        pgc->start7P(p,P,gcval_press);
+
+        LOOP
+        if(hnode[FIJK]==1)
+        {
+            const double h = MAX(WL(i,j),p->A544);
+            const double x1 = p->DXP[IM1], x2 = p->DXP[IP];
+            const double z1 = p->DZN[KM1]*h, z2 = p->DZN[KP]*h;
+
+            double c = 1.0/(x1*x2) + 1.0/(z1*z2);
+            double s = (P[FIm1JK]/x1 + P[FIp1JK]/x2)/(x1+x2) + (P[FIJKm1]/z1 + P[FIJKp1]/z2)/(z1+z2);
+
+            if(p->j_dir==1)
+            {
+                const double y1 = p->DYP[JM1], y2 = p->DYP[JP];
+                c += 1.0/(y1*y2);
+                s += (P[FIJm1K]/y1 + P[FIJp1K]/y2)/(y1+y2);
+            }
+
+            hpress[FIJK] = s/c;
+        }
+
+        LOOP
+        if(hnode[FIJK]==1)
+        P[FIJK] = hpress[FIJK];
+    }
 }
 
 void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V, double *W, double alpha)
@@ -243,6 +286,12 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
     // NHF_SRC_PHELD (nhflow_srchull.h)
     const bool pheld = nhflow_srchull::pheld() && !nhflow_srchull::held.empty();
     int nheld = 0;
+
+    // NHF_SRC_PHELD=2: these nodes keep their right-hand side and are marked for presscorr
+    heldsum = pheld && nhflow_srchull::pheldm()==2;
+
+    if(heldsum)
+    hnode.assign(p->imax*p->jmax*(p->kmax+2),0);
 
     n=0;
     LOOP
@@ -338,7 +387,11 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
 
             if(all)
             {
+            if(heldsum)
+            hnode[FIJK] = 1;
+            else
             d->rhsvec.V[n] = 0.0;
+
             ++nheld;
             }
         }
@@ -358,7 +411,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
             nheld = pgc->globalisum(nheld);
 
             if(p->mpirank==0)
-            cout<<"NHF_SRC_PHELD=1: "<<nheld<<" pressure nodes between held cells only, no right-hand side there"<<endl;
+            cout<<"NHF_SRC_PHELD="<<(heldsum ? 2 : 1)<<": "<<nheld<<" pressure nodes between held cells only, "<<(heldsum ? "their pressure follows the pressure around them" : "no right-hand side there")<<endl;
         }
     }
 
