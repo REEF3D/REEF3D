@@ -99,6 +99,14 @@ namespace
             if(!c->read(in_folder(it.word("cavity"), dir), msg)) it.fail(msg);
             s.flow.cavity = c;
         }
+        if(it.has("cavitation"))
+        {
+            if(s.flow.cavity) it.fail("cavity <file> or cavitation <Pa>, not both");
+            prop_settings::vapour_settings c;
+            c.pressure = it.need("cavitation");
+            if(!(c.pressure > 0.0)) it.fail("cavitation: the static pressure minus that of vapour must be positive");
+            s.flow.vapour = c;
+        }
         const prop_geometry g = geometry(it, dir);
         it.finish();
         if(check_only) return;

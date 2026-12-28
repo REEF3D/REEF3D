@@ -29,10 +29,13 @@ Author: Ahmet Soydan
 // Time: steps of a fixed angle, 2 pi/steps, as many as fit into a step of the model; the body's motion in between by cubics through
 // its positions and velocities (kinks would sound). The body gets the mean force of these steps in the next step of the model.
 //
-// With a cavity (coral_prop_cavity.h): channels _cavity [m^3] and _cavity_rate [m^3/s], the volume on all blades and its rate.
+// With a cavity (coral_prop_cavity.h, coral_prop_vapour.h): channels _cavity [m^3] and _cavity_rate [m^3/s], the volume on all blades and
+// the strength of its sources, which is the rate of the volume but for what leaves open cavities. With a computed one also _cavity_area
+// [m^2] on all blades and _cavity_unsolved, the number of steps so far without a solution to the tolerance; a residual above 0.05 of the
+// velocity stops the run. The static pressure is that at the centre at the start: its change with the depth of the propeller is not in it.
 //
 // Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
-// free surface; cavitation that is computed; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
+// free surface; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
 // speed through the disc over n D).
 // The forces of the hub's surface are not passed on: it goes on into the ship.
 
@@ -80,6 +83,7 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k) override;
 
         const propeller &flow() const {return *p_;}
+        int unsolved() const {return unsolved_;}                        // steps
         const prop_load_settings &settings() const {return s_;}
         double dt() const {return 1.0/(s_.n*s_.flow.steps);}            // of the propeller
         double blade_rate() const {return s_.n*p_->geometry().blades;}  // [Hz]
@@ -107,6 +111,7 @@ namespace coral
         prop_load_settings s_;
         std::shared_ptr<propeller> p_;
         struct surrounding {prop_permeable_settings set; std::shared_ptr<prop_permeable> s;};
+        int unsolved_ = 0;
         std::vector<surrounding> around_;
         double R_, wm_ = 1.0;                           // radius; mean of the wake field over the disc
         Vec3 sh_, down_;                                // centre in the body's frame; downstream, global at the set-up

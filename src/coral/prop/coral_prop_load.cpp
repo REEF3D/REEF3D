@@ -52,6 +52,7 @@ prop_load::prop_load(const model &m, const prop_geometry &g, const prop_load_set
     R_ = g.tip_radius();
     dir_ = g.right ? 1.0 : -1.0;
     S_ = Vec3(1.0, dir_, 1.0).asDiagonal();
+    if(s_.flow.vapour) s_.flow.vapour->gravity = S_*(A.transpose()*m.gravity);
     p_ = std::make_shared<propeller>(g, s_.flow, true);
     if(s_.wake) wm_ = s_.wake->mean(g.root_radius()/R_, 1.0);
 }
@@ -85,7 +86,7 @@ Vec3 prop_load::water_at(const Vec3 &X) const
 void prop_load::initialize(const model &m, double t0)
 {
     t0_ = t0;
-    k_ = 0;
+    k_ = unsolved_ = 0;
     old_ = now_ = of(m.body(s_.body));
     const double J = wm_*advance()/(s_.n*2.0*R_);
     if(!(J > 0.05)) throw std::runtime_error("propeller " + name_ + ": the water must come along the shaft from ahead at the start (J " + std::to_string(J)
@@ -134,6 +135,12 @@ void prop_load::commit(const model &m, double t, double dt)
         const double q = dt > 0.0 ? std::min(1.0, std::max(0.0, 1.0 - (t - time())/dt)) : 1.0;
         now_ = dt > 0.0 ? between(old_, end, dt, q) : end;
         p_->step();
+        if(const prop_vapour *c = p_->vapour(); c && !c->converged())
+        {
+            ++unsolved_;
+            if(!(c->residual() < 0.05))
+                throw std::runtime_error("propeller " + name_ + ": no solution for the cavity at t = " + std::to_string(time()) + " s: other panels or steps may help");
+        }
         const prop_load_sum f = p_->blades();
         sum.F += f.F; sum.M += f.M; sum.Ff += f.Ff; sum.Mf += f.Mf;
         blade_ = -p_->blade(0).F(0);
@@ -160,7 +167,8 @@ void prop_load::eval(const model &m, double, VecX &f) const
 void prop_load::channel_names(std::vector<std::string> &n) const
 {
     for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1", "_flux"}) n.push_back(name_ + q);
-    if(s_.flow.cavity) for(const char *q : {"_cavity", "_cavity_rate"}) n.push_back(name_ + q);
+    if(p_->cavitates()) for(const char *q : {"_cavity", "_cavity_rate"}) n.push_back(name_ + q);
+    if(s_.flow.vapour) for(const char *q : {"_cavity_area", "_cavity_unsolved"}) n.push_back(name_ + q);
 }
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
@@ -176,11 +184,14 @@ void prop_load::channel_values(const model&, double, std::vector<double> &v) con
     v.push_back(F(2));
     v.push_back(blade_);
     v.push_back(p_->flow().flux());
-    if(!s_.flow.cavity) return;
-    double V = 0.0, Vt = 0.0;
-    for(int k = 0; k < p_->geometry().blades; ++k) {V += p_->cavity_volume(k); Vt += p_->cavity_rate(k);}
+    if(!p_->cavitates()) return;
+    double V = 0.0, Vt = 0.0, A = 0.0;
+    for(int k = 0; k < p_->geometry().blades; ++k) {V += p_->cavity_volume(k); Vt += p_->cavity_rate(k); A += p_->cavity_area(k);}
     v.push_back(V);
     v.push_back(Vt);
+    if(!s_.flow.vapour) return;
+    v.push_back(A);
+    v.push_back(unsolved_);
 }
 
 void prop_load::save_state(std::vector<double> &v) const
@@ -189,6 +200,7 @@ void prop_load::save_state(std::vector<double> &v) const
     o.d(t0_); o.i(k_); o.d(blade_);
     for(const Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
     o.m(old_.R); o.m(now_.R);
+    if(s_.flow.vapour) o.i(unsolved_);
     p_->save(o);
     for(const surrounding &a : around_) a.s->save(o);
 }
@@ -199,6 +211,7 @@ bool prop_load::load_state(const std::vector<double> &v, size_t &k)
     o.d(t0_); o.i(k_); o.d(blade_);
     for(Vec3 *q : {&f_.F, &f_.M, &f_.Ff, &f_.Mf, &old_.x, &old_.v, &old_.w, &now_.x, &now_.v, &now_.w}) o.m(*q);
     o.m(old_.R); o.m(now_.R);
+    if(s_.flow.vapour) o.i(unsolved_);
     bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
     for(surrounding &a : around_)
     {

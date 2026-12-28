@@ -44,7 +44,8 @@ namespace
     // angles in the file of a cavity per period of the blade rate
     double angles_per_period(const prop_load &p)
     {
-        const double s = p.flow().cavity()->data().largest_step();
+        if(!p.settings().flow.cavity) return 1e9;
+        const double s = p.settings().flow.cavity->largest_step();
         return s > 0.0 ? 2.0*M_PI/(s*p.flow().geometry().blades) : 1e9;
     }
 }
@@ -56,7 +57,7 @@ void sound_output::add_propeller(prop_load &p)
     q->p = &p;
     q->f = p.blade_rate();
     q->nh = std::max(1, p.settings().flow.steps/(10*p.flow().geometry().blades));
-    if(p.flow().cavity()) q->nh = std::max(1, std::min(q->nh, (int)std::floor(angles_per_period(p)/8.0 + 1e-9)));
+    q->nh = std::max(1, std::min(q->nh, (int)std::floor(angles_per_period(p)/8.0 + 1e-9)));
     q->U = p.water();
     source *s = q.get();
     p.listener = [this, s](double t, const std::vector<prop_surface> &x) {step(*s, t, x);};
@@ -86,7 +87,7 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
     {
         s.k = std::make_unique<fwh_kernel>(s_.c0, s_.rho, dt_);
         s.k->add_surface(s.number < 0 ? fwh_surface::impermeable : fwh_surface::permeable, (int)x.size());
-        if(s.number < 0 && s.p->flow().cavity())
+        if(s.number < 0 && s.p->flow().cavitates())
         {
             s.cavity = s.p->flow().cavity_panels();
             s.k->add_surface(fwh_surface::transpiration, (int)s.cavity.size());
@@ -231,7 +232,7 @@ bool sound_output::one_rate() const
 
 bool sound_output::cavity() const
 {
-    for(const auto &s : src_) if(s->p->flow().cavity()) return true;
+    for(const auto &s : src_) if(s->p->flow().cavitates()) return true;
     return false;
 }
 
@@ -244,14 +245,14 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     if(!f) throw std::runtime_error("cannot write " + file);
     const bool cav = cavity();
     for(const auto &s : src_)
-        if(double a; msg && s->p->flow().cavity() && (a = angles_per_period(*s->p)) < 8.0 - 1e-9)
+        if(double a; msg && (a = angles_per_period(*s->p)) < 8.0 - 1e-9)
             *msg << "sound: WARNING " << s->name << ": the file of the cavity has " << a << " angles per period of the blade rate, 8 are needed for 5 %" << std::endl;
     const int np = cav ? 4 : 2;                                 // parts of a propeller; the fourth is in no sum
     std::fprintf(f, "# REEF3D::CORAL sound of propellers: c0 %g m/s, rho %g kg/m^3, level re %g Pa%s\n"
                     "# p = amplitude cos(2 pi f t + phase); harmonics with at least 10 steps of the propeller per period%s\n"
                     "# observer propeller harmonic f[Hz] thickness[Pa] phase[deg] loading[Pa] phase[deg] sum[Pa] phase[deg] level[dB]%s\n",
                  s_.c0, s_.rho, s_.pref, s_.surface ? ", free surface at z = 0" : "",
-                 cav ? ", and 8 angles of the file of the cavity\n# sum: thickness, loading and cavity (as sources on the blades); beside it, not in the sum, the same cavity as volumes" : "",
+                 cav ? ", and 8 angles of the file of a given cavity\n# sum: thickness, loading and cavity (as sources on the blades); beside it, not in the sum, the same cavity as volumes" : "",
                  cav ? " cavity[Pa] phase[deg] cavity_as_volumes[Pa] phase[deg]" : "");
     const double deg = 180.0/M_PI;
     static const char *const part_name[4] = {"_thickness", "_loading", "_cavity", "_cavity_as_volumes(not_in_sum)"};

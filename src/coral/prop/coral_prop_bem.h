@@ -82,6 +82,8 @@ namespace coral
         prop_grid near, far;        // i downstream from the trailing edge, j as that of the blade; far may be empty
     };
 
+    class prop_vapour;
+
     class prop_bem
     {
     public:
@@ -110,6 +112,9 @@ namespace coral
         typedef std::function<void(const std::vector<Vec3> &V0, MatX &q)> source_function;
         double step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux=MatX(), const source_function &sources=nullptr);
 
+        // the same with a cavity that follows from the pressure (coral_prop_vapour.h)
+        double step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, prop_vapour&);
+
         // the solution, per sector (after steady() all are the same) and panel
         const MatX &phi() const {return phi_;}
         const MatX &jump() const {return jump_;}                // strips x sectors
@@ -136,9 +141,14 @@ namespace coral
         void load(state_in&, bool sources=false);
 
     private:
-        struct stencil {int k[6]; Vec3 w[6];};
+        friend class prop_vapour;
+        // ta, tb: directions along i and j; b: weights of the derivative along tb; ds: length from the panel before along i (0: none)
+        struct stencil {int k[6]; Vec3 w[6]; Vec3 ta, tb; double b[3]; double ds;};
         void gradients();
         MatX solve(const MatX &b) const;                        // N x Z right-hand sides
+        MatX begin(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, double &cdt, MatX &old);      // of a step: phi without
+                                                                // the present jump and sources; dphi/dt = cdt phi - old
+        void finish();
         double kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &base, const std::vector<MatX> &G, bool pressure, double cdt, const MatX &old, int nsec);
         void surface(const std::vector<std::vector<Vec3>> &Vin, double cdt, const MatX &old, int nsec);
         void wake_strength(MatX &mu) const;

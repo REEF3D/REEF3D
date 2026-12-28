@@ -23,14 +23,18 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: keywords of propellers (coral/prop/) and of their sound (coral/acoustic/, coral_sound.h)
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
-//        [wake_continuity <2>] [cavity <file>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [wake_length <revs> <far revs>]
-//        (a propeller at constant revolutions by an unsteady panel method, potential flow; cavitation only as given by a file; geometry: file format in
+//        [wake_continuity <2>] [cavity <file> | cavitation <Pa>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
+//        [wake_length <revs> <far revs>]
+//        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
 //        wake_field: the flow behind the hull in the propeller plane as factors of that speed, coral/prop/coral_prop_inflow.h; ahead and
 //        behind of the plane it changes as continuity asks for, over wake_continuity radii (0: it does not change);
 //        cavity: a sheet cavity on the back of the blades, its length and thickness (or volume) over the angle of the blade, in this inflow, format in
 //        coral/prop/coral_prop_cavity.h: it changes the flow, the forces and the sound; two more channels <name>_cavity [m^3] on all blades, _cavity_rate;
+//        cavitation: a sheet cavity that follows from the pressure, coral/prop/coral_prop_vapour.h; the static pressure at the hub's centre minus that of
+//        vapour [Pa], for a ship 101325 + rho g depth - 1700 or so; also channels _cavity_area [m^2] and _cavity_unsolved (steps without a full
+//        solution). Its accuracy: coral/prop/README.md, read it first;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
 //        with 24 rows; density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc

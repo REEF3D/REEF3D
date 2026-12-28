@@ -34,6 +34,11 @@ Author: Ahmet Soydan
 //   force on the propeller = - int (p n + rho u q) dS + d/dt int rho h u dS
 // (compared with a blade that is thicker by the same shape: README.md. The pressures alone make a false thrust)
 //
+// A cavity that follows from the pressure (coral_prop_vapour.h), in time only: 'vapour' instead of 'cavity'. The pressure falls to the one
+// that is given over the first revolution. Its forces are the same ones, minus the momentum of what leaves a cavity that is open at the
+// trailing edge; not the vapour pressure on it, which on a section with a closed cavity gives 15 % too much lift and a drag. No
+// friction under it.
+//
 // Friction, for the forces only: 1/2 rho Cf |V| V on every panel, Cf = (1 + 2 t/c) (0.044 Re^(-1/6) - 5 Re^(-2/3)), half the drag
 // coefficient of a section at model scale in the ITTC 1978 method; Re with the chord and the inflow of the section. nu = 0: none.
 //
@@ -46,6 +51,7 @@ Author: Ahmet Soydan
 #include"coral/prop/coral_prop_bem.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_geometry.h"
+#include"coral/prop/coral_prop_vapour.h"
 #include<cmath>
 #include<functional>
 #include<memory>
@@ -66,6 +72,15 @@ namespace coral
                                                 // side edge leaves no solution with equal pressures there on fine grids
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
         std::shared_ptr<const prop_cavity> cavity;      // in time
+        // a cavity where the pressure falls to that of vapour, in time; not with a given one
+        struct vapour_settings
+        {
+            double pressure = 0.0;                      // static pressure at the centre minus that of vapour [Pa]
+            Vec3 gravity = Vec3(0.0, 0.0, -9.81);
+            double reach = 0.98;                        // no cavity on strips with their centre beyond this radius (over R): what begins
+                                                        // there is the cavity of the tip vortex, and the solution finds no sheet
+        };
+        std::optional<vapour_settings> vapour;
     };
 
     struct prop_load_sum
@@ -114,8 +129,12 @@ namespace coral
         // blade); empty without
         std::vector<int> cavity_panels(bool with_hub=true) const;
         std::vector<prop_volume> cavities() const;
-        double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : 0.0;}
-        double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : 0.0;}
+        double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : vapour_ ? vapour_->volume(blade) : 0.0;}
+        double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : vapour_ ? vapour_->rate(blade) : 0.0;}
+        double cavity_area(int blade) const {return vapour_ ? vapour_->area(blade) : 0.0;}     // of the blade under a computed cavity [m^2]
+        const prop_vapour *vapour() const {return vapour_ ? &*vapour_ : nullptr;}
+        bool cavitates() const {return sheet_ || set_.vapour;}
+        Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*set_.ns, set_.ns).rowwise().sum().head(3)) : Vec3::Zero();}
         const prop_sheet *cavity() const {return sheet_ ? &*sheet_ : nullptr;}
         // perturbation potential and velocity at a point that does not turn
         double potential(const Vec3 &X) const;
@@ -135,6 +154,8 @@ namespace coral
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
         void set_cavity();                                      // at the present angle
         void cavity_forces();                                   // after the step
+        void make_vapour();
+        void set_vapour();                                      // its pressure at the present angle
         // through panel i of the inflow relative to the blades that are turned by R
         double flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const;
         void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
@@ -158,6 +179,8 @@ namespace coral
         struct gauss {Vec3 x, a;};                              // 2 x 2 points and their area vectors per panel, on the bilinear surface
         std::vector<gauss> gp_;                                 // through its corners: neighbours have the same edges, so the body is closed
         std::optional<prop_sheet> sheet_;
+        std::optional<prop_vapour> vapour_;
+        double above_ = 0.0;                                    // of the start: static pressure minus that of vapour with no cavity
         MatX mom_[3], cf6_;                                     // 6 x blades*strips: momentum in the cavities and its moment, [0] the last step;
                                                                 // force on the water and its moment; axes that do not turn
     };

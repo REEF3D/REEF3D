@@ -23,6 +23,7 @@ Author: Ahmet Soydan
 
 #include"coral/prop/coral_prop_bem.h"
 #include"coral/core/coral_parallel.h"
+#include"coral/prop/coral_prop_vapour.h"
 #include<algorithm>
 #include<cmath>
 #include<stdexcept>
@@ -265,7 +266,10 @@ void prop_bem::gradients()
                 Vec3 ga = tb.cross(m)/m2, gb = m.cross(ta)/m2;
                 ga -= n*n.dot(ga);
                 gb -= n*n.dot(gb);
-                for(int k = 0; k < 3; ++k) {t.w[k] = wa[k]*ga; t.w[3 + k] = wb[k]*gb;}
+                for(int k = 0; k < 3; ++k) {t.w[k] = wa[k]*ga; t.w[3 + k] = wb[k]*gb; t.b[k] = wb[k];}
+                t.ta = ta;
+                t.tb = tb;
+                t.ds = i > 0 ? way(pan_[first + (i - 1)*g.nj + j].c, pan_[first + i*g.nj + j].c, g.at(i, j), g.at(i, j + 1)) : 0.0;
             }
         first += g.panels();
     };
@@ -534,7 +538,7 @@ void prop_bem::wake_strength(MatX &mu) const
     mu.bottomRows(ns_) = m;
 }
 
-double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, const source_function &sources)
+MatX prop_bem::begin(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, double &cdt, MatX &old)
 {
     if(!time_) throw std::runtime_error("prop_bem: step without start");
     const int N = panels();
@@ -559,10 +563,28 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
             for(int k = 0; k < Z_; ++k)
                 b(i, k) += W_[d].row(i).dot(mp[d].col(k)) + Wf_[d].row(i).dot(fp[d].col(k)) - S_[d].row(i).dot(sp[d].col(k));
     });
-    const MatX base0 = solve(b);
     // dphi/dt: three levels, two in the first step
-    const double cdt = (nstep_ ? 1.5 : 1.0)/dt_;
-    const MatX old = nstep_ ? MatX((2.0*phi1_ - 0.5*phi2_)/dt_) : MatX(phi1_/dt_);
+    cdt = (nstep_ ? 1.5 : 1.0)/dt_;
+    old = nstep_ ? MatX((2.0*phi1_ - 0.5*phi2_)/dt_) : MatX(phi1_/dt_);
+    return solve(b);
+}
+
+void prop_bem::finish()
+{
+    for(int r = nr_; r > 0; --r) hist_[r].swap(hist_[r - 1]);
+    hist_[0] = jump_;
+    mu1_ = jump_;
+    phi2_ = phi1_;
+    phi1_ = phi_;
+    ++nstep_;
+}
+
+double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, const source_function &sources)
+{
+    const int N = panels();
+    double cdt;
+    MatX old;
+    const MatX base0 = begin(Vin, flux, cdt, old);
     double res = 0.0;
     repeat_ = 0;
     if(!sources)
@@ -617,13 +639,24 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
         }
         surface(Vin, cdt, old, Z_);
     }
-    for(int r = nr_; r > 0; --r) hist_[r].swap(hist_[r - 1]);
-    hist_[0] = jump_;
-    mu1_ = jump_;
-    phi2_ = phi1_;
-    phi1_ = phi_;
-    ++nstep_;
+    finish();
     return res;
+}
+
+double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, prop_vapour &cavity)
+{
+    double cdt;
+    MatX old;
+    const MatX base0 = begin(Vin, flux, cdt, old);
+    cavity.dt_ = dt_;
+    cavity.solve(*this, Vin, base0, cdt, old);
+    q_.setZero(panels(), Z_);
+    q_.middleRows(cavity.first(), cavity.cells()) = cavity.q_.topRows(cavity.cells());
+    sig_ += q_;
+    surface(Vin, cdt, old, Z_);
+    repeat_ = cavity.steps_;
+    finish();
+    return cavity.res_;
 }
 
 void prop_bem::strengths(MatX &q) const

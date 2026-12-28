@@ -6,7 +6,9 @@
 // and Hawkings; wake files, continuity; a permeable surface: its values against direct ones, its sound against Bernoulli's pressure,
 // the net source of the blades; as a load on a ship: the same as in a tunnel, left- and right-handed, reaction, restart; the input
 // and its errors, the files of the sound, threads. A given cavity: its volume and sources, its sound against Bernoulli's pressure, as
-// volumes and on a permeable surface, the forces against a thicker blade, as a load, its file and errors.
+// volumes and on a permeable surface, the forces against a thicker blade, as a load, its file and errors. A computed cavity: a section
+// against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
+// Bernoulli's pressure; as a load: gravity, left-handed, restart, errors.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_kernel.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
@@ -22,6 +24,7 @@
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_load.h"
 #include"coral/prop/coral_prop_permeable.h"
+#include"coral/prop/coral_prop_vapour.h"
 #include<algorithm>
 #include<cmath>
 #include<complex>
@@ -1512,6 +1515,401 @@ static void test_cavity_load()
     for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(q);
 }
 
+// ---- a cavity where the pressure falls to that of vapour
+
+// linear theory of a flat plate with a partial cavity of length l (Acosta): sigma/(2 alpha)
+static double acosta(double l) {return (2.0 - l + 2.0*std::sqrt(1.0 - l))/std::sqrt(l*(1.0 - l));}
+
+struct cavity_section
+{
+    wing w;
+    std::unique_ptr<prop_vapour> q;
+    Vec3 U;
+    double top = 0.0, balance = 0.0;                            // largest volume, error of its balance
+    double edge = 0.0, linear = 0.0;                            // at the trailing edge: difference of the pressures while the cavity is short;
+                                                                // jump of phi against that in the wake at the end
+    int bad = 0;
+    cavity_section(int nc, double t, double alpha, double sigma, double d, int n)
+    {
+        std::vector<double> rows;
+        for(int i = 0; i <= n + 10; ++i) rows.push_back(i*d);
+        w.make(nc, 400.0, [&](double x) {return naca(x, t);}, rows, true);
+        U = Vec3(std::cos(alpha), 0.0, std::sin(alpha));
+        const std::vector<std::vector<Vec3>> V(1, std::vector<Vec3>(w.b.panels(), U));
+        w.b.steady(V[0]);
+        double low = 0.0, last = 0.0;
+        for(int i = nc; i < 2*nc; ++i) low = std::min(low, w.b.pressure(3*i + 1, 0));
+        w.b.start(d, 1);
+        q = std::make_unique<prop_vapour>(w.b);
+        for(int i = 1; i <= n; ++i)
+        {
+            const double x = std::min(1.0, i*d/3.0), g = x*x*x*(10.0 + x*(6.0*x - 15.0));
+            q->limit.setConstant((1.0 - g)*1.05*low - g*0.5*sigma);
+            w.b.step(V, MatX(), *q);
+            bad += !q->converged();
+            const double v = q->volume(0);
+            top = std::max(top, v);
+            balance = std::max(balance, std::fabs(v - last - d*(q->rate(0) - q->open(0))));
+            last = v;
+            if(length() < 0.5) edge = std::max(edge, std::fabs(w.b.pressure(1, 0) - w.b.pressure(6*nc - 2, 0)));
+        }
+        linear = std::fabs(w.b.phi()(6*nc - 2, 0) - w.b.phi()(1, 0) - w.b.jump()(1, 0));
+    }
+    double length() const {return q->area(0)/(3.0*w.span);}     // over the chord
+    double circulation() const {return 2.0*w.b.jump()(1, 0);}   // lift coefficients
+    // of the middle strip: pressures, and with the momentum of the sources (steady)
+    std::pair<Vec3, Vec3> force() const
+    {
+        Vec3 P = 2.0*w.force(), M = Vec3::Zero();
+        for(int c = 1; c < q->cells(); c += 3) M += 2.0*q->source(c, 0)*q->size(c)/w.span*w.b.velocity(q->first() + c, 0);
+        return {P, P - M};
+    }
+};
+
+static void test_vapour()
+{
+    std::cout<<"a computed cavity"<<std::endl;
+    // a flat plate, nearly: length and lift
+    {
+        double l[2], c[2];
+        int bad = 0;
+        const double a = 0.3*deg;
+        for(int i = 0; i < 2; ++i)
+        {
+            const cavity_section x(i ? 80 : 40, 0.0003, a, 16.0*a, 0.1, 100);
+            l[i] = x.length();
+            c[i] = x.circulation()/a;
+            bad += x.bad;
+        }
+        double e = 0.0, f = 0.7;                                // the length of the theory
+        for(int i = 0; i < 60; ++i) (acosta(0.5*(e + f)) > 8.0 ? e : f) = 0.5*(e + f);
+        const double want = M_PI*(1.0 + 1.0/std::sqrt(1.0 - e));
+        check(bad == 0 && std::fabs(l[1]/e - 1.0) < 0.1 && std::fabs(l[1]/e - 1.0) < 0.5*std::fabs(l[0]/e - 1.0),
+              fmt("plate, sigma/(2 alpha) 8: length %.4f, with 40 panels %.4f (linear theory %.4f)", l[1], l[0], e));
+        check(std::fabs(c[1]/want - 1.0) < 0.035 && std::fabs(c[1]/want - 1.0) < std::fabs(c[0]/want - 1.0), fmt("lift slope %.3f, with 40 panels %.3f (linear theory %.3f, without a cavity %.3f)", c[1], c[0], want, 2.0*M_PI));
+    }
+    // a thick section with a closed cavity: pressure on it, balance of the volume, forces
+    {
+        const double a = 4.0*deg;
+        const cavity_section x(48, 0.04, a, 1.2, 0.1, 100);
+        const auto f = x.force();
+        const Vec3 L(-x.U(2), 0.0, x.U(0));
+        double e = 0.0, h = 1e9, ahead = 0.0;
+        int n = 0;
+        for(int c = 1; c < x.q->cells(); c += 3)
+        {
+            const double t = x.q->volume(c, 0);
+            if(x.q->covered(c, 0) > 0.0) h = std::min(h, t);
+            // edges with a covered cell on both sides, not the first and the last; the pressure of the panel method without its q^2
+            auto p = [&](int i) {const double q = x.q->source(i, 0); return x.w.b.pressure(x.q->first() + i, 0) + 0.5*q*q - x.q->limit(i, 0);};
+            if(c > 6 && x.q->covered(std::min(c + 9, x.q->cells() - 2), 0) == 1.0 && x.q->covered(c - 6, 0) == 1.0) {e += std::pow(0.5*(p(c) + p(c - 3)), 2); ++n;}
+            if(x.q->covered(c, 0) == 0.0) ahead = std::min(ahead, p(c));
+        }
+        e = n ? std::sqrt(e/n) : 1e9;
+        check(x.bad == 0 && n > 8 && e < 0.03*0.6 && ahead > -0.03 && h > 0.0, fmt("cavity of length %.3f: p - pv over sigma q %.4f at %.0f edges, elsewhere not below %.3f", x.length(), e/0.6, n, ahead/0.6));
+        check(x.edge < 1e-5, fmt("equal pressures at the trailing edge while it grows: %.1e", x.edge));
+        check(x.balance < 1e-7*x.top && x.q->open(0) == 0.0, fmt("change of the volume = sum of the sources, error %.1e of the volume", x.balance/x.top));
+        const double c = x.circulation(), cp = f.first.dot(L), cm = f.second.dot(L), d = f.second.dot(x.U), dp = f.first.dot(x.U);
+        check(std::fabs(cm/c - 1.0) < 0.03 && cp > 1.1*c && std::fabs(d) < 0.001 && dp > 0.015,
+              fmt("lift %.4f by the circulation, %.4f with the momentum of the sources, %.4f by the pressures; drag %.5f, by the pressures %.4f (exact: 0)", c, cm, cp, d, dp));
+    }
+    // longer than the section: what leaves it at the trailing edge
+    {
+        const cavity_section x(28, 0.04, 4.0*deg, 0.5, 0.1, 100);
+        check(x.bad == 0 && x.q->open(0) > 0.0 && x.balance < 1e-7*x.top, fmt("open at the trailing edge: rate %.2f, leaves it %.2f, balance %.1e of the volume", x.q->rate(0), x.q->open(0), x.balance/x.top));
+        check(x.linear < 1e-6, fmt("then the linear condition there: jump in the wake against that on the body %.1e", x.linear));
+    }
+
+    const prop_geometry g = e779a();
+    const double n = 11.79, V0 = 0.88*n*g.D, R = 0.5*g.D, D3 = std::pow(g.D, 3), om = 2.0*M_PI*n;
+    prop_settings s;
+    s.nc = 16; s.ns = 9; s.nh = 5; s.steps = 60; s.revs = 1.5; s.far = 2.0;
+    prop_settings::vapour_settings v;
+    v.gravity.setZero();
+    // uniform inflow: the same on all blades; its sound
+    {
+        v.pressure = 0.5*s.rho*1.4*n*n*g.D*g.D;
+        s.vapour = v;
+        propeller p(g, s, true);
+        p.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+        const std::vector<Vec3> X = {Vec3(0.0, 0.0, 2.0*R), Vec3(0.0, 3.0*R, 0.0), Vec3(-1.0*R, 0.0, 2.0*R), Vec3(0.0, 0.0, 5.0*R)};
+        const std::vector<int> cp = p.cavity_panels();
+        const int m = s.steps/g.blades, N = 180;
+        fwh_kernel k(1.0e5, s.rho, p.dt());
+        k.add_surface(fwh_surface::impermeable, (int)p.surface().size());
+        k.add_surface(fwh_surface::transpiration, (int)cp.size());
+        for(const Vec3 &x : X) k.add_observer(x);
+        k.set_medium_velocity(Vec3(V0, 0.0, 0.0));
+        std::vector<std::vector<double>> ph(X.size()), ad(X.size());
+        int bad = 0;
+        double first = 0.0;
+        for(int i = 0; i < N; ++i)
+        {
+            p.step();
+            bad += !p.vapour()->converged();
+            if(i == 1) first = p.cavity_volume(0);
+            const std::vector<prop_surface> x = p.surface();
+            std::vector<fwh_panel> q;
+            auto put = [&](const prop_surface &y) {q.emplace_back(); q.back().y = y.y; q.back().v = y.v; q.back().n = y.n; q.back().dS = y.dS; q.back().p = y.p; q.back().u = y.u;};
+            for(const prop_surface &y : x) put(y);
+            for(int j : cp) put(x[(size_t)j]);
+            k.step(p.time(), q);
+            if(i >= N - m - 5) for(size_t o = 0; o < X.size(); ++o) {const Vec3 u = p.velocity(X[o]); ph[o].push_back(p.potential(X[o])); ad[o].push_back(V0*u(0) + 0.5*u.squaredNorm());}
+        }
+        // over the last period, without the drift of a flow that still settles
+        auto tone = [&](const std::vector<double> &x, double t0)
+        {
+            cd a = 0.0;
+            const double slope = (x.back() - x[x.size() - 1 - m])/m;
+            for(size_t i = x.size() - m; i < x.size(); ++i) a += 2.0/m*(x[i] - slope*(double)i)*std::polar(1.0, -om*g.blades*(t0 + (double)i*p.dt()));
+            return a;
+        };
+        double e2 = 0.0, e1 = 1e9, eb = 0.0;
+        for(size_t o = 0; o < X.size(); ++o)
+        {
+            std::vector<double> B;
+            for(size_t i = 2; i + 2 < ph[o].size(); ++i) B.push_back(-s.rho*((ph[o][i - 2] - 8.0*ph[o][i - 1] + 8.0*ph[o][i + 1] - ph[o][i + 2])/(12.0*p.dt()) + ad[o][i]));
+            const cd b = tone(B, p.time() - (double)(ph[o].size() - 3)*p.dt());
+            double from, to;
+            k.complete_range((int)o, from, to);
+            const long i0 = (long)std::floor(from/k.dt()) + 1, i1 = (long)std::floor(to/k.dt() + 1e-9);
+            cd a[2];
+            for(int q = 0; q < 4; ++q)
+            {
+                const std::vector<double> x = k.signal((int)o, q/2, q%2);
+                a[q/2] += tone(std::vector<double>(x.begin() + (i0 - k.first_index()), x.begin() + (i1 - k.first_index() + 1)), i0*k.dt());
+            }
+            e1 = std::min(e1, std::abs(a[0] - b)/std::abs(b));
+            e2 = std::max(e2, std::abs(a[0] + a[1] - b)/std::abs(b));
+        }
+        for(int b = 1; b < g.blades; ++b) eb = std::max(eb, std::fabs(p.cavity_volume(b)/p.cavity_volume(0) - 1.0));
+        // phi on the blades against the potential of all panels just outside of them: all influences are in it
+        double ef = 0.0, mf = 0.0;
+        for(int i = 0; i < 2*s.nc*s.ns; ++i)
+        {
+            const prop_panel &y = p.flow().panel()[(size_t)i];
+            const int r = i/s.ns;
+            if(r < 2 || r > 2*s.nc - 3 || std::abs(r - s.nc) < 4 || i%s.ns == s.ns - 1) continue;           // edges
+            ef = std::max(ef, std::fabs(p.flow().potential(y.c + 0.01*std::sqrt(y.S)*y.n) - p.flow().phi()(i, 0)));
+            mf = std::max(mf, std::fabs(p.flow().phi()(i, 0)));
+        }
+        check(ef < 0.0025*mf, fmt("phi on the blades against the potential of all panels just outside of them: %.4f", ef/mf));
+        prop_settings dry = s;
+        dry.vapour.reset();
+        propeller d(g, dry);
+        d.steady(V0, n);
+        Vec3 F = Vec3::Zero();
+        for(int b = 0; b < g.blades; ++b) F += p.cavity_force(b);
+        const double q0 = s.rho*n*n*std::pow(g.D, 4), kd = d.KT(), k1 = -p.blades().F(0)/q0, k2 = k1 - F(0)/q0;
+        check(std::fabs(k1/kd - 1.0) < 0.02 && k2 > 1.03*kd, fmt("KT without a cavity %.4f, with it %.4f, by the pressures alone %.4f", kd, k1, k2));
+        check(bad == 0 && first == 0.0 && p.cavity_volume(0) > 1e-5*D3 && eb < 1e-6, fmt("propeller in uniform inflow, sigma_n 1.4: volume over D^3 %.2e, none at the start, blades differ by %.0e", p.cavity_volume(0)/D3, eb));
+        check(e2 < 0.06 && e1 > 2.0*e2, fmt("its sound against Bernoulli's pressure at four points: %.4f; without the part of the cavity %.3f or more", e2, e1));
+        // what the sources of a strip give more than leaves it goes to the next ones: with the flow across, and none of it is lost
+        double side = 0.0, all = 0.0, flow = 0.0;
+        for(int j = 0; j < s.ns; ++j) {const double x = p.vapour()->lump(0, j).Vt - p.vapour()->open(0, j); side = std::max(side, std::fabs(x)); all += x; flow += p.vapour()->open(0, j);}
+        check(side > 0.05*flow && std::fabs(all) < 0.1*side, fmt("flow from strip to strip %.2f of what leaves the blade, their sum %.1e", side/flow, all/flow));
+        int covered = 0;
+        for(int c = 0; c < p.vapour()->cells(); ++c) if(p.vapour()->covered(c, 0) > 0.0) covered = std::max(covered, c%s.ns + 1);
+        check(p.vapour()->tip == 1 && covered == s.ns - 1, "none on the last strip at the tip");
+    }
+    // with gravity: larger at the top
+    {
+        v.gravity = Vec3(0.0, 0.0, -9.81);
+        v.pressure = 0.5*s.rho*1.4*n*n*g.D*g.D;
+        s.vapour = v;
+        propeller p(g, s, true);
+        p.start([&](const Vec3&) {return Vec3(V0, 0.0, 0.0);}, n);
+        double a[2] = {0.0, 0.0};
+        for(int i = 0; i < 120; ++i)
+        {
+            p.step();
+            for(int b = 0; i >= 60 && b < g.blades; ++b) {const double c = std::cos(p.angle(b)); if(std::fabs(c) > 0.99) a[c < 0.0] += p.cavity_volume(b);}
+        }
+        check(a[0] > 1.2*a[1], fmt("with gravity: volume at the top %.2f of that at the bottom", a[0]/a[1]));
+        v.gravity.setZero();
+    }
+    // ends of cavities whose solution is at the edge of a cell: Newton's method went to and fro over it there
+    for(int q = 0; q < 2; ++q)
+    {
+        prop_settings t;
+        t.nc = q ? 16 : 24; t.ns = q ? 9 : 12; t.nh = 6; t.steps = q ? 48 : 60; t.revs = 2.0; t.rho = 998.0; t.nu = 1.01e-6;
+        const double J = q ? 0.88 : 0.77, sn = q ? 0.82 : 1.783, m = 36.0;
+        prop_settings::vapour_settings w;
+        w.pressure = 0.5*t.rho*sn*m*m*g.D*g.D;
+        t.vapour = w;
+        propeller p(g, t, true);
+        p.start([&](const Vec3&) {return Vec3(J*m*g.D, 0.0, 0.0);}, m);
+        int bad_ = 0, most = 0;
+        for(int i = 0; i < (q ? 45 : 106); ++i) {p.step(); bad_ += !p.vapour()->converged(); most = std::max(most, p.vapour()->newton_steps());}
+        check(bad_ == 0 && most < 150, fmt("J %.2f, sigma_n %.2f: every step solved, at most %.0f iterations", J, sn, most));
+    }
+    // in a wake field: grows and goes with every blade in turn, no negative thickness, forces and lumps
+    {
+        write_wake("coral_prop_test_wake.txt");
+        prop_inflow w;
+        std::string msg;
+        check(w.read("coral_prop_test_wake.txt", msg), "a wake field");
+        v.pressure = 0.5*s.rho*1.0*n*n*g.D*g.D;
+        s.vapour = v;
+        propeller p(g, s, true);
+        p.start([&](const Vec3 &X) {return Vec3(V0*w.at(X, R));}, n);
+        const int q = s.steps/g.blades, N = 135;
+        int bad = 0, two = 0;
+        double low = 0.0, high = 0.0, el = 0.0, ml = 0.0, ep = 0.0, open = 0.0, ec = 0.0, mc = 0.0, eb = 0.0;
+        std::vector<Vec3> mom(3*g.blades, Vec3::Zero());        // in the cavities of a blade, the last three steps
+        std::vector<std::vector<double>> V(N);
+        for(int i = 0; i < N; ++i)
+        {
+            p.step();
+            const prop_vapour &x = *p.vapour();
+            bad += !x.converged();
+            for(int b = 0; b < g.blades; ++b)
+            {
+                V[(size_t)i].push_back(p.cavity_volume(b));
+                open = std::max(open, x.open(b));
+                for(int c = 0; c < x.cells(); ++c)
+                {
+                    const double h = x.volume(c, b)/x.size(c);
+                    low = std::min(low, h);
+                    high = std::max(high, h);
+                }
+                for(int j = 0; j < s.ns; ++j)
+                {
+                    int parts = 0;
+                    for(int c = j; c < x.cells(); c += s.ns) parts += x.covered(c, b) > 0.0 && (c < s.ns || x.covered(c - s.ns, b) == 0.0);
+                    two += parts > 1;
+                }
+            }
+            double vol = 0.0, rate = 0.0;
+            for(const prop_volume &y : p.cavities()) {vol += y.V; rate += y.Vt;}
+            for(int b = 0; b < g.blades; ++b) {vol -= p.cavity_volume(b); rate -= p.cavity_rate(b);}
+            el = std::max(el, std::max(std::fabs(vol), std::fabs(rate)*p.dt()));
+            ml = std::max(ml, p.cavity_volume(0));
+            // forces: pressures on the blade minus the momentum that the sources and what leaves the cavities take, plus that of the cavities
+            const std::vector<prop_surface> y = p.surface();
+            for(int b = 0; b < g.blades; ++b)
+            {
+                const int f = x.first(), all = p.flow().panels();
+                Vec3 out = Vec3::Zero(), now = Vec3::Zero(), P = Vec3::Zero();
+                for(int j = 0; j < 2*s.nc*s.ns; ++j) P -= y[(size_t)(b*all + j)].p*(turn(p.angle(b))*p.flow().panel()[(size_t)j].a);
+                for(int c = 0; c < x.cells(); ++c)
+                {
+                    const Vec3 &u = y[(size_t)(b*all + f + c)].u;
+                    out += s.rho*x.source(c, b)*x.size(c)*u;
+                    now += s.rho*x.volume(c, b)*u;
+                    if(c >= x.cells() - s.ns) out -= s.rho*x.open(b, c%s.ns)*(y[(size_t)(b*all + f + c)].v + turn(p.angle(b))*x.velocity(c, b));
+                }
+                const Vec3 want = out - (1.5*now - 2.0*mom[3*b] + 0.5*mom[3*b + 1])/p.dt();
+                mom[3*b + 1] = mom[3*b];
+                mom[3*b] = now;
+                ec = std::max(ec, (p.cavity_force(b) - want).norm());
+                mc = std::max(mc, want.norm());
+                const prop_load_sum q = p.blade(b);
+                eb = std::max(eb, (q.F - q.Ff - P + want).norm());
+            }
+            // a quarter of a revolution later the next blade is there
+            if(i >= N - 10) for(int b = 0; b < g.blades; ++b) ep = std::max(ep, std::fabs(V[(size_t)i][b] - V[(size_t)(i - q)][(b + 1)%g.blades]));
+        }
+        double most = 0.0, least = 1e9;
+        for(int i = N - s.steps; i < N; ++i) {most = std::max(most, V[(size_t)i][0]); least = std::min(least, V[(size_t)i][0]);}
+        check(bad == 0 && most > 1e-5*D3 && least < 0.2*most, fmt("in a wake field: volume of a blade over D^3 from %.1e to %.1e, every step solved", least/D3, most/D3));
+        check(ec < 1e-9*mc && eb < 1e-9*mc, fmt("forces of the cavities and of the blades from pressures and momentum: %.1e %.1e of %.1f N", ec/mc, eb/mc, mc));
+        check(ep < 0.03*most, fmt("every blade the same a quarter of a revolution later: %.1e of the largest volume", ep/most));
+        check(low > -0.01*high && two > 10 && open > 0.0, fmt("lowest thickness %.1e of the largest; cavities in two parts on %.0f strips", low/high, two));
+        check(el < 1e-14 + 1e-12*ml, "volumes and rates of the strips add up to those of the blades");
+        std::remove("coral_prop_test_wake.txt");
+    }
+    // what cannot be
+    prop_settings z = s;
+    z.cavity = std::make_shared<prop_cavity>();
+    check(throws([&] {propeller p(g, z, true);}, "given") && throws([&] {propeller p(g, s, false);}, "in time"), "with a given cavity too, or steady: errors");
+}
+
+// through the input: gravity, directions, left-handed, a ship, threads, restart, sound
+static void test_vapour_load()
+{
+    std::cout<<"a computed cavity as a load"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    write_wake("coral_prop_test_wake2.txt", true);
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+    }
+    const double D = e779a().D, end = 1.6/rps;
+    const std::string c = " cavitation " + std::to_string(0.5*1000.0*0.9*rps*rps*D*D), w1 = "coral_prop_test_wake.txt" + c, w2 = "coral_prop_test_wake2.txt" + c, G = "gravity 0 0 -9.81\n";
+    auto channel = [](const result &r, size_t j) {std::vector<double> x; for(const auto &v : r.v) x.push_back(v[j]); return x;};
+    const result a = run(case_text("ground", end, G, w1), end), b1 = run(case_text("ground", end, "gravity 0 -9.81 0\n", w1), end), b = run(case_text("ground", end, "gravity -9.81 0 0\n", w1 + " downstream 0 1 0"), end), l = run(case_text("ground", end, G, w2, "coral_prop_test_left.txt", 1.0), end),
+                 o = run(case_text("ground", end, "", w1), end), s = run(case_text("ship", end, "", w1), end);
+    const int nt = threads();
+    set_threads(1);
+    const result one = run(case_text("ground", 0.8/rps, G, w1), 0.8/rps);
+    set_threads(nt);
+    // thrust ... flux are 0 to 8; volume, rate, area, steps not solved
+    const std::vector<double> V = channel(a, 9), A = channel(a, 11);
+    const double top = *std::max_element(V.begin(), V.end()), area = *std::max_element(A.begin(), A.end());
+    check(a.v[0].size() == 13 && top > 1e-5*D*D*D && area > 0.001*D*D && a.v.back()[12] == 0.0, fmt("channels: volume over D^3 up to %.1e, area over D^2 %.3f, all steps solved", top/(D*D*D), area/(D*D)));
+    double dg = 0.0;
+    {const std::vector<double> x = channel(o, 9); dg = differ(V, x);}
+    check(differ(channel(b1, 9), channel(b, 9)) < 1e-9 && differ(channel(b1, 0), channel(b, 0)) < 1e-9 && differ(V, channel(b, 9)) > 0.01 && dg > 0.01,
+          fmt("shaft and gravity turned: the same, %.1e; without gravity not, %.2f", differ(channel(b1, 9), channel(b, 9)), dg));
+    check(differ(V, channel(l, 9)) < 1e-6 && differ(channel(a, 0), channel(l, 0)) < 1e-6 && differ(a.s2, l.s2) < 1e-6, fmt("left-handed: the mirror image, volume %.1e, sound %.1e", differ(V, channel(l, 9)), differ(a.s2, l.s2)));
+    check(differ(channel(o, 9), channel(s, 9)) < 1e-4 && differ(channel(o, 0), channel(s, 0)) < 1e-4, fmt("on a ship in water at rest as in a tunnel: volume %.1e", differ(channel(o, 9), channel(s, 9))));
+    check(differ(std::vector<double>(V.begin(), V.begin() + (long)one.v.size()), channel(one, 9)) == 0.0, "one thread: the same to the last digit");
+    // restart with cavities on the blades, while the pressure still falls and later
+    for(int at : {16, 22})
+    {
+        std::ostringstream msg;
+        coral_case p, r;
+        for(coral_case *q : {&p, &r}) {q->msg_out = &msg; q->m.msg = &msg; q->read_string(case_text("ground", end, G, w1), ".");}
+        timeint tp(p.run.ti), tr(r.run.ti);
+        tp.initialize(p.m, 0.0);
+        tr.initialize(r.m, 0.0);
+        const double dt = p.run.dt;
+        std::vector<double> st, x, y;
+        size_t k = 0;
+        double v0 = 0.0;
+        for(int i = 0; i < 32; ++i)
+        {
+            if(i == at) {tp.save_state(st); p.m.save_state(st); v0 = a.v[(size_t)at - 1][9];}
+            tp.advance(p.m, i*dt, dt);
+        }
+        const bool ok = tr.load_state(r.m, st, k) && r.m.load_state(st, k) && k == st.size();
+        for(int i = at; i < 32; ++i) tr.advance(r.m, i*dt, dt);
+        for(const auto &q : p.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(p.m, 32*dt, x);
+        for(const auto &q : r.m.load_list) if(dynamic_cast<const prop_load*>(q.get())) q->channel_values(r.m, 32*dt, y);
+        check(ok && v0 > 0.01*top && differ(x, y) < 1e-12, fmt("restart after %.1f revolutions with cavities on the blades: channels %.1e", at/20.0, differ(x, y)));
+        if(at == 16) continue;
+        // the sound: a part of its own, in the sum, no limit by the angles of a file
+        std::vector<double> q[4], sum;
+        double t0;
+        bool got = p.sound->signal(1, -1, -1, t0, sum);
+        for(int i = 0; i < 4; ++i) got = p.sound->signal(1, 0, i, t0, q[i]) && got;
+        double e = 0.0, big = 0.0, ev = 0.0, mc = 0.0;
+        for(size_t i = 0; got && i < sum.size(); ++i)
+        {
+            e = std::max(e, std::fabs(sum[i] - q[0][i] - q[1][i] - q[2][i]));
+            big = std::max(big, std::fabs(sum[i]));
+            if(i < 10) continue;
+            ev = std::max(ev, std::fabs(q[2][i] - q[3][i]));
+            mc = std::max(mc, std::fabs(q[2][i]));
+        }
+        check(got && e < 1e-12*big && mc > 0.3*big && ev < 0.05*mc, fmt("sound: the cavity %.2f of the largest sum, as volumes %.3f off", mc/big, ev/mc));
+        msg.str("");
+        p.sound->write(".", 32*dt, &msg);
+        check(msg.str().find("WARNING") == std::string::npos, "no warning about the angles of a file");
+    }
+    std::ostringstream msg;
+    auto read = [&](const std::string &x) {coral_case q; q.check_only = true; q.msg_out = &msg; q.m.msg = &msg; q.read_string(x, ".");};
+    write_cavity(1e-4);
+    check(throws([&] {read(case_text("ground", end, "", w1 + " cavity " + cavity_file));}, "not both") && throws([&] {read(case_text("ground", end, "", "coral_prop_test_wake.txt cavitation -5"));}, "positive"),
+          "a given cavity too, a negative pressure: errors");
+    for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(q);
+}
+
 int main()
 {
     if(threads() < 2) set_threads(4);
@@ -1527,6 +1925,8 @@ int main()
     test_coupled();
     test_cavity();
     test_cavity_load();
+    test_vapour();
+    test_vapour_load();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;
 }

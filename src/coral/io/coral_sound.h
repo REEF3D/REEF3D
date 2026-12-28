@@ -30,9 +30,9 @@ Author: Ahmet Soydan
 //                          thickness, loading and both, level of both [dB re pref]. Only harmonics with at least 10 steps of the
 //                          propeller per period: above, the pressures are not resolved, and what is there is numerical noise, no sound.
 //                          Propellers with the same blade rate: also their sum, as 'all'
-//                          With a given cavity (coral/prop/coral_prop_cavity.h) its sound is a part too, and in the sum: that of its sources on the
+//                          With a cavity (given or computed, coral/prop/) its sound is a part too, and in the sum: that of its sources on the
 //                          blades. Beside it, in no sum, that of the same cavities as points with their volumes and forces, 'as volumes',
-//                          as a check: the two differ by what the size of a cavity does close to it. Only harmonics with at least 8 of
+//                          as a check: the two differ by what the size of a cavity does close to it. Of a given one only harmonics with at least 8 of
 //                          the angles of its file per period: what is between them is not in the data (4.5: errors of 16 to 33 %)
 //   sound_permeable.dat, sound_<observer>_<surface>.dat    of the permeable surfaces, if there are any (coral/prop/coral_prop_permeable.h),
 //                          beside the sound of the blades of the same propeller in the same time. Each is a total of its own: the sound
