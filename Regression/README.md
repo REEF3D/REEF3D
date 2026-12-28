@@ -2192,6 +2192,12 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_ex_ground_slope` | 1 | groundwater with the explicit scheme: rain on a slope, a pond at its foot |
 | `sflow_2d_si_subgrid_ground`, `_mpi2` | 1/2 | all of HYDRO together on the subgrid: rain, evaporation, Green and Ampt on partly sealed ground, a pipe, groundwater that rises into the valleys |
 | `sflow_2d_si_subgrid_ground_ckpt`, `sflow_2d_si_subgrid_ground_restart` | 1 | the restart at step 50 bitwise (`regression.py ranks`) |
+| `sflow_2d_si_curv_subgrid_dambreak` | 1 | subgrid bathymetry (A 237 1) on a curvilinear grid (G 50 2): a dam break over rough ground, distorted cells of 12 m on a raster of 4 m. Patch SFLOW Structures and Subgrid/0013 |
+| `sflow_2d_si_mb_subgrid_tide`, `_mpi2`, `_riemann`, `_flather` | 1/2/1/1 | the subgrid on three blocks (G 50 1), the one in the middle turned: a tide floods the plains of a river bend through a clamped level edge of a block (B 520 5, B 522), the blocks cut (G 55 2) on two ranks, Riemann and Flather edges (needs 0013) |
+| `sflow_2d_si_mb_subgrid_tide_ckpt`, `sflow_2d_si_mb_subgrid_tide_restart` | 1 | the restart at step 50 bitwise (`regression.py ranks`) |
+| `sflow_2d_si_mb_subgrid_river` | 1 | the same bend as a river, discharge and level on the blocks (G 54), rain and infiltration (needs 0013) |
+| `sflow_2d_si_subgrid_tide` | 1 | the subgrid with a tide at the edge of the grid (B 90 1 without waves, B 520 5) (needs 0013) |
+| `sflow_2d_si_subgrid_rain_step` | 1 | `sflow_2d_si_subgrid_rain` without A 228: the step of a dry domain (before 0012 6e19 s, the run hung) |
 | `unit/sflow_structures_test.cpp` | – | not a case: the discharge laws of the structures (weir, gate, deck, culvert: antisymmetric, monotone, continuous, against their balances) and the tables of the subgrid (volume, level, conveyance against the sums over the raster) |
 | `sflow_2d_si_vegetation`, `_mpi2`, `sflow_2d_vegetation_rk3` | 1/2/1 | vegetation in SFLOW (A 239 1, `vegetation.dat`): emergent reed in a polygon, submerged grass, trees on top; semi-implicit and explicit scheme |
 | `sflow_2d_si_vegetation_subgrid` | 1 | plants on the subgrid bathymetry (A 237 1): their resistance with the depth of the wet part of a face |

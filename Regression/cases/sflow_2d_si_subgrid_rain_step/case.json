@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_subgrid_rain",
+ "steps": 20,
+ "ctrl_set": {
+  "A 228": "0.0"
+ },
+ "description": "sflow_2d_si_subgrid_rain without a cap of the time step (A 228 0): no wet cell at the start, the step is that of a film of A 244; before patch 0012 6e19 s and the run did not go on.",
+ "tags": [
+  "quick",
+  "hydro",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_timestep_SI: a domain without a wet cell"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

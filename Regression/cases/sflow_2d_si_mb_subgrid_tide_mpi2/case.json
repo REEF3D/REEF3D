@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_si_mb_subgrid_tide",
+ "np": 2,
+ "steps": 100,
+ "same_as": "sflow_2d_si_mb_subgrid_tide",
+ "ctrl_add": [
+  "G 55 2"
+ ],
+ "description": "sflow_2d_si_mb_subgrid_tide with the blocks cut into pieces (G 55 2) on 2 ranks.",
+ "tags": [
+  "quick",
+  "multiblock",
+  "curvilinear",
+  "tide",
+  "mpi",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "the subgrid tables of the pieces of a block"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,23 @@
+{
+ "steps": 100,
+ "description": "subgrid bathymetry (A 237 1) with the tide at an edge of the grid: B 90 1 without waves (B 92 0) and a clamped level edge (B 520 method 5) at x-, a river bed with flood plains.",
+ "tags": [
+  "quick",
+  "tide",
+  "wetdry",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "iowave::sflow_open_edges: the edge with the section of the raster",
+  "sflow_subgrid: B 90 for open edges alone"
+ ],
+ "files": [
+  "subgrid-topo.asc"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "architect": "Hans Bihs"
+}
