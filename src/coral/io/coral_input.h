@@ -175,7 +175,9 @@ Architect: Hans Bihs
 //        transverse wave, at most 0.025 L, lateral growth 1.02); free_surface writes the elevation per speed.
 //        nonlinear (all: the three of them): both conditions of the water surface on the surface itself, the hull wet up to the wave along
 //        her side, by iteration (coral/panel/coral_panel_nonlinear.h); the mesh then reaches above the water (freeboard, higher than
-//        the bow wave; a mesh in two halves with a closed stern line, no dry transom); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
+//        the bow wave), and a transom stern has its transom in the mesh, plane and across: the water leaves its lower edge if that is less than
+//        0.3 U^2/(2 g) above the still water, dry behind (the counter ahead of it needs panels narrow enough across to give the waterline
+//        there); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
 //        the residual of the kinematic condition over U; nl_relax: share of each change of the surface (halved by itself, twice at most, if it
 //        diverges); fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
 //        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.

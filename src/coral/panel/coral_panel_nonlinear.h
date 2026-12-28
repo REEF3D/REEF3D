@@ -40,8 +40,15 @@ Architect: Hans Bihs
 // The source panels lie a quarter of dx further downstream than the points of the surface: without that shift the raised panels with this
 // difference let waves grow from the after end of the grid, and the iteration diverges (Raven shifts them for the same reason).
 //
-// Hulls whose waterline closes at the stern: a dry transom is not in it. A steep bow wave that would break has no steady solution: the
-// iteration then stops at the limit of its steps and says so. If it diverges it starts again with half of relax, twice at most.
+// Transom sterns (after Raven): the panels at the after end of the mesh that face aft are a transom. If its lower edge lies less than
+// 0.3 U^2/(2 g) above the still water at the centre the flow is taken to leave it there and the transom to stay dry (its panels are left out):
+// between the centre plane and the rows beside the ship lie more rows of panels, over the half breadth where the wave along the side
+// reaches the edge; the differences along them begin at the edge, where the surface has the height of the edge (no pressure). This half
+// breadth is found with the wave. The first steps are then smaller, and the wave along the side is the mean of two steps: the waterline
+// moves far along a flat counter. A transom deep in the water at low speed is not dry in reality; the method does not see that.
+//
+// A steep bow wave that would break has no steady solution: the iteration then stops at the limit of its steps and says so. If it
+// diverges it starts again with half of relax, twice at most.
 
 #ifndef CORAL_PANEL_NONLINEAR_H_
 #define CORAL_PANEL_NONLINEAR_H_
@@ -66,11 +73,19 @@ namespace coral
         struct edge {Vec3 a, b;};
         // the iteration with the share relax of each change of the surface
         void iterate(double U, double relax, resistance_result &r);
+        // the lowest point of the hull (raised, turned) over (x, y), 1e300 beside it
+        double bottom(double s, double th, double x, double y) const;
+        // height of the transom's edge at y (raised, turned)
+        double edge_height(double s, double th, double y) const;
         // the wetted half hull (y > 0) raised by s and turned by th (bow down) below z = f(x); the cut edges
         void cut(double s, double th, const std::function<double(double)> &f, std::vector<panel> &h, std::vector<edge> &e) const;
 
         const resistance_options &o_;
-        std::vector<panel> half_;                // the hull with its freeboard, y > 0
+        std::vector<panel> half_;                // the hull with its freeboard, y > 0, without a transom
+        std::vector<panel> back_;                // the transom's panels, y > 0
+        std::vector<std::pair<double, double>> edge_;    // its lower edge at rest: y, z
+        double xt_ = 0.0;                        // its x
+        bool dry_ = false;                       // the water leaves this edge
         double L_, W_, xg_, zg_, ext_ = 0.0, top_ = -1.0e300;
     };
 }

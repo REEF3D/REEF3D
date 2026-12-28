@@ -105,6 +105,87 @@ nonlinear_waves::nonlinear_waves(const panel_mesh &m, const resistance_options &
     }
     if(half_.empty() || neg != (int)half_.size()) throw std::runtime_error("resistance (nonlinear): the hull must be symmetric about y = 0 (both sides meshed)");
     if(!(top_ > 1.0e-3*ext_)) throw std::runtime_error("resistance (nonlinear): the hull above the still water level is needed too (its freeboard)");
+    // a transom: panels that face aft at the after end of the hull (the corners of twisted panels lie a little off, hence the tolerance)
+    double xa = 1.0e300;
+    for(const panel &q : half_) for(int k=0; k<q.nv; ++k) xa = std::min(xa, q.v[k](0));
+    std::vector<panel> h;
+    for(const panel &q : half_)
+    {
+        bool t = q.n(0) < -0.95;
+        for(int k=0; k<q.nv; ++k) t = t && q.v[k](0) < xa + 2.0e-3*ext_;
+        (t ? back_ : h).push_back(q);
+    }
+    if(back_.empty() || h.empty()) {back_.clear(); return;}
+    // its edge: the sides that only one of its panels has, without those in the centre plane and those at the deck
+    const double tol = 1.0e-5*ext_;
+    auto same = [&](const Vec3 &a, const Vec3 &b) {return (a - b).squaredNorm() < tol*tol;};
+    double area = 0.0;
+    for(size_t n=0; n<back_.size(); ++n)
+    {
+        const panel &q = back_[n];
+        area += q.area;
+        xt_ += q.area*q.c(0);
+        for(int k=0; k<q.nv; ++k)
+        {
+            const Vec3 &a = q.v[k], &b = q.v[(k+1)%q.nv];
+            if(a(1) < tol && b(1) < tol) continue;
+            if(q.c(2) < 0.5*(a(2) + b(2)) && std::fabs(a(2) - b(2)) < 0.2*std::fabs(a(1) - b(1))) continue;
+            bool two = false;
+            for(size_t m=0; m<back_.size() && !two; ++m)
+                for(int l=0; m!=n && l<back_[m].nv; ++l)
+                {
+                    const Vec3 &c = back_[m].v[l], &d = back_[m].v[(l+1)%back_[m].nv];
+                    two = two || (same(a, c) && same(b, d)) || (same(a, d) && same(b, c));
+                }
+            if(two) continue;
+            edge_.push_back({a(1), a(2)});
+            edge_.push_back({b(1), b(2)});
+        }
+    }
+    xt_ /= area;
+    std::sort(edge_.begin(), edge_.end());
+    std::vector<std::pair<double, double>> e;
+    for(const auto &p : edge_)
+        if(e.empty() || p.first > e.back().first + tol) e.push_back(p);
+    edge_ = e;
+    if(edge_.size() < 2) {back_.clear(); edge_.clear(); return;}
+    half_ = h;
+}
+
+double nonlinear_waves::edge_height(double s, double th, double y) const
+{
+    return interpolate(edge_, y)*std::cos(th) - xt_*std::sin(th) + s;
+}
+
+double nonlinear_waves::bottom(double s, double th, double x, double y) const
+{
+    const double cs = std::cos(th), sn = std::sin(th);
+    double z = 1.0e300;
+    for(const panel &q : half_)
+    {
+        if(!(q.n(2) < -1.0e-3)) continue;
+        // (x, y) within the panel seen from below; the panel as a plane through its centre
+        double lo = 1.0e300, hi = -1.0e300, yl = 1.0e300, yh = -1.0e300;
+        Vec3 v[4];
+        for(int k=0; k<q.nv; ++k)
+        {
+            v[k] = Vec3(q.v[k](0)*cs + q.v[k](2)*sn, q.v[k](1), -q.v[k](0)*sn + q.v[k](2)*cs + s);
+            lo = std::min(lo, v[k](0)); hi = std::max(hi, v[k](0)); yl = std::min(yl, v[k](1)); yh = std::max(yh, v[k](1));
+        }
+        const double e = 1.0e-9*ext_;
+        if(x < lo - e || x > hi + e || y < yl - e || y > yh + e) continue;
+        bool pos = true, neg = true;
+        for(int k=0; k<q.nv; ++k)
+        {
+            const Vec3 &a = v[k], &b = v[(k+1)%q.nv];
+            const double c = (b(0) - a(0))*(y - a(1)) - (b(1) - a(1))*(x - a(0));
+            pos = pos && c >= -e*ext_; neg = neg && c <= e*ext_;
+        }
+        if(!pos && !neg) continue;
+        const Vec3 c(q.c(0)*cs + q.c(2)*sn, q.c(1), -q.c(0)*sn + q.c(2)*cs + s), n(q.n(0)*cs + q.n(2)*sn, q.n(1), -q.n(0)*sn + q.n(2)*cs);
+        z = std::min(z, c(2) - (n(0)*(x - c(0)) + n(1)*(y - c(1)))/n(2));
+    }
+    return z;
 }
 
 void nonlinear_waves::cut(double s, double th, const std::function<double(double)> &f, std::vector<panel> &h, std::vector<edge> &e) const
@@ -112,8 +193,9 @@ void nonlinear_waves::cut(double s, double th, const std::function<double(double
     panel_mesh m;
     e.clear();
     const double snap = 2.0e-5*ext_, cs = std::cos(th), sn = std::sin(th);
-    for(const panel &q : half_)
+    for(size_t m0=0; m0<half_.size() + (dry_ ? 0 : back_.size()); ++m0)
     {
+        const panel &q = m0 < half_.size() ? half_[m0] : back_[m0 - half_.size()];
         Vec3 v[4];
         double d[4];                             // height over the surface
         bool wet = false, dry = false;
@@ -167,7 +249,7 @@ void nonlinear_waves::solve(double U, resistance_result &r)
         }
         catch(const diverged &e)
         {
-            if(k==2) throw std::runtime_error(std::string(e.what()) + ", also with smaller steps; the stern line must be closed (no transom)");
+            if(k==2) throw std::runtime_error(std::string(e.what()) + ", also with smaller steps");
             relax *= 0.5;
             if(o_.verbose) std::printf("%s: again with nl_relax %.3g\n", e.what(), relax);
         }
@@ -180,6 +262,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     const double g = o_.g, rho = o_.rho;
     std::vector<panel> hull;
     std::vector<edge> we;
+    dry_ = false;                                // the double-body flow is that of the closed hull
     cut(0.0, 0.0, [](double) {return 0.0;}, hull, we);
     if(we.empty()) throw std::runtime_error("resistance (nonlinear): the hull has no waterline");
     // the waterline as x, half breadth
@@ -215,27 +298,74 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         for(int i=0; i<nr; ++i) b(i) = U*hull[i].n(0);
         sdb = A.partialPivLu().solve(b);
         const VecX vx = X*sdb, vy = Y*sdb, vz = Z*sdb;
-        for(int i=0; i<nr; ++i) Rdb += 2.0*0.5*rho*(U*U - Vec3(vx(i) - U, vy(i), vz(i)).squaredNorm())*hull[i].n(0)*hull[i].area;
+        // (not with a transom below the still water: its wake is no error of the panels)
+        if(back_.empty() || edge_.front().second >= 0.0)
+            for(int i=0; i<nr; ++i) Rdb += 2.0*0.5*rho*(U*U - Vec3(vx(i) - U, vy(i), vz(i)).squaredNorm())*hull[i].n(0)*hull[i].area;
     }
+    // and that of the still water's pressure, zero if the mesh is closed
+    for(const panel &h : hull) Rdb -= 2.0*rho*g*h.c(2)*h.n(0)*h.area;
     const std::vector<panel> rest = hull;
+    // the water leaves the edge of the transom if that is not far above the still water: up to 0.3 of the stagnation height
+    const double lam0 = 2.0*M_PI*U*U/g, hs = 0.5*U*U/g;
+    dry_ = !back_.empty() && edge_.front().second < 0.3*hs;
+    // the least half breadth that is wet there, and the height of the water at its start
+    const double bt = dry_ ? 0.1*edge_.back().first : 0.0, zs = dry_ ? std::max(0.0, edge_height(0.0, 0.0, 3.0*bt)) : 0.0;
+    auto start = [&](double x) {return zs*std::exp(-std::pow((x - xt_)/(0.2*lam0), 2));};
+    // the water along the side of the hull reaches the transom
+    auto wet = [&](double s, double th, const std::function<double(double)> &f)
+    {
+        cut(s, th, [&](double x)
+            {
+                double z = f(x);
+                if(dry_ && x < xt_ + 0.25*lam0)
+                {
+                    const double b = x < xt_ + 1.0e-3*ext_ ? edge_height(s, th, bt) : bottom(s, th, x, bt);
+                    if(b < 1.0e299) z = std::max(z, b);
+                }
+                return z;
+            }, hull, we);
+    };
+    if(dry_)
+    {
+        wet(0.0, 0.0, start);
+        wl = line(we);
+    }
     // the grid: x as in Dawson's method, fixed; y from the side of the hull at the wave
-    const double lam0 = 2.0*M_PI*U*U/g, xb0 = wl.back().first, xs0 = wl.front().first;
+    const double xb0 = wl.back().first, xs0 = dry_ ? xt_ : wl.front().first;
     double dx = std::min(lam0/o_.fs_per_wave, o_.fs_dx_max*L_);
-    const double x0 = xb0 + o_.fs_up*L_, x1 = xs0 - o_.fs_down*L_;
+    double x0 = xb0 + o_.fs_up*L_, x1 = xs0 - o_.fs_down*L_;
     const int nx = std::max(8, (int)std::ceil((x0 - x1)/dx));
     dx = (x0 - x1)/nx;
+    // behind a transom nt rows more between the centre plane and the main rows, from the column it on, which begins at the transom
+    int it0 = nx, nt = 0;
+    if(dry_)
+    {
+        it0 = (int)std::lround((x0 - xt_)/dx);
+        x0 = xt_ + it0*dx;
+        x1 = x0 - nx*dx;
+        double b = edge_.back().first;
+        for(int k=0; k<=100; ++k) if(edge_height(0.0, 0.0, 0.01*k*edge_.back().first) > 0.2*hs) {b = 0.01*k*edge_.back().first; break;}
+        nt = std::clamp((int)std::ceil(b/dx), 1, 16);
+    }
+    const int ns = nx - it0;                     // columns of these rows
     const double Wd = o_.fs_width*L_, q = std::max(o_.fs_growth, 1.0);
     const int ny = std::max(3, q > 1.0 + 1e-12 ? (int)std::ceil(std::log(1.0 + (q - 1.0)*Wd/dx)/std::log(q)) : (int)std::ceil(Wd/dx));
     std::vector<double> eta(ny + 1);
     for(int j=0; j<=ny; ++j) eta[j] = q > 1.0 + 1e-12 ? (std::pow(q, j) - 1.0)/(std::pow(q, ny) - 1.0) : (double)j/ny;
-    const int nF = nx*ny;
+    const int nM = nx*ny, nF = nM + nt*ns;
     auto id = [&](int i, int j) {return j*nx + i;};
+    auto it_ = [&](int i, int j) {return nM + j*ns + i - it0;};       // of the rows behind the transom
     std::vector<double> H(nF, 0.0);
     std::vector<Vec3> V0(nF), C(nF);
     std::vector<panel> src(nF);
-    auto side = [&](double x) {return x <= wl.front().first || x >= wl.back().first ? 0.0 : interpolate(wl, x);};
+    auto side = [&](double x)
+    {
+        if(dry_ && x <= wl.front().first + 1.0e-6*ext_) return wl.front().second;
+        return x <= wl.front().first || x >= wl.back().first ? 0.0 : interpolate(wl, x);
+    };
+    double hs_ = 0.0, ht_ = 0.0;                 // rise and rotation of the hull at the grid
     // the wave along the side of the hull, from the first two rows
-    std::vector<std::pair<double, double>> wave;
+    std::vector<std::pair<double, double>> wave, wave0;
     auto along = [&]()
     {
         wave.clear();
@@ -257,7 +387,10 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                 double z = 0.0;
                 int n = 0;
                 for(int a=std::max(0, i-1); a<=std::min(nx-1, i); ++a)
+                {
                     for(int b=std::max(0, j-1); b<=std::min(ny-1, j); ++b) {z += H[id(a,b)]; ++n;}
+                    if(nt > 0 && j==0 && i > it0 && a >= it0) {z += H[it_(a,nt-1)]; ++n;}
+                }
                 nd[j*(nx+1) + i] = Vec3(x, y + (Wd - y)*eta[j], z/n + o_.fs_raise*dx);
             }
         panel_mesh pm;
@@ -272,14 +405,57 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                 C[id(i,j)] = 0.25*(a + b + c + d);
                 C[id(i,j)](2) = H[id(i,j)];
             }
+        if(nt > 0)
+        {
+            const double B = wl.front().second, hr = o_.fs_raise*std::min(dx, 1.5*B/nt);     // narrow rows: sources closer to the surface
+            std::vector<Vec3> nb((ns + 1)*(nt + 1));
+            for(int j=0; j<=nt; ++j)
+                for(int i=0; i<=ns; ++i)
+                {
+                    const double y = B*j/nt;
+                    if(j==nt && i > 0) {nb[j*(ns+1) + i] = nd[it0 + i]; continue;}
+                    double z = 0.0;
+                    int n = 0;
+                    if(i==0) {z = edge_height(hs_, ht_, y); n = 1;}
+                    else
+                        for(int a=std::max(0, i-1); a<=std::min(ns-1, i); ++a)
+                            for(int b=std::max(0, j-1); b<=std::min(nt-1, j); ++b) {z += H[it_(it0+a,b)]; ++n;}
+                    nb[j*(ns+1) + i] = Vec3(xt_ - i*dx, y, z/n + hr);
+                }
+            for(int j=0; j<nt; ++j)
+                for(int i=0; i<ns; ++i)
+                {
+                    const Vec3 &a = nb[j*(ns+1)+i], &b = nb[j*(ns+1)+i+1], &c = nb[(j+1)*(ns+1)+i+1], &d = nb[(j+1)*(ns+1)+i];
+                    const size_t n0 = pm.p.size();
+                    const Vec3 sh(-0.25*dx, 0.0, 0.0);
+                    pm.add({a + sh, b + sh, c + sh, d + sh}, 0);
+                    if(pm.p.size() != n0 + 1) throw diverged("resistance (nonlinear): degenerate free-surface panel behind the transom");
+                    const int k = it_(it0+i, j);
+                    C[k] = 0.25*(a + b + c + d);
+                    C[k](2) = H[k];
+                }
+        }
         src = pm.p;
     };
+    if(dry_)
+    {
+        for(int i=nx-1; i>=0; --i) wave0.push_back({x0 - (i + 0.5)*dx, start(x0 - (i + 0.5)*dx)});
+        for(int j=0; j<ny; ++j)
+            for(int i=0; i<nx; ++i) H[id(i,j)] = start(x0 - (i + 0.5)*dx)*std::exp(-std::pow(Wd*eta[j]/(0.2*lam0), 2));
+        for(int j=0; j<nt; ++j)
+            for(int i=it0; i<nx; ++i)
+            {
+                const double z = edge_height(0.0, 0.0, wl.front().second*(j + 0.5)/nt);
+                H[it_(i,j)] = z*std::exp(-std::pow((i + 0.5 - it0)*dx/(0.2*lam0), 2));
+            }
+    }
     grid();
 #pragma omp parallel for schedule(static)
     for(int k=0; k<nF; ++k)
     {
         V0[k] = Vec3(-U, 0.0, 0.0);
-        for(int j=0; j<nr; ++j) V0[k] += sdb(j)*velocity(rest[j], C[k], false, true);
+        if(!dry_ || (k < nM && k%nx < it0))         // uniform behind a transom: the double body's flow would stop there
+            for(int j=0; j<nr; ++j) V0[k] += sdb(j)*velocity(rest[j], C[k], false, true);
         V0[k](2) = 0.0;
     }
     double s = 0.0, th = 0.0;                    // rise and bow-down rotation
@@ -311,7 +487,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
             b(i) = U*n(0);
         }
         // the derivatives along the surface: V0 . grad F = sum of cd F, grad F = sum of cx F, cy F over the points kd
-        struct stencil {int n = 0; int k[7]; double d[7], x[7], y[7];};
+        struct stencil {int n = 0; int k[8]; double d[8], x[8], y[8]; double z = 0.0, dz = 0.0, xz = 0.0;};    // z: height of the transom's edge
         std::vector<stencil> st(nF);
         for(int j=0; j<ny; ++j)
             for(int i=0; i<nx; ++i)
@@ -335,16 +511,47 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                 }
                 weights(t, 4, w);
                 const int J[3] = {j, j==0 ? 1 : j-1, j==0 ? 2 : (j==ny-1 ? j-2 : j+1)};
-                for(int m=0; m<3; ++m) tj[m] = C[id(i,J[m])](1);
+                int K[3] = {id(i,J[0]), id(i,J[1]), id(i,J[2])};
+                if(nt > 0 && j==0 && i >= it0) K[1] = it_(i,nt-1), K[2] = id(i,1);
+                for(int m=0; m<3; ++m) tj[m] = C[K[m]](1);
                 weights(tj, 3, wj);
                 const double al = V0[k](0)/es(0), be = V0[k](1) - al*es(1);
                 for(int m=0; m<4; ++m)
                     if(i - m >= 0) put(id(i-m, j), al*w[m], w[m]/es(0), 0.0);
-                for(int m=0; m<3; ++m) put(id(i, J[m]), be*wj[m], -es(1)/es(0)*wj[m], wj[m]);
+                for(int m=0; m<3; ++m) put(K[m], be*wj[m], -es(1)/es(0)*wj[m], wj[m]);
+            }
+        // behind the transom: the differences along the rows end at its edge, where the surface has the height of the edge (no pressure)
+        for(int j=0; j<nt; ++j)
+            for(int i=it0; i<nx; ++i)
+            {
+                const int k = it_(i, j);
+                stencil &S = st[k];
+                auto put = [&](int m, double cd, double cx, double cy) {S.k[S.n] = m; S.d[S.n] = cd; S.x[S.n] = cx; S.y[S.n] = cy; ++S.n;};
+                double t[4] = {0.0, 0.0, 0.0, 0.0}, w[4], tj[3], wj[3];
+                const int up = std::min(3, i - it0 + 1);
+                for(int m=1; m<=up; ++m) t[m] = (i - m >= it0 ? C[it_(i-m,j)](0) : xt_) - C[k](0);
+                weights(t, up + 1, w);
+                const double al = V0[k](0), be = V0[k](1);
+                for(int m=0; m<=up; ++m)
+                    if(i - m >= it0) put(it_(i-m,j), al*w[m], w[m], 0.0);
+                    else
+                    {
+                        S.z = edge_height(hs_, ht_, C[k](1));
+                        S.dz = al*w[m];
+                        S.xz = w[m];
+                    }
+                const int K[3] = {k, j==0 ? k : it_(i,j-1), j==nt-1 ? id(i,0) : it_(i,j+1)};
+                for(int m=0; m<3; ++m) tj[m] = C[K[m]](1);
+                if(j==0) tj[1] = -tj[0];             // the point beyond the centre plane
+                weights(tj, 3, wj);
+                for(int m=0; m<3; ++m) put(K[m], be*wj[m], 0.0, wj[m]);
             }
         std::vector<Vec2> dH(nF, Vec2::Zero());
         for(int k=0; k<nF; ++k)
+        {
             for(int m=0; m<st[k].n; ++m) dH[k] += H[st[k].k[m]]*Vec2(st[k].x[m], st[k].y[m]);
+            dH[k](0) += st[k].z*st[k].xz;
+        }
         // V0 . V of the sources at the points of the surface
         MatX T(nF, N);
 #pragma omp parallel for schedule(static)
@@ -354,7 +561,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         for(int k=0; k<nF; ++k)
         {
             A.row(nH+k) = dH[k](0)*GX.row(nH+k) + dH[k](1)*GY.row(nH+k) - GZ.row(nH+k);
-            double c = (U + V0[k](0))*dH[k](0) + V0[k](1)*dH[k](1);
+            double c = (U + V0[k](0))*dH[k](0) + V0[k](1)*dH[k](1) - st[k].dz*st[k].z;
             for(int m=0; m<st[k].n; ++m)
             {
                 const int p = st[k].k[m];
@@ -430,19 +637,38 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         r.nl_converged = ek < o_.nl_tol && ed < 2.0*o_.nl_tol && !moved;
         if(r.nl_converged || it == std::max(o_.nl_iter, 1)) break;
         // the next surface, the hull moved and cut at it
-        for(int k=0; k<nF; ++k) H[k] += relax*(Hn[k] - H[k]);
+        // with a transom the first steps are smaller, as long as the waterline still moves far along the flat counter
+        const double step = dry_ ? relax*std::clamp(0.1/std::max(ek, ed), 0.25, 1.0) : relax;
+        for(int k=0; k<nF; ++k) H[k] += step*(Hn[k] - H[k]);
         if(o_.running_trim && it > 2) {s += 0.8*ds; th += 0.8*dt;}
         along();
         for(const auto &p : wave)
             if(p.first > wl.front().first && p.first < wl.back().first && p.second > top_ + s)
                 throw diverged("resistance (nonlinear): the wave along the side (" + std::to_string(p.second) + " m) is higher than the freeboard of the mesh ("
                                          + std::to_string(top_ + s) + " m)");
-        cut(s, th, [&](double x) {return interpolate(wave, x);}, hull, we);
+        // the flat counter ahead of a transom turns small changes of the wave into large ones of its waterline: the mean of two steps
+        if(dry_)
+        {
+            const auto w1 = wave;
+            for(size_t k=0; k<wave.size() && k<wave0.size(); ++k) wave[k].second = 0.5*(w1[k].second + wave0[k].second);
+            wave0 = wave;
+        }
+        wet(s, th, [&](double x) {return interpolate(wave, x);});
+        hs_ = s; ht_ = th;
         if(we.empty() || hull.empty()) throw diverged("resistance (nonlinear): the hull has left the water (step " + std::to_string(it) + ")");
         wl = line(we);
         grid();
     }
     along();
+    if(dry_)
+    {
+        const double e0 = edge_height(hs_, ht_, 0.0), ze = interpolate(wave, xt_);
+        r.nl_transom = ze > e0 ? wl.front().second : 0.0;
+        if(o_.verbose)
+            std::printf("resistance (nonlinear): transom at x %.4g m, its edge %.4g m %s the still water at the centre: %s\n", xt_, std::fabs(e0), e0 < 0.0 ? "below" : "above",
+                        ze > e0 ? ("the water leaves it over a half breadth of " + std::to_string(wl.front().second) + " m").c_str()
+                                : "the water does not reach it, take the result with care");
+    }
     profile.clear();
     for(const auto &p : wave) if(p.first >= wl.front().first && p.first <= wl.back().first) profile.push_back(p);
     surface = C;

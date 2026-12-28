@@ -146,6 +146,7 @@ namespace coral
         double nl_R = 0.0, nl_S = 0.0;     //   wave resistance [N], wetted surface up to the wave [m^2]
         double nl_sinkage = 0.0, nl_trim = 0.0;  // [m] (< 0 sinks), [deg] (> 0 bow up): of the balance, or estimated at the fixed position
         int nl_iterations = 0, nl_hull = 0, nl_fs = 0;
+        double nl_transom = 0.0;           //   half breadth over which the water leaves the edge of a transom [m]
         bool nl_converged = false;
         double nl_kin = 0.0, nl_dyn = 0.0; //   the largest residuals
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
