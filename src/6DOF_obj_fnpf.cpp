@@ -327,7 +327,7 @@ void sixdof_obj_fnpf::print_force_fnpf(lexer *p, const Eigen::Matrix<double,6,1>
 void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
 {
     ckpt_put w{v};
-    w.d(3.0);   // version
+    w.d(4.0);   // version
     w.i(chim_nx); w.i(chim_ny); w.i(chim_count);
     for(double x : {chim_x0,chim_y0,chim_h,chim_bx0,chim_bx1,chim_by0,chim_by1,Fx,Fy,Fz,DSM})
     w.d(x);
@@ -341,6 +341,14 @@ void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
     }
     
     w.d(dtstep_);
+    
+    // momentum_rate
+    w.vd(mr_phi);
+    w.d(mr_t);
+    for(int n=0; n<6; ++n)
+    {
+    w.d(mr_Fc[n]); w.d(mr_E1[n]); w.d(mr_E2[n]);
+    }
 }
 
 bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
@@ -348,7 +356,7 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
     ckpt_get r{v};
     double version=0.0;
     r.d(version);
-    if(!r.ok || int(version)<2 || int(version)>3)
+    if(!r.ok || int(version)<2 || int(version)>4)
     return false;
     r.i(chim_nx); r.i(chim_ny); r.i(chim_count);
     for(double *x : {&chim_x0,&chim_y0,&chim_h,&chim_bx0,&chim_bx1,&chim_by0,&chim_by1,&Fx,&Fy,&Fz,&DSM})
@@ -367,6 +375,17 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
         }
         
         r.d(dtstep_);
+    }
+    
+    // from version 4: the mean of the pressure from phi_t against the potential at the hull (momentum_rate)
+    if(int(version)>=4)
+    {
+        r.vd(mr_phi);
+        r.d(mr_t);
+        for(int n=0; n<6; ++n)
+        {
+        r.d(mr_Fc[n]); r.d(mr_E1[n]); r.d(mr_E2[n]);
+        }
     }
     
     return r.ok;

@@ -449,12 +449,9 @@ void sixdof_obj_fnpf::hull_point_set(lexer *p, fdm_fnpf *c, const Eigen::Vector3
     // node towards the water in the direction the hull faces, continued with the gradient at the hull,
     //     f_q = f_r + V_e*(x_q - x_r),
     // as extrapolate, but from this side only: a plate of one or two cells keeps its pressure difference.
-    // At and above the free surface the value is 0.
+    // At the free surface the value there: the pressure is 0 at the waterline.
     H.n = 0;
     H.c = 0.0;
-    
-    if(x(2)>=p->ccslipol4(c->WL,x(0),x(1)) + p->ccslipol4(c->bed,x(0),x(1)))
-    return;
     
     const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
     const bool d3 = (p->j_dir==1);
@@ -462,7 +459,8 @@ void sixdof_obj_fnpf::hull_point_set(lexer *p, fdm_fnpf *c, const Eigen::Vector3
     
     const int i0 = p->posf_i(x(0));
     const int j0 = d3 ? p->posf_j(x(1)) : 0;
-    const int k0 = MAX(0,MIN(p->posc_sig(i0,j0,x(0),x(1),x(2)),p->knoz-1));
+    const bool top = x(2)>=p->ccslipol4(c->WL,x(0),x(1)) + p->ccslipol4(c->bed,x(0),x(1));
+    const int k0 = top ? p->knoz-1 : MAX(0,MIN(p->posc_sig(i0,j0,x(0),x(1),x(2)),p->knoz-1));
     
     const double *XP = &p->XP[marge], *YP = &p->YP[marge];
     const double wx = MAX(0.0,MIN(1.0,(x(0)-XP[i0])/(XP[i0+1]-XP[i0])));
@@ -476,7 +474,7 @@ void sixdof_obj_fnpf::hull_point_set(lexer *p, fdm_fnpf *c, const Eigen::Vector3
         return z;
     };
     const double z0 = Z(k0), z1 = Z(k0+1);
-    const double wz = MAX(0.0,MIN(1.0,(x(2)-z0)/MAX(z1-z0,1.0e-20)));
+    const double wz = top ? 1.0 : MAX(0.0,MIN(1.0,(x(2)-z0)/MAX(z1-z0,1.0e-20)));
     
     // the direction of the grid that the hull faces, in cells
     const double dx = XP[i0+1]-XP[i0], dy = d3 ? YP[j0+1]-YP[j0] : 0.0, dz = z1-z0;

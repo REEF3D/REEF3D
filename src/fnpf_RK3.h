@@ -74,7 +74,8 @@ private:
     static const int bod_far = bod_r+2;
     std::vector<int> bod_list, bod_dist;
     std::vector<unsigned char> bod_col;
-    void body_band(lexer*,fdm_fnpf*);
+    std::vector<unsigned char> bod_load;
+    void body_band(lexer*,fdm_fnpf*,ghostcell*);
     int dev_mask_state = 0;
     bool dev_loc = false;        // the columns of the point outputs are filled in this step
     long dev_locals = 0;

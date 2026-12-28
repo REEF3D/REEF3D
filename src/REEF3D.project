@@ -3546,6 +3546,7 @@
             <File Name="6DOF_obj_fnpf.cpp"/>
             <File Name="6DOF_obj_fnpf_faces.cpp"/>
             <File Name="6DOF_obj_fnpf_forces.cpp"/>
+            <File Name="6DOF_obj_fnpf_momentum.cpp"/>
           </VirtualDirectory>
           <File Name="6DOF_obj.cpp"/>
           <VirtualDirectory Name="6DOF Equations">

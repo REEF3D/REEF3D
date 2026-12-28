@@ -415,6 +415,9 @@ void sixdof_obj_fnpf::strips_collect_fnpf(bool on, bool computeA)
     if(on)
     external_strips_zero();
     
+    if(on)
+    strip_q_.assign(strip_n_>0 ? strip_n_ : 0,0.0);
+    
     if(on && computeA)
     std::fill(strip_A_.begin(),strip_A_.end(),0.0);
 }
@@ -425,6 +428,16 @@ void sixdof_obj_fnpf::forces_fnpf_zero(lexer *p, fnpf_force_sum &S)
     
     for(int m=0; m<3; ++m)
     S.F[m] = S.Mo[m] = 0.0;
+    
+    for(int m=0; m<6; ++m)
+    S.Fs[m] = S.Fm[m] = S.F1[m] = 0.0;
+    
+    S.area = S.phi = 0.0;
+    
+    for(int m=0; m<6; ++m)
+    S.Fc[m] = S.Q[m] = 0.0;
+    
+    S.tri.assign(mr_first ? 2*tricount : 0,0.0);
     
     for(int m=0; m<36; ++m)
     S.Am[m]=0.0;
@@ -447,6 +460,7 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
     double vx[3],vy[3],vz[3];
     double px[4],py[4],pz[4];
     hull_point H;
+    const bool mline = momentum_line_on(p);
     const Eigen::Vector3d ub(u_fb(0),u_fb(1),u_fb(2)), wb(u_fb(3),u_fb(4),u_fb(5)), none = Eigen::Vector3d::Zero();
     
     for(n=0; n<tricount; ++n)
@@ -504,10 +518,11 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
         // values gives a suction that lifts the body. Such a deck carries no load. Not concerned: a
         // deck under water in an open column, a face with fluid nodes or more of the body above it,
         // the sides of the hull (nz).
+        bool deck = false;
+        
         if(p->X27>0 && nz>0.7)
         {
             const double zc = (vz[0] + vz[1] + vz[2])/3.0;
-            bool deck = false;
             const int mmax = freeboard(p,xc,yc,zc) ? p->knoz : MIN(p->X27,p->knoz);
             
             i = p->posc_i(xc);
@@ -527,14 +542,14 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                 break;
             }
             
-            if(deck)
+            if(deck && !mline)
             continue;
         }
         
         const double fsf_z = p->wd + p->ccslipol4(c->eta,xc,yc);
         
-        // wetted part z <= fsf_z
-        int np=0;
+        // wetted part z <= fsf_z; wl: the corner where its boundary leaves the triangle along the free surface
+        int np=0, wl=-1;
         for(int q=0; q<3; ++q)
         {
             const int r = (q+1)%3;
@@ -555,12 +570,57 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                 px[np] = vx[q] + t*(vx[r] - vx[q]);
                 py[np] = vy[q] + t*(vy[r] - vy[q]);
                 pz[np] = vz[q] + t*(vz[r] - vz[q]);
+                
+                if(in_q)
+                wl = np;
+                
                 ++np;
             }
         }
         
         if(np<3)
         continue;
+        
+        // momentum_line: the potential times the motions along the waterline, for a deck without load along its other edges
+        if(mline)
+        {
+            for(int e=0; e<np; ++e)
+            if((e==wl)!=deck)
+            {
+                const int r = (e+1)%np;
+                momentum_line(p,c,Eigen::Vector3d(px[e],py[e],pz[e]),Eigen::Vector3d(px[r],py[r],pz[r]),
+                              Eigen::Vector3d(nx,ny,nz),deck ? 1.0 : -1.0,S);
+            }
+            
+            if(deck)
+            continue;
+        }
+        
+        // momentum_rate: the potential at the centroid
+        const Eigen::Vector3d nt(nx,ny,nz), xt(xc,yc,(vz[0]+vz[1]+vz[2])/3.0), rt = xt-c_;
+        const bool wet = mr_first && p->geo_curv==0 && xt(2)<=fsf_z;
+        double fit = 0.0, chit = 0.0;
+        
+        if(wet)
+        {
+            hull_point_set(p,c,xt,nt,H);
+            fit = H.value(c->Fi,ub + wb.cross(rt));
+            S.tri[2*n] = fit;
+            S.tri[2*n+1] = 1.0;
+            fit = (int)mr_phi.size()==2*tricount && mr_phi[2*n+1]>0.5 ? fit-mr_phi[2*n] : 0.0;
+            
+            // the derivative at the same point
+            const Eigen::Vector3d Vt = ub + wb.cross(rt);
+            Eigen::Vector3d dV = apre_.head<3>() + Eigen::Vector3d(apre_.tail<3>()).cross(rt) + wb.cross(wb.cross(rt));
+            
+            if(chi_on)
+            dV += Vt.cross(wb);
+            
+            chit = H.value(psi0,dV);
+            
+            if(!chi_on)
+            chit += Vt(0)*H.value(c->U,none) + Vt(1)*H.value(c->V,none) + Vt(2)*H.value(c->W,none);
+        }
         
         for(int s=1; s<np-1; ++s)
         {
@@ -640,6 +700,66 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                 Mo[1] += rz*fx - rx*fz;
                 Mo[2] += rx*fy - ry*fx;
                 
+                if(wet)
+                {
+                    const Eigen::Vector3d g = rho*wgt*chit*nh;
+                    const Eigen::Vector3d h = rho*wgt*fit*nh, b = rh.cross(g), e = rh.cross(h);
+                    
+                    for(int m=0; m<3; ++m)
+                    {
+                    S.Fc[m]   += g(m);
+                    S.Fc[3+m] += b(m);
+                    S.Q[m]    += h(m);
+                    S.Q[3+m]  += e(m);
+                    }
+                }
+                
+                // the part that momentum_sum replaces, rho/2 |u|^2 (chi_on: rho (|u|^2/2 - V.u)), and what stays of
+                // it at the hull
+                {
+                    const double q2 = 0.5*rho*(uval*uval + vval*vval + wval*wval)*wgt;
+                    const double qs = q2 - (mline ? rho*vgp*wgt : 0.0);
+                    
+                    if(strip_collect_ && strip_n_>0)
+                    {
+                    const int ks = int(floor((xh - strip_a_).dot(strip_e_)*strip_n_/strip_L_));
+                    strip_q_[MAX(0,MIN(ks,strip_n_-1))] += q2;
+                    }
+                    
+                    for(int m=0; m<3; ++m)
+                    {
+                    S.Fs[m]   += qs*nh(m);
+                    S.Fs[3+m] += qs*rh.cross(nh)(m);
+                    }
+                    
+                    if(mline)
+                    {
+                        // phi n.rot(xi x V) for the motions xi = e_m and e_m x r
+                        const double fi = at(c->Fi,Vh);
+                        const Eigen::Vector3d a = wb.cross(nh), b = Vh.cross(nh) + rh.cross(a);
+                        S.phi += fi*wgt;
+                        
+                        for(int m=0; m<3; ++m)
+                        {
+                        S.Fm[m]   += rho*fi*wgt*a(m);
+                        S.Fm[3+m] += rho*fi*wgt*b(m);
+                        S.F1[m]   += rho*wgt*a(m);
+                        S.F1[3+m] += rho*wgt*b(m);
+                        }
+                    }
+                    
+                    else
+                    {
+                        const Eigen::Vector3d g = rho*Vh.dot(nh)*wgt*Eigen::Vector3d(uval,vval,wval), b = rh.cross(g);
+                        
+                        for(int m=0; m<3; ++m)
+                        {
+                        S.Fm[m]   += g(m);
+                        S.Fm[3+m] += b(m);
+                        }
+                    }
+                }
+                
                 if(computeA)
                 {
                     const double N[6] = {nx, ny, nz, ry*nz - rz*ny, rz*nx - rx*nz, rx*ny - ry*nx};
@@ -672,6 +792,8 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             Atot += A_sub;
         }
 	}
+    
+    momentum_sum(p,c,own,S);
 }
 
 void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &S, bool computeA)
@@ -687,6 +809,51 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
     {
     F[m]  = pgc->globalsum(F[m]);
     Mo[m] = pgc->globalsum(Mo[m]);
+    }
+    
+    // rho/2 |u|^2 from the momentum of the water around the body instead of the pressure on the hull
+    for(int m=0; m<6; ++m)
+    {
+    S.Fs[m] = pgc->globalsum(S.Fs[m]);
+    S.Fm[m] = pgc->globalsum(S.Fm[m]);
+    S.F1[m] = pgc->globalsum(S.F1[m]);
+    }
+    S.area = pgc->globalsum(S.area);
+    S.phi  = pgc->globalsum(S.phi);
+    
+    // a constant in phi has no part in the loads: without its mean over the hull
+    if(Atot>0.0)
+    for(int m=0; m<6; ++m)
+    S.Fm[m] -= S.phi/Atot*S.F1[m];
+    
+    const double beta = momentum_blend(p,S);
+    double dF[6];
+    
+    momentum_rate(p,pgc,S);
+    
+    for(int m=0; m<6; ++m)
+    dF[m] = beta*(S.Fm[m]-S.Fs[m]) - mr_E2[m];
+    
+    for(int m=0; m<3; ++m)
+    {
+    F[m]  += dF[m];
+    Mo[m] += dF[3+m];
+    }
+    
+    // the strips: the difference in proportion to their part of rho/2 |u|^2
+    if(strip_n_>0 && (int)strip_q_.size()==strip_n_)
+    {
+        double qs=0.0;
+        for(double q : strip_q_)
+        qs += q;
+        qs = pgc->globalsum(qs);
+        
+        if(qs>0.0)
+        for(int ks=0; ks<strip_n_; ++ks)
+        for(int m=0; m<3; ++m)
+        strip_F_[3*ks+m] += dF[m]*strip_q_[ks]/qs;
+        
+        strip_q_.clear();
     }
     
     if(p->j_dir==0)
