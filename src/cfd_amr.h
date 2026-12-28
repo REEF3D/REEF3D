@@ -648,6 +648,7 @@ private:
     int sub = 0;                        // G 7 1
     turbulence *pturb0 = nullptr;
     int turb = 0;                       // RANS on the patches (T 10 1, 2)
+    int les = 0;                        // LES on the patches (T 10 31, 33): the eddy viscosity of every grid from its own velocities
     int solids = 0;                     // solids or topography (direct forcing) on the patches
     // the solids and the topography of the grid file cast on the patches at their resolution
     // (cfd_amr_geom.cpp): geo_role[0] solids, [1] topography; geo_bed: the role has the geodat bed

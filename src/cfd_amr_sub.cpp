@@ -286,7 +286,7 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
     lvc_level_begin(l);
 
     // the turbulence model (the cells around the patches filled at the start of the step)
-    if(turb)
+    if(turb || les)
     turb_step(l);
 
     // heat, concentration (the cells around the patches linear in time on the coarser level)

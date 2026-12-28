@@ -885,7 +885,8 @@ void driver::logic_cfd()
     {
     pic_f *ppart = new pic_f(p,a,pgc,preini,pflow,pheat,pconc,ppois,ppoissonsolv);
 
-    if(p->G1>0)
+    // (where the refinement does not take the set-up the run goes on without it, the particles on level 0)
+    if(p->G1>0 && cfd_amr::scope(p,pgc))
     ppic = new pic_f_amr(ppart,preini,pflow);
     else
     ppic = ppart;

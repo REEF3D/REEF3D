@@ -40,6 +40,9 @@ public:
     
 	void start(lexer*, fdm*, ghostcell*,field&,field&,field&,int) override final;
 
+private:
+    void around(lexer*, field&, field&);
+
 };
 
 #endif

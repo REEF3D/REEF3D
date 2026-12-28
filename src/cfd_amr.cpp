@@ -68,6 +68,8 @@ Architect: Hans Bihs
 #include"kepsilon_void.h"
 #include"kepsilon_IM1.h"
 #include"komega_IM1.h"
+#include"LES_smagorinsky.h"
+#include"LES_WALE.h"
 #include"rans_io.h"
 #include"6DOF_cfd.h"
 #include"cfd_amr_6dof.h"
@@ -198,8 +200,10 @@ bool cfd_amr::scope(lexer *p, ghostcell *pgc)
     why = "the one-step schemes N 40 5, 6 without heat or concentration (H 10, C 10)";
     else if(p->F80!=0 || p->F300!=0)
     why = "the level set (F 30) or single phase flow, no VOF (F 80) or multiphase (F 300)";
-    else if(!(p->T10==0 || p->T10==1 || p->T10==2 || p->T10==21 || p->T10==22))
-    why = "laminar flow or a RANS model (T 10 0, 1, 2, 21, 22)";
+    else if(!(p->T10==0 || p->T10==1 || p->T10==2 || p->T10==21 || p->T10==22 || p->T10==31 || p->T10==33))
+    why = "laminar flow, a RANS model (T 10 1, 2, 21, 22) or LES (T 10 31, 33)";
+    else if((p->T10==31 || p->T10==33) && p->T21!=0)
+    why = "LES with the filter of the grid (T 21 0)";
     else if(p->W30!=0 || p->W90!=0)
     why = "no compressibility W 30 or rheology W 90 (the air compressibility W 32 works, with G 7 0 and G 7 1)";
     else if(p->H10!=0 && p->C10!=0)
@@ -397,6 +401,7 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     // RANS and solids on the patches
     pturb0 = pturb;
     turb = (p->T10==1 || p->T10==2 || p->T10==21 || p->T10==22) && dynamic_cast<rans_io*>(pturb)!=nullptr ? 1 : 0;
+    les = (p->T10==31 || p->T10==33) ? 1 : 0;
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
@@ -953,6 +958,10 @@ void cfd_amr::patch_objects(r3patch *rp)
     c->pturb = new kepsilon_IM1(pp,a,pgc);
     else if(turb && (pp->T10==2 || pp->T10==22))
     c->pturb = new komega_IM1(pp,a,pgc);
+    else if(les && pp->T10==31)
+    c->pturb = new LES_smagorinsky(pp,a);
+    else if(les && pp->T10==33)
+    c->pturb = new LES_WALE(pp,a);
     else
     c->pturb = new kepsilon_void(pp,a,pgc);
 
@@ -2510,6 +2519,11 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         fill(l,fs);
         turb_step(l);
     }
+
+    // LES: with the velocities around the patches of the start of the step
+    if(les)
+    for(int l=1; l<=maxlev; ++l)
+    turb_step(l);
 
     // heat, concentration on all grids (before momentum, with the velocities of the start of the
     // step, as the driver's step on level 0)
