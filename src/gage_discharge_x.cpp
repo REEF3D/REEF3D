@@ -17,10 +17,11 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"gage_discharge_x.h"
+#include"reefckpt.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -40,8 +41,10 @@ gage_discharge_x::gage_discharge_x(lexer *p, fdm* a, ghostcell *pgc)
     if(p->mpirank==0 && p->P167>0)
     {
     // open file
-	qout.open("./REEF3D_Log/REEF3D-discharge_x.dat");
+	const bool head = reefckpt_open(qout,"./REEF3D_Log/REEF3D-discharge_x.dat",p->I45);   // I 45: continued
 
+    if(head)
+    {
     qout<<"number of x-discharge gages:  "<<p->P167<<endl<<endl;
     qout<<"x_coord  "<<endl;
     for(n=0;n<p->P167;++n)
@@ -54,6 +57,7 @@ gage_discharge_x::gage_discharge_x(lexer *p, fdm* a, ghostcell *pgc)
     qout<<"\t P"<<n+1;
 
     qout<<endl<<endl;
+    }
     }
 	
 	ini_location(p,a,pgc);

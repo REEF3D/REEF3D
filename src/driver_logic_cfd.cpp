@@ -710,7 +710,7 @@ void driver::logic_cfd()
     // projection, no mesh refinement; else X 14 1
     // X 14 not set: 11 with the single phase (F 41 1) where it is possible, else 1. Without air the water meets a falling
     // hull at once, there is no cushion of air in between: the loads of the step before are then too small, the body
-    // went 18 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
+    // went 7 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
     if(p->X14<0)
     p->X14 = (p->F41==1 && p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0) ? 11 : 1;
 
