@@ -60,6 +60,10 @@ void sixdof_obj::external_fluid_load(lexer *p, Eigen::Matrix<double,6,1> &F) con
     F(3) = Ke;
     F(4) = Me;
     F(5) = Ne;
+
+    // ... and the contacts with the particles of REEF3D::DEM
+    for(int qn=0; qn<6; ++qn)
+    F(qn) += Fcon[qn];
 }
 
 void sixdof_obj::external_properties(double &m, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Matrix3d &I) const

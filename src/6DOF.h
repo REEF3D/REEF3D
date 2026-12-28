@@ -82,6 +82,13 @@ public:
     virtual int body_count() const {return 0;}
     virtual void body_state(int, double*) const {}
 
+    // contacts with the particles of REEF3D::DEM (E 10 1): mass, inertia (body frame), DOF modes and hull of body
+    // n (false: a hull that changes its shape). contact_load: force and moment about the CoG (inertial frame) over
+    // the next time step, and the shift (3 displacements, 3 rotations) that takes out the penetration of the step
+    struct contact_hull {double mass, I[9]; int dof[6], tricount, entities; bool twoD; double **x,**y,**z; const int *tstart,*tend;};
+    virtual bool contact_body(int, contact_hull&) const {return false;}
+    virtual void contact_load(int, const double*, const double*) {}
+
     // checkpoints (P 48, I 45): the state of the bodies (the same on all ranks); restore false: the
     // checkpoint does not fit the bodies of this run
     virtual void ckpt_state(lexer*, std::vector<double>&) {}

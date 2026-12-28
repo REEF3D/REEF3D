@@ -774,6 +774,7 @@ void driver::logic_cfd()
     pdem = new dem_void();
 
     momentum_forcing::pdem = pdem;
+    pdem->structures(p6dof);
 
 // PIC (F 81 1, 2: the free surface and the momentum of the water from the particles; F 81 1
 // single phase (p = 0 at the surface, no air), F 81 2 with the air on the grid;

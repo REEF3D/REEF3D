@@ -12,7 +12,7 @@
 // with wet fractions (submerged volume, righting moment, floating box at rest), rolling of a cylinder and of
 // an ellipsoid on the floor and of a cylinder on a box, crossed cylinders, edge-edge contact of boxes,
 // cubes down to 0.05 mm (allowed penetration), STL files that are not closed, a box landing on an edge,
-// heaps with high restitution.
+// heaps with high restitution, hull of a floating body (signed distance, contacts, momentum, moving wall).
 //
 // Known failures are marked XFAIL with the work package of the DEM work plan that fixes them
 // (Dropbox Claude/dem_review/261129_REEF3D_DEM_workplan_handoff.md). They do not fail the test; a
@@ -1529,6 +1529,239 @@ static void test_wedged_rebounds()
     check(worst<3.0,"largest velocity after a step at most "+str(worst,3)+" times that before it (3)");
 }
 
+// ---------------------------------------------------------------------------------------------
+// hull of a floating body (6DOF): dem_shape::build_hull, dem_body::structure
+// ---------------------------------------------------------------------------------------------
+
+// the triangles of a box, every side in n x n squares
+static void hull_box(std::vector<double> &xyz, std::vector<int> &group, const dem_vec &lo, const dem_vec &hi, int g, int n=1, bool turned=false)
+{
+    for(int d=0; d<3; ++d)
+    for(int s=0; s<2; ++s)
+    for(int i=0; i<n; ++i)
+    for(int j=0; j<n; ++j)
+    {
+        const int a = (d+1)%3, b = (d+2)%3;
+        auto P = [&](int k, int l)
+        {
+            dem_vec x;
+            x(d) = s ? hi(d) : lo(d);
+            x(a) = lo(a) + (hi(a)-lo(a))*double(i+k)/n;
+            x(b) = lo(b) + (hi(b)-lo(b))*double(j+l)/n;
+            return x;
+        };
+        dem_vec q[6] = {P(0,0),P(1,0),P(1,1),P(0,0),P(1,1),P(0,1)};
+        if((s==0)!=turned)
+        {
+            std::swap(q[1],q[2]);
+            std::swap(q[4],q[5]);
+        }
+        for(auto &x : q)
+        for(int k=0; k<3; ++k)
+        xyz.push_back(x(k));
+        group.push_back(g);
+        group.push_back(g);
+    }
+}
+
+static double box_phi(const dem_vec &y, const dem_vec &lo, const dem_vec &hi)
+{
+    dem_vec q = (y-0.5*(lo+hi)).cwiseAbs() - 0.5*(hi-lo);
+    return q.cwiseMax(0.0).norm() + std::min(q.maxCoeff(),0.0);
+}
+
+// a floating body in the core: mass, inertia of a box of that size
+static int add_structure(dem_core &c, const dem_shape &S, const dem_vec &x, double m, const dem_vec &l)
+{
+    c.shapes.push_back(S);
+    dem_body B;
+    B.shape = int(c.shapes.size())-1;
+    B.id = int(c.bodies.size());
+    B.structure = true;
+    B.x = x;
+    B.m = m;
+    B.Is = dem_mat::Zero();
+    for(int d=0; d<3; ++d)
+    B.Is(d,d) = m/12.0*(l((d+1)%3)*l((d+1)%3) + l((d+2)%3)*l((d+2)%3));
+    c.bodies.push_back(B);
+    return B.id;
+}
+
+static void test_hull()
+{
+    std::cout<<"hull of a floating body"<<std::endl;
+    std::mt19937 g(5);
+    std::uniform_real_distribution<double> U(-1.0,1.0);
+    std::string err;
+
+    // signed distance: a box, a hull of two boxes that touch, a box with a cavity
+    for(int cs=0; cs<3; ++cs)
+    {
+        const dem_vec a0(-2,-1,-0.5), a1(2,1,0.5), b0(-1,-1,0.5), b1(0.5,1,1.0), h0(-1.8,-0.8,-0.3), h1(1.8,0.8,0.3);
+        std::vector<double> xyz;
+        std::vector<int> grp;
+        hull_box(xyz,grp,a0,a1,0,cs==0 ? 5 : 1);
+        if(cs==1) hull_box(xyz,grp,b0,b1,1);
+        if(cs==2) hull_box(xyz,grp,h0,h1,0,3,true);
+        dem_shape S;
+        bool ok = S.build_hull(xyz,grp,0.1,err);
+        double ephi = 0.0, egrad = 0.0;
+        for(int n=0; n<20000 && ok; ++n)
+        {
+            dem_vec y(3.0*U(g),2.0*U(g),1.5*U(g));
+            double ref = box_phi(y,a0,a1);
+            if(cs==1) ref = std::min(ref,box_phi(y,b0,b1));
+            if(cs==2) ref = std::max(ref,-box_phi(y,h0,h1));
+            double p = S.sdf(y);
+            ephi = std::max(ephi,fabs(p-ref));
+            // the gradient leads to the surface
+            egrad = std::max(egrad,fabs(S.sdf(y - p*S.sdf_grad(y))));
+        }
+        double vol = cs==0 ? 8.0 : (cs==1 ? 9.5 : 8.0-3.6*1.6*0.6);
+        const char *nm[3] = {"box in 300 triangles","two boxes that touch","box with a cavity"};
+        // (between the two boxes the closest triangle can lie on the common face)
+        check(ok && ephi<1.0e-12 && (cs==1 || egrad<1.0e-9) && fabs(S.volume-vol)<1.0e-9,std::string(nm[cs])+": distance to "+str(ephi,2)+", volume "+str(S.volume));
+    }
+
+    // surfaces that are not closed
+    {
+        std::vector<double> xyz;
+        std::vector<int> grp;
+        hull_box(xyz,grp,dem_vec(-1,-1,-1),dem_vec(1,1,1),0,4);
+        dem_shape S;
+        std::vector<double> x1(xyz.begin()+9*32,xyz.end());
+        std::vector<int> g1(grp.begin()+32,grp.end());
+        bool one = S.build_hull(x1,g1,0.1,err);
+        std::vector<double> x2(xyz.begin()+9*64,xyz.end());
+        std::vector<int> g2(grp.begin()+64,grp.end());
+        bool two = S.build_hull(x2,g2,0.1,err);
+        std::vector<double> x3;
+        std::vector<int> g3;
+        hull_box(x3,g3,dem_vec(-1,-1,-1),dem_vec(1,1,1),0,2,true);
+        bool turned = S.build_hull(x3,g3,0.1,err) && S.sdf(dem_vec::Zero())<-0.99;
+        check(!one && !two,"box without one and without two opposite sides: rejected");
+        check(turned,"box with all normals inward: turned round");
+    }
+
+    // a tray (box with a slot) held still: spheres, boxes and a cylinder come to rest on its deck, against its wall
+    {
+        dem_core c;
+        std::vector<double> xyz;
+        std::vector<int> grp;
+        hull_box(xyz,grp,dem_vec(-2,-1,-0.5),dem_vec(2,1,0),0,6);
+        hull_box(xyz,grp,dem_vec(-2.2,-1,-0.5),dem_vec(-2,1,0.6),1,2);
+        dem_material M;
+        M.friction = 0.4;
+        c.mats.push_back(M);
+        dem_shape S;
+        S.build_hull(xyz,grp,0.02,err);
+        int sp = sphere(c,0.1), bx = box(c,0.3,0.2,0.2), cy = cylinder(c,0.1,0.3);
+        add(c,sp,dem_vec(-1.88,0,0.3));
+        c.bodies.back().v = dem_vec(-0.5,0,0);
+        add(c,bx,dem_vec(0,0,0.2));
+        add(c,cy,dem_vec(1,0,0.25));
+        add(c,bx,dem_vec(-0.5,0,0.4));
+        c.bodies.back().q = dem_quat(Eigen::AngleAxisd(0.5,dem_vec(1,2,0.5).normalized()));
+        // (tilted a little, so that the sphere stays at the wall)
+        c.gravity = dem_vec(-1.0,0,-9.81);
+        // half over the edge of the deck, its centroid outside: tilts over the edge
+        add(c,bx,dem_vec(2.02,0.3,0.11));
+        c.initialize();
+        int st = add_structure(c,S,dem_vec::Zero(),1.0e30,dem_vec(4,2,0.5));
+        c.bodies[st].mov.setZero();
+        c.bodies[st].mow.setZero();
+        double deep = 0.0;
+        int two = 0;
+        for(int n=0; n<1500; ++n)
+        {
+            c.step(1.0e-3,nullptr);
+            deep = std::max(deep,c.maxpen);
+            int k = 0;
+            for(auto &C : c.contacts)
+            if((C.a==0 || C.b==0) && C.P(0)>0.0)
+            ++k;
+            two = std::max(two,k);
+        }
+        double vm = 0.0;
+        for(int n : {1,2,3})
+        vm = std::max(vm,c.bodies[n].v.norm());
+        check(fabs(c.bodies[0].x(2)-0.1)<1.0e-3 && fabs(c.bodies[1].x(2)-0.1)<1.0e-3 && fabs(c.bodies[2].x(2)-0.15)<1.0e-3 && vm<1.0e-3,
+              "sphere, box and cylinder at rest on the deck: heights "+str(c.bodies[0].x(2))+" "+str(c.bodies[1].x(2))+" "+str(c.bodies[2].x(2))+", velocity "+str(vm,2));
+        check(two==2,"a sphere in the corner of deck and wall has two contacts ("+str(two)+")");
+        check(c.bodies[4].x(2)<-1.0,"a box half over the edge falls off (height "+str(c.bodies[4].x(2),3)+")");
+        check(deep<2.0e-3,"deepest penetration "+str(deep,2));
+    }
+
+    // momentum: a heavy box and a sphere hit a free hull off its centre, without gravity
+    {
+        dem_core c;
+        std::vector<double> xyz;
+        std::vector<int> grp;
+        hull_box(xyz,grp,dem_vec(-1,-0.5,-0.25),dem_vec(1,0.5,0.25),0,3);
+        c.gravity.setZero();
+        c.mats.push_back(dem_material());
+        dem_shape S;
+        S.build_hull(xyz,grp,0.05,err);
+        int bx = box(c,0.4,0.4,0.4), sp = sphere(c,0.15);
+        add(c,bx,dem_vec(0.8,0.1,0.7));
+        c.bodies.back().v = dem_vec(0.2,0.1,-1.0);
+        add(c,sp,dem_vec(-0.7,-0.3,-0.6));
+        c.bodies.back().v = dem_vec(0,0.3,1.5);
+        c.initialize();
+        int st = add_structure(c,S,dem_vec::Zero(),400.0,dem_vec(2,1,0.5));
+        auto mom = [&](dem_vec &p, dem_vec &l)
+        {
+            p.setZero();
+            l.setZero();
+            for(auto &B : c.bodies)
+            {
+                dem_mat I = B.structure ? B.Is : dem_mat(B.Ib.asDiagonal());
+                dem_mat R = B.q.toRotationMatrix();
+                p += B.m*B.v;
+                l += B.x.cross(B.m*B.v) + R*I*R.transpose()*B.w;
+            }
+        };
+        dem_vec p0,l0,p1,l1;
+        mom(p0,l0);
+        for(int n=0; n<800; ++n)
+        {
+            // the free rotation of the hull, in a run a part of the acceleration that the 6DOF module gives
+            dem_body &H = c.bodies[st];
+            dem_mat R = H.q.toRotationMatrix(), I = R*H.Is*R.transpose();
+            H.alp = -I.inverse()*H.w.cross(I*H.w);
+            c.step(1.0e-3,nullptr);
+        }
+        mom(p1,l1);
+        check((p1-p0).norm()<1.0e-10*p0.norm() && c.bodies[st].v.norm()>0.01,"two impacts on a free hull: momentum changed by "+str((p1-p0).norm()/p0.norm(),2));
+        check((l1-l0).norm()<1.0e-3*l0.norm(),"angular momentum changed by "+str((l1-l0).norm()/l0.norm(),2));
+    }
+
+    // a hull with a prescribed velocity pushes a box along the floor and lifts another one
+    {
+        dem_core c;
+        std::vector<double> xyz;
+        std::vector<int> grp;
+        hull_box(xyz,grp,dem_vec(-0.5,-0.5,-0.1),dem_vec(0.5,0.5,0.1),0,1);
+        c.mats.push_back(dem_material());
+        c.planes.push_back(dem_plane());
+        dem_shape S;
+        S.build_hull(xyz,grp,0.02,err);
+        int bx = box(c,0.2,0.2,0.2);
+        add(c,bx,dem_vec(0.75,0,0.1));
+        add(c,bx,dem_vec(-0.2,0,0.32));
+        c.initialize();
+        int st = add_structure(c,S,dem_vec(0,0,0.11),1.0e30,dem_vec(1,1,0.2));
+        c.bodies[st].mov.setZero();
+        c.bodies[st].mow.setZero();
+        c.bodies[st].v = dem_vec(0.3,0,0);
+        for(int n=0; n<2000; ++n)
+        c.step(1.0e-3,nullptr);
+        const dem_body &A = c.bodies[0], &B = c.bodies[1], &H = c.bodies[st];
+        check(fabs(H.x(0)-0.6)<1.0e-9 && fabs(A.x(0)-H.x(0)-0.6)<1.0e-3 && fabs(A.v(0)-0.3)<1.0e-3,"moving wall: the box is pushed in front of it, distance "+str(A.x(0)-H.x(0)));
+        check(fabs(B.x(2)-0.31)<1.0e-3 && fabs(B.v(0)-0.3)<1.0e-3,"and the box on it is carried along, slid "+str(H.x(0)-0.2-B.x(0),3)+" m (v^2/(2 mu g) = 0.0092)");
+    }
+}
+
 int main()
 {
     test_bounce();
@@ -1560,6 +1793,7 @@ int main()
     test_stl_closed();
     test_landing_on_edge();
     test_wedged_rebounds();
+    test_hull();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;

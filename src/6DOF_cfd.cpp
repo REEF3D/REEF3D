@@ -316,3 +316,13 @@ void sixdof_cfd::refit_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &uv
     wvel(i,j,k) += alpha*p->dt*CPOR3*fz(i,j,k);
 }
 
+bool sixdof_cfd::contact_body(int n, contact_hull &H) const
+{
+    return fb_obj[n]->contact_body(H);
+}
+
+void sixdof_cfd::contact_load(int n, const double *F, const double *shift)
+{
+    // (a body of an external solver takes the load, its place belongs to that solver)
+    fb_obj[n]->contact_load(F,ext_drives(n) ? nullptr : shift);
+}

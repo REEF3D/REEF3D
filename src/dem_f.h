@@ -114,6 +114,9 @@ public:
     void line_bodies(lexer*, ghostcell*, const std::vector<double>&, std::vector<dem_body>&) override final;
     void line_loads(const std::vector<dem_line_load>&) override final;
 
+    // floating bodies (dem_f_6dof.cpp)
+    void structures(sixdof*) override final;
+
 private:
     // checkpoints: the restore waits for the set-up of the first step (ckpt_apply)
     void ckpt_apply(lexer*, ghostcell*);
@@ -121,7 +124,7 @@ private:
     void ckpt_unpack_full(dem_reader&, dem_body&, vector<int>&);
     bool ckpt_pending = false;
     bool ckpt_same = false;
-    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded
+    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded, 3: and the floating bodies
     void ckpt_check(ghostcell*, const vector<dem_body>&);
     vector<int> idshape, idmat;     // shape and material of every particle of dem.txt, by its id
     vector<double> ckpt_global;
@@ -150,6 +153,22 @@ private:
     void line_apply(dem_body&, double dt) const;
     unordered_map<int,dem_line_load> lineload;  // of every particle that a line pushed, by its id
     double linereach = 0.0;
+
+    // contacts with the floating bodies of the 6DOF module (dem_f_6dof.cpp)
+    struct hullbody
+    {
+        int nb = 0, shape = 0, mat = 0;
+        bool seen = false, in = false;
+        dem_vec v = dem_vec::Zero(), w = dem_vec::Zero();   // velocities at the start of the last step
+        dem_vec F = dem_vec::Zero(), T = dem_vec::Zero();   // contact force and moment about the CoG
+    };
+    void hull_setup(lexer*, ghostcell*);
+    void hull_insert(lexer*, ghostcell*);
+    void hull_remove(lexer*, ghostcell*);
+    sixdof *p6dof = nullptr;
+    vector<hullbody> hulls;
+    vector<double> hullstate;           // of a checkpoint
+    bool hullini = false;
 
     // point ownership in the domain decomposition
     bool owns(lexer*, double, double, double);
@@ -230,7 +249,7 @@ private:
 
     // contact loads (REEF3D_DEM/REEF3D-DEM-contact.dat): impulse and angular impulse of the particles on
     // the wall planes of dem.txt, on the grid walls and on the fixed particles, summed over the DEM steps
-    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt)
+    // of the fluid step. Six values per target: planes, grid walls, fixed particles (order of dem.txt), floating bodies
     void contact_loads();
     vector<double> cload;
     vector<int> fixedid;

@@ -37,6 +37,7 @@ class ghostcell;
 class field;
 class slice;
 class dem_shape;
+class sixdof;
 struct dem_body;
 
 // what the lines of REEF3D::CORAL (Z 40, rocks <name> fluid) do to a particle over the next fluid step: force and moment about
@@ -58,6 +59,9 @@ public:
     // fluid forcing inside the momentum RK stages (resolved: direct forcing, unresolved: momentum source)
     virtual void forcing_cfd(lexer*, fdm*, ghostcell*, int, double, field&, field&, field&, bool)=0;
     virtual void forcing_nhflow(lexer*, fdm_nhf*, ghostcell*, int, double, double*, double*, double*, slice&, bool, bool)=0;
+
+    // the floating bodies (X 10) that the particles touch
+    virtual void structures(sixdof*) {}
 
     // checkpoints (P 48, I 45): the scalars (the same on all ranks) and the particles of the rank; the
     // restore is kept and applied at the first step, after the set-up from dem.txt (same: the same

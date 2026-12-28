@@ -1,0 +1,21 @@
+{
+ "np": 2,
+ "steps": 100,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Contacts of DEM particles with a floating body (X 10 1): two spheres, two boxes and a cylinder fall on the deck of a floating box in still water, on 2 ranks, with checkpoints (P 48 50). REEF3D-DEM-contact.dat, target 3: the load that the 6DOF module takes, in the mean the weight of what lies on the deck.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "6dof",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::hull_insert, hull_remove",
+  "dem_shape::build_hull",
+  "sixdof_obj::contact_load"
+ ]
+}

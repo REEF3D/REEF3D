@@ -78,6 +78,12 @@ public:
     // ASCII or binary STL. pad: distance from the surface up to which the level-set grid reaches (the
     // radius of the largest sphere that can lie on the shape, whose centre is tested); at least 3 cells
     bool build_mesh(const string &file, double scale, int res, double pad=0.0);
+    // the hull of a floating body (6DOF): triangles (nine numbers each) in the frame of the body, which is
+    // kept (origin at its centre of gravity), group: the closed part of the hull they belong to. A hull is
+    // large against the particles that lie on it, so its distance comes from the triangles themselves (a
+    // tree of boxes, exact up to the edges) and not from a grid over the hull. spacing: size of the
+    // intervals in which its edges are searched, following the particles. false: message in err
+    bool build_hull(const vector<double> &xyz, const vector<int> &group, double spacing, string &err);
 
     void make_nodes(double spacing);
     void make_quadrature(int n);
@@ -155,7 +161,27 @@ public:
     vector<dem_vec> vert;
     vector<int> tri;
 
+    // hull: the places where a sphere touches it (centre y, body frame, outside): one per flat face, edge or
+    // corner within the distance reach, none that is only a slope towards a closer one
+    struct hull_point {dem_vec x, n; double d; int feature;};
+    void hull_touch(const dem_vec &y, double reach, vector<hull_point> &out) const;
+    // hull: the corners and the edges of the triangles that come closer to y than r
+    void hull_near(const dem_vec &y, double r, vector<int> &cor, vector<int> &edg) const;
+    bool hull() const {return !tree.empty();}
+
 private:
+    // hull: tree of boxes over the triangles, one root per closed part
+    struct hull_node {dem_vec lo, hi; int first, count, right;};     // count 0: children this+1 and right
+    vector<hull_node> tree;
+    vector<int> order, root;
+    vector<char> hole;                  // the part is the wall of a cavity (its normals point into it)
+    vector<int> tricor, triedge;        // per triangle: its corners and sharp edges (three each, -1 none)
+    vector<int> face, triedgeid;        // per triangle: its flat face, its edges (three)
+    vector<dem_vec> fnormal, enormal, vnormal;  // of the triangles, their edges (three each), the vertices
+    int build_tree(int first, int count, const vector<dem_vec> &mid);
+    double hull_distance(const dem_vec &y, dem_vec *grad) const;
+    void hull_triangles(const dem_vec &y, double r, vector<int> &out) const;
+
     void mesh_mass_properties(dem_vec &com, dem_mat &J, double &vol);
     void build_sdf_grid(int res, double pad=0.0);
     void finish_mesh_shape(bool rotate=true);
@@ -266,6 +292,16 @@ struct dem_body
     dem_vec Te = dem_vec::Zero();
     double me = 0.0;
     double Kre = 0.0;
+
+    // a floating body (6DOF) that the particles touch: its motion belongs to the 6DOF module. It takes part in
+    // the contacts of a step only, with its own acceleration there (acc, alp: fluid, weight, moorings) and the
+    // directions in which a contact can move it (mov, 0 for a fixed or prescribed one); no contacts with
+    // walls and with other bodies
+    bool structure = false;
+    dem_vec acc = dem_vec::Zero(), alp = dem_vec::Zero();
+    dem_vec mov = dem_vec::Ones(), mow = dem_vec::Ones();
+    dem_mat Is = dem_mat::Identity();   // inertia (body frame)
+    dem_vec shift = dem_vec::Zero(), turn = dem_vec::Zero();    // displacement and rotation by the split impulses
 
     // work
     dem_vec invm = dem_vec::Zero();  // diagonal inverse mass in world frame (2D masks)
@@ -420,6 +456,8 @@ private:
         vector<double> edgephi,nodephi;     // level set along an edge and at the nodes
         vector<dem_vec> nodey;              // nodes in the frame of the other body
         vector<char> nodeyset;
+        vector<int> cor,edg;                // of a hull: corners and edges near the other body
+        vector<dem_shape::hull_point> touch;
     };
     narrow_work nwork;
     void narrow(int a, int b, double margin, vector<dem_contact> &contacts, narrow_work &w);
