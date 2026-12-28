@@ -100,6 +100,9 @@ public:
     double sdf_cut(const dem_vec &y, double cut) const;
     double box_distance(const dem_vec &y) const;
     dem_vec sdf_grad(const dem_vec &y) const;
+    // hollow STL shape, sphere of the radius r with its centre at y: the faces (up to three, normals n and gaps)
+    // it touches within the margin in an inner corner. 0: not between faces, one contact from sdf and sdf_grad; -1: no contact
+    int hollow_faces(const dem_vec &y, double r, double margin, dem_vec n[3], double gap[3]) const;
 
     // support points of curved and meshed shapes: the points of the surface farthest along the direction
     // d (body frame), i.e. the deepest points against a plane with the inward normal -d. Returns their
@@ -187,7 +190,7 @@ private:
     void finish_mesh_shape(bool rotate=true);
     double sdf_grid(const dem_vec &y) const;
     double ellipsoid_closest(const dem_vec &y, dem_vec &x) const;
-    dem_vec sdf_grid_grad(const dem_vec &y) const;
+    dem_vec sdf_grid_grad(const dem_vec &y, double *length=nullptr) const;
     double mesh_distance(const dem_vec &y, double &winding) const;
     void icosphere(int levels);
 
@@ -199,6 +202,7 @@ private:
 
     // STL: the largest distance of the winding number from a whole number at the grid points, and where
     // (body frame); values other than 0 and 1; centroid in the file
+    bool hollow = false;                // not convex
     double winderr = 0.0;
     bool windover = false;
     dem_vec windpos = dem_vec::Zero(), com_file = dem_vec::Zero();

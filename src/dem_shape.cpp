@@ -293,6 +293,19 @@ bool dem_shape::build_mesh(const string &file, double scale, int res, double pad
     type = DEM_MESH;
     build_sdf_grid(res,pad);
 
+    // hollow: a vertex in front of the plane of a triangle
+    hollow = false;
+    for(size_t t=0; t<tri.size() && !hollow; t+=3)
+    {
+        dem_vec nt = (vert[tri[t+1]]-vert[tri[t]]).cross(vert[tri[t+2]]-vert[tri[t]]);
+        double nn = nt.norm();
+        if(nn<=1.0e-12*rbound*rbound)
+        continue;
+        nt /= nn;
+        for(size_t v=0; v<vert.size() && !hollow; ++v)
+        hollow = nt.dot(vert[v]-vert[tri[t]]) > 1.0e-3*rbound;
+    }
+
     // the winding number of a closed surface is 0 outside and 1 inside. A missing, doubled or turned
     // triangle gives values between them, and with them a wrong sign of the level set (a point 4 mm below a
     // cube of 20 mm was 0.8 mm inside it) and a wrong volume, mass and inertia
@@ -599,7 +612,7 @@ double dem_shape::sdf_grid(const dem_vec &y) const
     return (y-cs).norm();
 }
 
-dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
+dem_vec dem_shape::sdf_grid_grad(const dem_vec &y, double *length) const
 {
     dem_vec s = (y-g0)/gdx;
     dem_vec sc;
@@ -613,6 +626,8 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
         dem_vec cs = xb - sdf_grid(xb)*sdf_grid_grad(xb);
         dem_vec d = y-cs;
         double nd = d.norm();
+        if(length)
+        *length = 1.0;
         return nd>1.0e-300 ? dem_vec(d/nd) : dem_vec((s-sc).normalized());
     }
 
@@ -630,7 +645,75 @@ dem_vec dem_shape::sdf_grid_grad(const dem_vec &y) const
 
     dem_vec g(gx,gy,gz);
     double nn = g.norm();
+    if(length)
+    *length = nn/gdx;
     return nn>1.0e-12 ? dem_vec(g/nn) : dem_vec(y.normalized());
+}
+
+// The level set of a hollow shape is the distance to the nearest face. In an inner corner a sphere had one contact,
+// with one face in this step and with the other one in the next, and never came to rest. The faces are
+// found from the level set at six points around the centre, at the distance h of 0.2 r or 1.5 cells of the level-set
+// grid: near a convex or flat surface its gradient turns by not more than about h/r between them, so
+// a direction that differs by clearly more belongs to another face. A point where the gradient is
+// shorter than 1 lies between two faces and tells nothing; at the centre itself such a gradient held the
+// sphere 0.6 mm away from a face as if there were a third one. Not for spheres with a radius below two
+// cells: the grid does not resolve the corner for them
+int dem_shape::hollow_faces(const dem_vec &y, double r, double margin, dem_vec n[3], double gap[3]) const
+{
+    if(!hollow || type!=DEM_MESH || r<2.0*gdx)
+    return 0;
+
+    const double h = std::max(0.2*r,1.5*gdx);
+    const double same = cos(1.2*h/r + 0.09);
+    dem_vec cn[7];
+    double cg[7];
+    int nc = 0, faces = 0;
+    bool between = false;       // the centre itself
+    for(int k=0; k<7; ++k)
+    {
+        dem_vec s = dem_vec::Zero();
+        if(k>0)
+        s((k-1)/2) = k%2==1 ? h : -h;
+        double length;
+        dem_vec g = sdf_grid_grad(y+s,&length);
+        if(length<0.97)
+        {
+            if(k==0)
+            between = true;
+            continue;
+        }
+        ++faces;
+        // the plane of that face seen from the centre
+        double d = sdf_grid(y+s) - s.dot(g) - r;
+        if(d>=margin)
+        continue;
+        cn[nc] = g;
+        cg[nc] = d;
+        ++nc;
+    }
+
+    // the nearest first, each direction once
+    int nf = 0;
+    while(nf<3)
+    {
+        int best = -1;
+        for(int k=0; k<nc; ++k)
+        {
+            bool seen = false;
+            for(int q=0; q<nf; ++q)
+            seen = seen || cn[k].dot(n[q])>same;
+            if(!seen && (best<0 || cg[k]<cg[best]))
+            best = k;
+        }
+        if(best<0)
+        break;
+        n[nf] = cn[best];
+        gap[nf] = cg[best];
+        ++nf;
+    }
+    if(between && faces>0)
+    return nf>0 ? nf : -1;
+    return nf>1 ? nf : 0;
 }
 
 // ---------------------------------------------------------------------------------------------

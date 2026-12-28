@@ -422,6 +422,23 @@ void dem_core::narrow(int a, int b, double margin, vector<dem_contact> &contacts
 
         if(gap<margin)
         {
+            // hollow STL shape: in an inner corner the sphere touches several faces
+            dem_vec nf[3];
+            double gf[3];
+            int nc = Sg.hollow_faces(y,r,margin,nf,gf);
+            for(int q=0; q<nc; ++q)
+            {
+                dem_vec n = Bg.R*nf[q];
+                // feature: the direction of the face in the body frame, which stays with the face
+                int k = 0;
+                for(int d=1; d<3; ++d)
+                if(fabs(nf[q](d))>fabs(nf[q](k)))
+                k = d;
+                add(s,g,1 + 6*q + 2*k + (nf[q](k)>0.0 ? 0 : 1),Bs.x - n*(r+0.5*gf[q]),n,gf[q]);
+            }
+            if(nc!=0)
+            return;
+
             dem_vec n = Bg.R*Sg.sdf_grad(y);
             add(s,g,0,Bs.x - n*(r+0.5*gap),n,gap);
         }

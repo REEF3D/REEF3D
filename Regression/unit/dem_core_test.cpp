@@ -1762,6 +1762,70 @@ static void test_hull()
     }
 }
 
+// a sphere pressed into the inner corner of a fixed L-shaped STL (gravity at 45 deg to both faces) comes to rest on
+// both faces. With one contact, to the nearest face, it went back and forth between them without end, 0.6 mm
+// deep at dt = 10 ms (dem_shape::hollow_faces)
+static void test_inner_corner()
+{
+    std::cout<<"sphere in the inner corner of an L-shaped STL"<<std::endl;
+    const double p[6][2] = {{0,0},{0.014,0},{0.014,0.005},{0.005,0.005},{0.005,0.014},{0,0.014}};
+    const int cap[4][3] = {{0,1,2},{0,2,3},{0,3,4},{0,4,5}};
+    {
+        std::ofstream o("dem_test_l.stl");
+        o<<"solid l\n";
+        auto facet = [&](int a, int b, int c)
+        {
+            o<<"facet normal 0 0 0\nouter loop\n";
+            for(int i : {a,b,c}) o<<"vertex "<<p[i%6][0]<<" "<<(i/6)*0.03<<" "<<p[i%6][1]<<"\n";
+            o<<"endloop\nendfacet\n";
+        };
+        for(auto &t : cap)
+        {
+            facet(t[0],t[1],t[2]);
+            facet(t[0]+6,t[2]+6,t[1]+6);
+        }
+        for(int i=0; i<6; ++i)
+        {
+            int j = (i+1)%6;
+            facet(i,i+6,j+6);
+            facet(i,j+6,j);
+        }
+        o<<"endsolid l\n";
+    }
+    for(double r : {0.002,0.004})
+    for(double dt : {1.0e-3,1.0e-2})
+    {
+        dem_core c;
+        material(c,2650.0,0.3,0.2);
+        dem_shape S;
+        bool ok = S.build_mesh("dem_test_l.stl",1.0,32,r);
+        int il = add_shape(c,S);
+        int is = sphere(c,r);
+        // the L in the place of the file: turned by its principal frame, its lowest corner at the origin
+        dem_vec lo(1.0,1.0,1.0);
+        for(const dem_vec &v : S.vert)
+        lo = lo.cwiseMin(S.frame*v);
+        dem_body &A = add(c,il,-lo);
+        A.q = dem_quat(S.frame);
+        A.fixed = true;
+        add(c,is,dem_vec(0.0052+r,0.015,0.0062+r));
+        c.gravity = 9.81*dem_vec(-sqrt(0.5),0.0,-sqrt(0.5));
+        c.initialize();
+        run(c,dt,500);
+        double off = 0.0, vmax = 0.0;
+        for(int n=0; n<100; ++n)
+        {
+            c.step(dt,nullptr);
+            const dem_body &B = c.bodies[1];
+            off = std::max(off,std::max(std::fabs(B.x(0)-0.005-r),std::fabs(B.x(2)-0.005-r)));
+            vmax = std::max(vmax,B.v.norm());
+        }
+        check(ok && off<2.0e-5 && vmax<1.0e-6,"r = "+str(r*1000.0)+" mm, dt = "+str(dt*1000.0)+" ms: "+str(off*1000.0,2)
+              +" mm off the two faces, "+str(vmax,2)+" m/s, "+str(c.ncontacts)+" contacts");
+    }
+    std::remove("dem_test_l.stl");
+}
+
 int main()
 {
     test_bounce();
@@ -1794,6 +1858,7 @@ int main()
     test_landing_on_edge();
     test_wedged_rebounds();
     test_hull();
+    test_inner_corner();
 
     if(nfail)
     std::cout<<"FAILED: "<<nfail<<std::endl;
