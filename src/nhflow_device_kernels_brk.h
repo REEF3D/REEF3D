@@ -38,7 +38,7 @@ Architect: Hans Bihs
 //    nhk_brlim    vb_limit (A 582, A 579), swash_taper (A 597, A 553)
 //
 //  The ghost cells of the CPU next to the grid hold the value of the cell at the wall (gcsl_start4 1, gcsl_start4int 50):
-//  a neighbour outside is the column at the edge here.
+//  a neighbour outside is the column at the edge here; beyond a periodic side (C 22) the one at the other side.
 
 #define NHF_DEVICE_SOURCE_BRK(...)                                           \
     static const char *const nhf_kernel_source_brk = #__VA_ARGS__;           \
@@ -52,10 +52,11 @@ NHF_INL int nhf_bcl(int a, int n)
     return a<0 ? 0 : (a>=n ? n-1 : a);
 }
 
-//  the column (i,j) or the one at the edge next to it
+//  the column (i,j) or the one at the edge next to it; with periodic sides in y (ti[0] 1) the one at the other side
 NHF_INL int nhf_bs(const nhf_par P, int i, int j)
 {
-    return nhf_s(P,nhf_bcl(i,P.knox),nhf_bcl(j,P.knoy));
+    const int jp = P.ti[0]==0 ? nhf_bcl(j,P.knoy) : (j<0 ? j+P.knoy : (j>=P.knoy ? j-P.knoy : j));
+    return nhf_s(P,nhf_bcl(i,P.knox),nhf_bcl(jp,P.knoy));
 }
 
 //  the small width of a column (the band, the filter)
@@ -200,11 +201,11 @@ NHF_INL void nhk_brflt(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         {
         sfr sy = 0.0f;
 
-        if(j<P.knoy-1)
-        sy += nhf_bcoef(P,wl,wt,zn,q+1,l,dyp[j+P.mg])*(f[q+1] - c);
-
-        if(j>0)
-        sy += nhf_bcoef(P,wl,wt,zn,q-1,l,dyp[j-1+P.mg])*(f[q-1] - c);
+        // (at a wall the neighbour is the column itself: no flux)
+        const int qw = nhf_bs(P,i,j+1);
+        const int qe = nhf_bs(P,i,j-1);
+        sy += nhf_bcoef(P,wl,wt,zn,qw,l,dyp[j+P.mg])*(f[qw] - c);
+        sy += nhf_bcoef(P,wl,wt,zn,qe,l,dyp[j-1+P.mg])*(f[qe] - c);
 
         sum += sy;
         }

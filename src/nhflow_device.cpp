@@ -243,7 +243,9 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
     no(p->W200>0,"atmospheric forcing (W 200)");
-    no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
+    no(p->periodic1>0 || p->periodic3>0,"periodic sides in x or z");
+    // periodic in y (C 22): one rank that is its own neighbour (read_grid, periodic_self), the explicit step on one grid
+    no(p->periodic2>0 && (mb || p->A534==1 || p->geo_curv==1),"periodic sides in y in the semi-implicit step, on blocks or on the curvilinear grid");
     no(p->P64>0 || p->P65>0 || p->P66>0,"pressure and velocity probes (P 64, P 65, P 66)");
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
@@ -288,6 +290,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
                            std::vector<std::vector<double> > &rhy)
 {
         const int gx0 = p->knox, gy0 = p->knoy;
+        const bool per = p->periodic2>0 && p->j_dir==1;      // periodic sides in y (C 22)
         std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
 
         for(int ii=0; ii<gx0+2; ++ii)
@@ -295,7 +298,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
         for(int jj=0; jj<gy0+2; ++jj)
         gy[jj] = p->DYN[p->marge-1+jj];
         gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
-        gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
+        gy[0] = gy[per ? gy0 : 1]; gy[gy0+1] = gy[per ? 1 : gy0];
 
         double Hx=0.0, Hy=0.0;
         for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
@@ -349,7 +352,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
             }
 
             cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
-            cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
+            cyw[0] = cyw[per ? by : 1]; cyw[by+1] = cyw[per ? 1 : by];
 
             rmg_level_desc dl = {bx,by,nzl,rx,ry,0};
             rdesc.push_back(dl);
@@ -861,7 +864,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(rmg!=nullptr)
         rmg->use_buffer(be->bytes_buffer(),rmgoff);
 
-        if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
+        if(rmg!=nullptr && !rmg->build(rdesc,0,p->periodic2>0 && p->j_dir==1 ? 1 : 0,true,B+rmgoff,e))
         {
         delete rmg;
         rmg = nullptr;
@@ -1252,6 +1255,21 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
             for(int it=0; it<maxit; ++it)
             {
                 double change = 0.0;
+
+                // periodic sides in y: the columns beyond a side are those at the other one
+                if(p->periodic2>0 && p->j_dir==1)
+                for(i=0; i<p->knox; ++i)
+                for(k=0; k<p->knoz; ++k)
+                {
+                j=0;
+                const double w0 = W[IJK];
+                j=p->knoy;
+                W[IJK] = w0;
+                j=p->knoy-1;
+                const double w1 = W[IJK];
+                j=-1;
+                W[IJK] = w1;
+                }
 
                 LOOP
                 if(p->DF[IJK]>0)
@@ -1747,6 +1765,15 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
             pgc->gcsl_start4(p,s,v);
             std::memcpy(f,s.V,sizeof(double)*size_t(n));
         };
+    }
+
+    // periodic sides in y: the edge cells of the sides (under the bed, over the surface, beyond x), which the cross terms of
+    // the implicit diffusion read (ghostcell::start4V_edges in nhflow_idiff, nhflow_idiff_scalar)
+    if(p->periodic2>0 && p->j_dir==1
+       && ((dif && (g==NG_UH || g==NG_VH || g==NG_WH)) || g==NG_KIN || g==NG_EPS))
+    {
+        const std::function<void(double*)> cells = run;
+        run = [=](double *f){cells(f); pgc->start4V_edges(p,f);};
     }
 
     std::vector<double> z(n,0.0), a(n), b(n);
@@ -3293,6 +3320,7 @@ void nhflow_device::tsolve(lexer *p, const nhf_host_par &H, int c)
 
     a[40]=offF[NA_TX0]; a[41]=c; a[42]=offB[NB_F4]; a[43]=offB[NB_DF]; a[44]=offB[NB_WET]; a[45]=offB[NB_WALLF];
     a[46]=offF[NA_TC]; a[47]=offF[NA_TWU];
+    K.ti[1] = (p->periodic2>0 && p->j_dir==1) ? 1 : 0;       // periodic sides in y: no cut-off there
     run(NHK_tmat,K);
 
     std::string err;
@@ -3394,6 +3422,7 @@ void nhflow_device::sigma(lexer *p, int Ei)
     a[6]=offF[NA_WL]; a[7]=offF[NA_SIG]; a[8]=offF[NA_SGX]; a[9]=offF[NA_SGY]; a[10]=offF[NA_SGXX]; a[12]=offF[NA_SGZ];
     a[13]=offF[NA_DXP]; a[14]=offF[NA_DYP]; a[15]=offF[NA_DXN]; a[16]=offF[NA_DYN];
     a[17]=offB[NB_WET]; a[18]=offB[NB_F7]; a[19]=offB[NB_SXOK];
+    a[20] = (p->periodic2>0 && p->j_dir==1) ? 1 : 0;
     run(NHK_sigma,K);
 }
 

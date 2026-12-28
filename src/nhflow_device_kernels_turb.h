@@ -404,10 +404,10 @@ NHF_INL void nhk_tmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     if(i<P.knox-1 && df[n+sx]==2)
     iv2 = 0.0f;
 
-    if(j==0 || df[n-sy]==2)
+    if((j==0 && P.ti[1]==0) || df[n-sy]==2)
     jv1 = 0.0f;
 
-    if(j==P.knoy-1 || df[n+sy]==2)
+    if((j==P.knoy-1 && P.ti[1]==0) || df[n+sy]==2)
     jv2 = 0.0f;
 
     const sfr up1 = nhf_max(iv1,0.0f);

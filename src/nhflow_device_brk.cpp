@@ -142,6 +142,7 @@ void nhflow_device::breaking(lexer *p, int s, int Eo)
     nhf_host_par C = *H0;
     columns(C);
     C.dt = p->dt;
+    C.ti[0] = (p->periodic2>0 && p->j_dir==1) ? 1 : 0;       // periodic sides in y
 
     // A 550 1
     if(p->A550==1)

@@ -1220,6 +1220,21 @@ NHF_INL void nhk_sigma(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         F[P.a[8]+f] = sx;
         F[P.a[9]+f] = sy;
         F[P.a[10]+f] = sxx;
+
+        // periodic sides in y: the ghost columns next to the sides (the mixed terms of the diffusion read them)
+        if(P.a[20]==1 && j==0)
+        {
+        F[P.a[8]+f+P.knoy*P.kmaxF] = sx;
+        F[P.a[9]+f+P.knoy*P.kmaxF] = sy;
+        F[P.a[10]+f+P.knoy*P.kmaxF] = sxx;
+        }
+
+        if(P.a[20]==1 && j==P.knoy-1)
+        {
+        F[P.a[8]+f-P.knoy*P.kmaxF] = sx;
+        F[P.a[9]+f-P.knoy*P.kmaxF] = sy;
+        F[P.a[10]+f-P.knoy*P.kmaxF] = sxx;
+        }
     }
 }
 

@@ -218,7 +218,7 @@ public:
     //  kernel of an iteration after the stop does nothing (the gate, kgate). The host queues a batch of
     //  iterations (as many as the last solve needed, at least 1) and waits once; if the iteration has not
     //  stopped, one more at a time (polls). The same iteration as krylov() but for the scalars in single
-    //  precision; x starts as 0. Not with the column data of N 27 or periodic levels (krylov() then).
+    //  precision; x starts as 0. Not with the column data of N 27 (krylov() then).
     int krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                    double tol,int maxit,double &relres);
     //  krylov_gpu's waits for the stop since the last reset_vcycles()
