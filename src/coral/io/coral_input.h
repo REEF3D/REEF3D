@@ -162,16 +162,23 @@ Architect: Hans Bihs
 //        mass, damping, memory and restoring in her axes with the terms of the turning axes (Munk's yaw moment too: no 'munk' in
 //        hull_calm), waves by their direction relative to her and at her place; without it, a line on the screen once she has
 //        turned by 10 deg; coral/hydro/coral_hydro_load.h)
-//   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] | box ...> [scale <s>] [rotz <deg>]
-//          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
+//   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [freeboard <h> <n>] | box ...> [scale <s>] [rotz <deg>]
+//          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both|nonlinear|all>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
-//          [free_surface <prefix>] [save <file>] [vtk <file>]
+//          [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <0.8>] [mass <m>] [cog <x y z>]
+//          [running_trim [iterations <n>] [tolerance <t>]] [free_surface <prefix>] [save <file>] [vtk <file>]
 //        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water, fixed
 //        sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
 //        thin-ship integral and Dawson's double-body linearised Rankine panel method (coral/panel/coral_panel_resistance.h).
 //        The mesh is the wetted hull below z = 0, symmetric about y = 0; length: the reference length of Fr (default the
 //        waterline length). fs_*: Dawson's free-surface grid (in L: 0.75 ahead, 1.5 behind, 0.6 wide; 24 panels per
 //        transverse wave, at most 0.025 L, lateral growth 1.02); free_surface writes the elevation per speed.
+//        nonlinear (all: the three of them): both conditions of the water surface on the surface itself, the hull wet up to the wave along
+//        her side, by iteration (coral/panel/coral_panel_nonlinear.h); the mesh then reaches above the water (freeboard, higher than
+//        the bow wave; a mesh in two halves with a closed stern line, no dry transom); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
+//        the residual of the kinematic condition over U; nl_relax: share of each change of the surface, less than 1 if it does not
+//        converge; fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
+//        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.
 //        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
 //   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]
 //          (wavelengths <lambda_min/L> <lambda_max/L> <n> | frequencies <w0_min> <w0_max> <n> | encounter <we_min> <we_max> <n>)

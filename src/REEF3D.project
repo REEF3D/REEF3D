@@ -1063,6 +1063,7 @@
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
           <File Name="coral/panel/coral_panel_mesh.h"/>
           <File Name="coral/panel/coral_panel_modes.h"/>
+          <File Name="coral/panel/coral_panel_nonlinear.h"/>
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
           <File Name="coral/panel/coral_panel_solver.h"/>
@@ -2977,6 +2978,7 @@
           <File Name="coral/panel/coral_panel_hmatrix.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
           <File Name="coral/panel/coral_panel_modes.cpp"/>
+          <File Name="coral/panel/coral_panel_nonlinear.cpp"/>
           <File Name="coral/panel/coral_panel_rankine.cpp"/>
           <File Name="coral/panel/coral_panel_resistance.cpp"/>
           <File Name="coral/panel/coral_panel_control.cpp"/>

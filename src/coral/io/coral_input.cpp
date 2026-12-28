@@ -4668,7 +4668,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 j += 5;
                 double a2 = 0.0;
                 if(j < (int)it.t.size() && it.t[j]=="a2") {a2 = it.num(j+1); j += 2;}
-                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
+                double fb = 0.0;
+                int nf = 0;
+                if(j < (int)it.t.size() && it.t[j]=="freeboard")
+                {
+                    fb = it.num(j+1); nf = (int)it.num(j+2); j += 3;
+                    if(!(fb > 0.0) || nf < 1) it.fail("freeboard <height> <panels>");
+                }
+                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2, fb, nf);
             }
             else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
             else if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
@@ -4710,8 +4717,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
                 if(ro.trim_iter < 1 || !(ro.trim_tol > 0.0)) it.fail("running_trim: iterations >= 1, tolerance > 0");
             }
+            if(it.has("method") && k=="resistance" && (it.word("method")=="nonlinear" || it.word("method")=="all")) ro.nonlinear = true;
             hull_waterline hw;
-            try {hw = waterline(ro.running_trim ? pm.below_water() : pm);}
+            try {hw = waterline(ro.running_trim || ro.nonlinear ? pm.below_water() : pm);}
             catch(const std::exception &e) {it.fail(e.what());}
             const double L = ro.L > 0.0 ? ro.L : hw.xb - hw.xs;
             for(double x : v)
@@ -4724,7 +4732,22 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const std::string me = it.word("method");
                 if(me=="michell") ro.dawson = false;
                 else if(me=="dawson") ro.michell = false;
-                else if(me!="both") it.fail("method: michell, dawson or both");
+                else if(me=="nonlinear") ro.michell = ro.dawson = false;
+                else if(me!="both" && me!="all") it.fail("method: michell, dawson, both, nonlinear or all");
+            }
+            if(ro.nonlinear)
+            {
+                ro.nl_iter = (int)it.get("nl_iterations", (double)ro.nl_iter);
+                ro.nl_tol = it.get("nl_tolerance", ro.nl_tol);
+                ro.nl_relax = it.get("nl_relax", ro.nl_relax);
+                ro.fs_raise = it.get("fs_raise", ro.fs_raise);
+                if(!ro.running_trim)
+                {
+                    ro.mass = it.get("mass", 0.0);
+                    if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
+                }
+                if(ro.nl_iter < 1 || !(ro.nl_tol > 0.0) || !(ro.nl_relax > 0.0) || ro.nl_relax > 1.0 || !(ro.fs_raise > 0.0))
+                    it.fail("nl_iterations >= 1, nl_tolerance and fs_raise > 0, 0 < nl_relax <= 1");
             }
             ro.lambda_max = it.get("lambda_max", ro.lambda_max);
             ro.fs_up = it.get("fs_up", ro.fs_up);

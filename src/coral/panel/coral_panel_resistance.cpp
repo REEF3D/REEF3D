@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_resistance.h"
 #include"coral/panel/coral_panel_green.h"
 #include"coral/panel/coral_panel_hmatrix.h"
+#include"coral/panel/coral_panel_nonlinear.h"
 #include<Eigen/Sparse>
 #include<algorithm>
 #include<chrono>
@@ -686,22 +687,26 @@ std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resist
 {
     // running_trim: m with its freeboard; at rest the part below z = 0
     const bool run = o.running_trim && o.dawson;
-    if(run)
+    if(run || o.nonlinear)
     {
         double zmax = -1e300;
         for(const panel &q : m.p) for(int k=0; k<q.nv; ++k) zmax = std::max(zmax, q.v[k](2));
         if(!(zmax > 1.0e-6*extent(m)))
-            throw std::runtime_error("resistance: running_trim needs the hull above the still water level too (its freeboard)");
+            throw std::runtime_error(std::string("resistance: ") + (o.nonlinear ? "the nonlinear method" : "running_trim") + " needs the hull above the still water level too (its freeboard)");
     }
-    const panel_mesh rest = run ? m.below_water() : panel_mesh();
-    const panel_mesh &m0 = run ? rest : m;
+    const panel_mesh rest = run || o.nonlinear ? m.below_water() : panel_mesh();
+    const panel_mesh &m0 = run || o.nonlinear ? rest : m;
+    if(!(m0.hydrostatics(0).volume > 0.0))
+        throw std::runtime_error("resistance: the panels enclose no volume below z = 0 (their normals must point into the water)");
     const hull_waterline w = waterline(m0);
     const double L = o.L > 0.0 ? o.L : w.xb - w.xs;
     std::unique_ptr<dawson_solver> ds;
     if(o.dawson && !run) ds = std::make_unique<dawson_solver>(m0, o);
-    const panel_hydrostatics h0 = run ? m0.hydrostatics(0) : panel_hydrostatics();
+    const panel_hydrostatics h0 = run || o.nonlinear ? m0.hydrostatics(0) : panel_hydrostatics();
     const double W = o.g*(o.mass > 0.0 ? o.mass : o.rho*h0.volume);
     const double xg = o.has_cog ? o.cog(0) : h0.cob(0), zg = o.has_cog ? o.cog(2) : 0.0;
+    std::unique_ptr<nonlinear_waves> nl;
+    if(o.nonlinear) nl = std::make_unique<nonlinear_waves>(m, o, L, W, xg, zg);
     std::vector<resistance_result> res;
     for(size_t i=0; i<o.U.size(); ++i)
     {
@@ -764,6 +769,22 @@ std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resist
             r.dawson_wl_fixed = r.dawson_wl;
             r.S_run = r.S;
         }
+        if(nl)
+        {
+            nl->solve(r.U, r);
+            if(!o.fs_out.empty())
+            {
+                char b[24];
+                std::snprintf(b, sizeof(b), "_nl_%02d.dat", (int)i);
+                std::ofstream out(o.fs_out + b);
+                out<<"# nonlinear free surface (half, y >= 0), U = "<<r.U<<" m/s, Fr = "<<r.Fr<<"\n# x y zeta [m]\n";
+                for(const Vec3 &c : nl->surface) out<<c(0)<<" "<<c(1)<<" "<<c(2)<<"\n";
+                std::snprintf(b, sizeof(b), "_side_%02d.dat", (int)i);
+                std::ofstream side(o.fs_out + b);
+                side<<"# wave along the side of the hull, U = "<<r.U<<" m/s, Fr = "<<r.Fr<<"\n# x zeta [m]\n";
+                for(const auto &q : nl->profile) side<<q.first<<" "<<q.second<<"\n";
+            }
+        }
         if(ds && !o.fs_out.empty())
         {
             char b[16];
@@ -777,6 +798,7 @@ std::vector<resistance_result> ship_resistance(const panel_mesh &m, const resist
             std::printf("resistance: Fr %.3f  Cw Michell %.4e  Dawson %.4e (+ waterline term %.4e)\n", r.Fr,
                         o.michell ? r.cw(r.michell, o.rho) : 0.0, o.dawson ? r.cw(r.dawson_p, o.rho) : 0.0,
                         o.dawson ? r.cw(r.dawson_wl, o.rho) : 0.0);
+        if(o.verbose && nl) std::printf("resistance: Fr %.3f  Cw nonlinear %.4e%s\n", r.Fr, r.cw(r.nl_R, o.rho), r.nl_converged ? "" : " (NOT converged)");
         res.push_back(r);
     }
     return res;
@@ -795,17 +817,28 @@ void write_resistance(const std::string &file, const std::vector<resistance_resu
          "My [N m] (about y through the origin, > 0 bow down), sinkage [m] (< 0 sinks), trim [deg] (> 0 bow up): linear "
          "hydrostatics at the fixed position, or (running_trim) those of the balance with columns 5 - 13 at that position; "
          "solutions of the running trim (0: fixed position), converged (1 / 0), sinkage [m] and trim [deg] estimated at the "
-         "fixed position, R_Dawson [N] and R_waterline [N] at the fixed position, wetted surface at the running position [m^2]\n";
+         "fixed position, R_Dawson [N] and R_waterline [N] at the fixed position, wetted surface at the running position [m^2]";
+    if(o.nonlinear)
+        out<<"; nonlinear method: R [N], Cw, sinkage [m], trim [deg], wetted surface up to the wave [m^2], iterations, converged (1 / 0), "
+             "residuals (kinematic over U, dynamic over the stagnation pressure)";
+    out<<"\n";
     for(const resistance_result &q : r)
     {
         char b[512];
-        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %d %d %.8e %.8e %.8e %.8e %.8e\n",
+        std::snprintf(b, sizeof(b), "%.6g %.6g %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %.8e %d %d %.8e %.8e %.8e %.8e %.8e",
                       q.U, q.Fr, q.michell,
                       q.cw(q.michell, o.rho), q.dawson_p, q.cw(q.dawson_p, o.rho), q.dawson_wl, q.cw(q.dawson_wl, o.rho),
                       q.dawson_plin, q.dawson_db, q.dawson_fz, q.dawson_fzt, q.dawson_my, q.sinkage, q.trim,
                       o.running_trim ? q.iterations : 0, q.converged ? 1 : 0, q.sinkage_fixed, q.trim_fixed, q.dawson_p_fixed,
                       q.dawson_wl_fixed, q.S_run);
         out<<b;
+        if(o.nonlinear)
+        {
+            std::snprintf(b, sizeof(b), " %.8e %.8e %.8e %.8e %.8e %d %d %.3e %.3e", q.nl_R, q.cw(q.nl_R, o.rho), q.nl_sinkage, q.nl_trim, q.nl_S,
+                          q.nl_iterations, q.nl_converged ? 1 : 0, q.nl_kin, q.nl_dyn);
+            out<<b;
+        }
+        out<<"\n";
     }
 }
 }
