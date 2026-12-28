@@ -79,11 +79,44 @@ bool mooring_system::equilibrium_at(const model &m, double t, bool start_ends)
     // slack segments) or with points, the whole system (compression stage, dynamic relaxation)
     bool flat = true;
     for(const line_t &L : lines_)
-        flat = flat && !obst_ && !L.surf && !L.fbed && !(L.p.EI > 0.0);
+        flat = flat && !obst_ && !touch_ && !L.surf && !L.fbed && !(L.p.EI > 0.0);
     calm_ = obst_ != nullptr;
-    bool ok = points_.empty() && flat && equilibrium_lines(m, t);
-    if(!ok)
-        ok = equilibrium_system(m, t);
+    auto solve = [&]()
+    {
+        bool q = points_.empty() && flat && equilibrium_lines(m, t);
+        if(q)
+            return true;
+        // lines that press on each other: with a soft contact first, which then gets as stiff as it is
+        if(touch_)
+            for(double f : {1.0e-3, 1.0e-2, 0.1})
+            {
+                cfac_ = f;
+                equilibrium_system(m, t);
+            }
+        cfac_ = 1.0;
+        return equilibrium_system(m, t);
+    };
+    update_wakes();
+    bool ok = solve();
+    // the wakes of the lines move with them: again until they fit the shape
+    if(wake_)
+    {
+        double U = 1.0e-3;
+        for(const line_t &L : lines_)
+            for(int i=0; i<=L.N; ++i) U = std::max(U, current_at(r_[L.off+i](2)).norm());
+        double ch = 1.0e300;
+        int it = 0;
+        for(; it<200 && ok && ch > 1.0e-7*U; ++it)
+        {
+            ch = update_wakes(it < 5 ? 1.0 : it < 50 ? 0.5 : 0.2);
+            if(ch > 1.0e-7*U) ok = solve();
+        }
+        if(ok && ch > 1.0e-7*U && msg_)
+            (*msg_)<<"CORAL: warning: mooring system "<<name_<<": the wakes between the lines do not settle in the static solution (the last change "
+                   <<ch<<" m/s): the run starts from there"<<std::endl;
+    }
+    if(!ok && (touch_ || wake_) && msg_)
+        (*msg_)<<"CORAL: warning: mooring system "<<name_<<": no static solution of the lines with their contacts: the run starts from the shape found"<<std::endl;
     calm_ = false;
     for(auto &x : v_) x.setZero();
     // frictionless equilibrium (friction is indeterminate at rest): the nodes stick where they lie from the start
@@ -429,9 +462,13 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     };
     onto(r_);
     // colours: unknowns of one colour have disjoint rows
-    std::vector<int> color(nf, -1);
-    std::vector<std::set<int>> used;
+    std::vector<int> color;
     int ncol = 0;
+    auto colours = [&]()
+    {
+    color.assign(nf, -1);
+    ncol = 0;
+    std::vector<std::set<int>> used;
     for(int j=0; j<nf; ++j)
     {
         int c = 0;
@@ -446,6 +483,8 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         color[j] = c;
         used[c].insert(rows[j].begin(), rows[j].end());
     }
+    };
+    colours();
     state s{r_, v_}, st = s;
     std::vector<Vec3> a, ap;
     auto resid = [&](state &x, std::vector<Vec3> &out)
@@ -487,6 +526,24 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     // scale of its diagonal
     auto jacobian = [&]() -> double
     {
+        // lines that touch: the nodes of both segments depend on each other
+        if(touch_)
+        {
+            contacts_find(s, 0.0);
+            bool more = false;
+            for(const contact_pair &q : cp_)
+                for(int e=0; e<2; ++e)
+                    for(int f=0; f<2; ++f)
+                    {
+                        const int i = node_of[lines_[q.k1].off + q.j1 + e], j = node_of[lines_[q.k2].off + q.j2 + f];
+                        if(pos[i] >= 0 && pos[j] >= 0 && !rows[pos[i]].count(pos[j]))
+                        {
+                            link(i, j);
+                            more = true;
+                        }
+                    }
+            if(more) colours();
+        }
         J.clear();
         double dmax = 1.0;
         for(const line_t &L : lines_)
@@ -567,6 +624,10 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         }
         return rmax(a) <= tro;
     };
+    // lines with contacts or wakes are solved many times: there the round-off of the segments is good enough
+    double tolc = tol;
+    if(touch_ || wake_)
+        for(const line_t &L : lines_) tolc = std::max(tolc, roundoff(L));
     auto newton = [&](bool watchdog) -> bool
     {
     bool ok = false;
@@ -577,7 +638,7 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     {
     creg_ = stage==0 ? 0.01 : 0.0;
     double r = resid(s, a), lam = -1.0;
-    ok = rmax(a) <= tol;
+    ok = rmax(a) <= tolc;
     // watchdog (if asked): up to 5 full Newton steps in a row may raise the residual (stiff axial springs that
     // the linearized step stretches, e.g. a bending beam starting straight); the best state is kept
     state sbest = s;
@@ -633,7 +694,7 @@ bool mooring_system::equilibrium_system(const model &m, double t)
         }
         if(!moved)
             break;
-        ok = rmax(a) <= tol;
+        ok = rmax(a) <= tolc;
     }
     if(r > rbest)
     {
@@ -735,7 +796,7 @@ bool mooring_system::equilibrium_system(const model &m, double t)
     ok = ok || newton2();
     for(double T_relax : {2.0, 30.0})
     {
-        if(ok)
+        if(ok || cfac_ < 1.0)              // (soft contacts: only the way to the stiff ones)
             break;
         relax(T_relax);
         ok = newton2();

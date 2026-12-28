@@ -472,6 +472,13 @@ Architect: Hans Bihs
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [EI_stick <EI> M_slip <M> [M_slip_T <c>]] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
 //        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...] [bend_stiffener_p<i> ...]
 //        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v s>] [pretension <T> [pretension_end <a|b>]]
+//        [contents <rho> d_i <D_i> [flow <kg/s>] [slugs <rho> <length> <period> [from <t>] [count <n>]]]
+//        (contents: a pipe of the inner diameter d_i filled with a fluid of the density rho, its mass comes on top of 'mass' (the empty
+//        pipe); flow: it runs from end a to end b (< 0: from b to a) with this mass flow, the same in every section: the force of the flow in
+//        bends, its Coriolis force where the pipe turns; ends on bodies, on the ground and at other lines with a flow take it up, at a free
+//        end it leaves as a jet (coral_mooring_flow.cpp); the tensions are effective ones; slugs: pieces of another density and this length in
+//        the pipe enter with the flow every period, from a time on (default the start), count of them (default without end); dynamic lines;
+//        contents, d_i and flow also in line_type)
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -547,6 +554,17 @@ Architect: Hans Bihs
 //        dynamic line takes the free surface and kinematics of the waves of coral.txt, of the resolved fluid
 //        with fluid_kinematics, or else still water at z = 0 of CORAL's frame: with REEF3D set
 //        fluid_coupling origin 0 0 <F 60> or fluid_kinematics, CORAL warns otherwise)
+//   line_contact <name> lines <l1> [<l2> ...] [against <l3> ...] [k <k>] [c <c>] [mu <mu>] [v_eps <0.01>] [wake [lift <c>]] [no_contact]
+//        (dynamic lines that touch each other (clashing risers, crossing mooring lines, a cable over a line): every two of the lines, or each of
+//        the first with each of those after 'against'; names or patterns with * and ?, a name stands for all sections of the line; a line does not
+//        touch itself. k: stiffness of the contact [N/m] (default: two nodes that meet at 2 m/s press the lines into each other by 5 % of the sum of their
+//        radii, softer if the time step of the lines does not bear it; a given one may make the time step smaller), c: damping [N s/m] (default a tenth of the critical one), mu: friction, v_eps: its speed [m/s]. The impulse of a hit hardly
+//        depends on k, its largest force does: for the force on a coating give the stiffness of both walls in series.
+//        wake: the lines stand in the wake of each other in the current (Huse 1993: less current and drag for the line downstream, which is why
+//        risers clash), also in the static start; lift: the pull into the middle of the wake (Rawlins' hypothesis; from tests, default 0);
+//        no_contact: the wake alone; a pretension is that of the line on its own, without contact and wakes; coral_mooring_contact.cpp.
+//        Channels <name>_gap (smallest gap [m], < 0: contact), _F (total force between the lines [N]), _hits (hits so far), _speed (the speed
+//        of the last hit [m/s]), _sa, _sb (arc length from end a of the two lines where they are nearest))
 //   pile_flow <x> <y> <D>
 //        (a vertical pile, a monopile, beside the dynamic mooring lines: the waves and the current of coral.txt go around it
 //        as potential flow, up to twice as fast at its sides, hydro/coral_pile_flow.h; not with a resolved fluid that has the

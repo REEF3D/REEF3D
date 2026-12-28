@@ -2997,6 +2997,8 @@
           <File Name="coral/mooring/coral_mooring.cpp"/>
           <File Name="coral/mooring/coral_mooring_armour.cpp"/>
           <File Name="coral/mooring/coral_mooring_cable.cpp"/>
+          <File Name="coral/mooring/coral_mooring_contact.cpp"/>
+          <File Name="coral/mooring/coral_mooring_flow.cpp"/>
           <File Name="coral/mooring/coral_mooring_friction.cpp"/>
           <File Name="coral/mooring/coral_mooring_obstacles.cpp"/>
           <File Name="coral/mooring/coral_mooring_setup.cpp"/>

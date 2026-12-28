@@ -120,6 +120,8 @@ void mooring_system::layout(const std::vector<Vec3> &line_r, const std::vector<V
         for(int e=0; e<2; ++e)
             if(lines_[k].pt[e] >= 0)
                 points_[lines_[k].pt[e]].ends.push_back({(int)k, e});
+    if(flow_)
+        update_open_ends();
     ++gen_;
     cvalid_ = false;
 }
@@ -382,6 +384,14 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
     }
     vv_ = viv_t();
     ar_ = armour_t();
+    if(p.mdot != 0.0 || p.slug.on())
+    {
+        if(!(p.contents() > 0.0) || p.mdot == 0.0 || (p.slug.on() && (!(p.slug.rho >= 0.0) || !(p.slug.T >= p.slug.Ts))))
+            throw std::runtime_error("coral::mooring_system: line " + name + ": a flow needs contents (density and inner area), slugs a flow and a period "
+                                     "not shorter than they are");
+        if(!(p.mass_min() > 0.0)) throw std::runtime_error("coral::mooring_system: line " + name + ": no mass left with these slugs");
+        flow_ = true;
+    }
     L.dt = line_dt(L);
     // the ends: global positions
     const mooring_end *ends[2] = {&a, &b};
@@ -432,7 +442,7 @@ double mooring_system::line_dt(const line_t &L) const
 {
     const mooring_props &p = L.p;
     const double l_ = L.l;
-    const double mn0 = p.mass*l_;
+    const double mn0 = p.mass_min()*l_;
     double dtc = 0.5*std::sqrt(mn0/(p.EA_max()/l_));
     const double nc = obst_ ? 2.0 : 1.0;        // between two rocks: both at the same place of the line
     if(p.kb > 0.0) dtc = std::min(dtc, 0.5*std::sqrt(mn0/(nc*p.kb*p.d*l_)));
@@ -444,7 +454,7 @@ double mooring_system::line_dt(const line_t &L) const
         double EIm = p.EI;
         for(double k : L.kn) EIm = std::max(EIm, 0.5*k*l_);     // bend stiffeners (the end nodes: half a segment)
         EIm += std::max(0.0, p.EI_stick - p.EI);                // the armour while it sticks
-        dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass/(2.0*EIm)));
+        dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass_min()/(2.0*EIm)));
     }
     const double mua = p.mu_axial >= 0.0 ? p.mu_axial : p.mu;
     if((p.mu > 0.0 || mua > 0.0) && !(p.v_eps > 0.0))
@@ -490,6 +500,9 @@ void mooring_system::pretension(const model &m, double t)
     const std::vector<attach_t> a0 = att_;
     const stick_t s0 = st_;
     const int kmode0 = kmode_;
+    // the pretension is that of the line on its own: without the contact with others and their wakes
+    const bool touch0 = touch_, wake0 = wake_;
+    touch_ = wake_ = false;
     // the elastic tension of the end segment at end e of line k in the converged shape
     auto end_tension = [&](int k)
     {
@@ -594,6 +607,8 @@ void mooring_system::pretension(const model &m, double t)
                    <<(lines_[k].pre_end==0 ? "a" : "b")<<", unstretched length "<<lines_[k].p.L<<" m ("<<it<<" static solves)"<<std::endl;
             msg_->precision(pr);
         }
+    touch_ = touch0;
+    wake_ = wake0;
     r_ = r0;
     v_ = v0;
     att_ = a0;
@@ -699,7 +714,19 @@ void mooring_system::update_dt()
         if(cc > 0.0 && M > 0.0)
             dt = std::min(dt, 0.5*M/(cc*Ac));
     }
+    // contacts of a given stiffness, both nodes of the lighter line on one other
+    for(const contact_t &c : contacts_)
+        if(c.touch && c.k > 0.0)
+            for(const auto &q : c.pairs)
+                for(int k : {q.first, q.second})
+                {
+                    const double m = lines_[k].p.mass_min()*lines_[k].l;
+                    dt = std::min(dt, 0.5*std::sqrt(m/(2.0*c.k)));
+                    if(c.c > 0.0) dt = std::min(dt, 0.25*m/c.c);
+                }
     dt_ = dt_set_ > 0.0 ? dt_set_ : dt;
+    if(touch_)
+        update_contacts();
 }
 
 void mooring_system::coupled_bodies(std::vector<int> &b) const
@@ -790,13 +817,23 @@ void mooring_system::initialize(const model &m, double t0)
     }
     else
         kmode_ = waves_ ? 1 : 0;
+    update_wakes();
+    slugs_ = flow_;
     accel(s, t0, a, 0.0);
+    slugs_ = false;
     for(attach_t &at : att_)
     {
         const line_t &L = lines_[at.line];
         at.F = L.F[at.end] - L.M[at.end]*m.body(at.body).point_acceleration(at.s);
     }
     keep_converged();
+    for(contact_t &c : contacts_) c.w = contact_result();
+    if(touch_)
+    {
+        contacts_find(s, 0.0);
+        contact_forces(s, true);
+    }
+    if(!contacts_.empty()) contacts_keep(s);
     cvalid_ = false;
 }
 
@@ -881,6 +918,9 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
         if(!P.free_end)
             for(const char *x : {"x", "y", "z"})
                 c.push_back(P.name + "_" + x);
+    for(const contact_t &q : contacts_)
+        for(const char *x : {"gap", "F", "hits", "speed", "sa", "sb"})
+            c.push_back(q.name + "_" + x);
 }
 
 void mooring_system::channel_values(const model&, double, std::vector<double> &v) const
@@ -944,6 +984,9 @@ void mooring_system::channel_values(const model&, double, std::vector<double> &v
     for(const point_t &P : points_)
         if(!P.free_end)
             for(int i=0; i<3; ++i) v.push_back(r_[P.idx](i));
+    for(const contact_t &q : contacts_)
+        for(double x : {q.r.gap, q.r.F, (double)q.r.hits, q.r.v, q.r.sa, q.r.sb})
+            v.push_back(x);
 }
 
 // ---- restart from a checkpoint: the converged nodes, tensions and end forces, the attachments
@@ -995,6 +1038,12 @@ void mooring_system::save_state(std::vector<double> &v) const
         std::vector<std::pair<obst_key, obst_spring>> sp(oc_.spring.begin(), oc_.spring.end());
         o.list(sp, [&](const std::pair<obst_key, obst_spring> &q){for(int i : q.first) o.i(i); o.m(q.second.d); o.i(q.second.slip);});
         o.d(oc_.Fmax);
+    }
+    // lines on lines: the results (they have no other state), the wakes follow from the nodes
+    for(const contact_t &c : contacts_)
+    {
+        for(double x : {c.r.gap, c.r.F, c.r.v, c.r.sa, c.r.sb}) o.d(x);
+        for(long x : {(long)c.r.a, (long)c.r.b, c.r.hits, (long)c.near}) o.i(x);
     }
 }
 
@@ -1094,6 +1143,16 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
         oc_.spring.clear();
         oc_.spring.insert(sp.begin(), sp.end());
     }
+    for(contact_t &c : contacts_)
+    {
+        for(double *x : {&c.r.gap, &c.r.F, &c.r.v, &c.r.sa, &c.r.sb}) in.d(*x);
+        in.i(c.r.a);
+        in.i(c.r.b);
+        in.i(c.r.hits);
+        in.b(c.near);
+    }
+    if(in.ok)
+        update_wakes();
     started_ = true;
     ++gen_;
     cvalid_ = false;

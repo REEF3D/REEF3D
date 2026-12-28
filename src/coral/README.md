@@ -22,7 +22,7 @@ Architect: Hans Bihs
 | `control/` | wind turbine controller (torque, pitch, peak shaving, floating feedback, individual pitch), pitch and yaw actuators, brakes, faults, tuned mass dampers, wave energy controllers; dynamic positioning with thrusters |
 | `hydro/` | engineering hydrodynamics: hydrostatics, Cummins equation and radiation state-space models, wave excitation, drift forces, Morison, MacCamy–Fuchs, slamming, nonlinear Froude–Krylov loads, long waves and passing ships on a moored hull, the hydrodynamic database |
 | `panel/` | linear radiation/diffraction panel solver that writes the hydrodynamic database (alternative to computing it with REEF3D's wave solvers); linear waves at floating breakwaters (2D sections) and in the plan of a harbour |
-| `mooring/` | quasi-static and dynamic lines, seabed contact and friction, buoys, clump weights, anchors, winches |
+| `mooring/` | quasi-static and dynamic lines, seabed contact and friction, buoys, clump weights, anchors, winches; lines that clash and shelter each other, flow and slugs inside |
 | `rock/` | movable rocks under and on the lines (scour protection, rock berm on a cable) with the discrete elements of REEF3D::DEM |
 | `pto/` | power take-offs in joints or between two points: linear, Coulomb, end stops, losses, hydraulic (cylinder, valves, accumulators, motor), electrical generator (gear, efficiency map, permanent-magnet machine), wave energy controllers (latching, declutching, tuned, gain schedule, user library, MPC), prescribed joint motion and force |
 | `soil/` | foundations: p-y, t-z and Q-z springs, apparent fixity, 6x6 foundation matrices |
