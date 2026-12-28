@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_nh_df_cylinder_mpi2",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 40,
+ "ctrl_add": [
+  "P 81 10.5 13.5 1.5 4.5 -0.5 2.5"
+ ],
+ "description": "nhflow_3d_si_nh_df_cylinder_mpi2 with the force integration P 81: in the semi-implicit step the columns of the cylinder are out of the solution and take level and pressure of the water next to them for the force (columns_fill), across the rank interface.",
+ "tags": [
+  "nhflow",
+  "3d",
+  "semi_implicit",
+  "nonhydrostatic",
+  "force",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_force::columns_fill, columns_restore"
+ ],
+ "architect": "Hans Bihs"
+}

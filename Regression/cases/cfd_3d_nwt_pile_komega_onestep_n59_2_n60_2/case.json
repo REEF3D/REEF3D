@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_nwt_pile_komega_onestep_n59_2",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "cfd_3d_nwt_pile_komega_onestep_n59_2",
+ "same_as_rtol": 0.01,
+ "same_as_atol": 0.0001,
+ "description": "`cfd_3d_nwt_pile_komega_onestep_n59_2` with N 60 2: k, omega and the eddy viscosity resident on the reference device (komega_device: cfk_krow, cfk_kwall, cfk_kjac, cfk_kdamp, cfk_kedv, cfk_kcopy), the velocities there from the diffusion to the projection as without a model; `same_as` the CPU run within 1e-2",
+ "tags": [
+  "3d",
+  "waves",
+  "solid",
+  "turbulence",
+  "device",
+  "onestep",
+  "projection"
+ ],
+ "covers": [
+  "komega_device",
+  "the hold of the velocities with a turbulence model"
+ ]
+}

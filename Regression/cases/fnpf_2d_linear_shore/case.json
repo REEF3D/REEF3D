@@ -1,0 +1,21 @@
+{
+ "description": "FNPF 2D, linear run (A 314 1, RK4): regular waves (H 0.01 m, T 8 s, 12 m depth) on a slope 1:6 with a shore, 12 m cells, coast band A 342 20 m: the absorbing shore of linear runs, a rate over at least four cells and three from the depth that the grid can carry; the former factor per stage and cell reflected 99 % of the waves on this grid, now 9 %.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "coastline"
+ ],
+ "covers": [
+  "fnpf_fsfbc_wd::coast_absorb_ini"
+ ],
+ "files": [
+  "geo.dat"
+ ],
+ "architect": "Hans Bihs"
+}

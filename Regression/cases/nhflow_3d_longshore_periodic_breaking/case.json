@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_longshore_periodic",
+ "np": 1,
+ "ctrl_add": [
+  "A 512 2",
+  "A 560 2",
+  "A 550 3",
+  "A 542 0.5"
+ ],
+ "steps": 200,
+ "description": "nhflow_3d_longshore_periodic with implicit diffusion, k-omega and the breaking viscosity A 550 3: the mixed terms of the diffusion, the turbulence equations and the breaking filter across the periodic sides.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "periodic",
+  "breaking",
+  "turbulence"
+ ],
+ "covers": [
+  "nhflow_idiff, nhflow_idiff_scalar, nhflow_breaking with periodic sides"
+ ],
+ "architect": "Hans Bihs"
+}

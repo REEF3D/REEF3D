@@ -1,0 +1,19 @@
+{
+ "base": "cfd_3d_nwt_pile_onestep_n59_2",
+ "ctrl_add": [
+  "T 10 2",
+  "T 36 2"
+ ],
+ "description": "`cfd_3d_nwt_pile_onestep_n59_2` with the k-omega model (T 10 2) and the damping of the turbulence at the free surface (T 36 2): wall laws at the bed, the side walls and the cylinder, the eddy viscosity taken out in the generation zone; the base of `cfd_3d_nwt_pile_komega_onestep_n59_2_n60_2`",
+ "tags": [
+  "3d",
+  "waves",
+  "solid",
+  "turbulence",
+  "onestep"
+ ],
+ "covers": [
+  "komega_IM1 with N 40 5 and a fixed cylinder in waves",
+  "T 36 2"
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_2d_irregular_current_doppler",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "description": "First-order focused waves (B 92 41, 20 components, sum of amplitudes 0.05 m, focus x 120 m, t 60 s) on a linearly sheared following current (B 513 profile 3: bed / surface velocity 0.1, depth mean 1 m/s) with Doppler (B 530 2 10): k and the focus phases of every component follow the current.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "iowave",
+  "bc_zone",
+  "background",
+  "doppler",
+  "focused"
+ ],
+ "ctrl_set": {
+  "B 92": "41",
+  "B 514": "1 0.0 1.0 0.0"
+ },
+ "ctrl_add": [
+  "B 81 120.0 0.0 60.0",
+  "B 82 1",
+  "B 513 1 3 0.1"
+ ],
+ "covers": [
+  "B 530 with focused waves: wave_comp_set ei = k x_F - omega t_F",
+  "B 513 profile 3 (linear)"
+ ],
+ "architect": "Hans Bihs"
+}
