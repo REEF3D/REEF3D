@@ -3487,6 +3487,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     Mt.emplace_back(r[4], r[5], r[6]);
                 }
                 pf->set_table(tt, Ft, Mt, it.get("scale", 1.0));
+                pf->periodic = it.has("periodic");
+                if(pf->periodic && tt.size() < 2) it.fail("periodic needs a table of at least two lines");
+            }
+            else if(it.has("periodic")) it.fail("periodic needs a table (file)");
+            if(it.has("frame"))
+            {
+                const std::string fr = it.word("frame");
+                if(fr!="body" && fr!="global") it.fail("frame must be body or global");
+                pf->body_frame = fr=="body";
             }
             m.add_load(std::move(pf));
         }
