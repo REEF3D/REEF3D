@@ -257,9 +257,7 @@ void pic_f::velocity(lexer *p, fdm *a, double xp, double yp, double zp, double &
     return;
     }
 
-    up = ipol(p,fu,1,xp,yp,zp);
-    vp = p->j_dir==1 ? ipol(p,fv,2,xp,yp,zp) : 0.0;
-    wp = ipol(p,fw,3,xp,yp,zp);
+    ipol3(p,fu,fv,fw,xp,yp,zp,up,vp,wp);
 }
 
 double pic_f::ipol_water(lexer *p, field &f, int c, double xp, double yp, double zp) const
@@ -361,6 +359,13 @@ void pic_f::solids(lexer *p, fdm *a)
 // alone (seed calls it in LOOP).
 bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
 {
+    // beyond a periodic side with one rank between the two: the cell on the other side (the flags of its ghost cells
+    // are those of a wall)
+    if(perself[0])
+    xp += xp<per_s[0] ? per_e[0]-per_s[0] : (xp>=per_e[0] ? per_s[0]-per_e[0] : 0.0);
+    if(perself[1])
+    yp += yp<per_s[1] ? per_e[1]-per_s[1] : (yp>=per_e[1] ? per_s[1]-per_e[1] : 0.0);
+
     // B 60: the ghost cells of the inflow (pic_f_inflow.cpp)
     if((inflowsrc && xp<xglo_s) || (outflowsrc && xp>=xglo_e))
     return ipol(p,a->topo,4,xp,yp,zp)<0.0;

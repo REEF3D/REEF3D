@@ -66,6 +66,7 @@ Architect: Hans Bihs
 void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 {
     solids(p,a);
+    order(p);
 
     if(!flipmode)
     return;
@@ -306,7 +307,7 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         {
             const size_t g = NCOL*(size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j));
 
-            if(inzone(p,p->XP[i+marge],p->YP[j+marge]) || i+p->origin_i+di>=p->gknox || j+p->origin_j+dj>=p->gknoy)
+            if(inzone(p,p->XP[i+marge],p->YP[j+marge]) || (!per[0] && i+p->origin_i+di>=p->gknox) || (!per[1] && j+p->origin_j+dj>=p->gknoy))
             loc[g+2] = 1.0;
 
             loc[g+4] = cellvolume(p,i,j,0);
@@ -327,7 +328,7 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         MPI_Allreduce(loc.data(),col.data(),int(nc),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 
         std::vector<double> dc;
-        column_share(col,dc,p->gknox,p->gknoy,c,0.2*std::fabs(p->W22)*p->dt);
+        column_share(col,dc,p->gknox,p->gknoy,c,0.2*std::fabs(p->W22)*p->dt,per[0],per[1]);
 
         for(int i=0; i<p->knox; ++i)
         for(int j=0; j<p->knoy; ++j)
@@ -355,15 +356,23 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
 // acceleration of a face not more than gravity. What a column cannot take, or has less than half
 // a cell of water for, goes to the columns next to it in the direction of the component: at the front of a bore the columns
 // met the limit most of the time
-void pic_f::column_share(std::vector<double> &col, std::vector<double> &d, int nx, int ny, int c, double dmax)
+void pic_f::column_share(std::vector<double> &col, std::vector<double> &d, int nx, int ny, int c, double dmax, bool perx, bool pery)
 {
     const int npass = 20;
 
     d.assign(size_t(nx)*ny,0.0);
     std::vector<double> next(size_t(nx)*ny,0.0);
 
-    auto at = [&](int i, int j) { return size_t(i)*ny+j; };
-    auto open = [&](int i, int j) { return i>=0 && i<nx && j>=0 && j<ny && col[NCOL*at(i,j)+2]==0.0 && col[NCOL*at(i,j)+1]>0.0; };
+    // (periodic sides: the column on the other side)
+    auto at = [&](int i, int j)
+    {
+        if(perx)
+        i = (i+nx)%nx;
+        if(pery)
+        j = (j+ny)%ny;
+        return size_t(i)*ny+j;
+    };
+    auto open = [&](int i, int j) { return (perx || (i>=0 && i<nx)) && (pery || (j>=0 && j<ny)) && col[NCOL*at(i,j)+2]==0.0 && col[NCOL*at(i,j)+1]>0.0; };
 
     // along the component first smoothed over some columns, the sum the same: where a gently sloping surface goes from one
     // layer of cells to the next the parts of the columns change sign and nearly cancel, and at the surface they fed short waves
@@ -530,9 +539,9 @@ void pic_f::g2p(lexer *p, fdm *a)
         // F 77 1: APIC, the velocity of the water at the particle and its gradients
         const double c = p->F77==1 ? 0.0 : p->F82;
 
-        const double du = un - ipol(p,*uo,1,q.x,q.y,q.z);
-        const double dv = p->j_dir==1 ? vn - ipol(p,*vo,2,q.x,q.y,q.z) : 0.0;
-        const double dw = wn - ipol(p,*wo,3,q.x,q.y,q.z);
+        const double du = c>0.0 ? un - ipol(p,*uo,1,q.x,q.y,q.z) : 0.0;
+        const double dv = (c>0.0 && p->j_dir==1) ? vn - ipol(p,*vo,2,q.x,q.y,q.z) : 0.0;
+        const double dw = c>0.0 ? wn - ipol(p,*wo,3,q.x,q.y,q.z) : 0.0;
 
         q.u = c*(q.u + du) + (1.0-c)*un;
         q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;

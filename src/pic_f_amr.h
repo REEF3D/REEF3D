@@ -142,6 +142,7 @@ private:
     struct gtable
     {
         std::vector<int> head, next, dest;
+        std::vector<char> over;         // periodic sides: the image of the grid the particle is near, 0 itself, else 1 + (sx+1)*3 + sy+1
         std::vector<char> cov;          // the cell is covered by a finer patch
         std::vector<char> edge;         // a finer patch within 4 cells
         std::vector<char> rim;          // within 2 cells of an edge to the coarser or the finer level

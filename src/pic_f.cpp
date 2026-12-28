@@ -61,6 +61,7 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     yglo_e = pgc->globalmax(yloc_e);
     zglo_s = pgc->globalmin(zloc_s);
     zglo_e = pgc->globalmax(zloc_e);
+    periodic_ini(p,pgc);
 
     fmarg = p->margin;
     npd = p->F83>=1 ? p->F83 : 1;

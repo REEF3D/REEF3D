@@ -99,6 +99,8 @@ private:
 
     // interpolation, also in the ghost cells (pic_f_ipol.cpp)
     double ipol(lexer*, field&, int, double, double, double) const;
+    void ipol3(lexer*, field&, field&, field&, double, double, double, double&, double&, double&) const;
+    static double ipol_at(lexer*, field&, int, int, int, double, double, double);
     int cell(const double*, int, double) const;
     int stencil(lexer*, int, double, double, double, int*, int*, int*, double*) const;
     void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
@@ -112,6 +114,8 @@ private:
     // parallel (pic_f_xchange.cpp)
     void xchange(lexer*, ghostcell*);
     void halo(lexer*, ghostcell*, std::vector<double>&, bool vel=false);
+    void periodic_ini(lexer*, ghostcell*);
+    void across(pic_data&, int, double) const;
     void sendrecv(ghostcell*, int, int, std::vector<double>&, std::vector<double>&, std::vector<double>&, int);
 
     // the free surface from the particles (pic_f_phi.cpp; F 81 1, 2)
@@ -133,7 +137,7 @@ private:
     void wall_ghost(lexer*);
     void column_momentum(lexer*, fdm*, ghostcell*);
     static double column_weight(lexer*, fdm*, int, int, int, int, int);
-    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double);
+    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double, bool perx=false, bool pery=false);
     static const int NCOL = 5;
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
@@ -205,6 +209,9 @@ private:
     bool ckpt_counters_restore(lexer*, const std::vector<double>&, size_t&);
     void ckpt_mine(const std::vector<std::vector<double> >&, std::vector<pic_data>&) const;
 
+    // 3D: the particles in the order of the cells (pic_f_xchange.cpp)
+    void order(lexer*);
+
     // output (pic_f_print.cpp)
     void print(lexer*, ghostcell*);
     bool print_due(lexer*) const;
@@ -222,7 +229,10 @@ private:
     std::vector<double> gh;
 
     double xloc_s,xloc_e,yloc_s,yloc_e,zloc_s,zloc_e;   // the subdomain
-    double xglo_s,xglo_e,yglo_s,yglo_e,zglo_s,zglo_e;   // the domain
+    double xglo_s,xglo_e,yglo_s,yglo_e,zglo_s,zglo_e;   // the domain; a periodic side has no wall: at infinity
+    bool per[3] = {false,false,false};                  // periodic sides (DIVEMesh C 21, C 22), the domain between them
+    bool perself[3] = {false,false,false};              // with one rank between them
+    double per_s[3] = {0.0,0.0,0.0}, per_e[3] = {0.0,0.0,0.0};
     int fmarg;                // the ghost cells of the fields (lexer::margin; increment::marge offsets the coordinates)
     int npd;                  // particles per cell and direction (F 83)
     int npc;                  // particles per cell

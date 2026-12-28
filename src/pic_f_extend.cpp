@@ -254,6 +254,12 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
 
         pgc->gcparax(p,km,c+1);
 
+        // one rank between two periodic sides
+        if(p->periodic1==1)
+        pgc->gc_periodic(p,km,c+1,1);
+        if(p->periodic2==1 && p->j_dir==1)
+        pgc->gc_periodic(p,km,c+1,2);
+
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
         }

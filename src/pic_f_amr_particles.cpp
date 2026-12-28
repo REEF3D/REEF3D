@@ -101,21 +101,30 @@ void pic_f_amr::tables()
             {
                 const int I[3] = {i+a+o[0],j+b+o[1],k+e+o[2]};
 
-                if(!pamr->in_domain(lg,I))
+                int J[3];
+                if(!pamr->wrap(lg,I,J))
                 continue;
 
-                rim = (lg>0 && !pamr->refined(lg,I)) || pamr->covered(lg,I);
+                rim = (lg>0 && !pamr->refined(lg,J)) || pamr->covered(lg,J);
             }
 
             T.rim[id(c)] = rim ? 1 : 0;
         }
 
+        // (periodic sides: the grids and their images beyond the sides, the grid itself among them)
+        const int px = g0->per[0] ? 1 : 0, py = g0->per[1] ? 1 : 0;
+
         for(int D=0; D<nr+ngp; ++D)
+        for(int hx=-px; hx<=px; ++hx)
+        for(int hy=-py; hy<=py; ++hy)
         {
             const int l = D<nr ? 0 : pamr->GP[D-nr].lev;
+            const bool image = hx!=0 || hy!=0;
+            const int over = image ? 1+(hx+1)*3+hy+1 : 0;
+            const int sh[3] = {hx*pamr->gn(l,0),hy*pamr->gn(l,1),0};
 
             // the grid itself
-            if(D<nr ? (g<0 && D==pamr->myrank) : (g>=0 && pamr->GP[D-nr].rank==pamr->myrank && pamr->GP[D-nr].lid==g))
+            if(!image && (D<nr ? (g<0 && D==pamr->myrank) : (g>=0 && pamr->GP[D-nr].rank==pamr->myrank && pamr->GP[D-nr].lid==g)))
             continue;
 
             // the box of D, and the part of it with a band around that this grid reaches (cells of level l)
@@ -134,6 +143,9 @@ void pic_f_amr::tables()
                 B0[d] = pamr->GP[D-nr].lo[d];
                 B1[d] = pamr->GP[D-nr].hi[d];
                 }
+
+                B0[d] += sh[d];
+                B1[d] += sh[d];
 
                 const int act = pamr->gn(0,d)>1 ? 1 : 0;
                 const int rl = pamr->ratio(l,d), rg = pamr->ratio(lg,d);
@@ -162,7 +174,7 @@ void pic_f_amr::tables()
             for(int J=std::max(E0[1],B0[1]); J<=std::min(E1[1],B1[1]); ++J)
             for(int K=std::max(E0[2],B0[2]); K<=std::min(E1[2],B1[2]); ++K)
             {
-                const int C[3] = {I,J,K};
+                const int C[3] = {I-sh[0],J-sh[1],K};
                 near[(I-E0[0])*st[0] + (J-E0[1])*st[1] + (K-E0[2])] = pamr->covered(l,C) ? 0 : 1;
             }
 
@@ -207,11 +219,12 @@ void pic_f_amr::tables()
                     if(l>lg)
                     T.edge[q] = 1;
 
-                    if(last[q]==D)
+                    if(last[q]==16*D+over)
                     continue;
 
-                    last[q] = D;
+                    last[q] = 16*D+over;
                     T.dest.push_back(D);
+                    T.over.push_back(char(over));
                     T.next.push_back(T.head[q]);
                     T.head[q] = int(T.dest.size())-1;
                 }
@@ -234,7 +247,11 @@ double pic_f_amr::volref(int l, const int *I) const
 // the leaf cell of a position: level l, cell I of the level; false outside of the domain
 bool pic_f_amr::leaf(double x, double y, double z, int &l, int *I) const
 {
-    const double X[3] = {x,y,z};
+    double X[3] = {x,y,z};
+
+    for(int d=0; d<2; ++d)
+    if(g0->per[d])
+    X[d] += X[d]<g0->per_s[d] ? g0->per_e[d]-g0->per_s[d] : (X[d]>=g0->per_e[d] ? g0->per_s[d]-g0->per_e[d] : 0.0);
 
     for(int d=0; d<3; ++d)
     {
@@ -390,6 +407,11 @@ void pic_f_amr::ghosts(bool vel)
                 // finer on the rank of the patch (below)
                 const bool other = vel && l!=lg;
 
+                // near the image of a grid beyond a periodic side: its place there
+                const int ov = T.over[h];
+                const double sx = ov>0 ? -double((ov-1)/3-1)*(g0->per_e[0]-g0->per_s[0]) : 0.0;
+                const double sy = ov>0 ? -double((ov-1)%3-1)*(g0->per_e[1]-g0->per_s[1]) : 0.0;
+
                 if(other)
                 for(auto &t : one)
                 {
@@ -408,14 +430,14 @@ void pic_f_amr::ghosts(bool vel)
                     }
                     else
                     for(int m=0; m<3; ++m)
-                    t.b[m] = t.xn[m];
+                    t.b[m] = t.xn[m] + (m==0 ? sx : (m==1 ? sy : 0.0));
                 }
 
                 std::vector<double> &out = rk==me ? (other && l>lg ? up[gd+1] : F(gd).gh) : sb[rk];
 
                 for(const auto &t : one)
                 {
-                    const double r[pic_f::NH+12] = {t.x,t.y,t.z,t.vol,t.u,t.v,t.w,t.b[0],t.b[1],t.b[2],t.b[3],t.b[4],t.b[5],t.b[6],t.b[7],t.b[8]};
+                    const double r[pic_f::NH+12] = {t.x+sx,t.y+sy,t.z,t.vol,t.u,t.v,t.w,t.b[0],t.b[1],t.b[2],t.b[3],t.b[4],t.b[5],t.b[6],t.b[7],t.b[8]};
 
                     if(rk!=me)
                     out.push_back(double(gd) + (other && l>lg ? 0.5 : 0.0));
@@ -552,8 +574,22 @@ void pic_f_amr::still_level()
 }
 
 // a particle to the grid of its leaf cell, split until it has the size of the level
-void pic_f_amr::place(const pic_data &q, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
+void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
 {
+    // beyond a periodic side: in again on the other one
+    pic_data q = q0;
+    for(int d=0; d<2; ++d)
+    if(g0->per[d])
+    {
+        const double c = d==0 ? q.x : q.y;
+
+        if(c<g0->per_s[d])
+        g0->across(q,d,g0->per_e[d]-g0->per_s[d]);
+        else
+        if(c>=g0->per_e[d])
+        g0->across(q,d,g0->per_s[d]-g0->per_e[d]);
+    }
+
     int l, I[3];
 
     if(!leaf(q.x,q.y,q.z,l,I))
