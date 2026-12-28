@@ -1022,6 +1022,8 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
           <File Name="coral/control/README.md"/>
+          <File Name="coral/control/coral_dp.h"/>
+          <File Name="coral/control/coral_thrusters.h"/>
           <File Name="coral/control/coral_turbine_controller.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Hydro">
@@ -1113,6 +1115,7 @@
           <File Name="coral/io/coral_fmu_export.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
+          <File Name="coral/io/coral_input_dp.h"/>
           <File Name="coral/io/coral_input_heli.h"/>
           <File Name="coral/io/coral_input_plan.h"/>
           <File Name="coral/io/coral_input_item.h"/>
@@ -2936,6 +2939,8 @@
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
+          <File Name="coral/control/coral_dp.cpp"/>
+          <File Name="coral/control/coral_thrusters.cpp"/>
           <File Name="coral/control/coral_turbine_controller.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Hydro">
@@ -3034,6 +3039,7 @@
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
+          <File Name="coral/io/coral_input_dp.cpp"/>
           <File Name="coral/io/coral_input_heli.cpp"/>
           <File Name="coral/io/coral_input_plan.cpp"/>
           <File Name="coral/io/coral_live.cpp"/>

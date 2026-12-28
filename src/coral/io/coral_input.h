@@ -796,6 +796,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz (global, about the body's cog), _drive, _side (forward, to port), _CL, _CD (across and
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
+//   dp, thruster, dp_capability: dynamic positioning, see coral/io/coral_input_dp.h
 //   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
 //   section_waves, plan_waves: linear waves at the section of a floating breakwater and in the plan of a harbour, see
 //        coral/io/coral_input_plan.h
