@@ -223,6 +223,7 @@ void sflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, doub
         c->pp->simtime = t;
         c->pp->count = p->count;
         c->pp->amr_follow(*p);
+        c->b->pwlf = 1.0/double(msub[l]);
         c->pmom->inflow(c->pp,c->b,pgc,pflow_void);
     }
     }

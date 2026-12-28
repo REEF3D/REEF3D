@@ -193,6 +193,8 @@ struct sflow_amr_patch : public reefamr_patch
     // restriction) from its mean water level plus mean bed, NaN where no child is dry or the cell is not covered
     // (lij index)
     vector<double> sfc;
+    // the water level of the parent of the cells around the patch, NaN elsewhere (fdm2D::pwl)
+    vector<double> pwl;
 
     // shoreline: water surface of the parent of a ghost cell (prolonged ghost cells), NaN where the parent is dry
     // or the cell is not a prolonged ghost cell (lij index)
@@ -595,13 +597,13 @@ private:
     void eval_fill(const reefamr_fill&, double*);
     void store_fill(sflow_amr_patch*, int, int, int, const double*);
     void prolong(int, int, int, int, int, double, double*);
-    static const int NPR = 10;      // values of prolong_parts
+    static const int NPR = 11;      // values of prolong_parts
     void prolong_parts(int, int, int, int, int, double*);
     // the parent part of a prolongation and its children (prolong_parts)
     struct pcent
     {
         int g = -2, ic = 0, jc = 0, indep = 1;
-        double r[NPR], q[4], s[8], c0[4], mx[4], my[4];
+        double r[NPR], q[4], s[8], c0[4], mx[4], my[4], hc;
         bool full = false;
     };
     static const int PCN = 1024;
@@ -613,7 +615,7 @@ private:
     {
         int g = -99, imin = 0, jmin = 0, jmax = 0;
         double *WL = nullptr, *UH = nullptr, *VH = nullptr, *WH = nullptr, *eta = nullptr, *U = nullptr, *V = nullptr, *W = nullptr,
-               *hp = nullptr, *UA = nullptr, *VA = nullptr, *MX = nullptr, *MY = nullptr, *gsf = nullptr, *sfcw = nullptr;
+               *hp = nullptr, *UA = nullptr, *VA = nullptr, *MX = nullptr, *MY = nullptr, *gsf = nullptr, *sfcw = nullptr, *pwl = nullptr;
         const double *sfc = nullptr;
         int *wet = nullptr, *deep = nullptr;
     };
@@ -729,8 +731,9 @@ private:
     int printcount_amr;
     ofstream logout;
     const double eps;
-    static const int NVMAX = 16;
-    int NV;                         // values per filled cell: WL UH VH eta U V wet deep WH W (+ Boussinesq: UA VA MX MY), the parent surface, the shoreline offset
+    static const int NVMAX = 17;
+    int NV;                         // values per filled cell: WL UH VH eta U V wet deep WH W (+ Boussinesq: UA VA MX MY), the parent water level, the parent surface, the shoreline offset
+    int IPW;                        // index of the water level of the parent in the filled values (NV-3), NaN for a dry one and for copies
     int ISF;                        // index of the parent surface in the filled values (NV-2)
     int ISC;                        // index of the shoreline offset (sfc) of a cell filled from a grid of its level (NV-1)
     int bous;                       // Boussinesq (A 220 4): UH,VH hold V, u_a and M are filled as well

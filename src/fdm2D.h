@@ -169,6 +169,16 @@ public:
     // mean water level plus mean bed (the dry children reach above the water), NaN elsewhere; nullptr without patches
     const double *shore = nullptr;
 
+    // mesh refinement with one time step for all levels (G 7 0): the faces next to finer patches (array index of the cell at
+    // their low side; x- and y-faces), whose mass flux is that of the patches after their positivity limiter
+    std::vector<int> edgefx, edgefy;
+
+    // the grids of finer patches: the water level of the coarse cell a cell around the patch lies in (pwl, NaN for a copy) and
+    // the index of these cells; pwlf: the share of a step in the step of the coarser grid (G 7 1)
+    const double *pwl = nullptr;
+    std::vector<int> pwlq;
+    double pwlf = 1.0;
+
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;

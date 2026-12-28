@@ -151,7 +151,8 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     bous = (p->A220==4) ? 1 : 0;
     if(bous==1)
     pmom0->bous_amr = this;
-    NV = bous==1 ? 16 : 12;
+    NV = bous==1 ? 17 : 13;
+    IPW = NV-3;
     ISF = NV-2;
     ISC = NV-1;
 
@@ -605,6 +606,8 @@ void sflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
 
     c->sfc.assign((size_t)pp->imax*pp->jmax,NAN);
     c->b->shore = c->sfc.data();
+    c->pwl.assign((size_t)pp->imax*pp->jmax,NAN);
+    c->b->pwl = c->pwl.data();
     c->gsf.assign((size_t)pp->imax*pp->jmax,NAN);
 
     // A 260 1/2: the turbulence model of the patch
@@ -2083,7 +2086,7 @@ void sflow_amr::prolong(int g, int ic, int jc, int ox, int oy, double depthf, do
 // r[0] 0 dry parent, 1 shallow parent (its values), 2 interpolated, 3 dry parent whose bed lies above
 // the surface of its wet neighbours (dryfill), 4 shallow parent with a water surface (dryfill); r[1] surface (2, 3, 4)
 // or water level (1), r[2..4] velocities (2) or UH, VH, WH (1, 4), r[5..8] Boussinesq u_a, v_a, M/H,
-// r[9] the parent's water level (4)
+// r[9] the parent's water level (4), r[10] the parent's water level (1, 2, 4)
 //
 // Shoreline: the surface of a covered cell is the restricted surface of its wet children (sfc: its offset), not its
 // mean water level plus mean bed, which lies above the water where children are dry.  With dryfill (the
@@ -2252,6 +2255,7 @@ void sflow_amr::prolong_parent(int g, int ic, int jc, pcent &E)
     if(hc<3.0*wd)
     {
         r[0] = 1.0;
+        r[10] = hc;
         r[1] = hc; r[2] = uhat(ic,jc); r[3] = vhat(ic,jc); r[4] = what(ic,jc);
         if(dryfill)
         {
@@ -2291,6 +2295,7 @@ void sflow_amr::prolong_parent(int g, int ic, int jc, pcent &E)
     }
 
     E.indep = 0;
+    E.hc = hc;
     E.q[0] = e0; E.q[1] = u0; E.q[2] = v0; E.q[3] = w0v;
     E.s[0] = sxe; E.s[1] = sye; E.s[2] = sxu; E.s[3] = syu; E.s[4] = sxv; E.s[5] = syv; E.s[6] = sxw; E.s[7] = syw;
     E.full = nbs;
@@ -2314,6 +2319,7 @@ void sflow_amr::prolong_child(const pcent &E, int ox, int oy, double *r)
 
     const double fx = 0.25*ox, fy = 0.25*oy;
     r[0] = 2.0;
+    r[10] = E.hc;
     r[1] = E.q[0] + E.s[0]*fx + E.s[1]*fy;
     r[2] = E.q[1] + E.s[2]*fx + E.s[3]*fy;
     r[3] = E.q[2] + E.s[4]*fx + E.s[5]*fy;
@@ -2334,6 +2340,7 @@ void sflow_amr::prolong_finish(const double *r, double depthf, double *v)
 
     // shoreline: the water surface of the parent (ghost cells, sflow_amr::hll_hook), NaN for a dry one
     v[ISF] = (r[0]==2.0 || r[0]==4.0) ? r[1] : NAN;
+    v[IPW] = (r[0]==0.0 || r[0]==3.0) ? NAN : r[10];
 
     auto dry = [&]()
     {
@@ -2458,6 +2465,7 @@ void sflow_amr::eval_fill(const reefamr_fill &f, double *v)
         v[13] = S.MY[q];
         }
         v[ISF] = NAN;
+        v[IPW] = NAN;
         // shoreline: the offset of a covered cell (restriction), so that the prolongation from this grid
         // sees the same surface around its box as the grid that holds the cell
         v[ISC] = S.sfc[q];
@@ -2468,6 +2476,7 @@ void sflow_amr::eval_fill(const reefamr_fill &f, double *v)
     v[0]=wd; v[1]=v[2]=0.0; v[3]=wd-f.aux; v[4]=v[5]=0.0; v[6]=v[7]=0.0; v[8]=v[9]=0.0;
     if(bous==1)
     v[10]=v[11]=v[12]=v[13]=0.0;
+    v[IPW] = NAN;
     v[ISF] = NAN;
     v[ISC] = NAN;
 }
@@ -2487,7 +2496,7 @@ void sflow_amr::store_fill(sflow_amr_patch *c, int n, int ii, int jj, const doub
         D.eta = b->eta.V; D.U = b->U.V; D.V = b->V.V; D.W = b->W.V; D.hp = b->hp.V;
         D.UA = b->UA.V; D.VA = b->VA.V; D.MX = b->MX.V; D.MY = b->MY.V;
         D.wet = pp->wet; D.deep = pp->deep;
-        D.gsf = c->gsf.data(); D.sfcw = c->sfc.data();
+        D.gsf = c->gsf.data(); D.sfcw = c->sfc.data(); D.pwl = c->pwl.data();
     }
     const int q = (ii-D.imin)*D.jmax + (jj-D.jmin);
     D.WL[q] = w[0];
@@ -2510,6 +2519,7 @@ void sflow_amr::store_fill(sflow_amr_patch *c, int n, int ii, int jj, const doub
     }
     D.gsf[q] = w[ISF];
     D.sfcw[q] = w[ISC];
+    D.pwl[q] = w[IPW];
 }
 
 // the fill entries of a patch sorted: the copies (kind 0) as runs along a row of the arrays, the others by index
@@ -2518,6 +2528,7 @@ void sflow_amr::fill_plan(sflow_amr_patch &c)
     c.fgen = plan_gen;
     c.fcopy.clear();
     c.fother.clear();
+    c.b->pwlq.clear();
 
     lexer *pp = c.pp;
     for(size_t e=0; e<c.fill.size(); ++e)
@@ -2526,6 +2537,8 @@ void sflow_amr::fill_plan(sflow_amr_patch &c)
         if(f.kind!=0)
         {
             c.fother.push_back((int)e);
+            if(f.kind!=3 && f.di>=0 && f.di<pp->knox && f.dj>=0 && f.dj<pp->knoy)
+            c.b->pwlq.push_back(lij(pp,f.di,f.dj));
             continue;
         }
         gh G = grid(f.g);
@@ -3193,6 +3206,12 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
     slice &Fx = (ipol==4) ? b->FEx : b->Fx;
     slice &Fy = (ipol==4) ? b->FEy : b->Fy;
 
+    if(ipol==4)
+    {
+    b->edgefx.clear();
+    b->edgefy.clear();
+    }
+
     // a patch records its boundary faces
     if(id>0)
     {
@@ -3396,6 +3415,29 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
         return;
     }
 
+    // the mass flux of the faces next to the patches: as the patches took it (mass_hook), the positivity limiter of this grid
+    // leaves it as it is (sflow_eta::positivity_limit)
+    if(ipol==4)
+    {
+        auto edge = [&](const vector<reefamr_match> &M)
+        {
+            for(const reefamr_match &m : M)
+            (m.dir==0 ? b->edgefx : b->edgefy).push_back(lij(p,m.fi,m.fj));
+        };
+        edge(match[id]);
+        edge(rmatch[id]);
+        if(id<(int)xmatch.size())
+        {
+        edge(xmatch[id]);
+        edge(xrmatch[id]);
+        }
+        for(auto *e : {&b->edgefx,&b->edgefy})
+        {
+        std::sort(e->begin(),e->end());
+        e->erase(std::unique(e->begin(),e->end()),e->end());
+        }
+    }
+
     // coarse faces next to the patches of this rank: mean of the two fine faces (multi-block: with
     // the sign of the coarse face, the face depth without)
     for(auto &m : match[id])
@@ -3484,11 +3526,11 @@ void sflow_amr::hll_hook(lexer *p, fdm2D *b, int ipol, int id)
 // fluxes of hll_hook in the registers the refluxing took back or gave water the cells had never exchanged, where
 // a patch edge lies at a shoreline (Thacker bowl, shoreline patches G 22 on 2 levels: +7.0e-3 of the mass in 5
 // periods, against 1e-6 with one step for all levels, G 7 0)
+// G 7 0: the coarser grid takes the fluxes of its faces next to the patches after the limiter of the patches as well.  With
+// those before it both sides scaled the same face with a factor of their own: the water a patch gave or took was not
+// what the coarse cell got (breach of a dike through a patch edge: +1.3e-3 of the volume of the basin in 90 s)
 void sflow_amr::mass_hook(lexer *p, fdm2D *b, int id)
 {
-    if(sub!=1)
-    return;
-
     const double wdt = (hstage==2 ? 2.0/3.0 : 1.0/6.0)*p->dt;
 
     if(id>0)
@@ -3508,12 +3550,13 @@ void sflow_amr::mass_hook(lexer *p, fdm2D *b, int id)
             c.rec[4][3][r] = b->FEy(EXT+r,jh);
         }
 
+        if(sub==1)
         for(int side=0; side<4; ++side)
         for(size_t r=0; r<c.rec[4][side].size(); ++r)
         c.freg[4][side][r] += wdt*c.rec[4][side][r];
     }
 
-    if(id>=(int)match.size())
+    if(sub!=1 || id>=(int)match.size())
     return;
 
     auto cflux = [&](const reefamr_match &m) { return (m.dir==0) ? b->FEx(m.fi,m.fj) : b->FEy(m.fi,m.fj); };
