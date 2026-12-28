@@ -1,0 +1,25 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1) and a pipe (R 120 1) between a flat basin and a valley with the same level: after the pipe has filled the levels stay equal (before: 1.06 m against 0.52 m).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat",
+  "subgrid-topo.asc",
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying",
+  "hydro"
+ ],
+ "covers": [
+  "hydro_sflow_sewer::step with sflow_subgrid"
+ ],
+ "architect": "Hans Bihs"
+}
