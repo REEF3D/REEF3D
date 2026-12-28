@@ -64,6 +64,7 @@ public:
     void update_forcing_nhflow_wavemaker(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, slice&, int);
     double Hsolidface_nhflow(lexer*, fdm_nhf*, int,int,int);
     double Hpsi_nhflow(lexer*, fdm_nhf*);
+    double hull_width(lexer*, fdm_nhf*);     // horizontal cell width across the hull
     void fbnormal_curv(lexer*, fdm_nhf*, double&, double&);   // curvilinear grid: horizontal part of -grad(FB)
     void forcing_kernel_nhflow(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, int, bool);
     void target_velocity(lexer*, bool, double&, double&, double&);

@@ -347,7 +347,30 @@ double sixdof_obj_nhflow::Hpsi_nhflow(lexer *p, fdm_nhf *d)
     if(p->j_dir==0)
     return p->A526*p->DXN[IP];
     
-    return p->A526*0.5*(p->DXN[IP] + p->DYN[JP]);
+    return p->A526*hull_width(p,d);
+}
+
+// horizontal width of the cell across the hull: DXN and DYN weighted with the normal (gradient of FB), the smaller one
+// under the keel. It was their mean: with cells long along the hull the forcing reached far into the water. Moored
+// cylinder R 0.05 m across a flume, dx 0.01 m, dy 0.15 m: a half width of 0.088 m, the heave
+// period 0.7 s instead of 0.52 s and no damping left at dt 0.002 s (one cell across the flume, and now: 0.52 s, damped).
+double sixdof_obj_nhflow::hull_width(lexer *p, fdm_nhf *d)
+{
+    const double dx = p->DXN[IP], dy = p->DYN[JP];
+    
+    if(fabs(dx-dy)<=1.0e-9*dx)
+    return 0.5*(dx + dy);
+    
+    const double fs = (d->FB[IJKp1] - d->FB[IJKm1])/(p->DZP[KP] + p->DZP[KM1]);
+    const double gx = (d->FB[Ip1JK] - d->FB[Im1JK])/(p->DXP[IP] + p->DXP[IM1]) + 0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*fs;
+    const double gy = (d->FB[IJp1K] - d->FB[IJm1K])/(p->DYP[JP] + p->DYP[JM1]) + 0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*fs;
+    const double gz = fs/MAX(d->WL(i,j),1.0e-6);
+    const double g2 = gx*gx + gy*gy + gz*gz;
+    
+    if(g2<=1.0e-20)
+    return MIN(dx,dy);
+    
+    return (gx*gx*dx + gy*gy*dy + gz*gz*MIN(dx,dy))/g2;
 }
 
 double sixdof_obj_nhflow::Hsolidface_nhflow(lexer *p, fdm_nhf *d, int aa, int bb, int cc)
@@ -358,7 +381,7 @@ double sixdof_obj_nhflow::Hsolidface_nhflow(lexer *p, fdm_nhf *d, int aa, int bb
     psi = p->A526*(1.0/1.0)*(p->DXN[IP] + 0.0*p->DZN[KP]*p->WL[IJ]);
     
     if(p->j_dir==1)
-    psi = p->A526*(1.0/2.0)*(p->DXN[IP] + p->DYN[JP] + 0.0*p->DZN[KP]*p->WL[IJ]);
+    psi = p->A526*hull_width(p,d);
 
     // curvilinear grid (G 50): the physical mean width of the cell
     if(p->geo_curv==1)
