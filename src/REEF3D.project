@@ -4114,6 +4114,7 @@
             <File Name="iowave_nhflow_precalc_ini.cpp"/>
             <File Name="iowave_nhflow_precalc_dirichlet.cpp"/>
             <File Name="iowave_nhflow_inflow.cpp"/>
+            <File Name="iowave_nhflow_lateral.cpp"/>
             <File Name="iowave_nhflow_fullini.cpp"/>
             <File Name="iowave_nhflow_dirichlet-wavegen.cpp"/>
             <File Name="iowave_nhflow_active-wavegen.cpp"/>

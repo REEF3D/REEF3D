@@ -52,17 +52,21 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             WETDRYDEEP
             {
             // with a background (B 523): background + ramped waves
-            const int b = bg_on ? gen_bg(p) : -1;
+            const int b = (lat_on && lat_col[IJ]>=0) ? -2 : bg_on ? gen_bg(p) : -1;
             
             // inverse barometer of the met forcing (W 210 1): the still water depth of the target raised by it
             const double hd = met_provider::ib_on(p) ? depth(i,j) + eta_ib(p,pgc,p->pos_x(),p->pos_y()) : depth(i,j);
             
-            if(b<0 && !gen_lp)
+            // open side of a coast (iowave_nhflow_lateral.cpp)
+            if(b==-2)
+            WL(i,j) = nhflow_lateral_relax(p,lat_wl,p->imax*p->jmax,IJ,hd + ramp(p)*eta(i,j),WL(i,j),0,hd);
+
+            if(b==-1 && !gen_lp)
             // the ramp (B 101) acts on the wave elevation only, not on the still water depth
             WL(i,j) = (1.0-relax4_wg(i,j))*(hd + ramp(p)*eta(i,j)) + relax4_wg(i,j) * WL(i,j);
             
             // combined generation (B 98 6): target plus the low-passed deviation
-            if(b<0 && gen_lp)
+            if(b==-1 && gen_lp)
             {
             const double tg = hd + ramp(p)*eta(i,j);
             WL(i,j) = (1.0-relax4_wg(i,j))*(tg + gen_dev(p,lpg_wl,p->imax*p->jmax,IJ,WL(i,j)-tg)) + relax4_wg(i,j) * WL(i,j);
@@ -126,16 +130,24 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             {
             WETDRYDEEP
             {
-            const int b = bg_on ? gen_bg(p) : -1;
+            const int b = (lat_on && lat_col[IJ]>=0) ? -2 : bg_on ? gen_bg(p) : -1;
+
+            // open side of a coast (iowave_nhflow_lateral.cpp)
+            if(b==-2)
+            {
+            const int nn = p->imax*p->jmax*(p->kmax+2);
+            U[IJK]  = nhflow_lateral_relax(p,lat_u,nn,IJK,ramp(p)*uval[count],U[IJK],1,0.0);
+            UH[IJK] = nhflow_lateral_relax(p,lat_uh,nn,IJK,ramp(p)*UHval[count],UH[IJK],2,0.0);
+            }
             
-            if(b<0 && !gen_lp)
+            if(b==-1 && !gen_lp)
             {
             U[IJK]  = (1.0-relax4_wg(i,j))*ramp(p)*uval[count] + relax4_wg(i,j)*U[IJK];
             UH[IJK] = (1.0-relax4_wg(i,j))*ramp(p)*UHval[count] + relax4_wg(i,j)*UH[IJK];
             }
             
             // combined generation (B 98 6): target plus the low-passed deviation
-            if(b<0 && gen_lp)
+            if(b==-1 && gen_lp)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
             const double tu  = ramp(p)*uval[count];
@@ -209,6 +221,10 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             }
         }
     }
+    // open sides of a coast: the halo of the velocities (the zones reach across the ranks from the offshore side to the shore)
+    if(lat_on)
+    pgc->start4V(p,U,10);
+
     const double tw = pgc->timer()-starttime;
     p->wavecalctime+=tw;
     nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
@@ -234,16 +250,24 @@ void iowave::V_relax(lexer *p, ghostcell *pgc, double *V, double *VH)
             {
             WETDRYDEEP
             {
-            const int b = bg_on ? gen_bg(p) : -1;
+            const int b = (lat_on && lat_col[IJ]>=0) ? -2 : bg_on ? gen_bg(p) : -1;
+
+            // open side of a coast (iowave_nhflow_lateral.cpp)
+            if(b==-2)
+            {
+            const int nn = p->imax*p->jmax*(p->kmax+2);
+            V[IJK]  = nhflow_lateral_relax(p,lat_v,nn,IJK,ramp(p)*vval[count],V[IJK],3,0.0);
+            VH[IJK] = nhflow_lateral_relax(p,lat_vh,nn,IJK,ramp(p)*VHval[count],VH[IJK],4,0.0);
+            }
             
-            if(b<0 && !gen_lp)
+            if(b==-1 && !gen_lp)
             {
             V[IJK]  = (1.0-relax4_wg(i,j))*ramp(p)*vval[count] + relax4_wg(i,j)*V[IJK];
             VH[IJK] = (1.0-relax4_wg(i,j))*ramp(p)*VHval[count] + relax4_wg(i,j)*VH[IJK];
             }
             
             // combined generation (B 98 6): target plus the low-passed deviation
-            if(b<0 && gen_lp)
+            if(b==-1 && gen_lp)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
             const double tv  = ramp(p)*vval[count];
@@ -310,6 +334,9 @@ void iowave::V_relax(lexer *p, ghostcell *pgc, double *V, double *VH)
             
         }
     }
+    if(lat_on)
+    pgc->start4V(p,V,11);
+
     const double tw = pgc->timer()-starttime;
     p->wavecalctime+=tw;
     nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
@@ -334,16 +361,24 @@ void iowave::W_relax(lexer *p, ghostcell *pgc, double *W, double *WH)
             {
             WETDRYDEEP
             {
-            const int b = bg_on ? gen_bg(p) : -1;
+            const int b = (lat_on && lat_col[IJ]>=0) ? -2 : bg_on ? gen_bg(p) : -1;
+
+            // open side of a coast (iowave_nhflow_lateral.cpp)
+            if(b==-2)
+            {
+            const int nn = p->imax*p->jmax*(p->kmax+2);
+            W[IJK]  = nhflow_lateral_relax(p,lat_wv,nn,IJK,ramp(p)*wval[count],W[IJK],-1,0.0);
+            WH[IJK] = nhflow_lateral_relax(p,lat_wh,nn,IJK,ramp(p)*WHval[count],WH[IJK],-1,0.0);
+            }
             
-            if(b<0 && !gen_lp)
+            if(b==-1 && !gen_lp)
             {
             W[IJK]  = (1.0-relax4_wg(i,j))*ramp(p)*wval[count] + relax4_wg(i,j)*W[IJK];
             WH[IJK] = (1.0-relax4_wg(i,j))*ramp(p)*WHval[count] + relax4_wg(i,j)*WH[IJK];
             }
             
             // combined generation (B 98 6): target plus the low-passed deviation
-            if(b<0 && gen_lp)
+            if(b==-1 && gen_lp)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
             const double tv  = ramp(p)*wval[count];
@@ -381,6 +416,9 @@ void iowave::W_relax(lexer *p, ghostcell *pgc, double *W, double *WH)
             }
         }
     }
+    if(lat_on)
+    pgc->start4V(p,W,12);
+
     const double tw = pgc->timer()-starttime;
     p->wavecalctime+=tw;
     nhflow_rankprof::t[nhflow_rankprof::relax] += tw;
@@ -424,7 +462,13 @@ void iowave::turb_relax_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double *F)
         {
             // Zone 1
             if(dg<1.0e20)
+            {
+            // the open side of a coast keeps the turbulence of the breaking waves
+            if(lat_on && lat_col[IJ]>=0)
+            F[IJK] = (1.0-lat[size_t(lat_col[IJ])].wx[p->origin_i+i])*F[IJK];
+            else
             F[IJK] = relax4_wg(i,j)*F[IJK];
+            }
 
 		}
         

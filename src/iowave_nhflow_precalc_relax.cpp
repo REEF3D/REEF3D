@@ -82,6 +82,7 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(gdist==1 && p->B98==2)
     {
     nhflow_precalc_relax_dist(p,d,pgc);
+    nhflow_lateral_targets(p,d,pgc);
     return;
     }
     
@@ -167,6 +168,8 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nhflow_rankprof::t[nhflow_rankprof::theory_uvw] += tp1-tp0;
     nhflow_rankprof::cols = ncol;
     nhflow_rankprof::cells = count;
+
+    nhflow_lateral_targets(p,d,pgc);
 }
     
 

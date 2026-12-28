@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "B 92": "31",
+  "B 85": "2",
+  "B 86": "50",
+  "B 88": "3.3",
+  "B 139": "666"
+ },
+ "description": "nhflow_3d_open_coast with irregular waves (JONSWAP, 50 components): every component with its own refraction in the zones, free in the breaker zone.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "irregular",
+  "zones"
+ ],
+ "covers": [
+  "iowave::nhflow_lateral_tables: wave_irregular"
+ ],
+ "architect": "Hans Bihs"
+}
