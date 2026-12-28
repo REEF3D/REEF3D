@@ -1,0 +1,26 @@
+{
+ "base": "cfd_3d_dambreak_pic1_ckpt",
+ "np": 1,
+ "steps": 40,
+ "ctrl_set": {
+  "G 1": "1",
+  "G 15": "0.1 0.3 0.1 0.3 0.05 0.35",
+  "P 48": "20",
+  "F 78": "10"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep",
+  "checkpoint"
+ ],
+ "description": "cfd_3d_dambreak_pic1_ckpt with a refined box, checkpoints every 20 steps.",
+ "covers": [
+  "pic_f_amr::ckpt_state"
+ ],
+ "architect": "Hans Bihs"
+}

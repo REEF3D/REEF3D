@@ -302,6 +302,12 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `cfd_3d_dambreak_amr_pic1` | 2 | `cfd_3d_dambreak_amr` with F 81 1: split into 8 |
 | `cfd_3d_dambreak_amr_pic1_les` | 2 | `cfd_3d_dambreak_amr` with F 81 1, N 40 5 and LES (T 10 33): the set-up of a 3D breaking wave with refinement (needs PICFSF patch 0049) |
 | `cfd_3d_dambreak_amr_pic1_off` | 2 | G 1 with a set-up the refinement refuses (T 21 1) and F 81 1: runs on level 0 (needs PICFSF patch 0049, a segmentation fault without it) |
+| `cfd_3d_still_amr_pic1` | 1 | still water of 10.25 cells with a refined box, F 81 1: at rest within 2e-3 m/s (needs PICFSF patch 0051, 0.1 m/s without it) |
+| `cfd_3d_dambreak_pic2` | 1 | dam break from the corner of a box with F 81 2 and N 47 0.1: the splash stays at a few m/s (needs PICFSF patch 0051, 500 m/s without it) |
+| `cfd_3d_periodic_pic1` (+ `_mpi2`) | 1/2 | still water between periodic sides in y, accelerated along y: v = 0.5 t, flat, no particle lost (needs PICFSF patch 0052; the sides were walls for the particles) |
+| `cfd_3d_periodic_amr_pic1` | 1 | `cfd_3d_periodic_pic1` with a refined box over the whole width (needs PICFSF patch 0052) |
+| `cfd_3d_dambreak_pic1_ckpt`, `_restart` | 1 | dam break in 3D with F 81 1, checkpoints (P 48) and the particles in a time window (P 35); the restart from step 30, bitwise (needs PICFSF patches 0051, 0053) |
+| `cfd_3d_dambreak_amr_pic1_ckpt`, `_restart` | 1 | the same with a refined box, restart from step 20, bitwise |
 | `cfd_3d_dambreak_amr_les` | 2 | `cfd_3d_dambreak_amr` with LES (T 10 33) on the patches (needs PICFSF patch 0049) |
 | `cfd_3d_dambreak_amr_sub_les` | 2 | `cfd_3d_dambreak_amr_sub` (G 7 1) with the Smagorinsky model T 10 31 (needs PICFSF patch 0049) |
 | `cfd_2d_dambreak_pic2` (+ `_mpi2`) | 1/2 | `cfd_2d_dambreak` with the free surface and the momentum of the water from the particles, the air Eulerian (F 81 2, phase 2): P2G to the water faces before the momentum step, no convection on them (momentum_rk), since patch 0007 APIC (F 77 1: the particles carry the gradients of the water velocity); `_mpi2`: the particle halo with velocities and gradients across the subdomain boundary; with F 76 1 (the default since PICFSF patch 0014) the particles and their free surface move in the stages of the SSP-RK3 step; a particle beyond the outflow stays there until the end of the step, out of the free surface (references of patch 0016: since 0016 the redistribution F 78 counts the steps at CFL 0.25, here every 75 steps at N 47 0.1) |

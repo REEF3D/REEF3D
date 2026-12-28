@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep"
+ ],
+ "description": "Still water of 10.25 cells with a refined box through its surface, F 81 1: at rest within 2e-3 m/s. With the upper particles of level 0, which have 0.25 to 1.25 of their sub-cell, split as they are into the box it had 0.1 m/s.",
+ "covers": [
+  "pic_f::seed with a level between the sub-cells",
+  "pic_f_amr::still_level"
+ ],
+ "architect": "Hans Bihs"
+}
