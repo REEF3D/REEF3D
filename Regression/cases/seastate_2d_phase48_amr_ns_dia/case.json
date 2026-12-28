@@ -6,6 +6,9 @@
   "N 60": "2",
   "N 62": "1"
  },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "same_as": "seastate_2d_phase48_amr_ns_dia_cpu",
  "same_as_rtol": 0.002,
  "description": "seastate_2d_phase48_amr_ns_dia_cpu on the reference device (0127): N_old and the source terms of the cells of all levels once per iteration (the composite sweep of the CPU: in every quadrant), so compared after 20 iterations per step",

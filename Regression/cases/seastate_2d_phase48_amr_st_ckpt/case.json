@@ -16,6 +16,9 @@
   "P 48": "10",
   "A 735": "0.1"
  },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
  "same_as": "seastate_2d_phase48_amr_st",
  "same_as_rtol": 1e-05,
  "description": "seastate_2d_phase48_amr_st with a checkpoint every 10 iterations (P 48): the spectra of the list into the grids and back within the step (device_sync)",

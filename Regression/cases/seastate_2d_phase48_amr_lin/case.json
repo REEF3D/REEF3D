@@ -14,8 +14,10 @@
   "A 708": "1.0e-12",
   "B 93": "0.01 10.0",
   "N 60": "2",
-  "N 62": "1",
-  "N 69": "0"
+  "N 62": "1"
+ },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
  },
  "same_as": "seastate_2d_phase48_amr_lin_cpu",
  "same_as_rtol": 1e-05,
