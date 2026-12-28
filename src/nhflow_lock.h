@@ -54,6 +54,7 @@ using namespace std;
 //      omega            the source of a layer leaves through its faces
 //      projection       div(u) = S_k/(D dsigma_k)
 //      momentum         + S_k u_jet, u_jet the velocity of the jet at the port (for the outflow: the velocity of the cell)
+//                       under a valve in the opening the contracted jet, not faster than sqrt(2 g dH)
 //    The discharge is that of the network step, the same in all Runge-Kutta stages: the volume that the reservoirs lose is the
 //    volume that the grid gains, to rounding.
 //

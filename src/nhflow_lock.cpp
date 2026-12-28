@@ -500,8 +500,13 @@ void nhflow_lock::sources(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(t.v>=0)
         {
         const double s = MAX(V[t.v].open,0.0);
-        uj /= MAX(s*(0.62 + 0.38*s*s*s),0.02);
         z1 = t.z0 + MAX(s,0.02)*(t.z1-t.z0);
+        
+        // not faster than the difference of the heads allows, sqrt(2 g dH): the discharge comes from the losses of the
+        // conduit, with the contracted jet spreading over the whole opening behind the valve; the jet in the grid does not
+        const link &l = C[t.link];
+        const double dH = fabs((l.a>=0 ? N[l.a].z : T[l.port].head) - (l.b>=0 ? N[l.b].z : T[l.port].head));
+        uj = MAX(uj, MIN(uj/MAX(s*(0.62 + 0.38*s*s*s),0.02), sqrt(2.0*grav*dH)));
         }
         volin += p->dt*Q;
         
