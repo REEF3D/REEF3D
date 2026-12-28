@@ -548,6 +548,67 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     }
 }
 
+// a patch new at a regrid: the face discharges of t^n are those of the patches it replaces (sflow_amr::ini_patch_old), the
+// others (NaN) the mean of the cells, as at the first step (si_begin)
+void sflow_momentum_SI::q_fresh(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    double nx,ny;
+
+    slice1 qk(p);
+    slice2 rk(p);
+
+    SLICELOOP1
+    qk(i,j) = qx(i,j);
+
+    SLICELOOP2
+    rk(i,j) = qy(i,j);
+
+    // (qini false: the upwind side of the higher level)
+    face_depth(p,b,pgc);
+
+    SLICELOOP1
+    {
+        fnorm(p,1,i,j,nx,ny);
+        qx(i,j) = !std::isnan(qk(i,j)) ? qk(i,j)
+                : (Hx(i,j)>0.0 ? 0.5*(b->UH(i,j) + b->UH(i+1,j))*nx + 0.5*(b->VH(i,j) + b->VH(i+1,j))*ny : 0.0);
+    }
+
+    SLICELOOP2
+    {
+        fnorm(p,2,i,j,nx,ny);
+        qy(i,j) = (p->j_dir!=1) ? 0.0 : (!std::isnan(rk(i,j)) ? rk(i,j)
+                : (Hy(i,j)>0.0 ? 0.5*(b->UH(i,j) + b->UH(i,j+1))*nx + 0.5*(b->VH(i,j) + b->VH(i,j+1))*ny : 0.0));
+    }
+
+    // the time levels (nh_levels) of the faces and cells without a step before: none
+    SLICELOOP1
+    if(std::isnan(Hxo(i,j)) || std::isnan(qxo(i,j)))
+    {
+    Hxo(i,j) = qxd(i,j) = 0.0;
+    qxo(i,j) = qx(i,j);
+    }
+
+    SLICELOOP2
+    if(std::isnan(Hyo(i,j)) || std::isnan(qyo(i,j)))
+    {
+    Hyo(i,j) = qyd(i,j) = 0.0;
+    qyo(i,j) = qy(i,j);
+    }
+
+    SLICELOOP4
+    if(std::isnan(WLo(i,j)))
+    WLo(i,j) = -1.0;
+
+    exchange1(p,pgc,qx);
+    exchange2(p,pgc,qy);
+
+    qini = true;
+
+    // (with the non-hydrostatic pressure the terms of nh_predictor still start anew)
+    if(!nh)
+    nh_first = false;
+}
+
 void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
 {
     // ghost cells of the open boundaries (ioflow discharge, iowave open edges), as the

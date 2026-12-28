@@ -159,6 +159,10 @@ public:
     // the eta system of all grids together)
     void step_single(lexer*, fdm2D*, ghostcell*);
     void si_restore(lexer*, fdm2D*, ghostcell*);            // the water column of the step before
+    void q_fresh(lexer*, fdm2D*, ghostcell*);
+    // the face discharges of t^n and the time levels a new patch of the mesh refinement takes from the patches it replaces
+    static constexpr int NTL = 9;
+    std::array<slice*,NTL> levels() { return {&qx,&qy,&Hxo,&Hyo,&qxo,&qyo,&qxd,&qyd,&WLo}; }
     void si_begin(lexer*, fdm2D*, ghostcell*);              // t^n, faces, friction, open boundaries
     void si_stage_vel(lexer*, fdm2D*, ghostcell*, int);     // velocities of predictor stage s
     void si_stage_rhs(lexer*, fdm2D*, ghostcell*, int);     // explicit terms of stage s

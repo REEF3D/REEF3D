@@ -1324,6 +1324,16 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
     }
 
     c.blkold.assign((size_t)(c.nx/2)*(c.ny>>sy),0);
+
+    // semi-implicit step: the face discharges of t^n, not known (sflow_momentum_SI::q_fresh)
+    if(c.psim!=nullptr && c.lev>=1 && b0->sg==nullptr)
+    for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+    for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+    {
+        const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
+        for(slice *s : h)
+        (*s)(ii,jj) = NAN;
+    }
 }
 
 // a solid block keeps the defaults: all its cells solid (with the level-0 flags, flagl, the four children of a block
@@ -1356,7 +1366,8 @@ int sflow_amr::flagl(int l, int I, int J)
 // the same old patch: patch boxes are tile aligned)
 void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
 {
-    old_run(l,17,7140+l,oldP,
+    const int ntl = (si==1 && b0->sg==nullptr) ? sflow_momentum_SI::NTL : 0;
+    old_run(l,17+ntl,7140+l,oldP,
             [&](reefamr_patch *q, int io, int jo, double *v)
             {
                 sflow_amr_patch *o = SP(q);
@@ -1373,6 +1384,13 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 v[15] = o->sfc[lij(qp,io,jo)];
                 // breaking with persistence (A 248 1): the flag carries over to the next step
                 v[16] = ob->breaking(io,jo);
+                // semi-implicit step: the discharges of the faces at the high sides of the cell and the time levels
+                if(ntl>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTL> h = o->psim->levels();
+                for(int k=0; k<ntl; ++k)
+                v[17+k] = o->psim->qini ? (*h[k])(io,jo) : NAN;
+                }
             },
             [&](reefamr_patch *q, int id, int ii, int jj, const double *v)
             {
@@ -1391,6 +1409,12 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 c.sfc[lij(pp,ii,jj)] = v[15];
                 if(p0->A248==1)
                 b->breaking(ii,jj) = (int)v[16];
+                if(ntl>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
+                for(int k=0; k<ntl; ++k)
+                (*h[k])(ii,jj) = v[17+k];
+                }
                 c.blkold[(size_t)bi*(c.ny>>sy)+bj] = 1;
             });
 }

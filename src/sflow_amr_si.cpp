@@ -230,6 +230,38 @@ void sflow_amr::si_fillS(ghostcell *pgc, int nf, int tag, const std::function<sl
              });
 }
 
+// The face discharges of t^n and their time levels on the faces between two patches of a level: both patches take those of the
+// one that holds the cell at the low side of the face.  They set the upwind side and the extrapolation of the face depth
+// (sflow_momentum_SI::face_depth, nh_levels): where they differed, next to a patch new at a regrid, the face had two
+// depths and two discharges, open for one patch and closed for the other, and the water one of them gave was not what the
+// other got (bowl with a rough bed: +1.7e-3 of the volume in 280 steps)
+void sflow_amr::si_fillq(ghostcell *pgc)
+{
+    const int nv = sflow_momentum_SI::NTL-1;    // (the last one, WL^{n-1}, is a cell value)
+
+    for(int l=1; l<=maxlev; ++l)
+    fill_run(l,nv,8740+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 for(int k=0; k<nv; ++k)
+                 v[k] = 0.0;
+                 if(f.kind!=0)
+                 return;
+                 const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(f.g)->levels();
+                 for(int k=0; k<nv; ++k)
+                 v[k] = (*h[k])(f.si,f.sj);
+             },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+             {
+                 // (cells of the coarser level: their faces keep the values of the patch)
+                 if(!covered(c->lev,f.di-EXT+c->I0,f.dj-EY+c->J0))
+                 return;
+                 const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(id)->levels();
+                 for(int k=0; k<nv; ++k)
+                 (*h[k])(f.di,f.dj) = w[k];
+             });
+}
+
 // Subgrid bathymetry (A 237 1): the momentum lives on the faces. The faces around the blocks (and of the ring of the native
 // grid) take the discharge of t^n and the velocity of the grid that holds the cell. Every cell sends those of its four faces,
 // outward positive: a block can be turned against its neighbour. Which face is which: from the midpoints of the faces, once
@@ -498,6 +530,10 @@ void sflow_amr::si_pdep(sflow_amr_patch &c)
         if(i0>=EXT && i0<EXT+c.nx && j0>=EY && j0<EY+c.ny)
         continue;
 
+        // not the cells another patch of the level holds: their own bed counts.  With that of their parent a dry cell on the
+        // other side of the edge between two patches closed the face for one of them and not for the other
+        const bool sib = covered(c.lev,i0-EXT+c.I0,j0-EY+c.J0);
+
         double s=0.0, w=0.0;
         for(int a=0; a<2; ++a)
         for(int d=0; d<=sy; ++d)
@@ -508,7 +544,7 @@ void sflow_amr::si_pdep(sflow_amr_patch &c)
         }
         for(int a=0; a<2; ++a)
         for(int d=0; d<=sy; ++d)
-        b->pdep[lij(pp,i0+a,j0+d)] = s/w;
+        b->pdep[lij(pp,i0+a,j0+d)] = sib ? NAN : s/w;
     }
 }
 
@@ -721,6 +757,15 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(b0->sg!=nullptr)
     si_subfaces(pgc);
+
+    // the face discharges of t^n of the patches new at the last regrid, then one value per face between two patches of a level
+    if(si_lv && b0->sg==nullptr)
+    {
+        for(int l=1; l<=maxlev; ++l)
+        si_level(pgc,l,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { if(!m->qini) m->q_fresh(q,bb,pgc); });
+
+        si_fillq(pgc);
+    }
 
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_begin(q,bb,pgc); });
 
