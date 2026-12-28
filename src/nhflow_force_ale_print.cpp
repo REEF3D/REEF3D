@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"nhflow_force_ale.h"
 #include"lexer.h"
+#include"reefckpt.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
@@ -44,7 +45,10 @@ void nhflow_force_ale::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
         // open force_ale file
         sprintf(name,"./REEF3D_NHFLOW_Force_ALE/REEF3D_NHFLOW_ALE_Force-%i.dat",ID+1);
         
-        fout.open(name);
+        const bool head = reefckpt_open(fout,name,p->I45);   // I 45: continued
+    
+    if(!head)
+    return;
 
         fout<<"x \t y \t Cd \t Cm"<<endl;
 

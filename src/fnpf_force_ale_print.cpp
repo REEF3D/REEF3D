@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"fnpf_force_ale.h"
 #include"lexer.h"
+#include"reefckpt.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
@@ -44,7 +45,10 @@ void fnpf_force_ale::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         // open force_ale file
         sprintf(name,"./REEF3D_FNPF_Force_ALE/REEF3D_FNPF_ALE_Force-%i.dat",ID+1);
         
-        fout.open(name);
+        const bool head = reefckpt_open(fout,name,p->I45);   // I 45: continued
+    
+    if(!head)
+    return;
 
         fout<<"x \t y \t Cd \t Cm"<<endl;
 

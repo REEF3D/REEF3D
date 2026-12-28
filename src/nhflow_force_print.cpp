@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"nhflow_force.h"
 #include"lexer.h"
+#include"reefckpt.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include<sys/stat.h>
@@ -52,7 +53,10 @@ void nhflow_force::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     // open force surf file
 	sprintf(name,"./REEF3D_NHFLOW_Force/REEF3D_NHFLOW_Force-%i.dat",ID+1);
 	
-	fout.open(name);
+	const bool head = reefckpt_open(fout,name,p->I45);   // I 45: continued
+    
+    if(!head)
+    return;
 
     fout<<"x_start xend     y_start y_end     z_start z_end"<<endl;
 
