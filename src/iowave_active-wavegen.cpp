@@ -94,7 +94,7 @@ void iowave::active_wavegen(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v
                 
                 wsf=wsfmax[i][j];
                 
-                eta_T = wave_eta(p,pgc,x,0.0);
+                eta_T = wave_eta(p,pgc,x,0.0) + bal_lev;
                 eta_M = wsf-p->wd; 
                 eta_R = eta_T-eta_M;
                 

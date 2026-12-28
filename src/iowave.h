@@ -463,8 +463,11 @@ private:
     bool relax_dev_open(lexer*);
     bool relax_dev_wave(lexer*,ghostcell*);
 
-    // B 98 2 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the zone
+    // B 98 2, 3, 4 in a closed flume (iowave_balance.cpp): the return current and the shift of the level of the waves
     bool balance_applies(lexer*) const;
+    double balance_transport(lexer*,ghostcell*);
+    double bal_width = 0.0;     // B 98 3, 4: width of the boundary [m]
+    double bal_mean = 0.0;      // B 98 3: water over that of the start, mean over the last periods [m3]
     int bal = -1;               // -1 not asked yet, 0 off, 1 on
     double bal_cur = 0.0;       // return current [m/s]
     double bal_lev = 0.0;       // shift of the level [m]

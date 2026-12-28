@@ -92,7 +92,7 @@ public:
     virtual void WL_relax(lexer*,ghostcell*,slice&,slice&)=0;
     // (x,y) inside a relaxation (generation or beach) zone
     virtual bool relax_zone(double, double) {return false;}
-    // B 98 2 in a closed flume: the zone keeps the water of the flume (iowave_balance.cpp). In: the surplus of water
+    // B 98 2, 3, 4 in a closed flume: the wave generation keeps the water of the flume (iowave_balance.cpp). In: the surplus of water
     // over that of the start and the area of the water surface, once per step; the first call switches it on
     virtual void water_balance(lexer*,ghostcell*,double,double) {}
     // the zones relax towards low-passed states (B 98 6, B 99 6): their targets depend on the state and carry filters
