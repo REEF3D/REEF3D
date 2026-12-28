@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"sflow_vtp_fsf.h"
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
+#include"sflow_turb_io.h"
 #include"met_forcing.h"
 #include"met_provider.h"
 #include"lagoon_output.h"
@@ -158,6 +159,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     device_walls(p,b,pgc);
 
     pdev->push(p,b);
+    device_turb(p,b,pgc,true);
     device_pulled = p->count;
     device_step_t = p->simtime;
 
@@ -428,6 +430,51 @@ void sflow_f::device_fields(lexer *p, fdm2D *b, ghostcell *pgc, bool stag)
     pmom->device_fields(p,b,pgc);
 }
 
+// turbulence (A 260): k, epsilon (omega) and the eddy viscosity to the device (set) or from it, with their ghost cells and
+// the values of t^n of the CPU model: for the outputs, the checkpoints and the bed shear stress from k (S 16 4)
+void sflow_f::device_turb(lexer *p, fdm2D *b, ghostcell *pgc, bool set)
+{
+    if(!pdev->turbulence_on())
+    return;
+
+    SLICELOOP4
+    {
+        double k = 0.0, e = 0.0, nut = 0.0;
+
+        if(set)
+        {
+        pdev->turb_set(IJ,pturb->kinval(i,j),pturb->epsval(i,j),b->eddyv(i,j));
+        continue;
+        }
+
+        pdev->turb_get(IJ,k,e,nut);
+        b->eddyv(i,j) = nut;
+
+        if(p->A260==1 || p->A260==2)
+        {
+        pturb->kinget(i,j,k);
+        pturb->epsget(i,j,e);
+        b->kin(i,j) = k;
+        }
+    }
+
+    if(set)
+    return;
+
+    pgc->gcsl_start4(p,b->eddyv,24);
+
+    sflow_turb_io *pt = (p->A260==1 || p->A260==2) ? dynamic_cast<sflow_turb_io*>(pturb) : nullptr;
+
+    if(pt!=nullptr)
+    {
+    pgc->gcsl_start4(p,pt->kin,pt->gcval_kin);
+    pgc->gcsl_start4(p,pt->eps,pt->gcval_eps);
+    pgc->gcsl_start4(p,b->kin,pt->gcval_kin);
+    pt->ktimesave(p,b,pgc);
+    pt->etimesave(p,b,pgc);
+    }
+}
+
 // the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
 // the two cells, the ghost faces from gcsl_start1/2)
 void sflow_f::device_walls(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -473,6 +520,8 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
+
+    device_turb(p,b,pgc,false);
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
@@ -755,6 +804,13 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // the explicit step with the non-hydrostatic pressure: the iterations of its last solve
     if(pdev->explicit_nh())
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
+
+    // turbulence: the passes and sweeps of the step
+    if(p->A260==1)
+    cout<<"k-epsilon on the device: max ce2 dt eps/k "<<setprecision(3)<<pdev->turb_rate()<<", passes "<<pdev->turb_passes()<<", sweeps "<<pdev->turb_sweeps()<<endl;
+
+    if(p->A260==2)
+    cout<<"k-omega on the device: passes "<<pdev->turb_passes()<<", sweeps "<<pdev->turb_sweeps()<<endl;
 
     // breaking cells of the step (breaking_count)
     if(pdev->breaking_on())

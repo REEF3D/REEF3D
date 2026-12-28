@@ -250,11 +250,11 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the mass flux dissipation A 231 of the semi-implicit step with the non-hydrostatic pressure";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
-    //  the implicit horizontal diffusion (A 212 2) with the semi-implicit step and the molecular viscosity W 2
-    if(p->A260!=0)
-    return "turbulence models (A 260)";
-    if(p->A212!=0 && p->A212!=2)
-    return "diffusion A 212 "+std::to_string(p->A212)+" (the implicit diffusion A 212 2 only)";
+    //  turbulence and the horizontal diffusion (sflow_device_turb.cpp)
+    if(p->A260<0 || p->A260>4)
+    return "the turbulence model A 260 "+std::to_string(p->A260);
+    if(p->A212<0 || p->A212>2)
+    return "diffusion A 212 "+std::to_string(p->A212);
     if(p->A218!=0 && p->A218!=1)
     return "A 218 "+std::to_string(p->A218);
     if(p->A243<0 || p->A243>2)
@@ -269,8 +269,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "mesh refinement (G 1)";
     //  multi-block grids (G 50 1): the explicit hydrostatic step on one rank, every block on its own device
     //  (sflow_f_device_mb.cpp)
-    if(p->geo_mb>0 && ((p->A210!=3 && p->A226!=1) || p->A220!=0 || p->A212!=0 || p->mpi_size>1))
-    return "multi-block grids (G 50 1) other than with the hydrostatic explicit step (A 210 3) or semi-implicit step (A 210 11/12/13), A 212 0, on one rank";
+    if(p->geo_mb>0 && ((p->A210!=3 && p->A226!=1) || p->A220!=0 || p->A212!=0 || p->A260!=0 || p->mpi_size>1))
+    return "multi-block grids (G 50 1) other than with the hydrostatic explicit step (A 210 3) or semi-implicit step (A 210 11/12/13), A 212 0 and A 260 0, on one rank";
     //  curvilinear grids (G 50, sflow_curv): the explicit step (A 210 2/3) and the semi-implicit step (A 210 11/12/13),
     //  both with the non-hydrostatic pressure (A 220 2/3)
     if(p->geo_curv==1)
@@ -279,8 +279,6 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         return "curvilinear grids (G 50) with the semi-implicit step and the relaxation wave generation (B 98)";
         if(sim && p->A221==2)
         return "curvilinear grids (G 50) with the semi-implicit step and A 221 2";
-        if(p->A212!=0)
-        return "curvilinear grids (G 50) with the horizontal diffusion (A 212 "+std::to_string(p->A212)+")";
         if(p->X10>0)
         return "curvilinear grids (G 50) with 6DOF bodies and ships (X 10)";
         if(p->B99>0)
@@ -665,9 +663,14 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
     hull=(p->X10==3 && p->X402>=2 && !nh) ? 1 : 0;
-    xdf=!si && p->A212==2;
+    xdf=!si && p->A212!=0;
     P.xfd=xdf ? 1 : 0;
-    idiff=si && p->A212==2;
+    idiff=si && p->A212!=0;
+    //  turbulence (A 260) and the diffusion with a viscosity of the cells (sflow_device_turb.cpp)
+    tum=p->A260;
+    dexp=(p->A212==1);
+    town=(p->geo_curv==1 && tum>=3 && dexp);
+    tdf=(tum>0 || dexp || (p->A212!=0 && p->geo_curv==1));
     //  wave breaking (sflow_eta::breaking): with the non-hydrostatic pressure; the hydrostatic explicit step: for the
     //  viscosity of the breaking cells only (A 246 2 with A 212 2)
     brk=(p->A246>=1 && p->A246!=4 && (nh || xnh || (xdf && p->A246==2))) ? (p->A246==2 ? 2 : 1) : 0;
@@ -785,7 +788,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             na=NHA_N + 6*((int)slx.size()-1);
         }
         else
-        if(xdf)
+        if(xdf || tdf)
         na=NHA_N;
         off.assign(na+1,0);
         o=0;
@@ -840,6 +843,14 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
                     n=((long)(slx[l]+3)*(sly[l]+2) + 2)*w;
                 }
             }
+            if(tdf)
+            {
+                if(a==SIA_DPX) n=ni*w;
+                if(a==SIA_DPY) n=nj*w;
+                if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
+                if(a==XNA_KV) n=(p->geo_curv==1 ? 4L*N : 1L)*w;
+            }
+            if(a>=TUA_NUT && a<=TUA_SN) n=tubytes(a,w);
             if(brk>0 && a>=XNA_BRK && a<=XNA_BL1) n=(a<=XNA_SBK) ? N : (p->A248==1 ? N*w : 0);
             if(brk>0 && a==XNA_GS) n=N*w;
             if(a==SIA_GL) n=4L*std::max(ngl+ndg,1)*w;
@@ -945,6 +956,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
                 n=(nh && !(a>=XNA_WH1 && a<=XNA_BL1)) ? N*w : 0;
                 if(brk>0 && a>=XNA_BRK && a<=XNA_SBK) n=N;
                 if(brk>0 && a==XNA_GS) n=N*w;
+                if(a>=TUA_NUT && a<=TUA_SN) n=tubytes(a,w);
+                if(a==XNA_KV && tdf && p->geo_curv==1) n=4L*N*w;
                 if(a==NHA_CC) n*=18;
                 if(a==NHA_CX || a==NHA_CY || a==NHA_M5 || a==NHA_M2) n*=5;
                 if(a==NHA_SC) n=nh ? (nhm+16 + 16 + (nhm+1)*nhm + 4*nhm + 2)*w : 0;
@@ -1122,6 +1135,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             set(XNA_FDY,q,0.0);
         }
     }
+
+    if(tdf)
+    tu_ini(p,b);
 }
 
 sflow_device::~sflow_device()
@@ -1451,7 +1467,7 @@ void sflow_device::stage(int in,int out,double a)
         launch(SFK_YFACE,ay,17);
     }
 
-    //  A 212 2 (sflow_idiff): the stage momenta with the implicit diffusion of the stage velocities, as increments of
+    //  A 212 1/2 (sflow_ediff, sflow_idiff): the stage momenta with the diffusion of the stage velocities, as increments of
     //  the momenta per time (fdx, fdy, after the dispersion term); with the non-hydrostatic pressure WH as well (diff_w)
     if(xdf)
     {
@@ -1569,6 +1585,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 
 void sflow_device::step_begin(lexer *p)
 {
+    tu_begin();
     P.dt=p->dt;
     lxp=p;
     xmid=nullptr;
@@ -1611,6 +1628,9 @@ void sflow_device::step_finish()
     //  wave breaking: the flags of the output, their persistence (A 248)
     if(brk>0)
     brk_step_end();
+
+    //  turbulence (A 260)
+    tu_step(SFA_ETA0,SFA_EL0,SFA_WET0+wc);
 
     bed_here();
     step_sweep();
@@ -1784,6 +1804,10 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     if(xnh && P.bdisp>0.0)
     {const int a[9]={SFA_ETA0,SFA_EL0,SFA_DEP,SFA_WET0+wc,SFA_RDX,SFA_RDY,XNA_RD,SFA_MET,shl()}; launch(XK_DTD,a,9,nb,nx);}
 
+    //  the viscosity of A 212 1, the solves of A 260 1/2 in the next step
+    if(tdf)
+    tu_reduce(SFA_WET0+wc);
+
     const double t0=now();
     const bool good=be->sync(fail);
     twait+=now()-t0;
@@ -1841,6 +1865,10 @@ bool sflow_device::timestep(lexer *p,ghostcell *pgc)
     //  the dispersion term of A 220 3: dt <= 1.2/((1/dx^2+1/dy^2) sqrt(g B h^3)), cmin is scaled by 2 N 47 below
     if(xnh && P.bdisp>0.0)
     cmin=std::min(cmin,ex_dtd()/(2.0*p->N47));
+
+    //  A 212 1: dt <= 0.2/(nu (1/dx^2 + 1/dy^2))
+    if(dexp)
+    cmin=std::min(cmin,tu_dtv(p)/(2.0*p->N47));
 
     if(cmin>1.0e19)
     cmin=p->DXM/sqrt(P.g*std::max(p->wd,P.wdc));

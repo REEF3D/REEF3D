@@ -205,6 +205,8 @@ struct sfl_par
     int rig, brl;        // X 402 2/3, the explicit step: a rigid hull on the water, its draft lid in the wave speeds;
                          // A 248 1: the mark of the breaking cells of the stage (sfx_brk), 2, 3, ... (else 1)
     sfr adis, adpad;     // the semi-implicit step: the mass flux dissipation of fast flow (A 231), 0 off
+    int tu, tud;         // the turbulence model (A 260; sflow_device_turb_kernels.h); its launch: stu_alg, stu_dexp, ...
+    int tup, tupad;      // ... the second pass of the k-eps model
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
