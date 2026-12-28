@@ -186,6 +186,16 @@ void sediment_f::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflo
 	}
 }
 
+// the conditions of start_sflow
+bool sediment_f::due_sflow(lexer *p)
+{
+    if(!((p->S41==1 && p->count>=p->S43) || (p->S41==2 && p->simtime>=p->S45) || (p->S41==3 && p->simtime/p->wT>=p->S47 && p->count>0)))
+    return false;
+
+    return psusp2D!=nullptr || (p->S42==1 && p->count%p->S44==0) || (p->S42==2 && p->simtime>=p->sedsimtime)
+        || (p->S42==3 && p->simtime/p->wT>=p->sedwavetime);
+}
+
 void sediment_f::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice &P, slice &Q)
 {
     if((p->S41==1 && p->count>=p->S43) || (p->S41==2 && p->simtime>=p->S45) || (p->S41==3 && p->simtime/p->wT>=p->S47 && p->count>0))

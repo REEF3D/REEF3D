@@ -309,8 +309,13 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     //  explicit step, not in the semi-implicit one)
     if(p->X10==3 && p->X410!=0)
     return "the ship pressure with the level at the hull (X 410 1)";
-    if(p->S10>0)
-    return "sediment transport (S 10)";
+    //  sediment: the bed update on the host at its interval (S 44, S 46; sflow_f_device_sed.cpp)
+    if(p->S10>0 && p->S120>0)
+    return "the depth-averaged suspended load (S 120)";
+    if(p->S10>0 && p->X10>0)
+    return "sediment transport (S 10) with bodies and ships (X 10)";
+    if(p->S98>0.0)
+    return "the dispersion by the spiral flow (S 98)";
     //  in- and outflow (B 60): the discharge and the ghost cells of the inflow side from the host (ioflow_f), whole sides
     if(p->B60>0)
     {
@@ -1572,7 +1577,7 @@ void sflow_device::step_begin(lexer *p)
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
     //  tolerance
     xsaved=false;
-    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage)
+    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage && !bed_step)
     {
         ex_save(false);
         xsaved=true;
@@ -1607,6 +1612,28 @@ void sflow_device::step_finish()
     if(brk>0)
     brk_step_end();
 
+    bed_here();
+    step_sweep();
+}
+
+//  sediment transport: the bed update (the host) between the last stage and the sweep; the semi-implicit step with the level
+//  of the end of the step as the current one
+void sflow_device::bed_here()
+{
+    if(!bed_step)
+    return;
+
+    if(si)
+    le=1-le;
+
+    bed_step();
+
+    if(si)
+    le=1-le;
+}
+
+void sflow_device::step_sweep()
+{
     //  the wetting and drying sweep at the end of the step (sflow_eta::depth_update): a cell that got wet in the
     //  last stage and holds no more than the film is dry again, the front can take one more cell
     {
@@ -1850,6 +1877,65 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
 //  The fields of the cells i0..i1, j0..j1 only (clipped to the grid), as pull gives them after a step: for outputs
 //  that read a few cells every step (wave gauges).  The device memory is the one of the host (shared), so this costs
 //  the cells it reads; the device has been waited for by the time step of the step.
+//  sediment transport (S 10, sflow_f_device_sed.cpp)
+void sflow_device::bed_pull(lexer *p,fdm2D *b)
+{
+    wait();
+
+    if(bits==32)
+    pull_range<float>(p,b,0,nx-1,0,ny-1,si);
+    else
+    pull_range<double>(p,b,0,nx-1,0,ny-1,si);
+}
+
+void sflow_device::bed_set(fdm2D *b)
+{
+    const bool two=(P.mode&2)!=0;
+    const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
+
+    for(long q=0;q<N;++q)
+    {
+        const double d0=get(SFA_DEP,q);
+        set(SFA_DEP,q,b->depth.V[q+qo]);
+        const double d=get(SFA_DEP,q);
+
+        if(d==d0)
+        continue;
+
+        //  the level follows the bed (sflow_eta::depth_update), the round-off in its second part
+        const double eta=((get(E,q) + d0) + get(L,q)) - d;
+        set(E,q,eta);
+        set(L,q,two ? eta - get(E,q) : 0.0);
+    }
+}
+
+void sflow_device::bed_sweep()
+{
+    if(!si)
+    {
+        step_sweep();
+        return;
+    }
+
+    //  the flags before the first sweep stay in the other array (pull, si_begin)
+    unsigned char *w=(unsigned char*)(base+off[SFA_WET0+wc]), *wp=(unsigned char*)(base+off[SFA_WET0+1-wc]);
+    const std::vector<unsigned char> keep(wp,wp+N);
+    const int E=SFA_ETA0+le, L=SFA_EL0+le;
+
+    if(nout>0)
+    {const int a[6]={SIA_OL,E,L,SFA_WET0+wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
+    P.nofilm=1;
+    {const int a[6]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
+    {const int a[7]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_WET0+1-wc,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    P.nofilm=0;
+    if(nout>0)
+    {const int a[4]={SIA_OL,E,L,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
+
+    wait();
+    std::copy(wp,wp+N,w);
+    std::copy(keep.begin(),keep.end(),wp);
+}
+
 void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)
 {
     const double t0=now();
