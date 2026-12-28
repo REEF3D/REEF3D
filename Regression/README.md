@@ -2188,6 +2188,10 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_si_subgrid_lake`, `sflow_2d_si_subgrid_rain` | 1 | lakes at rest in partly wet cells; HYDRO rain (R 10 1) on dry hills, the volume is that of the rain |
 | `sflow_2d_si_subgrid_losses` | 1 | rain, infiltration (R 30 1) and evaporation (R 20) on the dry hills of `sflow_2d_si_subgrid_rain`: the losses act on the wet share of a cell, the dry share takes its rain. Patch SFLOW Structures and Subgrid/0008 |
 | `sflow_2d_si_subgrid_sewer_rest` | 1 | a pipe (R 120 1) between a flat basin and a valley with the same level: the levels stay equal after the pipe has filled (before 0008: 1.06 m against 0.52 m) |
+| `sflow_2d_si_ground_dam` | 1 | groundwater (R 130 1, `groundwater.dat`): a river and a polder with a dam between them, a tide at one side, a drain, a well, recharge. Patch SFLOW Structures and Subgrid/0010 |
+| `sflow_2d_ex_ground_slope` | 1 | groundwater with the explicit scheme: rain on a slope, a pond at its foot |
+| `sflow_2d_si_subgrid_ground`, `_mpi2` | 1/2 | all of HYDRO together on the subgrid: rain, evaporation, Green and Ampt on partly sealed ground, a pipe, groundwater that rises into the valleys |
+| `sflow_2d_si_subgrid_ground_ckpt`, `sflow_2d_si_subgrid_ground_restart` | 1 | the restart at step 50 bitwise (`regression.py ranks`) |
 | `unit/sflow_structures_test.cpp` | – | not a case: the discharge laws of the structures (weir, gate, deck, culvert: antisymmetric, monotone, continuous, against their balances) and the tables of the subgrid (volume, level, conveyance against the sums over the raster) |
 | `sflow_2d_si_vegetation`, `_mpi2`, `sflow_2d_vegetation_rk3` | 1/2/1 | vegetation in SFLOW (A 239 1, `vegetation.dat`): emergent reed in a polygon, submerged grass, trees on top; semi-implicit and explicit scheme |
 | `sflow_2d_si_vegetation_subgrid` | 1 | plants on the subgrid bathymetry (A 237 1): their resistance with the depth of the wet part of a face |

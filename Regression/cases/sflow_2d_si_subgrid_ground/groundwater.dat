@@ -1,0 +1,5 @@
+conductivity 1e-3
+vertical 1e-4
+yield 0.15
+base -6
+level -1.02
