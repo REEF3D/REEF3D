@@ -244,6 +244,7 @@
             <File Name="komega_IM1.h"/>
             <File Name="komega_func.h"/>
             <File Name="komega_bc.h"/>
+            <File Name="komega_device.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Kepsilon">
             <File Name="kepsilon_void.h"/>
@@ -2165,6 +2166,7 @@
             <File Name="komega_IM1.cpp"/>
             <File Name="komega_func.cpp"/>
             <File Name="komega_bc.cpp"/>
+            <File Name="komega_device.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Kepsilon">
             <File Name="kepsilon_void.cpp"/>

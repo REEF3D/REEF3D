@@ -27,6 +27,8 @@ Author: Hans Bihs
 #include"komega_func.h"
 #include"field4.h"
 
+class komega_device;
+
 using namespace std;
 
 class komega_IM1 : public komega_func
@@ -42,6 +44,8 @@ public:
     field4 kn,en;
     
 private:
+    komega_device *pdev = nullptr;      // N 60: k, omega and the eddy viscosity on the device (komega_device.h)
+    bool saved = true;                  // kn, en are k and omega of the last step
     std::vector<unsigned char> airm;    // the cells of the air (F 41, air_skip.h)
     int gcval_kin, gcval_eps;
     int count,q;
