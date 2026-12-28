@@ -65,8 +65,9 @@ sflow_subgrid::sflow_subgrid(lexer *p, fdm2D *b, ghostcell *pgc) : emax(p), nx(p
     if(p->S10>0 || p->N60>0 || p->j_dir==0 || p->W120>0 || p->W150>0)
     stop(p,pgc,"not with sediment (S 10), the device (N 60), the rheology core, slides and one cell in y");
 
-    if(p->A750>0 || p->X10>0 || p->A380>0)
-    stop(p,pgc,"not with waves (B 90, A 750), floating bodies and ice");
+    // SEASTATE (A 750 1, 2): the wave force on the faces (sflow_momentum_SI::sub_wave); not the wave groups (A 770 1)
+    if((p->A750>0 && p->A770==1) || p->X10>0 || p->A380>0)
+    stop(p,pgc,"not with SEASTATE surfbeat (A 770 1), floating bodies and ice");
 
     // B 90 for the open edges of the tide alone (B 520 methods 3-6), no wave generation, no zones that relax the flow
     bool waves = p->B90>0 && (p->B92>0 || p->B98>0 || p->B99>0 || p->B60>0);

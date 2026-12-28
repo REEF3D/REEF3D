@@ -325,7 +325,10 @@ private:
     bool dw_told = false;
     void drywall_cells(lexer*, fdm2D*, ghostcell*);
     slice4 FSx, FSy;
-    slice4 wshare;                  // subgrid bathymetry (A 237 1): wet share of the cells (wind)
+    slice4 fwx, fwy, wshare;        // subgrid bathymetry (A 237 1): wave force of the cells (A 750), wet share of the cells (wind)
+    double sub_wave(lexer*, fdm2D*, int dir, double nx, double ny);
+    slice4 msx, msy;                // subgrid bathymetry: Stokes transport of the waves through the faces (A 751 2)
+    void sub_stokes(lexer*, fdm2D*, ghostcell*);
     // A 210 11 with A 220 2/3: the non-hydrostatic increment of the cell momentum of the step before (nh_cell), the
     // NH part of the BCG source term
     slice4 dNx, dNy;

@@ -365,6 +365,10 @@ void seastate_remote_wave::map_host(lexer *p)
 
     WLW(i,j) = sw/n;
 
+        // subgrid bathymetry of a coarser host (A 237 1): the own bed below its level
+        if(rbuf[0]>1.5 && !(a1>a0 && b1>b0))
+        WLW(i,j) = nw>0.0 ? std::max(se/nw + p->wd - e->bed(i,j),0.0) : 0.0;
+
         if(nw>0.0)
         {
         etaW(i,j) = se/nw;
@@ -416,6 +420,10 @@ void seastate_remote_wave::map_host_grids(lexer *p)
         if(S[6][q]>0.0)
         {
         WLW(i,j) = S[7][q]/S[6][q];
+
+            // subgrid bathymetry of the host (A 237 1): the own bed below its level
+            if(rbuf[0]>1.5)
+            WLW(i,j) = S[8][q]>0.0 ? std::max(S[9][q]/S[8][q] + p->wd - e->bed(i,j),0.0) : 0.0;
 
             if(S[8][q]>0.0)
             {

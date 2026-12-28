@@ -87,7 +87,8 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       aly(p),ay(p),ky(p),gy0(p),fxU(p),fxV(p),fyU(p),fyV(p),eta0(p),WL0(p),UH0(p),
                                       VH0(p),UHa(p),VHa(p),UHb(p),VHb(p),UHp(p),VHp(p),WHz(p),dUH(p),dVH(p),etaI(p),
                                       alc(p),rhs(p),rhsW(p),bdiag(p),wsrc(p),hsrc(p),tU(p),tV(p),tUH(p),tVH(p),WLk(p),
-                                      etaB(p),bcA(p),bcS(p),dwC(p),FSx(p),FSy(p),wshare(p,p->A237==1),dNx(p),dNy(p),mfx(p),mfy(p),acU(p),acV(p),
+                                      etaB(p),bcA(p),bcS(p),dwC(p),FSx(p),FSy(p),fwx(p,p->A237==1 && p->A750>0),fwy(p,p->A237==1 && p->A750>0),wshare(p,p->A237==1),
+                                      msx(p,p->A237==1 && p->A750>0 && p->A751==2),msy(p,p->A237==1 && p->A750>0 && p->A751==2),dNx(p),dNy(p),mfx(p),mfy(p),acU(p),acV(p),
                                       hoC(p),hoEx(p),hoEo(p),hoDo(p),cx0(p),cy0(p),qxN(p),Hxo(p),qxo(p),qxa(p),qxd(p),nxR(p),nxL(p),
                                       nxB(p),nx0(p),kxEL(p),kxER(p),kxPL(p),kxPR(p),kx1(p),kx2(p),qyN(p),Hyo(p),
                                       qyo(p),qya(p),qyd(p),nyR(p),nyL(p),nyB(p),ny0(p),kyEL(p),kyER(p),kyPL(p),kyPR(p),
@@ -2224,10 +2225,16 @@ void sflow_momentum_SI::stage_rhs(lexer *p, fdm2D *b, ghostcell *pgc, slice &UHs
     FSy(i,j) = b->G(i,j);
     }
 
-    // subgrid bathymetry (A 237 1): the wind acts on the water surface of a cell, not on its dry part
+    // subgrid bathymetry (A 237 1): the wind acts on the water surface of a cell, not on its dry part; the wave force goes
+    // to the faces (sub_wave)
     if(b->sg!=nullptr)
-    SLICELOOP4
-    wshare(i,j) = b->sg->share(i,j,eta0(i,j));
+    {
+        SLICELOOP4
+        wshare(i,j) = b->sg->share(i,j,eta0(i,j));
+
+        if(b->wave!=nullptr)
+        b->wave->sub_source(p,b,fwx,fwy);
+    }
 
     // sources and diffusion (as the explicit stage, without gravity and bed friction; the ship pressure X 10 3 with
     // the gravity term, si_assemble and cell_update)
@@ -2951,6 +2958,13 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     exchange4(p,pgc,FSx);
     exchange4(p,pgc,FSy);
+
+        if(b->wave!=nullptr)
+        {
+        exchange4(p,pgc,fwx);
+        exchange4(p,pgc,fwy);
+        }
+
     sub_velocity(p,b,pgc);
     }
 
@@ -2964,7 +2978,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): as the Cartesian grid below, the sources of the cells along the normal
         if(b->sg!=nullptr)
-        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i+1,j))*nx + (FSy(i,j) + FSy(i+1,j))*ny) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i+1,j))*nx + (FSy(i,j) + FSy(i+1,j))*ny) + dt*sub_wave(p,b,1,nx,ny) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
 
         else
         if(hbed)
@@ -2997,7 +3011,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): the velocity of the face after the advection on its area, the sources of the cells
         if(b->sg!=nullptr)
-        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*(FSx(i,j) + FSx(i+1,j)) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*(FSx(i,j) + FSx(i+1,j)) + dt*sub_wave(p,b,1,1.0,0.0) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
 
         else
         if(hbed)
@@ -3043,7 +3057,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j))/dn;
 
         if(b->sg!=nullptr)
-        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i,j+1))*nx + (FSy(i,j) + FSy(i,j+1))*ny) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i,j+1))*nx + (FSy(i,j) + FSy(i,j+1))*ny) + dt*sub_wave(p,b,2,nx,ny) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
 
         else
         if(hbed)
@@ -3074,7 +3088,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         ho_gradient(p,b,2,gy0(i,j),cy0(i,j));
 
         if(b->sg!=nullptr)
-        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*(FSy(i,j) + FSy(i,j+1)) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*(FSy(i,j) + FSy(i,j+1)) + dt*sub_wave(p,b,2,0.0,1.0) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
 
         else
         if(hbed)
@@ -3220,7 +3234,17 @@ void sflow_momentum_SI::si_rhs(lexer *p, fdm2D *b, ghostcell *pgc)
         SLICELOOP4
         wsrc(i,j) = 0.0;
 
-    b->wave->mass_source(p,b,wsrc);
+        // subgrid bathymetry: from the transport through the faces, no water is made or lost
+        if(b->sg!=nullptr)
+        {
+        sub_stokes(p,b,pgc);
+
+            SLICELOOP4
+            wsrc(i,j) = -div(p,msx,msy);
+        }
+
+        else
+        b->wave->mass_source(p,b,wsrc);
 
         SLICELOOP4
         rhsW(i,j) += dt*wsrc(i,j);
@@ -3919,6 +3943,22 @@ double sflow_momentum_SI::sub_edge(lexer *p, const bc_face &f)
     return (u + w*ui)/(1.0 + w);
 }
 
+double sflow_momentum_SI::sub_wave(lexer *p, fdm2D *b, int dir, double nx, double ny)
+{
+    // REEF3D::SEASTATE (A 750) with subgrid bathymetry: the wave force along the normal of the face (i,j) per length of the
+    // face [m^2/s^2]: the mean of the two cells on the wet share of the face. The share of the face, not of the cells: on
+    // a beach the whole momentum of the breaking waves reaches the water that is left in a cell, in a channel between dry
+    // banks only the part that comes in over its width
+    if(b->wave==nullptr)
+    return 0.0;
+
+    const int a = dir==1 ? i+1 : i, c = dir==1 ? j : j+1;
+    const double e1 = b->eta(i,j), e2 = b->eta(a,c);
+    const double e = MIN(e1,e2)>b->sg->face_bot(dir,i,j) ? 0.5*(e1+e2) : MAX(e1,e2);
+
+    return 0.5*b->sg->fshare(dir,i,j,e)*((fwx(i,j) + fwx(a,c))*nx + (fwy(i,j) + fwy(a,c))*ny);
+}
+
 double sflow_momentum_SI::sub_kflux(lexer *p, fdm2D *b, int dir)
 {
     // the mass flux of the dissipation (A 231) in the discharge of a face of the step: it moves water between the cells, not
@@ -3931,6 +3971,48 @@ double sflow_momentum_SI::sub_kflux(lexer *p, fdm2D *b, int dir)
     const double dn = p->geo_curv==1 ? fdn(p,dir,i,j) : (dir==1 ? p->DXP[IP] : p->DYP[JP]);
 
     return K/dn*(dir==1 ? kjx(i,j) - etaI(i+1,j) + etaI(i,j) : kjy(i,j) - etaI(i,j+1) + etaI(i,j));
+}
+
+void sflow_momentum_SI::sub_stokes(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // vortex force (A 751 2) with subgrid bathymetry: the Stokes transport M of the waves per length of the face, the mean of the
+    // two cells on the wet share of the face; none to dry cells and over the edges of the grid. Its divergence is the mass
+    // source of the eta system. div(M) of the wave grid, interpolated to other cells (A 750 2), does not sum up to zero
+    slice &Mx = b->wave->stokes_x(), &My = b->wave->stokes_y();
+    const double r = b->wave->stokes_ramp(p);
+    auto wet = [&](int a, int c) {const int q = (a-p->imin)*p->jmax + c-p->jmin; return p->flagslice4[q]>0 && p->wet[q]==1;};
+
+    auto flux = [&](int dir)
+    {
+        const int a = dir==1 ? i+1 : i, c = dir==1 ? j : j+1;
+
+        if(!wet(i,j) || !wet(a,c))
+        return 0.0;
+
+        const double e1 = b->eta(i,j), e2 = b->eta(a,c);
+        const double e = MIN(e1,e2)>b->sg->face_bot(dir,i,j) ? 0.5*(e1+e2) : MAX(e1,e2);
+        double nx = dir==1 ? 1.0 : 0.0, ny = 1.0-nx;
+
+        if(p->geo_curv==1)
+        fnorm(p,dir,i,j,nx,ny);
+
+        return 0.5*r*b->sg->fshare(dir,i,j,e)*((Mx(i,j) + Mx(a,c))*nx + (My(i,j) + My(a,c))*ny);
+    };
+
+    for(i=-1; i<=p->knox; ++i)
+    for(j=-1; j<=p->knoy; ++j)
+    msx(i,j) = msy(i,j) = 0.0;
+
+    SLICELOOP1
+    if(Hx(i,j)>0.0)
+    msx(i,j) = flux(1);
+
+    SLICELOOP2
+    if(Hy(i,j)>0.0)
+    msy(i,j) = flux(2);
+
+    exchange1(p,pgc,msx);
+    exchange2(p,pgc,msy);
 }
 
 void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)

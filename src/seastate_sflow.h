@@ -54,6 +54,7 @@ multi-block grid every block has a seastate_sflow of its own that holds
 its wave fields (Fw, Gw, divM, Hs, Tp; no wave model), so the momentum and
 the eta system of the block apply them as level 0 does. The set-up
 exchange waits for the blocks (attach, after sflow_amr::ini).
+Subgrid bathymetry (A 237 1): sub_source instead of u_source, v_source and mass_source (sflow_subgrid.h).
 --------------------------------------------------------------------*/
 
 class seastate_sflow : public seastate_coupling
@@ -75,6 +76,11 @@ public:
     void u_source(lexer*, fdm2D*);
     void v_source(lexer*, fdm2D*);
     void mass_source(lexer*, fdm2D*, slice&);
+
+    // subgrid bathymetry (A 237 1): the wave force and the vortex terms of the cells per area [m^2/s^2]. The momentum puts
+    // them on its faces with the wet share of the face (sflow_momentum_SI::si_assemble); u_source, v_source then only
+    // add the mixing, which works with the volumes
+    void sub_source(lexer*, fdm2D*, slice &X, slice &Y);
 
     // vortex force (A 751 2): J - u div(M) of cell (ii,jj) with the current of the stage [m^2/s^2],
     //   J = chi (M_y, -M_x),  chi = dV/dx - dU/dy

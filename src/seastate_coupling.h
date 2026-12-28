@@ -153,6 +153,9 @@ its cells (the cells whose centre lies in the wave cell: area mean;
 the cell that holds the wave centre: where the host is coarser) and
 interpolates the wave fields at the centres of every grid; NHFLOW gives
 every block its own seastate_nhflow that holds the fields of the block.
+A host with subgrid bathymetry (SFLOW A 237 1): WL is the volume per area of its cell, dry parts included. The area mean of
+finer host cells is the right depth of a wave cell; a coarser host cell is not (its dry banks): there the waves take
+their own bed below the level of the host.
 The waves lag one interval: the forces the host gets at t_k are those
 of the wave state at t_k, which was computed with the host fields of
 t_(k-1); host and waves compute in parallel. The host ends the run
@@ -322,6 +325,7 @@ protected:
     // remote waves (A 750 2)
     bool remote;                            // this object talks to the other app
     bool host_wind;                         // the host gets a wind stress (the wind input of the dissipation force)
+    bool hsub = false;                      // the host has subgrid bathymetry (SFLOW A 237 1): flag 2 in its messages
     static const int nwf = 9;               // fields from the waves to the host: Fw, Gw, divM, Hsw, Tpw, Urw, Mx, My, Vbr (fields_at)
     std::vector<double> rx, ry;             // global cell centres of the other model
     std::vector<double> sbuf, rbuf;         // send / receive buffers (header: flag, simtime)

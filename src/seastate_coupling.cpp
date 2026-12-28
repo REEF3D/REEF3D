@@ -913,7 +913,7 @@ void seastate_coupling::remote_step(lexer *p, ghostcell *pgc, slice &eta, slice 
     if(!force && p->simtime < tnext - 1.0e-9*p->A706)
     return;
 
-    gather(p,pgc,{&eta,&WL,&U,&V},sbuf,1.0);
+    gather(p,pgc,{&eta,&WL,&U,&V},sbuf,hsub ? 2.0 : 1.0);
     exchange(p,pgc,sbuf,rbuf,4961,4962);
 
     // the wave fields at the host cells: bilinear between the wet wave cell centres

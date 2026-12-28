@@ -77,8 +77,11 @@ Open edges of the tide (B 520 methods 3-6): the area and the depth of the wet pa
          the edges of the grid (B 90 1 without waves, B 92 0) and of the blocks (B 522). A dry face takes the level of the
          background and is flooded by it once it is above its ground
 Wind (W 200): on the wet share of a cell
-Not with mesh refinement, the non-hydrostatic pressure, waves (B 92, B 98, A 750) and their relaxation zones, sediment, the
-device (N 60); groundwater (R 130 1) not on multi-block grids
+SEASTATE (A 750 1, 2): the wave force on the faces with the wet share of the face (sflow_momentum_SI::sub_wave), with the
+         vortex force (A 751 2) the Stokes transport through the faces (sub_stokes), so that no water is made or lost. The
+         waves get the volume per area of the cells; on a wave grid finer than the cells their own bed below the level
+Not with mesh refinement, the non-hydrostatic pressure, wave generation (B 92, B 98) and relaxation zones, surfbeat (A 770 1),
+sediment, the device (N 60); groundwater (R 130 1) not on multi-block grids
 --------------------------------------------------------------------*/
 
 class sflow_subgrid : public increment
