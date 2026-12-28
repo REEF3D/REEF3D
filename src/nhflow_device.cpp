@@ -45,6 +45,7 @@ Architect: Hans Bihs
 #include"nhflow_pjm_ho.h"
 #include"nhflow_membrane_beta.h"
 #include"met_forcing.h"
+#include"nhflow_breaking_profile.h"
 #include"nhflow_curv.h"
 #include<cmath>
 #include<cstdlib>
@@ -191,7 +192,12 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->A533!=0,"A 533 1");
     no(p->A532<0 || p->A532>2,"A 532 other than 0, 1, 2");
     no(p->A540!=1,"a wetting and drying scheme other than A 540 1");
-    no(p->A550>0,"wave breaking (A 550)");
+    // wave breaking: A 550 1, 3 (nhflow_device_brk.cpp)
+    {
+    const std::string bw = mb || p->A534==1 ? (p->A550>0 ? "wave breaking (A 550)" : "") : brk_unsupported(p);
+    if(!bw.empty())
+    w.push_back(bw);
+    }
     no(p->A560!=0 && p->A560!=1 && p->A560!=21 && p->A560!=2 && p->A560!=22,"the LES model (A 560 31; the device has k-epsilon 1, 21 and k-omega 2, 22)");
     no(p->A560>0 && p->A623>0,"stratified mixing (A 623)");
     no(p->A570>0,"wind (A 570)");
@@ -477,6 +483,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     nh = (p->A520==2);
     // the implicit momentum diffusion: A 512 2, or A 512 0 with a turbulence model (nhflow_idiff, driver_logic_nhflow)
     dif = (p->A512==2 || (p->A512==0 && tm>0));
+    brk = p->A550>0;
+    brks = (p->A550==1 && (p->A551==2 || p->A551==3)) || (p->A550==3 && p->A582>0);
 
     for(int g=0; g<NG_N; ++g)
     {
@@ -678,6 +686,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TRGV] = 6L*std::max(p->P51,0);
     }
     }
+    len[NA_VB] = brk ? NS : 0;
+    len[NA_VBW] = len[NA_AGE] = len[NA_AGEN] = p->A550==3 ? NS : 0;
+    len[NA_ETF] = len[NA_ETFW] = (p->A550==3 && p->A542>0.0) ? NS : 0;
+    len[NA_EX] = len[NA_EY] = brks ? NS : 0;
+    len[NA_BRR] = brk ? 4L*p->knox : 0;
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -704,6 +717,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_WALLF] = lb[NB_TSOL] = tm>0 ? N : 0;
     lb[NB_WETN] = tm>0 ? NS : 0;
     lb[NB_TFLAG] = tm>0 ? 16 : 0;
+    lb[NB_BRF] = lb[NB_BRD] = lb[NB_BRZ] = brk ? NS : 0;
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
@@ -1053,6 +1067,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(k=0; k<p->knoz+1; ++k)
     B[offB[NB_SXOK]+FIJK] = (d->SOLID[IJK]>0 && d->SOLID[IJKm1]>0) ? 1 : 0;
     }
+
+    // wave breaking: the relaxation zones
+    if(brk)
+    brk_ini(p);
 
     // the top and bed entries of the columns in the boundary list (nhflow_sigma::omega_update)
     for(n=0; n<p->gcb4_count; ++n)
@@ -2132,6 +2150,20 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     if(nh)
     get<R>(NA_P,d->P,NF);
 
+    // wave breaking: the viscosity, the flags
+    if(brk)
+    {
+    get<R>(NA_VB,d->vb.V,NS);
+
+    int i,j;
+    SLICELOOP4
+    {
+    d->breaking(i,j) = B[offB[NB_BRF]+IJ];
+    if(p->A550==1)
+    d->breaklog(i,j) = d->breaking(i,j)>0 ? 1 : 0;
+    }
+    }
+
     // the semi-implicit step: the algebraic eddy viscosity (A 547), the tracers and the density
     if(si!=nullptr && tm==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
     get<R>(NA_EV,d->EV,N);
@@ -2711,6 +2743,10 @@ void nhflow_device::stage(lexer *p, int s)
     if(nh || dif)
     sigma(p,Ei);
 
+    // the slopes of that level for the breaking model
+    if(brks)
+    brk_slope(p,Ei);
+
     // eta at the faces
     {
     nhf_host_par K = H;
@@ -2828,6 +2864,10 @@ void nhflow_device::stage(lexer *p, int s)
     }
 
     ghost(NG_OMF,NA_OMF);
+
+    // wave breaking (phase_F after omega)
+    if(brk)
+    breaking(p,s,Eo);
 
     // the vertical fluxes of the momenta
     {
@@ -2967,6 +3007,11 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     a[20]=offB[NB_F4]; a[21]=offB[NB_DF]; a[22]=offB[NB_WET]; a[23]=c;
     a[24] = -1;
     a[40] = int(offF[offF[NA_EVH+1]>offF[NA_EVH] ? NA_EVH : NA_EV]);
+    // the breaking viscosity (A 550)
+    a[41] = brk ? int(offF[NA_VB]) : -1;
+    K.ti[0] = p->A550;
+    K.ti[1] = nhflow_vbsig(p) ? 1 : 0;
+    K.r[0] = nhflow_vbv(p);
 
     if(ondev)
     {
@@ -2999,8 +3044,10 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     rmgother = true;
     rmg->set_batch(dbatch);
     double rel = 1.0;
-    const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,ptol,pmaxit,rel)
-                         : rmg->krylov_gpu(1,0,0,0,dsweeps,1,ptol,pmaxit,rel);
+    // (with the breaking viscosity the diffusion is a main term of the surf zone: one order closer than the projection)
+    const double dtol = brk ? 0.1*ptol : ptol;
+    const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,dtol,pmaxit,rel)
+                         : rmg->krylov_gpu(1,0,0,0,dsweeps,1,dtol,pmaxit,rel);
     dbatch = rmg->batch();
 
     if(!rmg->sync(err))
@@ -3104,6 +3151,9 @@ void nhflow_device::turbulence(lexer *p)
     a[20]=offF[NA_BED]; a[21]=offF[NA_TWD]; a[22]=offF[NA_TWK]; a[23]=offF[NA_TWU];
     a[24]=offB[NB_F4]; a[25]=offB[NB_DF]; a[26]=offB[NB_WALL]; a[27]=offB[NB_TSOL]; a[28]=offB[NB_FS4]; a[29]=offB[NB_WET];
     a[30]=offB[NB_WALLF]; a[31]=offB[NB_TFLAG]; a[32]=offB[NB_WETN];
+    a[33] = (brk && p->A543>0.0 && p->A561!=1) ? int(offF[NA_VB]) : -1;
+    K.ti[0] = p->A550;
+    K.r[0] = p->A543;
     run(NHK_tpk,K);
     }
 
@@ -3514,7 +3564,7 @@ std::string nhflow_device::solve_info() const
     {
         std::ostringstream o;
         o<<"the diffusion solved on "<<rmg->name()<<": the fine level, "<<dsweeps<<" zebra sweeps of vertical lines, BiCGStab in single precision to "
-         <<ptol<<", "<<setprecision(3)<<double(diters)/double(dsolves)<<" iterations per solve, the worst "<<dworst<<", "<<dsolves<<" solves";
+         <<(brk ? 0.1*ptol : ptol)<<", "<<setprecision(3)<<double(diters)/double(dsolves)<<" iterations per solve, the worst "<<dworst<<", "<<dsolves<<" solves";
         dline = o.str();
     }
 
@@ -4009,6 +4059,8 @@ void nhflow_device::check(lexer *p, fdm_nhf *d, double *UH1, double *VH1, double
     res.push_back(std::make_pair(std::string("deep flags differ"),double(nd)));
     }
     cmp2("detadt",field(NA_DET,NS),d->detadt.V);
+    if(brk)
+    cmp2("vb",field(NA_VB,NS),d->vb.V);
     cmp2("ETAs (last stage)",field(NA_ETS,NS),d->ETAs.V);
     cmp2("Ds (last stage)",field(NA_DS,NS),d->Ds.V);
 
