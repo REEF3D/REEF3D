@@ -461,6 +461,8 @@ private:
     // X 402 2/3: the stiffness of the rigid hull, its draft less its position, its draft, its pressure head at t^n (ship_level)
     bool hull = false;
     slice4 hkr,hzd,hdr,he0;
+    slice4 kjx,kjy;                 // subgrid bathymetry (A 237 1): the part of the eta difference the slopes explain (dissipation), per face
+    double sub_kflux(lexer*, fdm2D*, int dir);
     void hull_level(lexer*, fdm2D*);
     slice& hull_eta(lexer*);
     void hull_cross(lexer*, fdm2D*, ghostcell*);

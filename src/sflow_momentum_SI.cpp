@@ -97,6 +97,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       nF2x(p),nF1y(p),nF2y(p),nH3(p),nW2(p),nCs(p),nRm(p),nRc(p),nZE(p),nZP(p),rUH(p),
                                       rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),owe(p,sflow_subgrid::on(p)),
                                       hkr(p,p->X10==3),hzd(p,p->X10==3),hdr(p,p->X10==3),he0(p,p->X10==3),
+                                      kjx(p,p->A237==1),kjy(p,p->A237==1),
                                       fwc(p),hst(p),qxs(p),qys(p)
 {
     check(p);
@@ -2785,7 +2786,22 @@ double sflow_momentum_SI::dissipation(lexer *p, fdm2D *b, int dir, int ii, int j
     if(!ok(ii,jj) || !ok(i2,j2))
     return 0.0;
 
-    const double sd = fabs(b->depth(ii,jj) - b->depth(i2,j2))/MIN(WL0(ii,jj),WL0(i2,j2));
+    double sd = fabs(b->depth(ii,jj) - b->depth(i2,j2))/MIN(WL0(ii,jj),WL0(i2,j2));
+
+    // subgrid bathymetry: the step is the one of the ground the water runs over, from the lowest points of the cells to
+    // the lowest point of the section between them, against the water above it. A thin sheet over a sill in the raster
+    // follows the ground whatever the mean beds of the cells are: with K there it drove its own discharge (K grows with
+    // the velocity it causes) up to tens of m/s
+    if(b->sg!=nullptr)
+    {
+        const double zf = b->sg->face_bot(dir,ii,jj), z1 = b->sg->low(ii,jj), z2 = b->sg->low(i2,j2);
+        const double h1 = MIN(eta0(ii,jj),eta0(i2,j2)) - zf;
+
+        if(h1<=0.0)
+        return 0.0;
+
+        sd = MAX(sd,MAX(zf - MIN(z1,z2),fabs(z1 - z2))/h1);
+    }
     const double wd = MAX(MIN(2.0 - 2.0*sd,1.0),0.0);
 
     if(wd<=0.0)
@@ -2882,6 +2898,10 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),dn,ej);
         kx(i,j) = K;
+
+        if(b->sg!=nullptr)
+        kjx(i,j) = ej;
+
         qxE(i,j) += K/dn*ej;
 
         ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/dn;
@@ -2915,6 +2935,10 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),p->DXP[IP],ej);
         kx(i,j) = K;
+
+        if(b->sg!=nullptr)
+        kjx(i,j) = ej;
+
         qxE(i,j) += K/p->DXP[IP]*ej;
 
         ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/p->DXP[IP];
@@ -2949,6 +2973,10 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),dn,ej);
         ky(i,j) = K;
+
+        if(b->sg!=nullptr)
+        kjy(i,j) = ej;
+
         qyE(i,j) += K/dn*ej;
 
         ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/dn;
@@ -2980,6 +3008,10 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),p->DYP[JP],ej);
         ky(i,j) = K;
+
+        if(b->sg!=nullptr)
+        kjy(i,j) = ej;
+
         qyE(i,j) += K/p->DYP[JP]*ej;
 
         ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/p->DYP[JP];
@@ -3720,21 +3752,63 @@ double sflow_momentum_SI::sub_edge(lexer *p, const bc_face &f)
     return (u + w*ui)/(1.0 + w);
 }
 
+double sflow_momentum_SI::sub_kflux(lexer *p, fdm2D *b, int dir)
+{
+    // the mass flux of the dissipation (A 231) in the discharge of a face of the step: it moves water between the cells, not
+    // the water of the face, and is no momentum. With it in the velocity of the face, K (|u|) drove itself in fast thin flow
+    const double K = dir==1 ? kx(i,j) : ky(i,j);
+
+    if(K<=0.0)
+    return 0.0;
+
+    const double dn = p->geo_curv==1 ? fdn(p,dir,i,j) : (dir==1 ? p->DXP[IP] : p->DYP[JP]);
+
+    return K/dn*(dir==1 ? kjx(i,j) - etaI(i+1,j) + etaI(i,j) : kjy(i,j) - etaI(i,j+1) + etaI(i,j));
+}
+
 void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // the velocities of the faces of the end of the step: the discharge over the area it was computed with; open boundary
     // faces; over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+    // Films (A 232): the last water of a cell that falls dry can leave through a face of less than a millimetre; its velocity
+    // is at most that of the head between the cells (sqrt(2 g d eta)) or the one it had, as nothing else can speed it up
+    auto film = [&](double u, double v, int a, int c)
+    {
+        const double de = MAX(fabs(b->eta(a,c) - b->eta(i,j)),fabs(eta0(a,c) - eta0(i,j)));
+        const double um = MAX(fabs(v),sqrt(2.0*g*de));
+
+        return qini ? MAX(-um,MIN(um,u)) : u;
+    };
+
     SLICELOOP1
-    fxU(i,j) = Hx(i,j)>0.0 ? qx(i,j)/Hx(i,j) : 0.0;
+    {
+    kjx(i,j) = Hx(i,j)>0.0 ? sub_kflux(p,b,1) : 0.0;
+    fxU(i,j) = Hx(i,j)>0.0 ? (qx(i,j) - kjx(i,j))/Hx(i,j) : 0.0;
+
+        if(Hx(i,j)>0.0 && Hx(i,j)<=p->A232)
+        fxU(i,j) = film(fxU(i,j),fxV(i,j),i+1,j);
+    }
 
     SLICELOOP2
-    fyU(i,j) = Hy(i,j)>0.0 ? qy(i,j)/Hy(i,j) : 0.0;
+    {
+    kjy(i,j) = Hy(i,j)>0.0 ? sub_kflux(p,b,2) : 0.0;
+    fyU(i,j) = Hy(i,j)>0.0 ? (qy(i,j) - kjy(i,j))/Hy(i,j) : 0.0;
+
+        if(Hy(i,j)>0.0 && Hy(i,j)<=p->A232)
+        fyU(i,j) = film(fyU(i,j),fyV(i,j),i,j+1);
+    }
 
     for(const bc_face &f : bcf)
     {
         const bool xf = (f.cs==1 || f.cs==4);
         const double q = xf ? qx(f.fi,f.fj) : qy(f.fi,f.fj);
-        const double A = b->sg->area(xf ? 1 : 2,f.fi,f.fj,b->eta(f.i,f.j));
+        double A = b->sg->area(xf ? 1 : 2,f.fi,f.fj,b->eta(f.i,f.j));
+
+        // inflow through a level face: the area below the level of the edge its discharge was computed with, the level inside
+        // can be far lower at a shore (the velocity of q over that thin section ran away through the velocity head of the edge)
+        if(f.s*q>0.0)
+        A = MAX(A,xf ? Hx(f.fi,f.fj) : Hy(f.fi,f.fj));
+
         (xf ? fxU(f.fi,f.fj) : fyU(f.fi,f.fj)) = A>p->A244 ? q/A : 0.0;
     }
 
@@ -3751,6 +3825,8 @@ void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
 
     exchange1(p,pgc,fxU);
     exchange2(p,pgc,fyU);
+    exchange1(p,pgc,kjx);
+    exchange2(p,pgc,kjy);
 }
 
 void sflow_momentum_SI::cell_update_sub(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -3759,21 +3835,25 @@ void sflow_momentum_SI::cell_update_sub(lexer *p, fdm2D *b, ghostcell *pgc)
     // mean of their areas
     sub_faces(p,b,pgc);
 
-    auto mean = [](double q1, double A1, double q2, double A2, double &q, double &u)
+    auto mean = [](double q1, double m1, double A1, double q2, double m2, double A2, double &q, double &u)
     {
         q = 0.5*(q1+q2);
-        u = A1+A2>0.0 ? (q1+q2)/(A1+A2) : 0.0;
+        u = A1+A2>0.0 ? (m1+m2)/(A1+A2) : 0.0;
     };
 
-    auto Ax = [&](int a, int c) {return fabs(fxU(a,c))>1.0e-12 ? qx(a,c)/fxU(a,c) : Hx(a,c);};
-    auto Ay = [&](int a, int c) {return fabs(fyU(a,c))>1.0e-12 ? qy(a,c)/fyU(a,c) : Hy(a,c);};
+    // the discharge that moves with the velocity of the face, without the mass flux of the dissipation (sub_kflux)
+    auto mx = [&](int a, int c) {return qx(a,c) - kjx(a,c);};
+    auto my = [&](int a, int c) {return qy(a,c) - kjy(a,c);};
+
+    auto Ax = [&](int a, int c) {return fabs(fxU(a,c))>1.0e-12 ? mx(a,c)/fxU(a,c) : Hx(a,c);};
+    auto Ay = [&](int a, int c) {return fabs(fyU(a,c))>1.0e-12 ? my(a,c)/fyU(a,c) : Hy(a,c);};
 
     SLICELOOP4
     {
         if(p->wet[IJ]==1)
         {
-        mean(qx(i-1,j),Ax(i-1,j),qx(i,j),Ax(i,j),b->UH(i,j),tU(i,j));
-        mean(qy(i,j-1),Ay(i,j-1),qy(i,j),Ay(i,j),b->VH(i,j),tV(i,j));
+        mean(qx(i-1,j),mx(i-1,j),Ax(i-1,j),qx(i,j),mx(i,j),Ax(i,j),b->UH(i,j),tU(i,j));
+        mean(qy(i,j-1),my(i,j-1),Ay(i,j-1),qy(i,j),my(i,j),Ay(i,j),b->VH(i,j),tV(i,j));
         }
 
         else
