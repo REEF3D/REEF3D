@@ -113,8 +113,8 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     pnet = new seastate_source(*pwave->e->grid,prm);
     }
 
-    // the roller of the random waves with SFLOW: what breaking takes from the waves reaches the current further inshore
-    if(std::string(host)=="SFLOW" && p->A770!=1 && p->A748==1 && pwave->source()!=nullptr
+    // the roller of the random waves: what breaking takes from the waves reaches the current further inshore
+    if(p->A770!=1 && p->A748==1 && pwave->source()!=nullptr
        && pwave->source()->param().breaking && pwave->source()->param().breaking_model==1)
     {
     seastate_source_param prm = pwave->source()->param();
@@ -137,7 +137,7 @@ void seastate_coupling::ini_wave(lexer *p, ghostcell *pgc, const char *host)
     prm.wind = prm.dia = prm.dia_mp = prm.friction = prm.triads = prm.ice = false;
     prm.vegetation = 0;
 
-    if(pwave->roller()!=nullptr)
+    if(pwave->roller()!=nullptr || psrol!=nullptr)
     prm.breaking = false;
 
     if(prm.any())
@@ -483,6 +483,16 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
 
             Mx(i,j) += 2.0*grav*Rm/c*cs;
             My(i,j) += 2.0*grav*Rm/c*sn;
+
+                // layered host: the roller gives its momentum and its energy to the water at the surface
+                if(layers)
+                {
+                const double Dr = 2.0*grav*psrol->beta/c*Rm;      // roller dissipation [m^2/s]
+                Tsx(i,j) += grav*Dr/c*cs;
+                Tsy(i,j) += grav*Dr/c*sn;
+                Dsf(i,j) += grav*Dr;
+                }
+
             Rxx(i,j) += grav*Rm*cs*cs;
             Rxy(i,j) += grav*Rm*cs*sn;
             Ryy(i,j) += grav*Rm*sn*sn;
