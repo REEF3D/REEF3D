@@ -72,11 +72,18 @@ void net_interface::netForces_nhflow(lexer *p, fdm_nhf*, ghostcell *pgc, double,
 void net_interface::net_step(lexer *p, ghostcell *pgc, const Eigen::Matrix3d &R, vector<double> &Xne, vector<double> &Yne,
                             vector<double> &Zne, vector<double> &Kne, vector<double> &Mne, vector<double> &Nne, bool finalize)
 {
+    if(finalize)
+    for(auto &n : pnet)
+    n->step(p,pgc,*psampler,R);
+    
+    loads(Xne,Yne,Zne,Kne,Mne,Nne);
+}
+
+void net_interface::loads(vector<double> &Xne, vector<double> &Yne, vector<double> &Zne, vector<double> &Kne, 
+                          vector<double> &Mne, vector<double> &Nne) const
+{
     for(size_t n=0; n<pnet.size(); ++n)
     {
-        if(finalize)
-        pnet[n]->step(p,pgc,*psampler,R);
-        
         const auto &F = pnet[n]->load();
         Xne[n] = F(0);
         Yne[n] = F(1);
@@ -85,6 +92,34 @@ void net_interface::net_step(lexer *p, ghostcell *pgc, const Eigen::Matrix3d &R,
         Mne[n] = F(4);
         Nne[n] = F(5);
     }
+}
+
+void net_interface::joint_begin(lexer *p, ghostcell *pgc, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
+{
+    for(auto &n : pnet)
+    n->begin(p,pgc,*psampler,c,R);
+}
+
+Eigen::Matrix<double,6,1> net_interface::joint_trial(lexer *p, const Eigen::Vector3d &c, const Eigen::Matrix3d &R)
+{
+    Eigen::Matrix<double,6,1> F = Eigen::Matrix<double,6,1>::Zero();
+    
+    for(auto &n : pnet)
+    {
+        n->trial(p,c,R);
+        F += n->load();
+    }
+    
+    return F;
+}
+
+void net_interface::joint_finish(lexer *p, vector<double> &Xne, vector<double> &Yne, vector<double> &Zne, vector<double> &Kne, 
+                                 vector<double> &Mne, vector<double> &Nne)
+{
+    for(auto &n : pnet)
+    n->finish(p);
+    
+    loads(Xne,Yne,Zne,Kne,Mne,Nne);
 }
 
 void net_interface::ckpt_state(std::vector<double> &v) const

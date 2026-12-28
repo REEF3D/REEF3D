@@ -59,6 +59,11 @@ public:
     void update_wavemaker_nhflow(lexer*, fdm_nhf*, ghostcell*,slice&, int, bool);
     void ini_band(lexer*, ghostcell*);
     void solve_eqmotion_nhflow(lexer*,fdm_nhf*,ghostcell*,int,bool);
+    // the loads of the stage on the body; the step of the semi-implicit scheme (A 534 1); the same with the nets (X 320) of
+    // the body, solved together by iteration
+    void stage_loads(lexer*,fdm_nhf*,ghostcell*,int);
+    void onestep(lexer*,ghostcell*);
+    void net_onestep(lexer*,fdm_nhf*,ghostcell*,int);
     void solve_eqmotion_oneway_nhflow(lexer*,ghostcell*,int,bool);
     void update_forcing_nhflow(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, slice&, int);
     void update_forcing_nhflow_wavemaker(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*, double*, double*, double*, slice&, slice&, int);

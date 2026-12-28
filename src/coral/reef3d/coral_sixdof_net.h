@@ -30,7 +30,9 @@ Architect: Hans Bihs
 // one step per time step, a bar stands for its share of twines, and the force on the water is spread over the panels.
 //
 // The net moves once per time step, in the last stage, with the water and the body of that stage; its force on the body
-// and on the water stand over the next step.
+// and on the water stand over the next step. With a body step that takes the pose from the new momenta (the semi-implicit
+// NHFLOW, sixdof_obj_nhflow::net_onestep) net and body are solved together: begin(), any number of trial() with the pose of
+// the body at the end of the step, finish().
 
 #ifndef CORAL_SIXDOF_NET_H_
 #define CORAL_SIXDOF_NET_H_
@@ -60,6 +62,11 @@ public:
     // to the end of the time step: the water of the sampler, the body turned by R from its body axes (centre of gravity
     // p->xg, yg, zg)
     void step(lexer*, ghostcell*, coral_fluid_sampler&, const Eigen::Matrix3d &R);
+    // the same in parts: the water, the body at the start of the step (c its centre of gravity); the net over the step with
+    // the body at c, R at its end, load() then; the last trial stands
+    void begin(lexer*, ghostcell*, coral_fluid_sampler&, const Eigen::Vector3d &c, const Eigen::Matrix3d &R);
+    void trial(lexer*, const Eigen::Vector3d &c, const Eigen::Matrix3d &R);
+    void finish(lexer*);
     // force on the body and moment about its centre of gravity
     const Eigen::Matrix<double,6,1> &load() const {return F_;}
 
@@ -69,7 +76,8 @@ public:
 private:
     coral_sixdof_net(lexer*, int n);
     void sample(lexer*, ghostcell*, coral_fluid_sampler&, double t);
-    void take_forces(lexer*);
+    void take_forces(const Eigen::Vector3d &c);
+    std::vector<Eigen::Vector3d> places(const Eigen::Vector3d &c, const Eigen::Matrix3d &R) const;
     void react();
     void open_logs(lexer*);
     void log(lexer*);

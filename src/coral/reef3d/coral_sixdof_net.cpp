@@ -183,6 +183,20 @@ void coral_sixdof_net::sample(lexer *, ghostcell *pgc, coral_fluid_sampler &w, d
 void coral_sixdof_net::step(lexer *p, ghostcell *pgc, coral_fluid_sampler &w, const Eigen::Matrix3d &R)
 {
     const Vec3 c(p->xg, p->yg, p->zg);
+    begin(p, pgc, w, c, R);
+    trial(p, c, R);
+    finish(p);
+}
+
+std::vector<Vec3> coral_sixdof_net::places(const Vec3 &c, const Eigen::Matrix3d &R) const
+{
+    std::vector<Vec3> x(s_.size());
+    for(size_t k=0; k<x.size(); ++k) x[k] = c + R*s_[k] - o_;
+    return x;
+}
+
+void coral_sixdof_net::begin(lexer *p, ghostcell *pgc, coral_fluid_sampler &w, const Vec3 &c, const Eigen::Matrix3d &R)
+{
     if(first_)
     {
         // where the supports sit on the body
@@ -192,27 +206,32 @@ void coral_sixdof_net::step(lexer *p, ghostcell *pgc, coral_fluid_sampler &w, co
             print(p);
         first_ = false;
     }
-    std::vector<Vec3> x(s_.size());
-    for(size_t k=0; k<x.size(); ++k) x[k] = c + R*s_[k] - o_;
-
     sample(p, pgc, w, p->simtime + p->dt);
-    h_->move(x);
+}
+
+void coral_sixdof_net::trial(lexer *p, const Vec3 &c, const Eigen::Matrix3d &R)
+{
+    h_->move(places(c, R));
     h_->advance(p->dt);
+    take_forces(c);
+}
+
+void coral_sixdof_net::finish(lexer *p)
+{
     h_->accept();
-    take_forces(p);
     react();
     log(p);
     print(p);
 }
 
-void coral_sixdof_net::take_forces(lexer *p)
+void coral_sixdof_net::take_forces(const Vec3 &c)
 {
     const auto &sup = h_->supports();
     const auto &x = h_->net().converged();
     F_.setZero();
     for(size_t k=0; k<sup.size(); ++k)
     {
-        const Vec3 f = h_->force((int)k), r = x[sup[k]] + o_ - Vec3(p->xg, p->yg, p->zg);
+        const Vec3 f = h_->force((int)k), r = x[sup[k]] + o_ - c;
         F_.head<3>() += f;
         F_.tail<3>() += r.cross(f);
     }
