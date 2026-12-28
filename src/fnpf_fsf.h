@@ -55,6 +55,9 @@ public:
     virtual const double* absorb_pa() {return nullptr;}
     // ... the least viscosity vb of the coastline (A 358 1) for the present wet flags, without the thin film of A 337 2, 3
     virtual void coast_floor(lexer*,fdm_fnpf*,ghostcell*,slice&) {}
+    // the part of the time step the next coastline_eta and _fi stand for (fnpf_rk::stage_surface), for the absorbing shore
+    // of linear runs (fnpf_fsfbc_wd)
+    double coast_alpha = 1.0;
     virtual void coastline_eta(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;
     virtual void coastline_fi_ini(lexer*,fdm_fnpf*,ghostcell*,slice&)=0;

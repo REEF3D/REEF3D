@@ -47,7 +47,55 @@ void fnpf_fsfbc_wd::coast_cache(lexer *p, fdm_fnpf *c)
         czdry.push_back({i,j,0.0});
     }
     
+    if(coast_absorbs(p))
+    coast_absorb_ini(p,c);
+    
     cz_built=true;
+}
+
+// The absorbing shore of a linear run (A 314 1, static coastline, band A 341 or A 342; RK3 and RK4 without mesh
+// refinement). The factors rb3, rb4 act once per stage, whatever the time step, and with one or two cells in the band they
+// go from 1 to 0 within a cell: eta = Fi = 0 there is a wall that reflects. Here eta and Fi decay at the same rate gam(x),
+// d(eta,Fi)/dt = ... - gam (eta,Fi): with equal rates a long wave enters the band without reflection. The rate falls
+// linearly from the shore to the edge of the band of the width D, with the local long-wave speed,
+//    gam = 2 B sqrt(g h)/D (1 - x/D),  B = integral gam/sqrt(g h) dx = 2:
+// a wave that runs up to the shore and back keeps exp(-2 B) = 2 % of its height.
+// A grid carries a wave only down to the depth hc = (omega dx/2)^2/g, where it turns back, and the band has to take it before
+// that: x counts from there, x = cl - xc with xc = cl hc/h, the distance of hc from the shore on a plane slope (cl: the
+// distance of the cell). omega is the middle of the range of the run. The band ends A 341 or A 342 from the shore, but at
+// least four cells from the shore and three from hc; not wider, since it also takes the waves that pass an island.
+// Validation SEASTATE/validation/102: plane slopes and a conical island.
+bool fnpf_fsfbc_wd::coast_absorbs(lexer *p) const
+{
+    return p->A314==1 && p->A343==1 && p->A347==1 && p->A326<=0.0 && dist3>0.0 && (p->A310==3 || p->A310==4)
+        && p->G1==0 && p->amr_patch==0;
+}
+
+void fnpf_fsfbc_wd::coast_absorb_ini(lexer *p, fdm_fnpf *c)
+{
+    const double B = 2.0;
+    const double g = fabs(p->W22);
+    const double dx = p->j_dir==0 ? p->DXD : 0.5*(p->DXD+p->DYD);
+    // the depth below which the grid does not carry the waves
+    const double om = p->ww_e>0.0 ? 0.5*(p->ww_s + p->ww_e) : p->ww;
+    const double hc = pow(0.5*om*dx,2.0)/g;
+
+    czabs.clear();
+
+    SLICELOOP4
+    {
+        const double cl = c->coastline(i,j);
+        const double h = MAX(p->wd - c->bed(i,j),c->wd_criterion);
+        const double xc = cl*MIN(hc/h,1.0);
+        const double x = cl - xc;
+        const double D = MAX(MAX(dist3,4.0*dx) - xc,3.0*dx);
+
+        if(cl>=0.0 && x<D)
+        czabs.push_back({i,j,2.0*B*sqrt(g*h)/D*(1.0 - x/D)});
+    }
+
+    if(p->mpirank==0)
+    cout<<"FNPF linear run: absorbing shore, band "<<MAX(dist3,4.0*dx)<<" m, at least "<<3.0*dx<<" m from the depth of "<<hc<<" m"<<endl;
 }
 
 void fnpf_fsfbc_wd::coastline_eta(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f)
@@ -65,6 +113,14 @@ void fnpf_fsfbc_wd::coastline_eta(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &
         if(!cz_built) coast_cache(p,c);
         
         coast_ref_update(p,c);
+        
+        if(coast_absorbs(p))
+        {
+            for(const coast_cell &q : czabs)
+            f(q.i,q.j) /= 1.0 + coast_alpha*p->dt*q.r;
+
+            return;
+        }
         
         for(const coast_cell &q : cz3)
         {
@@ -116,6 +172,17 @@ void fnpf_fsfbc_wd::coastline_fi(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f
         if(!cz_built) coast_cache(p,c);
         
         coast_ref_update(p,c);
+        
+        if(coast_absorbs(p))
+        {
+            for(const coast_cell &q : czabs)
+            f(q.i,q.j) /= 1.0 + coast_alpha*p->dt*q.r;
+
+            for(const coast_cell &q : czdry)
+            f(q.i,q.j) = 0.0;
+
+            return;
+        }
         
         for(const coast_cell &q : cz4)
         {
