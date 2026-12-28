@@ -24,6 +24,12 @@ them waves of two cells grow slowly in a run of several hundred wave periods.
 Laboratory scale: --amp 1e-5 (the wet-dry limits of FNPF are absolute, 1 mm waves are not small there),
 and --dmin, --taper, --dx and --refstep of analyse in the size of the basin.
 
+Cells: at vertical walls (breakwater, quay) the run can be coarse. For the laboratory breakwater of Briggs et al. (1995) 3 cells
+per shortest wave length, 2 layers and directions every 15 deg give the measured heights as well as 8 cells, 8 layers and 7.5 deg,
+in 23 s instead of 93 min. A sloping shore needs more: around a conical island (slope 1:6) 6.5 cells per shortest wave length
+(depth of the generation zone) were better than no K, 4.3 cells worse than no K, whatever the layers, the time step and the
+coast band (A 342). analyse warns.
+
 Water levels (tide, surge): one FNPF run per level (F 60), analysed with the same --box and --dx. The files as
 seastate-transfer.r3k, seastate-transfer-2.r3k, -3 ... in the case folder of SEASTATE, which interpolates between them.
 
@@ -52,6 +58,7 @@ import sys
 import numpy as np
 
 G = 9.81
+SHORE = 6.0             # cells per shortest wave length below which analyse warns at a sloping shore
 EXTRA = 0.03            # share of the energy flux through the sides of the box from which on analyse warns
 
 
@@ -304,6 +311,19 @@ def cmd_analyse(a):
         print("!!! the beaches or generation zones of the FNPF run, --use for the part that is to be corrected")
     lam = 2.0*np.pi/wavenumber(2.0*np.pi*f.max(), max(float(np.median(d[wet])), 0.1))
     print("the shortest waves: %.0f m, %.1f cells" % (lam, lam/dx))
+    if lam/dx < SHORE and h0 > 0.0:
+        # a sloping shore: wet points of less than half the depth of the generation zone next to dry ones
+        v = np.isfinite(d) & wet
+        shallow = v & (d < 0.5*h0)
+        dry = ~wet
+        near = np.zeros(dry.shape, bool)
+        near[1:] |= dry[:-1]
+        near[:-1] |= dry[1:]
+        near[:, 1:] |= dry[:, :-1]
+        near[:, :-1] |= dry[:, 1:]
+        if (shallow & near).sum() > 2:
+            print("!!! a sloping shore in the box and only %.1f cells per shortest wave length: the coarse run reflects too much there, K can" % (lam/dx))
+            print("!!! be worse than none; at least %.0f cells (not needed at vertical walls)" % SHORE)
 
 
 def cmd_info(a):
