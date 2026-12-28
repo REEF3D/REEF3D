@@ -1101,14 +1101,20 @@ motions hold on a finer hull (60 x 12: 3.24 and 1.77) and a finer free surface (
 added resistance does not (far field 10700, 10700, 7400 N/m2; near field of the two 614 + 862, 569 + 616, 1114 + 124).
 The added resistance of close ships is not usable.
 
-Against model tests (coral 220, fnpf-coral validation/35_two_ships_mctaggart; McTaggart et al., from Li 2001): a supply ship of
-180 m and a frigate of 122 m, 30 m of water between them, head seas, 6.18 m/s, hulls rebuilt from the body plans. The
-frigate's heave, 0.2 to 1.7 times its heave alone in the tests: nine of ten points within 21 % or 0.03, abreast and with the
-frigate 45 m ahead (lambda 122 m, measured / CORAL: alone 0.35 / 0.34, abreast 0.51 / 0.59, ahead 0.11 / 0.09); the tenth in a
-dip that lies 8 % off in wave length. Pitch within 13 % in seven of ten. Its roll: abreast 3.05 / 3.00 k a at 183 m, 0.2 - 0.9 of the
-measured in most shorter waves; at resonance (244 m, 3.9) 17 with the wave damping alone, 9.9 with `roll_ikeda`, 4.3 with
-bilge keels of a guessed size. Below tau 0.6 use the damping zones (`radiation auto damping_tau 0.6 beach_width 0.25`): with the
-upwind condition at tau 0.42 the supply ship's pitch is 1.46 instead of 0.88 (measured 0.96).
+Against model tests (coral 220, repeated with coral 240; fnpf-coral validation/35_two_ships_mctaggart; McTaggart et al., from Li 2001): a supply
+ship of 180 m and a frigate of 122 m, 30 m of water between them, head seas, 6.18 m/s, hulls rebuilt from the body plans. The
+frigate's heave, 0.2 to 1.7 times its heave alone in the tests: the direction right in all ten points, six within 24 % or 0.03, abreast and with the
+frigate 45 m ahead (lambda 122 m, measured / CORAL: alone 0.35 / 0.34, abreast 0.51 / 0.74, ahead 0.11 / 0.11); the dip measured at 91.5 m
+lies 8 % off in wave length. Pitch within 11 % or 0.02 in nine of ten. Its roll: abreast 3.05 / 3.41 k a at 183 m, 0.3 - 1.4 of the
+measured in shorter waves; at resonance (244 m, 3.9) 22 with the wave damping alone, 12.6 with `roll_ikeda`, 5.1 with
+bilge keels of a guessed size. With `no_fs_phizz` nine of the ten heaves were within 21 % or 0.03 (abreast 0.59 at 122 m); the frigate alone, the
+supply ship's pitch, and the frigate's pitch and roll 45 m ahead are better with `fs_phizz`. Why the heave abreast is worse is not known; a finer grid does not change it (0.70).
+
+Below tau 0.6 use the damping zones (`radiation auto damping_tau 0.6 beach_width 0.5`): with the upwind condition at tau 0.42 the supply ship's
+pitch is 1.46 instead of 0.88 (measured 0.96; coral 220). The zones' width moved the two ships' motions little here: 0.25 against 0.75 within 2 % in heave and
+pitch, 4 % in roll. But one grid gave an outlier (244 m, zones of 0.5, `fs_phizz`: heave of the two 0.70 and 0.73 against 0.78 and 0.65 - 0.68 on
+widths of 0.25, 0.4, 0.6 and 0.75, the frigate's roll 15.7 against 11.7 - 12.5); `fs_growth 1.06` instead of 1.08 takes it away. Near a roll resonance
+check on a second grid.
 
 A side observation, the same for one ship: on the coarse 30 x 6 hull Maruo's integral grows with `m_range` (the
 next section). The unit tests' far-field numbers are at m_range 5.
