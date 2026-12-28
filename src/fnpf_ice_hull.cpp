@@ -53,6 +53,23 @@ Author: Hans Bihs
 //      In the water they heave but do not roll and pitch, they are about as large as the cells.
 //   4. Horns of the sheet that lose their connection to it come off as well.
 //
+//   5. The hull turns each piece about its far edge until it lies against the bow. Water runs onto the piece only
+//      slowly, at speed its top stays dry and the whole hydrostatic pressure acts from below (ventilation). Force
+//      at the hull from the balance of forces and moments on the piece (Lu et al. 2014, Cold Reg. Sci. Technol. 101,
+//      Eqs. 17-19), l: length, D: width, theta: angle of the piece, d: length out of the water
+//          moment:  a/6*rho_w*g*(l-d)^3*sin(theta) + (rho_w-rho_i)*g*h*(l-d)^2/2*cos(theta) = rho_i*g*h*d*(l-d/2)*cos(theta)
+//          F = D*(a/2*rho_w*g*(l-d)^2*sin(theta)*cos(theta) + (rho_w-rho_i)*g*h*(l-d) - rho_i*g*h*d)
+//      a = 0: the piece is flooded, a = 1: dry. The paper gives a = 1 above some 0.8 m/s and flooded pieces at
+//      0.2 m/s; here a = min(1, Fr/Fr1), Fr = v/sqrt(g*h), Fr1 = 0.8/sqrt(g*1 m). The part with a = 0 is the
+//      submersion resistance below, the difference is added.
+//      A long piece breaks again where the stress 6*M/h^2 of the bending moment under these loads (their Eqs. 20,
+//      21) reaches sigma_f, the part at the hull turns on.
+//
+// Loose floes, L = sqrt(area) (Lu et al. 2016):
+//      L <= l:        turned as under 5.
+//      l < L <= 2*l:  cracks in two along the heading through the contact, at the load (rho_w-rho_i)*g*h*area/4
+//      L > 2*l:       breaks in cusps like level ice, or splits as a whole if that load is lower (fnpf_ice_plate.cpp)
+//
 // Free ice is pressed down by the hull and slides along it: the buoyancy (rho_w - rho_i)*g*h acts normal to
 // the hull, with friction. The work to bring the ice down to the draft and the friction on bow and bottom are
 // the submersion resistance.
@@ -60,8 +77,10 @@ Author: Hans Bihs
 // In the list of floes the sheet is a set of convex parts with frozen = 1. They only describe its outline, the
 // joints between them have no meaning for its strength.
 //
-// Not included: ventilation and rotation inertia of the breaking pieces, waves and wake of the ship,
-// bending of the sheet in waves.
+// A sloping structure (cone) has the slope psi all around: tan(phi) = tan(psi)*(n.d) along the heading.
+//
+// Not included: rotation inertia and further breaking of the pieces, waves and wake of the ship, bending of the
+// sheet in waves.
 
 namespace
 {
@@ -73,6 +92,7 @@ namespace
         dvec x,y;
         double a=0.0, cx=0.0, cy=0.0, rb=0.0;
         double h=0.0;
+        double rl=0.0, rn[2]={1.0,0.0}, rt=1.0;     // turning: length, normal and slope of the hull
         int slot=-1;        // index in the list of floes, -1: new
         int src=-1;         // floe with the ice properties
     };
@@ -184,6 +204,38 @@ namespace
         const double Cv = MAX(0.2, 1.0 - pow(v/(3.0*sqrt(grav*h)),0.7));
         return Cl*Cv*l;
     }
+
+    // force per width at the hull on a piece turned by th, ventilation a (5. above); if asked for the largest
+    // bending moment per width and its distance from the hull
+    double turning_force(double th, double l, double h, double a, double rhoi, double rhow, double g, double *Mmax=nullptr, double *xmax=nullptr)
+    {
+        const double sn=sin(th), cs=cos(th), qb=(rhow-rhoi)*g*h, qw=rhoi*g*h;
+        double lo=0.0, hi=l;
+        for(int n=0; n<40; ++n)
+        {
+        const double d=0.5*(lo+hi), s=l-d;
+        if(a/6.0*rhow*g*s*s*s*sn + 0.5*qb*s*s*cs > qw*d*(l-0.5*d)*cs)
+        lo=d;
+        else
+        hi=d;
+        }
+        const double d=0.5*(lo+hi), s=l-d;
+        if(Mmax!=nullptr)
+        {
+        *Mmax=0.0;
+        for(int n=1; n<40; ++n)
+        {
+        const double x=s*n/40.0, r=s-x;
+        const double M=fabs(a/6.0*rhow*g*r*r*r*sn + 0.5*qb*r*r*cs - qw*d*(l-0.5*d-x)*cs);
+        if(M>*Mmax)
+        {
+        *Mmax=M;
+        *xmax=x;
+        }
+        }
+        }
+        return 0.5*a*rhow*g*s*s*sn*cs + qb*s - qw*d;
+    }
 }
 
 double fnpf_ice::hull_speed() const
@@ -250,17 +302,18 @@ void fnpf_ice::sheet(lexer *p, double xs, double xe, double ys, double ye, doubl
         <<" between broken pieces, dx >= "<<2.0*h<<" m is recommended"<<endl;
 }
 
-void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, double ds, const vector<double> &xf, const vector<double> &xr,
-                              const vector<double> &na, const vector<double> &nb, double *Fbr)
+void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, double speed, double smin, double ds, const vector<double> &xf, const vector<double> &xr,
+                              const vector<double> &na, const vector<double> &nb, const vector<double> &tp, double *Fbr)
 {
     // Rank 0. Heading coordinates (a ahead, b to the left), origin at the hull centre at t^n+1. xf, xr, na, nb:
-    // front, rear and front normal of the waterline on the strips b = smin + (s+1/2)*ds.
+    // front, rear and front normal of the waterline on the strips b = smin + (s+1/2)*ds, tp: slope along the heading.
+    // plate: 0 the fixed sheet, > 0 a large loose floe; speed: of the hull relative to it.
+    // Fbr: force on the hull (world), its moment about the hull centre, largest load against the heading, contact point
     const double dt = p->dt;
     const double dx = hl.hd[0], dy = hl.hd[1];
-    const double tphi = tan(hl.phih);
-    const double speed = sqrt(hl.v[0]*hl.v[0] + hl.v[1]*hl.v[1]);
     const int ns = int(xf.size());
     const double smax = smin + ns*ds;
+    const double tphi = *min_element(tp.begin(),tp.end());
 
     double bow=-1.0e20, shoulder=1.0e20, hmin=1.0e20, hmax=0.0;
     for(int s=0; s<ns; ++s)
@@ -275,7 +328,7 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
     for(size_t f=0; f<floe.size(); ++f)
     {
         const fnpf_ice_floe &fl = floe[f];
-        if(fl.type!=0 || fl.frozen==0)
+        if(fl.type!=0 || fl.frozen==0 || fl.plate!=plate)
         continue;
         if(pass==0)
         {
@@ -295,8 +348,10 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
         q.y.resize(nv);
         for(int n=0; n<nv; ++n)
         {
-        q.x[n] = ca + dx*fl.bx[n] + dy*fl.by[n];
-        q.y[n] = cb - dy*fl.bx[n] + dx*fl.by[n];
+        const double rx = fl.q[0]*fl.q[0]*fl.bx[n] - fl.q[3]*fl.q[3]*fl.bx[n] - 2.0*fl.q[0]*fl.q[3]*fl.by[n];
+        const double ry = fl.q[0]*fl.q[0]*fl.by[n] - fl.q[3]*fl.q[3]*fl.by[n] + 2.0*fl.q[0]*fl.q[3]*fl.bx[n];
+        q.x[n] = ca + dx*rx + dy*ry;
+        q.y[n] = cb - dy*rx + dx*ry;
         }
         measure(q);
         q.h = fl.h;
@@ -345,7 +400,7 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
                 int q1;
                 if(!range(q.x,q.y,smin+(s+0.5)*ds,a0,a1,q1))
                 continue;
-                const double o1=MAX(a0,X+MAX(xr[s],xf[s]-band)), o2=MIN(a1,X+xf[s]);
+                const double o1=MAX(a0,X+MAX(xr[s],xf[s]-q.h/tp[s])), o2=MIN(a1,X+xf[s]);
                 if(o2<=o1)
                 continue;
                 len[s]+=o2-o1;
@@ -380,8 +435,8 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
                 double Fa=0.0,Fb=0.0,Fv=0.0,Ac=0.0,Ab=0.0;
                 for(int t=sa; t<sb; ++t)
                 {
-                const double sl=sqrt(na[t]*na[t]+tphi*tphi);
-                const double cpsi=na[t]/sl, spsi=tphi/sl;
+                const double sl=sqrt(na[t]*na[t]+tp[t]*tp[t]);
+                const double cpsi=na[t]/sl, spsi=tp[t]/sl;
                 const double n1=na[t]*spsi, n2=nb[t]*spsi, n3=-cpsi;
                 const double dA=len0[t]*ds, N=p->A398*dA/cpsi;
                 const double un=speed*n1;
@@ -589,6 +644,14 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
                     q.h=h;
                     q.src=src0;
                     measure(q);
+                    // the piece turns about its far edge
+                    double far=0.0;
+                    for(int i=0; i<nv; ++i)
+                    far=MAX(far,sqrt(pow(q.x[i]-cx,2.0)+pow(q.y[i]-cy,2.0)));
+                    q.rl=MIN(far,R0);
+                    q.rn[0]=na[sm];
+                    q.rn[1]=nb[sm];
+                    q.rt=tp[sm];
                     piece.push_back(q);
                 };
 
@@ -705,6 +768,13 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
 
                 Fbr[0]-=fac*(dx*Fa-dy*Fb)/double(nsb);
                 Fbr[1]-=fac*(dy*Fa+dx*Fb)/double(nsb);
+                Fbr[2]-=fac*(cx*Fb-cy*Fa)/double(nsb);
+                if(fac*Fa>Fbr[3])
+                {
+                Fbr[3]=fac*Fa;
+                Fbr[4]=cx;
+                Fbr[5]=cy;
+                }
             }
             s=e+1;
         }
@@ -727,6 +797,8 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
         fl.frozen = frozen;
         fl.upright = 1-frozen;
         fl.seed = sr.seed;
+        fl.plate = frozen ? plate : 0;
+        fl.from = frozen ? -1 : plate;
         fl.bx.resize(q.x.size());
         fl.by.resize(q.x.size());
         for(size_t n=0; n<q.x.size(); ++n)
@@ -738,6 +810,28 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
         fl.x[0] = hl.x[0] + dx*q.cx - dy*q.cy;
         fl.x[1] = hl.x[1] + dy*q.cx + dx*q.cy;
         fl.x[2] = sr.x[2];
+        if(plate>0)
+        {
+        fl.v[0] = sr.v[0]-sr.w[2]*(fl.x[1]-sr.x[1]);
+        fl.v[1] = sr.v[1]+sr.w[2]*(fl.x[0]-sr.x[0]);
+        fl.w[2] = sr.w[2];
+        }
+        if(frozen==0)
+        {
+        // what is left of a plate can be large: a floe as before, not a piece of the size of the cells
+        if(plate>0 && fl.wmin>4.0*dxmean)
+        fl.upright = 0;
+        if(plate==0 || sqrt(fl.area)<ice_length(fl.h))
+        {
+        fl.rl = q.rl;
+        fl.rb = fl.area/MAX(q.rl,1.0e-10);
+        fl.rn[0] = q.rn[0];
+        fl.rn[1] = q.rn[1];
+        fl.rt = q.rt;
+        }
+        else
+        fl.from = -1;
+        }
         kinematics(fl);
         return fl;
     };
@@ -759,19 +853,7 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, double smin, do
     nfloe -= int(gone.size());
 
     for(auto &fl : fro)
-    {
-        if(!sheetfree.empty())
-        {
-        fl.id = sheetfree.back();
-        sheetfree.pop_back();
-        floe[fl.id] = fl;
-        }
-        else
-        {
-        fl.id = int(floe.size());
-        floe.push_back(fl);
-        }
-    }
+    put_part(fl);
     for(auto &fl : fre)
     {
     fl.id = int(floe.size());
@@ -799,7 +881,7 @@ void fnpf_ice::sheet_sync(lexer *p, ghostcell *pgc)
         v = {double(nfloe),double(nbreak),Arubble,double(floe.size())};
         for(const auto &fl : floe)
         {
-        v.insert(v.end(),{double(fl.id),double(fl.type),double(fl.frozen),double(fl.upright),double(fl.seed),fl.t0,fl.fade,fl.h,fl.rho,fl.sigf,fl.sigmax,fl.pw,
+        v.insert(v.end(),{double(fl.id),double(fl.type),double(fl.frozen),double(fl.upright),double(fl.seed),double(fl.plate),double(fl.cone),fl.t0,fl.fade,fl.h,fl.rho,fl.sigf,fl.sigmax,fl.pw,
                           fl.klid,fl.clid,fl.Vo,fl.hoe,fl.Th,fl.phih,fl.muh,fl.hd[0],fl.hd[1],double(fl.bx.size())});
         for(int q=0;q<3;++q) v.push_back(fl.x[q]);
         for(int q=0;q<4;++q) v.push_back(fl.q[q]);
@@ -824,6 +906,7 @@ void fnpf_ice::sheet_sync(lexer *p, ghostcell *pgc)
         for(auto &fl : floe)
         {
         fl.id=int(v[k++]); fl.type=int(v[k++]); fl.frozen=int(v[k++]); fl.upright=int(v[k++]); fl.seed=int(v[k++]);
+        fl.plate=int(v[k++]); fl.cone=int(v[k++]);
         fl.t0=v[k++]; fl.fade=v[k++]; fl.h=v[k++]; fl.rho=v[k++]; fl.sigf=v[k++]; fl.sigmax=v[k++]; fl.pw=v[k++];
         fl.klid=v[k++]; fl.clid=v[k++]; fl.Vo=v[k++]; fl.hoe=v[k++]; fl.Th=v[k++]; fl.phih=v[k++]; fl.muh=v[k++];
         fl.hd[0]=v[k++]; fl.hd[1]=v[k++];
@@ -862,7 +945,6 @@ void fnpf_ice::hull_loads(lexer *p)
         const double tphi = tan(hl.phih);
         const double speed = sqrt(hl.v[0]*hl.v[0] + hl.v[1]*hl.v[1]);
         const double ahead = hl.v[0]*dx + hl.v[1]*dy;
-        const double xiT = hl.Th/tphi;                  // length of the sloping bow along the heading
         const int nv = int(hl.bx.size());
 
         // waterline in heading coordinates relative to the hull centre: front, rear and front normal per strip
@@ -876,14 +958,15 @@ void fnpf_ice::hull_loads(lexer *p)
         smax = MAX(smax,hb[q]);
         }
 
+        const int breaks = (p->A398>0.0 && Emod>0.0 && ahead>0.0);
         double hmin=1.0e20;
         for(const auto &fl : floe)
-        if(fl.type==0 && fl.frozen)
+        if(fl.type==0 && (fl.frozen || breaks))
         hmin = MIN(hmin,fl.h);
 
         const int ns = hmin<1.0e19 ? MAX(100,MIN(1000,int((smax-smin)/(0.15*hmin)))) : 100;
         const double ds = (smax-smin)/double(ns);
-        vector<double> xf(ns,-1.0e20),xr(ns,1.0e20),na(ns,1.0),nb(ns,0.0);
+        vector<double> xf(ns,-1.0e20),xr(ns,1.0e20),na(ns,1.0),nb(ns,0.0),tp(ns,tphi);
 
         for(int s=0; s<ns; ++s)
         {
@@ -897,12 +980,106 @@ void fnpf_ice::hull_loads(lexer *p)
             // the side walls next to the shoulder are nearly vertical: slope limited to tan(psi) = 5*tan(phi)
             na[s] = MAX(ey/len,0.2);
             nb[s] = (ex<0.0 ? 1.0 : -1.0)*sqrt(1.0-na[s]*na[s]);
+            if(hl.cone)
+            tp[s] = tphi*na[s];
         }
 
-        double Fbr[2]={0.0,0.0}, Fsu[2]={0.0,0.0};      // on the hull: breaking, submersion
+        double Fbr[2]={0.0,0.0}, Fsu[2]={0.0,0.0}, Fro[2]={0.0,0.0};    // on the hull: breaking, submersion, turning
 
-        if(hmin<1.0e19 && ahead>0.0)
-        sheet_fracture(p,hl,smin,ds,xf,xr,na,nb,Fbr);
+        // overlap of a floe with the hull at the water level
+        auto touched = [&](fnpf_ice_floe &fl)
+        {
+            const double cx=fl.x[0]-hl.x[0], cy=fl.x[1]-hl.x[1];
+            if(cx*cx+cy*cy > (fl.rbound+hl.rbound)*(fl.rbound+hl.rbound))
+            return false;
+            vector<double> wx,wy;
+            world_polygon(fl,wx,wy);
+            const int nw=int(wx.size());
+            vector<double> a(nw),b(nw);
+            for(int q=0; q<nw; ++q)
+            {
+            const double rx=wx[q]-hl.x[0], ry=wy[q]-hl.x[1];
+            a[q] =  dx*rx + dy*ry;
+            b[q] = -dy*rx + dx*ry;
+            }
+            for(int s=0; s<ns; ++s)
+            {
+            double a0,a1;
+            int q1;
+            range(a,b,smin+(s+0.5)*ds,a0,a1,q1);
+            if(q1>=0 && a0<xf[s] && a1>xr[s])
+            return true;
+            }
+            return false;
+        };
+
+        // large loose floes break like level ice from the first contact on
+        if(breaks)
+        for(auto &fl : floe)
+        if(fl.type==0 && fl.frozen==0 && fl.rl<=0.0 && fl.rz>=0.0 && sqrt(fl.area)>2.0*ice_length(fl.h))
+        if(touched(fl))
+        plate_make(fl);
+
+        int sheets=0;
+        for(const auto &fl : floe)
+        sheets += (fl.type==0 && fl.frozen && fl.plate==0);
+
+        if(sheets>0 && ahead>0.0)
+        {
+        double Q[6]={0.0};
+        sheet_fracture(p,hl,0,speed,smin,ds,xf,xr,na,nb,tp,Q);
+        Fbr[0]+=Q[0];
+        Fbr[1]+=Q[1];
+        }
+
+        map<int,ice_plate> pl;
+        if(breaks)
+        plates(pl);
+        for(auto &kv : pl)
+        {
+            const ice_plate P = kv.second;
+            const double urel = dx*(hl.v[0]-P.u) + dy*(hl.v[1]-P.v);
+            double rmax=0.0;
+            for(int f : P.part)
+            rmax = MAX(rmax, floe[f].rbound+sqrt(pow(floe[f].x[0]-P.x,2.0)+pow(floe[f].x[1]-P.y,2.0)));
+            if(urel<=0.0 || pow(P.x-hl.x[0],2.0)+pow(P.y-hl.x[1],2.0) > pow(rmax+hl.rbound,2.0))
+            continue;
+
+            const int nb0=nbreak;
+            double Q[6]={0.0};
+            sheet_fracture(p,hl,kv.first,urel,smin,ds,xf,xr,na,nb,tp,Q);
+            if(Q[3]<=0.0)
+            continue;
+
+            // reaction on the plate: at most to the speed of the hull
+            const double Mz = Q[2] - ((P.x-hl.x[0])*Q[1]-(P.y-hl.x[1])*Q[0]);
+            const double ba = -dy*(hl.x[0]+dx*Q[4]-dy*Q[5]-P.x) + dx*(hl.x[1]+dy*Q[4]+dx*Q[5]-P.y);
+            const double Fa = dx*Q[0]+dy*Q[1];
+            const double dua = dt*(fabs(Fa)/P.m + fabs(Mz*ba)/P.I);
+            const double lim = dua>urel ? urel/dua : 1.0;
+            Fbr[0]+=lim*Q[0];
+            Fbr[1]+=lim*Q[1];
+
+            map<int,ice_plate> pn;
+            plates(pn);
+            auto it=pn.find(kv.first);
+            if(it!=pn.end())
+            {
+            const ice_plate &N = it->second;
+            plate_move(N,N.u-lim*dt*Q[0]/P.m,N.v-lim*dt*Q[1]/P.m,N.w-lim*dt*Mz/P.I,dt);
+            }
+
+            // split along the heading through the contact point, if that load is reached
+            fnpf_ice_floe at=hl;
+            at.x[0] = hl.x[0]+dx*Q[4]-dy*Q[5];
+            at.x[1] = hl.x[1]+dy*Q[4]+dx*Q[5];
+            const int nb1=nbreak;
+            plate_split(p,at,kv.first,lim*Q[3]);
+            if(nbreak>nb1)
+            plate_connect(plate_new()-1);
+            if(nbreak>nb0)
+            plate_connect(kv.first);
+        }
 
         // free ice
         for(size_t f=0; f<floe.size(); ++f)
@@ -910,6 +1087,100 @@ void fnpf_ice::hull_loads(lexer *p)
             fnpf_ice_floe &fl = floe[f];
             if(fl.type!=0 || fl.frozen)
             continue;
+
+            // piece that is being turned
+            if(fl.rl>0.0)
+            {
+            const double uh = fl.from<0 ? MAX(0.0, dx*(hl.v[0]-fl.v[0]) + dy*(hl.v[1]-fl.v[1])) : ahead;
+            const double z1 = fl.rl*fl.rt/sqrt(fl.rn[0]*fl.rn[0]+fl.rt*fl.rt);
+            fl.rz += dt*uh*fl.rt;
+            if(fl.rz>=z1)
+            {
+            fl.rl = 0.0;
+            fl.rz = -1.0;
+            }
+            else
+            {
+            const double av = MIN(1.0, uh/sqrt(g*fl.h)/(0.8/sqrt(g*1.0)));
+            const double th = asin(fl.rz/fl.rl);
+            double Mm=0.0,xm=0.0;
+            const double Fv = fl.rb*(turning_force(th,fl.rl,fl.h,av,fl.rho,rhow,g,&Mm,&xm) - turning_force(th,fl.rl,fl.h,0.0,fl.rho,rhow,g));
+            const double sl = sqrt(fl.rn[0]*fl.rn[0]+fl.rt*fl.rt);
+            const double cpsi=fl.rn[0]/sl, spsi=fl.rt/sl;
+            const double n1=fl.rn[0]*spsi, n2=fl.rn[1]*spsi, n3=-cpsi;
+            const double un=n1, ta=1.0-un*n1, tb=-un*n2, tz=-un*n3;
+            const double tl=MAX(sqrt(ta*ta+tb*tb+tz*tz),1.0e-10);
+            const double N=Fv/MAX(cpsi-hl.muh*tz/tl,0.05);
+            double Fa=N*(n1+hl.muh*ta/tl), Fb=N*(n2+hl.muh*tb/tl);
+            // a loose floe takes the reaction itself, at most to the speed of the hull; else the ice behind it
+            if(fl.from<0)
+            {
+            const double lim=MIN(1.0,fl.mass*uh/MAX(dt*Fa,1.0e-20));
+            Fa*=lim;
+            Fb*=lim;
+            const double du=dt*(dx*Fa-dy*Fb)/fl.mass, dv=dt*(dy*Fa+dx*Fb)/fl.mass;
+            fl.v[0]+=du;
+            fl.v[1]+=dv;
+            fl.x[0]+=dt*du;
+            fl.x[1]+=dt*dv;
+            }
+            else if(fl.from>0)
+            {
+            map<int,ice_plate> pn;
+            plates(pn);
+            auto it=pn.find(fl.from);
+            if(it!=pn.end())
+            {
+            const ice_plate &P=it->second;
+            const double rx=fl.x[0]-P.x, ry=fl.x[1]-P.y;
+            const double fx=dx*Fa-dy*Fb, fy=dy*Fa+dx*Fb, mz=rx*fy-ry*fx;
+            const double dua=dt*(sqrt(fx*fx+fy*fy)/P.m + fabs(mz)*sqrt(rx*rx+ry*ry)/P.I);
+            const double lim=dua>uh ? uh/dua : 1.0;
+            plate_move(P,P.u+lim*dt*fx/P.m,P.v+lim*dt*fy/P.m,P.w+lim*dt*mz/P.I,dt);
+            }
+            }
+            Fro[0]-=dx*Fa-dy*Fb;
+            Fro[1]-=dy*Fa+dx*Fb;
+
+            // secondary breaking: across the heading, xm ahead of the end at the hull
+            if(6.0*Mm>fl.sigf*fl.h*fl.h && xm>fl.h)
+            {
+            vector<double> wx,wy;
+            world_polygon(fl,wx,wy);
+            double amin=1.0e20,amax=-1.0e20;
+            for(size_t q=0; q<wx.size(); ++q)
+            {
+            const double a = dx*(wx[q]-fl.x[0]) + dy*(wy[q]-fl.x[1]);
+            amin=MIN(amin,a);
+            amax=MAX(amax,a);
+            }
+            const double yw = atan2(2.0*(fl.q[0]*fl.q[3]+fl.q[1]*fl.q[2]),1.0-2.0*(fl.q[2]*fl.q[2]+fl.q[3]*fl.q[3]));
+            const double sc = amin + xm/fl.rl*(amax-amin);
+            const double l0=fl.rl, sg0=6.0*Mm/(fl.h*fl.h), sf0=fl.sigf;
+            const int id=fl.id;
+            double Aa=0.0,Ab=0.0;
+            fl.rl = xm;
+            const int nid = split_floe(p,f,dx*cos(yw)+dy*sin(yw),-dx*sin(yw)+dy*cos(yw),sc,0,Aa,Ab);
+            if(nid>=0)
+            {
+            // split_floe: the entry f is the part ahead, the new one the part at the hull
+            fnpf_ice_floe &fa=floe[f];
+            fnpf_ice_floe &fb=floe[nid];
+            fb.rb = fb.area/fb.rl;
+            fa.rl = fa.rz = 0.0;
+            fa.from = -1;
+            ++nbreak;
+            sheetcut = 1;
+            if(breakout.is_open())
+            breakout<<setprecision(9)<<p->simtime+dt<<" "<<id<<" "<<nid<<" 7 "<<sg0<<" "<<sf0<<" "<<Aa<<" "<<Ab<<endl;
+            }
+            else
+            fl.rl = l0;
+            continue;
+            }
+            }
+            }
+
             const double cx=fl.x[0]-hl.x[0], cy=fl.x[1]-hl.x[1];
             if(cx*cx+cy*cy > (fl.rbound+hl.rbound)*(fl.rbound+hl.rbound))
             continue;
@@ -933,6 +1204,7 @@ void fnpf_ice::hull_loads(lexer *p)
             const double ua=dx*ux+dy*uy, ub=-dy*ux+dx*uy;
 
             // forces on the ice: normal Fn, friction Ff, heading coordinates
+            double Pb=0.0,Pbb=0.0;                      // load on the bow
             double Fna=0.0,Fnb=0.0,Fnz=0.0,Ffa=0.0,Ffb=0.0,Ffz=0.0,Mz=0.0,Mzf=0.0,Fft=0.0,slip=0.0;
             const double fa=dx*cx+dy*cy, fb=-dy*cx+dx*cy;
 
@@ -964,13 +1236,18 @@ void fnpf_ice::hull_loads(lexer *p)
                 if(o2<=o1)
                 continue;
                 const double xi1=xf[s]-o2, xi2=xf[s]-o1;
-                const double sl=sqrt(na[s]*na[s]+tphi*tphi);
-                const double cpsi=na[s]/sl, spsi=tphi/sl;
+                const double sl=sqrt(na[s]*na[s]+tp[s]*tp[s]);
+                const double cpsi=na[s]/sl, spsi=tp[s]/sl;
+                const double xiT=hl.Th/tp[s];           // length of the sloping bow along the heading
 
                     const double q0=(rhow-fl.rho)*g*fl.h;
                     const double e1=MIN(xi2,xiT), e2=MAX(xi1,xiT);
                     if(e1>xi1)
+                    {
                     load(q0*(e1-xi1)*ds/cpsi,na[s]*spsi,nb[s]*spsi,-cpsi,xf[s]-0.5*(e1+xi1),sb);
+                    Pb  += q0*(e1-xi1)*ds;
+                    Pbb += q0*(e1-xi1)*ds*sb;
+                    }
                     if(xi2>e2)
                     load(q0*(xi2-e2)*ds,0.0,0.0,-1.0,xf[s]-0.5*(xi2+e2),sb);
             }
@@ -990,10 +1267,72 @@ void fnpf_ice::hull_loads(lexer *p)
             fl.x[1]+=dt*dvy;
             if(fl.upright==0)                           // small pieces: applied at the centre
             fl.w[2]+=dt*(Mz+lim*Mzf)/fl.Ib[2][2];
+
+            // loose floe under the bow for the first time: turned or cracked in two
+            if(breaks && Pb>0.0 && fl.rl<=0.0 && fl.rz>=0.0)
+            {
+            const double l = ice_length(fl.h);
+            const double bc = Pbb/Pb;
+            const double Pc = 0.25*(rhow-fl.rho)*g*fl.h*fl.area;
+
+            // a few cells wide or less: level from now on like the pieces of the sheet, also what breaks off it
+            if(fl.upright==0 && fl.wmin<4.0*dxmean)
+            {
+            double roll,pitch,yaw;
+            quat_to_euler(fl.q,roll,pitch,yaw);
+            fl.q[0] = cos(0.5*yaw);
+            fl.q[1] = fl.q[2] = 0.0;
+            fl.q[3] = sin(0.5*yaw);
+            fl.w[0] = fl.w[1] = 0.0;
+            fl.upright = 1;
+            sheetcut = 1;
+            kinematics(fl);
+            }
+
+            if(sqrt(fl.area)<=l)
+            {
+            const int sm = MIN(ns-1,MAX(0,int((bc-smin)/ds)));
+            double amin=1.0e20,amax=-1.0e20;
+            for(int q=0; q<nw; ++q)
+            {
+            amin=MIN(amin,a[q]);
+            amax=MAX(amax,a[q]);
+            }
+            fl.rl = amax-amin;
+            fl.rb = fl.area/fl.rl;
+            fl.rz = 0.0;
+            fl.rn[0] = na[sm];
+            fl.rn[1] = nb[sm];
+            fl.rt = tp[sm];
+            fl.from = -1;
+            }
+            else if(Pb>=Pc)
+            {
+            // through the contact, through the centre if that leaves a sliver
+            const double yw = atan2(2.0*(fl.q[0]*fl.q[3]+fl.q[1]*fl.q[2]),1.0-2.0*(fl.q[2]*fl.q[2]+fl.q[3]*fl.q[3]));
+            const double nbx = -dy*cos(yw)+dx*sin(yw), nby = dy*sin(yw)+dx*cos(yw);
+            const double s1 = MAX(0.0,0.4*fl.wmin);
+            const double sc = MAX(-s1,MIN(s1,bc-(-dy*(fl.x[0]-hl.x[0])+dx*(fl.x[1]-hl.x[1]))));
+            const int id = fl.id;
+            double Aa=0.0,Ab=0.0;
+            const int nid = split_floe(p,f,nbx,nby,sc,0,Aa,Ab);
+            if(nid>=0)
+            {
+            ++nbreak;
+            sheetcut = 1;
+            if(breakout.is_open())
+            breakout<<setprecision(9)<<p->simtime+dt<<" "<<id<<" "<<nid<<" 5 "<<Pb<<" "<<Pc<<" "<<Aa<<" "<<Ab<<endl;
+            }
+            else
+            fl.rz = -1.0;
+            }
+            }
         }
 
-        floe[hn].Fc[0] = Fbr[0]+Fsu[0];
-        floe[hn].Fc[1] = Fbr[1]+Fsu[1];
+        floe[hn].Fc[0] = Fbr[0]+Fsu[0]+Fro[0];
+        floe[hn].Fc[1] = Fbr[1]+Fsu[1]+Fro[1];
+        floe[hn].Frot[0] = Fro[0];
+        floe[hn].Frot[1] = Fro[1];
         floe[hn].Fsub[0] = Fsu[0];
         floe[hn].Fsub[1] = Fsu[1];
     }

@@ -89,10 +89,22 @@ struct fnpf_ice_floe
     double muh = 0.0;
     double hd[2] = {1.0,0.0};
     double Fsub[2] = {0.0};         // submersion part of the ice load Fc
+    double Frot[2] = {0.0};         // part of the ice load Fc from the pieces that are being turned
+    int cone = 0;                   // hull: phih is the slope of the surface all around (sloping structure)
 
     int frozen = 0;                 // part of the level ice sheet, held in place
     int upright = 0;                // piece broken off the sheet: about as large as a cell, no roll and pitch
     int seed = 0;                   // level ice: random sequence of the cracks
+    int plate = 0;                  // frozen = 1: 0 the fixed sheet, > 0 large loose floe made of rigidly joined parts
+
+    // piece being turned by the hull: length, width, depth reached at the hull (-1: done), normal and slope of the
+    // hull there, what it broke off (-1: loose floe, 0: fixed sheet, > 0: plate)
+    double rl = 0.0;
+    double rb = 0.0;
+    double rz = 0.0;
+    double rn[2] = {1.0,0.0};
+    double rt = 1.0;
+    int from = -1;
 
     double Fc[2] = {0.0};           // contact force (obstacles: ice load), world, planar
     double Vo = 0.0;                // overwash water on the top (A 414) [m^3]

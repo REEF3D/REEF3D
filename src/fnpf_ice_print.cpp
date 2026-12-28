@@ -59,11 +59,12 @@ void fnpf_ice::print_ini(lexer *p)
     nhull   += (fl.type==1 && fl.Th>0.0);
     }
 
-    if(breakflag>0 || nfrozen>0)
+    if(breakflag>0 || nfrozen>0 || nhull>0)
     if(reefckpt_open(breakout,(pre+"breaking.dat").c_str(),p->I45))
     {
     breakout<<"# ice breaking events: mech 1 flexural (value, limit: stress, strength [Pa]), 2 contact splitting (force, splitting load [N]),"<<endl;
-    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble; 4 level ice in bending at a hull (vertical load, bearing capacity [N], broken area [m2], number of pieces)"<<endl;
+    breakout<<"# 3 spalling (crushed depth, spall length [m]); new_id -2: chip cleared as rubble; 4 level ice in bending at a hull (vertical load, bearing capacity [N], broken area [m2], number of pieces);"<<endl;
+    breakout<<"# loose floes at a hull: 5 cracked in two (pressing force, limit [N], areas), 6 large floe split (horizontal load, splitting load [N], areas), 7 piece broken again while it is turned (stress, strength [Pa], areas)"<<endl;
     breakout<<"# t parent_id new_id mech value limit area_parent_piece area_new_piece"<<endl;
     }
     
@@ -86,7 +87,7 @@ void fnpf_ice::print_ini(lexer *p)
     if(nhull>0)
     for(auto &fl : floe)
     if(fl.type==1 && fl.Th>0.0)
-    obstout<<"  Fx_submersion_"<<fl.id<<" Fy_submersion_"<<fl.id;
+    obstout<<"  Fx_submersion_"<<fl.id<<" Fy_submersion_"<<fl.id<<" Fx_turning_"<<fl.id<<" Fy_turning_"<<fl.id;
     obstout<<endl;
     }
 }
@@ -107,7 +108,7 @@ void fnpf_ice::print(lexer *p)
     obstout<<" "<<fl.Fc[0]<<" "<<fl.Fc[1];
     for(auto &fl : floe)
     if(fl.type==1 && fl.Th>0.0)
-    obstout<<" "<<fl.Fsub[0]<<" "<<fl.Fsub[1];
+    obstout<<" "<<fl.Fsub[0]<<" "<<fl.Fsub[1]<<" "<<fl.Frot[0]<<" "<<fl.Frot[1];
     obstout<<endl;
     }
 

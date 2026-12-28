@@ -3107,6 +3107,7 @@
         <File Name="sflow_ice.cpp"/>
         <File Name="cfd_ice.cpp"/>
         <File Name="seastate_ice.cpp"/>
+        <File Name="fnpf_ice_plate.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Particles">
         <File Name="nhflow_particle_f.cpp"/>

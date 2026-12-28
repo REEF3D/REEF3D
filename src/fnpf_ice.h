@@ -197,8 +197,24 @@ protected:
     double hull_speed() const;
     void sheet(lexer*, double, double, double, double, double, double, int);
     double ice_length(double) const;
-    void sheet_fracture(lexer*, const fnpf_ice_floe&, double, double, const vector<double>&, const vector<double>&,
-                        const vector<double>&, const vector<double>&, double*);
+    void sheet_fracture(lexer*, const fnpf_ice_floe&, int, double, double, double, const vector<double>&, const vector<double>&,
+                        const vector<double>&, const vector<double>&, const vector<double>&, double*);
+    struct ice_plate                // large loose floe of rigidly joined parts, level, free in the plane
+    {
+        double m=0.0, I=0.0;        // mass, yaw inertia about the centre of mass
+        double x=0.0, y=0.0;
+        double u=0.0, v=0.0, w=0.0;
+        double area=0.0;
+        vector<int> part;           // floes
+    };
+    void plates(map<int,ice_plate>&) const;
+    void plate_move(const ice_plate&, double, double, double, double);
+    void plate_free(lexer*, map<int,ice_plate>&);
+    void plate_make(fnpf_ice_floe&);
+    void plate_split(lexer*, const fnpf_ice_floe&, int, double);
+    void plate_connect(int);
+    int plate_new() const;
+    void put_part(fnpf_ice_floe&);
     void sheet_sync(lexer*, ghostcell*);
     int sheetcut = 0;               // rank 0: the sheet was cut in this step
     vector<int> sheetfree;          // rank 0: unused entries of the list of floes, for parts of the sheet
@@ -271,6 +287,7 @@ protected:
         int i,j,f;
         double phi,area,xc,yc;
         double off;     // bottom offset in the taper and in shared cells: draft_f - sum_g phi_g*draft_g
+        double ks;      // share of the lid stiffness where ice lies in layers
         double pl;      // lid pressure of the current RK stage
         double pl1;     // lid pressure of the first RK stage, i.e. at the accepted state t^n (bending moments)
     };
