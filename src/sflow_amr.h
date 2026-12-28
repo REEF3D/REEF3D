@@ -552,6 +552,7 @@ private:
     sediment_f* gsed(int g) { return (g<0) ? sed0 : SP(g)->sed; }
     void sed_patch_ini(ghostcell*, sflow_amr_patch&);
     void sed_bed_regrid(ghostcell*, int, vector<reefamr_patch*>&);
+    bool sed_fbed(int, int, int, double, double*);   // S 10 with G 60 1: the samples of the children of a cell
     void sed_fill_bed(ghostcell*, int);
     void sed_fill_bed0(ghostcell*);
     double sed_plin(slice&, lexer*, int, int, int, int);

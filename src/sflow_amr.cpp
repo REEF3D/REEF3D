@@ -109,7 +109,7 @@ sflow_amr::sflow_amr(lexer *p, fdm2D *b, ghostcell *pgc, patchBC_interface *ppBC
     tol_curv = MAX(p->G21,0.0);
     flagbreak = (p->G23==1 && p->A246>=1);
     // the shoreline of the fine bed (G 61, with G 60 1 on a Cartesian grid without S 10: fbed_on)
-    tol_bed = (p->G61>0.0 && fbed_on(p) && p->geo_mb==0) ? p->G61 : 0.0;
+    tol_bed = (p->G61>0.0 && fbed_on(p) && p->geo_mb==0 && p->S10==0) ? p->G61 : 0.0;
     q.tile = MAX(p->G4,4);
     q.tile += q.tile%2;
     q.nest = 3;

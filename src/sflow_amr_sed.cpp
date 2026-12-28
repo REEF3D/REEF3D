@@ -317,7 +317,10 @@ void sflow_amr::sed_fill_bed0(ghostcell *pgc)
 }
 
 // regrid: the bed of the fresh level-l patches from the current bed of their parents (linear, mean preserving;
-// curvilinear grids per area), where an old patch of the level was its bed; the cells around them
+// curvilinear grids per area), where an old patch of the level was its bed; the cells around them.
+// Fine bed (G 60 1): where the bed of the parent is still that of the samples of amr-bed.dat (their mean, as at the
+// start) the children take the samples: a dike, a notch in it or a channel narrower than a level-0 cell.  Where the
+// bed has moved since, they are prolonged from the current bed.  The children average to the parent in both
 void sflow_amr::sed_bed_regrid(ghostcell *pgc, int l, vector<reefamr_patch*> &oldP)
 {
     block_down_if(l,5,7920+l,[](reefamr_patch *q) { return q->fresh; },
@@ -339,6 +342,14 @@ void sflow_amr::sed_bed_regrid(ghostcell *pgc, int l, vector<reefamr_patch*> &ol
                       cw4(q->pp,i0,j0,w);
                       const double sh = (q->pp->geo_curv==1) ? v[4] - (w[0]*v[0] + w[1]*v[2] + w[2]*v[1] + w[3]*v[3]) : 0.0;
                       fdm2D *b = SP(q)->b;
+                      double z[4];
+                      if(sed_fbed(l,i0-EXT+q->I0,j0-EY+q->J0,v[4],z))
+                      {
+                          for(int a=0; a<2; ++a)
+                          for(int d=0; d<=sy; ++d)
+                          b->bed(i0+a,j0+d) = z[2*a+d];
+                          return;
+                      }
                       for(int a=0; a<2; ++a)
                       for(int d=0; d<=sy; ++d)
                       b->bed(i0+a,j0+d) = v[2*a+d] + sh;
@@ -371,6 +382,36 @@ void sflow_amr::sed_bed_regrid(ghostcell *pgc, int l, vector<reefamr_patch*> &ol
     sed_fill_bed(pgc,l);
 }
 
+
+// the beds z[2*a+d] of the children (I0+a, J0+d) of level l from the fine bed (G 60 1); false without samples there or
+// where the bed bc of the parent is not that of the samples any more (by more than 1 mm)
+bool sflow_amr::sed_fbed(int l, int I0, int J0, double bc, double *z)
+{
+    if(fbed.empty() || flagl(l-1,I0>>1,yparent(J0))<0)
+    return false;
+
+    double zm = 0.0;
+
+    for(int a=0; a<2; ++a)
+    for(int d=0; d<=sy; ++d)
+    {
+        if(!fbed_mean(l,I0+a,J0+d,z[2*a+d]))
+        return false;
+
+        zm += z[2*a+d];
+    }
+
+    zm /= double(2*(sy+1));
+
+    if(fabs(bc-zm)>1.0e-3)
+    return false;
+
+    for(int a=0; a<2; ++a)
+    for(int d=0; d<=sy; ++d)
+    z[2*a+d] += bc-zm;
+
+    return true;
+}
 
 void sflow_amr::sediment_step_sflow(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, sediment_f *s0)
 {
