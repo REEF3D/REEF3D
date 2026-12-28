@@ -1108,7 +1108,9 @@ frigate 45 m ahead (lambda 122 m, measured / CORAL: alone 0.35 / 0.34, abreast 0
 lies 8 % off in wave length. Pitch within 11 % or 0.02 in nine of ten. Its roll: abreast 3.05 / 3.41 k a at 183 m, 0.3 - 1.4 of the
 measured in shorter waves; at resonance (244 m, 3.9) 22 with the wave damping alone, 12.6 with `roll_ikeda`, 5.1 with
 bilge keels of a guessed size. With `no_fs_phizz` nine of the ten heaves were within 21 % or 0.03 (abreast 0.59 at 122 m); the frigate alone, the
-supply ship's pitch, and the frigate's pitch and roll 45 m ahead are better with `fs_phizz`. Why the heave abreast is worse is not known; a finer grid does not change it (0.70).
+supply ship's pitch, and the frigate's pitch and roll 45 m ahead are better with `fs_phizz`. The term raises the
+heave force on the frigate (122 m: +30 %) through the supply ship's flow; it is right (see `fs_phizz`), so the better heaves without it were partly two errors that
+cancelled. CORAL stays 0.08 - 0.23 a too high abreast from 61 to 183 m (finer grid 0.70 at 122 m), not explained; the thesis's own computation is as high (0.76).
 
 Below tau 0.6 use the damping zones (`radiation auto damping_tau 0.6 beach_width 0.5`): with the upwind condition at tau 0.42 the supply ship's
 pitch is 1.46 instead of 0.88 (measured 0.96; coral 220). The zones' width moved the two ships' motions little here: 0.25 against 0.75 within 2 % in heave and
@@ -1759,6 +1761,10 @@ heave 9 -> 10, pitch 5 -> 4, σ 16 -> 7; Fn 0.40 heave 6 -> 2, pitch 12 -> 15, �
 heave 8 -> 5, mu 180 heave 6 -> 8, pitch 48 -> 50; RIOS heave 19 -> 20, pitch 15 -> 13, σ 34 -> 29; Wigley III Fn 0.3 heave 5 -> 7, pitch
 12 -> 14, σ 24 -> 26. It conserves energy (below) and mends the added resistance in short waves (KCS λ/L 0.5 -31 -> -11 %); the motions do not
 get better on the whole. `fs_cross` stays off (what made it fail on RIOS is fixed in coral 230, below).
+
+Timman and Newman's relation as a check (2026-12-28; fnpf-coral validation/35_two_ships_mctaggart, section 7): two Wigley hulls of 188 and 124 m abreast, 6.18 m/s, head
+waves of 122 m; the force on mode i by mode j against that on j by i, 15 pairs of heave, roll and pitch: rms difference 8.8 % of the diagonal -> 2.5 %. The frigate of the
+model tests beside the supply ship: heave 0.59 -> 0.74; with the uniform stream, consistent too, 0.70.
 
 Unit test (Wigley III 30 x 6, Fn 0.3, λ/L 1.5): heave 1.008 -> 1.070 (measured 1.03), pitch 1.175 -> 1.165, Raw 1561 ->
 1283; dense and iterative within 4e-7; about the uniform stream nothing changes.
