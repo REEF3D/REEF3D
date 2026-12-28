@@ -185,6 +185,7 @@ void prop_load::channel_names(std::vector<std::string> &n) const
     for(const char *q : {"_thrust", "_torque", "_KT", "_KQ", "_J", "_side", "_up", "_blade1", "_flux"}) n.push_back(name_ + q);
     if(p_->cavitates()) for(const char *q : {"_cavity", "_cavity_rate"}) n.push_back(name_ + q);
     if(s_.flow.vapour) for(const char *q : {"_cavity_area", "_cavity_unsolved"}) n.push_back(name_ + q);
+    if(p_->cavitates()) n.push_back(name_ + "_cavity_swept");
 }
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
@@ -205,9 +206,8 @@ void prop_load::channel_values(const model&, double, std::vector<double> &v) con
     for(int k = 0; k < p_->geometry().blades; ++k) {V += p_->cavity_volume(k); Vt += p_->cavity_rate(k); A += p_->cavity_area(k);}
     v.push_back(V);
     v.push_back(Vt);
-    if(!s_.flow.vapour) return;
-    v.push_back(A);
-    v.push_back(unsolved_);
+    if(s_.flow.vapour) {v.push_back(A); v.push_back(unsolved_);}
+    v.push_back(p_->swept());
 }
 
 void prop_load::save_state(std::vector<double> &v) const

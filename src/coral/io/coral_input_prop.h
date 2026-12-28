@@ -34,7 +34,7 @@ Author: Ahmet Soydan
 //        coral/prop/coral_prop_cavity.h: it changes the flow, the forces and the sound; two more channels <name>_cavity [m^3] on all blades, _cavity_rate;
 //        cavitation: a sheet cavity that follows from the pressure, coral/prop/coral_prop_vapour.h; the static pressure at the hub's centre minus that of
 //        vapour [Pa], for a ship 101325 + rho g depth - 1700 or so; also channels _cavity_area [m^2] and _cavity_unsolved (steps without a full
-//        solution). Its accuracy: coral/prop/README.md, read it first;
+//        solution); with both, last, _cavity_swept: mean over a revolution = part of the disc swept with a cavity. Its accuracy: coral/prop/README.md, read it first;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
 //        with 24 rows; density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
@@ -51,13 +51,16 @@ Author: Ahmet Soydan
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
 //        radius of the propeller, from and to along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers
 //        must be outside. It is in no sum; files: coral_sound.h. About 1 GB of memory)
-//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> [to <20000>]
+//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> | cavitation [thruster] [from <Hz>] [to <20000>]
 //        (after the lines acoustics and propeller: a model of the sound that the solver does not resolve, as mean squares per third octave beside and with
 //        the resolved tones, no signal in time. turbulence: the leading edges in the turbulence of the inflow, Amiet's theory; w: rms velocity of
 //        one component [m/s], length: integral length along the flow [m], both at the propeller, the user's: no part of CORAL computes them. Only
 //        the random part of the inflow: its mean over the circumference and around it is the wake_field, whose sound is in the tones; file: lines
-//        r/R w length; to: highest frequency [Hz]. The power goes with w^2, so its error is that of w first of all. Accuracy and limits:
-//        coral/acoustic/README.md; files: coral_sound.h)
+//        r/R w length; to: highest frequency [Hz]. The power goes with w^2, so its error is that of w first of all.
+//        cavitation: EMPIRICAL, Brown's formula, a level through measurements, for the part of the disc that the blades sweep with a sheet
+//        cavity: the propeller needs 'cavity' or 'cavitation'. 163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz, from 50 rps on; thruster: 133 + 10
+//        log(Z D^4 n^3/f a), ducted thrusters above 10 kHz, an upper limit; from: another lowest frequency [Hz], to its third octave.
+//        One line per mechanism. Accuracy and limits: coral/acoustic/README.md; files: coral_sound.h)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)
 

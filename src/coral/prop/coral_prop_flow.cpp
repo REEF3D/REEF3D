@@ -382,14 +382,33 @@ std::vector<int> propeller::cavity_panels(bool with_hub) const
     return a;
 }
 
+double propeller::edge(int j) const
+{
+    // the edges of the strips follow the hub
+    const Vec3 &l = blade_.at(set_.nc, j), &t = blade_.at(0, j);
+    return 0.5*(std::hypot(l(1), l(2)) + std::hypot(t(1), t(2)));
+}
+
+double propeller::swept(int k, int j) const
+{
+    const double R = geo_.tip_radius(), r0 = edge(j)/R, r1 = edge(j + 1)/R;
+    if(sheet_) return sheet_->data().ring(r0, r1, angle(k));
+    return vapour_ && vapour_->on(j, k) ? r1*r1 - r0*r0 : 0.0;
+}
+
+double propeller::swept() const
+{
+    double a = 0.0;
+    for(int k = 0; k < geo_.blades; ++k) for(int j = 0; j < set_.ns; ++j) a += swept(k, j)/geo_.blades;
+    return a;
+}
+
 std::vector<prop_strip> propeller::strips() const
 {
     std::vector<prop_strip> a;
     for(int j = 0; j < set_.ns; ++j)
     {
-        // the edges of the strips follow the hub: the mean of leading and trailing edge
-        auto radius = [&](int m) {const Vec3 &l = blade_.at(set_.nc, m), &t = blade_.at(0, m); return 0.5*(std::hypot(l(1), l(2)) + std::hypot(t(1), t(2)));};
-        const double r0 = radius(j), r1 = radius(j + 1), r = 0.5*(r0 + r1);
+        const double r0 = edge(j), r1 = edge(j + 1), r = 0.5*(r0 + r1);
         const prop_section g = geo_.section(r);
         const double ph = std::atan(g.pitch/(2.0*M_PI*r));
         // on the nose-tail line, u from the reference line (coral_prop_geometry.h)
@@ -410,6 +429,7 @@ std::vector<prop_strip> propeller::strips() const
             s.s = R*er;
             s.v = omega_*r*tangent(R*q);
             s.W = water(R*q) - s.v;
+            s.swept = swept(k, j)/geo_.blades;
             a.push_back(s);
         }
     }

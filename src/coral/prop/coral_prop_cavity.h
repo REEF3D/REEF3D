@@ -73,6 +73,8 @@ namespace coral
 
         struct shape {double from = 0.0, l = 0.0, H = 0.0, lt = 0.0, Ht = 0.0;};        // over chord and D; t: over the angle
         shape at(double r, double a) const;             // at the radius r over R and the angle a
+        // the part of the disc, over R^2, between the radii r0 and r1 over R where there is a cavity at the angle a: the sum of r1^2 - r0^2
+        double ring(double r0, double r1, double a) const;
         double largest_step() const {return step_;}     // between two angles at which there is a cavity [rad]
 
     private:

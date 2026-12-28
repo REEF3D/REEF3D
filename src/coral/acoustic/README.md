@@ -19,7 +19,8 @@ models beside them (`acoustic_broadband`); of these there is one, the leading ed
 * `coral_acoustic_spectrum.h/.cpp`: mean square and level (dB re 1 uPa), tones by least squares, power density (Welch), third
   octaves (base ten), and their files. The definitions are in the header.
 * `coral_acoustic_broadband.h/.cpp`: broadband sound of blades from models of a section, as densities, no signals. `section_noise`: what a mechanism has to
-  give, the force of a strip; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `strip_sound`: from the strips of turning blades
+  give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `cavitation_noise`: Brown's formula for sheet
+  cavitation, empirical; `strip_sound`: from the strips of turning blades
   to an observer, the same for every mechanism. The equations are in the header.
 
 ## Use
@@ -35,6 +36,7 @@ models beside them (`acoustic_broadband`); of these there is one, the leading ed
 
     const turbulence_noise g(0.45, 0.79);                        // rms velocity of a component [m/s], integral length [m]
     const std::vector<double> S = strip_sound(g, medium, strips, x, v, t0, t1, edges);     // Pa^2/Hz in every cell between the edges
+    const cavitation_noise c(4, 7.9, 1.6);                       // blades, diameter [m], n [1/s]; the strips with their 'swept'
 
 * **Broadband sound is added as mean squares** per band to the tones and to other mechanisms, never as levels, never into a signal in time.
 * **The turbulence is the user's.** Nothing in CORAL computes it: the panel method has none. The power goes with w^2: twice the intensity is 6 dB.
@@ -139,21 +141,50 @@ Against exact fields and other ways to the same number:
 
 26 deliberate errors in the model were each found by the test.
 
+### Broadband sound: sheet cavitation, EMPIRICAL
+
+`cavitation_noise` is a formula through measured levels (N. A. Brown), no model of the collapsing bubbles that make the sound. Two forms, chosen by the user on 28 December 2026: `propeller`
+(the default), 163 + 10 log(Z D^4 n^3/f^2 a), as others quote it, below 10 kHz; `thruster`, 133 + 10 log(Z D^4 n^3/f a), Brown's own text of 1999, above 10 kHz, meant as an upper limit; a: part of the disc
+swept with a sheet cavity. Brown's paper of 1976 was not available. Formula minus measurement, digitised; nothing is fitted here (`fnpf-coral/acoustics/checks/11_*`, and in the unit test):
+
+| measurement | `propeller` | `thruster` |
+|---|---|---|
+| open propeller, uniform inflow, five tunnels, 3 to 12.5 kHz, a from where the sheets were seen (Tani et al., Ocean Eng. 213, 107599, 2020), 10 points | **+5.8 dB, standard deviation 8.0** | +13.3 dB, 8.0 |
+| of these the condition with the smaller sheets, the larger ones | +10.6, +1.0 dB | +18.1, +8.6 dB |
+| ducted thrusters of six ships, full scale, 10 kHz (Brown, Dynamic Positioning Conf. 1999, figure 1), a not known: the whole disc | **-4.4 dB, 3.1** | +5.6 dB, 3.1; above all six |
+
+* **An estimate within +-10 dB or so,** not a prediction. The formula knows nothing of the cavitation number, the length of the cavity or the wake: in the tunnels the level rose by 11 dB
+  from one condition to the other where a gives 1.7 dB. No correction for its mean error: one propeller is not enough for that.
+* **For ducted thrusters `propeller` is too low**, even if the whole disc cavitates. `thruster` is the form for them.
+* **Slope:** both are straight lines. Measured propellers fall with f^-1 to f^-2 above some kHz (Miglianti's thesis: mostly between -1 and -2 from 10 to 80 kHz).
+* **Lowest frequency:** 50 times the shaft rate (`propeller`), 10 kHz (`thruster`), moved down to the edge of the third octave. Below lies the hump of the vortex from the tip, which is not in it. In the bands below, the
+  total in the files is without cavitation: too low.
+* **No sheet, no sound:** the vortex from the tip cavitates first and is heard before there is a sheet.
+
+| case | error |
+|---|---|
+| a ring and two sectors of it, 1 km away, against the formula by hand | below 1e-4 dB |
+| tips at Mach 0.3; observer going away at Mach 0.2 | below 1e-4; 0.007 dB |
+| below a free surface, against both paths by hand | 0.004 dB |
+
+The strips with a cavity share the level, so the sound knows where the cavities are: with the cavity only at the top, 3 m closer to the surface on a propeller of 7.9 m 6 m below it, there are 6.8 dB less at 20 Hz than for the same
+part of the disc around the shaft. 39 deliberate errors here and in `prop/` and `io/` were each found by the tests.
+
 ## Cost
 
 12 ns per panel, observer point (mirrors count) and step on one thread of an Apple M4 Pro; 4.0 ns with 4 threads, 2.7 ns with
 10. 4800 panels, 20 observers with mirrors, 5 revolutions of 120 steps: 1.4 s on one thread. Memory: 96 bytes per panel and
 observer point (18 MB there) and the signals.
 
-Broadband: 0.3 us per strip, time and frequency on one thread, with a free surface: 0.24 s for 56 strips, 96 times and 148 frequencies per observer.
+Broadband: 0.3 us per strip, time and frequency on one thread, with a free surface: 0.24 s for 56 strips, 96 times and 148 frequencies per observer. Cavitation: a tenth of that.
 
 ## Not covered
 
 * Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
-* Broadband sound of cavities (by far the loudest where there are any), of trailing edges and of the tip vortex. A spectrum of numerical noise is not
-  broadband sound. In the turbulence noise: humps, eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
+* Broadband sound of trailing edges and of the vortex from the tip, with a cavity in it or without. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
+  numerical noise is not broadband sound. In the turbulence noise: humps, eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
 
 ## May include from
 

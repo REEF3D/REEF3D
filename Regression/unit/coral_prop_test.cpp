@@ -9,7 +9,8 @@
 // volumes and on a permeable surface, the forces against a thicker blade, as a load, its file and errors. A computed cavity: a section
 // against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
 // Bernoulli's pressure; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
-// ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input.
+// ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input. The part of the
+// disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -1629,7 +1630,7 @@ static void test_cavity_load()
     set_threads(1);
     const result o = run(case_text("ground", 0.5/rps, "", w1), 0.5/rps);
     set_threads(nt);
-    auto channel = [](const result &r, size_t j) {std::vector<double> x; for(const auto &v : r.v) x.push_back(v[v.size() - j]); return x;};
+    auto channel = [](const result &r, size_t j) {std::vector<double> x; for(const auto &v : r.v) x.push_back(v[v.size() - 1 - j]); return x;};
     const std::vector<double> V = channel(g, 2), Vt = channel(g, 1), T = [&] {std::vector<double> x; for(const auto &v : g.v) x.push_back(v[0]); return x;}();
     auto thrust = [](const result &r) {std::vector<double> x; for(const auto &v : r.v) x.push_back(v[0]); return x;};
     // four blades, 90 degrees apart: the last value is at three revolutions
@@ -1667,7 +1668,7 @@ static void test_cavity_load()
                     b->channel_values(q.m, t, x);
                     double sum = 0.0;
                     for(int i = 0; i < 4; ++i) sum += b->flow().cavity_rate(i);
-                    x.push_back(sum - x.back());
+                    x.push_back(sum - x[x.size() - 2]);
                 }
             return x;
         };
@@ -2102,10 +2103,10 @@ static void test_vapour_load()
     set_threads(1);
     const result one = run(case_text("ground", 0.8/rps, G, w1), 0.8/rps);
     set_threads(nt);
-    // thrust ... flux are 0 to 8; volume, rate, area, steps not solved
+    // thrust ... flux are 0 to 8; volume, rate, area, steps not solved, swept part of the disc
     const std::vector<double> V = channel(a, 9), A = channel(a, 11);
     const double top = *std::max_element(V.begin(), V.end()), area = *std::max_element(A.begin(), A.end());
-    check(a.v[0].size() == 13 && top > 1e-5*D*D*D && area > 0.001*D*D && a.v.back()[12] == 0.0, fmt("channels: volume over D^3 up to %.1e, area over D^2 %.3f, all steps solved", top/(D*D*D), area/(D*D)));
+    check(a.v[0].size() == 14 && top > 1e-5*D*D*D && area > 0.001*D*D && a.v.back()[12] == 0.0, fmt("channels: volume over D^3 up to %.1e, area over D^2 %.3f, all steps solved", top/(D*D*D), area/(D*D)));
     double dg = 0.0;
     {const std::vector<double> x = channel(o, 9); dg = differ(V, x);}
     check(differ(channel(b1, 9), channel(b, 9)) < 1e-9 && differ(channel(b1, 0), channel(b, 0)) < 1e-9 && differ(V, channel(b, 9)) > 0.01 && dg > 0.01,
@@ -2164,6 +2165,239 @@ static void test_vapour_load()
     for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(q);
 }
 
+// the part of the disc that the blades sweep with a sheet cavity, and the empirical level that goes with it
+static void test_swept()
+{
+    std::cout<<"the swept part of the disc, sound of sheet cavitation"<<std::endl;
+    // a ring and a sector of a given cavity: from 0.6 R (nothing at that section itself) to the tip, 80 degrees to both sides of the top
+    write_cavity(1e-4);
+    prop_cavity c;
+    std::string msg;
+    c.read(cavity_file, msg);
+    double e = 0.0;
+    for(double a : {-79.0, -3.0, 0.0, 41.0, 79.5, 719.0}) for(double r : {0.3, 0.6, 0.65, 0.85, 1.0}) e = std::max(e, std::fabs(c.ring(0.2, r, a*deg) + c.ring(r, 1.0, a*deg) - 0.64) + std::fabs(c.ring(0.2, r, a*deg) - std::max(0.0, r*r - 0.36)));
+    for(double a : {-80.5, 81.0, 180.0, 279.0}) e = std::max(e, c.ring(0.2, 1.0, a*deg));
+    // as many angles as one likes: 160 of 360 degrees
+    double mean = 0.0;
+    for(int i = 0; i < 36000; ++i) mean += c.ring(0.2, 1.0, (i + 0.5)*0.01*deg)/36000;
+    check(e < 1e-15 && std::fabs(mean - 0.64*160.0/360.0) < 1e-12, fmt("a given cavity from 0.6 R on within 80 degrees of the top: %.1e; over a revolution %.6f of the disc, by hand %.6f", e, mean, 0.64*160.0/360.0));
+    // sections without a cavity between others and at the tip; the last section short of the tip
+    {
+        std::ofstream o("coral_prop_test_cavity2.txt");
+        o << "angles 0 90 180 270\nsection 0.4\nlength 0.1 0.1 0.1 0.1\nthickness 0.01 0.01 0.01 0.01\nsection 0.5\nlength 0 0 0 0\nthickness 0 0 0 0\nsection 0.6\nlength 0 0 0 0\nthickness 0 0 0 0\n"
+             "section 0.8\nlength 0.2 0.2 0.2 0.2\nthickness 0.01 0.01 0.01 0.01\n";
+    }
+    prop_cavity c2;
+    const bool ok = c2.read("coral_prop_test_cavity2.txt", msg);
+    check(ok && std::fabs(c2.ring(0.2, 1.0, 1.0) - (0.25 - 0.16 + 1.0 - 0.36)) < 1e-15 && std::fabs(c2.ring(0.45, 0.55, 1.0) - (0.25 - 0.45*0.45)) < 1e-15 && std::fabs(c2.ring(0.9, 1.0, 1.0) - 0.19) < 1e-15, "between two sections without a cavity there is none, beyond the last one as there");
+    std::remove("coral_prop_test_cavity2.txt");
+
+    // on the blades: the same ring, by the strips, whatever their number; the mean over a revolution by counting the angles
+    const prop_geometry g = e779a();
+    prop_settings s;
+    s.nc = 8; s.ns = 7; s.nh = 4; s.align = 0; s.revs = 1.0; s.far = 1.0; s.steps = 40; s.rho = 1000.0;
+    auto flow = [](const Vec3 &X) {return Vec3(3.0 - 1.5*std::exp(-2.0*std::pow(std::atan2(X(1), X(2)), 2)), 0.0, 0.0);};
+    s.cavity = std::make_shared<prop_cavity>(c);
+    propeller p(g, s, true);
+    p.start(flow, 25.0);
+    double part = 0.0, by = 0.0, apart = 0.0, sum = 0.0;
+    for(int i = 0; i < 40; ++i)
+    {
+        p.step();
+        for(int k = 0; k < 4; ++k) by += std::fabs(std::remainder(p.angle(k)/deg, 360.0)) < 80.0 ? 0.64/(4*40) : 0.0;
+        double a = 0.0;
+        for(const prop_strip &q : p.strips()) a += q.swept;
+        for(int k = 0; k < 4; ++k) for(int j = 0; j < s.ns; ++j) sum = std::max(sum, p.swept(k, j));
+        apart = std::max(apart, std::fabs(a - p.swept()));
+        part += p.swept()/40;
+    }
+    s.cavity.reset();
+    propeller none(g, s, true);
+    none.start(flow, 25.0);
+    none.step();
+    check(std::fabs(part - by) < 1e-12 && apart < 1e-14 && sum < 0.64 && none.swept() == 0.0 && none.strips()[5].swept == 0.0, fmt("on the blades: over a revolution %.6f, by counting %.6f; its strips together %.0e", part, by, apart));
+
+    // a computed cavity: the rings of the strips with a covered cell; the strips at the tip, that never have one, as the one beside them
+    const double D = g.D;
+    s.ns = 10;
+    prop_settings::vapour_settings v;
+    v.pressure = 0.5*1000.0*1.6*25.0*25.0*D*D;
+    v.reach = 0.93;
+    s.vapour = v;
+    propeller q(g, s, true);
+    q.start(flow, 25.0);
+    double wrong = 0.0, least = 1.0, top = 0.0, all = 0.0;
+    int split = 0, tips = 0;
+    for(int i = 0; i < 80; ++i)
+    {
+        q.step();
+        const prop_vapour &w = *q.vapour();
+        double a = 0.0;
+        for(int k = 0; k < 4; ++k)
+        {
+            std::vector<bool> on(s.ns, false);
+            for(int n = 0; n < w.cells(); ++n) if(w.covered(n, k) > 0.0) on[n%s.ns] = true;
+            for(int j = s.ns - w.tip; j < s.ns; ++j) {wrong += on[j]; on[j] = on[s.ns - 1 - w.tip]; tips += on[j];}
+            for(int j = 0; j < s.ns; ++j)
+            {
+                // radii from the strips of the sound: middle and span
+                const prop_strip x = q.strips()[(size_t)j*4 + k];
+                const double r0 = (x.r - 0.5*x.span)/g.tip_radius(), r1 = (x.r + 0.5*x.span)/g.tip_radius(), want = on[j] ? r1*r1 - r0*r0 : 0.0;
+                wrong = std::max({wrong, std::fabs(q.swept(k, j) - want), std::fabs(x.swept - want/4.0)});
+                a += want/4.0;
+                split += j > 0 && on[j] != on[j - 1];
+            }
+        }
+        wrong = std::max(wrong, std::fabs(a - q.swept()));
+        if(i < 40) continue;
+        all += q.swept()/40;
+        least = std::min(least, q.swept());
+        top = std::max(top, q.swept());
+    }
+    check(q.vapour()->tip == 2 && wrong < 1e-13 && split > 20 && tips > 20 && all > 0.02 && all < 0.8 && top > least, fmt("a computed cavity: the rings of the strips with a covered cell, %.0e; %.3f of the disc, between %.3f and %.3f, "
+          "two strips at the tip as the one beside them", wrong, all, least, top));
+
+    // a run: the level by hand from the strips; far away that of the formula for the part of the channel
+    write_wake("coral_prop_test_wake.txt");
+    write_wake("coral_prop_test_wake2.txt", true);
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::stringstream t;
+        t << f.rdbuf();
+        std::string x = t.str();
+        x.replace(x.find("rotation right"), 14, "rotation left");
+        std::ofstream("coral_prop_test_left.txt") << x;
+    }
+    auto text = [&](const std::string &body, const std::string &cavity, const std::string &lines, double end=1.0, int steps=60, const std::string &geo="coral_prop_e779a.txt", const std::string &wake="coral_prop_test_wake.txt", int per=20)
+    {
+        std::ostringstream o;
+        o.precision(15);
+        o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*per) << " end " << end << "\n";
+        const bool ship = body != "ground";
+        if(ship) o << "body ship mass 1e9 inertia 1e9 1e9 1e9 velocity " << Va << " 0 0\n";
+        o << "propeller P body " << body << " file " << geo << " hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps " << steps << " panels 6 6 4 wake_length 1 1 wake_field " << wake << cavity;
+        if(!ship) o << " speed " << Va;
+        o << "\nacoustics c0 1500 from 0.09\n" << lines << "\nacoustic_observer H 20 0 -30" << (ship ? " moving ship" : "") << "\n";
+        return o.str();
+    };
+    struct heard {std::vector<double> S; double part, kept, times; std::string log;};
+    std::vector<double> edges;
+    for(int i = 0; i <= 10; ++i) edges.push_back(2000.0*std::pow(5.0, i/10.0));
+    auto hear = [&](const std::string &t, int steps, bool files=false, int per=20)
+    {
+        std::ostringstream out;
+        coral_case r;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        r.read_string(t, ".");
+        timeint ti(r.run.ti);
+        ti.initialize(r.m, 0.0);
+        heard h;
+        h.part = 0.0;
+        for(int i = 0; i < steps; ++i)
+        {
+            if(!ti.advance(r.m, i*r.run.dt, r.run.dt)) throw std::runtime_error("step failed");
+            std::vector<double> v;
+            for(const auto &l : r.m.load_list) if(dynamic_cast<const prop_load*>(l.get())) {l->channel_values(r.m, (i + 1)*r.run.dt, v); break;}
+            if(i >= steps - per) h.part += v.back()/per;
+        }
+        std::vector<std::string> names;
+        r.m.load_list.back()->channel_names(names);
+        if(names.back() != "P_cavity_swept") h.part = -1.0;
+        double t0;
+        std::vector<double> x;
+        r.sound->signal(0, -1, -1, t0, x);
+        const double t1 = t0 + (x.size() - 1.0)*r.sound->dt();
+        h.S = r.sound->broadband(0, 0, 0, t1 - 1.0/rps, t1, edges);
+        h.kept = r.sound->swept(0);
+        h.times = (double)r.sound->strips(0).size();
+        if(files) r.sound->write(".", steps*r.run.dt, &out);
+        h.log = out.str();
+        return h;
+    };
+    auto dB = [](const std::vector<double> &a, const std::vector<double> &b) {double d = a.empty() || a.size() != b.size() ? 1e9 : 0.0; for(size_t i = 0; i < a.size() && i < b.size(); ++i) d = std::max(d, std::fabs(10.0*std::log10(a[i]/b[i]))); return d;};
+    const std::string given = std::string(" cavity ") + cavity_file, line = "acoustic_broadband P cavitation";
+    // far from the propeller against its size: 1300 = 20^2 + 30^2; steps of 6 degrees, four blades 90 degrees apart
+    auto level = [&](double a, bool thruster)
+    {
+        std::vector<double> S;
+        for(size_t i = 0; i + 1 < edges.size(); ++i)
+        {
+            const double f = std::sqrt(edges[i]*edges[i + 1]), q = 4.0*std::pow(D, 4)*std::pow(rps, 3)*a;
+            S.push_back(1e-12*std::pow(10.0, thruster ? 13.3 : 16.3)*q/(thruster ? f : f*f)/1300.0);
+        }
+        return S;
+    };
+    const heard a = hear(text("ground", given, line), 60), b = hear(text("ground", given, line + " thruster from 1500"), 60), sh = hear(text("ship", given, line), 60);
+    double count = 0.0;
+    for(int i = 0; i < 60; ++i) count += std::fabs(std::remainder(6.0*i, 360.0)) < 80.0 ? 0.64/60 : 0.0;
+    check(std::fabs(a.kept - count) < 1e-12 && dB(a.S, level(count, false)) < 0.02 && dB(b.S, level(count, true)) < 0.02 && dB(a.S, sh.S) < 0.02 && std::fabs(sh.kept - count) < 1e-9,
+          fmt("a run with a given cavity: %.4f of the disc; %.4f dB from the formula by hand, that for thrusters %.4f dB; on a ship %.4f dB", a.kept, dB(a.S, level(count, false)), dB(b.S, level(count, true)), dB(a.S, sh.S)));
+    const std::string vapour = " cavitation " + std::to_string(0.5*1000.0*0.9*rps*rps*D*D);
+    // the last of five revolutions
+    auto last = [](std::string t, double revs=4.0) {return t.replace(t.find("from 0.09"), 9, "from " + std::to_string(revs/rps + 1e-5));};
+    const heard d = hear(last(text("ground", vapour, line, 1.0, 24, "coral_prop_e779a.txt", "coral_prop_test_wake.txt", 24)), 120, false, 24);
+    const heard l = hear(last(text("ground", vapour, line, 1.0, 24, "coral_prop_test_left.txt", "coral_prop_test_wake2.txt", 24)), 120, false, 24);
+    check(d.part > 0.01 && std::fabs(d.kept - d.part) < 1e-12 && dB(d.S, level(d.part, false)) < 0.03 && std::fabs(l.kept - d.kept) < 1e-12,
+          fmt("a computed one: %.4f of the disc, by the channel %.4f; %.4f dB from the formula; left-handed %.0e", d.kept, d.part, dB(d.S, level(d.part, false)), l.kept - d.kept));
+    // while the cavity still changes: only the time of the tones
+    const heard two = hear(last(text("ground", vapour, line, 1.0, 24, "coral_prop_e779a.txt", "coral_prop_test_wake.txt", 24), 1.0), 48, false, 24);
+    check(two.times > 30.0 && std::fabs(two.kept - two.part) < 1e-12 && std::fabs(two.part - d.part) > 1e-3, fmt("the second revolution: %.4f, by the channel %.4f; %.0f times are kept", two.kept, two.part, two.times));
+    // all steps are kept, for the cavity begins and ends at an angle; a long run keeps fewer
+    const heard lg = hear(text("ground", given, line, 9.0, 24), 20*25);
+    double c24 = 0.0;
+    for(int i = 0; i < 24; ++i) c24 += std::fabs(std::remainder(15.0*i, 360.0)) < 80.0 ? 0.64/24 : 0.0;
+    const heard fine = hear(text("ground", given, line, 1.0, 120), 40);
+    double c120 = 0.0;
+    for(int i = 0; i < 120; ++i) c120 += std::fabs(std::remainder(3.0*i, 360.0)) < 80.0 ? 0.64/120 : 0.0;
+    check(lg.times < 400.0 && std::fabs(lg.kept/c24 - 1.0) < 0.05 && std::fabs(fine.kept - c120) < 1e-12, fmt("the angles that are kept, 120 steps: %.4f of the disc, all steps %.4f; %.0f times of 25 revolutions with 24 steps: %.4f, all steps %.4f",
+          fine.kept, c120, lg.times, lg.kept, c24));
+
+    // the files: with turbulence, in columns of their own; the sum; nothing below the lowest frequency
+    {
+        const heard w = hear(text("ground", given, "acoustic_broadband P turbulence 0.1 0.02 to 5000\n" + line + " from 400 to 9000"), 60, true);
+        std::ifstream f("sound_broadband.dat");
+        std::string t;
+        double worst = 0.0;
+        int head = 0, below = 0, above = 0;
+        while(std::getline(f, t))
+        {
+            if(t[0] == '#') {head += t.find("P, cavitation: EMPIRICAL") != std::string::npos && t.find("a = 0.288 of") != std::string::npos && t.find("below 354.8 Hz") != std::string::npos; head += t.find("turbulence[Pa^2] level[dB] cavitation[Pa^2] level[dB] tones") != std::string::npos; continue;}
+            std::istringstream i(t);
+            std::string o, name, l1, l2, l3, l4;
+            double fc, f0, f1, tu, ca, to, tot;
+            i >> o >> name >> fc >> f0 >> f1 >> tu >> l1 >> ca >> l2 >> to >> l3 >> tot >> l4;
+            worst = std::max(worst, std::fabs((tu + ca + to)/tot - 1.0));
+            if(fc < 350.0) below += ca == 0.0 && l2 == "-inf";
+            else {++above; worst = std::max(worst, std::fabs(ca/(1e4*4.0*std::pow(D, 4)*std::pow(rps, 3)*0.288*std::pow(10.0, 0.3)*(1.0/f0 - 1.0/f1)/1300.0) - 1.0)*1e-3);}
+        }
+        check(head == 2 && below == 9 && above == 15 && worst < 1e-5 && w.log.find("cavitation empirical") != std::string::npos, fmt("sound_broadband.dat: turbulence + cavitation + tones = total, the bands by hand, %.1e; %.0f bands below the lowest frequency without it, %.0f with", worst, below, above));
+        for(const char *n : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat"}) std::remove(n);
+    }
+
+    // input
+    std::ostringstream out;
+    auto read = [&](const std::string &cavity, const std::string &x, const std::string &word)
+    {
+        coral_case r;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        try {r.read_string(text("ground", cavity, x), ".");}
+        catch(const std::exception &y) {return std::string(y.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    check(read("", line, "no cavity") && read(given, line + " turbulence 0.1 0.02", "one mechanism") && read(given, line + " from 0", "from") && read(given, line + " from 3000 to 2000", "lowest") && read(given, line + " thruster to 5000", "lowest")
+          && read(given, line + "\n" + line + " thruster", "there already") && read(given, line + " thrusters", "thrusters") && read(given, "acoustic_broadband Q cavitation", "'Q'"), "errors of the input name what is wrong");
+    {
+        coral_case r;
+        r.check_only = true;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        r.read_string(text("ground", given, line + " thruster from 5000 to 15000"), ".");
+    }
+    for(const char *n : {"coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(n);
+}
+
 int main()
 {
     if(threads() < 2) set_threads(4);
@@ -2182,6 +2416,7 @@ int main()
     test_cavity_load();
     test_vapour();
     test_vapour_load();
+    test_swept();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;
 }

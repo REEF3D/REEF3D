@@ -195,7 +195,22 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             if(!sound) it.fail("a line 'acoustics' is needed before it");
             const std::string of = it.word(1);
             const int i = it.find("turbulence");
-            if(i < 0) it.fail("'turbulence <w> <length>' or 'turbulence file <name>' is required");
+            if(it.has("cavitation"))
+            {
+                if(i >= 0) it.fail("one mechanism per line: turbulence or cavitation");
+                const cavitation_noise::formula kind = it.has("thruster") ? cavitation_noise::thruster : cavitation_noise::propeller;
+                const double from = it.get("from", 0.0), to = it.get("to", 20000.0);
+                if(it.has("from") && !(from > 0.0)) it.fail("from: a frequency > 0");
+                it.finish();
+                if(check_only) return;                  // no propellers then
+                prop_load &p = propeller_named(m, it, of);
+                const prop_geometry &g = p.flow().geometry();
+                auto x = std::make_shared<cavitation_noise>(g.blades, g.D, p.settings().n, kind, from);
+                if(!(to > x->from())) it.fail("to: a frequency above the lowest one of the formula, " + std::to_string(x->from()) + " Hz");
+                sound->add_broadband(p, x, to);
+                return;
+            }
+            if(i < 0) it.fail("'turbulence <w> <length>', 'turbulence file <name>' or 'cavitation' is required");
             auto x = std::make_shared<turbulence_noise>();
             if(it.has("file"))
             {

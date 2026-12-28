@@ -7,7 +7,8 @@
 // their exact field and against the thickness noise of small spheres, transpiration as a part of a permeable surface; the tones of four rotating
 // blade forces. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
 // where its two forms meet, sections against measured spectra (Paterson and Amiet 1976), a random force that turns against the FW-H kernel,
-// also below a free surface, with a moving observer and close by; strips, cells, threads. Errors of the input.
+// also below a free surface, with a moving observer and close by; strips, cells, threads. Sheet cavitation: Brown's formula by hand, against five
+// tunnels and the thrusters of six ships (its errors are part of the test). Errors of the input.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -1402,6 +1403,164 @@ static void test_broadband()
           "errors of the file, of the frequencies, an observer faster than the sound");
 }
 
+// Brown's formula: a level given to the strips with a cavity
+static void test_cavitation()
+{
+    std::cout<<"sheet cavitation, an empirical level"<<std::endl;
+    // the blades of a propeller in the plane x = 0, in 'steps' angles, with a cavity from the radius x1 (over R) on while a blade is within 'half'
+    // [degrees] of the top; D [m], n [1/s]
+    struct disc
+    {
+        int Z; double D, n, x1, half, depth;
+        std::vector<sound_strips> at(int rings, int steps) const
+        {
+            std::vector<sound_strips> a(steps);
+            for(int i = 0; i < steps; ++i)
+            {
+                a[i].t = i/(n*steps);
+                for(int j = 0; j < rings; ++j) for(int k = 0; k < Z; ++k)
+                {
+                    const double r0 = x1 + (1.0 - x1)*j/rings, r1 = x1 + (1.0 - x1)*(j + 1)/rings, r = 0.25*D*(r0 + r1), th = 360.0*(i + 0.5)/steps + 360.0*k/Z;
+                    const double c = std::cos(th*M_PI/180.0), s = std::sin(th*M_PI/180.0);
+                    sound_strip q;
+                    q.y = Vec3(0.0, -r*s, r*c - depth);
+                    q.v = 2.0*M_PI*n*r*Vec3(0.0, -c, -s);
+                    q.W = -q.v;
+                    q.e = Vec3(0.0, c, s);
+                    q.s = Vec3(0.0, -s, c);
+                    q.chord = 0.1*D;
+                    q.span = 0.5*D*(r1 - r0);
+                    q.place = 0.5*(r0 + r1);
+                    if(std::fabs(std::remainder(th, 360.0)) < half) q.swept = (r1*r1 - r0*r0)/Z;
+                    a[i].s.push_back(q);
+                }
+            }
+            return a;
+        }
+    };
+    sound_medium m;
+    const Vec3 far(1000.0, 0.0, 0.0);                           // on the shaft: the blades neither come nor go
+    auto near = [](double f) {return std::vector<double>{f*0.999, f*1.001};};
+    // the formula by hand, far away, for a ring and for a sector of it: part of the disc (1 - x1^2) half/180
+    double worst = 0.0;
+    for(const disc &d : {disc{5, 0.75, 19.025, 0.7, 181.0, 0.0}, disc{4, 7.9, 1.6, 0.4, 60.0, 0.0}, disc{3, 3.0, 2.5, 0.9, 25.0, 0.0}})
+        for(int kind : {0, 1})
+        {
+            const cavitation_noise b(d.Z, d.D, d.n, kind ? cavitation_noise::thruster : cavitation_noise::propeller, 100.0);
+            for(double f : {130.0, 1000.0, 9000.0})
+            {
+                const double a = (1.0 - d.x1*d.x1)*std::min(1.0, d.half/180.0), q = d.Z*std::pow(d.D, 4)*std::pow(d.n, 3)*a;
+                const double L = kind ? 133.0 + 10.0*std::log10(q/f) : 163.0 + 10.0*std::log10(q/(f*f));
+                const std::vector<double> S = strip_sound(b, m, d.at(7, 72*5), far, Vec3::Zero(), -1.0, 9.0, near(f));
+                worst = std::max({worst, std::fabs(sound_level(S[0]) + 60.0 - L), std::fabs(b.level(f, a) - L)});
+            }
+        }
+    check(worst < 1e-3, fmt("a ring and two sectors of it, both formulas, 1 km away: %.4f dB from the formula by hand", worst));
+    const cavitation_noise p(5, 0.75, 19.025), t(5, 0.75, 19.025, cavitation_noise::thruster);
+    check(std::fabs(p.level(1000.0, 0.3) - t.level(1000.0, 0.3)) < 1e-12 && std::fabs(p.level(1e4, 0.3) - t.level(1e4, 0.3) + 10.0) < 1e-12
+          && std::fabs(p.level(1000.0, 1.0) - (163.0 - 60.0 + 10.0*std::log10(5*std::pow(0.75, 4)*std::pow(19.025, 3)))) < 1e-12, "both are equal at 1 kHz; at 10 kHz that for thrusters is 10 dB higher");
+
+    // from 50 revolutions per second (or 10 kHz) on, whole third octaves; a level is not changed by the motion, not at Mach 0.3 either
+    const disc ring{5, 0.75, 19.025, 0.7, 181.0, 0.0};
+    const std::vector<sound_band> bands = sound_third_octaves(100.0, 20000.0);
+    std::vector<double> e;
+    for(const sound_band &b : bands) for(int c = 0; c < 4; ++c) e.push_back(b.f0*std::pow(b.f1/b.f0, c/4.0));
+    e.push_back(bands.back().f1);
+    auto first = [&](const cavitation_noise &b)
+    {
+        const std::vector<double> S = strip_sound(b, m, ring.at(1, 5), far, Vec3::Zero(), -1.0, 9.0, e);
+        size_t i = 0;
+        while(i < S.size() && S[i] == 0.0) ++i;
+        bool on = i%4 == 0;
+        for(size_t k = i; k < S.size(); ++k) on = on && S[k] > 0.0;
+        return on ? bands[i/4].fc : 0.0;
+    };
+    const double f0 = first(p), f1 = first(t), f2 = first({5, 0.75, 19.025, cavitation_noise::propeller, 500.0}), f3 = first({5, 0.75, 19.025, cavitation_noise::thruster, 1130.0});
+    check(std::fabs(f0 - 1000.0) < 1e-9 && std::fabs(f1 - 1e4) < 1e-9 && std::fabs(f2 - 501.187) < 1e-3 && std::fabs(f3 - 1258.925) < 1e-3 && std::fabs(p.from() - 891.251) < 1e-3,
+          fmt("nothing below the lowest third octave: %.0f and %.0f Hz, 500 Hz given %.0f, 1130 Hz given %.0f", f0, f1, f2, f3));
+    disc quick = ring;
+    quick.n = 1500.0*0.3/(M_PI*0.75);
+    const cavitation_noise b(5, 0.75, quick.n, cavitation_noise::propeller, 100.0);
+    const double w = 10.0*std::log10(strip_sound(b, m, quick.at(3, 360), Vec3(0.0, 0.0, 1000.0), Vec3::Zero(), -1.0, 9.0, near(2000.0))[0]) + 180.0 - b.level(2000.0, 1.0 - 0.49);
+    // an observer that goes away at Mach 0.2 hears it from where it is when the sound arrives
+    const double go = 10.0*std::log10(strip_sound(b, m, quick.at(3, 360), Vec3(0.0, 0.0, 1000.0), Vec3(0.0, 0.0, 300.0), -1.0, 9.0, near(2000.0))[0]) + 180.0 - b.level(2000.0, 1.0 - 0.49) - 20.0*std::log10(0.8);
+    check(std::fabs(w) < 0.01 && std::fabs(go) < 0.05, fmt("tips at Mach 0.3, in the plane of the disc: %.4f dB from the level; observer going away at Mach 0.2 %.4f dB", w, go));
+
+    // a free surface: the same source twice with opposite signs, by hand (without the mean over the span of a strip); nothing on the surface; the cavity at the top is closer to it
+    m.weight = -1.0;
+    const disc top{4, 7.9, 1.6, 0.6, 30.0, 6.0};
+    disc all = top;
+    all.half = 181.0;
+    const cavitation_noise g(4, 7.9, 1.6, cavitation_noise::propeller, 10.0);
+    const Vec3 x(300.0, 40.0, -20.0);
+    double es = 0.0, low[2];
+    for(double f : {20.0, 85.0, 400.0})
+        for(int i = 0; i < 2; ++i)
+        {
+            std::vector<sound_strips> s = (i ? all : top).at(5, 90);
+            for(sound_strips &q : s) for(sound_strip &k : q.s) k.v = Vec3::Zero();       // no Doppler shift by hand
+            double sum = 0.0, a = 0.0;
+            for(const sound_strips &q : s) for(const sound_strip &k : q.s)
+            {
+                const double r = (x - k.y).norm(), r2 = (x - Vec3(k.y(0), k.y(1), -k.y(2))).norm();
+                sum += k.swept*(1.0/(r*r) + 1.0/(r2*r2) - 2.0*std::cos(2.0*M_PI*f*(r2 - r)/m.c0)/(r*r2))/s.size();
+                a += k.swept/s.size();
+            }
+            const double S = strip_sound(g, m, s, x, Vec3::Zero(), -9.0, 9.0, {f*0.9999, f*1.0001})[0];
+            es = std::max(es, std::fabs(10.0*std::log10(S/(1e-12*std::pow(10.0, 0.1*g.level(f, 1.0))*sum))));
+            if(f < 30.0) low[i] = S/a;
+        }
+    double on = 0.0;
+    for(double S : strip_sound(g, m, top.at(5, 90), Vec3(300.0, 40.0, 0.0), Vec3::Zero(), -9.0, 9.0, {100.0, 200.0, 5000.0})) on = std::max(on, S/std::pow(10.0, 0.1*g.level(100.0, 1.0) - 12.0)*9e4);
+    const double shallow = 10.0*std::log10(low[0]/low[1]);
+    check(es < 0.01 && on < 1e-12 && shallow < -1.0, fmt("below a free surface: %.4f dB from both paths by hand; on it %.0e; with the cavity at the top %.1f dB less at 20 Hz for the same part of the disc", es, on, shallow));
+
+    // no cavity, no sound; the class for a force has no source
+    disc none = top;
+    none.half = 0.0;
+    sound_strip one = top.at(1, 1)[0].s[0];
+    one.swept = 1.0;
+    check(strip_sound(g, m, none.at(3, 12), x, Vec3::Zero(), -9.0, 9.0, {100.0, 200.0})[0] == 0.0 && g.of_cavity() && !turbulence_noise(1.0, 1.0).of_cavity() && turbulence_noise(1.0, 1.0).source(one, 100.0) == 0.0
+          && g.force(one, 100.0, 0.0, 0.0, m) == 0.0 && throws([] {cavitation_noise(4, 0.0, 1.0);}) && throws([] {cavitation_noise(4, 1.0, 0.0);}) && throws([] {cavitation_noise(0, 1.0, 1.0);})
+          && throws([] {cavitation_noise(4, 1.0, 1.0, cavitation_noise::propeller, -5.0);}), "without a cavity no sound; errors");
+
+    // measured. Propeller of the Princess Royal, 5 blades, scaled to 0.75 m and 19.025 1/s, five tunnels (G. Tani et al., Ocean Eng. 213, 2020, digitised):
+    // radius from which on a sheet was seen, level of 3 to 12.5 kHz [dB re 1 uPa at 1 m]; conditions C1 and C3
+    const double tunnel[10][2] = {{0.8, 149.45}, {0.7, 148.79}, {0.8, 150.78}, {0.75, 158.51}, {0.7, 158.18}, {0.6, 164.75}, {0.3, 154.61}, {0.8, 166.33}, {0.65, 160.42}, {0.3, 176.13}};
+    double mean[2] = {0.0, 0.0}, sq[2] = {0.0, 0.0};
+    m.weight = 0.0;
+    for(const auto &q : tunnel)
+        for(int i = 0; i < 2; ++i)
+        {
+            const cavitation_noise c(5, 0.75, 19.025, i ? cavitation_noise::thruster : cavitation_noise::propeller, 2000.0);
+            disc d = ring;
+            d.x1 = q[0];
+            std::vector<double> E;
+            for(int k = 0; k <= 60; ++k) E.push_back(3000.0*std::pow(12.5/3.0, k/60.0));
+            const std::vector<double> S = strip_sound(c, m, d.at(4, 12), far, Vec3::Zero(), -1.0, 9.0, E);
+            double s = 0.0;
+            for(int k = 0; k < 60; ++k) s += S[k]*(E[k + 1] - E[k]);
+            const double r = sound_level(s) + 60.0 - q[1];
+            mean[i] += r/10.0;
+            sq[i] += r*r/10.0;
+        }
+    // ducted thrusters of six ships at their highest power, 10 kHz (N. A. Brown, Dynamic Positioning Conf. 1999, figure 1, digitised): Z D^4 n^3,
+    // level [dB re 1 uPa^2 m^2/Hz]. The whole disc with a cavity is the most that the formulas can give
+    const double ship[6][2] = {{10274, 127.8}, {4706, 126.9}, {11499, 130.0}, {8775, 126.8}, {14189, 123.0}, {17773, 130.9}};
+    double most[2] = {0.0, 0.0};
+    bool above = true;
+    for(const auto &q : ship)
+    {
+        const cavitation_noise c(1, 1.0, std::cbrt(q[0])), h(1, 1.0, std::cbrt(q[0]), cavitation_noise::thruster);
+        most[0] += (c.level(1e4, 1.0) - q[1])/6.0;
+        most[1] += (h.level(1e4, 1.0) - q[1])/6.0;
+        above = above && h.level(1e4, 1.0) > q[1];
+    }
+    const double sd = std::sqrt((sq[0] - mean[0]*mean[0])*10.0/9.0);
+    check(std::fabs(mean[0] - 5.8) < 0.3 && std::fabs(sd - 8.0) < 0.3 && std::fabs(mean[1] - 13.3) < 0.3, fmt("against five tunnels, 3 to 12.5 kHz: %+.1f dB, standard deviation %.1f; that for thrusters %+.1f dB", mean[0], sd, mean[1]));
+    check(above && std::fabs(most[0] + 4.4) < 0.3 && std::fabs(most[1] - 5.6) < 0.3, fmt("against ducted thrusters at 10 kHz, the whole disc with a cavity: %+.1f dB; that for thrusters %+.1f dB, above all of them", most[0], most[1]));
+}
+
 static void test_errors()
 {
     std::cout<<"errors"<<std::endl;
@@ -1440,6 +1599,7 @@ int main()
     test_tones();
     test_spectrum();
     test_broadband();
+    test_cavitation();
     test_errors();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;

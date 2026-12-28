@@ -185,6 +185,21 @@ prop_cavity::shape prop_cavity::at(double r, double a) const
     return s;
 }
 
+double prop_cavity::ring(double r0, double r1, double a) const
+{
+    // between two sections there is a cavity up to the one that has none, for 'at' is linear
+    double s = 0.0, v, vt;
+    std::vector<bool> on;
+    for(const curve &c : len_) {c.at(angle, a, v, vt); on.push_back(v > 0.0);}
+    for(size_t k = 0; k < sec.size(); ++k)
+    {
+        if(!on[k] && !(k + 1 < sec.size() && on[k + 1])) continue;
+        const double p = std::max(r0, sec[k].r), q = k + 1 < sec.size() ? std::min(r1, sec[k + 1].r) : r1;
+        if(q > p) s += q*q - p*p;
+    }
+    return s;
+}
+
 namespace
 {
     // the integral of 4 s (1 - s) from 0

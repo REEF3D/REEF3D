@@ -33,6 +33,8 @@ Author: Ahmet Soydan
 // the strength of its sources, which is the rate of the volume but for what leaves open cavities. With a computed one also _cavity_area
 // [m^2] on all blades and _cavity_unsolved, the number of steps so far without a solution to the tolerance; a residual above 0.05 of the
 // velocity stops the run. The static pressure is that at the centre at the start: its change with the depth of the propeller is not in it.
+// _cavity_swept: propeller::swept, its mean over a revolution is the part of the disc swept with a cavity (of a given one from the start as in
+// its file).
 //
 // Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
 // free surface; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean

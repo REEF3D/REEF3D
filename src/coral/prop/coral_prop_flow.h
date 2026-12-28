@@ -94,8 +94,9 @@ namespace coral
     struct prop_surface {Vec3 y, v, n; double dS, p; Vec3 u = Vec3::Zero();};
 
     // a strip of a blade at a time, for its broadband sound: middle of its leading edge; at a quarter of the chord its velocity, the water over it
-    // (relative to it, without what the propeller itself induces) and the unit vectors along the chord to the trailing edge and along the radius
-    struct prop_strip {Vec3 y, v, W, e, s; double chord, span, thickness, r;};
+    // (relative to it, without what the propeller itself induces) and the unit vectors along the chord to the trailing edge and along the radius.
+    // swept: propeller::swept over the number of blades, so the sum over the strips of all blades is that of the propeller
+    struct prop_strip {Vec3 y, v, W, e, s; double chord, span, thickness, r, swept;};
 
     class propeller
     {
@@ -136,6 +137,11 @@ namespace coral
         double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : vapour_ ? vapour_->volume(blade) : 0.0;}
         double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : vapour_ ? vapour_->rate(blade) : 0.0;}
         double cavity_area(int blade) const {return vapour_ ? vapour_->area(blade) : 0.0;}     // of the blade under a computed cavity [m^2]
+        // the ring of a strip over the area of the disc (pi D^2/4) while there is a sheet cavity on it, however long; 0 without. The sum over the
+        // strips, averaged over a revolution, is the part of the disc that a blade sweeps with a cavity,
+        // integral of (r2^2 - r1^2)/2 over the angle over the disc, r1 to r2 the radii with a cavity
+        double swept(int blade, int strip) const;
+        double swept() const;                                   // of all strips now, mean over the blades
         const prop_vapour *vapour() const {return vapour_ ? &*vapour_ : nullptr;}
         bool cavitates() const {return sheet_ || set_.vapour;}
         Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*set_.ns, set_.ns).rowwise().sum().head(3)) : Vec3::Zero();}
@@ -156,6 +162,7 @@ namespace coral
     private:
         prop_wake wake(int steps) const;
         void align();
+        double edge(int j) const;                               // radius between the strips j - 1 and j: mean of leading and trailing edge
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
         void set_cavity();                                      // at the present angle
         void cavity_forces();                                   // after the step

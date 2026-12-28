@@ -44,7 +44,8 @@ Author: Ahmet Soydan
 //                          the blade rate on: mean square [Pa^2] and level of every mechanism, of the resolved tones in the band, and of all together:
 //                          mean squares are added, for the broadband sound has no phase to the tones. More than one propeller: also their
 //                          sum, as 'all'. sound_broadband_density.dat: the same mechanisms as densities [Pa^2/Hz], 4 values per third octave.
-//                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones
+//                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones.
+//                          Cavitation is empirical and begins at a frequency of its own: below it the total is without it
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -98,6 +99,7 @@ namespace coral
         // density [Pa^2/Hz] of mechanism k of a propeller at observer o, mean over the cells between the edges and the time t0 < t <= t1
         std::vector<double> broadband(int o, int propeller, int k, double t0, double t1, const std::vector<double> &edges) const;
         const std::vector<sound_strips> &strips(int propeller) const {return src_[propeller]->strips;}  // that are kept for it
+        double swept(int propeller) const;                      // the part of the disc swept with a sheet cavity in the time of the tones
 
         void restarted(double t);                               // before the first step
         bool due(double t) const {return s_.every > 0.0 && t >= next_;}

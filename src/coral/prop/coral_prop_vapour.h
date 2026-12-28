@@ -45,6 +45,7 @@ Author: Ahmet Soydan
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_bem.h"
 #include"coral/prop/coral_prop_cavity.h"
+#include<algorithm>
 #include<vector>
 
 namespace coral
@@ -71,6 +72,9 @@ namespace coral
         double open(int sector) const {return flow_.col(sector).sum();}
         double area(int sector) const;                          // on the blade
         double covered(int cell, int sector) const;             // part of a cell with a cavity
+        // a cavity anywhere on a strip (one alone is the first of its two). On the last ones, that never have one, as on the strip beside them: a
+        // sheet goes on into the tip vortex
+        bool on(int strip, int sector) const {return from_(std::min(strip, ns_ - 1 - tip), sector) >= 0.0;}
         prop_volume lump(int sector, int strip) const;          // the cavity over a strip at its centre, in the axes of the sector
         const Vec3 &velocity(int cell, int sector) const {return v_[(size_t)sector*cells() + cell];}
         int newton_steps() const {return steps_;}

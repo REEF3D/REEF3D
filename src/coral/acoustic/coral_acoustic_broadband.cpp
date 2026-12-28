@@ -22,6 +22,7 @@ Author: Ahmet Soydan
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: broadband sound of blades from models of what happens on a section (equations in the header).
 #include"coral/acoustic/coral_acoustic_broadband.h"
+#include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_parallel.h"
 #include<algorithm>
 #include<array>
@@ -141,7 +142,7 @@ cplx turbulence_noise::force(const sound_strip &q, double f, double X, double Y,
     return 4.0*M_PI*M_PI*m.rho*b*std::sqrt(2.0*U*q.span*Phi)*lift(w*b/U, U/m.c0, X);
 }
 
-std::string turbulence_noise::note(const sound_strip &q, double rate, double along) const
+std::string turbulence_noise::note(const sound_strip &q, double rate, double along, double) const
 {
     char s[500];
     const double U = q.W.norm(), cut = rate*length(q.place)/along;
@@ -149,6 +150,36 @@ std::string turbulence_noise::note(const sound_strip &q, double rate, double alo
                   "(mean -1.9), none in water; too loud (2 to 6 dB) where f thickness/U > 0.5: above %.4g Hz; an eddy is cut by %.2f blades%s",
                   velocity(q.place), length(q.place), q.place, q.thickness > 0.0 ? 0.5*U/q.thickness : 0.0, cut,
                   cut > 1.0 ? ": humps at the harmonics of the blade rate are not in it, only their mean" : "");
+    return s;
+}
+
+cavitation_noise::cavitation_noise(int Z, double D, double n, formula kind, double from) : kind_(kind), q_(Z*std::pow(D, 4)*n*n*n)
+{
+    if(Z < 1 || !(D > 0.0) || !(n > 0.0) || !(from >= 0.0)) throw std::runtime_error("cavitation: blades, diameter and revolutions > 0, frequency >= 0");
+    if(from == 0.0) from = kind == thruster ? 10000.0 : 50.0*n;
+    // whole third octaves, or the lowest one would be too low
+    from_ = sound_third_octaves(from, 1.1*from).front().f0;
+}
+
+double cavitation_noise::level(double f, double a) const
+{
+    return kind_ == thruster ? 133.0 + 10.0*std::log10(q_*a/f) : 163.0 + 10.0*std::log10(q_*a/(f*f));
+}
+
+double cavitation_noise::source(const sound_strip &q, double f) const
+{
+    return q.swept > 0.0 && f > from_*(1.0 - 1e-9) ? 1.0e-6*std::pow(10.0, 0.05*level(f, q.swept)) : 0.0;
+}
+
+std::string cavitation_noise::note(const sound_strip&, double, double, double a) const
+{
+    char s[700];
+    std::snprintf(s, sizeof(s), "EMPIRICAL: Brown's formula %s, a = %.3g of the disc swept with a sheet cavity; %s; none is given below %.4g Hz (vortex from the tip): there the total is without cavitation; "
+                  "it is a level through measurements: the collapse of the bubbles is not computed",
+                  kind_ == thruster ? "for thrusters, 133 + 10 log(Z D^4 n^3/f a), above 10 kHz" : "163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz", a,
+                  kind_ == thruster ? "an upper limit: 5.6 dB above ducted thrusters of six ships at 10 kHz, 13.3 dB above an open propeller in five tunnels (3 to 12.5 kHz)"
+                                    : "against an open propeller in five tunnels (3 to 12.5 kHz) 5.8 dB too loud, standard deviation 8.0 dB; ducted thrusters of six ships were 4.4 dB "
+                                      "louder at 10 kHz than it can give", from_);
     return s;
 }
 
@@ -213,8 +244,11 @@ std::vector<double> strip_sound(const section_noise &model, const sound_medium &
             const double f = std::sqrt(edges[k]*edges[k + 1]), df = edges[k + 1] - edges[k];
             for(size_t j = 0; j < s.size(); ++j)
             {
+                const double q = model.source(s[j], f);
                 auto pressure = [&](const path &p)
                 {
+                    // of a source that is the same in all directions the mean over the time of the observer is that of its level over r^2
+                    if(q > 0.0) return cplx(q/(p.r*std::sqrt(p.D)));
                     const double fs = f/p.D;
                     return model.force(s[j], fs, p.X, p.Y, m)*(2.0*M_PI*fs*p.far*I + p.near)/p.D;
                 };

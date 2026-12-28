@@ -33,6 +33,7 @@ The permeable surface and the given cavity are checks of the method against itse
     acoustic_observer H2 0 50 -20 moving ship
     acoustic_permeable S propeller P                                         # optional: radius 1.4, x/R -2.3 to 1, 4 caps
     acoustic_broadband P turbulence 0.45 0.79                                # optional: rms velocity m/s, length m of the turbulence: yours
+    acoustic_broadband P cavitation                                          # optional, with a cavity: EMPIRICAL level of sheet cavitation
 
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
@@ -428,6 +429,28 @@ It takes 0.1 s of 5.6 s. The tones are the same to the last digit. 14 deliberate
 * **The speed over the blades is without what the propeller itself induces:** by the actuator disc 2.5 % more at 0.7 R at J 0.71, 1.7 % at J 0.88, up to 0.5 dB.
 * The files `sound_broadband.dat` and `sound_broadband_density.dat`: `io/coral_sound.h`.
 
+**With sheet cavitation** (`acoustic_broadband P cavitation`, a cavity given or computed): Brown's formula, an empirical level, `acoustic/README.md` says how good. From here it gets the part of the disc that the
+blades sweep with a sheet cavity, `propeller::swept`: the rings of the strips that have one, however short, averaged over whole periods of the blades; channel `_cavity_swept`. The strips beyond `reach` (0.98 R), that never have
+a computed cavity, count as the one beside them. A given ring and sector: exact to 1e-12; the level of a run against the formula by hand: 0.02 dB.
+
+The computed extent has **no measurement behind it**: the photographs of E779A are not in the report. The measured area of the cavity gives a lower bound only (a sheet from the tip inwards over the whole chord):
+
+| E779A | area, computed over measured | a computed | a at least | level too high by at most |
+|---|---|---|---|---|
+| uniform inflow, 26 points of J and sigma_n | 2.0 to 6.3 | 0.28 to 0.96 | 0.06 to 0.52 | 2.7 to 6.8 dB, mean 4.7 |
+| behind the wake generator, 6 sigma, 65 degrees around the top | see above | 0.05 to 0.16 | 0.02 to 0.09 | 1.7 to 5.4 dB |
+
+* 12, 18 and 24 strips: a changes by up to 16 %, 0.8 dB; in the wake with 36 instead of 24 panels along the chord by up to 1.5 dB, for short cavities. That is small against the 8 dB of the formula.
+* In uniform inflow the computed sheet reaches the hub (a = 0.96) at sigma_n 0.9 to 1.0 and below. Its area is wrong there, too: use a given cavity if you know one.
+
+The example above with `cavitation 159957` (sigma_n 1.95; a = 0.63), dB re 1 uPa; cavitation from 71 Hz on:
+
+| observer | tones | turbulence | cavitation | together |
+|---|---|---|---|---|
+| 94 m below | 128.4 | 123.0 | 153.6 | 153.6 |
+| 300 m beside, 20 m deep | 94.8 | 100.0 | 139.2 | 139.2 |
+| on the hull, 6 m away | 166.6 | 157.5 | 176.2 | 176.7 |
+
 ## Cost
 
 Default panels, 120 steps per revolution, Apple M4 Pro, 8 threads: 2 s for the start, 8 ms per step, 0.6 GB. Four
@@ -442,7 +465,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
   of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the section above; levels above the second harmonic of the blade rate are not to be used.
   A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
-* Broadband sound, that of collapsing bubbles above all: a potential flow with a smooth sheet has none.
+* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. `acoustic_broadband` puts models and an empirical level beside it.
 * Friction stays that of the wetted blade under a cavity.
 * The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above.
 * Inflow from the resolved fluid of REEF3D: the wake field is a file and stays as it is. Its effect on the propeller's own
