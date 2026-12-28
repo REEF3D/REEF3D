@@ -206,7 +206,8 @@ struct sfl_par
                          // A 248 1: the mark of the breaking cells of the stage (sfx_brk), 2, 3, ... (else 1)
     sfr adis, adpad;     // the semi-implicit step: the mass flux dissipation of fast flow (A 231), 0 off
     int tu, tud;         // the turbulence model (A 260; sflow_device_turb_kernels.h); its launch: stu_alg, stu_dexp, ...
-    int tup, tupad;      // ... the second pass of the k-eps model
+    int tup;             // ... the second pass of the k-eps model
+    int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
@@ -546,6 +547,22 @@ SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, in
         be = op!=0 ? hg*ugn : 0.0f;
         bn = op!=0 ? hg*ugo*ugn + pg*cn : fnrm*cn;
         bt = op!=0 ? hg*ugt*ugn + pg*ct : fnrm*ct;
+    }
+
+    //  free outfall (sflow_HLL::boundary: brink_flux): the level of the outflow at or below the bed of the cell, the ghost
+    //  cell dry.  Subcritical: critical flow for the specific energy of the cell; supercritical: the state of the cell
+    if(P.bri!=0 && op==3 && hg<=P.a244)
+    {
+        const sfr os = lo==1 ? -1.0f : 1.0f;
+        const sfr ue = sfl_max(os*uc,0.0f);
+        const int sup = ue*ue>P.g*hc ? 1 : 0;
+        const sfr hb = hc>P.a244 ? (sup==1 ? hc : 2.0f*(hc + 0.5f*ue*ue/P.g)/3.0f) : 0.0f;
+        const sfr ub = hc>P.a244 ? (sup==1 ? ue : sfl_sqrt(P.g*hb)) : 0.0f;
+        const sfr zb = hb>0.0f ? hb - dw : zg;
+
+        be = os*hb*ub;
+        bn = hb*ub*ub + 0.5f*P.g*zb*zb + P.g*zb*(dw + ps);
+        bt = os*hb*ub*ot[qc];
     }
 
     FE[q] = wall!=0 ? be : fe;
@@ -902,7 +919,8 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 //  cells once per step from the cell at the edge and the background (tide),
 //  five numbers per cell of the edge in ed, the edge at x- first:
 //  ed[(5*side + k)*ny + j], k = 0: 1 if the level is held over the step
-//  (Riemann, clamped level), 1 and 2 that level in two numbers, 3 and 4 the
+//  (Riemann, clamped level), 2 if in the stages the cell is wet
+//  (outflow side of B 60 with F 50 2/3), 1 and 2 that level in two numbers, 3 and 4 the
 //  velocities u, v.  Otherwise the level of the cell at the edge (Flather,
 //  clamped discharge).  The momenta are velocity times the depth of the ghost
 //  cell.
@@ -912,7 +930,7 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
 //  else
 SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
                         device sfr *eta, device sfr *el, device sfr *uh, device sfr *vh, device sfr *U, device sfr *V,
-                        const device sfr *dep, const device sfr *ed, const device sfr *met)
+                        const device sfr *dep, const device sfr *ed, const device sfr *met, const device sfl_u8 *wet)
 {
     const int ny = P.ny;
 
@@ -924,7 +942,7 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
         const int c = side==0 ? sfl_q(s,j,P.nj) : sfl_q(P.nx-1-s,j,P.nj);
         const int o = 5*side*ny + j;
 
-        const int own = (open!=0 && ed[o]>0.5f) ? 1 : 0;
+        const int own = (open!=0 && ed[o]>0.5f && (ed[o]<1.5f || int(wet[bc])==1)) ? 1 : 0;
 
         //  the level
         if(P.pass!=2 && (open!=0 || P.pass==0))
@@ -983,7 +1001,7 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
 //  south and north edge: ed[(5*side + k)*nx + i], the edge at y- first
 SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
                         device sfr *eta, device sfr *el, device sfr *uh, device sfr *vh, device sfr *U, device sfr *V,
-                        const device sfr *dep, const device sfr *ed, const device sfr *met)
+                        const device sfr *dep, const device sfr *ed, const device sfr *met, const device sfl_u8 *wet)
 {
     const int nx = P.nx;
 
@@ -995,7 +1013,7 @@ SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
         const int c = side==0 ? sfl_q(i,s,P.nj) : sfl_q(i,P.ny-1-s,P.nj);
         const int o = 5*side*nx + i;
 
-        const int own = (open!=0 && ed[o]>0.5f) ? 1 : 0;
+        const int own = (open!=0 && ed[o]>0.5f && (ed[o]<1.5f || int(wet[bc])==1)) ? 1 : 0;
 
         if(P.pass!=2 && (open!=0 || P.pass==0))
         {
@@ -1219,12 +1237,12 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     if(L.k==SFK_WALLX)                                                                                        \
     for(int s=r0;s<r1;++s)                                                                                    \
     for(int j=0;j<P.ny;++j)                                                                                   \
-    sfl_edge_x(P,j,s,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8]);                                                   \
+    sfl_edge_x(P,j,s,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],b[9]);                                                 \
                                                                                                               \
     if(L.k==SFK_WALLY)                                                                                        \
     for(int i=r0;i<r1;++i)                                                                                    \
     for(int s=0;s<3;++s)                                                                                      \
-    sfl_edge_y(P,s,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8]);                                                   \
+    sfl_edge_y(P,s,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],b[9]);                                                 \
                                                                                                               \
     if(L.k==SFK_DRY)                                                                                          \
     for(int i=r0;i<r1;++i)                                                                                    \

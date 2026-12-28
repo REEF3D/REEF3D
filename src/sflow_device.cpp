@@ -657,7 +657,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     nb=(ny+rb-1)/rb;
 
     si=(p->A226==1);
-    P.fall=si ? 1 : 0;
+    //  a free outfall (the level of the outflow at or below the bed of the cell): the explicit step on Cartesian grids too
+    P.fall=(si || p->geo_curv!=1) ? 1 : 0;
+    P.bri=(!si && p->B60>0 && (p->F50==2 || p->F50==3) && p->geo_curv!=1) ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
@@ -1389,10 +1391,10 @@ std::string sflow_device::profile(int steps) const
 void sflow_device::edges(int lv,int pass)
 {
     P.pass=pass;
-    const int ax[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET};
-    launch(SFK_WALLX,ax,9);
-    const int ay[9]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET};
-    launch(SFK_WALLY,ay,9);
+    const int ax[10]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc};
+    launch(SFK_WALLX,ax,10);
+    const int ay[10]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc};
+    launch(SFK_WALLY,ay,10);
     P.pass=0;
 }
 
@@ -1425,14 +1427,14 @@ void sflow_device::edge_get(int side,int n,double &eta,double &wl,double &u,doub
     wet=((const unsigned char*)(base+off[SFA_WET0+wc]))[q];
 }
 
-void sflow_device::edge_set(int side,int n,bool own,double eg,double ug,double vg)
+void sflow_device::edge_set(int side,int n,int own,double eg,double ug,double vg)
 {
     const int a=side<=2 ? SFA_EDX : SFA_EDY;
     const long m=edge_cells(side);
     const long o=5L*((side-1)%2)*m + n;
     const bool two=(P.mode&2)!=0;
 
-    set(a,o,own ? 1.0 : 0.0);
+    set(a,o,double(own));
     set(a,o+m,eg);
     set(a,o+2*m,two ? eg - get(a,o+m) : 0.0);
     set(a,o+3*m,ug);

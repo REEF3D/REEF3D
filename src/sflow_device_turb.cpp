@@ -276,8 +276,8 @@ void sflow_device::tu_step(int E,int L,int W)
     if(si && anyopen)
     {
         P.pass=2;
-        {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
-        {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
+        {const int a[10]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLX,a,10);}
+        {const int a[10]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLY,a,10);}
         P.pass=0;
     }
 

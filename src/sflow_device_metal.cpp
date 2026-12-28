@@ -173,20 +173,20 @@ kernel void k_edge_x(constant sfl_par &P [[buffer(0)]],
                      device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
                      const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
-                     const device float *met [[buffer(9)]],
+                     const device float *met [[buffer(9)]], const device uchar *wet [[buffer(10)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_edge_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met);
+    sfl_edge_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet);
 }
 
 kernel void k_edge_y(constant sfl_par &P [[buffer(0)]],
                      device float *eta [[buffer(1)]], device float *el [[buffer(2)]], device float *uh [[buffer(3)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
                      const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
-                     const device float *met [[buffer(9)]],
+                     const device float *met [[buffer(9)]], const device uchar *wet [[buffer(10)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_edge_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met);
+    sfl_edge_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet);
 }
 
 kernel void k_reduce(constant sfl_par &P [[buffer(0)]],

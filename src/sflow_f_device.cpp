@@ -543,9 +543,9 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
             continue;
 
-            // a free outfall of the semi-implicit step (the level at or below the bed of the cell): the cell keeps its
-            // water (sflow_eta::depth_update)
-            if(pdev->semi_implicit() && wsfout - b->bed(i,j) <= p->A244)
+            // a free outfall (the level at or below the bed of the cell; the explicit step on a curvilinear grid not yet):
+            // the cell keeps its water (sflow_eta::depth_update)
+            if((pdev->semi_implicit() || p->geo_curv!=1) && wsfout - b->bed(i,j) <= p->A244)
             continue;
 
             if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
@@ -1230,7 +1230,17 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
         hg = b->eta(i+di,j+dj) + b->depth(i,j);
         }
 
-        pdev->edge_set(side,n,own,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
+        // ... of a cell that is dry now, for the stages it is wet in (waterlevel2D)
+        else
+        if(kind==3 && (p->F50==2 || p->F50==3) && !pdev->semi_implicit())
+        {
+        own = true;
+        const double ws = p->F62>-1.0e20 ? outflow_level(p,p->F62) : p->phimean;
+        const bool fall = ws - b->bed(i,j) <= p->A244 && p->geo_curv!=1;
+        hg = (fall ? MAX(ws,b->bed(i,j)) : ws) - p->wd + b->depth(i,j);
+        }
+
+        pdev->edge_set(side,n,own ? ((kind==3 && !pdev->semi_implicit()) ? 2 : 1) : 0,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
         }
     }
 }

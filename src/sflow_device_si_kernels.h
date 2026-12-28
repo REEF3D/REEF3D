@@ -1861,9 +1861,9 @@ SFL_INL void sis_gen_mom(const sfl_par P, int k, int i, const device sfr *gen, d
 
 //  the explicit step: a wet cell of an outflow side that is no open edge takes the level of the outflow at the end of the
 //  step (sflow_eta::depth_update, F 50 2/3); work item j per cell of the list ol. olv keeps the level before (the fields
-//  of the step, from which the host takes the face discharges of an output: sflow_device::pull). The semi-implicit
-//  step (P.fall): not a cell whose depth at the level of the outflow is at most A 244, a free outfall that keeps its
-//  water (the face over the brink: sflow_momentum_SI::bc_setup)
+//  of the step, from which the host takes the face discharges of an output: sflow_device::pull). P.fall (all but the
+//  explicit step on a curvilinear grid): not a cell whose depth at the level of the outflow is at most A 244, a free
+//  outfall that keeps its water (the face over the brink: sflow_momentum_SI::bc_setup, sfl_face)
 SFL_INL void sfl_outlevel(const sfl_par P, int j, int i, const device sfr *ol, device sfr *eta, device sfr *el,
                           const device sfl_u8 *wet, device sfr *olv, const device sfr *dep)
 {

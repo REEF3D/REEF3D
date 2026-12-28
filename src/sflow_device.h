@@ -214,6 +214,7 @@ struct sfl_host_par
     int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
     double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
     int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
+    int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -246,7 +247,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
-    Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.tupad=0;
+    Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri;
 }
 
 class sflow_device_backend
@@ -363,7 +364,8 @@ public:
     long cells() const {return N;}
     int dev_i(int li) const {return li-io;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
-    void edge_set(int side,int n,bool own,double eg,double ug,double vg);
+    //  ... own 2: the level eg where the cell is wet in a stage, else that of the cell
+    void edge_set(int side,int n,int own,double eg,double ug,double vg);
 
     //  waits for the device; the time step of the next step from the state
     //  (sflow_etimestep): p->dt, p->dt_old, p->umax, p->vmax.  False if the
