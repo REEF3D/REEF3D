@@ -55,12 +55,15 @@ Author: Ahmet Soydan
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
 //        radius of the propeller, from and to along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers
 //        must be outside. It is in no sum; files: coral_sound.h. About 1 GB of memory)
-//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> | cavitation [thruster] [from <Hz>] [to <20000>]
+//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> | trailing_edge [trip <x/c>] | cavitation [thruster] [from <Hz>] [to <20000>]
 //        (after the lines acoustics and propeller: a model of the sound that the solver does not resolve, as mean squares per third octave beside and with
 //        the resolved tones, no signal in time. turbulence: the leading edges in the turbulence of the inflow, Amiet's theory; w: rms velocity of
 //        one component [m/s], length: integral length along the flow [m], both at the propeller, the user's: no part of CORAL computes them. Only
 //        the random part of the inflow: its mean over the circumference and around it is the wake_field, whose sound is in the tones; file: lines
 //        r/R w length; to: highest frequency [Hz]. The power goes with w^2, so its error is that of w first of all.
+//        trailing_edge: the turbulence of the blades' own boundary layers at their trailing edges, for propellers without cavitation above about 1 kHz;
+//        the layers from the pressure of the panels and 'nu', turbulent where they become it by themselves or from this part of the chord on (trip:
+//        roughness on a model; 0 to 0.9).
 //        cavitation: EMPIRICAL, Brown's formula, a level through measurements, for the part of the disc that the blades sweep with a sheet
 //        cavity: the propeller needs 'cavity' or 'cavitation'. 163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz, from 50 rps on; thruster: 133 + 10
 //        log(Z D^4 n^3/f a), ducted thrusters above 10 kHz, an upper limit; from: another lowest frequency [Hz], to its third octave.

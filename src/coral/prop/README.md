@@ -22,6 +22,7 @@ The permeable surface and the given cavity are checks of the method against itse
   the grid of a blade.
 * `coral_prop_vapour.h/.cpp`, `prop_vapour`: a sheet cavity that follows from the pressure, solved together with the flow.
 * `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
+* `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), only for the sound of the edges (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run.
 
 ## Use
@@ -34,6 +35,7 @@ The permeable surface and the given cavity are checks of the method against itse
     acoustic_observer H2 0 50 -20 moving ship
     acoustic_permeable S propeller P                                         # optional: radius 1.4, x/R -2.3 to 1, 4 caps
     acoustic_broadband P turbulence 0.45 0.79                                # optional: rms velocity m/s, length m of the turbulence: yours
+    acoustic_broadband P trailing_edge                                       # optional: the edges below their boundary layers; 'trip 0.05': turbulent from there on
     acoustic_broadband P cavitation                                          # optional, with a cavity: EMPIRICAL level of sheet cavitation
 
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
@@ -454,6 +456,39 @@ The example above with `cavitation 159957` (sigma_n 1.95; a = 0.63), dB re 1 uPa
 | 300 m beside, 20 m deep | 94.8 | 100.0 | 139.2 | 139.2 |
 | on the hull, 6 m away | 166.6 | 157.5 | 176.2 | 176.7 |
 
+### Boundary layers and trailing edges
+
+`acoustic_broadband P trailing_edge` computes the boundary layer on both sides of every strip (`propeller::strips(true, trip)`) from the velocities of the panels, at the instant and along the strip, from the stagnation point to 0.97 of
+the chord: Thwaites, then Michel's criterion, laminar separation or a trip, then Head with the friction of Ludwieg and Tillmann. The model of `acoustic/` makes the sound of the edge from it; how good that is says the README there.
+Forces and pressures do not know the layers; the friction in KT and KQ is computed as before.
+
+| check | result |
+|---|---|
+| laminar plate: momentum thickness, friction, H | 0.671, 0.656, 2.61 (exact 0.664, 0.664, 2.59) |
+| laminar, U = 1 - s: separation at | 0.123 (exact 0.120) |
+| turbulent plate from Reynolds number 1.7e6 on: friction, H | within 5.8 %, 2.6 % of the laws of the wall and the wake |
+| NACA 0012, 69.5 m/s, chord 0.61 m, 18 mm ahead of the edge, against XFOIL (table 2 of Rozenberg et al. 2012) | displacement 2.18 (2.36) mm, momentum 1.38 (1.57) mm, whole thickness 9.7 (14.2) mm, wall stress 4.9 (5.4) Pa, gradient 4.3 (3.5) |
+| the same 77 mm ahead | 1.38 (1.62), 0.95 (1.12), 7.4 (9.7) mm, 7.6 (8.5) Pa, 0.59 (0.60) |
+| tripped section, displacement thickness against that measured behind the edge (Brooks et al. 1989), four speeds | **34 to 37 % less** |
+
+**What the edges add**, E779A, J 0.71, no cavity, dB at 1 m, to turbulence of 5 % and of 1 % of the speed of advance (length 0.1 D):
+
+| | 158 Hz | 631 Hz | 2.5 kHz | 10 kHz |
+|---|---|---|---|---|
+| full scale, 7.9 m, 1.6 1/s: turbulence 5 % | +0.1 | +0.6 | +1.7 | +2.3 |
+| turbulence 1 % | +1.3 | +6.7 | +11.0 | +12.7 |
+| model, 0.227 m, 25 1/s: turbulence 5 % | 0.0 | 0.0 | +0.8 | +3.1 |
+| turbulence 1 % | 0.0 | +1.0 | +7.6 | +14.3 |
+
+So they matter in quiet water and at high frequency; with a sheet cavity they do not: with the one of the example above the total stays the same to 0.1 dB. The example without a cavity, 300 m beside: 100.0 dB from the turbulence, 100.8 with the edges.
+
+* **Panels:** 14, 20 and 40 along the chord instead of 28: up to 0.5 dB below 1 kHz, 1.6 dB at 10 kHz; 8 and 20 strips instead of 14: 0.5 dB.
+* **Laminar or not** matters for models: tripped at 0.05 of the chord the model propeller is 4.5 dB louder at 20 to 80 Hz, 0.2 dB at 10 kHz; at full scale 0.5 dB, and 1.3 dB less at 10 kHz.
+* **Separated ahead of the edge:** 9 % of the area of the blades of the model (near the hub), none at full scale. The method has no separated layers: the last values before are used.
+* **None on the back of a strip with a cavity,** given or computed. A viscosity (`nu`) is needed.
+* **Quasi-steady, no flow along the span:** no history of the layer in a wake field, no turning of the water by the revolution. Not checked against a measurement on a propeller.
+* **Cost:** 0.5 s of 5 s in the example (720 steps of the run, 3 observers).
+
 ### Turbulence in the inflow
 
 `propeller ... turbulence <w> <length>`: a sum of 600 frozen waves with von Karman's spectrum goes through the propeller with the water; the panel method gives the forces, the kernel the
@@ -534,9 +569,9 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
   of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the section above; levels above the second harmonic of the blade rate are not to be used.
   A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
-* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it.
+* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the tip vortex and of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.
-* The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above.
+* The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above. The boundary layers are for the sound only.
 * Inflow from the resolved fluid of REEF3D: the wake field is a file and stays as it is. Its effect on the propeller's own
   suction (effective wake) is up to the user.
 * A wake that moves with the unsteady flow, see above.

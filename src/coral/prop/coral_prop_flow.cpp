@@ -420,7 +420,46 @@ double propeller::swept() const
     return a;
 }
 
-std::vector<prop_strip> propeller::strips() const
+prop_layer propeller::layer(int j, int k, int side, double trip) const
+{
+    const int nc = set_.nc, ns = set_.ns, n = 2*nc;
+    if(side == 1 && ((vapour_ && vapour_->on(j, k)) || (sheet_ && swept(k, j) > 0.0))) return {};
+    // along the strip from the trailing edge over the face, the leading edge and the back; u: velocity that way
+    std::vector<double> a(n, 0.0), u(n);
+    auto point = [&](int i) -> const Vec3& {return bem_.panel()[(size_t)i*ns + j].c;};
+    for(int i = 0; i < n; ++i)
+    {
+        if(i) a[i] = a[i - 1] + (point(i) - point(i - 1)).norm();
+        u[i] = bem_.velocity(i*ns + j, k).dot((point(std::min(n - 1, i + 1)) - point(std::max(0, i - 1))).normalized());
+    }
+    // the stagnation point next to the leading edge
+    int m = -1;
+    for(int i = 1; i < n - 2; ++i) if(u[i] < 0.0 && u[i + 1] >= 0.0 && (m < 0 || std::abs(i - nc + 1) < std::abs(m - nc + 1))) m = i;
+    if(m < 0) return {};
+    const double q = -u[m]/(u[m + 1] - u[m]), at = 0.97;
+    auto chord = [&](int i) {return 0.5*(1.0 - std::cos(M_PI*(i + 0.5 - nc)/nc));};       // coral_prop_geometry.h
+    std::vector<double> s = {0.0}, U = {0.0};
+    double end = 0.0, from = trip < 0.0 ? -1.0 : 1.0e30, before = 0.0;
+    const int d = side ? 1 : -1;
+    for(int i = side ? m + 1 : m; i >= 0 && i < n; i += d)
+    {
+        const double x = std::fabs(a[i] - a[m] - q*(a[m + 1] - a[m])), z = chord(i);
+        // ahead of the leading edge the wall goes on around it
+        const bool past = side ? i >= nc : i < nc;
+        if(!(x > s.back())) continue;
+        auto part = [&](double p) {return before < p ? s.back() + (x - s.back())*(p - before)/(z - before) : 0.0;};
+        if(past && trip >= 0.0 && from > 1.0e29 && z >= trip) from = part(trip);
+        if(past && end == 0.0 && z >= at) end = part(at);
+        s.push_back(x);
+        U.push_back(std::fabs(u[i]));
+        before = past ? z : 0.0;
+    }
+    if(s.size() < 4) return {};
+    if(end == 0.0) end = s.back();
+    return boundary_layer(s, U, set_.nu, end, from);
+}
+
+std::vector<prop_strip> propeller::strips(bool layers, double trip) const
 {
     std::vector<prop_strip> a;
     for(int j = 0; j < set_.ns; ++j)
@@ -450,6 +489,8 @@ std::vector<prop_strip> propeller::strips() const
             a.push_back(s);
         }
     }
+    // without a viscosity boundary_layer throws
+    if(layers) parallel_for((int)a.size(), [&](int i) {for(int side : {0, 1}) a[i].layer[side] = layer(i/geo_.blades, unsteady_ ? i%geo_.blades : 0, side, trip);});
     return a;
 }
 

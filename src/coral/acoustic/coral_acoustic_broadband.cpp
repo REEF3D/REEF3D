@@ -153,6 +153,58 @@ std::string turbulence_noise::note(const sound_strip &q, double rate, double alo
     return s;
 }
 
+trailing_noise::trailing_noise(double trip) : trip_(trip)
+{
+    if(!(trip < 1.0)) throw std::runtime_error("trailing edge: the layers must become turbulent ahead of it, trip < 1");
+}
+
+double trailing_noise::wall_pressure(const sound_layer &a, double f)
+{
+    if(!(a.U > 0.0) || !(a.shear > 0.0) || !(f > 0.0)) return 0.0;
+    const double D = a.delta/a.delta1, beta = std::max(0.0, std::min(21.0, a.gradient)), q = 2.0*M_PI*f*a.delta1/a.U;
+    const double A = 3.7 + 1.5*beta, B = std::min(3.0, 19.0/std::sqrt(a.scales)) + 7.0, F = 4.76*std::pow(1.4/D, 0.75)*(0.375*A - 1.0), P = 0.8*std::pow(beta + 0.5, 0.75);
+    // powers up to 35: by their logarithms
+    const double top = std::log(2.82*D*D*(4.2*P/D + 1.0)*q*q) + A*std::log(6.13*std::pow(D, -0.75) + F);
+    const double x = A*std::log(4.76*std::pow(q, 0.75) + F), y = B*std::log(8.8*std::pow(a.scales, -0.57)*q), m = std::max(x, y);
+    return 2.0*M_PI*a.shear*a.shear*a.delta1/a.U*std::exp(top - m)/(std::exp(x - m) + std::exp(y - m));
+}
+
+cplx trailing_noise::lift(double K, double M, double X, double Y)
+{
+    const double be2 = 1.0 - M*M, mu = M*K/be2, kx = K/0.8, ka = mu*std::sqrt(std::max(0.0, 1.0 - be2*Y*Y));
+    const double A = kx + mu*(M - X), B = kx + ka + M*mu, D = std::max(1e-12, ka + mu*X);
+    const cplx c = 1.0 + I;
+    return I/A*(c*std::sqrt(B/D)*sound_fresnel(2.0*D) + std::exp(2.0*I*A)*(1.0 - c*sound_fresnel(2.0*B)));
+}
+
+cplx trailing_noise::force(const sound_strip &q, double f, double X, double Y, const sound_medium &m) const
+{
+    const double U = q.W.norm(), b = 0.5*q.chord, w = 2.0*M_PI*f;
+    if(!(U > 0.0) || !(f > 0.0)) return 0.0;
+    const double G = wall_pressure(q.layer[0], f) + wall_pressure(q.layer[1], f);
+    if(!(G > 0.0)) return 0.0;
+    const double M = U/m.c0, K = w*b/U, kx = w/(0.8*U), r = w*Y/m.c0/kx, l = 0.62/(0.62*0.62 + r*r)/kx;
+    // the phase about the leading edge
+    return b*std::sqrt(2.0*q.span*l*G)*lift(K, M, X, Y)*std::exp(-2.0*I*M*K/(1.0 - M*M)*(M - X));
+}
+
+std::string trailing_noise::note(const sound_strip &q, double, double, double) const
+{
+    char s[1100];
+    auto side = [](const sound_layer &a)
+    {
+        char t[160];
+        if(!(a.U > 0.0)) return std::string("no turbulent layer");
+        std::snprintf(t, sizeof(t), "layer %.3g m, displacement %.3g m, wall stress %.3g Pa, gradient %.2g", a.delta, a.delta1, a.shear, a.gradient);
+        return std::string(t);
+    };
+    std::snprintf(s, sizeof(s), "modelled: Amiet's theory with an EMPIRICAL spectrum of the wall pressure (Rozenberg et al.); against sound measured in air: a section in two tunnels 2.7 dB rms (mean +0.6) and "
+                  "3.0 dB rms (mean -1.9), none in water; not confirmed for a propeller: one in air, 0.3 m, Reynolds number 1e5, was 8 to 19 dB louder than this (1 to 4 kHz); about 2 dB too loud where the chord is "
+                  "less than an eighth of the wave length; at %.2f R: face %s; back %s",
+                  q.place, side(q.layer[0]).c_str(), side(q.layer[1]).c_str());
+    return s;
+}
+
 cavitation_noise::cavitation_noise(int Z, double D, double n, formula kind, double from) : kind_(kind), q_(Z*std::pow(D, 4)*n*n*n)
 {
     if(Z < 1 || !(D > 0.0) || !(n > 0.0) || !(from >= 0.0)) throw std::runtime_error("cavitation: blades, diameter and revolutions > 0, frequency >= 0");

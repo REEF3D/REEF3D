@@ -46,6 +46,8 @@ Author: Ahmet Soydan
 //                          sum, as 'all'. sound_broadband_density.dat: the same mechanisms as densities [Pa^2/Hz], 4 values per third octave.
 //                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones.
 //                          Cavitation is empirical and begins at a frequency of its own: below it the total is without it.
+//                          With 'trailing_edge' the file says on what part of the blades the boundary layers are turbulent, only those sound, and where
+//                          they separate ahead of the edge (coral/prop/coral_prop_boundary.h)
 //                          Of a propeller in turbulence (word turbulence of its line, coral/prop/coral_prop_turbulence.h) also 'turbulence_panels': what its
 //                          signal has between the tones, as a power density (Hann, segments of 4 revolutions), up to the frequency that steps
 //                          and panels resolve. The inflow is a model, the answer of the blades is computed. Never written without that word:

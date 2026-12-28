@@ -6,7 +6,7 @@ every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
 `io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
-models beside them (`acoustic_broadband`): the leading edges in turbulence and, empirical, sheet cavitation.
+models beside them (`acoustic_broadband`): the leading edges in turbulence, the trailing edges and, empirical, sheet cavitation.
 
 ## Content
 
@@ -19,7 +19,7 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence and, 
 * `coral_acoustic_spectrum.h/.cpp`: mean square and level (dB re 1 uPa), tones by least squares, power density (Welch), third
   octaves (base ten), and their files. The definitions are in the header.
 * `coral_acoustic_broadband.h/.cpp`: broadband sound of blades from models of a section, as densities, no signals. `section_noise`: what a mechanism has to
-  give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `cavitation_noise`: Brown's formula for sheet
+  give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `trailing_noise`: his theory of a trailing edge below a turbulent boundary layer, with an empirical spectrum of the wall pressure; `cavitation_noise`: Brown's formula for sheet
   cavitation, empirical; `strip_sound`: from the strips of turning blades
   to an observer, the same for every mechanism. The equations are in the header.
 
@@ -37,6 +37,7 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence and, 
     const turbulence_noise g(0.45, 0.79);                        // rms velocity of a component [m/s], integral length [m]
     const std::vector<double> S = strip_sound(g, medium, strips, x, v, t0, t1, edges);     // Pa^2/Hz in every cell between the edges
     const cavitation_noise c(4, 7.9, 1.6);                       // blades, diameter [m], n [1/s]; the strips with their 'swept'
+    const trailing_noise e;                                      // the strips with the boundary layers of their two sides, 'layer'
 
 * **Broadband sound is added as mean squares** per band to the tones and to other mechanisms, never as levels, never into a signal in time.
 * **The turbulence is the user's.** Nothing in CORAL computes it: the panel method has none. The power goes with w^2: twice the intensity is 6 dB.
@@ -143,6 +144,38 @@ Against exact fields and other ways to the same number:
 
 26 deliberate errors in the model were each found by the test.
 
+### Broadband sound: a trailing edge
+
+`trailing_noise`: Amiet's theory (1976) turns the pressure that a turbulent boundary layer puts on the wall into sound at the edge. The spectrum of that pressure is an EMPIRICAL fit (Rozenberg, Robert and Moreau, AIAA J.
+50, 2012), so is the length of the eddies along the span (Corcos). The layers come from outside (`prop/coral_prop_boundary.h`). Theory minus measurement, in air, digitised; nothing is fitted here
+(`fnpf-coral/acoustics/checks/13_*`; in the unit test only the second section, with the layer of XFOIL: -2.7 dB, rms 3.4):
+
+| measurement | mean | rms |
+|---|---|---|
+| **section NACA 0012, chord 0.30 m, tripped, 32 to 71 m/s**, 66 third octaves (Brooks, Pope and Marcolini, NASA RP-1218, 1989), layers computed from the panels | +0.6 dB | **2.7 dB** |
+| the same section, chord 0.61 m, 69.5 m/s, 24 values (Brooks and Hodgson, J. Sound Vib. 78, 1981), layers from the panels | -1.9 dB | **3.0 dB** |
+| the last one with the measured wall pressure instead of the fit: Amiet's step alone | +0.6 dB | 2.3 dB |
+| wall pressure itself, 18 and 77 mm ahead of the edge, layers from the panels | -3.2, -2.8 dB | 3.5, 3.3 dB |
+| propeller in air without turbulence, 2 blades, 0.30 m, 100 1/s, Reynolds number 1e5 (Go et al. 2024), 1 to 4 kHz, 3 directions, read by eye (+-2 dB) | **-19 to -8 dB** | |
+
+* **No propeller confirms it.** The one measured is 8 to 19 dB louder. Its sections are not published (three guesses are within 1 dB of each other). The authors see two possible reasons
+  for this sound: small eddies left in the stream, or the trailing edges themselves. If it is the edges, the model is that much too low at such small Reynolds numbers. Bubbles in a laminar layer and blunt edges are not in the model either.
+* **There is no measurement in water behind it.**
+* **Two errors cancel in part at the first section:** the computed layers are 34 to 41 % thinner than those measured just behind the edge, the fit makes more pressure than that of Goody (which gives -6.3 dB, rms 7.6 there).
+* **A cambered section at 16 m/s** (figure 18 of Rozenberg et al.) is not used for the level: the band of its axis is not given. The theory is 14.7 dB below it, the curve of the authors 8 to 12 dB above ours.
+* **Chords that are short against the sound wave,** as in water at low frequency: the theory lets the plate go on ahead without end. With a finite chord in water without compressibility (`13_short_chord`) the force is 2.1 dB smaller
+  for reduced frequencies w b/U above 10, 1.5 dB at 2, 0.7 at 1. The model is that much too loud there. Nothing is corrected.
+* **Not in it:** a blunt edge and its tone (singing), the tones of laminar layers, the sound of separated water, roughness. Where a layer separates ahead of the edge its last values before are used; the files say on what part of the blades.
+
+| case | error |
+|---|---|
+| lift: its closed form against the integral over the chord | 3.0e-7 |
+| the force against Amiet's formula by hand | 5.5e-8 |
+| wall pressure: five curves drawn by its authors, read by eye; without a gradient against Goody's formula | 1.1 dB; 0.95 dB |
+| the image of a free surface, against both paths by hand | 0.0004 dB |
+
+19 deliberate errors in this model were each found by the test, 38 in the layers and in what lies between.
+
 ### Broadband sound: sheet cavitation, EMPIRICAL
 
 `cavitation_noise` is a formula through measured levels (N. A. Brown), no model of the collapsing bubbles that make the sound. Two forms, chosen by the user on 28 December 2026: `propeller`
@@ -185,7 +218,7 @@ Broadband: 0.3 us per strip, time and frequency on one thread, with a free surfa
 * Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
-* Broadband sound of trailing edges and of the vortex from the tip, with a cavity in it or without. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
+* Broadband sound of the vortex from the tip, with a cavity in it or without; of trailing edges what is listed above. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
   numerical noise is not broadband sound. In the turbulence noise: humps, the sweep of the leading edge and the short blade (all three, at low frequency: `propeller ... turbulence`), eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
 
 ## May include from

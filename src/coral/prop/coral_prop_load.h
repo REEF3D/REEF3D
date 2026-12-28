@@ -104,7 +104,7 @@ namespace coral
         double turbulence_top() const {return top_;}                    // highest frequency resolved [Hz]
         // the cavities as volumes, per blade and strip, global at its last step
         std::vector<prop_volume> cavities() const;
-        std::vector<prop_strip> strips() const;                         // of the blades, likewise
+        std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;      // of the blades, likewise
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
         // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number

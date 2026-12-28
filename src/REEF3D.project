@@ -1075,6 +1075,7 @@
           <File Name="coral/post/coral_fatigue.h"/>
           <File Name="coral/post/coral_results.h"/>
           <File Name="coral/prop/coral_prop_bem.h"/>
+          <File Name="coral/prop/coral_prop_boundary.h"/>
           <File Name="coral/prop/coral_prop_cavity.h"/>
           <File Name="coral/prop/coral_prop_flow.h"/>
           <File Name="coral/prop/coral_prop_geometry.h"/>
@@ -3002,6 +3003,7 @@
           <File Name="coral/post/coral_fatigue.cpp"/>
           <File Name="coral/post/coral_results.cpp"/>
           <File Name="coral/prop/coral_prop_bem.cpp"/>
+          <File Name="coral/prop/coral_prop_boundary.cpp"/>
           <File Name="coral/prop/coral_prop_cavity.cpp"/>
           <File Name="coral/prop/coral_prop_flow.cpp"/>
           <File Name="coral/prop/coral_prop_geometry.cpp"/>

@@ -8,13 +8,16 @@
 // blade forces. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
 // where its two forms meet, sections against measured spectra (Paterson and Amiet 1976), a random force that turns against the FW-H kernel,
 // also below a free surface, with a moving observer and close by; strips, cells, threads. Sheet cavitation: Brown's formula by hand, against five
-// tunnels and the thrusters of six ships (its errors are part of the test). Errors of the input.
+// tunnels and the thrusters of six ships (its errors are part of the test). Trailing edges: the lift against the pressure on the plate integrated, the
+// wall pressure against the curves of its authors and Goody's, a section against measured sound (Brooks and Hodgson 1981), Amiet's formula, the
+// place of the source by its image in a free surface. Errors of the input.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_parallel.h"
 #include<algorithm>
+#include<array>
 #include<cmath>
 #include<complex>
 #include<cstdio>
@@ -1561,6 +1564,118 @@ static void test_cavitation()
     check(above && std::fabs(most[0] + 4.4) < 0.3 && std::fabs(most[1] - 5.6) < 0.3, fmt("against ducted thrusters at 10 kHz, the whole disc with a cavity: %+.1f dB; that for thrusters %+.1f dB, above all of them", most[0], most[1]));
 }
 
+static void test_trailing()
+{
+    std::cout<<"sound of trailing edges"<<std::endl;
+    using cplx = std::complex<double>;
+    const cplx I(0.0, 1.0);
+    // the pressure exp(-i kx x) (1 + i) E(-B x) on a plate that never ends ahead (its edge at 0, half chord 1; Amiet 1976), integrated over the chord. The
+    // turbulence comes gradually, not at the leading edge: its own part from there on ahead is added
+    double e = 0.0;
+    for(double M : {0.01, 0.1, 0.3}) for(double K : {1.0, 8.0, 30.0}) for(double X : {-0.8, 0.0, 0.7}) for(double Y : {0.0, 0.6})
+    {
+        const double be2 = 1.0 - M*M, mu = M*K/be2, kx = K/0.8, B = kx + mu*std::sqrt(1.0 - be2*Y*Y) + M*mu, A = kx + mu*(M - X);
+        cplx L = I/A*std::exp(2.0*I*A);
+        const int n = 40000;
+        for(int i = 0; i < n; ++i) {const double q = (i + 0.5)/n, x = 2.0*q*q; L += 4.0*q/n*std::exp(I*A*x)*(1.0 + I)*sound_fresnel(B*x);}
+        e = std::max(e, std::abs(L/trailing_noise::lift(K, M, X, Y) - 1.0));
+    }
+    check(e < 1e-5, fmt("the lift against the pressure integrated over the chord: %.1e", e));
+
+    // the wall pressure under four layers with a rising pressure against the curves of Rozenberg et al. 2012, figures 17 and 20 (read within 0.3 dB)
+    auto dB = [](double S) {return 10.0*std::log10(S/4e-10);};
+    const double rho = 1.2, nu = 1.5e-5;
+    auto make = [&](double U, double d, double d1, double tau, double beta)
+    {
+        sound_layer a;
+        a.U = U; a.delta = d; a.delta1 = d1; a.shear = tau; a.gradient = beta; a.scales = d*tau/(rho*U*nu);
+        return a;
+    };
+    const sound_layer bh = make(64.6, 0.0142, 0.00236, 5.43, 3.51);
+    double w = 0.0;
+    auto curve = [&](const sound_layer &a, const std::vector<std::array<double, 2>> &v) {for(const auto &q : v) w = std::max(w, std::fabs(dB(trailing_noise::wall_pressure(a, q[0])) - q[1]));};
+    curve(make(43.6, 0.0256, 0.00526, 1.99, 2.07), {{400, 80.7}, {1000, 78.9}, {5000, 67.8}, {10000, 60.6}});
+    curve(make(19.8, 0.00387, 0.000992, 0.75, 1.68), {{400, 65.8}, {1000, 67.7}, {5000, 59.8}, {10000, 37.6}});
+    curve(make(16.9, 0.00498, 0.00224, 0.167, 20.9), {{400, 66.2}, {1000, 67.3}, {5000, 51.5}, {10000, 33.4}});
+    curve(bh, {{300, 80.0}, {1000, 82.9}, {5000, 76.4}, {9500, 70.0}});
+    // beyond the fit, no gradient against Goody 2004, no layer
+    auto same = [&](double a, double b) {sound_layer x = bh, y = bh; x.gradient = a; y.gradient = b; return trailing_noise::wall_pressure(x, 700.0) == trailing_noise::wall_pressure(y, 700.0);};
+    double g = 0.0;
+    const sound_layer flat = make(35.0, 0.0225, 0.00277, 0.5*1.2*0.00188*35.0*35.0, 0.0);
+    for(double q : {0.01, 0.1, 1.0})
+    {
+        const double f = q*flat.U/flat.delta, o = 2.0*M_PI*q;
+        const double G = 2.0*M_PI*flat.shear*flat.shear*flat.delta/flat.U*3.0*o*o/(std::pow(std::pow(o, 0.75) + 0.5, 3.7) + std::pow(1.1*std::pow(flat.scales, -0.57)*o, 7.0));
+        g = std::max(g, std::fabs(dB(trailing_noise::wall_pressure(flat, f)/G*4e-10)));
+    }
+    check(w < 1.2 && same(21.0, 60.0) && same(0.0, -5.0) && !same(20.0, 21.0) && trailing_noise::wall_pressure(sound_layer(), 700.0) == 0.0 && g < 3.0,
+          fmt("the wall pressure against its authors' curves: at most %.2f dB; without a gradient against Goody's %.2f dB", w, g));
+
+    // a strip at rest in a flow against Amiet's formula in his coordinates, in all directions; the two sides are not correlated
+    sound_medium m;
+    m.c0 = 340.0;
+    m.rho = rho;
+    m.U = Vec3(69.5, 0.0, 0.0);
+    sound_strip q;
+    q.W = m.U;
+    q.chord = 0.6096;
+    q.span = 0.46;
+    q.layer[0] = bh;
+    q.layer[1] = make(40.0, 0.02, 0.004, 2.0, 8.0);
+    auto density = [&](const sound_strip &a, const Vec3 &x, double f) {return strip_sound(trailing_noise(), m, {{0.0, {a}}}, x, Vec3::Zero(), -99.0, 99.0, {f*0.9999, f*1.0001})[0];};
+    double far = 0.0;
+    for(double f : {200.0, 1000.0, 6000.0}) for(const Vec3 &u : {Vec3(0.0, 0.0, 1.0), Vec3(0.6, 0.3, 0.7), Vec3(-0.5, -0.6, -0.6)})
+    {
+        const Vec3 x = 3000.0*u;
+        const double M = 69.5/340.0, o = 2.0*M_PI*f, b = 0.5*q.chord, s = std::sqrt(x(0)*x(0) + (1.0 - M*M)*(x(1)*x(1) + x(2)*x(2))), kx = o/(0.8*69.5), ky = o*x(1)/(m.c0*s);
+        const double l = 0.62/(0.62*0.62 + ky*ky/(kx*kx))/kx, c = o*b*x(2)/(2.0*M_PI*m.c0*s*s);
+        const double S = c*c*0.5*q.span*l*std::norm(trailing_noise::lift(o*b/69.5, M, x(0)/s, x(1)/s))*(trailing_noise::wall_pressure(q.layer[0], f) + trailing_noise::wall_pressure(q.layer[1], f));
+        far = std::max(far, std::fabs(density(q, x, f)/S - 1.0));
+    }
+    sound_strip bare = q;
+    bare.layer[0] = bare.layer[1] = sound_layer();
+    check(far < 2e-3 && density(bare, Vec3(0.0, 0.0, 3000.0), 1000.0) == 0.0, fmt("a strip against Amiet's formula: %.1e; without turbulent layers no sound", far));
+
+    // NACA 0012, chord 0.61 m, 69.5 m/s, 1.2 m above it (Brooks and Hodgson 1981, digitised from Rozenberg et al., figure 21); the layer after XFOIL, 18 mm ahead of the edge
+    const std::vector<std::array<double, 2>> data = {{613, 38.1}, {671, 38.3}, {733, 39.1}, {802, 39.1}, {877, 40.6}, {959, 43.1}, {1049, 42.2}, {1147, 42.2}, {1254, 41.9}, {1372, 40.1}, {1500, 38.8}, {1640, 38.6},
+        {1793, 36.7}, {1961, 36.1}, {2144, 34.5}, {2345, 34.4}, {2564, 32.7}, {2804, 32.2}, {3066, 31.1}, {3353, 30.8}, {3673, 30.7}, {4017, 27.9}, {4392, 27.8}, {4803, 28.7}};
+    q.layer[1] = bh;
+    double mean = 0.0, rms = 0.0;
+    for(const auto &d : data) {const double x = dB(density(q, Vec3(0.0, 0.0, 1200.0), d[0])*1e6) - d[1]; mean += x/data.size(); rms += x*x/data.size();}
+    check(std::fabs(mean) < 3.0 && std::sqrt(rms) < 3.5, fmt("measured section: theory %+.1f dB, rms %.1f dB", mean, std::sqrt(rms)));
+
+    // a blade that hangs down from 1 m below the surface to 5 m: the image says how deep the source is
+    sound_medium sea;
+    sea.weight = -1.0;
+    sound_strip h;
+    h.y = Vec3(0.0, 0.0, -1.0);
+    h.e = -Vec3::UnitZ();
+    h.s = Vec3::UnitY();
+    h.W = 10.0*h.e;
+    h.chord = 4.0;
+    h.span = 0.01;
+    h.layer[0] = bh;
+    double deep = 0.0, shallow = 0.0;
+    for(double f : {150.0, 400.0, 900.0})
+    {
+        const Vec3 x(-20000.0, 0.0, -2000.0);
+        sound_medium open = sea;
+        open.weight = 0.0;
+        const std::vector<double> cell = {f*0.99999, f*1.00001};
+        const double r = strip_sound(trailing_noise(), sea, {{0.0, {h}}}, x, Vec3::Zero(), -99.0, 99.0, cell)[0]/strip_sound(trailing_noise(), open, {{0.0, {h}}}, x, Vec3::Zero(), -99.0, 99.0, cell)[0];
+        // both paths from the trailing edge, 5 m deep; the lift about it is another one in each direction
+        const double M = 10.0/sea.c0, K = 2.0*M_PI*f*2.0/10.0, r1 = std::hypot(20000.0, 1995.0), r2 = std::hypot(20000.0, 2005.0);
+        const cplx L1 = trailing_noise::lift(K, M, 1995.0/r1 + M, 0.0), L2 = trailing_noise::lift(K, M, -2005.0/r2 + M, 0.0);
+        const double want = std::abs(1.0 - L2/L1*std::exp(-I*(2.0*M_PI*f/sea.c0*(r2 - r1))));
+        deep = std::max(deep, std::fabs(std::sqrt(r)/want - 1.0));
+        shallow = std::max(shallow, std::fabs(std::sqrt(r)/std::abs(1.0 - L2/L1*std::exp(-I*(2.0*M_PI*f/sea.c0*0.2*(r2 - r1)))) - 1.0));
+    }
+    check(deep < 0.01 && shallow > 0.3, fmt("below a free surface the sound comes from the trailing edge: %.4f; from the leading edge it would be %.2f away", deep, shallow));
+    const std::string note = trailing_noise().note(q, 100.0, 5.0, 0.0);
+    check(trailing_noise().of_layer() && trailing_noise(0.1).trip() == 0.1 && !turbulence_noise().of_layer() && note.find("EMPIRICAL") != std::string::npos && note.find("displacement 0.00236 m") != std::string::npos
+          && throws([] {trailing_noise x(1.0);}), "what it says about itself; a trip at the trailing edge is an error");
+}
+
 static void test_errors()
 {
     std::cout<<"errors"<<std::endl;
@@ -1600,6 +1715,7 @@ int main()
     test_spectrum();
     test_broadband();
     test_cavitation();
+    test_trailing();
     test_errors();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;

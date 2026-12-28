@@ -12,7 +12,9 @@
 // ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input. The part of the
 // disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand. Synthetic turbulence: the
 // field against von Karman's spectrum, short gusts against Sears' function, a gust on the blades; as a load: against the same by hand, on a
-// ship, left-handed, restart, twin screws; the sound between the tones, the files and their total with the strips, errors.
+// ship, left-handed, restart, twin screws; the sound between the tones, the files and their total with the strips, errors. Boundary layers: a flat
+// plate, a stagnation point, separation (Howarth), a section against XFOIL and measured layers; on the propeller in steady flow, in time, under a
+// cavity, with a trip; the sound of the trailing edges in the files, by hand, errors.
 // Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
@@ -23,6 +25,7 @@
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_runner.h"
 #include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_boundary.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_geometry.h"
@@ -2760,6 +2763,271 @@ static void test_turbulence()
     for(const char *q : {"coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt"}) std::remove(q);
 }
 
+static void test_layer()
+{
+    std::cout<<"boundary layers and the sound of trailing edges"<<std::endl;
+    const double nu = 1.0e-6;
+    auto even = [](double end, int n) {std::vector<double> s; for(int i = 0; i <= n; ++i) s.push_back(end*i/n); return s;};
+    // laminar: a flat plate (Blasius: 0.664, 0.664, 2.59), a stagnation point (Hiemenz: theta^2 U'/nu = 0.0855; Thwaites' method gives 0.075), U = 1 - s
+    // separates at 0.120 (Howarth)
+    {
+        const std::vector<double> s = even(1.0, 20);
+        const prop_layer a = boundary_layer(s, std::vector<double>(21, 0.5), nu, 0.6);
+        const double Rx = 0.5*0.6/nu, th = a.theta*std::sqrt(Rx)/0.6, cf = a.cf*std::sqrt(Rx);
+        std::vector<double> u, v;
+        for(double x : s) {u.push_back(2.0*x); v.push_back(1.0 - x);}
+        const prop_layer b = boundary_layer(s, u, nu, 0.5), c = boundary_layer(s, v, 0.01, 0.5);
+        check(!a.turbulent() && std::fabs(th/0.664 - 1.0) < 0.02 && std::fabs(cf/0.664 - 1.0) < 0.02 && std::fabs(a.H/2.59 - 1.0) < 0.02 && std::fabs(a.gradient()) < 1e-12 && std::fabs(b.theta*b.theta*2.0/nu - 0.075) < 1e-3
+              && std::fabs(c.start - 0.1199) < 0.005, fmt("laminar: plate theta %.3f, friction %.3f, H %.2f; stagnation point %.4f; U = 1 - s separates at %.3f", th, cf, a.H, b.theta*b.theta*2.0/nu, c.start));
+    }
+    // turbulent, a flat plate: natural and with a trip; the friction against the logarithmic law 2/(ln(Rt)/0.384 + 4.127)^2, the balance of the momentum
+    {
+        const std::vector<double> s = even(3.0, 30), u(31, 10.0);
+        const prop_layer a = boundary_layer(s, u, nu, 3.0), b = boundary_layer(s, u, nu, 3.0, 0.05), c = boundary_layer(s, u, nu, 1.5, 0.05);
+        double e = 0.0, sum = 0.0, in = 0.0;
+        for(const prop_layer &q : {b, c}) e = std::max(e, std::fabs(q.cf*0.5*std::pow(std::log(10.0*q.theta/nu)/0.384 + 4.127, 2) - 1.0));
+        // and with the velocity defect of such layers, H = 1/(1 - 7.1 (Cf/2)^0.5)
+        const double shape = std::fabs(b.H*(1.0 - 7.1*std::sqrt(0.5*b.cf)) - 1.0);
+        const int n = 40;
+        for(int i = 0; i < n; ++i)
+        {
+            const prop_layer q = boundary_layer(s, u, nu, 1.5 + 1.5*(i + 0.5)/n, 0.05);
+            sum += 0.5*q.cf*1.5/n;
+            in += 0.0306*std::pow((q.delta - q.delta1)/q.theta - 3.0, -0.6169)*1.5/n;         // Head: the water that comes into the layer
+        }
+        in = std::fabs(in/(b.delta - b.delta1 - c.delta + c.delta1) - 1.0);
+        // Michel's criterion with the laminar layer above: 0.671 Rx^0.5 = 1.174 (1 + 22400/Rx) Rx^0.46
+        const double Rx = 10.0*a.start/nu;
+        double R0 = 1e6, R1 = 1e7;
+        for(int i = 0; i < 60; ++i) {const double R = std::sqrt(R0*R1); (std::sqrt(0.45*R) > 1.174*(1.0 + 22400.0/R)*std::pow(R, 0.46) ? R1 : R0) = R;}
+        check(a.turbulent() && std::fabs(Rx/R0 - 1.0) < 0.03 && std::fabs(b.start - 0.05) < 0.004 && b.theta > a.theta && e < 0.065 && std::fabs(sum/(b.theta - c.theta) - 1.0) < 0.002 && shape < 0.03 && in < 0.002 && std::fabs((b.delta - b.delta1)/b.theta - 3.3 - 0.8234*std::pow(b.H - 1.1, -1.287)) < 1e-9 && b.delta > 7.0*b.delta1,
+              fmt("turbulent plate: by itself from Rx %.2e on; friction within %.1f %%, H within %.1f %% of the laws of the wall and the wake, balance of momentum %.1e, of the water that comes in %.1e", Rx, 100*e, 100*shape, std::fabs(sum/(b.theta - c.theta) - 1.0), in));
+        // and a pressure that rises until it separates: the values are those before it
+        std::vector<double> v;
+        for(double x : s) v.push_back(10.0 - 2.5*x);
+        const prop_layer d = boundary_layer(s, v, nu, 2.9, 0.05), f = boundary_layer(s, v, nu, 0.8, 0.05);
+        check(d.separated && d.H > 2.2 && d.H <= 2.4 && d.U > 3.0 && !f.separated && f.H > b.H && f.gradient() > 0.3 && std::fabs(f.slope + 2.5) < 1e-9 && std::fabs(f.U - 8.0) < 1e-9 && std::fabs(f.gradient() - 5.0*f.theta/(f.cf*8.0)) < 1e-12,
+              fmt("rising pressure: H %.2f, parameter %.1f; separated where the water is at %.2f of its first speed", f.H, f.gradient(), d.U/10.0));
+        check(throws([&] {boundary_layer(s, u, 0.0, 1.0);}, "viscosity") && throws([&] {boundary_layer({0.0, 1.0, 1.0}, {1.0, 1.0, 1.0}, nu, 1.0);}, "follow") && throws([&] {boundary_layer(s, {1.0}, nu, 1.0);}, "points"),
+              "errors of what it is given");
+    }
+    // NACA 0012 without angle of attack in air, from the panels: 0.61 m at 69.5 m/s against XFOIL 6.9 (Y. Rozenberg et al., AIAA J. 50, 2012, table 2);
+    // 0.30 m, tripped, against the measured thicknesses behind the edge (T. F. Brooks, D. S. Pope, M. A. Marcolini, NASA RP-1218, 1989)
+    {
+        const int nc = 28;
+        wing w;
+        w.make(nc, 400.0, [](double t)
+        {
+            const double x = 0.5*(1.0 - std::cos(t)), y = 0.6*(0.2969*std::sqrt(x) - 0.1260*x - 0.3516*x*x + 0.2843*x*x*x - 0.1036*x*x*x*x);
+            return Vec3(x, 0.0, std::fabs(t) > M_PI - 1e-9 ? 0.0 : t < 0.0 ? -y : y);
+        }, {0.0, 1.0, 10.0, 100.0}, false);
+        w.b.steady(std::vector<Vec3>(w.b.panels(), Vec3::UnitX()));
+        std::vector<double> x = {0.0}, s = {0.0}, u = {0.0};
+        Vec3 at = Vec3::Zero();
+        for(int i = nc; i < 2*nc; ++i)
+        {
+            const Vec3 c = w.b.panel()[3*i + 1].c;
+            s.push_back(s.back() + std::hypot(c(0) - at(0), c(2) - at(2)));
+            x.push_back(c(0));
+            u.push_back(w.b.velocity(3*i + 1, 0).norm());
+            at = c;
+        }
+        auto layer = [&](double c, double U, double xc, double trip)
+        {
+            std::vector<double> a = s, b = u;
+            for(double &q : a) q *= c;
+            for(double &q : b) q *= U;
+            size_t k = 1;
+            while(x[k] < xc) ++k;
+            return boundary_layer(a, b, 1.5e-5, c*(s[k - 1] + (s[k] - s[k - 1])*(xc - x[k - 1])/(x[k] - x[k - 1])), trip);
+        };
+        const prop_layer a = layer(0.6096, 69.5, 1.0 - 0.018/0.6096, -1.0), b = layer(0.6096, 69.5, 1.0 - 0.077/0.6096, -1.0), c = layer(0.3048, 71.3, 0.97, 0.02);
+        auto off = [](const prop_layer &q, double U, double d1, double th, double tau) {return std::max({5.0*std::fabs(q.U/U - 1.0), std::fabs(q.delta1/d1 - 1.0), std::fabs(q.theta/th - 1.0), std::fabs(0.6*q.cf*q.U*q.U/tau - 1.0)});};
+        const double e1 = off(a, 64.6, 2.36e-3, 1.57e-3, 5.43), e2 = off(b, 69.3, 1.62e-3, 1.12e-3, 8.52);
+        check(e1 < 0.15 && e2 < 0.18 && std::fabs(a.gradient()/3.51 - 1.0) < 0.3 && std::fabs(b.gradient()/0.60 - 1.0) < 0.1 && c.delta1 > 0.55*2.68e-3 && c.delta1 < 2.68e-3,
+              fmt("a section against XFOIL: thicknesses and friction within %.0f and %.0f %%, gradient %.2f (3.51); tripped %.2f mm, measured behind the edge 2.68 mm", 100*e1, 100*e2, a.gradient(), 1e3*c.delta1));
+    }
+
+    // on the propeller: all blades alike, also in time; both sides; the angle of attack; without them as before; the scale; a trip
+    const prop_geometry g = e779a();
+    prop_settings s;
+    s.nc = 14; s.ns = 8; s.nh = 5; s.align = 0; s.revs = 1.0; s.far = 1.0; s.steps = 40; s.nu = 1.0e-6;
+    const double n = 25.0;
+    auto mean = [&](const propeller &p, double trip, int side, const std::function<double(const prop_layer&, const prop_strip&)> &f)
+    {
+        double a = 0.0, b = 0.0;
+        for(const prop_strip &q : p.strips(true, trip)) if(q.r > 0.5*g.tip_radius() && q.r < 0.9*g.tip_radius()) {a += f(q.layer[side], q); ++b;}
+        return a/b;
+    };
+    auto speed = [](const prop_layer &l, const prop_strip &q) {return l.U/q.W.norm();};
+    auto thick = [](const prop_layer &l, const prop_strip &q) {return l.delta1/q.chord;};
+    auto start = [](const prop_layer &l, const prop_strip &q) {return l.start/q.chord;};
+    {
+        propeller p(g, s), u(g, s, true), high(g, s);
+        p.steady(0.8*n*g.D, n);
+        high.steady(0.5*n*g.D, n);
+        u.start([&](const Vec3&) {return Vec3(0.8*n*g.D, 0.0, 0.0);}, n);
+        for(int i = 0; i < 3; ++i) u.step();
+        const std::vector<prop_strip> a = p.strips(true), b = u.strips(true), c = p.strips();
+        double blades = 0.0, time = 0.0;
+        bool none = true, on = true;
+        for(size_t i = 0; i < a.size(); ++i) for(int k : {0, 1})
+        {
+            blades = std::max(blades, std::fabs(a[i].layer[k].theta/a[i - i%4].layer[k].theta - 1.0));
+            if(a[i].r < 0.95*g.tip_radius()) time = std::max(time, std::fabs(b[i].layer[k].U/a[i].layer[k].U - 1.0));
+            none = none && c[i].layer[k].U == 0.0 && !c[i].layer[k].turbulent();
+            on = on && a[i].layer[k].turbulent();
+        }
+        check(a.size() == 32 && blades < 1e-12 && time < 0.02 && none && on, fmt("on the propeller: all blades alike %.1e, in time as steady within %.1f %%", blades, 100*time));
+        // more load: the back faster ahead and slower behind, a thicker layer on it that is turbulent earlier; the face the other way
+        const double f0 = mean(p, -1, 0, thick), f1 = mean(high, -1, 0, thick), b0 = mean(p, -1, 1, thick), b1 = mean(high, -1, 1, thick);
+        check(b1 > 1.1*b0 && f1 < f0 && b0 > f0 && mean(high, -1, 1, start) < mean(p, -1, 1, start) && mean(p, -1, 0, speed) > 0.85 && mean(p, -1, 1, speed) < 1.05,
+              fmt("displacement thickness over the chord, face and back: %.5f %.5f, with more load %.5f %.5f; speed over the back's edge %.3f of the inflow", f0, b0, f1, b1, mean(p, -1, 1, speed)));
+        // by hand from the panels: the back of a strip
+        const int j = 4, m = 2*s.nc;
+        auto at = [&](int i) {return p.flow().panel()[std::max(0, std::min(m - 1, i))*s.ns + j].c;};
+        auto speed_at = [&](int i) {return p.flow().velocity(i*s.ns + j, 0).dot((at(i + 1) - at(i - 1)).normalized());};
+        std::vector<double> z = {0.0}, q = {0.0}, xc = {0.0};
+        for(int i = 1; i < m; ++i)
+        {
+            const double v0 = speed_at(i - 1), v1 = speed_at(i), d = (at(i) - at(i - 1)).norm();
+            const bool first = z.size() == 1 && v0 < 0.0 && v1 >= 0.0;
+            if(!first && z.size() == 1) continue;
+            z.push_back(first ? d*v1/(v1 - v0) : z.back() + d);
+            q.push_back(v1);
+            xc.push_back(0.5*(1.0 - std::cos(M_PI*(i + 0.5 - s.nc)/s.nc)));
+        }
+        size_t k = xc.size() - 1;
+        while(xc[k - 1] > 0.97) --k;
+        const prop_layer h = boundary_layer(z, q, s.nu, z[k - 1] + (z[k] - z[k - 1])*(0.97 - xc[k - 1])/(xc[k] - xc[k - 1])), &l = a[j*4].layer[1];
+        check(std::fabs(h.U/l.U - 1.0) < 1e-9 && std::fabs(h.delta1/l.delta1 - 1.0) < 1e-9 && std::fabs(h.start/l.start - 1.0) < 1e-9, fmt("the back of a strip by hand: speed %.1e, thickness %.1e, begin of the turbulence %.1e apart", std::fabs(h.U/l.U - 1.0), std::fabs(h.delta1/l.delta1 - 1.0), std::fabs(h.start/l.start - 1.0)));
+        const double trip = mean(p, 0.1, 0, start), by = mean(p, -1, 0, start), t0 = mean(p, 0.1, 0, thick);
+        s.nu = 1.0e-8;
+        propeller big(g, s);
+        big.steady(0.8*n*g.D, n);
+        check(trip > 0.09 && trip < 0.14 && by > 0.3 && t0 > f0 && mean(big, -1, 1, thick) < 0.7*b0, fmt("the face is turbulent from %.2f of the chord on, tripped at 0.1 from %.3f; at 100 times the Reynolds number the layer is %.2f as thick", by, trip, mean(big, -1, 1, thick)/b0));
+        s.nu = 0.0;
+        propeller dry(g, s);
+        dry.steady(0.8*n*g.D, n);
+        check(throws([&] {dry.strips(true);}, "viscosity") && !throws([&] {dry.strips();}), "without a viscosity there are no layers");
+        s.nu = 1.0e-6;
+    }
+    // no layer on the back under a sheet cavity
+    {
+        write_cavity(1e-4);
+        prop_cavity c;
+        std::string msg;
+        c.read(cavity_file, msg);
+        s.cavity = std::make_shared<prop_cavity>(c);
+        propeller p(g, s, true);
+        p.start([&](const Vec3&) {return Vec3(0.8*n*g.D, 0.0, 0.0);}, n);
+        for(int i = 0; i < 3; ++i) p.step();
+        int wet = 0, under = 0, wrong = 0;
+        for(const prop_strip &q : p.strips(true))
+        {
+            (q.swept > 0.0 ? under : wet) += 1;
+            wrong += (q.layer[1].U > 0.0) == (q.swept > 0.0) || !(q.layer[0].U > 0.0);
+        }
+        check(under > 3 && wet > 10 && wrong == 0, fmt("under a given cavity (%.0f of %.0f strips) no layer on the back", under, under + wet));
+        s.cavity.reset();
+        s.vapour = prop_settings::vapour_settings{0.5*s.rho*1.6*n*n*g.D*g.D, Vec3::Zero(), 0.98};
+        propeller v(g, s, true);
+        v.start([&](const Vec3 &X) {return Vec3((0.95 - 0.5*std::exp(-2.0*std::pow(std::atan2(X(1), X(2)), 2)))*n*g.D, 0.0, 0.0);}, n);
+        for(int i = 0; i < 44; ++i) v.step();
+        under = wrong = 0;
+        for(const prop_strip &q : v.strips(true)) {under += q.swept > 0.0; wrong += (q.layer[1].U > 0.0) == (q.swept > 0.0);}
+        check(under > 3 && under < 32 && wrong == 0, fmt("under a computed one (%.0f of 32 strips) neither", under));
+        std::remove(cavity_file);
+    }
+
+    // through the input: the column of the file, its note, by hand from the strips; with turbulence the total has both; the trip
+    write_wake("coral_prop_test_wake.txt");
+    auto text = [&](const std::string &line, const std::string &more="")
+    {
+        std::ostringstream o;
+        o.precision(15);
+        o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*20) << " end 1\npropeller P body ground file coral_prop_e779a.txt hub 0 0 0 rps " << rps << " steps 60 panels 10 7 4 wake_length 1 1 wake_field coral_prop_test_wake.txt speed "
+          << Va << (more.empty() ? " nu 1.1e-6" : more) << "\nacoustics c0 1500 from 0.09\n" << line << "\nacoustic_observer H 1 -1 -3\n";
+        return o.str();
+    };
+    struct table {std::vector<std::vector<double>> v; std::string head;};
+    auto run = [&](const std::string &line, coral_case &c, int steps=60)
+    {
+        std::ostringstream out;
+        c.msg_out = &out;
+        c.m.msg = &out;
+        c.read_string(text(line), ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        for(int i = 0; i < steps; ++i) if(!ti.advance(c.m, i*c.run.dt, c.run.dt)) throw std::runtime_error("step failed");
+        c.sound->write(".", steps/(20*rps), &out);
+        table a;
+        std::ifstream f("sound_broadband.dat");
+        std::string l, w;
+        while(std::getline(f, l))
+        {
+            if(l[0] == '#') {a.head += l + "\n"; continue;}
+            std::istringstream q(l);
+            q >> w >> w;
+            a.v.emplace_back();
+            while(q >> w) a.v.back().push_back(std::stod(w));
+        }
+        for(const char *q : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat"}) std::remove(q);
+        return a;
+    };
+    {
+        const std::string turb = "acoustic_broadband P turbulence 0.1 0.02", edge = "acoustic_broadband P trailing_edge";
+        coral_case c1, c2, c3;
+        const table a = run(edge + " to 9000", c1), b = run(turb + " to 9000\n" + edge + " to 9000", c2), t = run(edge + " trip 0.05 to 9000", c3);
+        double sum = 0.0, same = 0.0, trip = 0.0;
+        for(size_t k = 0; k < a.v.size() && k < b.v.size(); ++k)
+        {
+            // fc f0 f1, then mean square and level of each, of the tones, of all
+            sum = std::max(sum, std::fabs((b.v[k][3] + b.v[k][5] + b.v[k][7])/b.v[k][9] - 1.0));
+            same = std::max(same, std::fabs(b.v[k][5]/a.v[k][3] - 1.0));
+            trip = std::max(trip, std::fabs(10.0*std::log10(t.v[k][3]/a.v[k][3])));
+        }
+        const bool head = a.head.find("trailing_edge[Pa^2]") != std::string::npos && a.head.find("turbulence[Pa^2]") == std::string::npos && b.head.find("turbulence[Pa^2] level[dB] trailing_edge[Pa^2]") != std::string::npos
+                          && a.head.find("EMPIRICAL spectrum of the wall pressure") != std::string::npos && a.head.find("turbulent layers on ") != std::string::npos;
+        check(a.v.size() == 24 && b.v.size() == 24 && head && sum < 3e-6 && same < 1e-6 && trip > 0.05 && trip < 10.0, fmt("sound_broadband.dat: turbulence + trailing edges + tones = total to %.1e, the same alone %.1e; a trip changes it by up to %.1f dB", sum, same, trip));
+
+        // the layers of the last strips in the units of the sound: every second step is kept, one more step of the run is three of the propeller
+        coral_case c4;
+        run(edge, c4, 61);
+        const std::vector<sound_strip> &k = c4.sound->strips(0).back().s;
+        const prop_load *l = nullptr;
+        for(const auto &q : c4.m.load_list) if(auto *w = dynamic_cast<const prop_load*>(q.get())) l = w;
+        const std::vector<prop_strip> p = l->strips(true);
+        double e = 0.0;
+        int laminar = 0;
+        bool last = std::fabs(c4.sound->strips(0).back().t - l->time()) < 1e-9;
+        for(size_t i = 0; last && i < k.size(); ++i) for(int j : {0, 1})
+        {
+            const sound_layer &x = k[i].layer[j];
+            const prop_layer &y = p[i].layer[j];
+            if(!y.turbulent()) {++laminar; e = std::max(e, x.U); continue;}
+            const double tau = 500.0*y.cf*y.U*y.U;
+            e = std::max({e, std::fabs(x.U/y.U - 1.0), std::fabs(x.delta/y.delta - 1.0), std::fabs(x.delta1/y.delta1 - 1.0), std::fabs(x.shear/tau - 1.0), std::fabs(x.gradient - y.gradient()), std::fabs(x.scales/(y.delta*tau/(1000.0*y.U*1.1e-6)) - 1.0),
+                          (double)(x.separated != y.separated)});
+        }
+        check(last && e < 1e-12 && k.size() == 28 && laminar < 28, fmt("the layers that the sound gets: %.1e; %.0f of 56 are laminar", e, laminar));
+    }
+    std::ostringstream out;
+    auto read = [&](const std::string &l, const std::string &word, const std::string &more="")
+    {
+        coral_case c;
+        c.msg_out = &out;
+        c.m.msg = &out;
+        try {c.read_string(text(l, more), ".");}
+        catch(const std::exception &x) {return std::string(x.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    const std::string line = "acoustic_broadband P trailing_edge";
+    check(read(line + " turbulence 0.1 0.02", "one mechanism") && read(line + " cavitation", "one mechanism") && read(line + " trip 1", "0 to 0.9") && read(line + " trip -0.1", "0 to 0.9") && read(line + " trop 0.1", "trop") && read(line + " to 20", "blade rate")
+          && read(line + "\n" + line, "there already") && read(line, "viscosity", " nu 0"), "errors of the input name what is wrong");
+    std::remove("coral_prop_test_wake.txt");
+}
+
 int main()
 {
     if(threads() < 2) set_threads(4);
@@ -2780,6 +3048,7 @@ int main()
     test_vapour_load();
     test_swept();
     test_turbulence();
+    test_layer();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;
     return nfail ? 1 : 0;
 }

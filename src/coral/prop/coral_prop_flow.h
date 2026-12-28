@@ -49,6 +49,7 @@ Author: Ahmet Soydan
 
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_boundary.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_geometry.h"
 #include"coral/prop/coral_prop_vapour.h"
@@ -96,7 +97,9 @@ namespace coral
     // a strip of a blade at a time, for its broadband sound: middle of its leading edge; at a quarter of the chord its velocity, the water over it
     // (relative to it, without what the propeller itself induces) and the unit vectors along the chord to the trailing edge and along the radius.
     // swept: propeller::swept over the number of blades, so the sum over the strips of all blades is that of the propeller
-    struct prop_strip {Vec3 y, v, W, e, s; double chord, span, thickness, r, swept;};
+    // layer: only if they are asked for: on the face and on the back (the side of low pressure), at 0.97 of the chord, for at the trailing edge
+    // itself the water of a potential flow stops. U 0: none, that is a side under a sheet cavity
+    struct prop_strip {Vec3 y, v, W, e, s; double chord, span, thickness, r, swept; prop_layer layer[2];};
 
     class propeller
     {
@@ -150,7 +153,9 @@ namespace coral
         bool cavitates() const {return sheet_ || set_.vapour;}
         Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*set_.ns, set_.ns).rowwise().sum().head(3)) : Vec3::Zero();}
         const prop_sheet *cavity() const {return sheet_ ? &*sheet_ : nullptr;}
-        std::vector<prop_strip> strips() const;                 // from the hub to the tip, each on all blades; axes that do not turn
+        // from the hub to the tip, each on all blades; axes that do not turn. layers: with their boundary layers, turbulent from the part 'trip' of the
+        // chord on (< 0: where they become it by themselves); needs nu > 0
+        std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;
         // perturbation potential and velocity at a point that does not turn
         double potential(const Vec3 &X) const;
         Vec3 velocity(const Vec3 &X) const;
@@ -174,6 +179,7 @@ namespace coral
         void set_vapour();                                      // its pressure at the present angle
         // through panel i of the inflow relative to the blades that are turned by R
         double flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const;
+        prop_layer layer(int strip, int sector, int side, double trip) const;
         void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
         prop_load_sum load(int first, int last, int sector) const;
 

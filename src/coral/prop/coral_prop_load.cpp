@@ -142,9 +142,9 @@ std::vector<prop_volume> prop_load::cavities() const
     return s;
 }
 
-std::vector<prop_strip> prop_load::strips() const
+std::vector<prop_strip> prop_load::strips(bool layers, double trip) const
 {
-    std::vector<prop_strip> s = p_->strips();
+    std::vector<prop_strip> s = p_->strips(layers, trip);
     const Mat3 A = A_*S_;
     for(prop_strip &q : s)
     {

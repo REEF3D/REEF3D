@@ -79,6 +79,7 @@ void sound_output::add_broadband(const prop_load &p, std::shared_ptr<const secti
     for(const auto &b : broad_) if(b.first == &p && b.second->name() == x->name()) throw std::runtime_error(x->name() + " of the propeller '" + p.name() + "' is there already");
     if(!(to > p.blade_rate())) throw std::runtime_error("the frequency must be above the blade rate");
     if(x->of_cavity() && !p.flow().cavitates()) throw std::runtime_error("the propeller '" + p.name() + "' has no cavity: 'cavity <file>' or 'cavitation <Pa>' is needed on its line");
+    if(x->of_layer() && !(p.settings().flow.nu > 0.0)) throw std::runtime_error(x->name() + " needs a viscosity: 'nu' on the line of the propeller '" + p.name() + "' > 0");
     broad_.emplace_back(&p, std::move(x));
     to_ = std::max(to_, to);
 }
@@ -171,19 +172,34 @@ void sound_output::keep_strips(source &s, double t)
     if((i - std::max(0L, s.first))%s.keep) return;
     sound_strips a;
     a.t = t;
-    for(const prop_strip &q : s.p->strips())
+    std::vector<prop_strip> strips = s.p->strips();
+    // what everybody hears before the time of the tones is not needed
+    bool late = obs_.empty();
+    for(const observer &o : obs_) late = late || t + 1.2*(o.x + o.v*t - strips[0].y).norm()/s_.c0 >= s.from;
+    if(!late) return;
+    for(const auto &x : s.model) if(x->of_layer()) strips = s.p->strips(true, x->trip());
+    for(const prop_strip &q : strips)
     {
         sound_strip b;
         b.y = q.y; b.v = q.v; b.W = q.W; b.e = q.e; b.s = q.s;
         b.chord = q.chord; b.span = q.span; b.thickness = q.thickness;
         b.place = q.r/s.p->flow().geometry().tip_radius();
         b.swept = q.swept;
+        for(int side : {0, 1})
+        {
+            const prop_layer &l = q.layer[side];
+            if(!l.turbulent()) continue;
+            sound_layer &y = b.layer[side];
+            y.U = l.U;
+            y.delta = l.delta;
+            y.delta1 = l.delta1;
+            y.shear = 0.5*s_.rho*l.cf*l.U*l.U;
+            y.gradient = l.gradient();
+            y.scales = 0.5*l.cf*l.U*l.delta/s.p->settings().flow.nu;
+            y.separated = l.separated;
+        }
         a.s.push_back(b);
     }
-    // what everybody hears before the time of the tones is not needed
-    bool late = obs_.empty();
-    for(const observer &o : obs_) late = late || t + 1.2*(o.x + o.v*t - a.s[0].y).norm()/s_.c0 >= s.from;
-    if(!late) return;
     if(s.first < 0) s.first = i;
     s.strips.push_back(std::move(a));
     // a long run: fewer of them, at other revolutions but at all angles as before
@@ -505,7 +521,22 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
             if(s->strips.empty()) continue;
             const sound_strip *at = &s->strips.back().s[0];
             for(const sound_strip &a : s->strips.back().s) if(std::fabs(a.place - 0.7) < std::fabs(at->place - 0.7)) at = &a;
-            for(const auto &k : s->model) std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(*at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R, swept(i)).c_str());
+            for(const auto &k : s->model)
+            {
+                std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(*at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R, swept(i)).c_str());
+                if(!k->of_layer()) continue;
+                // parts of the wetted area of both sides, over the times that are kept
+                double all = 0.0, on = 0.0, off = 0.0;
+                for(const sound_strips &a : s->strips) for(const sound_strip &b : a.s) for(const sound_layer &l : b.layer)
+                {
+                    const double A = b.chord*b.span;
+                    all += A;
+                    if(l.U > 0.0) on += A;
+                    if(l.separated) off += A;
+                }
+                std::fprintf(q, "# %s, %s: turbulent layers on %.0f %% of the area of the blades, on %.0f %% separated ahead of the trailing edge (their last values before it are used)\n",
+                             s->name.c_str(), k->name().c_str(), 100.0*on/all, 100.0*off/all);
+            }
             std::fprintf(q, "# %s: resolved tones up to %.4g Hz (harmonic %d of the blade rate): there are more above, they are not in it\n", s->name.c_str(), s->nh*s->f, s->nh);
         }
     }

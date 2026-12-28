@@ -39,6 +39,21 @@ Author: Ahmet Soydan
 //    harmonics of the blade rate), the stretching of the eddies ahead of a loaded propeller and the thickness of the section (it weakens
 //    the sound where f' thickness/U > 0.5) are not in it.
 //
+//    trailing_noise: the turbulence of the blade's own boundary layers as it passes the trailing edge (R. K. Amiet, J. Sound Vib. 47, 1976, with
+//    the leading edge infinitely far ahead; as in S. Sinayoko et al. 2013): each side with the spectrum G of its wall pressure just ahead of the
+//    edge, the two sides not correlated,
+//        S = 2 b^2 d l |L|^2 (G1 + G2),    l = 0.62/(0.62^2 + (ky/kx)^2)/kx (Corcos), kx = w/(0.8 U), ky = w Y/c0
+//        L: the pressure exp(-i kx x) of the wall and what the edge adds to it, over the chord
+//    The force is at the trailing edge. EMPIRICAL is G: a fit through measured wall pressures under layers in a rising pressure (Y. Rozenberg,
+//    G. Robert and S. Moreau, AIAA J. 50(10), 2012, equation 12), from the thicknesses and the friction of the layer, which must be given with
+//    the strip (sound_layer; for propellers coral/prop/coral_prop_boundary.h):
+//        G U/(tau^2 delta1) = 2 pi [2.82 D^2 (6.13 D^-0.75 + F)^A (4.2 P/D + 1)] q^2/[(4.76 q^0.75 + F)^A + (8.8 R^-0.57 q)^B],   q = w delta1/U
+//        D = delta/delta1, A = 3.7 + 1.5 beta, F = 4.76 (1.4/D)^0.75 (0.375 A - 1), P = 0.8 (beta + 0.5)^0.75, B = min(3, 19 R^-0.5) + 7
+//    beta: Clauser's parameter, here at most 21, the largest one of the fit, and 0 where the pressure falls: that is within 3 dB of Goody's spectrum
+//    without a gradient (AIAA J. 42(9), 2004) below its steep end. Their tau is the largest shear stress in the layer; here that of the wall.
+//    Laminar layers make no such sound. Not in it: blunt trailing edges and the singing of a wake, tones of laminar layers, separated flow, the
+//    tip vortex, roughness. A chord that is short against the wave length feels its leading edge too: there S is 2.1 dB too large.
+//
 //    cavitation_noise: sheet cavitation. EMPIRICAL: a formula through measured levels of whole propellers (N. A. Brown), no theory of the
 //    collapse of the bubbles, which is what sounds and which nothing here computes. Level of the source density, dB re 1 uPa^2 m^2/Hz, for Z
 //    blades, diameter D [m], n revolutions per second, the part a of the disc that the blades sweep with a sheet cavity:
@@ -80,6 +95,17 @@ namespace coral
         double mirror = 0.0, weight = 0.0;
     };
 
+    // the turbulent boundary layer on one side of a strip just ahead of the trailing edge
+    struct sound_layer
+    {
+        double U = 0.0;                                         // of the water outside it over the blade [m/s]; 0: there is none
+        double delta = 0.0, delta1 = 0.0;                       // whole thickness, displacement thickness [m]
+        double shear = 0.0;                                     // stress tau at the wall [Pa]
+        double gradient = 0.0;                                  // beta = theta/tau dp/ds, theta: momentum thickness
+        double scales = 0.0;                                    // R = delta tau/(rho U nu): its longest times over the shortest ones
+        bool separated = false;                                 // ahead of the edge: the values are those there
+    };
+
     // a piece of a blade
     struct sound_strip
     {
@@ -91,6 +117,7 @@ namespace coral
         double place = 0.0;                                     // radius over that of the tip
         double swept = 0.0;                                     // its ring over the disc and the number of blades while there is a sheet cavity on it,
                                                                 // else 0: the sum over all strips, averaged over a revolution, is a
+        sound_layer layer[2];                                   // face, back: only for mechanisms that need them (of_layer)
     };
     // all of them at a time
     struct sound_strips {double t = 0.0; std::vector<sound_strip> s;};
@@ -106,6 +133,8 @@ namespace coral
         // or root of the density of p r [Pa m/Hz^0.5] at the frequency f of the observer
         virtual double source(const sound_strip&, double) const {return 0.0;}
         virtual bool of_cavity() const {return false;}          // nothing without a sheet cavity
+        virtual bool of_layer() const {return false;}           // needs sound_strip::layer, turbulent from this part of the chord on:
+        virtual double trip() const {return -1.0;}              // < 0: where they become it by themselves
         // one line for the files: what it is, how good, and its limits for a blade with this strip in the middle, the blade rate [Hz], the water
         // along the shaft [m/s] and the part of the disc swept with a cavity
         virtual std::string note(const sound_strip&, double, double, double) const {return "";}
@@ -134,6 +163,24 @@ namespace coral
         double at(double place, int column) const;              // linear between the radii, constant outside
         struct row {double q[3];};
         std::vector<row> table_;
+    };
+
+    class trailing_noise : public section_noise
+    {
+    public:
+        explicit trailing_noise(double trip=-1.0);
+
+        std::string name() const override {return "trailing_edge";}
+        std::complex<double> force(const sound_strip&, double f, double X, double Y, const sound_medium&) const override;
+        bool of_layer() const override {return true;}
+        double trip() const override {return trip_;}
+        std::string note(const sound_strip&, double blade_rate, double along, double swept) const override;
+
+        static double wall_pressure(const sound_layer&, double f);      // G, one-sided [Pa^2/Hz]
+        static std::complex<double> lift(double K, double M, double X, double Y);       // L about the trailing edge; K = w b/U
+
+    private:
+        double trip_;
     };
 
     class cavitation_noise : public section_noise
