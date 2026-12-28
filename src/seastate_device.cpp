@@ -371,7 +371,7 @@ namespace
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);
             wq.assign(size_t(swn)*K.nbin,0.0f);
             pq = wq.data();
-            // 0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, N 69 1)
+            // 0106: the sums of the rows per quadrant, act summed per slot (4 quadrants, at the same time)
             // 0107: per slot the cell of the fill and the marks of the scaled cells, the factor of the scaling
             wjx.assign(5*size_t(swn),0);
             for(int s=0; s<swn; ++s)
@@ -495,7 +495,7 @@ namespace
             return true;
         }
 
-        // N 69 1: the quadrants qs at the same time, steps k0 <= k < k1 (k1 < 0: to the last); the theta ends from the
+        // the quadrants qs at the same time, steps k0 <= k < k1 (k1 < 0: to the last); the theta ends from the
         // snapshot taken with k0 = 0
         bool sweep_qc(const seastate_sweep_par *Q, const int *qs, int nq, int k0, int k1, std::string&) override
         {

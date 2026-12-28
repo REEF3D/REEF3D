@@ -3055,8 +3055,8 @@ void control::read_control(lexer* p)
                          }
                          clear(c,numint);
                          break;
-                case 69: control>>N69;
-                         clear(c,numint);
+                         // retired: the device sweeps the quadrants at the same time wherever that is the faster way
+                case 69: retired_key(control,p,c,numint);
                          break;
                 case 62: control>>N62;
                          clear(c,numint);

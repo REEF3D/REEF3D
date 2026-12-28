@@ -140,7 +140,7 @@ seastate_implicit *seastate_amr::device_solver()
 }
 
 // the list of the cells, its grid and solver; false: why
-bool seastate_amr::device(seastate_device *dev, int from, bool qc, std::string &why)
+bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
 {
     device_free();
 
@@ -443,7 +443,6 @@ bool seastate_amr::device(seastate_device *dev, int from, bool qc, std::string &
     }
     F.solv->device(dev);
     F.solv->device_sweep_from(from);
-    F.solv->device_sweep_qc(qc);
 
     if(p->mpirank==0)
     cout<<"SEASTATE AMR: the refined grid on the "<<dev->name()<<" (N 60 "<<p->N60<<"): "<<n<<" cells of all levels as one list, "

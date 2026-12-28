@@ -252,7 +252,7 @@ public:
     // 0127: the refined grid on the device (N 60; seastate_amr_device.cpp). device: after ini; device_step: at the start of
     // a time step, true: iterate then runs on the device until device_out has brought the spectra back into the grids;
     // device_sync: the spectra into the grids in between (checkpoints)
-    bool device(seastate_device*, int from, bool qc, std::string &why);
+    bool device(seastate_device*, int from, std::string &why);
     bool device_step(lexer*, bool stationary, const vector<float> &Nb, const int side[4], bool fshift);
     bool device_hs(vector<double> &hs, vector<double> &w, double &hmax);
     void device_sync(lexer*, ghostcell*);
