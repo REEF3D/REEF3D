@@ -1413,13 +1413,13 @@ of ships 7 m apart in the zero-speed solver) U 0 becomes 0.311, 42 / 0.543, 180 
 | lambda/L | 0.55 | 0.65 | 0.75 | 0.95 | 1.05 | 1.2 |
 |---|---|---|---|---|---|---|
 | sigma, measured | 2.3 | 3.0 | 4.6 | 4.4 | 3.4 | 3.5 |
-| near field | 2.4 | 4.0 | 5.6 | 5.7 | 5.1 | 4.0 |
-| far field (`kochin_strip m_panel 2`) | 2.0 | 3.2 | 4.3 | 3.9 | 3.3 | 2.4 |
+| near field | 2.4 | 3.6 | 5.5 | 5.8 | 5.1 | 4.0 |
+| far field (`kochin_strip m_panel 2`) | 2.0 | 2.9 | 4.2 | 3.9 | 3.3 | 2.4 |
 
-Over all 15 points computed/measured is 1.07 (near field, scatter a factor of 1.37) and 0.76 (far field, 1.45); in deep water, 6 points,
+Over all 15 points computed/measured is 1.06 (near field, scatter a factor of 1.36) and 0.75 (far field, 1.43); in deep water, 6 points,
 1.28 and 0.80. At the running position and lambda/L 0.55 the near field is 2.41, measured 2.33 - 2.38. 8 panels per wave are not enough at
-lambda/L 0.95 (near 3.5, far 6.0). At h/T 1.2 the measured is 1.6 to 6 times the computed; the waves there are 20 mm high. At 0.327 m/s take the
-near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. All on a free-surface grid 1.0 L wide (see "The grid's width" below). (The text of coral 232 called the near field 1.5 - 2 times too
+lambda/L 0.95 (near 3.5, far 6.0). At h/T 1.2 the measured is 1.6 to 7 times the computed; the waves there are 20 mm high. At 0.327 m/s take the
+near field (1.9): the far field is 3.6 with `m_panel 2`, 14.6 without. All on a free-surface grid 1.0 L wide with `beach_width 0.5` (see "The grid's width" below). (The text of coral 232 called the near field 1.5 - 2 times too
 high: it had one of its parts, column 27 of the save file, for the near field, column 25.)
 
 Limits: one hull and one wave length compared for the motions in shallow water. Speeds below (g h)^(1/2), more is refused; near it the linear theory fails
@@ -1460,10 +1460,10 @@ Near-field added resistance at 0.872 m/s, 160 stations, 12 per wave, hull at res
 | lambda/L | 0.45 | 0.55 | 0.65 | 0.75 | 0.85 | 0.95 | 1.05 | 1.2 |
 |---|---|---|---|---|---|---|---|---|
 | sigma, measured | | 2.3 | 3.0 | 4.6 | | 4.4 | 3.4 | 3.5 |
-| open water | 2.17 | 2.36 | 4.00 | 5.57 | 5.94 | 5.73 | 5.15 | 4.01 |
+| open water | 2.17 | 2.36 | 3.57 | 5.45 | 6.06 | 5.75 | 5.14 | 4.04 |
 | `tank 7` | 2.16 | 2.32 | 3.60 | 5.47 | 5.96 | 5.21 | 4.79 | 4.39 |
 
-Over the measured points computed/measured is 1.05 (factor 1.32) against 1.07 (1.37), 15 points with lambda/L to 1.5 (there 3.58 against 2.54 computed). At h/T 1.2 and lambda/L 0.95 the pitch has a peak in the tank (|xi5| L 4.4 - 4.7
+Over the measured points computed/measured is 1.05 (factor 1.32) against 1.06 (1.36), 15 points with lambda/L to 1.5 (there 3.58 against 2.44 computed). At h/T 1.2 and lambda/L 0.95 the pitch has a peak in the tank (|xi5| L 4.4 - 4.7
 per amplitude, open water 3.1) and the near field there is uncertain: 5.6 with damping zones, 9.7 - 10.4 upwind.
 
 **The grid's width with `depth`** is 1.0 L now where `fs_width` is not given (0.6 L before, still so in deep water). DTC, 0.872 m/s, 160 stations, 12 panels per wave,
@@ -1477,10 +1477,24 @@ half width 0.6 / 1.0 / 1.4 L:
 | 2.0, 1.2 | 1.480 / 1.488 / 1.518 | 2.063 / 2.035 / 2.052 | 4.23 / 4.01 / 4.03 | 2.56 / 2.40 / 2.36 |
 | 1.2, 0.55 | 0.228 / 0.212 / 0.215 | 0.214 / 0.192 / 0.178 | 2.55 / 2.22 / 2.05 | 3.06 / 2.76 / 2.49 |
 
-At h/T 2.0 1.0 L is within 3 % (motions) and 2 % (added resistance) of 1.4 L. At h/T 1.2 and lambda/L 0.55 it is not enough: 7 % on zf, 8 - 10 % on the added resistance,
-and on 1.8 L `solver iterative` stopped after 3000 iterations, so the end value is open: compare two widths there. The tables above are on 1.0 L since 2026-12-27 (on
+At h/T 2.0 1.0 L is within 3 % (motions) and 2 % (added resistance) of 1.4 L. At h/T 1.2 and lambda/L 0.55 it seemed not enough: that was the
+damping zones, below (the table has `beach_width 0.25`). The tables above are on 1.0 L since 2026-12-27 (on
 0.6 L before: zf 0.345 in the third row of "Finite depth", 5 % low now; the mean of the near field 1.10). Deep water: 0.6 -> 1.0 L changes the near field by up to 7 % (lambda/L 1.2),
 heave and pitch by up to 3 % and 5 %.
+
+**The damping zones with `depth`: `beach_width 0.5` or more** (0.25 is for deep water). A side wave of group velocity c_g comes back from a zone of width b with exp(-2 w_e b/(3 c_g)) of its
+amplitude: from a quarter wave 1 - 3 % in deep water, 6 - 17 % for the DTC at h/T 2.0 and 1.2 (tau < 0.6), where these waves are faster; from half a wave 3 % or less. h/T 1.2, lambda/L 0.55:
+
+| condition | grid before the zones | za | zf | near field | far field |
+|---|---|---|---|---|---|
+| zones 0.25 | 1.0 / 1.4 / 1.8 L | 0.212 / 0.215 / 0.208 | 0.192 / 0.178 / 0.175 | 2.22 / 2.05 / 1.96 | 2.76 / 2.49 / 2.54 |
+| zones 0.5 | 1.0 / 1.4 L | 0.198 / 0.197 | 0.166 / 0.166 | 2.06 / 2.09 | 2.55 / 2.50 |
+| zones 1.0 | 1.0 L | 0.197 | 0.164 | 2.07 | 2.42 |
+| upwind | 1.0 / 1.4 L | 0.206 / 0.199 | 0.165 / 0.165 | 2.02 / 2.01 | 1.71 / 1.70 |
+
+lambda/L 0.65 changes by about as much (zf -8 % at h/T 1.2, -7 % at 2.0; near field -12, -11 %), 0.75 - 1.5 by 5 % or less, deep water by 3 % or less. The far field at lambda/L 0.55 is not converged with zones
+(2.3 - 3.0 with refinement, upwind 1.7 - 1.8): take the near field. A free-surface panel at 0.4 of the hull's waterline panel spoils the near field with zones (2.55; 2.15 on a finer hull): the warning counts.
+Wide grids: `gmres_restart 300`. With 100 (the default) GMRES loses its progress: 1.4 L 1386 steps against 210, 1.8 L no result in 3000 against 219. validation/38_finite_depth/dtc.
 
 **Far field below near field** (validation/39_far_near_dtc): on the DTC the difference does not come from the meshes. Held, lambda/L 0.75, far / near 1.07 - 1.18 / 1.66 - 1.70 on
 hulls of 60 - 160 stations and 8 - 15 panels per wave; at zero speed 0.87 / 0.87. It is the fade at the bow: free far / near 3.66 / 5.07 with both fades, 4.22 / 5.33 with the
