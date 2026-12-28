@@ -488,6 +488,7 @@ private:
     // (REEF3D_NHFLOW_DEVICE_PLAG=0: a new hierarchy at every solve, as before)
     bool plag = getenv("REEF3D_NHFLOW_DEVICE_PLAG")==nullptr || atoi(getenv("REEF3D_NHFLOW_DEVICE_PLAG"))!=0;
     long plagre=0;          // solves done again with a new hierarchy
+    long pdiv=0;                 // pressure solves that ended above their start
     bool rmgother=true;     // the REEFMG device holds the factorisation of another system (diffusion, turbulence model)
     int plagit=0;           // the iterations of the solve of the first stage
     int plagwait=0;         // steps without the lag after a solve that needed more iterations with it
