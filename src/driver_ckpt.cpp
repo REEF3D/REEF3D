@@ -209,6 +209,8 @@ reefrun_ckpt& driver::ckpt()
             ck.put_Si("DFBED",p->DFBED);
             if(psed->ckpt_wln()!=nullptr)
             ck.put_S("sed_WLN",psed->ckpt_wln());
+            if(p->A10==5)
+            psed->ckpt_beach(p,ck,true);
         }
 
         // DEM (E 10): the scalars, the particles of the rank
@@ -407,6 +409,8 @@ reefrun_ckpt& driver::ckpt()
             ok = ck.get_Si("DFBED",p->DFBED) && ok;
             if(psed->ckpt_wln()!=nullptr && ck.has("sed_WLN"))
             ok = ck.get_S("sed_WLN",psed->ckpt_wln()) && ok;
+            if(p->A10==5)
+            ok = psed->ckpt_beach(p,ck,false) && ok;
         }
 
         // DEM (E 10): applied at its first step, after the set-up from dem.txt
