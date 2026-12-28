@@ -1,0 +1,19 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "wetdry",
+  "quick"
+ ],
+ "description": "Breaking viscosity A 550 3 in the explicit step on one grid (SSP-RK3): the block of water of nhflow_3d_dam_breaking next to a slope with a moving shoreline; A 542 0.5, A 556 0, A 513 2.",
+ "covers": [
+  "nhflow_breaking::breaking_kennedy, onset_filter",
+  "nhflow_idiff with breaking viscosity, A 556 0",
+  "RK3 with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

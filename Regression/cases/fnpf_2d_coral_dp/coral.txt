@@ -1,0 +1,11 @@
+# REEF3D::CORAL model for fnpf_2d_coral_dp: the FNPF box of fnpf_2d_6dof_box on dynamic positioning instead of free drift: two azimuth
+# thrusters (the aft one fails at 1.2 s), wave filter at the period of the waves, a set point 5 cm ahead; planar joint (x-z plane).
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.53
+joint plane planar ground box point 6.0 0.025 0.53 axis 0 1 0
+fluid_body box
+dp hold body box mass 8 8 1 damping 1 1 0.1 periods 3 3 3 setpoint 6.05 0.025 0 waves 1.13 reference 1 speed 0.1 5 control_period 0.02 current 0.02 0
+thruster hold fore azimuth at 6.3 0.025 0.45 T_max 1.5 P_max 2 lag 0.05 t_full 0.2 turn 360
+thruster hold aft azimuth at 5.7 0.025 0.45 T_max 1.0 P_max 1.5 lag 0.05 t_full 0.2 turn 360 fail 1.2

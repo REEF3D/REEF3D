@@ -1,0 +1,19 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "breaking",
+  "wetdry",
+  "quick"
+ ],
+ "description": "Breaking viscosity A 550 1 by the steepness (A 551 2, A 555 0.5) in the explicit step on one grid (SSP-RK3): the block of water of nhflow_3d_dam_breaking next to a slope with a moving shoreline; A 553 0.01, A 556 0.3, A 513 2.",
+ "covers": [
+  "nhflow_breaking::breaking_baquet, swash_taper",
+  "nhflow_idiff with the breaking viscosity of the top layer, A 556",
+  "RK3 with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

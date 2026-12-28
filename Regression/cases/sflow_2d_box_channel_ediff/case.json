@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_box_channel_fr077",
+ "np": 1,
+ "ctrl_set": {
+  "A 212": "1",
+  "W 2": "0.01"
+ },
+ "steps": 200,
+ "description": "sflow_2d_box_channel_fr077 with the explicit horizontal diffusion A 212 1 of W 2 0.01; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "diffusion",
+  "river",
+  "solids"
+ ],
+ "covers": [
+  "sflow_ediff, the CPU run of the device cases"
+ ],
+ "architect": "Hans Bihs"
+}

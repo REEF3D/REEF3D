@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_sediment_basin_s16_4_ke",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_sediment_basin_s16_4_ke",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-08,
+ "description": "sflow_2d_sediment_basin_s16_4_ke with SFLOW on the reference device in double (N 60 3); within 1e-05 of the CPU run (needs the patch Metal GPU/SFLOW/0084).",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "device",
+  "sediment"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device::tu_step, tu_diffusion (sflow_device_turb_kernels.h)"
+ ],
+ "architect": "Hans Bihs"
+}

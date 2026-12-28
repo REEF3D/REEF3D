@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_si12_idiff_solids_nh",
+ "np": 1,
+ "ctrl_set": {
+  "A 260": "2",
+  "A 212": "2",
+  "N 43": "1.0e-14",
+  "N 44": "1.0e-14"
+ },
+ "ctrl_add": [],
+ "description": "sflow_2d_si12_idiff_solids_nh with k-omega (A 260 2), solved to 1e-14, and the implicit horizontal diffusion (A 212 2); the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "semi_implicit",
+  "non_hydrostatic",
+  "solids"
+ ],
+ "covers": [
+  "SFLOW turbulence (A 260) and diffusion (A 212), the CPU run of the device cases"
+ ],
+ "architect": "Hans Bihs"
+}
