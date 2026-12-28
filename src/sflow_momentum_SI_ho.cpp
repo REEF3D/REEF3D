@@ -127,13 +127,16 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     exchange4(p,pgc,hoC);
 
     // eta^{n+1} extrapolated from t^n and t^{n-1} (the explicit part of the fourth-order gradient of eta^{n+1})
+    // A bed that moved after the last step (sediment S 10, slides) took the level with it, the water column stays
+    // (sflow_eta::depth_update): eta^{n-1} on the bed of t^n, else the step of the bed is extrapolated as a wave
     const double r = ho_eo ? p->dt/MAX(p->dt_old,1.0e-20) : 0.0;
 
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     {
-    hoEx(ii,jj) = (1.0+r)*eta0(ii,jj) - r*hoEo(ii,jj);
+    hoEx(ii,jj) = (1.0+r)*eta0(ii,jj) - r*(hoEo(ii,jj) + (hoDo(ii,jj) - b->depth(ii,jj)));
     hoEo(ii,jj) = eta0(ii,jj);
+    hoDo(ii,jj) = b->depth(ii,jj);
     }
 
     ho_eo = true;
