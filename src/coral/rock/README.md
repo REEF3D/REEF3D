@@ -28,7 +28,7 @@ and `pile_flow` at its top, times how much of it is seen from above and how far 
 surface. Inside REEF3D with `fluid_kinematics` the water is sampled from the resolved fluid at every rock that can move.
 
 ```
-bathymetry level 0
+bathymetry plane 0
 rocks bed file dem.txt current_profile current.txt output rocks.bin 0.05
 ```
 
@@ -44,6 +44,8 @@ Channels `<name>_vmax` (fastest rock), `_nmoved` (rocks moved by more than half 
 * The coefficients of the water on a rock are typical values, not fitted. For the flow between resolved rocks: REEF3D::CFD or NHFLOW with REEF3D::DEM.
 * The coupling is explicit over a step. Light rocks (above) are held back by the added inertia; halve the step to see whether it matters.
 * Lines and their free points (anchors, clump weights, as spheres of their contact radius) touch the rocks; bodies pass through them.
+* A line touches the rocks at 2 to 8 points per segment, at most half a diameter apart. Against the exact path of a rigid pipe over the same stones (CORAL/validation 124)
+  the mean sideways force is right within 4 %, its 95 % level within 9 %; single peaks are off by up to 23 %, with twice as many points too.
 
 ## In the resolved water of REEF3D
 
