@@ -246,10 +246,9 @@ public:
 
     // the cells around the patches that a patch of the same level fills hold its end-of-step state when the
     // outputs read them (step_end, sub_level: fill_level before the wet-dry update; the face velocities at the
-    // end of step_end), so the outputs on the finest grid may interpolate across them (reefamr::finest_point),
-    // as NHFLOW (fill_out).  Not on multi-block grids, and not with the semi-implicit free surface (A 210 12/13:
-    // si_step fills the cells around the patches at the start of the step)
-    bool fills_current() const override { return nblk==0 && si==0; }
+    // end of step_end; semi-implicit free surface: the end of si_step), so the outputs on the finest grid may interpolate
+    // across them (reefamr::finest_point), as NHFLOW (fill_out).  Not on multi-block grids
+    bool fills_current() const override { return nblk==0; }
 
     // SFLOW on a device (N 60, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
     // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
