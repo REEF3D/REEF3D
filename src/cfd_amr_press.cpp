@@ -3998,6 +3998,8 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<vo
         pic_gfm_keep(&gfm_keep);
     }
 
+    pr_shares();
+
     pflow0->pressure_io(p,a0,pgc);
     press0->amr_prepare(p,a0,pois0,pgc,u0,v0,w0,alpha);
 
@@ -4026,6 +4028,8 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<vo
         for(int qq : cq[g+1])
         b[qq] = 0.0;
     }
+
+    pr_compatible();
 
     // x0: the solution of this stage in the last step (ws_restore)
     const bool ws_x0 = src==nullptr && ws_restore(s);
@@ -4126,6 +4130,159 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<vo
 
     // all projections of the step (the driver prints the sum and resets it)
     p->poissontime += MPI_Wtime()-t0;
+}
+
+// X 49: the shares of the faces that the forcing of the bodies took (fbw1-3) in the cells around the patches from the
+// patches of the same level next to them.  Each patch had them from its own faces only (update_forcing extends its last value
+// outwards), so with a hull across two patches one took their common face for closed and the other for open: the
+// matrix was not symmetric there, and a box across two patches on two ranks was thrown out within a second
+void cfd_amr::pr_shares(int l)
+{
+    if(p0->X49<=0 || p0->X10<=0)
+    return;
+
+    const std::function<double*(int,int)> f = [this](int m, int g) -> double*
+    {
+        fdm *a = gfd(g);
+        return m==0 ? a->fbw1.V : (m==1 ? a->fbw2.V : a->fbw3.V);
+    };
+    for(int q=1; q<=maxlev; ++q)
+    if(l<0 || l==q)
+    fill_cells(q,3,f,true,1);
+}
+
+// The components of the pressure system (l<0: all grids together, one component; l>0: those of the patches of level l,
+// G 7 1) whose pressure is free up to a constant: every row that is coupled to another cell gives 0 for x = 1.  A pressure
+// given at a boundary or at the free surface of the single phase (F 41 1) leaves a rest.  con: the rows with a coupling
+// (0: the row 1 x = 0 of a cell with all its faces closed, X 49, or in the air, F 41 1).  x is 0 before and after
+bool cfd_amr::pr_singular(int l, std::vector<char> &closed, std::vector<std::vector<char>> &con)
+{
+    const int nc = l<0 ? 1 : ncomp;
+    closed.assign(nc,0);
+    con.assign(npat+1,std::vector<char>());
+
+    for(int g : prg)
+    {
+        const matrix_diag &M = gfd(g)->M;
+        const vector<int> &LQ = UQ(g), &LR = UR(g);
+        std::vector<char> &C = con[g+1];
+        C.assign(LQ.size(),0);
+        for(size_t n=0; n<LQ.size(); ++n)
+        {
+            const int r = LR[n];
+            C[n] = (M.n[r]!=0.0 || M.s[r]!=0.0 || M.w[r]!=0.0 || M.e[r]!=0.0 || M.t[r]!=0.0 || M.b[r]!=0.0) ? 1 : 0;
+        }
+    }
+
+    // the couplings across the patch edges are not in the rows (pr_apply)
+    if(l<0)
+    {
+        std::vector<std::vector<int>> at(npat+1);   // row -> position in UQ
+        for(int g : prg)
+        {
+            const vector<int> &LR = UR(g);
+            int m=-1;
+            for(int r : LR)
+            m = MAX(m,r);
+            at[g+1].assign(m+1,-1);
+            for(size_t n=0; n<LR.size(); ++n)
+            at[g+1][LR[n]] = (int)n;
+        }
+        auto mark = [&](int g, int r)
+        {
+            if(r>=0 && r<(int)at[g+1].size() && at[g+1][r]>=0)
+            con[g+1][at[g+1][r]] = 1;
+        };
+        for(const cfd_amr_cf &F : cf)
+        if(F.fw && F.kf!=0.0)
+        mark(F.pid,F.nf);
+        for(const auto &kv : kc_row)
+        if(kv.second.first!=0.0 && kv.first.first<npat)
+        mark(kv.first.first,kv.first.second);
+    }
+
+    for(int g : prg)
+    {
+        double *x = pvec(g,-1);
+        const vector<int> &LQ = UQ(g);
+        for(size_t n=0; n<LQ.size(); ++n)
+        x[LQ[n]] = con[g+1][n];
+    }
+    pr_apply(-1,NVV);
+
+    vector<double> rest(2*nc,0.0);      // the largest rest, any coupled row
+    for(int g : prg)
+    {
+        const int m = l<0 ? 0 : CP(g)->comp;
+        const matrix_diag &M = gfd(g)->M;
+        const vector<int> &LQ = UQ(g), &LR = UR(g);
+        const double *y = pvec(g,NVV);
+        double *x = pvec(g,-1);
+        for(size_t n=0; n<LQ.size(); ++n)
+        {
+            if(con[g+1][n])
+            {
+                rest[2*m] = MAX(rest[2*m],fabs(y[LQ[n]])/MAX(fabs(M.p[LR[n]]),1.0e-300));
+                rest[2*m+1] = 1.0;
+            }
+            x[LQ[n]] = 0.0;
+        }
+    }
+    if(nc>0)
+    MPI_Allreduce(MPI_IN_PLACE,rest.data(),2*nc,MPI_DOUBLE,MPI_MAX,reef3d_comm());
+
+    bool any=false;
+    for(int m=0; m<nc; ++m)
+    if(rest[2*m+1]>0.0 && rest[2*m]<1.0e-9)
+    {
+        closed[m] = 1;
+        any = true;
+    }
+    return any;
+}
+
+// the vector k of the components of pr_singular without its mean over the coupled cells
+void cfd_amr::pr_mean(int kv, int l, const std::vector<char> &closed, const std::vector<std::vector<char>> &con)
+{
+    const int nc = (int)closed.size();
+    vector<double> s(2*nc,0.0);
+    auto each = [&](const std::function<void(int,double*,int,double)> &f)
+    {
+        for(int g : prg)
+        {
+            const int m = l<0 ? 0 : CP(g)->comp;
+            if(!closed[m])
+            continue;
+            lexer *q = glex(g);
+            const int jk = q->jmax*q->kmax;
+            const vector<int> &LQ = UQ(g);
+            double *b = pvec(g,kv);
+            for(size_t n=0; n<LQ.size(); ++n)
+            if(con[g+1][n])
+            {
+                const int qq = LQ[n], r = qq%jk;
+                f(m,b,qq,q->DXN[qq/jk + q->imin + marge]*q->DYN[r/q->kmax + q->jmin + marge]*q->DZN[r%q->kmax + q->kmin + marge]);
+            }
+        }
+    };
+    each([&](int m, double *b, int qq, double V) { s[2*m] += b[qq]*V; s[2*m+1] += V; });
+    MPI_Allreduce(MPI_IN_PLACE,s.data(),2*nc,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    each([&](int m, double *b, int qq, double) { if(s[2*m+1]>0.0) b[qq] -= s[2*m]/s[2*m+1]; });
+}
+
+// X 49 in a closed tank: the cells inside a body are out of the system (the row 1 x = 0), and what the forced
+// velocities bring into them is missing in the sum of the right-hand side over the others.  The system for a pressure
+// that is free up to a constant has no solution then: the solver ended now and then with 4e8 Pa around the body and 0
+// in it, 3e4 m/s in the next step (a box in a tank under one patch).  The mean source of the coupled cells is taken out
+void cfd_amr::pr_compatible()
+{
+    if(p0->X49<=0)
+    return;
+
+    std::vector<char> closed;
+    std::vector<std::vector<char>> con;
+    if(pr_singular(-1,closed,con))
+    pr_mean(NS,-1,closed,con);
 }
 
 // --------------------------------------------------------------------- level projection (G 7 1)
@@ -4298,6 +4455,8 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         c->pmom->amr_velout(c->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]) = v;
     }
 
+    pr_shares(l);
+
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
@@ -4403,6 +4562,21 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     for(int m=0; m<ncomp; ++m)
     closed[m] = (cs[3*m+2]==0.0 && cs[3*m+1]>0.0) ? 1 : 0;
 
+    // F 41 1: the pressure is 0 at the free surface, a patch without edges that holds air is not closed (its mean taken out
+    // gave a source to the rows of the air and 6e4 m/s in the first step); X 49: the cells inside a body are out of the
+    // system.  The coupled cells alone then, and closed only where no pressure is given (pr_singular)
+    const bool sing = p0->X49>0 || gfm_single(p0);
+    std::vector<char> sclosed;
+    std::vector<std::vector<char>> scon;
+    bool sany = false;
+    if(sing)
+    {
+        std::fill(closed.begin(),closed.end(),0);
+        sany = pr_singular(l,sclosed,scon);
+        if(sany)
+        pr_mean(NS,l,sclosed,scon);
+    }
+
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
@@ -4434,6 +4608,9 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     sync_bref = MAX(sync_bref,bn);
 
     // the correction of a closed component: mean 0
+    if(sany)
+    pr_mean(-1,l,sclosed,scon);
+
     std::fill(cs.begin(),cs.end(),0.0);
     for(int id : lev[l])
     {
@@ -4575,6 +4752,8 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
 
     field &u0 = mom0->amr_velout(a0,0,s), &v0 = mom0->amr_velout(a0,1,s), &w0 = mom0->amr_velout(a0,2,s);
 
+    pr_shares();
+
     pflow0->pressure_io(p,a0,pgc);
     press0->amr_prepare(p,a0,pois0,pgc,u0,v0,w0,alpha);
 
@@ -4602,6 +4781,8 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     // W 32: the compressible rows take the volume the levels disagree on at the patch edges
     // (cfd_amr_sub.cpp), not the compression the level projections made
     vr_sync_rhs();
+
+    pr_compatible();
 
     // the start: the correction of the last synchronisation (the mismatch at the patch edges
     // changes slowly from step to step), as long as the patches are the same

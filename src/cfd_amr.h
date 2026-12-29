@@ -792,6 +792,10 @@ private:
     std::map<std::pair<int,int>,std::pair<double,double>> kc_row;     // D 32: per coarse row (grid, row) at a patch edge the sum of kc of its fine faces and the size of the couplings it folded
     std::map<int,vector<char>> pr_cmask;            // D 32: per patch the cells with a closed face (pr_prec: no coarse correction into them)
     bool d32_inside(int g, const int *q);  // D 32: the centre of a cell of grid g in a solid or the bed
+    bool pr_singular(int l, std::vector<char> &closed, std::vector<std::vector<char>> &con);     // the components whose pressure is free up to a constant
+    void pr_mean(int k, int l, const std::vector<char> &closed, const std::vector<std::vector<char>> &con);    // vector k without its mean over the coupled cells
+    void pr_shares(int l=-1);           // X 49: the closed shares of the faces between patches next to each other
+    void pr_compatible();               // X 49: the right-hand side of all grids without a net source, where the pressure is free
     void pr_rows_closed();              // D 32: the coarse rows at a patch edge left without a coupling: p x = 0
     std::map<std::tuple<int,int,int,int,int,int>,int> kidx;    // (shadow, coarse cell, d, dir) -> its key
     void sh_plans();

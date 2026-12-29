@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pjm_corr.h"
@@ -49,6 +49,8 @@ Author: Hans Bihs
 #include"face_density.h"
 #include"pjm_corr_device.h"
 #include"idiff2_FS_device.h"
+#include<array>
+#include<vector>
 
 namespace
 {
@@ -293,6 +295,85 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
     prj_lap(PT_MATRIX);
 }
 
+// X 49: the pressure of the cells inside a body whose faces are all closed (the row 1 x = 0 of poisson_pcorr) from the open
+// cells next to them, with the hydrostatic difference, two layers.  They kept the pressure of the last step in which
+// they were open, or 0, while the pressure of a closed tank moves by a constant: when the hull leaves such a cell, the old
+// value was a jump at its open faces (1e3 Pa in air: 1e5 m/s2 and the end of the run, a box in a tank under one patch, G 7 1)
+static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
+{
+    int i,j,k;
+    int n=0;
+    const double unset = 1.0e30;
+    const bool single = gfm_single(p);
+
+    std::vector<std::array<int,3>> cell;
+    LOOP
+    {
+        const matrix_diag &M = a->M;
+        if(M.n[n]==0.0 && M.s[n]==0.0 && M.w[n]==0.0 && M.e[n]==0.0 && M.t[n]==0.0 && M.b[n]==0.0
+           && a->fb(i,j,k)<0.0 && (!single || pic_gfm_water(p,a,i,j,k)))
+        cell.push_back({i,j,k});
+        ++n;
+    }
+
+    // (level 0: all ranks together, the halo updates below are collective)
+    if((p->amr_patch==0 ? pgc->globalisum((int)cell.size()) : (int)cell.size())==0)
+    return;
+
+    std::vector<double> old(cell.size()), val(cell.size());
+    for(size_t q=0; q<cell.size(); ++q)
+    {
+        double &pr = a->press(cell[q][0],cell[q][1],cell[q][2]);
+        old[q] = pr;
+        pr = unset;
+    }
+
+    const int di[6] = {-1,1,0,0,0,0}, dj[6] = {0,0,-1,1,0,0}, dk[6] = {0,0,0,0,-1,1};
+    const int marge = increment::marge;
+
+    for(int layer=0; layer<2; ++layer)
+    {
+        pgc->start4(p,a->press,gcval);
+
+        for(size_t q=0; q<cell.size(); ++q)
+        {
+            i = cell[q][0];
+            j = cell[q][1];
+            k = cell[q][2];
+            val[q] = a->press(i,j,k);
+            if(val[q]<0.5*unset)
+            continue;
+
+            double sum=0.0;
+            int num=0;
+            for(int m=0; m<6; ++m)
+            {
+                const int i1=i+di[m], j1=j+dj[m], k1=k+dk[m];
+                if((p->j_dir==0 && dj[m]!=0) || p->flag4[(i1-p->imin)*p->jmax*p->kmax + (j1-p->jmin)*p->kmax + k1-p->kmin]<=0
+                   || (p->amr_patch>0 && (i1<0 || i1>=p->knox || j1<0 || j1>=p->knoy || k1<0 || k1>=p->knoz))
+                   || a->press(i1,j1,k1)>=0.5*unset || (single && !pic_gfm_water(p,a,i1,j1,k1)))
+                continue;
+
+                sum += a->press(i1,j1,k1) + 0.5*(a->ro(i,j,k)+a->ro(i1,j1,k1))
+                     *(p->W20*(p->XP[i+marge]-p->XP[i1+marge]) + p->W21*(p->YP[j+marge]-p->YP[j1+marge]) + p->W22*(p->ZP[k+marge]-p->ZP[k1+marge]));
+                ++num;
+            }
+            if(num>0)
+            val[q] = sum/double(num);
+        }
+
+        for(size_t q=0; q<cell.size(); ++q)
+        a->press(cell[q][0],cell[q][1],cell[q][2]) = val[q];
+    }
+
+    // deeper inside: as before
+    for(size_t q=0; q<cell.size(); ++q)
+    if(val[q]>=0.5*unset)
+    a->press(cell[q][0],cell[q][1],cell[q][2]) = old[q];
+
+    pgc->start4(p,a->press,gcval);
+}
+
 void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
 {
     pgc->start4(p,pcorr,gcval_press);
@@ -305,6 +386,11 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
     // D 1 2: the pressure of the cells inside the solids from the fluid
     solid_press_extend(p,a,pgc,a->press,gcval_press);
+
+    // (without refinement it changed nothing in a dropped, a heeled and a drifting box)
+    if(p->X49>0 && p->X10>0 && p->G1>0)
+    body_press_extend(p,a,pgc,gcval_press);
+
     prj_lap(PT_PRESS);
     
 	ucorr(p,a,uvel,alpha);
