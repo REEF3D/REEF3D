@@ -233,6 +233,7 @@ struct reefamr_param
     bool place_whole_zones = false; // place 1/2: a rectangle that reaches the hull of a body (its box
                                 // grown by zr) is placed whole, not split (FNPF: the footprint
                                 // extension of the body is local to a patch)
+    bool body_whole = false;    // zones with zalign: the hull of every body in one patch per level (body_boxes)
 };
 
 // switches the MPI exchange of the ghostcell class off while patch kernels run
@@ -1354,7 +1355,18 @@ private:
     void cluster_tiles(vector<vector<unsigned char>>&, const std::function<bool(int,int,int)>&);
     vector<vector<std::array<int,4>>> crect;
     long clu_tiles = 0, clu_merges = 0;     // tiles added and merges (profile)
-    // the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]: clipped from crect (rects 2) or tile_rects
+    // body_whole: the box of every body per level, whole in one patch (tiles a0,a1,b0,b1; global).  body_now: of the current
+    // layout, body_new: of this regrid; body_zone, body_hull: the zones and hulls; body_ok: the tiles that a level may refine
+    std::array<int,4> nest_tiles(int, const std::array<int,4>&) const;
+    bool body_tile(int, int, int, const std::function<bool(int,int,int)>&);
+    void body_boxes_ini();
+    void body_boxes(int, vector<unsigned char>&, const std::function<bool(int,int,int)>&);
+    void body_rects(const vector<vector<unsigned char>>&);
+    vector<vector<std::array<int,4>>> body_now, body_new, body_zone, body_hull;
+    vector<vector<unsigned char>> body_ok;
+    bool body_on = false, body_told = false;
+    bool body_keep = false;                 // restart from a layout without the boxes: every patch whole
+    // the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]: clipped from crect (rects 2, body_whole) or tile_rects
     void level_rects(int, const vector<unsigned char>&, int, int, int, int, vector<std::array<int,4>>&);
     void build_plans(ghostcell*);
 

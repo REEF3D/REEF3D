@@ -86,7 +86,9 @@ using namespace std;
 //  flags (tag): surface jump G 20, second difference G 21, the shoreline G 22 (with G 30 1) and the
 //  breaking cells G 23 (with A 350 1).  The zone is aligned with x and y, and the layout is kept
 //  while it covers the flagged tiles (lazy layout, reefamr_param::lazy), so that a moored body does
-//  not rebuild its patches every few steps.
+//  not rebuild its patches every few steps.  The hull of a body lies in one patch per level (body_whole,
+//  reefamr::body_boxes): where a relaxation zone, an in- or outflow or the dry band comes too close to the hull
+//  for that, the body is not refined on this level.
 //
 //  Coastline (A 343 1-3): the patches are fully wet; no patch within 4 level-0 cells (A 343 2, 3:
 //  8) of a dry or thin-film cell or of the coastline damping band (cell_unfit), checked at every

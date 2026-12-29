@@ -229,6 +229,7 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     cout<<"FNPF AMR: the patches around the body are kept whole and placed on the ranks (as G 40 1)"<<endl;
     q.rebalance = 0.1;
     q.place_whole_zones = true;
+    q.body_whole = true;
 
     configure(q);
 
