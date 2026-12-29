@@ -39,6 +39,7 @@ Architect: Hans Bihs
 #include"fnpf_prof.h"
 #include"reefamr.h"
 #include"solver_print.h"
+#include"host_threads.h"
 #include<functional>
 #include<mpi.h>
 
@@ -1000,6 +1001,37 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     for(auto &A : Across)
     A.setZero();
 
+    // without the added mass, on a device (one rank): the integrals over the hulls in the threads of the host, a body each
+    // (host_par takes 32 parts or more), the reductions and the loads one after the other: the same numbers
+    const bool par = devpsi && !refresh && nbody>1 && p->mpi_size==1 && p->geo_curv==0 && host_threads()>1;
+    
+    if(par)
+    {
+        double *none[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+        std::vector<sixdof_obj_fnpf::fnpf_force_sum> S(nbody);
+        
+        for(int nb=0; nb<nbody; ++nb)
+        fb_obj[nb]->hull_threads(true);
+        
+        host_par(MAX(nbody,32),[&](int a, int b)
+        {
+            for(int nb=a; nb<MIN(b,nbody); ++nb)
+            fb_obj[nb]->forces_fnpf_part(p,c,psi0,none,false,S[nb]);
+        });
+        
+        for(int nb=0; nb<nbody; ++nb)
+        {
+            const bool again = fb_obj[nb]->hull_again();
+            fb_obj[nb]->hull_threads(false);
+            
+            if(again)
+            fb_obj[nb]->forces_fnpf_part(p,c,psi0,none,false,S[nb]);
+            
+            fb_obj[nb]->forces_fnpf_set(p,pgc,S[nb],false);
+        }
+    }
+
+    else
     for(int nb=0; nb<nbody; ++nb)
     {
         const bool computeA = refresh && !fb_obj[nb]->fnpf_fixed(p);

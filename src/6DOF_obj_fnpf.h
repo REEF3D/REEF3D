@@ -112,12 +112,18 @@ public:
     };
     void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
     
-    // the cell centres (posf_i, posf_j), the layer and the linear interpolation of a slice at a point of the hull,
-    // without the results of earlier calls that posc_sig and ccslipol4 of the grid fall back on
+    // the loads of several bodies at the same time (fnpf_6DOF::forces, host_par): the integrals of a body write its own
+    // data only. They look up the grid with these, posf_i, posf_j, posc_sig and ccslipol4 of the grid without their shared
+    // indices; where those would leave the regular search (a point outside of the grid), hull_odd is set and the
+    // body is integrated again on its own, with the functions of the grid
     int hull_i(lexer*, double);
     int hull_j(lexer*, double);
     int hull_k(lexer*, int, int, double, double, double);
     double hull_slice(lexer*, slice&, double, double);
+    void hull_threads(bool on) {hull_par = on; hull_odd = false;}
+    bool hull_again() const {return hull_odd;}
+    // forces_fnpf in two parts: the integrals of this rank, the reductions and the loads
+    void forces_fnpf_part(lexer*, fdm_fnpf*, double *psi0, double **psi, bool computeA, fnpf_force_sum&);
     // the water around the body whose momentum gives the mean loads: h the cell size at the body
     void momentum_zone(lexer*, double h);
     bool momentum_box(lexer*, int cells, int *box) const;    // the columns it can reach and cells more, false: none
@@ -209,6 +215,8 @@ private:
     // when a crest floods it
     bool freeboard(lexer*, double, double, double) const;
     double c0z=0.0;   // z of the centre of gravity at the start
+    
+    bool hull_par=false, hull_odd=false;   // hull_threads
     
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
     

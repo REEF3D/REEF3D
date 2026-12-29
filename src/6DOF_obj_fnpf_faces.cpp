@@ -451,7 +451,11 @@ int sixdof_obj_fnpf::hull_i(lexer *p, double x)
     if(x>=X[0] && x<X[hi])
     return int(std::upper_bound(X,X+hi,x)-X) - 1;
     
+    if(!hull_par)
     return p->posf_i(x);
+    
+    hull_odd = true;
+    return 0;
 }
 
 int sixdof_obj_fnpf::hull_j(lexer *p, double y)
@@ -465,7 +469,11 @@ int sixdof_obj_fnpf::hull_j(lexer *p, double y)
     if(y>=Y[0] && y<Y[hi])
     return int(std::upper_bound(Y,Y+hi,y)-Y) - 1;
     
+    if(!hull_par)
     return p->posf_j(y);
+    
+    hull_odd = true;
+    return 0;
 }
 
 int sixdof_obj_fnpf::hull_k(lexer *p, int i, int j, double x, double y, double z)

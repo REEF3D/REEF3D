@@ -437,6 +437,13 @@ void sixdof_obj_fnpf::forces_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     // fluid quantities at the hull, from the water on its side (hull_point_set).
     
     fnpf_force_sum S;
+    
+    forces_fnpf_part(p,c,psi0,psi,computeA,S);
+    forces_fnpf_set(p,pgc,S,computeA);
+}
+
+void sixdof_obj_fnpf::forces_fnpf_part(lexer *p, fdm_fnpf *c, double *psi0, double **psi, bool computeA, fnpf_force_sum &S)
+{
     forces_fnpf_zero(p,S);
     
     // distributed loads (fluid_member): the hull forces binned along the member, this rank's part
@@ -445,8 +452,6 @@ void sixdof_obj_fnpf::forces_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     forces_fnpf_sum(p,c,psi0,psi,computeA,nullptr,S);
     
     strips_collect_fnpf(false,false);
-    
-    forces_fnpf_set(p,pgc,S,computeA);
 }
 
 void sixdof_obj_fnpf::strips_collect_fnpf(bool on, bool computeA)
@@ -494,6 +499,7 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
 {
     const double rho = p->W1;
     const double grav = fabs(p->W22);
+    int i=0, j=0, k=0, n=0;     // not those of increment: several bodies at the same time (hull_threads)
     
     double *F = S.F;
     double *Mo = S.Mo;
@@ -568,8 +574,23 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             const double zc = (vz[0] + vz[1] + vz[2])/3.0;
             const int mmax = freeboard(p,xc,yc,zc) ? p->knoz : MIN(p->X27,p->knoz);
             
+            // posc_i, posc_j
+            const double *const XN = &p->XN[marge], *const YN = &p->YN[marge];
+            if(xc>=XN[0] && xc<XN[p->knox] && (p->j_dir==0 || (yc>=YN[0] && yc<YN[p->knoy])))
+            {
+            i = int(std::upper_bound(XN,XN+p->knox,xc)-XN) - 1;
+            j = p->j_dir==1 ? int(std::upper_bound(YN,YN+p->knoy,yc)-YN) - 1 : 0;
+            }
+            else if(!hull_par)
+            {
             i = p->posc_i(xc);
             j = p->j_dir==1 ? p->posc_j(yc) : 0;
+            }
+            else
+            {
+            hull_odd = true;
+            return;
+            }
             
             for(int m=0; m<=mmax; ++m)
             {

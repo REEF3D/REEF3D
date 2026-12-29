@@ -111,6 +111,7 @@ void sixdof_obj_fnpf::momentum_sum(lexer *p, fdm_fnpf *c, const std::function<bo
     if(mz_h<=0.0 || !S.own)
     return;
     
+    int i=0, j=0, k=0;     // not those of increment: several bodies at the same time (hull_threads)
     const double rho = p->W1, id = double(n6DOF+1);
     const bool d3 = (p->j_dir==1);
     const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
