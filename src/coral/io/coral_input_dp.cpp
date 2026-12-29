@@ -190,6 +190,11 @@ namespace
                        J(2,2) + B.mass*(g(0)*g(0) + g(1)*g(1)) + A(5,5) + 2.0*a(0)*A(1,5) - 2.0*a(1)*A(0,5) + a(0)*a(0)*A(1,1) + a(1)*a(1)*A(0,0));
         }
         if(!(s.M.minCoeff() > 0.0)) it.fail("the masses must be > 0");
+        // a ship on dynamic positioning always yaws a little: the database has to turn with her
+        if(const hydro_load *l = h ? h : load_of<hydro_load>(m, b))
+            if(!l->settings().ship_axes && l->database().nbody()==1 && !l->database().has_speed())
+                msg<<"CORAL: warning: dp "<<it.word(1)<<": hydro "<<l->name()<<" without ship_axes: the database keeps its first axes, and with the "
+                     "heading a tenth of a degree off the pitch already leaks into the roll"<<std::endl;
         s.D = it.vec("damping", s.D);
         s.T = it.vec("periods", s.T);
         s.zeta = it.get("zeta", s.zeta);

@@ -30,6 +30,8 @@ Architect: Hans Bihs
 // load at the centre of gravity. Unknown volume: buoyancy = weight of the body (equilibrium).
 // The hydrostatics (C and the buoyancy's moment) turn with the heading psi of each body, R = Rz(psi) Q': heave and the tilt
 // log(Q') in the turned axes, their forces turned back (as HydroDyn's); surge, sway and yaw in the fixed axes.
+// The roll and pitch moments that C gives for a yaw are the buoyancy's moment turned by it: left out, it turns already (centre of
+// buoyancy known).
 // Radiation memory by convolution with the committed velocity history or by state-space.
 // Excitation from the incident waves (wave_field) and X(w, beta) of the database, or from a wave field known at points
 // (the resolved fluid sampled at the bodies: use_fluid_excitation, coral_fluid_excitation.h), the waves lag seconds
