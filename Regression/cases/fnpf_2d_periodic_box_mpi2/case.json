@@ -1,0 +1,25 @@
+{
+ "base": "fnpf_2d_periodic_box",
+ "np": 2,
+ "control_set": {
+  "M 20": "3"
+ },
+ "control_add": [
+  "M 30 2 1 1"
+ ],
+ "same_as": "fnpf_2d_periodic_box",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_2d_periodic_box on two ranks (2 1 1); same_as the run on one rank. ",
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "periodic sides across ranks (read_grid: periodic_slice)"
+ ],
+ "architect": "Hans Bihs"
+}
