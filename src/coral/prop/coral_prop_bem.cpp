@@ -651,7 +651,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
     cavity.dt_ = dt_;
     cavity.solve(*this, Vin, base0, cdt, old);
     q_.setZero(panels(), Z_);
-    q_.middleRows(cavity.first(), cavity.cells()) = cavity.q_.topRows(cavity.cells());
+    for(int c = 0; c < cavity.cells(); ++c) q_.row(cavity.panel(c)) = cavity.q_.row(c);
     sig_ += q_;
     surface(Vin, cdt, old, Z_);
     repeat_ = cavity.steps_;

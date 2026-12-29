@@ -287,7 +287,7 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     n_ = n;
     omega_ = 2.0*M_PI*n;
     t_ = 0.0;
-    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) q->setZero(6, cavitates() ? geo_.blades*set_.ns : 0);
+    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) q->setZero(6, cavitates() ? geo_.blades*lines() : 0);
     const int N = bem_.panels(), m = set_.steps;
     // means over the circumference
     std::vector<Vec3> V(N, Vec3::Zero());
@@ -332,16 +332,17 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     make_vapour();
     // the ramp starts from a pressure without cavities
     above_ = set_.vapour->pressure;
-    for(int i = vapour_->first(); i < vapour_->first() + vapour_->cells(); ++i)
+    for(int i = 0; i < vapour_->cells(); ++i)
     {
-        const Vec3 &c = bem_.panel()[i].c;
-        above_ = std::max(above_, set_.rho*(std::hypot(c(1), c(2))*set_.vapour->gravity.norm() - bem_.pressure(i, 0)));
+        const Vec3 &c = vapour_->centre(i);
+        above_ = std::max(above_, set_.rho*(std::hypot(c(1), c(2))*set_.vapour->gravity.norm() - bem_.pressure(vapour_->panel(i), 0)));
     }
 }
 
 void propeller::make_vapour()
 {
-    vapour_.emplace(bem_);
+    vapour_.emplace(bem_, set_.vapour->face);
+    vapour_->surface = set_.vapour->surface;
     for(int j = 0; j < set_.ns; ++j)
     {
         const Vec3 &c = vapour_->centre(j);
@@ -386,7 +387,7 @@ void propeller::step()
 
 void propeller::cavity_forces()
 {
-    const int ns = set_.ns, first = sheet_ ? sheet_->first() : vapour_->first(), n = sheet_ ? sheet_->panels() : vapour_->cells();
+    const int ns = lines(), n = sheet_ ? sheet_->panels() : vapour_->cells();
     mom_[2].swap(mom_[1]);
     mom_[1].swap(mom_[0]);
     mom_[0].setZero(6, geo_.blades*ns);
@@ -396,7 +397,7 @@ void propeller::cavity_forces()
         const Mat3 R = turn(angle(k));
         for(int p = 0; p < n; ++p)
         {
-            const int i = first + p;
+            const int i = sheet_ ? sheet_->first() + p : vapour_->panel(p);
             const Vec3 y = R*bem_.panel()[i].c, u = omega_*std::hypot(y(1), y(2))*tangent(y) + R*bem_.velocity(i, k);
             VecX m(6);
             m<<u, y.cross(u);
@@ -429,7 +430,7 @@ std::vector<int> propeller::cavity_panels(bool with_hub) const
             for(int i = 0; i < sheet_->panels(); ++i) a.push_back(k*n + sheet_->first() + i);
     if(vapour_)
         for(int k = 0; k < geo_.blades; ++k)
-            for(int i = 0; i < vapour_->cells(); ++i) a.push_back(k*n + vapour_->first() + i);
+            for(int i = 0; i < vapour_->cells(); ++i) a.push_back(k*n + vapour_->panel(i));
     return a;
 }
 
@@ -440,11 +441,16 @@ double propeller::edge(int j) const
     return 0.5*(std::hypot(l(1), l(2)) + std::hypot(t(1), t(2)));
 }
 
+bool propeller::under(int j, int k, int side) const
+{
+    return vapour_ && (side == 1 ? vapour_->on(j, k) : set_.vapour->face && vapour_->on(set_.ns + j, k));
+}
+
 double propeller::swept(int k, int j) const
 {
     const double R = geo_.tip_radius(), r0 = edge(j)/R, r1 = edge(j + 1)/R;
     if(sheet_) return sheet_->data().ring(r0, r1, angle(k));
-    return vapour_ && vapour_->on(j, k) ? r1*r1 - r0*r0 : 0.0;
+    return under(j, k, 0) || under(j, k, 1) ? r1*r1 - r0*r0 : 0.0;
 }
 
 double propeller::swept() const
@@ -487,7 +493,7 @@ bool propeller::wall(int j, int k, int side, std::vector<double> &s, std::vector
 
 prop_layer propeller::layer(int j, int k, int side, double trip) const
 {
-    if(side == 1 && ((vapour_ && vapour_->on(j, k)) || (sheet_ && swept(k, j) > 0.0))) return {};
+    if(under(j, k, side) || (side == 1 && sheet_ && swept(k, j) > 0.0)) return {};
     std::vector<double> s, U;
     std::vector<int> panel;
     if(!wall(j, k, side, s, U, panel)) return {};
@@ -512,26 +518,29 @@ prop_layer propeller::layer(int j, int k, int side, double trip) const
 
 void propeller::hold_vapour()
 {
-    const int ns = set_.ns, rows = vapour_->cells()/ns;
+    const int nl = vapour_->strips(), rows = vapour_->rows();
     std::vector<double> s, U;
     std::vector<int> panel;
     for(int k = 0; k < geo_.blades; ++k)
-        for(int j = 0; j < ns; ++j)
+        for(int j = 0; j < nl; ++j)
         {
             if(vapour_->on(j, k)) continue;                         // as when it began
+            const int side = j < set_.ns ? 1 : 0;                   // the back, the face
             double &row = vapour_->start(j, k);
             row = rows;
             int last = -1;                                          // with a pressure below that of vapour
-            for(int e = 0; e < rows; ++e) if(bem_.pressure(vapour_->first() + e*ns + j, k) < vapour_->limit(e*ns + j, k)) last = e;
+            for(int e = 0; e < rows; ++e) if(bem_.pressure(vapour_->panel(e*nl + j), k) < vapour_->limit(e*nl + j, k)) last = e;
             if(last < 0) continue;
-            if(!wall(j, k, 1, s, U, panel)) {row = 0.0; continue;}
+            if(!wall(j%set_.ns, k, side, s, U, panel)) {row = 0.0; continue;}
+            // along the wall the rows of the panels, from the leading edge on
+            auto cell = [&](size_t p) {return side ? panel[p] - set_.nc : set_.nc - 1 - panel[p];};
             size_t p = 1;
-            while(p + 1 < s.size() && panel[p] < set_.nc + last) ++p;
+            while(p + 1 < s.size() && cell(p) < last) ++p;
             const prop_layer a = boundary_layer(s, U, set_.nu, s[p]);
             if(!a.turbulent()) continue;
             p = 1;
             while(p + 1 < s.size() && s[p] < a.start) ++p;
-            row = std::max(0, panel[p] - set_.nc);
+            row = std::max(0, cell(p));
         }
 }
 
@@ -575,11 +584,11 @@ std::vector<prop_volume> propeller::cavities() const
 {
     std::vector<prop_volume> a;
     for(int k = 0; vapour_ && k < geo_.blades; ++k)
-        for(int j = 0; j < set_.ns; ++j)
+        for(int j = 0; j < lines(); ++j)
         {
             a.push_back(vapour_->lump(k, j));
             a.back().y = turn(angle(k))*a.back().y;
-            a.back().F = cf6_.col(k*set_.ns + j).head(3);
+            a.back().F = cf6_.col(k*lines() + j).head(3);
         }
     if(sheet_)
         for(int k = 0; k < geo_.blades; ++k)
@@ -621,15 +630,15 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
     bem_.set_wake(wake(set_.steps), true);
     bem_.load(o, cavitates());
     if(!cavitates()) return o.ok;
-    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) {o.m(*q); if(q->rows() != 6 || q->cols() != geo_.blades*set_.ns) o.ok = false;}
+    if(o.ok && set_.vapour) make_vapour();
+    for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) {o.m(*q); if(q->rows() != 6 || q->cols() != geo_.blades*lines()) o.ok = false;}
     if(o.ok && sheet_) set_cavity();
-    if(o.ok && set_.vapour)
+    if(o.ok && vapour_)
     {
-        make_vapour();
         o.d(above_);
         vapour_->load(o);
         MatX &a = vapour_->start;
-        if(set_.vapour->smooth) {o.m(a); if(a.rows() != set_.ns || a.cols() != geo_.blades) o.ok = false;}
+        if(set_.vapour->smooth) {o.m(a); if(a.rows() != lines() || a.cols() != geo_.blades) o.ok = false;}
     }
     return o.ok;
 }
@@ -642,7 +651,7 @@ prop_load_sum propeller::load(int first, int last, int k) const
     {
         const prop_panel &q = bem_.panel()[i];
         // no friction under a computed cavity
-        const int c = vapour_ && i >= vapour_->first() && i < vapour_->first() + vapour_->cells() ? i - vapour_->first() : -1;
+        const int c = vapour_ ? vapour_->cell(i) : -1;
         const double dry = c >= 0 ? vapour_->covered(c, k) : 0.0;
         const Vec3 f = -set_.rho*bem_.pressure(i, k)*q.a;
         s.F += f;
@@ -662,7 +671,7 @@ prop_load_sum propeller::load(int first, int last, int k) const
 prop_load_sum propeller::blade(int k) const
 {
     prop_load_sum s = load(0, blade_.panels(), k);
-    if(cf6_.cols()) for(int j = 0; j < set_.ns; ++j) {s.F -= cf6_.col(k*set_.ns + j).head(3); s.M -= cf6_.col(k*set_.ns + j).tail(3);}
+    if(cf6_.cols()) for(int j = 0; j < lines(); ++j) {s.F -= cf6_.col(k*lines() + j).head(3); s.M -= cf6_.col(k*lines() + j).tail(3);}
     return s;
 }
 

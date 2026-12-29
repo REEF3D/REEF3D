@@ -32,11 +32,13 @@ Author: Ahmet Soydan
 //        behind of the plane it changes as continuity asks for, over wake_continuity radii (0: it does not change);
 //        cavity: a sheet cavity on the back of the blades, its length and thickness (or volume) over the angle of the blade, in this inflow, format in
 //        coral/prop/coral_prop_cavity.h: it changes the flow, the forces and the sound; two more channels <name>_cavity [m^3] on all blades, _cavity_rate;
-//        cavitation: a sheet cavity that follows from the pressure, coral/prop/coral_prop_vapour.h; the static pressure at the hub's centre minus that of
-//        vapour [Pa], for a ship 101325 + rho g depth - 1700 or so; also channels _cavity_area [m^2] and _cavity_unsolved (steps without a full
-//        solution); with both, last, _cavity_swept: mean over a revolution = part of the disc swept with a cavity. Its accuracy: coral/prop/README.md, read it first;
+//        cavitation: a sheet cavity on either side of the blades that follows from the pressure, coral/prop/coral_prop_vapour.h; the static
+//        pressure at the hub's centre minus that of vapour [Pa], for a ship 101325 + rho g depth - 1700 or so; also channels _cavity_area [m^2]
+//        and _cavity_unsolved (steps without a full solution: their condition is between that on the blade and that on the surface of the
+//        cavity); with both, last, _cavity_swept: mean over a revolution = part of the disc swept with a cavity. Its accuracy:
+//        coral/prop/README.md, read it first;
 //        smooth: no cavity where the layer on the blade is still laminar and attached, although the pressure is below that of vapour. A lower bound for
-//        model propellers without roughness, often no cavity at all where the test has one; without it: an upper bound, 2 to 6 times the measured
+//        model propellers without roughness, often no cavity at all where the test has one; without it: an upper bound, 1.6 to 6.6 times the measured
 //        area. Never the quieter one alone; not for a ship; needs panels 64 along the chord, with fewer the layer does not see the nose of the blade;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and

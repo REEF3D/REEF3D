@@ -85,6 +85,8 @@ namespace coral
                                                         // there is the cavity of the tip vortex, and the solution finds no sheet
             bool smooth = false;                        // no cavity where the layer on the blade is laminar and attached: a lower bound for model
                                                         // propellers without roughness (README); needs nu > 0
+            bool face = true;                           // also on the face
+            bool surface = true;                        // the pressure of vapour on the surface of the cavity; false: on the blade below it
         };
         std::optional<vapour_settings> vapour;
     };
@@ -156,7 +158,7 @@ namespace coral
         double swept() const;                                   // of all strips now, mean over the blades
         const prop_vapour *vapour() const {return vapour_ ? &*vapour_ : nullptr;}
         bool cavitates() const {return sheet_ || set_.vapour;}
-        Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*set_.ns, set_.ns).rowwise().sum().head(3)) : Vec3::Zero();}
+        Vec3 cavity_force(int blade) const {return cf6_.cols() ? Vec3(cf6_.middleCols(blade*lines(), lines()).rowwise().sum().head(3)) : Vec3::Zero();}
         const prop_sheet *cavity() const {return sheet_ ? &*sheet_ : nullptr;}
         // from the hub to the tip, each on all blades; axes that do not turn. layers: with their boundary layers, turbulent from the part 'trip' of the
         // chord on (< 0: where they become it by themselves); needs nu > 0
@@ -188,6 +190,8 @@ namespace coral
         // the wall of a strip from the stagnation point at the leading edge on: way, speed, panel (-1: the point itself). false: there is none
         bool wall(int strip, int sector, int side, std::vector<double> &s, std::vector<double> &U, std::vector<int> &panel) const;
         void hold_vapour();                                     // where its cavities may begin, by the flow of the step before
+        bool under(int strip, int sector, int side) const;      // is the face (0) or the back (1) under a computed cavity
+        int lines() const {return set_.vapour && set_.vapour->face ? 2*set_.ns : set_.ns;}     // of cavities per blade
         void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
         prop_load_sum load(int first, int last, int sector) const;
 

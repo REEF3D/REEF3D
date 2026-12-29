@@ -5,8 +5,9 @@ propeller as a load on a body. Its surfaces, and permeable ones around it, go to
 
 **State:** open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at three of eight points within 5 %, else 5 to 13 % off.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
-levels.** In uniform inflow its area is 2 to 6 times the measured one (mostly 2.5), in a wake 0.8 to 1.7 times; three reasons are known, none is removed. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first
-harmonic of the blade rate and, without strong cavitation, at the second, not at the third and fourth; those above PPTC are up to 10 dB off at the first.
+levels.** On sections its length is right within 16 %, mostly 10. On propellers in uniform inflow its area is 1.6 to 6.6 times the measured one (mostly 2 to 3), in a wake 0.7 to 1.6 times: where a sheet begins on a smooth blade
+is not in the method. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first harmonic of the blade rate and, without strong cavitation, at the second, not at the third and fourth;
+those above PPTC are within 3 dB at six of nine points at the first, up to 11 dB off at the others.
 Of the unsteady flow without cavities the pressures above PPTC with an inclined shaft are compared with an experiment (the largest within 0.7 dB, others up to 5 dB too high), the unsteady forces only with exact
 two-dimensional solutions and with themselves. **No tone is compared with a measured sound under water.** The permeable surface and the given cavity are checks of the method against itself.
 
@@ -21,7 +22,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
 * `coral_prop_permeable.h/.cpp`, `prop_permeable`: pressure and velocity of the same flow on a closed cylinder around the propeller.
 * `coral_prop_cavity.h/.cpp`, `prop_cavity`: the file of a given sheet cavity (format in the header); `prop_sheet`: its sources and volumes on
   the grid of a blade.
-* `coral_prop_vapour.h/.cpp`, `prop_vapour`: a sheet cavity that follows from the pressure, solved together with the flow.
+* `coral_prop_vapour.h/.cpp`, `prop_vapour`: a sheet cavity on either side of the blades that follows from the pressure, solved together with the flow.
 * `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
 * `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), for the sound of the edges and for `smooth` (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run.
@@ -97,12 +98,20 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
   twentieth of it: the wetted solution starts with a blow of its own (shaft at 12 degrees, 240 steps: suction 26 in the first step, 7 half a revolution later, in rho (nD)^2/2).
 * **The circulations are part of the test that ends Newton's method**, with a cavity or without. Without them it stopped after one step where no blade had a cavity, and the error grew from step to step
   (shaft at 12 degrees, 240 steps: until there was no solution). Now a run with a pressure too high for cavities is the wetted one to 1e-9.
-* **Computed cavity: p = pv on it, and where it ends its thickness is 0.** Unknown are the sources on the cells, the ends and the jumps in the wake, of all strips and
-  blades together (Newton). The condition is set on the blade below the cavity, linear in the thickness. The last cell is a cavity in part, so the length is no number of cells.
+* **Computed cavity: p = pv on its surface, and where it ends its thickness is 0.** Unknown are the sources on the cells, the ends and the jumps in the wake, of all strips and
+  blades together (Newton). The last cell is a cavity in part, so the length is no number of cells.
+* **The surface of the cavity is not a surface of the solution, the blade is.** The speed on the blade is that on the cavity times a factor, from the slope and the curvature of the cavity and the curvature of
+  the blade (a series, in `coral_prop_vapour.h`). With p = pv on the blade itself, as here until 2026-12-29, a sheet on a section is 15 to 57 % too long; now -1 to +16 %. Without the curvature of the cavity: 3 to 27 %.
+* **On the back or on the face, per strip on one side at a time:** on that with the lower pressure. Sheets on both at the same place are not computed.
+* **A sheet leaves the blade along it.** In a small first cell at the nose there is a second solution, a jet across the flow with 13 times its speed, and the momentum of that jet was a false thrust (PPTC, KT 0.29 for 0.16). Slopes of
+  sound sheets are up to 0.95, of the false ones 1.5 to 14: above 1 the sheet begins one cell later.
+* **The step in which a cavity leaves the trailing edge** keeps the linear condition there (the jump of phi in the wake is that on the blade). Equal pressures are a quadratic equation for the circulation, and with the blow
+  of the collapse it has no real solution on the strip beside the cavity (E779A in the mirrored wake, sigma0 3.5: KT 0.10 for 0.16, then wild steps).
+* **A step without a solution** begins again with the condition on the blade, and goes from there to the surface in four parts. The last part with a solution stays, and the step is counted (`_cavity_unsolved`).
 * **p = pv as a speed forwards.** The pressure alone knows only the square of the speed: the solution then can jump to a flow backwards under the cavity.
 * **dphi/dt of the cavity's own sources with two levels in time, not three.** When a cavity collapses its sources end in one step. Three levels answer in the next step with a third of
   that blow as suction, new cavities open, and with 180 steps per revolution the run diverged. With two levels it does not; the volume is first order in time as well.
-* **Two cavities per strip.** On a blade that leaves the wake the sheet becomes thin in the middle first. With one cavity the thickness there fell below 0 (and the largest
+* **Two cavities per strip, one behind the other.** On a blade that leaves the wake the sheet becomes thin in the middle first. With one cavity the thickness there fell below 0 (and the largest
   cavities had no solution); now the sheet divides, and the rear part leaves with the flow.
 * **A cavity that reaches the trailing edge is open:** what it holds leaves with the flow (its rate is known), and is not followed into the wake.
 * **The end of a cavity can lie at the edge of a cell**, where the equation for it has a kink. Newton's method then went to and fro over the edge (in uniform inflow about one step
@@ -175,13 +184,13 @@ Measurements of SVA Potsdam (workshops smp'11 and smp'15), NMRI/SRI and KRISO, a
 | dB | J 1.019 | J 1.269 | J 1.408 |
 |---|---|---|---|
 | wetted, p2 / p5 / p10 | +3.8 / -0.1 / +2.2 | +3.2 / -0.2 / +4.1 | +2.5 / -0.7 / +5.1 |
-| with the computed cavity | +4.5 / +2.7 / +7.3 | +6.0 / +0.1 / +1.0 | +3.8 / +10.4 / -8.7 |
+| with the computed cavity | +2.8 / +0.1 / -3.5 | +5.0 / -1.1 / -0.8 | +2.6 / +11.2 / +2.9 |
 | the same, twice the blade rate | -9.0 / +5.8 / +6.7 | +10.3 / +11.4 / +8.6 | -15.9 / -4.1 / -0.8 |
 
 * **Wetted: the largest pulse (p5) is right within 0.7 dB, the two beside it are 2 to 5 dB too high.** Four of nine are outside of the target of 3 dB. Steps and panels change them by 0.2 dB. The calculations of
   the workshop scatter as much (J 1.019: p2 0.44 to 0.71 kPa, here 0.60, measured 0.39). 
   Twice the blade rate, without a target, is -6.6 to +4.5 dB off (measured: 3 to 6 % of the first at p2 and p5, 8 to 35 % at p10).
-* **With the computed cavity the target is missed at 6 of 9 points, for twice the blade rate (6 dB) as well.** It cannot be used for levels. See the next sections for why: the extent of the sheet.
+* **With the computed cavity the target is missed at 3 of 9 points, for twice the blade rate (6 dB) at 5.** With 120 instead of 240 steps p10 is 2.8 dB higher at J 1.019. No levels from it: the extent of the sheet is not right, see the next sections.
 
 ### In time
 
@@ -196,9 +205,10 @@ Measurements of SVA Potsdam (workshops smp'11 and smp'15), NMRI/SRI and KRISO, a
 | KT, 10 panels along the chord, 60 / 480 steps (shorter than the panels at the trailing edge) | 0.2807 / 0.2814 |
 | 1 thread against 4; restart | the same to the last digit |
 
-The test (`Regression/unit/coral_prop_test.cpp`, 40 s) found each of 15 deliberate errors in the code (a sign, a term left out, the mirror, the
-reaction on the ship, ...), of 22 in the permeable surface and the inflow and of 24 in the given cavity, of 3 in the difference in `sound_permeable.dat` and 33 of 34 in the
-computed cavity. The one it does not find, in the iteration for the ends, shows only in a measured wake (case 8, see below). It runs clean under the address and undefined-behaviour sanitizers.
+The test (`Regression/unit/coral_prop_test.cpp`, 77 s with 4 threads) found each of 15 deliberate errors in the code (a sign, a term left out, the mirror, the
+reaction on the ship, ...), of 22 in the permeable surface and the inflow and of 24 in the given cavity, of 3 in the difference in `sound_permeable.dat`, 33 of 34 in the
+computed cavity and 8 of 9 in its surface and in the sheets on the face. The two it does not find are in the iteration: one shows only in a measured wake (case 8, see below), the other gives the same solution.
+It runs clean under the address and undefined-behaviour sanitizers.
 
 ### Sound: Bernoulli's pressure in the field against FW-H from the blades
 
@@ -385,7 +395,7 @@ fewer. What the data do not have, a spline does not know.
 
 ### Computed cavity
 
-**Sections against linear theory** (Acosta: flat plate, sigma/(2 alpha) = (2 - l + 2 sqrt(1 - l))/sqrt(l (1 - l)); here a thin plate at 0.3 degrees), length l over the chord:
+**Sections against linear theory** (Acosta: flat plate, sigma/(2 alpha) = (2 - l + 2 sqrt(1 - l))/sqrt(l (1 - l)); here a thin plate at 0.3 degrees, with p = pv on the plate as in the theory: `surface` false, not a word of the input), length l over the chord:
 
 | sigma/(2 alpha) | theory | 80 panels per side | 120 |
 |---|---|---|---|
@@ -400,19 +410,19 @@ drag 0.0000 (exact: 0); with pv set as the pressure under the cavity 0.563 and 0
 
 | J | sigma_n | area/A0 measured | computed | KT measured | computed | 10 KQ measured | computed |
 |---|---|---|---|---|---|---|---|
-| 0.71 | 0.757 | 0.348 | 1.022 | 0.229 | 0.151 | 0.426 | 0.283 |
-| 0.71 | 1.007 | 0.268 | 0.745 | 0.249 | 0.197 | 0.456 | 0.364 |
-| 0.71 | 1.259 | 0.205 | 0.477 | 0.254 | 0.220 | 0.463 | 0.401 |
-| 0.71 | 1.764 | 0.120 | 0.289 | 0.255 | 0.230 | 0.460 | 0.411 |
-| 0.71 | 2.775 | 0.049 | 0.124 | 0.256 | 0.228 | 0.464 | 0.408 |
-| 0.77 | 1.188 | 0.155 | 0.406 | 0.224 | 0.199 | 0.417 | 0.371 |
-| 0.77 | 1.783 | 0.077 | 0.199 | 0.224 | 0.206 | 0.417 | 0.381 |
-| 0.83 | 1.029 | 0.099 | 0.572 | 0.192 | 0.174 | 0.368 | 0.333 |
-| 0.83 | 1.719 | 0.042 | 0.126 | 0.192 | 0.178 | 0.368 | 0.344 |
+| 0.71 | 0.757 | 0.348 | 1.014 | 0.229 | 0.162 | 0.426 | 0.306 |
+| 0.71 | 1.007 | 0.268 | 0.780 | 0.249 | 0.210 | 0.456 | 0.387 |
+| 0.71 | 1.259 | 0.205 | 0.461 | 0.254 | 0.226 | 0.463 | 0.409 |
+| 0.71 | 1.764 | 0.120 | 0.270 | 0.255 | 0.230 | 0.460 | 0.411 |
+| 0.71 | 2.775 | 0.049 | 0.111 | 0.256 | 0.228 | 0.464 | 0.407 |
+| 0.77 | 1.188 | 0.155 | 0.396 | 0.224 | 0.205 | 0.417 | 0.380 |
+| 0.77 | 1.783 | 0.077 | 0.182 | 0.224 | 0.202 | 0.417 | 0.374 |
+| 0.83 | 1.029 | 0.099 | 0.597 | 0.192 | 0.179 | 0.368 | 0.341 |
+| 0.83 | 1.719 | 0.042 | 0.114 | 0.192 | 0.178 | 0.368 | 0.343 |
 
-* **The area is too large at every one of the 26 points**, 2.0 to 3.1 times, 4.1 to 5.8 at three points with strong cavitation. More panels do not change it (J 0.71, sigma_n 1.764: 0.289, with 36 along
-  the chord 0.300, with 20 along the span 0.276, with 120 steps 0.288). The same tendency is published for this propeller with another panel method (Baltazar and Falcao de Campos, 2012). Why: section Why the computed sheet is too large.
-* **The thrust holds down to sigma_n 1.4 (J 0.71) as measured, then falls too early:** at 1.0 by 14 %, measured 3 %.
+* **The area is too large at every one of the 26 points**, 1.8 to 3.1 times, 4.1 to 6.0 at three points with strong cavitation. More panels do not change it (J 0.71, sigma_n 1.764: 0.270, with 36 along
+  the chord 0.276, with 20 along the span 0.257, with 120 steps 0.268). The same tendency is published for this propeller with another panel method (Baltazar and Falcao de Campos, 2012). Why: section Why the computed sheet is too large.
+* **The thrust holds down to sigma_n 1.1 (J 0.71) as measured, then falls too early:** at 1.0 by 8 %, measured 3 %.
 
 **Behind the wake generator**, 6.22 m/s, 30.5 rps (J 0.90), sigma0 with the speed of the tunnel, 180 steps. The wake was read from the figure of the report; its radial and tangential parts were not
 measured (0). Nominal: without the propeller. Effective: the total wake measured in front of the propeller minus what the propeller induces there in this calculation.
@@ -421,15 +431,15 @@ Largest area over A0, and the area from -40 to 20 degrees over the measured one:
 | sigma0 | 2.5 | 3.5 | 4.5 | 5.5 | 6.5 | 7.5 |
 |---|---|---|---|---|---|---|
 | measured | 0.568 | 0.328 | 0.231 | 0.139 | 0.128 | 0.116 |
-| nominal wake | 0.583 | 0.398 | 0.281 | 0.195 | 0.139 | 0.111 |
-| effective wake | 0.455 | 0.292 | 0.201 | 0.140 | 0.095 | 0.079 |
-| nominal, over measured | 1.04 | 1.42 | 1.68 | 1.71 | 1.35 | 1.28 |
-| effective, over measured | 0.81 | 1.01 | 1.15 | 1.17 | 0.89 | 0.85 |
+| nominal wake | 0.516 | 0.345 | 0.244 | 0.179 | 0.120 | 0.097 |
+| effective wake | 0.405 | 0.256 | 0.179 | 0.124 | 0.084 | 0.070 |
+| nominal, over measured | 0.93 | 1.25 | 1.48 | 1.54 | 1.19 | 1.13 |
+| effective, over measured | 0.73 | 0.90 | 1.02 | 1.04 | 0.79 | 0.76 |
 
 * Largest between the top and 10 degrees after it, measured between 10 degrees before the top and the top: the computed cavity lasts longer after the top.
 * **The effective wake is the consistent one and fits better, but at a thrust that is too low:** KT 0.151, measured 0.175 (nominal 0.167). With the area too large in uniform inflow, the agreement is
   partly two errors that cancel.
-* 60, 120, 180, 240 steps: largest area at sigma0 4.5 0.275, 0.279, 0.281, 0.282; 36 panels along the chord 0.292, 16 along the span 0.262; left and right of the wake exchanged 0.277.
+* 60, 120, 180, 240 steps: largest area at sigma0 4.5 0.239, 0.243, 0.244, 0.245; 36 panels along the chord 0.250, 16 along the span 0.226; left and right of the wake exchanged 0.241.
 
 **Pressures on the walls of the tunnel** (0.6 m square, four points in the plane of the propeller), first four harmonics of the blade rate. The walls are in it (images). The volume of the cavities also
 moves the water column of the whole tunnel, a pressure that is the same at the four points and depends on a circuit that is not known. Independent of it are the differences between the points; two measured
@@ -438,64 +448,70 @@ amplitudes a, b allow them from |a - b| to a + b. Number of differences in these
 | harmonic | sigma0 2.5, 3.5 | 4.5 to 7.5 |
 |---|---|---|
 | 1 | 6 / 6 of 6 | 9 / 10 of 12 |
-| 2 | 0 / 0 of 6 | 12 / 6 of 12 |
-| 3 | 0 / 0 of 6 | 4 / 4 of 12 |
-| 4 | 0 / 0 of 6 | 1 / 0 of 12 |
+| 2 | 0 / 0 of 6 | 10 / 10 of 12 |
+| 3 | 0 / 0 of 6 | 7 / 3 of 12 |
+| 4 | 0 / 0 of 6 | 1 / 1 of 12 |
 
 * For the first harmonic the bounds are wide: this is no proof of a level, only no contradiction.
-* **At sigma0 2.5 and 3.5 harmonics 2 to 4 are far too low** (the third at the top: measured 1124 and 548 Pa; the differences computed 80 to 230). Pereira, Di Felice and Salvatore (2016) connect the high
+* **At sigma0 2.5 and 3.5 harmonics 2 to 4 are far too low** (the third at the top: measured 1124 and 548 Pa; the differences computed 9 to 220). Pereira, Di Felice and Salvatore (2016) connect the high
   harmonics below sigma0 4.5 with the tip vortex and with clouds that separate: not in the method.
-* **At sigma0 5.5 to 7.5 harmonics 3 and 4 are too high** (differences 20 to 156 Pa, measured amplitudes 9 to 72), and at sigma0 4.5 harmonic 4 is 4 times larger with 16 instead of 12 strips.
+* **At sigma0 5.5 to 7.5 harmonics 3 and 4 are too high** (differences 20 to 122 Pa, measured amplitudes 9 to 72), and at sigma0 4.5 harmonic 4 is 4 to 5 times larger with 16 instead of 12 strips.
 * The hydrophones of the experiment are not in the open report.
 
 **Sound against Bernoulli's pressure** of the same flow (uniform inflow, blade rate, four points, 16 x 9 panels): within 3.2 %.
 
-**Every step is solved** at 200 points in uniform inflow (J 0.65 to 0.86, sigma_n 0.6 to 3.0, 24 000 steps; not those used to work on the iteration), in 72 cases in the wake (6 sigma0, 4 wakes, 60, 90, 180
-steps) and in 4 runs of 20 revolutions. 4 to 5 iterations per step in uniform inflow, 5 to 18 in the wake. One section (NACA 0004, 4 degrees, sigma 0.8: the cavity ends at the trailing edge) has no solution
-with 80 panels, but with 28, 40, 56 and 120.
+**Steps without a full solution** (they keep a condition between that on the blade and that on the surface, and are counted): 25 of 31 000 in 84 runs in the wake (6 sigma0, 4 wakes, 60, 90, 180, 240 steps, 36 panels
+along the chord, 16 along the span), 23 of 3120 in uniform inflow at the 26 points above, most of them at 0.7 of the first revolution, while the cavity grows. None had no solution at all. 7 to 11 iterations per step, up to 27 with the
+strongest cavitation. One section (NACA 0004, 4 degrees, sigma 0.8, p = pv on the section: the cavity ends at the trailing edge) has no solution with 80 panels, but with 28, 40, 56 and 120.
 
-These numbers were run again after two corrections of the solver (the circulations in the test that ends the Newton steps; no cavity in the first twentieth of a revolution): in uniform inflow the same, in the wake
-the largest areas change by at most 0.002 and KT by 0.3 to 1 %; the table has the new ones. Without a computed cavity all results are those from before, to the last digit. Programs and all numbers: case 8 of the plan of the sound solver (`checks/08_*`, not in this repository).
+Without a computed cavity all results are those from before the condition on the surface, to the last digit. Programs and all numbers: case 8 of the plan of the sound solver (`checks/08_*`, not in this repository).
 
-**Two other propellers in uniform inflow** (24 x 12 panels, 60 steps, sigma_n with nD; checks 14, every step solved):
+**Two other propellers in uniform inflow** (24 x 12 panels, 60 steps, sigma_n with nD; checks 14):
 
 | | sigma_n | KT without | with cavity | measured without | with |
 |---|---|---|---|---|---|
-| PPTC, J 1.019 | 2.024 | 0.375 | 0.363 | 0.387 | 0.373 |
-| PPTC, J 1.269 | 1.424 | 0.252 | 0.226 | 0.245 | 0.206 |
-| PPTC, J 1.408 | 2.000 | 0.182 | 0.177 | 0.167 | 0.136 |
+| PPTC, J 1.019 | 2.024 | 0.375 | 0.365 | 0.387 | 0.373 |
+| PPTC, J 1.269 | 1.424 | 0.252 | 0.229 | 0.245 | 0.206 |
+| PPTC, J 1.408 | 2.000 | 0.182 | 0.181 | 0.167 | 0.136 |
 
-* **The loss of thrust is too small:** at J 1.269 10 % (measured 16), at 1.408 3 % (measured 18, there the sheet of the test is on the face). At 1.019 it is 3.2 % (measured 3.7), but only by the coarse panels:
-  2.1, 1.6, 1.4 % with 36, 48, 64 along the chord, none with 64 x 16. For E779A it is too large. KT itself: -2.5, +9.4, +30 %.
+* **The loss of thrust is too small:** at J 1.269 9 % (measured 16), at 1.408 1 % (measured 18; the sheet is on the face there, in the test and here). At 1.019 it is 2.7 % (measured 3.7), but only by the coarse panels: with
+  64 x 16 there is none. For E779A it is too large. KT itself with the cavity: -1.9, +10.9, +32.7 %.
 * **Princess Royal, J 0.4:** the sheet begins at 0.84 R at sigma_n 2.22, observed in five tunnels 0.70 to 0.80 R, and at 0.29 R at 0.72, observed 0.30 to 0.80 R. (Until 2026-12-29 0.23 and 0.18 R stood here: read
   by the wrong index.) More panels: 0.54 and 0.35 R (36 x 18). Over a revolution it sweeps 0.28 (24 x 12 panels) or 0.70 of the disc (36 x 18) at sigma_n 2.22: thin sheets at the leading edge come and go with the
   panels. At 0.72 it is 0.91 or 0.88.
 
 ### Why the computed sheet is too large, and `smooth`
 
-Steps, revolutions, panels and the pressure of the wetted blade are not the reason. Three things are (64 x 16 panels, 40 steps; programs and all numbers: case 05 of the validation, not in this repository):
+Steps, revolutions, panels and the pressure of the wetted blade are not the reason. The large one is where a sheet begins (64 x 16 panels, 40 steps; programs and all numbers: cases 05 and 05b of the validation, not in this
+repository):
 
 * **In a model test there is no sheet at a pressure peak on a smooth nose.** For PPTC the sheet begins where the lowest computed pressure is 2.1 to 3.1 times that of the test if it is such a peak, 0.9 and 1.3 times
   where the low pressure is wide. A sheet does not hold on to a laminar layer that follows the wall (Franc and Michel, 1985; Kuiper, 1981).
-* **The condition p = pv is set on the blade, not on the surface of the cavity.** On sections (4 and 6 % thick, 2 and 4 degrees, sheets of 0.1 to 0.4 of the chord) an independent solver with the same condition has
-  the same length within 5 %; with the surface moved ours is 14 to 21 % (2 degrees) and 30 to 46 % (4 degrees) too long.
-* **There are no sheets on the face.** PPTC at J 1.408 has one there from 0.45 to 0.9 R; the computed pressure is below that of vapour there from 0.43 to 0.94 R.
+
+Two more were found and corrected on 2026-12-29:
+
+* **p = pv was set on the blade, not on the surface of the cavity.** Against an independent solver that moves the surface until it stands still (sections 4, 6 and 10 % thick, 2 to 6 degrees, sheets of 0.1 to 0.4 of the chord,
+  23 conditions, 80 panels): length +15 to +57 % before, **-1 to +16 % now, 20 of 23 within 10 %;** volume +15 to +59 % before, -17 to +3 % now. 160 panels change the length by 1.4 %. The worst are short sheets at 4 and 6 degrees.
+  On E779A it takes only 6 % off the area. **Open:** one cell at the end of a sheet can become much too thick. At 6 degrees with 160 panels the volume of two sheets does not settle because of it (without the correction there is
+  no solution at all); on propellers such cells hold at most 16 % of the volume (PPTC at J 1.269), in most conditions less than 0.5 %.
+* **There were no sheets on the face.** A symmetric section has on the face at minus the angle what it has on the back at the angle, to all 10 digits. PPTC at J 1.408 has its sheet on the face now, from 0.30 to 0.98 R (test: 0.45 to
+  0.90), but three times as long as in the test, and **loses 2 % of the thrust, not 18 %.** So the missing sheet was not the reason. The photographs show foam at the root there, which is not in the method.
 
 `cavitation <Pa> smooth` begins a sheet only where the layer is turbulent or has separated before the pressure rises above that of vapour again (Thwaites, Michel). **It is a lower bound, not the extent;** without
-it: an upper bound. The measured area of E779A is between the two at 32 of 38 points, that of PPTC at 3 of 3. At the other six, the strongest
-cavitation (sigma_n below 0.9), `smooth` too is 1.3 to 2.5 times too large.
+it: an upper bound. The measured area of E779A is between the two at 31 of 38 points, that of PPTC at 3 of 3. At the other seven, the strongest
+cavitation (sigma_n 1.0 and below), `smooth` too is up to 2.4 times too large.
 
 | | measured | `smooth` | without |
 |---|---|---|---|
-| E779A, area over the measured one, mean of 38 points | 1 | 0.53 (0.00 to 2.5) | 2.93 (1.8 to 6.3) |
-| E779A, KT, worst point | | -12 % | -22 % |
-| PPTC, area over R^2, KT 0.439 / 0.382 / 0.387 | 0.15 / 0.04 / 0.03 | 0.010 / 0 / 0 | 0.31 / 0.11 / 0.12 |
+| E779A, area over the measured one, mean of 38 points | 1 | 0.54 (0.00 to 2.4) | 2.74 (1.6 to 6.2) |
+| E779A, KT, worst point | | -10 % | -15 % |
+| PPTC, area over R^2, KT 0.439 / 0.382 / 0.387 | 0.15 / 0.04 / 0.03 | 0.018 / 0 / 0 | 0.27 / 0.09 / 0.10 |
 | Princess Royal, inner radius, sigma_n 2.22 / 0.72 | rough blades 0.70 / 0.30, smooth 0.76 / 0.60 | 0.74 / 0.32 | 0.45 / 0.21 |
 
-* **Eleven of twelve targets are missed** (area 30 %, inner radius 0.1 R, thrust 10 %; only the section with the same condition is met). At J 0.77 and 0.83 `smooth` leaves almost nothing of the sheets of E779A, for PPTC
+* **Ten of twelve targets are missed** (area 30 %, inner radius 0.1 R, thrust of PPTC 10 %, length on a section by 0.4 %; met: the section with the same condition as its reference, the thrust of E779A). At J 0.77 and 0.83 `smooth` leaves almost nothing of the sheets of E779A, for PPTC
   nothing at the leading edge: nuclei, small defects of the edge and the turbulence of the tunnel are not in it. **Never use `smooth` alone: no cavity makes no sound.** A ship's blades are not laminar.
 * It needs 64 panels along the chord. With 24 the layer does not see the nose, and the Princess Royal has no sheet at all at sigma_n 2.22.
-* Without the word everything is as before, to the last digit.
+* Without the word the results are those without `smooth`, to the last digit.
 
 ### Broadband sound
 
@@ -524,8 +540,8 @@ The computed extent has **no measurement behind it**: the photographs of E779A a
 
 | E779A | area, computed over measured | a computed | a at least | level too high by at most |
 |---|---|---|---|---|
-| uniform inflow, 26 points of J and sigma_n | 2.0 to 6.3 | 0.28 to 0.96 | 0.06 to 0.52 | 2.7 to 6.8 dB, mean 4.7 |
-| behind the wake generator, 6 sigma, 65 degrees around the top | see above | 0.05 to 0.16 | 0.02 to 0.09 | 1.7 to 5.4 dB |
+| uniform inflow, 26 points of J and sigma_n | 1.8 to 6.6 | 0.28 to 0.96 | 0.06 to 0.52 | 2.7 to 6.8 dB, mean 4.7 |
+| behind the wake generator, 6 sigma, 65 degrees around the top | see above | 0.05 to 0.16 | 0.02 to 0.09 | 1.8 to 5.8 dB |
 
 * 12, 18 and 24 strips: a changes by up to 16 %, 0.8 dB; in the wake with 36 instead of 24 panels along the chord by up to 1.5 dB, for short cavities. That is small against the 8 dB of the formula.
 * In uniform inflow the computed sheet reaches the hub (a = 0.96) at sigma_n 0.9 to 1.0 and below. Its area is wrong there, too: use a given cavity if you know one.
@@ -661,14 +677,16 @@ Default panels, 120 steps per revolution, Apple M4 Pro, 8 threads: 2 s for the s
 revolutions with 9 observers: 4 s; with a permeable surface (default, 6360 points) 8 s and 1.5 GB. 40 x 20 panels: 12 s, 1.8 GB. A given
 cavity: 7.7 instead of 4.4 ms per step (uniform inflow, without sound).
 
-A computed cavity in a wake, default panels, 3 revolutions with 3 observers, 0.7 GB; the matrix of Newton's method is built and solved with all threads, with the same bytes for any number of them:
+A computed cavity in a wake (E779A, sigma0 4.5), default panels, 3 revolutions without sound, 0.6 GB; the matrix of Newton's method is built and solved with all threads, with the same bytes for any number of them:
 
 | threads | 1 | 4 | 8 | 14 |
 |---|---|---|---|---|
-| wetted | 16.2 s | 5.0 s | 2.8 s | 2.6 s |
-| with the cavity | 26.9 s | 9.5 s | 6.9 s | 7.3 s |
-| times | 1.7 | 1.9 | 2.4 | 2.8 |
-| before (one thread for the matrix) | | 13.8 s | 12.3 s | 12.7 s |
+| wetted | 16.9 s | 5.4 s | 3.0 s | 2.7 s |
+| with the cavity | 22.0 s | 7.9 s | 5.4 s | 5.5 s |
+| times | 1.3 | 1.5 | 1.8 | 2.0 |
+| with p = pv on the blade (until 2026-12-29) | 19.0 s | 6.5 s | 4.1 s | 4.0 s |
+
+12 instead of 11 iterations per step, and each costs more. With stronger cavitation (sigma0 2.5, 8 threads) 9.7 s, before 5.7 s; with 64 x 16 panels up to twice, with 96 along the chord four times as long as before.
 
 In a
 run coupled to REEF3D every rank computes the propeller, with that memory.
@@ -677,9 +695,9 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 
 * **A given cavity** is where the file says, whether or not the pressure there is that of vapour, and its sound is as good as the
   file: a level follows the second derivative of the volume. Only on the back of the blades, ending on the blade.
-* **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
-  of gas or nuclei, of the boundary layer only with `smooth`. Expect the errors of the sections above: trends at the first and second harmonic of the blade rate, no levels; harmonics above are not to be used.
-  A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
+* **A computed cavity** is a sheet, per strip on the back or on the face. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, no foam at the root; no effect
+  of gas or nuclei, of the boundary layer only with `smooth`. On its surface dphi/dt is that on the blade, its slope and curvature are those along the strip. Expect the errors of the sections above: trends at the first and
+  second harmonic of the blade rate, no levels; harmonics above are not to be used. A step without a full solution is counted (`_cavity_unsolved`) and goes on; a run stops where there is none at all (residual 0.05).
 * Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the tip vortex and of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.
 * The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above. The boundary layers are for the sound only.

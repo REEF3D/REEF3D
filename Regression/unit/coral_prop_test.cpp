@@ -1956,7 +1956,8 @@ struct cavity_section
     double edge = 0.0, linear = 0.0;                            // at the trailing edge: difference of the pressures while the cavity is short;
                                                                 // jump of phi against that in the wake at the end
     int bad = 0;
-    cavity_section(int nc, double t, double alpha, double sigma, double d, int n)
+    // surface: p = pv on the surface of the cavity, not on the section below it. both: also cavities on the face
+    cavity_section(int nc, double t, double alpha, double sigma, double d, int n, bool surface=false, bool both=false)
     {
         std::vector<double> rows;
         for(int i = 0; i <= n + 10; ++i) rows.push_back(i*d);
@@ -1965,9 +1966,10 @@ struct cavity_section
         const std::vector<std::vector<Vec3>> V(1, std::vector<Vec3>(w.b.panels(), U));
         w.b.steady(V[0]);
         double low = 0.0, last = 0.0;
-        for(int i = nc; i < 2*nc; ++i) low = std::min(low, w.b.pressure(3*i + 1, 0));
+        for(int i = both ? 0 : nc; i < 2*nc; ++i) low = std::min(low, w.b.pressure(3*i + 1, 0));
         w.b.start(d, 1);
-        q = std::make_unique<prop_vapour>(w.b);
+        q = std::make_unique<prop_vapour>(w.b, both);
+        q->surface = surface;
         for(int i = 1; i <= n; ++i)
         {
             const double x = std::min(1.0, i*d/3.0), g = x*x*x*(10.0 + x*(6.0*x - 15.0));
@@ -1988,7 +1990,7 @@ struct cavity_section
     std::pair<Vec3, Vec3> force() const
     {
         Vec3 P = 2.0*w.force(), M = Vec3::Zero();
-        for(int c = 1; c < q->cells(); c += 3) M += 2.0*q->source(c, 0)*q->size(c)/w.span*w.b.velocity(q->first() + c, 0);
+        for(int c = 1; c < q->cells(); c += 3) M += 2.0*q->source(c, 0)*q->size(c)/w.span*w.b.velocity(q->panel(c), 0);
         return {P, P - M};
     }
 };
@@ -2028,7 +2030,7 @@ static void test_vapour()
             const double t = x.q->volume(c, 0);
             if(x.q->covered(c, 0) > 0.0) h = std::min(h, t);
             // edges with a covered cell on both sides, not the first and the last; the pressure of the panel method without its q^2
-            auto p = [&](int i) {const double q = x.q->source(i, 0); return x.w.b.pressure(x.q->first() + i, 0) + 0.5*q*q - x.q->limit(i, 0);};
+            auto p = [&](int i) {const double q = x.q->source(i, 0); return x.w.b.pressure(x.q->panel(i), 0) + 0.5*q*q - x.q->limit(i, 0);};
             if(c > 6 && x.q->covered(std::min(c + 9, x.q->cells() - 2), 0) == 1.0 && x.q->covered(c - 6, 0) == 1.0) {e += std::pow(0.5*(p(c) + p(c - 3)), 2); ++n;}
             if(x.q->covered(c, 0) == 0.0) ahead = std::min(ahead, p(c));
         }
@@ -2040,11 +2042,49 @@ static void test_vapour()
         check(std::fabs(cm/c - 1.0) < 0.03 && cp > 1.1*c && std::fabs(d) < 0.001 && dp > 0.015,
               fmt("lift %.4f by the circulation, %.4f with the momentum of the sources, %.4f by the pressures; drag %.5f, by the pressures %.4f (exact: 0)", c, cm, cp, d, dp));
     }
+    // p = pv on the surface of the cavity. A solver of its own, that moves the surface until it stands still, has 0.3014 and 0.00727 of the chord
+    // at this sigma (acoustics/validation/05b_surface_and_face)
+    {
+        const cavity_section x(80, 0.04, 4.0*deg, 1.1077, 0.1, 100, true), y(80, 0.04, 4.0*deg, 1.1077, 0.1, 100);
+        const double l = 0.3014, V = 0.007271, v = x.q->volume(0)/(3.0*x.w.span);
+        check(x.bad + y.bad == 0 && std::fabs(x.length()/l - 1.0) < 0.06 && y.length() > 1.25*l && std::fabs(v/V - 1.0) < 0.12,
+              fmt("p = pv on the surface of the cavity: length %.4f, volume %.5f (the surface moved: 0.3014, 0.00727); on the section below it: length %.4f", x.length(), v, y.length()));
+        check(x.balance < 1e-7*x.top, fmt("change of the volume = sum of the sources, error %.1e of the volume", x.balance/x.top));
+    }
+    // on the face at minus the angle as on the back
+    for(int k = 0; k < 2; ++k)
+    {
+        const cavity_section x(40, 0.04, 4.0*deg, 1.4, 0.1, 60, k == 0, true), y(40, 0.04, -4.0*deg, 1.4, 0.1, 60, k == 0, true);
+        double e = 0.0, m = 0.0, other = 0.0;
+        for(int c = 0; c < x.q->cells(); ++c)
+        {
+            const bool face = c%6 >= 3;
+            const int o = face ? c - 3 : c + 3;
+            e = std::max(e, std::fabs(x.q->volume(c, 0) - y.q->volume(o, 0)));
+            m = std::max(m, x.q->volume(c, 0));
+            if(face) other = std::max({other, x.q->volume(c, 0), y.q->volume(o, 0)});
+        }
+        check(x.bad + y.bad == 0 && m > 0.0 && e < 1e-9*m && other == 0.0, fmt("on the face at -4 degrees as on the back at 4 degrees: %.1e of the volume of a cell", e/m));
+    }
     // longer than the section: what leaves it at the trailing edge
     {
-        const cavity_section x(28, 0.04, 4.0*deg, 0.5, 0.1, 100);
+        cavity_section x(28, 0.04, 4.0*deg, 0.5, 0.1, 100);
         check(x.bad == 0 && x.q->open(0) > 0.0 && x.balance < 1e-7*x.top, fmt("open at the trailing edge: rate %.2f, leaves it %.2f, balance %.1e of the volume", x.q->rate(0), x.q->open(0), x.balance/x.top));
         check(x.linear < 1e-6, fmt("then the linear condition there: jump in the wake against that on the body %.1e", x.linear));
+        // the pressure rises, the cavity is gone in one step: in this step still the linear condition, for the blow of the collapse equal pressures
+        // may have no solution (a blade in a wake, the strip beside the cavity: KT 0.10 for 0.16 and no step after it right); then equal pressures
+        const double before = x.length();
+        x.q->limit.setConstant(-100.0);
+        const std::vector<std::vector<Vec3>> V(1, std::vector<Vec3>(x.w.b.panels(), x.U));
+        double linear[2], edge[2];
+        for(int i = 0; i < 2; ++i)
+        {
+            x.w.b.step(V, MatX(), *x.q);
+            linear[i] = std::fabs(x.w.b.phi()(6*28 - 2, 0) - x.w.b.phi()(1, 0) - x.w.b.jump()(1, 0));
+            edge[i] = std::fabs(x.w.b.pressure(1, 0) - x.w.b.pressure(6*28 - 2, 0));
+        }
+        check(before > 0.9 && x.length() == 0.0 && x.q->converged() && linear[0] < 1e-6 && linear[1] > 1e-4 && edge[1] < 1e-5,
+              fmt("it collapses in one step: the linear condition still, %.1e, difference of the pressures %.2f; a step later %.1e, %.1e", linear[0], edge[0], linear[1], edge[1]));
     }
 
     const prop_geometry g = e779a();
@@ -2133,7 +2173,7 @@ static void test_vapour()
         check(e2 < 0.06 && e1 > 2.0*e2, fmt("its sound against Bernoulli's pressure at four points: %.4f; without the part of the cavity %.3f or more", e2, e1));
         // what the sources of a strip give more than leaves it goes to the next ones: with the flow across, and none of it is lost
         double side = 0.0, all = 0.0, flow = 0.0;
-        for(int j = 0; j < s.ns; ++j) {const double x = p.vapour()->lump(0, j).Vt - p.vapour()->open(0, j); side = std::max(side, std::fabs(x)); all += x; flow += p.vapour()->open(0, j);}
+        for(int j = 0; j < p.vapour()->strips(); ++j) {const double x = p.vapour()->lump(0, j).Vt - p.vapour()->open(0, j); side = std::max(side, std::fabs(x)); all += x; flow += p.vapour()->open(0, j);}
         check(side > 0.05*flow && std::fabs(all) < 0.1*side, fmt("flow from strip to strip %.2f of what leaves the blade, their sum %.1e", side/flow, all/flow));
         int covered = 0;
         for(int c = 0; c < p.vapour()->cells(); ++c) if(p.vapour()->covered(c, 0) > 0.0) covered = std::max(covered, c%s.ns + 1);
@@ -2193,20 +2233,64 @@ static void test_vapour()
         check(e < 1e-6, fmt("oblique inflow, 240 steps per revolution, no cavity: KT differs from the wetted one by %.1e at most", e));
         check(bad_ == 0 && early == 0.0 && late > 0.0, fmt("with cavities: every step solved, volume over D^3 in the first twentieth of a revolution %.0e, then up to %.1e", early/D3, late/D3));
     }
-    // ends of cavities whose solution is at the edge of a cell: Newton's method went to and fro over it there
-    for(int q = 0; q < 2; ++q)
+    // ends of cavities whose solution is at the edge of a cell: Newton's method went to and fro over it there. The same with the condition on the
+    // surface: a step without a solution keeps that of a condition between the blade and the surface, and counts as not converged
+    for(int z = 0; z < 4; ++z)
     {
+        const int q = z%2;
         prop_settings t;
         t.nc = q ? 16 : 24; t.ns = q ? 9 : 12; t.nh = 6; t.steps = q ? 48 : 60; t.revs = 2.0; t.rho = 998.0; t.nu = 1.01e-6;
         const double J = q ? 0.88 : 0.77, sn = q ? 0.82 : 1.783, m = 36.0;
         prop_settings::vapour_settings w;
         w.pressure = 0.5*t.rho*sn*m*m*g.D*g.D;
+        w.surface = w.face = z > 1;
         t.vapour = w;
         propeller p(g, t, true);
         p.start([&](const Vec3&) {return Vec3(J*m*g.D, 0.0, 0.0);}, m);
         int bad_ = 0, most = 0;
-        for(int i = 0; i < (q ? 45 : 106); ++i) {p.step(); bad_ += !p.vapour()->converged(); most = std::max(most, p.vapour()->newton_steps());}
-        check(bad_ == 0 && most < 150, fmt("J %.2f, sigma_n %.2f: every step solved, at most %.0f iterations", J, sn, most));
+        double left = 0.0;
+        for(int i = 0; i < (q ? 45 : 106); ++i) {p.step(); bad_ += !p.vapour()->converged(); most = std::max(most, p.vapour()->newton_steps()); left = std::max(left, p.vapour()->residual());}
+        if(z < 2) check(bad_ == 0 && most < 150, fmt("J %.2f, sigma_n %.2f: every step solved, at most %.0f iterations", J, sn, most));
+        else check(bad_ <= 1 && left < 1e-6, fmt("on the surface: %.0f steps kept a condition nearer to the blade, at most %.0f iterations, largest error left %.0e", bad_, most, left));
+    }
+    // lightly loaded: the cavities are on the face; a strip has them on one side, and none leaves the blade steeper than 45 degrees. On the PPTC
+    // the first cell of the last strip was a jet, 13 times steeper, and its momentum a thrust (KT 0.29 from 0.16)
+    for(int z = 0; z < 2; ++z)
+    {
+        prop_geometry h = g;
+        std::string msg;
+        if(z) check(h.read("coral_prop_pptc.txt", msg), "the PPTC");
+        prop_settings t;
+        t.nc = z ? 28 : 16; t.ns = z ? 12 : 9; t.nh = 6; t.steps = 40; t.revs = 2.0; t.rho = 998.0; t.nu = 1e-6;
+        const double m = 25.0, J = z ? 1.448 : 1.18, R1 = 0.5*h.D;
+        prop_settings::vapour_settings x;
+        x.gravity.setZero();
+        x.pressure = 0.5*t.rho*(z ? 2.0 : 1.2)*m*m*h.D*h.D;
+        t.vapour = x;
+        propeller p(h, t, true);
+        p.start([&](const Vec3&) {return Vec3(J*m*h.D, 0.0, 0.0);}, m);
+        const double k0 = p.KT();
+        double steep = 0.0, k = 0.0, area[2] = {0.0, 0.0};
+        int bad_ = 0, both = 0;
+        for(int i = 0; i < 42; ++i)
+        {
+            p.step();
+            const prop_vapour &q = *p.vapour();
+            const int nl = q.strips();
+            bad_ += !q.converged();
+            k = std::max(k, std::fabs(p.KT() - k0));
+            for(int j = 0; j < nl; ++j)
+                for(int c = j; c < q.cells(); c += nl) if(q.covered(c, 0) > 0.0) {steep = std::max(steep, q.source(c, 0)/q.velocity(c, 0).norm()); break;}
+            for(int j = 0; j < t.ns; ++j)
+            {
+                bool on[2] = {false, false};
+                for(int c = 0; c < q.cells(); ++c) if(c%t.ns == j && q.covered(c, 0) > 0.0) on[c%nl >= t.ns] = true;
+                both += on[0] && on[1];
+            }
+            if(i == 41) for(int c = 0; c < q.cells(); ++c) area[c%nl >= t.ns] += q.size(c)*q.covered(c, 0)/R1/R1;
+        }
+        check(bad_ == 0 && both == 0 && area[1] > 0.05 && area[1] > 5.0*area[0] && steep < 1.1, fmt((std::string(z ? "PPTC" : "E779A") + ", J %.2f: every step solved, area on the face over R^2 %.4f, on the back %.4f, steepest %.2f").c_str(), J, area[1], area[0], steep));
+        check(k < 0.012, fmt("its thrust: KT %.4f without a cavity, at most %.4f from it", k0, k));
     }
     // in a wake field: grows and goes with every blade in turn, no negative thickness, forces and lumps
     {
@@ -2227,6 +2311,7 @@ static void test_vapour()
         {
             p.step();
             const prop_vapour &x = *p.vapour();
+            const int nl = x.strips();
             bad += !x.converged();
             for(int b = 0; b < g.blades; ++b)
             {
@@ -2238,10 +2323,10 @@ static void test_vapour()
                     low = std::min(low, h);
                     high = std::max(high, h);
                 }
-                for(int j = 0; j < s.ns; ++j)
+                for(int j = 0; j < nl; ++j)
                 {
                     int parts = 0;
-                    for(int c = j; c < x.cells(); c += s.ns) parts += x.covered(c, b) > 0.0 && (c < s.ns || x.covered(c - s.ns, b) == 0.0);
+                    for(int c = j; c < x.cells(); c += nl) parts += x.covered(c, b) > 0.0 && (c < nl || x.covered(c - nl, b) == 0.0);
                     two += parts > 1;
                 }
             }
@@ -2254,15 +2339,16 @@ static void test_vapour()
             const std::vector<prop_surface> y = p.surface();
             for(int b = 0; b < g.blades; ++b)
             {
-                const int f = x.first(), all = p.flow().panels();
+                const int all = p.flow().panels();
                 Vec3 out = Vec3::Zero(), now = Vec3::Zero(), P = Vec3::Zero();
                 for(int j = 0; j < 2*s.nc*s.ns; ++j) P -= y[(size_t)(b*all + j)].p*(turn(p.angle(b))*p.flow().panel()[(size_t)j].a);
                 for(int c = 0; c < x.cells(); ++c)
                 {
-                    const Vec3 &u = y[(size_t)(b*all + f + c)].u;
+                    const prop_surface &z = y[(size_t)(b*all + x.panel(c))];
+                    const Vec3 &u = z.u;
                     out += s.rho*x.source(c, b)*x.size(c)*u;
                     now += s.rho*x.volume(c, b)*u;
-                    if(c >= x.cells() - s.ns) out -= s.rho*x.open(b, c%s.ns)*(y[(size_t)(b*all + f + c)].v + turn(p.angle(b))*x.velocity(c, b));
+                    if(c >= x.cells() - nl) out -= s.rho*x.open(b, c%nl)*(z.v + turn(p.angle(b))*x.velocity(c, b));
                 }
                 const Vec3 want = out - (1.5*now - 2.0*mom[3*b] + 0.5*mom[3*b + 1])/p.dt();
                 mom[3*b + 1] = mom[3*b];
@@ -2311,7 +2397,7 @@ static void test_vapour()
             for(int k = 0; k < 48; ++k) {c.step(); bad_ += !c.vapour()->converged();}
             const prop_vapour &q = *c.vapour();
             begin[i].assign(t.ns, -1);
-            for(int j = 0; j < t.ns; ++j) for(int e = q.cells()/t.ns - 1; e >= 0; --e) if(q.covered(e*t.ns + j, 0) > 0.0) begin[i][j] = e;
+            for(int j = 0; j < t.ns; ++j) for(int e = q.rows() - 1; e >= 0; --e) if(q.covered(e*q.strips() + j, 0) > 0.0) begin[i][j] = e;
             area[i] = q.area(0);
             KT[i] = c.KT();
         }
