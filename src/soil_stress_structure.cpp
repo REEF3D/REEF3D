@@ -169,12 +169,23 @@ void soil_stress::structure_print(lexer *p, ghostcell *pgc)
     return;
 
     // per structure: 0 volume, 1 faces to the fluid, 2 faces to the soil, 3 sum and 4 number of LP, 5 liquefied,
-    // force of the excess pore pressure 6-8, of the residual pore pressure 9-11, of the effective stress 12-14
-    constexpr int nv = 15;
+    // force of the excess pore pressure 6-8, of the residual pore pressure 9-11, of the effective stress 12-14, 15 faces
+    // to liquefied soil (p_r)
+    constexpr int nv = 16;
     std::vector<double> val(size_t(nv)*(nstruc+1),0.0), lpmax(nstruc+1,-1.0e30);
 
     const vget g{X.data(),-1,0};
     const double lpfac = (1.0+2.0*K0)/3.0*gsub;
+
+    // the residual pore pressure p_r stops at the mean stress sigma'_0, the onset of liquefaction. The grains of the
+    // liquefied soil then have no contact, the water carries their whole weight (gamma' d): the soil lifts as a fluid
+    // of its saturated density
+    auto liquefied = [&](int i, int j, int k) -> bool
+    {
+        const double depth = ctop[col(i,j)] - ZP(i,j,k);
+        return residual && ctop[col(i,j)]>-1.0e29 && depth>0.0 && pr[id(i,j,k)]>=(1.0-1.0e-6)*lpfac*depth;
+    };
+
     static const int nx[6] = {-1,1,0,0,0,0};
     static const int ny[6] = {0,0,-1,1,0,0};
     static const int nz[6] = {0,0,0,0,-1,1};
@@ -235,6 +246,7 @@ void soil_stress::structure_print(lexer *p, ghostcell *pgc)
                 v[6+c] -= pe*n[c];
                 v[9+c] -= pp*n[c];
             }
+            v[15] += liquefied(i,j,k) ? 1.0 : 0.0;
 
             // effective stress of the cell; the shear stress of the two edges of the cell on the face
             double sxx,syy,szz,d1,d2;
@@ -299,7 +311,7 @@ void soil_stress::structure_print(lexer *p, ghostcell *pgc)
             {
                 strucfile<<(layer?"REEF3D::NHFLOW":"REEF3D::CFD")<<" soil stress model: the structures in the soil; LP of the soil cells at the structure (mean, largest,"
                          <<" fraction >= 1), force of the soil on it (N): Fp excess pore pressure"<<(residual?", Fr residual pore pressure":"")<<", Fs effective stress; rho_float (kg/m3): a"
-                         <<" structure completely in the soil with a lower density is lifted by the pore pressure (0: not completely in the soil)"<<endl;
+                         <<" structure completely in the soil with a lower density is lifted by the pore pressure, in liquefied soil the saturated density of the soil (0: not completely in the soil)"<<endl;
                 for(size_t n=0;n<slist.size();++n)
                 strucfile<<"structure "<<n+1<<"  volume "<<val[size_t(nv)*slist[n]]<<" m3"<<(layer?" (in the soil)":"")<<endl;
                 strucfile<<endl<<"time";
@@ -324,11 +336,14 @@ void soil_stress::structure_print(lexer *p, ghostcell *pgc)
     {
         const double *v = &val[size_t(nv)*m];
         strucfile<<setprecision(6)<<"\t"<<(v[4]>0.0 ? v[3]/v[4] : 0.0)<<"\t"<<(v[4]>0.0 ? lpmax[m] : 0.0)<<"\t"<<(v[4]>0.0 ? v[5]/v[4] : 0.0);
-        for(int c=6;c<nv;++c)
+        for(int c=6;c<15;++c)
         if(residual || c<9 || c>11)
         strucfile<<"\t"<<v[c];
         const bool buried = v[1]==0.0 && v[2]>0.0 && v[0]>0.0;
-        strucfile<<"\t"<<(buried ? rhof + (v[8]+v[11])/(grav*v[0]) : 0.0);
+        // rho_float: with the part of the liquefied faces the whole weight of the grains in the water
+        const double fl = buried ? v[15]/v[2] : 0.0;
+        const double lift = v[8] + (1.0-fl)*v[11] + fl*gsub*v[0];
+        strucfile<<"\t"<<(buried ? rhof + lift/(grav*v[0]) : 0.0);
     }
     strucfile<<endl;
 }

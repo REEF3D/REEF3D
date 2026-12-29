@@ -92,7 +92,8 @@ Architect: Hans Bihs
 // REEF3D_*_Soil/*-Soil-Structure.dat, one line per soil step (with S 215 or S 216): the liquefaction potential of
 // the soil cells at the structure, the force of the soil on it (excess and residual pore pressure, effective
 // stress) and, for a structure completely in the soil (cable, pipeline), the density below which the pore
-// pressure lifts it: rho_float = rho_w + Fz/(g V). The columns of soil below a structure have no bed of their
+// pressure lifts it: rho_float = rho_w + Fz/(g V), in liquefied soil (S 221) with the whole weight of the grains in
+// the water (the saturated density of the soil), not only up to sigma'_0 where p_r stops. The columns of soil below a structure have no bed of their
 // own: sigma'_0 and the liquefaction potential there with the bed level around the structure.
 
 #ifndef SOIL_STRESS_H_
