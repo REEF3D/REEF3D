@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_amr_rough_beach",
+ "np": 4,
+ "same_as": "fnpf_3d_amr_rough_beach",
+ "same_as_rtol": 1e-07,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "fnpf_3d_amr_rough_beach on 4 ranks, the patch cut by the ranks: regression.py ranks: the gauges those of one rank to the tolerance of the solver.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "fnpf_amr::rcub_blocks: the restriction at a cut between patches",
+  "fnpf_amr::corners_sl, corners_col"
+ ],
+ "architect": "Hans Bihs"
+}

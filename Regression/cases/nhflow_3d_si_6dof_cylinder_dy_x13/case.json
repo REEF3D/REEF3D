@@ -1,0 +1,6 @@
+{"base": "nhflow_3d_si_6dof_cylinder_dy",
+ "ctrl_add": ["X 13 1"],
+ "description": "nhflow_3d_si_6dof_cylinder_dy with the water level of the pierced columns from the surrounding free surface (X 13 1): the ramp at the waterline from the cell width across the hull; with the mean of DXN and DYN no column was inside the hull (patch CORAL/0362).",
+ "tags": ["3d", "nhflow", "semi_implicit", "nonhydrostatic", "6dof", "floating"],
+ "covers": ["nhflow_fsf_body::level"],
+ "architect": "Hans Bihs"}

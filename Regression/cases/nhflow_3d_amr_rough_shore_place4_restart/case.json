@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_3d_amr_rough_shore_place4_ckpt",
+ "same_as": "nhflow_3d_amr_rough_shore_place4_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_amr_rough_shore_place4_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_AMR",
+    "REEF3D_NHFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "the restart of nhflow_3d_amr_rough_shore_place4_ckpt from step 50 (I 45 50): regression.py ranks: the final state and the gauges bitwise those of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "amr",
+  "adaptive",
+  "mpi",
+  "place",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_amr_ckpt with patches on the shoreline"
+ ],
+ "architect": "Hans Bihs"
+}
