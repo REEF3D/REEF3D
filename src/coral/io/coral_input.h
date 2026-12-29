@@ -165,7 +165,7 @@ Architect: Hans Bihs
 //   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [freeboard <h> <n>] | box ...> [scale <s>] [rotz <deg>]
 //          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both|nonlinear|all>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
-//          [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <0.8>] [mass <m>] [cog <x y z>]
+//          [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <a>] [depth <h>] [tank_width <W>] [mass <m>] [cog <x y z>]
 //          [running_trim [iterations <n>] [tolerance <t>]] [free_surface <prefix>] [save <file>] [vtk <file>]
 //        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water, fixed
 //        sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
@@ -179,7 +179,10 @@ Architect: Hans Bihs
 //        0.3 U^2/(2 g) above the still water, dry behind (the counter ahead of it needs panels narrow enough across to give the waterline
 //        there); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
 //        the residual of the kinematic condition over U; nl_relax: share of each change of the surface (halved by itself, twice at most, if it
-//        diverges); fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
+//        diverges); fs_raise: height of the source panels above the water, in their length (0.8; 0.45 if more than 8 waves
+//        lie along the grid behind the bow). depth: a flat bed h below the still water, tank_width: vertical walls at y = +-W/2, she in their middle
+//        (fs_width is then W/2; without it, over a bed, walls at fs_width, by default 2.5; nonlinear only; squat with running_trim;
+//        a slow ship, Fr below about 0.13: fs_per_wave 3 or 4, too coarse for her small waves, which then stay out, the squat does not need them). In save after the columns of the others;
 //        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.
 //        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
 //   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]

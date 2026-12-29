@@ -4794,18 +4794,23 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 ro.nl_tol = it.get("nl_tolerance", ro.nl_tol);
                 ro.nl_relax = it.get("nl_relax", ro.nl_relax);
                 ro.fs_raise = it.get("fs_raise", ro.fs_raise);
+                ro.depth = it.get("depth", ro.depth);
+                ro.tank = it.get("tank_width", ro.tank);
                 if(!ro.running_trim)
                 {
                     ro.mass = it.get("mass", 0.0);
                     if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
                 }
-                if(ro.nl_iter < 1 || !(ro.nl_tol > 0.0) || !(ro.nl_relax > 0.0) || ro.nl_relax > 1.0 || !(ro.fs_raise > 0.0))
+                if(ro.nl_iter < 1 || !(ro.nl_tol > 0.0) || !(ro.nl_relax > 0.0) || ro.nl_relax > 1.0 || (it.has("fs_raise") && !(ro.fs_raise > 0.0)))
                     it.fail("nl_iterations >= 1, nl_tolerance and fs_raise > 0, 0 < nl_relax <= 1");
+                if((it.has("depth") && !(ro.depth > 0.0)) || (it.has("tank_width") && !(ro.tank > 0.0))) it.fail("depth and tank_width must be positive");
             }
+            if(k=="resistance" && (it.has("depth") || it.has("tank_width")) && (!ro.nonlinear || ro.michell || ro.dawson))
+                it.fail("depth and tank_width need method nonlinear (Michell's integral and Dawson's method are for deep, open water)");
             ro.lambda_max = it.get("lambda_max", ro.lambda_max);
             ro.fs_up = it.get("fs_up", ro.fs_up);
             ro.fs_down = it.get("fs_down", ro.fs_down);
-            ro.fs_width = it.get("fs_width", ro.fs_width);
+            ro.fs_width = it.get("fs_width", ro.depth > 0.0 ? 2.5 : ro.fs_width);
             ro.fs_per_wave = it.get("fs_per_wave", ro.fs_per_wave);
             ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
             ro.fs_growth = it.get("fs_growth", ro.fs_growth);
