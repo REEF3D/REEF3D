@@ -98,7 +98,6 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
             const double vt = (d!=1 || p->j_dir==1) ? wall_mean(*vf[d],c,d,i,j,k) : 0.0;
             const double ro = 0.5*(a->ro(i,j,k) + a->ro(i+ci,j+cj,k+ck));
 
-if(getenv("WLD")&&p->count==5) printf("Q %d c%d %d %d %d cs%d x %g xs %g xe %g\n",ID,c,i,j,k,cs,x,xs,xe);
             F[c] += ro*wall_square(vel,vt)/(uplus*uplus)*area;
         }
     }
