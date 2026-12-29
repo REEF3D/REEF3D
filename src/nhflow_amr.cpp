@@ -3440,7 +3440,7 @@ void nhflow_amr::hull_cover(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"!!! NHFLOW AMR with the sharp hull (X 15 8): the hull left the finest level (near x = "<<xm<<", y = "<<ym
         <<"): let the zone follow the body (G 2 > 0) or widen G 12 / the G 10 box !!!"<<endl;
-    pgc->final();
+    pgc->final(true);
     exit(1);
 }
 

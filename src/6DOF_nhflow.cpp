@@ -43,7 +43,7 @@ sixdof_nhflow::sixdof_nhflow(lexer *p, ghostcell *pgc) : press(p)
         if(p->mpirank==0)
         cout<<"6DOF NHFLOW: X 20 "<<p->X20<<" - only one floating body is supported in NHFLOW"<<endl;
         
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
     

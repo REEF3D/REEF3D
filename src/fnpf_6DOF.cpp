@@ -854,7 +854,7 @@ void fnpf_6DOF::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: several bodies (X 20 > 1) with mesh refinement need G 7 0 (no subcycling) for now"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

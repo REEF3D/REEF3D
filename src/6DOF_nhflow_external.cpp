@@ -103,7 +103,7 @@ void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF NHFLOW: two-way external dynamics (fluid_body without one_way) needs a floating body (X 10 1)"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

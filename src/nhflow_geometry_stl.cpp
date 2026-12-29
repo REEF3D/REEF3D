@@ -35,6 +35,14 @@ void nhflow_geometry::read_stl(lexer *p, ghostcell *pgc)
 
     stl.open("solid.stl", ios_base::in);
 
+    // without the file (on any rank) the run ends here
+    if(pgc->globalimax(stl.is_open() ? 0 : 1)>0)
+    {
+        if(p->mpirank==0)
+        cout<<endl<<"!!! NHFLOW: the solid is read from solid.stl (A 590 1, B 230 1), the file cannot be opened in the case folder !!!"<<endl<<endl;
+        
+        pgc->final(true);
+    }
     
     tstart[entity_count]=tricount;
 	

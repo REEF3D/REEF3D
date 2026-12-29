@@ -65,7 +65,7 @@ void pic_f::periodic_ini(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         std::cout<<std::endl<<"!!! PIC (F 81) needs "<<why<<" !!!"<<std::endl<<std::endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 }

@@ -51,7 +51,7 @@ sound_cfd::sound_cfd(lexer *p, fdm*, ghostcell *pgc, sixdof *p6dof) : p6dof_(p6d
         if(p->mpirank==0)
         cout<<"W 60: "<<msg<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

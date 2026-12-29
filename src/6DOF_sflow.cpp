@@ -41,7 +41,7 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
         if(p->mpirank==0)
         cout<<"6DOF SFLOW: X 20 "<<p->X20<<" - several bodies only as ship waves (X 10 3) with a hull (X 400 2 or 10)"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 
@@ -50,7 +50,7 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
         if(p->mpirank==0)
         cout<<"6DOF SFLOW: X 400 2 with X 20 "<<p->X20<<" needs one box X 110 for each ship"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
     
