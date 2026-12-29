@@ -1266,6 +1266,7 @@ protected:
     void rsi_couple();                          // the coarse faces next to the patches: the mean fine coefficient
     vector<vector<double>> rsm_rec;             // [patch id]: nv values per box face, sides x-, x+, y-, y+
     vector<vector<double>> rsm_val;             // [grid id+1]: rmatch index * nv, the fine values from other ranks
+    vector<vector<double>> rsm_xval;            // as rsm_val for xrmatch (par.ring)
     int rsm_nv = 0;
 
 private:
