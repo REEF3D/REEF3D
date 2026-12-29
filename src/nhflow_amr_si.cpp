@@ -968,7 +968,7 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 // 1e-10 m at A 506 1e-9.
 //
 // FGMRES(30) over the own rows of all grids (the stopping test of nh_solve_mg: A 506 of the max-norm of the starting
-// residual of the step, rows in metres), right-preconditioned by restricted additive Schwarz with overlap: one K-cycle
+// residual of the step, rows in metres), right-preconditioned by restricted additive Schwarz with overlap: one V-cycle
 // of every grid on its own columns and the columns within NOV of them (the rows the grid assembles there from the
 // filled cells, the residual there from the grid that holds them), the result kept on the own columns. A block (and
 // the native grid on one rank) cycles on the rectangle of its own and overlap columns. Internal seiche on two blocks of
