@@ -142,7 +142,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         if(win)
         for(int nb=0; nb<number6DOF; ++nb)
         {
-        const sflow_cells w = cells_of(p,nb,true);
+        const sflow_cells w = cells_of(p,nb);
 
         for(i=w.i0; i<w.i1; ++i)
         for(j=w.j0; j<w.j1; ++j)
@@ -166,7 +166,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     if(finalize==1 && !mid && win)
     for(int nb=0; nb<number6DOF; ++nb)
     {
-    sflow_cells w = cells_of(p,nb,true);
+    sflow_cells w = cells_of(p,nb);
     window_edge(p,w);
 
     for(int ii=w.i0; ii<w.i1; ++ii)
@@ -277,7 +277,7 @@ void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
     // the windows of SFLOW on a device: each hull has no pressure outside its own
     for(int mb=0; mb<(win ? number6DOF : 1); ++mb)
     {
-    const sflow_cells w = cells_of(p,mb,true);
+    const sflow_cells w = cells_of(p,mb);
 
         for(i=w.i0; i<w.i1; ++i)
         for(j=w.j0; j<w.j1; ++j)
@@ -467,7 +467,7 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     if(win)
     for(int nb=0; nb<number6DOF; ++nb)
     {
-    const sflow_cells w = cells_of(p,nb,true);
+    const sflow_cells w = cells_of(p,nb);
 
     for(i=w.i0; i<w.i1; ++i)
     for(j=w.j0; j<w.j1; ++j)
@@ -526,7 +526,7 @@ bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j
     return false;
 
     // the window of the step and the one of the step before (its cells keep a pressure of zero now)
-    const sflow_cells w = cells_of(p,nb,true), o = pw[nb];
+    const sflow_cells w = cells_of(p,nb), o = pw[nb];
 
     const bool cur = w.i1>w.i0 && w.j1>w.j0, pre = o.i1>o.i0 && o.j1>o.j0;
 

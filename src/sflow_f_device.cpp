@@ -50,6 +50,18 @@ namespace
 {
 // time of the main thread for the output of a run on the device
 struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
+
+// ... for the ships (X 10 3): their motion with the draft and the level set, the hulls in the step (X 402 2/3), the loads
+struct { double move=0.0, hull=0.0, load=0.0; } dev_ship;
+
+struct ship_clock
+{
+    ship_clock(ghostcell *pgc, double &sum) : g(pgc), s(sum), t(pgc->timer()) {}
+    ~ship_clock() {s += g->timer()-t;}
+    ghostcell *g;
+    double &s;
+    const double t;
+};
 }
 
 // X 402 2/3 on a device: the fields of the hulls in the layout of the host, filled in their windows
@@ -751,11 +763,15 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     // (sixdof_sflow::start_shipwave in the last stage, sflow_forcing); on the host while the device runs the step, to
     // the device once it has finished it
     if(pdhull!=nullptr && pdhull->rigid)
+    {
+    ship_clock tm(pgc,dev_ship.hull);
     device_hull_head(p,b,pgc);
+    }
 
     if(p->X10==3)
     pdev->step(p,[&]()
     {
+    ship_clock tm(pgc,dev_ship.move);
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
     });
 
@@ -906,12 +922,18 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
     if(pdhull!=nullptr && pdhull->rigid)
     p6dof->sflow_hull_plane(p,b,pgc);
 
+    {
+    ship_clock tm(pgc,dev_ship.move);
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
+    }
 
     device_press(p,b);
 
     if(pdhull!=nullptr && pdhull->rigid)
+    {
+    ship_clock tm(pgc,dev_ship.hull);
     device_hull_level(p,b,true);
+    }
 }
 
 // ... the pressure of the hulls to the device, each in its window
@@ -987,6 +1009,7 @@ void sflow_f::device_hull_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     pdev->hull_solve = [=,this]()
     {
         device_hull &h = *pdhull;
+        ship_clock tm(pgc,dev_ship.hull);
 
         for(const sflow_device::win &w : h.w)
         {
@@ -1008,6 +1031,7 @@ void sflow_f::device_hull_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     pdev->hull_end = [=,this]()
     {
         device_hull &h = *pdhull;
+        ship_clock tm(pgc,dev_ship.hull);
 
         if(p->X402!=3)
         return;
@@ -1087,6 +1111,7 @@ void sflow_f::device_hull_head(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_f::device_hull_stage(lexer *p, fdm2D *b, ghostcell *pgc, int s, int lv, double a, bool last)
 {
     device_hull &h = *pdhull;
+    ship_clock tm(pgc,dev_ship.hull);
 
     if(!h.rigid)
     return;
@@ -1123,6 +1148,7 @@ void sflow_f::device_windows(lexer *p, fdm2D *b)
 
 void sflow_f::device_loads(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    ship_clock tm(pgc,dev_ship.load);
     device_windows(p,b);
 
     p6dof->sflow_step_end(p,b,pgc);
@@ -1162,6 +1188,10 @@ void sflow_f::device_end(lexer *p)
 
     if(pdev->explicit_nh() && pdev->ex_misses()>0)
     cout<<"SFLOW device: "<<pdev->ex_misses()<<" pressure solves of the explicit step ended above the tolerance without waits (the largest relative residual "<<setprecision(3)<<pdev->ex_maxrel()<<"), "<<pdev->ex_redos()<<" steps run again with waits"<<endl;
+
+    if(p->X10==3)
+    cout<<"SFLOW device: ships on the host "<<setprecision(3)<<1000.0*(dev_ship.move+dev_ship.hull+dev_ship.load)/st<<" ms per step: position, draft and level set "
+        <<1000.0*dev_ship.move/st<<", hulls in the step (X 402 2/3) "<<1000.0*dev_ship.hull/st<<", loads "<<1000.0*dev_ship.load/st<<endl;
 
     cout<<pdev->profile(p->count);
 

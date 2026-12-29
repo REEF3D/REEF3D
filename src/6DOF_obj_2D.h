@@ -126,7 +126,7 @@ protected:
     void reini_2D(lexer*,ghostcell*,slice&);
     void ray_cast_2D_curv(lexer*, ghostcell*);   // curvilinear grid (G 50): waterline segments, exact distance
     double curv_dsm = 0.0;
-    void disc_2D(lexer*,ghostcell*,slice&);
+    void reini_stage(lexer*,slice &f,slice &g,slice &r,double a,double b,double c);
     void time_preproc_2D(lexer*);
     
     slice4 press,lrk1,lrk2,K,dts,fs,Ls,Bs,Rxmin,Rxmax,Rymin,Rymax,draft;
@@ -185,6 +185,8 @@ protected:
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells
     int wg0 = 0, wg1 = 0, wg2 = 0, wg3 = 0;     // ... else the ones in these cells
+    std::vector<int> wgl;                       // ... their numbers, wgn: of so many (-1: not set)
+    int wgn = -1;
 };
 
 // the cells of the window in the order of SLICELOOP4 (the whole grid without the window)

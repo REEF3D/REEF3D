@@ -21,11 +21,14 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj_2D.h"
+#include"6DOF_geometry.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"fieldint.h"
+#include<algorithm>
 #include<array>
+#include<atomic>
 #include<cstdlib>
 #include<thread>
 
@@ -137,13 +140,13 @@ void sixdof_obj_2D::draft_volume(lexer *p, ghostcell *pgc)
     for(j=wj0; j<wj1; ++j)
     draft(i,j) = 0.0;
 
-    hull_volume(p,p->wd,wi0,wi1,wj0,wj1,rbb ? int(rlz.size()) : tricount,rbb ? rlz.data() : nullptr,draft);
+    hull_volume(p,p->wd,wi0,wi1,wj0,wj1,rbb ? int(rlz.size()) : tricount,rbb ? rlz.data() : nullptr,draft,rbb ? ship_threads() : 0);
 
     wgcsl(p,pgc,draft);
 }
 
 void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1, int num, const int *list,
-                             slice &d)
+                             slice &d, int threads)
 {
     // X 411 2: the draft of a cell is the volume of the hull below the still water level on it, divided by the cell area,
     // instead of the draft at the cell centre times the smoothed step at the outline. The cells [a0,a1) x [b0,b1) of the
@@ -259,56 +262,49 @@ void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1
     for(int q=b0; q<b1; ++q)
     ry[q-b0] = volume_sign/(YN[q+1]-YN[q]);
 
-    // volume v at (x,y)
-    int ic=a0, jc=b0;
-    double s,t;
-
-    auto put = [&](double x, double y, double v)
-    {
-        cell(XN,a0,a1,x,ic,s);
-        cell(YN,b0,b1,y,jc,t);
-
-        const double wx[3] = {0.5*(0.5-s)*(0.5-s), 0.75-s*s, 0.5*(0.5+s)*(0.5+s)};
-        const double wy[3] = {0.5*(0.5-t)*(0.5-t), 0.75-t*t, 0.5*(0.5+t)*(0.5+t)};
-
-        const int k0 = MAX(a0-ic+1,0), k1 = MIN(a1-ic+1,3);
-        const int m0 = MAX(b0-jc+1,0), m1 = MIN(b1-jc+1,3);
-
-        for(int a=k0; a<k1; ++a)
-        {
-        const int ii = ic+a-1;
-        const double vx = v*wx[a]*rx[ii-a0];
-
-        double *const D = &d.V[(ii-p->imin)*p->jmax + jc-1-p->jmin];
-
-        for(int c=m0; c<m1; ++c)
-        D[c] += vx*wy[c]*ry[jc+c-1-b0];
-        }
-    };
-
     auto out = [&](const pt &A, const pt &B, const pt &C)
     {
         return MAX3(A.x,B.x,C.x)<xs || MIN3(A.x,B.x,C.x)>xe || MAX3(A.y,B.y,C.y)<ys || MIN3(A.y,B.y,C.y)>ye;
     };
 
-    std::vector<std::array<pt,3>> stack;
+    typedef std::array<pt,3> elem;
 
-    for(int m=0; m<num; ++m)
+    // the cells the volumes go to, V their first one, nj from one row to the next
+    struct cells {int a0,a1,b0,b1; double *V; int nj;};
+
+    // the elements of the stack, the last one first; those longer than lmax cells in halves (lmax 0.5: to the quadrature,
+    // else to the list big in the same order, with their size in cells)
+    auto run = [&](std::vector<elem> &stack, const cells &w, double lmax, std::vector<elem> *big, std::vector<double> *size)
     {
-        const int n = list!=nullptr ? list[m] : m;
+        int ic=a0, jc=b0;
+        double s,t;
 
-        if(MAX3(tx[n][0],tx[n][1],tx[n][2])<xs || MIN3(tx[n][0],tx[n][1],tx[n][2])>xe
-        || MAX3(ty[n][0],ty[n][1],ty[n][2])<ys || MIN3(ty[n][0],ty[n][1],ty[n][2])>ye)
-        continue;
+        // volume v at (x,y)
+        auto put = [&](double x, double y, double v)
+        {
+            cell(XN,a0,a1,x,ic,s);
+            cell(YN,b0,b1,y,jc,t);
 
-        const int ng = wet(n,g);
+            const double wx[3] = {0.5*(0.5-s)*(0.5-s), 0.75-s*s, 0.5*(0.5+s)*(0.5+s)};
+            const double wy[3] = {0.5*(0.5-t)*(0.5-t), 0.75-t*t, 0.5*(0.5+t)*(0.5+t)};
 
-        for(int k=1; k+1<ng; ++k)
-        stack.push_back({g[0],g[k],g[k+1]});
+            const int k0 = MAX(w.a0-ic+1,0), k1 = MIN(w.a1-ic+1,3);
+            const int m0 = MAX(w.b0-jc+1,0), m1 = MIN(w.b1-jc+1,3);
+
+            for(int a=k0; a<k1; ++a)
+            {
+            const int ii = ic+a-1;
+            const double vx = v*wx[a]*rx[ii-a0];
+            double *const D = w.V + long(ii-w.a0)*w.nj + (jc-1-w.b0);
+
+            for(int c=m0; c<m1; ++c)
+            D[c] += vx*wy[c]*ry[jc+c-1-b0];
+            }
+        };
 
         while(!stack.empty())
         {
-            const std::array<pt,3> T = stack.back();
+            const elem T = stack.back();
             stack.pop_back();
 
             const double ar = area(T[0],T[1],T[2]);
@@ -325,11 +321,11 @@ void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1
             // the longest edge in cells
             double lm=-1.0;
             int e=0;
-
             for(int k=0; k<3; ++k)
             {
             const pt &A=T[k], &B=T[(k+1)%3];
             const double l = MAX(fabs(B.x-A.x)*ex,fabs(B.y-A.y)*ey);
+
             if(l>lm)
             {
             lm = l;
@@ -337,12 +333,19 @@ void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1
             }
             }
 
-            if(lm>0.5)
+            if(lm>lmax)
             {
             const pt &A=T[e], &B=T[(e+1)%3], &C=T[(e+2)%3];
             const pt M = {0.5*(A.x+B.x), 0.5*(A.y+B.y), 0.5*(A.d+B.d)};
             stack.push_back({A,M,C});
             stack.push_back({M,B,C});
+            continue;
+            }
+
+            if(big!=nullptr)
+            {
+            big->push_back(T);
+            size->push_back(size->back() + fabs(ar)*ex*ey + 0.1);
             continue;
             }
 
@@ -357,6 +360,97 @@ void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1
             else
             put((T[0].x+T[1].x+T[2].x)/3.0, (T[0].y+T[1].y+T[2].y)/3.0, ar*(T[0].d+T[1].d+T[2].d)/3.0);
         }
+    };
+
+    std::vector<elem> stack, big;
+    std::vector<double> size(1,0.0);
+    const cells whole = {a0,a1,b0,b1,&d.V[(a0-p->imin)*p->jmax + b0-p->jmin],p->jmax};
+
+    for(int m=0; m<num; ++m)
+    {
+        const int n = list!=nullptr ? list[m] : m;
+
+        if(MAX3(tx[n][0],tx[n][1],tx[n][2])<xs || MIN3(tx[n][0],tx[n][1],tx[n][2])>xe
+        || MAX3(ty[n][0],ty[n][1],ty[n][2])<ys || MIN3(ty[n][0],ty[n][1],ty[n][2])>ye)
+        continue;
+
+        const int ng = wet(n,g);
+
+        for(int k=1; k+1<ng; ++k)
+        stack.push_back({g[0],g[k],g[k+1]});
+
+        if(threads<=0)
+        run(stack,whole,0.5,nullptr,nullptr);
+
+        else
+        run(stack,whole,8.0,&big,&size);
+    }
+
+    if(threads<=0 || big.empty())
+    return;
+
+    // on threads: the elements in parts of the same size, each with its own cells, and the sum of the parts in their order.
+    // The parts do not depend on the number of threads, nor does the sum
+    const int NP = 16;
+
+    double bx0=1.0e20, bx1=-1.0e20, by0=1.0e20, by1=-1.0e20;
+    for(const elem &T : big)
+    for(const pt &A : T)
+    {
+    bx0 = MIN(bx0,A.x);
+    bx1 = MAX(bx1,A.x);
+    by0 = MIN(by0,A.y);
+    by1 = MAX(by1,A.y);
+    }
+
+    int q0=a0, q1=a0, m0=b0, m1=b0;
+    double s;
+    cell(XN,a0,a1,bx0,q0,s);
+    cell(XN,a0,a1,bx1,q1,s);
+    cell(YN,b0,b1,by0,m0,s);
+    cell(YN,b0,b1,by1,m1,s);
+    cells part = {MAX(q0-1,a0),MIN(q1+2,a1),MAX(m0-1,b0),MIN(m1+2,b1),nullptr,0};
+
+    if(part.a1<=part.a0 || part.b1<=part.b0)
+    return;
+
+    part.nj = part.b1-part.b0;
+    const size_t nc = size_t(part.a1-part.a0)*size_t(part.nj);
+    vbuf.resize(nc*NP);
+
+    const int T = MIN(threads,NP);
+    std::atomic<int> next(0);
+
+    sixdof_geometry::parallel(T,[&](int)
+    {
+        std::vector<elem> st;
+
+        for(int q=next++; q<NP; q=next++)
+        {
+        cells w = part;
+        w.V = vbuf.data() + nc*q;
+        std::fill(w.V,w.V+nc,0.0);
+
+        const double S = size.back();
+        const size_t k0 = std::lower_bound(size.begin(),size.end()-1,S*double(q)/double(NP)) - size.begin();
+        const size_t k1 = q==NP-1 ? big.size() : std::lower_bound(size.begin(),size.end()-1,S*double(q+1)/double(NP)) - size.begin();
+
+            for(size_t k=k0; k<k1; ++k)
+            {
+            st.push_back(big[k]);
+            run(st,w,0.5,nullptr,nullptr);
+            }
+        }
+    });
+
+    for(int ii=part.a0; ii<part.a1; ++ii)
+    {
+    double *const D = whole.V + long(ii-a0)*whole.nj + (part.b0-b0);
+    const double *const B = vbuf.data() + size_t(ii-part.a0)*part.nj;
+
+    for(int q=0; q<NP; ++q)
+    for(int c=0; c<part.nj; ++c)
+    D[c] += B[nc*q+c];
     }
 }
 
