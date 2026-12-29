@@ -108,6 +108,11 @@ public:
     // SFLOW: mean exchange rate E - D of the depth-averaged suspended load since the last bed update
     // (S 120 > 0, sediment_susp2D), nullptr otherwise
     slice4 *edrate = nullptr;
+    // NHFLOW: the flow time of the suspended solves since the last bed update (nhflow_suspended_IM1::bed_rate), 0 none:
+    // the time the bed takes their exchange over (S 15 4, the morphological factor of the dry deposit). The differences
+    // of simtime were those of the previous step: with a variable time step the bed took dt(n-1)/dt(n) of the exchange
+    // (S 15 4) and of the sediment of columns that fell dry, and one step only at the first update (S 44 > 1)
+    double edtime = 0.0;
 
 };
 

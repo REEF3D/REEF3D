@@ -1086,6 +1086,7 @@ void nhflow_suspended_IM1::bed_rate(lexer *p, ghostcell *pgc, sediment_fdm *s)
     // several flow steps (S 44 > 1, S 42 2, 3): the mean rate of all of them, so that with S 15 4 the bed takes
     // exactly the exchange of the water column
     s->edrate = nullptr;
+    s->edtime = acc[0];
     
     if(acc[1]<1.5 || acc[0]<=0.0)
     return;
@@ -1105,6 +1106,7 @@ void nhflow_suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
     
     acc[0] = acc[1] = 0.0;
     s->edrate = nullptr;
+    s->edtime = 0.0;
 }
 
 /*--------------------------------------------------------------------
