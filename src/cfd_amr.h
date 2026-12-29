@@ -336,6 +336,7 @@ public:
     void pr_prec(int kr, int kz);
     void pr_patch_solve(int id, int kt, int kz, int kc);
     void pr_residual(int kr, int kz, int kt, int lmin);
+    void pr_air_zero(int k, int lmin);          // F 41 1, 2, F 81 1: 0 in the covered cells in the air
     double pr_dot(int ka, int kb);
     void pr_start();
     void pr_p(double beta, double om);
