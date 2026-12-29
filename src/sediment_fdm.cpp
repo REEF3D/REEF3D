@@ -33,7 +33,7 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
                                        active(p),
                                        bedk(p),slide_fh(p),
                                        cbe(p),cb(p),cbn(p),conc(p),rbe(p),wsx(p),rbf(p),rbz(p),rbu(p),ub(p),vb(p),dryd(p),
-                                       waterlevel(p),frx(p),fry(p),guard(p),MOB(p),tau_i(p),tau_x(p),tau_y(p)
+                                       waterlevel(p),frx(p),fry(p),guard(p),MOB(p),tau_i(p),kbr(p),wvs(p),tau_x(p),tau_y(p)
 {
     dk = p->S20;
     pmix = nullptr;
@@ -48,6 +48,7 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
     rbu.V[n] = 1.0;
     rbz.V[n] = 0.0;
     frx.V[n] = fry.V[n] = 0.0;
+    kbr.V[n] = wvs.V[n] = 0.0;
     }
 
 }

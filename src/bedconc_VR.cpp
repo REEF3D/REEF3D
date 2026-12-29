@@ -67,6 +67,14 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     us = sqrt(Tb/rhowat);
     }
 
+    // waves resolved by the flow, with the breaking energy in k (A 543): 0.3 of the wave part of the skin friction and
+    // the turbulence of the breaking waves at the bed (nhflow_suspended_IM1::breaking_stir)
+    if(p->A10==5 && (s->wvs(i,j)>0.0 || s->kbr(i,j)>0.0))
+    {
+    Tb = (1.0 - 0.7*s->wvs(i,j))*Tb + s->kbr(i,j);
+    us = sqrt(Tb/rhowat);
+    }
+
     Ti = MAX((Tb-Ts)/Ts, 0.0);
 
     Ds = d50*pow((Rstar*g)/(visc*visc),1.0/3.0);

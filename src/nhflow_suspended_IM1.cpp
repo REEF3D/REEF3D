@@ -37,7 +37,7 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include<utility>
 
-nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),DIVMS(p)
+nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),BSM(p),BUM(p),BUV(p),BVM(p),BVV(p),DIVMS(p)
 {
 	gcval_susp=60;
 
@@ -53,6 +53,10 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p)
     WEM(i,j)=WEV(i,j)=WUM(i,j)=WUV(i,j)=WVM(i,j)=WVV(i,j)=EWB(i,j)=EWX(i,j)=EWD(i,j)=0.0;
     wm_ini=0;
     wmf=p->S147;
+
+    SLICEBASELOOP
+    BSM(i,j)=BUM(i,j)=BUV(i,j)=BVM(i,j)=BVV(i,j)=0.0;
+    bs_ini=0;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -89,6 +93,7 @@ void nhflow_suspended_IM1::start_part(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     drysave(p,d,s);
     clearrhs(p,d);
     wavemix(p,d,pgc,s);
+    breaking_stir(p,d,s);
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
 
@@ -834,6 +839,93 @@ void nhflow_suspended_IM1::wavemix_mean(lexer *p, fdm_nhf *d, ghostcell *pgc, se
     pgc->gcsl_start4(p,EWB,1);
     pgc->gcsl_start4(p,EWX,1);
     pgc->gcsl_start4(p,EWD,1);
+}
+
+/*--------------------------------------------------------------------
+Pick-up of sand under waves that the flow resolves, with the energy of the breaking waves in k (A 543 > 0). Read by
+bedconc_VR, running means over S 148 wave periods (B 93), no exchange with the momentum.
+
+kbr: the turbulence of the breaking waves at the bed. Measured in the 0.85 m waves of a large flume (van der Zanden et al.
+2017, Coast. Eng. 125): the sand at the bed follows k, not the velocity, and there is most of it behind the bar. The stress
+is 0.1 of 0.3 rho k at 0.3 h, as its mean over the waves, less the part of k that the bed makes itself (the log law of the
+first cell, linear to zero at the surface): 0 where the waves do not break. Not k of the first cells: the wall function
+takes most of the k that comes from above, and what is left depends on the thickness of the cell.
+wvs: the share of the waves in the near-bed velocity squared. Of the wave part of the skin friction 0.3 is used for the
+pick-up (van Rijn's efficiency of the waves, there about 0.1 to 0.35), of the current all.
+The factors 0.1 and 0.3 are set with that flume (offshore of the bar 0.1 to 1 kg/m3, over it more than 1, behind it 1 to
+10 kg/m3 in the lower half of the depth).
+After a restart the means start again, as those of S 147.
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
+{
+    const double T = p->B93_2;
+
+    // S 16 2, 10, 11: the bed shear stress takes 0.3 rho k of the bed cell with A 543 already (bedshear_nhflow)
+    if(p->S16==2 || p->S16==10 || p->S16==11)
+    return;
+
+    if(s->pwave!=nullptr || p->A543<=0.0 || p->A550<=0 || (p->A560!=1 && p->A560!=2 && p->A560!=21 && p->A560!=22) || d->KIN==nullptr || T<=0.0 || p->knoz<2)
+    return;
+
+    const double w = MIN(p->dt/(MAX(p->S148,0.1)*T), 1.0);
+    const double hmin = MAX(p->A544, 1.0e-3);
+    const double sk = 0.3;
+    const double al = 0.1;
+
+    auto ema = [&](double &m, double &v, double x)
+    {
+        const double dx = x - m;
+        m += w*dx;
+        v = (1.0-w)*(v + w*dx*dx);
+    };
+
+    SLICELOOP4
+    {
+        const double h = d->WL(i,j);
+
+        if(p->wet[IJ]!=1 || h<=hmin)
+        {
+        BSM(i,j) = BUV(i,j) = BVV(i,j) = 0.0;
+        s->kbr(i,j) = s->wvs(i,j) = 0.0;
+        continue;
+        }
+
+        k=0;
+        const double ub = d->U[IJK];
+        const double vb = d->V[IJK];
+
+        if(bs_ini==0)
+        {
+        BUM(i,j) = ub;
+        BVM(i,j) = vb;
+        }
+
+        ema(BUM(i,j),BUV(i,j),ub);
+        ema(BVM(i,j),BVV(i,j),vb);
+
+        // log law of the first cell with the roughness of the flow
+        const double ks = MAX(d->ks(i,j),1.0e-6);
+        const double dist = MAX(0.5*p->DZN[KP]*h, ks/30.0);
+        const double up = MAX(log(30.0*dist/ks),1.0)/0.4;
+        const double tb = p->W1*(ub*ub + vb*vb)/(up*up);
+
+        // k at 0.3 h, linear between the cell centres
+        while(k+2<p->knoz && p->ZP[KP1]<sk)
+        ++k;
+
+        const double f = MAX(MIN((sk-p->ZP[KP])/(p->ZP[KP1]-p->ZP[KP]),1.0),0.0);
+        const double kb = MAX((1.0-f)*d->KIN[IJK] + f*d->KIN[IJKp1],0.0);
+
+        BSM(i,j) += w*(0.3*p->W1*kb - (1.0-sk)*tb - BSM(i,j));
+
+        const double uw = BUV(i,j) + BVV(i,j);
+        const double u2 = uw + BUM(i,j)*BUM(i,j) + BVM(i,j)*BVM(i,j);
+
+        s->kbr(i,j) = al*MAX(BSM(i,j),0.0);
+        s->wvs(i,j) = u2>1.0e-12 ? uw/u2 : 0.0;
+    }
+
+    bs_ini=1;
 }
 
 double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
