@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"nhflow_curv.h"
 #include"fdm_nhf.h"
+#include"vrans_definitions.h"
 #include"ghostcell.h"
 #include"nhflow_lock.h"
 
@@ -73,10 +74,11 @@ void nhflow_sigma::omega_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
     // and every porous layer below a moving surface got a spurious vertical flux (1-n_f) sigma_f D_t
     // (0.5 m/s at the run-down over an armour layer). Face porosity n_f: mean of the two cells, the
     // surface porosity n_s (d->PORS) at the free surface. Open water (n = 1) unchanged.
-    if(p->B200==1 && p->B221==1)
+    // (particles of REEF3D::DEM, E 28: the same, with n_s of the surface cell)
+    if((p->B200==1 && p->B221==1) || (p->B200!=1 && PORFLOWNH && p->B221>=1))
     LOOP
     {
-        const double nf = (k==p->knoz-1) ? d->PORS(i,j) : 0.5*(d->POR[IJK] + d->POR[IJKp1]);
+        const double nf = (k==p->knoz-1) ? PORSURFNH : 0.5*(d->POR[IJK] + d->POR[IJKp1]);
         
         d->omegaF[FIJKp1] += (1.0 - nf)*p->ZN[KP1]*d->detadt(i,j);
     }

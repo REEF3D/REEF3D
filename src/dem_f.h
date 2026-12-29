@@ -124,7 +124,7 @@ private:
     void ckpt_unpack_full(dem_reader&, dem_body&, vector<int>&);
     bool ckpt_pending = false;
     bool ckpt_same = false;
-    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded, 3: and the floating bodies
+    int ckpt_version = 2;       // 2: with the contact flag dem_body::loaded, 3: and the floating bodies, 4: and dem_cpl::xpor
     void ckpt_check(ghostcell*, const vector<dem_body>&);
     vector<int> idshape, idmat;     // shape and material of every particle of dem.txt, by its id
     vector<double> ckpt_global;
@@ -237,6 +237,8 @@ private:
     double kradius(int);        // momentum kernel radius of a particle
     double vradius(int);        // solid fraction kernel radius
     void cellrange(lexer*, int, double, int&, int&, int&, int&, int&, int&);
+    void porosity_place(lexer*);
+    void solidfraction_nhflow(lexer*, fdm_nhf*, ghostcell*, const vector<char>&, double*, bool);
 
     // output
     void print(lexer*, ghostcell*, bool);

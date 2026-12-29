@@ -1,0 +1,29 @@
+{
+ "base": "seastate_sflow_subgrid_remote_mb",
+ "np": 2,
+ "steps": 60,
+ "same_as": "seastate_sflow_subgrid_remote_mb",
+ "ctrl_add": [
+  "G 55 2"
+ ],
+ "remote": {
+  "case": "seastate_remote_waves_valley",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_subgrid_remote_mb, the blocks cut into pieces (G 55 2) on 2 ranks.",
+ "tags": [
+  "seastate",
+  "mpmd",
+  "curvilinear",
+  "multiblock",
+  "mpi",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "subgrid and remote waves on the pieces of a block"
+ ],
+ "architect": "Hans Bihs"
+}

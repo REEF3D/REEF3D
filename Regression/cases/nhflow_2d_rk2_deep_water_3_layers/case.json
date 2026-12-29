@@ -1,0 +1,20 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 1200,
+ "description": "Deep-water wave on three layers in the explicit step: Stokes 5th order, H 0.04 m, T 0.7 s, h 1 m (kh 8, ka 0.16), 8 wave lengths of flume, 35 cells per wave length. The vertical flux of momentum omega u takes the linear value between the layers (nhflow_face::zflux); with the upwind value the wave lost 5.9 % of its height per wave length.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "deep"
+ ],
+ "covers": [
+  "vertical flux of the explicit NHFLOW momentum: linear value, vertical Courant number and monotonicity weights (nhflow_face::zflux, zweight)"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "z-spacing.dat"
+ ]
+}

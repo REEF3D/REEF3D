@@ -58,6 +58,7 @@ class fdm_fnpf;
 class ghostcell;
 class reinidisc;
 class coral_sixdof_mooring;
+class coral_fluid_sampler;
 class net_interface;
 class coral_membranes;
 class sixdof_motionext;
@@ -214,6 +215,9 @@ protected:
     void maxvel(lexer*, ghostcell*);
     
     void ini_mooring(lexer*, ghostcell*);
+public:
+    void lines_in_water(std::shared_ptr<coral_fluid_sampler> w) {pwater = std::move(w);}
+protected:
     void mooringForces(lexer*,  ghostcell*, double);
     void update_forces(lexer*);
     
@@ -385,6 +389,7 @@ protected:
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
 	vector<coral_sixdof_mooring*> pmooring;
+    std::shared_ptr<coral_fluid_sampler> pwater;   // the water at points, for the dynamic mooring lines (X 310 3)
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
     
     // Net Forces

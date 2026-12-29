@@ -142,7 +142,7 @@ using namespace std;
 //  (with A 510 2/3; on a multi-block grid the blocks break as one grid), A 560 0/1/2/21/22 (turbulence on every grid, nhflow_amr_turb.cpp; not with
 //  A 561, A 563; with G 7 1 every level steps its own with its time step), B 200 0, X 10 0/1/2 (X 60 1, X 16 0, A 516 0/1/3; X 15 8, the sharp
 //  hull: on every grid, G 7 0/1, the zone around it (G 12, or implicit with G 10 boxes or flags),
-//  A 520 1, one body), S 10 0/1 (bed load on every grid, nhflow_amr_sed.cpp; S 12 0, S 51 0,
+//  A 520 1, one body), S 10 0/1 (bed load on every grid, nhflow_amr_sed.cpp; S 12 1 on multi-block grids without refinement, nhflow_amr_susp.cpp; S 51 0,
 //  S 31 1/2, S 32 1/2), fixed solids A 581-590 (not with G 7 1 or A 516 2/4; not A 580 1), no
 //  membranes (X 330), nets (X 320), DEM (E 10), particles (L 10), rods or FEM structures (Z 20,
 //  Z 30).  Cartesian and curvilinear grids (G 50 2), 2D grids
@@ -277,6 +277,7 @@ public:
     // A 560: the turbulence of level 0 (the fields of the ring and of the covered cells)
     void turb_attach(nhflow_turbulence*);
     void sediment_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, sediment_f*) override;
+    bool susp_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, solver*, sediment_f*) override;
     void print(lexer*, fdm_nhf*, ghostcell*);
     bool active() const { return (maxlev>0 && patches_total>0) || nblk>0; }
 
@@ -393,6 +394,7 @@ private:
 
     // fill, restriction
     void fill_stage(ghostcell*, int, int);
+    void fill_corners0(int);
     // the end of the step: the cells around the patches that a patch of the same level fills take its
     // end-of-step eta, U, V, W, P (the outputs on the finest grid read them, fills_current)
     void fill_out(ghostcell*);
@@ -402,13 +404,16 @@ private:
     void restrict_surface(int);
     void restrict_momentum(int, bool);
     void halo0(ghostcell*, int);
+    void sib_covered(int);
     void exchange_fluxes(int);
     vector<vector<double>> rval;    // [target grid id+1][rmatch index * NF]: fine face values from other ranks
+    vector<vector<double>> xrval;           // as rval for the faces of reefamr_param::ring (xrmatch)
     int NF = 0;                     // values per face entry: 4 variables x layers + dfx
     void prolong_patch(ghostcell*, int);         // fresh patches of level l
     void ini_boxes(int);
     template<class SEL> void fill_col(int, int, SEL);
     template<class SEL> void restrict_col(SEL);
+    template<class SEL> void sib_col(int, int, SEL);
     void rcol_block(reefamr_patch*, int, const double*, int, double*);
     int pord = 4;                   // prolongation: 3 biquadratic, 4 bicubic
 
@@ -455,7 +460,7 @@ private:
     struct pstencil { int nw; int off[25]; double w[25]; };     // pcol: source offsets, weights
     void pst_make(int, int, int, int, int, pstencil&);
     void pst_col(const pstencil&, const double*, int, int, double*) const;
-    struct prblock { int mode, src; double wa[4]; };                // restriction of a 2x2 block
+    struct prblock { int mode, src; bool inner; double wa[4]; };                // restriction of a 2x2 block
     vector<vector<prblock>> pr_rbk;         // [patch id][block]
     vector<vector<pstencil>> pr_pik;        // [l][4 key + child]: interior prolongation from the parent
     vector<vector<char>> pr_pik_ok;         // made
@@ -471,7 +476,7 @@ private:
     template<class SEL> void pr_fill_sib(int, int, int, SEL);   // a fill from the patches of the level only
     bool pr_sib(const reefamr_patch*, int, int);                 // column (di,dj) of the patch lies in a patch of its level
     void pr_stencils();
-    template<class SEL> void pr_restrict(SEL);
+    template<class SEL> void pr_restrict(SEL sel, bool sib=false);
     template<class SEL> void pr_fill(int, int, SEL, bool d1=false);
     template<class SEL> void pr_fill0(SEL);  // multi-block: the columns around the blocks and the ring
     int npass0 = 2;                          // multi-block: passes of the block-local V-cycles (G 51)
@@ -515,6 +520,8 @@ private:
     void df_sync(int);
     solver* df_capsolver();
     bool df_l0 = false;             // the system of level 0 alone (the turbulence of the blocks, turb_composite0)
+    bool own0(int g, int ii, int jj);       // a column of the blocks that grid g (-1: the native grid) holds itself
+    void df_grids0();               // the system of level 0 and the blocks: vectors, cell lists
     double* dvec(int, int);         // grid, vector (-1: the unknowns of the solve)
     struct dgrid
     {
@@ -556,11 +563,15 @@ private:
     bool shore = false;
     int nshore = 0;
     bool flagbreak = false;         // breaking flag (G 23): cells with breaking viscosity                 // shoreline flag (G 22): cells within nshore cells of the other wet state
-    bool wet_at(lexer*, int, int, int) const;
+    bool wet_at(lexer*, int, int, int);
+    // level 0 behind the corners of the rank box, with sides also beside it (reefamr::corners0): slices, columns of K cells
+    // and of K+1 nodes
+    void rim_cols(const vector<slice*>&, const vector<double*>&, const vector<double*>&, int tag, bool sides=false);
     void dry_cell(lexer*, fdm_nhf*, slice&, double*, double*, double*, int, int);
     void patch_flags(nhflow_amr_patch&);
     void restrict_flags(ghostcell*, int);
-    void deep_rule(lexer*, slice&);
+    void deep_rule(lexer*, fdm_nhf*, slice&);
+    void sync_wet(ghostcell*, int, int);
 
     // solution-adaptive flags (G 20 surface jump, G 21 second difference) and the regrid of a
     // step
@@ -734,6 +745,7 @@ private:
     sediment_f* gsed(int g) { return (g<0) ? sed0 : NP(g)->sed; }
     void sed_patch_ini(ghostcell*, nhflow_amr_patch&);
     void sed_bed_ghosts(ghostcell*);
+    void susp_fill0(ghostcell*);    // the concentration around the blocks and in the ring (nhflow_amr_susp.cpp)
     vector<vector<double>> sedr;    // remote matched faces: the fine flux of rmatch[g][n]
 };
 

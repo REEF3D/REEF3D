@@ -202,6 +202,7 @@ private:
         int cs;         // side: 1 x-, 2 y+, 3 y-, 4 x+
         int type;       // bc_type
         bool section;   // inflow of a river section (ioflow, B 60)
+        bool out;       // face of the outflow side (gcslout)
         int fi,fj;      // face index (x-face for cs 1/4, y-face for cs 2/3)
         int gi,gj;      // first ghost cell
         double s;       // inward normal in the face direction (+1 / -1)

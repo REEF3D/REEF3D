@@ -102,6 +102,28 @@ void nhflow_fsf_f::wetdry_fluxes(lexer* p, fdm_nhf* d, ghostcell* pgc, slice &WL
         d->Dw(i,j) = WL(i,j+1);
         }
     }
+
+    // the face depths of the wet-dry faces that lie on the edge to the rank at the low side: they are faces of that rank, but
+    // the slope term of the bed in the first cells of this one reads them (nhflow_pjm).  With the depth from before the
+    // wetting and drying the momentum next to a dry cell depended on the ranks
+    for(int q=0; q<p->gcslpara1_count; ++q)
+    {
+        i = p->gcslpara1[q][0] - 1;
+        j = p->gcslpara1[q][1];
+
+        if(p->wet[IJ]!=p->wet[Ip1J])
+        d->dfx(i,j) = p->wet[IJ]==1 ? d->depth(i,j) : d->depth(i+1,j);
+    }
+
+    if(p->j_dir==1)
+    for(int q=0; q<p->gcslpara3_count; ++q)
+    {
+        i = p->gcslpara3[q][0];
+        j = p->gcslpara3[q][1] - 1;
+
+        if(p->wet[IJ]!=p->wet[IJp1])
+        d->dfy(i,j) = p->wet[IJ]==1 ? d->depth(i,j) : d->depth(i,j+1);
+    }
     
     // U,UH
     // (the branches below only fire at wet/dry column interfaces: columns

@@ -440,15 +440,23 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
             const int oW = wW==1 ? sJ : 0;
             const int oE = wE==1 ? sJ : 0;
             
+            // next to the hull of a body the open part of the cell (fnpf_body_bc::cross)
+            double kx = 1.0, ky = 1.0;
+            if(body.on && c->FBF[q]<0.0)
+            {
+            kx = body.cross(q,sI,c->FBx);
+            ky = body.cross(q,sJ,c->FBy);
+            }
+            
             if(!mix)
-            rv = 2.0*sx*(f[q+oN+1] - f[q-oS+1] - f[q+oN-1] + f[q-oS-1])/(dxc*dzc)
-               + 2.0*sy*(f[q+oW+1] - f[q-oE+1] - f[q+oW-1] + f[q-oE-1])/(dyc*dzc)*ydir;
+            rv = 2.0*kx*sx*(f[q+oN+1] - f[q-oS+1] - f[q+oN-1] + f[q-oS-1])/(dxc*dzc)
+               + 2.0*ky*sy*(f[q+oW+1] - f[q-oE+1] - f[q+oW-1] + f[q-oE-1])/(dyc*dzc)*ydir;
             
             else
             {
             // rhs term Mx(f): +cx at (i+1,k+1),(i-1,k-1), -cx at (i-1,k+1),(i+1,k-1)
-            const double cx = xdrop ? 0.0 : 2.0*sx/(dxc*dzc);
-            const double cy = 2.0*sy/(dyc*dzc)*ydir;
+            const double cx = xdrop ? 0.0 : 2.0*kx*sx/(dxc*dzc);
+            const double cy = 2.0*ky*sy/(dyc*dzc)*ydir;
             const int kt = k+1, kb = k-1;
             
             rv = 0.0;

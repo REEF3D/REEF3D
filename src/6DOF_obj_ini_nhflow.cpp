@@ -28,6 +28,7 @@ Author: Tobias Martin
 #include"nhflow_hullbody.h"
 #include<sys/stat.h>
 #include"net_interface.h"
+#include"coral/reef3d/coral_fluid_sampler.h"
 #include"coral/reef3d/coral_membranes.h"
 
 sixdof_obj_nhflow::sixdof_obj_nhflow(lexer *p, ghostcell *pgc, int number) : sixdof_obj_2D(p,pgc,number)
@@ -108,6 +109,9 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 	// Mooring
     ini_mooring(p,pgc);	
+    
+    if(p->X310==3)
+    lines_in_water(std::make_shared<coral_sampler_nhflow>(p,d));
 
     // Net
     pnetinter->initialize_nhflow(p,d,pgc);

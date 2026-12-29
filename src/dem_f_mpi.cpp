@@ -374,6 +374,7 @@ void dem_f::ghost_exchange(lexer *p, ghostcell *pgc)
                 w.v(B.invm); w.m(B.invI);
                 // the fluid at the particle, for the restitution in water (E 35)
                 w.d(B.cpl.rhof); w.d(B.cpl.nuf); w.d(B.cpl.fluidcount);
+                w.v(B.cpl.xpor);
             }
         }
 
@@ -390,6 +391,7 @@ void dem_f::ghost_exchange(lexer *p, ghostcell *pgc)
                 B.x = r.v(); B.q = r.q(); B.v = r.v(); B.w = r.v(); B.vold = r.v(); B.wold = r.v();
                 B.invm = r.v(); B.invI = r.m();
                 B.cpl.rhof = r.d(); B.cpl.nuf = r.d(); B.cpl.fluidcount = r.i();
+                B.cpl.xpor = r.v();
                 B.R = B.q.toRotationMatrix();
                 B.tier = 0;
                 B.ghost = true;
@@ -490,6 +492,7 @@ void dem_f::migrate(lexer *p, ghostcell *pgc)
         dem_writer w(send[k]);
         w.v(B.cpl.Flift);
         w.d(B.loaded?1:0);
+        w.v(B.cpl.xpor);
     }
 
     core.bodies.swap(keep);
@@ -504,6 +507,7 @@ void dem_f::migrate(lexer *p, ghostcell *pgc)
             unpack_body(r,B);
             B.cpl.Flift = r.v();
             B.loaded = r.i()==1;
+            B.cpl.xpor = r.v();
             line_apply(B,p->dt);
             B.owner = myrank;
             B.vs = B.v;

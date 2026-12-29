@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_amr_rank_edge",
+ "ctrl_set": {
+  "S 10": "0",
+  "G 7": "0",
+  "N 44": "1.0e-12"
+ },
+ "ctrl_add": [
+  "A 510 12"
+ ],
+ "description": "nhflow_3d_amr_rank_edge with the semi-implicit step (A 510 12), without sediment.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "semi-implicit"
+ ],
+ "covers": [
+  "reefamr_si rsm_send, rsm_take: the reference of nhflow_3d_si_amr_rank_edge_mpi4"
+ ],
+ "architect": "Hans Bihs"
+}

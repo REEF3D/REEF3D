@@ -324,6 +324,11 @@ int reefamr::flag0(int I, int J)
     return fl0[(size_t)ii*(NY0+2*FH)+jj];
 }
 
+int reefamr::flag_ghost(int ii, int jj) const
+{
+    return p0->flagslice4[lij(p0,ii,jj)];
+}
+
 void reefamr::build_flags(lexer *p)
 {
     const int me = p->mpirank;

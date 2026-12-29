@@ -233,6 +233,7 @@ struct dem_cpl
     double aself = 0.0;         // own contribution to the solid fraction at the centroid
     dem_vec Aq = dem_vec::Zero();   // E 26: sum qw r x (u_q - u_mean) over the submerged quadrature points
     double vq = 0.0;                // E 26: submerged quadrature volume
+    dem_vec xpor = dem_vec::Zero(); // E 28: the place of the particle in the porosity of the flow, follows it with the time E 30
     int basemode = 0;
     // lift (E 32, E 33): fluid vorticity at the centroid, fluid velocity at the top and bottom of the
     // particle (along -g), and the lift force of the step (its reaction goes to the fluid)

@@ -2903,7 +2903,7 @@ void nhflow_device::stage(lexer *p, int s)
     int *a = K.a;
     a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_OMF]; a[4]=offF[NA_DZN]; a[5]=offF[NA_DZP];
     a[6]=offF[NA_FZU]; a[7]=offF[NA_FZV]; a[8]=offF[NA_FZW];
-    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DZ0];
+    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DZ0]; a[13]=offF[NA_WL];
     run(NHK_fz,K);
     }
 

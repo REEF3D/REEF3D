@@ -3,7 +3,8 @@
 //
 // Tests: the Wigley hull at Fr 0.316 on a coarse grid: converged in a few iterations, no waves ahead of her, the bow wave and
 // the resistance; a very thin hull, whose waves are small: Michell's resistance and Dawson's sinkage; free to sink and trim; the same result from another first step (nl_relax);
-// a transom stern with its edge above and below the still water: dry, the surface behind begins at the edge; the input keywords, the files, what is refused.
+// a transom stern with its edge above and below the still water: dry, the surface behind begins at the edge; over a bed far below as in deep
+// water, in a canal the sinkage of the theory of slender ships; the input keywords, the files, what is refused.
 // Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/panel/coral_panel_nonlinear.h"
@@ -75,6 +76,29 @@ static panel_mesh transom_hull(double ze, int nx, int nz, int nc)
             }
         }
     return m;
+}
+
+// the sinkage of a slender ship in the middle of a canal, linear theory for subcritical speeds (Tuck 1966, 1967): sources U S'(x)/h on the centre
+// line between the walls give u(x) = U/(2 (1 - F^2) W h) int S'(xi) coth(pi (x - xi)/((1 - F^2)^(1/2) W)) dxi, the level -U u/g carries her
+static double tuck_sinkage(double L, double B, double T, double h, double W, double U)
+{
+    const double F2 = U*U/(9.81*h), be = std::sqrt(1.0 - F2);
+    const int n = 400;
+    const double d = L/n;
+    double z = 0.0, a = 0.0;
+    for(int i=0; i<=n; ++i)
+    {
+        const double x = -0.5*L + i*d, b = B*(1.0 - 4.0*x*x/(L*L))*(i==0 || i==n ? 0.5 : 1.0);
+        double u = 0.0;
+        for(int j=0; j<n; ++j)
+        {
+            const double xi = -0.5*L + (j + 0.5)*d;
+            u += -8.0*xi/(L*L)*B*T*2.0/3.0*d/std::tanh(M_PI*(x - xi)/(be*W));
+        }
+        z -= b*U*U*u/(2.0*be*be*W*h*9.81);
+        a += b;
+    }
+    return z/a;
 }
 
 int main()
@@ -162,6 +186,38 @@ int main()
                   fmt("in smaller steps (%.0f): %.2e off", s.nl_iterations, s.nl_R/r.nl_R - 1.0));
         }
     }
+    std::cout<<"a bed and walls"<<std::endl;
+    {
+        const double L = 1.0, B = 0.1, T = 0.0625;
+        const panel_mesh w = panel_mesh::wigley(L, B, T, 24, 5, 0.0, 0.03, 3);
+        resistance_options o = coarse(0.3);
+        o.dawson = false;
+        o.fs_per_wave = 14.0; o.fs_width = 2.0; o.fs_down = 0.6;     // (over a bed without tank_width the walls stand there)
+        const resistance_result deep = ship_resistance(w, o)[0];
+        o.depth = 3.0;
+        const resistance_result bed = ship_resistance(w, o)[0];
+        check(bed.nl_converged && std::fabs(bed.nl_R/deep.nl_R - 1.0) < 0.02 && std::fabs(bed.nl_sinkage/deep.nl_sinkage - 1.0) < 0.02,
+              fmt("the bed 3 L below: Cw %.4e, deep water %.4e; sinkage %.3e, %.3e L", bed.cw(bed.nl_R, rho), deep.cw(deep.nl_R, rho), bed.nl_sinkage, deep.nl_sinkage));
+        // shallow water, a canal: slow, against the theory of slender ships
+        const double h = 0.125, W = 1.2;
+        o.depth = h; o.tank = W;
+        o.fs_per_wave = 9.0; o.fs_growth = 1.25;
+        double s0 = 0.0;
+        for(double F : {0.45, 0.65})
+        {
+            o.U = {F*std::sqrt(9.81*h)};
+            const resistance_result c = ship_resistance(w, o)[0];
+            const double t = tuck_sinkage(L, B, T, h, W, o.U[0]);
+            if(F < 0.5) s0 = c.nl_sinkage/t;
+            check(c.nl_converged && std::fabs(c.nl_sinkage/t - 1.0) < (F < 0.5 ? 0.12 : 0.30),
+                  fmt("h/T 2, 12 B wide, depth Froude number %.2f: sinkage %.3e L, slender ship theory %.3e, %.0f iterations", F, c.nl_sinkage, t, c.nl_iterations));
+            if(F > 0.5) check(c.nl_sinkage/t > s0, "the larger the speed, the more she sinks beyond the linear theory");
+        }
+        o.depth = 0.06;
+        bool threw = false;
+        try {ship_resistance(w, o);} catch(const std::exception&) {threw = true;}
+        check(threw, "refused: a hull that reaches the bed");
+    }
     std::cout<<"input"<<std::endl;
     {
         const std::string in = "rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nresistance w panel wigley 1 0.1 0.0625 20 4 freeboard 0.03 2 froude 0.35 fs_per_wave 12 fs_dx_max 0.06 fs_growth 1.2 fs_up 0.5 fs_down 0.8 fs_width 0.5 ";
@@ -176,7 +232,8 @@ int main()
         check(g.good() && s.good(), "the surface and the wave along the side");
         for(const char *n : {"coral_nl.dat", "coral_nl_fs_nl_00.dat", "coral_nl_fs_side_00.dat", "coral_nl_fs_00.dat"}) std::remove((std::string("/tmp/") + n).c_str());
         const std::string low = "rho 1000\ngravity 0 0 -9.81\ntime dt 1 end 0\nresistance w panel wigley 1 0.1 0.0625 10 3 froude 0.35 ";
-        for(const std::string &x : {low + "method nonlinear\n", in + "method nonlinar\n", in + "method nonlinear nl_relax 2\n", in + "method nonlinear fs_raise 0\n"})
+        for(const std::string &x : {low + "method nonlinear\n", in + "method nonlinar\n", in + "method nonlinear nl_relax 2\n", in + "method nonlinear fs_raise 0\n", in + "method nonlinear depth -1\n",
+                                    in + "method all depth 0.2\n", in + "method dawson tank_width 2\n"})
         {
             coral_case q;
             bool threw = false;

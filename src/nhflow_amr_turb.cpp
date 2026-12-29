@@ -113,6 +113,57 @@ void nhflow_amr::turb_attach(nhflow_turbulence *t)
     tb0 = t;
 }
 
+// a column of the blocks that grid g (-1: the native grid) holds itself: not the cells around a block, not the ring of
+// the native grid
+bool nhflow_amr::own0(int g, int ii, int jj)
+{
+    if(g<0)
+    return ii>=0 && ii<NX0 && jj>=0 && jj<NY0 && !ring0(ii,jj);
+
+    return ii>=EXT && ii<EXT+P[g]->nx && jj>=EY && jj<EY+P[g]->ny;
+}
+
+// the system of level 0 and the blocks (df_l0): the vectors and the cell lists of the grids
+void nhflow_amr::df_grids0()
+{
+    dg.assign(P.size()+1,dgrid());
+    df_fs.clear();
+
+    auto grid = [&](int g)
+    {
+        lexer *q = glex(g);
+        const size_t n = (size_t)q->imax*q->jmax*(q->kmax+2);
+        vector<vector<double>> &V = (g<0) ? dkv0 : NP(g)->dkv;
+        if(V.size()!=(size_t)REEFAMR_NVEC+1 || V[0].size()!=n)
+        V.assign(REEFAMR_NVEC+1,vector<double>(n,0.0));
+
+        dgrid &D = dg[g+1];
+        int r=0;
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        {
+            const bool box = own0(g,ii,jj);
+            for(int kk=0; kk<q->knoz; ++kk)
+            {
+                const int qq = cidx(q,ii,jj,kk);
+                if(q->flag4[qq]<=0)
+                continue;
+                D.aq.push_back(qq);
+                if(box)
+                {
+                    D.lq.push_back(qq);
+                    D.lr.push_back(r);
+                }
+                ++r;
+            }
+        }
+    };
+
+    grid(-1);
+    for(int id : lev[0])
+    grid(id);
+}
+
 // level 0 and the blocks as one grid (nhflow_turbulence::defer of level 0 on a multi-block grid): the parts of the
 // models of all grids, the k and the epsilon/omega systems solved together
 bool nhflow_amr::turb_composite0(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_scalar_convection *pconvec, nhflow_diffusion *pdiff,
@@ -157,8 +208,7 @@ bool nhflow_amr::turb_composite0(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     // of the blocks; the cells under a patch are stepped by level 0 and then take the mean of the children)
     solver *cap = df_capsolver();
     df_l0 = true;
-    dg.assign(P.size()+1,dgrid());
-    df_fs.clear();
+    df_grids0();
 
     auto grids = [&](const std::function<void(int)> &f)
     {
@@ -166,40 +216,6 @@ bool nhflow_amr::turb_composite0(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
         for(int id : lev[0])
         f(id);
     };
-
-    grids([&](int g)
-    {
-        lexer *q = glex(g);
-        const size_t n = (size_t)q->imax*q->jmax*(q->kmax+2);
-        vector<vector<double>> &V = (g<0) ? dkv0 : NP(g)->dkv;
-        if(V.size()!=(size_t)REEFAMR_NVEC+1 || V[0].size()!=n)
-        V.assign(REEFAMR_NVEC+1,vector<double>(n,0.0));
-
-        dgrid &D = dg[g+1];
-        int i0,i1,j0,j1;
-        if(g<0) { i0=0; i1=NX0-1; j0=0; j1=NY0-1; }
-        else    { i0=EXT; i1=EXT+P[g]->nx-1; j0=EY; j1=EY+P[g]->ny-1; }
-
-        int r=0;
-        for(int ii=0; ii<q->knox; ++ii)
-        for(int jj=0; jj<q->knoy; ++jj)
-        {
-            const bool box = (ii>=i0 && ii<=i1 && jj>=j0 && jj<=j1) && !(g<0 && ring0(ii,jj));
-            for(int kk=0; kk<q->knoz; ++kk)
-            {
-                const int qq = cidx(q,ii,jj,kk);
-                if(q->flag4[qq]<=0)
-                continue;
-                D.aq.push_back(qq);
-                if(box)
-                {
-                    D.lq.push_back(qq);
-                    D.lr.push_back(r);
-                }
-                ++r;
-            }
-        }
-    });
 
     for(int part=0; part<3; ++part)
     {

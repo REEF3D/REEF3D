@@ -161,6 +161,11 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     // (0.970, 1.238). The semicircle (Frank 0.611) R/dx 5 / 10: 0.640 / 0.661 (were 0.687 / 0.686); the KCS 0.94 (strip
     // theory 0.96; was 1.05); the KVLCC2-like hull at dx 0.15 m, zero speed, 4.02 rad/s: A33/m 1.03 (strip theory 0.92;
     // was 1.09). Ship Hydrodynamics validation 58.
+    // That depth made up for the pressure below a body in heave, too high by the wide pressure stencil of the faces. Beside a hull
+    // in sway it left out the water between the hull and the centre of the cell: 0.41 to 0.64 of the added mass of a box of
+    // 28 x 6.5 m (dx 3 and 1.5 m). With the history of the face velocities (nhflow_bodyflux::rc_carry, explicit step) the pressure
+    // in the water is right in both, and the loads are taken at the hull, s = 0: the same box 0.84 to 0.92 in sway and 0.99 to
+    // 1.03 in heave. The semi-implicit step (A 534) keeps the depth.
     // load_P: the loads of the pressure field load_P alone (added mass, 6DOF_obj_nhflow_addedmass.cpp)
     const bool frac = (p->X15==11);
     // the semi-implicit NHFLOW (A 510 11/12/13) samples the water level and the pressure at the sides of the hull from the
@@ -767,7 +772,7 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
                 
                 if(frac)
                 {
-                sq = cell_depth_nhflow(pl,dl,*WLl,mx[q],my[q],mz[q],nx,ny,nz,doff);
+                sq = p->A534==1 ? cell_depth_nhflow(pl,dl,*WLl,mx[q],my[q],mz[q],nx,ny,nz,doff) : 0.0;
                 pval = ((4.0 - sq*sq)*pval - (1.0 - sq*sq)*p2)/3.0;
                 }
                 
@@ -1634,7 +1639,7 @@ void sixdof_obj_nhflow::amr_point_nhflow(lexer *p, double x, double y, lexer *pl
     WLl = WLc;
 }
 
-// X 15 11: the depth s (in units of doff) at which the hull pressure is taken, for the hull point (x,y,z) with the normal n
+// X 15 11 with the semi-implicit step: the depth s (in units of doff) at which the hull pressure is taken, for the hull point (x,y,z) with the normal n
 // into the water. In the water the discrete momentum balance acts with the pressure of the cell that holds the hull
 // point: s = FB/doff at its centre (at most 1/2). A cut cell whose centre lies in the body (kap > 1/2) is forced with the
 // body, and its water with it: the flow sees the body at the water side of that cell, as if the hull lay on the cell

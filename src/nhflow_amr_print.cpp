@@ -362,10 +362,13 @@ void amr_fields(lexer *q, fdm_nhf *d, bool wet, FIELD field)
     field("bed",[&](int ii, int jj) { return d->bed(ii,jj); });
     field("u_top",[&](int ii, int jj) { return d->U[c3(ii,jj)]; });
     field("v_top",[&](int ii, int jj) { return d->V[c3(ii,jj)]; });
-    // tracers (A 600): depth mean, bottom and top layer
-    for(int tr=0; tr<2; ++tr)
+    // tracers (A 600) and the suspended load (S 12, volume concentration): depth mean, bottom and top layer
+    const char *names[3][3] = {{"salinity_mean","salinity_bottom","salinity_top"},
+                               {"temperature_mean","temperature_bottom","temperature_top"},
+                               {"concentration_mean","concentration_bottom","concentration_top"}};
+    for(int tr=0; tr<3; ++tr)
     {
-        const double *C = tr==0 ? d->SALT : d->TEMP;
+        const double *C = tr==0 ? d->SALT : (tr==1 ? d->TEMP : (q->S10>0 && q->S12>0 ? d->CONC : nullptr));
 
         if(C==nullptr)
         continue;
@@ -379,9 +382,9 @@ void amr_fields(lexer *q, fdm_nhf *d, bool wet, FIELD field)
             return s;
         };
 
-        field(tr==0 ? "salinity_mean" : "temperature_mean",mean);
-        field(tr==0 ? "salinity_bottom" : "temperature_bottom",[&](int ii, int jj) { return C[ck(ii,jj,0)]; });
-        field(tr==0 ? "salinity_top" : "temperature_top",[&](int ii, int jj) { return C[ck(ii,jj,q->knoz-1)]; });
+        field(names[tr][0],mean);
+        field(names[tr][1],[&](int ii, int jj) { return C[ck(ii,jj,0)]; });
+        field(names[tr][2],[&](int ii, int jj) { return C[ck(ii,jj,q->knoz-1)]; });
     }
     // G 30: the wet flag and the water depth
     if(wet)

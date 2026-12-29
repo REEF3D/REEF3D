@@ -183,8 +183,11 @@ void CPM::ckpt_rank_state(lexer *p, std::vector<double> &v)
 bool CPM::ckpt_rank_restore(lexer *p, ghostcell *pgc, const std::vector<std::vector<double>> &pieces, bool same)
 {
     // the scalars and the generator: this rank's piece (another decomposition: the piece of the same
-    // number, else piece 0); the volume that left the domain is a sum over the ranks: rank 0 takes it all
-    const size_t me = same ? 0 : (size_t(p->mpirank)<pieces.size() ? size_t(p->mpirank) : 0);
+    // number, else piece 0); the volume that left the domain is a sum over the ranks: rank 0 takes it all.
+    // A rank beyond the pieces (more ranks than the run that wrote the checkpoint) takes the scalars only: with
+    // the generator of piece 0 it drew the same random numbers as rank 0
+    const bool extra = !same && size_t(p->mpirank)>=pieces.size();
+    const size_t me = same || extra ? 0 : size_t(p->mpirank);
     auto head = [&](const std::vector<double> &v, size_t &k, bool set)
     {
         if(v.empty() || (v[0]!=1.0 && v[0]!=2.0))
@@ -212,10 +215,11 @@ bool CPM::ckpt_rank_restore(lexer *p, ghostcell *pgc, const std::vector<std::vec
         }
         k += n;
         
-        // another realisation than that of the run that wrote the checkpoint: new random numbers from here on
+        // another realisation than that of the run that wrote the checkpoint: new random numbers from here on;
+        // a rank beyond the pieces starts its own generator
         const int q94 = v[0]==2.0 ? int(v[k++]) : 0;
         
-        if(set && q94!=p->Q94)
+        if(set && (q94!=p->Q94 || extra))
         {
             rng.seed(rng_start(p));
             gauss.reset();

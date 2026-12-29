@@ -59,13 +59,13 @@ void nhflow_HLL::precalc(lexer* p, fdm_nhf* d, int ipolL, slice &eta)
 void nhflow_HLL::start(lexer *&p, fdm_nhf *&d, int ipol, slice &eta, double *FH)
 {
     if(ipol==1)
-    aij_U(p,d,1);
+    aij_U(p,d,1,eta);
 
     if(ipol==2 && p->j_dir==1)
-    aij_V(p,d,2);
+    aij_V(p,d,2,eta);
 
     if(ipol==3)
-    aij_W(p,d,3);
+    aij_W(p,d,3,eta);
     
     if(ipol==4)
     aij_E(p,d,4);
@@ -675,7 +675,7 @@ static void solid_face_flux(lexer *p, fdm_nhf *d, int eq)
     }
 }
 
-void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol)
+void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
@@ -721,7 +721,7 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol)
                     [p,d](int i, int j, int k){return (d->UHw[IJK] - d->UHe[IJK])*nhflow_face::jinv_y(p,d,i,j,k);}, fbm, kt, d->U);
     }
     
-    nhflow_face::zflux(p,d,d->Ub,d->Ut);
+    nhflow_face::zflux(p,d,WL,d->U,d->Ub,d->Ut);
     body_zflux(p,d,fbm,d->Ub,d->Ut);
     
     pgc->start1V(p,d->Fx,10);
@@ -761,13 +761,13 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol)
     d->F[IJK] += nhflow_srchull::gb[IJK]*d->U[IJK];
     
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
-    if(p->B200==1 && p->B221>=2)
+    if(PORFLOWNH && p->B221>=2)
     LOOP
     WETDRY
     d->F[IJK] += nhflow_face::zgrid_corr(p,d,d->Ub,d->Ut,i,j,k);    
 }
 
-void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol)
+void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
@@ -813,7 +813,7 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol)
                     [p,d](int i, int j, int k){return (d->VHw[IJK] - d->VHe[IJK])*nhflow_face::jinv_y(p,d,i,j,k);}, fbm, kn, nullptr, 1);
     }
     
-    nhflow_face::zflux(p,d,d->Vb,d->Vt);
+    nhflow_face::zflux(p,d,WL,d->V,d->Vb,d->Vt);
     body_zflux(p,d,fbm,d->Vb,d->Vt);
     
     pgc->start1V(p,d->Fx,11);
@@ -853,13 +853,13 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol)
     d->G[IJK] += nhflow_srchull::gb[IJK]*d->V[IJK];
     
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
-    if(p->B200==1 && p->B221>=2)
+    if(PORFLOWNH && p->B221>=2)
     LOOP
     WETDRY
     d->G[IJK] += nhflow_face::zgrid_corr(p,d,d->Vb,d->Vt,i,j,k);    
 }
 
-void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol)
+void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
@@ -915,7 +915,7 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol)
         }
     }
     
-    nhflow_face::zflux(p,d,d->Wb,d->Wt);
+    nhflow_face::zflux(p,d,WL,d->W,d->Wb,d->Wt);
     body_zflux(p,d,fbm,d->Wb,d->Wt);
     
     pgc->start1V(p,d->Fx,12);
@@ -955,7 +955,7 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol)
     d->H[IJK] += nhflow_srchull::gb[IJK]*d->W[IJK];
     
     // VRANS (B 221 2): grid-motion part of the vertical flux not scaled by the inertia factor
-    if(p->B200==1 && p->B221>=2)
+    if(PORFLOWNH && p->B221>=2)
     LOOP
     WETDRY
     d->H[IJK] += nhflow_face::zgrid_corr(p,d,d->Wb,d->Wt,i,j,k);    

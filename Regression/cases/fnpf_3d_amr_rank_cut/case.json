@@ -1,0 +1,27 @@
+{
+ "base": "fnpf_3d_amr_basin",
+ "ctrl_set": {
+  "B 91": "0.1 3.0",
+  "G 10": "12.0 18.0 4.0 8.0",
+  "N 44": "1.0e-12"
+ },
+ "ctrl_add": [
+  "I 30 1",
+  "P 51 14.0 6.0",
+  "P 51 16.0 5.0"
+ ],
+ "control_add": [
+  "M 20 2"
+ ],
+ "description": "FNPF AMR: waves over the full basin (I 30 1) through a patch from x = 12 to 18 m, cut at x = 15 m on two ranks.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "waves"
+ ],
+ "covers": [
+  "fnpf_amr::fill_out: the reference of fnpf_3d_amr_rank_cut_mpi2"
+ ],
+ "architect": "Hans Bihs"
+}

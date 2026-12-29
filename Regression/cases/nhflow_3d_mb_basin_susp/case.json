@@ -1,0 +1,23 @@
+{
+ "description": "Suspended load (S 12 1) on a multi-block grid (G 50 1, DIVEMesh R 20 1): closed basin 20 x 10 m of four wavy blocks turned by 0, 90, 180, 270 deg around a regular vertex, dam break over a hump of sand (d50 0.2 mm), k-epsilon, hydrostatic, explicit. The same as one block to the tolerance of the turbulence solve (bed 1e-7 m, concentration 4e-7 with N 43 1e-14, 40 x 40 cells, 8 s); the sediment balance of the log over all blocks stays at 1e-7 of the suspended volume.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "multiblock",
+  "sediment",
+  "suspended",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_amr::susp_step_nhflow (nhflow_amr_susp.cpp)",
+  "nhflow_suspended_IM1::start_part, balance_sum",
+  "nhflow_suspended_IM1::diffusion on curvilinear grids"
+ ]
+}

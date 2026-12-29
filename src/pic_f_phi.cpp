@@ -546,7 +546,10 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
     // B 60: phi in the ghost cells of the inflow, as for the level set
     if(inflowsrc)
+    {
     pflow->fsfinflow(p,a,pgc);
+    inflow_level(p,a,pgc);
+    }
 
     // density and viscosity
     pupdate->start(p,a,pgc,a->u,a->v,a->w);

@@ -1,0 +1,20 @@
+{
+ "description": "fnpf_3d_amr_rough_beach with patches that follow the waves (G 20 0.02, regrid every 4 steps). The reference of the run on 4 ranks.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "adaptive",
+  "wetdry"
+ ],
+ "covers": [
+  "fnpf_amr::regrid_prepare: the ghost cells of Fz and vb of level 0"
+ ],
+ "architect": "Hans Bihs"
+}

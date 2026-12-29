@@ -1,0 +1,25 @@
+{
+ "description": "Suspended load on a multi-block grid with the semi-implicit free surface (A 510 11), wetting and drying: four turned blocks, a dam break running up a sand slope of 1:40, a bed update every 5 flow steps over the flow time (S 44 5, S 15 4), variable time step, two ranks; checkpoints every 40 steps: the uninterrupted run of nhflow_3d_si_mb_swash_susp_restart. The sediment balance stays closed (before the time of the suspended solves went to the bed update, sediment_fdm::edtime: 0.3 % of the peak suspended volume lost in the swash).",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 120,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "sediment",
+  "suspended",
+  "checkpoint",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_amr::susp_step_nhflow with the semi-implicit momentum",
+  "nhflow_suspended_IM1::bed_rate on blocks, sediment_fdm::edtime",
+  "nhflow_amr_ckpt: sed_WLN, the exchange since the last bed update of the blocks"
+ ]
+}

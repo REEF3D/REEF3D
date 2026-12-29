@@ -2726,6 +2726,8 @@ void sixdof_obj_nhflow::fraction_ini(lexer *p, fdm_nhf *d)
     p->Darray(d->FBUX,n);
     p->Darray(d->FBUY,n);
     p->Darray(d->FBWZ,n);
+    p->Darray(d->FBDU,n);
+    p->Darray(d->FBDV,n);
     p->Iarray(d->FBNEAR,p->imax*p->jmax);
     }
     
@@ -2776,6 +2778,8 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         d->FHB[IJK] = MIN(d->FHB[IJK] + kap, 1.0);
         d->MBETA[IJK] = MAX(1.0 - kap, bmin);
         d->MBZ[IJK] = d->MBETA[IJK];
+        d->FBDU[IJK] = 0.0;
+        d->FBDV[IJK] = 0.0;
         
         // forcing only where the cell centre is inside the hull
         if(kap<=0.5 || fraction_reforce)
@@ -2815,12 +2819,18 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
 
             const double dn = du*ex + dv*ey + dw*ez;
 
+            d->FBDU[IJK] = tau*dn*ex;
+            d->FBDV[IJK] = tau*dn*ey;
+
             FX[IJK] += fac*tau*dn*ex;
             FY[IJK] += fac*tau*dn*ey;
             FZ[IJK] += fac*tau*dn*ez;
             continue;
         }
-
+        
+        d->FBDU[IJK] = tau*du;
+        d->FBDV[IJK] = tau*dv;
+        
         FX[IJK] += fac*tau*du;
         FY[IJK] += fac*tau*dv;
         FZ[IJK] += fac*tau*dw;

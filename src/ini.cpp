@@ -200,6 +200,8 @@ void control::ini_default()
     A414=0;      // int ice: overwash, 1: water washing over the floe tops (weir flow over the edges, weight, inertia and inflow momentum on the floe)
     A416=1.0;    // double ice: cap of the lid pressure in units of the full-submergence buoyancy rho_w*g*(h + h_over); 0: no cap
     A417=0.5;    // double ice: form drag coefficient C_e of the submerged floe edges (0: off); resists the mean drift, without it floes accelerate
+    A418_Hs=0.0; // double FNPF, linear runs (A 314 1) with a coast band (A 341, A 342): Hs [m] of the sea for which the shore reflects a part of the waves, by the bed slope (Battjes); 0: the shore absorbs them
+    A418_Tp=0.0; // double ... Tp [s] of the sea
     A415=0.4;    // double ice overwash: weir coefficient C_w of q = C_w*sqrt(2g)*dh^1.5 per edge length
     A413=1.5e-3; // double ice: air-ice drag coefficient of the floes' top surface (wind A 371), tau = rho_a*A413*|U10-u|*(U10-u); 0: no wind drag
 

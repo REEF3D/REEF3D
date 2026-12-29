@@ -194,6 +194,7 @@ private:
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)
     void inflow_seed(lexer*, fdm*, ghostcell*);
+    void inflow_level(lexer*, fdm*, ghostcell*);
 
     // the waves at the boundary (pic_f_waves.cpp; B 98 3, 4 at x-min, B 99 3, 4, 5 at x-max)
     void waves_ini(lexer*);
@@ -247,6 +248,7 @@ private:
     bool relaxzones;          // the relaxation zones of the waves (B 90 with B 98 2, B 99 1, 2)
     std::vector<char> zcol;   // per cell column of the subdomain: in a relaxation zone
     bool inflowsrc;           // B 60: particles in the ghost cells of the inflow (x-min)
+    bool inlevel = false;     // its water level is that of the channel behind it (pic_f::inflow_level)
 
     // the free surface from the particles
     reini *preini;

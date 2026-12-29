@@ -1871,6 +1871,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // boundary type
         f.type = 0;
         f.section = false;
+        f.out = (bc==2 || bc==7 || bc==8);
 
         if(open_side[f.cs]==1 && method[f.cs]>0)
         {
@@ -3493,6 +3494,8 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // discharge over the open boundaries (theta weighted, inward positive)
     Qin = Qout = 0.0;
+    b->qoface = 0.0;
+    b->qoset = true;
 
     for(const bc_face &f : bcf)
     {
@@ -3504,6 +3507,9 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
         else
         Qout += q;
+
+        if(f.out)
+        b->qoface -= q;
 
         // REEF3D::HYDRO coupled (R 100 2): the outflow volume of the boundary cell, returned to the catchment model
         if(q<0.0 && b->hydro!=nullptr && b->hydro->cpl)

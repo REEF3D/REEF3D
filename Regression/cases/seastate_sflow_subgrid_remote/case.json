@@ -1,0 +1,30 @@
+{
+ "solver": "sflow",
+ "steps": 60,
+ "remote": {
+  "case": "seastate_remote_waves_valley",
+  "dir": "waves"
+ },
+ "files": [
+  "subgrid-topo.asc"
+ ],
+ "description": "REEF3D::SEASTATE with the subgrid bathymetry of SFLOW (A 750 2, A 237 1): oblique waves run into a valley between dry banks that cut the cells, host cells of 20 m on a raster of 5 m, waves on 10 m; vortex force (A 751 2), wind (W 200 1).",
+ "tags": [
+  "seastate",
+  "mpmd",
+  "wetdry",
+  "met",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_momentum_SI::sub_wave: the wave force on the wet share of a face",
+  "sflow_momentum_SI::sub_stokes: the Stokes transport through the faces, exact volume",
+  "seastate_remote_wave::map_host: the own bed below the level of a coarser host",
+  "the wind on the wet share of a cell"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

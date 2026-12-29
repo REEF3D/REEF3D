@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_amr_rank_edge",
+ "np": 4,
+ "same_as": "nhflow_3d_amr_rank_edge",
+ "same_as_rtol": 1e-10,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "nhflow_3d_amr_rank_edge on 2 x 2 ranks, the edge of the patch on a rank boundary, the patch cut by the other: the result of one rank to round-off (before: the water level 1e-4 m apart).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "sediment",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_amr::exchange_fluxes, flux_hook: the coarse faces next to a patch on the rank of the covered cell",
+  "nhflow_amr_sed: qb of the covered cells on the neighbouring ranks",
+  "nhflow_amr::tc_build: the corner cells of level 0 interpolated in time"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -36,6 +36,10 @@ Author: Hans Bihs
 // otherwise the porosity of the surface cell (porous floating bodies, DEM)
 #define PORSURFNH  (p->B200==1 ? d->PORS(i,j) : d->POR[IJK])
 
+// a porosity that the flow of NHFLOW passes: VRANS structures (B 200 1), or the particles of REEF3D::DEM (E 28, explicit steps), for
+// the wave speeds and the time step (B 206) and the sigma grid that moves through the pores (B 221)
+#define PORFLOWNH  (p->B200==1 || (p->E10==1 && p->E28>0 && p->A510<10))
+
 #define PORVALNH1  (0.5*(d->POR[IJK] + d->POR[Ip1JK]))
 #define PORVALNH2  (0.5*(d->POR[IJK] + d->POR[IJp1K]))
 #define PORVALNH3  (0.5*(d->POR[IJK] + d->POR[IJKp1]))
@@ -44,7 +48,12 @@ Author: Hans Bihs
 // B 265 1: n/(1 + c_A), c_A = C(1-n)/n (VARANS for the superficial velocity, e.g. Liu et al. 1999;
 // consistent with the free-surface storage n_s deta/dt: long waves in a porous layer without resistance
 // travel at sqrt(g h/(1+c_A)), with B 265 0 they are faster than in open water)
-#define CPORNHval(n)  (p->B265==1 ? (n)*(n)/((n) + p->B260*(1.0-(n))) : 1.0/(1.0 + (p->B260*(1.0-(n))/((n)*(n)))))
+// the porosity is that of the particles of REEF3D::DEM alone: the factor is n. The added mass of the particles reaches the flow as
+// the reaction of their force (dem_f::feedback_nhflow); with c_A it counted twice, and in the thin water between stones on a
+// slope it drove jets of 4 to 6 m/s that moved the stones
+#define PORDEMNH  (p->B200!=1 && p->E10==1 && p->E28>0)
+
+#define CPORNHval(n)  (PORDEMNH ? (n) : p->B265==1 ? (n)*(n)/((n) + p->B260*(1.0-(n))) : 1.0/(1.0 + (p->B260*(1.0-(n))/((n)*(n)))))
 
 #define CPORNH  CPORNHval(PORVALNH)
 

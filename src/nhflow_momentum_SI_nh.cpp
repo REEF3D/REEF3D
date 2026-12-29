@@ -707,6 +707,9 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
+        // the water on top of a body starts from the velocity of the hull (fb_wtop)
+        if(fbon && fb_wtop(p))
+        wlo = fbW[IJKm1];
         // A 505 1: the phi term of w damped in a relaxation zone; A 630: divided by the weight of the column (nh_region)
         const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
@@ -1053,6 +1056,10 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
             const int fbc = fbon ? fb_wcell(p) : 0;
 
             std::fill(wc.begin(),wc.end(),0.0);
+
+            // water on top of a body: w of its lower interface is that of the hull (fb_wtop)
+            if(fbon && fb_wtop(p))
+            std::fill(wl.begin(),wl.end(),0.0);
 
             if(fbc==0)
             {

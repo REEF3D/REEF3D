@@ -1,0 +1,36 @@
+{
+ "base": "cfd_3d_moored_box_waves_singlephase",
+ "np": 2,
+ "steps": 20,
+ "ctrl_add": [
+  "P 18 0",
+  "P 30 0.05",
+  "P 35 0.1 0.15 0.02",
+  "P 35 0.15 0.2 0.01"
+ ],
+ "keep_keys": [
+  "P 18",
+  "P 30",
+  "P 35"
+ ],
+ "description": "cfd_3d_moored_box_waves_singlephase with outputs every 0.05 s (P 30) and two windows (P 35): the mooring lines are printed with the body, at the times and with the numbers of the water, two outputs in a step where the interval and a window fall on it (9 outputs).",
+ "tags": [
+  "quick",
+  "3d",
+  "6dof",
+  "floating",
+  "mooring",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_outputs_due",
+  "coral_sixdof_mooring::output"
+ ],
+ "files_present": [
+  "REEF3D_CFD_6DOF_Mooring/REEF3D-Mooring-00000000-000008.vtk",
+  "REEF3D_CFD_6DOF_Mooring/REEF3D-Mooring-00000001-000008.vtk",
+  "REEF3D_CFD_6DOF_Mooring/REEF3D-Mooring-00000002-000008.vtk",
+  "REEF3D_CFD_6DOF_Mooring/REEF3D-Mooring-00000003-000008.vtk"
+ ]
+}

@@ -549,6 +549,44 @@ double CPM::bedload_place(lexer *p, fdm *a, double x, double y, double z, int ic
     return zl;
 }
 
+// true if a parcel of the weight w finds room on the bed of the column (ic,jc): the cell of its level zl or one of
+// the two cells above it has capacity left. Without room the parcel stays where it is: a grain of the bed is not picked
+// up and does not slide in this sub-step, a hop ends. Before, bedload_place went on to the next free cell however far above the bed it was:
+// where slides and hops met in one column faster than its grains settled, the grains stood in a tower in the
+// flow, from which the flow carried them away, up to a solid body above (then all further grains were stacked in the
+// cell at the bed level) or up to the top of the domain. The bed level counts a cell as full at most, so the column
+// with the stack looked too low and the slide went on to feed it (piano key weir, 12.5 mm cells: 536 parcels in a
+// cell for 8, grains at the top of the domain)
+bool CPM::bedload_room(lexer *p, fdm *a, int ic, int jc, double zl, double w)
+{
+    const double vbase = P.ParcelFactor*Vp;
+    const double vpar = vbase*w;
+
+    int kc = MAX(0, MIN(p->knoz-1, p->posc_k(zl)));
+
+    // a level inside a solid body: from the first cell above it, as bedload_place
+    if(p->solidread>0)
+    {
+        while(kc<p->knoz-1 && a->solid(ic,jc,kc)<0.0)
+        ++kc;
+    }
+
+    for(int kk=kc; kk<=MIN(kc+2,p->knoz-1); ++kk)
+    {
+        if(p->solidread>0 && a->solid(ic,jc,kk)<0.0)
+        return false;
+
+        const double V = p->DXN[ic+marge]*p->DYN[jc+marge]*p->DZN[kk+marge];
+        const double t0 = p->Q12==2 ? T0e(ic,jc,kk) : theta_0;
+        const double cap = MAX((t0 + theta_max - theta_0)*V, t0*V + vbase*wcell(p,ic,jc,kk)*(1.0+1.0e-6));
+
+        if(Locc(ic,jc,kk) + vpar <= cap)
+        return true;
+    }
+
+    return false;
+}
+
 // Q 75: sand slide of the bed surface. Where the bed level of the layer drops from a column to its neighbour by more
 // than Q75 (tan of the angle of repose) times their distance, the top grains of the higher column (at rest in
 // the bed, not hopping, not released) are moved onto the bed of the lower column until the slope is Q75. The
@@ -849,6 +887,11 @@ void CPM::bedload_slide(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
         while(zh - zl > p->Q75*dist && head[ch]<sl_off[ch+1])
         {
             int q = sl_list[head[ch]];
+
+            // no room on the bed of the lower column: the slide goes on in the next sub-step
+            if(!dry && !bedload_room(p,a,il,jl,zlc+0.5*P.D[q],P.Wt[q]))
+            break;
+
             ++head[ch];
             
             if(!dry)
@@ -1142,6 +1185,10 @@ void CPM::bedload_exchange(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s, do
             }
 
             n = cn[q];
+
+            // no room on the bed surface: the grain stays in the bed
+            if(!bedload_room(p,a,i,j,zbl(s,i,j)+0.5*P.D[n],P.Wt[n]))
+            break;
 
             // hop length, exponential with the mean Q 62 d
             P.Hop[n] = -p->Q62*P.D[n]*log(MAX(1.0-uni(rng), 1.0e-12));
@@ -1486,6 +1533,19 @@ void CPM::bedload_move(lexer *p, fdm *a, sediment_fdm *s, int q, double dt)
 
     P.Test[q] = -1.0;
     
+    // no room on the bed of the column the step ends in: the hop ends where the parcel is, as at a solid body. It is
+    // bed again (a parcel that waited in its hop would be missing from the bed level)
+    if(!bedload_room(p,a,MAX(-1,MIN(ic,p->knox)),MAX(-1,MIN(jc,p->knoy)),dep ? zb - deposit_depth(P.D[q]) : zb + 0.5*P.D[q],P.Wt[q]))
+    {
+        P.XRK1[q] = P.X[q];
+        P.YRK1[q] = P.Y[q];
+        P.ZRK1[q] = P.Z[q];
+        P.Hop[q] = 0.0;
+        P.URK1[q] = P.VRK1[q] = P.WRK1[q] = 0.0;
+        ++bl_ndep;
+        return;
+    }
+
     // the parcel leaves its cell here, the cell it goes to is one of the neighbour: the room there is not known here.
     // Placed here, with the bed level and the cells of the end column of this subdomain, it came to rest below or above
     // the bed surface of its own column (pipeline on 2 ranks, the side on the flank of the scour hole: up to 9 mm
@@ -1564,6 +1624,10 @@ bool CPM::bedload_settle(lexer *p, fdm *a, sediment_fdm *s, int q)
     if(P.ZRK1[q] - 0.5*P.D[q] > zb + 0.25*blH(MAX(0,MIN(ic,p->knox-1)),MAX(0,MIN(jc,p->knoy-1))))
     return false;
     
+    // no room on the bed: it settles on in the flow
+    if(!bedload_room(p,a,MAX(-1,MIN(ic,p->knox)),MAX(-1,MIN(jc,p->knoy)),zb - deposit_depth(P.D[q]),P.Wt[q]))
+    return false;
+
     P.Hop[q] = 0.0;
     
     // never into a solid body
@@ -1628,6 +1692,50 @@ void CPM::bedload_arrivals(lexer *p, fdm *a, sediment_fdm *s)
         int ic,jc;
         
         bedload_column(p,P.X[n],P.Y[n],ic,jc,n);
+
+        // the neighbour does not know the room here: a parcel that finds none on its column goes to the nearest column
+        // with room (of two at the same distance the lower one)
+        if(!bedload_room(p,a,ic,jc,zbl(s,ic,jc),P.Wt[n]))
+        {
+            int ib=ic, jb=jc;
+
+            for(int nd=1; nd<=6 && ib==ic && jb==jc; ++nd)
+            for(int di=-nd; di<=nd; ++di)
+            for(int qs=-1; qs<=1; qs+=2)
+            {
+                const int ii = ic+di, jj = jc + qs*(nd-abs(di));
+
+                if(ii<0 || ii>=p->knox || jj<0 || jj>=p->knoy)
+                continue;
+
+                if(!bedload_room(p,a,ii,jj,zbl(s,ii,jj),P.Wt[n])
+                || (p->solidread>0 && bedload_solid(p,a,p->XP[ii+marge],p->YP[jj+marge],zbl(s,ii,jj)+0.5*P.D[n],P.D[n],ii,jj)))
+                continue;
+
+                if((ib==ic && jb==jc) || zbl(s,ii,jj)<zbl(s,ib,jb))
+                {
+                    ib=ii;
+                    jb=jj;
+                }
+            }
+
+            // bedload_place takes the parcel out of its cell
+            if(ib!=ic || jb!=jc)
+            {
+                const int kc = MAX(0, MIN(p->knoz-1, p->posc_k(P.Z[n])));
+                const double vq = P.ParcelFactor*Vp*P.Wt[n];
+
+                Locc(ic,jc,kc) -= vq;
+                P.X[n] = P.XRK1[n] = p->XN[ib+marge] + (P.X[n]-p->XN[ic+marge])/p->DXN[ic+marge]*p->DXN[ib+marge];
+
+                if(p->j_dir==1)
+                P.Y[n] = P.YRK1[n] = p->YN[jb+marge] + (P.Y[n]-p->YN[jc+marge])/p->DYN[jc+marge]*p->DYN[jb+marge];
+
+                ic = ib;
+                jc = jb;
+                Locc(ic,jc,kc) += vq;
+            }
+        }
         
         const double zb = zbl(s,ic,jc);
         double zl = P.Hop[n]>0.0 ? zb + 0.5*P.D[n] : zb - deposit_depth(P.D[n]);

@@ -159,7 +159,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         phitop(i,j) = d->FB[IJK];
     }
 
-    if(p->X15==11)
+    if(p->X15==11 || p->j_dir==1)
     pgc->gcsl_start4(p,phitop,1);
 
     // footprint: smoothed Heaviside of the top-cell distance
@@ -181,7 +181,21 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
             psi = p->A526*p->DXN[IP];
 
             else
-            psi = p->A526*0.5*(p->DXN[IP] + p->DYN[JP]);
+            {
+            // the width of the direct forcing across the hull (sixdof_obj_nhflow::hull_width), the smaller one where the
+            // distance has no gradient. With the mean of DXN and DYN no column of a cylinder across a flume (R 0.05 m,
+            // cells of 0.01 x 0.15 m) was inside the hull
+            const double dx = p->DXN[IP], dy = p->DYN[JP];
+            
+            if(fabs(dx-dy)<=1.0e-9*dx)
+            psi = p->A526*0.5*(dx + dy);
+            
+            else
+            {
+            const bool flat = fabs(phitop(i+1,j)-phitop(i-1,j))<1.0e-10*dx && fabs(phitop(i,j+1)-phitop(i,j-1))<1.0e-10*dy;
+            psi = p->A526*(flat ? MIN(dx,dy) : normal_width(p,phitop));
+            }
+            }
 
             // ramp over half the forcing width: the first column inside the hull is (nearly) fully treated,
             // also where the top cell centre is less than a forcing width above the keel
