@@ -2215,6 +2215,8 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_ex_ground_slope` | 1 | groundwater with the explicit scheme: rain on a slope, a pond at its foot |
 | `sflow_2d_si_subgrid_ground`, `_mpi2` | 1/2 | all of HYDRO together on the subgrid: rain, evaporation, Green and Ampt on partly sealed ground, a pipe, groundwater that rises into the valleys |
 | `sflow_2d_si_subgrid_ground_ckpt`, `sflow_2d_si_subgrid_ground_restart` | 1 | the restart at step 50 bitwise (`regression.py ranks`) |
+| `seastate_sflow_subgrid_remote`, `_mb`, `_mb_mpi2` | 1/1/2 | SEASTATE with the subgrid bathymetry (A 750 2, A 237 1): waves on 10 m run into a valley between dry banks, host cells of 20 m on a raster of 5 m, vortex force and wind; the host as two blocks, the second one turned, the blocks cut on two ranks. Partner `seastate_remote_waves_valley`. Patch SFLOW Structures and Subgrid/0016 |
+| `seastate_sflow_subgrid_setup` | 1 | the subgrid with the waves in the same model (A 750 1), radiation stress: set-up on the plane beach (needs 0016) |
 | `sflow_2d_si_curv_subgrid_dambreak` | 1 | subgrid bathymetry (A 237 1) on a curvilinear grid (G 50 2): a dam break over rough ground, distorted cells of 12 m on a raster of 4 m. Patch SFLOW Structures and Subgrid/0013 |
 | `sflow_2d_si_mb_subgrid_tide`, `_mpi2`, `_riemann`, `_flather` | 1/2/1/1 | the subgrid on three blocks (G 50 1), the one in the middle turned: a tide floods the plains of a river bend through a clamped level edge of a block (B 520 5, B 522), the blocks cut (G 55 2) on two ranks, Riemann and Flather edges (needs 0013) |
 | `sflow_2d_si_mb_subgrid_tide_ckpt`, `sflow_2d_si_mb_subgrid_tide_restart` | 1 | the restart at step 50 bitwise (`regression.py ranks`) |

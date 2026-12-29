@@ -1,0 +1,36 @@
+{
+ "base": "seastate_sflow_subgrid_remote",
+ "steps": 60,
+ "ctrl_add": [
+  "G 50 1"
+ ],
+ "control_add": [
+  "R 20 1"
+ ],
+ "files": [
+  "blocks.dat"
+ ],
+ "remote": {
+  "case": "seastate_remote_waves_valley",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_subgrid_remote on two curvilinear blocks (G 50 1), the second one turned by 180 deg.",
+ "tags": [
+  "seastate",
+  "mpmd",
+  "wetdry",
+  "met",
+  "curvilinear",
+  "multiblock",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "the wave force and the Stokes transport across the face of two blocks",
+  "seastate_remote_wave::map_host_grids with a subgrid host"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}
