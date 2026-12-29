@@ -5,7 +5,7 @@
 // rest, in motion, inside the surface; impermeable surface (thickness and loading) at ka 0.1 to 3; the free surface as a
 // mirror; the frame of a flow solver (medium velocity); random time steps; ranks, threads; small volumes in motion against
 // their exact field and against the thickness noise of small spheres, transpiration as a part of a permeable surface; the tones of four rotating
-// blade forces. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
+// blade forces; the tones of turning forces and volumes with harmonics against a series in the frequency domain. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
 // where its two forms meet, sections against measured spectra (Paterson and Amiet 1976), a random force that turns against the FW-H kernel,
 // also below a free surface, with a moving observer and close by; strips, cells, threads. Sheet cavitation: Brown's formula by hand, against five
 // tunnels and the thrusters of six ships (its errors are part of the test). Trailing edges: the lift against the pressure on the plate integrated, the
@@ -1039,6 +1039,131 @@ static void test_tones()
     }
 }
 
+// the tones of turning sources by another way than the kernel, without time and without differences: a series of spherical waves. Water that flows with U
+// along x; a source at (x', r') that turns with Om and stands at the angle th0 (from z towards y) at t = 0, with the harmonics a_l exp(i l Om t), l = 0 .. (real
+// signals), of a mass flow over the density (q) and of a force on the water, axial, tangential and radial. Amplitude p_n, p = Re sum p_n exp(i n Om t). In the mean
+// over a revolution only the azimuthal order m = l - n is left of
+//   exp(-iKS)/(4 pi S) = -iK/(4 pi) sum_j (2j+1) j_j(K R') h_j(K R) sum_m P_j^m(cos a) P_j^m(cos a') (j-|m|)!/(j+|m|)! exp(i m (th - th'))
+// (K, S and the places after Prandtl and Glauert)
+struct turning_source {double x, r, th0; std::vector<std::complex<double>> q, fx, ft, fr;};
+static std::complex<double> series(double c, double U, double Om, int n, const Vec3 &X, const turning_source &o)
+{
+    typedef std::complex<double> cd;
+    const double M = U/c, B = std::sqrt(1.0 - M*M), K = n*Om/c/B, xs = o.x/B, xo = X(0)/B, ro = std::hypot(X(1), X(2)), R = std::hypot(xo, ro), Rs = std::hypot(xs, o.r);
+    const double ca = xo/R, sa = ro/R, cs = xs/Rs, ss = o.r/Rs, z = K*R, h = Rs/R, th = std::atan2(X(1), X(2)) - o.th0;
+    auto A = [](int j, double u) {double t = 1.0, s = 1.0; for(int i = 1; i < 40; ++i) s += t *= -0.5*u*u/(i*(2.0*j + 2*i + 1)); return s;};       // j_j(u) (2j+1)!!/u^j
+    auto at = [](const std::vector<cd> &v, int l) {return std::abs(l) >= (int)v.size() ? cd(0.0) : l == 0 ? v[0] : 0.5*(l > 0 ? v[l] : std::conj(v[-l]));};
+    const int L = (int)std::max({o.q.size(), o.fx.size(), o.ft.size(), o.fr.size()});
+    cd p = 0.0;
+    for(int l = -L; l <= L; ++l)
+    {
+        const int m = l - n, a = std::abs(m), J = a + 10 + (int)(40.0/-std::log(h));
+        std::vector<double> P(J + 2, 0.0), Q(J + 2, 0.0);                       // Legendre functions with the root of the factorials
+        P[a] = Q[a] = 1.0;
+        for(int i = 1; i <= a; ++i) {const double e = std::sqrt((2.0*i - 1)/(2.0*i)); P[a] *= e*sa; Q[a] *= e*ss;}
+        auto w = [a](int j) {return std::sqrt((double)(j*j - a*a));};
+        for(int j = a; j <= J; ++j) {P[j + 1] = ((2*j + 1)*ca*P[j] - (j > a ? w(j)*P[j - 1] : 0.0))/w(j + 1); Q[j + 1] = ((2*j + 1)*cs*Q[j] - (j > a ? w(j)*Q[j - 1] : 0.0))/w(j + 1);}
+        std::vector<cd> b(J + 2);                                               // h_j(z) z^(j+1)/(2j-1)!!
+        b[0] = cd(0, 1)*std::polar(1.0, -z); b[1] = cd(-z, 1)*std::polar(1.0, -z);
+        for(int j = 1; j <= J; ++j) b[j + 1] = b[j] - z*z*b[j - 1]/((2.0*j + 1)*(2.0*j - 1));
+        cd s = 0.0, sx = 0.0, sr = 0.0;
+        for(int j = a; j <= J; ++j)
+        {
+            const double Aj = A(j, K*Rs), dR = (j*Aj - K*K*Rs*Rs*A(j + 1, K*Rs)/(2.0*j + 3))/Rs*Q[j], da = Aj*(j*cs*Q[j] - (j > a ? w(j)*Q[j - 1] : 0.0))/ss/Rs;
+            const cd e = cd(0, -1)*b[j]*P[j]*std::pow(h, j);
+            s += e*Aj*Q[j]; sx += e*(dR*cs - da*ss); sr += e*(dR*ss + da*cs);
+        }
+        const cd gx = (sx - cd(0, K*M)*s)/B;
+        p += std::polar(1.0/(4.0*M_PI*R*B), m*th + K*M*(xo - xs))*(RHO*at(o.q, l)*(cd(0, n*Om)*s - U*gx) + at(o.fx, l)*gx + at(o.ft, l)*cd(0, -m)/o.r*s + at(o.fr, l)*sr);
+    }
+    return 2.0*p;
+}
+
+static void test_series()
+{
+    std::cout<<"tones of turning forces and volumes with harmonics against a series in the frequency domain"<<std::endl;
+    typedef std::complex<double> cd;
+    const double c = 1500.0, D = 7.9, n = 1.6;
+    const int Z = 4;
+    // a steady thrust and torque far away: Gutin's formula (NACA TM 1195)
+    {
+        const double Om = 2.0*M_PI*n, T = 1.4e6, Q = 1.8e6, r = 0.35*D, R = 1.0e6;
+        double e = 0.0;
+        for(int k = 0; k < 12; ++k) for(int m = Z; m <= 2*Z; m += Z)
+        {
+            const double a = M_PI*(k + 0.5)/12;
+            const cd p = (double)Z*series(c, 0.0, Om, m, R*Vec3(std::cos(a), 0.0, std::sin(a)), {0.0, r, 0.3, {}, {T/Z}, {Q/r/Z}, {}});
+            const double g = m*Om/(2.0*M_PI*c*R)*std::fabs(T*std::cos(a) + Q*c/(Om*r*r))*std::fabs(jn(m, m*Om*r/c*std::sin(a)));
+            e = std::max(e, std::fabs(std::abs(p)/g - 1.0));
+        }
+        check(e < 1e-6, fmt("the series against Gutin's formula, 1000 km away: %.1e", e));
+    }
+    const std::vector<Vec3> X = {D*Vec3(0.02, 0.1, 0.62), 12.0*D*Vec3(-0.6, 0.5, -0.62), 100.0*D*Vec3(0.2, -0.7, 0.68)};
+    for(int fast = 0; fast < 2; ++fast)
+    {
+        const double rate = fast ? 0.3*c/(0.4*D*2.0*M_PI) : n, Om = 2.0*M_PI*rate, U = fast ? 0.2*c : 8.97;       // Mach 0.02 or 0.3
+        const std::vector<cd> fx = {3e5, cd(6e4, 4e4), cd(-2e4, 3e4), cd(1e4, 1e4), cd(8e3, -5e3), cd(3e3, 2e3), 0.0, 0.0, cd(6e3, 2e3)}, ft = {1e5, cd(-2e4, 2e4), cd(1e4, 5e3), 0.0, cd(-3e3, 4e3)}, fr = {2e4, cd(1e4, -8e3), 0.0, 0.0, cd(2e3, 3e3)};
+        const std::vector<cd> V = {0.03, cd(0.015, 0.01), cd(0.006, -0.004), 0.0, cd(0.002, 0.003), 0.0, 0.0, 0.0, cd(0.0004, 0.0003)};
+        auto sum = [](const std::vector<cd> &a, double ph, double d=0.0) {double s = 0.0; for(size_t l = 0; l < a.size(); ++l) s += ((d != 0.0 ? cd(0, l*d) : cd(1.0))*a[l]*std::polar(1.0, l*ph)).real(); return s;};
+        double err[2][2][2] = {};                                               // forces or volumes; steps; harmonic
+        for(int l = 0; l < 2; ++l)
+        {
+            const int N = l ? 240 : 120;
+            fwh_kernel F(c, RHO, 1.0/(rate*N)), W(c, RHO, 1.0/(rate*N));
+            F.add_surface(fwh_surface::impermeable, Z); W.add_surface(fwh_surface::volume, Z);
+            for(const Vec3 &x : X) {F.add_observer(x); W.add_observer(x);}
+            F.set_medium_velocity(Vec3(U, 0.0, 0.0));
+            std::vector<fwh_panel> f(Z), w(Z);
+            const int last = (int)(N*(2.2 + rate*110.0*D/(c - U)));
+            for(int i = 0; i < last; ++i)
+            {
+                const double t = i/(rate*N);
+                for(int b = 0; b < Z; ++b)
+                {
+                    const double ph = Om*t + 2.0*M_PI*b/Z, s = std::sin(ph), e = std::cos(ph), r = 0.4*D;
+                    const Vec3 L = Vec3(sum(fx, ph), sum(ft, ph)*e + sum(fr, ph)*s, -sum(ft, ph)*s + sum(fr, ph)*e);
+                    f[b].y = w[b].y = Vec3(0.3, r*s, r*e);
+                    f[b].v = Om*r*Vec3(0.0, e, -s);
+                    f[b].dS = 1.0; f[b].p = L.norm(); f[b].n = L/f[b].p;
+                    w[b].V = sum(V, ph); w[b].Vt = sum(V, ph, Om);
+                }
+                F.step(t, f); W.step(t, w);
+            }
+            for(size_t o = 0; o < X.size(); ++o)
+            {
+                auto tones = [&](const fwh_kernel &k, int part)
+                {
+                    double b, e; k.complete_range((int)o, b, e);
+                    const std::vector<double> q = k.signal((int)o, 0, part);
+                    const long i = (long)std::floor(e/k.dt() + 1e-9) - k.first_index();
+                    return sound_tones(std::vector<double>(q.begin() + (i - N + 1), q.begin() + (i + 1)), (i - N + 1 + k.first_index())*k.dt(), k.dt(), Z*rate, 2);
+                };
+                const std::vector<sound_tone> tf = tones(F, 1), tw = tones(W, 0);
+                for(int h = 1; h <= 2; ++h)
+                {
+                    cd a = 0.0, v = 0.0;
+                    for(int b = 0; b < Z; ++b)
+                    {
+                        const double ph = 2.0*M_PI*b/Z;
+                        auto turn = [ph](std::vector<cd> q) {for(size_t j = 0; j < q.size(); ++j) q[j] *= std::polar(1.0, j*ph); return q;};
+                        turning_source s = {0.3, 0.4*D, ph, {}, turn(fx), turn(ft), turn(fr)};
+                        a += series(c, U, Om, h*Z, X[o], s);
+                        s = {0.3, 0.4*D, ph, turn(V), {}, {}, {}};              // a volume: rho d2/dt2 instead of rho d/dt
+                        v += cd(0, h*Z*Om)*series(c, 0.0, Om, h*Z, X[o], s);
+                    }
+                    err[0][l][h - 1] = std::max(err[0][l][h - 1], std::abs(cd(tf[h].a, -tf[h].b) - a)/std::abs(a));
+                    err[1][l][h - 1] = std::max(err[1][l][h - 1], std::abs(cd(tw[h].a, -tw[h].b) - v)/std::abs(v));
+                }
+            }
+        }
+        // forces: order 4 in the time step. Volumes: order 2, since the third derivative of the distance comes from five source times; its part grows with the Mach number
+        const std::string at = fmt(", Mach %.2f, 0.7 to 100 D away, amplitude and phase: BPF", fast ? 0.3 : 0.4*D*Om/c);
+        auto say = [&](int k) {return at + fmt(" %.1e, 2 BPF %.1e with 120 steps; %.1e, %.1e with 240, order %.1f", err[k][0][0], err[k][0][1], err[k][1][0], err[k][1][1], std::log2(err[k][0][1]/err[k][1][1]));};
+        check(err[0][0][0] < 2e-4 && err[0][0][1] < 3e-3 && err[0][1][1] < 0.1*err[0][0][1], "forces, water flowing" + say(0));
+        check(err[1][0][0] < 5e-3 && err[1][0][1] < 1.5e-2 && err[1][1][0] < 0.3*err[1][0][0], "volumes" + say(1));
+    }
+}
+
 static void test_spectrum()
 {
     std::cout<<"levels and spectra"<<std::endl;
@@ -1712,6 +1837,7 @@ int main()
     test_volume();
     test_quadrupole();
     test_tones();
+    test_series();
     test_spectrum();
     test_broadband();
     test_cavitation();

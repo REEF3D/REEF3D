@@ -108,6 +108,11 @@ Tones of four rotating blade forces at full scale (D 7.9 m, 1.6 rev/s, observer 
 
 The step size, not the kernel, limits the frequency range: 10 steps per period of a tone give 0.06 dB, 6 give 0.45 dB.
 
+Tones by a second method, without time: a series of spherical waves for a turning source with harmonics (in the unit test). Four blades, 0.7 to 100 D away, 120 steps,
+amplitude and phase, BPF / 2 BPF: forces 9e-5 / 1.5e-3 at Mach 0.02 and 0.3, order 4; volumes 3e-4 / 1.7e-3 at Mach 0.02, 3e-3 / 1e-2 (0.09 dB) at Mach 0.3, **order 2**:
+the third derivative of the distance comes from five source times. The series against Gutin's formula: 7.5e-9. 8 deliberate errors were each found. The loads of a
+propeller with panels: `fnpf-coral/acoustics/validation/04_tones`.
+
 ### Broadband sound: a leading edge in turbulence
 
 Against measurements, all with turbulence that was measured too; nothing is fitted here:
