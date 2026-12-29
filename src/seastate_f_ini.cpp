@@ -1141,6 +1141,7 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
 
     sp.breaking = (p->A740==1 || p->A740==2);
     sp.breaking_model = (p->A740==2) ? 2 : 1;
+    sp.hmk = (sp.breaking && sp.breaking_model==1 && !sp.komen);
     sp.alpha    = p->A741_alpha;
     sp.gamma    = p->A741_gamma;
     sp.nroel    = p->A746;
@@ -1195,7 +1196,7 @@ void seastate_f::sources(lexer *p, ghostcell *pgc)
     else if(sp.komen)
     cout<<" action density limiter "<<sp.limiter<<",";
     if(sp.breaking && sp.breaking_model==1)
-    cout<<" breaking (Battjes-Janssen, alpha "<<sp.alpha<<", gamma "<<sp.gamma<<"),";
+    cout<<" breaking (Battjes-Janssen, alpha "<<sp.alpha<<", gamma "<<sp.gamma<<(sp.hmk ? ", H_m with the steepness limit" : "")<<"),";
     if(sp.breaking && sp.breaking_model==2)
     cout<<" breaking (Roelvink, alpha "<<sp.alpha<<", gamma "<<sp.gamma<<", n "<<sp.nroel<<"),";
     if(sp.friction)
