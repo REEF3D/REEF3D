@@ -66,6 +66,7 @@ private:
 
     // phase-averaged waves (S 110): the fluxes of the suspended load, Eulerian current and asymmetry velocity
     bool wave_flux(lexer*, fdm_nhf*, sediment_fdm*);
+    void bed_flux(lexer*, fdm_nhf*, ghostcell*, sediment_fdm*, bool);
     double *FXS=nullptr,*FYS=nullptr;
     slice4 DIVMS;
     double *WLN;    // water depth belonging to the stored concentration (end of the last solve)

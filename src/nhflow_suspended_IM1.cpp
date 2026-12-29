@@ -92,22 +92,17 @@ void nhflow_suspended_IM1::start_part(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
 
-    // phase-averaged waves (S 110): the fluxes of the sediment differ from those of the water
-    const bool wf = wave_flux(p,d,s);
+    // the horizontal fluxes of the sediment differ from those of the water: phase-averaged waves (S 110) and the
+    // profiles in the bottom cell
+    bed_flux(p,d,pgc,s,wave_flux(p,d,s));
 
-    if(wf)
-    {
     std::swap(d->FEx,FXS);
     std::swap(d->FEy,FYS);
-    }
 
     pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
 
-    if(wf)
-    {
     std::swap(d->FEx,FXS);
     std::swap(d->FEy,FYS);
-    }
     
     // diffusion: conservative for D*C, on curvilinear grids (G 50) with the face vectors of the grid
     // the mixed terms read the cells across the corners of the partitions
@@ -592,7 +587,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         return eps*(x*(1.0+e)/(1.0-e) - 1.0 - x);
     };
     
-    // bedforms (S 28 2) with the reference level z = a above the bottom cell: the water below a carries c_a (van Rijn; in
+    // the reference level z = a above the bottom cell (bedforms S 28 2, thin layers): the water below a carries c_a (van Rijn; in
     // Delft3D the layers under the reference layer), the settling-diffusion balance acts from a to the centre above
     // only. Without it the profile started in the bottom cell, and thin layers lost suspended load: flume of van Rijn,
     // a = 0.025 m, 20 layers of 0.02 m: 20 % less. The exchange between the layers below a is limited to 50 ws (the
@@ -1232,6 +1227,46 @@ void nhflow_suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
     acc[0] = acc[1] = 0.0;
     s->edrate = nullptr;
     s->edtime = 0.0;
+}
+
+/*--------------------------------------------------------------------
+The horizontal flux of the suspended load in the bottom cell. The sand of the bottom cell lies near the bed, where the
+velocity is well below the cell mean: the product of the two cell means moves too much sand, the more the thicker the
+bottom cell. The flux of the water of the bottom layer times rbu of the upstream column (bedconc_VR: logarithmic velocity
+and Rouse profile over the cell): 1 for a uniform concentration and for a bottom cell below the reference level z = a.
+FXS, FYS: the fluxes of the sediment, set by wave_flux with phase-averaged waves (wf), otherwise those of the water
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::bed_flux(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s, bool wf)
+{
+    if(!wf)
+    {
+    const int n = p->imax*p->jmax*(p->kmax+2);
+
+        if(FXS==nullptr)
+        {
+        p->Darray(FXS,n);
+        p->Darray(FYS,n);
+        }
+
+        for(int q=0; q<n; ++q)
+        {
+        FXS[q] = d->FEx[q];
+        FYS[q] = d->FEy[q];
+        }
+    }
+
+    pgc->gcsl_start4(p,s->rbu,1);
+
+    k=0;
+
+    for(i=-1; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    FXS[IJK] *= FXS[IJK]>0.0 ? s->rbu(i,j) : s->rbu(i+1,j);
+
+    if(p->j_dir==1)
+    for(i=0; i<p->knox; ++i)
+    for(j=-1; j<p->knoy; ++j)
+    FYS[IJK] *= FYS[IJK]>0.0 ? s->rbu(i,j) : s->rbu(i,j+1);
 }
 
 /*--------------------------------------------------------------------

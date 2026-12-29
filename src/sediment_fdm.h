@@ -80,7 +80,8 @@ public:
     // suspended solve, E - D = wsx (cbe - c_0), wsx = ws/rbe (hindered with S 127 1)
     // rbf, rbz: the bottom cell seen from the cell above, a node at the height rbz = max(cell centre, a) that
     // carries rbf times the cell mean (the Rouse profile at rbz over its mean), for the flux between the two cells
-    slice4 rbe,wsx,rbf,rbz;
+    // rbu: mean of velocity times concentration over the bottom cell, relative to the product of the two cell means
+    slice4 rbe,wsx,rbf,rbz,rbu;
     slice4 ub,vb;   // curvilinear grid (G 50): near-bed velocity of the cells (Cartesian components, sediment_curv)
     slice4 dryd;    // NHFLOW: suspended sediment volume per area of columns that fell dry, deposited at the next bed update
     
