@@ -874,6 +874,7 @@
         <VirtualDirectory Name="FSFBC">
           <File Name="fnpf_fsfbc_wd.h"/>
           <File Name="fnpf_fsfbc.h"/>
+          <File Name="fnpf_fx_mean.h"/>
           <File Name="fnpf_fsf.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FNPF">

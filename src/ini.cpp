@@ -94,7 +94,7 @@ void control::ini_default()
     A313=3;      // int discretization for bed bc
     A314=2;      // int linear/non-linear
     A316=-1;     // int wet-dry WENO5 near the shoreline: 0 legacy (zero gradient), 1 first-order fallback from wet neighbours; -1 (not given): 1 with dynamic wetting-drying (A 343 2/3), 0 with the static coastline (A 343 0/1)
-    A318=0;      // int WENO5 nonlinear weights for FNPF free-surface gradients: 0 WENO-JS, 1 WENO-Z, 2 TENO5
+    A318=0;      // int WENO5 nonlinear weights for FNPF free-surface gradients: 0 WENO-JS, 1 WENO-Z, 2 TENO5; 3: WENO-JS with Fx, Fy the mean of both sides (Ex, Ey upwinded), back to the upwind side at strong bores: no energy gain in long-crested steep seas without a breaking model; WENO5 only (A 311 4, 5), CPU step
     A319=1.0e-5; // double TENO5 cutoff C_T for FNPF (A318 2)
     A320=1;      // int FNPF Laplace equation: 1 second order (cds2); 2 the horizontal derivatives (d2/dx2, d2/dy2 and the x, y differences of the sigma cross terms) of fourth order in the RK3 / RK4 stage solves, as a correction of the right-hand side from the start value of the solve (A 321 >= 1; exact with the Picard passes A 324); mirror image at walls; second order within two cells of dry columns, the wave maker B 98 3/4 and the active beach B 99 3/4, with mesh refinement (G 1), resolved bodies (X 10) and theta-Robin (A 310 5)
     A430=0.0;    // double FNPF Laplace, RK3/RK4 stage solves (REEFMG): residual tolerance relative to the right-hand side of the potential without its mean surface value (0: N 44, relative to the full right-hand side)
