@@ -55,10 +55,10 @@ struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 // X 402 2/3 on a device: the fields of the hulls in the layout of the host, filled in their windows
 struct sflow_f::device_hull
 {
-    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p) {}
+    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p), spn(p), en(p) {}
     slice4 WL, UH, VH;          // explicit step: the output of a stage
     slice4 k, zd, dr, e, s;     // semi-implicit step: sflow_momentum_SI::hull_level; s: sis_hull
-    slice4 sps;                 // ... the level of the ship pressure of the step
+    slice4 sps, spn, en;        // ... the level of the ship pressure of the step, at t^n; with e^n
     bool rigid = false;         // X 402 2/3, else the friction A 218 1 only
     std::vector<sflow_device::win> w;
     void windows(sixdof *p6dof)
@@ -918,14 +918,14 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_f::device_press(lexer *p, fdm2D *b)
 {
     int i0,i1,j0,j1;
-    std::vector<double> v;
+    std::vector<double> v,vn;
 
     pdev->breaking_ships_off();
 
     for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
-    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v))
+    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v,vn))
     {
-    pdev->set_ship(p,i0,i1,j0,j1,v);
+    pdev->set_ship(p,i0,i1,j0,j1,v,vn);
     pdev->breaking_ship(p,b,i0,i1,j0,j1);
 
         if(pdhull!=nullptr)
@@ -935,7 +935,10 @@ void sflow_f::device_press(lexer *p, fdm2D *b)
 
         for(int ii=i0; ii<i1; ++ii)
         for(int jj=j0; jj<j1; ++jj)
-        pdhull->sps(ii,jj) = -v[k++]/rg;
+        {
+        pdhull->sps(ii,jj) = -v[k]/rg;
+        pdhull->spn(ii,jj) = -vn[k++]/rg;
+        }
         }
     }
 
@@ -1045,9 +1048,10 @@ void sflow_f::device_hull_level(lexer *p, fdm2D *b, bool first)
         {
         h.s(ii,jj) = (h.e(ii,jj) - h.k(ii,jj)*(b->eta(ii,jj) + h.zd(ii,jj)))/(1.0 + h.k(ii,jj));
         h.WL(ii,jj) = h.sps(ii,jj) + h.e(ii,jj);
+        h.en(ii,jj) = h.spn(ii,jj) + h.e(ii,jj);
         }
 
-        pdev->hull_store(w,h.WL.V,h.k.V,h.s.V);
+        pdev->hull_store(w,h.WL.V,h.en.V,h.k.V,h.s.V);
         }
     }
 

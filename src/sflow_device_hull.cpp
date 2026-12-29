@@ -133,16 +133,17 @@ void sflow_device::hull_head_end()
     ex_neu(SIA_LID);
 }
 
-void sflow_device::hull_store(const win &w,const double *e,const double *k,const double *s)
+void sflow_device::hull_store(const win &w,const double *e,const double *en,const double *k,const double *s)
 {
     with_bits(bits,[&](auto r)
     {
         typedef decltype(r) R;
-        R *S=(R*)(base+off[SIA_SPS]), *K=(R*)(base+off[SIA_HK]), *H=(R*)(base+off[SIA_HS]);
+        R *S=(R*)(base+off[SIA_SPS]), *Sn=(R*)(base+off[SIA_SPN]), *K=(R*)(base+off[SIA_HK]), *H=(R*)(base+off[SIA_HS]);
 
         hull_cells(w,nj,[&](long q)
         {
             S[q]=R(e[q+qo]);
+            Sn[q]=R(en[q+qo]);
             K[q]=R(k[q+qo]);
             H[q]=R(s[q+qo]);
         });

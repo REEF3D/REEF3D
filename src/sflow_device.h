@@ -151,6 +151,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                                                     // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
                    SIA_LID,                         // X 402 2/3 (sflow_device_hull.cpp): the draft of the rigid hulls (explicit step)
                    SIA_HK, SIA_HS,                  // ... their storage in the eta system (sis_hull)
+                   SIA_SPN,                         // X 10 3, semi-implicit step: SIA_SPS at t^n (sflow_momentum_SI::src_lev)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -705,7 +706,8 @@ private:
     void set_outlevel(double v);
     //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
     //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
-    void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
+    //  vn: that of the start of the step (semi-implicit step)
+    void set_ship(lexer*,int,int,int,int,const std::vector<double> &v,const std::vector<double> &vn);
     //  ... after the windows of all ships: the ghost cells
     void set_ship_end();
   private:
@@ -778,6 +780,9 @@ private:
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
     //  ... of X 402 2/3: the draft of the rigid hulls
     int shl() const {return P.rig!=0 ? SIA_LID : SFA_DEP;}
+    //  the semi-implicit step: the level of the pressure at t^n
+    int shn() const {return shn_on ? SIA_SPN : SIA_SPS;}
+    bool shn_on=false;
 
     //  X 402 2/3 (sflow_device_hull.cpp): the hull rigid on the water and the cross flow below it.  The position of a hull
     //  and the impulses of its stations come from the CPU code (6DOF_sflow_rigid.cpp, 6DOF_sflow_cross.cpp) in the
@@ -802,8 +807,8 @@ private:
     //  the pressure head pbh and the draft lid of the next stage; hull_head_end: their ghost cells
     void hull_head(const win&,const double *pbh,const double *lid);
     void hull_head_end();
-    //  semi-implicit step: the level of the ship pressure with e, k and s of sis_hull
-    void hull_store(const win&,const double *e,const double *k,const double *s);
+    //  semi-implicit step: the level of the ship pressure with e (en: that of t^n), k and s of sis_hull
+    void hull_store(const win&,const double *e,const double *en,const double *k,const double *s);
     void hull_storage(bool on) {hstore=on;}
     //  ... the solution of the first solve (the increment of phi); ds added to s
     void hull_phi(fdm2D*,const win&,double *d) const;

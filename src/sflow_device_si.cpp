@@ -147,6 +147,9 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
 
+    if(shn_on)
+    for(long q=0;q<N;++q) set(SIA_SPN,q,0.0);
+
     for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[n-3+io+mg]);
     for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[n-3+mg]);
 
@@ -911,7 +914,7 @@ void sflow_device::si_stage_a(int s)
     if(s==1)
     {
         const int a[20]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS,SIA_CG};
+                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,shn(),SIA_CG};
         launch(SIK_ACCEL,a,20,ny,nx);
     }
 
@@ -932,9 +935,9 @@ void sflow_device::si_stage_b(int s)
     {
         //  one step: BCG advection with its source term
         P.a=0.0;
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
          launch(SIK_XFLUX,a,22,ny,nx+1);}
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
          launch(SIK_YFLUX,a,22,ny+1,nx);}
         jump_exchange();
         //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as

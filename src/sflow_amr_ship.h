@@ -76,6 +76,7 @@ public:
     // and its end at the time n+theta, as sixdof_sflow::sflow_press_step
     void sflow_midpoint(bool on) override final {mid = on;}
     bool sflow_press_step(lexer*, slice&) override final;
+    bool sflow_press_start(lexer*, slice&) override final;
 
     double Hsolid(lexer*, slice&);
     static double cellwidth(lexer*, int, int);
