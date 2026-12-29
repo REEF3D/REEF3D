@@ -471,6 +471,16 @@ private:
     double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+
+    // the open sides of a coast (iowave_nhflow_lateral.cpp): the host relaxes their columns (lci, lcj; lz: zone, else
+    // only read, the strips next to the zones) and sets the ghost cells of their edges
+    std::vector<int> lci, lcj;
+    std::vector<unsigned char> lz;
+    void lateral_start(lexer*);
+    void lateral_level(lexer*, int Eo);
+    void lateral_vel(lexer*, int UHo, int VHo, int WHo);
+    template<class R> void lateral_columns(lexer*, int a, double *v, bool in, bool zone);
+    void lateral_sync(lexer*);
     solver *hsolv=nullptr;
     std::vector<double> hpc;      // ... its correction
     std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve

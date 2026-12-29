@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 1,
+ "steps": 600,
+ "ctrl_set": {
+  "B 92": "5"
+ },
+ "ctrl_add": [
+  "B 510 1 1 90.0 5.0",
+  "B 511 1 0.03 40.0 1.5708",
+  "B 520 3 1 1",
+  "B 521 3 1 0.0 0.0 2.5",
+  "B 524 3 1",
+  "B 523 1 1",
+  "B 523 2 1",
+  "B 523 3 1"
+ ],
+ "description": "nhflow_3d_open_coast on a tide (B 510 1, a 0.03 m, T 40 s) that runs along the coast, in the zones along x-, y- and y+ (B 523): the level of the sides follows the background, the current along the coast offshore of the breaking waves is that of the background, the waves (Stokes 5th order, B 530 2) are carried over the depth profile again when the level or the current of the strip has changed.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "tide",
+  "bc"
+ ],
+ "covers": [
+  "iowave::nhflow_lateral_state",
+  "iowave::nhflow_lateral_carry: level and current",
+  "iowave::nhflow_lateral_relax: background"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -547,6 +547,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     pflow->nhflow_device_edges(p,d,&wv);
     ne = long(wv.ei.size());
 
+    // the open sides of a coast
+    if(pflow!=nullptr)
+    pflow->nhflow_device_lateral(p,lci,lcj,lz);
+
     zbg = false;
     for(long z=0; z<nz; ++z)
     if(zw.flag[z]&24)
@@ -2853,6 +2857,9 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_level,K);
     }
 
+    if(!lci.empty())
+    lateral_level(p,Eo);
+
     // the ghost level of the open edges (fsfinflow_nhflow before gcsl_start4)
     if(ne>0)
     edgewl(Eo);
@@ -2996,6 +3003,13 @@ void nhflow_device::stage(lexer *p, int s)
     a[16]=offB[NB_F4]; a[17]=offB[NB_WET]; a[18]=offB[NB_DEEP];
     a[19] = nh ? int(offF[NA_P]) : -1; a[20]=offB[NB_F7]; a[21]=offF[NA_ZBE]; a[22]=offF[NA_ZBU];
     run(NHK_wrelax,K);
+    }
+
+    if(!lci.empty())
+    {
+    lateral_vel(p,UHo,VHo,WHo);
+    ghosts(gvel,avel,3);
+    pair(NA_U,NA_V);
     }
 
     {
@@ -3868,6 +3882,164 @@ void nhflow_device::wave_targets(lexer *p)
     run(NHK_wtarget,K);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// the open sides of a coast (iowave::nhflow_device_lateral): the columns of the zones and of the strips next to them go
+// to the fields of fdm_nhf, the host relaxes the zones and sets the ghost cells of the edges, and they go back
+// ---------------------------------------------------------------------------------------------------------------------
+
+template<class R> void nhflow_device::lateral_columns(lexer *p, int a, double *v, bool in, bool zone)
+{
+    R *f = (R*)F + offF[a];
+    const bool sl = a==NA_WL || (a>=NA_E0 && a<=NA_E2);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    if(!zone || lz[q]!=0)
+    {
+        const int i = lci[q], j = lcj[q];
+        const long c = sl ? long(IJ) : (long(i-p->imin)*p->jmax + (j-p->jmin))*p->kmax - p->kmin;
+
+        for(int k=0; k<(sl ? 1 : p->knoz); ++k)
+        if(in)
+        v[c+k] = double(f[c+k]);
+        else
+        f[c+k] = R(v[c+k]);
+    }
+}
+
+// the launches so far, the wet and deep flags
+void nhflow_device::lateral_sync(lexer *p)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err;
+    be->sync(err);
+    ++nsync;
+    twait += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        p->wet[IJ]  = B[offB[NB_WET]+IJ];
+        p->deep[IJ] = B[offB[NB_DEEP]+IJ];
+    }
+}
+
+void nhflow_device::lateral_start(lexer *p)
+{
+    lateral_sync(p);
+
+    auto col = [&](int a, double *v, bool in, bool zone)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,zone); else lateral_columns<float>(p,a,v,in,zone);
+    };
+
+    // the level is eta (single precision)
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0};
+    for(int m=0; m<6; ++m)
+    col(g[m],f[m],true,false);
+    col(NA_E0,pd->eta.V,true,false);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    std::vector<double> eh;
+    pflow->nhflow_device_lateral_start(p,pd,hpgc,wv,eh);
+
+    // the ghost cells of the edges, for all stages (iowave::nhflow_open_edges_rk)
+    auto ghosts3 = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t e=0; e<eh.size(); ++e)
+        if(eh[e]>0.0)
+        {
+            const int i = wv.ei[e], j0 = wv.ej[e], dj = wv.es[e]==3 ? -1 : 1;
+
+            X[offF[NA_EDH]+2*e] = R(eh[e]);
+            X[offF[NA_EDH]+2*e+1] = R(eh[e]-pd->depth(i,j0));
+
+            for(int s=1; s<=3; ++s)
+            {
+                const int j = j0+s*dj;
+
+                for(int k=0; k<p->knoz; ++k)
+                for(int m=0; m<6; ++m)
+                {
+                X[offF[g[m]]+IJK] = R(f[m][IJK]);
+
+                if(m>=3)
+                for(int t=1; t<rk; ++t)
+                X[offF[g[m]+3*t]+IJK] = R(f[m][IJK]);
+                }
+            }
+        }
+    };
+
+    if(bits==64) ghosts3(double(0.0)); else ghosts3(float(0.0f));
+}
+
+void nhflow_device::lateral_level(lexer *p, int Eo)
+{
+    lateral_sync(p);
+
+    auto col = [&](int a, double *v, bool in)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,true); else lateral_columns<float>(p,a,v,in,true);
+    };
+
+    col(Eo,pd->eta.V,true);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    pflow->nhflow_device_lateral_level(p,pd);
+
+    // the wet columns: the dry ones keep the level of nhk_level
+    auto put = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t q=0; q<lci.size(); ++q)
+        if(lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+
+            if(p->wet[IJ]!=1 || p->deep[IJ]!=1)
+            continue;
+
+            X[offF[Eo]+IJ] = R(pd->WL(i,j) - pd->depth(i,j));
+            X[offF[NA_WL]+IJ] = R(pd->WL(i,j));
+        }
+    };
+
+    if(bits==64) put(double(0.0)); else put(float(0.0f));
+}
+
+void nhflow_device::lateral_vel(lexer *p, int UHo, int VHo, int WHo)
+{
+    lateral_sync(p);
+
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,UHo,VHo,WHo};
+
+    for(int in=1; in>=0; --in)
+    {
+        for(int m=0; m<6; ++m)
+        if(bits==64) lateral_columns<double>(p,g[m],f[m],in==1,true); else lateral_columns<float>(p,g[m],f[m],in==1,true);
+
+        if(in==1)
+        pflow->nhflow_device_lateral_vel(p,pd);
+    }
+}
+
 void nhflow_device::step(lexer *p)
 {
     // the semi-implicit step (A 510 12/13)
@@ -3890,6 +4062,9 @@ void nhflow_device::step(lexer *p)
     // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
     if(ne>0)
     edges(p);
+
+    if(!lci.empty())
+    lateral_start(p);
 
     for(int s=0; s<rk; ++s)
     stage(p,s);

@@ -1230,7 +1230,7 @@ std::string iowave::nhflow_device_edges(lexer *p, fdm_nhf *d, nhflow_device_wave
 
         if(w!=nullptr)
         {
-        w->em[side] = z->method==bc_method::riemann ? 3 : z->method==bc_method::flather ? 4 : z->method==bc_method::clamp_level ? 5 : 6;
+        w->em[side] = z->method==bc_method::riemann ? 3 : z->method==bc_method::flather ? 4 : z->method==bc_method::clamp_level ? 5 : z->method==bc_method::lateral ? 7 : 6;
         w->eq[side] = (z->method==bc_method::clamp_q && z->has_Q) ? 1 : 0;
         w->eb[side] = z->bg>0 ? bgs.index(z->bg) : -1;
         w->ep[side] = bgs.profiled(w->eb[side]) ? 1 : 0;

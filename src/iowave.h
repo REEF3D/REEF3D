@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include<deque>
 #include"ioflow.h"
 #include"wave_interface.h"
+#include"wave_lib.h"
 #include"bc_zone.h"
 #include"background_state.h"
 #include"field1.h"
@@ -198,7 +199,8 @@ public:
     // NHFLOW
     void wavegen_precalc_nhflow(lexer*,fdm_nhf*,ghostcell*) override final;
     void wavegen_stage_nhflow(lexer*,fdm_nhf*,ghostcell*,double) override final;
-    bool relax_lowpass() const override {return gen_lp || beach_lp;}
+    bool relax_lowpass() const override {return gen_lp || beach_lp || !lat.empty();}
+    bool open_coast(int e) const override {const bc_zone *z = zones.open_edge(e); return z!=nullptr && z->method==bc_method::lateral;}
     void wavegen_stage_fnpf(lexer*,fdm_fnpf*,ghostcell*,double,double) override final;
     void wavegen_2D_stage(lexer*,fdm2D*,ghostcell*,double) override final;
     void wavegen_precalc_ini_nhflow(lexer*,fdm_nhf*,ghostcell*);
@@ -219,6 +221,10 @@ public:
     void nhflow_device_targets(bool on) override final {nhf_dev_targets = on;}
     std::string nhflow_device_edges(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
     void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) override final;
+    int nhflow_device_lateral(lexer*,std::vector<int>&,std::vector<int>&,std::vector<unsigned char>&) override final;
+    void nhflow_device_lateral_start(lexer*,fdm_nhf*,ghostcell*,const nhflow_device_waves&,std::vector<double>&) override final;
+    void nhflow_device_lateral_level(lexer*,fdm_nhf*) override final;
+    void nhflow_device_lateral_vel(lexer*,fdm_nhf*) override final;
     bool nhf_dev_targets=false;
 
     // the FNPF device (N 60): the wave theory of the generation zone as it evaluates it (iowave_fnpf_device.cpp)
@@ -295,22 +301,33 @@ private:
     struct lateral_side
     {
         int zone = 0, edge = 0;
-        bool on = false;
+        bool on = false, cur = false;                   // cur: the background carries a current
+        int bg = -1, n0 = 0, n1 = -1;                   // background (B 523), first and last column
         double d = 0.0, xz = 0.0, ta = 0.0;             // width, end of the zone along x-, travel time of the waves
+        double Lo = 0.0;                                // mean level of the water the waves are carried on
+        double wd = 0.0;                                // the components when they were carried: depth of the theory,
+        std::vector<double> A0, kx0, F0;                //   amplitude, k_x, phase (and ky)
         int mn = 0;                                     // number of averages of the strip
 
         // per grid column in x (psi, a, k, kx: per component and column)
         std::vector<double> xx, hs, D, eb, H, fade, wn, wx;     // x, still water depth, depth, set-up, H, weights
+        std::vector<double> an;                         // weight of the current of the background, or none, offshore
+        std::vector<double> vc;                         // current along the coast the waves are carried on
         std::vector<double> r2, b2, ky, psi;            // second harmonic, k_y, phase
-        std::vector<float> a, k, kx;                    // amplitude, wave number
+        std::vector<float> a, k, kx, sg;                // amplitude, wave number, intrinsic frequency
         std::vector<double> ac, as;                     // the waves at the columns of this rank
         std::vector<float> tv;                          //   and their velocities
+        std::vector<double> sv;                         //   and transport along the coast
         std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
-        std::vector<double> mw, mm, lv;                 // mean flow of the strip: sums, mean, level
+        std::vector<double> mw, mm, lv, sb;             // mean flow of the strip: sums, mean, level; background
         std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
     };
     std::vector<lateral_side> lat;
-    std::vector<double> lat_w;      // frequency of the components
+    wave_irr lat_ir;                // the components of B 92: frequency, amplitude, wave number, phase
+    std::vector<double> lat_w, lat_A, lat_kx, lat_ky, lat_F;
+    double lat_wd = 0.0;            // their depth
+    double lat_ta = 0.0, lat_w0 = 0.0;                      // travel time, weight of the start
+    std::vector<double> lat_h0, lat_be, lat_bu, lat_bv;     // still water depth and background of the columns
     std::vector<int> lat_col;       // side of the column, -1: none
     int lat_harm = 1, lat_sc = -1;
     double lat_T = 0.0, lat_t0 = -1.0, lat_ts = 0.0, lat_dl = 0.0;
@@ -318,7 +335,10 @@ private:
     std::deque<lateral_hist> lat_hist[5];       // the last states of the edge cells, per side, and their mean
     std::vector<double> lat_mean[5];
     std::vector<double> lat_ck;
-    void nhflow_lateral_restore();
+    void nhflow_lateral_restore(lexer*);
+    void nhflow_lateral_components(lexer*);
+    void nhflow_lateral_carry(lexer*, lateral_side&);
+    bool nhflow_lateral_state(lexer*, lateral_side&, const std::vector<double>&, const std::vector<double>&);
     double lat_cy = 0.0;                        // speed of the crests along the coast
     void nhflow_lateral_edge(lexer*, fdm_nhf*, int, int, int, double*, double*, double*, double*, double*, double*, slice&);
     void nhflow_lateral_print(lexer*, const lateral_side&);

@@ -1157,6 +1157,12 @@ void nhflow_momentum_SI::si_begin(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     psolv = S.psolv;
     nhflow_fsf *pfsf = S.pfsf;
 
+    // the open sides of a coast (B 520 1 along y-, y+): the waves and the mean flow of their ghost cells come in, the
+    // rest leaves (Riemann)
+    for(int e=3;e<=4;++e)
+    if(pflow->open_coast(e))
+    method[e==3 ? 3 : 2] = 3;
+
     // the implicit horizontal diffusion: iterations and time of this step
     hd_iter = 0;
     hd_time = 0.0;

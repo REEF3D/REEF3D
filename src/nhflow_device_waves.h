@@ -74,7 +74,7 @@ struct nhflow_device_waves
 
     //  the open edges (B 520 methods 3-6, iowave::nhflow_open_edges, nhflow_open_edges_wl) as the device runs them:
     //  per side (1 x-, 2 x+, 3 y-, 4 y+) the method (0 not open, 3 Riemann, 4 Flather, 5 clamped level, 6 clamped
-    //  discharge), B 525 Q given, the background (index, -1 none), its vertical profile (B 513); the edge cells in the
+    //  discharge, 7 the open side of a coast, its ghost cells from the host), B 525 Q given, the background (index, -1 none), its vertical profile (B 513); the edge cells in the
     //  order of the CPU (the sides 1..4, gcslin then gcslout)
     int em[5]={0,0,0,0,0}, eq[5]={0,0,0,0,0}, eb[5]={-1,-1,-1,-1,-1}, ep[5]={0,0,0,0,0};
     std::vector<int> ei, ej, es;
