@@ -48,6 +48,7 @@ Architect: Hans Bihs
 #include"6DOF_obj_fnpf.h"
 #include"6DOF_external.h"
 #include"fnpf_amr.h"
+#include"fnpf_prof.h"
 #include"lexer.h"
 #include"ghostcell.h"
 
@@ -174,6 +175,8 @@ void fnpf_6DOF::ext_loads(lexer *p, double t, bool provisional, bool withA)
     F[nb] += acceleration_load(p,nb,true);
     }
     
+    fnpf_prof::part pt_(fnpf_prof::bd_external);
+    
     // the strips of the distributed loads (committed loads only)
     if(!provisional)
     for(int nb=0; nb<nbody; ++nb)
@@ -253,13 +256,13 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
         ext_loads(p,t0,false,true);
         
         if(!pc && ext_twoway)
-        pext->advance(t0,t1);
+        {fnpf_prof::part pt_(fnpf_prof::bd_external); pext->advance(t0,t1);}
     }
     
     if(iter==1 && pc && ext_twoway)
     {
         ext_loads(p,t0 + cs*p->dt,true,false);
-        pext->advance(t0,t1);
+        {fnpf_prof::part pt_(fnpf_prof::bd_external); pext->advance(t0,t1);}
     }
     
     const double ts = (cn==1.0) ? t1 : t0 + cn*p->dt;
@@ -278,11 +281,15 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
             Eigen::Vector3d xc, v, w;
             Eigen::Matrix3d R;
             
+            {
+            fnpf_prof::part pt_(fnpf_prof::bd_external);
+            
             if(iter==0 && pc)
             pext->predict(nb,ts,xc,R,v,w);
             
             else
             pext->state(nb,ts,xc,R,v,w);
+            }
             
             // the force log: the acceleration at t0 from the velocities of the external solver at t0 and at the ends
             // of the steps before and after it

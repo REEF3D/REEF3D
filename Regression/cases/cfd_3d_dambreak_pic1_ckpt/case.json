@@ -1,0 +1,20 @@
+{
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "singlephase",
+  "onestep",
+  "checkpoint"
+ ],
+ "description": "Dam break from the corner of a closed box in 3D, F 81 1, with checkpoints every 30 steps (P 48) and the particles written in a time window (P 35).",
+ "covers": [
+  "pic_f::ckpt_state",
+  "pic_f::print_due with P 35",
+  "pic_f::order"
+ ],
+ "architect": "Hans Bihs"
+}

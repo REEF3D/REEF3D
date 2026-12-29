@@ -55,6 +55,7 @@ Author: Hans Bihs
 #include"6DOF_prof.h"
 #include"cfd_device.h"
 #include"cfd_ice.h"
+#include"cfd_press_time.h"
 
 
 namespace
@@ -224,6 +225,7 @@ void driver::loop_cfd(fdm* a)
         pcoral->step(p,pgc);
 
         //timestep control
+        cfd_press_taken(p->dt);
         p->simtime+=p->dt;
 
         // PIC particles (F 81): moved over the step with the new velocity, exchanged, output

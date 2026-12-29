@@ -40,6 +40,9 @@ class fdm_nhf;
 //    equations (nhflow_strain::Pk_strat, nhflow_kepsilon_func), epsilon with c1e c3e eps/k G_b, c3e = 1 for
 //    G_b > 0 (unstable), c3e = A 624 for G_b < 0 (stable; default 0, Rodi 1987). Homogeneous steady state:
 //    flux Richardson number -G_b/P = (c2e - c1e)/(c2e - c3e) = 0.25 for c3e = 0, Ri = sigma_t times that
+//  - k-omega (A 560 2, 22): the same G_b in the k and the omega equations (nhflow_komega_func), c3w omega/k G_b with c3w
+//    of the same steady state for G_b < 0 (-0.28 for A 624 0) and c3w = alpha for G_b > 0; the floor of k and the length
+//    limit of A 626 as for k-epsilon
 // ---------------------------------------------------------------------------
 
 void nhflow_n2(lexer*, fdm_nhf*, double *N2);

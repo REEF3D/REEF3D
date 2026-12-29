@@ -75,6 +75,10 @@ public:
     long bytes_sent() const {return sent;}
     int halo_layers() const {return layers;}
 
+    // is (i,j) a cell of the domain: also the halo beyond a periodic side (DIVEMesh C 21, C 22), where the rank has a
+    // neighbour. Without them the waves saw the end of the domain there (the side condition of A 712)
+    static bool inside(lexer*, int, int);
+
 private:
     void pack(lexer*, seastate_store&, int side);
     void unpack(lexer*, seastate_store&, int side);

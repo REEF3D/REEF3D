@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_force.h"
 #include"coral/core/coral_model.h"
 #include<algorithm>
+#include<cmath>
 
 namespace coral
 {
@@ -39,8 +40,15 @@ void point_force::eval(const model &m, double t, VecX &f) const
     const double r = ramp_ > 0.0 ? std::min(1.0, std::max(0.0, t/ramp_)) : 1.0;
     Vec3 Ft = Vec3::Zero(), Mt = Vec3::Zero();
     table_at(t, Ft, Mt);
-    m.add_force(f, b_, m.body(b_).point(s_), r*(F + Ft));
-    m.add_moment(f, b_, r*(M + Mt));
+    Ft = r*(F + Ft);
+    Mt = r*(M + Mt);
+    if(body_frame)
+    {
+        Ft = m.body(b_).R*Ft;
+        Mt = m.body(b_).R*Mt;
+    }
+    m.add_force(f, b_, m.body(b_).point(s_), Ft);
+    m.add_moment(f, b_, Mt);
 }
 
 void point_force::set_table(const std::vector<double> &t, const std::vector<Vec3> &F_t, const std::vector<Vec3> &M_t, double scale)
@@ -59,7 +67,14 @@ void point_force::table_at(double t, Vec3 &Ft, Vec3 &Mt) const
 {
     Ft.setZero();
     Mt.setZero();
-    if(tt_.size() < 2 || t < tt_.front() || t > tt_.back())
+    if(tt_.size() < 2)
+        return;
+    if(periodic)
+    {
+        const double P = tt_.back() - tt_.front();
+        t = t - P*std::floor((t - tt_.front())/P);
+    }
+    if(t < tt_.front() || t > tt_.back())
         return;
     const size_t j = std::min((size_t)(std::upper_bound(tt_.begin(), tt_.end(), t) - tt_.begin()), tt_.size() - 1);
     const size_t i = j - 1;

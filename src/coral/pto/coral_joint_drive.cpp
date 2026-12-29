@@ -70,9 +70,8 @@ void joint_drive::prescribed(double t, double &q, double &qd, double &qdd) const
     qdd = s.amp*(rdd*sn + 2.0*rd*w*cs - r*w*w*sn);
 }
 
-void joint_drive::table(double t, double &Q, double &Qd, double &Qdd) const
+void hermite_table(const std::vector<double> &T, const std::vector<double> &V, bool periodic, double t, double &Q, double &Qd, double &Qdd)
 {
-    const std::vector<double> &T = settings.t, &V = settings.q;
     const int n = (int)T.size();
     Q = Qd = Qdd = 0.0;
     if(n == 0)
@@ -83,7 +82,7 @@ void joint_drive::table(double t, double &Q, double &Qd, double &Qdd) const
         return;
     }
     const double P = T[n-1] - T[0];
-    if(settings.periodic)
+    if(periodic)
         t = T[0] + (t - T[0]) - P*std::floor((t - T[0])/P);
     else if(t <= T[0] || t >= T[n-1])
     {
@@ -93,7 +92,7 @@ void joint_drive::table(double t, double &Q, double &Qd, double &Qdd) const
     // slope at point i (Catmull-Rom on the uneven grid; periodic: the table wraps, the last point is the first)
     auto slope = [&](int i) -> double
     {
-        if(settings.periodic && (i == 0 || i == n-1))
+        if(periodic && (i == 0 || i == n-1))
             return (V[1] - V[n-2])/(T[1] - T[0] + T[n-1] - T[n-2]);
         if(i == 0) return (V[1] - V[0])/(T[1] - T[0]);
         if(i == n-1) return (V[n-1] - V[n-2])/(T[n-1] - T[n-2]);
@@ -107,6 +106,11 @@ void joint_drive::table(double t, double &Q, double &Qd, double &Qdd) const
     Q = (2.0*u3 - 3.0*u2 + 1.0)*V[i] + (u3 - 2.0*u2 + u)*m0 + (-2.0*u3 + 3.0*u2)*V[i+1] + (u3 - u2)*m1;
     Qd = ((6.0*u2 - 6.0*u)*V[i] + (3.0*u2 - 4.0*u + 1.0)*m0 + (-6.0*u2 + 6.0*u)*V[i+1] + (3.0*u2 - 2.0*u)*m1)/h;
     Qdd = ((12.0*u - 6.0)*V[i] + (6.0*u - 4.0)*m0 + (-12.0*u + 6.0)*V[i+1] + (6.0*u - 2.0)*m1)/(h*h);
+}
+
+void joint_drive::table(double t, double &Q, double &Qd, double &Qdd) const
+{
+    hermite_table(settings.t, settings.q, settings.periodic, t, Q, Qd, Qdd);
 }
 
 bool joint_drive::read_table(const std::string &file, std::vector<double> &t, std::vector<double> &q, std::string &msg)

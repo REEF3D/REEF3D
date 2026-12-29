@@ -558,7 +558,7 @@ void sflow_structures::begin(lexer *p, fdm2D *b, ghostcell *pgc, double t)
         sides(a2,c2) = double(int(sides(a2,c2)) | (f.dir==1 ? 1 : 4));
     }
 
-    if(p->mpi_size>1)
+    if(p->mpi_size>1 || p->periodic2==2)
     {
     pgc->gcslparax(p,sides,4);
     pgc->gcslparacox(p,sides,14);

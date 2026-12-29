@@ -2456,7 +2456,16 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     LOOP
     FSy[PIJK] = p->j_dir==1 ? d->G[IJK] : 0.0;
 
+    // the stresses of the turbulence model in the w equation (T 33 1, QCR A 563, EARSM A 559): with the non-hydrostatic
+    // pressure only. The hydrostatic step (A 520 0) has no pressure that balances d tau_33/dz: w grew with it to
+    // 2 m/s in an open channel (400 s), its strain raised nu_t by a factor of 10 to 30 and mixed the profile to a plug
+    if(p->A520>0)
     pturb->ksource(p,d);
+
+    else
+    LOOP
+    d->H[IJK] = 0.0;
+
     pflow->ksource_nhflow(p,d,pgc,pvrans,WL0);
     krhs(p,d,pgc);
 

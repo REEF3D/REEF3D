@@ -34,6 +34,7 @@ Author: Hans Bihs
 #include"sediment_mixture.h"
 #include"nhflow_suspended.h"
 #include"ckpt_pack.h"
+#include"reefckpt.h"
 // the classes deleted in the destructor (deleting a pointer to an incomplete type ran no destructor)
 #include"bedload.h"
 #include"bedconc.h"
@@ -291,4 +292,108 @@ bool sediment_f::ckpt_rank_restore(lexer *p, ghostcell *pgc, const std::vector<s
 double* sediment_f::ckpt_wln()
 {
     return (pnhfsusp!=nullptr) ? pnhfsusp->ckpt_wln() : nullptr;
+}
+
+// NHFLOW: what the beach remembers from step to step. The objects make these arrays at their first call, a run that
+// restarts does not have them yet: they are made here and filled from the checkpoint, by name, so that they fit another
+// decomposition as well. Without them a restart began with the water table at the still water level, the pore pressure in
+// equilibrium, no acceleration of the near-bed velocity and a drained bed.
+//   sed_twet    the time each column was last under water (stable slope of the draining bed, sediment_drained_slope.cpp)
+//   sed_pl_*    S 37 2: the velocities of the last step and their accelerations
+//   sed_gw_*    S 150: the water table and the seepage velocity
+//   sed_pp_*    S 156: the pore head (a slice per level), its diffusivity, the pressure gradient and its extremes
+// A checkpoint of an older version has none of them: the state starts again, as before.
+bool sediment_f::ckpt_beach(lexer *p, reefckpt &ck, bool write)
+{
+    const size_t ns = size_t(p->imax)*size_t(p->jmax);
+    const int nz = 100;   // sediment_porepressure.cpp
+    bool ok = true;
+
+    auto sl = [&](const std::string &n, double *V)
+    {
+        if(write)
+        ck.put_S(n,V);
+
+        else
+        ok = ck.has(n) && ck.get_S(n,V) && ok;
+    };
+
+    auto make4 = [&](slice4 *&f) { if(f==nullptr) f = new slice4(p); };
+
+    // times and levels
+    if(write)
+    {
+    std::vector<double> v;
+    ckpt_put w{v};
+    w.d(pl_t0); w.d(gw_t0); w.d(gw_tprint); w.d(gw_zA); w.d(pp_t0); w.d(pp_tprint);
+    ck.blob("sed_beach",v);
+    }
+
+    else
+    {
+        if(!ck.has("sed_beach"))
+        return true;
+
+    const std::vector<double> v = ck.get_blob("sed_beach");
+    ckpt_get r{v};
+    r.d(pl_t0); r.d(gw_t0); r.d(gw_tprint); r.d(gw_zA); r.d(pp_t0); r.d(pp_tprint);
+    ok = r.ok;
+    }
+
+    // stable slope of the draining bed
+    if(write ? ds_twet.size()==ns : (p->S90>0 && ck.has("sed_twet")))
+    {
+    ds_twet.resize(ns);
+    sl("sed_twet",ds_twet.data());
+    }
+
+    // phase lead
+    if(write ? pl_P0!=nullptr : (p->S37==2 && ck.has("sed_pl_P0")))
+    {
+        if(pl_P0==nullptr)
+        {
+        pl_P0 = new slice1(p); pl_aP = new slice1(p);
+        pl_Q0 = new slice2(p); pl_aQ = new slice2(p);
+        }
+    make4(pl_U0); make4(pl_aU); make4(pl_V0); make4(pl_aV);
+
+    sl("sed_pl_P0",pl_P0->V); sl("sed_pl_aP",pl_aP->V); sl("sed_pl_Q0",pl_Q0->V); sl("sed_pl_aQ",pl_aQ->V);
+    sl("sed_pl_U0",pl_U0->V); sl("sed_pl_aU",pl_aU->V); sl("sed_pl_V0",pl_V0->V); sl("sed_pl_aV",pl_aV->V);
+    }
+
+    // seepage
+    if(write ? gw_H!=nullptr : (p->S150>0 && ck.has("sed_gw_H")))
+    {
+    make4(gw_H); make4(gw_w); make4(gw_phi); make4(gw_D); make4(gw_Hn);
+
+    sl("sed_gw_H",gw_H->V); sl("sed_gw_w",gw_w->V);
+    }
+
+    // pore pressure
+    if(write ? pp_u.size()==ns*nz : (p->S156>0.0 && ck.has("sed_pp_cv")))
+    {
+    pp_u.resize(ns*nz);
+    pp_cv.resize(ns);
+    make4(pp_f); make4(pp_fmax); make4(pp_fmin);
+
+    sl("sed_pp_cv",pp_cv.data());
+    sl("sed_pp_f",pp_f->V); sl("sed_pp_fmax",pp_fmax->V); sl("sed_pp_fmin",pp_fmin->V);
+
+    std::vector<double> lev(ns);
+
+        for(int q=0; q<nz; ++q)
+        {
+            if(write)
+            for(size_t n=0; n<ns; ++n)
+            lev[n] = pp_u[n*nz + q];
+
+        sl("sed_pp_u"+std::to_string(q),lev.data());
+
+            if(!write)
+            for(size_t n=0; n<ns; ++n)
+            pp_u[n*nz + q] = lev[n];
+        }
+    }
+
+    return ok;
 }

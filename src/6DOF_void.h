@@ -97,6 +97,10 @@ private:
     double alpha[3],gamma[3],zeta[3];
     
     double printtime;
+    vector<double> printtime_wT,printtime_wF;   // next print time of each window P 35, P 185
+    bool print_started = false;
+
+    void print_nets(lexer*, bool start);
 };
 
 #endif

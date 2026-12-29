@@ -35,6 +35,9 @@ class ghostcell;
 // split of the last step, at the steps of P 12, after the line of laplacetime.
 // Inside the Laplace scope, REEFMG (reefmg::start_solver8) adds its own split with sub(): only the solves
 // of that scope are counted (not the psi solves of the floating bodies, which are in body).
+// The floating bodies (fnpf_6DOF, on the CPU and beside a device) have their own split, part(): exclusive times,
+// a part inside another one is taken out of the outer one. They lie in the parts above (body, laplace, the rest of
+// the stages with a device), report() prints them in a table of their own.
 namespace fnpf_prof
 {
     enum id
@@ -48,6 +51,9 @@ namespace fnpf_prof
         mg_total, mg_fill, mg_coarsen, mg_upload, mg_solve,
         kr_precond, kr_operator, kr_halo, kr_reduce,
         dev_wait, dev_transfers, dev_barriers,
+        // the floating bodies: velocities at the hulls, loads (hull integrals, Neumann data), psi solves, the external
+        // solver (REEF3D::CORAL), hull motion (triangles), footprint extension, geometry (ray cast), extrapolation
+        bd_velocity, bd_loads, bd_psi, bd_external, bd_motion, bd_footprint, bd_geometry, bd_extra,
         N
     };
     
@@ -66,6 +72,26 @@ namespace fnpf_prof
         double t0;
         explicit scope(id kk) : k(kk), prev(active), t0(MPI_Wtime()) {active=kk;}
         ~scope() {t[k] += MPI_Wtime() - t0; active=prev;}
+    };
+    
+    // a part of the floating bodies (exclusive)
+    extern int bpart;
+    extern double bpart_t;
+    
+    struct part
+    {
+        int prev;
+        explicit part(id kk) : prev(bpart) {turn(kk);}
+        ~part() {turn(prev);}
+        
+        static void turn(int k)
+        {
+            const double now = MPI_Wtime();
+            if(bpart!=N)
+            t[bpart] += now - bpart_t;
+            bpart = k;
+            bpart_t = now;
+        }
     };
     
     // a part nested in the Laplace scope (no effect outside it)

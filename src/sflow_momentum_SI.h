@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"slice1.h"
 #include"slice2.h"
 #include"slice4.h"
+#include<array>
 #include<vector>
 #include<fstream>
 #include<functional>
@@ -158,6 +159,10 @@ public:
     // the eta system of all grids together)
     void step_single(lexer*, fdm2D*, ghostcell*);
     void si_restore(lexer*, fdm2D*, ghostcell*);            // the water column of the step before
+    void q_fresh(lexer*, fdm2D*, ghostcell*);
+    // the face discharges of t^n and the time levels a new patch of the mesh refinement takes from the patches it replaces
+    static constexpr int NTL = 9;
+    std::array<slice*,NTL> levels() { return {&qx,&qy,&Hxo,&Hyo,&qxo,&qyo,&qxd,&qyd,&WLo}; }
     void si_begin(lexer*, fdm2D*, ghostcell*);              // t^n, faces, friction, open boundaries
     void si_stage_vel(lexer*, fdm2D*, ghostcell*, int);     // velocities of predictor stage s
     void si_stage_rhs(lexer*, fdm2D*, ghostcell*, int);     // explicit terms of stage s
@@ -214,6 +219,7 @@ private:
     void friction_sub(lexer*, fdm2D*);
     double sub_alpha(lexer*, double n, double A, double C, double u, double grad, double v, double cl, double cv=0.0);
     void sub_velocity(lexer*, fdm2D*, ghostcell*);
+    void sub_velocity_curv(lexer*, fdm2D*, ghostcell*);
     double sub_edge(lexer*, const bc_face&);
     void sub_inflow(lexer*, fdm2D*, ghostcell*);
     void sub_faces(lexer*, fdm2D*, ghostcell*);
@@ -288,6 +294,8 @@ private:
     // A 233 1: eta^n of the step before and its time, for the start value of the eta solve (eta_guess)
     slice4 etaP;
     slice4 owe;     // A 237 1: the negative rest of the volume of drained cells (eta_update)
+    std::vector<slice4*> sfl;               // A 237 1 on several blocks (sflow_amr::si_subfaces): what the cells send,
+    std::vector<std::array<int,6>> sring;   // the cells around the grid and the side of their holder behind each of their sides
     double etaP_time, etaP_dt;
     bool etaP_ok;
     void eta_guess(lexer*);
@@ -303,6 +311,7 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells;
     bool qini;
+    bool wini;              // WLk holds the water of a patch new at a regrid (qini: of the step before)
     bool dev_strips = false;    // bc_setup for the device: only the cells along the edges hold the state
 
     // A 210 11 (inside A210 = 1): one predictor stage, the advection by the BCG scheme with its source term (as NHFLOW
@@ -321,6 +330,10 @@ private:
     bool dw_told = false;
     void drywall_cells(lexer*, fdm2D*, ghostcell*);
     slice4 FSx, FSy;
+    slice4 fwx, fwy, wshare;        // subgrid bathymetry (A 237 1): wave force of the cells (A 750), wet share of the cells (wind)
+    double sub_wave(lexer*, fdm2D*, int dir, double nx, double ny);
+    slice4 msx, msy;                // subgrid bathymetry: Stokes transport of the waves through the faces (A 751 2)
+    void sub_stokes(lexer*, fdm2D*, ghostcell*);
     // A 210 11 with A 220 2/3: the non-hydrostatic increment of the cell momentum of the step before (nh_cell), the
     // NH part of the BCG source term
     slice4 dNx, dNy;
@@ -461,12 +474,15 @@ private:
     // X 402 2/3: the stiffness of the rigid hull, its draft less its position, its draft, its pressure head at t^n (ship_level)
     bool hull = false;
     slice4 hkr,hzd,hdr,he0;
+    slice4 kjx,kjy;                 // subgrid bathymetry (A 237 1): the part of the eta difference the slopes explain (dissipation), per face
+    double sub_kflux(lexer*, fdm2D*, int dir);
     void hull_level(lexer*, fdm2D*);
     slice& hull_eta(lexer*);
     void hull_cross(lexer*, fdm2D*, ghostcell*);
     void hull_cross_grid(lexer*, fdm2D*, ghostcell*, sixdof_sflow*);
     void cell_faces(lexer*, fdm2D*, ghostcell*);
-    slice4 sps;
+    // spn: ... at t^n, with the water level of t^n in the source term of the predictor (src_lev)
+    slice4 sps, spn;
     void ship_level(lexer*, fdm2D*, ghostcell*);
 
     // the coupled system on the grids of the mesh refinement (sflow_momentum_SI_nh_amr.cpp; sflow_amr::si_nh_solve

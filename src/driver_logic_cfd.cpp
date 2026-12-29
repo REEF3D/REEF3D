@@ -710,7 +710,7 @@ void driver::logic_cfd()
     // projection, no mesh refinement; else X 14 1
     // X 14 not set: 11 with the single phase (F 41 1) where it is possible, else 1. Without air the water meets a falling
     // hull at once, there is no cushion of air in between: the loads of the step before are then too small, the body
-    // went 18 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
+    // went 7 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
     if(p->X14<0)
     p->X14 = (p->F41==1 && p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0) ? 11 : 1;
 
@@ -803,12 +803,14 @@ void driver::logic_cfd()
 // domain, where the water has to stay the same, with the single phase and with two phases (a violent dam break lost 13 to
 // 31 % of it). With open boundaries (in- and outflow, waves, patches B 440 to 442) they set the volume: there on request (a
 // weir on cells of 0.2 m and less: no change; on 0.4 m the hydraulic jump was swept out more often with it, validation CFD
-// AMR speed/41)
+// AMR speed/41). Not with porous structures (B 200 1, S 10 2): the volume of the correction counts the whole cells, so the
+// water that goes into the pores looks like a gain and is taken away elsewhere (Benchmark/cases/cfd_porous_dambreak_lin1998)
     if(p->F69<0)
     {
+    const bool porous = p->B200==1 || p->S10==2;
     const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0
                      && p->B440==0 && p->B441==0 && p->B442==0;
-    p->F69 = (closed && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0) && !(p->G1>0 && p->X10>0)) ? 1 : 0;
+    p->F69 = (closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0) && !(p->G1>0 && p->X10>0)) ? 1 : 0;
     }
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");

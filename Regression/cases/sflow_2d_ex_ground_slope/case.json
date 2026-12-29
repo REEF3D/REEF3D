@@ -1,0 +1,22 @@
+{
+ "description": "SFLOW explicit with groundwater (R 130 1): rain on a slope goes down to the water table, a pond at the foot; the ground takes a step of its own over several steps of the flow.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "groundwater.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "groundwater",
+  "explicit",
+  "wetting_drying"
+ ],
+ "covers": [
+  "hydro_sflow_ground::step over several steps"
+ ],
+ "architect": "Hans Bihs"
+}

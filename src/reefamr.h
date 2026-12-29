@@ -42,6 +42,7 @@ class slice;
 class sixdof_obj;
 class reefckpt;
 class si_eta2D;
+class sflow_subgrid;
 class matrix2D;
 class vec2D;
 
@@ -1004,6 +1005,7 @@ public:
         lexer *q = nullptr;
         si_eta2D *e = nullptr;
         slice *ax = nullptr, *ay = nullptr, *etaI = nullptr, *rhsW = nullptr, *depth = nullptr, *bdiag = nullptr;
+        sflow_subgrid *sg = nullptr;    // SFLOW A 237 1: the volume of the cells from their tables, not max(eta + d, 0)
     };
     struct rsi_result { int iter = 0, wd_iter = 0, dry = 0; double time = 0.0; };
     // the eta system of all grids (the rows and right-hand sides assembled by the grids): wetting and drying

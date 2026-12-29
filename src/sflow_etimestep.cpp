@@ -157,7 +157,10 @@ void sflow_etimestep::start(lexer *p, fdm2D* b, ghostcell* pgc)
         
         p->viscmax = MAX(p->viscmax,visc);
         
-        dtv = MIN(dtv, 0.2/(visc*(1.0/(p->DXN[IP]*p->DXN[IP]) + p->y_dir/(p->DYN[JP]*p->DYN[JP])) + 1.0e-20));
+        // (curvilinear grid: the cell sizes of sflow_curv::inv2, as sflow_timestep_SI)
+        const double lam = (p->geo_curv==1) ? sflow_curv::inv2(p,i,j) : 1.0/(p->DXN[IP]*p->DXN[IP]) + p->y_dir/(p->DYN[JP]*p->DYN[JP]);
+        
+        dtv = MIN(dtv, 0.2/(visc*lam + 1.0e-20));
         }
         
     dtv = pgc->globalmin(dtv);

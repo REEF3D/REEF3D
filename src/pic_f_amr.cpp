@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f_amr.h"
+#include"reefckpt.h"
 #include"pic_f.h"
 #include"pic_gfm.h"
 #include"solid_closed.h"
@@ -59,6 +60,13 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     yglo_e = b->yglo_e;
     zglo_s = b->zglo_s;
     zglo_e = b->zglo_e;
+
+    for(int d=0; d<3; ++d)
+    {
+    per[d] = b->per[d];
+    per_s[d] = b->per_s[d];
+    per_e[d] = b->per_e[d];
+    }
 
     fmarg = p->margin;
     npd = b->npd;
@@ -125,8 +133,8 @@ const char* pic_f_amr::why(lexer *p)
     return "no inflow boundary (B 60); waves by the relaxation zones (B 98 2)";
     if(p->B90>0 && (p->B98>2 || p->B99>2))
     return "the waves by the relaxation zones (B 98 2, B 99 1, 2)";
-    if(p->periodic1!=0 || p->periodic2!=0 || p->periodic3!=0)
-    return "no periodic boundaries";
+    if(p->periodic3!=0)
+    return "no periodic boundaries in z";
     return nullptr;
 }
 
@@ -218,6 +226,7 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
     }
 
     sync_grids();
+    still_level();
     rehome(true);
     ghosts(false);
     phi(false);
@@ -275,7 +284,11 @@ void pic_f_amr::step_begin(lexer*, fdm*, ghostcell*)
     if(pamr==nullptr)
     return;
 
-    each([](pic_f &f, lexer *p, fdm *a, int) { f.solids(p,a); });
+    each([](pic_f &f, lexer *p, fdm *a, int)
+    {
+        f.solids(p,a);
+        f.order(p);
+    });
 
     ghosts(true);
 
@@ -552,7 +565,7 @@ void pic_f_amr::log()
 
     if(!logout.is_open())
     {
-    logout.open("./REEF3D_CFD_PIC/REEF3D-CFD-PIC-AMR-Log.dat");
+    if(reefckpt_open(logout,"./REEF3D_CFD_PIC/REEF3D-CFD-PIC-AMR-Log.dat",p0->I45))
     logout<<"t \t level_0 \t patches \t splits \t merges \t water \t x \t z \t momentum_x \t momentum_z \t kinetic \t potential"<<std::endl;
     logout.precision(12);
     }
@@ -670,7 +683,14 @@ void pic_f_amr::velocity(const vfield &src, const vfield &dst, bool walls)
                 marks(true);
 
                 if(l==0)
+                {
                 pgc0->gcparax(p0,g0->marks(c),c+1);
+
+                if(p0->periodic1==1)
+                pgc0->gc_periodic(p0,g0->marks(c),c+1,1);
+                if(p0->periodic2==1 && p0->j_dir==1)
+                pgc0->gc_periodic(p0,g0->marks(c),c+1,2);
+                }
 
                 level(l,[&](pic_f&, lexer*, fdm*, int g) { bc(g,dst(g,c),c); });
 
@@ -866,13 +886,22 @@ void pic_f_amr::column_momentum()
                 w[0] = 1.0 - w[1];
             }
 
+            // across a periodic side
+            for(int m=0; m<2; ++m)
+            {
+                if(g0->per[0])
+                J[m][0] = (J[m][0]+nx)%nx;
+                if(g0->per[1])
+                J[m][1] = (J[m][1]+ny)%ny;
+            }
+
             for(int m=0; m<2; ++m)
             q[m] = (w[m]>0.0 && J[m][0]>=0 && J[m][0]<nx && J[m][1]>=0 && J[m][1]<ny) ? N*(long(J[m][0])*ny + J[m][1]) : -1;
         };
 
         for(int i=0; i<p0->knox; ++i)
         for(int j=0; j<p0->knoy; ++j)
-        if(g0->inzone(p0,p0->XP[i+marge],p0->YP[j+marge]) || i+p0->origin_i+(c==0)>=nx || j+p0->origin_j+(c==1)>=ny)
+        if(g0->inzone(p0,p0->XP[i+marge],p0->YP[j+marge]) || (!g0->per[0] && i+p0->origin_i+(c==0)>=nx) || (!g0->per[1] && j+p0->origin_j+(c==1)>=ny))
         loc[N*(size_t(i+p0->origin_i)*ny + (j+p0->origin_j))+2] = 1.0;
 
         each([&](pic_f &f, lexer *p, fdm *a, int g)
@@ -898,9 +927,10 @@ void pic_f_amr::column_momentum()
                 {
                 int o[3], I[3] = {i1,j1,k};
                 pamr->goff(g,o);
+                int J[3];
                 for(int e=0; e<3; ++e)
                 I[e] += o[e];
-                if(pamr->in_domain(pamr->glevel(g),I) && pamr->covered(pamr->glevel(g),I))
+                if(pamr->wrap(pamr->glevel(g),I,J) && pamr->covered(pamr->glevel(g),J))
                 return;
                 }
 
@@ -932,7 +962,7 @@ void pic_f_amr::column_momentum()
                                   *(p0->j_dir==1 ? pamr->gx[1][j+1+marge]-pamr->gx[1][j+marge] : 1.0);
 
         std::vector<double> dc;
-        pic_f::column_share(col,dc,nx,ny,c,0.2*std::fabs(p0->W22)*p0->dt);
+        pic_f::column_share(col,dc,nx,ny,c,0.2*std::fabs(p0->W22)*p0->dt,g0->per[0],g0->per[1]);
 
         each([&](pic_f &f, lexer *p, fdm *a, int g)
         {

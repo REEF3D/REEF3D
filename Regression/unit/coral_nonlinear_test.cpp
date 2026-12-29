@@ -2,7 +2,8 @@
 // Build and run: ./coral_tests.sh (or as described in coral_test.cpp, with all folders except reef3d/ and app/)
 //
 // Tests: the Wigley hull at Fr 0.316 on a coarse grid: converged in a few iterations, no waves ahead of her, the bow wave and
-// the resistance; a very thin hull, whose waves are small: Michell's resistance and Dawson's sinkage; free to sink and trim; the same result from another first step (nl_relax); the input keywords, the files, what is refused.
+// the resistance; a very thin hull, whose waves are small: Michell's resistance and Dawson's sinkage; free to sink and trim; the same result from another first step (nl_relax);
+// a transom stern with its edge above and below the still water: dry, the surface behind begins at the edge; the input keywords, the files, what is refused.
 // Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/panel/coral_panel_nonlinear.h"
@@ -38,6 +39,42 @@ static resistance_options coarse(double Fr)
     o.fs_up = 0.5; o.fs_down = 1.0; o.fs_width = 0.5;
     o.verbose = false;
     return o;
+}
+
+// a hull of length 1, breadth 0.1, draught 0.0625: a parabolic waterline forward, aft the keel rising to a flat counter that ends in a
+// transom at x = -0.5, its lower edge at z = ze
+static panel_mesh transom_hull(double ze, int nx, int nz, int nc)
+{
+    const double T = 0.0625, F = 0.04, B = 0.1;
+    auto pt = [&](double x, double u, double side)
+    {
+        const double a = 2.0*x, k = x > 0.0 ? 0.0 : std::pow(-a, 1.5), zk = -T + (ze + T)*k;
+        const double b = 0.5*B*(x > 0.0 ? 1.0 - a*a : 1.0 - 0.3*a*a);
+        return Vec3(x, side*b*(1.0 - std::pow(1.0 - u, 2.0 + 4.0*k)), zk + (F - zk)*u*u);
+    };
+    panel_mesh m;
+    auto add = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, const Vec3 &d, double side)
+    {
+        if(side > 0.0) m.add({a, d, c, b}, 0);
+        else m.add({a, b, c, d}, 0);
+    };
+    for(double side : {1.0, -1.0})
+        for(int j=0; j<nz; ++j)
+        {
+            const double u0 = (double)j/nz, u1 = (double)(j + 1)/nz;
+            for(int i=0; i<nx; ++i)
+            {
+                const double x0 = 0.5*std::cos(M_PI*i/nx), x1 = 0.5*std::cos(M_PI*(i + 1)/nx);
+                add(pt(x0, u0, side), pt(x0, u1, side), pt(x1, u1, side), pt(x1, u0, side), side);
+            }
+            const Vec3 a = pt(-0.5, u0, side), b = pt(-0.5, u1, side);
+            for(int k=0; k<nc; ++k)
+            {
+                const double f0 = (double)k/nc, f1 = (double)(k + 1)/nc;
+                add(Vec3(a(0), a(1)*f0, a(2)), Vec3(a(0), a(1)*f1, a(2)), Vec3(b(0), b(1)*f1, b(2)), Vec3(b(0), b(1)*f0, b(2)), side);
+            }
+        }
+    return m;
 }
 
 int main()
@@ -92,6 +129,38 @@ int main()
         check(r.nl_converged && r.nl_sinkage < 0.0 && std::fabs(r.nl_sinkage/f.nl_sinkage - 1.0) < 0.15,
               fmt("free to sink and trim: %.3e L and %.3f deg, estimated at the fixed position %.3e, %.3f", r.nl_sinkage, r.nl_trim, f.nl_sinkage, f.nl_trim));
         check(r.nl_R > f.nl_R, fmt("with more resistance: Cw %.3e, fixed %.3e", r.cw(r.nl_R, rho), f.cw(f.nl_R, rho)));
+    }
+    std::cout<<"transom stern"<<std::endl;
+    for(double ze : {0.004, -0.01, -0.02})
+    {
+        const panel_mesh t = transom_hull(ze, 28, 8, 3);
+        double cx = 0.0;
+        for(const panel &q : t.p) cx += q.n(0)*q.area;
+        resistance_options o = coarse(ze < -0.015 ? 0.5 : 0.35);
+        o.dawson = false;
+        const double h = 0.5*o.U[0]*o.U[0]/9.81;
+        resistance_result r = ship_resistance(t, o)[0];
+        check(std::fabs(cx) < 1e-12 && r.nl_converged && r.nl_transom > 0.0 && r.nl_transom < 0.0351 && r.nl_R > 0.0,
+              fmt("edge at %+.3f L: %.0f iterations, Cw %.3e, dry over a half breadth of %.4f", ze, r.nl_iterations, r.cw(r.nl_R, rho), r.nl_transom));
+        nonlinear_waves n(t, o, r.L, 9810.0*t.below_water().hydrostatics(0).volume, 0.0, 0.0);
+        n.solve(o.U[0], r);
+        // the first point behind the transom next to the centre plane, half a panel from the edge: near its height, the hollow filled further aft
+        double xm = -1e300, z0 = 0.0, top = -1e300;
+        for(const Vec3 &p : n.surface)
+            if(p(1) < 0.5*r.nl_transom && p(0) < -0.5)
+            {
+                if(p(0) > xm + 1e-9) {xm = p(0); z0 = p(2);}
+                top = std::max(top, p(2));
+            }
+        check(xm > -0.52 && std::fabs(z0 - ze) < 0.08*h, fmt("the surface %.4f L behind it at %+.4f L", -0.5 - xm, z0));
+        check(top > z0 && top < h, fmt("behind it up to %.3f U^2/(2 g)", top/h));
+        if(ze > 0.0)
+        {
+            o.nl_relax = 0.5;
+            const resistance_result s = ship_resistance(t, o)[0];
+            check(s.nl_converged && std::fabs(s.nl_R/r.nl_R - 1.0) < 1e-2 && s.nl_iterations > r.nl_iterations,
+                  fmt("in smaller steps (%.0f): %.2e off", s.nl_iterations, s.nl_R/r.nl_R - 1.0));
+        }
     }
     std::cout<<"input"<<std::endl;
     {

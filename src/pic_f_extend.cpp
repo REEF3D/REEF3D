@@ -71,6 +71,7 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     return;
 
     wall_ghost(p);
+    inflow_ghost(p,a);
 
     if(!solid_walls(p))
     return;
@@ -97,6 +98,7 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     wall_ghost(p);
+    inflow_ghost(p,a);
 }
 
 // the velocities along the wall at the closed faces: index and value per component
@@ -254,6 +256,12 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
 
         pgc->gcparax(p,km,c+1);
 
+        // one rank between two periodic sides
+        if(p->periodic1==1)
+        pgc->gc_periodic(p,km,c+1,1);
+        if(p->periodic2==1 && p->j_dir==1)
+        pgc->gc_periodic(p,km,c+1,2);
+
         for(int n=0; n<size; ++n)
         known[n] = km.V[n]>0.5 ? 1 : 0;
         }
@@ -264,6 +272,25 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         pgc->start2(p,dst,11);
         if(c==2)
         pgc->start3(p,dst,12);
+    }
+
+    if(!zero && &dst==&ext(c))
+    {
+        reach[c] = known;
+
+        // 2: beyond the domain, the values of its boundary conditions
+        for(int i=-fmarg; i<p->knox+fmarg; ++i)
+        for(int j=(p->j_dir==1 ? -fmarg : 0); j<(p->j_dir==1 ? p->knoy+fmarg : 1); ++j)
+        for(int k=-fmarg; k<p->knoz+fmarg; ++k)
+        {
+            const double x = c==0 ? p->XN[i+1+marge] : p->XP[i+marge];
+            const double y = c==1 ? p->YN[j+1+marge] : p->YP[j+marge];
+            const double z = c==2 ? p->ZN[k+1+marge] : p->ZP[k+marge];
+            const double e = 1.0e-6*p->DXM;
+
+            if(x<=xglo_s+e || x>=xglo_e-e || z<=zglo_s+e || z>=zglo_e-e || (p->j_dir==1 && (y<=yglo_s+e || y>=yglo_e-e)))
+            reach[c][cell_index(p,i,j,k)] = 2;
+        }
     }
 
     // single phase: the faces around the water that took the velocity of particles (step_begin). The
@@ -384,6 +411,9 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
 
     next = known;
 
+    // F 81 2: the largest difference from face to face that goes on into the air
+    const double dmax = 0.2*std::sqrt(std::sqrt(p->W20*p->W20 + p->W21*p->W21 + p->W22*p->W22)*p->DXM);
+
     // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
@@ -401,7 +431,7 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
             double sum=0.0;
             int cnt=0;
 
-            // from the neighbour in a direction: linear from the two faces there, else its value
+            // from the neighbour in a direction: linear from the two faces there (F 81 2), else its value
             for(int q=0; q<nd; ++q)
             {
                 const int g1 = f+st[q];
@@ -419,7 +449,12 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
                    && (p->j_dir==0 || (j2>=jlo && j2<=jhi)) && known[g1+st[q]];
                 }
 
-                sum += two ? 2.0*D[g1] - D[g1+st[q]] : D[g1];
+                // the difference to the next face goes on by at most 0.2 sqrt(g dx): below that in waves, the whole of
+                // it at the surface of theirs (constant, a sloshing tank lost 0.3 % of its amplitude per period, so
+                // nothing). At the front of a dam break and in a splash it is several times that, and with all of it
+                // the particles ahead of the water were faster than the water, took it with them, and were faster
+                // again in the next step: the energy grew tenfold, hundreds of m/s in 3D with a small time step
+                sum += D[g1] + (two ? std::max(-dmax,std::min(dmax,D[g1]-D[g1+st[q]])) : 0.0);
                 ++cnt;
             }
 

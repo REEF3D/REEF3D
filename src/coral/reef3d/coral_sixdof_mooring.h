@@ -58,15 +58,16 @@ public:
     void start(lexer*, ghostcell*);
     void initialize(lexer*, ghostcell*);
     void mooringForces(double&, double&, double&);           // of the line on the body, at the fairlead
-    // checkpoints (P 48, I 45): the state of the line, whether it is broken, the print time
+    // output num with the shape of the line at time t, with the body: xf the fairlead of its pose
+    void output(lexer*, int num, double t, const Eigen::Vector3d &xf);
+    // checkpoints (P 48, I 45): the state of the line, whether it is broken
     void ckpt_state(std::vector<double>&) const;
     void ckpt_restore(const std::vector<double>&, size_t&);
 
 private:
     void solve(lexer*, double dt);
     void log(lexer*);
-    void print(lexer*);
-    void shape(lexer*, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const;
+    void shape(const Eigen::Vector3d &xf, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const;
 
     const int line;
     int type_ = 0, count_ = -1;
@@ -81,7 +82,7 @@ private:
     std::unique_ptr<coral::hung_system> rope_;
     std::vector<int> nodes_;               // of the rope, from the anchor
     bool broken_ = false, told_ = false;
-    double T_break_ = 0.0, t_break_ = 0.0, printtime_ = 0.0;
+    double T_break_ = 0.0, t_break_ = 0.0;
     std::ofstream out_;
 };
 

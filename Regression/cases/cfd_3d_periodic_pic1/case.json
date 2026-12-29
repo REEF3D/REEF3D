@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "pic",
+  "singlephase",
+  "periodic",
+  "onestep"
+ ],
+ "description": "Still water between two periodic sides in y (C 22), accelerated along y (W 21 0.5): it goes through the sides with v = 0.5 t, its surface flat, no particle lost. The particles took the periodic sides as walls.",
+ "covers": [
+  "pic_f::periodic_ini, across, halo and xchange with periodic sides on one rank"
+ ],
+ "architect": "Hans Bihs"
+}

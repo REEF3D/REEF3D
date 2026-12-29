@@ -51,7 +51,7 @@ public:
     // (amr_level0): its pieces under a patch are left out, the patches of this rank add theirs
     // (amr_grid_lookup::solid_forces) before the sums over the ranks.  A patch (amr_patch, its level and
     // the box of its interior): its pieces in the box on the finest grid there, summed into F (Fx, Fy,
-    // Fz, area) by patch_sum (rank-local).  edge_sum: the step between the surfaces of the two levels in
+    // Fz, area ..) by patch_sum (rank-local).  edge_sum: the step between the surfaces of the two levels in
     // a face of the patch edge, which closes the stitched surface
     void amr_level0(const amr_grid_lookup*);
     void amr_patch(const amr_grid_lookup*, int lev, const double *box);
@@ -85,7 +85,7 @@ private:
     bool press_fluid(lexer*,fdm*,const double*,const double*,double&);
     static double node_ls(lexer*,fdm*,int,int,int);         // the level set of the solid at a grid node
     static void face_section(lexer*,fdm*,const int *c,int d,int side,double *S);  // the solid part of a cell face
-    void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px
+    void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px, area times the step of the level
     void wall_law_sum(lexer*,fdm*,double *F);   // B 10: the friction of the wall law on the solids in the box
     
     const amr_grid_lookup *amr = nullptr;
@@ -116,6 +116,7 @@ private:
     bool rodmsg;
     void rod_force(lexer*);
     double A_tot,A;
+    double tpress;      // the time of the pressure on the surface (cfd_press_time.h), that of the row
     
     double xc,yc,zc;
     double nx,ny,nz;

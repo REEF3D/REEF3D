@@ -43,6 +43,10 @@ namespace coral
 {
     class joint;
 
+    // the C1 cubic Hermite curve through the points (T, V) (Catmull-Rom slopes) and its first and second derivatives at t; the
+    // end values outside the table unless periodic
+    void hermite_table(const std::vector<double> &T, const std::vector<double> &V, bool periodic, double t, double &Q, double &Qd, double &Qdd);
+
     struct drive_settings
     {
         double q0 = 0.0, amp = 0.0, period = 1.0, phase = 0.0, ramp = 0.0;

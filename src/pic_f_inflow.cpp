@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"cell_index.h"
 #include<algorithm>
 #include<cmath>
 #include<mpi.h>
@@ -123,4 +124,37 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
     const long long all = (long long)pgc->globalsum(double(mine));
     added += all;
     added_total += all;
+}
+
+// The ghost cells of the inflow next to an inflow cell in the water, but closed themselves (the gate over the opening,
+// a side wall): the velocity along that wall goes on into them, as in pic_f::wall_ghost. The inflow velocity is 0 there,
+// and the particles in the half cell at the wall took up to half of theirs from it: 1/8 of a cell of water less
+// discharge at every such wall (3 % at a gate opening of 4 cells). The 0 went on into the first cells of the channel
+void pic_f::inflow_ghost(lexer *p, fdm *a)
+{
+    if(!inflowsrc || wavein || xloc_s!=xglo_s || p->gcin_count==0)
+    return;
+
+    auto closed = [&](int j, int k)
+    {
+        const int g = cell_index(p,-1,j,k);
+        return (p->solidread>0 && a->solid.V[g]<0.0) || a->topo.V[g]<0.0;
+    };
+
+    const int nd = p->j_dir==1 ? 4 : 2;
+    const int dj[4] = {0,0,-1,1}, dk[4] = {-1,1,0,0};
+
+    for(int n=0; n<p->gcin_count; ++n)
+    {
+        const int j = p->gcin[n][1];
+        const int k = p->gcin[n][2];
+
+        if(closed(j,k) || a->phi.V[cell_index(p,-1,j,k)]<0.0)
+        continue;
+
+        for(int q=0; q<nd; ++q)
+        if(closed(j+dj[q],k+dk[q]))
+        for(int i=-fmarg; i<0; ++i)
+        uw->V[cell_index(p,i,j+dj[q],k+dk[q])] = uw->V[cell_index(p,i,j,k)];
+    }
 }

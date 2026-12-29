@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"increment.h"
 #include"vtp3D.h"
 #include<iostream>
+#include<vector>
 #include<fstream>
 
 class lexer;
@@ -107,6 +108,13 @@ private:
     int nroot;
     bool rodmsg;
     void rod_force(lexer*);
+    
+    // semi-implicit step (A 510 11-13): the solid columns over the whole depth take the level and the pressure of
+    // the water next to them for the force, and give them back
+    void columns_fill(lexer*,fdm_nhf*,ghostcell*);
+    void columns_restore(lexer*,fdm_nhf*);
+    std::vector<double> sv_eta,sv_WL,sv_P,sv_ZSN,sv_ZSP;
+    bool filled=false;
     double A_tot,A;
     
     double x1,x2,x3,x4,y1,y2,y3,y4,z1,z2,z3,z4;

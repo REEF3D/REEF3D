@@ -83,6 +83,9 @@ namespace coral
         // the state and the loads of the water in the horizontal axes, N about the point; Ys: the slender-wing part of Y
         struct result {double u, v, r, X, Y, N, Ys;};
         result loads(const model&, double t=0.0) const;
+        // X, Y, N about the point at the steady velocity u, v through still water (a current past a ship that is held)
+        Vec3 steady(double u, double v) const;
+        Vec3 point() const {return s_;}          // in the body
         Vec3 current(double t) const;
         Vec3 wind_force(const model&, double t) const;       // global, horizontal
 

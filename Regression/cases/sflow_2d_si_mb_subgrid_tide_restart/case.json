@@ -1,0 +1,33 @@
+{
+ "base": "sflow_2d_si_mb_subgrid_tide_ckpt",
+ "steps": 100,
+ "same_as": "sflow_2d_si_mb_subgrid_tide_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_mb_subgrid_tide_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_AMR",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "the restart of sflow_2d_si_mb_subgrid_tide_ckpt at step 50 (I 45 50); regression.py ranks: bitwise.",
+ "tags": [
+  "multiblock",
+  "checkpoint",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_amr_ckpt: subgrid"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

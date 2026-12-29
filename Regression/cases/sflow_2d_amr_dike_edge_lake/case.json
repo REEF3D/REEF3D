@@ -1,0 +1,21 @@
+{
+ "description": "Lake at rest (2.0 m) on both sides of a dike (3.30 m, notch dry), the edges of the patch in y across the dike: the coarse cells next to the patch are dry, their fine neighbours wet. The covered cells hold the mean water level over the mean bed, above the lake; the wet-dry update wetted the dry cells with it and water ran up the dike (1.7 m/s after 5 s).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_eta::wetdry: the surface of the wet children below a patch (fdm2D::shore)",
+  "sflow_amr::step_begin: the covered cells start with it (G 7 0)"
+ ],
+ "architect": "Hans Bihs"
+}

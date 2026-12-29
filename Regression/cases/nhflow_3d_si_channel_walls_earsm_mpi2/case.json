@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_3d_si_channel_walls_kepsilon_mpi2",
+ "description": "nhflow_3d_si_channel_walls_kepsilon_mpi2 hydrostatic (A 520 0) with k-omega and the EARSM (A 560 2, A 559 1) over 200 s to the steady state: the stresses of the turbulence model act in u and v only without the non-hydrostatic pressure; the profile of the explicit hydrostatic NHFLOW within 5 mm/s (1.13 m/s at the surface). With them in the w equation w grew to 1 m/s, nu_t by a factor of 12 and the profile became a plug (bed layer 0.98 instead of 0.78 m/s).",
+ "time": 200.0,
+ "ctrl_set": {
+  "A 520": "0",
+  "A 535": "0.55",
+  "A 536": "0.5",
+  "A 560": "2",
+  "N 47": "0.5"
+ },
+ "ctrl_add": [
+  "A 559 1"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "turbulence",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::si_stage_rhs: no stress source of the turbulence model in w with A 520 0"
+ ]
+}

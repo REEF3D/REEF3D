@@ -1,0 +1,31 @@
+{
+ "base": "cfd_3d_dambreak_pic1_ckpt",
+ "same_as": "cfd_3d_dambreak_pic1_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_dambreak_pic1_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_PIC"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "singlephase",
+  "onestep",
+  "checkpoint"
+ ],
+ "description": "The restart of cfd_3d_dambreak_pic1_ckpt from step 30 (I 45 30); regression.py ranks: bitwise the uninterrupted run. The particles were seeded again in the still water of the start.",
+ "covers": [
+  "pic_f::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

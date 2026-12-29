@@ -63,6 +63,7 @@ Author: Hans Bihs
 #include"cfd_rowloop.h"
 #include"cfd_ghost_device.h"
 #include"kepsilon_void.h"
+#include"komega_IM1.h"
 #include"iowave.h"
 #include"ioflow_f.h"
 #include"heaviside.h"
@@ -88,6 +89,13 @@ static const int AIR_CELLS = 2;
     if((c)==0)      {ULOOP {const double cpor=CPOR1; (void)cpor; __VA_ARGS__}} \
     else if((c)==1) {VLOOP {const double cpor=CPOR2; (void)cpor; __VA_ARGS__}} \
     else            {WLOOP {const double cpor=CPOR3; (void)cpor; __VA_ARGS__}}
+
+// no turbulence model, or k-omega without the normal stress of k (T 33 0): it adds nothing to the sources of the
+// momentum and reads no velocity between the predictor and the projection
+static bool turb_nosource(const lexer *p, turbulence *pturb)
+{
+    return dynamic_cast<kepsilon_void*>(pturb)!=nullptr || (p->T33==0 && dynamic_cast<komega_IM1*>(pturb)!=nullptr);
+}
 
 momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvection, convection *ppfsfdisc, diffusion *pdiffusion,
                          pressure* ppressure, poisson* ppoisson, turbulence *pturbulence, solver *psolver, solver *ppoissonsolver,
@@ -393,7 +401,7 @@ double momentum_rk::pic_dt_velocity(lexer *p, double dtpos)
 {
     // the first step from a start: the velocities half a step (they are at the time of the positions)
     if(dtlast<0.0)
-    dtlast = (p->I40>0 || p->I45>0) ? dtpos : 0.0;
+    dtlast = (p->I45>0 && pic::dtposition>0.0) ? pic::dtposition : ((p->I40>0 || p->I45>0) ? dtpos : 0.0);   // I 45: that of the checkpoint
 
     const double dtv = 0.5*(dtlast + dtpos);
     dtlast = dtpos;
@@ -752,12 +760,12 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     // N 60, one step on one rank with the projection on the device and nothing that forces: the
     // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
     // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
-    // routines of the forcing and of the projection read. Not with a turbulence model or a porous
-    // medium, whose sources read the new velocities (REEF3D_CFD_DEVICE_HOLD=0: off)
+    // routines of the forcing and of the projection read. Not with a turbulence model that has a source
+    // (turb_nosource) or a porous medium, whose sources read the new velocities (REEF3D_CFD_DEVICE_HOLD=0: off)
     static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
     idiff2_FS_device *hd = nullptr;
 
-    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && p->T10==0 && p->B240==0
+    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && turb_nosource(p,pturb) && p->B240==0
        && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
     hd = dynamic_cast<idiff2_FS_device*>(pdiff);
 
@@ -2090,7 +2098,7 @@ bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
 
     // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
     // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
-    if(!on || !gker || dd==nullptr || !dd->holding_on() || dynamic_cast<kepsilon_void*>(pturb)==nullptr
+    if(!on || !gker || dd==nullptr || !dd->holding_on() || !turb_nosource(p,pturb)
        || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
     return false;
 

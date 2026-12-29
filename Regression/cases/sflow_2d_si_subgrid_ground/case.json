@@ -1,0 +1,27 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1) and all of HYDRO together: rain, evaporation, infiltration of Green and Ampt on partly sealed ground, a pipe, groundwater (R 130 1) that rises into the valleys.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "geo.dat",
+  "subgrid-topo.asc",
+  "groundwater.dat",
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "groundwater",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying"
+ ],
+ "covers": [
+  "hydro_sflow_ground with sflow_subgrid and hydro_sflow_sewer"
+ ],
+ "architect": "Hans Bihs"
+}

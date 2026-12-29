@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"patchBC_interface.h"
 #include"sflow_breaking_kb.h"
 #include"sflow_subgrid.h"
+#include<algorithm>
 
 sflow_eta::sflow_eta(lexer *p, fdm2D *b , ghostcell *pgc, patchBC_interface *ppBC) : eps(1.0e-6), K(p), brkn(p)
 {   
@@ -188,7 +189,9 @@ void sflow_eta::update(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow, slice 
     pgc->gcsl_start4(p,WLout,gcval_eta);
     
     // wetting & drying
+    eta_mean = true;
     wetdry(p,b,pgc,WLout);
+    eta_mean = false;
     
     p->lsmtime+=pgc->timer()-starttime;
 }
@@ -247,6 +250,39 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
         K(i,j) = (dt*out>avail && out>0.0) ? avail/(dt*out) : 1.0;
     }
 
+    // mesh refinement: the outflow of the cell q at most the water avail
+    auto cap = [&](int q, double avail)
+    {
+        const int nj = p->jmax;
+        const int ii = q/nj+p->imin, jj = q%nj+p->jmin;
+        const bool cv = (p->geo_curv==1);
+        const double o = cv ? (MAX(b->FEx.V[q],0.0)*p->LEN1[q] + MAX(-b->FEx.V[q-nj],0.0)*p->LEN1[q-nj]
+                             + MAX(b->FEy.V[q],0.0)*p->LEN2[q] + MAX(-b->FEy.V[q-1],0.0)*p->LEN2[q-1])/p->AREA2D[q]
+                            : (MAX(b->FEx.V[q],0.0) + MAX(-b->FEx.V[q-nj],0.0))/p->DXN[ii+marge]
+                            + (MAX(b->FEy.V[q],0.0) + MAX(-b->FEy.V[q-1],0.0))/p->DYN[jj+marge]*p->y_dir;
+        if(dt*o>avail && o>0.0)
+        K.V[q] = MIN(K.V[q],avail/(dt*o));
+    };
+
+    // the cells around a patch.  Where the coarse cell is wet only in part, its children below the surface hold more
+    // water than the cell has (its surface over their lower beds); their outflow is at most the water of the coarse cell,
+    // so that the patch does not drain it below the film
+    if(b->pwl!=nullptr)
+    for(int q : b->pwlq)
+    if(p->flagslice4[q]>0 && !std::isnan(b->pwl[q]))
+    cap(q,MAX(b->pwl[q]-wd_criterion,0.0)*b->pwlf);
+
+    // G 7 1: the cells next to finer patches do not pass on the water that came from there in this step: the patches take
+    // their steps afterwards and may give less
+    for(size_t n=0; n<b->subq.size(); ++n)
+    if(b->subi[n]>0.0)
+    cap(b->subq[n],MAX(WLs.V[b->subq[n]]-b->subi[n]-wd_criterion,0.0));
+
+    // mesh refinement (G 7 0): the faces next to finer patches keep the flux of the patches, limited there with the water of
+    // the cells around the patch (sflow_amr::mass_hook): the other faces of a cell share what that leaves
+    if(!b->edgefx.empty() || !b->edgefy.empty())
+    edge_limit(p,b,WLs);
+
     // the neighbours across the ranks; the ghost cells of the domain boundaries do not limit (inflow)
     pgc->gcsl_start4(p,K,50);
 
@@ -291,6 +327,80 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
         if(q<q0 ? (flag[q]>0 && flag[q+1]>0) : flag2[q]>0)
         FEy[q] *= FEy[q]>0.0 ? Kv[q] : Kv[q+1];
     }
+    }
+    
+    // the faces next to finer patches as they were
+    for(size_t n=0; n<b->edgefx.size(); ++n)
+    b->FEx.V[b->edgefx[n]] = edgeFEx[n];
+    
+    for(size_t n=0; n<b->edgefy.size(); ++n)
+    b->FEy.V[b->edgefy[n]] = edgeFEy[n];
+}
+
+// mesh refinement (G 7 0): keeps the fluxes of the faces next to finer patches (positivity_limit) and sets the factor K of the
+// cells there: the water above the film A 244 less the outflow through these faces, over the outflow through the others
+void sflow_eta::edge_limit(lexer *p, fdm2D *b, slice &WLs)
+{
+    const int nj = p->jmax;
+    const double dt = p->dt;
+    const double *const FEx = b->FEx.V, *const FEy = b->FEy.V;
+    const bool cv = (p->geo_curv==1);
+    
+    edgeFEx.resize(b->edgefx.size());
+    edgeFEy.resize(b->edgefy.size());
+    edgeout.clear();
+    
+    // outflow of a cell through a face per unit area
+    auto ox = [&](int q, int f, double sg)
+    { return MAX(sg*FEx[f],0.0)*(cv ? p->LEN1[f]/p->AREA2D[q] : 1.0/p->DXN[q/nj+p->imin+marge]); };
+    auto oy = [&](int q, int f, double sg)
+    { return MAX(sg*FEy[f],0.0)*(cv ? p->LEN2[f]/p->AREA2D[q] : p->y_dir/p->DYN[q%nj+p->jmin+marge]); };
+    auto in = [&](int q)
+    {
+        const int ii = q/nj+p->imin, jj = q%nj+p->jmin;
+        return ii>=0 && ii<p->knox && jj>=0 && jj<p->knoy && p->flagslice4[q]>0;
+    };
+    
+    // (the outflow of both cells of these faces)
+    for(size_t n=0; n<b->edgefx.size(); ++n)
+    {
+        const int f = b->edgefx[n];
+        edgeFEx[n] = FEx[f];
+        if(in(f))
+        edgeout.push_back({f,ox(f,f,1.0)});
+        if(in(f+nj))
+        edgeout.push_back({f+nj,ox(f+nj,f,-1.0)});
+    }
+    
+    for(size_t n=0; n<b->edgefy.size(); ++n)
+    {
+        const int f = b->edgefy[n];
+        edgeFEy[n] = FEy[f];
+        if(in(f))
+        edgeout.push_back({f,oy(f,f,1.0)});
+        if(in(f+1))
+        edgeout.push_back({f+1,oy(f+1,f,-1.0)});
+    }
+    
+    // (a sum independent of the order of the faces, that is of the ranks)
+    std::sort(edgeout.begin(),edgeout.end());
+    
+    for(size_t n=0; n<edgeout.size(); )
+    {
+        const int q = edgeout[n].first;
+        double oe = 0.0;
+        for(; n<edgeout.size() && edgeout[n].first==q; ++n)
+        oe += edgeout[n].second;
+        
+        i = q/nj+p->imin;
+        j = q%nj+p->jmin;
+        
+        const double o = ox(q,q,1.0) + ox(q,q-nj,-1.0) + oy(q,q,1.0) + oy(q,q-1,-1.0);
+        const double avail = MAX(WLs.V[q]-wd_criterion,0.0) + (b->hydro!=nullptr ? dt*b->hydro->S(i,j) : 0.0);
+        const double r = o - oe;      // through the other faces
+        
+        K.V[q] = (dt*o>avail && r>1.0e-12*o) ? MAX(avail-dt*oe,0.0)/(dt*r) : 1.0;
+        K.V[q] = MIN(K.V[q],1.0);
     }
 }
 
@@ -351,7 +461,9 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
     pgc->gcsl_start4(p,WL,gcval_eta);
     
     // wetdry
+    eta_mean = true;
     wetdry(p,b,pgc,WL);
+    eta_mean = false;
 }
 
 void sflow_eta::ini(lexer *p, fdm2D *b , ghostcell *pgc, ioflow *pflow)

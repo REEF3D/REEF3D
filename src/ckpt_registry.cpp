@@ -65,3 +65,12 @@ void ckpt_registry::visit(const void *owner, const std::function<void(const entr
     if(e.second.owner==owner)
     f(e.second);
 }
+
+void ckpt_registry::set_local(const void *V)
+{
+    std::lock_guard<std::mutex> g(lock());
+
+    for(auto &e : table())
+    if(e.second.V==V)
+    e.second.local = true;
+}

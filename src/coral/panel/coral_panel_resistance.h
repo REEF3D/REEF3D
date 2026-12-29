@@ -56,6 +56,7 @@ Architect: Hans Bihs
 //   with its freeboard; the hull is rotated about y through the origin and raised (panel_mesh::below_water), and the
 //   residual (Fz + rho g V - m g, My - rho g V x_B + m g x_G) with V, x_B, Aw, Sx, Ixx of the hull as it floats there is
 //   driven to zero by the same matrix (Newton with the hydrostatic stiffness; each step one Dawson solution).
+//   The nonlinear free surface: coral_panel_nonlinear.h.
 //   The linear systems (solver): 0 the dense LU of the hull and free-surface sources; 1 iterative: the velocity of the
 //   unit sources as hierarchical matrices (coral_panel_hmatrix.h; hull at hull once, free surface at hull and all
 //   sources at the free-surface points per speed), the upwind difference as a sparse factor, GMRES with the sparse LU
@@ -109,6 +110,12 @@ namespace coral
         double gmres_tol = 1.0e-10;        //   relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
+        // the nonlinear free surface (coral_panel_nonlinear.h) beside the linear methods; the hull with its freeboard
+        bool nonlinear = false;
+        int nl_iter = 40;                  //   the most iterations
+        double nl_tol = 2.0e-3;            //   kinematic residual over U; the dynamic one, over the stagnation pressure, twice that
+        double nl_relax = 1.0;             //   share of the change of the surface per iteration
+        double fs_raise = 0.8;             //   height of the source panels above the surface [dx]
         bool verbose = true;
     };
 
@@ -135,6 +142,13 @@ namespace coral
         double dawson_wl_fixed = 0.0;
         double S_run = 0.0;                //   the wetted surface at the running position (cw is per S, at rest)
         double res_fz = 0.0, res_my = 0.0; //   what is left of the balance [N, N m]
+        // the nonlinear method
+        double nl_R = 0.0, nl_S = 0.0;     //   wave resistance [N], wetted surface up to the wave [m^2]
+        double nl_sinkage = 0.0, nl_trim = 0.0;  // [m] (< 0 sinks), [deg] (> 0 bow up): of the balance, or estimated at the fixed position
+        int nl_iterations = 0, nl_hull = 0, nl_fs = 0;
+        double nl_transom = 0.0;           //   half breadth over which the water leaves the edge of a transom [m]
+        bool nl_converged = false;
+        double nl_kin = 0.0, nl_dyn = 0.0; //   the largest residuals
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
         double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
     };

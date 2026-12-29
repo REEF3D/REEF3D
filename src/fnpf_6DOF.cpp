@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_fsf_update.h"
 #include"fnpf_amr.h"
+#include"fnpf_prof.h"
 #include"reefamr.h"
 #include"solver_print.h"
 #include<functional>
@@ -345,11 +346,14 @@ void fnpf_6DOF::stage(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf
     if(!ext_checked)
     ext_connect(p,pgc);
     
+    {
+    fnpf_prof::part pt_(fnpf_prof::bd_velocity);
     pvel->velcalc_sig(p,c,pgc,c->Fi);
     pgc->gcparax7(p,c->U,7);
     pgc->gcparax7(p,c->V,7);
     pgc->gcparax7(p,c->W,7);
     body_velocities(g0,pgc);
+    }
     
     // subcycling (G 7 1): level 0 steps first with a predicted copy of the body; the loads and
     // the added mass of all grids at the start of the step (all grids at the same time), the
@@ -750,6 +754,55 @@ void fnpf_6DOF::hull_velocities(fnpf_6DOF_grid &G)
     }
 }
 
+void fnpf_6DOF::momentum_zones(lexer *p, ghostcell *pgc)
+{
+    // the water around every body whose momentum gives the part rho/2 |u|^2 of its loads: strips of some cells of the
+    // finest grid at its centre
+    vector<double> h(nbody,1.0e20);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    {
+        const Eigen::Vector3d x = fb_obj[nb]->fnpf_cog();
+        
+        for(int g=-1; g<(amr!=nullptr ? (int)gp.size() : 0); ++g)
+        {
+            fnpf_6DOF_grid &G = (g<0) ? g0 : gp[g];
+            lexer *q = (g<0) ? p : G.p;
+            
+            const bool own = amr!=nullptr ? amr->owns_point(x(0),x(1),G.id)
+                           : x(0)>=q->originx && x(0)<q->endx && (q->j_dir==0 || (x(1)>=q->originy && x(1)<q->endy));
+            
+            if(!own)
+            continue;
+            
+            i = q->posc_i(x(0));
+            j = q->j_dir==1 ? q->posc_j(x(1)) : 0;
+            h[nb] = q->j_dir==1 ? MAX(q->DXN[IP],q->DYN[JP]) : q->DXN[IP];
+        }
+    }
+    
+    for(int nb=0; nb<nbody; ++nb)
+    {
+    const double hb = pgc->globalmin(h[nb]);
+    fb_obj[nb]->momentum_zone(p,hb<1.0e19 ? hb : p->DXM);
+    }
+}
+
+void fnpf_6DOF::load_columns(lexer *p, ghostcell *pgc, vector<unsigned char> &col)
+{
+    // FNPF on a device: the columns of the grid (i*knoy+j) whose velocities the loads read besides those at the hull;
+    // a cell more than momentum_sum visits, the body moves until the loads are taken
+    momentum_zones(p,pgc);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    ILOOP
+    JLOOP
+    for(int a=-1; a<=1; ++a)
+    for(int b=-1; b<=1; ++b)
+    if(fb_obj[nb]->momentum_weight(p->XP[i+a+marge],p->YP[j+(p->j_dir==1 ? b : 0)+marge],p->j_dir==0)>0.0)
+    col[size_t(i)*p->knoy+j] = 1;
+}
+
 fnpf_6DOF::~fnpf_6DOF()
 {
     for(auto &G : gp)
@@ -864,6 +917,9 @@ void fnpf_6DOF::sigma_aspect(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         
         cout<<endl;
         
+        if(!autof && p->X47>0.0 && r<=rlim)
+        cout<<"6DOF FNPF: the sawtooth filter X 47 is on although this ratio does not need it: it also damps the waves at the hull and lowers their mean force; without X 47 in ctrl.txt it is used only above the ratio "<<rlim<<endl;
+        
         if(r>2.0*rlim)
         cout<<"6DOF FNPF: WARNING the top sigma layer is "<<r<<" times the cell at the bodies: focus the layers at the free surface (B 116 = the water depth with B 103 5), add layers or double them on the refined levels (G 6 1)"<<endl;
     }
@@ -872,6 +928,7 @@ void fnpf_6DOF::sigma_aspect(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf,
                        slice &Keta, slice &Kfi, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_loads);
     const double t0 = MPI_Wtime();
     
     for(int nb=0; nb<nbody; ++nb)
@@ -905,6 +962,11 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     // X 18: running mean of chi at body-fixed points removed next to the body
     if(nbody==1)
     fb_obj[0]->chi_mean(p,pgc,psiD,foot);
+    
+    momentum_zones(p,pgc);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->momentum_first(iter==0);
     
     // the device's band (zero_face): the body nodes of the current geometry are in the columns of mask 0
     zero_face(g0,1);
@@ -972,6 +1034,7 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
 
 void fnpf_6DOF::motion(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_motion);
     if(pext!=nullptr)
     {
     motion_external(p,c,pgc,iter);
@@ -1008,7 +1071,11 @@ void fnpf_6DOF::print_forces(lexer *p)
     force_due = false;
     
     for(int i=0; i<nbody; ++i)
-    fb_obj[i]->print_force_fnpf(p,acceleration_load(p,i,false));
+    {
+    const Eigen::Matrix<double,6,1> Fa = acceleration_load(p,i,false);
+    fb_obj[i]->print_force_fnpf(p,Fa);
+    fb_obj[i]->momentum_hold(Fa);
+    }
 }
 
 Eigen::Matrix<double,6,1> fnpf_6DOF::acceleration_load(lexer *p, int i, bool oneway) const
@@ -1109,6 +1176,7 @@ void fnpf_6DOF::motion_coupled(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter, 
 
 void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &Fifsf, int gcval_eta, int gcval_fifsf)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_footprint);
     // Harmonic extension of eta and Fifsf over the footprint, the surrounding free surface
     // acts as Dirichlet data.
     // The stage value in the footprint contains the RK tendency of columns whose free-surface
@@ -1244,7 +1312,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             const double w = MIN(p->X17,1.0)/(p->j_dir==1 ? 4.0 : 2.0);
             
             SLICELOOP4
-            if(within(3))
+            if(within(5))
             {
             eta_ext(i,j) = eta(i,j);
             fi_ext(i,j)  = Fifsf(i,j);
@@ -1252,6 +1320,11 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
             
             pgc->gcsl_start4(p,eta_ext,gcval_eta);
             pgc->gcsl_start4(p,fi_ext,gcval_fifsf);
+            
+            auto open = [&](int ii, int jj) -> bool
+            {
+                return p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0 && foot(ii,jj)<0.5;
+            };
             
             // a free-surface column next to the footprint
             auto edge = [&](int ii, int jj) -> bool
@@ -1267,23 +1340,35 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
                 const double A = p->DXN[IP]*p->DYN[JP];
                 double de = 0.0, df = 0.0;
                 
-                auto face = [&](int ii, int jj, double An)
+                // the difference to the neighbour (di,dj), less the slope of the free surface beside the two: the mean of
+                // the differences to the next columns, those of a linear profile are 0. A 2-cell disturbance counts twice.
+                auto face = [&](int di, int dj, double An)
                 {
-                    if(p->flagslice4[(ii-p->imin)*p->jmax + (jj-p->jmin)]>0 && foot(ii,jj)<0.5 && (here || edge(ii,jj)))
+                    const int ii = i+di, jj = j+dj;
+                    
+                    if(!open(ii,jj) || !(here || edge(ii,jj)))
+                    return;
+                    
+                    const bool b0 = open(i-di,j-dj), b1 = open(ii+di,jj+dj);
+                    const double a = w*MIN(A,An)/A*(b0 || b1 ? 0.5 : 1.0);
+                    
+                    auto diff = [&](slice &f) -> double
                     {
-                    const double a = w*MIN(A,An)/A;
-                    de += a*(eta_ext(ii,jj) - eta_ext(i,j));
-                    df += a*(fi_ext(ii,jj) - fi_ext(i,j));
-                    }
+                        const double s0 = b0 ? f(i,j)-f(i-di,j-dj) : 0.0, s1 = b1 ? f(ii+di,jj+dj)-f(ii,jj) : 0.0;
+                        return f(ii,jj)-f(i,j) - (b0 && b1 ? 0.5*(s0+s1) : s0+s1);
+                    };
+                    
+                    de += a*diff(eta_ext);
+                    df += a*diff(fi_ext);
                 };
                 
-                face(i-1,j,p->DXN[IM1]*p->DYN[JP]);
-                face(i+1,j,p->DXN[IP1]*p->DYN[JP]);
+                face(-1,0,p->DXN[IM1]*p->DYN[JP]);
+                face( 1,0,p->DXN[IP1]*p->DYN[JP]);
                 
                 if(p->j_dir==1)
                 {
-                face(i,j-1,p->DXN[IP]*p->DYN[JM1]);
-                face(i,j+1,p->DXN[IP]*p->DYN[JP1]);
+                face(0,-1,p->DXN[IP]*p->DYN[JM1]);
+                face(0, 1,p->DXN[IP]*p->DYN[JP1]);
                 }
                 
                 eta(i,j)   = eta_ext(i,j) + de;
@@ -1370,6 +1455,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
 
 void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_geometry);
     lexer *p = G.p;
     fdm_fnpf *c = G.c;
     slice4 &foot = *G.foot;
@@ -1639,6 +1725,7 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
 
 void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_extra);
     // All body nodes, layer by layer from the fluid inwards. A body node takes the
     // average over its fluid (or already filled) neighbours r of the value continued
     // with the Neumann data of the face between them,
@@ -1801,6 +1888,7 @@ void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
 void fnpf_6DOF::solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_laplace *plap, fnpf_fsf *pf,
                           double *f, slice &D, int slot)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     
@@ -2141,6 +2229,7 @@ void fnpf_6DOF::amr_surface(lexer *p, ghostcell *pgc, int id, slice &eta, slice 
 // nb with homogeneous free-surface data
 void fnpf_6DOF::solve_psi_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, int m, bool withD, int slot, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     const int ng = 1+(int)gp.size();
@@ -2307,6 +2396,7 @@ void fnpf_6DOF::windows(lexer *p, ghostcell *pgc)
 // hold 0 (their zero arrays, read only)
 void fnpf_6DOF::solve_psi_window(lexer *p, fdm_fnpf *c, ghostcell *pgc, int m, int slot, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const double ts = psi_time(p,slot);
     const vector<char> &out = wout[nb];
@@ -2384,6 +2474,7 @@ void fnpf_6DOF::solve_psi_window(lexer *p, fdm_fnpf *c, ghostcell *pgc, int m, i
 // patches (0 at the start); no start values of X 35 (psi_guess, psi_record: the window solves keep theirs)
 void fnpf_6DOF::solve_psi_cal(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, int m, int nb)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_psi);
     const double t0 = MPI_Wtime();
     const int ng = 1+(int)gp.size();
     vector<double*> fs(ng);
@@ -2467,6 +2558,7 @@ void fnpf_6DOF::solve_psi_cal(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *pso
 void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf,
                            slice &Keta, slice &Kfi, int iter)
 {
+    fnpf_prof::part pt_(fnpf_prof::bd_loads);
     const double t0 = MPI_Wtime();
     
     for(int nb=0; nb<nbody; ++nb)
@@ -2528,6 +2620,11 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             fb_obj[nb]->face_data_fnpf(G.p,G.c,pgc,mode,G.c->FBF,G.c->FBu,G.c->FBv,G.c->FBw);
         }
     };
+    
+    momentum_zones(p,pgc);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->momentum_first(iter==0);
     
     face(-2,-1);
     solve_psi_amr(p,c,pgc,psolv,pf,-1,true,psi_slot(-1,iter,false));

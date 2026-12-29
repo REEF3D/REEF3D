@@ -127,6 +127,7 @@ public:
     void velocity(lexer*, fdm_fnpf*, ghostcell*) override;
     fnpf_laplace* laplace(fnpf_laplace*) override;
     void solve_pre(lexer *p, fdm_fnpf *c, ghostcell *pgc) override {pre_solve(p,c,pgc);}
+    void load_columns(lexer*, ghostcell*, std::vector<unsigned char>&) override;
     void solve_post(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f) override {post_solve(p,c,pgc,f);}
     slice* footprint_mask() override;
     void set_psi_solver(const psi_solver &ps, const psi_data &pd) override {devpsi = ps; devdata = pd;}
@@ -177,6 +178,8 @@ private:
     void close_pockets(fnpf_6DOF_grid&, double *FBF);
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
     void hull_velocities(fnpf_6DOF_grid&);
+    // the water around the bodies whose momentum gives the part rho/2 |u|^2 of the loads
+    void momentum_zones(lexer*, ghostcell*);
     void ini(lexer*, fdm_fnpf*, ghostcell*);
     void sigma_aspect(lexer*, fdm_fnpf*, ghostcell*);   // top sigma layer against the finest cell at the bodies, X 47 auto
     void forces(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, slice&, slice&, int);

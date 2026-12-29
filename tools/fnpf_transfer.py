@@ -18,7 +18,12 @@ so that a window of the length Tw separates all components in every cell:
 
 FNPF run: A 310 4 (RK4), A 314 1, A 320 2, B 92 51, B 98 2 and the beaches as usual; no breaking or
 run-up. State files: P 40 1, P 44 3, P 45 2, P 41 for about 1.5 s or less, P 46 around the window.
-The coast band in metres (A 342) sets how much a shore reflects.
+The shore: with the coast band (A 342, in metres) it takes nearly all of the wave, as a shore on which the waves break does.
+Without it (A 341 0 and no A 342) it reflects all of it: cliffs, and long waves on a steep slope, which do not break. For the
+solitary wave of H/d 0.045 at the conical island of Briggs et al. (1995), slope 1:4, only the reflecting shore gives the
+measured heights around and behind the island. For waves between the two: one run of each kind shows how much depends on it.
+The time step (N 48 0, N 49): RK4 takes height from the shortest waves; about 1/16 of the shortest period or less, also on coarse
+grids. analyse warns when they lose more than 5 % of their height over the length of the box.
 With A 320 2 over a steep bed (slope about 1:4) add the Picard passes, A 324 3 and A 325 1e-2: without
 them waves of two cells grow slowly in a run of several hundred wave periods.
 Laboratory scale: --amp 1e-5 (the wet-dry limits of FNPF are absolute, 1 mm waves are not small there),
@@ -26,9 +31,13 @@ and --dmin, --taper, --dx and --refstep of analyse in the size of the basin.
 
 Cells: at vertical walls (breakwater, quay) the run can be coarse. For the laboratory breakwater of Briggs et al. (1995) 3 cells
 per shortest wave length, 2 layers and directions every 15 deg give the measured heights as well as 8 cells, 8 layers and 7.5 deg,
-in 23 s instead of 93 min. A sloping shore needs more: around a conical island (slope 1:6) 6.5 cells per shortest wave length
-(depth of the generation zone) were better than no K, 4.3 cells worse than no K, whatever the layers, the time step and the
-coast band (A 342). analyse warns.
+in 23 s instead of 93 min. A sloping shore needs more: 6 cells per shortest wave length (depth of the generation zone).
+The shore of a linear run absorbs the waves over at least four cells (A 342 or more), on plane slopes it sends back about
+15 % of their height on any grid. Around a conical island (slope 1:6) K of a run with 4 to 5 cells was no better than no K just
+behind the island, with 6.5 cells it was better around the island as a whole. analyse warns.
+What counts is where the energy is: for Haja with Hs 7.4 m, Tp 14.6 s cells of 25 m (4 per shortest wave length, 13 per wave
+length of the peak) give the heights nearly as well as 10 m, in 17 min instead of 2 h; 40 m do not. In deep water (there 10
+times the inverse wave number of the shortest waves) 6 layers, 3 are too few.
 
 Water levels (tide, surge): one FNPF run per level (F 60), analysed with the same --box and --dx. The files as
 seastate-transfer.r3k, seastate-transfer-2.r3k, -3 ... in the case folder of SEASTATE, which interpolates between them.
@@ -59,6 +68,7 @@ import numpy as np
 
 G = 9.81
 SHORE = 6.0             # cells per shortest wave length below which analyse warns at a sloping shore
+LOSS = 0.05             # share of the height that the shortest waves may lose to the time step before analyse warns
 EXTRA = 0.03            # share of the energy flux through the sides of the box from which on analyse warns
 
 
@@ -162,6 +172,22 @@ def analyse(run, t0, box):
             h2 += [float(v.mean()) for v in np.array_split(r, 4)]
             K[:, b-ii[0]:e-ii[0], b0-jj[0]:b1-jj[0]] = ((c[1:1+n] + 1j*c[1+n:])/inc[:, None]).reshape(n, e - b, b1 - b0)
     return z, s.x[ii], s.y[jj], s.bed[np.ix_(ii, jj)], float(np.median(s.bed[0])), K, np.sqrt(r2/max(q2, 1.0e-300)), np.sqrt(h2/max(q2/len(w), 1.0e-300))
+
+
+def step_loss(run, f, length, d):
+    """share of the height that a wave of frequency f loses to the time step of RK4 over the length; 0 if N 49 does not set the step"""
+    k = {}
+    for l in open(os.path.join(run, "ctrl.txt")):
+        q = l.split()
+        if len(q) > 2:
+            k[q[0] + q[1]] = q[2]
+    if k.get("A310") != "4" or k.get("N48") != "0" or "N49" not in k:
+        return 0.0, 0.0
+    dt, om = float(k["N49"]), 2.0*np.pi*f
+    z = -1j*om*dt
+    q = wavenumber(om, d)
+    cg = 0.5*om/q*(1.0 + 2.0*q*d/np.sinh(min(2.0*q*d, 500.0)))
+    return 1.0 - min(abs(1.0 + z + z*z/2 + z**3/6 + z**4/24), 1.0)**(length/cg/dt), dt
 
 
 def still_water(run):
@@ -311,6 +337,10 @@ def cmd_analyse(a):
         print("!!! the beaches or generation zones of the FNPF run, --use for the part that is to be corrected")
     lam = 2.0*np.pi/wavenumber(2.0*np.pi*f.max(), max(float(np.median(d[wet])), 0.1))
     print("the shortest waves: %.0f m, %.1f cells" % (lam, lam/dx))
+    loss, dt = step_loss(a.run, float(f.max()), x[-1] - x[0], max(float(np.median(d[wet])), 0.1))
+    if loss > LOSS:
+        print("!!! the time step of %g s (N 49) takes %.0f %% of the height of the shortest waves (period %.1f s) over the length of the box:" % (dt, 100.0*loss, 1.0/f.max()))
+        print("!!! a shorter one, about %.2g s" % (dt*(LOSS/3.0/-np.log(max(1.0 - loss, 1.0e-9)))**0.2))
     if lam/dx < SHORE and h0 > 0.0:
         # a sloping shore: wet points of less than half the depth of the generation zone next to dry ones
         v = np.isfinite(d) & wet
@@ -322,8 +352,8 @@ def cmd_analyse(a):
         near[:, 1:] |= dry[:, :-1]
         near[:, :-1] |= dry[:, 1:]
         if (shallow & near).sum() > 2:
-            print("!!! a sloping shore in the box and only %.1f cells per shortest wave length: the coarse run reflects too much there, K can" % (lam/dx))
-            print("!!! be worse than none; at least %.0f cells (not needed at vertical walls)" % SHORE)
+            print("!!! a sloping shore in the box and only %.1f cells per shortest wave length: too coarse for the waves close to the shore and" % (lam/dx))
+            print("!!! behind an island; at least %.0f cells (not needed at vertical walls)" % SHORE)
 
 
 def cmd_info(a):

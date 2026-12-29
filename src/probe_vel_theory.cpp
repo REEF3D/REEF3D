@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"probe_core.h"
@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ioflow.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include"output_folder.h"
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -51,7 +52,8 @@ probe_vel_theory::probe_vel_theory(lexer *p, fdm *a) : probenum(p->P66)
 		sprintf(name,"./REEF3D_CFD_ProbePoint/REEF3D-CFD-Vel-Probe-Theory-%i.dat",n+1);
 		
 		output_folder_of(name);
-		pout[n].open(name);
+		if(!reefckpt_open(pout[n],name,p->I45))   // I 45: continued
+		continue;
 
 	    pout[n]<<"Vel Probe Theory ID:  "<<n<<endl<<endl;
 		pout[n]<<"x_coord     y_coord     z_coord"<<endl;

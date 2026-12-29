@@ -28,6 +28,7 @@ Author: Hans Bihs
 //  on all ranks) on any.
 
 #include"idiff2_FS_device.h"
+#include"komega_device.h"
 #include"cfd_ckpt.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -59,6 +60,9 @@ void cfd_ckpt_write(lexer *p, reefckpt &ck, const string &tag)
 {
     // N 60: the explicit part of the diffusion that is on the device
     idiff2_FS_device::explicit_flush();
+
+    // and what the k-omega model has there only
+    komega_device::host();
 
     const vector<ckpt_registry::entry> e = grid_arrays(p);
 

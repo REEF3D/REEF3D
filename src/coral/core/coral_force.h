@@ -23,6 +23,10 @@ Architect: Hans Bihs
 // optionally switched on linearly over a ramp time (static pushover, prescribed loads, tests); and a force and moment
 // in time from a table 't Fx Fy Fz [Mx My Mz]' (global, linear in time, zero outside it), added to them: loads
 // recorded elsewhere, e.g. another code's wave excitation, replayed on the body.
+// body_frame: F and M (constant and table) are given in the axes of the body and turn with it: loads made on board (a
+// moving mass that excites the roll of a ship model, a thruster, a load cell fixed to the hull). The body's axes are those
+// of its inertia: the global ones turned by rpy of the body line.
+// periodic: the table repeats with t_last - t_first.
 
 #ifndef CORAL_FORCE_H_
 #define CORAL_FORCE_H_
@@ -48,11 +52,13 @@ namespace coral
         void eval(const model&, double t, VecX &f) const override;
 
         Vec3 F, M;
+        bool body_frame = false;    // F, M and the table in the body's axes
+        bool periodic = false;      // the table repeats
         double until = 1.0e300;     // released (zero) from this time on: free decay from the loaded equilibrium
 
         // the table of F and M in time (columns t Fx Fy Fz and optionally Mx My Mz), times the scale
         void set_table(const std::vector<double> &t, const std::vector<Vec3> &F_t, const std::vector<Vec3> &M_t, double scale=1.0);
-        // F and M of the table at t (zero outside it)
+        // F and M of the table at t (zero outside it unless periodic)
         void table_at(double t, Vec3 &Ft, Vec3 &Mt) const;
 
     private:

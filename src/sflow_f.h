@@ -104,6 +104,7 @@ private:
     void device_edges(lexer*, fdm2D*, ghostcell*);
     void device_fields(lexer*, fdm2D*, ghostcell*, bool stag);   // ... the ghost cells and diagnostics of pulled fields
     void device_walls(lexer*, fdm2D*, ghostcell*);
+    void device_turb(lexer*, fdm2D*, ghostcell*, bool set);      // ... k, epsilon, the eddy viscosity (A 260)
     // sediment transport (S 10, sflow_f_device_sed.cpp): the bed update of the step on the host
     void device_sediment(lexer*, fdm2D*, ghostcell*);
     void device_sediment_set(lexer*, fdm2D*, ghostcell*);        // ... its place in the step, if one is due
@@ -145,6 +146,7 @@ private:
     bool device_mb_si_guess(const std::vector<class sflow_device*>&);
     bool device_mb_si_timestep(lexer*, ghostcell*);
     bool device_mb_outputs(lexer*, fdm2D*, ghostcell*);
+    void device_mb_mass();
     bool device_mb_max_active() const;                  // the maxima of the run on the devices of the blocks
     void device_waves(lexer*, fdm2D*, ghostcell*);      // REEF3D::SEASTATE (A 750): the wave step or exchange when due
     int device_waves_n = -1;                            // ... the wave fields the devices hold (seastate_coupling::updates)

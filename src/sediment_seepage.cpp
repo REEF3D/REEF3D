@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
+#include"reefckpt.h"
 #include"slice4.h"
 #include<sys/stat.h>
 
@@ -316,7 +317,12 @@ void sediment_f::seepage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int advanc
     char name[256];
     snprintf(name,sizeof(name),"./REEF3D_NHFLOW_Sediment/Seepage/seepage-%05d.dat",p->mpirank);
 
-    ofstream out(name, gw_first ? ios::out : ios::app);
+    // the first record of the run: a new file, at a restart (I 45) the one of the checkpoint continued
+    ofstream out;
+    if(gw_first==1)
+    reefckpt_open(out,name,p->I45);
+    else
+    out.open(name,ios::app);
     gw_first = 0;
 
         SLICELOOP4

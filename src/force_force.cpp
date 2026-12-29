@@ -25,13 +25,14 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"amr_grid_lookup.h"
+#include"cfd_press_time.h"
 #include <math.h>
 
 
 void force::force_calc(lexer* p, fdm *a, ghostcell *pgc)
 {
     // this rank's pieces of the surface; with the mesh refinement those of its patches
-    double F[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    double F[8] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
     
     force_sum(p,a,F);
     
@@ -43,6 +44,11 @@ void force::force_calc(lexer* p, fdm *a, ghostcell *pgc)
     Fz = pgc->globalsum(F[2]);
     
     A_tot = pgc->globalsum(F[3]);
+    
+    // the time of the pressure: with the subcycling (G 7 1) the mean over the pieces of the levels
+    tpress = cfd_press_time(p);
+    if(amr!=nullptr && A_tot>0.0)
+    tpress = p->simtime + (tpress-p->simtime)*pgc->globalsum(F[7])/A_tot;
 }
 
 // The pressure of a piece of the surface at the point xs on it, from the sample point xp (P 91 cells off the
@@ -248,7 +254,7 @@ void force::edge_sum(lexer *pf, fdm *af, const int *fi, lexer *pc, fdm *ac, cons
     F[4+d] -= sg*(Sc[0]-Sf[0]);
 }
 
-// the pieces of this grid: F = Fx, Fy, Fz, area, Ax, Ay, Px (added)
+// the pieces of this grid: F = Fx, Fy, Fz, area, Ax, Ay, Px, area times the step of the level (added)
 void force::force_sum(lexer* p, fdm *a, double *F)
 {
     double du,dv,dw,dn,un;
@@ -424,6 +430,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             F[5] += A*ny;
             F[6] += nx>0.0 ? pval : (nx<0.0 ? -pval : 0.0);
             F[3] += A;
+            F[7] += A*cfd_press_step(p,amr_lev);
     }
     
     if(p->B10!=0)

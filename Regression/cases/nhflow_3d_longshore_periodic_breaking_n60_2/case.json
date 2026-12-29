@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_longshore_periodic_breaking",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "nhflow_3d_longshore_periodic_breaking on the reference device in single precision (N 60 2), as the Metal GPU runs it.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "periodic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): periodic sides along the shore (DIVEMesh C 22)"
+ ],
+ "architect": "Hans Bihs"
+}

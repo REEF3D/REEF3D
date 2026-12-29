@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_amr_dike_edge_flood",
+ "np": 4,
+ "same_as": "sflow_2d_amr_dike_edge_flood",
+ "ctrl_add": [
+  "F 72 -24.0 -4.0 -24.0 24.0 2.72",
+  "G 40 1"
+ ],
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_amr_dike_edge_flood on 4 ranks with the patches placed for the load (G 40 1): the gauges of one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "the limits at the patch edges independent of the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

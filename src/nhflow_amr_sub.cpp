@@ -767,7 +767,7 @@ void nhflow_amr::sub_body_mask(lexer *p, fdm_nhf *d)
     vector<double> &V = d->rhsvec.V;
     LOOP
     {
-        const double psi = p->A526*0.5*(p->DXN[IP] + p->DYN[JP]);
+        const double psi = p->A526*MAX(p->DXN[IP],p->DYN[JP]);      // the largest (sixdof_obj_nhflow::hull_width)
         if(d->FB[IJK] < psi + MAX(p->DXN[IP],p->DYN[JP]))
         if(n<V.size())
         V[n] = 0.0;

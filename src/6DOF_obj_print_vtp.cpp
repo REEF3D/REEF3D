@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include<fstream>
@@ -28,6 +28,9 @@ Author: Hans Bihs
 #include"lagoon_store.h"
 #include"output_folder.h"
 #include"6DOF_external.h"
+#include"6DOF_output.h"
+#include"net_interface.h"
+#include"coral/reef3d/coral_sixdof_mooring.h"
 #include<cctype>
 #include<vector>
 
@@ -50,94 +53,44 @@ lagoon_bodies *sixdof_lagoon_bodies(lexer *p)
     return writer;
 }
 
+// how many outputs the body makes now, and the time of its state: the start of the run or the end of the step
+int sixdof_obj::outputs_due(lexer *p, double &t)
+{
+    const bool start = p->count==0;
+    // SFLOW: the surface; NHFLOW, FNPF: the volume (P 19 1) or the surface (P 19 2)
+    const bool surface = p->A10==2 || ((p->A10==5 || p->A10==3) && p->P19==2);
+
+    t = start ? p->simtime : p->simtime + p->dt;
+
+    return sixdof_outputs_due(p,surface,start,t,printtime,printtime_wT,printtime_wF);
+}
+
+// the mooring lines and nets with output num of the first body (they are those of ctrl.txt, the same for all bodies)
+void sixdof_obj::print_lines(lexer *p, int num, double t)
+{
+    if(n6DOF!=0)
+    return;
+
+    for(size_t i=0; i<pmooring.size(); ++i)
+    pmooring[i]->output(p,num,t,c_ + R_*Eigen::Vector3d(X311_xen[i],X311_yen[i],X311_zen[i]));
+
+    if(pnetinter!=nullptr)
+    pnetinter->output(p,num,t);
+}
+
 void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
 {
-    // print normals
+    double t = 0.0;
+    const int due = outputs_due(p,t);
 
-    bool printflag=false;
-    
-    // SFFLOW
-    if(p->A10==2)
+    if(p->mpirank==0)
+    for(int m=0; m<due; ++m)
+    write_vtp(p,t);
+}
+
+void sixdof_obj::write_vtp(lexer *p, double t)
+{
     {
-        if(((p->count%p->P181==0) && p->P182<0.0) 
-            || (p->simtime>printtime && p->P182>0.0) 
-            || (p->count==0 && p->P185==0))
-            printflag=true;
-
-        if(p->P185>0)
-        for(int qn=0; qn<p->P185; ++qn)
-        if(p->simtime>printtime_wF[qn] 
-            && p->simtime>=p->P185_ts[qn] 
-            && p->simtime<=(p->P185_te[qn]+0.5*p->P185_dt[qn]))
-        {
-            printflag=true;
-
-            printtime_wF[qn]+=p->P185_dt[qn];
-        }
-    }
-    
-    // NHFLOW
-    if((p->A10==5||p->A10==3))
-    {
-        if(p->P19==1)
-        if(((p->count%p->P20==0) && p->P30<0.0) 
-            || (p->simtime>printtime && p->P30>0.0) 
-            || (p->count==0 && p->P35==0))
-            printflag=true;
-            
-        if(p->P19==2)
-        if(((p->count%p->P181==0) && p->P182<0.0) 
-            || (p->simtime>printtime && p->P182>0.0) 
-            || (p->count==0 && p->P185==0))
-            printflag=true;
-        
-
-        if(p->P185>0)
-        for(int qn=0; qn<p->P185; ++qn)
-        if(p->simtime>printtime_wF[qn] 
-            && p->simtime>=p->P185_ts[qn] 
-            && p->simtime<=(p->P185_te[qn]+0.5*p->P185_dt[qn]))
-        {
-            printflag=true;
-
-            printtime_wF[qn]+=p->P185_dt[qn];
-        }
-    }
-
-    // CFD
-    if(p->A10==6)
-    {
-        if(((p->count%p->P20==0) && p->P30<0.0) 
-            || (p->simtime>printtime && p->P30>0.0) 
-            || (p->count==0 && p->P35==0))
-            printflag=true;
-
-        if(p->P35>0)
-        for(int qn=0; qn<p->P35; ++qn)
-        if(p->simtime>printtime_wT[qn] 
-            && p->simtime>=p->P35_ts[qn] 
-            && p->simtime<=(p->P35_te[qn]+0.5*p->P35_dt[qn]))
-        {
-            printflag=true;
-
-            printtime_wT[qn]+=p->P35_dt[qn];
-        }
-    }
-
-    if(p->mpirank==0 && printflag)
-    {
-        if(p->A10==6)
-        printtime+=p->P30;
-        
-        if(p->A10==2)
-        printtime+=p->P182;
-        
-        if((p->A10==5||p->A10==3) && p->P19==1)
-        printtime+=p->P30;
-        
-        if((p->A10==5||p->A10==3) && p->P19==2)
-        printtime+=p->P182;
-
         int num=0;
         if(p->P15==1)
             num = p->printcount_sixdof;
@@ -154,6 +107,8 @@ void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
         else if(p->A10==6)
             sprintf(path,"./REEF3D_CFD_6DOF_VTP/REEF3D-6DOF-%i-%06i.vtp",n6DOF,num);
 
+        print_lines(p,num,t);
+
         // P 18: the body in the LAGOON store, its mesh once and its motion (x = R x0 + c);
         // P 18 1 leaves out the VTP file then (P 18 2 writes it as well)
         bool stored = false;
@@ -169,12 +124,12 @@ void sixdof_obj::print_vtp(lexer *p, ghostcell *pgc)
             }
             const double R[9] = {R_(0,0), R_(0,1), R_(0,2), R_(1,0), R_(1,1), R_(1,2), R_(2,0), R_(2,1), R_(2,2)};
             const double c[3] = {c_(0), c_(1), c_(2)};
-            stored = sixdof_lagoon_bodies(p)->output(n6DOF, 3*tricount, x0.data(), x.data(), R, c, p->simtime, num);
+            stored = sixdof_lagoon_bodies(p)->output(n6DOF, 3*tricount, x0.data(), x.data(), R, c, t, num);
 
             // the objects of the external dynamics (REEF3D::CORAL: the mooring lines) with the outputs of the
             // first body, at its time and output number
             if(n6DOF==0 && sixdof_external::store()!=nullptr)
-            sixdof_external::store()->store_output(p,p->simtime,num);
+            sixdof_external::store()->store_output(p,t,num);
         }
         if(stored && p->P18==1)
         {

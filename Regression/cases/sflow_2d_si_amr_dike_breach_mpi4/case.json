@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_amr_dike_breach",
+ "np": 4,
+ "same_as": "sflow_2d_si_amr_dike_breach",
+ "same_as_rtol": 1e-05,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_si_amr_dike_breach on 4 ranks, the patch cut next to the notch and the wet front: the gauges of one rank (those of the patch and the wave gauges, read on the patch at the rank boundary too) within the tolerance of the eta solve.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::si_pdep: a dry cell that another patch of the level holds is a fine cell",
+  "sflow_amr::fills_current with the semi-implicit step: outputs on the patch next to a rank boundary"
+ ],
+ "architect": "Hans Bihs"
+}

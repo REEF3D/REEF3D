@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"wave_lib.h"
 #include"lexer.h"
 #include"fdm2D.h"
+#include"sflow_subgrid.h"
 #include"ghostcell.h"
 #include<iomanip>
 
@@ -162,9 +163,21 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
         if(gs[n][3]!=sc)
         continue;
 
-            const double h0 = b->depth(i,j);
-            const double hi = b->eta(i,j) + b->depth(i,j);
+            double h0 = b->depth(i,j);
+            double hi = b->eta(i,j) + b->depth(i,j);
+            bool dry = false;
 
+            // subgrid bathymetry (A 237 1): the depth of the wet part of the boundary face, the mean bed of the cell can lie
+            // above the water. Dry face: the level of the background alone, it floods the face once it reaches its ground
+            if(b->sg!=nullptr)
+            {
+            hi = p->wet[IJ]==1 ? b->sg->edge_depth(di,dj,b->eta(i,j)) : 0.0;
+            dry = hi<=p->A244;
+            hi = fmax(hi,p->A244);
+            h0 = hi - b->eta(i,j);
+            }
+
+            else
             if(p->wet[IJ]==0 || hi<=1.0e-6 || h0<=1.0e-6)
             continue;
 
@@ -193,7 +206,7 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
                 const double dz = (eb + ew + p->wd - b->bed(i,j))/double(p->B160);
 
                 double su=0.0, sv=0.0, sw=0.0;
-                double zl = -p->wd;
+                double zl = b->bed(i,j) - p->wd;
                 for(int qn=0; qn<=p->B160; ++qn)
                 {
                 su += wave_u(p,pgc,xg,yg,zl);
@@ -247,6 +260,12 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
                 ung = z->has_Q ? uq : (xedge ? nn*ub : nn*vb);
             }
 
+            if(dry)
+            {
+            hg = hi;
+            ung = 0.0;
+            }
+
             edge_h[size_t(side-1)*size_t(p->imax*p->jmax) + IJ] = hg;
 
             // inflow: tangential velocity of the background (+ waves), outflow: of the interior
@@ -266,7 +285,16 @@ void iowave::sflow_open_edges(lexer *p, fdm2D *b, ghostcell *pgc, slice &U, slic
             }
 
             const double wg = in ? wwc : b->W(i,j);
-            const double eg = (z->method==bc_method::riemann || z->method==bc_method::clamp_level) ? hg - h0 : b->eta(i,j);
+            double eg = (z->method==bc_method::riemann || z->method==bc_method::clamp_level) ? hg - h0 : b->eta(i,j);
+
+            if(b->sg!=nullptr)
+            {
+            if(dry)
+            eg = eb;
+
+            // a level of its own: Riemann and clamped level edges, a dry face (sflow_momentum_SI::bc_setup)
+            b->sg->set_edge(p,di,dj,(dry || z->method==bc_method::riemann || z->method==bc_method::clamp_level) ? eg : -1.0e20);
+            }
 
             for(int q=1; q<=3; ++q)
             {
@@ -319,7 +347,10 @@ void iowave::sflow_open_edges_eta(lexer *p, fdm2D *b, slice &eta)
             // Riemann, clamped level: h_g of this step; Flather, clamped discharge: zero gradient
             const bool own_h = z->method==bc_method::riemann || z->method==bc_method::clamp_level;
             const size_t e = size_t(side-1)*size_t(p->imax*p->jmax) + IJ;
-            const double eg = (own_h && e<edge_h.size() && edge_h[e]>0.0) ? edge_h[e] - b->depth(i,j) : eta(i,j);
+            double eg = (own_h && e<edge_h.size() && edge_h[e]>0.0) ? edge_h[e] - b->depth(i,j) : eta(i,j);
+
+            if(b->sg!=nullptr)
+            eg = b->sg->edge(p,di,dj)>-1.0e19 ? b->sg->edge(p,di,dj) : eta(i,j);
 
             for(int q=1; q<=3; ++q)
             eta(i+q*di,j+q*dj) = eg;

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_sed_amr_finebed",
+ "ctrl_set": {
+  "G 7": "1",
+  "G 10": "-16 16 -16 0"
+ },
+ "description": "sflow_2d_sed_amr_finebed with the edge of the patch through the breach, subcycled (G 7 1): the coarse cells next to the patch in thin water, eroding on both sides; closed basin, the volume to round-off (mass log).",
+ "steps": 250,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "sediment",
+  "wetdry",
+  "subcycling"
+ ],
+ "covers": [
+  "sflow_amr::sub_budget, mass_hook: the water of the cells next to the patches in a subcycled step"
+ ],
+ "architect": "Hans Bihs"
+}

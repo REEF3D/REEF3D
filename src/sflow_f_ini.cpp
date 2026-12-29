@@ -130,10 +130,6 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     pgc->gcsl_start4(p,b->bed,50);
     }
     
-    // fine bed of the mesh refinement (G 60 1): the level-0 cells inside a tile of amr-bed.dat take the mean of their
-    // samples (sflow_amr_bed.cpp)
-    sflow_amr::fbed_level0(p,b,pgc);
-
     // sediment transport (S 10): the bed of the flow is the bed of the sediment, max(erodible bed, solids)
     // (sediment_f::ini_sflow, update_sflow). It is set here, before the water depth, the wet cells and the
     // inflow are initialised with it, and the erodible bed takes the sweeps A 209 of the flow bed. Before,
@@ -159,7 +155,14 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
         
         pgc->gcsl_start4(p,b->topobed,50);
         }
-        
+    }
+
+    // fine bed of the mesh refinement (G 60 1): the level-0 cells inside a tile of amr-bed.dat take the mean of their
+    // samples (sflow_amr_bed.cpp), after the sweeps A 209; with S 10 as the erodible bed
+    sflow_amr::fbed_level0(p,b,pgc);
+
+    if(p->S10>0)
+    {
         SLICELOOP4
         b->bed(i,j) = b->bed0(i,j) = MAX(b->topobed(i,j),b->solidbed(i,j));
         
@@ -284,6 +287,13 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // REEF3D::HYDRO (R 10 - R 50): the level-0 object with the inputs of all grids (the patches and blocks: sflow_amr_hydro.cpp)
     if(hydro_sflow::active(p))
     {
+        if(p->R130>0 && pamr!=nullptr)
+        {
+            if(p->mpirank==0)
+            cout<<"!!! HYDRO: groundwater (R 130 1) with mesh refinement and multi-block grids is not available yet !!!"<<endl;
+            pgc->final(true);
+        }
+
         if((p->R120>0 || p->R100==2) && pamr!=nullptr && (p->G1>0 || p->geo_mb==0))
         {
             if(p->mpirank==0)
@@ -296,6 +306,8 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
 
         if(pamr==nullptr)
         b->hydro->sewer_ini(p,b,pgc,{{p,b}});
+
+    b->hydro->ground_ini(p,b,pgc);
     }
 
     // REEF3D::HYDRO catchment model coupled with SFLOW (R 100 2): before a restart reads its state

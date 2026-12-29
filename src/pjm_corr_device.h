@@ -61,7 +61,9 @@ using namespace std;
 // The boundary conditions of the correction are two bytes per cell, made on the host from the flags as
 // poisson_pcorr sets them (bc_noflux_mask: zero normal gradient at walls, inflow and wave generation; the
 // correction 0 outside every other face; one face of a closed domain pinned) and made again when the flags
-// change.
+// change. An outflow with a fixed pressure (B 77 1, 3, 4, 10; outflow_pressure.h): the value of the correction
+// beyond the face is outflow_pressure() - p, worked out on the host for the cells next to the outflow and sent;
+// the kernel cfk_pout adds it to their right-hand sides.
 //
 // The solve stops at the residual reduction N 44, but not below 1e-6: single precision does not reach the
 // 1e-8 of the CPU solve (REEF3D_CFD_DEVICE_PTOL sets another value).
@@ -69,7 +71,7 @@ using namespace std;
 // Not covered, the projection of the host runs (use() and masks() print the reason once): more than one
 // rank, 2D, the mesh refinement, periodic sides, another density than the two-phase one of the level set,
 // compressible air (W 30, W 32), the single phase of PIC, X 49, closed faces in solids (D 32, D 1 2), a
-// porous medium, patch outlets and the outflow with a fixed pressure, CPM coupling, the three-phase slide.
+// porous medium, patch outlets, CPM coupling, the three-phase slide.
 // REEF3D_CFD_DEVICE_PROJECTION=0: the projection of the host.
 // REEF3D_CFD_DEVICE_PCHECK=1: the host makes its matrix and right-hand side as well, and the largest
 // differences to the rows of the kernel are printed at the steps of P 12.
@@ -110,6 +112,9 @@ private:
     long oU=0, oV=0, oW=0, oPHI=0, oPR=0;
     long oN[3]={}, oP[3]={}, oS[3]={};
     long bM = 0;                          // the bytes of the kernels in the fixed block
+    long bO = 0, oOV = 0, capo = 0;       // the outflow faces with a fixed pressure: their cells, the values
+    std::vector<int> outc;                // (i, j, k) of these cells
+    std::vector<double> outv;
 
     int nlev = 0;
     long rsk=0, rsi=0, rhh=0;

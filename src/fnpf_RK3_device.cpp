@@ -111,7 +111,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         // host assembly (the face data of the solve), then the potential of the device back
         // the operator of the initial state with the rows of its body columns (the psi solves of the first stage
         // come before the first stage's own operator)
-        body_band(p,c);
+        body_band(p,c,pgc);
         pdev->operator_init(p);
         pgc->start7V(p,c->Fi,c->bc,gcval);
         c->colmask = bod_mask.data();
@@ -333,7 +333,7 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             pbody->solve_pre(p,c,pgc);
 
             // the band of the new geometry: the rows of its body columns
-            body_band(p,c);
+            body_band(p,c,pgc);
             const double tc = pgc->timer();
             c->colmask = bod_mask.data();
             plap0->assemble_only = true;
@@ -824,7 +824,7 @@ void fnpf_RK3::device_summary(lexer *p)
 }
 
 // X 10: the Chebyshev distance in columns from the columns with a body node (the free-surface node too), at most 127
-void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c)
+void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
     static_assert(bod_r==fnpf_body::band_r, "the band of the host (fnpf_RK3::bod_r) is that of fnpf_body");
 
@@ -861,6 +861,19 @@ void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c)
     if(i1<0)
     return;
 
+    // the columns of the water around the bodies whose momentum enters the loads: their velocities are needed, as in
+    // the columns within band_v
+    bod_load.assign(size_t(nx)*size_t(ny),0);
+    pbody->load_columns(p,pgc,bod_load);
+
+    ILOOP
+    JLOOP
+    if(bod_load[size_t(i)*ny+j])
+    {
+    i0 = MIN(i0,i); i1 = MAX(i1,i);
+    j0 = MIN(j0,j); j1 = MAX(j1,j);
+    }
+
     // the Chebyshev distance (two passes of the 8-neighbour distance, exact) in the bounding box widened by
     // bod_far: every user of the mask asks for distances up to bod_r, the columns beyond keep 127
     const int a0 = MAX(i0-bod_far,0), a1 = MIN(i1+bod_far,nx-1);
@@ -873,6 +886,10 @@ void fnpf_RK3::body_band(lexer *p, fdm_fnpf *c)
     for(int jj=c0; jj<=c1; ++jj)
     if(b[size_t(ii)*ny+jj])
     d[size_t(ii-a0)*wy+jj-c0] = 0;
+
+    else
+    if(bod_load[size_t(ii)*ny+jj])
+    d[size_t(ii-a0)*wy+jj-c0] = fnpf_body::band_v;
 
     for(int ii=a0; ii<=a1; ++ii)
     for(int jj=c0; jj<=c1; ++jj)

@@ -44,7 +44,7 @@ void sflow_device::brk_ini(lexer *p,fdm2D *b)
     P.a355=p->A355;
     P.dxm=p->DXM;
     P.bg=9.81;           // as sflow_eta::breaking
-    P.nub=(brk==2 && p->A212==2) ? p->A250 : 0.0;
+    P.nub=(brk==2 && p->A212!=0) ? p->A250 : 0.0;
     P.bn=0;
     P.brl=1;
 

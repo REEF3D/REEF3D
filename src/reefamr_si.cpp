@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"reefmg_core.h"
 #include"reefmg2D.h"
 #include"si_eta2D.h"
+#include"sflow_subgrid.h"
 #include"matrix2D.h"
 #include"vec2D.h"
 #include"lexer.h"
@@ -1821,6 +1822,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
     const double tp0 = rprof().on ? rsi_prof::now() : 0.0;
 
+    // SFLOW with subgrid bathymetry (A 237 1): the Newton iteration of sflow_subgrid::solve over the cells of all grids
+    const bool subgrid = rsg[0]->R.sg!=nullptr;
+
+    if(subgrid && itmax>1)
+    itmax = sflow_subgrid::ITMAX;
+
     for(int it=0; it<itmax; ++it)
     {
         // the rows of every grid, the right-hand side and the initial guess (the grids in threads)
@@ -1830,7 +1837,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
             lexer *q = c->q;
             si_eta2D *e = c->R.e;
 
+            if(subgrid)
+            c->R.sg->rows(q,*c->R.rhsW,*c->R.bdiag,*c->R.etaI,e->wd_rhs(),e->wd_react());
+
+            else
             e->wd_rows(q,*c->R.rhsW,*c->R.depth,*c->R.bdiag);
+
             e->build(q,*c->R.ax,*c->R.ay,e->wd_rhs(),*c->R.etaI,e->wd_react());
 
             const vec2D &b = e->rhsv();
@@ -1893,6 +1905,22 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         if(itmax==1)
         break;
 
+        if(subgrid)
+        {
+            double err = 0.0, ea = 0.0;
+
+            for(auto c : rsg)
+            for(size_t k=0; k<c->leaf.size(); k+=3)
+            err = std::max(err,c->R.sg->change(c->leaf[k],c->leaf[k+1],(*c->R.etaI)(c->leaf[k],c->leaf[k+1])));
+
+            MPI_Allreduce(&err,&ea,1,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+
+            if(ea<sflow_subgrid::TOL)
+            break;
+
+            continue;
+        }
+
         // new wet pattern (dry islands with water and without an exit wet again, si_eta2D::wd_islands; multi-block
         // grids without patches).  Only the changes of the leaf cells count: the covered rows are not in the system,
         // and their pattern follows the covered eta of the fill (the cells of an island under a patch, dry with the mean
@@ -1942,7 +1970,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         si_eta2D *e = c->R.e;
         const vector<int> &w = c->leaf;
         for(size_t k=0; k<w.size(); k+=3)
-        if(e->wd_pattern(w[k],w[k+1])<0.5)
+        if(subgrid ? (*c->R.etaI)(w[k],w[k+1])<=c->R.sg->low(w[k],w[k+1]) : e->wd_pattern(w[k],w[k+1])<0.5)
         ++dry;
     }
     MPI_Allreduce(&dry,&alldry,1,MPI_INT,MPI_SUM,pgc->mpi_comm);

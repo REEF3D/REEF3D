@@ -75,6 +75,8 @@ public:
     void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&) override;
     void stage(lexer*, fdm*, ghostcell*, int, field&, field&, field&) override;
     void mask_convection(lexer*, fdm*, int, const double*, field&) override;
+    void ckpt_state(lexer*, std::vector<double>&, std::vector<double>&) override;
+    bool ckpt_restore(lexer*, fdm*, ghostcell*, const std::vector<double>&, const std::vector<std::vector<double> >&, bool) override;
 
 private:
     // seeding (pic_f_seed.cpp)
@@ -97,6 +99,8 @@ private:
 
     // interpolation, also in the ghost cells (pic_f_ipol.cpp)
     double ipol(lexer*, field&, int, double, double, double) const;
+    void ipol3(lexer*, field&, field&, field&, double, double, double, double&, double&, double&) const;
+    static double ipol_at(lexer*, field&, int, int, int, double, double, double);
     int cell(const double*, int, double) const;
     int stencil(lexer*, int, double, double, double, int*, int*, int*, double*) const;
     void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
@@ -110,6 +114,8 @@ private:
     // parallel (pic_f_xchange.cpp)
     void xchange(lexer*, ghostcell*);
     void halo(lexer*, ghostcell*, std::vector<double>&, bool vel=false);
+    void periodic_ini(lexer*, ghostcell*);
+    void across(pic_data&, int, double) const;
     void sendrecv(ghostcell*, int, int, std::vector<double>&, std::vector<double>&, std::vector<double>&, int);
 
     // the free surface from the particles (pic_f_phi.cpp; F 81 1, 2)
@@ -129,9 +135,10 @@ private:
     // the velocity of the water, extended into the air (pic_f_extend.cpp; F 81 1, 2)
     void wall_velocity(lexer*, fdm*, ghostcell*);
     void wall_ghost(lexer*);
+    void inflow_ghost(lexer*,fdm*);
     void column_momentum(lexer*, fdm*, ghostcell*);
     static double column_weight(lexer*, fdm*, int, int, int, int, int);
-    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double);
+    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double, bool perx=false, bool pery=false);
     static const int NCOL = 5;
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
@@ -144,6 +151,8 @@ private:
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
+    std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
+    double ipol_water(lexer*, field&, int, double, double, double) const;
     void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 
@@ -196,6 +205,14 @@ private:
     bool outflowsrc = false;                            // those of x-max
     std::vector<char> awaend;                           // per boundary cell (y, z) at x-max: active absorption
 
+    // checkpoints (pic_f_ckpt.cpp)
+    void ckpt_counters(lexer*, std::vector<double>&) const;
+    bool ckpt_counters_restore(lexer*, const std::vector<double>&, size_t&);
+    void ckpt_mine(const std::vector<std::vector<double> >&, std::vector<pic_data>&) const;
+
+    // 3D: the particles in the order of the cells (pic_f_xchange.cpp)
+    void order(lexer*);
+
     // output (pic_f_print.cpp)
     void print(lexer*, ghostcell*);
     bool print_due(lexer*) const;
@@ -213,7 +230,10 @@ private:
     std::vector<double> gh;
 
     double xloc_s,xloc_e,yloc_s,yloc_e,zloc_s,zloc_e;   // the subdomain
-    double xglo_s,xglo_e,yglo_s,yglo_e,zglo_s,zglo_e;   // the domain
+    double xglo_s,xglo_e,yglo_s,yglo_e,zglo_s,zglo_e;   // the domain; a periodic side has no wall: at infinity
+    bool per[3] = {false,false,false};                  // periodic sides (DIVEMesh C 21, C 22), the domain between them
+    bool perself[3] = {false,false,false};              // with one rank between them
+    double per_s[3] = {0.0,0.0,0.0}, per_e[3] = {0.0,0.0,0.0};
     int fmarg;                // the ghost cells of the fields (lexer::margin; increment::marge offsets the coordinates)
     int npd;                  // particles per cell and direction (F 83)
     int npc;                  // particles per cell

@@ -1,0 +1,23 @@
+{
+ "description": "SFLOW semi-implicit with subgrid bathymetry (A 237 1): rain (R 10 1, 50 mm/h), infiltration (R 30 1, 20 mm/h) and evaporation (R 20) on dry hills: the losses act on the part of a cell under water, the dry part takes the rain that falls on it up to its infiltration.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "geo.dat",
+  "subgrid-topo.asc"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying",
+  "hydro"
+ ],
+ "covers": [
+  "hydro_sflow::grid_sinks with sflow_subgrid"
+ ],
+ "architect": "Hans Bihs"
+}

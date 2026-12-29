@@ -200,6 +200,7 @@ void sflow_amr::sub_end(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     const int m = msub[1];
     const double dtl = dt/double(m);
+    sub_budget(0);
     for(int kk=0; kk<m; ++kk)
     sub_level(p,pgc,1,kk,t+double(kk)*dtl,dtl);
     }
@@ -223,6 +224,7 @@ void sflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, doub
         c->pp->simtime = t;
         c->pp->count = p->count;
         c->pp->amr_follow(*p);
+        c->b->pwlf = 1.0/double(msub[l]);
         c->pmom->inflow(c->pp,c->b,pgc,pflow_void);
     }
     }
@@ -332,6 +334,7 @@ void sflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, doub
     {
     const int m = msub[l+1];
     const double dtl = dt/double(m);
+    sub_budget(l);
     for(int kk=0; kk<m; ++kk)
     sub_level(p,pgc,l+1,kk,t+double(kk)*dtl,dtl);
     }
@@ -371,6 +374,81 @@ void sflow_amr::sub_sync(lexer *p, ghostcell *pgc, int l, int k, double dt)
     bous_sync(p,pgc,l,k);
 }
 
+// the coarse cell a face of the flux registers corrects, outside the patch: the face is its high side for side 0/2, its
+// low side for side 1/3; returns the factor of the flux in its water depth
+double sflow_amr::sub_face(lexer *q, const reefamr_match &m, int &ii, int &jj)
+{
+    ii = m.fi + (m.side==1 ? 1 : 0);
+    jj = m.fj + (m.side==3 ? 1 : 0);
+    const double sg = (m.side==0 || m.side==2) ? -1.0 : 1.0;
+
+    // (curvilinear grid: length of the coarse face over the area of the corrected cell)
+    return (q->geo_curv==1) ? sg*((m.dir==0) ? q->LEN1[lij(q,m.fi,m.fj)] : q->LEN2[lij(q,m.fi,m.fj)])/q->AREA2D[lij(q,ii,jj)]
+         : (m.dir==0) ? sg/q->DXN[ii+marge] : sg*p0->y_dir/q->DYN[jj+marge];
+}
+
+// the water the level-l cells next to finer patches have for them, before the patches take their steps: that of the end of
+// their own step without the coarse flux of the faces next to the patches, which the refluxing replaces with the fine one.
+// The outflow of the cells around the patches is limited with it (prolong_parent, sflow_eta::positivity_limit).  With the
+// water interpolated between the start and the end of the step, the patches could take what the cell had given to its other
+// faces, the refluxing took it below the film A 244, and wetting and drying put the film back: volume from nothing.  That it
+// is not below the film itself: the cells do not pass on what the patches gave them (fdm2D::subi, mass_hook)
+void sflow_amr::sub_budget(int l)
+{
+    sbud.resize(P.size()+1);
+    sbudq.resize(P.size()+1);
+
+    vector<int> grids;
+    if(l==0)
+    grids.push_back(-1);
+    else
+    grids = lev[l];
+
+    struct part { int q,side; double wl,d; };
+    vector<part> C;
+
+    for(int g : grids)
+    {
+        const int t = g+1;
+        gh G = grid(g);
+        lexer *q = G.q;
+        const size_t n = (size_t)q->imax*q->jmax;
+
+        if(sbud[t].size()!=n)
+        sbud[t].assign(n,NAN);
+        else
+        for(int k : sbudq[t])
+        sbud[t][k] = NAN;
+        sbudq[t].clear();
+
+        // in the order of the sides, as in sub_reflux
+        C.clear();
+        auto put = [&](const reefamr_match &m, double cf)
+        {
+            int ii,jj;
+            const double f = sub_face(q,m,ii,jj);
+            C.push_back({lij(q,ii,jj),m.side,G.b->WL(ii,jj),f*cf});
+        };
+        for(size_t k=0; k<match[t].size(); ++k)
+        put(match[t][k],cregL[t][5*k+4]);
+        for(size_t k=0; k<rmatch[t].size(); ++k)
+        put(rmatch[t][k],cregR[t][5*k+4]);
+
+        std::sort(C.begin(),C.end(),[](const part &a, const part &b) { return a.q!=b.q ? a.q<b.q : a.side<b.side; });
+
+        for(const part &e : C)
+        {
+            double &w = sbud[t][e.q];
+            if(std::isnan(w))
+            {
+                w = e.wl;
+                sbudq[t].push_back(e.q);
+            }
+            w -= e.d;
+        }
+    }
+}
+
 // coarse cells of level l next to the level-(l+1) patches: the summed fine face fluxes replace
 // the summed coarse ones
 void sflow_amr::sub_reflux(int l)
@@ -407,16 +485,11 @@ void sflow_amr::sub_reflux(int l)
         lexer *q = G.q;
         fdm2D *pb = G.b;
 
-        // corrected cell: outside the patch, the face is its high side for side 0/2, its low side
-        // for side 1/3; ipol 4 continuity (WL), 1 UH, 2 VH, 3 WH
+        // corrected cell and factor of its face (sub_face); ipol 4 continuity (WL), 1 UH, 2 VH, 3 WH
         auto fix = [&](const reefamr_match &m, const double *d)
         {
-            const int ii = m.fi + (m.side==1 ? 1 : 0);
-            const int jj = m.fj + (m.side==3 ? 1 : 0);
-            const double sg = (m.side==0 || m.side==2) ? -1.0 : 1.0;
-            // (curvilinear grid: length of the coarse face over the area of the corrected cell)
-            const double f = (q->geo_curv==1) ? sg*((m.dir==0) ? q->LEN1[lij(q,m.fi,m.fj)] : q->LEN2[lij(q,m.fi,m.fj)])/q->AREA2D[lij(q,ii,jj)]
-                           : (m.dir==0) ? sg/q->DXN[ii+marge] : sg*p0->y_dir/q->DYN[jj+marge];
+            int ii,jj;
+            const double f = sub_face(q,m,ii,jj);
 
             pb->WL(ii,jj) += f*d[4];
             pb->UH(ii,jj) += f*d[1];

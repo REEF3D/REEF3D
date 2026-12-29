@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "3d",
+  "dambreak",
+  "pic",
+  "onestep"
+ ],
+ "description": "Dam break from the corner of a closed box in 3D with F 81 2 and small time steps (N 47 0.1): the splash stays at a few m/s. With the velocity of the water extended linearly into the air without a limit, and drops moving with the air, it went to 500 m/s and lost most of its water.",
+ "covers": [
+  "pic_f::ext_layer, the limit of the extension",
+  "pic_f::ballistic, ipol_water with F 81 2"
+ ],
+ "architect": "Hans Bihs"
+}

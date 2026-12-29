@@ -504,7 +504,7 @@ namespace
                  <<(frombody ? "displacement body" : "hull")<<" to the bottom along the normal "<<1.0e3*gmin<<" mm"<<std::endl;
     }
 
-    void write_stl(const char *name, const std::vector<double> &buf)
+    void dispbody_stl(const char *name, const std::vector<double> &buf)
     {
         FILE *fp = fopen(name,"w");
         if(fp==nullptr)
@@ -672,7 +672,7 @@ void nhflow_shipbl_apply(lexer *p, ghostcell *pgc, double **&tri_x, double **&tr
         bl.log.clear();
 
         if(mode!=2 && int(envd("NHF_BL_DUMP",0.0))!=0)
-        write_stl("./REEF3D_NHFLOW_6DOF/NHF_BL_dispbody.stl",buf);
+        dispbody_stl("./REEF3D_NHFLOW_6DOF/NHF_BL_dispbody.stl",buf);
 
         if(mode==1)
         {
@@ -948,7 +948,7 @@ void sixdof_obj_nhflow::shipbl_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
         bl.log.clear();
 
         if(dumping!=0 && lastup)
-        write_stl("./REEF3D_NHFLOW_6DOF/NHF_BL_dispbody2.stl",buf);
+        dispbody_stl("./REEF3D_NHFLOW_6DOF/NHF_BL_dispbody2.stl",buf);
 
         if(lastup)
         {

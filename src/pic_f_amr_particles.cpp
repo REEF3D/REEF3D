@@ -101,21 +101,30 @@ void pic_f_amr::tables()
             {
                 const int I[3] = {i+a+o[0],j+b+o[1],k+e+o[2]};
 
-                if(!pamr->in_domain(lg,I))
+                int J[3];
+                if(!pamr->wrap(lg,I,J))
                 continue;
 
-                rim = (lg>0 && !pamr->refined(lg,I)) || pamr->covered(lg,I);
+                rim = (lg>0 && !pamr->refined(lg,J)) || pamr->covered(lg,J);
             }
 
             T.rim[id(c)] = rim ? 1 : 0;
         }
 
+        // (periodic sides: the grids and their images beyond the sides, the grid itself among them)
+        const int px = g0->per[0] ? 1 : 0, py = g0->per[1] ? 1 : 0;
+
         for(int D=0; D<nr+ngp; ++D)
+        for(int hx=-px; hx<=px; ++hx)
+        for(int hy=-py; hy<=py; ++hy)
         {
             const int l = D<nr ? 0 : pamr->GP[D-nr].lev;
+            const bool image = hx!=0 || hy!=0;
+            const int over = image ? 1+(hx+1)*3+hy+1 : 0;
+            const int sh[3] = {hx*pamr->gn(l,0),hy*pamr->gn(l,1),0};
 
             // the grid itself
-            if(D<nr ? (g<0 && D==pamr->myrank) : (g>=0 && pamr->GP[D-nr].rank==pamr->myrank && pamr->GP[D-nr].lid==g))
+            if(!image && (D<nr ? (g<0 && D==pamr->myrank) : (g>=0 && pamr->GP[D-nr].rank==pamr->myrank && pamr->GP[D-nr].lid==g)))
             continue;
 
             // the box of D, and the part of it with a band around that this grid reaches (cells of level l)
@@ -134,6 +143,9 @@ void pic_f_amr::tables()
                 B0[d] = pamr->GP[D-nr].lo[d];
                 B1[d] = pamr->GP[D-nr].hi[d];
                 }
+
+                B0[d] += sh[d];
+                B1[d] += sh[d];
 
                 const int act = pamr->gn(0,d)>1 ? 1 : 0;
                 const int rl = pamr->ratio(l,d), rg = pamr->ratio(lg,d);
@@ -162,7 +174,7 @@ void pic_f_amr::tables()
             for(int J=std::max(E0[1],B0[1]); J<=std::min(E1[1],B1[1]); ++J)
             for(int K=std::max(E0[2],B0[2]); K<=std::min(E1[2],B1[2]); ++K)
             {
-                const int C[3] = {I,J,K};
+                const int C[3] = {I-sh[0],J-sh[1],K};
                 near[(I-E0[0])*st[0] + (J-E0[1])*st[1] + (K-E0[2])] = pamr->covered(l,C) ? 0 : 1;
             }
 
@@ -207,11 +219,12 @@ void pic_f_amr::tables()
                     if(l>lg)
                     T.edge[q] = 1;
 
-                    if(last[q]==D)
+                    if(last[q]==16*D+over)
                     continue;
 
-                    last[q] = D;
+                    last[q] = 16*D+over;
                     T.dest.push_back(D);
+                    T.over.push_back(char(over));
                     T.next.push_back(T.head[q]);
                     T.head[q] = int(T.dest.size())-1;
                 }
@@ -234,7 +247,11 @@ double pic_f_amr::volref(int l, const int *I) const
 // the leaf cell of a position: level l, cell I of the level; false outside of the domain
 bool pic_f_amr::leaf(double x, double y, double z, int &l, int *I) const
 {
-    const double X[3] = {x,y,z};
+    double X[3] = {x,y,z};
+
+    for(int d=0; d<2; ++d)
+    if(g0->per[d])
+    X[d] += X[d]<g0->per_s[d] ? g0->per_e[d]-g0->per_s[d] : (X[d]>=g0->per_e[d] ? g0->per_s[d]-g0->per_e[d] : 0.0);
 
     for(int d=0; d<3; ++d)
     {
@@ -390,6 +407,11 @@ void pic_f_amr::ghosts(bool vel)
                 // finer on the rank of the patch (below)
                 const bool other = vel && l!=lg;
 
+                // near the image of a grid beyond a periodic side: its place there
+                const int ov = T.over[h];
+                const double sx = ov>0 ? -double((ov-1)/3-1)*(g0->per_e[0]-g0->per_s[0]) : 0.0;
+                const double sy = ov>0 ? -double((ov-1)%3-1)*(g0->per_e[1]-g0->per_s[1]) : 0.0;
+
                 if(other)
                 for(auto &t : one)
                 {
@@ -408,14 +430,14 @@ void pic_f_amr::ghosts(bool vel)
                     }
                     else
                     for(int m=0; m<3; ++m)
-                    t.b[m] = t.xn[m];
+                    t.b[m] = t.xn[m] + (m==0 ? sx : (m==1 ? sy : 0.0));
                 }
 
                 std::vector<double> &out = rk==me ? (other && l>lg ? up[gd+1] : F(gd).gh) : sb[rk];
 
                 for(const auto &t : one)
                 {
-                    const double r[pic_f::NH+12] = {t.x,t.y,t.z,t.vol,t.u,t.v,t.w,t.b[0],t.b[1],t.b[2],t.b[3],t.b[4],t.b[5],t.b[6],t.b[7],t.b[8]};
+                    const double r[pic_f::NH+12] = {t.x+sx,t.y+sy,t.z,t.vol,t.u,t.v,t.w,t.b[0],t.b[1],t.b[2],t.b[3],t.b[4],t.b[5],t.b[6],t.b[7],t.b[8]};
 
                     if(rk!=me)
                     out.push_back(double(gd) + (other && l>lg ? 0.5 : 0.0));
@@ -471,9 +493,103 @@ void pic_f_amr::ghosts(bool vel)
     }
 }
 
-// a particle to the grid of its leaf cell, split until it has the size of the level
-void pic_f_amr::place(const pic_data &q, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
+// Still water of F 60 whose level lies between the sub-cells: the upper particle of a column has the water up to the
+// level (pic_f::seed). In a patch it becomes rows of the sub-cells of the patch, the uppermost again up to the level.
+// Split as it is, all its children had more or less water than their sub-cells, and the surface moved from the start:
+// a tank with a level of 10.25 cells and a refined box had 0.1 m/s after 2 s, now as without the box
+void pic_f_amr::still_level()
 {
+    if(p0->F60<=-1.0e20)
+    return;
+
+    const double level = p0->phimean;
+    std::vector<pic_data> &P = g0->P;
+
+    size_t w = 0;
+    for(size_t n=0; n<P.size(); ++n)
+    {
+        const pic_data q = P[n];
+        const int ci = g0->cell(p0->XN,p0->knox,q.x);
+        const int cj = p0->j_dir==1 ? g0->cell(p0->YN,p0->knoy,q.y) : 0;
+        const int ck = g0->cell(p0->ZN,p0->knoz,q.z);
+        const double npd = double(g0->npd);
+        const double dz = p0->DZN[ck+marge]/npd;
+        const double zb = p0->ZN[ck+marge];
+        const double zc = zb + (std::floor((q.z-zb)/dz)+0.5)*dz;    // the middle of its sub-cell
+        const double full = 0.5 + (level-zc)/dz;                    // the rows of the particle up to the level
+
+        int l, I[3];
+        const bool upper = full>=0.25 && full<1.25 && std::fabs(full-1.0)>1.0e-6;
+
+        if(!upper || !leaf(q.x,q.y,q.z,l,I) || l==0)
+        {
+        if(w!=n)
+        P[w] = q;
+        ++w;
+        continue;
+        }
+
+        const int m = 1<<l;
+        const double dx = p0->DXN[ci+marge]/npd/double(m);
+        const double dy = p0->j_dir==1 ? p0->DYN[cj+marge]/npd/double(m) : 0.0;
+        const double dzf = dz/double(m);
+        const int my = p0->j_dir==1 ? m : 1;
+
+        // the water of a whole sub-cell of the patch (in a porous layer its share)
+        const double vol = q.vol/full/double(m*m*my);
+
+        for(int a=0; a<m; ++a)
+        for(int b=0; b<my; ++b)
+        for(int e=0; e<2*m; ++e)
+        {
+            double z = zc - 0.5*dz + (double(e)+0.5)*dzf;
+            const double top = level - z;
+            const bool part = top<0.75*dzf;
+
+            if(top<-0.25*dzf)
+            break;
+
+            if(part)
+            z += 0.5*(top-0.5*dzf);
+
+            pic_data t = q;
+            const double d[3] = {(double(a)-0.5*double(m-1))*dx, (double(b)-0.5*double(my-1))*dy, z-q.z};
+
+            t.x += d[0];
+            t.y += d[1];
+            t.z = z;
+            t.u += q.b[0]*d[0] + q.b[1]*d[1] + q.b[2]*d[2];
+            t.v += q.b[3]*d[0] + q.b[4]*d[1] + q.b[5]*d[2];
+            t.w += q.b[6]*d[0] + q.b[7]*d[1] + q.b[8]*d[2];
+            t.xn[0] = t.x;
+            t.xn[1] = t.y;
+            t.xn[2] = t.z;
+            t.vol = vol*(part ? 0.5+top/dzf : 1.0);
+            t.id = idnext;
+            idnext += double(idstep);
+            pool.push_back(t);
+        }
+    }
+    P.resize(w);
+}
+
+// a particle to the grid of its leaf cell, split until it has the size of the level
+void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
+{
+    // beyond a periodic side: in again on the other one
+    pic_data q = q0;
+    for(int d=0; d<2; ++d)
+    if(g0->per[d])
+    {
+        const double c = d==0 ? q.x : q.y;
+
+        if(c<g0->per_s[d])
+        g0->across(q,d,g0->per_e[d]-g0->per_s[d]);
+        else
+        if(c>=g0->per_e[d])
+        g0->across(q,d,g0->per_s[d]-g0->per_e[d]);
+    }
+
     int l, I[3];
 
     if(!leaf(q.x,q.y,q.z,l,I))

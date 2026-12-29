@@ -127,6 +127,11 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     {
     const bool jd = (p->j_dir==1);
     
+    // the surface of a neighbour; below a finer patch at a shoreline that of its wet children: its mean water level
+    // plus mean bed lies above the water and wetted the dry cells next to the patch, a lake at rest ran up the beach
+    const double *const off = eta_mean ? b->shore : nullptr;
+    auto sfc = [&](int q) { return (off!=nullptr && !std::isnan(off[q])) ? eta[q] + off[q] : eta[q]; };
+    
     for(int ii=0; ii<p->knox; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
@@ -136,16 +141,16 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
         {
             if(wet[q]==0)
             {
-                if(wet[q+nj]==1 && eta[q]<eta[q+nj] && wl[q+nj]>wdc+eps)
+                if(wet[q+nj]==1 && eta[q]<sfc(q+nj) && wl[q+nj]>wdc+eps)
                 temp[q]=1;
                 
-                if(wet[q-nj]==1 && eta[q]<eta[q-nj] && wl[q-nj]>wdc+eps)
+                if(wet[q-nj]==1 && eta[q]<sfc(q-nj) && wl[q-nj]>wdc+eps)
                 temp[q]=1;
                 
-                if(wet[q+1]==1 && eta[q]<eta[q+1] && wl[q+1]>wdc+eps && jd)
+                if(wet[q+1]==1 && eta[q]<sfc(q+1) && wl[q+1]>wdc+eps && jd)
                 temp[q]=1;
                 
-                if(wet[q-1]==1 && eta[q]<eta[q-1] && wl[q-1]>wdc+eps && jd)
+                if(wet[q-1]==1 && eta[q]<sfc(q-1) && wl[q-1]>wdc+eps && jd)
                 temp[q]=1;
             }
             

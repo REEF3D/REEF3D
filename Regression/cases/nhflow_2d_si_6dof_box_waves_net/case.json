@@ -1,0 +1,7 @@
+{"base": "nhflow_2d_si_6dof_box_waves",
+ "ctrl_add": ["X 320 13", "X 321 0.23 0.0018 0.0147 0.0 1140.0 2 6", "X 322 0.05 0.3 6.0 0.025 0.13 0.0 0.0 0.0",
+              "X 323 0.05 0.01 0.05", "X 324 6.0 0.025 0.13"],
+ "description": "nhflow_2d_si_6dof_box_waves (semi-implicit step, surge, heave and pitch free) with a dynamic bar net (X 320 13) and a sinker hanging from the box: net and body solved together within the body step (patch CORAL/0357).",
+ "tags": ["2d", "nhflow", "semi_implicit", "6dof", "floating", "net"],
+ "covers": ["sixdof_obj_nhflow::net_onestep", "coral_sixdof_net::begin, trial, finish"],
+ "architect": "Hans Bihs"}

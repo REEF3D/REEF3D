@@ -1,0 +1,38 @@
+{
+ "base": "cfd_3d_moored_box_waves_singlephase_ckpt",
+ "np": 2,
+ "steps": 60,
+ "same_as": "cfd_3d_moored_box_waves_singlephase_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_moored_box_waves_singlephase_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_6DOF",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_ProbePoint",
+    "REEF3D_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "description": "the restart of cfd_3d_moored_box_waves_singlephase_ckpt from its checkpoint at step 30: bitwise the uninterrupted run (regression.py ranks).",
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "mooring",
+  "waves",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "turbulence",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "F 41 1 with X 310 2 and T 10 2 after a restart"
+ ]
+}

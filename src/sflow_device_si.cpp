@@ -147,6 +147,9 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
 
     for(long q=0;q<N;++q) set(SIA_SPS,q,0.0);
 
+    if(shn_on)
+    for(long q=0;q<N;++q) set(SIA_SPN,q,0.0);
+
     for(int n=0;n<ni;++n) set(SIA_DPX,n,p->DXP[n-3+io+mg]);
     for(int n=0;n<nj;++n) set(SIA_DPY,n,p->DYP[n-3+mg]);
 
@@ -667,7 +670,8 @@ int sflow_device::dsweeps(lexer *p,double alpha)
     for(int i=0;i<nx;++i) sx=std::max(sx,(1.0/p->DXP[i+io+mg] + 1.0/p->DXP[i-1+io+mg])/p->DXN[i+io+mg]);
     for(int j=0;j<ny;++j) sy=std::max(sy,(1.0/p->DYP[j+mg] + 1.0/p->DYP[j-1+mg])/p->DYN[j+mg]);
 
-    const double s=(p->W2 + P.nub)*(2.0*std::max(sx,sy) + std::min(sx,sy));
+    //  (A 260: the largest viscosity of the cells; curvilinear grid: the largest row sum)
+    const double s=(tdf ? tvm : p->W2 + P.nub)*(P.curv!=0 ? tgeo : 2.0*std::max(sx,sy) + std::min(sx,sy));
     const double rho=s/(s + 1.0/(alpha*p->dt));
     const double eps=(bits==64) ? 1.0e-16 : 1.0e-8;
 
@@ -678,7 +682,7 @@ int sflow_device::dsweeps(lexer *p,double alpha)
 
     //  the viscosity of breaking cells (A 246 2: A 250) can be large for the cells of a flume: with the weights of the
     //  Chebyshev iteration (diffusion) the sweeps go with the root of 1 - rho
-    if(P.nub>0.0)
+    if(P.nub>0.0 || tdf)
     return std::min(std::max((int)ceil(log(0.5*eps)/log(rho/(1.0 + sqrt(1.0 - rho*rho)))),2),4000);
 
     return std::min(std::max((int)ceil(log(eps)/log(rho)),2),400);
@@ -689,6 +693,17 @@ int sflow_device::dsweeps(lexer *p,double alpha)
 //  non-hydrostatic pressure, the velocity wv, the momentum uhs, into SIA_UHD)
 void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,int c1,int wv)
 {
+    //  A 212 1, the gradients of the curvilinear grid (sflow_device_turb.cpp)
+    const bool cu=(P.curv!=0);
+    if(dexp)
+    {
+        tu_diffusion(E,L,W,uhs,vhs,c0,c1,wv);
+        return;
+    }
+
+    if(cu && c0<3)
+    tu_grad(W);
+
     const int n=dsweeps(p,1.0-P.a);
     const int V=(wv>=0) ? wv : SFA_V;
 
@@ -696,9 +711,14 @@ void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,i
     {
         P.dc=c;
 
-        {const int a[19]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
-                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0,brk>0 ? XNA_BRK : SFA_FL};
-         launch(SIK_DSET,a,19,ny,nx);}
+        if(cu)
+        tu_diffusion(E,L,W,uhs,vhs,c,c,wv);
+
+        else
+        {const int a[20]={E,L,SFA_DEP,W,SFA_FL,SFA_U,V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,
+                          SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,SIA_DF0,brk>0 ? XNA_BRK : SFA_FL,tdf ? TUA_NUT : SFA_DEP};
+         launch(SIK_DSET,a,20,ny,nx);}
+        P.dc=c;
 
         int f0=SIA_DF0, f1=SIA_DF1;
         const double pc=P.c;
@@ -708,7 +728,7 @@ void sflow_device::diffusion(lexer *p,int E,int L,int W,int uhs,int vhs,int c0,i
         for(int k=0;k<n;++k)
         {
             const int a[8]={SIA_DCE,SIA_DCW,SIA_DCN,SIA_DCS,SIA_DDG,SIA_DRH,f0,f1};
-            if(P.nub>0.0 && k>0)
+            if((P.nub>0.0 || tdf) && k>0)
             {
                 om=(k==1) ? 1.0/(1.0 - 0.5*drho*drho) : 1.0/(1.0 - 0.25*drho*drho*om);
                 P.c=om;
@@ -823,6 +843,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
 //  si_stage_a, si_stage_b (one step: si_stage_b(0) alone), si_assemble, the solve, si_finish.  1. faces and cells at t^n
 void sflow_device::si_begin(lexer *p)
 {
+    tu_begin();
     lxp=p;
     const int E=SFA_ETA0+le, L=SFA_EL0+le;
     const int W=SFA_WET0+wc;
@@ -893,7 +914,7 @@ void sflow_device::si_stage_a(int s)
     if(s==1)
     {
         const int a[20]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS,SIA_CG};
+                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,shn(),SIA_CG};
         launch(SIK_ACCEL,a,20,ny,nx);
     }
 
@@ -914,9 +935,9 @@ void sflow_device::si_stage_b(int s)
     {
         //  one step: BCG advection with its source term
         P.a=0.0;
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
          launch(SIK_XFLUX,a,22,ny,nx+1);}
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,SIA_SPS,SFA_MET,SIA_CG};
+        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
          launch(SIK_YFLUX,a,22,ny+1,nx);}
         jump_exchange();
         //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
@@ -924,8 +945,8 @@ void sflow_device::si_stage_b(int s)
         if(idiff)
         {
             P.pass=2;
-            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
-            {const int a[9]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
+            {const int a[10]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLX,a,10);}
+            {const int a[10]={E,L,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLY,a,10);}
             P.pass=0;
 
             if(ngl>0)
@@ -967,8 +988,8 @@ void sflow_device::si_stage_g(int s)
 
     //  ghost cells of the velocities: walls mirrored, open edges as the host set them (sfl_edge_x)
     P.pass=2;
-    {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET}; launch(SFK_WALLX,a,9);}
-    {const int a[9]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET}; launch(SFK_WALLY,a,9);}
+    {const int a[10]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLX,a,10);}
+    {const int a[10]={E,L,UHs,VHs,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc}; launch(SFK_WALLY,a,10);}
     P.pass=0;
 
     //  and those of the solids inside the grid
@@ -1167,6 +1188,10 @@ void sflow_device::si_solve()
 void sflow_device::si_finish()
 {
     si_end();
+
+    //  turbulence (A 260)
+    tu_step(SFA_ETA0+1-le,SFA_EL0+1-le,SFA_WET0+1-wc);
+
     bed_here();
     si_sweep();
 }
@@ -1285,6 +1310,10 @@ void sflow_device::si_timestep_launch()
         launch(SIK_REDUCE,a,15,nb,nx);
     }
 
+    //  the viscosity of A 212 1, the solves of A 260 1/2 in the next step
+    if(tdf)
+    tu_reduce(SFA_WET0+wc);
+
     if(nout>0)
     {const int a[4]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
 }
@@ -1352,6 +1381,10 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
     }
 
     double cmin=sg>0.0 ? 1.0/sg : 1.0e20;
+
+    //  A 212 1: dt <= 0.2/(nu (1/dx^2 + 1/dy^2)) (sflow_timestep_SI)
+    if(dexp)
+    cmin=std::min(cmin,tu_dtv(p)/(2.0*p->N47));
 
     //  X 10 3: the moving pressure travels at most about one cell per step (sflow_timestep_SI)
     if(p->X10==3)

@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"runlog.h"
 #include<mpi.h>
 #include<cstdio>
+#include<cmath>
 #include<cstdint>
 #include<iomanip>
 #include<iostream>
@@ -36,8 +37,8 @@ Architect: Hans Bihs
 //         the store cannot be written), P 18 2: the store and the VTP files, P 18 0: the VTP
 //         files ./REEF3D_CFD_PIC/REEF3D-CFD-PIC-<output>.vtp
 // Point fields: velocity, id (int32), rank (the MPI rank that has the particle).
-// When: every F 87 seconds; F 87 <= 0: with the CFD volume output (P 30 seconds or every
-// P 20 iterations). REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat: the number of particles, those
+// When: every F 87 seconds; F 87 <= 0: with the CFD volume output (P 30 seconds, every P 20 iterations,
+// in the time windows P 35: start, end, interval). REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat: the number of particles, those
 // that left the domain, those sent between the ranks, those added and removed in the water
 // (pic_f::reseed) and the time of the free surface from the particles [s], at every output.
 
@@ -55,6 +56,23 @@ double pic_f::print_interval(lexer *p) const
 bool pic_f::print_due(lexer *p) const
 {
     const double eps = 1.0e-10;
+
+    // the time windows P 35: at the multiples of the interval from the start of the window on
+    if(p->F87<=0.0)
+    for(int qn=0; qn<p->P35; ++qn)
+    {
+        const double ts = p->P35_ts[qn], te = p->P35_te[qn], dt = p->P35_dt[qn];
+
+        if(dt<=0.0 || p->simtime<ts-eps || p->simtime-p->dt>=te)
+        continue;
+
+        const double last = p->simtime-p->dt;           // the time of the step before
+        const double n = last<ts-eps ? 0.0 : std::floor((last-ts+eps)/dt)+1.0;
+
+        if(ts+n*dt<=p->simtime+eps && ts+n*dt<=te+eps)
+        return true;
+    }
+
     const double dtp = print_interval(p);
 
     if(dtp>0.0)

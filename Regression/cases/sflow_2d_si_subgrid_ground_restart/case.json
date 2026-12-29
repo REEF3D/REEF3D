@@ -1,0 +1,33 @@
+{
+ "base": "sflow_2d_si_subgrid_ground_ckpt",
+ "np": 1,
+ "steps": 100,
+ "same_as": "sflow_2d_si_subgrid_ground_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_subgrid_ground_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_Sewer"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "the restart of sflow_2d_si_subgrid_ground_ckpt at step 50 (I 45 50); regression.py ranks: bitwise.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "groundwater",
+  "subgrid",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_ground::restore"
+ ],
+ "architect": "Hans Bihs"
+}

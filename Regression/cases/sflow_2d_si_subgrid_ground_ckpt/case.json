@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_subgrid_ground",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si_subgrid_ground with a checkpoint at step 50: the uninterrupted run of sflow_2d_si_subgrid_ground_restart.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "groundwater",
+  "subgrid",
+  "checkpoint"
+ ],
+ "covers": [
+  "hydro_sflow_ground::state"
+ ],
+ "architect": "Hans Bihs"
+}

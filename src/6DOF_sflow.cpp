@@ -520,7 +520,7 @@ bool sixdof_sflow::sflow_window(lexer *p, bool on)
     return true;
 }
 
-bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j0, int &j1, std::vector<double> &v)
+bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j0, int &j1, std::vector<double> &v, std::vector<double> &vn)
 {
     if(p->X10!=3 || !win || nb>=number6DOF)
     return false;
@@ -546,11 +546,15 @@ bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j
     pw[nb] = w;
 
     v.resize(size_t(MAX(i1-i0,0))*size_t(MAX(j1-j0,0)));
+    vn.resize(v.size());
     size_t k = 0;
 
     for(int ii=i0; ii<i1; ++ii)
     for(int jj=j0; jj<j1; ++jj)
-    v[k++] = mid ? p->A227*press(ii,jj) + (1.0-p->A227)*press_n(ii,jj) : press(ii,jj);
+    {
+    v[k] = mid ? p->A227*press(ii,jj) + (1.0-p->A227)*press_n(ii,jj) : press(ii,jj);
+    vn[k++] = mid ? press_n(ii,jj) : press(ii,jj);
+    }
 
     return true;
 }

@@ -123,6 +123,27 @@ void iowave::water_balance(lexer *p, ghostcell *pgc, double surplus, double area
     cout<<"waves, closed flume: water over the start "<<(area>0.0 ? surplus/area : 0.0)<<" m, return current "<<bal_cur<<" m/s, level "<<bal_lev<<" m"<<endl;
 }
 
+// checkpoints: with the counters of PIC (pic_f_ckpt.cpp), on any decomposition
+void iowave::water_balance_state(std::vector<double> &v, bool restore)
+{
+    if(!restore)
+    {
+    v = {double(bal),bal_width,bal_mean,bal_cur,bal_lev,bal_q,bal_t};
+    return;
+    }
+
+    if(v.size()<7)
+    return;
+
+    bal = int(v[0]);
+    bal_width = v[1];
+    bal_mean = v[2];
+    bal_cur = v[3];
+    bal_lev = v[4];
+    bal_q = v[5];
+    bal_t = v[6];
+}
+
 // B 98 3, 4: the mass transport of the wave theory at the boundary, mean over one period, or 64 of the spectrum
 double iowave::balance_transport(lexer *p, ghostcell *pgc)
 {

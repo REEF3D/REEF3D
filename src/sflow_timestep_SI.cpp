@@ -196,7 +196,15 @@ double sflow_timestep_SI::advective(lexer *p, fdm2D* b, ghostcell* pgc, double &
     hmax = pgc->globalmax(hmax);
 
     if(p->A228<=0.0)
+    {
     capw = pgc->globalmin(capw);
+
+    // no wet cell anywhere: the step of a film of the wetting and drying threshold. Without a limit the step was 6e19 s, the
+    // rain on a dry catchment with subgrid bathymetry (A 237 1) never came to an end
+    if(capw>1.0e19)
+    capw = wave_cap(p,p->DXM,p->A244);
+    }
+
     p->viscmax = pgc->globalmax(p->viscmax);
 
     return cmin;

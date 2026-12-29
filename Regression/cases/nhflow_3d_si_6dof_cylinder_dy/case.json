@@ -1,0 +1,9 @@
+{
+ "description": "half-submerged cylinder (R 0.05 m, X 132) across a flume of 0.6 m on cells of 0.01 x 0.15 m, released 0.03 m above its rest: heave decay in the semi-implicit step (A 510 11). The width of the direct forcing is the cell width across the hull (sixdof_obj_nhflow::hull_width); with the mean of DXN and DYN the cylinder carried the water of eight cells around it (patch CORAL/0356).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "tags": ["3d", "nhflow", "semi_implicit", "nonhydrostatic", "6dof", "floating"],
+ "covers": ["sixdof_obj_nhflow::hull_width"],
+ "architect": "Hans Bihs"
+}

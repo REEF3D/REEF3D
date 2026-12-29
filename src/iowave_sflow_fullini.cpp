@@ -42,7 +42,7 @@ void iowave::full_initialize2D(lexer *p, fdm2D *b, ghostcell *pgc)
         deltaz = (0.5*(b->eta(i,j)+b->eta(i+1,j)) + p->wd - 0.5*(b->bed(i,j)+b->bed(i+1,j)))/(double(p->B160));
         
         uval=0.0;
-        z=-p->wd;
+        z = 0.5*(b->bed(i,j)+b->bed(i+1,j)) - p->wd;
         for(int qn=0;qn<p->B160;++qn)
         {
         uval += wave_u(p,pgc,xg,yg,z);
@@ -67,7 +67,7 @@ void iowave::full_initialize2D(lexer *p, fdm2D *b, ghostcell *pgc)
         deltaz = (0.5*(b->eta(i,j)+b->eta(i,j+1)) + p->wd - 0.5*(b->bed(i,j)+b->bed(i,j+1)))/(double(p->B160));
         
         vval=0.0;
-        z=-p->wd;
+        z = 0.5*(b->bed(i,j)+b->bed(i,j+1)) - p->wd;
         for(int qn=0;qn<p->B160;++qn)
         {
         vval += wave_v(p,pgc,xg,yg,z);
@@ -101,7 +101,7 @@ void iowave::full_initialize2D(lexer *p, fdm2D *b, ghostcell *pgc)
         
         uval=0.0;
         vval=0.0;
-        z=-p->wd;
+        z = b->bed(i,j) - p->wd;
         for(int qn=0;qn<=p->B160;++qn)
         {
         uval += wave_u(p,pgc,xg,yg,z);

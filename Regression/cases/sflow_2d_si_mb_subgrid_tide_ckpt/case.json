@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_mb_subgrid_tide",
+ "steps": 100,
+ "same_as": "sflow_2d_si_mb_subgrid_tide",
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_si_mb_subgrid_tide with a checkpoint at step 50: the uninterrupted run of sflow_2d_si_mb_subgrid_tide_restart.",
+ "tags": [
+  "multiblock",
+  "checkpoint",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_amr_ckpt: the largest level of the subgrid of a block"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

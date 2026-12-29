@@ -104,6 +104,9 @@ namespace coral
         // the point
         struct result {double V, eps, X, Y, N, K;};
         result loads(const model&, double t) const;
+        // of a steady wind V from the angle eps on the ship at rest, without strips and shelter
+        result steady(double V, double eps) const;
+        Vec3 point() const {return s_;}          // in the body
 
         // wind at the height z above the ground over the free one, x behind an obstacle of the height H
         static double shelter(double z, double H, double x, double gaps, double z0);

@@ -1220,6 +1220,21 @@ NHF_INL void nhk_sigma(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         F[P.a[8]+f] = sx;
         F[P.a[9]+f] = sy;
         F[P.a[10]+f] = sxx;
+
+        // periodic sides in y: the ghost columns next to the sides (the mixed terms of the diffusion read them)
+        if(P.a[20]==1 && j==0)
+        {
+        F[P.a[8]+f+P.knoy*P.kmaxF] = sx;
+        F[P.a[9]+f+P.knoy*P.kmaxF] = sy;
+        F[P.a[10]+f+P.knoy*P.kmaxF] = sxx;
+        }
+
+        if(P.a[20]==1 && j==P.knoy-1)
+        {
+        F[P.a[8]+f-P.knoy*P.kmaxF] = sx;
+        F[P.a[9]+f-P.knoy*P.kmaxF] = sy;
+        F[P.a[10]+f-P.knoy*P.kmaxF] = sxx;
+        }
     }
 }
 
@@ -2185,6 +2200,13 @@ NHF_INL sfr nhf_dw(int st, sfr ha, sfr hb, sfr hm, sfr a544)
     return st==2 ? 0.5f*(ha + hb)/nhf_max(hm,a544) : (st==1 ? 1.0f : 0.0f);
 }
 
+//  ... of the coefficient of a face with the viscosity nu, vb of it the breaking viscosity (A 550), which has the gradient of
+//  the momentum itself (weight 1, nhflow_idiff_cons::wb); w the weight nhf_dw
+NHF_INL sfr nhf_dwb(int st, sfr w, sfr vb, sfr nu)
+{
+    return (st==2 && vb>0.0f && nu>0.0f) ? w + (1.0f - w)*vb/nu : w;
+}
+
 //  ... the momentum of a neighbour as its velocity times the depth of the row
 NHF_INL sfr nhf_dr(sfr ha, sfr hb, sfr a544)
 {
@@ -2281,20 +2303,69 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     // the HLES split (A 561): the horizontal stresses of u and v with EVH ([40], EV without it)
     const device sfr *eh = c==2 ? ev : F + P.a[40];
-    const sfr vIP = vi[n] + ev[n];
-    const sfr vIPh = vi[n] + eh[n];
-    const sfr vIM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sx);
-    const sfr vIP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sx);
-    const sfr vJM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sy);
-    const sfr vJP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sy);
+    sfr vIP = vi[n] + ev[n];
+    sfr vIPh = vi[n] + eh[n];
+    sfr vIM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sx);
+    sfr vIP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sx);
+    sfr vJM1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n-sy);
+    sfr vJP1 = nhf_dvisc(vi,eh,c==2 ? vIP : vIPh,n+sy);
     sfr vKM1 = nhf_dvisc(vi,ev,vIP,n-1);
-    const sfr vKP1 = nhf_dvisc(vi,ev,vIP,n+1);
+    sfr vKP1 = nhf_dvisc(vi,ev,vIP,n+1);
     sfr vKM1h = nhf_dvisc(vi,eh,vIPh,n-1);
-    const sfr vKP1h = nhf_dvisc(vi,eh,vIPh,n+1);
+    sfr vKP1h = nhf_dvisc(vi,eh,vIPh,n+1);
 
     // A 518 2: the bed face with the molecular viscosity of the cell (u, v)
     if(c<2 && (P.dif&2)!=0 && f4[n-1]==0)
     vKM1 = vKM1h = vi[n];
+
+    // the breaking viscosity (A 550; [41] VB, -1 none; ti[0] 1 the top layer (A 550 1), 3 all layers (A 550 3); ti[1] 1
+    // A 556 < 1: along the sigma layers only (nhflow_vbsig); r[0] its share on the layer faces A 556): bn .. be on the
+    // horizontal faces, bm their part in the mixed terms
+    sfr bc = 0.0f;
+    sfr bn = 0.0f;
+    sfr bs = 0.0f;
+    sfr bw = 0.0f;
+    sfr be = 0.0f;
+    sfr bm = 1.0f;
+
+    if(P.a[41]>=0)
+    {
+    const device sfr *vb = F + P.a[41];
+    const bool top = P.ti[0]==1;
+    const bool sg = P.ti[1]==1;
+    bc = vb[q];
+    bm = sg ? 1.0f : 0.0f;
+
+        if(!top || k==P.knoz-1)
+        {
+        bn = 0.5f*(bc + vb[q+P.jmax]);
+        bs = 0.5f*(bc + vb[q-P.jmax]);
+        bw = 0.5f*(bc + vb[q+1]);
+        be = 0.5f*(bc + vb[q-1]);
+        vIP1 += bn;
+        vIM1 += bs;
+        vJP1 += bw;
+        vJM1 += be;
+
+            if(!sg)
+            {
+            vIP += bc;
+            vIPh += bc;
+            }
+        }
+
+        // the faces of the top layer take vb (the surface) and vb/2 (the layer below, from both sides)
+        const sfr ft = !top ? 1.0f : (k==P.knoz-1 ? 1.0f : (k==P.knoz-2 ? 0.5f : 0.0f));
+        const sfr fb = !top ? 1.0f : (k==P.knoz-1 ? 0.5f : 0.0f);
+        vKP1 += ft*P.r[0]*bc;
+        vKM1 += fb*P.r[0]*bc;
+
+        if(!sg)
+        {
+        vKP1h += ft*bc;
+        vKM1h += fb*bc;
+        }
+    }
 
     sfr s2b = sxb*sxb + syb*syb + sz*sz;
     sfr s2t = sxt*sxt + syt*syt + sz*sz;
@@ -2328,18 +2399,18 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int on = nhf_dside(df,wt,n+sx,q+qx), os = nhf_dside(df,wt,n-sx,q-qx);
     const int ow = nhf_dside(df,wt,n+sy,q+1), oe = nhf_dside(df,wt,n-sy,q-1);
 
-    mv =  fx*vIP1/(dxpp*dxn)*nhf_dw(on,wl[q],wl[q+qx],h0,P.a544)
-        + fx*vIM1/(dxpm*dxn)*nhf_dw(os,wl[q],wl[q-qx],h0,P.a544)
-        + fy*vJP1/(dypp*dyn)*y*nhf_dw(ow,wl[q],wl[q+1],h0,P.a544)
-        + fy*vJM1/(dypm*dyn)*y*nhf_dw(oe,wl[q],wl[q-1],h0,P.a544)
+    mv =  fx*vIP1/(dxpp*dxn)*nhf_dwb(on,nhf_dw(on,wl[q],wl[q+qx],h0,P.a544),bn,vIP1)
+        + fx*vIM1/(dxpm*dxn)*nhf_dwb(os,nhf_dw(os,wl[q],wl[q-qx],h0,P.a544),bs,vIM1)
+        + fy*vJP1/(dypp*dyn)*y*nhf_dwb(ow,nhf_dw(ow,wl[q],wl[q+1],h0,P.a544),bw,vJP1)
+        + fy*vJM1/(dypm*dyn)*y*nhf_dwb(oe,nhf_dw(oe,wl[q],wl[q-1],h0,P.a544),be,vJM1)
         + cvt/(dzpp*dzn)
         + cvb/(dzpm*dzn);
     mp = mv + 1.0f*rdt;
 
-    mn = -fx*vIP1/(dxpp*dxn)*nhf_dw(on,wl[q],wl[q+qx],hn,P.a544);
-    ms = -fx*vIM1/(dxpm*dxn)*nhf_dw(os,wl[q],wl[q-qx],hs,P.a544);
-    mw = -fy*vJP1/(dypp*dyn)*y*nhf_dw(ow,wl[q],wl[q+1],hw,P.a544);
-    me = -fy*vJM1/(dypm*dyn)*y*nhf_dw(oe,wl[q],wl[q-1],he,P.a544);
+    mn = -fx*vIP1/(dxpp*dxn)*nhf_dwb(on,nhf_dw(on,wl[q],wl[q+qx],hn,P.a544),bn,vIP1);
+    ms = -fx*vIM1/(dxpm*dxn)*nhf_dwb(os,nhf_dw(os,wl[q],wl[q-qx],hs,P.a544),bs,vIM1);
+    mw = -fy*vJP1/(dypp*dyn)*y*nhf_dwb(ow,nhf_dw(ow,wl[q],wl[q+1],hw,P.a544),bw,vJP1);
+    me = -fy*vJM1/(dypm*dyn)*y*nhf_dwb(oe,nhf_dw(oe,wl[q],wl[q-1],he,P.a544),be,vJM1);
 
     const sfr vt = c==2 ? vKP1 : vKP1h;
     const sfr vb = c==2 ? vKM1 : vKM1h;
@@ -2374,8 +2445,8 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     t2 = vIP*((VH[n+sy+1]*rw-VH[n+sy-1]*rw) - (VH[n-sy+1]*re-VH[n-sy-1]*re))/(dy2*dz2)*sz;
     }
 
-    t3 = nhf_dmix(X,F+P.a[6],n,f,sx,P.sjf,k,P.knoz,h0,hn,hs,on==2,os==2,dxpp,dxpm,dxn,dzpp,dzpm,dzn,vIM1,vIP1,vb,vt);
-    t4 = P.jdir==1 ? nhf_dmix(X,F+P.a[7],n,f,sy,P.kmaxF,k,P.knoz,h0,hw,he,ow==2,oe==2,dypp,dypm,dyn,dzpp,dzpm,dzn,vJM1,vJP1,vb,vt)*y : 0.0f;
+    t3 = nhf_dmix(X,F+P.a[6],n,f,sx,P.sjf,k,P.knoz,h0,hn,hs,on==2,os==2,dxpp,dxpm,dxn,dzpp,dzpm,dzn,vIM1-bm*bs,vIP1-bm*bn,vb,vt);
+    t4 = P.jdir==1 ? nhf_dmix(X,F+P.a[7],n,f,sy,P.kmaxF,k,P.knoz,h0,hw,he,ow==2,oe==2,dypp,dypm,dyn,dzpp,dzpm,dzn,vJM1-bm*be,vJP1-bm*bw,vb,vt)*y : 0.0f;
 
     r = t1 + t2 + (1.0f*X[n])/(1.0f*P.dt) + t3 + t4;
     rx = t1 + t2 + t3 + t4;
@@ -2419,8 +2490,8 @@ NHF_INL void nhk_dmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     mb = 0.0f;
     }
 
-    // the free surface (u, v): zero gradient
-    if(c<2 && k==P.knoz-1)
+    // the free surface (u, v): zero gradient, not in a breaking column (nhflow_idiff::diff_u)
+    if(c<2 && k==P.knoz-1 && !(bc>0.0f))
     {
     mp += mt;
     mv += mt;
@@ -3126,6 +3197,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 #include"nhflow_device_kernels_si.h"
 #include"nhflow_device_kernels_tr.h"
 #include"nhflow_device_kernels_mb.h"
+#include"nhflow_device_kernels_brk.h"
 
 #undef device
 #undef thread
@@ -3145,7 +3217,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
-    X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1)
+    X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1) \
+    X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -3197,7 +3270,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
        || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
        || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
-       || kernel==NHK_hdpupd || kernel==NHK_hdend)
+       || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3206,7 +3279,8 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_sfdep || kernel==NHK_sqini || kernel==NHK_sfric || kernel==NHK_smlf || kernel==NHK_sasm
        || kernel==NHK_srhsw || kernel==NHK_sfup || kernel==NHK_seta || kernel==NHK_scell || kernel==NHK_swet
        || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
-       || kernel==NHK_tsold)
+       || kernel==NHK_tsold || kernel==NHK_brslope || kernel==NHK_brflt || kernel==NHK_brken || kernel==NHK_brband
+       || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
 }
@@ -3337,6 +3411,15 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_hdupd: for(long g=g0;g<g1;++g) nhk_hdupd(P,int(g),F,B,I); break; \
     case NHK_hdpupd: for(long g=g0;g<g1;++g) nhk_hdpupd(P,int(g),F,B,I); break; \
     case NHK_hdend: for(long g=g0;g<g1;++g) nhk_hdend(P,int(g),F,B,I); break; \
+    case NHK_brslope: for(long g=g0;g<g1;++g) nhk_brslope(P,int(g),F,B,I); break; \
+    case NHK_brrow: for(long g=g0;g<g1;++g) nhk_brrow(P,int(g),F,B,I); break; \
+    case NHK_brflt: for(long g=g0;g<g1;++g) nhk_brflt(P,int(g),F,B,I); break; \
+    case NHK_brken: for(long g=g0;g<g1;++g) nhk_brken(P,int(g),F,B,I); break; \
+    case NHK_brband: for(long g=g0;g<g1;++g) nhk_brband(P,int(g),F,B,I); break; \
+    case NHK_brdet: for(long g=g0;g<g1;++g) nhk_brdet(P,int(g),F,B,I); break; \
+    case NHK_brflag: for(long g=g0;g<g1;++g) nhk_brflag(P,int(g),F,B,I); break; \
+    case NHK_brvb: for(long g=g0;g<g1;++g) nhk_brvb(P,int(g),F,B,I); break; \
+    case NHK_brlim: for(long g=g0;g<g1;++g) nhk_brlim(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

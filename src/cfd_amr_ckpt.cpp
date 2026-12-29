@@ -33,6 +33,7 @@ Author: Hans Bihs
 //  (cfd_amr_cpm.cpp).
 
 #include"cfd_amr.h"
+#include"pic_f_amr.h"
 #include"cell_index.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -289,6 +290,10 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
     ck_seed.clear();
     GPforce = nullptr;
 
+    // PIC (F 81 1): its fields on the patches are in the checkpoint with theirs
+    if(pic!=nullptr)
+    pic->ckpt_grids();
+
     tage = T;
     nregrid = ck_nregrid;
     vol_step = ck_vs; vol_net = ck_vn; vol_ini = ck_vi;
@@ -404,9 +409,18 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
 
         // another box: the cells (I,J,K) of the level from the patches of the checkpoint that hold them,
         // the interior of a patch first.  The arrays of a patch of the checkpoint fit as far as both have
-        // them in the same order: a patch next to one of another rank has the matrix rows of the overlap
-        // (kc7, pr_overlap) after its other arrays, which a patch without such a neighbour lacks (a change
-        // of the decomposition, e.g. 2 ranks to 1)
+        // them in the same order.  Without the arrays local to the rank: a patch next to one of another rank has
+        // the matrix rows of the overlap (kc7, pr_overlap), which a patch without such a neighbour lacks (a change
+        // of the decomposition, e.g. 2 ranks to 1), and other arrays come after them (the fields of PIC)
+        vector<int> own;                            // the arrays of this patch that are not local
+        for(size_t r=0; r<e.size(); ++r)
+        if(!e[r].local)
+        own.push_back(int(r));
+        vector<vector<int>> oth(cp.size());         // those of the patches of the checkpoint
+        for(size_t t=0; t<cp.size(); ++t)
+        for(size_t r=0; r<cp[t].code.size(); ++r)
+        if((cp[t].code[r]/4)%2==0)
+        oth[t].push_back(int(r));
         vector<char> fits(cp.size(),0);
         for(size_t t=0; t<cp.size(); ++t)
         {
@@ -414,28 +428,28 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
             if(o.shadow || o.lev!=c->lev)
             continue;
             bool f = true;
-            const size_t nc = std::min(o.code.size(),e.size());
+            const size_t nc = std::min(oth[t].size(),own.size());
             for(size_t r=0; r<nc && f; ++r)
-            if(o.code[r]!=int(code_of(e[r])))
+            if(o.code[oth[t][r]]!=int(code_of(e[own[r]])))
             f = false;
             fits[t] = f ? 1 : 0;
         }
         const int jk = q->jmax*q->kmax;
-        for(size_t r=0; r<e.size(); ++r)
+        for(size_t w=0; w<own.size(); ++w)
         {
+            const size_t r = size_t(own[w]);
+
             // the scalars of the objects (the same on all patches of the level): from one of them
-            if(e[r].kind=='R' && !e[r].local)
+            if(e[r].kind=='R')
             {
                 for(size_t t=0; t<cp.size(); ++t)
-                if(fits[t] && r<cp[t].code.size() && (long long)cp[t].data[r].size()==e[r].n)
+                if(fits[t] && w<oth[t].size() && (long long)cp[t].data[oth[t][w]].size()==e[r].n)
                 {
-                    std::copy(cp[t].data[r].begin(),cp[t].data[r].end(),(double*)e[r].V);
+                    std::copy(cp[t].data[oth[t][w]].begin(),cp[t].data[oth[t][w]].end(),(double*)e[r].V);
                     break;
                 }
                 continue;
             }
-            if(e[r].kind=='R' || e[r].local)
-            continue;
             const bool cell = (e[r].kind=='C');
 
             for(int ii=q->imin; ii<q->imin+q->imax; ++ii)
@@ -445,11 +459,12 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
                 const int I = c->lo[0]+ii, J = c->lo[1]+jj, K = c->lo[2]+kk;
 
                 const ckpatch *src = nullptr;
+                size_t sr = 0;
                 int best = 2;
                 for(size_t t=0; t<cp.size(); ++t)
                 {
                     const ckpatch &o = cp[t];
-                    if(!fits[t] || r>=o.code.size())
+                    if(!fits[t] || w>=oth[t].size())
                     continue;
                     const int oi = I-o.lo[0], oj = J-o.lo[1], ok = K-o.lo[2];
                     if(oi<o.imin || oi>=o.imin+o.imax || oj<o.jmin || oj>=o.jmin+o.jmax)
@@ -462,6 +477,7 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
                     {
                         best = rank;
                         src = &o;
+                        sr = size_t(oth[t][w]);
                         if(rank==0)
                         break;
                     }
@@ -474,7 +490,7 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
                                        : (size_t)(oi-src->imin)*src->jmax + (oj-src->jmin);
                 const size_t di = cell ? (size_t)(ii-q->imin)*jk + (size_t)(jj-q->jmin)*q->kmax + (kk-q->kmin)
                                        : (size_t)(ii-q->imin)*q->jmax + (jj-q->jmin);
-                const double v = src->data[r][si];
+                const double v = src->data[sr][si];
                 if(e[r].isint)
                 ((int*)e[r].V)[di] = int(v);
                 else

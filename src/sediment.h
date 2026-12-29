@@ -38,6 +38,7 @@ class field;
 class slice;
 class solver;
 class sediment_fdm;
+class reefckpt;
 
 #include<fstream>
 #include<sstream>
@@ -61,6 +62,9 @@ public:
     virtual void ckpt_rank_state(lexer*, std::vector<double>&) {}
     virtual bool ckpt_rank_restore(lexer*, ghostcell*, const std::vector<std::vector<double>>&, bool) {return true;}
     virtual double* ckpt_wln() {return nullptr;}
+    // NHFLOW: the state the beach keeps over the steps, made at its first use and so not in the registry of a run
+    // that restarts (sediment_f::ckpt_beach); written (write true) or taken back
+    virtual bool ckpt_beach(lexer*, reefckpt&, bool write) {return true;}
     // the load map for the weighted partition at a rebalance (G 46; CPM: its parcels per cell), collective
     virtual void loadmap(lexer*, fdm*, ghostcell*) {}
 

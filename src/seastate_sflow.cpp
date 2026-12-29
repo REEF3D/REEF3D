@@ -41,6 +41,9 @@ seastate_sflow::seastate_sflow(lexer *p, fdm2D *b, ghostcell *pgc) : seastate_co
 
 void seastate_sflow::ini(lexer *p, fdm2D *b, ghostcell *pgc)
 {
+    // subgrid bathymetry (A 237 1): the waves of a remote grid need to know (seastate_remote_wave::map_host)
+    hsub = b->sg!=nullptr;
+
     // mesh refinement (G 1): the coupling acts on level 0 (the environment from the restricted fields); the patches
     // take the wave force, div(M) and Hs, Tp from their parents (sflow_amr::wave_sync, sflow_amr_wave.cpp)
 
@@ -199,11 +202,12 @@ void seastate_sflow::u_source(lexer *p, fdm2D *b)
 {
     const double r = ramp(p);
 
+    if(b->sg==nullptr)
     SLICELOOP4
     WETDRY
     b->F(i,j) += r*Fw(i,j);
 
-    if(p->A751==2)
+    if(p->A751==2 && b->sg==nullptr)
     SLICELOOP4
     WETDRY
     {
@@ -226,11 +230,12 @@ void seastate_sflow::v_source(lexer *p, fdm2D *b)
 {
     const double r = ramp(p);
 
+    if(b->sg==nullptr)
     SLICELOOP4
     WETDRY
     b->G(i,j) += r*Gw(i,j);
 
-    if(p->A751==2)
+    if(p->A751==2 && b->sg==nullptr)
     SLICELOOP4
     WETDRY
     {
@@ -246,6 +251,33 @@ void seastate_sflow::v_source(lexer *p, fdm2D *b)
     double fx,fy;
     mixing(p,b,i,j,fx,fy);
     b->G(i,j) += r*fy;
+    }
+}
+
+void seastate_sflow::sub_source(lexer *p, fdm2D *b, slice &X, slice &Y)
+{
+    const double r = ramp(p);
+
+    SLICELOOP4
+    {
+    X(i,j) = Y(i,j) = 0.0;
+
+        if(p->wet[IJ]!=1)
+        continue;
+
+    double fx = 0.0, fy = 0.0;
+
+        // the momentum of the faces is in the advective form (sflow_momentum_SI::sub_velocity), h (du/dt + u grad u) = F + J:
+        // the part -u div(M) belongs to the form for hu
+        if(p->A751==2)
+        {
+        vortex(p,b,i,j,fx,fy);
+        fx += b->U(i,j)*divM(i,j);
+        fy += b->V(i,j)*divM(i,j);
+        }
+
+    X(i,j) = r*(Fw(i,j) + fx);
+    Y(i,j) = r*(Gw(i,j) + fy)*p->y_dir;
     }
 }
 

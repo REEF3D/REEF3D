@@ -248,6 +248,11 @@ void fnpf_6DOF::forces_level(lexer *p, fdm_fnpf *c, ghostcell *pgc, int l, int i
     t_band += MPI_Wtime()-t2;
     t_psi += MPI_Wtime()-t1;
 
+    momentum_zones(p,pgc);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->momentum_first(false);
+    
     for(int nb=0; nb<nbody; ++nb)
     {
         sixdof_obj_fnpf::fnpf_force_sum S;

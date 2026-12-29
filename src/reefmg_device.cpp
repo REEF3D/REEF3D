@@ -478,7 +478,8 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
                               double tol,int maxit,double &relres)
 {
     using namespace rmg_kern;
-    if(desc.empty() || desc[0].mf || perx || pery || !desc[0].kry)
+    //  (periodic sides: the halo of y and z is copied in every iteration queued, also in one that does nothing)
+    if(desc.empty() || desc[0].mf || !desc[0].kry)
     return krylov(nuse,pre,post,sweepstyle,coarse_sweeps,ncycle,tol,maxit,relres);
 
     const int R=RMG_KR, H=RMG_F, P=RMG_KP, V=RMG_KV, Y=RMG_KY, Z=RMG_KZ, T=RMG_KT;

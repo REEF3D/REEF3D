@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"boundarycheck.h"
 #include<iostream>
 #include<fstream>
+#include<vector>
 
 class lexer;
 class fdm;
@@ -46,6 +47,11 @@ public:
 
     const amr_grid_lookup *amr = nullptr;     // CFD mesh refinement: the finest grid at the probe
 
+    // the row before, with the positions of the probes, in the state of the printer (checkpoint); on a
+    // restart from q on, not taken where the probes are others
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(const std::vector<double>&, size_t q);
+
 
 private:
     void ini_location(lexer*, fdm*, ghostcell*);
@@ -55,6 +61,10 @@ private:
     int n;
 	const int probenum;
     ofstream *pout;
+
+    // the row before (its time and values, behind them 1 when there is one): the velocities and the
+    // turbulence at the time of the pressure are linear between it and the new one (cfd_press_time.h)
+    std::vector<double> last, pos;     // pos: x, y, z of the probes
 	
 
 };
