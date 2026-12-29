@@ -74,7 +74,7 @@ inline double por_surf_y(lexer *p, fdm_nhf *d, int i, int j)
 // of open water. Face value of C as in the advective flux (PORVALNH1, PORVALNH2); 1 in open water.
 inline double jinv_x(lexer *p, fdm_nhf *d, int i, int j, int k)
 {
-    if(p->B200!=1 || p->B206==0)
+    if(!PORFLOWNH || p->B206==0)
     return 1.0;
     
     return 1.0/CPORNHval(PORVALNH1);
@@ -82,7 +82,7 @@ inline double jinv_x(lexer *p, fdm_nhf *d, int i, int j, int k)
 
 inline double jinv_y(lexer *p, fdm_nhf *d, int i, int j, int k)
 {
-    if(p->B200!=1 || p->B206==0)
+    if(!PORFLOWNH || p->B206==0)
     return 1.0;
     
     return 1.0/CPORNHval(PORVALNH2);
@@ -188,7 +188,7 @@ __attribute__((noinline)) inline double W_w(lexer *p, fdm_nhf *d, int i, int j, 
 // At the free surface Q = n_s D_t, so the flux of zflux (0 there) is consistent with G/n_s.
 inline double zgrid_corr(lexer *p, fdm_nhf *d, const double *Fb, const double *Ft, int i, int j, int k)
 {
-    if(p->B200!=1 || p->B221<2)
+    if(!PORFLOWNH || p->B221<2)
     return 0.0;
     
     const int marge = increment::marge;
@@ -196,7 +196,7 @@ inline double zgrid_corr(lexer *p, fdm_nhf *d, const double *Fb, const double *F
     const bool top = (k==p->knoz-1);
     
     const double qt = (top || d->omegaF[FIJKp1]>=0.0) ? Fb[IJK] : Ft[IJK];
-    const double nt = top ? d->PORS(i,j) : PORVALNH3;
+    const double nt = top ? PORSURFNH : PORVALNH3;
     const double Gt = p->ZN[KP1]*Dt*qt;
     
     double Gb=0.0, nb=1.0;

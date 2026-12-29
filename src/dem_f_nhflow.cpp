@@ -439,7 +439,6 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         SZ[IJK] = 0.0;
         SD[IJK] = 0.0;
         ALPHAV[IJK] = 0.0;
-        ALPHAP[IJK] = 0.0;
     }
 
     // velocities the reaction is evaluated with, for the point-implicit drag in the RK stages
@@ -460,18 +459,18 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
                                           && (!B.fixed || (pormode==2 && core.shapes[B.shape].deq<=hybrid_ratio*dxs));};
 
     int i0,i1,j0,j1,k0,k1;
-    vector<double> sw(2*nb,0.0);     // kernel sums: momentum kernel, solid fraction kernel
+    vector<double> sw(nb,0.0);       // kernel sums: momentum kernel
 
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
 
         // surface-piercing particles larger than the grid are coupled one-way (fluid to particle)
-        if(!fluidcoupled(B) && !voidb(B) && !porb(B))
+        if(!fluidcoupled(B))
         continue;
 
-        double R = kradius(n), Ra = vradius(n);
-        cellrange(p,n,Ra,i0,i1,j0,j1,k0,k1);
+        double R = kradius(n);
+        cellrange(p,n,R,i0,i1,j0,j1,k0,k1);
 
         for(i=i0; i<=i1; ++i)
         for(j=j0; j<=j1; ++j)
@@ -480,12 +479,11 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         {
             double r = relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x).norm();
             double vol = p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*d->WL(i,j);
-            sw[2*n]   += kernel(r,R)*vol;
-            sw[2*n+1] += kernel(r,Ra)*vol;
+            sw[n] += kernel(r,R)*vol;
         }
     }
 
-    reduce_owner(pgc,sw,2,true,false);
+    reduce_owner(pgc,sw,1,true,false);
 
     // reaction force, submerged volume and drag coefficient at the owners, sent to the ghosts
     const int nf = 5;
@@ -523,24 +521,14 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int n=0; n<nb; ++n)
     {
         dem_body &B = core.bodies[n];
-        B.cpl.aself = 0.0;
-        bool ex = fluidcoupled(B) && sw[2*n]>0.0;
-        bool vb = voidb(B) && sw[2*n+1]>0.0;
-        bool pb = porb(B) && sw[2*n]>0.0;
-        if(!ex && !vb && !pb)
+        if(!fluidcoupled(B) || sw[n]<=0.0)
         continue;
 
-        double R = kradius(n), Ra = vradius(n);
+        double R = kradius(n);
 
-        // solid fraction with the wider kernel (E 25); the particle's own share at its centroid is
-        // taken out again when the particle samples the voidage
-        if(vb)
-        B.cpl.aself = B.cpl.vsub*kernel(0.0,Ra)/sw[2*n+1];
-
-        bool centroidex = ex && multipoint==0;
-        if(centroidex || vb || pb)
+        if(multipoint==0)
         {
-            cellrange(p,n,Ra,i0,i1,j0,j1,k0,k1);
+            cellrange(p,n,R,i0,i1,j0,j1,k0,k1);
 
             for(i=i0; i<=i1; ++i)
             for(j=j0; j<=j1; ++j)
@@ -549,28 +537,24 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             {
                 double r = relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x).norm();
                 double wk = kernel(r,R);
-                if(centroidex && wk>0.0)
+                if(wk>0.0)
                 {
-                    SX[IJK] += B.cpl.Ffp(0)*wk/(rho*sw[2*n]);
-                    SY[IJK] += p->j_dir==1 ? B.cpl.Ffp(1)*wk/(rho*sw[2*n]) : 0.0;
-                    SZ[IJK] += B.cpl.Ffp(2)*wk/(rho*sw[2*n]);
+                    SX[IJK] += B.cpl.Ffp(0)*wk/(rho*sw[n]);
+                    SY[IJK] += p->j_dir==1 ? B.cpl.Ffp(1)*wk/(rho*sw[n]) : 0.0;
+                    SZ[IJK] += B.cpl.Ffp(2)*wk/(rho*sw[n]);
                     if(fimplicit==1)
                     {
                         double vol = p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*d->WL(i,j);
-                        double sc = wk*vol/sw[2*n];
+                        double sc = wk*vol/sw[n];
                         SD[IJK] += kd[n]*sc*sc/(rho*vol);
                     }
                 }
-                if(vb)
-                ALPHAV[IJK] += B.cpl.vsub*kernel(r,Ra)/sw[2*n+1];
-                if(pb && wk>0.0)
-                ALPHAP[IJK] += B.cpl.vsub*wk/sw[2*n];
             }
         }
 
         // E 26: the reaction is shared by the submerged quadrature points (by volume) and spread
         // from each of them with the Peskin kernel
-        if(ex && multipoint==1 && B.cpl.vsub>0.0)
+        if(multipoint==1 && B.cpl.vsub>0.0)
         {
             const dem_shape &S = core.shapes[B.shape];
             for(size_t q=0; q<S.qp.size(); ++q)
@@ -597,23 +581,27 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
     }
 
+    // solid fraction for the voidage in the drag law, with the wider kernel (E 25)
+    vector<char> use(nb,0);
+    for(int n=0; n<nb; ++n)
+    use[n] = voidb(core.bodies[n]) ? 1 : 0;
+    solidfraction_nhflow(p,d,pgc,use,ALPHAV,true);
     LOOP
     ALPHAV[IJK] = std::min(ALPHAV[IJK],0.8);
 
     pgc->start4V(p,ALPHAV,1);
 
-    // E 28: particle volume as porosity of the NHFLOW flow (VRANS terms of NHFLOW); with VRANS porous
-    // structures (B 200 1) the porosities multiply in the VRANS update, otherwise POR is set here
-    // The porosity follows the particles with the relaxation time E 30: NHFLOW has no dn/dt term
-    // (moving particles displacing water), and a porosity that jumps with the particles makes spurious
-    // flow, which moves the particles further (seen in testing: stones in the armour displaced 23 of 36
-    // with the instantaneous porosity, 1 of 36 with a frozen one).
+    // E 28: particle volume as porosity of the NHFLOW flow (VRANS terms of NHFLOW). With VRANS porous structures (B 200 1)
+    // the porosities multiply in the VRANS update, otherwise POR is set here
     if(pormode>0)
     {
-        double r = (porinit==0 || p->E30<=0.0) ? 1.0 : std::min(1.0,p->dt/p->E30);
+        for(int n=0; n<nb; ++n)
+        use[n] = porb(core.bodies[n]) ? 1 : 0;
+        solidfraction_nhflow(p,d,pgc,use,ALPHAP,false);
+
         porinit = 1;
         LOOP
-        d->PORDEM[IJK] += r*((1.0 - std::min(ALPHAP[IJK],0.7)) - d->PORDEM[IJK]);
+        d->PORDEM[IJK] = 1.0 - std::min(ALPHAP[IJK],0.7);
 
         if(p->B200==0)
         {
@@ -628,6 +616,111 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // forcing inside the RK stages of the NHFLOW momentum step
 // ---------------------------------------------------------------------------------------------
 
+// The porosity follows a moving particle with the relaxation time E 30: NHFLOW has no dn/dt term (moving particles
+// displace water), and a porosity that jumps with the particles makes spurious flow, which moves the particles further
+// (stones in an armour layer displaced: 23 of 36 with the porosity at once, 1 of 36 with a frozen one). The delay is that
+// of the place of the particle, at most one cell
+void dem_f::porosity_place(lexer *p)
+{
+    if(pormode==0 || solver!=5)
+    return;
+
+    const double r = p->E30<=0.0 ? 1.0 : std::min(1.0,p->dt/p->E30);
+    for(auto &B : core.bodies)
+    {
+        if(B.ghost)
+        continue;
+        dem_vec lag = (1.0-r)*(B.cpl.xpor - B.x);
+        const double l = lag.norm();
+        if(l>dxs)
+        lag *= dxs/l;
+        B.cpl.xpor = B.x + lag;
+    }
+}
+
+// The solid fraction of the particles in the cells: the whole volume of a particle spread with the kernel, in
+// proportion to the part of the kernel in each cell above the bed. So particles at rest give a solid fraction that is
+// fixed in space, whatever the water level is. (Before, the submerged volume was spread over the cells below the water level,
+// and the delay E 30 of the porosity was that of the sigma layers. In the thin water between the stones of a slope at
+// run-down a few drops of water then carried the volume of the stones: the voidage in the drag law fell to its lower limit,
+// and a column that sank from 30 to 3 mm kept the porosity of its layers, from 0.8 to 0.45 within 3 mm. Jets of up to
+// 13 m/s threw the armour off.)
+// voidage true: the solid fraction for the drag law, at the place of the particle; the
+// own share of the particle at its centre goes to dem_cpl::aself. false: the porosity of the flow, at dem_cpl::xpor
+void dem_f::solidfraction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, const vector<char> &use, double *A, bool voidage)
+{
+    LOOP
+    A[IJK] = 0.0;
+
+    // integral of the kernel (1 - (h2 + z^2)/R^2)^2 between the heights z0 and z1 above the centre
+    auto part = [&](double h2, double z0, double z1, double R)
+    {
+        if(h2>=R*R)
+        return 0.0;
+        const double c = sqrt(R*R-h2);
+        z0 = std::max(z0,-c);
+        z1 = std::min(z1,c);
+        if(z1<=z0)
+        return 0.0;
+        const double a = 1.0 - h2/(R*R), b = 1.0/(R*R);
+        auto F = [&](double z) {return z*(a*a + z*z*(-2.0*a*b/3.0 + z*z*b*b/5.0));};
+        return F(z1) - F(z0);
+    };
+
+    int i0,i1,j0,j1,k0,k1;
+    vector<double> all(nb,0.0), own(nb,0.0);
+    for(int turn=0; turn<2; ++turn)
+    {
+        for(int n=0; n<nb; ++n)
+        {
+            if(!use[n] || (turn==1 && all[n]<=0.0))
+            continue;
+            const dem_body &B = core.bodies[n];
+            const dem_vec &x = voidage ? B.x : B.cpl.xpor;
+            const double R = vradius(n);
+            const bool here = voidage && owns(p,B.x(0),B.x(1),B.x(2));
+            const int ic = here ? p->posc_i(B.x(0)) : -1, jc = here && p->j_dir==1 ? p->posc_j(B.x(1)) : 0;
+            cellrange(p,n,R+dxs,i0,i1,j0,j1,k0,k1);
+            for(i=i0; i<=i1; ++i)
+            for(j=j0; j<=j1; ++j)
+            {
+                k = p->knoz-1;
+                if(p->flag4[IJK]<=0)
+                continue;
+                const dem_vec c = relpos(p,p->pos_x(),p->pos_y(),0.0,x);
+                const double h2 = c(0)*c(0) + c(1)*c(1), zb = d->bed(i,j) + c(2);
+                if(h2>=R*R)
+                continue;
+                if(turn==0)
+                {
+                    all[n] += p->DXN[IP]*p->DYN[JP]*part(h2,zb,R,R);
+                    continue;
+                }
+                const double WL = d->WL(i,j);
+                for(k=0; k<p->knoz; ++k)
+                {
+                    const double z0 = zb + p->ZN[KP]*WL, dz = p->DZN[KP]*WL;
+                    if(dz<=0.0)
+                    continue;
+                    const double a = core.shapes[B.shape].volume*part(h2,z0,z0+dz,R)/(dz*all[n]);
+                    A[IJK] += a;
+                    if(i==ic && j==jc && (z0+dz>0.0 || k==p->knoz-1) && (z0<=0.0 || k==0))
+                    own[n] = a;
+                }
+            }
+        }
+        if(turn==0)
+        reduce_owner(pgc,all,1,true,false);
+    }
+
+    if(voidage)
+    {
+        reduce_owner(pgc,own,1,true,false);
+        for(int n=0; n<nb; ++n)
+        core.bodies[n].cpl.aself = own[n];
+    }
+}
+
 void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, double alpha,
                            double *UH, double *VH, double *WH, slice &WL, bool finalize, bool reforce)
 {
@@ -641,7 +734,7 @@ void dem_f::forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, doubl
     LOOP
     {
         // with the particle porosity (E 28) the source is a force per total volume and gets the
-        // VRANS inertia factor of NHFLOW per fluid volume: CPOR/n (= 1/(1+c_A) with B 265 1)
+        // VRANS inertia factor of NHFLOW per fluid volume: CPOR/n (1 without VRANS structures)
         double fp = pormode>0 ? CPORNH/PORVALNH : 1.0;
         double a = alpha*p->dt*fp;
 
