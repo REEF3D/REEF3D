@@ -104,7 +104,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.th = p->A535;
     H.a538 = p->A538;
     H.a545 = p->A545*p->A544;
-    H.a546 = p->A546;
+    H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
     H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (p->A539>=1 ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0);
     return H;

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"iowave.h"
+#include"host_threads.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -605,6 +606,32 @@ void iowave::nhflow_lateral_print(lexer *p, const lateral_side &S)
     o<<S.xx[q]<<" "<<S.D[q]<<" "<<S.H[q]*S.r[q]<<" "<<atan2(S.ky[0],S.kx[q])*180.0/PI<<" "<<S.fade[q]<<" "<<S.r[q]<<" "<<S.ph[q]<<endl;
 }
 
+// the rows of the strip inside the domain next to the zone of a side
+std::vector<int> iowave::nhflow_lateral_rows(lexer *p, const lateral_side &S)
+{
+    std::vector<int> r;
+
+    JLOOP
+    {
+        const double s = S.edge==3 ? p->YP[JP]-p->ycoormin : p->ycoormax-p->YP[JP];
+
+        if(s>=S.d && s<=1.25*S.d)
+        r.push_back(j);
+    }
+
+    return r;
+}
+
+// parts of 0 .. n-1: next to a device in the threads of the machine, else in one
+void iowave::nhflow_lateral_par(int n, const std::function<void(int,int)> &f)
+{
+    if(lat_dev)
+    host_par(n,f);
+
+    else
+    f(0,n);
+}
+
 // The waves inside the domain next to the zone (a strip of a quarter of its width) against the waves carried
 // over the profile: the energy they have lost and the phase they have gained by their height, per grid column in x.
 // Both go into the waves of the zone, so that the zone and the domain have the same waves (and no alongshore
@@ -636,23 +663,26 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
         continue;
 
         const int nf = 1+6*p->knoz;
+        const std::vector<int> jr = nhflow_lateral_rows(p,S);
+        std::vector<double> cr(8*jr.size());
 
-        JLOOP
+        for(size_t r=0; r<jr.size(); ++r)
+        for(int n1=0; n1<4; ++n1)
         {
-            const double s = S.edge==3 ? p->YP[JP]-p->ycoormin : p->ycoormax-p->YP[JP];
+            const double th = double(n1+1)*(S.ky[0]*p->YP[jr[r]+marge] - lat_w[0]*t);
+            cr[8*r+2*n1] = 2.0*p->dt*cos(th);
+            cr[8*r+2*n1+1] = 2.0*p->dt*sin(th);
+        }
 
-            if(s<S.d || s>1.25*S.d)
-            continue;
-
-            double cs[8];
-            for(int n1=0; n1<4; ++n1)
+        // the columns in x write their own sums
+        nhflow_lateral_par(p->knox,[&](int i0, int i1)
+        {
+            for(int i=i0; i<i1; ++i)
+            for(size_t r=0; r<jr.size(); ++r)
             {
-                const double th = double(n1+1)*(S.ky[0]*p->YP[JP] - lat_w[0]*t);
-                cs[2*n1] = 2.0*p->dt*cos(th);
-                cs[2*n1+1] = 2.0*p->dt*sin(th);
-            }
+            const int j = jr[r];
+            const double *cs = &cr[8*r];
 
-            ILOOP
             PSLICECHECK4
             {
                 const int gi = p->origin_i+i;
@@ -666,7 +696,7 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                 for(int m=0; m<8; ++m)
                 h[m] += e*cs[m];
 
-                for(k=0; k<p->knoz; ++k)
+                for(int k=0; k<p->knoz; ++k)
                 {
                     const double f[6] = {d->U[IJK],d->UH[IJK],d->V[IJK],d->VH[IJK],d->W[IJK],d->WH[IJK]};
                     h = &S.hw[(size_t(gi)*nf + 1 + 6*k)*8];
@@ -675,7 +705,8 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                     h[8*n1+m] += f[n1]*cs[m];
                 }
             }
-        }
+            }
+        });
     }
 
     // samples: 16 per period. The level as difference to the background of the side (B 523)
@@ -688,14 +719,25 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(!S.on)
             continue;
 
-            JLOOP
+            // cos, sin of k_y y - omega t per row
+            const std::vector<int> jr = nhflow_lateral_rows(p,S);
+            std::vector<double> cr(M*jr.size()), sr(M*jr.size());
+
+            for(size_t r=0; r<jr.size(); ++r)
+            for(int m=0; m<M; ++m)
             {
-                const double s = S.edge==3 ? p->YP[JP]-p->ycoormin : p->ycoormax-p->YP[JP];
+                const double th = S.ky[m]*p->YP[jr[r]+marge] - lat_w[m]*t;
+                cr[r*M+m] = cos(th);
+                sr[r*M+m] = sin(th);
+            }
 
-                if(s<S.d || s>1.25*S.d)
-                continue;
+            nhflow_lateral_par(p->knox,[&](int i0, int i1)
+            {
+                for(int i=i0; i<i1; ++i)
+                for(size_t r=0; r<jr.size(); ++r)
+                {
+                const int j = jr[r];
 
-                ILOOP
                 PSLICECHECK4
                 {
                     const int gi = p->origin_i+i;
@@ -708,7 +750,7 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                     mq[0] += d->WL(i,j) - d->depth(i,j) - e0;
                     S.sb[size_t(gi)] += e0;
                     if(p->wet[IJ]==1)
-                    for(k=0; k<p->knoz; ++k)
+                    for(int k=0; k<p->knoz; ++k)
                     {
                         mq[1+4*k]   += d->U[IJK];
                         mq[1+4*k+1] += d->UH[IJK];
@@ -719,13 +761,12 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                     if(S.D[gi]<=0.0 || p->wet[IJ]==0)
                     continue;
 
+                    const double *pc = &S.pc[size_t(i)*M], *ps = &S.ps[size_t(i)*M], *cj = &cr[r*M], *sj = &sr[r*M];
                     double c1=0.0, s1=0.0;
                     for(int m=0; m<M; ++m)
                     {
-                        const size_t e = size_t(m)*nx+gi;
-                        const double th = S.psi[e] + S.ky[m]*p->YP[JP] - lat_w[m]*t;
-                        c1 += S.a[e]*cos(th);
-                        s1 += S.a[e]*sin(th);
+                        c1 += pc[m]*cj[m] - ps[m]*sj[m];
+                        s1 += ps[m]*cj[m] + pc[m]*sj[m];
                     }
 
                     const double et = d->WL(i,j) - d->depth(i,j);
@@ -735,7 +776,8 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                     q[4] += et*s1;
                     q[5] += c1*c1;
                 }
-            }
+                }
+            });
         }
     }
 
@@ -866,6 +908,8 @@ void iowave::nhflow_lateral_tables(lexer *p, lateral_side &S, bool vel)
     S.ac.resize(size_t(p->knox)*Q);
     S.as.resize(size_t(p->knox)*Q);
     S.sv.resize(size_t(p->knox)*nz);
+    S.pc.resize(size_t(p->knox)*M);
+    S.ps.resize(size_t(p->knox)*M);
 
     if(vel)
     S.tv.assign(size_t(p->knox)*Q*3*nz,0.0f);
@@ -874,6 +918,13 @@ void iowave::nhflow_lateral_tables(lexer *p, lateral_side &S, bool vel)
     {
         const int gi = p->origin_i+i;
         const double D = S.D[gi];
+
+        for(int m=0; m<M; ++m)
+        {
+            const size_t e = size_t(m)*nx+gi;
+            S.pc[size_t(i)*M+m] = S.a[e]*cos(S.psi[e]);
+            S.ps[size_t(i)*M+m] = S.a[e]*sin(S.psi[e]);
+        }
 
         for(int m=0; m<M; ++m)
         for(int h=1; h<=lat_harm; ++h)
@@ -915,6 +966,28 @@ void iowave::nhflow_lateral_tables(lexer *p, lateral_side &S, bool vel)
     }
 }
 
+namespace
+{
+    // the sum of a b in eight parts (the compiler makes vectors of it; the same for every machine)
+    inline double lat_dot(const float *a, const float *b, int n)
+    {
+        float s[8] = {0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f};
+        int m=0;
+        for(; m+8<=n; m+=8)
+        for(int q=0; q<8; ++q)
+        s[q] += a[m+q]*b[m+q];
+
+        double r=0.0;
+        for(; m<n; ++m)
+        r += double(a[m]*b[m]);
+
+        for(int q=0; q<8; ++q)
+        r += double(s[q]);
+
+        return r;
+    }
+}
+
 // the waves of the open sides into the target arrays of the generation zone, after nhflow_precalc_relax
 void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
@@ -952,30 +1025,40 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const int nf = 1+6*nz;
 
     // cos, sin of n (k_y y - omega t) per row
-    std::vector<double> ce(size_t(p->knoy)*Q), se(size_t(p->knoy)*Q), co(Q), si(Q), rc(nf);
+    std::vector<double> ce(size_t(p->knoy)*Q), se(size_t(p->knoy)*Q);
     std::vector<char> row(size_t(p->knoy),0);
 
-    count=0;
-    for(size_t q=0; q<gen_i.size(); ++q)
+    // the columns of the sides, the first index of their targets in uval .. WHval
+    if(lat_cl.empty())
     {
-        i = gen_i[q];
-        j = gen_j[q];
-        const int s = lat_col[IJ];
-        const int c0 = count;
+        count=0;
+        for(size_t q=0; q<gen_i.size(); ++q)
+        {
+            i = gen_i[q];
+            j = gen_j[q];
 
-        KLOOP
-        PCHECK
-        ++count;
+            if(lat_col[IJ]>=0)
+            {
+            lat_cl.push_back(i);
+            lat_cl.push_back(j);
+            lat_cl.push_back(count);
+            }
 
-        if(s<0)
-        continue;
+            KLOOP
+            PCHECK
+            ++count;
+        }
+    }
 
-        const lateral_side &S = lat[size_t(s)];
-        const int gi = p->origin_i+i;
-        double *cj = &ce[size_t(j)*Q], *sj = &se[size_t(j)*Q];
+    for(size_t q=0; q<lat_cl.size(); q+=3)
+    {
+        i = lat_cl[q];
+        j = lat_cl[q+1];
 
         if(row[size_t(j)]==0)
         {
+            const lateral_side &S = lat[size_t(lat_col[IJ])];
+            double *cj = &ce[size_t(j)*Q], *sj = &se[size_t(j)*Q];
             row[size_t(j)] = 1;
             for(int m=0; m<M; ++m)
             for(int h=1; h<=lat_harm; ++h)
@@ -985,6 +1068,19 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
                 sj[m*lat_harm+h-1] = sin(th);
             }
         }
+    }
+
+    nhflow_lateral_par(int(lat_cl.size()/3),[&](int q0, int q1)
+    {
+    std::vector<double> co(Q), si(Q), rc(nf);
+    std::vector<float> cf(Q), sf(Q);
+
+    for(int q=q0; q<q1; ++q)
+    {
+        const int i = lat_cl[3*size_t(q)], j = lat_cl[3*size_t(q)+1], c0 = lat_cl[3*size_t(q)+2];
+        const lateral_side &S = lat[size_t(lat_col[IJ])];
+        const int gi = p->origin_i+i;
+        const double *cj = &ce[size_t(j)*Q], *sj = &se[size_t(j)*Q];
 
         const double *ac = &S.ac[size_t(i)*Q], *as = &S.as[size_t(i)*Q];
         double et = 0.0;
@@ -993,6 +1089,12 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
             co[m] = ac[m]*cj[m] - as[m]*sj[m];
             si[m] = as[m]*cj[m] + ac[m]*sj[m];
             et += co[m];
+        }
+
+        for(int m=0; m<Q; ++m)
+        {
+            cf[m] = float(co[m]);
+            sf[m] = float(si[m]);
         }
 
         // regular waves nearer to the shore: the harmonics of the strip
@@ -1015,18 +1117,12 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double hv = MAX(d->depth(i,j) + S.Lo + S.eb[gi] + et,0.0);
 
         int c=c0;
-        KLOOP
+        for(int k=0; k<nz; ++k)
         PCHECK
         {
             const float *v = &S.tv[size_t(i)*Q*3*nz + size_t(3*k)*Q];
             const float *v1 = v+Q, *v2 = v+2*Q;
-            double u1=0.0, u2=0.0, u3=0.0;
-            for(int m=0; m<Q; ++m)
-            {
-                u1 += v[m]*co[m];
-                u2 += v1[m]*co[m];
-                u3 += v2[m]*si[m];
-            }
+            const double u1 = lat_dot(v,cf.data(),Q), u2 = lat_dot(v1,cf.data(),Q), u3 = lat_dot(v2,sf.data(),Q);
 
             const double *r = &rc[1+6*size_t(k)];
             uval[c]  = wt*u1    + (1.0-wt)*r[0];
@@ -1038,8 +1134,19 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
             ++c;
         }
     }
+    });
 
     pgc->gcsl_start4(p,eta,50);
+}
+
+// the filters of a field (nhflow_lateral_relax)
+void iowave::nhflow_lateral_filter(lowpass &lp, int n)
+{
+    if(lp.f.empty())
+    {
+        lp.f.assign(3*size_t(n),0.0);
+        lp.c.assign(n,-1);
+    }
 }
 
 // f nudged to the target f_t at the rate 4/T, but only what is left of the difference d = f - f_t after two
@@ -1055,20 +1162,16 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // transport of the waves) in the outer half of this region, and in all of it until 10 periods after the waves have
 // reached the shore, free there after 20. With a background (B 523) that carries a current, V is held to it in all of
 // this region, and the level is that of the background plus the difference to it in the strip.
-double iowave::nhflow_lateral_relax(lexer *p, lowpass &lp, int n, int idx, double tg, double f, int m, double h)
+double iowave::nhflow_lateral_relax(lexer *p, lowpass &lp, int n, int idx, double tg, double f, int m, double h, int i, int j, int k)
 {
-    if(lp.f.empty())
-    {
-        lp.f.assign(3*size_t(n),0.0);
-        lp.c.assign(n,-1);
-    }
+    nhflow_lateral_filter(lp,n);
 
     const lateral_side &S = lat[size_t(lat_col[IJ])];
     const int gi = p->origin_i+i;
 
     // the background, V and V h offshore of the breaking waves
     const double hb = (m==0 ? h : lat_h0[IJ]) + lat_be[IJ];
-    const double fp = m>0 && bgs.profiled(S.bg) ? bg_prof(p,S.bg,hb) : 1.0;
+    const double fp = m>0 && bgs.profiled(S.bg) ? bg_prof(p,S.bg,hb,k) : 1.0;
     const double ub = lat_bu[IJ]*fp, vb = lat_bv[IJ]*fp;
 
     const double aw = m>=3 ? S.fade[gi]*(S.cur ? 1.0 : MAX(lat_w0,S.an[gi])) : 0.0;

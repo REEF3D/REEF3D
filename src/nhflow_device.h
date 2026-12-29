@@ -356,6 +356,7 @@ public:
     //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
+    double lateral_time() const {return tlat;}
     long launches() const {return nlaunch;}
     //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
     nhf_rec *rec=nullptr;
@@ -476,6 +477,7 @@ private:
     // only read, the strips next to the zones) and sets the ghost cells of their edges
     std::vector<int> lci, lcj;
     std::vector<unsigned char> lz;
+    double tlat=0.0;              // time of the host in them
     void lateral_start(lexer*);
     void lateral_level(lexer*, int Eo);
     void lateral_vel(lexer*, int UHo, int VHo, int WHo);

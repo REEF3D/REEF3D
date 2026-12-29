@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"iowave.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
+#include"host_threads.h"
 #include"wave_lib.h"
 #include"nhflow_device_waves.h"
 #include"met_provider.h"
@@ -248,6 +249,8 @@ int iowave::nhflow_device_lateral(lexer *p, std::vector<int> &ci, std::vector<in
         zc.push_back(z ? 1 : 0);
     }
 
+    lat_dev = p->M10==1 && !ci.empty();
+
     return int(ci.size());
 }
 
@@ -270,57 +273,64 @@ void iowave::nhflow_device_lateral_start(lexer *p, fdm_nhf *d, ghostcell *pgc, c
     }
 }
 
+// the columns of a part are relaxed in one thread, the filters are made before
 void iowave::nhflow_device_lateral_level(lexer *p, fdm_nhf *d)
 {
-    if(h_switch==1)
-    for(size_t q=0; q<gen_i.size(); ++q)
+    if(h_switch!=1 || lat_cl.empty())
+    return;
+
+    const double r = ramp(p);
+    const int n = p->imax*p->jmax;
+    nhflow_lateral_filter(lat_wl,n);
+
+    host_par(int(lat_cl.size()/3),[&](int q0, int q1)
     {
-        i = gen_i[q];
-        j = gen_j[q];
+        for(int q=q0; q<q1; ++q)
+        {
+            const int i = lat_cl[3*size_t(q)], j = lat_cl[3*size_t(q)+1];
 
-        if(lat_col[IJ]<0)
-        continue;
-
-        WETDRYDEEP
-        d->WL(i,j) = nhflow_lateral_relax(p,lat_wl,p->imax*p->jmax,IJ,d->depth(i,j) + ramp(p)*eta(i,j),d->WL(i,j),0,d->depth(i,j));
-    }
+            WETDRYDEEP
+            d->WL(i,j) = nhflow_lateral_relax(p,lat_wl,n,IJ,d->depth(i,j) + r*eta(i,j),d->WL(i,j),0,d->depth(i,j),i,j,0);
+        }
+    });
 }
 
 void iowave::nhflow_device_lateral_vel(lexer *p, fdm_nhf *d)
 {
-    const int nn = p->imax*p->jmax*(p->kmax+2);
+    const int n = p->imax*p->jmax*(p->kmax+2);
     const double r = ramp(p);
 
-    count=0;
-    for(size_t q=0; q<gen_i.size(); ++q)
+    struct {bool on; lowpass *lp; double *tg, *f; int m;} const v[6] =
     {
-        i = gen_i[q];
-        j = gen_j[q];
+        {u_switch==1, &lat_u,  uval,  d->U,  1},
+        {u_switch==1, &lat_uh, UHval, d->UH, 2},
+        {v_switch==1, &lat_v,  vval,  d->V,  3},
+        {v_switch==1, &lat_vh, VHval, d->VH, 4},
+        {w_switch==1, &lat_wv, wval,  d->W, -1},
+        {w_switch==1, &lat_wh, WHval, d->WH,-1}
+    };
 
-        KLOOP
-        PCHECK
+    for(const auto &q : v)
+    if(q.on)
+    nhflow_lateral_filter(*q.lp,n);
+
+    host_par(int(lat_cl.size()/3),[&](int q0, int q1)
+    {
+        for(int q=q0; q<q1; ++q)
         {
-            if(lat_col[IJ]>=0)
-            WETDRYDEEP
-            {
-            if(u_switch==1)
-            {
-            d->U[IJK]  = nhflow_lateral_relax(p,lat_u,nn,IJK,r*uval[count],d->U[IJK],1,0.0);
-            d->UH[IJK] = nhflow_lateral_relax(p,lat_uh,nn,IJK,r*UHval[count],d->UH[IJK],2,0.0);
-            }
-            if(v_switch==1)
-            {
-            d->V[IJK]  = nhflow_lateral_relax(p,lat_v,nn,IJK,r*vval[count],d->V[IJK],3,0.0);
-            d->VH[IJK] = nhflow_lateral_relax(p,lat_vh,nn,IJK,r*VHval[count],d->VH[IJK],4,0.0);
-            }
-            if(w_switch==1)
-            {
-            d->W[IJK]  = nhflow_lateral_relax(p,lat_wv,nn,IJK,r*wval[count],d->W[IJK],-1,0.0);
-            d->WH[IJK] = nhflow_lateral_relax(p,lat_wh,nn,IJK,r*WHval[count],d->WH[IJK],-1,0.0);
-            }
-            }
+            const int i = lat_cl[3*size_t(q)], j = lat_cl[3*size_t(q)+1];
+            int c = lat_cl[3*size_t(q)+2];
 
-            ++count;
+            for(int k=0; k<p->knoz; ++k)
+            PCHECK
+            {
+                WETDRYDEEP
+                for(const auto &e : v)
+                if(e.on)
+                e.f[IJK] = nhflow_lateral_relax(p,*e.lp,n,IJK,r*e.tg[c],e.f[IJK],e.m,0.0,i,j,k);
+
+                ++c;
+            }
         }
-    }
+    });
 }

@@ -451,6 +451,7 @@
             <File Name="iweno_hj_df_nug.h"/>
             <File Name="ifou.h"/>
             <File Name="hires.h"/>
+            <File Name="host_threads.h"/>
             <File Name="hcds6.h"/>
             <File Name="fou.h"/>
             <File Name="godunov.h"/>
@@ -2116,6 +2117,7 @@
             <File Name="iweno_hj_df_nug.cpp"/>
             <File Name="ifou.cpp"/>
             <File Name="hires.cpp"/>
+            <File Name="host_threads.cpp"/>
             <File Name="hcds6.cpp"/>
             <File Name="fou.cpp"/>
             <File Name="godunov.cpp"/>

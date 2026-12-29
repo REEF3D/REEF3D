@@ -353,7 +353,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     if(p->A538>0.0)
     cout<<", mass flux dissipation "<<p->A538;
 
-    cout<<", thin-water velocities below "<<p->A546<<" m (A 546)";
+    cout<<", thin-water velocities below "<<thin_depth(p)<<" m (A 546)";
 
     cout<<endl;
 
@@ -1741,6 +1741,16 @@ void nhflow_momentum_SI::eddy_floor(lexer *p, fdm_nhf *d)
     i=ii; j=jj; k=kk;
 }
 
+double nhflow_momentum_SI::thin_depth(lexer *p)
+{
+    // A 546, the depth below which the velocities are desingularised. Its default of 0.05 m is a value of the field: in a
+    // laboratory surf zone the bores run in less water, their velocities came out too small and they lost too little height.
+    // With generated waves (B 92) a tenth of their height at most
+    const double H = p->B92>0 ? MAX(p->B91_1,p->B93_1) : 0.0;
+
+    return (H>0.0 && p->A546==0.05) ? MIN(p->A546,0.1*H) : p->A546;
+}
+
 double nhflow_momentum_SI::vb_layer(lexer *p, fdm_nhf *d, int a, int b, int kk)
 {
     // the breaking viscosity of layer kk of column (a,b), as nhflow_idiff_v: A 550 1 in the top layer, A 550 3/4 in all
@@ -2363,13 +2373,14 @@ void nhflow_momentum_SI::si_stage_vel(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // below the depth A 546 desingularised (Kurganov and Petrova 2007), as sflow_momentum_SI::rk_stage:
     // u = sqrt(2) h (uh)/sqrt(h^4 + max(h^4, h_v^4)); a wetting cell gets the momentum of its deep
     // neighbours with the inflow while its depth is that of t^n
-    const double hv4 = p->A546*p->A546*p->A546*p->A546;
+    const double ht = thin_depth(p);
+    const double hv4 = ht*ht*ht*ht;
 
     LOOP
     {
         if(p->wet[IJ]==1 && WL0(i,j)>p->A544)
         {
-            if(WL0(i,j)>=p->A546)
+            if(WL0(i,j)>=ht)
             {
             d->U[IJK] = UHs[PIJK]/WL0(i,j);
             d->V[IJK] = VHs[PIJK]/WL0(i,j)*p->y_dir;

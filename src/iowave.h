@@ -318,6 +318,7 @@ private:
         std::vector<double> ac, as;                     // the waves at the columns of this rank
         std::vector<float> tv;                          //   and their velocities
         std::vector<double> sv;                         //   and transport along the coast
+        std::vector<double> pc, ps;                     // a cos, a sin of psi per column and component
         std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
         std::vector<double> mw, mm, lv, sb;             // mean flow of the strip: sums, mean, level; background
         std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
@@ -327,6 +328,8 @@ private:
     std::vector<double> lat_w, lat_A, lat_kx, lat_ky, lat_F;
     double lat_wd = 0.0;            // their depth
     double lat_ta = 0.0, lat_w0 = 0.0;                      // travel time, weight of the start
+    std::vector<int> lat_cl;        // the columns: i, j, first target
+    bool lat_dev = false;           // next to a device: in the threads of the host
     std::vector<double> lat_h0, lat_be, lat_bu, lat_bv;     // still water depth and background of the columns
     std::vector<int> lat_col;       // side of the column, -1: none
     int lat_harm = 1, lat_sc = -1;
@@ -349,7 +352,10 @@ private:
     void nhflow_lateral_ini(lexer*);
     void nhflow_lateral_build(lexer*, fdm_nhf*, ghostcell*);
     void nhflow_lateral_targets(lexer*, fdm_nhf*, ghostcell*);
-    double nhflow_lateral_relax(lexer*, lowpass&, int, int, double, double, int, double);
+    double nhflow_lateral_relax(lexer*, lowpass&, int, int, double, double, int, double, int, int, int);
+    void nhflow_lateral_filter(lowpass&, int);
+    std::vector<int> nhflow_lateral_rows(lexer*, const lateral_side&);
+    void nhflow_lateral_par(int, const std::function<void(int,int)>&);
 	
     
     double rb1_ext(lexer*,int);
@@ -511,7 +517,7 @@ private:
     double ab2_lowpass(lexer*, std::vector<double>&, std::vector<int>&, int, double, double);
     double ab2_prof(double, double);
     void ab2_ini(lexer*);
-    double bg_prof(lexer*,int,double);   // B 513 profile factor of layer k, depth average 1 per column
+    double bg_prof(lexer*, int, double, int = -1);   // B 513 profile factor of layer k, depth average 1 per column
     
     // edge mass balance (B 529): flux through each open edge integrated since the last line
     void nhflow_mass_balance(lexer*,fdm_nhf*,ghostcell*);

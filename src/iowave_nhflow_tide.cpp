@@ -1061,9 +1061,9 @@ void iowave::nhflow_mass_balance(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 // B 513: profile factor of the current layer k (member), f(zeta_k) / sum_m DZN_m f(zeta_m), so
 // that the depth average of the profiled current stays the background's
-double iowave::bg_prof(lexer *p, int b, double h)
+double iowave::bg_prof(lexer *p, int b, double h, int kc)
 {
-    const int kk = k;
+    const int kk = kc<0 ? k : kc;
     double zc=0.0, s=0.0, fk=1.0;
     
     for(int m=0; m<p->knoz; ++m)

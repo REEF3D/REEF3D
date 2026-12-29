@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device.h"
+#include"host_threads.h"
 #include"nhflow_device_kernels.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -3887,23 +3888,38 @@ void nhflow_device::wave_targets(lexer *p)
 // to the fields of fdm_nhf, the host relaxes the zones and sets the ghost cells of the edges, and they go back
 // ---------------------------------------------------------------------------------------------------------------------
 
+namespace
+{
+    // the time of the host in the sides
+    struct lat_clock
+    {
+        double &t;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        explicit lat_clock(double &q) : t(q) {}
+        ~lat_clock() {t += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
+    };
+}
+
 template<class R> void nhflow_device::lateral_columns(lexer *p, int a, double *v, bool in, bool zone)
 {
     R *f = (R*)F + offF[a];
     const bool sl = a==NA_WL || (a>=NA_E0 && a<=NA_E2);
 
-    for(size_t q=0; q<lci.size(); ++q)
-    if(!zone || lz[q]!=0)
+    host_par(int(lci.size()),[&](int q0, int q1)
     {
-        const int i = lci[q], j = lcj[q];
-        const long c = sl ? long(IJ) : (long(i-p->imin)*p->jmax + (j-p->jmin))*p->kmax - p->kmin;
+        for(int q=q0; q<q1; ++q)
+        if(!zone || lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+            const long c = sl ? long(IJ) : (long(i-p->imin)*p->jmax + (j-p->jmin))*p->kmax - p->kmin;
 
-        for(int k=0; k<(sl ? 1 : p->knoz); ++k)
-        if(in)
-        v[c+k] = double(f[c+k]);
-        else
-        f[c+k] = R(v[c+k]);
-    }
+            for(int k=0; k<(sl ? 1 : p->knoz); ++k)
+            if(in)
+            v[c+k] = double(f[c+k]);
+            else
+            f[c+k] = R(v[c+k]);
+        }
+    });
 }
 
 // the launches so far, the wet and deep flags
@@ -3926,6 +3942,7 @@ void nhflow_device::lateral_sync(lexer *p)
 void nhflow_device::lateral_start(lexer *p)
 {
     lateral_sync(p);
+    const lat_clock clock(tlat);
 
     auto col = [&](int a, double *v, bool in, bool zone)
     {
@@ -3985,6 +4002,7 @@ void nhflow_device::lateral_start(lexer *p)
 void nhflow_device::lateral_level(lexer *p, int Eo)
 {
     lateral_sync(p);
+    const lat_clock clock(tlat);
 
     auto col = [&](int a, double *v, bool in)
     {
@@ -4026,6 +4044,7 @@ void nhflow_device::lateral_level(lexer *p, int Eo)
 void nhflow_device::lateral_vel(lexer *p, int UHo, int VHo, int WHo)
 {
     lateral_sync(p);
+    const lat_clock clock(tlat);
 
     double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
     const int g[6] = {NA_U,NA_V,NA_W,UHo,VHo,WHo};
