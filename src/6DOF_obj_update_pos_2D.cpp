@@ -71,6 +71,7 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     }
 
     still = p->count>0;
+    ++pose_n;
     Rs = R_;
     cs = c_;
     wds = p->wd;
@@ -81,7 +82,10 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     }
 
     else
+    {
+    ++pose_n;
     geom.transform(R_,c_);
+    }
 
     // Update floating level set function
 	ray_cast_2D(p,pgc);

@@ -70,6 +70,10 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
             
             ray_pass([&](int ts,int te){ray_cast_2D_x(p,pgc,ts,te);});
             ray_pass([&](int ts,int te){ray_cast_2D_y(p,pgc,ts,te);});
+            // the draft: with X 411 2 from the volume of the hull (draft_volume), not from the rays
+            if(volume_draft(p))
+            continue;
+
             if(rbb)
             ray_cast_2D_z_window(p);
 
@@ -106,6 +110,8 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
     }
     
 	wgcsl(p,pgc,fs);
+
+    if(!volume_draft(p))
     wgcsl(p,pgc,draft);
 
     // X 411 1: the draft continued outside the hull outline over the smoothing width of the patch

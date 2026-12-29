@@ -176,6 +176,11 @@ protected:
     Eigen::Vector3d cs;
     double wds = 0.0;
     std::vector<sflow_hull_box> boxes;
+    sflow_hull_box box;         // hull_box of the position box_R, box_c; pose_n: the transformations of the triangles
+    int box_n = 0, pose_n = 0;
+    Eigen::Matrix3d box_R;
+    Eigen::Vector3d box_c;
+    double box_wd = 0.0;
     std::ofstream printsquat;
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells
