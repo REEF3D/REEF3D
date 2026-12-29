@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_fsf_update.h"
 #include"fnpf_amr.h"
+#include"coral/reef3d/coral_fluid_sampler.h"
 #include"fnpf_prof.h"
 #include"reefamr.h"
 #include"solver_print.h"
@@ -856,6 +857,11 @@ void fnpf_6DOF::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         pgc->final();
         exit(1);
     }
+
+    // the water along the dynamic mooring lines (X 310 3), with mesh refinement from the finest grid there
+    if(p->X310==3)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->lines_in_water(std::make_shared<coral_sampler_fnpf>(p,c,pgc,amr));
 
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->initialize_fnpf(p,c,pgc);

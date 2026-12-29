@@ -32,6 +32,7 @@ Author: Tobias Martin
 #include"ghostcell.h"
 #include<sys/stat.h>
 #include"net_interface.h"
+#include"coral/reef3d/coral_fluid_sampler.h"
 #include"reinidisc_f.h"
 
 sixdof_obj_cfd::sixdof_obj_cfd(lexer *p, ghostcell *pgc, int number) : sixdof_obj(p,pgc,number),
@@ -138,6 +139,9 @@ void sixdof_obj_cfd::initialize_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
 	// Mooring
     ini_mooring(p,pgc);	
+    
+    if(p->X310==3)
+    lines_in_water(std::make_shared<coral_sampler_cfd>(p,a,pgc));
 
 
     pnetinter->initialize_cfd(p,a,pgc);

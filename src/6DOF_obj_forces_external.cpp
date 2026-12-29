@@ -27,6 +27,7 @@ Author: Tobias Martin
 #include"fdm.h"
 #include"ghostcell.h"
 #include"coral/reef3d/coral_sixdof_mooring.h"
+#include"coral/reef3d/coral_fluid_sampler.h"
 #include"net_interface.h"
 #include"coral/reef3d/coral_membranes.h"
 
@@ -260,7 +261,7 @@ void sixdof_obj::mooringForces(lexer *p, ghostcell *pgc, double alpha)
         p->X311_ze[ii] = point(2) + c_(2);
 
         // Advance in time
-        pmooring[ii]->start(p, pgc);
+        pmooring[ii]->start(p, pgc, pwater.get());
                 
         // Get forces
         pmooring[ii]->mooringForces(Xme[ii],Yme[ii],Zme[ii]);
