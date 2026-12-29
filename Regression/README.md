@@ -2323,6 +2323,7 @@ calls, linked before `-lmvec`, is needed.
 | `nhflow_2d_srchull_free` (+ `_am`, `_am6`, `_box1`, `_box2`, `_box3`) | 1 | heave free, neutrally buoyant (X 22 = rho V), NHF_HOLD and NHF_TEST_LOAD; NHF_AM (c and a1..a6); the box loads NHF_LOAD_BOX=1/2/3 (+ _T, _S, _TE) |
 | `nhflow_2d_srchull_waves` (+ `_tank`) | 1 | 2D wave tank with a current on a background (B 523) and a B 520 beach, fixed source hull; NHF_BEACH_CONS and NHF_GEN_FLOAT |
 | `nhflow_3d_srchull_wigley` (+ `_free`, `_hyb`, `_cor`) | 2 | Wigley hull (dx L/40) at Fn 0.40, fixed; heave and pitch free; NHF_LOAD_HYB; NHF_LOAD_COR (Coriolis part of the wall gradient in the layer) |
+| `nhflow_2d_srchull_heave_pheld2`, `nhflow_3d_srchull_wigley_pheld2` | 1, 2 | NHF_SRC_PHELD=2 (calm water): the pressure of the nodes between held cells follows the pressure around them; needs A 520 2 |
 | `nhflow_3d_srchull_wigley_bl1`, `_bl1_opts`, `_bl2`, `_bl3` | 2 | the displacement body of the ship boundary layer: NHF_BL=1/2/3 and every NHF_BL_* option |
 
 Tag `quick` selects a subset that runs in a few minutes. Adding a case: copy a directory, edit,

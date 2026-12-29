@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "nhflow_3d_srchull_wigley with NHF_SRC_PHELD=2 on two ranks: the pressure of the nodes between held cells follows the pressure around them, with the exchange over the ranks.",
+ "env": {
+  "NHF_SRC_PHELD": "2"
+ },
+ "covers": [
+  "NHF_SRC_PHELD=2 in 3D on two ranks (nhflow_pjm_corr::held_pressure)"
+ ],
+ "architect": "Ahmet Soydan"
+}

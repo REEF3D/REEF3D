@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_2d_srchull_heave",
+ "description": "nhflow_2d_srchull_heave with the right-hand side kept at the pressure nodes between held cells, their pressure follows the pressure around them (NHF_SRC_PHELD=2, for calm water; needs A 520 2).",
+ "env": {
+  "NHF_SRC_PHELD": "2"
+ },
+ "covers": [
+  "NHF_SRC_PHELD=2 (nhflow_pjm_corr::held_pressure)"
+ ],
+ "architect": "Ahmet Soydan"
+}
