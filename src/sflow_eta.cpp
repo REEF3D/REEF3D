@@ -250,12 +250,8 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
         K(i,j) = (dt*out>avail && out>0.0) ? avail/(dt*out) : 1.0;
     }
 
-    // mesh refinement: the cells around a patch.  Where the coarse cell is wet only in part, its children below the surface hold more
-    // water than the cell has (its surface over their lower beds); their outflow is at most the water of the coarse cell,
-    // so that the patch does not drain it below the film
-    if(b->pwl!=nullptr)
-    for(int q : b->pwlq)
-    if(p->flagslice4[q]>0 && !std::isnan(b->pwl[q]))
+    // mesh refinement: the outflow of the cell q at most the water avail
+    auto cap = [&](int q, double avail)
     {
         const int nj = p->jmax;
         const int ii = q/nj+p->imin, jj = q%nj+p->jmin;
@@ -264,10 +260,23 @@ void sflow_eta::positivity_limit(lexer *p, fdm2D *b, ghostcell *pgc, slice &WLs)
                              + MAX(b->FEy.V[q],0.0)*p->LEN2[q] + MAX(-b->FEy.V[q-1],0.0)*p->LEN2[q-1])/p->AREA2D[q]
                             : (MAX(b->FEx.V[q],0.0) + MAX(-b->FEx.V[q-nj],0.0))/p->DXN[ii+marge]
                             + (MAX(b->FEy.V[q],0.0) + MAX(-b->FEy.V[q-1],0.0))/p->DYN[jj+marge]*p->y_dir;
-        const double avail = MAX(b->pwl[q]-wd_criterion,0.0)*b->pwlf;
         if(dt*o>avail && o>0.0)
         K.V[q] = MIN(K.V[q],avail/(dt*o));
-    }
+    };
+
+    // the cells around a patch.  Where the coarse cell is wet only in part, its children below the surface hold more
+    // water than the cell has (its surface over their lower beds); their outflow is at most the water of the coarse cell,
+    // so that the patch does not drain it below the film
+    if(b->pwl!=nullptr)
+    for(int q : b->pwlq)
+    if(p->flagslice4[q]>0 && !std::isnan(b->pwl[q]))
+    cap(q,MAX(b->pwl[q]-wd_criterion,0.0)*b->pwlf);
+
+    // G 7 1: the cells next to finer patches do not pass on the water that came from there in this step: the patches take
+    // their steps afterwards and may give less
+    for(size_t n=0; n<b->subq.size(); ++n)
+    if(b->subi[n]>0.0)
+    cap(b->subq[n],MAX(WLs.V[b->subq[n]]-b->subi[n]-wd_criterion,0.0));
 
     // mesh refinement (G 7 0): the faces next to finer patches keep the flux of the patches, limited there with the water of
     // the cells around the patch (sflow_amr::mass_hook): the other faces of a cell share what that leaves

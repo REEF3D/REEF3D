@@ -663,6 +663,14 @@ private:
     void sub_level(lexer*, ghostcell*, int, int, double, double);
     void sub_sync(lexer*, ghostcell*, int, int, double);
     void sub_reflux(int);
+    double sub_face(lexer*, const reefamr_match&, int&, int&);
+    // the faces next to finer patches per grid ([id+1]), in the order of the cells next to them (mass_hook)
+    struct sflow_amr_subin { int q, side, dir, face; double f; };
+    vector<vector<sflow_amr_subin>> subin;
+    // the water of the cells next to finer patches for the steps of the patches, NaN elsewhere ([id+1]), and their indices
+    vector<vector<double>> sbud;
+    vector<vector<int>> sbudq;
+    void sub_budget(int);
     long sub_steps[8] = {0,0,0,0,0,0,0,0};
     // steps of level l per step of level l-1 (msub[l], l >= 1).  2 on every level, or, where that costs less, as many
     // as the CFL number of the level needs with level 0 at its own step (sflow_amr::timestep, sub_choose)

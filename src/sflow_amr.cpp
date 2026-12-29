@@ -2133,7 +2133,8 @@ void sflow_amr::prolong(int g, int ic, int jc, int ox, int oy, double depthf, do
 // r[0] 0 dry parent, 1 shallow parent (its values), 2 interpolated, 3 dry parent whose bed lies above
 // the surface of its wet neighbours (dryfill), 4 shallow parent with a water surface (dryfill); r[1] surface (2, 3, 4)
 // or water level (1), r[2..4] velocities (2) or UH, VH, WH (1, 4), r[5..8] Boussinesq u_a, v_a, M/H,
-// r[9] the parent's water level (4), r[10] the parent's water level (1, 2, 4)
+// r[9] the parent's water level (4), r[10] the water the parent has for the outflow into the patch (1, 2, 4): its
+// water level, G 7 1 that of sub_budget
 //
 // Shoreline: the surface of a covered cell is the restricted surface of its wet children (sfc: its offset), not its
 // mean water level plus mean bed, which lies above the water where children are dry.  With dryfill (the
@@ -2299,10 +2300,16 @@ void sflow_amr::prolong_parent(int g, int ic, int jc, pcent &E)
     }
 
     double hc = wlat(ic,jc);
+
+    // G 7 1: the water it has for the steps of the patches (sub_budget)
+    double hw = hc;
+    if(ti && g+1<(int)sbud.size() && !sbud[g+1].empty() && !std::isnan(sbud[g+1][lij(q,ic,jc)]))
+    hw = sbud[g+1][lij(q,ic,jc)];
+
     if(hc<3.0*wd)
     {
         r[0] = 1.0;
-        r[10] = hc;
+        r[10] = hw;
         r[1] = hc; r[2] = uhat(ic,jc); r[3] = vhat(ic,jc); r[4] = what(ic,jc);
         if(dryfill)
         {
@@ -2342,7 +2349,7 @@ void sflow_amr::prolong_parent(int g, int ic, int jc, pcent &E)
     }
 
     E.indep = 0;
-    E.hc = hc;
+    E.hc = hw;
     E.q[0] = e0; E.q[1] = u0; E.q[2] = v0; E.q[3] = w0v;
     E.s[0] = sxe; E.s[1] = sye; E.s[2] = sxu; E.s[3] = syu; E.s[4] = sxv; E.s[5] = syv; E.s[6] = sxw; E.s[7] = syw;
     E.full = nbs;
@@ -3613,6 +3620,62 @@ void sflow_amr::mass_hook(lexer *p, fdm2D *b, int id)
 
     for(size_t k=0; k<rmatch[id].size(); ++k)
     cregR[id][5*k+4] += wdt*cflux(rmatch[id][k]);
+
+    // what these faces gave to the cells next to the patches, as a part of the water level of the next stage (SSP RK3), for
+    // the positivity limiter of this grid: a thin cell passed it on to its other neighbours, the patches then gave less, and
+    // after the refluxing it was below the film, which wetting and drying put back (dike that erodes under a patch, S 10 1:
+    // +3.7e-6 of the volume of the basin in 60 s)
+    if(hstage==2)
+    {
+    b->subq.clear();
+    b->subi.clear();
+    return;
+    }
+
+    if((int)subin.size()<=id)
+    subin.resize(id+1);
+    vector<sflow_amr_subin> &S = subin[id];
+
+    if(hstage==0)
+    {
+        S.clear();
+        b->subq.clear();
+        b->subi.clear();
+
+        auto add = [&](const vector<reefamr_match> &M)
+        {
+            for(const reefamr_match &m : M)
+            {
+                int ii,jj;
+                const double f = sub_face(p,m,ii,jj);
+                if(ii>=0 && ii<p->knox && jj>=0 && jj<p->knoy)
+                S.push_back({lij(p,ii,jj),m.side,m.dir,lij(p,m.fi,m.fj),f});
+            }
+        };
+        add(match[id]);
+        add(rmatch[id]);
+        // (the same faces where this grid computes them around its box, q.ring)
+        if(id<(int)xmatch.size())
+        {
+        add(xmatch[id]);
+        add(xrmatch[id]);
+        }
+
+        std::sort(S.begin(),S.end(),[](const sflow_amr_subin &a, const sflow_amr_subin &c) { return a.q!=c.q ? a.q<c.q : a.side<c.side; });
+        for(const sflow_amr_subin &e : S)
+        if(b->subq.empty() || b->subq.back()!=e.q)
+        b->subq.push_back(e.q);
+        b->subi.assign(b->subq.size(),0.0);
+    }
+
+    size_t n = 0;
+    for(size_t k=0; k<b->subq.size(); ++k)
+    {
+        double w = b->subi[k];
+        for(; n<S.size() && S[n].q==b->subq[k]; ++n)
+        w += p->dt*S[n].f*(S[n].dir==0 ? b->FEx.V[S[n].face] : b->FEy.V[S[n].face]);
+        b->subi[k] = hstage==1 ? 0.25*w : w;
+    }
 }
 
 // --------------------------------------------------------------------- time step
