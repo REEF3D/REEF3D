@@ -40,9 +40,13 @@ Mooring lines and cables.
   Thorsen, Ulveseter, Kim and co-workers (NTNU, VIVANA-TD) with, in CORAL: the lift growing with the amplitude of the
   vibration up to 0.4 d, the in-line force at twice the locked cross-flow shedding, the Strouhal number from the local
   Reynolds number, the mean drag of a vibrating cylinder (Vandiver 1983) without damping the vibration, and the slow
-  motion of the line (waves, its floater) filtered out of the vibration. Coefficients (built in: Cl 1.15, cF 0.19, dF
-  0.07, Cl_il 0.6, for Cdn 1.2) from VIVANA's excitation tables of rigid cylinders, none from the riser tests it is
-  validated with (CORAL/validation: Chaplin's stepped current, the NDP 38 m pipe); amplitudes with `outputs v`.
+  motion of the line (waves, its floater) filtered out of the vibration. Coefficients (built in: Cl 1.15, cF 0.171, dF
+  0.063, Cl_il 0.6, for Cdn 1.2) from VIVANA's excitation tables of rigid cylinders that move across the flow, with the
+  frequencies times 0.9: a line that also moves along the flow sheds more slowly (cF 0.19 dF 0.07: the rigid cylinder).
+  The added mass across the flow follows VIVANA's curve over the frequency of the vibration (`viv_added_mass`). Validated
+  with Chaplin's riser in a stepped current, the NDP 38 m pipe and the lazy-wave cable of FloWave (CORAL/validation; the
+  factor 0.9 is chosen with these three, nothing else); the frequency of a light cable stays up to 1.5 times too high.
+  Amplitudes with `outputs v`.
   And the older model: cross-flow VIV of the dynamic lines (`viv_lift`: the lift 1/2 rho d |v| Cl cos(phi) (q x v) and the phase rate 2 pi |v| / d (cF + dF sin(phi_yd - phi)); the RK4 stages of the phases; the start phases 2 pi j / N as MoorDyn), in its own file like the friction
 * MoorDyn v2 options of the dynamic lines: `BA` < 0 as the damping ratio of a segment's axial mode (`BA/-zeta`),
   nonlinear elasticity from a stress-strain table (`mooring_props::EA_strain`, `EA_tension`; input `EA_curve`), a

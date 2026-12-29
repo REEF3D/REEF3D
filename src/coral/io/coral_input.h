@@ -563,9 +563,10 @@ Architect: Hans Bihs
 //        cross-flow velocity and acceleration are taken (default five local shedding periods; MoorDyn: 500 dtM);
 //        in-line VIV is left out (as MoorDyn), the static start and settling have none;
 //        viv coupled: the vibration across and along the flow instead (recommended for cables and risers; with its own
-//        coefficients Cl 1.15, cF 0.19, dF 0.07, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
+//        coefficients Cl 1.15, cF 0.171, dF 0.063, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
 //        coral_mooring_viv.cpp): the lift grows with the amplitude, a force along the flow at twice the shedding, the
-//        Strouhal number from the local Reynolds number, the drag of the vibrating line; about ten segments per half
+//        Strouhal number from the local Reynolds number, the drag and the added mass of the vibrating line; cF 0.19 dF 0.07:
+//        a line that can hardly move along the flow; about ten segments per half
 //        wave of the highest mode across the flow (twice as high along it);
 //        channels <name>_Fa_x .. _Fb_z (forces on the bodies), _Tmax, _Ta, _Tb (end segment tensions, negative
 //        for a segment that pushes with BA_slack); the quasi-static line has a seabed portion
