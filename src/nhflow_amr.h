@@ -561,7 +561,8 @@ private:
     void dry_cell(lexer*, fdm_nhf*, slice&, double*, double*, double*, int, int);
     void patch_flags(nhflow_amr_patch&);
     void restrict_flags(ghostcell*, int);
-    void deep_rule(lexer*, slice&);
+    void deep_rule(lexer*, fdm_nhf*, slice&);
+    void sync_wet(ghostcell*, int, int);
 
     // solution-adaptive flags (G 20 surface jump, G 21 second difference) and the regrid of a
     // step

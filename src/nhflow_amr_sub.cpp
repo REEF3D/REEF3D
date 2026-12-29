@@ -672,6 +672,15 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
             nhflow_amr_patch *c = NP(n);
             pscope ps(pgc,c->d,d0);
             c->pmom->phase_F(c->pp,c->d,pgc,c->S,s);
+        }
+        }
+        sync_wet(pgc,l,s);
+        {
+        comms_off guard(pgc);
+        for(int n : lev[l])
+        {
+            nhflow_amr_patch *c = NP(n);
+            pscope ps(pgc,c->d,d0);
             c->pmom->phase_M(c->pp,c->d,pgc,c->S,s);
             c->pmom->phase_P1(c->pp,c->d,pgc,c->S,s);
         }
