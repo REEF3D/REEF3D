@@ -327,6 +327,12 @@ private:
     void corners_col(double*);
     template<class SEL> void fill_col(int, int, SEL, bool d1=false);
     template<class SEL> void restrict_sl(int, SEL);
+    // the blocks restricted with the cubic: rcub[id][k] where patches of the level hold the 4x4 cells around the block;
+    // rsib[l]: such a stencil of level l reaches into another patch (the cells around the patches copied before)
+    void rcub_blocks();
+    vector<vector<char>> rcub;
+    vector<char> rsib;
+    long rcub_gen = -1;
     bool rcubic(lexer*, int, int);
     template<class F> double rc4(F);
     int rorder = 4;                 // restriction: 2 average of the children, 4 cubic

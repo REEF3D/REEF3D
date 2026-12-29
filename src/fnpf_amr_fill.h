@@ -163,7 +163,7 @@ inline void fnpf_amr::fill_col(int l, int tag, SEL sel, bool d1)
 
 // restriction of point values to the coarse cell centre between the 2x2 children (i0..i0+1,
 // j0..j0+1): cubic in x and y on the 4x4 fine cells around them (4th order), the plain
-// average next to solids and in the outermost blocks of the patch (bi, bj): there the 4x4
+// average next to solids and in the outermost blocks of the refined area (rcub): there the 4x4
 // stencil would reach into the cells around the patch, which are filled after the restriction
 // from the coarse values it gives, and the composite Laplace operator would be no fixed linear
 // map of the leaf unknowns
@@ -208,14 +208,30 @@ inline double fnpf_amr::rc4(F f)
 template<class SEL>
 inline void fnpf_amr::restrict_sl(int ns, SEL sel)
 {
+    rcub_blocks();
     for(int l=wtop(); l>=wlo+1; --l)
+    {
+    if(rsib[l])
+    fill_run(l,ns+1,7555+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 v[ns] = (f.kind==0) ? 1.0 : 0.0;
+                 for(int m=0; m<ns; ++m)
+                 v[m] = (f.kind==0) ? sel(f.g,m)(f.si,f.sj) : 0.0;
+             },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+             {
+                 if(w[ns]>0.5)
+                 for(int m=0; m<ns; ++m)
+                 sel(id,m)(f.di,f.dj) = w[m];
+             });
     block_up(l,ns,7550+l,
              [&](reefamr_patch *c, int id, int k, double *v)
              {
                  const int nby = c->ny>>sy;
                  const int bi = k/nby, bj = k%nby;
                  const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
-                 const bool hi = (bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))) && rcubic(c->pp,i0,j0);
+                 const bool hi = rcub[id][k] && rcubic(c->pp,i0,j0);
                  // wfill: the wet children only; none wet: the coarse value stays (NaN)
                  lexer *pp = c->pp;
                  double wc[4] = {1.0,1.0,1.0,1.0};
@@ -249,6 +265,7 @@ inline void fnpf_amr::restrict_sl(int ns, SEL sel)
                  if(!std::isnan(v[m]))
                  sel(B.g,m)(B.ic,B.jc) = v[m];
              });
+    }
 }
 
 template<class SEL>
@@ -257,6 +274,31 @@ inline void fnpf_amr::restrict_col(SEL sel)
     for(int l=wtop(); l>=wlo+1; --l)
     {
         const int knc = klev(l-1);
+        if(rsib[l])
+        {
+        const int knf = klev(l);
+        fill_run(l,knf+1,7565+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     if(f.kind!=0)
+                     {
+                         for(int kk=0; kk<=knf; ++kk)
+                         v[kk] = std::numeric_limits<double>::quiet_NaN();
+                         return;
+                     }
+                     const double *src = sel(f.g) + fidx(glex(f.g),f.si,f.sj,0);
+                     for(int kk=0; kk<=knf; ++kk)
+                     v[kk] = src[kk];
+                 },
+                 [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+                 {
+                     if(std::isnan(w[0]))
+                     return;
+                     double *dst = sel(id) + fidx(c->pp,f.di,f.dj,0);
+                     for(int kk=0; kk<=knf; ++kk)
+                     dst[kk] = w[kk];
+                 });
+        }
         block_up(l,knc+1,7560+l,
                  [&](reefamr_patch *c, int id, int k, double *v)
                  {
@@ -266,7 +308,7 @@ inline void fnpf_amr::restrict_col(SEL sel)
                      const int bi = k/nby, bj = k%nby;
                      const int fz = pp->knoz/knc;
                      const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
-                     const bool hi = (bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))) && rcubic(pp,i0,j0);
+                     const bool hi = rcub[id][k] && rcubic(pp,i0,j0);
                      const int sI = pp->jmax*pp->kmaxF, sJ = pp->kmaxF;
                      // wfill: the wet children only; none wet: the coarse column stays (NaN)
                      double wc[4] = {1.0,1.0,1.0,1.0};

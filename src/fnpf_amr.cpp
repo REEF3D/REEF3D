@@ -782,6 +782,47 @@ void fnpf_amr::tag(int l, vector<unsigned char> &M)
     }
 }
 
+// --------------------------------------------------------------------- restriction
+// Before, the outermost blocks of every patch took the plain average, also at a cut between two patches of the level or two
+// ranks inside the refined area: the covered coarse cells there had other values, and with them the cells around the patch that
+// are interpolated from them.  The solution depended on where the patches are cut (1e-5 m in eta after 8 s in the
+// regular waves on a rough beach)
+void fnpf_amr::rcub_blocks()
+{
+    if(rcub_gen==plan_gen && rcub.size()==P.size())
+    return;
+    rcub_gen = plan_gen;
+
+    rcub.assign(P.size(),vector<char>());
+    vector<int> need(maxlev+1,0);
+
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+        reefamr_patch *c = P[id];
+        const int l = c->lev;
+        const int nbx = c->nx/2, nby = c->ny>>sy;
+        rcub[id].assign((size_t)nbx*nby,1);
+        for(int bi=0; bi<nbx; ++bi)
+        for(int bj=0; bj<nby; ++bj)
+        {
+            if(bi>0 && bi<nbx-1 && (sy==0 || (bj>0 && bj<nby-1)))
+            continue;
+            const int I = c->I0+2*bi, J = c->J0+(sy==1 ? 2*bj : bj);
+            bool all = true;
+            for(int a=-1; a<=2 && all; ++a)
+            for(int b=(sy==1 ? -1 : 0); b<=(sy==1 ? 2 : 0) && all; ++b)
+            all = covered(l,I+a,J+b);
+            rcub[id][(size_t)bi*nby+bj] = all ? 1 : 0;
+            if(all)
+            need[l] = 1;
+        }
+    }
+
+    rsib.assign(maxlev+1,0);
+    for(int l=1; l<=maxlev; ++l)
+    rsib[l] = (pgc0->globalimax(need[l])>0) ? 1 : 0;
+}
+
 // --------------------------------------------------------------------- interpolation
 // interpolation from coarse cell (ic,jc) to the centre of its child (ox,oy), a quarter coarse
 // cell away in x and y: weights w[(di+2)*5+(dj+2)] of the coarse cells (ic+di,jc+dj).
@@ -1047,6 +1088,11 @@ void fnpf_amr::regrid_prepare(ghostcell *pgc)
 {
     Se0 = &c0->eta;
     Sf0 = &c0->Fifsf;
+
+    // the vertical velocity at the surface and the breaking viscosity are cell values of the solver without ghost cells: a new
+    // patch across a partition edge was interpolated from old ones (3.7e-5 m in eta after one step in regular waves)
+    pgc->gcsl_start4(p0,c0->Fz,1);
+    pgc->gcsl_start4(p0,c0->vb,1);
 
     auto sel = [&](int g, int m) -> slice& { return sval(g,2,m); };
     for(int l=1; l<=maxlev; ++l)
