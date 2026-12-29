@@ -454,6 +454,7 @@ private:
     bool bed_asleep(lexer*, fdm*, int, double, double, double);
     int bl_nsleep=0, bl_nupd=0;
     double bedload_place(lexer*, fdm*, double, double, double, int, int, double, double, double);
+    bool bedload_room(lexer*, fdm*, int, int, double, double);
     slice4 blTx,blTy,blGx,blGy,blH,blC,blCs;
     slice4 ksbed;   // graded sediment with S 56 > 0: grain roughness per bed column, also for the wall laws of the fluid (roughness::bed_ks)
     // Q 90: one-sided bed slopes per column ((i+1)(knoy+2) + j+1) to the next column in +x, -x, +y, -y
