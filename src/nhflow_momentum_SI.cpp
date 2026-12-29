@@ -1363,6 +1363,7 @@ void nhflow_momentum_SI::si_end_cells(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
 
     if(pierced)
     {
+    pfsfbody->set_lag();
     pfsfbody->level(p,d,pgc,p6dof,S.pflow,0,d->WL,1.0);
     level_ghosts(p,d,pgc);
     }

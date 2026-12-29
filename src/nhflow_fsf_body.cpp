@@ -67,9 +67,9 @@ Author: Hans Bihs
 //               were one cell. Not where the hull covers the whole water surface of the column and only its bottom
 //               lies in the top cell (surface_open). The rest, and the error of the continuity in the closed columns
 //               (at steps of the bed), goes to the free columns around the hull as that of the transition columns.
-//   update      eta = eta + Hb (eta_ext - eta), WL with it; detadt gets the change over alpha dt, so that the
-//               grid velocity in omega_update is the one of the new level (the water below the keel does not
-//               see a grid that moves with the hull). UH, VH, WH of the changed columns are scaled with the
+//   update      eta = eta + Hb (eta_ext - eta), in the semi-implicit step a share of it per step (follow()), WL with
+//               it; detadt gets the change over alpha dt, so that the grid velocity in omega_update is the one of the
+//               new level (the water below the keel does not see a grid that moves with the hull). UH, VH, WH of the changed columns are scaled with the
 //               new depth before velcalc (momentum()), so that the velocities are unchanged.
 //
 // Log (rank 0, every X 19 time steps): REEF3D_NHFLOW_6DOF/REEF3D_6DOF_pierced.dat
@@ -83,6 +83,7 @@ nhflow_fsf_body::nhflow_fsf_body(lexer *p) : Hb(p), Hbold(p), etaext(p), ratio(p
     // X 15 11 (direct forcing with the body in the projection) always with the level of the pierced columns
     mode = ((p->X13==1 || p->X15==11) && (p->X10==1 || p->X10==2) && p->X16==0) ? 1 : 0;
     patch = false;
+    lag = false;
     told = false;
 
     gcval_eta = 50;
@@ -119,6 +120,24 @@ nhflow_fsf_body::~nhflow_fsf_body()
 {
     if(out.is_open())
     out.close();
+}
+
+// X 13 1 in the semi-implicit step: share of the way to the level of the surrounding water that a pierced column goes in
+// this step, 1 - exp(-dt/tau) with tau = sqrt(dx/g), the time a disturbance of the length of a cell needs.
+// The level under the hull comes from the free columns next to it. When a column with a high level at the side of the hull
+// (a narrow run-up) becomes part of the footprint, the next column is the neighbour, with a level some centimetres lower,
+// and the level under the whole hull went there in one step. The layers below the keel jumped with it, and the pressure
+// that corrected the velocities there was a blow on the hull, the stronger the smaller the time step: moored cylinder
+// (R 0.05 m, cells of 5 mm, waves of 0.6 s, dt 1 ms), the level under the hull 20 mm lower in one step, a vertical load of
+// 197 N two steps later, with 5 to 25 N otherwise.
+double nhflow_fsf_body::follow(lexer *p, double alpha)
+{
+    if(!lag || p->X15==11 || p->count<=1)
+    return 1.0;
+
+    const double dx = p->j_dir==1 ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
+
+    return 1.0 - exp(-alpha*p->dt*sqrt(9.81/dx));
 }
 
 void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof, ioflow *pflow, int iter, slice &WL, double alpha)
@@ -280,7 +299,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         j = fj[n];
 
         const double e0 = d->eta(i,j);
-        double e1 = e0 + Hb(i,j)*(etaext(i,j) - e0);
+        double e1 = e0 + follow(p,alpha)*Hb(i,j)*(etaext(i,j) - e0);
         const double dA = p->DXN[IP]*p->DYN[JP];
 
         // keep the column wet
