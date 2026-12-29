@@ -620,6 +620,7 @@ private:
     double fb_qface(lexer*, int);
     bool fb_blocked(lexer*, int);
     int fb_wcell(lexer*);
+    bool fb_wtop(lexer*);                               // a water cell on top of a cell of a body
     void fb_walls_set(lexer*, fdm_nhf*, ghostcell*);
     void fb_walls_assemble(lexer*, ghostcell*);
     void fb_walls_faces(lexer*);
