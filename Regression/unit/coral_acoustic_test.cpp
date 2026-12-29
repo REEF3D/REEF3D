@@ -1672,6 +1672,26 @@ static void test_cavitation()
             mean[i] += r/10.0;
             sq[i] += r*r/10.0;
         }
+    // the same ten, with the formula at the size of each test and then the law with which the authors scaled their measurements (their equations for
+    // frequency and level): diameter, shaft rate, sigma_n in C1 and C3 of the tunnels in the order above
+    const double test[5][4] = {{0.22, 35.0, 2.223, 0.721}, {0.25, 17.0, 2.57, 0.72}, {0.22, 45.5, 3.081, 0.801}, {0.25, 35.0, 2.14, 1.13}, {0.22, 45.45, 2.34, 0.79}};
+    double mean2 = 0.0, sq2 = 0.0;
+    for(int i = 0; i < 10; ++i)
+    {
+        const double D = test[i % 5][0], n = test[i % 5][1], r = 1.06/test[i % 5][2 + i/5], x = tunnel[i][0];
+        const double shift = 19.025/n*std::sqrt(r), law = 20.0*std::log10(std::pow(r, 0.75)*std::pow(19.025*0.75/(n*D), 1.5)*std::pow(0.75/D, 1.5));
+        const cavitation_noise c(5, D, n);
+        double s = 0.0;
+        for(int k = 0; k < 400; ++k)
+        {
+            const double f0 = 3000.0*std::pow(12.5/3.0, k/400.0), f1 = 3000.0*std::pow(12.5/3.0, (k + 1)/400.0);
+            s += std::pow(10.0, 0.1*(c.level(std::sqrt(f0*f1)/shift, 1.0 - x*x) + law))*(f1 - f0);
+        }
+        const double e = 10.0*std::log10(s) - tunnel[i][1];
+        mean2 += e/10.0;
+        sq2 += e*e/10.0;
+    }
+    const double sd2 = std::sqrt((sq2 - mean2*mean2)*10.0/9.0);
     // ducted thrusters of six ships at their highest power, 10 kHz (N. A. Brown, Dynamic Positioning Conf. 1999, figure 1, digitised): Z D^4 n^3,
     // level [dB re 1 uPa^2 m^2/Hz]. The whole disc with a cavity is the most that the formulas can give
     const double ship[6][2] = {{10274, 127.8}, {4706, 126.9}, {11499, 130.0}, {8775, 126.8}, {14189, 123.0}, {17773, 130.9}};
@@ -1685,7 +1705,8 @@ static void test_cavitation()
         above = above && h.level(1e4, 1.0) > q[1];
     }
     const double sd = std::sqrt((sq[0] - mean[0]*mean[0])*10.0/9.0);
-    check(std::fabs(mean[0] - 5.8) < 0.3 && std::fabs(sd - 8.0) < 0.3 && std::fabs(mean[1] - 13.3) < 0.3, fmt("against five tunnels, 3 to 12.5 kHz: %+.1f dB, standard deviation %.1f; that for thrusters %+.1f dB", mean[0], sd, mean[1]));
+    check(std::fabs(mean[0] - 5.8) < 0.3 && std::fabs(sd - 8.0) < 0.3 && std::fabs(mean[1] - 13.3) < 0.3, fmt("against five tunnels, 3 to 12.5 kHz, formula at the size to which they were scaled: %+.1f dB, standard deviation %.1f; that for thrusters %+.1f dB", mean[0], sd, mean[1]));
+    check(std::fabs(mean2 - 7.9) < 0.1 && std::fabs(sd2 - 8.8) < 0.1, fmt("the same, formula at the size of each test, scaled as the measurements: %+.1f dB, standard deviation %.1f", mean2, sd2));
     check(above && std::fabs(most[0] + 4.4) < 0.3 && std::fabs(most[1] - 5.6) < 0.3, fmt("against ducted thrusters at 10 kHz, the whole disc with a cavity: %+.1f dB; that for thrusters %+.1f dB, above all of them", most[0], most[1]));
 }
 

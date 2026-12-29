@@ -686,6 +686,10 @@ A computed cavity in a wake (E779A, sigma0 4.5), default panels, 3 revolutions w
 | times | 1.3 | 1.5 | 1.8 | 2.0 |
 | with p = pv on the blade (until 2026-12-29) | 19.0 s | 6.5 s | 4.1 s | 4.0 s |
 
+The same bytes hold for `threads <n>`. The program built by the Makefile has OpenMP, with which Eigen opens threads of its own in products of matrices, as many as there are cores. They change the last digits (1e-11 in KT), and in an
+unsteady computed cavity that grows: up to 0.004 in KT at single steps after two revolutions, 0.1 dB or less in the level (E779A, 600 steps, 12 x 8 panels). `OMP_NUM_THREADS=1` gives the same bytes everywhere, takes the same time for
+one run and is needed when several runs share a machine.
+
 12 instead of 11 iterations per step, and each costs more. With stronger cavitation (sigma0 2.5, 8 threads) 9.7 s, before 5.7 s; with 64 x 16 panels up to twice, with 96 along the chord four times as long as before.
 
 In a

@@ -229,9 +229,9 @@ std::string cavitation_noise::note(const sound_strip&, double, double, double a)
     std::snprintf(s, sizeof(s), "EMPIRICAL: Brown's formula %s, a = %.3g of the disc swept with a sheet cavity; %s; none is given below %.4g Hz (vortex from the tip): there the total is without cavitation; "
                   "it is a level through measurements: the collapse of the bubbles is not computed",
                   kind_ == thruster ? "for thrusters, 133 + 10 log(Z D^4 n^3/f a), above 10 kHz" : "163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz", a,
-                  kind_ == thruster ? "an upper limit: 5.6 dB above ducted thrusters of six ships at 10 kHz, 13.3 dB above an open propeller in five tunnels (3 to 12.5 kHz)"
-                                    : "against an open propeller in five tunnels (3 to 12.5 kHz) 5.8 dB too loud, standard deviation 8.0 dB; ducted thrusters of six ships were 4.4 dB "
-                                      "louder at 10 kHz than it can give", from_);
+                  kind_ == thruster ? "an upper limit: 5.6 dB above ducted thrusters of six ships at 10 kHz, 23.5 dB above models of an open propeller in six facilities (above 10 kHz)"
+                                    : "against models of an open propeller in six facilities, 1 to 25 kHz as scaled to a ship: 12.7 dB too loud with computed sheets, standard deviation 8.0 dB, 8 to 10 dB with the "
+                                      "sheets that were seen; ducted thrusters of six ships: 4.4 dB louder at 10 kHz than it can give; it hardly changes with the cavitation number", from_);
     return s;
 }
 

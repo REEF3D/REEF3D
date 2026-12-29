@@ -189,16 +189,26 @@ Against exact fields and other ways to the same number:
 
 `cavitation_noise` is a formula through measured levels (N. A. Brown), no model of the collapsing bubbles that make the sound. Two forms, chosen by the user on 28 December 2026: `propeller`
 (the default), 163 + 10 log(Z D^4 n^3/f^2 a), as others quote it, below 10 kHz; `thruster`, 133 + 10 log(Z D^4 n^3/f a), Brown's own text of 1999, above 10 kHz, meant as an upper limit; a: part of the disc
-swept with a sheet cavity. Brown's paper of 1976 was not available. Formula minus measurement, digitised; nothing is fitted here (`fnpf-coral/acoustics/checks/11_*`, and in the unit test):
+swept with a sheet cavity. Brown's paper of 1976 was not available. Formula minus measurement, digitised; nothing is fitted here (`fnpf-coral/acoustics/validation/06_broadband`, `checks/11_*`, and in the unit test):
 
 | measurement | `propeller` | `thruster` |
 |---|---|---|
-| open propeller, uniform inflow, five tunnels, 3 to 12.5 kHz, a from where the sheets were seen (Tani et al., Ocean Eng. 213, 107599, 2020), 10 points | **+5.8 dB, standard deviation 8.0** | +13.3 dB, 8.0 |
-| of these the condition with the smaller sheets, the larger ones | +10.6, +1.0 dB | +18.1, +8.6 dB |
+| models of an open propeller, uniform inflow, six facilities, six conditions, third octaves from 1 kHz as scaled to a ship, **sheets computed by CORAL** (Tani et al., Ocean Eng. 213, 107599, 2020), 440 values | **+12.7 dB, standard deviation 8.0** | +23.5 dB, 6.8 (193 values) |
+| the same for each facility: SSPA, KRISO, NMRI, CNR-INM, UNIGE, MARIN | +3, +7, +11, +13, +17, +22 dB | +16 to +30 dB |
+| two of the conditions, with the sheets that each facility saw | +7.8, +9.9 dB | |
 | ducted thrusters of six ships, full scale, 10 kHz (Brown, Dynamic Positioning Conf. 1999, figure 1), a not known: the whole disc | **-4.4 dB, 3.1** | +5.6 dB, 3.1; above all six |
 
-* **An estimate within +-10 dB or so,** not a prediction. The formula knows nothing of the cavitation number, the length of the cavity or the wake: in the tunnels the level rose by 11 dB
-  from one condition to the other where a gives 1.7 dB. No correction for its mean error: one propeller is not enough for that.
+* **Correction of 2026-12-29:** +5.8 dB (standard deviation 8.0) stood here for the open propeller. That was 10 values with the sheets as seen, and the formula at the size of the ship against measurements that their authors had
+  scaled to it. The law of the scaling holds the cavitation number and other powers of speed and diameter than the formula, so the formula belongs to the size of each test and is scaled as the measurement: +7.9 dB (8.8) for the same
+  10 values. Put directly at the size of the ship it is +11.3 dB (7.6) with computed sheets: the error does not come from the scaling.
+* **Most of it is the formula:** in the two conditions with observed sheets 8 and 10 dB are left with those. The computed sheets are too large and add 3 and 2 dB.
+* **An order of magnitude,** not a prediction: too loud by about 13 dB for this open propeller, too low by 4 dB or more for ducted thrusters. No correction for its mean error: one propeller is not enough for that.
+* **It does not know the cavitation number.** From step to step of the conditions the sound, scaled to a ship, rose by 3.6 to 10 dB; the formula at the size of the ship gives 0.3 to 3.2 dB, by the swept area only. Do not use it to compare
+  cavitation numbers.
+* **Panels:** with 28 x 14 there is no sheet, so no cavitation sound at all, in the condition with the smallest one (sigma_n 3.5), and up to 3.6 dB less in the others. 64 x 16 is within 0.3 dB of 96 x 16 and 64 x 24.
+* **Nothing is counted twice** (checked in the files of whole runs): the total is the sum of its columns to the digits printed, each part alone is its column, a mechanism given twice is refused, also the two forms together, and the turbulence is
+  that of the panels or that of the strips in every band. Resolved tones and turbulence of the panels end at n steps/10, this formula begins at 50 n, moved down to the edge of its third octave: below about 440 steps per turn they do not meet.
+  With 600 steps the tones add 0.05 dB in one third octave.
 * **For ducted thrusters `propeller` is too low**, even if the whole disc cavitates. `thruster` is the form for them.
 * **Slope:** both are straight lines. Measured propellers fall with f^-1 to f^-2 above some kHz (Miglianti's thesis: mostly between -1 and -2 from 10 to 80 kHz).
 * **Lowest frequency:** 50 times the shaft rate (`propeller`), 10 kHz (`thruster`), moved down to the edge of the third octave. Below lies the hump of the vortex from the tip, which is not in it. In the bands below, the
