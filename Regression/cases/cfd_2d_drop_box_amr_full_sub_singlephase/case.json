@@ -1,0 +1,26 @@
+{
+ "base": "cfd_2d_drop_box_singlephase",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "G 1": "1",
+  "G 7": "1"
+ },
+ "ctrl_add": [
+  "G 15 0.0 2.0 0.0 0.02 0.0 1.0"
+ ],
+ "description": "the box of cfd_2d_drop_box_singlephase with one patch over the whole tank and subcycling (G 7 1): the patch has no edge, the level projection took it for closed and removed the mean of the pressure although the free surface of the single phase sets it. Before patch CFD AMR speed/0219: 6e4 m/s in the first step.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling",
+  "singlephase"
+ ],
+ "covers": [
+  "cfd_amr::pr_singular with F 41 1 (level projection of a patch without edges)"
+ ]
+}

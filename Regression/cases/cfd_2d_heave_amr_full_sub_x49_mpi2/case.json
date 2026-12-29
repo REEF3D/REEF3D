@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_heave_amr_full_sub_x49",
+ "np": 2,
+ "steps": 130,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_heave_amr_full_sub_x49 on two ranks: the hull lies across two patches, whose common face takes the closed share of the patch that owns it. Before patch CFD AMR speed/0219 1e13 m/s in the second step.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr::pr_shares"
+ ]
+}
