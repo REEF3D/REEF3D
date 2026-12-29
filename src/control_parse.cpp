@@ -17,11 +17,13 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include "control.h"
 #include "lexer.h"
+
+bool cfd_free_body(lexer*);     // a body with a free degree of freedom (driver_loop_cfd)
 
 void control::parse(lexer* p)
 {
@@ -136,6 +138,26 @@ void control::parse(lexer* p)
     // T 46 I L: the prescribed turbulence is also the initial field, so the turbulence is initialised (as I 10 1)
     if(T46_I>0.0 && T10>0 && I40==0)
     I13=1;
+
+    // N 40 not given: SSP-RK3 (N 40 3). A CFD run with a floating body and the mesh refinement (G 1): the one-step scheme
+    // N 40 5. The loads of N 40 3 need the artificial added mass X 197 there (driver_logic_cfd), which holds a light body
+    // back when it meets the water: a box of density 100 dropped from 5 cm went 115 mm down, with N 40 5 81 mm, on the fine
+    // grid without refinement 77 mm; and N 40 5 takes about a third of the time (validation CFD AMR speed/49). Not where
+    // N 40 5 is not available (VOF F 80, F 300, Z 10, E 10, heat and concentration with refinement) or not tested with
+    // bodies (PIC F 81, W 30, W 90, X 198)
+    if(N40<0)
+    {
+        N40=3;
+
+        if(A10==6 && G1>0 && F30>0 && cfd_free_body(p)
+           && F80==0 && F81==0 && F300==0 && Z10==0 && E10==0 && H10==0 && C10==0 && W30==0 && W90==0 && X198==0)
+        {
+            N40=5;
+
+            if(p->mpirank==0)
+            cout<<"N 40 not given, floating body with mesh refinement (G 1): the one-step scheme N 40 5 (N 40 3 for SSP-RK3)"<<endl;
+        }
+    }
 
     // floating bodies: low-storage RK3; with the CFD mesh refinement (G 1 > 0, SSP stages only)
     // the SSP-RK3 of the input (the bodies have its stage weights). So with the free surface from the particles
