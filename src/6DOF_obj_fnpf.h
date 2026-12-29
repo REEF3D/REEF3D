@@ -111,6 +111,13 @@ public:
         }
     };
     void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
+    
+    // the cell centres (posf_i, posf_j), the layer and the linear interpolation of a slice at a point of the hull,
+    // without the results of earlier calls that posc_sig and ccslipol4 of the grid fall back on
+    int hull_i(lexer*, double);
+    int hull_j(lexer*, double);
+    int hull_k(lexer*, int, int, double, double, double);
+    double hull_slice(lexer*, slice&, double, double);
     // the water around the body whose momentum gives the mean loads: h the cell size at the body
     void momentum_zone(lexer*, double h);
     bool momentum_box(lexer*, int cells, int *box) const;    // the columns it can reach and cells more, false: none

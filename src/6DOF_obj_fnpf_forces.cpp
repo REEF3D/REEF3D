@@ -589,7 +589,7 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
             continue;
         }
         
-        const double fsf_z = p->wd + p->ccslipol4(c->eta,xc,yc);
+        const double fsf_z = p->wd + hull_slice(p,c->eta,xc,yc);
         
         // wetted part z <= fsf_z; wl: the corner where its boundary leaves the triangle along the free surface
         int np=0, wl=-1;
