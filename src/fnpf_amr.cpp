@@ -1615,8 +1615,63 @@ void fnpf_amr::step_end(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         tm[4] += MPI_Wtime()-t0;
     }
 
+    fill_out();
+
     // load statistics of the ranks (G 43)
     load_step(p);
+}
+
+// the cells around the patches that another patch of the level holds, from it, for the outputs on the finest grid.
+// Without it a gauge or a probe within two cells of another patch was read on level 0, on several ranks also in the
+// middle of a refined area cut by a rank boundary (P 51: 0.0159 m against 0.0162 m on one rank)
+void fnpf_amr::fill_out()
+{
+    const double t0 = MPI_Wtime();
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const int nk = klev(l)+1;
+        const int nv = 2 + 4*nk;
+
+        fill_run(l,nv,7480+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     for(int m=0; m<nv; ++m)
+                     v[m] = 0.0;
+                     if(f.kind!=0)
+                     return;
+                     fdm_fnpf *d = gfd(f.g);
+                     const int n = fidx(glex(f.g),f.si,f.sj,0);
+                     v[0] = d->eta(f.si,f.sj);
+                     v[1] = d->Fifsf(f.si,f.sj);
+                     for(int kk=0; kk<nk; ++kk)
+                     {
+                         v[2+kk] = d->Fi[n+kk];
+                         v[2+nk+kk] = d->U[n+kk];
+                         v[2+2*nk+kk] = d->V[n+kk];
+                         v[2+3*nk+kk] = d->W[n+kk];
+                     }
+                 },
+                 [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+                 {
+                     // a cell of a patch of the level: on this rank (kind 0) or on another one (kind 2)
+                     if(!(f.kind==0 || (f.kind==2 && covered(l,f.di-EXT+q->I0,f.dj-EY+q->J0))))
+                     return;
+                     fdm_fnpf *d = FP(q)->c;
+                     const int n = fidx(q->pp,f.di,f.dj,0);
+                     d->eta(f.di,f.dj) = w[0];
+                     d->Fifsf(f.di,f.dj) = w[1];
+                     for(int kk=0; kk<nk; ++kk)
+                     {
+                         d->Fi[n+kk] = w[2+kk];
+                         d->U[n+kk] = w[2+nk+kk];
+                         d->V[n+kk] = w[2+2*nk+kk];
+                         d->W[n+kk] = w[2+3*nk+kk];
+                     }
+                 });
+    }
+
+    tm[0] += MPI_Wtime()-t0;
 }
 
 // time step of the finest grid, same rule as fnpf_timestep (N 48)

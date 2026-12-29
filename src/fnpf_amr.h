@@ -167,6 +167,8 @@ public:
         }
         return L;
     }
+    // the cells around a patch that a patch of the same level fills hold its state of the end of the step (fill_out)
+    bool fills_current() const override { return true; }
 
     fnpf_amr(lexer*, fdm_fnpf*, ghostcell*);
     virtual ~fnpf_amr();
@@ -323,6 +325,7 @@ private:
 
     // fill and restriction of slices and Fi-layout arrays
     template<class SEL> void fill_sl(int, int, int, SEL);
+    void fill_out();                // eta, Fifsf, Fi, U, V, W around the patches from the patches of the level: the end of the step
     template<class SEL> void corners_sl(int, SEL);
     void corners_col(double*);
     template<class SEL> void fill_col(int, int, SEL, bool d1=false);
