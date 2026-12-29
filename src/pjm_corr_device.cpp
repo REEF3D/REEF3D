@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"outflow_pressure.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
+#include<sstream>
 #include"idiff2_FS_device.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -715,8 +716,20 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
         return false;
     }
 
-    if(!(rel==rel))
-    p->solver_error = 1;
+    // a solve that broke down or diverged (single precision, BiCGStab): nothing of it is used, the
+    // projection of this stage and of the rest of the run is that of the CPU, with REEFMG's guarded
+    // solve in double and the pressure level of every closed region (poisson_regions.h).  Before, a NaN
+    // stopped the run and a diverged correction went into the velocities
+    // (krylov_start: the norm of the right-hand side; a NaN there leaves rel at 0)
+    const double bn = rmg->krylov_start();
+    if(!(rel<=0.1) || !(bn==bn))
+    {
+        std::ostringstream m;
+        m<<"the pressure solve on the device did not converge (res "<<rel<<" after "<<it<<" iterations)";
+        err = m.str();
+        off(p,err.c_str());
+        return false;
+    }
 
     iter = it;
     relres = rel;

@@ -3019,6 +3019,50 @@ void cfd_amr::pr_start()
     }
 }
 
+// a new start of the Krylov iteration from the residual it has (reefamr_krylov.h): at a breakdown of the
+// recurrence and when the residual stands still
+void cfd_amr::pr_restart()
+{
+    for(int g : prg)
+    {
+        const double *vr = pvec(g,NR);
+        double *vrh = pvec(g,NRH), *vp = pvec(g,NPV), *vv = pvec(g,NVV);
+        for(int qq : UQ(g))
+        {
+            vrh[qq] = vr[qq];
+            vp[qq] = 0.0;
+            vv[qq] = 0.0;
+        }
+    }
+}
+
+// after a composite solve: a residual that is not a number, or larger than that of no correction at
+// all (a solve that diverged): the correction is taken back to zero.  The velocities of the stage stay
+// as they are, the next projection takes their divergence; before, a correction of any size went into
+// the pressure and the velocities.  A right-hand side that is not a number stops the run
+bool cfd_amr::pr_reject(lexer *p, const char *what, int it, double bn, double &rn)
+{
+    if(!std::isfinite(bn))
+    p->solver_error = 1;
+
+    if(std::isfinite(rn) && rn<=bn)
+    return false;
+
+    for(int g : prg)
+    {
+        double *x = pvec(g,-1);
+        for(int qq : UQ(g))
+        x[qq] = 0.0;
+    }
+
+    if(p->mpirank==0)
+    cout<<"CFD AMR WARNING - "<<what<<": the solve diverged (res "<<(bn>0.0 ? rn/bn : rn)<<" after "<<it
+        <<" iterations), no pressure correction in this stage (step "<<p->count<<")"<<endl;
+
+    rn = bn;
+    return true;
+}
+
 void cfd_amr::pr_p(double beta, double om)
 {
     for(int g : prg)
@@ -3764,6 +3808,7 @@ struct pr_space
     void op_p(double beta, double om) { a->pr_p(beta,om); }
     void op_s(double alp) { a->pr_s(alp); }
     void op_x(double alp, double om) { a->pr_x(alp,om); }
+    void op_restart() { a->pr_restart(); }
 };
 
 // a composite solve that did not converge: the iteration limit N 46 reached above the tolerance,
@@ -4021,8 +4066,9 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s, const std::function<vo
         PRS pk_(prc,PR_KRYLOV);
         it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
     }
+    const bool rejected = pr_reject(p,"composite projection",it,bn,rn);
     if(src==nullptr)
-    ws_save(s,std::isfinite(rn) && std::isfinite(bn));
+    ws_save(s,!rejected);
 
     pr_warn(p,"composite projection",it,p->N44,bn,rn);
     pr_it_last = it;
@@ -4379,6 +4425,7 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
     }
     PRS pf_(prc,PR_FINISH);
+    pr_reject(p,"level projection",it,bn,rn);
     pr_warn(p,"level projection",it,p->N44,bn,rn);
     pr_it_last = it;
     pr_it_total += it;
@@ -4590,6 +4637,7 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
         it = reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[5],&tm[6]);
     }
     PRS pf_(prc,PR_FINISH);
+    pr_reject(p,"synchronisation projection",it,bn,rn);
     pr_warn(p,"synchronisation projection",it,tol,bn,rn);
     pr_it_sync = it;
 

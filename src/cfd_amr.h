@@ -339,6 +339,8 @@ public:
     void pr_air_zero(int k, int lmin);          // F 41 1, 2, F 81 1: 0 in the covered cells in the air
     double pr_dot(int ka, int kb);
     void pr_start();
+    void pr_restart();
+    bool pr_reject(lexer *p, const char *what, int it, double bn, double &rn);
     void pr_p(double beta, double om);
     void pr_s(double alp);
     void pr_x(double alp, double om);

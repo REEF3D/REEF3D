@@ -186,6 +186,11 @@ public:
 
     int fallbacks() const {return nfallback;}
 
+    //  Solves in which BiCGStab gave up and GMRES took over (solve()), since
+    //  construction, and why it gave up in the last of them.
+    int rescues() const {return nrescue;}
+    const char* rescue_reason() const {return rescuemsg;}
+
     //  Coarse cells that are part fluid, part solid.  On:
     //   - rows without a coupling (1 x = 0: the cells inside closed solids,
     //     the air of a single-phase solve) take no part in the coarse
@@ -474,6 +479,7 @@ private:
     int  device_levels() const;
     float* window_array(int a) const;
     int solve_gcr(double tol,int maxiter,double &relres);
+    int solve_gmres(double tol,int maxiter,double bn,double &rn,int pre,int post,bool fresh);
     int device_solve(double tol,int maxiter,double &relres,int pre,int post);   // N 28
 
     int devn;                // N 16 as given
@@ -541,6 +547,8 @@ private:
     std::vector<double> pwy;
     int sweepstyle;          // 0: alternating fwd/bwd, 1: symmetric both ways
     int nfallback;
+    int nrescue=0;                   // see rescues()
+    const char *rescuemsg="";
     bool partcells=false;            // see set_part_cells()
     char errmsg[512];
 

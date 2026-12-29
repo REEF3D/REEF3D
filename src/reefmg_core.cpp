@@ -1456,6 +1456,16 @@ int reefmg_core::solve_vcycle(double tol,int maxiter,double &relres,int pre,int 
     return it;
 }
 
+//  The guard of the BiCGStab iteration in solve(): growth of the residual over
+//  its smallest value, iterations without halving it, the round-off of the
+//  recurrence per unit of its largest residual, and the length from which the
+//  true residual is formed once at the end.  A solve that works stays far from
+//  the first two (CFD, FNPF and NHFLOW pressures: 3-20 iterations in all).
+static const double GUARD_GROWTH = 1.0e5;
+static const int    GUARD_STALL  = 25;
+static const double GUARD_DRIFT  = 1.0e-14;
+static const int    GUARD_LONG   = 12;
+
 //  BiCGStab, V-cycle preconditioned.  The FNPF matrix is not symmetric, so a
 //  Krylov wrapper is the safe default even though the cycle alone usually
 //  converges.
@@ -1495,13 +1505,20 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
     double rn=sqrt(rn2), rho1=rn2;
     int it=0;
 
+    //  The guard (see solve_gmres): the smallest residual so far, the
+    //  iteration of the last one that halved it, and the largest residual
+    //  the recurrence has passed through.  why: the reason to stop BiCGStab.
+    double rmin=rn, rhalf=rn, rmax=rn;
+    int ithalf=0;
+    const char *why=0;
+
     //  tol < 0: the residual is reduced by -tol relative to the initial one
     //  (the warm-started corrector solves of the FNPF theta-Robin step)
     if(tol<0.0) tol=-tol*rn/bn;
 
     while(rn/bn>tol && it<maxiter)
     {
-        if(fabs(rho1)<1.0e-300) break;
+        if(!(fabs(rho1)>=1.0e-300)){why="breakdown"; break;}
 
         if(it==0)
         kp=kr;
@@ -1517,7 +1534,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
         apply(F,0,ky,kv);
 
         const double den=dot(F,krhat,kv);
-        if(fabs(den)<1.0e-300) break;
+        if(!(fabs(den)>=1.0e-300)){why="breakdown"; break;}
         alpha=rho/den;
 
         //  s = r - alpha v, with |s|^2 in the same pass.
@@ -1541,6 +1558,7 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
             kreduce(&loc,&g,1);
             sn=sqrt(g);
         }
+        if(sn>rmax) rmax=sn;
 
         //  standard half-step exit: if s is already small enough the second
         //  preconditioner application of this iteration is not needed
@@ -1599,11 +1617,220 @@ int reefmg_core::solve(double tol,int maxiter,double &relres,int pre,int post)
 
         ++it;
 
-        if(fabs(omega)<1.0e-300) break;
+        if(!std::isfinite(rn)){why="not a number"; break;}
+        if(rn/bn<=tol) break;
+
+        if(!(fabs(omega)>=1.0e-300)){why="breakdown"; break;}
+
+        if(rn>rmax) rmax=rn;
+        if(rn<rmin) rmin=rn;
+        if(rn<0.5*rhalf){rhalf=rn; ithalf=it;}
+
+        if(rn>GUARD_GROWTH*rmin){why="divergence"; break;}
+        if(it-ithalf>=GUARD_STALL){why="stagnation"; break;}
+    }
+
+    //  The residual of the recurrence drifts from the true one by round-off
+    //  of the largest residual and of the largest u it has passed through.
+    //  After a peak large enough to matter for tol, and after a long solve
+    //  (u can grow without a peak along the null space of a singular block),
+    //  the true residual decides.
+    bool fresh=(rmax>1.0e3*bn || !std::isfinite(rmax));
+    if(!why && rn/bn<=tol && (it>=GUARD_LONG || GUARD_DRIFT*rmax>0.1*tol*bn))
+    {
+        residual(F);
+        const double rt=sqrt(dot(F,F.r,F.r));
+        if(!(rt/bn<=10.0*tol)){why="false convergence"; fresh=true; rn=rt;}
+    }
+
+    if(why)
+    {
+        ++nrescue;
+        rescuemsg=why;
+        it+=solve_gmres(tol,maxiter-it,bn,rn,pre,post,fresh);
     }
 
     relres=rn/bn;
     return it;
+}
+
+//  The rescue of solve(): GMRES(20), right-preconditioned by the V-cycle.
+//
+//  BiCGStab has no bound on its residual.  A breakdown of its recurrence, a
+//  residual that grows by orders of magnitude, one that does not halve in
+//  GUARD_STALL iterations, one that is not a number, or one that has converged
+//  in the recurrence only used to end the solve with whatever u held - 1e13
+//  and more on a singular block - and only the iteration limit was reported.  The residual of GMRES can not grow: the
+//  answer is never worse than the one it starts from, and on a system without
+//  a solution it stops near the least-squares one.  It costs 21 vectors, held
+//  for the duration of the rescue only; a solve that converges normally does
+//  not come here and is bitwise that of plain BiCGStab.
+//
+//  Starts from u if that is any better than zero; else, and with fresh (u
+//  holds large values that cancel only in the residual), from zero.  The true
+//  residual is formed at every restart, so round-off of the failed iteration
+//  is left behind.  Stops at tol, at maxiter, or when a restart gains less
+//  than 10 %.  maxiter counts as in BiCGStab, two V-cycles an iteration.
+int reefmg_core::solve_gmres(double tol,int maxiter,double bn,double &rn,int pre,int post,bool fresh)
+{
+    const int M=20;
+    sc_level &F=lev[0];
+    const long N=F.size();
+    const int nz=F.nz;
+
+    std::vector<std::vector<double>> V(1,std::vector<double>(N,0.0));
+    std::vector<double> H((M+1)*M,0.0), cs(M,0.0), sn(M,0.0), g(M+1,0.0), y(M,0.0), h(M+1,0.0), hh(M+1,0.0);
+
+    //  a preconditioned vector may be left in a bad state by the failed iteration
+    std::fill(ky.begin(),ky.end(),0.0);
+    std::fill(kv.begin(),kv.end(),0.0);
+    std::fill(kp.begin(),kp.end(),0.0);
+
+    residual(F);
+    rn=sqrt(dot(F,F.r,F.r));
+    if(fresh || !(rn<bn))
+    {
+        std::fill(F.u.begin(),F.u.end(),0.0);
+        F.r=F.f;
+        rn=bn;
+    }
+
+    //  a right-hand side that is not a number: nothing to solve
+    if(!std::isfinite(rn)) return 0;
+
+    int ncyc=0;
+    const int maxcyc=2*std::max(0,maxiter);
+
+    while(rn/bn>tol && ncyc<maxcyc)
+    {
+        const double r0=rn;
+        for(const long col : F.aoff)
+        for(int k=0;k<nz;++k) V[0][col+k]=F.r[col+k]/rn;
+
+        std::fill(g.begin(),g.end(),0.0);
+        g[0]=rn;
+        int m=0;
+        bool bad=false;
+
+        while(m<M && ncyc<maxcyc)
+        {
+            if((int)V.size()<m+2) V.emplace_back(N,0.0);
+
+            kp=V[m];
+            precondition(kp,ky,pre,post);
+            apply(F,0,ky,kv);
+            ++ncyc;
+
+            //  classical Gram-Schmidt, twice: two reductions a column
+            std::fill(h.begin(),h.end(),0.0);
+            for(int pass=0;pass<2;++pass)
+            {
+                std::vector<double> loc(m+1,0.0);
+                for(const long col : F.aoff)
+                for(int l=0;l<=m;++l)
+                {
+                    const double *a=&kv[col], *b=&V[l][col];
+                    double q=0.0;
+                    for(int k=0;k<nz;++k) q+=a[k]*b[k];
+                    loc[l]+=q;
+                }
+                kreduce(&loc[0],&hh[0],m+1);
+                for(const long col : F.aoff)
+                for(int l=0;l<=m;++l)
+                {
+                    double *a=&kv[col];
+                    const double *b=&V[l][col], c=hh[l];
+                    for(int k=0;k<nz;++k) a[k]-=c*b[k];
+                }
+                for(int l=0;l<=m;++l) h[l]+=hh[l];
+            }
+            const double hn=sqrt(dot(F,kv,kv));
+            if(!std::isfinite(hn)){bad=true; break;}
+
+            for(int l=0;l<m;++l)
+            {
+                const double t=cs[l]*h[l]+sn[l]*h[l+1];
+                h[l+1]=-sn[l]*h[l]+cs[l]*h[l+1];
+                h[l]=t;
+            }
+            const double d=std::hypot(h[m],hn);
+            if(!(d>0.0)) break;      // the image of this vector lies in the space: no more to gain here
+            cs[m]=h[m]/d; sn[m]=hn/d;
+            h[m]=d;
+            for(int l=0;l<=m;++l) H[l*M+m]=h[l];
+            g[m+1]=-sn[m]*g[m];
+            g[m]*=cs[m];
+            ++m;
+
+            if(fabs(g[m])/bn<=0.5*tol || hn<=1.0e-14*d) break;
+
+            for(const long col : F.aoff)
+            for(int k=0;k<nz;++k) V[m][col+k]=kv[col+k]/hn;
+        }
+
+        if(m==0) break;
+
+        //  the columns at the end that lower the residual by less than 1 %
+        //  together are left out: on a system without a solution they add
+        //  nothing but large values along the null space
+        {
+            //  the residual with the first c columns is |g[c..m]|
+            const double e=1.01*fabs(g[m]);
+            double q=fabs(g[m]);
+            while(m>1)
+            {
+                q=std::hypot(q,g[m-1]);
+                if(q>e) break;
+                --m;
+            }
+        }
+
+        //  u += M^-1 (V y).  Where the true residual does not fall - large
+        //  values along the null space of a singular block, y is round-off -
+        //  it is taken back and half the columns are tried, down to one
+        double r1=r0;
+        while(true)
+        {
+            for(int l=m-1;l>=0;--l)
+            {
+                double q=g[l];
+                for(int c=l+1;c<m;++c) q-=H[l*M+c]*y[c];
+                y[l]=q/H[l*M+l];
+            }
+
+            std::fill(kp.begin(),kp.end(),0.0);
+            for(const long col : F.aoff)
+            for(int l=0;l<m;++l)
+            {
+                const double *b=&V[l][col], c=y[l];
+                for(int k=0;k<nz;++k) kp[col+k]+=c*b[k];
+            }
+            precondition(kp,ky,pre,post);
+            ++ncyc;
+
+            kz=F.u;
+            for(const long col : F.aoff)
+            for(int k=0;k<nz;++k) F.u[col+k]+=ky[col+k];
+            residual(F);
+            r1=sqrt(dot(F,F.r,F.r));
+            if(r1<r0) break;
+
+            F.u.swap(kz);
+            bad=true;
+            if(m==1)
+            {
+                residual(F);
+                r1=r0;
+                break;
+            }
+            m/=2;
+        }
+        rn=r1;
+
+        if(bad || rn>0.9*r0) break;
+    }
+
+    return (ncyc+1)/2;
 }
 
 //  V-cycles first, Krylov only if they misbehave.  A stalling cycle means the
