@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"outflow_pressure.h"
 #include"reef3d_mpmd.h"
 #include"poisson_pcorr.h"
+#include"poisson_regions.h"
 #include"bc_noflux.h"
 #include<mpi.h>
 #include"lexer.h"
@@ -399,4 +400,18 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     // PIC single phase (F 81 1): the pressure in the water only, p = 0 at the free surface
     if(gfm_single(p))
     pic_gfm_matrix(p,a);
+
+    // closed regions (walls up to the lid, closed gates, hollow solids): a pressure level for each one
+    // that has none (poisson_regions.h).  Not with the compressible air, W 32: its terms hold the level
+    if(p->amr_patch==0 && p->W32==0)
+    {
+        const int nreg = poisson_regions_pin(p,a);
+
+        // (a count that changes with moving bodies: the first changes only)
+        if(nreg!=nregions && ++nregsaid<=10 && p->mpirank==0)
+        cout<<"pressure: "<<nreg<<" closed region"<<(nreg==1 ? "" : "s")<<" without an open boundary"
+            <<(nreg>0 ? ", the pressure level of each set in one cell" : "")<<endl;
+
+        nregions = nreg;
+    }
 }
