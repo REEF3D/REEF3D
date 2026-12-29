@@ -83,6 +83,8 @@ struct fnpf_6DOF_grid
     double *zero = nullptr;
     vector<int> hullcol;            // the columns (i, j) within 2 of one with a body node or a closed face
     vector<char> hullmark;
+    vector<int> bodybox;            // the columns i0, i1, j0, j1 with a node of body nb [4*nb+..] (geometry)
+    const int* box(int nb) const {return bodybox.empty() ? nullptr : &bodybox[4*size_t(nb)];}
     int *mark = nullptr;
     vector<int> todo;               // scratch: the open body nodes (extrapolate, body_velocities), the footprint columns
     slice4 *foot = nullptr, *psiD = nullptr, *zeroslice = nullptr, *eta_ext = nullptr, *fi_ext = nullptr;

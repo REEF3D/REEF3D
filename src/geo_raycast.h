@@ -119,9 +119,10 @@ public:
                             double Bx, double By, double Bz,
                             double Cx, double Cy, double Cz);
 
-    // columns: hits[i*knoy+j], i in [0,knox), j in [0,knoy)
+    // columns: hits[i*knoy+j], i in [0,knox), j in [0,knoy); with box = {i0,i1,j0,j1} those of i0 .. i1, j0 .. j1 only,
+    // hits[(i-i0)*(j1-j0+1)+j-j0]: a box that holds every column under the triangles gives the same hits
     void column_hits(lexer*, double **tri_x, double **tri_y, double **tri_z, int ts, int te,
-                     double dxm, vector<vector<double> > &hits);
+                     double dxm, vector<vector<double> > &hits, const int *box=nullptr);
 
 private:
     // cell index search, Cartesian

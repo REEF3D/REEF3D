@@ -31,6 +31,31 @@ bool sixdof_obj_fnpf::freeboard(lexer *p, double x, double y, double z) const
     return c0z + R_.col(2).dot(Eigen::Vector3d(x,y,z) - c_) > p->wd;
 }
 
+void sixdof_obj_fnpf::columns_box(lexer *p, double x0, double x1, double y0, double y1, int *box) const
+{
+    // the columns i box[0] .. box[1], j box[2] .. box[3] of the rank whose centres lie in the rectangle, and one more on
+    // every side; none: box[1] < box[0]. Curvilinear grid (G 50): all columns
+    box[0] = 0; box[1] = p->knox-1;
+    box[2] = 0; box[3] = p->knoy-1;
+    
+    if(p->geo_curv==1)
+    return;
+    
+    const double *const X = &p->XP[marge], *const Y = &p->YP[marge];
+    
+    box[0] = int(std::lower_bound(X,X+p->knox,x0)-X) - 1;
+    box[1] = int(std::upper_bound(X,X+p->knox,x1)-X);
+    
+    if(p->j_dir==1)
+    {
+    box[2] = int(std::lower_bound(Y,Y+p->knoy,y0)-Y) - 1;
+    box[3] = int(std::upper_bound(Y,Y+p->knoy,y1)-Y);
+    }
+    
+    box[0] = MAX(box[0],0); box[1] = MIN(box[1],p->knox-1);
+    box[2] = MAX(box[2],0); box[3] = MIN(box[3],p->knoy-1);
+}
+
 int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim, bool ghosts)
 {
     // Vertical ray per sigma column: the z-crossings with the trimesh give an exact
@@ -43,21 +68,33 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
     // The caller zeroes FBF/foot beforehand and exchanges them afterwards.
     
     const double id = double(n6DOF+1);
-    const int ny = p->knoy;
+    
+    // the columns under the hull and one more on every side: with many bodies each covers a small part of the grid
+    double x0=1.0e20, x1=-1.0e20, y0=1.0e20, y1=-1.0e20;
+    for(int n=0; n<tricount; ++n)
+    for(int q=0; q<3; ++q)
+    {
+        x0 = MIN(x0,tri_x[n][q]); x1 = MAX(x1,tri_x[n][q]);
+        y0 = MIN(y0,tri_y[n][q]); y1 = MAX(y1,tri_y[n][q]);
+    }
+    
+    int box[4];
+    columns_box(p,x0,x1,y0,y1,box);
+    const int ny = box[3]-box[2]+1;
     
     // sorted, unique crossings of the column rays (geometry core)
-    vector<vector<double> > hits;
+    vector<vector<double> > &hits = col_hits;
     
-    georay.column_hits(p,tri_x,tri_y,tri_z,0,tricount,p->DXM,hits);
+    georay.column_hits(p,tri_x,tri_y,tri_z,0,tricount,p->DXM,hits,box);
     
     const signed char *bm = (lim>=0) ? c->colmask : nullptr;
     int outside = 0;
     vector<int> forced;     // the nodes of X 27
     
-    ILOOP
-    JLOOP
+    for(i=box[0]; i<=box[1]; ++i)
+    for(j=box[2]; j<=box[3]; ++j)
     {
-        vector<double> &h = hits[i*ny+j];
+        vector<double> &h = hits[(i-box[0])*ny+j-box[2]];
         
         if(h.empty())
         continue;
@@ -158,7 +195,7 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
     return outside;
 }
 
-void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int mode, double *FBF, double *U, double *V, double *W, int lim)
+void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int mode, double *FBF, double *U, double *V, double *W, int lim, const int *box)
 {
     // Neumann data of the hull, stored at the body nodes and the nodes next to it: the Laplace
     // assembly imposes d(f)/dx_face = (U,V,W).e_face on the closed part of every face (fnpf_body_bc).
@@ -181,8 +218,12 @@ void sixdof_obj_fnpf::face_data_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int 
     
     const signed char *bm = (lim>=0) ? c->colmask : nullptr;
     
-    ILOOP
-    JLOOP
+    // box: the columns with a node of the body (fnpf_6DOF::geometry), nullptr: not known
+    const int i0 = box!=nullptr ? box[0] : 0, i1 = box!=nullptr ? box[1] : p->knox-1;
+    const int j0 = box!=nullptr ? box[2] : 0, j1 = box!=nullptr ? box[3] : p->knoy-1;
+    
+    for(i=i0; i<=i1; ++i)
+    for(j=j0; j<=j1; ++j)
     if(bm==nullptr || bm[IJ]<=lim)
     FKLOOP
     if(fabs(fabs(FBF[FIJK])-id)<0.5)

@@ -29,13 +29,21 @@ Author: Hans Bihs
 // inside/outside test (parity) for every node of the column.
 
 void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double **tri_z, int ts, int te,
-                              double dxm, vector<vector<double> > &hits)
+                              double dxm, vector<vector<double> > &hits, const int *box)
 {
     int i,j,n;
     
-    const int ny = p->knoy;
+    const int bi = box!=nullptr ? box[0] : 0, ei = box!=nullptr ? box[1]+1 : p->knox;
+    const int bj = box!=nullptr ? box[2] : 0, ej = box!=nullptr ? box[3]+1 : p->knoy;
+    const int ny = ej-bj;
     
-    hits.assign(p->knox*p->knoy,vector<double>());
+    if(ei<=bi || ej<=bj)
+    {
+        hits.clear();
+        return;
+    }
+    
+    hits.assign(size_t(ei-bi)*ny,vector<double>());
     
     // 2D: the surface is extruded in y, cast in its mid-plane
     double ymid=0.0;
@@ -94,7 +102,10 @@ void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double *
                 if(l0<0.0 || l1<0.0 || l2<0.0)
                 continue;
 
-                hits[i*ny+j].push_back(l0*z0 + l1*z1 + l2*z2);
+                if(i<bi || i>=ei || j<bj || j>=ej)
+                continue;
+
+                hits[(i-bi)*ny+j-bj].push_back(l0*z0 + l1*z1 + l2*z2);
             }
             continue;
         }
@@ -117,11 +128,11 @@ void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double *
         };
         
         i=0;
-        const int i0 = first(&p->XP[IP],p->knox,ex,txmin);
+        const int i0 = MAX(bi,first(&p->XP[IP],p->knox,ex,txmin));
         j=0;
-        const int j0 = (p->j_dir==0) ? 0 : first(&p->YP[JP],p->knoy,ey,tymin);
+        const int j0 = MAX(bj,(p->j_dir==0) ? 0 : first(&p->YP[JP],p->knoy,ey,tymin));
         
-        for(i=i0; i<p->knox; ++i)
+        for(i=i0; i<ei; ++i)
         {
             const double xr = p->XP[IP] + ex;
             
@@ -131,7 +142,7 @@ void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double *
             if(xr<txmin)
             continue;
             
-            for(j=j0; j<p->knoy; ++j)
+            for(j=j0; j<ej; ++j)
             {
                 const double yr = ((p->j_dir==0) ? ymid : p->YP[JP]) + ey;
                 
@@ -148,7 +159,7 @@ void geo_raycast::column_hits(lexer *p, double **tri_x, double **tri_y, double *
                 if(l0<0.0 || l1<0.0 || l2<0.0)
                 continue;
                 
-                hits[i*ny+j].push_back(l0*z0 + l1*z1 + l2*z2);
+                hits[(i-bi)*ny+j-bj].push_back(l0*z0 + l1*z1 + l2*z2);
             }
         }
     }

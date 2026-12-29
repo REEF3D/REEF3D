@@ -73,6 +73,24 @@ void sixdof_obj_fnpf::momentum_zone(lexer *p, double h)
     mz_h = h;
 }
 
+bool sixdof_obj_fnpf::momentum_box(lexer *p, int cells, int *box) const
+{
+    // the rectangle of momentum_zone with its strip: momentum_weight is 0 outside
+    if(mz_h<=0.0)
+    return false;
+    
+    const double cx = mz_c*mz_x0 - mz_s*mz_y0, cy = mz_s*mz_x0 + mz_c*mz_y0;
+    const double a = mz_a + mz_width*mz_h, b = mz_b + mz_width*mz_h;
+    const double lx = p->j_dir==1 ? fabs(mz_c)*a + fabs(mz_s)*b : a, ly = fabs(mz_s)*a + fabs(mz_c)*b;
+    
+    columns_box(p,cx-lx,cx+lx,cy-ly,cy+ly,box);
+    
+    box[0] = MAX(box[0]-cells,0); box[1] = MIN(box[1]+cells,p->knox-1);
+    box[2] = MAX(box[2]-cells,0); box[3] = MIN(box[3]+cells,p->knoy-1);
+    
+    return box[1]>=box[0] && box[3]>=box[2];
+}
+
 double sixdof_obj_fnpf::momentum_weight(const double *z, double x, double y, bool plane) const
 {
     if(mz_h<=0.0)
@@ -102,7 +120,14 @@ void sixdof_obj_fnpf::momentum_sum(lexer *p, fdm_fnpf *c, const std::function<bo
     
     auto w2 = [&](double x, double y) {return momentum_weight(x,y,!d3);};
     
-    SLICELOOP4
+    // w at the centre and the faces of a column
+    int box[4];
+    if(!momentum_box(p,1,box))
+    return;
+    
+    for(i=box[0]; i<=box[1]; ++i)
+    for(j=box[2]; j<=box[3]; ++j)
+    PSLICECHECK4
     {
         const double x = p->XP[IP], y = p->YP[JP];
         
